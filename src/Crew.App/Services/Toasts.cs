@@ -16,7 +16,8 @@ public static class Toasts
     public static void Register()
     {
         AppNotificationManager.Default.NotificationInvoked += (_, e) => Handle(e.Arguments);
-        AppNotificationManager.Default.Register();
+        try { AppNotificationManager.Default.Register(); }
+        catch (Exception ex) { Log.Error("toast registration (toasts may not show)", ex); }
     }
 
     public static void Unregister()

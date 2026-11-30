@@ -5,8 +5,9 @@
   xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
   xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
   xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap uap3 uap5 com rescap">
+  IgnorableNamespaces="uap uap3 uap5 com desktop rescap">
 
   <!-- Publisher must equal the signing certificate subject (build\make-cert.ps1). -->
   <Identity Name="Crew" Publisher="CN=Crew" Version="1.0.0.0" />
@@ -41,6 +42,18 @@
         <uap5:Extension Category="windows.startupTask">
           <uap5:StartupTask TaskId="CrewStartup" Enabled="true" DisplayName="Crew" />
         </uap5:Extension>
+
+        <!-- Toast clicks (AppNotificationManager.Register needs this when packaged). -->
+        <desktop:Extension Category="windows.toastNotificationActivation">
+          <desktop:ToastNotificationActivation ToastActivatorCLSID="5BE0CB62-79FC-4B0B-B6B5-DE30935AFD98" />
+        </desktop:Extension>
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:ExeServer Executable="Crew.App.exe" Arguments="----AppNotificationActivated:" DisplayName="Crew toast activator">
+              <com:Class Id="5BE0CB62-79FC-4B0B-B6B5-DE30935AFD98" DisplayName="Crew toast activator" />
+            </com:ExeServer>
+          </com:ComServer>
+        </com:Extension>
 
         <com:Extension Category="windows.comServer">
           <com:ComServer>

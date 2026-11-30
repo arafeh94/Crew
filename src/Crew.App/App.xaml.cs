@@ -22,12 +22,20 @@ public partial class App : Application
         DispatcherShutdownMode = DispatcherShutdownMode.OnExplicitShutdown;
         UnhandledException += (_, e) =>
         {
-            System.Diagnostics.Debug.WriteLine("unhandled: " + e.Exception);
+            Log.Error("unhandled (UI)", e.Exception);
             e.Handled = true;
         };
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Write("unhandled: " + e.ExceptionObject);
+        TaskScheduler.UnobservedTaskException += (_, e) => { Log.Error("unobserved task", e.Exception); e.SetObserved(); };
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
+    {
+        try { Launch(); }
+        catch (Exception ex) { Log.Error("launch", ex); throw; }
+    }
+
+    private void Launch()
     {
         _ui = DispatcherQueue.GetForCurrentThread();
         Toasts.Register();
