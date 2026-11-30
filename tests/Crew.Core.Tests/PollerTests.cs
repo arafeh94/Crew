@@ -112,6 +112,17 @@ public sealed class PollerTests : IDisposable
     }
 
     [Fact]
+    public async Task Poll_BadTokenButSearchesAnswerAnonymously_IsAuthError()
+    {
+        await BaselineAsync();
+        _jira.ThrowOnMyself = new JiraException(401, "Jira rejected the email or API token (401)");
+        var r = await _poller.PollAsync(_ct);
+        Assert.False(r.Ok);
+        Assert.True(r.AuthError);
+        Assert.Equal(T0, _state.GetCursor());
+    }
+
+    [Fact]
     public async Task Poll_NetworkDown_NotOk()
     {
         await BaselineAsync();

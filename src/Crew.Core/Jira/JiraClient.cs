@@ -83,13 +83,25 @@ public partial class JiraClient : IJiraClient
         req.Headers.Authorization = _auth;
         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         using var resp = await _http.SendAsync(req, ct);
+        var status = (int)resp.StatusCode;
+        var loginReason = resp.Headers.TryGetValues("X-Seraph-LoginReason", out var lr) ? string.Join(",", lr) : "";
+
+        // Jira Cloud answers some endpoints anonymously (200, empty results) when the login fails,
+        // flagging it only in this header. Treat that as the auth failure it is.
+        if (loginReason.Contains("AUTHENTICATION_DENIED", StringComparison.OrdinalIgnoreCase))
+            throw new JiraException(403, "Jira wants a CAPTCHA after failed logins: sign in to Jira once in the browser, then retry (403)");
+        if (loginReason.Contains("AUTHENTICATED_FAILED", StringComparison.OrdinalIgnoreCase))
+            throw new JiraException(401, $"Jira rejected the email or API token ({(status == 200 ? 401 : status)})");
+
         if (!resp.IsSuccessStatusCode)
         {
-            var status = (int)resp.StatusCode;
             var message = status switch
             {
-                401 or 403 => "Jira rejected the token",
-                429 => "Jira rate limit, retrying next poll",
+                401 => "Jira rejected the email or API token (401). Use a token from \"Create API token\" (not \"with scopes\") and your Atlassian account email",
+                403 => "Jira refused access (403): this account can't use this site or project",
+                404 => $"Not found on this Jira site (404): check the site URL and project keys",
+                429 => "Jira rate limit (429), retrying next poll",
+                >= 500 => $"Jira is having problems ({status}), retrying next poll",
                 _ => $"Jira returned {status}",
             };
             throw new JiraException(status, message);

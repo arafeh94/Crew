@@ -17,7 +17,14 @@ public class FakeJira : IJiraClient
         list.Add(h);
     }
 
-    public Task<JiraUser> MyselfAsync(CancellationToken ct) => Task.FromResult(new JiraUser("me", "Me"));
+    public Exception? ThrowOnMyself { get; set; }
+
+    public Task<JiraUser> MyselfAsync(CancellationToken ct)
+    {
+        if (ThrowOnMyself != null) throw ThrowOnMyself;
+        if (Throw != null) throw Throw;
+        return Task.FromResult(new JiraUser("me", "Me"));
+    }
 
     public Task<IReadOnlyList<JiraIssue>> SearchAsync(string jql, CancellationToken ct)
     {

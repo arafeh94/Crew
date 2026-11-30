@@ -84,6 +84,27 @@ public class JiraClientTests
     }
 
     [Fact]
+    public async Task AnonymousFallback_200WithFailedLogin_IsAuthError()
+    {
+        // Jira Cloud returns an empty anonymous result instead of 401 for some endpoints.
+        var (c, h) = Client();
+        h.Respond("""{"issues":[],"isLast":true}""", HttpStatusCode.OK, ("X-Seraph-LoginReason", "AUTHENTICATED_FAILED"));
+        var ex = await Assert.ThrowsAsync<JiraException>(() => c.SearchAsync("x", CancellationToken.None));
+        Assert.True(ex.IsAuth);
+        Assert.Contains("rejected the email or API token", ex.Message);
+    }
+
+    [Fact]
+    public async Task Captcha_403_SaysSignInInBrowser()
+    {
+        var (c, h) = Client();
+        h.Respond("{}", HttpStatusCode.Forbidden, ("X-Seraph-LoginReason", "AUTHENTICATION_DENIED"));
+        var ex = await Assert.ThrowsAsync<JiraException>(() => c.MyselfAsync(CancellationToken.None));
+        Assert.True(ex.IsAuth);
+        Assert.Contains("CAPTCHA", ex.Message);
+    }
+
+    [Fact]
     public async Task Status401_ThrowsAuthJiraException()
     {
         var (c, h) = Client();

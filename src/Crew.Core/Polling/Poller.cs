@@ -33,6 +33,9 @@ public class Poller(IJiraClient jira, StateStore state, Func<CrewSettings> setti
         var cursor = state.GetCursor();
         try
         {
+            // Searches can succeed anonymously with a bad token (empty results); /myself can't.
+            await jira.MyselfAsync(ct);
+
             if (cursor is null) return await BaselineAsync(s, now, notice: null, ct);
 
             var gap = now - cursor.Value;
