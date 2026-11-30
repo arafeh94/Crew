@@ -1,4 +1,4 @@
-using Crew.Core.Jira;
+﻿using Crew.Core.Jira;
 using Crew.Core.Polling;
 using Crew.Core.State;
 using Crew.Core.Tests.Fakes;
@@ -23,7 +23,7 @@ public sealed class PollerTests : IDisposable
         _keepAlive = new SqliteConnection(cs);
         _keepAlive.Open();
         _state = new StateStore(cs);
-        _poller = new Poller(_jira, _state, ChangeDetectorTests.Settings, _clock);
+        _poller = new Poller(_jira, _state, TestSettings, _clock);
     }
 
     public void Dispose() { _state.Dispose(); _keepAlive.Dispose(); }

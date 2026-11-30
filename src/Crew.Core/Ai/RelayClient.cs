@@ -1,0 +1,127 @@
+﻿using System.Diagnostics;
+using System.Text.Json;
+using ModelContextProtocol;
+using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
+
+namespace Crew.Core.Ai;
+
+/// <summary>Relay over MCP streamable HTTP. Connects lazily and reconnects once on a transport failure.</summary>
+public sealed class RelayClient(Uri endpoint, string key) : IRelay, IAsyncDisposable
+{
+    public static readonly Uri DefaultEndpoint = new("http://127.0.0.1:4791/mcp");
+    public const string NotRunning = "Relay is not running";
+
+    private readonly SemaphoreSlim _connectGate = new(1, 1);
+    private McpClient? _client;
+
+    public async Task<IReadOnlyList<RelayProviderModels>> ModelsAsync(CancellationToken ct)
+    {
+        var (text, isError) = await CallAsync("models", new Dictionary<string, object?>(), ct);
+        if (isError) throw new InvalidOperationException(text);
+        return ParseModels(text);
+    }
+
+    public async Task<AskResult> AskAsync(AskRequest r, CancellationToken ct)
+    {
+        var args = new Dictionary<string, object?> { ["prompt"] = r.Prompt, ["mode"] = r.Mode };
+        if (r.Route != null) args["route"] = r.Route;
+        if (r.Provider != null) args["provider"] = r.Provider;
+        if (r.Model != null) args["model"] = r.Model;
+        if (r.Schema is { } schema) args["schema"] = schema;
+
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            var (text, isError) = await CallAsync("ask", args, ct);
+            return isError ? new AskResult(null, null, r.Provider, r.Model, text, sw.ElapsedMilliseconds) : ParseAsk(text, sw.ElapsedMilliseconds);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or McpException or IOException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
+        {
+            return new AskResult(null, null, r.Provider, r.Model, ex is HttpRequestException ? NotRunning : ex.Message, sw.ElapsedMilliseconds);
+        }
+    }
+
+    private async Task<(string Text, bool IsError)> CallAsync(string tool, Dictionary<string, object?> args, CancellationToken ct)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            var client = await ConnectAsync(ct);
+            try
+            {
+                var result = await client.CallToolAsync(tool, args, cancellationToken: ct);
+                var text = string.Concat(result.Content.OfType<TextContentBlock>().Select(c => c.Text));
+                return (text, result.IsError == true);
+            }
+            catch (Exception ex) when (attempt == 0 && ex is HttpRequestException or IOException or ObjectDisposedException or ClientTransportClosedException)
+            {
+                await ResetAsync();
+            }
+        }
+    }
+
+    private async Task<McpClient> ConnectAsync(CancellationToken ct)
+    {
+        if (_client != null) return _client;
+        await _connectGate.WaitAsync(ct);
+        try
+        {
+            if (_client != null) return _client;
+            var transport = new HttpClientTransport(new HttpClientTransportOptions
+            {
+                Endpoint = endpoint,
+                Name = "crew",
+                TransportMode = HttpTransportMode.StreamableHttp,
+                AdditionalHeaders = new Dictionary<string, string> { ["Authorization"] = $"Bearer {key}" },
+            });
+            _client = await McpClient.CreateAsync(transport, new McpClientOptions
+            {
+                ClientInfo = new Implementation { Name = "crew", Version = "1.0" },
+            }, cancellationToken: ct);
+            return _client;
+        }
+        finally { _connectGate.Release(); }
+    }
+
+    private async Task ResetAsync()
+    {
+        var c = Interlocked.Exchange(ref _client, null);
+        if (c != null) { try { await c.DisposeAsync(); } catch { /* already broken */ } }
+    }
+
+    public ValueTask DisposeAsync() => new(ResetAsync());
+
+    public static IReadOnlyList<RelayProviderModels> ParseModels(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        return doc.RootElement.EnumerateArray().Select(p => new RelayProviderModels(
+            Str(p, "provider") ?? "",
+            Str(p, "default"),
+            p.TryGetProperty("models", out var ms) && ms.ValueKind == JsonValueKind.Array
+                ? ms.EnumerateArray().Select(m => new RelayModel(Str(m, "model") ?? "", m.TryGetProperty("free", out var f) && f.ValueKind == JsonValueKind.True, Str(m, "source") ?? "")).ToList()
+                : [],
+            Str(p, "error"))).ToList();
+    }
+
+    /// <summary>Parses Relay's ask result: {answer, json, provider, model, error, duration_ms, ...}. Plain text becomes the answer.</summary>
+    public static AskResult ParseAsk(string text, long elapsedMs)
+    {
+        JsonDocument doc;
+        try { doc = JsonDocument.Parse(text); }
+        catch (JsonException) { return new AskResult(text, null, null, null, null, elapsedMs); }
+        using (doc)
+        {
+            var r = doc.RootElement;
+            if (r.ValueKind != JsonValueKind.Object) return new AskResult(text, null, null, null, null, elapsedMs);
+            JsonElement? json = r.TryGetProperty("json", out var j) && j.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined) ? j.Clone() : null;
+            var duration = r.TryGetProperty("duration_ms", out var d) && d.ValueKind == JsonValueKind.Number ? d.GetInt64() : elapsedMs;
+            var error = Str(r, "error");
+            if (error is null && r.TryGetProperty("error", out var eo) && eo.ValueKind == JsonValueKind.Object)
+                error = Str(eo, "message") ?? eo.GetRawText();
+            return new AskResult(Str(r, "answer"), json, Str(r, "provider"), Str(r, "model"), error, duration);
+        }
+    }
+
+    private static string? Str(JsonElement e, string name) =>
+        e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+}
