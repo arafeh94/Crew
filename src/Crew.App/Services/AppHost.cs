@@ -47,9 +47,37 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
     public BriefService Briefs { get; private set; } = null!;
     public QuickIssueService QuickIssues { get; private set; } = null!;
     public CommentService Comments { get; private set; } = null!;
+    public AssignmentService Assignments { get; private set; } = null!;
 
-    public Task<PostedComment> PostCommentAsync(string issueKey, string text, CancellationToken ct) =>
-        Comments.PostAsync(issueKey, text, Settings.Team, ct);
+    public Task<IReadOnlyList<JiraIssue>> UnassignedAsync(CancellationToken ct) => Assignments.CandidatesAsync(Settings, ct);
+
+    public async Task AssignAsync(string issueKey, TeamMember member, CancellationToken ct)
+    {
+        await Assignments.AssignAsync(issueKey, member, ct);
+        var key = issueKey.ToUpperInvariant();
+        var now = DateTimeOffset.UtcNow;
+        State.RecordAction(Crew.Core.State.ActionTaken.TargetOf(null, member.DisplayName), "assigned", key, Settings.IssueUrl(key), now);
+        State.RecordAction(key, "assigned", member.DisplayName, Settings.IssueUrl(key), now);
+        ActionTaken?.Invoke();
+        _ = RefreshAsync(CancellationToken.None);
+    }
+
+    public async Task<PostedComment> PostCommentAsync(string issueKey, string text, CancellationToken ct)
+    {
+        var posted = await Comments.PostAsync(issueKey, text, Settings.Team, ct);
+        State.RecordAction(posted.IssueKey, "comment", text.Trim(), posted.Url, DateTimeOffset.UtcNow);
+        ActionTaken?.Invoke();
+        return posted;
+    }
+
+    public void MarkActionDone(string target, string note)
+    {
+        State.RecordAction(target, "done", note, null, DateTimeOffset.UtcNow);
+        ActionTaken?.Invoke();
+    }
+
+    /// <summary>Raised after a comment is posted or a card is marked done (from the window or the API).</summary>
+    public event Action? ActionTaken;
 
     public Task<(IssueDraft? Draft, string? Error)> DraftIssueAsync(string text, CancellationToken ct) =>
         QuickIssues.DraftAsync(text, Settings, ct);
@@ -80,6 +108,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         Briefs = new BriefService(_relay);
         QuickIssues = new QuickIssueService(Jira, _relay);
         Comments = new CommentService(Jira);
+        Assignments = new AssignmentService(Jira);
         if (old is IAsyncDisposable d) _ = d.DisposeAsync().AsTask();
         SettingsReloaded?.Invoke();
     }

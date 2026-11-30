@@ -31,6 +31,14 @@ public interface ICrewApiHost
 
     /// <summary>Posts a comment; "@name" of team members become real Jira mentions.</summary>
     Task<PostedComment> PostCommentAsync(string issueKey, string text, CancellationToken ct);
+
+    /// <summary>Marks an action card as handled ("done") without posting anything to Jira.</summary>
+    void MarkActionDone(string target, string note);
+
+    Task<IReadOnlyList<JiraIssue>> UnassignedAsync(CancellationToken ct);
+
+    /// <summary>Assigns the issue in Jira and records it as an action taken for that person.</summary>
+    Task AssignAsync(string issueKey, TeamMember member, CancellationToken ct);
 }
 
 public record ApiResponse(int Status, object Body);
@@ -49,6 +57,9 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
         "GET  /api/events[?limit=&since=&member=]",
         "GET  /api/actions",
         "POST /api/actions",
+        "POST /api/actions/done   {\"issueKey\": \"PROJ-24\"} or {\"person\": \"Fred\"}",
+        "GET  /api/unassigned",
+        "POST /api/issues/{key}/assign     {\"assignee\": \"@tom\"}",
         "GET  /api/mentions[?q=]",
         "POST /api/issues/draft   {\"text\": \"@bug @sam \\\"...\\\"\"}",
         "POST /api/issues         {\"text\": ...} or a draft",
@@ -61,8 +72,10 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
         var get = method.Equals("GET", StringComparison.OrdinalIgnoreCase);
         var post = method.Equals("POST", StringComparison.OrdinalIgnoreCase);
         path = "/" + path.Trim('/').ToLowerInvariant();
-        if (CommentPath(path) is { } commentKey)
+        if (IssuePath(path, "comments") is { } commentKey)
             return post ? await PostCommentAsync(commentKey, body, ct) : new ApiResponse(405, new { error = $"{method} is not allowed on {path}", endpoints = Endpoints });
+        if (IssuePath(path, "assign") is { } assignKey)
+            return post ? await AssignAsync(assignKey, body, ct) : new ApiResponse(405, new { error = $"{method} is not allowed on {path}", endpoints = Endpoints });
         return path switch
         {
             "/" or "/api" when get => Ok(new { name = "Crew", version = Version, endpoints = Endpoints }),
@@ -73,12 +86,14 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
             "/api/events" when get => Events(query),
             "/api/actions" when get => Brief(),
             "/api/actions" when post => await GenerateBriefAsync(ct),
+            "/api/actions/done" when post => MarkDone(body),
+            "/api/unassigned" when get => await UnassignedAsync(ct),
             "/api/mentions" when get => Ok(Handles.Suggest(query["q"]?.TrimStart('@') ?? "", host.Settings.Team)
                 .Select(m => new { handle = "@" + m.Handle, label = m.Label, kind = m.IsType ? "type" : "person" })),
             "/api/issues/draft" when post => await DraftIssueAsync(body, ct),
             "/api/issues" when post => await CreateIssueAsync(body, ct),
             "/api/refresh" when post => await RefreshAsync(ct),
-            "/api/health" or "/api/team" or "/api/board" or "/api/in-progress" or "/api/events" or "/api/actions" or "/api/mentions"
+            "/api/health" or "/api/team" or "/api/board" or "/api/in-progress" or "/api/events" or "/api/actions" or "/api/actions/done" or "/api/unassigned" or "/api/mentions"
                 or "/api/issues/draft" or "/api/issues" or "/api/refresh" or "/" or "/api" =>
                 new ApiResponse(405, new { error = $"{method} is not allowed on {path}", endpoints = Endpoints }),
             _ => new ApiResponse(404, new { error = $"No endpoint {path}", endpoints = Endpoints }),
@@ -203,6 +218,7 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
             comment = c.Comment,
             priority = c.Priority,
             url = c.IssueKey is null ? null : host.Settings.IssueUrl(c.IssueKey),
+            taken = Taken(c),
         }),
         provider,
         model,
@@ -210,13 +226,70 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
     };
 
     /// <summary>"/api/issues/proj-24/comments" → "proj-24".</summary>
-    private static string? CommentPath(string path)
+    private static string? IssuePath(string path, string action)
     {
         var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        return parts is ["api", "issues", var key, "comments"] ? key : null;
+        return parts.Length == 4 && parts[0] == "api" && parts[1] == "issues" && parts[3] == action ? parts[2] : null;
+    }
+
+    private async Task<ApiResponse> UnassignedAsync(CancellationToken ct)
+    {
+        if (!host.IsConfigured) return new ApiResponse(409, new { error = "Crew is not connected to Jira yet; open Settings." });
+        try
+        {
+            var list = await host.UnassignedAsync(ct);
+            return Ok(list.Select(i => new { key = i.Key, summary = i.Summary, status = i.Status, priority = i.Priority, url = host.Settings.IssueUrl(i.Key) }));
+        }
+        catch (JiraException ex) { return new ApiResponse(502, new { error = ex.Message }); }
+        catch (HttpRequestException ex) { return new ApiResponse(502, new { error = "Can't reach Jira: " + ex.Message }); }
+    }
+
+    private sealed record AssignRequest(string? Assignee);
+
+    private async Task<ApiResponse> AssignAsync(string key, string? body, CancellationToken ct)
+    {
+        AssignRequest? req = null;
+        try { if (!string.IsNullOrWhiteSpace(body)) req = JsonSerializer.Deserialize<AssignRequest>(body, BriefService.Json); }
+        catch (JsonException) { }
+        if (req is not { Assignee: { Length: > 0 } who })
+            return new ApiResponse(400, new { error = "Send JSON {\"assignee\": \"@tom\"} (an @handle or accountId)" });
+        if (!host.IsConfigured) return new ApiResponse(409, new { error = "Crew is not connected to Jira yet; open Settings." });
+        var member = host.Settings.Team.FirstOrDefault(m => m.AccountId == who);
+        if (member is null)
+        {
+            var (m, err) = Handles.Resolve(who.TrimStart('@'), host.Settings.Team);
+            if (m is null) return new ApiResponse(400, new { error = err });
+            member = m;
+        }
+        try
+        {
+            await host.AssignAsync(key, member, ct);
+            return Ok(new { issueKey = key.ToUpperInvariant(), assignee = new { accountId = member.AccountId, name = member.DisplayName }, url = host.Settings.IssueUrl(key.ToUpperInvariant()) });
+        }
+        catch (JiraException ex) { return new ApiResponse(ex.Status == 404 ? 404 : ex.Status is >= 400 and < 500 && !ex.IsAuth ? 400 : 502, new { error = ex.Message }); }
+        catch (HttpRequestException ex) { return new ApiResponse(502, new { error = "Can't reach Jira: " + ex.Message }); }
     }
 
     private sealed record CommentRequest(string? Text);
+
+    private object? Taken(ActionCard c) =>
+        host.State.LastAction(ActionTaken.TargetOf(c.IssueKey, c.Person), clock.GetUtcNow().AddDays(-ActionTaken.ShowForDays)) is { } t
+            ? new { kind = t.Kind, note = t.Note, url = t.Url, at = t.At }
+            : null;
+
+    private sealed record DoneRequest(string? IssueKey, string? Person, string? Note);
+
+    private ApiResponse MarkDone(string? body)
+    {
+        DoneRequest? req = null;
+        try { if (!string.IsNullOrWhiteSpace(body)) req = JsonSerializer.Deserialize<DoneRequest>(body, BriefService.Json); }
+        catch (JsonException) { }
+        if (req is null || (string.IsNullOrWhiteSpace(req.IssueKey) && string.IsNullOrWhiteSpace(req.Person)))
+            return new ApiResponse(400, new { error = "Send JSON {\"issueKey\": \"PROJ-24\"} or {\"person\": \"Fred\"}, optional \"note\"" });
+        var target = ActionTaken.TargetOf(string.IsNullOrWhiteSpace(req.IssueKey) ? null : req.IssueKey.Trim(), req.Person?.Trim() ?? "");
+        host.MarkActionDone(target, req.Note ?? "Marked done");
+        return Ok(new { target = target.ToUpperInvariant(), kind = "done" });
+    }
 
     private async Task<ApiResponse> PostCommentAsync(string key, string? body, CancellationToken ct)
     {

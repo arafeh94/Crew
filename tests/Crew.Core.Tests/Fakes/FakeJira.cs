@@ -26,7 +26,7 @@ public class FakeJira : IJiraClient
         return Task.FromResult(new JiraUser("me", "Me"));
     }
 
-    public Task<IReadOnlyList<JiraIssue>> SearchAsync(string jql, CancellationToken ct)
+    public Task<IReadOnlyList<JiraIssue>> SearchAsync(string jql, CancellationToken ct, int max = int.MaxValue)
     {
         if (Throw != null) throw Throw;
         Jqls.Add(jql);
@@ -49,6 +49,14 @@ public class FakeJira : IJiraClient
 
     public Task<IReadOnlyList<IssueTypeInfo>> IssueTypesAsync(string projectKey, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<IssueTypeInfo>>(IssueTypes.ToList());
+
+    public List<(string Key, string AccountId)> Assigned { get; } = [];
+
+    public Task AssignAsync(string issueKey, string accountId, CancellationToken ct)
+    {
+        Assigned.Add((issueKey, accountId));
+        return Task.CompletedTask;
+    }
 
     public List<(string Key, object Body)> Comments { get; } = [];
 

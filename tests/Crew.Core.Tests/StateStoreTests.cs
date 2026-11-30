@@ -74,6 +74,20 @@ public sealed class StateStoreTests : IDisposable
     }
 
     [Fact]
+    public void ActionsTaken_LatestWithinWindow_CaseInsensitive()
+    {
+        Assert.Null(_s.LastAction("PROJ-1", T0.AddDays(-7)));
+        _s.RecordAction("proj-1", "comment", "@Sara hi", "u1", T0.AddDays(-10));
+        Assert.Null(_s.LastAction("PROJ-1", T0.AddDays(-7))); // too old
+        _s.RecordAction("PROJ-1", "comment", "@Sara again", "u2", T0.AddHours(-2));
+        _s.RecordAction("PROJ-1", "done", "sorted", null, T0.AddHours(-1));
+        var t = _s.LastAction("Proj-1", T0.AddDays(-7))!;
+        Assert.Equal(("done", "sorted", (string?)null, T0.AddHours(-1)), (t.Kind, t.Note, t.Url, t.At));
+        _s.RecordAction(ActionTaken.TargetOf(null, "Fred"), "done", "x", null, T0);
+        Assert.NotNull(_s.LastAction("person:fred", T0.AddDays(-1)));
+    }
+
+    [Fact]
     public void Brief_RoundTrips()
     {
         Assert.Null(_s.LoadBrief());

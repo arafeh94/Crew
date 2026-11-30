@@ -27,7 +27,38 @@ public sealed class StateStore : IDisposable
             CREATE TABLE IF NOT EXISTS board(id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS brief(id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL,
                 provider TEXT NOT NULL, model TEXT NOT NULL, at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS actions_taken(id INTEGER PRIMARY KEY AUTOINCREMENT, target TEXT NOT NULL,
+                kind TEXT NOT NULL, note TEXT NOT NULL, url TEXT, at TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS actions_taken_target ON actions_taken(target, at);
             """);
+    }
+
+    /// <summary>
+    /// Records that the lead acted on an action card. <paramref name="target"/> is an issue key ("PROJ-24")
+    /// or "person:{name}" for cards about a person. Kind: "comment" or "done".
+    /// </summary>
+    public void RecordAction(string target, string kind, string note, string? url, DateTimeOffset at)
+    {
+        lock (_lock)
+        {
+            using var cmd = Cmd("INSERT INTO actions_taken(target, kind, note, url, at) VALUES ($t, $k, $n, $u, $at)",
+                ("$t", target.ToUpperInvariant()), ("$k", kind), ("$n", note), ("$u", (object?)url ?? DBNull.Value), ("$at", Time(at)));
+            cmd.ExecuteNonQuery();
+            using var prune = Cmd("DELETE FROM actions_taken WHERE at < $cut", ("$cut", Time(at.AddDays(-90))));
+            prune.ExecuteNonQuery();
+        }
+    }
+
+    /// <summary>The latest action taken on <paramref name="target"/> since <paramref name="since"/>, or null.</summary>
+    public ActionTaken? LastAction(string target, DateTimeOffset since)
+    {
+        lock (_lock)
+        {
+            using var cmd = Cmd("SELECT target, kind, note, url, at FROM actions_taken WHERE target = $t AND at >= $s ORDER BY at DESC, id DESC LIMIT 1",
+                ("$t", target.ToUpperInvariant()), ("$s", Time(since)));
+            using var r = cmd.ExecuteReader();
+            return r.Read() ? new ActionTaken(r.GetString(0), r.GetString(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3), ParseTime(r.GetString(4))) : null;
+        }
     }
 
     public static StateStore OpenFile(string path) => new($"Data Source={path}");

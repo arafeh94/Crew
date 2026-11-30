@@ -128,6 +128,41 @@ public sealed class CrewApiTests : IDisposable
     }
 
     [Fact]
+    public async Task Actions_ShowTaken_AfterCommentOrDone()
+    {
+        await Call("POST", "/api/actions");
+        Assert.Equal(JsonValueKind.Null, (await Call("GET", "/api/actions")).Body.GetProperty("cards")[0].GetProperty("taken").ValueKind);
+
+        await Call("POST", "/api/issues/proj-1/comments", body: """{"text":"@Sara what is left?"}""");
+        var taken = (await Call("GET", "/api/actions")).Body.GetProperty("cards")[0].GetProperty("taken");
+        Assert.Equal("comment", taken.GetProperty("kind").GetString());
+        Assert.Equal("https://x/c", taken.GetProperty("url").GetString());
+
+        var (status, done) = await Call("POST", "/api/actions/done", body: """{"issueKey":"PROJ-1","note":"talked in person"}""");
+        Assert.Equal(200, status);
+        Assert.Equal("PROJ-1", done.GetProperty("target").GetString());
+        Assert.Equal("done", (await Call("GET", "/api/actions")).Body.GetProperty("cards")[0].GetProperty("taken").GetProperty("kind").GetString());
+        Assert.Equal(400, (await Call("POST", "/api/actions/done", body: "{}")).Status);
+    }
+
+    [Fact]
+    public async Task Unassigned_ThenAssignByHandle()
+    {
+        var (s1, list) = await Call("GET", "/api/unassigned");
+        Assert.Equal(200, s1);
+        Assert.Equal("PROJ-50", list[0].GetProperty("key").GetString());
+
+        var (s2, body) = await Call("POST", "/api/issues/proj-50/assign", body: """{"assignee":"@fred"}""");
+        Assert.Equal(200, s2);
+        Assert.Equal("Fred", body.GetProperty("assignee").GetProperty("name").GetString());
+        Assert.Equal(("PROJ-50", "a2"), _host.Assigned[0]);
+        Assert.Equal("assigned", _host.State.LastAction("person:Fred", T0.AddDays(-1))!.Kind);
+
+        Assert.Equal(400, (await Call("POST", "/api/issues/PROJ-50/assign", body: """{"assignee":"@ghost"}""")).Status);
+        Assert.Equal(400, (await Call("POST", "/api/issues/PROJ-50/assign", body: "{}")).Status);
+    }
+
+    [Fact]
     public async Task Mentions_SuggestTypesAndPeople()
     {
         var (status, body) = await Call("GET", "/api/mentions", "q=@");
@@ -239,9 +274,24 @@ public sealed class CrewApiTests : IDisposable
 
         public List<(string Key, string Text)> Comments { get; } = [];
 
+        public void MarkActionDone(string target, string note) => State.RecordAction(target, "done", note, null, T0);
+
+        public List<(string Key, string AccountId)> Assigned { get; } = [];
+
+        public Task<IReadOnlyList<JiraIssue>> UnassignedAsync(CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<JiraIssue>>([Issue(null) with { Key = "PROJ-50", Summary = "Free task", Status = "To Do" }]);
+
+        public Task AssignAsync(string issueKey, TeamMember member, CancellationToken ct)
+        {
+            Assigned.Add((issueKey.ToUpperInvariant(), member.AccountId));
+            State.RecordAction(Crew.Core.State.ActionTaken.TargetOf(null, member.DisplayName), "assigned", issueKey.ToUpperInvariant(), "u", T0);
+            return Task.CompletedTask;
+        }
+
         public Task<PostedComment> PostCommentAsync(string issueKey, string text, CancellationToken ct)
         {
             Comments.Add((issueKey.ToUpperInvariant(), text));
+            State.RecordAction(issueKey, "comment", text, "https://x/c", T0);
             return Task.FromResult(new PostedComment(issueKey.ToUpperInvariant(), "9", "u"));
         }
 

@@ -84,6 +84,14 @@ public sealed class QuickIssuePanel
 
     public UIElement Root { get; }
 
+    /// <summary>Puts text in the box (e.g. "@task @tom \"") and focuses it at the end.</summary>
+    public void Prefill(string text)
+    {
+        Reset(keepText: false);
+        _box.Text = text;
+        MoveCaretToEnd();
+    }
+
     private void OnTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs? e)
     {
         if (e is not null && e.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;

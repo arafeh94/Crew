@@ -26,7 +26,7 @@ public partial class JiraClient : IJiraClient
         return ParseUser(doc.RootElement)!;
     }
 
-    public async Task<IReadOnlyList<JiraIssue>> SearchAsync(string jql, CancellationToken ct)
+    public async Task<IReadOnlyList<JiraIssue>> SearchAsync(string jql, CancellationToken ct, int max = int.MaxValue)
     {
         var result = new List<JiraIssue>();
         string? token = null;
@@ -38,6 +38,7 @@ public partial class JiraClient : IJiraClient
             var root = doc.RootElement;
             if (root.TryGetProperty("issues", out var issues))
                 foreach (var i in issues.EnumerateArray()) result.Add(ParseIssue(i));
+            if (result.Count >= max) return result.Take(max).ToList();
             token = Str(root, "nextPageToken");
             var isLast = root.TryGetProperty("isLast", out var il) && il.ValueKind == JsonValueKind.True;
             if (isLast || string.IsNullOrEmpty(token)) return result;
@@ -112,6 +113,12 @@ public partial class JiraClient : IJiraClient
         return new PostedComment(issueKey, id, $"{_baseUrl}/browse/{issueKey}?focusedCommentId={id}");
     }
 
+    public async Task AssignAsync(string issueKey, string accountId, CancellationToken ct)
+    {
+        var body = JsonSerializer.Serialize(new { accountId });
+        using var _ = await SendAsync(HttpMethod.Put, $"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}/assignee", body, ct);
+    }
+
     private Task<JsonDocument> GetAsync(string pathAndQuery, CancellationToken ct) => SendAsync(HttpMethod.Get, pathAndQuery, null, ct);
 
     private async Task<JsonDocument> SendAsync(HttpMethod method, string pathAndQuery, string? jsonBody, CancellationToken ct)
@@ -146,8 +153,8 @@ public partial class JiraClient : IJiraClient
             };
             throw new JiraException(status, message);
         }
-        await using var stream = await resp.Content.ReadAsStreamAsync(ct);
-        return await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+        var text = await resp.Content.ReadAsStringAsync(ct);
+        return JsonDocument.Parse(string.IsNullOrWhiteSpace(text) ? "{}" : text); // 204 No Content (assign) has no body
     }
 
     /// <summary>Jira 400 bodies: {"errorMessages":[...],"errors":{"field":"message"}}.</summary>

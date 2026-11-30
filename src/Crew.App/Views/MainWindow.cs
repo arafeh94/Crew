@@ -34,6 +34,7 @@ public sealed class MainWindow : Window
             e.Cancel = true;
             w.Hide();
         };
+        _actions.NewTaskFor = _quick.Prefill;
         Content = Layout();
         _host.Polled += OnPolled;
         Closed += (_, _) => _host.Polled -= OnPolled;

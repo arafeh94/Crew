@@ -4,6 +4,14 @@ namespace Crew.Core.State;
 
 public enum EventKind { Started, StatusChanged, Assigned, Unassigned, Notice }
 
+/// <summary>Something the lead did about an action card: posted a comment, or marked it done.</summary>
+public record ActionTaken(string Target, string Kind, string Note, string? Url, DateTimeOffset At)
+{
+    public const int ShowForDays = 7;
+
+    public static string TargetOf(string? issueKey, string person) => issueKey ?? "person:" + person;
+}
+
 /// <summary>
 /// One change to a team member's work. <see cref="EventKind.Notice"/> events have
 /// HistoryId "notice:{guid}", IssueKey "" and the text in Summary.

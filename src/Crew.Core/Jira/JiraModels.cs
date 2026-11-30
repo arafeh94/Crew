@@ -29,7 +29,7 @@ public record ChangeHistory(string Id, JiraUser? Author, DateTimeOffset Created,
 public interface IJiraClient
 {
     Task<JiraUser> MyselfAsync(CancellationToken ct);
-    Task<IReadOnlyList<JiraIssue>> SearchAsync(string jql, CancellationToken ct);
+    Task<IReadOnlyList<JiraIssue>> SearchAsync(string jql, CancellationToken ct, int max = int.MaxValue);
     Task<IReadOnlyList<ChangeHistory>> ChangelogAsync(string issueKey, CancellationToken ct);
     Task<IReadOnlyList<JiraUser>> AssignableUsersAsync(string projectKey, CancellationToken ct);
     Task<IReadOnlyList<IssueTypeInfo>> IssueTypesAsync(string projectKey, CancellationToken ct);
@@ -37,6 +37,8 @@ public interface IJiraClient
 
     /// <summary>Posts a comment whose body is an ADF document. Returns the comment's URL.</summary>
     Task<PostedComment> AddCommentAsync(string issueKey, object adfBody, CancellationToken ct);
+
+    Task AssignAsync(string issueKey, string accountId, CancellationToken ct);
 }
 
 public record PostedComment(string IssueKey, string Id, string Url);
@@ -52,6 +54,10 @@ public static class Jql
 {
     public static string Changes(IEnumerable<string> projects, int minutes) =>
         $"project in ({List(projects)}) AND updated >= -{minutes}m ORDER BY updated ASC";
+
+    /// <summary>Unassigned, not-started work: candidates to hand to someone with nothing in progress.</summary>
+    public static string Unassigned(IEnumerable<string> projects) =>
+        $"project in ({List(projects)}) AND assignee is EMPTY AND statusCategory = \"To Do\" ORDER BY priority DESC, updated DESC";
 
     public static string Board(IEnumerable<string> projects, IEnumerable<string> accountIds, IEnumerable<string> statuses) =>
         $"project in ({List(projects)}) AND assignee in ({List(accountIds)}) AND status in ({List(statuses)})";
