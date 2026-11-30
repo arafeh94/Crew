@@ -36,6 +36,14 @@ public sealed class MainWindow : Window
         };
         _actions.NewTaskFor = _quick.Prefill;
         Content = Tabs(Layout());
+        if (Content is FrameworkElement root) root.RequestedTheme = Theme.ElementTheme;
+        // Caption buttons (min/max/close) in the theme's colours.
+        var tb = AppWindow.TitleBar;
+        tb.ButtonBackgroundColor = Microsoft.UI.Colors.Transparent;
+        tb.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
+        tb.ButtonForegroundColor = Theme.Parse(Theme.Current.Text2);
+        tb.ButtonHoverBackgroundColor = Theme.Parse(Theme.Current.TabHover);
+        tb.ButtonHoverForegroundColor = Theme.Parse(Theme.Current.Text1);
         _host.Polled += OnPolled;
         Closed += (_, _) => _host.Polled -= OnPolled;
         Render();

@@ -14,7 +14,7 @@ public sealed class ActionsPanel
 {
     private readonly AppHost _host = AppHost.Instance;
     private readonly StackPanel _cards = new() { Spacing = 8 };
-    private readonly Button _generate = CrewButton("\uE82F", "Suggest");
+    private readonly Button _generate = IconButton("\uE82F", "Suggest actions");
     private readonly ProgressRing _busy = new() { IsActive = false, Width = 20, Height = 20 };
     private readonly TextBlock _hint = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
 

@@ -37,6 +37,7 @@ public partial class App : Application
     private void Launch()
     {
         _ui = DispatcherQueue.GetForCurrentThread();
+        Theme.Apply(AppHost.Instance.Settings.Theme);
         Toasts.Register();
         lock (_pending) { foreach (var p in _pending) _ui.TryEnqueue(() => p()); _pending.Clear(); }
 
@@ -99,6 +100,17 @@ public partial class App : Application
     {
         ShowMain();
         _main!.OpenIssueTab(issueKey);
+    }
+
+    /// <summary>Applies a new theme by rebuilding the main window (colours are read when views are built).</summary>
+    public static void ApplyTheme(string name)
+    {
+        Theme.Apply(name);
+        if (_main is null) return;
+        var old = _main;
+        _main = new MainWindow();
+        _main.BringToFront();
+        old.CloseForQuit();
     }
 
     /// <summary>Shows the main window with Settings open in a tab.</summary>

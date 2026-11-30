@@ -27,6 +27,9 @@ public class CrewSettings
     public bool ApiEnabled { get; set; } = true;
     public int ApiPort { get; set; } = 4792;
 
+    /// <summary>Colour theme: System, Slate, Midnight, Graphite, Light or Paper.</summary>
+    public string Theme { get; set; } = "System";
+
     public int EffectivePollSeconds => Math.Max(30, PollSeconds);
 
     public string IssueUrl(string key) => $"{JiraBaseUrl.TrimEnd('/')}/browse/{key}";

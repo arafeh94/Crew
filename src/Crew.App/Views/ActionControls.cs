@@ -37,19 +37,7 @@ public static class ActionControls
         }
         var busy = new ProgressRing { IsActive = false, Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
 
-        var button = new Button
-        {
-            Content = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 6,
-                Children = { new FontIcon { Glyph = glyph, FontSize = 12 }, new TextBlock { Text = verb, FontSize = 13 } },
-            },
-            Padding = new Thickness(12, 4, 14, 5),
-            MinHeight = 0,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        if (primary) Primary(button);
+        var button = CrewButton(glyph, verb, primary);
 
         async Task Run(Func<Task<string>> work)
         {
@@ -266,6 +254,10 @@ public static class ActionControls
     {
         Setters =
         {
+            new Setter(Control.BackgroundProperty, Brush("CardBackgroundFillColorDefaultBrush")),
+            new Setter(Control.BorderBrushProperty, Brush("CrewDivider")),
+            new Setter(Control.BorderThicknessProperty, new Thickness(1)),
+            new Setter(Control.CornerRadiusProperty, new CornerRadius(10)),
             new Setter(FrameworkElement.MaxWidthProperty, 640.0),
             new Setter(Control.PaddingProperty, new Thickness(20, 18, 20, 18)),
             new Setter(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled),

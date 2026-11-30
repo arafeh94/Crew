@@ -52,62 +52,109 @@ internal static partial class WindowHelpers
         return t;
     }
 
-    private static readonly Windows.UI.Color Blue = Windows.UI.Color.FromArgb(255, 0x3B, 0x82, 0xF6);
-    private static readonly Windows.UI.Color BlueHover = Windows.UI.Color.FromArgb(255, 0x5B, 0x97, 0xF8);
-    private static readonly Windows.UI.Color BluePressed = Windows.UI.Color.FromArgb(255, 0x2F, 0x6F, 0xD8);
+    // Button styles follow the current theme (Services.Theme). Set on each button (lightweight styling).
 
-    /// <summary>
-    /// Crew's primary button: solid blue, white text, in every state. Set on the button itself
-    /// (lightweight styling), because the system accent can be a washed-out grey-blue.
-    /// </summary>
-    public static T Primary<T>(T b) where T : Button
+    private static SolidColorBrush Hex(string hex, byte alpha = 255)
     {
-        var white = new SolidColorBrush(Colors.White);
-        b.Resources["ButtonBackground"] = new SolidColorBrush(Blue);
-        b.Resources["ButtonBackgroundPointerOver"] = new SolidColorBrush(BlueHover);
-        b.Resources["ButtonBackgroundPressed"] = new SolidColorBrush(BluePressed);
-        b.Resources["ButtonBackgroundDisabled"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x2A, 0x33, 0x45));
-        b.Resources["ButtonForeground"] = white;
-        b.Resources["ButtonForegroundPointerOver"] = white;
-        b.Resources["ButtonForegroundPressed"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xE6, 0xEE, 0xFF));
-        b.Resources["ButtonForegroundDisabled"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x7F, 0x8A, 0x9E));
-        b.Resources["ButtonBorderBrush"] = new SolidColorBrush(Blue);
-        b.Resources["ButtonBorderBrushPointerOver"] = new SolidColorBrush(BlueHover);
-        b.Resources["ButtonBorderBrushPressed"] = new SolidColorBrush(BluePressed);
-        b.Background = new SolidColorBrush(Blue);
-        b.Foreground = white;
-        b.BorderBrush = new SolidColorBrush(Blue);
+        var c = Crew.App.Services.Theme.Parse(hex);
+        return new SolidColorBrush(Windows.UI.Color.FromArgb(alpha, c.R, c.G, c.B));
+    }
+
+    private static void Paint(Button b, SolidColorBrush bg, SolidColorBrush bgHover, SolidColorBrush bgPressed,
+        SolidColorBrush fg, SolidColorBrush fgHover, SolidColorBrush border, SolidColorBrush borderHover)
+    {
+        var p = Crew.App.Services.Theme.Current;
+        b.Resources["ButtonBackground"] = bg;
+        b.Resources["ButtonBackgroundPointerOver"] = bgHover;
+        b.Resources["ButtonBackgroundPressed"] = bgPressed;
+        b.Resources["ButtonBackgroundDisabled"] = bg;
+        b.Resources["ButtonForeground"] = fg;
+        b.Resources["ButtonForegroundPointerOver"] = fgHover;
+        b.Resources["ButtonForegroundPressed"] = fg;
+        b.Resources["ButtonForegroundDisabled"] = Hex(p.Text3);
+        b.Resources["ButtonBorderBrush"] = border;
+        b.Resources["ButtonBorderBrushPointerOver"] = borderHover;
+        b.Resources["ButtonBorderBrushPressed"] = borderHover;
+        b.Resources["ButtonBorderBrushDisabled"] = border;
+        b.Background = bg;
+        b.Foreground = fg;
+        b.BorderBrush = border;
+    }
+
+    /// <summary>Material UI button variants.</summary>
+    public enum ButtonKind { Contained, Outlined, Text }
+
+    /// <summary>MUI "contained": filled accent, white label. Use for the one main action in a box.</summary>
+    public static T Primary<T>(T b) where T : Button => Style(b, ButtonKind.Contained);
+
+    public static T Style<T>(T b, ButtonKind kind) where T : Button
+    {
+        var p = Crew.App.Services.Theme.Current;
+        var clear = new SolidColorBrush(Colors.Transparent);
+        switch (kind)
+        {
+            case ButtonKind.Contained:
+                var white = new SolidColorBrush(Colors.White);
+                Paint(b, Hex(p.Accent), Hex(p.AccentHover), Hex(p.AccentPressed), white, white, Hex(p.Accent), Hex(p.AccentHover));
+                b.Resources["ButtonBackgroundDisabled"] = Hex(p.Accent, 0x40);
+                b.Resources["ButtonForegroundDisabled"] = new SolidColorBrush(Windows.UI.Color.FromArgb(0xA0, 255, 255, 255));
+                b.Translation = new System.Numerics.Vector3(0, 0, 8); // MUI elevation
+                b.Shadow = new ThemeShadow();
+                break;
+            case ButtonKind.Outlined:
+                Paint(b, clear, Hex(p.Accent, 0x14), Hex(p.Accent, 0x24), Hex(p.AccentText), Hex(p.AccentText), Hex(p.Accent, 0x80), Hex(p.Accent, 0xD0));
+                break;
+            default:
+                Paint(b, clear, Hex(p.Accent, 0x14), Hex(p.Accent, 0x24), Hex(p.AccentText), Hex(p.AccentText), clear, clear);
+                break;
+        }
+        b.CornerRadius = new CornerRadius(4);
         return b;
     }
 
-    /// <summary>A square icon-only button (name is for screen readers).</summary>
+    /// <summary>MUI icon button: round, no fill until hovered (name is for screen readers).</summary>
     public static Button IconButton(string glyph, string name)
     {
+        var p = Crew.App.Services.Theme.Current;
         var b = new Button
         {
             Content = new FontIcon { Glyph = glyph, FontSize = 16 },
-            Padding = new Thickness(9, 7, 9, 7),
+            Width = 38,
+            Height = 38,
+            Padding = new Thickness(0),
             MinWidth = 0,
             MinHeight = 0,
+            CornerRadius = new CornerRadius(19),
         };
+        var clear = new SolidColorBrush(Colors.Transparent);
+        Paint(b, clear, Hex(p.Text1, 0x14), Hex(p.Text1, 0x24), Hex(p.Text2), Hex(p.Text1), clear, clear);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, name);
-        return Primary(b);
+        return b;
     }
 
-    /// <summary>Crew's standard button: compact, blue, icon + short label.</summary>
-    public static Button CrewButton(string glyph, string label) => Primary(new Button
+    /// <summary>
+    /// Crew''s standard (MUI) button: icon + uppercase label. primary = contained; text = text-only; otherwise outlined.
+    /// </summary>
+    public static Button CrewButton(string glyph, string label, bool primary = false, bool text = false)
     {
-        Content = new StackPanel
+        var b = new Button
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 6,
-            Children = { new FontIcon { Glyph = glyph, FontSize = 12 }, new TextBlock { Text = label, FontSize = 13 } },
-        },
-        Padding = new Thickness(12, 4, 14, 5),
-        MinHeight = 0,
-        VerticalAlignment = VerticalAlignment.Center,
-    });
-
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                Children =
+                {
+                    new FontIcon { Glyph = glyph, FontSize = 13 },
+                    new TextBlock { Text = label.ToUpperInvariant(), FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, CharacterSpacing = 50 },
+                },
+            },
+            Padding = new Thickness(14, 6, 16, 6),
+            MinHeight = 0,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        return Style(b, primary ? ButtonKind.Contained : text ? ButtonKind.Text : ButtonKind.Outlined);
+    }
     public static Border Card(UIElement child) => new()
     {
         Background = Brush("CardBackgroundFillColorDefaultBrush"),

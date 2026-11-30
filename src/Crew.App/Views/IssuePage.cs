@@ -213,7 +213,7 @@ public sealed class IssuePage
         var slot = new ContentControl();
         row.Children.Add(slot);
         holder.Children.Add(row);
-        var placeholder = CrewButton("\uE8FB", label);
+        var placeholder = CrewButton("\uE8FB", label, primary: true);
         placeholder.IsEnabled = false;
         slot.Content = placeholder;
         pick.SelectionChanged += (_, _) =>

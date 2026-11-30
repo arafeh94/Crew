@@ -35,7 +35,7 @@ public sealed class SettingsPage
 
     // AI
     private readonly PasswordBox _relayKey = new() { Header = "Relay key (from: relay key add crew)" };
-    private readonly ComboBox _model = new() { Header = "Model for the team brief", MinWidth = 420 };
+    private readonly ComboBox _model = new() { Header = "Model for AI features", MinWidth = 420 };
     private readonly ToggleSwitch _fallback = new() { Header = "If the chosen model fails, fall back to Auto" };
     private readonly TextBlock _aiResult = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
     private readonly ToggleSwitch _daily = new() { Header = "Daily team brief" };
@@ -43,6 +43,7 @@ public sealed class SettingsPage
 
     // General
     private readonly ToggleSwitch _startup = new() { Header = "Start with Windows" };
+    private readonly ComboBox _theme = new() { Header = "Theme", MinWidth = 260 };
     private readonly ToggleSwitch _apiOn = new() { Header = "Local API for other programs on this PC (127.0.0.1, no key)" };
     private readonly NumberBox _apiPort = new() { Header = "Local API port", Minimum = 1024, Maximum = 65535, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline };
     private readonly TextBlock _apiStatus = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
@@ -79,9 +80,9 @@ public sealed class SettingsPage
         loadModels.Click += async (_, _) => await LoadModelsAsync();
         var testAi = CrewButton("\uE73E", "Test");
         testAi.Click += async (_, _) => await TestAiAsync();
-        var save = CrewButton("\uE74E", "Save");
+        var save = CrewButton("\uE74E", "Save", primary: true);
         save.Click += async (_, _) => await SaveAsync();
-        var cancel = CrewButton("\uE711", "Cancel");
+        var cancel = CrewButton("\uE711", "Cancel", text: true);
         cancel.Click += (_, _) => CloseRequested?.Invoke();
 
         var panel = new StackPanel { Spacing = 24, Padding = new Thickness(24, 16, 24, 24), HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -93,7 +94,7 @@ public sealed class SettingsPage
             _teamRows, _statuses, _staleDays));
         panel.Children.Add(Section("Alerts", _poll, _ownChanges));
         panel.Children.Add(Section("AI analysis", _relayKey, Row(_model, loadModels), _fallback, Row(testAi, _aiResult), _daily, _dailyAt));
-        panel.Children.Add(Section("General", _startup, _apiOn, _apiPort, _apiStatus));
+        panel.Children.Add(Section("General", _theme, _startup, _apiOn, _apiPort, _apiStatus));
 
         var footer = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Padding = new Thickness(24, 12, 24, 16), Children = { _saveResult, save, cancel } };
         _saveResult.VerticalAlignment = VerticalAlignment.Center;
@@ -123,10 +124,12 @@ public sealed class SettingsPage
 
     private static StackPanel Row(params UIElement[] children)
     {
+        // Next to a labelled field (e.g. a dropdown with a header), line buttons up with the field, not the label.
+        var labelled = children.Any(c => c is ComboBox { Header: not null });
         var p = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
         foreach (var c in children)
         {
-            if (c is FrameworkElement f && c is not ComboBox) f.VerticalAlignment = VerticalAlignment.Center;
+            if (c is FrameworkElement f && c is not ComboBox) f.VerticalAlignment = labelled ? VerticalAlignment.Bottom : VerticalAlignment.Center;
             p.Children.Add(c);
         }
         return p;
@@ -148,6 +151,19 @@ public sealed class SettingsPage
         _daily.IsOn = _s.DailyBrief;
         _dailyAt.Time = _s.DailyBriefAt.ToTimeSpan();
         _startup.IsOn = _s.StartWithWindows;
+        foreach (var name in Theme.Names)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+            var p = name == Theme.System ? null : Theme.All.First(x => x.Name == name);
+            if (p is not null)
+                foreach (var hex in new[] { p.Page, p.Card, p.Accent })
+                    row.Children.Add(new Border { Width = 14, Height = 14, CornerRadius = new CornerRadius(7), Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Theme.Parse(hex)), BorderBrush = Brush("CrewDivider"), BorderThickness = new Thickness(1) });
+            row.Children.Add(new TextBlock { Text = name == Theme.System ? "System (follows Windows)" : name });
+            var item = new ComboBoxItem { Content = row, Tag = name };
+            _theme.Items.Add(item);
+            if (string.Equals(name, _s.Theme, StringComparison.OrdinalIgnoreCase)) _theme.SelectedItem = item;
+        }
+        _theme.SelectedItem ??= _theme.Items[0];
         _apiOn.IsOn = _s.ApiEnabled;
         _apiPort.Value = _s.ApiPort;
         _apiStatus.Text = LocalApi.Status + " · see README → Local API";
@@ -318,6 +334,8 @@ public sealed class SettingsPage
         _s.DailyBrief = _daily.IsOn;
         _s.DailyBriefAt = TimeOnly.FromTimeSpan(_dailyAt.Time);
         _s.StartWithWindows = _startup.IsOn;
+        var oldTheme = _s.Theme;
+        _s.Theme = (_theme.SelectedItem as ComboBoxItem)?.Tag as string ?? Theme.System;
         _s.ApiEnabled = _apiOn.IsOn;
         _s.ApiPort = double.IsNaN(_apiPort.Value) ? Crew.Core.Api.ApiServer.DefaultPort : (int)_apiPort.Value;
 
@@ -336,6 +354,7 @@ public sealed class SettingsPage
         await ApplyStartupAsync(_s.StartWithWindows);
         _ = App.RefreshNowAsync();
         CloseRequested?.Invoke();
+        if (!string.Equals(oldTheme, _s.Theme, StringComparison.OrdinalIgnoreCase)) App.RunOnUi(() => App.ApplyTheme(_s.Theme));
     }
 
     private static async Task ApplyStartupAsync(bool on)

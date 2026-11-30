@@ -31,7 +31,7 @@ public sealed class QuickIssuePanel
     private readonly TextBox _summary = new() { Header = "Summary" };
     private readonly TextBox _description = new() { Header = "Description", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 110, MaxHeight = 260 };
     private readonly TextBlock _draftedBy = Text("", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
-    private readonly Button _create = CrewButton("\uE710", "Create");
+    private readonly Button _create = CrewButton("\uE710", "Create", primary: true);
     private List<MentionSuggestion> _suggestions = [];
     private IssueDraft? _draft;
 
@@ -58,7 +58,7 @@ public sealed class QuickIssuePanel
 
         foreach (var t in Handles.Types) _type.Items.Add(new ComboBoxItem { Content = Cap(t), Tag = t });
 
-        var cancel = CrewButton("\uE711", "Cancel");
+        var cancel = CrewButton("\uE711", "Cancel", text: true);
         cancel.Click += (_, _) => Reset(keepText: true);
         _create.Click += async (_, _) => await CreateAsync();
 
