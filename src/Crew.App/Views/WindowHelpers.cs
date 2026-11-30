@@ -115,19 +115,31 @@ internal static partial class WindowHelpers
         return b;
     }
 
-    /// <summary>Compact-overlay glyphs used by Windows' own "keep on top" buttons (Calculator, Media Player).</summary>
-    public const string EnterCompactGlyph = "\uEE49"; // MiniExpand2Mirrored
-    public const string ExitCompactGlyph = "\uEE47";  // MiniContract2
+    // Picture-in-picture icons (Fluent picture_in_picture enter/exit), drawn as vectors: an outlined window
+    // with a small filled window inside. Even-odd fill: outer edge, hole, then the small window filled again.
+    private const string PipFrame = "F0 M2,3 H18 A1.5,1.5 0 0 1 19.5,4.5 V15.5 A1.5,1.5 0 0 1 18,17 H2 A1.5,1.5 0 0 1 0.5,15.5 V4.5 A1.5,1.5 0 0 1 2,3 Z M2,4.5 V15.5 H18 V4.5 Z ";
+    public const string EnterCompactIcon = PipFrame + "M10,10 H16.5 V14 H10 Z";   // small window bottom-right
+    public const string ExitCompactIcon = PipFrame + "M3.5,6 H10 V10 H3.5 Z";     // small window top-left
+
+    /// <summary>A vector icon scaled to 16 px (caption-button size), coloured by the button's foreground.</summary>
+    private static Viewbox Vector(string data) => new()
+    {
+        Width = 16,
+        Height = 16,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center,
+        Child = new PathIcon { Data = (Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Geometry), data) },
+    };
 
     /// <summary>
     /// A title-bar caption button (like minimize/maximize/close): 46 wide, square, flat, same hover colours.
     /// </summary>
-    public static Button CaptionButton(string glyph, string name, double height = 32)
+    public static Button CaptionButton(string iconPath, string name, double height = 32)
     {
         var p = Crew.App.Services.Theme.Current;
         var b = new Button
         {
-            Content = new FontIcon { Glyph = glyph, FontSize = 10 },
+            Content = Vector(iconPath),
             Width = 46,
             Height = height,
             Padding = new Thickness(0),

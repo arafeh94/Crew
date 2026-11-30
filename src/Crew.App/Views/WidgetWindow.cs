@@ -51,7 +51,7 @@ public sealed partial class WidgetWindow : Window
 
     private UIElement Layout()
     {
-        var expand = CaptionButton(ExitCompactGlyph, "Back to the full window");
+        var expand = CaptionButton(ExitCompactIcon, "Back to the full window");
         expand.Click += (_, _) => App.ExitWidgetMode();
 
 

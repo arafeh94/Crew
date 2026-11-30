@@ -118,7 +118,7 @@ public sealed class MainWindow : Window
         return new Grid { Background = Brush("CrewPageBackground"), Children = { _tabs } };
     }
 
-    private readonly Button _widgetButton = CaptionButton(EnterCompactGlyph, "Widget mode (keep on top)");
+    private readonly Button _widgetButton = CaptionButton(EnterCompactIcon, "Widget mode (keep on top)");
     private Windows.Graphics.RectInt32 _passthrough;
 
     /// <summary>
