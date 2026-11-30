@@ -42,6 +42,9 @@ public sealed class SettingsWindow : Window
 
     // General
     private readonly ToggleSwitch _startup = new() { Header = "Start with Windows" };
+    private readonly ToggleSwitch _apiOn = new() { Header = "Local API for other programs on this PC (127.0.0.1, no key)" };
+    private readonly NumberBox _apiPort = new() { Header = "Local API port", Minimum = 1024, Maximum = 65535, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline };
+    private readonly TextBlock _apiStatus = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
 
     private readonly TextBlock _saveResult = Text("", "CaptionTextBlockStyle", "SystemFillColorCriticalBrush");
 
@@ -84,7 +87,7 @@ public sealed class SettingsWindow : Window
             _teamRows, _statuses, _staleDays));
         panel.Children.Add(Section("Alerts", _poll, _ownChanges));
         panel.Children.Add(Section("AI analysis", _relayKey, Row(_model, loadModels), _fallback, Row(testAi, _aiResult), _daily, _dailyAt));
-        panel.Children.Add(Section("General", _startup));
+        panel.Children.Add(Section("General", _startup, _apiOn, _apiPort, _apiStatus));
 
         var footer = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Padding = new Thickness(24, 12, 24, 16), Children = { _saveResult, save, cancel } };
         _saveResult.VerticalAlignment = VerticalAlignment.Center;
@@ -139,6 +142,9 @@ public sealed class SettingsWindow : Window
         _daily.IsOn = _s.DailyBrief;
         _dailyAt.Time = _s.DailyBriefAt.ToTimeSpan();
         _startup.IsOn = _s.StartWithWindows;
+        _apiOn.IsOn = _s.ApiEnabled;
+        _apiPort.Value = _s.ApiPort;
+        _apiStatus.Text = LocalApi.Status + " · see README → Local API";
         FillModels([], null);
     }
 
@@ -306,6 +312,8 @@ public sealed class SettingsWindow : Window
         _s.DailyBrief = _daily.IsOn;
         _s.DailyBriefAt = TimeOnly.FromTimeSpan(_dailyAt.Time);
         _s.StartWithWindows = _startup.IsOn;
+        _s.ApiEnabled = _apiOn.IsOn;
+        _s.ApiPort = double.IsNaN(_apiPort.Value) ? Crew.Core.Api.ApiServer.DefaultPort : (int)_apiPort.Value;
 
         if (!string.IsNullOrEmpty(_token.Password)) _host.Secrets.Set(SecretNames.Jira, _token.Password);
         if (!string.IsNullOrEmpty(_relayKey.Password)) _host.Secrets.Set(SecretNames.Relay, _relayKey.Password);

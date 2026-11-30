@@ -45,7 +45,10 @@ public partial class App : Application
         _tray = new Tray();
         host.Polled += r => RunOnUi(() => _tray?.Update(r));
         _loop = new PollLoop();
+        host.RefreshHook = _loop.TickAsync;
         _loop.Start();
+        LocalApi.Apply();
+        host.SettingsReloaded += LocalApi.Apply;
 
         if (!host.IsConfigured)
         {
@@ -107,6 +110,7 @@ public partial class App : Application
     public static void Quit()
     {
         _loop?.Stop();
+        LocalApi.Stop();
         _tray?.Dispose();
         _main?.CloseForQuit();
         _settings?.Close();

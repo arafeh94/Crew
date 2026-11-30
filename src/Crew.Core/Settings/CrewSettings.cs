@@ -23,6 +23,10 @@ public class CrewSettings
     public bool StartWithWindows { get; set; } = true;
     public string? MyAccountId { get; set; }
 
+    /// <summary>Local HTTP API on 127.0.0.1 for other programs on this PC.</summary>
+    public bool ApiEnabled { get; set; } = true;
+    public int ApiPort { get; set; } = 4792;
+
     public int EffectivePollSeconds => Math.Max(30, PollSeconds);
 
     public string IssueUrl(string key) => $"{JiraBaseUrl.TrimEnd('/')}/browse/{key}";

@@ -8,8 +8,20 @@ using Crew.Core.State;
 namespace Crew.App.Services;
 
 /// <summary>Owns Crew's services. One per process.</summary>
-public sealed class AppHost
+public sealed class AppHost : Crew.Core.Api.ICrewApiHost
 {
+    /// <summary>Set by the app to its poll loop, so API refreshes toast like the tray's Refresh now.</summary>
+    public Func<Task>? RefreshHook { get; set; }
+
+    public event Action? SettingsReloaded;
+
+    public async Task<PollResult?> RefreshAsync(CancellationToken ct)
+    {
+        if (RefreshHook is { } hook) await hook();
+        else await PollAsync(ct);
+        return Last;
+    }
+
     public static AppHost Instance { get; } = new();
 
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(30) };
@@ -51,6 +63,7 @@ public sealed class AppHost
         _relay = key is null ? new MissingKeyRelay() : new RelayClient(RelayClient.DefaultEndpoint, key);
         Briefs = new BriefService(_relay);
         if (old is IAsyncDisposable d) _ = d.DisposeAsync().AsTask();
+        SettingsReloaded?.Invoke();
     }
 
     public async Task<PollResult?> PollAsync(CancellationToken ct)
