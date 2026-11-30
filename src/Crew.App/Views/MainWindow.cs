@@ -107,7 +107,7 @@ public sealed class MainWindow : Window
         drag.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         // Widget mode sits in the title bar, just left of the minimize button.
         _widgetButton.Click += (_, _) => App.EnterWidgetMode();
-        _widgetButton.VerticalAlignment = VerticalAlignment.Center;
+        _widgetButton.VerticalAlignment = VerticalAlignment.Top;
         Grid.SetColumn(_widgetButton, 1);
         drag.Children.Add(_widgetButton);
         _widgetButton.LayoutUpdated += (_, _) => UpdateTitleBarButton();
@@ -118,7 +118,7 @@ public sealed class MainWindow : Window
         return new Grid { Background = Brush("CrewPageBackground"), Children = { _tabs } };
     }
 
-    private readonly Button _widgetButton = IconButton("\uE73F", "Widget mode");
+    private readonly Button _widgetButton = CaptionButton(EnterCompactGlyph, "Widget mode (keep on top)");
     private Windows.Graphics.RectInt32 _passthrough;
 
     /// <summary>
@@ -129,11 +129,14 @@ public sealed class MainWindow : Window
     {
         if (_widgetButton.XamlRoot is null || _widgetButton.ActualWidth == 0) return;
         var scale = _widgetButton.XamlRoot.RasterizationScale;
-        var right = AppWindow.TitleBar.RightInset / scale + 4;
-        if (Math.Abs(_widgetButton.Margin.Right - right) > 0.5)
+        // Flush against minimize, and exactly as tall as the caption buttons.
+        var right = AppWindow.TitleBar.RightInset / scale;
+        var height = AppWindow.TitleBar.Height / scale;
+        if (Math.Abs(_widgetButton.Margin.Right - right) > 0.5 || (height > 0 && Math.Abs(_widgetButton.Height - height) > 0.5))
         {
             _widgetButton.Margin = new Thickness(0, 0, right, 0);
-            return; // layout runs again with the new margin
+            if (height > 0) _widgetButton.Height = height;
+            return; // layout runs again with the new size
         }
         var b = _widgetButton.TransformToVisual(null).TransformBounds(new Windows.Foundation.Rect(0, 0, _widgetButton.ActualWidth, _widgetButton.ActualHeight));
         var rect = new Windows.Graphics.RectInt32((int)(b.X * scale), (int)(b.Y * scale), (int)(b.Width * scale), (int)(b.Height * scale));

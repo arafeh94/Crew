@@ -51,13 +51,11 @@ public sealed partial class WidgetWindow : Window
 
     private UIElement Layout()
     {
-        var expand = IconButton("", "Back to the full window");
+        var expand = CaptionButton(ExitCompactGlyph, "Back to the full window");
         expand.Click += (_, _) => App.ExitWidgetMode();
-        expand.Width = 28;
-        expand.Height = 28;
-        ((FontIcon)expand.Content).FontSize = 12;
 
-        var strip = new Grid { Padding = new Thickness(12, 2, 4, 2), ColumnSpacing = 8, Background = Brush("CrewStripBackground") };
+
+        var strip = new Grid { Padding = new Thickness(12, 0, 0, 0), ColumnSpacing = 8, Background = Brush("CrewStripBackground") };
         strip.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         strip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         strip.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });

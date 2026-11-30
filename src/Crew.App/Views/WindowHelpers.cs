@@ -115,6 +115,34 @@ internal static partial class WindowHelpers
         return b;
     }
 
+    /// <summary>Compact-overlay glyphs used by Windows' own "keep on top" buttons (Calculator, Media Player).</summary>
+    public const string EnterCompactGlyph = "\uEE49"; // MiniExpand2Mirrored
+    public const string ExitCompactGlyph = "\uEE47";  // MiniContract2
+
+    /// <summary>
+    /// A title-bar caption button (like minimize/maximize/close): 46 wide, square, flat, same hover colours.
+    /// </summary>
+    public static Button CaptionButton(string glyph, string name, double height = 32)
+    {
+        var p = Crew.App.Services.Theme.Current;
+        var b = new Button
+        {
+            Content = new FontIcon { Glyph = glyph, FontSize = 10 },
+            Width = 46,
+            Height = height,
+            Padding = new Thickness(0),
+            MinWidth = 0,
+            MinHeight = 0,
+            CornerRadius = new CornerRadius(0),
+            BorderThickness = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Top,
+        };
+        var clear = new SolidColorBrush(Colors.Transparent);
+        Paint(b, clear, Hex(p.TabHover), Hex(p.Card), Hex(p.Text2), Hex(p.Text1), clear, clear);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, name);
+        return b;
+    }
+
     /// <summary>MUI icon button: round, no fill until hovered (name is for screen readers).</summary>
     public static Button IconButton(string glyph, string name)
     {
