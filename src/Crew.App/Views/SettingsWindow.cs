@@ -1,0 +1,332 @@
+using Crew.App.Services;
+using Crew.Core.Ai;
+using Crew.Core.Jira;
+using Crew.Core.Settings;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Windows.ApplicationModel;
+using static Crew.App.Views.WindowHelpers;
+
+namespace Crew.App.Views;
+
+public sealed class SettingsWindow : Window
+{
+    private const string StoredSecret = "Stored — leave empty to keep";
+    private readonly AppHost _host = AppHost.Instance;
+    private readonly CrewSettings _s;
+
+    // Jira
+    private readonly TextBox _baseUrl = new() { Header = "Jira site" };
+    private readonly TextBox _email = new() { Header = "Jira email" };
+    private readonly PasswordBox _token = new() { Header = "Jira API token" };
+    private readonly TextBox _projects = new() { Header = "Project keys (comma separated)" };
+    private readonly TextBlock _jiraResult = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+
+    // Team
+    private readonly StackPanel _teamRows = new() { Spacing = 4 };
+    private readonly TextBox _statuses = new() { Header = "\"In progress\" status names (comma separated)" };
+    private readonly NumberBox _staleDays = new() { Header = "Stale after (days without update)", Minimum = 1, Maximum = 60, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline };
+    private readonly TextBlock _teamResult = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+
+    // Alerts
+    private readonly NumberBox _poll = new() { Header = "Poll every (seconds, min 30)", Minimum = 30, Maximum = 3600, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline };
+    private readonly ToggleSwitch _ownChanges = new() { Header = "Alert me about my own changes" };
+
+    // AI
+    private readonly PasswordBox _relayKey = new() { Header = "Relay key (from: relay key add crew)" };
+    private readonly ComboBox _model = new() { Header = "Model for the team brief", MinWidth = 420 };
+    private readonly ToggleSwitch _fallback = new() { Header = "If the chosen model fails, fall back to Auto" };
+    private readonly TextBlock _aiResult = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+    private readonly ToggleSwitch _daily = new() { Header = "Daily team brief" };
+    private readonly TimePicker _dailyAt = new() { Header = "Daily brief at", ClockIdentifier = "24HourClock", MinuteIncrement = 5 };
+
+    // General
+    private readonly ToggleSwitch _startup = new() { Header = "Start with Windows" };
+
+    private readonly TextBlock _saveResult = Text("", "CaptionTextBlockStyle", "SystemFillColorCriticalBrush");
+
+    private sealed record TeamRow(string AccountId, string JiraName, CheckBox Check, TextBox Name);
+    private readonly List<TeamRow> _team = [];
+
+    public SettingsWindow()
+    {
+        Setup(this, "Crew settings", 760, 860);
+        _s = _host.SettingsStore.Load();
+        Content = Layout();
+        LoadValues();
+        _ = LoadModelsAsync();
+        _ = LoadStartupAsync();
+    }
+
+    public void BringToFront() => WindowHelpers.BringToFront(this);
+
+    private UIElement Layout()
+    {
+        var testJira = new Button { Content = "Test connection" };
+        testJira.Click += async (_, _) => await TestJiraAsync();
+        var loadTeam = new Button { Content = "Load team from Jira" };
+        loadTeam.Click += async (_, _) => await LoadTeamAsync();
+        var loadModels = new Button { Content = "Reload models" };
+        loadModels.Click += async (_, _) => await LoadModelsAsync();
+        var testAi = new Button { Content = "Test" };
+        testAi.Click += async (_, _) => await TestAiAsync();
+        var save = new Button { Content = "Save", Style = Style("AccentButtonStyle") };
+        save.Click += async (_, _) => await SaveAsync();
+        var cancel = new Button { Content = "Cancel" };
+        cancel.Click += (_, _) => Close();
+
+        var panel = new StackPanel { Spacing = 24, Padding = new Thickness(24), MaxWidth = 720 };
+        panel.Children.Add(Text("Settings", "TitleTextBlockStyle"));
+        panel.Children.Add(Section("Jira", _baseUrl, _email, _token, _projects, Row(testJira, _jiraResult)));
+        panel.Children.Add(Section("Team",
+            Row(loadTeam, _teamResult),
+            Text("Tick the people to watch. You can shorten their names; toasts use these names.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
+            _teamRows, _statuses, _staleDays));
+        panel.Children.Add(Section("Alerts", _poll, _ownChanges));
+        panel.Children.Add(Section("AI analysis", _relayKey, Row(_model, loadModels), _fallback, Row(testAi, _aiResult), _daily, _dailyAt));
+        panel.Children.Add(Section("General", _startup));
+
+        var footer = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Padding = new Thickness(24, 12, 24, 16), Children = { _saveResult, save, cancel } };
+        _saveResult.VerticalAlignment = VerticalAlignment.Center;
+
+        var root = new Grid();
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var scroll = new ScrollViewer { Content = panel };
+        Grid.SetRow(footer, 1);
+        root.Children.Add(scroll);
+        root.Children.Add(footer);
+        return root;
+    }
+
+    private static UIElement Section(string title, params UIElement[] children)
+    {
+        var p = new StackPanel { Spacing = 12 };
+        p.Children.Add(Text(title, "SubtitleTextBlockStyle"));
+        foreach (var c in children) p.Children.Add(c);
+        return Card(p);
+    }
+
+    private static StackPanel Row(params UIElement[] children)
+    {
+        var p = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+        foreach (var c in children)
+        {
+            if (c is FrameworkElement f && c is not ComboBox) f.VerticalAlignment = VerticalAlignment.Center;
+            p.Children.Add(c);
+        }
+        return p;
+    }
+
+    private void LoadValues()
+    {
+        _baseUrl.Text = _s.JiraBaseUrl;
+        _email.Text = _s.JiraEmail;
+        if (_host.Secrets.Get(SecretNames.Jira) != null) _token.PlaceholderText = StoredSecret;
+        _projects.Text = string.Join(", ", _s.ProjectKeys);
+        foreach (var m in _s.Team) AddTeamRow(m.AccountId, m.DisplayName, m.DisplayName, true);
+        _statuses.Text = string.Join(", ", _s.InProgressStatuses);
+        _staleDays.Value = _s.StaleDays;
+        _poll.Value = _s.EffectivePollSeconds;
+        _ownChanges.IsOn = _s.AlertOnMyChanges;
+        if (_host.Secrets.Get(SecretNames.Relay) != null) _relayKey.PlaceholderText = StoredSecret;
+        _fallback.IsOn = _s.AiFallbackToAuto;
+        _daily.IsOn = _s.DailyBrief;
+        _dailyAt.Time = _s.DailyBriefAt.ToTimeSpan();
+        _startup.IsOn = _s.StartWithWindows;
+        FillModels([], null);
+    }
+
+    private void AddTeamRow(string accountId, string jiraName, string displayName, bool isChecked)
+    {
+        var check = new CheckBox { IsChecked = isChecked, MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
+        var name = new TextBox { Text = displayName, Width = 220 };
+        var jira = Text(jiraName == displayName ? "" : jiraName, "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
+        jira.VerticalAlignment = VerticalAlignment.Center;
+        _teamRows.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { check, name, jira } });
+        _team.Add(new TeamRow(accountId, jiraName, check, name));
+    }
+
+    private string? EnteredToken() => string.IsNullOrEmpty(_token.Password) ? _host.Secrets.Get(SecretNames.Jira) : _token.Password;
+    private string? EnteredRelayKey() => string.IsNullOrEmpty(_relayKey.Password) ? _host.Secrets.Get(SecretNames.Relay) : _relayKey.Password;
+    private static List<string> SplitList(string s) => s.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+    private JiraClient? EnteredJira(TextBlock result)
+    {
+        var token = EnteredToken();
+        if (string.IsNullOrWhiteSpace(_email.Text) || string.IsNullOrEmpty(token) || !Uri.TryCreate(_baseUrl.Text.Trim(), UriKind.Absolute, out _))
+        {
+            result.Text = "Fill in the Jira site, email and API token first.";
+            return null;
+        }
+        return new JiraClient(new HttpClient { Timeout = TimeSpan.FromSeconds(20) }, _baseUrl.Text.Trim(), _email.Text.Trim(), token);
+    }
+
+    private async Task TestJiraAsync()
+    {
+        if (EnteredJira(_jiraResult) is not { } jira) return;
+        _jiraResult.Text = "Connecting…";
+        try
+        {
+            var me = await jira.MyselfAsync(CancellationToken.None);
+            _s.MyAccountId = me.AccountId;
+            _jiraResult.Text = $"Connected as {me.DisplayName}";
+        }
+        catch (Exception ex) { _jiraResult.Text = ex is JiraException je ? je.Message : "Can't reach Jira: " + ex.Message; }
+    }
+
+    private async Task LoadTeamAsync()
+    {
+        if (EnteredJira(_teamResult) is not { } jira) return;
+        _teamResult.Text = "Loading…";
+        try
+        {
+            var users = new Dictionary<string, JiraUser>();
+            foreach (var p in SplitList(_projects.Text))
+                foreach (var u in await jira.AssignableUsersAsync(p, CancellationToken.None))
+                    users.TryAdd(u.AccountId, u);
+            var known = _team.Select(t => t.AccountId).ToHashSet();
+            foreach (var u in users.Values.OrderBy(u => u.DisplayName, StringComparer.CurrentCultureIgnoreCase))
+                if (!known.Contains(u.AccountId)) AddTeamRow(u.AccountId, u.DisplayName, u.DisplayName, false);
+            _teamResult.Text = $"{users.Count} people can be assigned in {string.Join(", ", SplitList(_projects.Text))}";
+        }
+        catch (Exception ex) { _teamResult.Text = ex is JiraException je ? je.Message : "Can't reach Jira: " + ex.Message; }
+    }
+
+    private async Task LoadModelsAsync()
+    {
+        var key = EnteredRelayKey();
+        if (string.IsNullOrEmpty(key)) { _aiResult.Text = "Enter the Relay key to list models."; return; }
+        _aiResult.Text = "Loading models…";
+        try
+        {
+            await using var relay = new RelayClient(RelayClient.DefaultEndpoint, key);
+            var list = await relay.ModelsAsync(CancellationToken.None);
+            var selected = (_model.SelectedItem as ComboBoxItem)?.Tag as ModelChoice;
+            FillModels(ModelCatalog.Build(list, _s.LocalProviders), selected);
+            _aiResult.Text = "";
+        }
+        catch (Exception ex) { _aiResult.Text = ex is HttpRequestException ? RelayClient.NotRunning : ex.Message; }
+    }
+
+    private void FillModels(IReadOnlyList<ModelChoice> choices, ModelChoice? keep)
+    {
+        _model.Items.Clear();
+        if (choices.Count == 0) choices = [new ModelChoice(ModelCatalog.AutoLabel, null, null, true, false, "")];
+        var wantProvider = keep?.Provider ?? _s.AiProvider;
+        var wantModel = keep?.Model ?? _s.AiModel;
+        ComboBoxItem? select = null;
+        foreach (var c in choices)
+        {
+            var item = new ComboBoxItem { Content = Label(c), Tag = c, IsEnabled = c.Selectable };
+            _model.Items.Add(item);
+            if (c.Provider == wantProvider && c.Model == wantModel) select = item;
+        }
+        if (select is null && wantProvider != null)
+        {
+            // Pinned model not listed right now (Relay offline): keep it selectable.
+            var pinned = new ModelChoice($"{wantProvider} / {wantModel}", wantProvider, wantModel, true, true, wantProvider);
+            select = new ComboBoxItem { Content = pinned.Label + " · not listed", Tag = pinned };
+            _model.Items.Add(select);
+        }
+        _model.SelectedItem = select ?? _model.Items[0];
+    }
+
+    private string Label(ModelChoice c)
+    {
+        if (c.IsAuto) return c.Label;
+        var kind = !c.Selectable ? "paid" : _s.LocalProviders.Contains(c.Provider!, StringComparer.OrdinalIgnoreCase) ? "local" : "free";
+        return $"{c.Provider} / {c.Model} · {kind}{(c.Offline ? " · offline" : "")}";
+    }
+
+    private CrewSettings AiSettingsFromForm()
+    {
+        var choice = (_model.SelectedItem as ComboBoxItem)?.Tag as ModelChoice;
+        return new CrewSettings
+        {
+            AiProvider = choice?.Provider,
+            AiModel = choice?.Model,
+            AiFallbackToAuto = _fallback.IsOn,
+            LocalProviders = _s.LocalProviders,
+        };
+    }
+
+    private async Task TestAiAsync()
+    {
+        var key = EnteredRelayKey();
+        if (string.IsNullOrEmpty(key)) { _aiResult.Text = "Enter the Relay key first."; return; }
+        _aiResult.Text = "Asking…";
+        await using var relay = new RelayClient(RelayClient.DefaultEndpoint, key);
+        var r = await new BriefService(relay).TestAsync(AiSettingsFromForm(), CancellationToken.None);
+        _aiResult.Text = r.Error is null
+            ? $"{(r.Answer ?? "").Trim().TrimEnd('.').ToLowerInvariant()} · {r.Provider}/{r.Model} · {r.DurationMs / 1000.0:0.#}s"
+            : r.Error;
+    }
+
+    private async Task LoadStartupAsync()
+    {
+        try
+        {
+            var task = await StartupTask.GetAsync("CrewStartup");
+            _startup.IsOn = task.State is StartupTaskState.Enabled or StartupTaskState.EnabledByPolicy;
+            if (task.State is StartupTaskState.DisabledByUser or StartupTaskState.DisabledByPolicy)
+                _startup.Header = "Start with Windows (turned off in Task Manager → Startup apps)";
+        }
+        catch (Exception) { _startup.IsEnabled = false; } // not packaged
+    }
+
+    private async Task SaveAsync()
+    {
+        _saveResult.Text = "";
+        if (!Uri.TryCreate(_baseUrl.Text.Trim(), UriKind.Absolute, out _)) { _saveResult.Text = "The Jira site must be a URL."; return; }
+        var projects = SplitList(_projects.Text);
+        var statuses = SplitList(_statuses.Text);
+        if (projects.Count == 0) { _saveResult.Text = "Add at least one project key."; return; }
+        if (statuses.Count == 0) { _saveResult.Text = "Add at least one \"in progress\" status."; return; }
+
+        var ai = AiSettingsFromForm();
+        _s.JiraBaseUrl = _baseUrl.Text.Trim().TrimEnd('/');
+        _s.JiraEmail = _email.Text.Trim();
+        _s.ProjectKeys = projects.Select(p => p.ToUpperInvariant()).ToList();
+        _s.Team = _team.Where(t => t.Check.IsChecked == true)
+            .Select(t => new TeamMember(t.AccountId, string.IsNullOrWhiteSpace(t.Name.Text) ? t.JiraName : t.Name.Text.Trim()))
+            .ToList();
+        _s.InProgressStatuses = statuses;
+        _s.StaleDays = double.IsNaN(_staleDays.Value) ? 3 : (int)_staleDays.Value;
+        _s.PollSeconds = double.IsNaN(_poll.Value) ? 60 : Math.Max(30, (int)_poll.Value);
+        _s.AlertOnMyChanges = _ownChanges.IsOn;
+        _s.AiProvider = ai.AiProvider;
+        _s.AiModel = ai.AiModel;
+        _s.AiFallbackToAuto = _fallback.IsOn;
+        _s.DailyBrief = _daily.IsOn;
+        _s.DailyBriefAt = TimeOnly.FromTimeSpan(_dailyAt.Time);
+        _s.StartWithWindows = _startup.IsOn;
+
+        if (!string.IsNullOrEmpty(_token.Password)) _host.Secrets.Set(SecretNames.Jira, _token.Password);
+        if (!string.IsNullOrEmpty(_relayKey.Password)) _host.Secrets.Set(SecretNames.Relay, _relayKey.Password);
+
+        if (_s.MyAccountId is null && EnteredJira(_saveResult) is { } jira)
+        {
+            try { _s.MyAccountId = (await jira.MyselfAsync(CancellationToken.None)).AccountId; }
+            catch (Exception) { /* Test connection reports this; saving still works */ }
+            _saveResult.Text = "";
+        }
+
+        _host.SettingsStore.Save(_s);
+        _host.ReloadSettings();
+        await ApplyStartupAsync(_s.StartWithWindows);
+        _ = App.RefreshNowAsync();
+        Close();
+    }
+
+    private static async Task ApplyStartupAsync(bool on)
+    {
+        try
+        {
+            var task = await StartupTask.GetAsync("CrewStartup");
+            if (on && task.State == StartupTaskState.Disabled) await task.RequestEnableAsync();
+            else if (!on && task.State == StartupTaskState.Enabled) task.Disable();
+        }
+        catch (Exception) { /* not packaged */ }
+    }
+}

@@ -1,0 +1,94 @@
+using System.Text.Json;
+using Crew.Core.Ai;
+using Crew.Core.Jira;
+using Crew.Core.Polling;
+using Crew.Core.Settings;
+using Crew.Core.State;
+
+namespace Crew.App.Services;
+
+/// <summary>Owns Crew's services. One per process.</summary>
+public sealed class AppHost
+{
+    public static AppHost Instance { get; } = new();
+
+    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(30) };
+    private IRelay _relay = new MissingKeyRelay();
+
+    private AppHost()
+    {
+        SettingsStore = new SettingsStore(Paths.Settings);
+        Settings = SettingsStore.Load();
+        State = StateStore.OpenFile(Paths.Db);
+        Secrets = new VaultSecretStore();
+        ReloadSettings();
+    }
+
+    public SettingsStore SettingsStore { get; }
+    public CrewSettings Settings { get; private set; }
+    public StateStore State { get; }
+    public ISecretStore Secrets { get; }
+    public IJiraClient Jira { get; private set; } = null!;
+    public Poller Poller { get; private set; } = null!;
+    public IRelay Relay => _relay;
+    public BriefService Briefs { get; private set; } = null!;
+    public PollResult? Last { get; private set; }
+
+    /// <summary>Raised on a background thread after every poll.</summary>
+    public event Action<PollResult>? Polled;
+
+    public bool IsConfigured =>
+        !string.IsNullOrWhiteSpace(Settings.JiraEmail) && Secrets.Get(SecretNames.Jira) is not null;
+
+    public void ReloadSettings()
+    {
+        Settings = SettingsStore.Load();
+        Jira = new JiraClient(_http, Settings.JiraBaseUrl, Settings.JiraEmail, Secrets.Get(SecretNames.Jira) ?? "");
+        Poller = new Poller(Jira, State, () => Settings, TimeProvider.System);
+
+        var old = _relay;
+        var key = Secrets.Get(SecretNames.Relay);
+        _relay = key is null ? new MissingKeyRelay() : new RelayClient(RelayClient.DefaultEndpoint, key);
+        Briefs = new BriefService(_relay);
+        if (old is IAsyncDisposable d) _ = d.DisposeAsync().AsTask();
+    }
+
+    public async Task<PollResult?> PollAsync(CancellationToken ct)
+    {
+        if (!IsConfigured) return null;
+        var r = await Poller.PollAsync(ct);
+        Last = r;
+        Polled?.Invoke(r);
+        return r;
+    }
+
+    public async Task<BriefOutcome> GenerateBriefAsync(CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var outcome = await Briefs.GenerateAsync(State.LoadBoard(), State.RecentEvents(StateStore.FeedLimit, now.AddHours(-24)), Settings, now, ct);
+        if (outcome.Brief is { } b)
+            State.SaveBrief(JsonSerializer.Serialize(b, BriefService.Json), outcome.Provider ?? "?", outcome.Model ?? "?", now);
+        BriefChanged?.Invoke(outcome);
+        return outcome;
+    }
+
+    public event Action<BriefOutcome>? BriefChanged;
+
+    public (TeamBrief Brief, string Provider, string Model, DateTimeOffset At)? LastBrief()
+    {
+        if (State.LoadBrief() is not { } b) return null;
+        try
+        {
+            var brief = JsonSerializer.Deserialize<TeamBrief>(b.Json, BriefService.Json);
+            return brief is null ? null : (brief, b.Provider, b.Model, b.At);
+        }
+        catch (JsonException) { return null; }
+    }
+
+    private sealed class MissingKeyRelay : IRelay
+    {
+        private const string Error = "Relay key not set — open Settings → AI analysis";
+        public Task<IReadOnlyList<RelayProviderModels>> ModelsAsync(CancellationToken ct) => throw new InvalidOperationException(Error);
+        public Task<AskResult> AskAsync(AskRequest r, CancellationToken ct) => Task.FromResult(new AskResult(null, null, null, null, Error, 0));
+    }
+}

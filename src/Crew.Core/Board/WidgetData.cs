@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using Crew.Core.Changes;
 using Crew.Core.State;
 
@@ -22,6 +22,7 @@ public static class WidgetData
                 summary = first is null ? "Nothing in progress" : Truncate(first.Summary),
                 stale = r.Tasks.Any(t => t.Stale),
                 more = r.Tasks.Count > 1 ? $"+{r.Tasks.Count - 1}" : "",
+                line = first is null ? "Nothing in progress" : $"{first.Key}  {Truncate(first.Summary)}",
             };
         }).ToList();
 

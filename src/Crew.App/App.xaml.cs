@@ -1,0 +1,108 @@
+﻿using Crew.App.Services;
+using Crew.App.Views;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
+using Microsoft.Windows.AppLifecycle;
+using Microsoft.Windows.AppNotifications;
+
+namespace Crew.App;
+
+public partial class App : Application
+{
+    private static DispatcherQueue? _ui;
+    private static MainWindow? _main;
+    private static SettingsWindow? _settings;
+    private static Tray? _tray;
+    private static PollLoop? _loop;
+
+    public App()
+    {
+        InitializeComponent();
+        // Lives in the tray: closing every window must not end the process.
+        DispatcherShutdownMode = DispatcherShutdownMode.OnExplicitShutdown;
+        UnhandledException += (_, e) =>
+        {
+            System.Diagnostics.Debug.WriteLine("unhandled: " + e.Exception);
+            e.Handled = true;
+        };
+    }
+
+    protected override void OnLaunched(LaunchActivatedEventArgs args)
+    {
+        _ui = DispatcherQueue.GetForCurrentThread();
+        Toasts.Register();
+        lock (_pending) { foreach (var p in _pending) _ui.TryEnqueue(() => p()); _pending.Clear(); }
+
+        var host = AppHost.Instance;
+        _tray = new Tray();
+        host.Polled += r => RunOnUi(() => _tray?.Update(r));
+        _loop = new PollLoop();
+        _loop.Start();
+
+        if (!host.IsConfigured)
+        {
+            ShowSettings();
+            return;
+        }
+        HandleActivation(AppInstance.GetCurrent().GetActivatedEventArgs(), firstStart: true);
+    }
+
+    /// <summary>Launch, toast click, or a second instance redirected to this one.</summary>
+    public static void HandleActivation(AppActivationArguments a, bool firstStart = false)
+    {
+        switch (a.Kind)
+        {
+            case ExtendedActivationKind.AppNotification:
+                Toasts.Handle(((AppNotificationActivatedEventArgs)a.Data).Arguments);
+                break;
+            case ExtendedActivationKind.StartupTask:
+                break; // start to tray
+            default:
+                if (firstStart && Environment.GetCommandLineArgs().Any(x => x.Equals(Program.ComServerArg, StringComparison.OrdinalIgnoreCase)))
+                    break; // started by the Widgets board
+                RunOnUi(ShowMain);
+                break;
+        }
+    }
+
+    private static readonly List<Action> _pending = [];
+
+    public static void RunOnUi(Action a)
+    {
+        if (_ui is null)
+        {
+            lock (_pending) _pending.Add(a); // e.g. a widget tap that started Crew; run after launch
+            return;
+        }
+        if (_ui.HasThreadAccess) a();
+        else _ui.TryEnqueue(() => a());
+    }
+
+    public static void ShowMain()
+    {
+        _main ??= new MainWindow();
+        _main.BringToFront();
+    }
+
+    public static void ShowSettings()
+    {
+        if (_settings is null)
+        {
+            _settings = new SettingsWindow();
+            _settings.Closed += (_, _) => _settings = null;
+        }
+        _settings.BringToFront();
+    }
+
+    public static Task RefreshNowAsync() => _loop?.TickAsync() ?? Task.CompletedTask;
+
+    public static void Quit()
+    {
+        _loop?.Stop();
+        _tray?.Dispose();
+        _main?.CloseForQuit();
+        _settings?.Close();
+        Toasts.Unregister();
+        Current.Exit();
+    }
+}
