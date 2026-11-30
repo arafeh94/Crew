@@ -97,12 +97,20 @@ public partial class App : Application
         _main?.AppWindow.Hide();
         if (_widget is null)
         {
-            _widget = new WidgetWindow();
+            _widget = new WidgetWindow(); // sized and placed in its constructor
             _widget.Closed += (_, _) => _widget = null;
             _widget.Activate();
-            _widget.PlaceBottomRight();
         }
         else _widget.AppWindow.Show();
+    }
+
+    public static void SetWidgetOpacity(int percent) => _widget?.SetOpacity(percent);
+
+    /// <summary>Hides the glance tile; Crew keeps running in the tray.</summary>
+    public static void CloseWidget()
+    {
+        _widget?.Close();
+        _widget = null;
     }
 
     /// <summary>Back from widget mode to the full window.</summary>

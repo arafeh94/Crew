@@ -22,6 +22,9 @@ public static class Theme
 
     public static readonly IReadOnlyList<Palette> All =
     [
+        // Glance: neutral dark grey, as in the glance-tile design; the default for dark mode.
+        new("Glance", true, "#161616", "#1C1C1C", "#242424", "#2B2B2B", "#333333", "#F2F2F2", "#B3B3B3", "#7A7A7A",
+            "#4C8DFF", "#66A0FF", "#3B7AE8", "#5EA2FF", "#1E3354", "#8DBBFF", "#F25555", "#F0A43A", "#3A2A10", "#3CC85F", "#262626", "#3D3D3D"),
         new("Slate", true, "#0F1115", "#161A20", "#1E232B", "#252B35", "#2A303A", "#E8ECF2", "#A4ACB9", "#6F7887",
             "#3B82F6", "#5B97F8", "#2F6FD8", "#6EA8FF", "#1D2A44", "#A9C7FF", "#EF5A5A", "#F2C14E", "#3A2F12", "#3CC47C", "#1A1E25", "#3A414D"),
         new("Midnight", true, "#060A12", "#0B1220", "#111A2E", "#16213A", "#1E2A44", "#E6EDF7", "#9AA8BF", "#62708A",
@@ -43,7 +46,7 @@ public static class Theme
     {
         if (All.FirstOrDefault(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } p) return p;
         var dark = Application.Current.RequestedTheme == ApplicationTheme.Dark;
-        return All.First(x => x.Name == (dark ? "Slate" : "Light"));
+        return All.First(x => x.Name == (dark ? "Glance" : "Light"));
     }
 
     /// <summary>Writes the palette into the app resources. Windows created afterwards use it.</summary>
@@ -97,6 +100,22 @@ public static class Theme
     private static ResourceDictionary? _dictionary;
 
     public static ElementTheme ElementTheme => Current.Dark ? ElementTheme.Dark : ElementTheme.Light;
+
+    /// <summary>Pill colours (background, text) for a status, as in the glance tile.</summary>
+    public static (Color Back, Color Fore) StatusPill(string? status, bool done)
+    {
+        var s = (status ?? "").ToLowerInvariant();
+        var dark = Current.Dark;
+        if (done || s.Contains("done") || s.Contains("closed") || s.Contains("resolved"))
+            return dark ? (Parse("#10331C"), Parse("#3DD56D")) : (Parse("#DCF5E3"), Parse("#1B7A3A"));
+        if (s.Contains("review") || s.Contains("test") || s.Contains("qa"))
+            return dark ? (Parse("#2B2766"), Parse("#A9A3FF")) : (Parse("#E7E5FF"), Parse("#4B42C9"));
+        if (s.Contains("progress") || s.Contains("doing") || s.Contains("develop"))
+            return dark ? (Parse("#173A63"), Parse("#6CB0FF")) : (Parse("#DCEBFF"), Parse("#1D5FC2"));
+        if (s.Contains("block") || s.Contains("won't") || s.Contains("cancel"))
+            return dark ? (Parse("#3D1717"), Parse("#FF7A7A")) : (Parse("#FDE2E2"), Parse("#B42323"));
+        return dark ? (Parse("#333333"), Parse("#D0D0D0")) : (Parse("#E8E8E8"), Parse("#404040"));
+    }
 
     public static Color Parse(string hex)
     {

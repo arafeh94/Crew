@@ -43,8 +43,11 @@ public class CrewSettings
     public bool ApiEnabled { get; set; } = true;
     public int ApiPort { get; set; } = 4792;
 
-    /// <summary>Colour theme: System, Slate, Midnight, Graphite, Light or Paper.</summary>
+    /// <summary>Colour theme: System (Glance when dark), Glance, Slate, Midnight, Graphite, Light or Paper.</summary>
     public string Theme { get; set; } = "System";
+
+    /// <summary>Glance tile (widget mode) opacity in percent, 20–100.</summary>
+    public int WidgetOpacity { get; set; } = 60;
 
     public int EffectivePollSeconds => Math.Max(30, PollSeconds);
 

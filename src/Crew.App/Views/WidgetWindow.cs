@@ -2,30 +2,37 @@ using System.Runtime.InteropServices;
 using Crew.App.Services;
 using Crew.Core.Board;
 using Crew.Core.Polling;
+using Crew.Core.Settings;
+using Crew.Core.State;
 using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using WinRT.Interop;
 using static Crew.App.Views.WindowHelpers;
 
 namespace Crew.App.Views;
 
 /// <summary>
-/// Widget mode: a small borderless always-on-top panel with one row per person
-/// (to do, in progress, stale, done this week) and a button opening their open work in Jira.
-/// Drag it by the top strip; ⤢ returns to the full window.
+/// The glance tile (widget mode): a small borderless always-on-top window with team totals
+/// (to do, active, stale, done 7d) and the last 5 changes (name · task · new status). Rows open the issue in Jira.
+/// Drag by the header; the picture-in-picture button returns to the full window; × hides the tile.
+/// The whole tile is see-through (Settings → General → Glance tile opacity, default 60%).
 /// </summary>
 public sealed partial class WidgetWindow : Window
 {
-    private const int Width_ = 420;
+    private const int TileWidth = 240;
+    private const int FeedRows = 5;
     private readonly AppHost _host = AppHost.Instance;
-    private readonly Grid _table = new() { ColumnSpacing = 4, RowSpacing = 2 };
-    private readonly TextBlock _updated = Text("", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
+    private readonly TextBlock _clock = new() { FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Grid _totals = new();
+    private readonly StackPanel _feed = new() { Spacing = 1 };
+    private string? _newestId;
 
     public WidgetWindow()
     {
-        Title = "Crew widget";
+        Title = "Crew";
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "crew.ico"));
         if (AppWindow.Presenter is OverlappedPresenter p)
         {
@@ -42,140 +49,223 @@ public sealed partial class WidgetWindow : Window
 
         Content = Layout();
         if (Content is FrameworkElement root) root.RequestedTheme = Theme.ElementTheme;
+        SetOpacity(_host.Settings.WidgetOpacity);
+
+        // Size and place before showing, so it never flashes at a default (large) size.
+        RenderFeed();
+        RenderTotals([]);
+        _clock.Text = DateTime.Now.ToString("HH:mm");
+        Fit();
+        PlaceBottomRight();
+
         _host.Polled += OnPolled;
         Closed += (_, _) => _host.Polled -= OnPolled;
         _ = RefreshAsync();
+    }
+
+    /// <summary>Whole-window opacity in percent (20–100).</summary>
+    public void SetOpacity(int percent)
+    {
+        var hwnd = WindowNative.GetWindowHandle(this);
+        var alpha = (byte)Math.Round(Math.Clamp(percent, 20, 100) * 2.55);
+        var ex = GetWindowLongPtr(hwnd, -20 /* GWL_EXSTYLE */);
+        SetWindowLongPtr(hwnd, -20, ex | 0x80000 /* WS_EX_LAYERED */);
+        SetLayeredWindowAttributes(hwnd, 0, alpha, 0x2 /* LWA_ALPHA */);
     }
 
     private void OnPolled(PollResult result) => App.RunOnUi(() => _ = RefreshAsync());
 
     private UIElement Layout()
     {
-        var expand = CaptionButton(ExitCompactIcon, "Back to the full window");
-        expand.Click += (_, _) => App.ExitWidgetMode();
+        var back = CaptionButton(ExitCompactIcon, "Back to the full window", 28);
+        back.Width = 34;
+        back.Click += (_, _) => App.ExitWidgetMode();
+        var close = CaptionButton(CloseIcon, "Hide", 28);
+        close.Width = 34;
+        close.Click += (_, _) => App.CloseWidget();
 
-
-        var strip = new Grid { Padding = new Thickness(12, 0, 0, 0), ColumnSpacing = 8, Background = Brush("CrewStripBackground") };
-        strip.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        strip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        strip.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var title = new TextBlock { Text = "Crew", FontSize = 12, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-        _updated.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(_updated, 1);
-        Grid.SetColumn(expand, 2);
-        strip.Children.Add(title);
-        strip.Children.Add(_updated);
-        strip.Children.Add(expand);
-        // Drag the window by the strip (it has no title bar).
-        strip.PointerPressed += (_, e) =>
+        var header = new Grid { Padding = new Thickness(10, 0, 0, 0), Height = 28 };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var title = new StackPanel
         {
-            if (!e.GetCurrentPoint(strip).Properties.IsLeftButtonPressed || e.OriginalSource is FrameworkElement { Parent: Button }) return;
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { new TextBlock { Text = "Crew", FontSize = 11.5, FontWeight = FontWeights.SemiBold }, _clock },
+        };
+        _clock.Foreground = Brush("TextFillColorSecondaryBrush");
+        Grid.SetColumn(back, 2);
+        Grid.SetColumn(close, 3);
+        header.Children.Add(title);
+        header.Children.Add(back);
+        header.Children.Add(close);
+        // No title bar: drag the tile by its header.
+        header.PointerPressed += (_, e) =>
+        {
+            if (!e.GetCurrentPoint(header).Properties.IsLeftButtonPressed || IsInButton(e.OriginalSource as DependencyObject)) return;
             ReleaseCapture();
             SendMessage(WindowNative.GetWindowHandle(this), 0xA1 /* WM_NCLBUTTONDOWN */, 2 /* HTCAPTION */, 0);
         };
 
-        var root = new Grid
+        for (var i = 0; i < 4; i++) _totals.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var totalsBox = new Border { Padding = new Thickness(6, 4, 6, 6), Child = _totals };
+        var divider = new Border { Height = 1, Background = Brush("CrewDivider") };
+        var feedBox = new Border { Padding = new Thickness(6, 4, 6, 6), Child = _feed };
+
+        return new Border
         {
             Background = Brush("CrewPageBackground"),
             BorderBrush = Brush("CrewDivider"),
             BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Child = new StackPanel { Children = { header, totalsBox, divider, feedBox } },
         };
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        var body = new Border { Padding = new Thickness(12, 4, 6, 8), Child = _table };
-        Grid.SetRow(body, 1);
-        root.Children.Add(strip);
-        root.Children.Add(body);
-        return root;
+    }
+
+    private static bool IsInButton(DependencyObject? d)
+    {
+        for (; d is not null; d = VisualTreeHelper.GetParent(d))
+            if (d is Button) return true;
+        return false;
     }
 
     private async Task RefreshAsync()
     {
-        try
-        {
-            var rows = await _host.TeamCountsAsync(CancellationToken.None);
-            Render(rows);
-            _updated.Text = "updated " + DateTime.Now.ToString("HH:mm");
-        }
-        catch (Exception ex)
-        {
-            _updated.Text = "couldn't refresh: " + ex.Message;
-        }
+        _clock.Text = DateTime.Now.ToString("HH:mm");
+        RenderFeed();
+        try { RenderTotals(await _host.TeamCountsAsync(CancellationToken.None)); }
+        catch (Exception) { /* keep the last numbers; the feed still updates */ }
+        Fit();
     }
 
-    private void Render(IReadOnlyList<TeamCount> rows)
+    private void RenderTotals(IReadOnlyList<TeamCount> rows)
     {
-        _table.Children.Clear();
-        _table.RowDefinitions.Clear();
-        _table.ColumnDefinitions.Clear();
-        _table.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        for (var i = 0; i < 4; i++) _table.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(46) });
-        _table.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
-
-        void Cell(UIElement e, int row, int col)
+        _totals.Children.Clear();
+        (string n, string label, string? brush)[] items =
+        [
+            (rows.Count == 0 ? "–" : rows.Sum(r => r.ToDo).ToString(), "to do", null),
+            (rows.Count == 0 ? "–" : rows.Sum(r => r.InProgress).ToString(), "active", "AccentTextFillColorPrimaryBrush"),
+            (rows.Count == 0 ? "–" : rows.Sum(r => r.Stale).ToString(), "stale", "SystemFillColorCautionBrush"),
+            (rows.Count == 0 ? "–" : rows.Sum(r => r.Done).ToString(), "done 7d", "SystemFillColorSuccessBrush"),
+        ];
+        for (var i = 0; i < items.Length; i++)
         {
-            Grid.SetRow((FrameworkElement)e, row);
-            Grid.SetColumn((FrameworkElement)e, col);
-            _table.Children.Add(e);
+            var (n, label, brush) = items[i];
+            var cell = new StackPanel
+            {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Children =
+                {
+                    new TextBlock { Text = n, FontSize = 17, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Foreground = Brush(brush ?? "TextFillColorPrimaryBrush") },
+                    new TextBlock { Text = label, FontSize = 10.5, HorizontalAlignment = HorizontalAlignment.Center, Foreground = Brush("TextFillColorTertiaryBrush") },
+                },
+            };
+            Grid.SetColumn(cell, i);
+            _totals.Children.Add(cell);
         }
-        TextBlock Head(string t, bool right = true) => new()
-        {
-            Text = t,
-            FontSize = 10.5,
-            Foreground = Brush("TextFillColorTertiaryBrush"),
-            HorizontalAlignment = right ? HorizontalAlignment.Right : HorizontalAlignment.Left,
-            Margin = new Thickness(0, 0, 6, 2),
-        };
-        TextBlock Num(int n, string? brush = null) => new()
-        {
-            Text = n.ToString(),
-            FontSize = 12.5,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = Brush(n == 0 ? "TextFillColorTertiaryBrush" : brush ?? "TextFillColorPrimaryBrush"),
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 6, 0),
-        };
-
-        _table.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        Cell(Head("Name", right: false), 0, 0);
-        Cell(Head("To do"), 0, 1);
-        Cell(Head("Doing"), 0, 2);
-        Cell(Head("Stale"), 0, 3);
-        Cell(Head("Done"), 0, 4);
-
-        for (var i = 0; i < rows.Count; i++)
-        {
-            var r = rows[i];
-            var row = i + 1;
-            _table.RowDefinitions.Add(new RowDefinition { Height = new GridLength(24) });
-            Cell(new TextBlock { Text = r.Member.DisplayName, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis }, row, 0);
-            Cell(Num(r.ToDo), row, 1);
-            Cell(Num(r.InProgress, "AccentTextFillColorPrimaryBrush"), row, 2);
-            Cell(Num(r.Stale, "SystemFillColorCautionBrush"), row, 3);
-            Cell(Num(r.Done, "SystemFillColorSuccessBrush"), row, 4);
-            var open = IconButton("", $"Open {r.Member.DisplayName}'s tasks in Jira");
-            open.Width = 24;
-            open.Height = 24;
-            ((FontIcon)open.Content).FontSize = 11;
-            var url = r.Url;
-            open.Click += async (_, _) => await Windows.System.Launcher.LaunchUriAsync(new Uri(url));
-            Cell(open, row, 5);
-        }
-        if (rows.Count == 0)
-        {
-            _table.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            Cell(Text("No team yet: pick people in Settings.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"), 1, 0);
-        }
-        Fit(rows.Count);
     }
 
-    /// <summary>Sizes the window to the table and keeps it inside the work area.</summary>
-    private void Fit(int rows)
+    private void RenderFeed()
+    {
+        _feed.Children.Clear();
+        var s = _host.Settings;
+        var events = _host.State.RecentEvents(50).Where(e => e.Kind != EventKind.Notice).Take(FeedRows).ToList();
+        if (events.Count == 0)
+        {
+            _feed.Children.Add(new TextBlock { Text = "No changes yet.", FontSize = 11, Margin = new Thickness(4, 2, 0, 2), Foreground = Brush("TextFillColorTertiaryBrush") });
+            return;
+        }
+        var newest = events[0].HistoryId;
+        var flash = _newestId is not null && newest != _newestId;
+        _newestId = newest;
+        for (var i = 0; i < events.Count; i++) _feed.Children.Add(Row(events[i], s, flash && i == 0));
+    }
+
+    private UIElement Row(CrewEvent e, CrewSettings s, bool flash)
+    {
+        var moved = e.Kind is EventKind.Started or EventKind.StatusChanged;
+        var pillText = e.Kind switch
+        {
+            EventKind.Started or EventKind.StatusChanged => "→ " + (e.To ?? "?"),
+            EventKind.Assigned => "assigned",
+            EventKind.Unassigned => "unassigned",
+            _ => "new",
+        };
+        var (back, fore) = Theme.StatusPill(moved ? e.To : null, false);
+
+        var grid = new Grid { ColumnSpacing = 6, Padding = new Thickness(4, 1, 2, 1), Height = 20, CornerRadius = new CornerRadius(4) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(62) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+
+        var name = new TextBlock { Text = ShortName(e.Member.AccountId, e.Member.DisplayName, s.Team), FontSize = 11.5, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        var key = new TextBlock { Text = e.IssueKey, FontSize = 11, FontFamily = new FontFamily("Cascadia Mono, Consolas"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Foreground = Brush("TextFillColorSecondaryBrush") };
+        var pill = new Border
+        {
+            Background = new SolidColorBrush(back),
+            CornerRadius = new CornerRadius(3),
+            Padding = new Thickness(5, 0, 5, 1),
+            VerticalAlignment = VerticalAlignment.Center,
+            MaxWidth = 96,
+            Child = new TextBlock { Text = pillText, FontSize = 10.5, Foreground = new SolidColorBrush(fore), TextTrimming = TextTrimming.CharacterEllipsis },
+        };
+        var open = new FontIcon { Glyph = "", FontSize = 10, Opacity = 0, VerticalAlignment = VerticalAlignment.Center, Foreground = Brush("TextFillColorSecondaryBrush") };
+        Grid.SetColumn(key, 1);
+        Grid.SetColumn(pill, 2);
+        Grid.SetColumn(open, 3);
+        grid.Children.Add(name);
+        grid.Children.Add(key);
+        grid.Children.Add(pill);
+        grid.Children.Add(open);
+
+        // The whole row opens the issue; the open icon appears on hover.
+        var clear = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        var hover = Brush("CardBackgroundFillColorSecondaryBrush");
+        grid.Background = clear;
+        grid.PointerEntered += (_, _) => { grid.Background = hover; open.Opacity = 1; };
+        grid.PointerExited += (_, _) => { grid.Background = clear; open.Opacity = 0; };
+        var url = s.IssueUrl(e.IssueKey);
+        grid.Tapped += async (_, _) => await Windows.System.Launcher.LaunchUriAsync(new Uri(url));
+
+        if (flash) Flash(grid, clear);
+        return grid;
+    }
+
+    /// <summary>Briefly highlights a new row.</summary>
+    private void Flash(Grid row, Brush normal)
+    {
+        var a = Theme.Parse(Theme.Current.Accent);
+        row.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x55, a.R, a.G, a.B));
+        var timer = DispatcherQueue.CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(1400);
+        timer.IsRepeating = false;
+        timer.Tick += (_, _) => row.Background = normal;
+        timer.Start();
+    }
+
+    /// <summary>First name ("Sam"); "M. Hughes" when two people share a first name.</summary>
+    public static string ShortName(string accountId, string displayName, IReadOnlyList<TeamMember> team)
+    {
+        static string[] Parts(string n) => n.Split([' ', '.', '_', '-'], StringSplitOptions.RemoveEmptyEntries);
+        static string Cap(string p) => p.Length == 0 ? p : char.ToUpperInvariant(p[0]) + p[1..];
+        var parts = Parts(displayName);
+        if (parts.Length == 0) return displayName;
+        var first = parts[0];
+        var clash = team.Any(m => m.AccountId != accountId && Parts(m.DisplayName).FirstOrDefault()?.Equals(first, StringComparison.OrdinalIgnoreCase) == true);
+        return clash && parts.Length > 1 ? $"{char.ToUpperInvariant(first[0])}. {Cap(parts[^1])}" : Cap(first);
+    }
+
+    /// <summary>Sizes the tile to its content.</summary>
+    private void Fit()
     {
         var scale = GetDpiForWindow(WindowNative.GetWindowHandle(this)) / 96.0;
-        var height = 32 + 20 + Math.Max(1, rows) * 26 + 14;
-        AppWindow.Resize(new Windows.Graphics.SizeInt32((int)(Width_ * scale), (int)(height * scale)));
+        var rows = Math.Max(1, Math.Min(FeedRows, _feed.Children.Count));
+        var height = 28 + 46 + 1 + 10 + rows * 21 + 6;
+        AppWindow.Resize(new Windows.Graphics.SizeInt32((int)(TileWidth * scale), (int)(height * scale)));
     }
 
     /// <summary>Bottom-right of the screen, above the taskbar.</summary>
@@ -200,4 +290,14 @@ public sealed partial class WidgetWindow : Window
 
     [LibraryImport("dwmapi.dll")]
     private static partial int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+    [LibraryImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static partial nint GetWindowLongPtr(IntPtr hwnd, int index);
+
+    [LibraryImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    private static partial nint SetWindowLongPtr(IntPtr hwnd, int index, nint value);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetLayeredWindowAttributes(IntPtr hwnd, uint key, byte alpha, uint flags);
 }
