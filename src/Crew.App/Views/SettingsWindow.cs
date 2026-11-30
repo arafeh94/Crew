@@ -75,7 +75,7 @@ public sealed class SettingsWindow : Window
         var cancel = new Button { Content = "Cancel" };
         cancel.Click += (_, _) => Close();
 
-        var panel = new StackPanel { Spacing = 24, Padding = new Thickness(24), MaxWidth = 720 };
+        var panel = new StackPanel { Spacing = 24, Padding = new Thickness(24, 16, 24, 24), HorizontalAlignment = HorizontalAlignment.Stretch };
         panel.Children.Add(Text("Settings", "TitleTextBlockStyle"));
         panel.Children.Add(Section("Jira", _baseUrl, _email, _token, _projects, Row(testJira, _jiraResult)));
         panel.Children.Add(Section("Team",
@@ -92,7 +92,12 @@ public sealed class SettingsWindow : Window
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        var scroll = new ScrollViewer { Content = panel };
+        var scroll = new ScrollViewer
+        {
+            Content = panel,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            HorizontalScrollMode = ScrollMode.Disabled,
+        };
         Grid.SetRow(footer, 1);
         root.Children.Add(scroll);
         root.Children.Add(footer);

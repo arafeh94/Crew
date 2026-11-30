@@ -40,13 +40,14 @@ internal static partial class WindowHelpers
     public static Brush Brush(string key) =>
         Application.Current.Resources.TryGetValue(key, out var b) && b is Brush brush ? brush : new SolidColorBrush(Colors.Gray);
 
-    public static TextBlock Text(string text, string? style = null, string? brush = null) => new()
+    public static TextBlock Text(string text, string? style = null, string? brush = null)
     {
-        Text = text,
-        Style = style is null ? null : Style(style),
-        Foreground = brush is null ? null : Brush(brush),
-        TextWrapping = TextWrapping.Wrap,
-    };
+        var t = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap };
+        // Only set what was asked for: assigning null would wipe the theme's foreground and hide the text.
+        if (style is not null && Style(style) is { } s) t.Style = s;
+        if (brush is not null) t.Foreground = Brush(brush);
+        return t;
+    }
 
     public static Border Card(UIElement child) => new()
     {
