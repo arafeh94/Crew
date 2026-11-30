@@ -102,12 +102,45 @@ public sealed class MainWindow : Window
         _tabs.TabCloseRequested += (_, e) => _tabs.TabItems.Remove(e.Tab);
 
         // Empty space right of the tabs drags the window; keep clear of the caption buttons.
-        var drag = new Grid { Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent), MinWidth = 190 };
+        var drag = new Grid { Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent), MinWidth = 230 };
+        drag.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        drag.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        // Widget mode sits in the title bar, just left of the minimize button.
+        _widgetButton.Click += (_, _) => App.EnterWidgetMode();
+        _widgetButton.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(_widgetButton, 1);
+        drag.Children.Add(_widgetButton);
+        _widgetButton.LayoutUpdated += (_, _) => UpdateTitleBarButton();
         _tabs.TabStripFooter = drag;
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(drag);
         // Solid page colour behind the tab content, so short pages don't show the window backdrop below them.
         return new Grid { Background = Brush("CrewPageBackground"), Children = { _tabs } };
+    }
+
+    private readonly Button _widgetButton = IconButton("\uE73F", "Widget mode");
+    private Windows.Graphics.RectInt32 _passthrough;
+
+    /// <summary>
+    /// Keeps the widget button clear of the caption buttons and clickable: the title bar is a drag region,
+    /// so its area is registered as pass-through for pointer input.
+    /// </summary>
+    private void UpdateTitleBarButton()
+    {
+        if (_widgetButton.XamlRoot is null || _widgetButton.ActualWidth == 0) return;
+        var scale = _widgetButton.XamlRoot.RasterizationScale;
+        var right = AppWindow.TitleBar.RightInset / scale + 4;
+        if (Math.Abs(_widgetButton.Margin.Right - right) > 0.5)
+        {
+            _widgetButton.Margin = new Thickness(0, 0, right, 0);
+            return; // layout runs again with the new margin
+        }
+        var b = _widgetButton.TransformToVisual(null).TransformBounds(new Windows.Foundation.Rect(0, 0, _widgetButton.ActualWidth, _widgetButton.ActualHeight));
+        var rect = new Windows.Graphics.RectInt32((int)(b.X * scale), (int)(b.Y * scale), (int)(b.Width * scale), (int)(b.Height * scale));
+        if (rect.Equals(_passthrough)) return;
+        _passthrough = rect;
+        Microsoft.UI.Input.InputNonClientPointerSource.GetForWindowId(AppWindow.Id)
+            .SetRegionRects(Microsoft.UI.Input.NonClientRegionKind.Passthrough, [rect]);
     }
 
     private TabViewItem? _settingsTab;
@@ -205,8 +238,6 @@ public sealed class MainWindow : Window
     private UIElement Layout()
     {
         var settings = IconButton("\uE713", "Settings");
-        var widget = IconButton("\uE73F", "Widget mode");
-        widget.Click += (_, _) => App.EnterWidgetMode();
         var bell = IconButton("\uEA8F", "Notifications");
         bell.Click += (_, _) => OpenNotificationsTab();
         var bellHolder = new Grid { Children = { bell, _badge } };
@@ -227,7 +258,7 @@ public sealed class MainWindow : Window
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var title = Text("Crew", "TitleTextBlockStyle");
         var statusBox = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { _status } };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { widget, bellHolder, _refresh, settings } };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { bellHolder, _refresh, settings } };
         Grid.SetColumn(statusBox, 1);
         Grid.SetColumn(buttons, 2);
         header.Children.Add(title);
