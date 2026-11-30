@@ -31,6 +31,22 @@
                     <SolidColorBrush x:Key="TabViewItemIconForegroundSelected" Color="#6CA6FF" />
                     <SolidColorBrush x:Key="TabViewItemSeparator" Color="#4B4F57" />
                     <SolidColorBrush x:Key="TabViewSelectedItemBorderBrush" Color="#3A3D44" />
+
+                    <!-- Primary buttons: a clear blue instead of the washed-out system accent. -->
+                    <SolidColorBrush x:Key="AccentButtonBackground" Color="#2F6FEB" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#4580F2" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#245ED0" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundDisabled" Color="#2B3445" />
+                    <SolidColorBrush x:Key="AccentButtonForeground" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#E6EEFF" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundDisabled" Color="#7F8AA0" />
+                    <SolidColorBrush x:Key="AccentButtonBorderBrush" Color="#3D7BF0" />
+                    <SolidColorBrush x:Key="AccentButtonBorderBrushPointerOver" Color="#5A8FF5" />
+                    <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="#245ED0" />
+                    <SolidColorBrush x:Key="CrewChipBackground" Color="#263247" />
+                    <SolidColorBrush x:Key="CrewChipForeground" Color="#BFD4FF" />
+                    <SolidColorBrush x:Key="CrewDivider" Color="#33363D" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="CrewPageBackground" Color="#F6F7F9" />
@@ -49,6 +65,21 @@
                     <SolidColorBrush x:Key="TabViewItemIconForegroundSelected" Color="#1E62D0" />
                     <SolidColorBrush x:Key="TabViewItemSeparator" Color="#A9AEB8" />
                     <SolidColorBrush x:Key="TabViewSelectedItemBorderBrush" Color="#CCD0D7" />
+
+                    <SolidColorBrush x:Key="AccentButtonBackground" Color="#1E62D0" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#2B70DE" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#1853B3" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundDisabled" Color="#C9D3E6" />
+                    <SolidColorBrush x:Key="AccentButtonForeground" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#E6EEFF" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundDisabled" Color="#F3F6FB" />
+                    <SolidColorBrush x:Key="AccentButtonBorderBrush" Color="#1A57BD" />
+                    <SolidColorBrush x:Key="AccentButtonBorderBrushPointerOver" Color="#2563CC" />
+                    <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="#1853B3" />
+                    <SolidColorBrush x:Key="CrewChipBackground" Color="#E1EAFB" />
+                    <SolidColorBrush x:Key="CrewChipForeground" Color="#1A4FA8" />
+                    <SolidColorBrush x:Key="CrewDivider" Color="#D9DCE2" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>

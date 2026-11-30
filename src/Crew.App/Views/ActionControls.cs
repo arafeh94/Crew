@@ -22,13 +22,33 @@ public static class ActionControls
     {
         var host = AppHost.Instance;
         var status = Text("", "CaptionTextBlockStyle", "SystemFillColorCriticalBrush");
+        status.Visibility = Visibility.Collapsed;
+        void ShowError(string message)
+        {
+            status.Text = message;
+            status.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
+        }
         var busy = new ProgressRing { IsActive = false, Width = 16, Height = 16 };
         var panel = new StackPanel { Spacing = 6 };
         if (!string.IsNullOrWhiteSpace(a.Reason)) panel.Children.Add(Text(a.Reason, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"));
 
         Button MakeButton(string label)
         {
-            var b = new Button { Content = label };
+            var glyph = a.Type switch
+            {
+                SupportedActions.Comment => "\uE724",      // send
+                SupportedActions.Transition => "\uE8FB",   // accept
+                SupportedActions.Assign => "\uE8FA",       // add friend
+                SupportedActions.Unassign => "\uE8F8",     // block contact
+                SupportedActions.AssignWork => "\uE8FA",
+                SupportedActions.NewTask => "\uE710",      // add
+                _ => "\uE76C",
+            };
+            var b = new Button
+            {
+                Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new FontIcon { Glyph = glyph, FontSize = 14 }, new TextBlock { Text = label } } },
+                Padding = new Thickness(14, 6, 14, 7),
+            };
             if (primary) b.Style = Style("AccentButtonStyle");
             return b;
         }
@@ -37,11 +57,11 @@ public static class ActionControls
         {
             b.IsEnabled = false;
             busy.IsActive = true;
-            status.Text = "";
+            ShowError("");
             try { onDone(await work()); }
-            catch (JiraException ex) { status.Text = ex.Message; }
-            catch (HttpRequestException ex) { status.Text = "Can't reach Jira: " + ex.Message; }
-            catch (Exception ex) { status.Text = ex.Message; }
+            catch (JiraException ex) { ShowError(ex.Message); }
+            catch (HttpRequestException ex) { ShowError("Can't reach Jira: " + ex.Message); }
+            catch (Exception ex) { ShowError(ex.Message); }
             finally
             {
                 b.IsEnabled = true;
@@ -61,12 +81,23 @@ public static class ActionControls
         {
             case SupportedActions.Comment when issueKey is not null:
             {
-                var text = new TextBox { Text = a.Comment ?? "", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 72 };
-                var tags = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+                var text = new TextBox
+                {
+                    Text = a.Comment ?? "",
+                    PlaceholderText = "Write a comment. Type @name to tag someone.",
+                    AcceptsReturn = true,
+                    TextWrapping = TextWrapping.Wrap,
+                    MinHeight = 84,
+                    Padding = new Thickness(12, 8, 12, 8),
+                };
+                var chips = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
                 void UpdateTags()
                 {
+                    chips.Children.Clear();
                     var who = CommentService.Mentioned(text.Text, host.Settings.Team);
-                    tags.Text = who.Count == 0 ? "No one will be tagged." : "Tags and notifies: " + string.Join(", ", who.Select(m => m.DisplayName));
+                    if (who.Count == 0) { chips.Children.Add(Text("No one tagged", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush")); return; }
+                    chips.Children.Add(Text("Notifies", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"));
+                    foreach (var m in who) chips.Children.Add(Chip(m.DisplayName));
                 }
                 text.TextChanged += (_, _) => UpdateTags();
                 UpdateTags();
@@ -76,9 +107,15 @@ public static class ActionControls
                     var posted = await host.PostCommentAsync(issueKey, text.Text, CancellationToken.None);
                     return $"Comment posted on {posted.IssueKey}.";
                 });
+                var bottom = new Grid { ColumnSpacing = 12 };
+                bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                bottom.Children.Add(chips);
+                var right = Row(b);
+                Grid.SetColumn(right, 1);
+                bottom.Children.Add(right);
                 panel.Children.Add(text);
-                panel.Children.Add(tags);
-                panel.Children.Add(Row(b));
+                panel.Children.Add(bottom);
                 break;
             }
             case SupportedActions.Transition when issueKey is not null && a.Transition is { } target:
@@ -128,12 +165,12 @@ public static class ActionControls
                         pick.PlaceholderText = list.Count == 0 ? "No unassigned To Do issues" : "Pick an issue";
                         pick.IsEnabled = list.Count > 0;
                     }
-                    catch (Exception ex) { pick.PlaceholderText = "Couldn't load issues"; status.Text = ex.Message; }
+                    catch (Exception ex) { pick.PlaceholderText = "Couldn't load issues"; ShowError(ex.Message); }
                 };
                 var b = MakeButton(a.Label);
                 b.Click += async (_, _) =>
                 {
-                    if ((pick.SelectedItem as ComboBoxItem)?.Tag is not string key) { status.Text = "Pick an issue first."; return; }
+                    if ((pick.SelectedItem as ComboBoxItem)?.Tag is not string key) { ShowError("Pick an issue first."); return; }
                     await Run(b, async () =>
                     {
                         await host.AssignAsync(key, person, CancellationToken.None);
@@ -163,6 +200,15 @@ public static class ActionControls
         panel.Children.Add(status);
         return panel;
     }
+
+    /// <summary>A small name chip (e.g. who a comment will notify).</summary>
+    public static Border Chip(string name) => new()
+    {
+        Background = Brush("CrewChipBackground"),
+        CornerRadius = new CornerRadius(10),
+        Padding = new Thickness(8, 1, 8, 2),
+        Child = new TextBlock { Text = "@" + name, FontSize = 12, Foreground = Brush("CrewChipForeground") },
+    };
 
     public static TeamMember? Member(string? name) => name is null ? null : InsightService.FindMember(name, AppHost.Instance.Settings.Team);
 }

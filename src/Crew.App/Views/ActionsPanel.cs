@@ -190,12 +190,30 @@ public sealed class ActionsPanel
         return pill;
     }
 
-    /// <summary>Click on a card: only the actions the AI chose for it (validated), plus a details link for issues.</summary>
+    /// <summary>Click on a card: only the actions the AI chose for it (validated), plus a link to the issue tab.</summary>
     private Flyout ActionFlyout(ActionCard c)
     {
         var flyout = new Flyout();
-        var panel = new StackPanel { Spacing = 12, Width = 420 };
-        panel.Children.Add(Text(c.Action, "BodyStrongTextBlockStyle"));
+        var panel = new StackPanel { Spacing = 14, Width = 440 };
+
+        // Header: KEY · person · priority
+        var meta = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        if (c.IssueKey is { } k) meta.Children.Add(new TextBlock { Text = k, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        var who = Text(c.Person, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+        who.VerticalAlignment = VerticalAlignment.Center;
+        meta.Children.Add(who);
+        var (color, _) = c.Priority switch { "high" => (High, 0.0), "low" => (Low, 0.0), _ => (Medium, 0.0) };
+        meta.Children.Add(new Border
+        {
+            Background = new SolidColorBrush(color),
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(6, 0, 6, 1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock { Text = c.Priority.ToUpperInvariant(), FontSize = 11, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Microsoft.UI.Colors.White) },
+        });
+        var title = Text(c.Action, "SubtitleTextBlockStyle");
+        title.FontSize = 18;
+        panel.Children.Add(new StackPanel { Spacing = 4, Children = { meta, title, Text(c.Issue, "BodyTextBlockStyle", "TextFillColorSecondaryBrush") } });
 
         var person = ActionControls.Member(c.Person);
         var first = true;
@@ -213,7 +231,17 @@ public sealed class ActionsPanel
 
         if (c.IssueKey is { } key)
         {
-            var details = new HyperlinkButton { Content = $"Details and more actions for {key}…", Padding = new Thickness(0) };
+            panel.Children.Add(new Border { Height = 1, Background = Brush("CrewDivider"), Margin = new Thickness(0, 2, 0, 0) });
+            var details = new HyperlinkButton
+            {
+                Padding = new Thickness(0),
+                Content = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 8,
+                    Children = { new FontIcon { Glyph = "\uE8A7", FontSize = 13 }, new TextBlock { Text = $"Open {key} in a tab: AI summary and more actions" } },
+                },
+            };
             details.Click += (_, _) => { flyout.Hide(); App.OpenIssue(key); };
             panel.Children.Add(details);
         }

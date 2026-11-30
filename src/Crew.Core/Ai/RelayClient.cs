@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Text.Json;
 using ModelContextProtocol;
 using ModelContextProtocol.Client;
@@ -11,6 +11,10 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IAsyncDispos
 {
     public static readonly Uri DefaultEndpoint = new("http://127.0.0.1:4791/mcp");
     public const string NotRunning = "Relay is not running";
+
+    /// <summary>Free models can be slow on big prompts; the library default (100 s) is too short.</summary>
+    public static readonly TimeSpan CallTimeout = TimeSpan.FromMinutes(5);
+    public const string TooSlow = "the model took more than 5 minutes; try again or pick a faster model in Settings";
 
     private readonly SemaphoreSlim _connectGate = new(1, 1);
     private McpClient? _client;
@@ -38,7 +42,13 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IAsyncDispos
         }
         catch (Exception ex) when (ex is HttpRequestException or McpException or IOException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
         {
-            return new AskResult(null, null, r.Provider, r.Model, ex is HttpRequestException ? NotRunning : ex.Message, sw.ElapsedMilliseconds);
+            var message = ex switch
+            {
+                HttpRequestException => NotRunning,
+                TaskCanceledException => TooSlow,
+                _ => ex.Message,
+            };
+            return new AskResult(null, null, r.Provider, r.Model, message, sw.ElapsedMilliseconds);
         }
     }
 
@@ -73,7 +83,7 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IAsyncDispos
                 Name = "crew",
                 TransportMode = HttpTransportMode.StreamableHttp,
                 AdditionalHeaders = new Dictionary<string, string> { ["Authorization"] = $"Bearer {key}" },
-            });
+            }, new HttpClient { Timeout = CallTimeout }, null, true);
             _client = await McpClient.CreateAsync(transport, new McpClientOptions
             {
                 ClientInfo = new Implementation { Name = "crew", Version = "1.0" },
