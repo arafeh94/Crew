@@ -226,6 +226,56 @@ public sealed class IssuePage
         return holder;
     }
 
+    /// <summary>History as a table: When | Who | Field | From → To.</summary>
+    private static UIElement HistoryTable(IReadOnlyList<(Crew.Core.Jira.ChangeHistory h, Crew.Core.Jira.ChangeItem x)> items, DateTimeOffset now)
+    {
+        var g = new Grid { ColumnSpacing = 16, RowSpacing = 0 };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.4, GridUnitType.Star) });
+
+        void Add(UIElement e, int row, int col)
+        {
+            Grid.SetRow((FrameworkElement)e, row);
+            Grid.SetColumn((FrameworkElement)e, col);
+            g.Children.Add(e);
+        }
+        TextBlock Cell(string t, string? brush = null, bool bold = false) => new()
+        {
+            Text = t,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+            FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal,
+            Foreground = Brush(brush ?? "TextFillColorPrimaryBrush"),
+            Margin = new Thickness(0, 6, 0, 6),
+        };
+
+        g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        string[] heads = ["When", "Who", "Field", "Change"];
+        for (var c = 0; c < heads.Length; c++) Add(Cell(heads[c], "TextFillColorTertiaryBrush"), 0, c);
+
+        for (var i = 0; i < items.Count; i++)
+        {
+            var (h, x) = items[i];
+            var row = i + 1;
+            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            // Row divider
+            var line = new Border { Height = 1, Background = Brush("CrewDivider"), VerticalAlignment = VerticalAlignment.Top };
+            Grid.SetColumnSpan(line, 4);
+            Add(line, row, 0);
+            Add(Cell(BoardView.Ago(h.Created, now), "TextFillColorSecondaryBrush"), row, 0);
+            Add(Cell(h.Author?.DisplayName ?? "Jira"), row, 1);
+            Add(Cell(char.ToUpperInvariant(x.Field[0]) + x.Field[1..], "TextFillColorSecondaryBrush"), row, 2);
+            var change = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+            change.Children.Add(Cell(x.FromText ?? "none", "TextFillColorSecondaryBrush"));
+            change.Children.Add(new FontIcon { Glyph = "\uE72A", FontSize = 11, Foreground = Brush("TextFillColorTertiaryBrush") });
+            change.Children.Add(Cell(x.ToText ?? "none", null, bold: true));
+            Add(change, row, 3);
+        }
+        return g;
+    }
+
     private void RenderFacts(IssueContext ctx)
     {
         var i = ctx.Issue;
@@ -264,8 +314,7 @@ public sealed class IssuePage
             .SelectMany(h => h.Items.Where(x => x.Field.ToLowerInvariant() is "status" or "assignee" or "priority" or "resolution").Select(x => (h, x)))
             .OrderByDescending(p => p.h.Created).Take(25).ToList();
         if (items.Count == 0) history.Children.Add(Text("No status or assignee changes.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
-        foreach (var (h, x) in items)
-            history.Children.Add(Text($"{BoardView.Ago(h.Created, now)} · {h.Author?.DisplayName ?? "Jira"}: {x.Field} {x.FromText ?? "none"} → {x.ToText ?? "none"}", "BodyTextBlockStyle"));
+        else history.Children.Add(HistoryTable(items.Select(p => (p.h, p.x)).ToList(), now));
         _facts.Children.Add(Card(history));
     }
 }

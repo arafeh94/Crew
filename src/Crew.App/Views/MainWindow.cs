@@ -70,7 +70,13 @@ public sealed class MainWindow : Window
     private static TextBlock TabTitle(string text) => new() { Text = text, TextTrimming = TextTrimming.CharacterEllipsis };
 
     /// <summary>Tab pages sit on the solid page colour so the selected tab joins its page.</summary>
-    private static UIElement Page(UIElement content) => new Grid { Background = Brush("CrewPageBackground"), Children = { content } };
+    private static UIElement Page(UIElement content) => new Grid
+    {
+        Background = Brush("CrewPageBackground"),
+        HorizontalAlignment = HorizontalAlignment.Stretch,
+        VerticalAlignment = VerticalAlignment.Stretch,
+        Children = { content },
+    };
     private TabViewItem _home = null!;
 
     /// <summary>Explorer-style tabs in the title bar: the board is the fixed first tab; issues open as tabs.</summary>
@@ -86,6 +92,13 @@ public sealed class MainWindow : Window
         _tabs.Background = Brush("CrewStripBackground");
         _tabs.TabItems.Add(_home);
         _tabs.SelectedItem = _home;
+        // No shortcut hints ("Ctrl+F4") on tabs: they can get stuck on screen. The shortcuts still work.
+        _tabs.KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
+        _tabs.TabItemsChanged += (_, _) =>
+        {
+            foreach (var t in _tabs.TabItems.OfType<TabViewItem>()) t.KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
+        };
+        _home.KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
         _tabs.TabCloseRequested += (_, e) => _tabs.TabItems.Remove(e.Tab);
 
         // Empty space right of the tabs drags the window; keep clear of the caption buttons.
@@ -93,7 +106,8 @@ public sealed class MainWindow : Window
         _tabs.TabStripFooter = drag;
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(drag);
-        return _tabs;
+        // Solid page colour behind the tab content, so short pages don't show the window backdrop below them.
+        return new Grid { Background = Brush("CrewPageBackground"), Children = { _tabs } };
     }
 
     private TabViewItem? _settingsTab;
@@ -191,6 +205,8 @@ public sealed class MainWindow : Window
     private UIElement Layout()
     {
         var settings = IconButton("\uE713", "Settings");
+        var widget = IconButton("\uE73F", "Widget mode");
+        widget.Click += (_, _) => App.EnterWidgetMode();
         var bell = IconButton("\uEA8F", "Notifications");
         bell.Click += (_, _) => OpenNotificationsTab();
         var bellHolder = new Grid { Children = { bell, _badge } };
@@ -211,7 +227,7 @@ public sealed class MainWindow : Window
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var title = Text("Crew", "TitleTextBlockStyle");
         var statusBox = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { _status } };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { bellHolder, _refresh, settings } };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { widget, bellHolder, _refresh, settings } };
         Grid.SetColumn(statusBox, 1);
         Grid.SetColumn(buttons, 2);
         header.Children.Add(title);
@@ -290,9 +306,26 @@ public sealed class MainWindow : Window
             {
                 panel.Children.Add(Text("Nothing in progress", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
                 var first = row.Member.DisplayName.Split(' ', '.', '_')[0];
-                panel.Children.Add(ActionControls.Build(
-                    new ActionSpec(Crew.Core.Issues.SupportedActions.AssignWork, $"Give {first} a task", null, null, null, null),
-                    null, row.Member, msg => _status.Text = msg, _quick.Prefill, primary: true));
+                var member = row.Member;
+                var picker = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
+                var give = new HyperlinkButton
+                {
+                    Padding = new Thickness(0),
+                    Content = new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        Spacing = 6,
+                        Children = { new FontIcon { Glyph = "\uE710", FontSize = 12 }, new TextBlock { Text = $"Give {first} a task" } },
+                    },
+                };
+                // The picker stays hidden until asked for; click again to close it.
+                give.Click += (_, _) => picker.Content = picker.Content is null
+                    ? ActionControls.Build(
+                        new ActionSpec(Crew.Core.Issues.SupportedActions.AssignWork, $"Give {first} a task", null, null, null, null),
+                        null, member, msg => { _status.Text = msg; picker.Content = null; }, _quick.Prefill, primary: true)
+                    : null;
+                panel.Children.Add(give);
+                panel.Children.Add(picker);
             }
             foreach (var t in row.Tasks) panel.Children.Add(TaskView(t));
             _members.Children.Add(Card(panel));

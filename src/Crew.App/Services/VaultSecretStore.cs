@@ -8,8 +8,19 @@ public sealed class VaultSecretStore : ISecretStore
 {
     private const string UserName = "crew";
     private readonly PasswordVault _vault = new();
+    // Credential Locker reads are slow (100s of ms); keep what we read in memory until it changes.
+    private readonly Dictionary<string, string?> _cache = new();
+    private readonly object _gate = new();
 
     public string? Get(string resource)
+    {
+        lock (_gate) if (_cache.TryGetValue(resource, out var hit)) return hit;
+        var value = Read(resource);
+        lock (_gate) _cache[resource] = value;
+        return value;
+    }
+
+    private string? Read(string resource)
     {
         try
         {
@@ -27,11 +38,13 @@ public sealed class VaultSecretStore : ISecretStore
     {
         Remove(resource);
         _vault.Add(new PasswordCredential(resource, UserName, value));
+        lock (_gate) _cache[resource] = value;
     }
 
     public void Remove(string resource)
     {
         try { _vault.Remove(_vault.Retrieve(resource, UserName)); }
         catch (Exception) { /* nothing stored */ }
+        lock (_gate) _cache[resource] = null;
     }
 }

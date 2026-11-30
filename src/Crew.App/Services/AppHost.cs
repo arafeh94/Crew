@@ -120,6 +120,19 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         _ = RefreshAsync(CancellationToken.None);
     }
 
+    private (DateTimeOffset At, IReadOnlyList<Crew.Core.Board.TeamCount> Rows)? _counts;
+
+    /// <summary>Per-person counts for widget mode (one Jira search, reused for a minute).</summary>
+    public async Task<IReadOnlyList<Crew.Core.Board.TeamCount>> TeamCountsAsync(CancellationToken ct)
+    {
+        if (_counts is { } c && DateTimeOffset.UtcNow - c.At < TimeSpan.FromMinutes(1)) return c.Rows;
+        if (Settings.Team.Count == 0) return [];
+        var issues = await Jira.SearchAsync(Jql.TeamWork(Settings.ProjectKeys, Settings.Team.Select(m => m.AccountId), Crew.Core.Board.TeamCounts.DoneDays), ct);
+        var rows = Crew.Core.Board.TeamCounts.Build(issues, Settings, DateTimeOffset.UtcNow);
+        _counts = (DateTimeOffset.UtcNow, rows);
+        return rows;
+    }
+
     private (DateTimeOffset At, IReadOnlyList<JiraIssue> Issues)? _unassigned;
 
     /// <summary>Unassigned To Do issues, shared by every picker for 2 minutes (and dropped after an assignment).</summary>

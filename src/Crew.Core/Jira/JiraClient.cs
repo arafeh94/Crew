@@ -252,7 +252,8 @@ public partial class JiraClient : IJiraClient
             ParseDate(Str(f, "updated")!),
             scd is null ? null : ParseDate(scd),
             total, done,
-            f.TryGetProperty("description", out var d) ? Adf.TextLength(d) : -1);
+            f.TryGetProperty("description", out var d) ? Adf.TextLength(d) : -1,
+            status.ValueKind == JsonValueKind.Object && status.TryGetProperty("statusCategory", out var cat) ? Str(cat, "key") : null);
     }
 
     private static JiraUser? ParseUser(JsonElement u) =>

@@ -197,7 +197,7 @@ public static class ActionControls
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        if (footerLeft is FrameworkElement fl) { fl.VerticalAlignment = VerticalAlignment.Center; footer.Children.Add(fl); }
+        if (footerLeft is FrameworkElement fl) { fl.VerticalAlignment = VerticalAlignment.Center; fl.HorizontalAlignment = HorizontalAlignment.Left; footer.Children.Add(fl); }
         Grid.SetColumn(busy, 1);
         Grid.SetColumn(button, 2);
         footer.Children.Add(busy);
@@ -241,13 +241,41 @@ public static class ActionControls
     }
 
     /// <summary>A small name chip (e.g. who a comment will notify).</summary>
-    public static Border Chip(string name) => new()
+    public static Border Chip(string name)
     {
-        Background = Brush("CrewChipBackground"),
-        CornerRadius = new CornerRadius(10),
-        Padding = new Thickness(8, 1, 8, 2),
-        Child = new TextBlock { Text = "@" + name, FontSize = 12, Foreground = Brush("CrewChipForeground") },
-    };
+        var parts = name.Split([' ', '.', '_', '-'], StringSplitOptions.RemoveEmptyEntries);
+        var initials = string.Concat(parts.Take(2).Select(p => char.ToUpperInvariant(p[0])));
+        var avatar = new Border
+        {
+            Width = 20,
+            Height = 20,
+            CornerRadius = new CornerRadius(10),
+            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Theme.Parse(Theme.Current.Accent)),
+            Child = new TextBlock
+            {
+                Text = initials,
+                FontSize = 9.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.White),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            },
+        };
+        return new Border
+        {
+            Background = Brush("CrewChipBackground"),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(2, 2, 10, 2),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                Children = { avatar, new TextBlock { Text = name, FontSize = 12, Foreground = Brush("CrewChipForeground"), VerticalAlignment = VerticalAlignment.Center } },
+            },
+        };
+    }
 
     /// <summary>Flyout presenter wide enough for the action box, with even padding on every side.</summary>
     public static Style WideFlyout() => new(typeof(FlyoutPresenter))

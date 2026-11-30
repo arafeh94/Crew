@@ -13,7 +13,7 @@ internal static partial class WindowHelpers
     public static void Setup(Window w, string title, int width, int height)
     {
         w.Title = title;
-        w.SystemBackdrop = new MicaBackdrop();
+        // Themes use solid colours; no see-through backdrop.
         w.AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "crew.ico"));
         var scale = GetDpiForWindow(WindowNative.GetWindowHandle(w)) / 96.0;
         w.AppWindow.Resize(new Windows.Graphics.SizeInt32((int)(width * scale), (int)(height * scale)));

@@ -12,7 +12,8 @@ public record JiraIssue(
     DateTimeOffset? StatusCategoryChanged,
     int SubtasksTotal,
     int SubtasksDone,
-    int DescriptionChars = -1); // -1 = unknown (older snapshot); 0 = empty
+    int DescriptionChars = -1, // -1 = unknown (older snapshot); 0 = empty
+    string? StatusCategory = null); // new | indeterminate | done
 
 public record IssueTypeInfo(string Id, string Name, bool Subtask);
 
@@ -84,6 +85,10 @@ public static class Jql
     /// <summary>Unassigned, not-started work: candidates to hand to someone with nothing in progress.</summary>
     public static string Unassigned(IEnumerable<string> projects) =>
         $"project in ({List(projects)}) AND assignee is EMPTY AND statusCategory = \"To Do\" ORDER BY priority DESC, updated DESC";
+
+    /// <summary>A team's open work plus anything changed in the last <paramref name="doneDays"/> days (for done counts).</summary>
+    public static string TeamWork(IEnumerable<string> projects, IEnumerable<string> accountIds, int doneDays) =>
+        $"project in ({List(projects)}) AND assignee in ({List(accountIds)}) AND (statusCategory != Done OR updated >= -{doneDays}d)";
 
     public static string Board(IEnumerable<string> projects, IEnumerable<string> accountIds, IEnumerable<string> statuses) =>
         $"project in ({List(projects)}) AND assignee in ({List(accountIds)}) AND status in ({List(statuses)})";

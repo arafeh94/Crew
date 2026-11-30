@@ -89,8 +89,33 @@ public partial class App : Application
         else _ui.TryEnqueue(() => a());
     }
 
+    private static WidgetWindow? _widget;
+
+    /// <summary>Switches to the small borderless widget (hides the main window).</summary>
+    public static void EnterWidgetMode()
+    {
+        _main?.AppWindow.Hide();
+        if (_widget is null)
+        {
+            _widget = new WidgetWindow();
+            _widget.Closed += (_, _) => _widget = null;
+            _widget.Activate();
+            _widget.PlaceBottomRight();
+        }
+        else _widget.AppWindow.Show();
+    }
+
+    /// <summary>Back from widget mode to the full window.</summary>
+    public static void ExitWidgetMode()
+    {
+        _widget?.Close();
+        _widget = null;
+        ShowMain();
+    }
+
     public static void ShowMain()
     {
+        if (_widget is not null) { _widget.Close(); _widget = null; }
         _main ??= new MainWindow();
         _main.BringToFront();
     }
@@ -126,6 +151,7 @@ public partial class App : Application
         _loop?.Stop();
         LocalApi.Stop();
         _tray?.Dispose();
+        _widget?.Close();
         _main?.CloseForQuit();
         Toasts.Unregister();
         Current.Exit();
