@@ -1,4 +1,4 @@
-﻿using Crew.Core.Jira;
+using Crew.Core.Jira;
 using Crew.Core.Settings;
 
 namespace Crew.Core.Issues;

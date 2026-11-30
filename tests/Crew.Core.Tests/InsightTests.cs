@@ -1,0 +1,117 @@
+using System.Net;
+using System.Text.Json;
+using Crew.Core.Ai;
+using Crew.Core.Issues;
+using Crew.Core.Jira;
+using Crew.Core.Settings;
+using Crew.Core.Tests.Fakes;
+using static Crew.Core.Tests.ChangeDetectorTests;
+
+namespace Crew.Core.Tests;
+
+public class InsightTests
+{
+    private static readonly List<TeamMember> Team = [new("a1", "Sara"), new("a2", "Fred")];
+    private static CrewSettings Settings() => new() { Team = Team };
+
+    private static IssueContext Ctx(JiraUser? assignee = null) => new(
+        new IssueDetail("PROJ-836", "Report sync", "In Progress", "indeterminate", "Task", assignee ?? new JiraUser("a1", "Sara J"), new JiraUser("a2", "Fred"),
+            "High", T0.AddDays(-40), T0.AddDays(-28), T0.AddDays(-28), "Sync copies when the report changes.",
+            [new IssueComment(new JiraUser("a2", "Fred"), T0.AddDays(-30), "Any news on this?")], 1),
+        [new ChangeHistory("h1", new JiraUser("a1", "Sara J"), T0.AddDays(-28), [new ChangeItem("status", "1", "To Do", "3", "In Progress"), new ChangeItem("summary", null, "a", null, "b")])],
+        [new Transition("31", "Done", "Done", "done"), new Transition("21", "Review", "In Review", "indeterminate")]);
+
+    private static AskResult Answer(string json) => new(null, JsonDocument.Parse(json).RootElement.Clone(), "opencode", "beam-free", null, 1);
+
+    [Fact]
+    public async Task Analyze_KeepsOnlySupportedAndValidActions()
+    {
+        var relay = new FakeRelay();
+        relay.Results.Enqueue(Answer("""
+            {"summary":"Sync work stalled for 28 days.","health":"critical","actions":[
+              {"type":"comment","label":"Ask Sara","reason":"No reply","comment":"@Sara what is blocking this?","transition":null,"assignee":null},
+              {"type":"transition","label":"","reason":"done?","comment":null,"transition":"done","assignee":null},
+              {"type":"transition","label":"x","reason":"x","comment":null,"transition":"Archived","assignee":null},
+              {"type":"assign","label":"x","reason":"x","comment":null,"transition":null,"assignee":"Sara"},
+              {"type":"delete","label":"x","reason":"x","comment":null,"transition":null,"assignee":null},
+              {"type":"assign","label":"Give to Fred","reason":"free","comment":null,"transition":null,"assignee":"fred"}]}
+            """));
+        var r = await new InsightService(new FakeJira(), relay).AnalyzeAsync(Ctx(), Settings(), T0, CancellationToken.None);
+        Assert.Equal(("Sync work stalled for 28 days.", "critical", "opencode/beam-free"), (r.Summary, r.Health, r.DraftedBy));
+        // invalid transition, assigning the current assignee, and unknown type are dropped; max 3
+        Assert.Equal(new[] { "comment", "transition", "assign" }, r.Actions.Select(a => a.Type));
+        Assert.Equal("@Sara what is blocking this?", r.Actions[0].Comment);
+        Assert.Equal(("31", "Move to Done"), (r.Actions[1].Transition!.Id, r.Actions[1].Label));
+        Assert.Equal("a2", r.Actions[2].Assignee!.AccountId);
+        var req = Assert.Single(relay.Requests);
+        Assert.Equal("readonly", req.Mode);
+    }
+
+    [Fact]
+    public async Task Analyze_AiDown_Unavailable_NoActions()
+    {
+        var relay = new FakeRelay();
+        relay.Results.Enqueue(new AskResult(null, null, null, null, "quota", 1));
+        var r = await new InsightService(new FakeJira(), relay).AnalyzeAsync(Ctx(), Settings(), T0, CancellationToken.None);
+        Assert.Equal("AI unavailable: quota", r.Unavailable);
+        Assert.Empty(r.Actions);
+    }
+
+    [Fact]
+    public void Prompt_HasFactsHistoryCommentsTransitionsAndTeam()
+    {
+        var p = InsightService.Prompt(Ctx(), Settings(), T0);
+        Assert.Contains("ISSUE PROJ-836 (Task): Report sync", p);
+        Assert.Contains("Sync copies when the report changes.", p);
+        Assert.Contains("status To Do → In Progress", p);
+        Assert.DoesNotContain("summary a → b", p); // only status/assignee/priority/resolution
+        Assert.Contains("Fred: Any news on this?", p);
+        Assert.Contains("- Review → In Review", p);
+        Assert.Contains("- Fred", p);
+        Assert.Contains("ONLY from these types", p);
+    }
+
+    [Fact]
+    public async Task Load_FetchesIssueHistoryAndTransitions()
+    {
+        var jira = new FakeJira();
+        jira.Details["PROJ-836"] = Ctx().Issue;
+        jira.AvailableTransitions.AddRange(Ctx().Transitions);
+        var ctx = await new InsightService(jira, new FakeRelay()).LoadAsync("proj-836", CancellationToken.None);
+        Assert.Equal("PROJ-836", ctx.Issue.Key);
+        Assert.Equal(2, ctx.Transitions.Count);
+    }
+
+    [Fact]
+    public async Task JiraClient_GetIssue_ParsesCommentsAndAdfDescription()
+    {
+        var h = new FakeHttpHandler().Respond("""
+            {"key":"PROJ-1","fields":{"summary":"S","status":{"name":"In Progress","statusCategory":{"key":"indeterminate"}},
+             "issuetype":{"name":"Bug"},"assignee":{"accountId":"a1","displayName":"Sara"},"priority":{"name":"High"},
+             "created":"2026-11-01T10:00:00.000+0000","updated":"2026-11-02T10:00:00.000+0000",
+             "description":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Steps:"}]},
+               {"type":"bulletList","content":[{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"open page"}]}]}]}]},
+             "comment":{"total":1,"comments":[{"author":{"accountId":"a2","displayName":"Fred"},"created":"2026-11-03T10:00:00.000+0000",
+               "body":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"mention","attrs":{"id":"a1","text":"@Sara"}},{"type":"text","text":" update?"}]}]}}]}}}
+            """);
+        var c = new JiraClient(new HttpClient(h), "https://x.atlassian.net", "e", "t");
+        var d = await c.GetIssueAsync("PROJ-1", CancellationToken.None);
+        Assert.Equal(("Bug", "In Progress", "indeterminate", "High"), (d.Type, d.Status, d.StatusCategory, d.Priority));
+        Assert.Equal("Steps:\n- open page", d.Description);
+        Assert.Equal("@Sara update?", Assert.Single(d.Comments).Text);
+        Assert.Equal("Fred", d.Comments[0].Author!.DisplayName);
+    }
+
+    [Fact]
+    public async Task JiraClient_Transitions_ListAndPost()
+    {
+        var h = new FakeHttpHandler()
+            .Respond("""{"transitions":[{"id":"31","name":"Done","to":{"name":"Done","statusCategory":{"key":"done"}}}]}""")
+            .Respond("", HttpStatusCode.NoContent);
+        var c = new JiraClient(new HttpClient(h), "https://x.atlassian.net", "e", "t");
+        var t = Assert.Single(await c.TransitionsAsync("PROJ-1", CancellationToken.None));
+        Assert.Equal(("31", "Done", "Done", "done"), (t.Id, t.Name, t.ToStatus, t.ToCategory));
+        await c.TransitionAsync("PROJ-1", "31", CancellationToken.None);
+        Assert.Equal("31", JsonDocument.Parse(h.Bodies[1]!).RootElement.GetProperty("transition").GetProperty("id").GetString());
+    }
+}

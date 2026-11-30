@@ -75,6 +75,47 @@ public static class Adf
         if (pending.Length > 0) content.Add(new { type = "text", text = pending.ToString() });
     }
 
+    /// <summary>Readable plain text from an ADF document (paragraphs, lists, mentions, code). Strings pass through.</summary>
+    public static string ToPlainText(JsonElement node)
+    {
+        var sb = new System.Text.StringBuilder();
+        Walk(node, sb, 0);
+        return System.Text.RegularExpressions.Regex.Replace(sb.ToString(), @"\n{3,}", "\n\n").Trim();
+    }
+
+    private static void Walk(JsonElement n, System.Text.StringBuilder sb, int listDepth)
+    {
+        switch (n.ValueKind)
+        {
+            case JsonValueKind.String: sb.Append(n.GetString()); return;
+            case JsonValueKind.Array: foreach (var c in n.EnumerateArray()) Walk(c, sb, listDepth); return;
+            case JsonValueKind.Object: break;
+            default: return;
+        }
+        var type = n.TryGetProperty("type", out var t) ? t.GetString() : null;
+        switch (type)
+        {
+            case "text": sb.Append(n.TryGetProperty("text", out var tx) ? tx.GetString() : ""); return;
+            case "hardBreak": sb.Append('\n'); return;
+            case "mention" or "emoji" or "status" or "date":
+                if (n.TryGetProperty("attrs", out var at))
+                    sb.Append(at.TryGetProperty("text", out var a1) ? a1.GetString() : at.TryGetProperty("shortName", out var a2) ? a2.GetString() : "");
+                return;
+            case "inlineCard" or "blockCard":
+                if (n.TryGetProperty("attrs", out var ca) && ca.TryGetProperty("url", out var u)) sb.Append(u.GetString());
+                return;
+            case "listItem":
+                sb.Append(new string(' ', Math.Max(0, listDepth - 1) * 2)).Append("- ");
+                if (n.TryGetProperty("content", out var li)) Walk(li, sb, listDepth);
+                return;
+            case "bulletList" or "orderedList":
+                if (n.TryGetProperty("content", out var items)) foreach (var item in items.EnumerateArray()) Walk(item, sb, listDepth + 1);
+                return;
+        }
+        if (n.TryGetProperty("content", out var content)) Walk(content, sb, listDepth);
+        if (type is "paragraph" or "heading" or "codeBlock" or "blockquote" or "rule" or "panel" or "tableRow") sb.Append('\n');
+    }
+
     /// <summary>Characters of text in an ADF node (0 for null/empty).</summary>
     public static int TextLength(JsonElement node)
     {

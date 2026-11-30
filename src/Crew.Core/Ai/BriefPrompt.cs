@@ -26,14 +26,30 @@ public static class BriefPrompt
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["issueKey", "person", "issue", "action", "comment", "priority"],
+                "required": ["issueKey", "person", "issue", "action", "priority", "actions"],
                 "properties": {
                   "issueKey": { "type": ["string", "null"] },
                   "person": { "type": "string" },
                   "issue": { "type": "string" },
                   "action": { "type": "string" },
-                  "comment": { "type": ["string", "null"] },
-                  "priority": { "type": "string", "enum": ["high", "medium", "low"] }
+                  "priority": { "type": "string", "enum": ["high", "medium", "low"] },
+                  "actions": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 3,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["type", "label", "comment", "transition", "assignee"],
+                      "properties": {
+                        "type": { "type": "string", "enum": ["comment", "transition", "assign", "unassign", "assign_work", "new_task"] },
+                        "label": { "type": "string" },
+                        "comment": { "type": ["string", "null"] },
+                        "transition": { "type": ["string", "null"] },
+                        "assignee": { "type": ["string", "null"] }
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -55,8 +71,17 @@ public static class BriefPrompt
         sb.AppendLine("  person = the team member's name as given below;");
         sb.AppendLine("  issue = what is wrong, one sentence with the facts (e.g. \"In Progress for 51 days with no update\", \"no description\");");
         sb.AppendLine("  action = what the lead should do, one imperative sentence (e.g. \"Ask Sam what is left on it\", \"Ask Mona to add acceptance criteria\");");
-        sb.AppendLine("  comment = a short, friendly Jira comment the lead can paste on the issue, starting with @ and the person's first name; null if no comment fits;");
-        sb.AppendLine("  priority = high (stale a long time, blocking, or empty task), medium, or low.");
+        sb.AppendLine("  priority = high (stale a long time, blocking, or empty task), medium, or low;");
+        sb.AppendLine("  actions = 1 to 3 buttons the lead can click, best first. Each: type, label (button text, imperative, max 5 words), and only the fields that type needs (others null).");
+        sb.AppendLine("    For a card WITH an issueKey, choose only from:");
+        sb.AppendLine("      comment    = post a comment on the issue; \"comment\" = the full text: short, friendly, specific, starting with @ and the first name of who should answer.");
+        sb.AppendLine("      transition = move the issue to a status; \"transition\" = the target status, e.g. Done (to close), In Review, To Do.");
+        sb.AppendLine("      assign     = reassign; \"assignee\" = a team member's name exactly as listed below.");
+        sb.AppendLine("      unassign   = remove the assignee (e.g. to put the work back in the pool).");
+        sb.AppendLine("    For a card WITHOUT an issueKey (a person with nothing in progress), choose only from:");
+        sb.AppendLine("      assign_work = give them an existing unassigned task (the lead picks which);");
+        sb.AppendLine("      new_task    = create a new task for them.");
+        sb.AppendLine("    Suggest closing (transition to Done) only if the data shows the work is finished or abandoned.");
         sb.AppendLine("Good reasons for a card: STALE work; NO DESCRIPTION or a very short one (ask what is in the task);");
         sb.AppendLine("many tasks in progress at once; work moved back (e.g. In Review → In Progress); someone with nothing in progress.");
         sb.AppendLine("Only use issues and people listed below. Never invent keys, people or facts. If nothing needs attention, return no cards.");

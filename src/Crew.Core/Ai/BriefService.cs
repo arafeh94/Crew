@@ -5,14 +5,22 @@ using Crew.Core.State;
 
 namespace Crew.Core.Ai;
 
-/// <summary>One recommended action for the team lead, about one issue (or one person).</summary>
+/// <summary>
+/// A button on an action card, chosen by the AI from <see cref="Issues.SupportedActions"/>.
+/// Comment: the text. Transition: target status or transition name (resolved against Jira when clicked).
+/// Assignee: a team member's display name.
+/// </summary>
+public record CardAction(string Type, string Label, string? Comment, string? Transition, string? Assignee);
+
+/// <summary>One recommended follow-up for the team lead, about one issue (or one person).</summary>
 public record ActionCard(
     string? IssueKey,
     string Person,
     string Issue,
     string Action,
     string? Comment,
-    string Priority);
+    string Priority,
+    IReadOnlyList<CardAction>? Actions = null);
 
 /// <summary>The AI's action list. Replaces the old prose team brief.</summary>
 public record ActionBrief(string Headline, IReadOnlyList<ActionCard> Cards);
@@ -31,7 +39,7 @@ public class BriefService(IRelay relay)
         var prompt = BriefPrompt.Build(board, last24h, s.Team, s.StaleDays, now);
         var (r, error) = await RelayTargets.AskFirstAsync<ActionBrief>(relay, prompt, BriefPrompt.Schema, s, TryParse, ct);
         return r is { } ok
-            ? new BriefOutcome(Normalize(ok.Parsed, board), ok.Result.Provider, ok.Result.Model, null)
+            ? new BriefOutcome(Normalize(ok.Parsed, board, s.Team), ok.Result.Provider, ok.Result.Model, null)
             : new BriefOutcome(null, null, null, $"Actions unavailable: {error}");
     }
 
@@ -47,7 +55,7 @@ public class BriefService(IRelay relay)
     }
 
     /// <summary>Drops cards about issues that aren't on the board (the model must not invent keys) and sorts by priority.</summary>
-    private static ActionBrief Normalize(ActionBrief b, IReadOnlyList<JiraIssue> board)
+    private static ActionBrief Normalize(ActionBrief b, IReadOnlyList<JiraIssue> board, IReadOnlyList<Settings.TeamMember> team)
     {
         var keys = board.Select(i => i.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var cards = b.Cards
@@ -58,11 +66,49 @@ public class BriefService(IRelay relay)
                 Priority = Priorities.Contains(c.Priority?.ToLowerInvariant()) ? c.Priority!.ToLowerInvariant() : "medium",
                 Comment = string.IsNullOrWhiteSpace(c.Comment) ? null : c.Comment.Trim(),
             })
+            .Select(c => c with { Actions = ValidActions(c, board, team) })
             .Where(c => c.IssueKey is null || keys.Contains(c.IssueKey))
             .OrderBy(c => Array.IndexOf(Priorities, c.Priority))
             .ToList();
         return new ActionBrief(b.Headline, cards);
     }
+
+    /// <summary>
+    /// Keeps the AI's buttons that fit the card: issue cards → comment/transition/assign/unassign,
+    /// person cards → assign_work/new_task. Max 3, no duplicates. An older card with only a comment gets a comment button.
+    /// </summary>
+    public static IReadOnlyList<CardAction> ValidActions(ActionCard c, IReadOnlyList<JiraIssue> board, IReadOnlyList<Settings.TeamMember> team)
+    {
+        var onIssue = c.IssueKey is not null;
+        var assignee = onIssue ? board.FirstOrDefault(i => i.Key.Equals(c.IssueKey, StringComparison.OrdinalIgnoreCase))?.Assignee : null;
+        var result = new List<CardAction>();
+        foreach (var a in c.Actions ?? [])
+        {
+            var type = a.Type?.Trim().ToLowerInvariant() ?? "";
+            if (!(onIssue ? Issues.SupportedActions.OnIssue : Issues.SupportedActions.OnPerson).Contains(type)) continue;
+            var label = a.Label?.Trim() ?? "";
+            CardAction? ok = type switch
+            {
+                Issues.SupportedActions.Comment when !string.IsNullOrWhiteSpace(a.Comment) =>
+                    new(type, Or(label, "Post a comment"), a.Comment.Trim(), null, null),
+                Issues.SupportedActions.Transition when !string.IsNullOrWhiteSpace(a.Transition) =>
+                    new(type, Or(label, $"Move to {a.Transition.Trim()}"), null, a.Transition.Trim(), null),
+                Issues.SupportedActions.Assign when Issues.InsightService.FindMember(a.Assignee, team) is { } m && m.AccountId != assignee?.AccountId =>
+                    new(type, Or(label, $"Assign to {m.DisplayName}"), null, null, m.DisplayName),
+                Issues.SupportedActions.Unassign when assignee is not null => new(type, Or(label, "Unassign"), null, null, null),
+                Issues.SupportedActions.AssignWork => new(type, Or(label, "Give them a task"), null, null, null),
+                Issues.SupportedActions.NewTask => new(type, Or(label, "New task for them"), null, null, null),
+                _ => null,
+            };
+            if (ok is not null && !result.Any(x => x.Type == ok.Type && x.Transition == ok.Transition && x.Assignee == ok.Assignee)) result.Add(ok);
+            if (result.Count == 3) break;
+        }
+        if (result.Count == 0 && onIssue && c.Comment is { } legacy)
+            result.Add(new CardAction(Issues.SupportedActions.Comment, "Post a comment", legacy, null, null));
+        return result;
+    }
+
+    private static string Or(string s, string fallback) => string.IsNullOrWhiteSpace(s) ? fallback : s;
 
     internal static bool TryParse(AskResult r, out ActionBrief? brief)
     {

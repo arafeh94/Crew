@@ -1,0 +1,204 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using Crew.Core.Ai;
+using Crew.Core.Jira;
+using Crew.Core.Settings;
+
+namespace Crew.Core.Issues;
+
+/// <summary>Everything Crew reads about one issue for the issue window and the AI.</summary>
+public record IssueContext(IssueDetail Issue, IReadOnlyList<ChangeHistory> History, IReadOnlyList<Transition> Transitions);
+
+/// <summary>Actions Crew can carry out. The AI may only pick from these.</summary>
+public static class SupportedActions
+{
+    public const string Comment = "comment";
+    public const string Transition = "transition";
+    public const string Assign = "assign";
+    public const string Unassign = "unassign";
+    /// <summary>Person cards: hand them an existing unassigned To Do issue (the lead picks which).</summary>
+    public const string AssignWork = "assign_work";
+    /// <summary>Person cards: open the New issue box with "@task @person".</summary>
+    public const string NewTask = "new_task";
+
+    public static readonly string[] OnIssue = [Comment, Transition, Assign, Unassign];
+    public static readonly string[] OnPerson = [AssignWork, NewTask];
+}
+
+/// <summary>A validated, ready-to-run action. Exactly the fields its Type needs are set.</summary>
+public record SuggestedAction(string Type, string Label, string Reason, string? Comment, Transition? Transition, TeamMember? Assignee);
+
+public record IssueInsight(string? Summary, string Health, IReadOnlyList<SuggestedAction> Actions, string? DraftedBy, string? Unavailable);
+
+public class InsightService(IJiraClient jira, IRelay relay)
+{
+    public const int MaxActions = 3;
+    private const int DescriptionMax = 4000;
+    private const int CommentMax = 600;
+    private const int CommentsShown = 10;
+    private const int HistoryShown = 30;
+    private static readonly string[] Healths = ["critical", "at-risk", "ok"];
+
+    public static readonly JsonElement Schema = JsonDocument.Parse("""
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["summary", "health", "actions"],
+          "properties": {
+            "summary": { "type": "string" },
+            "health": { "type": "string", "enum": ["critical", "at-risk", "ok"] },
+            "actions": {
+              "type": "array",
+              "maxItems": 3,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["type", "label", "reason", "comment", "transition", "assignee"],
+                "properties": {
+                  "type": { "type": "string", "enum": ["comment", "transition", "assign", "unassign"] },
+                  "label": { "type": "string" },
+                  "reason": { "type": "string" },
+                  "comment": { "type": ["string", "null"] },
+                  "transition": { "type": ["string", "null"] },
+                  "assignee": { "type": ["string", "null"] }
+                }
+              }
+            }
+          }
+        }
+        """).RootElement.Clone();
+
+    public async Task<IssueContext> LoadAsync(string issueKey, CancellationToken ct)
+    {
+        var key = issueKey.Trim().ToUpperInvariant();
+        var issue = jira.GetIssueAsync(key, ct);
+        var history = jira.ChangelogAsync(key, ct);
+        var transitions = jira.TransitionsAsync(key, ct);
+        await Task.WhenAll(issue, history, transitions);
+        return new IssueContext(issue.Result, history.Result, transitions.Result);
+    }
+
+    public async Task<IssueInsight> AnalyzeAsync(IssueContext ctx, CrewSettings s, DateTimeOffset now, CancellationToken ct)
+    {
+        var (ok, error) = await RelayTargets.AskFirstAsync<RawInsight>(relay, Prompt(ctx, s, now), Schema, s, TryParse, ct);
+        if (ok is not { } r) return new IssueInsight(null, "ok", [], null, $"AI unavailable: {error}");
+        return Validate(r.Parsed, ctx, s) with { DraftedBy = $"{r.Result.Provider}/{r.Result.Model}" };
+    }
+
+    internal sealed record RawAction(string? Type, string? Label, string? Reason, string? Comment, string? Transition, string? Assignee);
+    internal sealed record RawInsight(string? Summary, string? Health, IReadOnlyList<RawAction>? Actions);
+
+    /// <summary>Keeps only actions Crew can run on this issue right now; fills the transition and person they refer to.</summary>
+    internal static IssueInsight Validate(RawInsight raw, IssueContext ctx, CrewSettings s)
+    {
+        var actions = new List<SuggestedAction>();
+        foreach (var a in raw.Actions ?? [])
+        {
+            var type = a.Type?.Trim().ToLowerInvariant();
+            var label = a.Label?.Trim() ?? "";
+            var reason = a.Reason?.Trim() ?? "";
+            SuggestedAction? ok = type switch
+            {
+                SupportedActions.Comment when !string.IsNullOrWhiteSpace(a.Comment) =>
+                    new(type, Or(label, "Post a comment"), reason, a.Comment.Trim(), null, null),
+                SupportedActions.Transition when FindTransition(a.Transition, ctx.Transitions) is { } t =>
+                    new(type, Or(label, $"Move to {t.ToStatus}"), reason, null, t, null),
+                SupportedActions.Assign when FindMember(a.Assignee, s.Team) is { } m && m.AccountId != ctx.Issue.Assignee?.AccountId =>
+                    new(type, Or(label, $"Assign to {m.DisplayName}"), reason, null, null, m),
+                SupportedActions.Unassign when ctx.Issue.Assignee is not null =>
+                    new(type, Or(label, "Unassign"), reason, null, null, null),
+                _ => null,
+            };
+            if (ok is not null && !actions.Any(x => x.Type == ok.Type && x.Transition?.Id == ok.Transition?.Id && x.Assignee?.AccountId == ok.Assignee?.AccountId))
+                actions.Add(ok);
+            if (actions.Count == MaxActions) break;
+        }
+        var health = Healths.Contains(raw.Health?.ToLowerInvariant()) ? raw.Health!.ToLowerInvariant() : "at-risk";
+        return new IssueInsight(string.IsNullOrWhiteSpace(raw.Summary) ? null : raw.Summary.Trim(), health, actions, null, null);
+    }
+
+    public static Transition? FindTransition(string? name, IReadOnlyList<Transition> transitions)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return null;
+        name = name.Trim();
+        return transitions.FirstOrDefault(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+            ?? transitions.FirstOrDefault(t => t.ToStatus.Equals(name, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public static TeamMember? FindMember(string? name, IReadOnlyList<TeamMember> team)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return null;
+        name = name.Trim().TrimStart('@');
+        return team.FirstOrDefault(m => m.DisplayName.Equals(name, StringComparison.OrdinalIgnoreCase))
+            ?? Handles.Resolve(name, team).Member
+            ?? Handles.Resolve(name.Split(' ', '.', '_')[0], team).Member;
+    }
+
+    public static string Prompt(IssueContext ctx, CrewSettings s, DateTimeOffset now)
+    {
+        var inv = CultureInfo.InvariantCulture;
+        var i = ctx.Issue;
+        string Ago(DateTimeOffset t) => (now - t).TotalDays.ToString("0.#", inv) + "d ago";
+        var sb = new StringBuilder();
+        sb.AppendLine("You help a team lead decide what to do about one Jira issue.");
+        sb.AppendLine($"Today is {now.ToLocalTime().ToString("dddd yyyy-MM-dd HH:mm", inv)}.");
+        sb.AppendLine();
+        sb.AppendLine("Return JSON matching the schema:");
+        sb.AppendLine("- summary: 2–4 plain sentences: what the issue is about, where it stands, and what is blocking or missing. No markdown.");
+        sb.AppendLine("- health: critical (long stale, blocked, high priority with no progress, or unclear and stuck), at-risk (slowing down, unanswered questions, thin description), ok.");
+        sb.AppendLine($"- actions: 0 to {MaxActions} actions, most useful first, chosen ONLY from these types:");
+        sb.AppendLine("    comment    = post a comment on the issue. Put the full text in \"comment\": short, friendly, specific; start with @ and the first name of the person who should answer.");
+        sb.AppendLine("    transition = move the issue. Put in \"transition\" one name EXACTLY from AVAILABLE TRANSITIONS below (e.g. to close it, use the transition to Done).");
+        sb.AppendLine("    assign     = reassign. Put in \"assignee\" one name EXACTLY from TEAM below.");
+        sb.AppendLine("    unassign   = remove the assignee.");
+        sb.AppendLine("  label = button text, imperative, max 6 words (e.g. \"Ask Sam for an update\", \"Close as done\"). reason = one sentence on why.");
+        sb.AppendLine("  Set unused fields to null. Recommend closing only if the comments or history show the work is finished or no longer needed.");
+        sb.AppendLine("Use only the facts below. Never invent people, statuses or events.");
+        sb.AppendLine();
+        sb.AppendLine($"ISSUE {i.Key} ({i.Type ?? "issue"}): {i.Summary}");
+        sb.AppendLine($"Status: {i.Status} (since {Ago(i.StatusCategoryChanged ?? i.Updated)}) · Priority: {i.Priority ?? "none"} · Assignee: {i.Assignee?.DisplayName ?? "unassigned"} · Reporter: {i.Reporter?.DisplayName ?? "unknown"}");
+        sb.AppendLine($"Created {Ago(i.Created)} · last updated {Ago(i.Updated)} · {i.CommentTotal} comment(s)");
+        sb.AppendLine();
+        sb.AppendLine("DESCRIPTION:");
+        sb.AppendLine(i.Description.Length == 0 ? "(empty)" : Clip(i.Description, DescriptionMax));
+        sb.AppendLine();
+        sb.AppendLine($"HISTORY (status, assignee, priority, resolution changes; newest last, up to {HistoryShown}):");
+        var history = ctx.History
+            .SelectMany(h => h.Items.Where(x => x.Field.ToLowerInvariant() is "status" or "assignee" or "priority" or "resolution").Select(x => (h, x)))
+            .OrderBy(p => p.h.Created).TakeLast(HistoryShown).ToList();
+        if (history.Count == 0) sb.AppendLine("- none");
+        foreach (var (h, x) in history)
+            sb.AppendLine($"- {h.Created.ToLocalTime().ToString("yyyy-MM-dd", inv)} {h.Author?.DisplayName ?? "Jira"}: {x.Field} {x.FromText ?? "none"} → {x.ToText ?? "none"}");
+        sb.AppendLine();
+        sb.AppendLine($"COMMENTS (newest last, up to {CommentsShown}):");
+        var comments = i.Comments.OrderBy(c => c.Created).TakeLast(CommentsShown).ToList();
+        if (comments.Count == 0) sb.AppendLine("- none");
+        foreach (var c in comments)
+            sb.AppendLine($"- {c.Created.ToLocalTime().ToString("yyyy-MM-dd", inv)} {c.Author?.DisplayName ?? "someone"}: {Clip(c.Text.Replace('\n', ' '), CommentMax)}");
+        sb.AppendLine();
+        sb.AppendLine("AVAILABLE TRANSITIONS (name → resulting status):");
+        if (ctx.Transitions.Count == 0) sb.AppendLine("- none");
+        foreach (var t in ctx.Transitions) sb.AppendLine($"- {t.Name} → {t.ToStatus}");
+        sb.AppendLine();
+        sb.AppendLine("TEAM (people you may mention or assign):");
+        foreach (var m in s.Team) sb.AppendLine($"- {m.DisplayName}");
+        return sb.ToString();
+    }
+
+    private static string Or(string s, string fallback) => string.IsNullOrWhiteSpace(s) ? fallback : s;
+
+    private static string Clip(string s, int max) => s.Length <= max ? s : s[..max] + "…";
+
+    private static bool TryParse(AskResult r, out RawInsight? parsed)
+    {
+        parsed = null;
+        try
+        {
+            if (r.Json is { } j) parsed = j.Deserialize<RawInsight>(BriefService.Json);
+            else if (!string.IsNullOrWhiteSpace(r.Answer)) parsed = JsonSerializer.Deserialize<RawInsight>(RelayTargets.StripFence(r.Answer), BriefService.Json);
+        }
+        catch (JsonException) { return false; }
+        return parsed is not null;
+    }
+}

@@ -113,10 +113,67 @@ public partial class JiraClient : IJiraClient
         return new PostedComment(issueKey, id, $"{_baseUrl}/browse/{issueKey}?focusedCommentId={id}");
     }
 
-    public async Task AssignAsync(string issueKey, string accountId, CancellationToken ct)
+    public async Task AssignAsync(string issueKey, string? accountId, CancellationToken ct)
     {
-        var body = JsonSerializer.Serialize(new { accountId });
+        var body = JsonSerializer.Serialize(new { accountId }); // null → {"accountId":null} = unassign
         using var _ = await SendAsync(HttpMethod.Put, $"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}/assignee", body, ct);
+    }
+
+    public async Task<IssueDetail> GetIssueAsync(string issueKey, CancellationToken ct)
+    {
+        using var doc = await GetAsync($"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}?fields=summary,status,issuetype,assignee,reporter,priority,created,updated,statuscategorychangedate,description,comment", ct);
+        var i = doc.RootElement;
+        var f = i.GetProperty("fields");
+        var comments = new List<IssueComment>();
+        var total = 0;
+        if (f.TryGetProperty("comment", out var cm) && cm.ValueKind == JsonValueKind.Object)
+        {
+            total = cm.TryGetProperty("total", out var t) && t.ValueKind == JsonValueKind.Number ? t.GetInt32() : 0;
+            if (cm.TryGetProperty("comments", out var list) && list.ValueKind == JsonValueKind.Array)
+                foreach (var c in list.EnumerateArray())
+                    comments.Add(new IssueComment(
+                        c.TryGetProperty("author", out var a) ? ParseUser(a) : null,
+                        ParseDate(Str(c, "created")!),
+                        c.TryGetProperty("body", out var b) ? Adf.ToPlainText(b) : ""));
+        }
+        var status = f.TryGetProperty("status", out var st) ? st : default;
+        var scd = Str(f, "statuscategorychangedate");
+        return new IssueDetail(
+            Str(i, "key")!,
+            Str(f, "summary") ?? "",
+            status.ValueKind == JsonValueKind.Object ? Str(status, "name") ?? "" : "",
+            status.ValueKind == JsonValueKind.Object && status.TryGetProperty("statusCategory", out var sc) ? Str(sc, "key") : null,
+            f.TryGetProperty("issuetype", out var it) && it.ValueKind == JsonValueKind.Object ? Str(it, "name") : null,
+            f.TryGetProperty("assignee", out var asg) ? ParseUser(asg) : null,
+            f.TryGetProperty("reporter", out var rep) ? ParseUser(rep) : null,
+            f.TryGetProperty("priority", out var p) && p.ValueKind == JsonValueKind.Object ? Str(p, "name") : null,
+            ParseDate(Str(f, "created")!),
+            ParseDate(Str(f, "updated")!),
+            scd is null ? null : ParseDate(scd),
+            f.TryGetProperty("description", out var d) ? Adf.ToPlainText(d) : "",
+            comments,
+            Math.Max(total, comments.Count));
+    }
+
+    public async Task<IReadOnlyList<Transition>> TransitionsAsync(string issueKey, CancellationToken ct)
+    {
+        using var doc = await GetAsync($"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}/transitions", ct);
+        if (!doc.RootElement.TryGetProperty("transitions", out var list) || list.ValueKind != JsonValueKind.Array) return [];
+        return list.EnumerateArray().Select(t =>
+        {
+            var to = t.TryGetProperty("to", out var x) ? x : default;
+            return new Transition(
+                Str(t, "id") ?? "",
+                Str(t, "name") ?? "",
+                to.ValueKind == JsonValueKind.Object ? Str(to, "name") ?? "" : "",
+                to.ValueKind == JsonValueKind.Object && to.TryGetProperty("statusCategory", out var sc) ? Str(sc, "key") : null);
+        }).ToList();
+    }
+
+    public async Task TransitionAsync(string issueKey, string transitionId, CancellationToken ct)
+    {
+        var body = JsonSerializer.Serialize(new { transition = new { id = transitionId } });
+        using var _ = await SendAsync(HttpMethod.Post, $"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}/transitions", body, ct);
     }
 
     private Task<JsonDocument> GetAsync(string pathAndQuery, CancellationToken ct) => SendAsync(HttpMethod.Get, pathAndQuery, null, ct);

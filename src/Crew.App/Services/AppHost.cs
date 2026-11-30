@@ -48,6 +48,40 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
     public QuickIssueService QuickIssues { get; private set; } = null!;
     public CommentService Comments { get; private set; } = null!;
     public AssignmentService Assignments { get; private set; } = null!;
+    public InsightService Insights { get; private set; } = null!;
+
+    public Task<IssueContext> LoadIssueAsync(string issueKey, CancellationToken ct) => Insights.LoadAsync(issueKey, ct);
+
+    public Task<IssueInsight> AnalyzeIssueAsync(IssueContext ctx, CancellationToken ct) =>
+        Insights.AnalyzeAsync(ctx, Settings, DateTimeOffset.UtcNow, ct);
+
+    public async Task<(IssueContext Context, IssueInsight Insight)> InsightAsync(string issueKey, CancellationToken ct)
+    {
+        var ctx = await LoadIssueAsync(issueKey, ct);
+        return (ctx, await AnalyzeIssueAsync(ctx, ct));
+    }
+
+    public async Task<Transition> TransitionAsync(string issueKey, string transitionOrStatus, CancellationToken ct)
+    {
+        var key = issueKey.ToUpperInvariant();
+        var available = await Jira.TransitionsAsync(key, ct);
+        var t = InsightService.FindTransition(transitionOrStatus, available)
+            ?? throw new JiraException(400, $"{key} can't move to \"{transitionOrStatus}\" from its current status. It can move to: {string.Join(", ", available.Select(x => x.ToStatus).Distinct())}.");
+        await Jira.TransitionAsync(key, t.Id, ct);
+        State.RecordAction(key, "moved", t.ToStatus, Settings.IssueUrl(key), DateTimeOffset.UtcNow);
+        ActionTaken?.Invoke();
+        _ = RefreshAsync(CancellationToken.None);
+        return t;
+    }
+
+    public async Task UnassignAsync(string issueKey, CancellationToken ct)
+    {
+        var key = issueKey.ToUpperInvariant();
+        await Jira.AssignAsync(key, null, ct);
+        State.RecordAction(key, "unassigned", "", Settings.IssueUrl(key), DateTimeOffset.UtcNow);
+        ActionTaken?.Invoke();
+        _ = RefreshAsync(CancellationToken.None);
+    }
 
     public Task<IReadOnlyList<JiraIssue>> UnassignedAsync(CancellationToken ct) => Assignments.CandidatesAsync(Settings, ct);
 
@@ -109,6 +143,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         QuickIssues = new QuickIssueService(Jira, _relay);
         Comments = new CommentService(Jira);
         Assignments = new AssignmentService(Jira);
+        Insights = new InsightService(Jira, _relay);
         if (old is IAsyncDisposable d) _ = d.DisposeAsync().AsTask();
         SettingsReloaded?.Invoke();
     }

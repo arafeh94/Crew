@@ -50,9 +50,23 @@ public class FakeJira : IJiraClient
     public Task<IReadOnlyList<IssueTypeInfo>> IssueTypesAsync(string projectKey, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<IssueTypeInfo>>(IssueTypes.ToList());
 
-    public List<(string Key, string AccountId)> Assigned { get; } = [];
+    public List<(string Key, string? AccountId)> Assigned { get; } = [];
+    public Dictionary<string, IssueDetail> Details { get; } = [];
+    public List<Transition> AvailableTransitions { get; } = [];
+    public List<(string Key, string TransitionId)> Transitioned { get; } = [];
 
-    public Task AssignAsync(string issueKey, string accountId, CancellationToken ct)
+    public Task<IssueDetail> GetIssueAsync(string issueKey, CancellationToken ct) => Task.FromResult(Details[issueKey]);
+
+    public Task<IReadOnlyList<Transition>> TransitionsAsync(string issueKey, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<Transition>>(AvailableTransitions.ToList());
+
+    public Task TransitionAsync(string issueKey, string transitionId, CancellationToken ct)
+    {
+        Transitioned.Add((issueKey, transitionId));
+        return Task.CompletedTask;
+    }
+
+    public Task AssignAsync(string issueKey, string? accountId, CancellationToken ct)
     {
         Assigned.Add((issueKey, accountId));
         return Task.CompletedTask;

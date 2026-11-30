@@ -39,6 +39,14 @@ public interface ICrewApiHost
 
     /// <summary>Assigns the issue in Jira and records it as an action taken for that person.</summary>
     Task AssignAsync(string issueKey, TeamMember member, CancellationToken ct);
+
+    Task UnassignAsync(string issueKey, CancellationToken ct);
+
+    /// <summary>Moves the issue using the allowed transition whose name or target status matches. Returns it.</summary>
+    Task<Transition> TransitionAsync(string issueKey, string transitionOrStatus, CancellationToken ct);
+
+    /// <summary>Reads the issue (description, history, comments, transitions) and asks the AI for a summary and actions.</summary>
+    Task<(IssueContext Context, IssueInsight Insight)> InsightAsync(string issueKey, CancellationToken ct);
 }
 
 public record ApiResponse(int Status, object Body);
@@ -60,6 +68,9 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
         "POST /api/actions/done   {\"issueKey\": \"PROJ-24\"} or {\"person\": \"Fred\"}",
         "GET  /api/unassigned",
         "POST /api/issues/{key}/assign     {\"assignee\": \"@tom\"}",
+        "POST /api/issues/{key}/unassign",
+        "POST /api/issues/{key}/transition {\"transition\": \"Done\"}",
+        "GET  /api/issues/{key}/insight",
         "GET  /api/mentions[?q=]",
         "POST /api/issues/draft   {\"text\": \"@bug @sam \\\"...\\\"\"}",
         "POST /api/issues         {\"text\": ...} or a draft",
@@ -76,6 +87,12 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
             return post ? await PostCommentAsync(commentKey, body, ct) : new ApiResponse(405, new { error = $"{method} is not allowed on {path}", endpoints = Endpoints });
         if (IssuePath(path, "assign") is { } assignKey)
             return post ? await AssignAsync(assignKey, body, ct) : new ApiResponse(405, new { error = $"{method} is not allowed on {path}", endpoints = Endpoints });
+        if (IssuePath(path, "unassign") is { } unassignKey)
+            return post ? await JiraCallAsync(async () => { await host.UnassignAsync(unassignKey, ct); return Ok(new { issueKey = unassignKey.ToUpperInvariant(), assignee = (object?)null }); }) : new ApiResponse(405, new { error = $"{method} is not allowed on {path}" });
+        if (IssuePath(path, "transition") is { } moveKey)
+            return post ? await TransitionAsync(moveKey, body, ct) : new ApiResponse(405, new { error = $"{method} is not allowed on {path}" });
+        if (IssuePath(path, "insight") is { } insightKey)
+            return get ? await InsightAsync(insightKey, ct) : new ApiResponse(405, new { error = $"{method} is not allowed on {path}" });
         return path switch
         {
             "/" or "/api" when get => Ok(new { name = "Crew", version = Version, endpoints = Endpoints }),
@@ -219,6 +236,7 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
             priority = c.Priority,
             url = c.IssueKey is null ? null : host.Settings.IssueUrl(c.IssueKey),
             taken = Taken(c),
+            actions = (c.Actions ?? []).Select(a => new { type = a.Type, label = a.Label, comment = a.Comment, transition = a.Transition, assignee = a.Assignee }),
         }),
         provider,
         model,
@@ -245,6 +263,53 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
     }
 
     private sealed record AssignRequest(string? Assignee);
+    private sealed record TransitionRequest(string? Transition);
+
+    private async Task<ApiResponse> JiraCallAsync(Func<Task<ApiResponse>> call)
+    {
+        if (!host.IsConfigured) return new ApiResponse(409, new { error = "Crew is not connected to Jira yet; open Settings." });
+        try { return await call(); }
+        catch (JiraException ex) { return new ApiResponse(ex.Status == 404 ? 404 : ex.Status is >= 400 and < 500 && !ex.IsAuth ? 400 : 502, new { error = ex.Message }); }
+        catch (HttpRequestException ex) { return new ApiResponse(502, new { error = "Can't reach Jira: " + ex.Message }); }
+    }
+
+    private async Task<ApiResponse> TransitionAsync(string key, string? body, CancellationToken ct)
+    {
+        TransitionRequest? req = null;
+        try { if (!string.IsNullOrWhiteSpace(body)) req = JsonSerializer.Deserialize<TransitionRequest>(body, BriefService.Json); }
+        catch (JsonException) { }
+        if (req is not { Transition: { Length: > 0 } name })
+            return new ApiResponse(400, new { error = "Send JSON {\"transition\": \"Done\"} (a transition name or target status)" });
+        return await JiraCallAsync(async () =>
+        {
+            var t = await host.TransitionAsync(key, name, ct);
+            return Ok(new { issueKey = key.ToUpperInvariant(), transition = t.Name, status = t.ToStatus });
+        });
+    }
+
+    private Task<ApiResponse> InsightAsync(string key, CancellationToken ct) => JiraCallAsync(async () =>
+    {
+        var (ctx, ins) = await host.InsightAsync(key, ct);
+        return Ok(new
+        {
+            issueKey = ctx.Issue.Key,
+            summary = ins.Summary,
+            health = ins.Health,
+            unavailable = ins.Unavailable,
+            draftedBy = ins.DraftedBy,
+            actions = ins.Actions.Select(a => new
+            {
+                type = a.Type,
+                label = a.Label,
+                reason = a.Reason,
+                comment = a.Comment,
+                transition = a.Transition?.Name,
+                status = a.Transition?.ToStatus,
+                assignee = a.Assignee is null ? null : new { accountId = a.Assignee.AccountId, name = a.Assignee.DisplayName },
+            }),
+            transitions = ctx.Transitions.Select(t => new { name = t.Name, status = t.ToStatus }),
+        });
+    });
 
     private async Task<ApiResponse> AssignAsync(string key, string? body, CancellationToken ct)
     {

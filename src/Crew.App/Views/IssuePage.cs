@@ -1,0 +1,266 @@
+using Crew.App.Services;
+using Crew.Core.Board;
+using Crew.Core.Issues;
+using Crew.Core.Jira;
+using Crew.Core.Settings;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using static Crew.App.Views.WindowHelpers;
+
+namespace Crew.App.Views;
+
+/// <summary>
+/// One issue, shown in a tab of the main window: AI summary + health + suggested actions (from the supported list),
+/// manual actions, and the facts (description, comments, history).
+/// </summary>
+public sealed class IssuePage
+{
+    private readonly AppHost _host = AppHost.Instance;
+    private readonly string _key;
+    private readonly TextBlock _title = Text("", "SubtitleTextBlockStyle");
+    private readonly TextBlock _meta = Text("", "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
+    private readonly TextBlock _hint = Text("", "BodyTextBlockStyle", "SystemFillColorSuccessBrush");
+    private readonly StackPanel _ai = new() { Spacing = 10 };
+    private readonly StackPanel _suggested = new() { Spacing = 14 };
+    private readonly StackPanel _manual = new() { Spacing = 14 };
+    private readonly StackPanel _facts = new() { Spacing = 16 };
+    private IssueContext? _ctx;
+
+    private readonly Action _back;
+
+    public IssuePage(string key, Action back)
+    {
+        _key = key.ToUpperInvariant();
+        _back = back;
+        Root = Layout();
+        _ = LoadAsync(analyze: true);
+    }
+
+    public string Key => _key;
+    public UIElement Root { get; }
+
+    /// <summary>Raised when the issue's summary is known (for the tab header).</summary>
+    public event Action<string>? TitleChanged;
+
+    private UIElement Layout()
+    {
+        var open = new Button { Content = "Open in Jira" };
+        open.Click += async (_, _) => await Windows.System.Launcher.LaunchUriAsync(new Uri(_host.Settings.IssueUrl(_key)));
+        var reanalyze = new Button { Content = "Ask AI again" };
+        reanalyze.Click += async (_, _) => await LoadAsync(analyze: true);
+
+        var header = new Grid { Padding = new Thickness(24, 16, 24, 8), ColumnSpacing = 12 };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var back = new Button { Content = new FontIcon { Glyph = "\uE72B", FontSize = 16 }, Padding = new Thickness(10, 8, 10, 8), VerticalAlignment = VerticalAlignment.Center };
+        ToolTipService.SetToolTip(back, "Back to the board");
+        back.Click += (_, _) => _back();
+        var keyRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { back, Text(_key, "TitleTextBlockStyle") } };
+        var titles = new StackPanel { Spacing = 4, Children = { keyRow, _title, _meta, _hint } };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Top, Children = { reanalyze, open } };
+        Grid.SetColumn(buttons, 1);
+        header.Children.Add(titles);
+        header.Children.Add(buttons);
+
+        var left = new ScrollViewer
+        {
+            Padding = new Thickness(24, 8, 12, 24),
+            Content = new StackPanel
+            {
+                Spacing = 16,
+                Children =
+                {
+                    Card(new StackPanel { Spacing = 10, Children = { Text("AI summary", "SubtitleTextBlockStyle"), _ai } }),
+                    Card(new StackPanel { Spacing = 10, Children = { Text("Suggested actions", "SubtitleTextBlockStyle"), _suggested } }),
+                    Card(new StackPanel { Spacing = 10, Children = { Text("Other actions", "SubtitleTextBlockStyle"), _manual } }),
+                },
+            },
+        };
+        var right = new ScrollViewer { Padding = new Thickness(12, 8, 24, 24), Content = _facts };
+
+        var body = new Grid();
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(right, 1);
+        body.Children.Add(left);
+        body.Children.Add(right);
+
+        var root = new Grid();
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        Grid.SetRow(body, 1);
+        root.Children.Add(header);
+        root.Children.Add(body);
+        return root;
+    }
+
+    private async Task LoadAsync(bool analyze)
+    {
+        if (analyze) ShowAiBusy("Reading the issue…");
+        try
+        {
+            _ctx = await _host.LoadIssueAsync(_key, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _ai.Children.Clear();
+            _ai.Children.Add(Text(ex is JiraException je ? je.Message : "Couldn't load the issue: " + ex.Message, "BodyTextBlockStyle", "SystemFillColorCriticalBrush"));
+            return;
+        }
+        RenderFacts(_ctx);
+        RenderManual(_ctx);
+        if (!analyze) return;
+
+        ShowAiBusy("Asking the AI…");
+        try { RenderInsight(await _host.AnalyzeIssueAsync(_ctx, CancellationToken.None)); }
+        catch (Exception ex) { RenderInsight(new IssueInsight(null, "ok", [], null, "AI unavailable: " + ex.Message)); }
+    }
+
+    private void ShowAiBusy(string text)
+    {
+        _ai.Children.Clear();
+        _suggested.Children.Clear();
+        _ai.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new ProgressRing { IsActive = true, Width = 18, Height = 18 }, Text(text, "BodyTextBlockStyle", "TextFillColorSecondaryBrush") } });
+    }
+
+    private void RenderInsight(IssueInsight ins)
+    {
+        _ai.Children.Clear();
+        _suggested.Children.Clear();
+        if (ins.Unavailable is { } u)
+        {
+            _ai.Children.Add(Text(u, "BodyTextBlockStyle", "SystemFillColorCautionBrush"));
+            _suggested.Children.Add(Text("Use the actions below.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
+            return;
+        }
+        _ai.Children.Add(HealthPill(ins.Health));
+        _ai.Children.Add(Text(ins.Summary ?? "No summary.", "BodyTextBlockStyle"));
+        _ai.Children.Add(Text($"Written by {ins.DraftedBy} from the description, history and comments · AI-written, check before acting", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"));
+
+        if (ins.Actions.Count == 0)
+            _suggested.Children.Add(Text("Nothing to do right now.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
+        var first = true;
+        foreach (var a in ins.Actions)
+        {
+            var spec = new ActionSpec(a.Type, a.Label, a.Reason, a.Comment, a.Transition?.Name, a.Assignee);
+            _suggested.Children.Add(ActionControls.Build(spec, _key, null, Done, null, primary: first));
+            first = false;
+        }
+    }
+
+    private static Border HealthPill(string health)
+    {
+        var (text, color) = health switch
+        {
+            "critical" => ("CRITICAL", Windows.UI.Color.FromArgb(255, 0xE5, 0x48, 0x4D)),
+            "at-risk" => ("AT RISK", Windows.UI.Color.FromArgb(255, 0xB8, 0x8A, 0x1E)),
+            _ => ("OK", Windows.UI.Color.FromArgb(255, 0x2E, 0x9E, 0x5B)),
+        };
+        return new Border
+        {
+            Background = new SolidColorBrush(color),
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(8, 2, 8, 3),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Child = new TextBlock { Text = text, FontSize = 12, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Microsoft.UI.Colors.White) },
+        };
+    }
+
+    private void Done(string message)
+    {
+        _hint.Text = "✓ " + message;
+        _ = LoadAsync(analyze: false); // refresh facts and the manual pickers
+    }
+
+    private void RenderManual(IssueContext ctx)
+    {
+        _manual.Children.Clear();
+        var i = ctx.Issue;
+
+        _manual.Children.Add(Text("Comment", "BodyStrongTextBlockStyle"));
+        _manual.Children.Add(ActionControls.Build(new ActionSpec(SupportedActions.Comment, "Post comment", null, "", null, null), _key, null, Done, null, primary: false));
+
+        if (ctx.Transitions.Count > 0)
+        {
+            var move = new ComboBox { PlaceholderText = $"Move from {i.Status} to…", MinWidth = 240 };
+            foreach (var t in ctx.Transitions)
+                move.Items.Add(new ComboBoxItem { Content = t.Name.Equals(t.ToStatus, StringComparison.OrdinalIgnoreCase) ? t.ToStatus : $"{t.Name} → {t.ToStatus}", Tag = t.Name });
+            _manual.Children.Add(Text("Status", "BodyStrongTextBlockStyle"));
+            _manual.Children.Add(PickAndRun(move, "Move", name => new ActionSpec(SupportedActions.Transition, "Move", null, null, name, null)));
+        }
+
+        var assign = new ComboBox { PlaceholderText = i.Assignee is null ? "Unassigned · assign to…" : $"{i.Assignee.DisplayName} · reassign to…", MinWidth = 240 };
+        foreach (var m in _host.Settings.Team.Where(m => m.AccountId != i.Assignee?.AccountId))
+            assign.Items.Add(new ComboBoxItem { Content = m.DisplayName, Tag = m.AccountId });
+        _manual.Children.Add(Text("Assignee", "BodyStrongTextBlockStyle"));
+        _manual.Children.Add(PickAndRun(assign, "Assign", id =>
+            new ActionSpec(SupportedActions.Assign, "Assign", null, null, null, _host.Settings.Team.First(m => m.AccountId == id))));
+        if (i.Assignee is not null)
+            _manual.Children.Add(ActionControls.Build(new ActionSpec(SupportedActions.Unassign, $"Unassign {i.Assignee.DisplayName}", null, null, null, null), _key, null, Done, null, primary: false));
+    }
+
+    /// <summary>A picker and a button; the button runs the action built from the picked value.</summary>
+    private UIElement PickAndRun(ComboBox pick, string label, Func<string, ActionSpec> spec)
+    {
+        var holder = new StackPanel { Spacing = 6 };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { pick } };
+        var slot = new ContentControl();
+        row.Children.Add(slot);
+        holder.Children.Add(row);
+        var placeholder = new Button { Content = label, IsEnabled = false };
+        slot.Content = placeholder;
+        pick.SelectionChanged += (_, _) =>
+        {
+            if ((pick.SelectedItem as ComboBoxItem)?.Tag is not string value) return;
+            // Rebuild the button for the picked value; ActionControls runs it and reports errors under it.
+            var control = (StackPanel)ActionControls.Build(spec(value) with { Label = label }, _key, null, Done, null, primary: true);
+            slot.Content = control;
+        };
+        return holder;
+    }
+
+    private void RenderFacts(IssueContext ctx)
+    {
+        var i = ctx.Issue;
+        var now = DateTimeOffset.UtcNow;
+        _title.Text = i.Summary;
+        TitleChanged?.Invoke(i.Summary);
+        var parts = new List<string> { i.Type ?? "Issue", i.Status + " for " + BoardView.FormatDuration(now - (i.StatusCategoryChanged ?? i.Updated)) };
+        if (i.Priority is { } p) parts.Add(p + " priority");
+        parts.Add(i.Assignee is null ? "unassigned" : "assigned to " + i.Assignee.DisplayName);
+        parts.Add("updated " + BoardView.Ago(i.Updated, now));
+        _meta.Text = string.Join(" · ", parts);
+
+        _facts.Children.Clear();
+        var desc = Text(i.Description.Length == 0 ? "No description." : i.Description, "BodyTextBlockStyle", i.Description.Length == 0 ? "TextFillColorTertiaryBrush" : null);
+        desc.IsTextSelectionEnabled = true;
+        _facts.Children.Add(Card(new StackPanel { Spacing = 8, Children = { Text("Description", "SubtitleTextBlockStyle"), desc } }));
+
+        var comments = new StackPanel { Spacing = 12 };
+        comments.Children.Add(Text(i.CommentTotal > i.Comments.Count ? $"Comments (latest {i.Comments.Count} of {i.CommentTotal})" : "Comments", "SubtitleTextBlockStyle"));
+        if (i.Comments.Count == 0) comments.Children.Add(Text("No comments.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+        foreach (var c in i.Comments.OrderByDescending(c => c.Created).Take(15))
+        {
+            var body = Text(c.Text, "BodyTextBlockStyle");
+            body.IsTextSelectionEnabled = true;
+            comments.Children.Add(new StackPanel
+            {
+                Spacing = 2,
+                Children = { Text($"{c.Author?.DisplayName ?? "Someone"} · {BoardView.Ago(c.Created, now)}", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"), body },
+            });
+        }
+        _facts.Children.Add(Card(comments));
+
+        var history = new StackPanel { Spacing = 6 };
+        history.Children.Add(Text("History", "SubtitleTextBlockStyle"));
+        var items = ctx.History
+            .SelectMany(h => h.Items.Where(x => x.Field.ToLowerInvariant() is "status" or "assignee" or "priority" or "resolution").Select(x => (h, x)))
+            .OrderByDescending(p => p.h.Created).Take(25).ToList();
+        if (items.Count == 0) history.Children.Add(Text("No status or assignee changes.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+        foreach (var (h, x) in items)
+            history.Children.Add(Text($"{BoardView.Ago(h.Created, now)} · {h.Author?.DisplayName ?? "Jira"}: {x.Field} {x.FromText ?? "none"} → {x.ToText ?? "none"}", "BodyTextBlockStyle"));
+        _facts.Children.Add(Card(history));
+    }
+}

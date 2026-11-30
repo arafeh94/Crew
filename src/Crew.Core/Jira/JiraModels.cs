@@ -38,8 +38,34 @@ public interface IJiraClient
     /// <summary>Posts a comment whose body is an ADF document. Returns the comment's URL.</summary>
     Task<PostedComment> AddCommentAsync(string issueKey, object adfBody, CancellationToken ct);
 
-    Task AssignAsync(string issueKey, string accountId, CancellationToken ct);
+    /// <summary>accountId null = unassign.</summary>
+    Task AssignAsync(string issueKey, string? accountId, CancellationToken ct);
+
+    Task<IssueDetail> GetIssueAsync(string issueKey, CancellationToken ct);
+    Task<IReadOnlyList<Transition>> TransitionsAsync(string issueKey, CancellationToken ct);
+    Task TransitionAsync(string issueKey, string transitionId, CancellationToken ct);
 }
+
+public record IssueComment(JiraUser? Author, DateTimeOffset Created, string Text);
+
+public record IssueDetail(
+    string Key,
+    string Summary,
+    string Status,
+    string? StatusCategory,
+    string? Type,
+    JiraUser? Assignee,
+    JiraUser? Reporter,
+    string? Priority,
+    DateTimeOffset Created,
+    DateTimeOffset Updated,
+    DateTimeOffset? StatusCategoryChanged,
+    string Description,
+    IReadOnlyList<IssueComment> Comments,
+    int CommentTotal);
+
+/// <summary>A workflow move allowed from the issue's current status.</summary>
+public record Transition(string Id, string Name, string ToStatus, string? ToCategory);
 
 public record PostedComment(string IssueKey, string Id, string Url);
 

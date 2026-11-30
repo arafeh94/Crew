@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using Crew.Core.Ai;
 using Crew.Core.Jira;
 using Crew.Core.State;
@@ -52,6 +52,29 @@ public class BriefServiceTests
         Assert.Equal("PROJ-1", cards[0].IssueKey);
         Assert.Equal("medium", cards[1].Priority);
         Assert.Null(cards[1].Comment);
+    }
+
+    [Fact]
+    public async Task Cards_ActionsFilteredByCardKind()
+    {
+        _relay.Results.Enqueue(new AskResult(null, Cards("""
+            [{"issueKey":"PROJ-1","person":"Sara","issue":"stale","action":"Follow up","priority":"high","actions":[
+                {"type":"comment","label":"Ask Sara","comment":"@Sara update?","transition":null,"assignee":null},
+                {"type":"transition","label":"","comment":null,"transition":"Done","assignee":null},
+                {"type":"assign","label":"x","comment":null,"transition":null,"assignee":"Sara"},
+                {"type":"new_task","label":"x","comment":null,"transition":null,"assignee":null}]},
+             {"issueKey":null,"person":"Fred","issue":"idle","action":"Give Fred work","priority":"medium","actions":[
+                {"type":"assign_work","label":"Give Fred a task","comment":null,"transition":null,"assignee":null},
+                {"type":"comment","label":"x","comment":"hi","transition":null,"assignee":null},
+                {"type":"new_task","label":"","comment":null,"transition":null,"assignee":null}]}]
+            """), "p", "m", null, 1));
+        var cards = (await Generate(TestSettings())).Brief!.Cards;
+        // assigning the current assignee and person-only types are dropped on issue cards
+        Assert.Equal(new[] { "comment", "transition" }, cards[0].Actions!.Select(a => a.Type));
+        Assert.Equal(("Move to Done", "Done"), (cards[0].Actions![1].Label, cards[0].Actions![1].Transition));
+        // issue-only types are dropped on person cards
+        Assert.Equal(new[] { "assign_work", "new_task" }, cards[1].Actions!.Select(a => a.Type));
+        Assert.Equal("New task for them", cards[1].Actions![1].Label);
     }
 
     [Fact]

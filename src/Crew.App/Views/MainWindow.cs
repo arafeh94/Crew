@@ -35,7 +35,7 @@ public sealed class MainWindow : Window
             w.Hide();
         };
         _actions.NewTaskFor = _quick.Prefill;
-        Content = Layout();
+        Content = Tabs(Layout());
         _host.Polled += OnPolled;
         Closed += (_, _) => _host.Polled -= OnPolled;
         Render();
@@ -45,6 +45,63 @@ public sealed class MainWindow : Window
     {
         Render();
         WindowHelpers.BringToFront(this);
+    }
+
+    private readonly TabView _tabs = new()
+    {
+        IsAddTabButtonVisible = false,
+        CanReorderTabs = true,
+        TabWidthMode = TabViewWidthMode.Equal,
+        Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
+    };
+    private TabViewItem _home = null!;
+
+    /// <summary>Explorer-style tabs in the title bar: the board is the fixed first tab; issues open as tabs.</summary>
+    private UIElement Tabs(UIElement board)
+    {
+        _home = new TabViewItem
+        {
+            Header = "Crew",
+            IsClosable = false,
+            IconSource = new SymbolIconSource { Symbol = Symbol.Home },
+            Content = board,
+        };
+        _tabs.TabItems.Add(_home);
+        _tabs.SelectedItem = _home;
+        _tabs.TabCloseRequested += (_, e) => _tabs.TabItems.Remove(e.Tab);
+
+        // Empty space right of the tabs drags the window; keep clear of the caption buttons.
+        var drag = new Grid { Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent), MinWidth = 190 };
+        _tabs.TabStripFooter = drag;
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(drag);
+        return _tabs;
+    }
+
+    /// <summary>Opens the issue in a tab, or switches to it if it is already open.</summary>
+    public void OpenIssueTab(string issueKey)
+    {
+        var key = issueKey.ToUpperInvariant();
+        var existing = _tabs.TabItems.OfType<TabViewItem>().FirstOrDefault(t => t.Tag as string == key);
+        if (existing is null)
+        {
+            var page = new IssuePage(key, () => _tabs.SelectedItem = _home);
+            existing = new TabViewItem
+            {
+                Header = key,
+                Tag = key,
+                IconSource = new SymbolIconSource { Symbol = Symbol.Document },
+                Content = page.Root,
+            };
+            var item = existing;
+            page.TitleChanged += summary =>
+            {
+                item.Header = summary.Length > 26 ? $"{key} · {summary[..25].TrimEnd()}…" : $"{key} · {summary}";
+                ToolTipService.SetToolTip(item, $"{key} · {summary}");
+            };
+            _tabs.TabItems.Add(existing);
+        }
+        _tabs.SelectedItem = existing;
     }
 
     public void CloseForQuit()
@@ -173,14 +230,14 @@ public sealed class MainWindow : Window
 
         var link = new HyperlinkButton
         {
-            NavigateUri = new Uri(t.Url),
             Padding = new Thickness(6, 4, 6, 4),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Left,
             Foreground = Brush("TextFillColorPrimaryBrush"),
             Content = new StackPanel { Spacing = 2, Children = { line1, line2 } },
         };
-        ToolTipService.SetToolTip(link, $"Open {t.Key} in Jira");
+        link.Click += (_, _) => App.OpenIssue(t.Key);
+        ToolTipService.SetToolTip(link, $"{t.Key}: AI summary and actions");
         return link;
     }
 

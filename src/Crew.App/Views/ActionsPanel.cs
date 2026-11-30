@@ -125,7 +125,7 @@ public sealed class ActionsPanel
         var action = Text("→ " + c.Action, "BodyStrongTextBlockStyle");
         if (c.Priority == "low") action.Foreground = Brush("TextFillColorSecondaryBrush");
         body.Children.Add(action);
-        if (c.Comment is { } comment)
+        if ((c.Comment ?? c.Actions?.FirstOrDefault(a => a.Comment is not null)?.Comment) is { } comment)
         {
             var quote = Text($"“{comment}”", "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
             quote.FontStyle = Windows.UI.Text.FontStyle.Italic;
@@ -153,9 +153,7 @@ public sealed class ActionsPanel
             button.BorderThickness = new Thickness(1);
         }
 
-        ToolTipService.SetToolTip(button, c.Comment is not null && c.IssueKey is not null
-            ? "Post this comment on the issue (you can edit it first), or mark the card done"
-            : "Mark the card done, or open it in Jira");
+        ToolTipService.SetToolTip(button, "Show the suggested actions");
         button.Flyout = ActionFlyout(c);
         if (taken is not null) button.Opacity = 0.6;
         return button;
@@ -179,6 +177,8 @@ public sealed class ActionsPanel
                     "comment" => "✓ Comment sent · ",
                     "assigned" when t.Target.StartsWith("PERSON:") => $"✓ Assigned {t.Note} · ",
                     "assigned" => $"✓ Assigned to {t.Note} · ",
+                    "moved" => $"✓ Moved to {t.Note} · ",
+                    "unassigned" => "✓ Unassigned · ",
                     _ => "✓ Done · ",
                 } + ago,
                 FontSize = 12,
@@ -190,161 +190,36 @@ public sealed class ActionsPanel
         return pill;
     }
 
-    /// <summary>
-    /// Click on a card: edit and post the comment (tags people for real; stays in Crew), mark the card done,
-    /// or open the issue in Jira.
-    /// </summary>
+    /// <summary>Click on a card: only the actions the AI chose for it (validated), plus a details link for issues.</summary>
     private Flyout ActionFlyout(ActionCard c)
     {
         var flyout = new Flyout();
-        var panel = new StackPanel { Spacing = 10, Width = 400 };
-        var status = Text("", "CaptionTextBlockStyle", "SystemFillColorCriticalBrush");
-        var busy = new ProgressRing { IsActive = false, Width = 18, Height = 18 };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var panel = new StackPanel { Spacing = 12, Width = 420 };
+        panel.Children.Add(Text(c.Action, "BodyStrongTextBlockStyle"));
 
-        if (c.Comment is not null && c.IssueKey is not null)
+        var person = ActionControls.Member(c.Person);
+        var first = true;
+        foreach (var a in c.Actions ?? [])
         {
-            var text = new TextBox
+            var spec = new ActionSpec(a.Type, a.Label, null, a.Comment, a.Transition, ActionControls.Member(a.Assignee));
+            panel.Children.Add(ActionControls.Build(spec, c.IssueKey, person, msg =>
             {
-                Text = c.Comment,
-                AcceptsReturn = true,
-                TextWrapping = TextWrapping.Wrap,
-                MinHeight = 80,
-                Header = $"Comment on {c.IssueKey}",
-            };
-            var tags = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
-            void UpdateTags()
-            {
-                var who = Crew.Core.Issues.CommentService.Mentioned(text.Text, _host.Settings.Team);
-                tags.Text = who.Count == 0 ? "No one will be tagged." : "Tags and notifies: " + string.Join(", ", who.Select(m => m.DisplayName));
-            }
-            text.TextChanged += (_, _) => UpdateTags();
-            UpdateTags();
-            panel.Children.Add(text);
-            panel.Children.Add(tags);
+                flyout.Hide();
+                _hint.Text = msg;
+            }, NewTaskFor, primary: first));
+            first = false;
+        }
+        if (first) panel.Children.Add(Text("No action available for this card.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
 
-            var post = new Button { Content = "Post comment", Style = Style("AccentButtonStyle") };
-            post.Click += async (_, _) =>
-            {
-                post.IsEnabled = false;
-                busy.IsActive = true;
-                status.Text = "";
-                try
-                {
-                    var posted = await _host.PostCommentAsync(c.IssueKey, text.Text, CancellationToken.None);
-                    flyout.Hide();
-                    _hint.Text = $"Comment posted on {posted.IssueKey}.";
-                }
-                catch (Crew.Core.Jira.JiraException ex) { status.Text = ex.Message; }
-                catch (HttpRequestException ex) { status.Text = "Can't reach Jira: " + ex.Message; }
-                finally
-                {
-                    post.IsEnabled = true;
-                    busy.IsActive = false;
-                }
-            };
-            buttons.Children.Add(post);
+        if (c.IssueKey is { } key)
+        {
+            var details = new HyperlinkButton { Content = $"Details and more actions for {key}…", Padding = new Thickness(0) };
+            details.Click += (_, _) => { flyout.Hide(); App.OpenIssue(key); };
+            panel.Children.Add(details);
         }
-        else if (c.IssueKey is null && Member(c.Person) is { } member)
-        {
-            AddAssignSection(panel, buttons, flyout, c, member, status, busy);
-        }
-        else
-        {
-            panel.Children.Add(Text(c.Action, "BodyStrongTextBlockStyle"));
-        }
-
-        var done = new Button { Content = "Mark done" };
-        done.Click += (_, _) =>
-        {
-            flyout.Hide();
-            _host.MarkActionDone(Crew.Core.State.ActionTaken.TargetOf(c.IssueKey, c.Person), c.Action);
-            _hint.Text = $"Marked done: {c.IssueKey ?? c.Person}.";
-        };
-        var open = new Button { Content = "Open in Jira" };
-        open.Click += async (_, _) =>
-        {
-            flyout.Hide();
-            await Windows.System.Launcher.LaunchUriAsync(new Uri(Url(c, _host.Settings)));
-        };
-        buttons.Children.Add(done);
-        buttons.Children.Add(open);
-        buttons.Children.Add(busy);
-        panel.Children.Add(buttons);
-        panel.Children.Add(status);
         flyout.Content = panel;
         return flyout;
     }
-    private TeamMember? Member(string person) =>
-        _host.Settings.Team.FirstOrDefault(m => m.DisplayName.Equals(person, StringComparison.OrdinalIgnoreCase))
-        ?? Crew.Core.Issues.Handles.Resolve(person.Split(' ', '.')[0], _host.Settings.Team).Member;
-
-    /// <summary>Person with nothing in progress: assign an unassigned To Do issue, or start a new task for them.</summary>
-    private void AddAssignSection(StackPanel panel, StackPanel buttons, Flyout flyout, ActionCard c, TeamMember member, TextBlock status, ProgressRing busy)
-    {
-        var first = member.DisplayName.Split(' ', '.', '_')[0];
-        var pick = new ComboBox
-        {
-            Header = $"Assign an unassigned To Do issue to {member.DisplayName}",
-            PlaceholderText = "Loading…",
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            IsEnabled = false,
-        };
-        panel.Children.Add(pick);
-
-        var loaded = false;
-        flyout.Opened += async (_, _) =>
-        {
-            if (loaded) return;
-            loaded = true;
-            try
-            {
-                var list = await _host.UnassignedAsync(CancellationToken.None);
-                pick.Items.Clear();
-                foreach (var i in list)
-                {
-                    var label = $"{i.Key}  {i.Summary}";
-                    if (i.Priority is { } p) label += $"  ·  {p}";
-                    pick.Items.Add(new ComboBoxItem { Content = label, Tag = i.Key });
-                }
-                pick.PlaceholderText = list.Count == 0 ? "No unassigned To Do issues. Create a new task instead." : "Pick an issue";
-                pick.IsEnabled = list.Count > 0;
-            }
-            catch (Exception ex) { pick.PlaceholderText = "Couldn't load issues"; status.Text = ex.Message; }
-        };
-
-        var assign = new Button { Content = "Assign", Style = Style("AccentButtonStyle") };
-        assign.Click += async (_, _) =>
-        {
-            if ((pick.SelectedItem as ComboBoxItem)?.Tag is not string key) { status.Text = "Pick an issue first."; return; }
-            assign.IsEnabled = false;
-            busy.IsActive = true;
-            status.Text = "";
-            try
-            {
-                await _host.AssignAsync(key, member, CancellationToken.None);
-                flyout.Hide();
-                _hint.Text = $"{key} assigned to {member.DisplayName}.";
-            }
-            catch (Crew.Core.Jira.JiraException ex) { status.Text = ex.Message; }
-            catch (HttpRequestException ex) { status.Text = "Can't reach Jira: " + ex.Message; }
-            finally
-            {
-                assign.IsEnabled = true;
-                busy.IsActive = false;
-            }
-        };
-        var handle = Crew.Core.Issues.Handles.For(_host.Settings.Team).FirstOrDefault(kv => kv.Value.AccountId == member.AccountId).Key ?? first.ToLowerInvariant();
-        var newTask = new Button { Content = $"New task for {first}" };
-        newTask.Click += (_, _) =>
-        {
-            flyout.Hide();
-            NewTaskFor?.Invoke($"@task @{handle} \"");
-        };
-        buttons.Children.Add(assign);
-        buttons.Children.Add(newTask);
-    }
-
     private static string Url(ActionCard c, CrewSettings s)
     {
         if (c.IssueKey is { } key) return s.IssueUrl(key);

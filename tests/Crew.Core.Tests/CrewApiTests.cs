@@ -163,6 +163,21 @@ public sealed class CrewApiTests : IDisposable
     }
 
     [Fact]
+    public async Task Transition_And_Insight()
+    {
+        var (s1, moved) = await Call("POST", "/api/issues/proj-24/transition", body: """{"transition":"Done"}""");
+        Assert.Equal(200, s1);
+        Assert.Equal("Done", moved.GetProperty("status").GetString());
+        Assert.Equal(400, (await Call("POST", "/api/issues/PROJ-24/transition", body: """{"transition":"Nowhere"}""")).Status);
+        Assert.Equal(400, (await Call("POST", "/api/issues/PROJ-24/transition", body: "{}")).Status);
+
+        var (s2, ins) = await Call("GET", "/api/issues/PROJ-24/insight");
+        Assert.Equal(200, s2);
+        Assert.Equal(("critical", "transition", "Done"), (ins.GetProperty("health").GetString(), ins.GetProperty("actions")[0].GetProperty("type").GetString(), ins.GetProperty("actions")[0].GetProperty("status").GetString()));
+        Assert.Equal(200, (await Call("POST", "/api/issues/PROJ-24/unassign")).Status);
+    }
+
+    [Fact]
     public async Task Mentions_SuggestTypesAndPeople()
     {
         var (status, body) = await Call("GET", "/api/mentions", "q=@");
@@ -277,6 +292,23 @@ public sealed class CrewApiTests : IDisposable
         public void MarkActionDone(string target, string note) => State.RecordAction(target, "done", note, null, T0);
 
         public List<(string Key, string AccountId)> Assigned { get; } = [];
+        public List<(string Key, string Transition)> Moved { get; } = [];
+
+        public Task UnassignAsync(string issueKey, CancellationToken ct) => Task.CompletedTask;
+
+        public Task<Transition> TransitionAsync(string issueKey, string transitionOrStatus, CancellationToken ct)
+        {
+            if (!transitionOrStatus.Equals("done", StringComparison.OrdinalIgnoreCase)) throw new JiraException(400, "can't move there");
+            Moved.Add((issueKey.ToUpperInvariant(), transitionOrStatus));
+            return Task.FromResult(new Transition("31", "Done", "Done", "done"));
+        }
+
+        public Task<(IssueContext Context, IssueInsight Insight)> InsightAsync(string issueKey, CancellationToken ct)
+        {
+            var ctx = new IssueContext(new IssueDetail(issueKey.ToUpperInvariant(), "S", "In Progress", null, "Task", null, null, null, T0, T0, null, "", [], 0), [], [new Transition("31", "Done", "Done", "done")]);
+            var ins = new IssueInsight("Stalled.", "critical", [new SuggestedAction("transition", "Close as done", "Finished", null, ctx.Transitions[0], null)], "p/m", null);
+            return Task.FromResult((ctx, ins));
+        }
 
         public Task<IReadOnlyList<JiraIssue>> UnassignedAsync(CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<JiraIssue>>([Issue(null) with { Key = "PROJ-50", Summary = "Free task", Status = "To Do" }]);

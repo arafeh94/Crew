@@ -1,4 +1,4 @@
-﻿using Crew.App.Services;
+using Crew.App.Services;
 using Crew.App.Views;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -93,6 +93,13 @@ public partial class App : Application
     {
         _main ??= new MainWindow();
         _main.BringToFront();
+    }
+
+    /// <summary>Shows the main window with the issue open in a tab.</summary>
+    public static void OpenIssue(string issueKey)
+    {
+        ShowMain();
+        _main!.OpenIssueTab(issueKey);
     }
 
     public static void ShowSettings()
