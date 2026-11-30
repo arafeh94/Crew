@@ -32,7 +32,7 @@ public record SuggestedAction(string Type, string Label, string Reason, string? 
 public record IssueInsight(string? Summary, string Health, IReadOnlyList<SuggestedAction> Actions, string? DraftedBy, string? Unavailable,
     bool Cached = false, DateTimeOffset? At = null);
 
-public class InsightService(IJiraClient jira, IRelay relay)
+public class InsightService(IJiraClient jira, IRelay relay, IModelHealth? health = null)
 {
     public const int MaxActions = 3;
     private const int DescriptionMax = 4000;
@@ -82,7 +82,7 @@ public class InsightService(IJiraClient jira, IRelay relay)
 
     public async Task<IssueInsight> AnalyzeAsync(IssueContext ctx, CrewSettings s, DateTimeOffset now, CancellationToken ct)
     {
-        var (ok, error) = await RelayTargets.AskFirstAsync<RawInsight>(relay, Prompt(ctx, s, now), Schema, s, TryParse, ct);
+        var (ok, error) = await RelayTargets.AskFirstAsync<RawInsight>(relay, Prompt(ctx, s, now), Schema, s, TryParse, ct, health);
         if (ok is not { } r) return new IssueInsight(null, "ok", [], null, $"AI unavailable: {error}");
         return Validate(r.Parsed, ctx, s) with { DraftedBy = $"{r.Result.Provider}/{r.Result.Model}" };
     }

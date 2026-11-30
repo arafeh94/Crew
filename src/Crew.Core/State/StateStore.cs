@@ -31,6 +31,9 @@ public sealed class StateStore : IDisposable
                 kind TEXT NOT NULL, note TEXT NOT NULL, url TEXT, at TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS actions_taken_target ON actions_taken(target, at);
             CREATE TABLE IF NOT EXISTS ai_cache(k TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, json TEXT NOT NULL, at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS model_health(model TEXT PRIMARY KEY, state TEXT NOT NULL, until TEXT, reason TEXT NOT NULL, at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL,
+                model TEXT, at TEXT NOT NULL, dismissed INTEGER NOT NULL DEFAULT 0);
             """);
     }
 
@@ -47,6 +50,97 @@ public sealed class StateStore : IDisposable
             cmd.ExecuteNonQuery();
             using var prune = Cmd("DELETE FROM actions_taken WHERE at < $cut", ("$cut", Time(at.AddDays(-90))));
             prune.ExecuteNonQuery();
+        }
+    }
+
+    public Crew.Core.Ai.ModelState? GetModelState(string modelId)
+    {
+        lock (_lock)
+        {
+            using var cmd = Cmd("SELECT model, state, until, reason, at FROM model_health WHERE model = $m", ("$m", modelId));
+            using var r = cmd.ExecuteReader();
+            return r.Read() ? ReadModelState(r) : null;
+        }
+    }
+
+    public IReadOnlyList<Crew.Core.Ai.ModelState> ModelStates()
+    {
+        lock (_lock)
+        {
+            using var cmd = Cmd("SELECT model, state, until, reason, at FROM model_health ORDER BY model");
+            using var r = cmd.ExecuteReader();
+            var list = new List<Crew.Core.Ai.ModelState>();
+            while (r.Read()) list.Add(ReadModelState(r));
+            return list;
+        }
+    }
+
+    public void SetModelState(Crew.Core.Ai.ModelState s)
+    {
+        lock (_lock)
+        {
+            using var cmd = Cmd("INSERT OR REPLACE INTO model_health(model, state, until, reason, at) VALUES ($m, $s, $u, $r, $at)",
+                ("$m", s.ModelId), ("$s", s.State), ("$u", s.Until is { } u ? Time(u) : DBNull.Value), ("$r", s.Reason), ("$at", Time(s.At)));
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    /// <summary>Re-enables a model (clears its lock or disabled state).</summary>
+    public void ClearModelState(string modelId)
+    {
+        lock (_lock)
+        {
+            using var cmd = Cmd("DELETE FROM model_health WHERE model = $m", ("$m", modelId));
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    private static Crew.Core.Ai.ModelState ReadModelState(SqliteDataReader r) =>
+        new(r.GetString(0), r.GetString(1), r.IsDBNull(2) ? null : ParseTime(r.GetString(2)), r.GetString(3), ParseTime(r.GetString(4)));
+
+    public record Notification(long Id, string Title, string Body, string? Model, DateTimeOffset At);
+
+    public long AddNotification(string title, string body, string? model, DateTimeOffset at)
+    {
+        lock (_lock)
+        {
+            using var cmd = Cmd("INSERT INTO notifications(title, body, model, at) VALUES ($t, $b, $m, $at); SELECT last_insert_rowid();",
+                ("$t", title), ("$b", body), ("$m", (object?)model ?? DBNull.Value), ("$at", Time(at)));
+            var id = (long)cmd.ExecuteScalar()!;
+            using var prune = Cmd("DELETE FROM notifications WHERE dismissed = 1 AND at < $cut", ("$cut", Time(at.AddDays(-30))));
+            prune.ExecuteNonQuery();
+            return id;
+        }
+    }
+
+    /// <summary>Open (not dismissed) notifications, newest first.</summary>
+    public IReadOnlyList<Notification> OpenNotifications()
+    {
+        lock (_lock)
+        {
+            using var cmd = Cmd("SELECT id, title, body, model, at FROM notifications WHERE dismissed = 0 ORDER BY id DESC");
+            using var r = cmd.ExecuteReader();
+            var list = new List<Notification>();
+            while (r.Read()) list.Add(new Notification(r.GetInt64(0), r.GetString(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3), ParseTime(r.GetString(4))));
+            return list;
+        }
+    }
+
+    public void DismissNotification(long id)
+    {
+        lock (_lock)
+        {
+            using var cmd = Cmd("UPDATE notifications SET dismissed = 1 WHERE id = $id", ("$id", id));
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public void DismissAllNotifications()
+    {
+        lock (_lock)
+        {
+            using var cmd = Cmd("UPDATE notifications SET dismissed = 1 WHERE dismissed = 0");
+            cmd.ExecuteNonQuery();
         }
     }
 

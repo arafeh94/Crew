@@ -28,7 +28,7 @@ public record ActionBrief(string Headline, IReadOnlyList<ActionCard> Cards);
 /// <summary>Cached = reused from an identical earlier request (no AI call); At = when the answer was made.</summary>
 public record BriefOutcome(ActionBrief? Brief, string? Provider, string? Model, string? Unavailable, bool Cached = false, DateTimeOffset? At = null);
 
-public class BriefService(IRelay relay)
+public class BriefService(IRelay relay, IModelHealth? health = null)
 {
     public const string Route = "team-watch";
     public const string Mode = "readonly";
@@ -39,7 +39,7 @@ public class BriefService(IRelay relay)
         IReadOnlyDictionary<string, IReadOnlyList<IssueComment>>? comments = null)
     {
         var prompt = BriefPrompt.Build(board, last24h, s.Team, s.StaleDays, now, comments);
-        var (r, error) = await RelayTargets.AskFirstAsync<ActionBrief>(relay, prompt, BriefPrompt.Schema, s, TryParse, ct);
+        var (r, error) = await RelayTargets.AskFirstAsync<ActionBrief>(relay, prompt, BriefPrompt.Schema, s, TryParse, ct, health);
         return r is { } ok
             ? new BriefOutcome(Normalize(ok.Parsed, board, s.Team), ok.Result.Provider, ok.Result.Model, null)
             : new BriefOutcome(null, null, null, $"Actions unavailable: {error}");
@@ -48,12 +48,13 @@ public class BriefService(IRelay relay)
     public async Task<AskResult> TestAsync(CrewSettings s, CancellationToken ct)
     {
         AskResult? last = null;
-        foreach (var req in RelayTargets.For("Reply with the word ok.", null, s))
+        foreach (var (model, req) in RelayTargets.For("Reply with the word ok.", null, s))
         {
             last = await relay.AskAsync(req, ct);
             if (last.Error is null) return last;
+            health?.ReportFailure(model, last.Error, DateTimeOffset.UtcNow);
         }
-        return last!;
+        return last ?? new AskResult(null, null, null, null, "no model to try", 0);
     }
 
     /// <summary>Drops cards about issues that aren't on the board (the model must not invent keys) and sorts by priority.</summary>
@@ -125,37 +126,40 @@ public class BriefService(IRelay relay)
     }
 }
 
-/// <summary>Which Relay targets to try, in order, for the configured model.</summary>
+/// <summary>Which Relay targets to try, in order: the lead's model chain (Settings), skipping locked/disabled models.</summary>
 public static class RelayTargets
 {
-    public static IEnumerable<AskRequest> For(string prompt, JsonElement? schema, CrewSettings s)
-    {
-        if (s.AiProvider is null)
-        {
-            yield return new AskRequest(prompt, BriefService.Route, null, null, BriefService.Mode, schema);
-            yield break;
-        }
-        yield return new AskRequest(prompt, null, s.AiProvider, s.AiModel, BriefService.Mode, schema);
-        if (s.AiFallbackToAuto) yield return new AskRequest(prompt, BriefService.Route, null, null, BriefService.Mode, schema);
-    }
+    public static IEnumerable<(ModelRef Model, AskRequest Request)> For(string prompt, JsonElement? schema, CrewSettings s) =>
+        s.EffectiveChain().Select(m => (m, m.IsAuto
+            ? new AskRequest(prompt, BriefService.Route, null, null, BriefService.Mode, schema)
+            : new AskRequest(prompt, null, m.Provider, m.Model, BriefService.Mode, schema)));
 
     public delegate bool Parser<T>(AskResult r, out T? parsed);
 
-    /// <summary>Asks each target until one answers with something <paramref name="parse"/> accepts.</summary>
+    /// <summary>
+    /// Asks each model in the chain until one answers with something <paramref name="parse"/> accepts.
+    /// Models locked or disabled by <paramref name="health"/> are skipped; failures are reported to it.
+    /// </summary>
     public static async Task<((AskResult Result, T Parsed)? Ok, string? Error)> AskFirstAsync<T>(
-        IRelay relay, string prompt, JsonElement? schema, CrewSettings s, Parser<T> parse, CancellationToken ct) where T : class
+        IRelay relay, string prompt, JsonElement? schema, CrewSettings s, Parser<T> parse, CancellationToken ct, IModelHealth? health = null) where T : class
     {
         string? lastError = null;
-        foreach (var req in For(prompt, schema, s))
+        foreach (var (model, req) in For(prompt, schema, s))
         {
+            var now = DateTimeOffset.UtcNow;
+            if (health is not null && !health.IsAvailable(model, now, out var why))
+            {
+                lastError ??= $"{model} is {why}";
+                continue;
+            }
             var r = await relay.AskAsync(req, ct);
             if (r.Error is null && parse(r, out var parsed) && parsed is not null)
                 return ((r, parsed), null);
+            if (r.Error is { } err) health?.ReportFailure(model, err, now);
             lastError = r.Error ?? "the model did not return a valid answer";
         }
-        return (null, lastError);
+        return (null, lastError ?? "no model available; check Settings → AI analysis");
     }
-
     public static string StripFence(string s)
     {
         s = s.Trim();

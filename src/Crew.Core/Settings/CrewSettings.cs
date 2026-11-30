@@ -19,6 +19,22 @@ public class CrewSettings
     public string? AiProvider { get; set; }
     public string? AiModel { get; set; }
     public bool AiFallbackToAuto { get; set; } = true;
+
+    /// <summary>
+    /// Models to try in order (any model, paid included). Empty = the single pinned model above, or Auto.
+    /// A failing model is locked or disabled by ModelHealth and the next one is used.
+    /// </summary>
+    public List<Ai.ModelRef> AiChain { get; set; } = [];
+
+    /// <summary>The order actually tried: the chain (or the pinned model / Auto), then Auto if fallback is on.</summary>
+    public IReadOnlyList<Ai.ModelRef> EffectiveChain()
+    {
+        var list = AiChain.Count > 0 ? AiChain.ToList()
+            : AiProvider is not null ? [new Ai.ModelRef(AiProvider, AiModel)]
+            : [new Ai.ModelRef(null, null)];
+        if (AiFallbackToAuto && !list.Any(m => m.IsAuto)) list.Add(new Ai.ModelRef(null, null));
+        return list.DistinctBy(m => m.Id).ToList();
+    }
     public List<string> LocalProviders { get; set; } = ["claude-ollama-laptop"];
     public bool StartWithWindows { get; set; } = true;
     public string? MyAccountId { get; set; }

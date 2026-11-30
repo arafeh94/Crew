@@ -45,6 +45,23 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
     public Poller Poller { get; private set; } = null!;
     public IRelay Relay => _relay;
     public BriefService Briefs { get; private set; } = null!;
+    public ModelHealth Health { get; private set; } = null!;
+
+    /// <summary>Raised when a model error notification is added or dismissed.</summary>
+    public event Action? NotificationsChanged;
+
+    public IReadOnlyList<StateStore.Notification> Notifications() => State.OpenNotifications();
+
+    public void Dismiss(long id) { State.DismissNotification(id); NotificationsChanged?.Invoke(); }
+
+    public void DismissAll() { State.DismissAllNotifications(); NotificationsChanged?.Invoke(); }
+
+    /// <summary>Lets Crew use a locked or disabled model again.</summary>
+    public void ReEnableModel(string modelId)
+    {
+        State.ClearModelState(modelId);
+        NotificationsChanged?.Invoke();
+    }
     public QuickIssueService QuickIssues { get; private set; } = null!;
     public CommentService Comments { get; private set; } = null!;
     public AssignmentService Assignments { get; private set; } = null!;
@@ -169,11 +186,16 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         var old = _relay;
         var key = Secrets.Get(SecretNames.Relay);
         _relay = key is null ? new MissingKeyRelay() : new RelayClient(RelayClient.DefaultEndpoint, key);
-        Briefs = new BriefService(_relay);
-        QuickIssues = new QuickIssueService(Jira, _relay);
+        Health = new ModelHealth(State, (title, body, model) =>
+        {
+            State.AddNotification(title, body, model, DateTimeOffset.UtcNow);
+            NotificationsChanged?.Invoke();
+        });
+        Briefs = new BriefService(_relay, Health);
+        QuickIssues = new QuickIssueService(Jira, _relay, Health);
         Comments = new CommentService(Jira);
         Assignments = new AssignmentService(Jira);
-        Insights = new InsightService(Jira, _relay);
+        Insights = new InsightService(Jira, _relay, Health);
         if (old is IAsyncDisposable d) _ = d.DisposeAsync().AsTask();
         SettingsReloaded?.Invoke();
     }

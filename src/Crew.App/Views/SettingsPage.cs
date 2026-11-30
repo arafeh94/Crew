@@ -35,8 +35,10 @@ public sealed class SettingsPage
 
     // AI
     private readonly PasswordBox _relayKey = new() { Header = "Relay key (from: relay key add crew)" };
-    private readonly ComboBox _model = new() { Header = "Model for AI features", MinWidth = 420 };
-    private readonly ToggleSwitch _fallback = new() { Header = "If the chosen model fails, fall back to Auto" };
+    private readonly ComboBox _model = new() { Header = "Add a model", MinWidth = 420 };
+    private readonly ToggleSwitch _fallback = new() { Header = "After the list, fall back to Auto (free → laptop Ollama)" };
+    private readonly StackPanel _chainRows = new() { Spacing = 6 };
+    private List<ModelRef> _chain = [];
     private readonly TextBlock _aiResult = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
     private readonly ToggleSwitch _daily = new() { Header = "Daily team brief" };
     private readonly TimePicker _dailyAt = new() { Header = "Daily brief at", ClockIdentifier = "24HourClock", MinuteIncrement = 5 };
@@ -78,6 +80,14 @@ public sealed class SettingsPage
         loadTeam.Click += async (_, _) => await LoadTeamAsync();
         var loadModels = CrewButton("\uE72C", "Reload");
         loadModels.Click += async (_, _) => await LoadModelsAsync();
+        var addModel = CrewButton("\uE710", "Add");
+        addModel.Click += (_, _) =>
+        {
+            if ((_model.SelectedItem as ComboBoxItem)?.Tag is not ModelChoice m) return;
+            var r = new ModelRef(m.Provider, m.Model);
+            if (_chain.All(x => x.Id != r.Id)) _chain.Add(r);
+            RenderChain();
+        };
         var testAi = CrewButton("\uE73E", "Test");
         testAi.Click += async (_, _) => await TestAiAsync();
         var save = CrewButton("\uE74E", "Save", primary: true);
@@ -93,7 +103,9 @@ public sealed class SettingsPage
             Text("Tick the people to watch. You can shorten their names; toasts use these names.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             _teamRows, _statuses, _staleDays));
         panel.Children.Add(Section("Alerts", _poll, _ownChanges));
-        panel.Children.Add(Section("AI analysis", _relayKey, Row(_model, loadModels), _fallback, Row(testAi, _aiResult), _daily, _dailyAt));
+        panel.Children.Add(Section("AI analysis", _relayKey,
+            Text("Models, tried in order. If one fails Crew uses the next: limits lock it until they reset, broken models are stopped until you re-enable them.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
+            _chainRows, Row(_model, addModel, loadModels), _fallback, Row(testAi, _aiResult), _daily, _dailyAt));
         panel.Children.Add(Section("General", _theme, _startup, _apiOn, _apiPort, _apiStatus));
 
         var footer = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Padding = new Thickness(24, 12, 24, 16), Children = { _saveResult, save, cancel } };
@@ -148,6 +160,10 @@ public sealed class SettingsPage
         _ownChanges.IsOn = _s.AlertOnMyChanges;
         if (_host.Secrets.Get(SecretNames.Relay) != null) _relayKey.PlaceholderText = StoredSecret;
         _fallback.IsOn = _s.AiFallbackToAuto;
+        _chain = _s.AiChain.Count > 0 ? _s.AiChain.ToList()
+            : _s.AiProvider is not null ? [new ModelRef(_s.AiProvider, _s.AiModel)]
+            : [new ModelRef(null, null)];
+        RenderChain();
         _daily.IsOn = _s.DailyBrief;
         _dailyAt.Time = _s.DailyBriefAt.ToTimeSpan();
         _startup.IsOn = _s.StartWithWindows;
@@ -246,44 +262,83 @@ public sealed class SettingsPage
     {
         _model.Items.Clear();
         if (choices.Count == 0) choices = [new ModelChoice(ModelCatalog.AutoLabel, null, null, true, false, "")];
-        var wantProvider = keep?.Provider ?? _s.AiProvider;
-        var wantModel = keep?.Model ?? _s.AiModel;
-        ComboBoxItem? select = null;
         foreach (var c in choices)
-        {
-            var item = new ComboBoxItem { Content = Label(c), Tag = c, IsEnabled = c.Selectable };
-            _model.Items.Add(item);
-            if (c.Provider == wantProvider && c.Model == wantModel) select = item;
-        }
-        if (select is null && wantProvider != null)
-        {
-            // Pinned model not listed right now (Relay offline): keep it selectable.
-            var pinned = new ModelChoice($"{wantProvider} / {wantModel}", wantProvider, wantModel, true, true, wantProvider);
-            select = new ComboBoxItem { Content = pinned.Label + " · not listed", Tag = pinned };
-            _model.Items.Add(select);
-        }
-        _model.SelectedItem = select ?? _model.Items[0];
+            _model.Items.Add(new ComboBoxItem { Content = Label(c), Tag = c }); // paid models can be picked too
+        _model.SelectedItem = _model.Items.Cast<ComboBoxItem>().FirstOrDefault(i => keep is not null && i.Tag is ModelChoice m && m.Provider == keep.Provider && m.Model == keep.Model)
+                              ?? _model.Items[0];
     }
 
     private string Label(ModelChoice c)
     {
         if (c.IsAuto) return c.Label;
-        var kind = !c.Selectable ? "paid" : _s.LocalProviders.Contains(c.Provider!, StringComparer.OrdinalIgnoreCase) ? "local" : "free";
+        var local = _s.LocalProviders.Contains(c.Provider!, StringComparer.OrdinalIgnoreCase);
+        var kind = local ? "local" : c.Selectable ? "free" : "paid";
         return $"{c.Provider} / {c.Model} · {kind}{(c.Offline ? " · offline" : "")}";
     }
 
-    private CrewSettings AiSettingsFromForm()
+    /// <summary>The ordered model list with health, move up/down, remove and re-enable.</summary>
+    private void RenderChain()
     {
-        var choice = (_model.SelectedItem as ComboBoxItem)?.Tag as ModelChoice;
-        return new CrewSettings
+        _chainRows.Children.Clear();
+        if (_chain.Count == 0)
         {
-            AiProvider = choice?.Provider,
-            AiModel = choice?.Model,
-            AiFallbackToAuto = _fallback.IsOn,
-            LocalProviders = _s.LocalProviders,
-        };
+            _chainRows.Children.Add(Text("No models: Crew uses Auto.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+            return;
+        }
+        var now = DateTimeOffset.UtcNow;
+        for (var i = 0; i < _chain.Count; i++)
+        {
+            var index = i;
+            var m = _chain[i];
+            var state = AppHost.Instance.State.GetModelState(m.Id);
+            var (status, brush) = state switch
+            {
+                { Disabled: true } => ($"stopped: {state.Reason}", "SystemFillColorCriticalBrush"),
+                { Until: { } u } when u > now => ($"locked until {u.ToLocalTime():ddd HH:mm}", "SystemFillColorCautionBrush"),
+                _ => ("ok", "SystemFillColorSuccessBrush"),
+            };
+
+            var label = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+            label.Children.Add(new TextBlock { Text = $"{i + 1}.  {m}", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+            var st = Text(status, "CaptionTextBlockStyle", brush);
+            st.MaxLines = 2;
+            label.Children.Add(st);
+
+            var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+            if (state is not null && status != "ok")
+            {
+                var enable = CrewButton("\uE72C", "Re-enable", text: true);
+                enable.Click += (_, _) => { AppHost.Instance.ReEnableModel(m.Id); RenderChain(); };
+                tools.Children.Add(enable);
+            }
+            var up = IconButton("\uE70E", "Move up");
+            up.IsEnabled = i > 0;
+            up.Click += (_, _) => { (_chain[index - 1], _chain[index]) = (_chain[index], _chain[index - 1]); RenderChain(); };
+            var down = IconButton("\uE70D", "Move down");
+            down.IsEnabled = i < _chain.Count - 1;
+            down.Click += (_, _) => { (_chain[index + 1], _chain[index]) = (_chain[index], _chain[index + 1]); RenderChain(); };
+            var remove = IconButton("\uE711", "Remove");
+            remove.Click += (_, _) => { _chain.RemoveAt(index); RenderChain(); };
+            tools.Children.Add(up);
+            tools.Children.Add(down);
+            tools.Children.Add(remove);
+
+            var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(12, 6, 6, 6), Background = Brush("CrewPageBackground"), CornerRadius = new CornerRadius(6) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.Children.Add(label);
+            Grid.SetColumn(tools, 1);
+            row.Children.Add(tools);
+            _chainRows.Children.Add(row);
+        }
     }
 
+    private CrewSettings AiSettingsFromForm() => new()
+    {
+        AiChain = _chain.ToList(),
+        AiFallbackToAuto = _fallback.IsOn,
+        LocalProviders = _s.LocalProviders,
+    };
     private async Task TestAiAsync()
     {
         var key = EnteredRelayKey();
@@ -328,8 +383,9 @@ public sealed class SettingsPage
         _s.StaleDays = double.IsNaN(_staleDays.Value) ? 3 : (int)_staleDays.Value;
         _s.PollSeconds = double.IsNaN(_poll.Value) ? 60 : Math.Max(30, (int)_poll.Value);
         _s.AlertOnMyChanges = _ownChanges.IsOn;
-        _s.AiProvider = ai.AiProvider;
-        _s.AiModel = ai.AiModel;
+        _s.AiChain = ai.AiChain;
+        _s.AiProvider = null; // replaced by the chain
+        _s.AiModel = null;
         _s.AiFallbackToAuto = _fallback.IsOn;
         _s.DailyBrief = _daily.IsOn;
         _s.DailyBriefAt = TimeOnly.FromTimeSpan(_dailyAt.Time);

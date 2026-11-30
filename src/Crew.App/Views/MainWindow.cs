@@ -44,6 +44,10 @@ public sealed class MainWindow : Window
         tb.ButtonForegroundColor = Theme.Parse(Theme.Current.Text2);
         tb.ButtonHoverBackgroundColor = Theme.Parse(Theme.Current.TabHover);
         tb.ButtonHoverForegroundColor = Theme.Parse(Theme.Current.Text1);
+        tb.ButtonPressedBackgroundColor = Theme.Parse(Theme.Current.Card);
+        tb.ButtonPressedForegroundColor = Theme.Parse(Theme.Current.Text1);
+        tb.ButtonInactiveForegroundColor = Theme.Parse(Theme.Current.Text3);
+        tb.PreferredHeightOption = Microsoft.UI.Windowing.TitleBarHeightOption.Tall; // as tall as the tab strip
         _host.Polled += OnPolled;
         Closed += (_, _) => _host.Polled -= OnPolled;
         Render();
@@ -93,6 +97,38 @@ public sealed class MainWindow : Window
     }
 
     private TabViewItem? _settingsTab;
+    private TabViewItem? _notificationsTab;
+    private readonly InfoBadge _badge = new()
+    {
+        HorizontalAlignment = HorizontalAlignment.Right,
+        VerticalAlignment = VerticalAlignment.Top,
+        Margin = new Thickness(0, 2, 2, 0),
+        IsHitTestVisible = false,
+        Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Theme.Parse(Theme.Current.Critical)),
+    };
+
+    private void UpdateBadge()
+    {
+        var n = _host.Notifications().Count;
+        _badge.Value = n;
+        _badge.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>Opens the Notifications tab (model errors) or switches to it.</summary>
+    public void OpenNotificationsTab()
+    {
+        if (_notificationsTab is null || !_tabs.TabItems.Contains(_notificationsTab))
+        {
+            _notificationsTab = new TabViewItem
+            {
+                Header = TabTitle("Notifications"),
+                IconSource = new SymbolIconSource { Symbol = Symbol.Important },
+                Content = Page(new NotificationsPage().Root),
+            };
+            _tabs.TabItems.Add(_notificationsTab);
+        }
+        _tabs.SelectedItem = _notificationsTab;
+    }
 
     /// <summary>Opens Settings in a tab (or switches to it). Save/Cancel close the tab.</summary>
     public void OpenSettingsTab()
@@ -155,6 +191,11 @@ public sealed class MainWindow : Window
     private UIElement Layout()
     {
         var settings = IconButton("\uE713", "Settings");
+        var bell = IconButton("\uEA8F", "Notifications");
+        bell.Click += (_, _) => OpenNotificationsTab();
+        var bellHolder = new Grid { Children = { bell, _badge } };
+        _host.NotificationsChanged += () => App.RunOnUi(UpdateBadge);
+        UpdateBadge();
         settings.Click += (_, _) => App.ShowSettings();
         _refresh.Click += async (_, _) =>
         {
@@ -170,7 +211,7 @@ public sealed class MainWindow : Window
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var title = Text("Crew", "TitleTextBlockStyle");
         var statusBox = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { _status } };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _refresh, settings } };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { bellHolder, _refresh, settings } };
         Grid.SetColumn(statusBox, 1);
         Grid.SetColumn(buttons, 2);
         header.Children.Add(title);

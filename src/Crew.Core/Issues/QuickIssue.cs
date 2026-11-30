@@ -134,7 +134,7 @@ public record IssueDraft(
     string? DraftedBy);
 
 /// <summary>Turns a quick note into a Jira issue: AI writes the text, Crew decides type and assignee.</summary>
-public class QuickIssueService(IJiraClient jira, IRelay relay)
+public class QuickIssueService(IJiraClient jira, IRelay relay, IModelHealth? health = null)
 {
     public const int SummaryMax = 120;
 
@@ -159,7 +159,7 @@ public class QuickIssueService(IJiraClient jira, IRelay relay)
         var project = s.ProjectKeys.FirstOrDefault();
         if (project is null) return (null, "No Jira project configured.");
 
-        var (ok, _) = await RelayTargets.AskFirstAsync<DraftText>(relay, Prompt(cmd), DraftSchema, s, TryParse, ct);
+        var (ok, _) = await RelayTargets.AskFirstAsync<DraftText>(relay, Prompt(cmd), DraftSchema, s, TryParse, ct, health);
         var summary = ok is { } a ? a.Parsed.Summary : Fallback(cmd.Text);
         var description = ok is { } b ? b.Parsed.Description : cmd.Text;
         var by = ok is { } c ? $"{c.Result.Provider}/{c.Result.Model}" : null;
