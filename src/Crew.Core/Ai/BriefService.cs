@@ -25,7 +25,8 @@ public record ActionCard(
 /// <summary>The AI's action list. Replaces the old prose team brief.</summary>
 public record ActionBrief(string Headline, IReadOnlyList<ActionCard> Cards);
 
-public record BriefOutcome(ActionBrief? Brief, string? Provider, string? Model, string? Unavailable);
+/// <summary>Cached = reused from an identical earlier request (no AI call); At = when the answer was made.</summary>
+public record BriefOutcome(ActionBrief? Brief, string? Provider, string? Model, string? Unavailable, bool Cached = false, DateTimeOffset? At = null);
 
 public class BriefService(IRelay relay)
 {

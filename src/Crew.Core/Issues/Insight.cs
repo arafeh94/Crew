@@ -29,7 +29,8 @@ public static class SupportedActions
 /// <summary>A validated, ready-to-run action. Exactly the fields its Type needs are set.</summary>
 public record SuggestedAction(string Type, string Label, string Reason, string? Comment, Transition? Transition, TeamMember? Assignee);
 
-public record IssueInsight(string? Summary, string Health, IReadOnlyList<SuggestedAction> Actions, string? DraftedBy, string? Unavailable);
+public record IssueInsight(string? Summary, string Health, IReadOnlyList<SuggestedAction> Actions, string? DraftedBy, string? Unavailable,
+    bool Cached = false, DateTimeOffset? At = null);
 
 public class InsightService(IJiraClient jira, IRelay relay)
 {

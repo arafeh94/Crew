@@ -14,7 +14,7 @@ public sealed class ActionsPanel
 {
     private readonly AppHost _host = AppHost.Instance;
     private readonly StackPanel _cards = new() { Spacing = 8 };
-    private readonly Button _generate = new() { Content = "Suggest actions" };
+    private readonly Button _generate = CrewButton("\uE82F", "Suggest");
     private readonly ProgressRing _busy = new() { IsActive = false, Width = 20, Height = 20 };
     private readonly TextBlock _hint = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
 
@@ -42,11 +42,11 @@ public sealed class ActionsPanel
     /// <summary>Fills the New issue box (set by the window).</summary>
     public Action<string>? NewTaskFor { get; set; }
 
-    private async Task GenerateAsync()
+    private async Task GenerateAsync(bool force = false)
     {
         _generate.IsEnabled = false;
         _busy.IsActive = true;
-        try { await _host.GenerateBriefAsync(CancellationToken.None); }
+        try { await _host.GenerateBriefAsync(CancellationToken.None, force); }
         catch (Exception ex) { Show(new BriefOutcome(null, null, null, "Actions unavailable: " + ex.Message)); }
         finally
         {
@@ -68,13 +68,18 @@ public sealed class ActionsPanel
 
     private void Show(BriefOutcome o)
     {
-        if (o.Brief is { } b) { Render(b, $"{o.Provider}/{o.Model} · {DateTime.Now:ddd HH:mm}"); return; }
+        if (o.Brief is { } b)
+        {
+            var when = (o.At ?? DateTimeOffset.Now).ToLocalTime().ToString("ddd HH:mm");
+            Render(b, $"{o.Provider}/{o.Model} · {when}", o.Cached);
+            return;
+        }
         _cards.Children.Clear();
         _hint.Text = "";
         _cards.Children.Add(Text(o.Unavailable ?? "Actions unavailable", "BodyTextBlockStyle", "SystemFillColorCautionBrush"));
     }
 
-    private void Render(ActionBrief b, string meta)
+    private void Render(ActionBrief b, string meta, bool cached = false)
     {
         _cards.Children.Clear();
         _hint.Text = "";
@@ -82,13 +87,24 @@ public sealed class ActionsPanel
         if (b.Cards.Count == 0)
             _cards.Children.Add(Text("Nothing needs you right now.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
         foreach (var c in b.Cards) _cards.Children.Add(CardView(c));
-        _cards.Children.Add(Text($"Suggested by {meta} · AI-written, check before acting", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"));
+        if (cached)
+        {
+            var again = new HyperlinkButton { Content = "Ask AI again", Padding = new Thickness(0), FontSize = 12 };
+            again.Click += async (_, _) => await GenerateAsync(force: true);
+            _cards.Children.Add(new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                Children = { Text($"Nothing changed since {meta}: showing the saved suggestions.", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"), again },
+            });
+        }
+        else _cards.Children.Add(Text($"Suggested by {meta} · AI-written, check before acting", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"));
     }
 
     // Fixed colours so the ranking reads the same in light and dark themes (theme "critical" is pale pink in dark).
-    private static readonly Windows.UI.Color High = Windows.UI.Color.FromArgb(255, 0xE5, 0x48, 0x4D);
-    private static readonly Windows.UI.Color Medium = Windows.UI.Color.FromArgb(255, 0xB8, 0x8A, 0x1E);
-    private static readonly Windows.UI.Color Low = Windows.UI.Color.FromArgb(255, 0x8A, 0x8A, 0x8A);
+    private static readonly Windows.UI.Color High = Windows.UI.Color.FromArgb(255, 0xEF, 0x5A, 0x5A);
+    private static readonly Windows.UI.Color Medium = Windows.UI.Color.FromArgb(255, 0xE0, 0xA5, 0x26);
+    private static readonly Windows.UI.Color Low = Windows.UI.Color.FromArgb(255, 0x7B, 0x84, 0x94);
 
     private UIElement CardView(ActionCard c)
     {
@@ -153,13 +169,12 @@ public sealed class ActionsPanel
             button.BorderThickness = new Thickness(1);
         }
 
-        ToolTipService.SetToolTip(button, "Show the suggested actions");
         button.Flyout = ActionFlyout(c);
         if (taken is not null) button.Opacity = 0.6;
         return button;
     }
 
-    private static readonly Windows.UI.Color Done = Windows.UI.Color.FromArgb(255, 0x2E, 0x9E, 0x5B);
+    private static readonly Windows.UI.Color Done = Windows.UI.Color.FromArgb(255, 0x2E, 0xA6, 0x6B);
 
     private static Border TakenPill(Crew.Core.State.ActionTaken t)
     {
@@ -186,15 +201,14 @@ public sealed class ActionsPanel
                 Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
             },
         };
-        ToolTipService.SetToolTip(pill, $"{t.At.ToLocalTime():ddd HH:mm}: {t.Note}");
         return pill;
     }
 
     /// <summary>Click on a card: only the actions the AI chose for it (validated), plus a link to the issue tab.</summary>
     private Flyout ActionFlyout(ActionCard c)
     {
-        var flyout = new Flyout();
-        var panel = new StackPanel { Spacing = 14, Width = 440 };
+        var flyout = new Flyout { FlyoutPresenterStyle = ActionControls.WideFlyout() };
+        var panel = new StackPanel { Spacing = 14, Width = 460 };
 
         // Header: KEY · person · priority
         var meta = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };

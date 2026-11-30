@@ -46,16 +46,16 @@ public sealed class IssuePage
 
     private UIElement Layout()
     {
-        var open = new Button { Content = "Open in Jira" };
+        var open = IconButton("\uE8A7", "Open in Jira");
         open.Click += async (_, _) => await Windows.System.Launcher.LaunchUriAsync(new Uri(_host.Settings.IssueUrl(_key)));
-        var reanalyze = new Button { Content = "Ask AI again" };
-        reanalyze.Click += async (_, _) => await LoadAsync(analyze: true);
+        var reanalyze = IconButton("\uE895", "Ask AI again");
+        reanalyze.Click += async (_, _) => await LoadAsync(analyze: true, force: true);
 
         var header = new Grid { Padding = new Thickness(24, 16, 24, 8), ColumnSpacing = 12 };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var back = new Button { Content = new FontIcon { Glyph = "\uE72B", FontSize = 16 }, Padding = new Thickness(10, 8, 10, 8), VerticalAlignment = VerticalAlignment.Center };
-        ToolTipService.SetToolTip(back, "Back to the board");
+        var back = IconButton("\uE72B", "Back to the board");
+        back.VerticalAlignment = VerticalAlignment.Center;
         back.Click += (_, _) => _back();
         var keyRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { back, Text(_key, "TitleTextBlockStyle") } };
         var titles = new StackPanel { Spacing = 4, Children = { keyRow, _title, _meta, _hint } };
@@ -96,7 +96,8 @@ public sealed class IssuePage
         return root;
     }
 
-    private async Task LoadAsync(bool analyze)
+    /// <param name="force">Ask the AI even if the issue is unchanged since the saved answer ("Ask AI again").</param>
+    private async Task LoadAsync(bool analyze, bool force = false)
     {
         if (analyze) ShowAiBusy("Reading the issue…");
         try
@@ -114,7 +115,7 @@ public sealed class IssuePage
         if (!analyze) return;
 
         ShowAiBusy("Asking the AI…");
-        try { RenderInsight(await _host.AnalyzeIssueAsync(_ctx, CancellationToken.None)); }
+        try { RenderInsight(await _host.AnalyzeIssueAsync(_ctx, CancellationToken.None, force)); }
         catch (Exception ex) { RenderInsight(new IssueInsight(null, "ok", [], null, "AI unavailable: " + ex.Message)); }
     }
 
@@ -137,7 +138,10 @@ public sealed class IssuePage
         }
         _ai.Children.Add(HealthPill(ins.Health));
         _ai.Children.Add(Text(ins.Summary ?? "No summary.", "BodyTextBlockStyle"));
-        _ai.Children.Add(Text($"Written by {ins.DraftedBy} from the description, history and comments · AI-written, check before acting", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"));
+        var when = ins.At is { } at ? at.ToLocalTime().ToString("ddd HH:mm") : "";
+        _ai.Children.Add(Text(ins.Cached
+            ? $"Saved answer from {when} ({ins.DraftedBy}): the issue hasn't changed since. Use ⇄ (top right) to ask again."
+            : $"Written by {ins.DraftedBy} from the description, history and comments · AI-written, check before acting", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"));
 
         if (ins.Actions.Count == 0)
             _suggested.Children.Add(Text("Nothing to do right now.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
@@ -154,9 +158,9 @@ public sealed class IssuePage
     {
         var (text, color) = health switch
         {
-            "critical" => ("CRITICAL", Windows.UI.Color.FromArgb(255, 0xE5, 0x48, 0x4D)),
-            "at-risk" => ("AT RISK", Windows.UI.Color.FromArgb(255, 0xB8, 0x8A, 0x1E)),
-            _ => ("OK", Windows.UI.Color.FromArgb(255, 0x2E, 0x9E, 0x5B)),
+            "critical" => ("CRITICAL", Windows.UI.Color.FromArgb(255, 0xEF, 0x5A, 0x5A)),
+            "at-risk" => ("AT RISK", Windows.UI.Color.FromArgb(255, 0xE0, 0xA5, 0x26)),
+            _ => ("OK", Windows.UI.Color.FromArgb(255, 0x2E, 0xA6, 0x6B)),
         };
         return new Border
         {
@@ -209,7 +213,8 @@ public sealed class IssuePage
         var slot = new ContentControl();
         row.Children.Add(slot);
         holder.Children.Add(row);
-        var placeholder = new Button { Content = label, IsEnabled = false };
+        var placeholder = CrewButton("\uE8FB", label);
+        placeholder.IsEnabled = false;
         slot.Content = placeholder;
         pick.SelectionChanged += (_, _) =>
         {

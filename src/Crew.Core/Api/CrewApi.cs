@@ -24,7 +24,8 @@ public interface ICrewApiHost
     /// <summary>Polls now (with toasts, like the tray's Refresh now) and returns the result.</summary>
     Task<PollResult?> RefreshAsync(CancellationToken ct);
 
-    Task<BriefOutcome> GenerateBriefAsync(CancellationToken ct);
+    /// <summary>force = ask the AI even if nothing changed since the saved answer.</summary>
+    Task<BriefOutcome> GenerateBriefAsync(CancellationToken ct, bool force = false);
 
     Task<(IssueDraft? Draft, string? Error)> DraftIssueAsync(string text, CancellationToken ct);
     Task<CreatedIssue> CreateIssueAsync(IssueDraft draft, CancellationToken ct);
@@ -46,7 +47,7 @@ public interface ICrewApiHost
     Task<Transition> TransitionAsync(string issueKey, string transitionOrStatus, CancellationToken ct);
 
     /// <summary>Reads the issue (description, history, comments, transitions) and asks the AI for a summary and actions.</summary>
-    Task<(IssueContext Context, IssueInsight Insight)> InsightAsync(string issueKey, CancellationToken ct);
+    Task<(IssueContext Context, IssueInsight Insight)> InsightAsync(string issueKey, CancellationToken ct, bool force = false);
 }
 
 public record ApiResponse(int Status, object Body);
@@ -92,7 +93,7 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
         if (IssuePath(path, "transition") is { } moveKey)
             return post ? await TransitionAsync(moveKey, body, ct) : new ApiResponse(405, new { error = $"{method} is not allowed on {path}" });
         if (IssuePath(path, "insight") is { } insightKey)
-            return get ? await InsightAsync(insightKey, ct) : new ApiResponse(405, new { error = $"{method} is not allowed on {path}" });
+            return get ? await InsightAsync(insightKey, ct, query["force"] is "true" or "1") : new ApiResponse(405, new { error = $"{method} is not allowed on {path}" });
         return path switch
         {
             "/" or "/api" when get => Ok(new { name = "Crew", version = Version, endpoints = Endpoints }),
@@ -102,7 +103,7 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
             "/api/in-progress" when get => Ok(InProgress(query["member"])),
             "/api/events" when get => Events(query),
             "/api/actions" when get => Brief(),
-            "/api/actions" when post => await GenerateBriefAsync(ct),
+            "/api/actions" when post => await GenerateBriefAsync(ct, query["force"] is "true" or "1"),
             "/api/actions/done" when post => MarkDone(body),
             "/api/unassigned" when get => await UnassignedAsync(ct),
             "/api/mentions" when get => Ok(Handles.Suggest(query["q"]?.TrimStart('@') ?? "", host.Settings.Team)
@@ -212,19 +213,20 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
 
     private ApiResponse Brief() =>
         host.LastBrief() is { } b
-            ? Ok(BriefBody(b.Brief, b.Provider, b.Model, b.At))
+            ? Ok(BriefBody(b.Brief, b.Provider, b.Model, b.At, false))
             : new ApiResponse(404, new { error = "No action cards yet. POST /api/actions to generate them." });
 
-    private async Task<ApiResponse> GenerateBriefAsync(CancellationToken ct)
+    private async Task<ApiResponse> GenerateBriefAsync(CancellationToken ct, bool force)
     {
-        var o = await host.GenerateBriefAsync(ct);
+        var o = await host.GenerateBriefAsync(ct, force);
         return o.Brief is { } b
-            ? Ok(BriefBody(b, o.Provider ?? "?", o.Model ?? "?", clock.GetUtcNow()))
+            ? Ok(BriefBody(b, o.Provider ?? "?", o.Model ?? "?", o.At ?? clock.GetUtcNow(), o.Cached))
             : new ApiResponse(503, new { error = o.Unavailable });
     }
 
-    private object BriefBody(ActionBrief b, string provider, string model, DateTimeOffset at) => new
+    private object BriefBody(ActionBrief b, string provider, string model, DateTimeOffset at, bool cached) => new
     {
+        cached,
         headline = b.Headline,
         cards = b.Cards.Select(c => new
         {
@@ -287,12 +289,14 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
         });
     }
 
-    private Task<ApiResponse> InsightAsync(string key, CancellationToken ct) => JiraCallAsync(async () =>
+    private Task<ApiResponse> InsightAsync(string key, CancellationToken ct, bool force) => JiraCallAsync(async () =>
     {
-        var (ctx, ins) = await host.InsightAsync(key, ct);
+        var (ctx, ins) = await host.InsightAsync(key, ct, force);
         return Ok(new
         {
             issueKey = ctx.Issue.Key,
+            cached = ins.Cached,
+            at = ins.At,
             summary = ins.Summary,
             health = ins.Health,
             unavailable = ins.Unavailable,

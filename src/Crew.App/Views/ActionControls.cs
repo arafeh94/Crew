@@ -2,25 +2,32 @@ using Crew.App.Services;
 using Crew.Core.Issues;
 using Crew.Core.Jira;
 using Crew.Core.Settings;
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using static Crew.App.Views.WindowHelpers;
 
 namespace Crew.App.Views;
 
-/// <summary>One AI-chosen action, normalised for the UI (from an action card or the issue window).</summary>
+/// <summary>One AI-chosen action, normalised for the UI (from an action card or the issue tab).</summary>
 public record ActionSpec(string Type, string Label, string? Reason, string? Comment, string? Transition, TeamMember? Assignee);
 
-/// <summary>Builds the control for an action and runs it through <see cref="AppHost"/>. Nothing runs until the lead clicks.</summary>
+/// <summary>
+/// Renders an action as a small card: icon + title + type tag, the reason, then the input (if any) and a
+/// one-word right-aligned button. Nothing runs until the lead clicks; errors show under the card.
+/// </summary>
 public static class ActionControls
 {
     /// <param name="issueKey">The issue (null for person cards).</param>
     /// <param name="person">The card's person (for assign_work / new_task).</param>
     /// <param name="onDone">Called with a short message after the action succeeded.</param>
     /// <param name="newTaskFor">Fills the New issue box.</param>
+    /// <param name="primary">The first (recommended) action gets the blue button.</param>
     public static UIElement Build(ActionSpec a, string? issueKey, TeamMember? person, Action<string> onDone, Action<string>? newTaskFor, bool primary)
     {
         var host = AppHost.Instance;
+        var (glyph, tag, verb) = Look(a.Type);
+
         var status = Text("", "CaptionTextBlockStyle", "SystemFillColorCriticalBrush");
         status.Visibility = Visibility.Collapsed;
         void ShowError(string message)
@@ -28,41 +35,27 @@ public static class ActionControls
             status.Text = message;
             status.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
         }
-        var busy = new ProgressRing { IsActive = false, Width = 16, Height = 16 };
-        var panel = new StackPanel { Spacing = 6 };
-        if (!string.IsNullOrWhiteSpace(a.Reason)) panel.Children.Add(Text(a.Reason, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"));
+        var busy = new ProgressRing { IsActive = false, Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
 
-        Button MakeButton(string label)
+        var button = new Button
         {
-            var glyph = a.Type switch
+            Content = new StackPanel
             {
-                SupportedActions.Comment => "\uE724",      // send
-                SupportedActions.Transition => "\uE8FB",   // accept
-                SupportedActions.Assign => "\uE8FA",       // add friend
-                SupportedActions.Unassign => "\uE8F8",     // block contact
-                SupportedActions.AssignWork => "\uE8FA",
-                SupportedActions.NewTask => "\uE710",      // add
-                _ => "\uE76C",
-            };
-            var b = new Button
-            {
-                Content = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    Spacing = 6,
-                    Children = { new FontIcon { Glyph = glyph, FontSize = 12 }, new TextBlock { Text = label, FontSize = 13 } },
-                },
-                Padding = new Thickness(10, 4, 12, 5),
-                MinHeight = 0,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            return primary ? Primary(b) : b;
-        }
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                Children = { new FontIcon { Glyph = glyph, FontSize = 12 }, new TextBlock { Text = verb, FontSize = 13 } },
+            },
+            Padding = new Thickness(12, 4, 14, 5),
+            MinHeight = 0,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        if (primary) Primary(button);
 
-        async Task Run(Button b, Func<Task<string>> work)
+        async Task Run(Func<Task<string>> work)
         {
-            b.IsEnabled = false;
+            button.IsEnabled = false;
             busy.IsActive = true;
+            busy.Visibility = Visibility.Visible;
             ShowError("");
             try { onDone(await work()); }
             catch (JiraException ex) { ShowError(ex.Message); }
@@ -70,18 +63,44 @@ public static class ActionControls
             catch (Exception ex) { ShowError(ex.Message); }
             finally
             {
-                b.IsEnabled = true;
+                button.IsEnabled = true;
                 busy.IsActive = false;
+                busy.Visibility = Visibility.Collapsed;
             }
         }
 
-        StackPanel Row(params UIElement[] items)
+        // Header: icon, title, type tag
+        var header = new Grid { ColumnSpacing = 10 };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var icon = new FontIcon { Glyph = glyph, FontSize = 14, Foreground = Brush("AccentTextFillColorPrimaryBrush"), VerticalAlignment = VerticalAlignment.Center };
+        var title = new TextBlock { Text = a.Label, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+        var typeTag = new Border
         {
-            var r = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            foreach (var i in items) r.Children.Add(i);
-            r.Children.Add(busy);
-            return r;
+            Background = Brush("CrewChipBackground"),
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(6, 1, 6, 2),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock { Text = tag, FontSize = 11, Foreground = Brush("CrewChipForeground") },
+        };
+        Grid.SetColumn(title, 1);
+        Grid.SetColumn(typeTag, 2);
+        header.Children.Add(icon);
+        header.Children.Add(title);
+        header.Children.Add(typeTag);
+
+        var body = new StackPanel { Spacing = 10 };
+        body.Children.Add(header);
+        if (!string.IsNullOrWhiteSpace(a.Reason))
+        {
+            var reason = Text(a.Reason, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+            reason.Margin = new Thickness(24, -4, 0, 0);
+            body.Children.Add(reason);
         }
+
+        // Footer: something on the left (chips / note), busy + button on the right.
+        UIElement? footerLeft;
 
         switch (a.Type)
         {
@@ -93,9 +112,10 @@ public static class ActionControls
                     PlaceholderText = "Write a comment. Type @name to tag someone.",
                     AcceptsReturn = true,
                     TextWrapping = TextWrapping.Wrap,
-                    MinHeight = 84,
-                    Padding = new Thickness(12, 8, 12, 8),
+                    MinHeight = 76,
+                    Padding = new Thickness(10, 7, 10, 7),
                 };
+                Calm(text);
                 var chips = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
                 void UpdateTags()
                 {
@@ -107,56 +127,39 @@ public static class ActionControls
                 }
                 text.TextChanged += (_, _) => UpdateTags();
                 UpdateTags();
-                var b = MakeButton(a.Label);
-                b.Click += async (_, _) => await Run(b, async () =>
+                button.Click += async (_, _) => await Run(async () =>
                 {
                     var posted = await host.PostCommentAsync(issueKey, text.Text, CancellationToken.None);
                     return $"Comment posted on {posted.IssueKey}.";
                 });
-                var bottom = new Grid { ColumnSpacing = 12 };
-                bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                bottom.Children.Add(chips);
-                var right = Row(b);
-                Grid.SetColumn(right, 1);
-                bottom.Children.Add(right);
-                panel.Children.Add(text);
-                panel.Children.Add(bottom);
+                body.Children.Add(text);
+                footerLeft = chips;
                 break;
             }
             case SupportedActions.Transition when issueKey is not null && a.Transition is { } target:
-            {
-                var b = MakeButton(a.Label);
-                b.Click += async (_, _) => await Run(b, async () =>
+                button.Click += async (_, _) => await Run(async () =>
                 {
                     var t = await host.TransitionAsync(issueKey, target, CancellationToken.None);
                     return $"{issueKey} moved to {t.ToStatus}.";
                 });
-                panel.Children.Add(Row(b));
+                footerLeft = Text($"Moves {issueKey} to {target}", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
                 break;
-            }
             case SupportedActions.Assign when issueKey is not null && a.Assignee is { } member:
-            {
-                var b = MakeButton(a.Label);
-                b.Click += async (_, _) => await Run(b, async () =>
+                button.Click += async (_, _) => await Run(async () =>
                 {
                     await host.AssignAsync(issueKey, member, CancellationToken.None);
                     return $"{issueKey} assigned to {member.DisplayName}.";
                 });
-                panel.Children.Add(Row(b));
+                footerLeft = Chip(member.DisplayName);
                 break;
-            }
             case SupportedActions.Unassign when issueKey is not null:
-            {
-                var b = MakeButton(a.Label);
-                b.Click += async (_, _) => await Run(b, async () =>
+                button.Click += async (_, _) => await Run(async () =>
                 {
                     await host.UnassignAsync(issueKey, CancellationToken.None);
                     return $"{issueKey} unassigned.";
                 });
-                panel.Children.Add(Row(b));
+                footerLeft = Text("Puts it back in the pool", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
                 break;
-            }
             case SupportedActions.AssignWork when person is not null:
             {
                 var pick = new ComboBox { PlaceholderText = "Loading unassigned To Do issues…", HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = false };
@@ -173,38 +176,80 @@ public static class ActionControls
                     }
                     catch (Exception ex) { pick.PlaceholderText = "Couldn't load issues"; ShowError(ex.Message); }
                 };
-                var b = MakeButton(a.Label);
-                b.Click += async (_, _) =>
+                button.Click += async (_, _) =>
                 {
                     if ((pick.SelectedItem as ComboBoxItem)?.Tag is not string key) { ShowError("Pick an issue first."); return; }
-                    await Run(b, async () =>
+                    await Run(async () =>
                     {
                         await host.AssignAsync(key, person, CancellationToken.None);
                         return $"{key} assigned to {person.DisplayName}.";
                     });
                 };
-                panel.Children.Add(pick);
-                panel.Children.Add(Row(b));
+                body.Children.Add(pick);
+                footerLeft = Chip(person.DisplayName);
                 break;
             }
             case SupportedActions.NewTask when person is not null:
             {
                 var handle = Handles.For(host.Settings.Team).FirstOrDefault(kv => kv.Value.AccountId == person.AccountId).Key
                              ?? person.DisplayName.Split(' ', '.', '_')[0].ToLowerInvariant();
-                var b = MakeButton(a.Label);
-                b.Click += (_, _) =>
+                button.Click += (_, _) =>
                 {
                     newTaskFor?.Invoke($"@task @{handle} \"");
                     onDone($"Describe the task for {person.DisplayName} in the New issue box.");
                 };
-                panel.Children.Add(Row(b));
+                footerLeft = Text($"Starts @task @{handle} in the New issue box", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
                 break;
             }
             default:
-                return panel; // not runnable here
+                return new StackPanel(); // not runnable here
         }
-        panel.Children.Add(status);
-        return panel;
+
+        var footer = new Grid { ColumnSpacing = 10, HorizontalAlignment = HorizontalAlignment.Stretch };
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        if (footerLeft is FrameworkElement fl) { fl.VerticalAlignment = VerticalAlignment.Center; footer.Children.Add(fl); }
+        Grid.SetColumn(busy, 1);
+        Grid.SetColumn(button, 2);
+        footer.Children.Add(busy);
+        footer.Children.Add(button);
+        body.Children.Add(footer);
+        body.Children.Add(status);
+
+        return new Border
+        {
+            Background = Brush("CrewPageBackground"),
+            BorderBrush = Brush("CrewDivider"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(14, 12, 14, 12),
+            Child = body,
+        };
+    }
+
+    /// <summary>Icon, type tag and the one-word button for each supported action.</summary>
+    private static (string Glyph, string Tag, string Verb) Look(string type) => type switch
+    {
+        SupportedActions.Comment => ("", "Comment", "Send"),
+        SupportedActions.Transition => ("", "Status", "Move"),
+        SupportedActions.Assign => ("", "Assign", "Assign"),
+        SupportedActions.Unassign => ("", "Unassign", "Unassign"),
+        SupportedActions.AssignWork => ("", "Give work", "Assign"),
+        SupportedActions.NewTask => ("", "New task", "Start"),
+        _ => ("", "Action", "Run"),
+    };
+
+    /// <summary>A quieter text box background so a pre-filled comment doesn't glare.</summary>
+    private static void Calm(TextBox t)
+    {
+        var bg = Brush("CardBackgroundFillColorDefaultBrush");
+        t.Resources["TextControlBackground"] = bg;
+        t.Resources["TextControlBackgroundPointerOver"] = Brush("CardBackgroundFillColorSecondaryBrush");
+        t.Resources["TextControlBorderBrush"] = Brush("CrewDivider");
+        t.Resources["TextControlBorderBrushPointerOver"] = Brush("CrewDivider");
+        t.Background = bg;
+        t.BorderBrush = Brush("CrewDivider");
     }
 
     /// <summary>A small name chip (e.g. who a comment will notify).</summary>
@@ -214,6 +259,17 @@ public static class ActionControls
         CornerRadius = new CornerRadius(10),
         Padding = new Thickness(8, 1, 8, 2),
         Child = new TextBlock { Text = "@" + name, FontSize = 12, Foreground = Brush("CrewChipForeground") },
+    };
+
+    /// <summary>Flyout presenter wide enough for the action box, with even padding on every side.</summary>
+    public static Style WideFlyout() => new(typeof(FlyoutPresenter))
+    {
+        Setters =
+        {
+            new Setter(FrameworkElement.MaxWidthProperty, 640.0),
+            new Setter(Control.PaddingProperty, new Thickness(20, 18, 20, 18)),
+            new Setter(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled),
+        },
     };
 
     public static TeamMember? Member(string? name) => name is null ? null : InsightService.FindMember(name, AppHost.Instance.Settings.Team);

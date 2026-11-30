@@ -30,6 +30,7 @@ public sealed class StateStore : IDisposable
             CREATE TABLE IF NOT EXISTS actions_taken(id INTEGER PRIMARY KEY AUTOINCREMENT, target TEXT NOT NULL,
                 kind TEXT NOT NULL, note TEXT NOT NULL, url TEXT, at TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS actions_taken_target ON actions_taken(target, at);
+            CREATE TABLE IF NOT EXISTS ai_cache(k TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, json TEXT NOT NULL, at TEXT NOT NULL);
             """);
     }
 
@@ -46,6 +47,30 @@ public sealed class StateStore : IDisposable
             cmd.ExecuteNonQuery();
             using var prune = Cmd("DELETE FROM actions_taken WHERE at < $cut", ("$cut", Time(at.AddDays(-90))));
             prune.ExecuteNonQuery();
+        }
+    }
+
+    /// <summary>Saves an AI answer under <paramref name="key"/> with the fingerprint of the request that produced it.</summary>
+    public void SetCached(string key, string fingerprint, string json, DateTimeOffset at)
+    {
+        lock (_lock)
+        {
+            using var cmd = Cmd("INSERT OR REPLACE INTO ai_cache(k, fingerprint, json, at) VALUES ($k, $f, $j, $at)",
+                ("$k", key), ("$f", fingerprint), ("$j", json), ("$at", Time(at)));
+            cmd.ExecuteNonQuery();
+            using var prune = Cmd("DELETE FROM ai_cache WHERE at < $cut", ("$cut", Time(at.AddDays(-14))));
+            prune.ExecuteNonQuery();
+        }
+    }
+
+    /// <summary>The saved answer for <paramref name="key"/> if its request fingerprint matches; else null.</summary>
+    public (string Json, DateTimeOffset At)? GetCached(string key, string fingerprint)
+    {
+        lock (_lock)
+        {
+            using var cmd = Cmd("SELECT json, at FROM ai_cache WHERE k = $k AND fingerprint = $f", ("$k", key), ("$f", fingerprint));
+            using var r = cmd.ExecuteReader();
+            return r.Read() ? (r.GetString(0), ParseTime(r.GetString(1))) : null;
         }
     }
 

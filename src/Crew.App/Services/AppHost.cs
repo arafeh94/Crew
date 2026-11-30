@@ -52,13 +52,33 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
 
     public Task<IssueContext> LoadIssueAsync(string issueKey, CancellationToken ct) => Insights.LoadAsync(issueKey, ct);
 
-    public Task<IssueInsight> AnalyzeIssueAsync(IssueContext ctx, CancellationToken ct) =>
-        Insights.AnalyzeAsync(ctx, Settings, DateTimeOffset.UtcNow, ct);
+    /// <summary>
+    /// AI summary and actions for the issue. Reuses the saved answer when nothing about the issue changed
+    /// (same fingerprint), unless <paramref name="force"/>.
+    /// </summary>
+    public async Task<IssueInsight> AnalyzeIssueAsync(IssueContext ctx, CancellationToken ct, bool force = false)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var cacheKey = "insight:" + ctx.Issue.Key;
+        var fingerprint = Fingerprint.Issue(ctx, Settings, now);
+        if (!force && State.GetCached(cacheKey, fingerprint) is { } hit)
+        {
+            try
+            {
+                if (JsonSerializer.Deserialize<IssueInsight>(hit.Json, BriefService.Json) is { } saved)
+                    return saved with { Cached = true, At = hit.At };
+            }
+            catch (JsonException) { /* fall through and ask again */ }
+        }
+        var fresh = await Insights.AnalyzeAsync(ctx, Settings, now, ct) with { At = now };
+        if (fresh.Unavailable is null) State.SetCached(cacheKey, fingerprint, JsonSerializer.Serialize(fresh, BriefService.Json), now);
+        return fresh;
+    }
 
-    public async Task<(IssueContext Context, IssueInsight Insight)> InsightAsync(string issueKey, CancellationToken ct)
+    public async Task<(IssueContext Context, IssueInsight Insight)> InsightAsync(string issueKey, CancellationToken ct, bool force = false)
     {
         var ctx = await LoadIssueAsync(issueKey, ct);
-        return (ctx, await AnalyzeIssueAsync(ctx, ct));
+        return (ctx, await AnalyzeIssueAsync(ctx, ct, force));
     }
 
     public async Task<Transition> TransitionAsync(string issueKey, string transitionOrStatus, CancellationToken ct)
@@ -83,11 +103,21 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         _ = RefreshAsync(CancellationToken.None);
     }
 
-    public Task<IReadOnlyList<JiraIssue>> UnassignedAsync(CancellationToken ct) => Assignments.CandidatesAsync(Settings, ct);
+    private (DateTimeOffset At, IReadOnlyList<JiraIssue> Issues)? _unassigned;
+
+    /// <summary>Unassigned To Do issues, shared by every picker for 2 minutes (and dropped after an assignment).</summary>
+    public async Task<IReadOnlyList<JiraIssue>> UnassignedAsync(CancellationToken ct)
+    {
+        if (_unassigned is { } u && DateTimeOffset.UtcNow - u.At < TimeSpan.FromMinutes(2)) return u.Issues;
+        var list = await Assignments.CandidatesAsync(Settings, ct);
+        _unassigned = (DateTimeOffset.UtcNow, list);
+        return list;
+    }
 
     public async Task AssignAsync(string issueKey, TeamMember member, CancellationToken ct)
     {
         await Assignments.AssignAsync(issueKey, member, ct);
+        _unassigned = null;
         var key = issueKey.ToUpperInvariant();
         var now = DateTimeOffset.UtcNow;
         State.RecordAction(Crew.Core.State.ActionTaken.TargetOf(null, member.DisplayName), "assigned", key, Settings.IssueUrl(key), now);
@@ -157,17 +187,39 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         return r;
     }
 
-    public async Task<BriefOutcome> GenerateBriefAsync(CancellationToken ct)
+    /// <summary>
+    /// Action cards. Reuses the saved cards when the board, comments, recent activity, team and model are
+    /// unchanged (same fingerprint), unless <paramref name="force"/>.
+    /// </summary>
+    public async Task<BriefOutcome> GenerateBriefAsync(CancellationToken ct, bool force = false)
     {
         var now = DateTimeOffset.UtcNow;
         var board = State.LoadBoard();
+        var events = State.RecentEvents(StateStore.FeedLimit, now.AddHours(-24));
         var comments = await LatestCommentsAsync(board, ct);
-        var outcome = await Briefs.GenerateAsync(board, State.RecentEvents(StateStore.FeedLimit, now.AddHours(-24)), Settings, now, ct, comments);
-        if (outcome.Brief is { } b)
-            State.SaveBrief(JsonSerializer.Serialize(b, BriefService.Json), outcome.Provider ?? "?", outcome.Model ?? "?", now);
+        var fingerprint = Fingerprint.Actions(board, events, comments, Settings, now);
+
+        BriefOutcome outcome;
+        if (!force && State.GetCached("actions", fingerprint) is not null && LastBrief() is { } saved)
+        {
+            outcome = new BriefOutcome(saved.Brief, saved.Provider, saved.Model, null, Cached: true, At: saved.At);
+        }
+        else
+        {
+            outcome = await Briefs.GenerateAsync(board, events, Settings, now, ct, comments) with { At = now };
+            if (outcome.Brief is { } b)
+            {
+                var json = JsonSerializer.Serialize(b, BriefService.Json);
+                State.SaveBrief(json, outcome.Provider ?? "?", outcome.Model ?? "?", now);
+                State.SetCached("actions", fingerprint, json, now);
+            }
+        }
         BriefChanged?.Invoke(outcome);
         return outcome;
     }
+
+    /// <summary>Comments per issue, kept while the issue's "updated" time is unchanged (no Jira call needed).</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTimeOffset Updated, IReadOnlyList<IssueComment> Comments)> _commentCache = new();
 
     public event Action<BriefOutcome>? BriefChanged;
 
@@ -178,11 +230,18 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         using var gate = new SemaphoreSlim(4);
         await Task.WhenAll(board.Select(async i =>
         {
+            if (_commentCache.TryGetValue(i.Key, out var known) && known.Updated == i.Updated)
+            {
+                if (known.Comments.Count > 0) result[i.Key] = known.Comments;
+                return;
+            }
             await gate.WaitAsync(ct);
             try
             {
                 var d = await Jira.GetIssueAsync(i.Key, ct);
-                if (d.Comments.Count > 0) result[i.Key] = d.Comments.OrderBy(c => c.Created).TakeLast(BriefPrompt.CommentsPerIssue).ToList();
+                var latest = d.Comments.OrderBy(c => c.Created).TakeLast(BriefPrompt.CommentsPerIssue).ToList();
+                _commentCache[i.Key] = (i.Updated, latest);
+                if (latest.Count > 0) result[i.Key] = latest;
             }
             catch (Exception ex) when (ex is JiraException or HttpRequestException or TaskCanceledException) { }
             finally { gate.Release(); }

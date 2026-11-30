@@ -11,7 +11,6 @@ public partial class App : Application
 {
     private static DispatcherQueue? _ui;
     private static MainWindow? _main;
-    private static SettingsWindow? _settings;
     private static Tray? _tray;
     private static PollLoop? _loop;
 
@@ -102,16 +101,12 @@ public partial class App : Application
         _main!.OpenIssueTab(issueKey);
     }
 
+    /// <summary>Shows the main window with Settings open in a tab.</summary>
     public static void ShowSettings()
     {
-        if (_settings is null)
-        {
-            _settings = new SettingsWindow();
-            _settings.Closed += (_, _) => _settings = null;
-        }
-        _settings.BringToFront();
+        ShowMain();
+        _main!.OpenSettingsTab();
     }
-
     public static Task RefreshNowAsync() => _loop?.TickAsync() ?? Task.CompletedTask;
 
     public static void Quit()
@@ -120,7 +115,6 @@ public partial class App : Application
         LocalApi.Stop();
         _tray?.Dispose();
         _main?.CloseForQuit();
-        _settings?.Close();
         Toasts.Unregister();
         Current.Exit();
     }

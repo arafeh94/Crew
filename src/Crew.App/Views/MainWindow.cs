@@ -22,7 +22,7 @@ public sealed class MainWindow : Window
     private readonly TextBlock _status = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
     private readonly QuickIssuePanel _quick = new();
     private readonly ActionsPanel _actions = new();
-    private readonly Button _refresh = new() { Content = "Refresh now" };
+    private readonly Button _refresh = IconButton("\uE72C", "Refresh now");
     private bool _allowClose;
 
     public MainWindow()
@@ -81,6 +81,32 @@ public sealed class MainWindow : Window
         return _tabs;
     }
 
+    private TabViewItem? _settingsTab;
+
+    /// <summary>Opens Settings in a tab (or switches to it). Save/Cancel close the tab.</summary>
+    public void OpenSettingsTab()
+    {
+        if (_settingsTab is null || !_tabs.TabItems.Contains(_settingsTab))
+        {
+            var page = new SettingsPage();
+            var item = new TabViewItem
+            {
+                Header = "Settings",
+                IconSource = new SymbolIconSource { Symbol = Symbol.Setting },
+                Content = Page(page.Root),
+            };
+            page.CloseRequested += () =>
+            {
+                _tabs.TabItems.Remove(item);
+                _tabs.SelectedItem = _home;
+                Render();
+            };
+            _settingsTab = item;
+            _tabs.TabItems.Add(item);
+        }
+        _tabs.SelectedItem = _settingsTab;
+    }
+
     /// <summary>Opens the issue in a tab, or switches to it if it is already open.</summary>
     /// <param name="select">False = open in the background (middle click); the AI analysis starts either way.</param>
     public void OpenIssueTab(string issueKey, bool select = true)
@@ -101,7 +127,6 @@ public sealed class MainWindow : Window
             page.TitleChanged += summary =>
             {
                 item.Header = summary.Length > 26 ? $"{key} · {summary[..25].TrimEnd()}…" : $"{key} · {summary}";
-                ToolTipService.SetToolTip(item, $"{key} · {summary}");
             };
             _tabs.TabItems.Add(existing);
         }
@@ -118,7 +143,7 @@ public sealed class MainWindow : Window
 
     private UIElement Layout()
     {
-        var settings = new Button { Content = "Settings" };
+        var settings = IconButton("\uE713", "Settings");
         settings.Click += (_, _) => App.ShowSettings();
         _refresh.Click += async (_, _) =>
         {
@@ -210,7 +235,13 @@ public sealed class MainWindow : Window
             head.Children.Add(name);
             panel.Children.Add(head);
             if (row.Tasks.Count == 0)
+            {
                 panel.Children.Add(Text("Nothing in progress", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+                var first = row.Member.DisplayName.Split(' ', '.', '_')[0];
+                panel.Children.Add(ActionControls.Build(
+                    new ActionSpec(Crew.Core.Issues.SupportedActions.AssignWork, $"Give {first} a task", null, null, null, null),
+                    null, row.Member, msg => _status.Text = msg, _quick.Prefill, primary: true));
+            }
             foreach (var t in row.Tasks) panel.Children.Add(TaskView(t));
             _members.Children.Add(Card(panel));
         }
@@ -254,7 +285,6 @@ public sealed class MainWindow : Window
             OpenIssueTab(t.Key, select: false);
             e.Handled = true;
         }), handledEventsToo: true);
-        ToolTipService.SetToolTip(link, $"{t.Key}: AI summary and actions (middle-click: background tab)");
         return link;
     }
 
@@ -300,7 +330,6 @@ public sealed class MainWindow : Window
             top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             top.Children.Add(Text(title, "BodyStrongTextBlockStyle"));
             var ago = Text(BoardView.Ago(e.At, now), "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
-            ToolTipService.SetToolTip(ago, e.At.ToLocalTime().ToString("yyyy-MM-dd HH:mm"));
             Grid.SetColumn(ago, 1);
             top.Children.Add(ago);
             item.Children.Add(top);

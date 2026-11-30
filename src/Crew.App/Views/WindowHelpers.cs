@@ -37,8 +37,11 @@ internal static partial class WindowHelpers
     public static Style? Style(string key) =>
         Application.Current.Resources.TryGetValue(key, out var s) ? s as Style : null;
 
+    /// <summary>A theme brush; Crew's own colour ("Crew:" + key in App.xaml) wins over the system one.</summary>
     public static Brush Brush(string key) =>
-        Application.Current.Resources.TryGetValue(key, out var b) && b is Brush brush ? brush : new SolidColorBrush(Colors.Gray);
+        Application.Current.Resources.TryGetValue("Crew:" + key, out var c) && c is Brush crew ? crew
+        : Application.Current.Resources.TryGetValue(key, out var b) && b is Brush brush ? brush
+        : new SolidColorBrush(Colors.Gray);
 
     public static TextBlock Text(string text, string? style = null, string? brush = null)
     {
@@ -49,9 +52,9 @@ internal static partial class WindowHelpers
         return t;
     }
 
-    private static readonly Windows.UI.Color Blue = Windows.UI.Color.FromArgb(255, 0x2F, 0x6F, 0xEB);
-    private static readonly Windows.UI.Color BlueHover = Windows.UI.Color.FromArgb(255, 0x45, 0x80, 0xF2);
-    private static readonly Windows.UI.Color BluePressed = Windows.UI.Color.FromArgb(255, 0x24, 0x5E, 0xD0);
+    private static readonly Windows.UI.Color Blue = Windows.UI.Color.FromArgb(255, 0x3B, 0x82, 0xF6);
+    private static readonly Windows.UI.Color BlueHover = Windows.UI.Color.FromArgb(255, 0x5B, 0x97, 0xF8);
+    private static readonly Windows.UI.Color BluePressed = Windows.UI.Color.FromArgb(255, 0x2F, 0x6F, 0xD8);
 
     /// <summary>
     /// Crew's primary button: solid blue, white text, in every state. Set on the button itself
@@ -63,11 +66,11 @@ internal static partial class WindowHelpers
         b.Resources["ButtonBackground"] = new SolidColorBrush(Blue);
         b.Resources["ButtonBackgroundPointerOver"] = new SolidColorBrush(BlueHover);
         b.Resources["ButtonBackgroundPressed"] = new SolidColorBrush(BluePressed);
-        b.Resources["ButtonBackgroundDisabled"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x3A, 0x45, 0x5C));
+        b.Resources["ButtonBackgroundDisabled"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x2A, 0x33, 0x45));
         b.Resources["ButtonForeground"] = white;
         b.Resources["ButtonForegroundPointerOver"] = white;
         b.Resources["ButtonForegroundPressed"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xE6, 0xEE, 0xFF));
-        b.Resources["ButtonForegroundDisabled"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xA8, 0xB2, 0xC4));
+        b.Resources["ButtonForegroundDisabled"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x7F, 0x8A, 0x9E));
         b.Resources["ButtonBorderBrush"] = new SolidColorBrush(Blue);
         b.Resources["ButtonBorderBrushPointerOver"] = new SolidColorBrush(BlueHover);
         b.Resources["ButtonBorderBrushPressed"] = new SolidColorBrush(BluePressed);
@@ -76,6 +79,34 @@ internal static partial class WindowHelpers
         b.BorderBrush = new SolidColorBrush(Blue);
         return b;
     }
+
+    /// <summary>A square icon-only button (name is for screen readers).</summary>
+    public static Button IconButton(string glyph, string name)
+    {
+        var b = new Button
+        {
+            Content = new FontIcon { Glyph = glyph, FontSize = 16 },
+            Padding = new Thickness(9, 7, 9, 7),
+            MinWidth = 0,
+            MinHeight = 0,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, name);
+        return Primary(b);
+    }
+
+    /// <summary>Crew's standard button: compact, blue, icon + short label.</summary>
+    public static Button CrewButton(string glyph, string label) => Primary(new Button
+    {
+        Content = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            Children = { new FontIcon { Glyph = glyph, FontSize = 12 }, new TextBlock { Text = label, FontSize = 13 } },
+        },
+        Padding = new Thickness(12, 4, 14, 5),
+        MinHeight = 0,
+        VerticalAlignment = VerticalAlignment.Center,
+    });
 
     public static Border Card(UIElement child) => new()
     {

@@ -303,7 +303,7 @@ public sealed class CrewApiTests : IDisposable
             return Task.FromResult(new Transition("31", "Done", "Done", "done"));
         }
 
-        public Task<(IssueContext Context, IssueInsight Insight)> InsightAsync(string issueKey, CancellationToken ct)
+        public Task<(IssueContext Context, IssueInsight Insight)> InsightAsync(string issueKey, CancellationToken ct, bool force = false)
         {
             var ctx = new IssueContext(new IssueDetail(issueKey.ToUpperInvariant(), "S", "In Progress", null, "Task", null, null, null, T0, T0, null, "", [], 0), [], [new Transition("31", "Done", "Done", "done")]);
             var ins = new IssueInsight("Stalled.", "critical", [new SuggestedAction("transition", "Close as done", "Finished", null, ctx.Transitions[0], null)], "p/m", null);
@@ -339,7 +339,7 @@ public sealed class CrewApiTests : IDisposable
             return Task.FromResult<PollResult?>(Last);
         }
 
-        public Task<BriefOutcome> GenerateBriefAsync(CancellationToken ct)
+        public Task<BriefOutcome> GenerateBriefAsync(CancellationToken ct, bool force = false)
         {
             if (BriefFails) return Task.FromResult(new BriefOutcome(null, null, null, "Actions unavailable: quota"));
             var brief = new ActionBrief("All good", [new ActionCard("PROJ-1", "Sara", "Stale", "Ask Sara what is left", "@Sara what is left?", "high")]);

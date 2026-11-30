@@ -9,7 +9,8 @@ using static Crew.App.Views.WindowHelpers;
 
 namespace Crew.App.Views;
 
-public sealed class SettingsWindow : Window
+/// <summary>Settings, shown as a tab of the main window.</summary>
+public sealed class SettingsPage
 {
     private const string StoredSecret = "Stored — leave empty to keep";
     private readonly AppHost _host = AppHost.Instance;
@@ -51,32 +52,37 @@ public sealed class SettingsWindow : Window
     private sealed record TeamRow(string AccountId, string JiraName, CheckBox Check, TextBox Name);
     private readonly List<TeamRow> _team = [];
 
-    public SettingsWindow()
+    /// <summary>Raised on Save or Cancel; the window closes the tab.</summary>
+    public event Action? CloseRequested;
+
+    public UIElement Root { get; }
+
+    public SettingsPage()
     {
-        Setup(this, "Crew settings", 760, 860);
+
         _s = _host.SettingsStore.Load();
-        Content = Layout();
+        Root = Layout();
         LoadValues();
         _ = LoadModelsAsync();
         _ = LoadStartupAsync();
     }
 
-    public void BringToFront() => WindowHelpers.BringToFront(this);
+
 
     private UIElement Layout()
     {
-        var testJira = new Button { Content = "Test connection" };
+        var testJira = CrewButton("\uE703", "Test");
         testJira.Click += async (_, _) => await TestJiraAsync();
-        var loadTeam = new Button { Content = "Load team from Jira" };
+        var loadTeam = CrewButton("\uE716", "Load team");
         loadTeam.Click += async (_, _) => await LoadTeamAsync();
-        var loadModels = new Button { Content = "Reload models" };
+        var loadModels = CrewButton("\uE72C", "Reload");
         loadModels.Click += async (_, _) => await LoadModelsAsync();
-        var testAi = new Button { Content = "Test" };
+        var testAi = CrewButton("\uE73E", "Test");
         testAi.Click += async (_, _) => await TestAiAsync();
-        var save = Primary(new Button { Content = "Save" });
+        var save = CrewButton("\uE74E", "Save");
         save.Click += async (_, _) => await SaveAsync();
-        var cancel = new Button { Content = "Cancel" };
-        cancel.Click += (_, _) => Close();
+        var cancel = CrewButton("\uE711", "Cancel");
+        cancel.Click += (_, _) => CloseRequested?.Invoke();
 
         var panel = new StackPanel { Spacing = 24, Padding = new Thickness(24, 16, 24, 24), HorizontalAlignment = HorizontalAlignment.Stretch };
         panel.Children.Add(Text("Settings", "TitleTextBlockStyle"));
@@ -329,7 +335,7 @@ public sealed class SettingsWindow : Window
         _host.ReloadSettings();
         await ApplyStartupAsync(_s.StartWithWindows);
         _ = App.RefreshNowAsync();
-        Close();
+        CloseRequested?.Invoke();
     }
 
     private static async Task ApplyStartupAsync(bool on)
