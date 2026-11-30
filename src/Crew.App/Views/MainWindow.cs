@@ -306,14 +306,14 @@ public sealed class MainWindow : Window
             var p = new StackPanel { Spacing = 1 };
             p.Children.Add(Text(m.Name, "BodyStrongTextBlockStyle"));
             p.Children.Add(Text($"Now: {m.Now}", "BodyTextBlockStyle"));
-            p.Children.Add(Text($"Moved: {m.Moved}", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"));
-            if (!string.IsNullOrWhiteSpace(m.Risk)) p.Children.Add(Text($"Risk: {m.Risk}", "CaptionTextBlockStyle", "SystemFillColorCautionBrush"));
+            p.Children.Add(Text($"Moved: {m.Moved}", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
+            if (!string.IsNullOrWhiteSpace(m.Risk)) p.Children.Add(Text($"Risk: {m.Risk}", "BodyStrongTextBlockStyle", "SystemFillColorCautionBrush"));
             _brief.Children.Add(p);
         }
         if (b.Risks.Count > 0)
         {
             _brief.Children.Add(Text("Risks", "BodyStrongTextBlockStyle"));
-            foreach (var r in b.Risks) _brief.Children.Add(Text("• " + r, "BodyTextBlockStyle"));
+            foreach (var r in b.Risks) _brief.Children.Add(Text("• " + r, "BodyTextBlockStyle", "SystemFillColorCautionBrush"));
         }
         _brief.Children.Add(Text(meta, "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"));
     }
