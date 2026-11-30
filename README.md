@@ -44,11 +44,11 @@ Secrets (Jira token, Relay key) are kept in Windows Credential Locker as `Crew/J
 @bug @sam "quiz timer keeps running after submit, students see negative time"
 ```
 
-- Typing `@` suggests `@bug`, `@task` and your team (`@sam`, `@lena`, …). Pick one with the mouse or arrow keys + Enter.
+- Typing `@` suggests `@bug`, `@task` and your team (`@sam`, `@lena`, …). **Tab** completes with the first suggestion (`@b` + Tab → `@bug`), or pick one with the mouse or arrow keys + Enter.
 - Crew reads the type and assignee itself. The AI only writes the summary and description, and is told never to invent steps or details.
 - You get an editable preview (type, assignee, summary, description). **Create in Jira** creates it in the first project from Settings and shows the new key as a link. If the AI is unavailable, the preview uses your text as written.
 
-**Actions.** **Suggest actions** (and the daily run) asks the AI for follow-ups based on real Jira data: stale work, tasks with no or very short description, people with nothing in progress. Each card shows the issue, the problem, the recommended action and a ready comment. Clicking a card copies the comment and opens the issue in Jira. Paste it there, and retype the `@name` so Jira turns it into a real mention.
+**Actions.** **Suggest actions** (and the daily run) asks the AI for follow-ups based on real Jira data: stale work, tasks with no or very short description, people with nothing in progress. Each card shows the issue, the problem, the recommended action and a ready comment. Clicking a card opens a confirm box with the comment, which you can edit; it shows who will be tagged. **Post comment** posts it on the issue through the Jira API, with real @mentions so those people get notified, then opens the issue at the new comment. **Just open in Jira** opens it without posting. Colours: **HIGH** is a red pill with a wide red bar, medium is amber, low is grey.
 
 **Activity.** Every change, newest first, filterable by person. These are the same events that raise toasts.
 
@@ -57,7 +57,7 @@ Secrets (Jira token, Relay key) are kept in Windows Credential Locker as `Crew/J
 While Crew is running it serves its data as JSON at **`http://127.0.0.1:4792`**, so other programs on the same PC can use it.
 
 - **No key, no login.** It listens on `127.0.0.1` / `localhost` only, so other machines can't reach it. Anything running on this PC can.
-- **One write: creating issues.** Everything else returns what Crew already knows (the board, the activity feed, the action cards). `POST /api/issues` creates a Jira issue as the Jira user Crew logs in as; nothing can edit or delete. It never returns the Jira token or the Relay key.
+- **Two writes: creating issues and adding comments.** Everything else returns what Crew already knows (the board, the activity feed, the action cards). `POST /api/issues` and `POST /api/issues/{key}/comments` act as the Jira user Crew logs in as. Nothing can edit or delete. It never returns the Jira token or the Relay key.
 - **Data freshness.** Data is as of Crew's last poll (default every 60 s). Check `lastPoll` in `/api/health`, or `POST /api/refresh` to poll now.
 - **Settings.** On by default. Turn it off or change the port in **Settings → General**; the current state is shown there.
 - **Cross-origin.** Responses carry no CORS headers, so a web page in a browser can't read them; call the API from server-side code or scripts.
@@ -76,6 +76,7 @@ While Crew is running it serves its data as JSON at **`http://127.0.0.1:4792`**,
 | GET | `/api/mentions?q=` | `@` suggestions: issue types (`@bug`, `@task`) and team handles (`@sam`) |
 | POST | `/api/issues/draft` | Turn a note like `@bug @sam "…"` into a draft issue (AI-written), without creating it |
 | POST | `/api/issues` | Create a Jira issue from a note (draft + create in one call) or from your own fields |
+| POST | `/api/issues/{key}/comments` | Add a comment; `@name` of team members become real mentions (they get notified) |
 | POST | `/api/refresh` | Poll Jira now (toasts fire as usual) |
 
 `GET /` lists the endpoints. POST requests need a `Content-Length` header; an empty body is fine. PowerShell, Python, Node and C# send it automatically; with curl add `-d ""`.
@@ -224,6 +225,13 @@ It returns `201`:
 ```json
 { "key": "PROJ-1234", "url": "https://example.atlassian.net/browse/PROJ-1234", "draft": { "...": "the fields used" } }
 ```
+
+`POST /api/issues/PROJ-24/comments` with `{"text": "@sam what is left on this one?"}` returns `201`:
+```json
+{ "issueKey": "PROJ-24", "id": "10500", "url": "https://example.atlassian.net/browse/PROJ-24?focusedCommentId=10500",
+  "mentioned": [{ "accountId": "acc-0000:201c…", "name": "sam.astor" }] }
+```
+`@sam`, `@Sam` and `@sam.astor` all mention the same person. An `@word` that isn't on the team stays plain text.
 
 **Note syntax**: `@bug` or `@task` (default task), one `@person` (optional), and the description in quotes. Without quotes, the words left after the `@`s are the description. `add @bug to @sam "…"` works too.
 
