@@ -70,6 +70,7 @@ public sealed class PollLoop
 
         _host.State.SetLastDailyBrief(today); // once per day even if the AI is down
         var outcome = await _host.GenerateBriefAsync(_cts.Token);
-        if (outcome.Brief is { } b) Toasts.ShowText("Team brief", b.Headline);
+        if (outcome.Brief is { Cards.Count: > 0 } b)
+            Toasts.ShowText(b.Cards.Count == 1 ? "1 thing needs you" : $"{b.Cards.Count} things need you", b.Headline);
     }
 }

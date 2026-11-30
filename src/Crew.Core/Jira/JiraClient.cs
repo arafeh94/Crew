@@ -8,7 +8,7 @@ namespace Crew.Core.Jira;
 
 public partial class JiraClient : IJiraClient
 {
-    private const string SearchFields = "summary,status,assignee,priority,updated,statuscategorychangedate,subtasks";
+    private const string SearchFields = "summary,status,assignee,priority,updated,statuscategorychangedate,subtasks,description";
     private readonly HttpClient _http;
     private readonly string _baseUrl;
     private readonly AuthenticationHeaderValue _auth;
@@ -77,9 +77,39 @@ public partial class JiraClient : IJiraClient
             .ToList();
     }
 
-    private async Task<JsonDocument> GetAsync(string pathAndQuery, CancellationToken ct)
+    public async Task<IReadOnlyList<IssueTypeInfo>> IssueTypesAsync(string projectKey, CancellationToken ct)
     {
-        using var req = new HttpRequestMessage(HttpMethod.Get, _baseUrl + pathAndQuery);
+        using var doc = await GetAsync($"/rest/api/3/issue/createmeta/{Uri.EscapeDataString(projectKey)}/issuetypes?maxResults=200", ct);
+        var root = doc.RootElement;
+        var list = root.TryGetProperty("issueTypes", out var t) ? t : root.TryGetProperty("values", out var v) ? v : default;
+        if (list.ValueKind != JsonValueKind.Array) return [];
+        return list.EnumerateArray()
+            .Select(x => new IssueTypeInfo(Str(x, "id") ?? "", Str(x, "name") ?? "", x.TryGetProperty("subtask", out var s) && s.ValueKind == JsonValueKind.True))
+            .ToList();
+    }
+
+    public async Task<CreatedIssue> CreateIssueAsync(NewIssue issue, CancellationToken ct)
+    {
+        var fields = new Dictionary<string, object>
+        {
+            ["project"] = new { key = issue.ProjectKey },
+            ["issuetype"] = new { id = issue.IssueTypeId },
+            ["summary"] = issue.Summary,
+            ["description"] = Adf.FromPlainText(issue.Description),
+        };
+        if (issue.AssigneeAccountId is { } a) fields["assignee"] = new { accountId = a };
+        var body = JsonSerializer.Serialize(new { fields });
+        using var doc = await SendAsync(HttpMethod.Post, "/rest/api/3/issue", body, ct);
+        var key = Str(doc.RootElement, "key") ?? throw new JiraException(500, "Jira created the issue but returned no key");
+        return new CreatedIssue(key, $"{_baseUrl}/browse/{key}");
+    }
+
+    private Task<JsonDocument> GetAsync(string pathAndQuery, CancellationToken ct) => SendAsync(HttpMethod.Get, pathAndQuery, null, ct);
+
+    private async Task<JsonDocument> SendAsync(HttpMethod method, string pathAndQuery, string? jsonBody, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(method, _baseUrl + pathAndQuery);
+        if (jsonBody != null) req.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
         req.Headers.Authorization = _auth;
         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         using var resp = await _http.SendAsync(req, ct);
@@ -95,6 +125,8 @@ public partial class JiraClient : IJiraClient
 
         if (!resp.IsSuccessStatusCode)
         {
+            if (status == 400 && await JiraErrorsAsync(resp, ct) is { } details)
+                throw new JiraException(400, "Jira refused the request: " + details);
             var message = status switch
             {
                 401 => "Jira rejected the email or API token (401). Use a token from \"Create API token\" (not \"with scopes\") and your Atlassian account email",
@@ -108,6 +140,22 @@ public partial class JiraClient : IJiraClient
         }
         await using var stream = await resp.Content.ReadAsStreamAsync(ct);
         return await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+    }
+
+    /// <summary>Jira 400 bodies: {"errorMessages":[...],"errors":{"field":"message"}}.</summary>
+    private static async Task<string?> JiraErrorsAsync(HttpResponseMessage resp, CancellationToken ct)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+            var parts = new List<string>();
+            if (doc.RootElement.TryGetProperty("errorMessages", out var em) && em.ValueKind == JsonValueKind.Array)
+                parts.AddRange(em.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x != ""));
+            if (doc.RootElement.TryGetProperty("errors", out var er) && er.ValueKind == JsonValueKind.Object)
+                parts.AddRange(er.EnumerateObject().Select(p => $"{p.Name}: {p.Value.GetString()}"));
+            return parts.Count > 0 ? string.Join("; ", parts) : null;
+        }
+        catch (JsonException) { return null; }
     }
 
     private static JiraIssue ParseIssue(JsonElement i)
@@ -131,7 +179,8 @@ public partial class JiraClient : IJiraClient
             f.TryGetProperty("priority", out var p) && p.ValueKind == JsonValueKind.Object ? Str(p, "name") : null,
             ParseDate(Str(f, "updated")!),
             scd is null ? null : ParseDate(scd),
-            total, done);
+            total, done,
+            f.TryGetProperty("description", out var d) ? Adf.TextLength(d) : -1);
     }
 
     private static JiraUser? ParseUser(JsonElement u) =>

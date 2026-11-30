@@ -1,7 +1,6 @@
 ﻿using System.Text.Json;
 using Crew.Core.Ai;
 using Crew.Core.Jira;
-using Crew.Core.Settings;
 using Crew.Core.State;
 using Crew.Core.Tests.Fakes;
 using static Crew.Core.Tests.ChangeDetectorTests;
@@ -10,9 +9,11 @@ namespace Crew.Core.Tests;
 
 public class BriefServiceTests
 {
-    private static readonly JsonElement BriefJson = JsonDocument.Parse("""
-        {"headline":"All good","members":[{"name":"Sara","now":"PROJ-1","moved":"No changes","risk":null}],"risks":[]}
-        """).RootElement.Clone();
+    private static JsonElement Cards(string cardsJson) => JsonDocument.Parse($$"""{"headline":"Two things need you","cards":{{cardsJson}}}""").RootElement.Clone();
+
+    private static readonly JsonElement BriefJson = Cards("""
+        [{"issueKey":"PROJ-1","person":"Sara","issue":"Stale for 5 days","action":"Ask Sara what is left","comment":"@Sara what's left here?","priority":"high"}]
+        """);
 
     private static AskResult Ok(string provider = "opencode", string model = "m-free") => new(null, BriefJson, provider, model, null, 900);
     private static AskResult Fail(string error) => new(null, null, null, null, error, 10);
@@ -20,7 +21,7 @@ public class BriefServiceTests
     private readonly FakeRelay _relay = new();
     private BriefService Svc => new(_relay);
 
-    private Task<BriefOutcome> Generate(CrewSettings s) =>
+    private Task<BriefOutcome> Generate(Crew.Core.Settings.CrewSettings s) =>
         Svc.GenerateAsync([Issue(Sara)], [], s, T0, CancellationToken.None);
 
     [Fact]
@@ -31,9 +32,26 @@ public class BriefServiceTests
         var req = Assert.Single(_relay.Requests);
         Assert.Equal(("team-watch", "readonly", (string?)null), (req.Route, req.Mode, req.Provider));
         Assert.NotNull(req.Schema);
-        Assert.Equal("All good", o.Brief!.Headline);
-        Assert.Null(o.Brief.Members[0].Risk);
+        Assert.Equal("Two things need you", o.Brief!.Headline);
+        var card = Assert.Single(o.Brief.Cards);
+        Assert.Equal(("PROJ-1", "Ask Sara what is left", "high"), (card.IssueKey, card.Action, card.Priority));
         Assert.Equal(("opencode", "m-free"), (o.Provider, o.Model));
+    }
+
+    [Fact]
+    public async Task Cards_InventedKeysDropped_SortedByPriority_PriorityNormalized()
+    {
+        _relay.Results.Enqueue(new AskResult(null, Cards("""
+            [{"issueKey":"PROJ-1","person":"Sara","issue":"x","action":"low one","comment":null,"priority":"low"},
+             {"issueKey":"PROJ-404","person":"Sara","issue":"x","action":"invented","comment":null,"priority":"high"},
+             {"issueKey":null,"person":"Fred","issue":"nothing in progress","action":"Give Fred a task","comment":"","priority":"URGENT"},
+             {"issueKey":"proj-1","person":"Sara","issue":"x","action":"high one","comment":"@Sara hi","priority":"High"}]
+            """), "p", "m", null, 1));
+        var cards = (await Generate(TestSettings())).Brief!.Cards;
+        Assert.Equal(new[] { "high one", "Give Fred a task", "low one" }, cards.Select(c => c.Action));
+        Assert.Equal("PROJ-1", cards[0].IssueKey);
+        Assert.Equal("medium", cards[1].Priority);
+        Assert.Null(cards[1].Comment);
     }
 
     [Fact]
@@ -67,7 +85,7 @@ public class BriefServiceTests
         var s = TestSettings(); s.AiProvider = "claude-ollama-laptop"; s.AiModel = "qwen"; s.AiFallbackToAuto = false;
         var o = await Generate(s);
         Assert.Single(_relay.Requests);
-        Assert.Equal("Brief unavailable: tunnel down", o.Unavailable);
+        Assert.Equal("Actions unavailable: tunnel down", o.Unavailable);
         Assert.Null(o.Brief);
     }
 
@@ -76,7 +94,7 @@ public class BriefServiceTests
     {
         _relay.Results.Enqueue(Fail("quota"));
         var o = await Generate(TestSettings());
-        Assert.Equal("Brief unavailable: quota", o.Unavailable);
+        Assert.Equal("Actions unavailable: quota", o.Unavailable);
     }
 
     [Fact]
@@ -97,17 +115,20 @@ public class BriefServiceTests
     }
 
     [Fact]
-    public void Prompt_ContainsMembersTasksAndStaleMarks()
+    public void Prompt_ContainsMembersTasksAndFlags()
     {
         var board = new List<JiraIssue>
         {
-            new("PROJ-7", "Old thing", "In Progress", Sara, "High", T0.AddDays(-4), T0.AddDays(-5), 2, 1),
+            new("PROJ-7", "Old thing", "In Progress", Sara, "High", T0.AddDays(-4), T0.AddDays(-5), 2, 1, DescriptionChars: 0),
+            new("PROJ-9", "Short", "In Progress", Sara, null, T0, T0, 0, 0, DescriptionChars: 20),
         };
         var events = new List<CrewEvent> { new("h1", "PROJ-8", "New", EventKind.Started, new JiraUser("a2", "Fred"), new JiraUser("a2", "Fred"), "To Do", "In Progress", T0.AddHours(-2), false) };
         var p = BriefPrompt.Build(board, events, TestSettings().Team, 3, T0);
         var line = p.Split('\n').Single(l => l.Contains("PROJ-7"));
         Assert.Contains("STALE", line);
+        Assert.Contains("NO DESCRIPTION", line);
         Assert.Contains("subtasks 1/2", line);
+        Assert.Contains("SHORT DESCRIPTION (20 chars)", p.Split('\n').Single(l => l.Contains("PROJ-9")));
         Assert.Contains("* Sara", p);
         Assert.Contains("* Fred", p);
         Assert.Contains("Fred started PROJ-8", p);

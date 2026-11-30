@@ -43,4 +43,17 @@ public class FakeJira : IJiraClient
 
     public Task<IReadOnlyList<JiraUser>> AssignableUsersAsync(string projectKey, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<JiraUser>>([]);
+
+    public List<IssueTypeInfo> IssueTypes { get; } = [];
+    public List<NewIssue> Created { get; } = [];
+
+    public Task<IReadOnlyList<IssueTypeInfo>> IssueTypesAsync(string projectKey, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<IssueTypeInfo>>(IssueTypes.ToList());
+
+    public Task<CreatedIssue> CreateIssueAsync(NewIssue issue, CancellationToken ct)
+    {
+        Created.Add(issue);
+        var key = $"{issue.ProjectKey}-{2000 + Created.Count - 1}";
+        return Task.FromResult(new CreatedIssue(key, $"https://x/browse/{key}"));
+    }
 }

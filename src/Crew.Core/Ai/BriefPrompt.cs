@@ -8,30 +8,35 @@ using Crew.Core.State;
 
 namespace Crew.Core.Ai;
 
+/// <summary>Prompt and schema for the action cards.</summary>
 public static class BriefPrompt
 {
+    public const int MaxCards = 8;
+
     public static readonly JsonElement Schema = JsonDocument.Parse("""
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["headline", "members", "risks"],
+          "required": ["headline", "cards"],
           "properties": {
             "headline": { "type": "string" },
-            "members": {
+            "cards": {
               "type": "array",
+              "maxItems": 8,
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["name", "now", "moved", "risk"],
+                "required": ["issueKey", "person", "issue", "action", "comment", "priority"],
                 "properties": {
-                  "name": { "type": "string" },
-                  "now": { "type": "string" },
-                  "moved": { "type": "string" },
-                  "risk": { "type": ["string", "null"] }
+                  "issueKey": { "type": ["string", "null"] },
+                  "person": { "type": "string" },
+                  "issue": { "type": "string" },
+                  "action": { "type": "string" },
+                  "comment": { "type": ["string", "null"] },
+                  "priority": { "type": "string", "enum": ["high", "medium", "low"] }
                 }
               }
-            },
-            "risks": { "type": "array", "items": { "type": "string" } }
+            }
           }
         }
         """).RootElement.Clone();
@@ -40,17 +45,21 @@ public static class BriefPrompt
     {
         var inv = CultureInfo.InvariantCulture;
         var sb = new StringBuilder();
-        sb.AppendLine("You write a short daily brief for a team lead about their team's Jira work.");
+        sb.AppendLine("You help a team lead decide what to follow up on in Jira today.");
         sb.AppendLine($"Today is {now.ToLocalTime().ToString("dddd yyyy-MM-dd HH:mm", inv)}.");
         sb.AppendLine();
         sb.AppendLine("Return JSON matching the schema:");
-        sb.AppendLine("- headline: one sentence on the state of the team.");
-        sb.AppendLine("- members: one entry per team member listed below, in that order. name = the member's name as given;");
-        sb.AppendLine("  now = what they are working on (issue keys + a few words), or \"Nothing in progress\";");
-        sb.AppendLine("  moved = what changed for them in the last 24 hours, or \"No changes\";");
-        sb.AppendLine("  risk = a short risk for this member (stale work, too many tasks in progress, work bouncing back) or null.");
-        sb.AppendLine("- risks: team-level risks, at most 3, may be empty.");
-        sb.AppendLine("Use only the data below. Do not invent issues or people. Be terse.");
+        sb.AppendLine("- headline: one short sentence on what needs attention most.");
+        sb.AppendLine($"- cards: at most {MaxCards} concrete follow-ups, most important first. Each card:");
+        sb.AppendLine("  issueKey = the issue it is about (copy the key exactly from the data), or null if it is about a person with nothing in progress;");
+        sb.AppendLine("  person = the team member's name as given below;");
+        sb.AppendLine("  issue = what is wrong, one sentence with the facts (e.g. \"In Progress for 51 days with no update\", \"no description\");");
+        sb.AppendLine("  action = what the lead should do, one imperative sentence (e.g. \"Ask Sam what is left on it\", \"Ask Mona to add acceptance criteria\");");
+        sb.AppendLine("  comment = a short, friendly Jira comment the lead can paste on the issue, starting with @ and the person's first name; null if no comment fits;");
+        sb.AppendLine("  priority = high (stale a long time, blocking, or empty task), medium, or low.");
+        sb.AppendLine("Good reasons for a card: STALE work; NO DESCRIPTION or a very short one (ask what is in the task);");
+        sb.AppendLine("many tasks in progress at once; work moved back (e.g. In Review → In Progress); someone with nothing in progress.");
+        sb.AppendLine("Only use issues and people listed below. Never invent keys, people or facts. If nothing needs attention, return no cards.");
         sb.AppendLine();
         sb.AppendLine($"TEAM MEMBERS AND IN-PROGRESS WORK (STALE = no update for more than {staleDays} days):");
         foreach (var m in team)
@@ -61,10 +70,13 @@ public static class BriefPrompt
             foreach (var i in mine)
             {
                 var since = i.StatusCategoryChanged ?? i.Updated;
-                var stale = now - i.Updated > TimeSpan.FromDays(staleDays) ? " STALE" : "";
+                var flags = new List<string>();
+                if (now - i.Updated > TimeSpan.FromDays(staleDays)) flags.Add("STALE");
+                if (i.DescriptionChars == 0) flags.Add("NO DESCRIPTION");
+                else if (i.DescriptionChars is > 0 and < 80) flags.Add($"SHORT DESCRIPTION ({i.DescriptionChars} chars)");
                 var subs = i.SubtasksTotal > 0 ? $", subtasks {i.SubtasksDone}/{i.SubtasksTotal}" : "";
                 var prio = i.Priority is null ? "" : $", priority {i.Priority}";
-                sb.AppendLine($"  - {i.Key} \"{i.Summary}\" [{i.Status} for {(now - since).TotalDays.ToString("0.#", inv)}d, last update {i.Updated.ToLocalTime().ToString("yyyy-MM-dd HH:mm", inv)}{prio}{subs}]{stale}");
+                sb.AppendLine($"  - {i.Key} \"{i.Summary}\" [{i.Status} for {(now - since).TotalDays.ToString("0.#", inv)}d, last update {(now - i.Updated).TotalDays.ToString("0.#", inv)}d ago{prio}{subs}]{(flags.Count > 0 ? " " + string.Join(" ", flags) : "")}");
             }
         }
         sb.AppendLine();

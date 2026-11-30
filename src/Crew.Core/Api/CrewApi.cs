@@ -3,6 +3,9 @@ using System.Globalization;
 using Crew.Core.Ai;
 using Crew.Core.Board;
 using Crew.Core.Changes;
+using Crew.Core.Issues;
+using Crew.Core.Jira;
+using System.Text.Json;
 using Crew.Core.Polling;
 using Crew.Core.Settings;
 using Crew.Core.State;
@@ -16,12 +19,15 @@ public interface ICrewApiHost
     StateStore State { get; }
     PollResult? Last { get; }
     bool IsConfigured { get; }
-    (TeamBrief Brief, string Provider, string Model, DateTimeOffset At)? LastBrief();
+    (ActionBrief Brief, string Provider, string Model, DateTimeOffset At)? LastBrief();
 
     /// <summary>Polls now (with toasts, like the tray's Refresh now) and returns the result.</summary>
     Task<PollResult?> RefreshAsync(CancellationToken ct);
 
     Task<BriefOutcome> GenerateBriefAsync(CancellationToken ct);
+
+    Task<(IssueDraft? Draft, string? Error)> DraftIssueAsync(string text, CancellationToken ct);
+    Task<CreatedIssue> CreateIssueAsync(IssueDraft draft, CancellationToken ct);
 }
 
 public record ApiResponse(int Status, object Body);
@@ -38,12 +44,15 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
         "GET  /api/board[?member=]",
         "GET  /api/in-progress[?member=]",
         "GET  /api/events[?limit=&since=&member=]",
-        "GET  /api/brief",
-        "POST /api/brief",
+        "GET  /api/actions",
+        "POST /api/actions",
+        "GET  /api/mentions[?q=]",
+        "POST /api/issues/draft   {\"text\": \"@bug @sam \\\"...\\\"\"}",
+        "POST /api/issues         {\"text\": ...} or a draft",
         "POST /api/refresh",
     ];
 
-    public async Task<ApiResponse> HandleAsync(string method, string path, NameValueCollection query, CancellationToken ct)
+    public async Task<ApiResponse> HandleAsync(string method, string path, NameValueCollection query, CancellationToken ct, string? body = null)
     {
         path = "/" + path.Trim('/').ToLowerInvariant();
         var get = method.Equals("GET", StringComparison.OrdinalIgnoreCase);
@@ -56,10 +65,15 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
             "/api/board" when get => Ok(Board(query["member"])),
             "/api/in-progress" when get => Ok(InProgress(query["member"])),
             "/api/events" when get => Events(query),
-            "/api/brief" when get => Brief(),
-            "/api/brief" when post => await GenerateBriefAsync(ct),
+            "/api/actions" when get => Brief(),
+            "/api/actions" when post => await GenerateBriefAsync(ct),
+            "/api/mentions" when get => Ok(Handles.Suggest(query["q"]?.TrimStart('@') ?? "", host.Settings.Team)
+                .Select(m => new { handle = "@" + m.Handle, label = m.Label, kind = m.IsType ? "type" : "person" })),
+            "/api/issues/draft" when post => await DraftIssueAsync(body, ct),
+            "/api/issues" when post => await CreateIssueAsync(body, ct),
             "/api/refresh" when post => await RefreshAsync(ct),
-            "/api/health" or "/api/team" or "/api/board" or "/api/in-progress" or "/api/events" or "/api/brief" or "/api/refresh" or "/" or "/api" =>
+            "/api/health" or "/api/team" or "/api/board" or "/api/in-progress" or "/api/events" or "/api/actions" or "/api/mentions"
+                or "/api/issues/draft" or "/api/issues" or "/api/refresh" or "/" or "/api" =>
                 new ApiResponse(405, new { error = $"{method} is not allowed on {path}", endpoints = Endpoints }),
             _ => new ApiResponse(404, new { error = $"No endpoint {path}", endpoints = Endpoints }),
         };
@@ -161,7 +175,7 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
     private ApiResponse Brief() =>
         host.LastBrief() is { } b
             ? Ok(BriefBody(b.Brief, b.Provider, b.Model, b.At))
-            : new ApiResponse(404, new { error = "No brief yet. POST /api/brief to generate one." });
+            : new ApiResponse(404, new { error = "No action cards yet. POST /api/actions to generate them." });
 
     private async Task<ApiResponse> GenerateBriefAsync(CancellationToken ct)
     {
@@ -171,15 +185,95 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
             : new ApiResponse(503, new { error = o.Unavailable });
     }
 
-    private static object BriefBody(TeamBrief b, string provider, string model, DateTimeOffset at) => new
+    private object BriefBody(ActionBrief b, string provider, string model, DateTimeOffset at) => new
     {
         headline = b.Headline,
-        members = b.Members,
-        risks = b.Risks,
+        cards = b.Cards.Select(c => new
+        {
+            issueKey = c.IssueKey,
+            person = c.Person,
+            issue = c.Issue,
+            action = c.Action,
+            comment = c.Comment,
+            priority = c.Priority,
+            url = c.IssueKey is null ? null : host.Settings.IssueUrl(c.IssueKey),
+        }),
         provider,
         model,
         at,
     };
+
+    private sealed record IssueRequest(string? Text, string? Type, string? Assignee, string? Summary, string? Description, string? Project);
+
+    private static IssueRequest? ReadIssueRequest(string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return null;
+        try { return JsonSerializer.Deserialize<IssueRequest>(body, BriefService.Json); }
+        catch (JsonException) { return null; }
+    }
+
+    private static object DraftBody(IssueDraft d) => new
+    {
+        project = d.ProjectKey,
+        type = d.Type,
+        assignee = d.Assignee is null ? null : new { accountId = d.Assignee.AccountId, name = d.Assignee.DisplayName },
+        summary = d.Summary,
+        description = d.Description,
+        note = d.Note,
+        draftedBy = d.DraftedBy,
+    };
+
+    private async Task<ApiResponse> DraftIssueAsync(string? body, CancellationToken ct)
+    {
+        if (ReadIssueRequest(body) is not { Text: { Length: > 0 } text })
+            return new ApiResponse(400, new { error = "Send JSON {\"text\": \"@bug @sam \\\"what is broken\\\"\"}" });
+        var (draft, error) = await host.DraftIssueAsync(text, ct);
+        return draft is null ? new ApiResponse(400, new { error }) : Ok(DraftBody(draft));
+    }
+
+    /// <summary>{"text": "..."} drafts with AI and creates in one call; or send the (edited) draft fields to create as-is.</summary>
+    private async Task<ApiResponse> CreateIssueAsync(string? body, CancellationToken ct)
+    {
+        var req = ReadIssueRequest(body);
+        if (req is null) return new ApiResponse(400, new { error = "Send JSON {\"text\": ...} or {\"type\", \"assignee\", \"summary\", \"description\"}" });
+        if (!host.IsConfigured) return new ApiResponse(409, new { error = "Crew is not connected to Jira yet; open Settings." });
+
+        IssueDraft draft;
+        if (!string.IsNullOrWhiteSpace(req.Summary))
+        {
+            var type = (req.Type ?? "task").TrimStart('@').ToLowerInvariant();
+            if (!Handles.Types.Contains(type)) return new ApiResponse(400, new { error = $"type must be one of: {string.Join(", ", Handles.Types)}" });
+            TeamMember? assignee = null;
+            if (!string.IsNullOrWhiteSpace(req.Assignee))
+            {
+                assignee = host.Settings.Team.FirstOrDefault(m => m.AccountId == req.Assignee);
+                if (assignee is null)
+                {
+                    var (m, err) = Handles.Resolve(req.Assignee.TrimStart('@'), host.Settings.Team);
+                    if (m is null) return new ApiResponse(400, new { error = err });
+                    assignee = m;
+                }
+            }
+            var project = req.Project ?? host.Settings.ProjectKeys.FirstOrDefault();
+            if (project is null) return new ApiResponse(409, new { error = "No Jira project configured." });
+            draft = new IssueDraft(project, type, assignee, req.Summary.Trim(), req.Description ?? "", req.Description ?? "", null);
+        }
+        else if (!string.IsNullOrWhiteSpace(req.Text))
+        {
+            var (d, error) = await host.DraftIssueAsync(req.Text, ct);
+            if (d is null) return new ApiResponse(400, new { error });
+            draft = d;
+        }
+        else return new ApiResponse(400, new { error = "Send either \"text\" or \"summary\"." });
+
+        try
+        {
+            var created = await host.CreateIssueAsync(draft, ct);
+            return new ApiResponse(201, new { key = created.Key, url = created.Url, draft = DraftBody(draft) });
+        }
+        catch (JiraException ex) { return new ApiResponse(ex.IsAuth ? 502 : ex.Status is >= 400 and < 500 ? 400 : 502, new { error = ex.Message }); }
+        catch (HttpRequestException ex) { return new ApiResponse(502, new { error = "Can't reach Jira: " + ex.Message }); }
+    }
 
     private async Task<ApiResponse> RefreshAsync(CancellationToken ct)
     {

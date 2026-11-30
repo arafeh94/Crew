@@ -58,7 +58,13 @@ public sealed class ApiServer : IAsyncDisposable
         ApiResponse r;
         try
         {
-            r = await _api.HandleAsync(ctx.Request.HttpMethod, ctx.Request.Url?.AbsolutePath ?? "/", ctx.Request.QueryString, _cts.Token);
+            string? body = null;
+            if (ctx.Request.HasEntityBody)
+            {
+                using var reader = new StreamReader(ctx.Request.InputStream, ctx.Request.ContentEncoding ?? Encoding.UTF8);
+                body = await reader.ReadToEndAsync(_cts.Token);
+            }
+            r = await _api.HandleAsync(ctx.Request.HttpMethod, ctx.Request.Url?.AbsolutePath ?? "/", ctx.Request.QueryString, _cts.Token, body);
         }
         catch (OperationCanceledException) { r = new ApiResponse(503, new { error = "Crew is shutting down" }); }
         catch (Exception ex) { r = new ApiResponse(500, new { error = ex.Message }); }

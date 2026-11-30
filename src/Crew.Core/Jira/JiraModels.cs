@@ -11,7 +11,15 @@ public record JiraIssue(
     DateTimeOffset Updated,
     DateTimeOffset? StatusCategoryChanged,
     int SubtasksTotal,
-    int SubtasksDone);
+    int SubtasksDone,
+    int DescriptionChars = -1); // -1 = unknown (older snapshot); 0 = empty
+
+public record IssueTypeInfo(string Id, string Name, bool Subtask);
+
+/// <summary>A new Jira issue. Description is plain text; paragraphs split on blank lines.</summary>
+public record NewIssue(string ProjectKey, string IssueTypeId, string Summary, string Description, string? AssigneeAccountId);
+
+public record CreatedIssue(string Key, string Url);
 
 /// <summary>One changelog item. FromText/ToText are Jira's fromString/toString (renamed: a record cannot have a ToString property).</summary>
 public record ChangeItem(string Field, string? From, string? FromText, string? To, string? ToText);
@@ -24,6 +32,8 @@ public interface IJiraClient
     Task<IReadOnlyList<JiraIssue>> SearchAsync(string jql, CancellationToken ct);
     Task<IReadOnlyList<ChangeHistory>> ChangelogAsync(string issueKey, CancellationToken ct);
     Task<IReadOnlyList<JiraUser>> AssignableUsersAsync(string projectKey, CancellationToken ct);
+    Task<IReadOnlyList<IssueTypeInfo>> IssueTypesAsync(string projectKey, CancellationToken ct);
+    Task<CreatedIssue> CreateIssueAsync(NewIssue issue, CancellationToken ct);
 }
 
 public class JiraException(int status, string message) : Exception(message)

@@ -11,7 +11,7 @@ using static Crew.App.Views.WindowHelpers;
 
 namespace Crew.App.Views;
 
-/// <summary>Board (left), Team brief and activity feed (right).</summary>
+/// <summary>Board (left); new issue, action cards and activity feed (right).</summary>
 public sealed class MainWindow : Window
 {
     private const string Everyone = "";
@@ -20,9 +20,8 @@ public sealed class MainWindow : Window
     private readonly StackPanel _feed = new() { Spacing = 4 };
     private readonly ComboBox _filter = new() { MinWidth = 180 };
     private readonly TextBlock _status = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
-    private readonly StackPanel _brief = new() { Spacing = 8 };
-    private readonly Button _generate = new() { Content = "Generate brief" };
-    private readonly ProgressRing _briefBusy = new() { IsActive = false, Width = 20, Height = 20 };
+    private readonly QuickIssuePanel _quick = new();
+    private readonly ActionsPanel _actions = new();
     private readonly Button _refresh = new() { Content = "Refresh now" };
     private bool _allowClose;
 
@@ -37,10 +36,8 @@ public sealed class MainWindow : Window
         };
         Content = Layout();
         _host.Polled += OnPolled;
-        _host.BriefChanged += OnBriefChanged;
-        Closed += (_, _) => { _host.Polled -= OnPolled; _host.BriefChanged -= OnBriefChanged; };
+        Closed += (_, _) => _host.Polled -= OnPolled;
         Render();
-        ShowStoredBrief();
     }
 
     public void BringToFront()
@@ -56,7 +53,6 @@ public sealed class MainWindow : Window
     }
 
     private void OnPolled(PollResult _) => App.RunOnUi(Render);
-    private void OnBriefChanged(BriefOutcome o) => App.RunOnUi(() => ShowBrief(o));
 
     private UIElement Layout()
     {
@@ -68,7 +64,6 @@ public sealed class MainWindow : Window
             try { await App.RefreshNowAsync(); }
             finally { _refresh.IsEnabled = true; Render(); }
         };
-        _generate.Click += async (_, _) => await GenerateBriefAsync();
         _filter.SelectionChanged += (_, _) => RenderFeed();
 
         var header = new Grid { Padding = new Thickness(24, 16, 24, 8), ColumnSpacing = 12 };
@@ -86,16 +81,6 @@ public sealed class MainWindow : Window
 
         var left = new ScrollViewer { Content = _members, Padding = new Thickness(24, 8, 12, 24) };
 
-        var briefHeader = new Grid { ColumnSpacing = 8 };
-        briefHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        briefHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        briefHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        briefHeader.Children.Add(Text("Team brief", "SubtitleTextBlockStyle"));
-        Grid.SetColumn(_briefBusy, 1);
-        Grid.SetColumn(_generate, 2);
-        briefHeader.Children.Add(_briefBusy);
-        briefHeader.Children.Add(_generate);
-        var briefCard = Card(new StackPanel { Spacing = 12, Children = { briefHeader, _brief } });
 
         var feedHeader = new Grid { ColumnSpacing = 8 };
         feedHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -107,7 +92,7 @@ public sealed class MainWindow : Window
         var right = new ScrollViewer
         {
             Padding = new Thickness(12, 8, 24, 24),
-            Content = new StackPanel { Spacing = 16, Children = { briefCard, feedHeader, _feed } },
+            Content = new StackPanel { Spacing = 16, Children = { _quick.Root, _actions.Root, feedHeader, _feed } },
         };
 
         var body = new Grid();
@@ -260,61 +245,5 @@ public sealed class MainWindow : Window
             }
             else _feed.Children.Add(item);
         }
-    }
-
-    private async Task GenerateBriefAsync()
-    {
-        _generate.IsEnabled = false;
-        _briefBusy.IsActive = true;
-        try { await _host.GenerateBriefAsync(CancellationToken.None); }
-        catch (Exception ex) { ShowBrief(new BriefOutcome(null, null, null, "Brief unavailable: " + ex.Message)); }
-        finally
-        {
-            _generate.IsEnabled = true;
-            _briefBusy.IsActive = false;
-        }
-    }
-
-    private void ShowStoredBrief()
-    {
-        if (_host.LastBrief() is { } b) RenderBrief(b.Brief, $"{b.Provider}/{b.Model} · {b.At.ToLocalTime():ddd HH:mm}");
-        else
-        {
-            _brief.Children.Clear();
-            _brief.Children.Add(Text("No brief yet. Generate one, or wait for the daily brief.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
-        }
-    }
-
-    private void ShowBrief(BriefOutcome o)
-    {
-        if (o.Brief is { } b) RenderBrief(b, $"{o.Provider}/{o.Model} · {DateTime.Now:ddd HH:mm}");
-        else
-        {
-            _brief.Children.Clear();
-            _brief.Children.Add(Text(o.Unavailable ?? "Brief unavailable", "BodyTextBlockStyle", "SystemFillColorCautionBrush"));
-            if (_host.LastBrief() is { } last)
-                _brief.Children.Add(Text($"Last brief: {last.At.ToLocalTime():ddd HH:mm} — {last.Brief.Headline}", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"));
-        }
-    }
-
-    private void RenderBrief(TeamBrief b, string meta)
-    {
-        _brief.Children.Clear();
-        _brief.Children.Add(Text(b.Headline, "BodyStrongTextBlockStyle"));
-        foreach (var m in b.Members)
-        {
-            var p = new StackPanel { Spacing = 1 };
-            p.Children.Add(Text(m.Name, "BodyStrongTextBlockStyle"));
-            p.Children.Add(Text($"Now: {m.Now}", "BodyTextBlockStyle"));
-            p.Children.Add(Text($"Moved: {m.Moved}", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
-            if (!string.IsNullOrWhiteSpace(m.Risk)) p.Children.Add(Text($"Risk: {m.Risk}", "BodyStrongTextBlockStyle", "SystemFillColorCautionBrush"));
-            _brief.Children.Add(p);
-        }
-        if (b.Risks.Count > 0)
-        {
-            _brief.Children.Add(Text("Risks", "BodyStrongTextBlockStyle"));
-            foreach (var r in b.Risks) _brief.Children.Add(Text("• " + r, "BodyTextBlockStyle", "SystemFillColorCautionBrush"));
-        }
-        _brief.Children.Add(Text(meta, "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"));
     }
 }

@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Text.Json;
 using Crew.Core.Ai;
 using Crew.Core.Api;
+using Crew.Core.Issues;
 using Crew.Core.Jira;
 using Crew.Core.Polling;
 using Crew.Core.Settings;
@@ -35,10 +36,10 @@ public sealed class CrewApiTests : IDisposable
 
     public void Dispose() { _host.State.Dispose(); _keepAlive.Dispose(); }
 
-    private async Task<(int Status, JsonElement Body)> Call(string method, string path, string query = "")
+    private async Task<(int Status, JsonElement Body)> Call(string method, string path, string query = "", string? body = null)
     {
         var q = System.Web.HttpUtility.ParseQueryString(query);
-        var r = await _api.HandleAsync(method, path, q, CancellationToken.None);
+        var r = await _api.HandleAsync(method, path, q, CancellationToken.None, body);
         var json = JsonSerializer.Serialize(r.Body, ApiServer.Json);
         return (r.Status, JsonDocument.Parse(json).RootElement.Clone());
     }
@@ -101,23 +102,57 @@ public sealed class CrewApiTests : IDisposable
     }
 
     [Fact]
-    public async Task Brief_404UntilGenerated_ThenPost()
+    public async Task Actions_404UntilGenerated_ThenPost()
     {
-        Assert.Equal(404, (await Call("GET", "/api/brief")).Status);
-        var (status, body) = await Call("POST", "/api/brief");
+        Assert.Equal(404, (await Call("GET", "/api/actions")).Status);
+        var (status, body) = await Call("POST", "/api/actions");
         Assert.Equal(200, status);
         Assert.Equal("All good", body.GetProperty("headline").GetString());
         Assert.Equal("opencode", body.GetProperty("provider").GetString());
-        Assert.Equal("All good", (await Call("GET", "/api/brief")).Body.GetProperty("headline").GetString());
+        var card = body.GetProperty("cards")[0];
+        Assert.Equal("Ask Sara what is left", card.GetProperty("action").GetString());
+        Assert.Equal("https://example.atlassian.net/browse/PROJ-1", card.GetProperty("url").GetString());
+        Assert.Equal("All good", (await Call("GET", "/api/actions")).Body.GetProperty("headline").GetString());
+    }
+
+    [Fact]
+    public async Task Mentions_SuggestTypesAndPeople()
+    {
+        var (status, body) = await Call("GET", "/api/mentions", "q=@");
+        Assert.Equal(200, status);
+        Assert.Equal("@bug", body[0].GetProperty("handle").GetString());
+        Assert.Equal("type", body[0].GetProperty("kind").GetString());
+        Assert.Equal("@sara", (await Call("GET", "/api/mentions", "q=sar")).Body[0].GetProperty("handle").GetString());
+    }
+
+    [Fact]
+    public async Task Issues_DraftThenCreateFromText_OrFromFields()
+    {
+        var (ds, draft) = await Call("POST", "/api/issues/draft", body: """{"text":"@bug @fred \"save button broken\""}""");
+        Assert.Equal(200, ds);
+        Assert.Equal(("bug", "Fred", "Save button broken"), (draft.GetProperty("type").GetString(), draft.GetProperty("assignee").GetProperty("name").GetString(), draft.GetProperty("summary").GetString()));
+        Assert.Empty(_host.Created);
+
+        var (cs, created) = await Call("POST", "/api/issues", body: """{"text":"@bug @fred \"save button broken\""}""");
+        Assert.Equal(201, cs);
+        Assert.Equal("PROJ-2000", created.GetProperty("key").GetString());
+
+        var (fs, _) = await Call("POST", "/api/issues", body: """{"type":"task","assignee":"@sara","summary":"Write docs","description":"Docs for the API"}""");
+        Assert.Equal(201, fs);
+        Assert.Equal(("task", "a1", "Write docs"), (_host.Created[1].Type, _host.Created[1].Assignee!.AccountId, _host.Created[1].Summary));
+
+        Assert.Equal(400, (await Call("POST", "/api/issues", body: "not json")).Status);
+        Assert.Equal(400, (await Call("POST", "/api/issues", body: """{"text":"@bug @nobody \"x\""}""")).Status);
+        Assert.Equal(400, (await Call("POST", "/api/issues", body: """{"type":"epic","summary":"x"}""")).Status);
     }
 
     [Fact]
     public async Task Brief_Unavailable_Is503()
     {
         _host.BriefFails = true;
-        var (status, body) = await Call("POST", "/api/brief");
+        var (status, body) = await Call("POST", "/api/actions");
         Assert.Equal(503, status);
-        Assert.Equal("Brief unavailable: quota", body.GetProperty("error").GetString());
+        Assert.Equal("Actions unavailable: quota", body.GetProperty("error").GetString());
     }
 
     [Fact]
@@ -175,10 +210,25 @@ public sealed class CrewApiTests : IDisposable
         public bool IsConfigured => Configured;
         public bool BriefFails { get; set; }
 
-        public (TeamBrief Brief, string Provider, string Model, DateTimeOffset At)? LastBrief()
+        public List<IssueDraft> Created { get; } = [];
+
+        public (ActionBrief Brief, string Provider, string Model, DateTimeOffset At)? LastBrief()
         {
             if (State.LoadBrief() is not { } b) return null;
-            return (JsonSerializer.Deserialize<TeamBrief>(b.Json, BriefService.Json)!, b.Provider, b.Model, b.At);
+            return (JsonSerializer.Deserialize<ActionBrief>(b.Json, BriefService.Json)!, b.Provider, b.Model, b.At);
+        }
+
+        public Task<(IssueDraft? Draft, string? Error)> DraftIssueAsync(string text, CancellationToken ct)
+        {
+            var (cmd, error) = QuickIssueParser.Parse(text, Settings.Team);
+            if (cmd is null) return Task.FromResult<(IssueDraft?, string?)>((null, error));
+            return Task.FromResult<(IssueDraft?, string?)>((new IssueDraft("PROJ", cmd.Type, cmd.Assignee, QuickIssueService.Fallback(cmd.Text), cmd.Text, cmd.Text, null), null));
+        }
+
+        public Task<CreatedIssue> CreateIssueAsync(IssueDraft draft, CancellationToken ct)
+        {
+            Created.Add(draft);
+            return Task.FromResult(new CreatedIssue($"PROJ-{2000 + Created.Count - 1}", "u"));
         }
 
         public Task<PollResult?> RefreshAsync(CancellationToken ct)
@@ -189,8 +239,8 @@ public sealed class CrewApiTests : IDisposable
 
         public Task<BriefOutcome> GenerateBriefAsync(CancellationToken ct)
         {
-            if (BriefFails) return Task.FromResult(new BriefOutcome(null, null, null, "Brief unavailable: quota"));
-            var brief = new TeamBrief("All good", [new MemberBrief("Sara", "PROJ-1", "No changes", null)], []);
+            if (BriefFails) return Task.FromResult(new BriefOutcome(null, null, null, "Actions unavailable: quota"));
+            var brief = new ActionBrief("All good", [new ActionCard("PROJ-1", "Sara", "Stale", "Ask Sara what is left", "@Sara what is left?", "high")]);
             State.SaveBrief(JsonSerializer.Serialize(brief, BriefService.Json), "opencode", "m-free", T0);
             return Task.FromResult(new BriefOutcome(brief, "opencode", "m-free", null));
         }

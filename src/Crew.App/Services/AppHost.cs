@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Crew.Core.Ai;
+using Crew.Core.Issues;
 using Crew.Core.Jira;
 using Crew.Core.Polling;
 using Crew.Core.Settings;
@@ -44,6 +45,17 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
     public Poller Poller { get; private set; } = null!;
     public IRelay Relay => _relay;
     public BriefService Briefs { get; private set; } = null!;
+    public QuickIssueService QuickIssues { get; private set; } = null!;
+
+    public Task<(IssueDraft? Draft, string? Error)> DraftIssueAsync(string text, CancellationToken ct) =>
+        QuickIssues.DraftAsync(text, Settings, ct);
+
+    public async Task<CreatedIssue> CreateIssueAsync(IssueDraft draft, CancellationToken ct)
+    {
+        var created = await QuickIssues.CreateAsync(draft, ct);
+        _ = RefreshAsync(CancellationToken.None); // show it on the board if it is already In Progress
+        return created;
+    }
     public PollResult? Last { get; private set; }
 
     /// <summary>Raised on a background thread after every poll.</summary>
@@ -62,6 +74,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         var key = Secrets.Get(SecretNames.Relay);
         _relay = key is null ? new MissingKeyRelay() : new RelayClient(RelayClient.DefaultEndpoint, key);
         Briefs = new BriefService(_relay);
+        QuickIssues = new QuickIssueService(Jira, _relay);
         if (old is IAsyncDisposable d) _ = d.DisposeAsync().AsTask();
         SettingsReloaded?.Invoke();
     }
@@ -87,13 +100,14 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
 
     public event Action<BriefOutcome>? BriefChanged;
 
-    public (TeamBrief Brief, string Provider, string Model, DateTimeOffset At)? LastBrief()
+    public (ActionBrief Brief, string Provider, string Model, DateTimeOffset At)? LastBrief()
     {
         if (State.LoadBrief() is not { } b) return null;
         try
         {
-            var brief = JsonSerializer.Deserialize<TeamBrief>(b.Json, BriefService.Json);
-            return brief is null ? null : (brief, b.Provider, b.Model, b.At);
+            var brief = JsonSerializer.Deserialize<ActionBrief>(b.Json, BriefService.Json);
+            // A brief saved by an older Crew (prose format) has no cards: treat as none.
+            return brief is { Cards: not null } ? (brief, b.Provider, b.Model, b.At) : null;
         }
         catch (JsonException) { return null; }
     }

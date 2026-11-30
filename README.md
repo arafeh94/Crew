@@ -1,6 +1,6 @@
 # Crew
 
-Windows 11 tray app and Widgets board card that watches the team on Jira: who has what In Progress, a toast for every change, and an AI team brief through Relay.
+Windows 11 tray app and Widgets board card that watches the team on Jira: who has what In Progress, a toast for every change, AI action cards (what to follow up on, with a ready comment), and a one-line "new issue" box (`@bug @sam "what's broken"`) that drafts the issue with AI and creates it in Jira.
 
 - Design: [docs/superpowers/specs/2026-11-30-crew-design.md](docs/superpowers/specs/2026-11-30-crew-design.md)
 - Plan: [docs/superpowers/plans/2026-11-30-crew.md](docs/superpowers/plans/2026-11-30-crew.md)
@@ -10,7 +10,7 @@ Windows 11 tray app and Widgets board card that watches the team on Jira: who ha
 - Windows 11 with the Windows App Runtime 1.8 and the .NET 8 Desktop Runtime.
 - .NET SDK 8 to build. Visual Studio is optional (the MSIX tooling comes from NuGet).
 - A Jira Cloud account and API token (id.atlassian.com → Security → API tokens).
-- Relay running locally (`http://127.0.0.1:4791/mcp`) for the team brief. Crew works without it; only the brief is unavailable.
+- Relay running locally (`http://127.0.0.1:4791/mcp`) for action cards and issue drafting. Crew works without it: no action cards, and new issues use your text as written.
 
 ## Install
 
@@ -34,12 +34,30 @@ Crew then lives in the tray (left-click opens the window; right-click for Refres
 
 Secrets (Jira token, Relay key) are kept in Windows Credential Locker as `Crew/Jira` and `Crew/Relay`; `settings.json` and `crew.db` live in the package's LocalState folder.
 
+## Using Crew
+
+**Board (left).** Each team member with their In Progress tasks, time in status, subtasks, and a `stale` badge. Click a task to open it in Jira.
+
+**New issue (top right).** Type a note and press Enter:
+
+```
+@bug @sam "quiz timer keeps running after submit, students see negative time"
+```
+
+- Typing `@` suggests `@bug`, `@task` and your team (`@sam`, `@lena`, …). Pick one with the mouse or arrow keys + Enter.
+- Crew reads the type and assignee itself. The AI only writes the summary and description, and is told never to invent steps or details.
+- You get an editable preview (type, assignee, summary, description). **Create in Jira** creates it in the first project from Settings and shows the new key as a link. If the AI is unavailable, the preview uses your text as written.
+
+**Actions.** **Suggest actions** (and the daily run) asks the AI for follow-ups based on real Jira data: stale work, tasks with no or very short description, people with nothing in progress. Each card shows the issue, the problem, the recommended action and a ready comment. Clicking a card copies the comment and opens the issue in Jira. Paste it there, and retype the `@name` so Jira turns it into a real mention.
+
+**Activity.** Every change, newest first, filterable by person. These are the same events that raise toasts.
+
 ## Local API
 
 While Crew is running it serves its data as JSON at **`http://127.0.0.1:4792`**, so other programs on the same PC can use it.
 
 - **No key, no login.** It listens on `127.0.0.1` / `localhost` only, so other machines can't reach it. Anything running on this PC can.
-- **Read-only over Jira.** It returns what Crew already knows (the board, the activity feed, the brief). It never returns the Jira token or the Relay key, and it can't change Jira.
+- **One write: creating issues.** Everything else returns what Crew already knows (the board, the activity feed, the action cards). `POST /api/issues` creates a Jira issue as the Jira user Crew logs in as; nothing can edit or delete. It never returns the Jira token or the Relay key.
 - **Data freshness.** Data is as of Crew's last poll (default every 60 s). Check `lastPoll` in `/api/health`, or `POST /api/refresh` to poll now.
 - **Settings.** On by default. Turn it off or change the port in **Settings → General**; the current state is shown there.
 - **Cross-origin.** Responses carry no CORS headers, so a web page in a browser can't read them; call the API from server-side code or scripts.
@@ -53,8 +71,11 @@ While Crew is running it serves its data as JSON at **`http://127.0.0.1:4792`**,
 | GET | `/api/board` | One entry per team member with their In Progress tasks (members with none included) |
 | GET | `/api/in-progress` | The same tasks as a flat list, one row per task |
 | GET | `/api/events` | Activity feed, newest first (status moves, assignments) |
-| GET | `/api/brief` | The last AI team brief |
-| POST | `/api/brief` | Generate a new team brief now (takes a few seconds to a minute) |
+| GET | `/api/actions` | The last AI action cards |
+| POST | `/api/actions` | Generate new action cards now (a few seconds to a minute) |
+| GET | `/api/mentions?q=` | `@` suggestions: issue types (`@bug`, `@task`) and team handles (`@sam`) |
+| POST | `/api/issues/draft` | Turn a note like `@bug @sam "…"` into a draft issue (AI-written), without creating it |
+| POST | `/api/issues` | Create a Jira issue from a note (draft + create in one call) or from your own fields |
 | POST | `/api/refresh` | Poll Jira now (toasts fire as usual) |
 
 `GET /` lists the endpoints. POST requests need a `Content-Length` header; an empty body is fine. PowerShell, Python, Node and C# send it automatically; with curl add `-d ""`.
@@ -71,11 +92,13 @@ While Crew is running it serves its data as JSON at **`http://127.0.0.1:4792`**,
 |---|---|
 | 200 | OK |
 | 400 | Bad `limit` or `since` |
-| 404 | Unknown path, or `GET /api/brief` before any brief exists |
+| 201 | `POST /api/issues` created the issue |
+| 404 | Unknown path, or `GET /api/actions` before any cards exist |
 | 405 | Wrong method for the path |
 | 409 | `POST /api/refresh` before Crew is connected to Jira |
 | 502 | `POST /api/refresh` ran but Jira failed; see `error` |
-| 503 | `POST /api/brief` could not get a brief from any model; see `error` |
+| 400 | Also: an issue note Crew can't read (unknown `@person`, no description), or Jira refused the issue (its field errors are in `error`) |
+| 503 | `POST /api/actions` could not get cards from any model; see `error` |
 
 Errors are always `{"error": "…"}`.
 
@@ -152,19 +175,57 @@ Errors are always `{"error": "…"}`.
 ```
 `title` and `body` are exactly the toast text.
 
-`GET /api/brief` and `POST /api/brief`
+`GET /api/actions` and `POST /api/actions`
 ```json
 {
-  "headline": "Team has many stale in-progress issues and no recorded changes in the last 24 hours.",
-  "members": [
-    { "name": "Mona", "now": "PROJ-983 Release notes page", "moved": "No changes", "risk": "PROJ-983 stale for 11.3d" }
+  "headline": "Four issues are stale for over a month; PROJ-24 and PROJ-469 most urgent.",
+  "cards": [
+    {
+      "issueKey": "PROJ-24",              // null when the card is about a person, not an issue
+      "person": "sam.astor",
+      "issue": "In Progress for 69.6 days, last update 69.3 days ago, with no description.",
+      "action": "Ask Sam what remains and to add a description and acceptance criteria.",
+      "comment": "@Sam this has been in progress about 70 days with no description. What is left?",  // or null
+      "priority": "high",                     // high | medium | low, cards sorted by it
+      "url": "https://example.atlassian.net/browse/PROJ-24"
+    }
   ],
-  "risks": ["…"],
   "provider": "opencode",
   "model": "opencode/beam-free",
-  "at": "2026-11-30T18:28:00+00:00"
+  "at": "2026-11-30T18:52:00+00:00"
 }
 ```
+Cards are AI-written from real Jira data. Crew drops any card whose issue key isn't on the board.
+
+`GET /api/mentions?q=sa`
+```json
+[{ "handle": "@sam", "label": "@sam · sam.astor", "kind": "person" }]
+```
+`q` is the text after `@` (empty = everything). Types come first: `@bug`, `@task`.
+
+`POST /api/issues/draft` with `{"text": "@bug @sam \"quiz timer keeps running after submit\""}`
+```json
+{
+  "project": "PROJ",
+  "type": "bug",
+  "assignee": { "accountId": "acc-0000:201c…", "name": "sam.astor" },
+  "summary": "Quiz timer keeps running after submitting, students see negative time",
+  "description": "The quiz timer keeps running after submitting.\nActual: students see negative time.",
+  "note": "quiz timer keeps running after submit",
+  "draftedBy": "opencode/opencode/beam-free"     // null when the AI was unavailable (your text is used as is)
+}
+```
+
+`POST /api/issues` takes either:
+- `{"text": "@bug @sam \"…\""}`: draft with AI and create in one call, or
+- your own fields (for example an edited draft): `{"type": "bug", "assignee": "@sam", "summary": "…", "description": "…", "project": "PROJ"}`. `assignee` is an `@handle` or an accountId and may be left out; `project` defaults to the first project in Settings.
+
+It returns `201`:
+```json
+{ "key": "PROJ-1234", "url": "https://example.atlassian.net/browse/PROJ-1234", "draft": { "...": "the fields used" } }
+```
+
+**Note syntax**: `@bug` or `@task` (default task), one `@person` (optional), and the description in quotes. Without quotes, the words left after the `@`s are the description. `add @bug to @sam "…"` works too.
 
 `POST /api/refresh`
 ```json
@@ -177,7 +238,8 @@ PowerShell
 ```powershell
 Invoke-RestMethod http://127.0.0.1:4792/api/in-progress | ForEach-Object { "$($_.name): $($_.task.key) $($_.task.summary)" }
 Invoke-RestMethod "http://127.0.0.1:4792/api/events?member=Mona&limit=10"
-Invoke-RestMethod -Method Post http://127.0.0.1:4792/api/brief
+Invoke-RestMethod -Method Post http://127.0.0.1:4792/api/actions
+Invoke-RestMethod -Method Post http://127.0.0.1:4792/api/issues -ContentType application/json -Body (@{ text = '@bug @sam "export button does nothing"' } | ConvertTo-Json)
 ```
 
 curl
@@ -218,7 +280,7 @@ If the call fails to connect, Crew isn't running or the API is off: start Crew f
 ## Develop
 
 ```powershell
-dotnet test tests\Crew.Core.Tests                       # all logic: Jira, polling, events, state, AI brief
+dotnet test tests\Crew.Core.Tests                       # all logic: Jira, polling, events, state, AI actions, issues, API
 dotnet build src\Crew.App -p:Platform=x64               # the WinUI app
 $env:RELAY_KEY = '<key>'; dotnet test tests\Crew.Core.Tests --filter live=1   # live Relay check
 ```
@@ -227,6 +289,6 @@ $env:RELAY_KEY = '<key>'; dotnet test tests\Crew.Core.Tests --filter live=1   # 
 
 ### Layout
 
-- `src/Crew.Core` — plain .NET 8, no Windows APIs: settings, Jira client, SQLite state, change detection and toast text, poller, Relay client, brief, board and widget data.
+- `src/Crew.Core` — plain .NET 8, no Windows APIs: settings, Jira client, SQLite state, change detection and toast text, poller, Relay client, action cards, quick issues, board and widget data, local API.
 - `src/Crew.App` — packaged WinUI 3 shell: tray, poll loop, toasts, main and settings windows (built in C#), the Widgets board provider (COM), Credential Locker.
 - `tests/Crew.Core.Tests` — xUnit.
