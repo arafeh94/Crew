@@ -1,0 +1,25 @@
+using Crew.Core.Jira;
+
+namespace Crew.Core.State;
+
+public enum EventKind { Started, StatusChanged, Assigned, Unassigned, Notice }
+
+/// <summary>
+/// One change to a team member's work. <see cref="EventKind.Notice"/> events have
+/// HistoryId "notice:{guid}", IssueKey "" and the text in Summary.
+/// </summary>
+public record CrewEvent(
+    string HistoryId,
+    string IssueKey,
+    string Summary,
+    EventKind Kind,
+    JiraUser Member,
+    JiraUser? Actor,
+    string? From,
+    string? To,
+    DateTimeOffset At,
+    bool ByMe)
+{
+    public static CrewEvent Notice(string text, DateTimeOffset at) =>
+        new("notice:" + Guid.NewGuid().ToString("N"), "", text, EventKind.Notice, new JiraUser("", "Crew"), null, null, null, at, false);
+}

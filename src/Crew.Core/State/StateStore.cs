@@ -1,0 +1,184 @@
+using System.Globalization;
+using System.Text.Json;
+using Crew.Core.Jira;
+using Microsoft.Data.Sqlite;
+
+namespace Crew.Core.State;
+
+/// <summary>Crew's persistent state in SQLite. One open connection, calls serialized with a lock.</summary>
+public sealed class StateStore : IDisposable
+{
+    public const int FeedLimit = 500;
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private readonly SqliteConnection _db;
+    private readonly object _lock = new();
+
+    public StateStore(string connectionString)
+    {
+        _db = new SqliteConnection(connectionString);
+        _db.Open();
+        Exec("""
+            PRAGMA journal_mode=WAL;
+            CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS seen(history_id TEXT PRIMARY KEY, at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, history_id TEXT NOT NULL,
+                kind TEXT NOT NULL, at TEXT NOT NULL, json TEXT NOT NULL, UNIQUE(history_id, kind, json));
+            CREATE INDEX IF NOT EXISTS events_at ON events(at);
+            CREATE TABLE IF NOT EXISTS board(id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS brief(id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL,
+                provider TEXT NOT NULL, model TEXT NOT NULL, at TEXT NOT NULL);
+            """);
+    }
+
+    public static StateStore OpenFile(string path) => new($"Data Source={path}");
+
+    public DateTimeOffset? GetCursor() => GetKv("cursor") is { } v ? ParseTime(v) : null;
+    public void SetCursor(DateTimeOffset at) => SetKv("cursor", Time(at));
+
+    public DateOnly? LastDailyBrief() =>
+        GetKv("lastDailyBrief") is { } v ? DateOnly.ParseExact(v, "yyyy-MM-dd", CultureInfo.InvariantCulture) : null;
+    public void SetLastDailyBrief(DateOnly d) => SetKv("lastDailyBrief", d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+
+    public bool IsSeen(string historyId)
+    {
+        lock (_lock)
+        {
+            using var cmd = Cmd("SELECT 1 FROM seen WHERE history_id = $id", ("$id", historyId));
+            return cmd.ExecuteScalar() != null;
+        }
+    }
+
+    public void MarkSeen(IEnumerable<string> historyIds)
+    {
+        lock (_lock)
+        {
+            using var tx = _db.BeginTransaction();
+            var now = Time(DateTimeOffset.UtcNow);
+            foreach (var id in historyIds)
+            {
+                using var cmd = Cmd("INSERT OR REPLACE INTO seen(history_id, at) VALUES ($id, $at)", ("$id", id), ("$at", now));
+                cmd.Transaction = tx;
+                cmd.ExecuteNonQuery();
+            }
+            using (var prune = Cmd("DELETE FROM seen WHERE at < $cut", ("$cut", Time(DateTimeOffset.UtcNow.AddDays(-30)))))
+            {
+                prune.Transaction = tx;
+                prune.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+    }
+
+    public void AddEvents(IEnumerable<CrewEvent> events)
+    {
+        lock (_lock)
+        {
+            using var tx = _db.BeginTransaction();
+            foreach (var e in events)
+            {
+                using var cmd = Cmd("INSERT OR IGNORE INTO events(history_id, kind, at, json) VALUES ($h, $k, $at, $j)",
+                    ("$h", e.HistoryId), ("$k", e.Kind.ToString()), ("$at", Time(e.At)), ("$j", JsonSerializer.Serialize(e, Json)));
+                cmd.Transaction = tx;
+                cmd.ExecuteNonQuery();
+            }
+            using (var trim = Cmd($"DELETE FROM events WHERE id NOT IN (SELECT id FROM events ORDER BY at DESC, id DESC LIMIT {FeedLimit})"))
+            {
+                trim.Transaction = tx;
+                trim.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+    }
+
+    /// <summary>Newest first.</summary>
+    public IReadOnlyList<CrewEvent> RecentEvents(int limit, DateTimeOffset? since = null)
+    {
+        lock (_lock)
+        {
+            using var cmd = since is null
+                ? Cmd("SELECT json FROM events ORDER BY at DESC, id DESC LIMIT $n", ("$n", limit))
+                : Cmd("SELECT json FROM events WHERE at >= $s ORDER BY at DESC, id DESC LIMIT $n", ("$n", limit), ("$s", Time(since.Value)));
+            using var r = cmd.ExecuteReader();
+            var list = new List<CrewEvent>();
+            while (r.Read()) list.Add(JsonSerializer.Deserialize<CrewEvent>(r.GetString(0), Json)!);
+            return list;
+        }
+    }
+
+    public void SaveBoard(IReadOnlyList<JiraIssue> board)
+    {
+        lock (_lock)
+        {
+            using var cmd = Cmd("INSERT OR REPLACE INTO board(id, json) VALUES (1, $j)", ("$j", JsonSerializer.Serialize(board, Json)));
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public IReadOnlyList<JiraIssue> LoadBoard()
+    {
+        lock (_lock)
+        {
+            using var cmd = Cmd("SELECT json FROM board WHERE id = 1");
+            return cmd.ExecuteScalar() is string j ? JsonSerializer.Deserialize<List<JiraIssue>>(j, Json)! : [];
+        }
+    }
+
+    public void SaveBrief(string json, string provider, string model, DateTimeOffset at)
+    {
+        lock (_lock)
+        {
+            using var cmd = Cmd("INSERT OR REPLACE INTO brief(id, json, provider, model, at) VALUES (1, $j, $p, $m, $at)",
+                ("$j", json), ("$p", provider), ("$m", model), ("$at", Time(at)));
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public (string Json, string Provider, string Model, DateTimeOffset At)? LoadBrief()
+    {
+        lock (_lock)
+        {
+            using var cmd = Cmd("SELECT json, provider, model, at FROM brief WHERE id = 1");
+            using var r = cmd.ExecuteReader();
+            return r.Read() ? (r.GetString(0), r.GetString(1), r.GetString(2), ParseTime(r.GetString(3))) : null;
+        }
+    }
+
+    public void Dispose() => _db.Dispose();
+
+    private string? GetKv(string k)
+    {
+        lock (_lock)
+        {
+            using var cmd = Cmd("SELECT v FROM kv WHERE k = $k", ("$k", k));
+            return cmd.ExecuteScalar() as string;
+        }
+    }
+
+    private void SetKv(string k, string v)
+    {
+        lock (_lock)
+        {
+            using var cmd = Cmd("INSERT OR REPLACE INTO kv(k, v) VALUES ($k, $v)", ("$k", k), ("$v", v));
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    private void Exec(string sql)
+    {
+        using var cmd = Cmd(sql);
+        cmd.ExecuteNonQuery();
+    }
+
+    private SqliteCommand Cmd(string sql, params (string Name, object Value)[] args)
+    {
+        var cmd = _db.CreateCommand();
+        cmd.CommandText = sql;
+        foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v);
+        return cmd;
+    }
+
+    // Fixed-width UTC ISO-8601 so string comparison orders correctly.
+    private static string Time(DateTimeOffset t) => t.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", CultureInfo.InvariantCulture);
+    private static DateTimeOffset ParseTime(string s) =>
+        DateTimeOffset.Parse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
+}
