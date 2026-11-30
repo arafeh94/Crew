@@ -23,3 +23,4 @@ TestResults/
 *.snk
 build/crew.cer
 .env
+build/crew.thumbprint
