@@ -45,6 +45,17 @@ public sealed class QuickIssuePanel
             else await DraftAsync();
         };
         _box.GotFocus += (_, _) => { if (_box.Text.Length == 0) OnTextChanged(_box, null); };
+        // Tab completes the @word being typed with the first suggestion (@b + Tab → @bug).
+        _box.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Windows.System.VirtualKey.Tab) return;
+            if (LastToken(_box.Text) is not { } token || !token.StartsWith('@')) return;
+            var first = Handles.Suggest(token[1..], _host.Settings.Team).FirstOrDefault();
+            if (first is null) return;
+            _suggestions = [first];
+            Insert(first.Label);
+            e.Handled = true;
+        };
 
         foreach (var t in Handles.Types) _type.Items.Add(new ComboBoxItem { Content = Cap(t), Tag = t });
 

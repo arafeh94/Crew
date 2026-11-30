@@ -34,7 +34,12 @@ public interface IJiraClient
     Task<IReadOnlyList<JiraUser>> AssignableUsersAsync(string projectKey, CancellationToken ct);
     Task<IReadOnlyList<IssueTypeInfo>> IssueTypesAsync(string projectKey, CancellationToken ct);
     Task<CreatedIssue> CreateIssueAsync(NewIssue issue, CancellationToken ct);
+
+    /// <summary>Posts a comment whose body is an ADF document. Returns the comment's URL.</summary>
+    Task<PostedComment> AddCommentAsync(string issueKey, object adfBody, CancellationToken ct);
 }
+
+public record PostedComment(string IssueKey, string Id, string Url);
 
 public class JiraException(int status, string message) : Exception(message)
 {

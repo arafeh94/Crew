@@ -28,6 +28,9 @@ public interface ICrewApiHost
 
     Task<(IssueDraft? Draft, string? Error)> DraftIssueAsync(string text, CancellationToken ct);
     Task<CreatedIssue> CreateIssueAsync(IssueDraft draft, CancellationToken ct);
+
+    /// <summary>Posts a comment; "@name" of team members become real Jira mentions.</summary>
+    Task<PostedComment> PostCommentAsync(string issueKey, string text, CancellationToken ct);
 }
 
 public record ApiResponse(int Status, object Body);
@@ -49,14 +52,17 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
         "GET  /api/mentions[?q=]",
         "POST /api/issues/draft   {\"text\": \"@bug @sam \\\"...\\\"\"}",
         "POST /api/issues         {\"text\": ...} or a draft",
+        "POST /api/issues/{key}/comments   {\"text\": \"@sam what is left here?\"}",
         "POST /api/refresh",
     ];
 
     public async Task<ApiResponse> HandleAsync(string method, string path, NameValueCollection query, CancellationToken ct, string? body = null)
     {
-        path = "/" + path.Trim('/').ToLowerInvariant();
         var get = method.Equals("GET", StringComparison.OrdinalIgnoreCase);
         var post = method.Equals("POST", StringComparison.OrdinalIgnoreCase);
+        path = "/" + path.Trim('/').ToLowerInvariant();
+        if (CommentPath(path) is { } commentKey)
+            return post ? await PostCommentAsync(commentKey, body, ct) : new ApiResponse(405, new { error = $"{method} is not allowed on {path}", endpoints = Endpoints });
         return path switch
         {
             "/" or "/api" when get => Ok(new { name = "Crew", version = Version, endpoints = Endpoints }),
@@ -202,6 +208,38 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
         model,
         at,
     };
+
+    /// <summary>"/api/issues/proj-24/comments" → "proj-24".</summary>
+    private static string? CommentPath(string path)
+    {
+        var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        return parts is ["api", "issues", var key, "comments"] ? key : null;
+    }
+
+    private sealed record CommentRequest(string? Text);
+
+    private async Task<ApiResponse> PostCommentAsync(string key, string? body, CancellationToken ct)
+    {
+        CommentRequest? req = null;
+        try { if (!string.IsNullOrWhiteSpace(body)) req = JsonSerializer.Deserialize<CommentRequest>(body, BriefService.Json); }
+        catch (JsonException) { }
+        if (req is not { Text: { Length: > 0 } text })
+            return new ApiResponse(400, new { error = "Send JSON {\"text\": \"@sam what is left here?\"}" });
+        if (!host.IsConfigured) return new ApiResponse(409, new { error = "Crew is not connected to Jira yet; open Settings." });
+        try
+        {
+            var posted = await host.PostCommentAsync(key, text, ct);
+            return new ApiResponse(201, new
+            {
+                issueKey = posted.IssueKey,
+                id = posted.Id,
+                url = posted.Url,
+                mentioned = CommentService.Mentioned(text, host.Settings.Team).Select(m => new { accountId = m.AccountId, name = m.DisplayName }),
+            });
+        }
+        catch (JiraException ex) { return new ApiResponse(ex.Status == 404 ? 404 : ex.Status is >= 400 and < 500 && !ex.IsAuth ? 400 : 502, new { error = ex.Message }); }
+        catch (HttpRequestException ex) { return new ApiResponse(502, new { error = "Can't reach Jira: " + ex.Message }); }
+    }
 
     private sealed record IssueRequest(string? Text, string? Type, string? Assignee, string? Summary, string? Description, string? Project);
 

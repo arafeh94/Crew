@@ -104,6 +104,14 @@ public partial class JiraClient : IJiraClient
         return new CreatedIssue(key, $"{_baseUrl}/browse/{key}");
     }
 
+    public async Task<PostedComment> AddCommentAsync(string issueKey, object adfBody, CancellationToken ct)
+    {
+        var body = JsonSerializer.Serialize(new { body = adfBody });
+        using var doc = await SendAsync(HttpMethod.Post, $"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}/comment", body, ct);
+        var id = Str(doc.RootElement, "id") ?? "";
+        return new PostedComment(issueKey, id, $"{_baseUrl}/browse/{issueKey}?focusedCommentId={id}");
+    }
+
     private Task<JsonDocument> GetAsync(string pathAndQuery, CancellationToken ct) => SendAsync(HttpMethod.Get, pathAndQuery, null, ct);
 
     private async Task<JsonDocument> SendAsync(HttpMethod method, string pathAndQuery, string? jsonBody, CancellationToken ct)

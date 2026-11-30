@@ -50,6 +50,14 @@ public class FakeJira : IJiraClient
     public Task<IReadOnlyList<IssueTypeInfo>> IssueTypesAsync(string projectKey, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<IssueTypeInfo>>(IssueTypes.ToList());
 
+    public List<(string Key, object Body)> Comments { get; } = [];
+
+    public Task<PostedComment> AddCommentAsync(string issueKey, object adfBody, CancellationToken ct)
+    {
+        Comments.Add((issueKey, adfBody));
+        return Task.FromResult(new PostedComment(issueKey, "c" + Comments.Count, $"https://x/browse/{issueKey}?focusedCommentId=c{Comments.Count}"));
+    }
+
     public Task<CreatedIssue> CreateIssueAsync(NewIssue issue, CancellationToken ct)
     {
         Created.Add(issue);

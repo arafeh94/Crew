@@ -116,6 +116,18 @@ public sealed class CrewApiTests : IDisposable
     }
 
     [Fact]
+    public async Task Comments_PostToIssue_ReportsMentions()
+    {
+        var (status, body) = await Call("POST", "/api/issues/PROJ-24/comments", body: """{"text":"@Sara what is left?"}""");
+        Assert.Equal(201, status);
+        Assert.Equal("PROJ-24", body.GetProperty("issueKey").GetString());
+        Assert.Equal("a1", body.GetProperty("mentioned")[0].GetProperty("accountId").GetString());
+        Assert.Equal(("PROJ-24", "@Sara what is left?"), _host.Comments[0]);
+        Assert.Equal(400, (await Call("POST", "/api/issues/PROJ-24/comments", body: "{}")).Status);
+        Assert.Equal(405, (await Call("GET", "/api/issues/PROJ-24/comments")).Status);
+    }
+
+    [Fact]
     public async Task Mentions_SuggestTypesAndPeople()
     {
         var (status, body) = await Call("GET", "/api/mentions", "q=@");
@@ -223,6 +235,14 @@ public sealed class CrewApiTests : IDisposable
             var (cmd, error) = QuickIssueParser.Parse(text, Settings.Team);
             if (cmd is null) return Task.FromResult<(IssueDraft?, string?)>((null, error));
             return Task.FromResult<(IssueDraft?, string?)>((new IssueDraft("PROJ", cmd.Type, cmd.Assignee, QuickIssueService.Fallback(cmd.Text), cmd.Text, cmd.Text, null), null));
+        }
+
+        public List<(string Key, string Text)> Comments { get; } = [];
+
+        public Task<PostedComment> PostCommentAsync(string issueKey, string text, CancellationToken ct)
+        {
+            Comments.Add((issueKey.ToUpperInvariant(), text));
+            return Task.FromResult(new PostedComment(issueKey.ToUpperInvariant(), "9", "u"));
         }
 
         public Task<CreatedIssue> CreateIssueAsync(IssueDraft draft, CancellationToken ct)

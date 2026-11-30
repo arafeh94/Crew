@@ -46,6 +46,10 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
     public IRelay Relay => _relay;
     public BriefService Briefs { get; private set; } = null!;
     public QuickIssueService QuickIssues { get; private set; } = null!;
+    public CommentService Comments { get; private set; } = null!;
+
+    public Task<PostedComment> PostCommentAsync(string issueKey, string text, CancellationToken ct) =>
+        Comments.PostAsync(issueKey, text, Settings.Team, ct);
 
     public Task<(IssueDraft? Draft, string? Error)> DraftIssueAsync(string text, CancellationToken ct) =>
         QuickIssues.DraftAsync(text, Settings, ct);
@@ -75,6 +79,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         _relay = key is null ? new MissingKeyRelay() : new RelayClient(RelayClient.DefaultEndpoint, key);
         Briefs = new BriefService(_relay);
         QuickIssues = new QuickIssueService(Jira, _relay);
+        Comments = new CommentService(Jira);
         if (old is IAsyncDisposable d) _ = d.DisposeAsync().AsTask();
         SettingsReloaded?.Invoke();
     }

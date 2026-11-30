@@ -5,7 +5,6 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using Windows.ApplicationModel.DataTransfer;
 using static Crew.App.Views.WindowHelpers;
 
 namespace Crew.App.Views;
@@ -82,24 +81,43 @@ public sealed class ActionsPanel
         _cards.Children.Add(Text($"Suggested by {meta} · AI-written, check before acting", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"));
     }
 
+    // Fixed colours so the ranking reads the same in light and dark themes (theme "critical" is pale pink in dark).
+    private static readonly Windows.UI.Color High = Windows.UI.Color.FromArgb(255, 0xE5, 0x48, 0x4D);
+    private static readonly Windows.UI.Color Medium = Windows.UI.Color.FromArgb(255, 0xB8, 0x8A, 0x1E);
+    private static readonly Windows.UI.Color Low = Windows.UI.Color.FromArgb(255, 0x8A, 0x8A, 0x8A);
+
     private UIElement CardView(ActionCard c)
     {
-        var accent = c.Priority switch
+        var (color, barWidth) = c.Priority switch
         {
-            "high" => "SystemFillColorCriticalBrush",
-            "low" => "TextFillColorTertiaryBrush",
-            _ => "SystemFillColorCautionBrush",
+            "high" => (High, 6.0),
+            "low" => (Low, 3.0),
+            _ => (Medium, 3.0),
         };
+        var brush = new SolidColorBrush(color);
 
         var top = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        if (c.IssueKey is { } key) top.Children.Add(new TextBlock { Text = key, FontWeight = FontWeights.SemiBold });
-        top.Children.Add(Text(c.Person, "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
-        top.Children.Add(Text(c.Priority, "CaptionTextBlockStyle", accent));
+        if (c.IssueKey is { } key) top.Children.Add(new TextBlock { Text = key, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        var person = Text(c.Person, "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
+        person.VerticalAlignment = VerticalAlignment.Center;
+        top.Children.Add(person);
+        top.Children.Add(c.Priority == "high"
+            ? new Border
+            {
+                Background = brush,
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(8, 1, 8, 2),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock { Text = "HIGH", FontSize = 12, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Microsoft.UI.Colors.White) },
+            }
+            : new TextBlock { Text = c.Priority, FontSize = 12, Foreground = brush, VerticalAlignment = VerticalAlignment.Center });
 
         var body = new StackPanel { Spacing = 4 };
         body.Children.Add(top);
         body.Children.Add(Text(c.Issue, "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
-        body.Children.Add(Text("→ " + c.Action, "BodyStrongTextBlockStyle"));
+        var action = Text("→ " + c.Action, "BodyStrongTextBlockStyle");
+        if (c.Priority == "low") action.Foreground = Brush("TextFillColorSecondaryBrush");
+        body.Children.Add(action);
         if (c.Comment is { } comment)
         {
             var quote = Text($"“{comment}”", "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
@@ -108,9 +126,9 @@ public sealed class ActionsPanel
         }
 
         var row = new Grid { ColumnSpacing = 12 };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(4) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(barWidth) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.Children.Add(new Border { Background = Brush(accent), CornerRadius = new CornerRadius(2) });
+        row.Children.Add(new Border { Background = brush, CornerRadius = new CornerRadius(2) });
         Grid.SetColumn(body, 1);
         row.Children.Add(body);
 
@@ -122,22 +140,90 @@ public sealed class ActionsPanel
             Padding = new Thickness(10),
             Background = Brush("CardBackgroundFillColorSecondaryBrush"),
         };
-        ToolTipService.SetToolTip(button, c.Comment is null ? "Open in Jira" : "Copy the comment and open in Jira");
-        button.Click += async (_, _) => await OpenAsync(c);
+        if (c.Priority == "high")
+        {
+            button.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(110, color.R, color.G, color.B));
+            button.BorderThickness = new Thickness(1);
+        }
+
+        if (c.Comment is not null && c.IssueKey is not null)
+        {
+            ToolTipService.SetToolTip(button, "Post this comment on the issue (you can edit it first)");
+            button.Flyout = CommentFlyout(c);
+        }
+        else
+        {
+            ToolTipService.SetToolTip(button, "Open in Jira");
+            button.Click += async (_, _) => await Windows.System.Launcher.LaunchUriAsync(new Uri(Url(c, _host.Settings)));
+        }
         return button;
     }
 
-    private async Task OpenAsync(ActionCard c)
+    /// <summary>Confirm box: edit the comment, then Post (tags people for real) or just open the issue.</summary>
+    private Flyout CommentFlyout(ActionCard c)
     {
-        var s = _host.Settings;
-        if (c.Comment is { } comment)
+        var flyout = new Flyout();
+        var text = new TextBox
         {
-            var package = new DataPackage();
-            package.SetText(comment);
-            Clipboard.SetContent(package);
-            _hint.Text = $"Comment copied. In Jira, paste it, then retype the @{First(c.Person)} so Jira tags them.";
+            Text = c.Comment!,
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            MinHeight = 80,
+            Width = 460,
+            Header = $"Comment on {c.IssueKey}",
+        };
+        var tags = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+        void UpdateTags()
+        {
+            var who = Crew.Core.Issues.CommentService.Mentioned(text.Text, _host.Settings.Team);
+            tags.Text = who.Count == 0 ? "No one will be tagged." : "Tags and notifies: " + string.Join(", ", who.Select(m => m.DisplayName));
         }
-        await Windows.System.Launcher.LaunchUriAsync(new Uri(Url(c, s)));
+        text.TextChanged += (_, _) => UpdateTags();
+        UpdateTags();
+
+        var status = Text("", "CaptionTextBlockStyle", "SystemFillColorCriticalBrush");
+        var post = new Button { Content = "Post comment", Style = Style("AccentButtonStyle") };
+        var open = new Button { Content = "Just open in Jira" };
+        var busy = new ProgressRing { IsActive = false, Width = 18, Height = 18 };
+
+        post.Click += async (_, _) =>
+        {
+            post.IsEnabled = false;
+            busy.IsActive = true;
+            status.Text = "";
+            try
+            {
+                var posted = await _host.PostCommentAsync(c.IssueKey!, text.Text, CancellationToken.None);
+                flyout.Hide();
+                _hint.Text = $"Comment posted on {posted.IssueKey}.";
+                await Windows.System.Launcher.LaunchUriAsync(new Uri(posted.Url));
+            }
+            catch (Crew.Core.Jira.JiraException ex) { status.Text = ex.Message; }
+            catch (HttpRequestException ex) { status.Text = "Can't reach Jira: " + ex.Message; }
+            finally
+            {
+                post.IsEnabled = true;
+                busy.IsActive = false;
+            }
+        };
+        open.Click += async (_, _) =>
+        {
+            flyout.Hide();
+            await Windows.System.Launcher.LaunchUriAsync(new Uri(Url(c, _host.Settings)));
+        };
+
+        flyout.Content = new StackPanel
+        {
+            Spacing = 10,
+            Children =
+            {
+                text,
+                tags,
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { post, open, busy } },
+                status,
+            },
+        };
+        return flyout;
     }
 
     private static string Url(ActionCard c, CrewSettings s)
@@ -149,6 +235,4 @@ public sealed class ActionsPanel
             : $"assignee = \"{member.AccountId}\" AND statusCategory != Done ORDER BY updated DESC";
         return $"{s.JiraBaseUrl.TrimEnd('/')}/issues/?jql={Uri.EscapeDataString(jql)}";
     }
-
-    private static string First(string name) => name.Split([' ', '.', '_'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? name;
 }
