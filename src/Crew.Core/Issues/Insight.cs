@@ -153,7 +153,10 @@ public class InsightService(IJiraClient jira, IRelay relay)
         sb.AppendLine("    assign     = reassign. Put in \"assignee\" one name EXACTLY from TEAM below.");
         sb.AppendLine("    unassign   = remove the assignee.");
         sb.AppendLine("  label = button text, imperative, max 6 words (e.g. \"Ask Sam for an update\", \"Close as done\"). reason = one sentence on why.");
-        sb.AppendLine("  Set unused fields to null. Recommend closing only if the comments or history show the work is finished or no longer needed.");
+        sb.AppendLine("  Set unused fields to null.");
+        sb.AppendLine("  READ THE COMMENTS: if a recent comment says the work is finished, tested, merged, deployed, verified or no longer needed,");
+        sb.AppendLine("  the first action should be a transition to Done (or to the review/testing status if only testing is left), with the comment as the reason.");
+        sb.AppendLine("  Otherwise recommend closing only if the history shows the work is finished or abandoned. Use comments to spot blockers and unanswered questions.");
         sb.AppendLine("Use only the facts below. Never invent people, statuses or events.");
         sb.AppendLine();
         sb.AppendLine($"ISSUE {i.Key} ({i.Type ?? "issue"}): {i.Summary}");

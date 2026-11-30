@@ -52,8 +52,10 @@ public sealed class MainWindow : Window
         IsAddTabButtonVisible = false,
         CanReorderTabs = true,
         TabWidthMode = TabViewWidthMode.Equal,
-        Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
     };
+
+    /// <summary>Tab pages sit on the solid page colour so the selected tab joins its page.</summary>
+    private static UIElement Page(UIElement content) => new Grid { Background = Brush("CrewPageBackground"), Children = { content } };
     private TabViewItem _home = null!;
 
     /// <summary>Explorer-style tabs in the title bar: the board is the fixed first tab; issues open as tabs.</summary>
@@ -64,8 +66,9 @@ public sealed class MainWindow : Window
             Header = "Crew",
             IsClosable = false,
             IconSource = new SymbolIconSource { Symbol = Symbol.Home },
-            Content = board,
+            Content = Page(board),
         };
+        _tabs.Background = Brush("CrewStripBackground");
         _tabs.TabItems.Add(_home);
         _tabs.SelectedItem = _home;
         _tabs.TabCloseRequested += (_, e) => _tabs.TabItems.Remove(e.Tab);
@@ -79,7 +82,8 @@ public sealed class MainWindow : Window
     }
 
     /// <summary>Opens the issue in a tab, or switches to it if it is already open.</summary>
-    public void OpenIssueTab(string issueKey)
+    /// <param name="select">False = open in the background (middle click); the AI analysis starts either way.</param>
+    public void OpenIssueTab(string issueKey, bool select = true)
     {
         var key = issueKey.ToUpperInvariant();
         var existing = _tabs.TabItems.OfType<TabViewItem>().FirstOrDefault(t => t.Tag as string == key);
@@ -91,7 +95,7 @@ public sealed class MainWindow : Window
                 Header = key,
                 Tag = key,
                 IconSource = new SymbolIconSource { Symbol = Symbol.Document },
-                Content = page.Root,
+                Content = Page(page.Root),
             };
             var item = existing;
             page.TitleChanged += summary =>
@@ -101,7 +105,7 @@ public sealed class MainWindow : Window
             };
             _tabs.TabItems.Add(existing);
         }
-        _tabs.SelectedItem = existing;
+        if (select) _tabs.SelectedItem = existing;
     }
 
     public void CloseForQuit()
@@ -198,7 +202,30 @@ public sealed class MainWindow : Window
         foreach (var row in BoardView.Build(_host.State.LoadBoard(), s, DateTimeOffset.UtcNow))
         {
             var panel = new StackPanel { Spacing = 6 };
-            panel.Children.Add(Text(row.Member.DisplayName, "BodyStrongTextBlockStyle"));
+            var head = new Grid();
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var name = Text(row.Member.DisplayName, "BodyStrongTextBlockStyle");
+            name.VerticalAlignment = VerticalAlignment.Center;
+            head.Children.Add(name);
+            if (row.Tasks.Count > 1)
+            {
+                var keys = row.Tasks.Select(t => t.Key).ToList();
+                var openAll = new Button
+                {
+                    Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { new FontIcon { Glyph = "\uE8A7", FontSize = 13 }, new TextBlock { Text = $"Open all ({keys.Count})" } } },
+                    Padding = new Thickness(10, 4, 10, 5),
+                };
+                ToolTipService.SetToolTip(openAll, $"Open {string.Join(", ", keys)} in tabs");
+                openAll.Click += (_, _) =>
+                {
+                    foreach (var k in keys) OpenIssueTab(k, select: false);
+                    OpenIssueTab(keys[0]);
+                };
+                Grid.SetColumn(openAll, 1);
+                head.Children.Add(openAll);
+            }
+            panel.Children.Add(head);
             if (row.Tasks.Count == 0)
                 panel.Children.Add(Text("Nothing in progress", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
             foreach (var t in row.Tasks) panel.Children.Add(TaskView(t));
@@ -206,7 +233,7 @@ public sealed class MainWindow : Window
         }
     }
 
-    private static UIElement TaskView(TaskRow t)
+    private UIElement TaskView(TaskRow t)
     {
         var line1 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var (glyph, brush) = PriorityGlyph(t.Priority);
@@ -236,8 +263,15 @@ public sealed class MainWindow : Window
             Foreground = Brush("TextFillColorPrimaryBrush"),
             Content = new StackPanel { Spacing = 2, Children = { line1, line2 } },
         };
-        link.Click += (_, _) => App.OpenIssue(t.Key);
-        ToolTipService.SetToolTip(link, $"{t.Key}: AI summary and actions");
+        link.Click += (_, _) => OpenIssueTab(t.Key);
+        // Middle click: open in a background tab (the AI starts working on it right away).
+        link.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>
+        {
+            if (!e.GetCurrentPoint(link).Properties.IsMiddleButtonPressed) return;
+            OpenIssueTab(t.Key, select: false);
+            e.Handled = true;
+        }), handledEventsToo: true);
+        ToolTipService.SetToolTip(link, $"{t.Key}: AI summary and actions (middle-click: background tab)");
         return link;
     }
 

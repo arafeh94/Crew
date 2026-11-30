@@ -57,7 +57,12 @@ public static class BriefPrompt
         }
         """).RootElement.Clone();
 
-    public static string Build(IReadOnlyList<JiraIssue> board, IReadOnlyList<CrewEvent> events, IReadOnlyList<TeamMember> team, int staleDays, DateTimeOffset now)
+    public const int CommentsPerIssue = 3;
+    public const int CommentChars = 300;
+
+    /// <param name="comments">Latest comments per issue key (optional; read from Jira when generating).</param>
+    public static string Build(IReadOnlyList<JiraIssue> board, IReadOnlyList<CrewEvent> events, IReadOnlyList<TeamMember> team, int staleDays, DateTimeOffset now,
+        IReadOnlyDictionary<string, IReadOnlyList<IssueComment>>? comments = null)
     {
         var inv = CultureInfo.InvariantCulture;
         var sb = new StringBuilder();
@@ -81,7 +86,10 @@ public static class BriefPrompt
         sb.AppendLine("    For a card WITHOUT an issueKey (a person with nothing in progress), choose only from:");
         sb.AppendLine("      assign_work = give them an existing unassigned task (the lead picks which);");
         sb.AppendLine("      new_task    = create a new task for them.");
-        sb.AppendLine("    Suggest closing (transition to Done) only if the data shows the work is finished or abandoned.");
+        sb.AppendLine("    READ THE COMMENTS: if a recent comment says the work is finished, tested, merged, deployed, verified or no longer needed,");
+        sb.AppendLine("    make a card whose first action is a transition to Done (or In Review / Testing if the comment says only testing is left),");
+        sb.AppendLine("    and quote that comment briefly in \"issue\". Otherwise suggest closing only if the data shows the work is finished or abandoned.");
+        sb.AppendLine("    Also use comments to spot blockers or unanswered questions (then a comment action to the right person).");
         sb.AppendLine("Good reasons for a card: STALE work; NO DESCRIPTION or a very short one (ask what is in the task);");
         sb.AppendLine("many tasks in progress at once; work moved back (e.g. In Review → In Progress); someone with nothing in progress.");
         sb.AppendLine("Only use issues and people listed below. Never invent keys, people or facts. If nothing needs attention, return no cards.");
@@ -102,6 +110,16 @@ public static class BriefPrompt
                 var subs = i.SubtasksTotal > 0 ? $", subtasks {i.SubtasksDone}/{i.SubtasksTotal}" : "";
                 var prio = i.Priority is null ? "" : $", priority {i.Priority}";
                 sb.AppendLine($"  - {i.Key} \"{i.Summary}\" [{i.Status} for {(now - since).TotalDays.ToString("0.#", inv)}d, last update {(now - i.Updated).TotalDays.ToString("0.#", inv)}d ago{prio}{subs}]{(flags.Count > 0 ? " " + string.Join(" ", flags) : "")}");
+                if (comments is not null && comments.TryGetValue(i.Key, out var list) && list.Count > 0)
+                {
+                    sb.AppendLine("      latest comments (oldest first):");
+                    foreach (var c in list.OrderBy(c => c.Created).TakeLast(CommentsPerIssue))
+                    {
+                        var text = c.Text.Replace('\n', ' ').Trim();
+                        if (text.Length > CommentChars) text = text[..CommentChars] + "…";
+                        sb.AppendLine($"      - {(now - c.Created).TotalDays.ToString("0.#", inv)}d ago {c.Author?.DisplayName ?? "someone"}: {text}");
+                    }
+                }
             }
         }
         sb.AppendLine();

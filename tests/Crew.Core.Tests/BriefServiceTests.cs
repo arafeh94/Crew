@@ -158,6 +158,26 @@ public class BriefServiceTests
     }
 
     [Fact]
+    public void Prompt_IncludesLatestComments_AndTheDoneRule()
+    {
+        var board = new List<JiraIssue> { new("PROJ-7", "Export", "In Progress", Sara, null, T0.AddDays(-2), T0.AddDays(-5), 0, 0) };
+        var comments = new Dictionary<string, IReadOnlyList<IssueComment>>
+        {
+            ["PROJ-7"] = [
+                new IssueComment(new JiraUser("a2", "Fred"), T0.AddDays(-3), "Started"),
+                new IssueComment(new JiraUser("a2", "Fred"), T0.AddDays(-2), "Old one"),
+                new IssueComment(new JiraUser("a2", "Fred"), T0.AddDays(-1), "Another"),
+                new IssueComment(new JiraUser("a3", "QA"), T0.AddHours(-5), "Tested on staging,\nall good. Finished."),
+            ],
+        };
+        var p = BriefPrompt.Build(board, [], TestSettings().Team, 3, T0, comments);
+        Assert.Contains("QA: Tested on staging, all good. Finished.", p);
+        Assert.DoesNotContain("Started", p); // only the latest 3
+        Assert.Contains("READ THE COMMENTS", p);
+        Assert.Contains("transition to Done", p);
+    }
+
+    [Fact]
     [Trait("live", "1")]
     public async Task Live_ModelsAndAsk()
     {

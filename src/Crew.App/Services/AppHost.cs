@@ -160,7 +160,9 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
     public async Task<BriefOutcome> GenerateBriefAsync(CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow;
-        var outcome = await Briefs.GenerateAsync(State.LoadBoard(), State.RecentEvents(StateStore.FeedLimit, now.AddHours(-24)), Settings, now, ct);
+        var board = State.LoadBoard();
+        var comments = await LatestCommentsAsync(board, ct);
+        var outcome = await Briefs.GenerateAsync(board, State.RecentEvents(StateStore.FeedLimit, now.AddHours(-24)), Settings, now, ct, comments);
         if (outcome.Brief is { } b)
             State.SaveBrief(JsonSerializer.Serialize(b, BriefService.Json), outcome.Provider ?? "?", outcome.Model ?? "?", now);
         BriefChanged?.Invoke(outcome);
@@ -168,6 +170,25 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
     }
 
     public event Action<BriefOutcome>? BriefChanged;
+
+    /// <summary>Latest comments of each board issue for the action cards (4 Jira calls at a time; failures skipped).</summary>
+    private async Task<IReadOnlyDictionary<string, IReadOnlyList<IssueComment>>> LatestCommentsAsync(IReadOnlyList<JiraIssue> board, CancellationToken ct)
+    {
+        var result = new System.Collections.Concurrent.ConcurrentDictionary<string, IReadOnlyList<IssueComment>>();
+        using var gate = new SemaphoreSlim(4);
+        await Task.WhenAll(board.Select(async i =>
+        {
+            await gate.WaitAsync(ct);
+            try
+            {
+                var d = await Jira.GetIssueAsync(i.Key, ct);
+                if (d.Comments.Count > 0) result[i.Key] = d.Comments.OrderBy(c => c.Created).TakeLast(BriefPrompt.CommentsPerIssue).ToList();
+            }
+            catch (Exception ex) when (ex is JiraException or HttpRequestException or TaskCanceledException) { }
+            finally { gate.Release(); }
+        }));
+        return result;
+    }
 
     public (ActionBrief Brief, string Provider, string Model, DateTimeOffset At)? LastBrief()
     {

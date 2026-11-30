@@ -8,6 +8,49 @@
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
+
+            <!--
+              Crew palette. The tab strip is a darker band; the selected tab has the page colour so it
+              joins the page below (Explorer style); separators and inactive tabs stay readable.
+            -->
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="CrewPageBackground" Color="#1F2023" />
+                    <SolidColorBrush x:Key="CrewStripBackground" Color="#121316" />
+
+                    <SolidColorBrush x:Key="TabViewBackground" Color="#121316" />
+                    <SolidColorBrush x:Key="TabViewItemHeaderBackground" Color="Transparent" />
+                    <SolidColorBrush x:Key="TabViewItemHeaderBackgroundPointerOver" Color="#24262B" />
+                    <SolidColorBrush x:Key="TabViewItemHeaderBackgroundPressed" Color="#2A2C31" />
+                    <SolidColorBrush x:Key="TabViewItemHeaderBackgroundSelected" Color="#1F2023" />
+                    <SolidColorBrush x:Key="TabViewItemHeaderBackgroundSelectedPointerOver" Color="#1F2023" />
+                    <SolidColorBrush x:Key="TabViewItemHeaderForeground" Color="#A9ADB5" />
+                    <SolidColorBrush x:Key="TabViewItemHeaderForegroundPointerOver" Color="#E6E8EC" />
+                    <SolidColorBrush x:Key="TabViewItemHeaderForegroundSelected" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="TabViewItemIconForeground" Color="#8B9099" />
+                    <SolidColorBrush x:Key="TabViewItemIconForegroundSelected" Color="#6CA6FF" />
+                    <SolidColorBrush x:Key="TabViewItemSeparator" Color="#4B4F57" />
+                    <SolidColorBrush x:Key="TabViewSelectedItemBorderBrush" Color="#3A3D44" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="CrewPageBackground" Color="#F6F7F9" />
+                    <SolidColorBrush x:Key="CrewStripBackground" Color="#E3E5EA" />
+
+                    <SolidColorBrush x:Key="TabViewBackground" Color="#E3E5EA" />
+                    <SolidColorBrush x:Key="TabViewItemHeaderBackground" Color="Transparent" />
+                    <SolidColorBrush x:Key="TabViewItemHeaderBackgroundPointerOver" Color="#EDEFF2" />
+                    <SolidColorBrush x:Key="TabViewItemHeaderBackgroundPressed" Color="#E8EAEE" />
+                    <SolidColorBrush x:Key="TabViewItemHeaderBackgroundSelected" Color="#F6F7F9" />
+                    <SolidColorBrush x:Key="TabViewItemHeaderBackgroundSelectedPointerOver" Color="#F6F7F9" />
+                    <SolidColorBrush x:Key="TabViewItemHeaderForeground" Color="#5B606A" />
+                    <SolidColorBrush x:Key="TabViewItemHeaderForegroundPointerOver" Color="#1F2329" />
+                    <SolidColorBrush x:Key="TabViewItemHeaderForegroundSelected" Color="#111317" />
+                    <SolidColorBrush x:Key="TabViewItemIconForeground" Color="#6B7079" />
+                    <SolidColorBrush x:Key="TabViewItemIconForegroundSelected" Color="#1E62D0" />
+                    <SolidColorBrush x:Key="TabViewItemSeparator" Color="#A9AEB8" />
+                    <SolidColorBrush x:Key="TabViewSelectedItemBorderBrush" Color="#CCD0D7" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>
     </Application.Resources>
 </Application>
