@@ -62,6 +62,9 @@ public sealed class MainWindow : Window
         TabWidthMode = TabViewWidthMode.Equal,
     };
 
+    /// <summary>Tab title as an element: TabView auto-adds a hover hint for plain-string headers, which we don't want.</summary>
+    private static TextBlock TabTitle(string text) => new() { Text = text, TextTrimming = TextTrimming.CharacterEllipsis };
+
     /// <summary>Tab pages sit on the solid page colour so the selected tab joins its page.</summary>
     private static UIElement Page(UIElement content) => new Grid { Background = Brush("CrewPageBackground"), Children = { content } };
     private TabViewItem _home = null!;
@@ -71,7 +74,7 @@ public sealed class MainWindow : Window
     {
         _home = new TabViewItem
         {
-            Header = "Crew",
+            Header = TabTitle("Crew"),
             IsClosable = false,
             IconSource = new SymbolIconSource { Symbol = Symbol.Home },
             Content = Page(board),
@@ -99,7 +102,7 @@ public sealed class MainWindow : Window
             var page = new SettingsPage();
             var item = new TabViewItem
             {
-                Header = "Settings",
+                Header = TabTitle("Settings"),
                 IconSource = new SymbolIconSource { Symbol = Symbol.Setting },
                 Content = Page(page.Root),
             };
@@ -126,7 +129,7 @@ public sealed class MainWindow : Window
             var page = new IssuePage(key, () => _tabs.SelectedItem = _home);
             existing = new TabViewItem
             {
-                Header = key,
+                Header = TabTitle(key),
                 Tag = key,
                 IconSource = new SymbolIconSource { Symbol = Symbol.Document },
                 Content = Page(page.Root),
@@ -134,7 +137,7 @@ public sealed class MainWindow : Window
             var item = existing;
             page.TitleChanged += summary =>
             {
-                item.Header = summary.Length > 26 ? $"{key} · {summary[..25].TrimEnd()}…" : $"{key} · {summary}";
+                item.Header = TabTitle(summary.Length > 26 ? $"{key} · {summary[..25].TrimEnd()}…" : $"{key} · {summary}");
             };
             _tabs.TabItems.Add(existing);
         }

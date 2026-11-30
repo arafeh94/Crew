@@ -60,22 +60,26 @@ internal static partial class WindowHelpers
         return new SolidColorBrush(Windows.UI.Color.FromArgb(alpha, c.R, c.G, c.B));
     }
 
+    /// <summary>Sets a button resource. Each key must be set only once per button: WinUI throws (0x800F0902) on overwrite.</summary>
+    public static void SetResource(ResourceDictionary d, string key, object value) => d[key] = value;
+
     private static void Paint(Button b, SolidColorBrush bg, SolidColorBrush bgHover, SolidColorBrush bgPressed,
-        SolidColorBrush fg, SolidColorBrush fgHover, SolidColorBrush border, SolidColorBrush borderHover)
+        SolidColorBrush fg, SolidColorBrush fgHover, SolidColorBrush border, SolidColorBrush borderHover,
+        SolidColorBrush? bgDisabled = null, SolidColorBrush? fgDisabled = null)
     {
         var p = Crew.App.Services.Theme.Current;
-        b.Resources["ButtonBackground"] = bg;
-        b.Resources["ButtonBackgroundPointerOver"] = bgHover;
-        b.Resources["ButtonBackgroundPressed"] = bgPressed;
-        b.Resources["ButtonBackgroundDisabled"] = bg;
-        b.Resources["ButtonForeground"] = fg;
-        b.Resources["ButtonForegroundPointerOver"] = fgHover;
-        b.Resources["ButtonForegroundPressed"] = fg;
-        b.Resources["ButtonForegroundDisabled"] = Hex(p.Text3);
-        b.Resources["ButtonBorderBrush"] = border;
-        b.Resources["ButtonBorderBrushPointerOver"] = borderHover;
-        b.Resources["ButtonBorderBrushPressed"] = borderHover;
-        b.Resources["ButtonBorderBrushDisabled"] = border;
+        SetResource(b.Resources, "ButtonBackground", bg);
+        SetResource(b.Resources, "ButtonBackgroundPointerOver", bgHover);
+        SetResource(b.Resources, "ButtonBackgroundPressed", bgPressed);
+        SetResource(b.Resources, "ButtonBackgroundDisabled", bgDisabled ?? bg);
+        SetResource(b.Resources, "ButtonForeground", fg);
+        SetResource(b.Resources, "ButtonForegroundPointerOver", fgHover);
+        SetResource(b.Resources, "ButtonForegroundPressed", fg);
+        SetResource(b.Resources, "ButtonForegroundDisabled", fgDisabled ?? Hex(p.Text3));
+        SetResource(b.Resources, "ButtonBorderBrush", border);
+        SetResource(b.Resources, "ButtonBorderBrushPointerOver", borderHover);
+        SetResource(b.Resources, "ButtonBorderBrushPressed", borderHover);
+        SetResource(b.Resources, "ButtonBorderBrushDisabled", border);
         b.Background = bg;
         b.Foreground = fg;
         b.BorderBrush = border;
@@ -95,9 +99,8 @@ internal static partial class WindowHelpers
         {
             case ButtonKind.Contained:
                 var white = new SolidColorBrush(Colors.White);
-                Paint(b, Hex(p.Accent), Hex(p.AccentHover), Hex(p.AccentPressed), white, white, Hex(p.Accent), Hex(p.AccentHover));
-                b.Resources["ButtonBackgroundDisabled"] = Hex(p.Accent, 0x40);
-                b.Resources["ButtonForegroundDisabled"] = new SolidColorBrush(Windows.UI.Color.FromArgb(0xA0, 255, 255, 255));
+                Paint(b, Hex(p.Accent), Hex(p.AccentHover), Hex(p.AccentPressed), white, new SolidColorBrush(Colors.White), Hex(p.Accent), Hex(p.AccentHover),
+                    Hex(p.Accent, 0x40), new SolidColorBrush(Windows.UI.Color.FromArgb(0xA0, 255, 255, 255)));
                 b.Translation = new System.Numerics.Vector3(0, 0, 8); // MUI elevation
                 b.Shadow = new ThemeShadow();
                 break;

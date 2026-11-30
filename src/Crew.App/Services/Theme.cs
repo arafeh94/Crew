@@ -51,8 +51,13 @@ public static class Theme
     {
         var p = Resolve(name);
         Current = p;
-        var r = Application.Current.Resources;
-        void Set(string key, string hex) => r[key] = new SolidColorBrush(Parse(hex));
+        // Crew's colours live in their own dictionary, merged after XamlControlsResources so they win.
+        // Switching themes replaces that dictionary.
+        var app = Application.Current.Resources;
+        if (_dictionary is not null) app.MergedDictionaries.Remove(_dictionary);
+        var r = new ResourceDictionary();
+        void Put(string key, object value) => r[key] = value;
+        void Set(string key, string hex) => Put(key, new SolidColorBrush(Parse(hex)));
 
         Set("CrewStripBackground", p.Strip);
         Set("CrewPageBackground", p.Page);
@@ -84,8 +89,12 @@ public static class Theme
         Set("TabViewItemIconForegroundSelected", p.AccentText);
         Set("TabViewItemSeparator", p.TabSeparator);
         Set("TabViewSelectedItemBorderBrush", p.Divider);
-        r["TabViewItemHeaderBackground"] = new SolidColorBrush(Colors.Transparent);
+        Put("TabViewItemHeaderBackground", new SolidColorBrush(Colors.Transparent));
+        app.MergedDictionaries.Add(r);
+        _dictionary = r;
     }
+
+    private static ResourceDictionary? _dictionary;
 
     public static ElementTheme ElementTheme => Current.Dark ? ElementTheme.Dark : ElementTheme.Light;
 
