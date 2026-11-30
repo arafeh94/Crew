@@ -1,0 +1,25 @@
+## Build output
+[Bb]in/
+[Oo]bj/
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+ARM64/
+AppPackages/
+BundleArtifacts/
+TestResults/
+
+## Visual Studio
+.vs/
+*.user
+*.suo
+*.userprefs
+*.rsuser
+
+## Signing and secrets
+*.pfx
+*.p12
+*.snk
+build/crew.cer
+.env

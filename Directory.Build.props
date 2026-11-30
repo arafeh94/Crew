@@ -1,0 +1,10 @@
+<Project>
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <LangVersion>12</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- NU1603/NU1608: transitive version resolution noise from preview packages. -->
+    <WarningsNotAsErrors>NU1603;NU1608;NU1701</WarningsNotAsErrors>
+  </PropertyGroup>
+</Project>

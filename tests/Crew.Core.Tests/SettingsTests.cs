@@ -1,0 +1,55 @@
+using Crew.Core.Settings;
+
+namespace Crew.Core.Tests;
+
+public class SettingsTests
+{
+    private static string TempDir()
+    {
+        var d = Path.Combine(Path.GetTempPath(), "crew-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(d);
+        return d;
+    }
+
+    [Fact]
+    public void Load_MissingFile_ReturnsDefaults()
+    {
+        var s = new SettingsStore(Path.Combine(TempDir(), "settings.json")).Load();
+        Assert.Equal("https://example.atlassian.net", s.JiraBaseUrl);
+        Assert.Equal(new[] { "PROJ" }, s.ProjectKeys);
+        Assert.Equal(new[] { "In Progress" }, s.InProgressStatuses);
+        Assert.Equal(60, s.PollSeconds); Assert.Equal(3, s.StaleDays);
+        Assert.False(s.AlertOnMyChanges); Assert.True(s.DailyBrief);
+        Assert.Equal(new TimeOnly(9, 0), s.DailyBriefAt);
+        Assert.Null(s.AiModel); Assert.True(s.AiFallbackToAuto);
+        Assert.Equal(new[] { "claude-ollama-laptop" }, s.LocalProviders);
+        Assert.True(s.StartWithWindows);
+    }
+
+    [Fact]
+    public void SaveLoad_RoundTrips_Team()
+    {
+        var store = new SettingsStore(Path.Combine(TempDir(), "settings.json"));
+        var team = new List<TeamMember> { new("a1", "Sara"), new("a2", "Fred") };
+        store.Save(new CrewSettings { Team = team, DailyBriefAt = new TimeOnly(8, 30) });
+        var loaded = store.Load();
+        Assert.Equal(team, loaded.Team);
+        Assert.Equal(new TimeOnly(8, 30), loaded.DailyBriefAt);
+        Assert.Contains("\"08:30\"", File.ReadAllText(store.Path));
+    }
+
+    [Fact]
+    public void Load_CorruptFile_ReturnsDefaults_AndKeepsBackup()
+    {
+        var dir = TempDir();
+        var path = Path.Combine(dir, "settings.json");
+        File.WriteAllText(path, "{oops");
+        var s = new SettingsStore(path).Load();
+        Assert.Equal(60, s.PollSeconds);
+        Assert.True(File.Exists(Path.Combine(dir, "settings.bad.json")));
+    }
+
+    [Fact]
+    public void EffectivePollSeconds_ClampsTo30() =>
+        Assert.Equal(30, new CrewSettings { PollSeconds = 5 }.EffectivePollSeconds);
+}
