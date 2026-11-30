@@ -1,0 +1,47 @@
+namespace Crew.Core.Jira;
+
+public record JiraUser(string AccountId, string DisplayName);
+
+public record JiraIssue(
+    string Key,
+    string Summary,
+    string Status,
+    JiraUser? Assignee,
+    string? Priority,
+    DateTimeOffset Updated,
+    DateTimeOffset? StatusCategoryChanged,
+    int SubtasksTotal,
+    int SubtasksDone);
+
+/// <summary>One changelog item. FromText/ToText are Jira's fromString/toString (renamed: a record cannot have a ToString property).</summary>
+public record ChangeItem(string Field, string? From, string? FromText, string? To, string? ToText);
+
+public record ChangeHistory(string Id, JiraUser? Author, DateTimeOffset Created, IReadOnlyList<ChangeItem> Items);
+
+public interface IJiraClient
+{
+    Task<JiraUser> MyselfAsync(CancellationToken ct);
+    Task<IReadOnlyList<JiraIssue>> SearchAsync(string jql, CancellationToken ct);
+    Task<IReadOnlyList<ChangeHistory>> ChangelogAsync(string issueKey, CancellationToken ct);
+    Task<IReadOnlyList<JiraUser>> AssignableUsersAsync(string projectKey, CancellationToken ct);
+}
+
+public class JiraException(int status, string message) : Exception(message)
+{
+    public int Status { get; } = status;
+    public bool IsAuth => Status is 401 or 403;
+    public bool IsRateLimit => Status == 429;
+}
+
+public static class Jql
+{
+    public static string Changes(IEnumerable<string> projects, int minutes) =>
+        $"project in ({List(projects)}) AND updated >= -{minutes}m ORDER BY updated ASC";
+
+    public static string Board(IEnumerable<string> projects, IEnumerable<string> accountIds, IEnumerable<string> statuses) =>
+        $"project in ({List(projects)}) AND assignee in ({List(accountIds)}) AND status in ({List(statuses)})";
+
+    private static string List(IEnumerable<string> values) => string.Join(",", values.Select(Quote));
+
+    private static string Quote(string v) => "\"" + v.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+}

@@ -1,0 +1,94 @@
+using System.Net;
+using System.Text;
+using Crew.Core.Jira;
+using Crew.Core.Tests.Fakes;
+
+namespace Crew.Core.Tests;
+
+public class JiraClientTests
+{
+    private static string Issue(string key, string extraFields = "") => $$$"""
+        {"key":"{{{key}}}","fields":{"summary":"S {{{key}}}","status":{"name":"In Progress"},
+         "assignee":{"accountId":"a1","displayName":"Sara"},"priority":{"name":"High"},
+         "updated":"2026-11-30T10:00:00.000+0200"{{{extraFields}}} } }
+        """;
+
+    private static (JiraClient, FakeHttpHandler) Client()
+    {
+        var h = new FakeHttpHandler();
+        return (new JiraClient(new HttpClient(h), "https://x.atlassian.net/", "me@x.com", "tok"), h);
+    }
+
+    [Fact]
+    public void Jql_Changes_UsesRelativeMinutes() =>
+        Assert.Equal("project in (\"PROJ\") AND updated >= -12m ORDER BY updated ASC", Jql.Changes(new[] { "PROJ" }, 12));
+
+    [Fact]
+    public void Jql_Board_QuotesAndEscapes() =>
+        Assert.Equal("project in (\"PROJ\") AND assignee in (\"a1\",\"a2\") AND status in (\"In Progress\",\"QA \\\"x\\\"\")",
+            Jql.Board(new[] { "PROJ" }, new[] { "a1", "a2" }, new[] { "In Progress", "QA \"x\"" }));
+
+    [Fact]
+    public async Task Search_FollowsNextPageToken()
+    {
+        var (c, h) = Client();
+        h.Respond($$"""{"issues":[{{Issue("I-1")}},{{Issue("I-2")}}],"nextPageToken":"t2","isLast":false}""")
+         .Respond($$"""{"issues":[{{Issue("I-3")}}],"isLast":true}""");
+        var issues = await c.SearchAsync("project = I", CancellationToken.None);
+        Assert.Equal(3, issues.Count);
+        Assert.Contains("nextPageToken=t2", h.Requests[1].RequestUri!.Query);
+        Assert.StartsWith("https://x.atlassian.net/rest/api/3/search/jql?", h.Requests[0].RequestUri!.ToString());
+        Assert.Equal(new DateTimeOffset(2026, 11, 30, 8, 0, 0, TimeSpan.Zero), issues[0].Updated);
+        Assert.Equal("Sara", issues[0].Assignee!.DisplayName);
+        Assert.Equal("High", issues[0].Priority);
+    }
+
+    [Fact]
+    public async Task Search_ParsesSubtasksAndStatusCategoryDate()
+    {
+        var (c, h) = Client();
+        const string sub = """{"fields":{"status":{"statusCategory":{"key":"%"}}}}""";
+        var subs = string.Join(",", sub.Replace("%", "done"), sub.Replace("%", "done"), sub.Replace("%", "indeterminate"));
+        h.Respond($$"""{"issues":[{{Issue("I-1", $",\"statuscategorychangedate\":\"2026-11-28T09:00:00.000+0000\",\"subtasks\":[{subs}]")}}],"isLast":true}""");
+        var i = (await c.SearchAsync("x", CancellationToken.None)).Single();
+        Assert.Equal(3, i.SubtasksTotal);
+        Assert.Equal(2, i.SubtasksDone);
+        Assert.Equal(new DateTimeOffset(2026, 11, 28, 9, 0, 0, TimeSpan.Zero), i.StatusCategoryChanged);
+    }
+
+    [Fact]
+    public async Task Changelog_PagesWithStartAt()
+    {
+        var (c, h) = Client();
+        string Page(int from, int count, bool last) =>
+            $$"""{"startAt":{{from}},"maxResults":100,"total":150,"isLast":{{(last ? "true" : "false")}},"values":[{{string.Join(",", Enumerable.Range(from, count).Select(n =>
+                $$"""{"id":"{{n}}","author":{"accountId":"a1","displayName":"S"},"created":"2026-11-30T10:00:00.000+0000","items":[{"field":"status","from":"1","fromString":"To Do","to":"3","toString":"In Progress"}]}"""))}}]}""";
+        h.Respond(Page(0, 100, false)).Respond(Page(100, 50, true));
+        var hist = await c.ChangelogAsync("I-1", CancellationToken.None);
+        Assert.Equal(150, hist.Count);
+        Assert.Equal(2, h.Requests.Count);
+        Assert.Contains("startAt=100", h.Requests[1].RequestUri!.Query);
+        Assert.Equal("In Progress", hist[0].Items[0].ToText);
+    }
+
+    [Fact]
+    public async Task SendsBasicAuthHeader()
+    {
+        var (c, h) = Client();
+        h.Respond("""{"accountId":"me","displayName":"Me"}""");
+        var me = await c.MyselfAsync(CancellationToken.None);
+        Assert.Equal("me", me.AccountId);
+        var auth = h.Requests[0].Headers.Authorization!;
+        Assert.Equal("Basic", auth.Scheme);
+        Assert.Equal(Convert.ToBase64String(Encoding.UTF8.GetBytes("me@x.com:tok")), auth.Parameter);
+    }
+
+    [Fact]
+    public async Task Status401_ThrowsAuthJiraException()
+    {
+        var (c, h) = Client();
+        h.Respond("{}", HttpStatusCode.Unauthorized);
+        var ex = await Assert.ThrowsAsync<JiraException>(() => c.MyselfAsync(CancellationToken.None));
+        Assert.True(ex.IsAuth);
+    }
+}
