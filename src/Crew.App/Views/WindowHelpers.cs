@@ -49,6 +49,34 @@ internal static partial class WindowHelpers
         return t;
     }
 
+    private static readonly Windows.UI.Color Blue = Windows.UI.Color.FromArgb(255, 0x2F, 0x6F, 0xEB);
+    private static readonly Windows.UI.Color BlueHover = Windows.UI.Color.FromArgb(255, 0x45, 0x80, 0xF2);
+    private static readonly Windows.UI.Color BluePressed = Windows.UI.Color.FromArgb(255, 0x24, 0x5E, 0xD0);
+
+    /// <summary>
+    /// Crew's primary button: solid blue, white text, in every state. Set on the button itself
+    /// (lightweight styling), because the system accent can be a washed-out grey-blue.
+    /// </summary>
+    public static T Primary<T>(T b) where T : Button
+    {
+        var white = new SolidColorBrush(Colors.White);
+        b.Resources["ButtonBackground"] = new SolidColorBrush(Blue);
+        b.Resources["ButtonBackgroundPointerOver"] = new SolidColorBrush(BlueHover);
+        b.Resources["ButtonBackgroundPressed"] = new SolidColorBrush(BluePressed);
+        b.Resources["ButtonBackgroundDisabled"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x3A, 0x45, 0x5C));
+        b.Resources["ButtonForeground"] = white;
+        b.Resources["ButtonForegroundPointerOver"] = white;
+        b.Resources["ButtonForegroundPressed"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xE6, 0xEE, 0xFF));
+        b.Resources["ButtonForegroundDisabled"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xA8, 0xB2, 0xC4));
+        b.Resources["ButtonBorderBrush"] = new SolidColorBrush(Blue);
+        b.Resources["ButtonBorderBrushPointerOver"] = new SolidColorBrush(BlueHover);
+        b.Resources["ButtonBorderBrushPressed"] = new SolidColorBrush(BluePressed);
+        b.Background = new SolidColorBrush(Blue);
+        b.Foreground = white;
+        b.BorderBrush = new SolidColorBrush(Blue);
+        return b;
+    }
+
     public static Border Card(UIElement child) => new()
     {
         Background = Brush("CardBackgroundFillColorDefaultBrush"),

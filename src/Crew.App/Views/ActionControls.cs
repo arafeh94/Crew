@@ -46,11 +46,17 @@ public static class ActionControls
             };
             var b = new Button
             {
-                Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new FontIcon { Glyph = glyph, FontSize = 14 }, new TextBlock { Text = label } } },
-                Padding = new Thickness(14, 6, 14, 7),
+                Content = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 6,
+                    Children = { new FontIcon { Glyph = glyph, FontSize = 12 }, new TextBlock { Text = label, FontSize = 13 } },
+                },
+                Padding = new Thickness(10, 4, 12, 5),
+                MinHeight = 0,
+                VerticalAlignment = VerticalAlignment.Center,
             };
-            if (primary) b.Style = Style("AccentButtonStyle");
-            return b;
+            return primary ? Primary(b) : b;
         }
 
         async Task Run(Button b, Func<Task<string>> work)

@@ -208,23 +208,6 @@ public sealed class MainWindow : Window
             var name = Text(row.Member.DisplayName, "BodyStrongTextBlockStyle");
             name.VerticalAlignment = VerticalAlignment.Center;
             head.Children.Add(name);
-            if (row.Tasks.Count > 1)
-            {
-                var keys = row.Tasks.Select(t => t.Key).ToList();
-                var openAll = new Button
-                {
-                    Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { new FontIcon { Glyph = "\uE8A7", FontSize = 13 }, new TextBlock { Text = $"Open all ({keys.Count})" } } },
-                    Padding = new Thickness(10, 4, 10, 5),
-                };
-                ToolTipService.SetToolTip(openAll, $"Open {string.Join(", ", keys)} in tabs");
-                openAll.Click += (_, _) =>
-                {
-                    foreach (var k in keys) OpenIssueTab(k, select: false);
-                    OpenIssueTab(keys[0]);
-                };
-                Grid.SetColumn(openAll, 1);
-                head.Children.Add(openAll);
-            }
             panel.Children.Add(head);
             if (row.Tasks.Count == 0)
                 panel.Children.Add(Text("Nothing in progress", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));

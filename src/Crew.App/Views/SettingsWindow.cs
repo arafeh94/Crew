@@ -73,7 +73,7 @@ public sealed class SettingsWindow : Window
         loadModels.Click += async (_, _) => await LoadModelsAsync();
         var testAi = new Button { Content = "Test" };
         testAi.Click += async (_, _) => await TestAiAsync();
-        var save = new Button { Content = "Save", Style = Style("AccentButtonStyle") };
+        var save = Primary(new Button { Content = "Save" });
         save.Click += async (_, _) => await SaveAsync();
         var cancel = new Button { Content = "Cancel" };
         cancel.Click += (_, _) => Close();

@@ -37,7 +37,7 @@ public sealed class QuickIssuePanel
 
     public QuickIssuePanel()
     {
-        _create.Style = Style("AccentButtonStyle");
+        Primary(_create);
         _box.TextChanged += OnTextChanged;
         _box.QuerySubmitted += async (_, e) =>
         {
