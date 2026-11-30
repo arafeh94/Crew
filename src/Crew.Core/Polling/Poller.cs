@@ -1,0 +1,105 @@
+using Crew.Core.Changes;
+using Crew.Core.Jira;
+using Crew.Core.Settings;
+using Crew.Core.State;
+
+namespace Crew.Core.Polling;
+
+public class Poller(IJiraClient jira, StateStore state, Func<CrewSettings> settings, TimeProvider clock)
+{
+    public const int MaxWindowMinutes = 10080; // 7 days
+    public const int OverlapMinutes = 2;
+
+    /// <summary>
+    /// Unseen histories older than the cursor minus this margin are ignored (they predate the window,
+    /// e.g. old history on an issue that just changed). Generous because it compares Jira's clock to
+    /// the PC's; the seen table is what guarantees exactly-once.
+    /// </summary>
+    public static readonly TimeSpan CreatedMargin = TimeSpan.FromMinutes(10);
+
+    private readonly SemaphoreSlim _gate = new(1, 1);
+
+    public async Task<PollResult> PollAsync(CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct);
+        try { return await PollCoreAsync(ct); }
+        finally { _gate.Release(); }
+    }
+
+    private async Task<PollResult> PollCoreAsync(CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        var s = settings();
+        var cursor = state.GetCursor();
+        try
+        {
+            if (cursor is null) return await BaselineAsync(s, now, notice: null, ct);
+
+            var gap = now - cursor.Value;
+            if (gap.TotalMinutes > MaxWindowMinutes)
+            {
+                var notice = CrewEvent.Notice(
+                    $"Crew was off for more than 7 days; changes before {cursor.Value.ToLocalTime():yyyy-MM-dd} were not checked", now);
+                return await BaselineAsync(s, now, notice, ct);
+            }
+
+            var minutes = (int)Math.Ceiling(Math.Max(0, gap.TotalMinutes)) + OverlapMinutes;
+            var changed = await jira.SearchAsync(Jql.Changes(s.ProjectKeys, minutes), ct);
+            var events = new List<CrewEvent>();
+            var newHistoryIds = new List<string>();
+            var since = cursor.Value - CreatedMargin;
+            foreach (var issue in changed)
+            {
+                foreach (var h in await jira.ChangelogAsync(issue.Key, ct))
+                {
+                    if (h.Created < since || state.IsSeen(h.Id)) continue;
+                    newHistoryIds.Add(h.Id);
+                    events.AddRange(ChangeDetector.Detect(issue, h, s));
+                }
+            }
+            var board = await BoardAsync(s, ct);
+
+            events.Sort((a, b) => a.At.CompareTo(b.At));
+            state.AddEvents(events);
+            state.MarkSeen(newHistoryIds);
+            state.SaveBoard(board);
+            state.SetCursor(now);
+
+            var toToast = events.Where(e => ChangeDetector.ShouldToast(e, s)).ToList();
+            return new PollResult(true, null, false, events, toToast, toToast.Count > PollResult.BatchThreshold, board, now);
+        }
+        catch (JiraException ex)
+        {
+            return PollResult.Failed(ex.Message, ex.IsAuth, state.LoadBoard(), now);
+        }
+        catch (HttpRequestException ex)
+        {
+            return PollResult.Failed("Can't reach Jira: " + ex.Message, false, state.LoadBoard(), now);
+        }
+        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return PollResult.Failed("Jira timed out", false, state.LoadBoard(), now);
+        }
+    }
+
+    private async Task<PollResult> BaselineAsync(CrewSettings s, DateTimeOffset now, CrewEvent? notice, CancellationToken ct)
+    {
+        var changed = await jira.SearchAsync(Jql.Changes(s.ProjectKeys, MaxWindowMinutes), ct);
+        var ids = new List<string>();
+        foreach (var issue in changed)
+            ids.AddRange((await jira.ChangelogAsync(issue.Key, ct)).Select(h => h.Id));
+        var board = await BoardAsync(s, ct);
+
+        var events = notice is null ? new List<CrewEvent>() : [notice];
+        state.AddEvents(events);
+        state.MarkSeen(ids);
+        state.SaveBoard(board);
+        state.SetCursor(now);
+        return new PollResult(true, null, false, events, [], false, board, now);
+    }
+
+    private async Task<IReadOnlyList<JiraIssue>> BoardAsync(CrewSettings s, CancellationToken ct) =>
+        s.Team.Count == 0
+            ? []
+            : await jira.SearchAsync(Jql.Board(s.ProjectKeys, s.Team.Select(m => m.AccountId), s.InProgressStatuses), ct);
+}
