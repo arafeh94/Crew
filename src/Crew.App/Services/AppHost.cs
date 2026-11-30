@@ -87,7 +87,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
             }
             catch (JsonException) { /* fall through and ask again */ }
         }
-        var fresh = await Insights.AnalyzeAsync(ctx, Settings, now, ct) with { At = now };
+        var fresh = await Task.Run(() => Insights.AnalyzeAsync(ctx, Settings, now, ct), ct) with { At = now };
         if (fresh.Unavailable is null) State.SetCached(cacheKey, fingerprint, JsonSerializer.Serialize(fresh, BriefService.Json), now);
         return fresh;
     }
@@ -174,7 +174,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
     public event Action? ActionTaken;
 
     public Task<(IssueDraft? Draft, string? Error)> DraftIssueAsync(string text, CancellationToken ct) =>
-        QuickIssues.DraftAsync(text, Settings, ct);
+        Task.Run(() => QuickIssues.DraftAsync(text, Settings, ct), ct); // AI work off the UI thread
 
     public async Task<CreatedIssue> CreateIssueAsync(IssueDraft draft, CancellationToken ct)
     {
@@ -210,6 +210,8 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         Assignments = new AssignmentService(Jira);
         Insights = new InsightService(Jira, _relay, Health);
         if (old is IAsyncDisposable d) _ = d.DisposeAsync().AsTask();
+        // Warm up the Relay connection in the background so the first AI action doesn't stall.
+        if (_relay is RelayClient warm) _ = Task.Run(async () => { try { await warm.ModelsAsync(CancellationToken.None); } catch (Exception) { } });
         SettingsReloaded?.Invoke();
     }
 
@@ -241,7 +243,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         }
         else
         {
-            outcome = await Briefs.GenerateAsync(board, events, Settings, now, ct, comments) with { At = now };
+            outcome = await Task.Run(() => Briefs.GenerateAsync(board, events, Settings, now, ct, comments), ct) with { At = now };
             if (outcome.Brief is { } b)
             {
                 var json = JsonSerializer.Serialize(b, BriefService.Json);

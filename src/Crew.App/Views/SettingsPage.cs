@@ -249,8 +249,14 @@ public sealed class SettingsPage
         _aiResult.Text = "Loading models…";
         try
         {
-            await using var relay = new RelayClient(RelayClient.DefaultEndpoint, key);
-            var list = await relay.ModelsAsync(CancellationToken.None);
+            // Off the UI thread: the first MCP connection does slow one-time setup.
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var list = await Task.Run(async () =>
+            {
+                await using var relay = new RelayClient(RelayClient.DefaultEndpoint, key);
+                return await relay.ModelsAsync(CancellationToken.None);
+            });
+            Log.Write($"timing: relay models loaded in {sw.ElapsedMilliseconds} ms");
             var selected = (_model.SelectedItem as ComboBoxItem)?.Tag as ModelChoice;
             FillModels(ModelCatalog.Build(list, _s.LocalProviders), selected);
             _aiResult.Text = "";
@@ -344,8 +350,12 @@ public sealed class SettingsPage
         var key = EnteredRelayKey();
         if (string.IsNullOrEmpty(key)) { _aiResult.Text = "Enter the Relay key first."; return; }
         _aiResult.Text = "Asking…";
-        await using var relay = new RelayClient(RelayClient.DefaultEndpoint, key);
-        var r = await new BriefService(relay).TestAsync(AiSettingsFromForm(), CancellationToken.None);
+        var settings = AiSettingsFromForm();
+        var r = await Task.Run(async () =>
+        {
+            await using var relay = new RelayClient(RelayClient.DefaultEndpoint, key);
+            return await new BriefService(relay).TestAsync(settings, CancellationToken.None);
+        });
         _aiResult.Text = r.Error is null
             ? $"{(r.Answer ?? "").Trim().TrimEnd('.').ToLowerInvariant()} · {r.Provider}/{r.Model} · {r.DurationMs / 1000.0:0.#}s"
             : r.Error;

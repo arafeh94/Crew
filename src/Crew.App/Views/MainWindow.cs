@@ -185,21 +185,30 @@ public sealed class MainWindow : Window
     {
         if (_settingsTab is null || !_tabs.TabItems.Contains(_settingsTab))
         {
-            var page = new SettingsPage();
+            // Show the tab at once with a spinner; build the (large) form on the next UI turn.
             var item = new TabViewItem
             {
                 Header = TabTitle("Settings"),
                 IconSource = new SymbolIconSource { Symbol = Symbol.Setting },
-                Content = Page(page.Root),
-            };
-            page.CloseRequested += () =>
-            {
-                _tabs.TabItems.Remove(item);
-                _tabs.SelectedItem = _home;
-                Render();
+                Content = Page(new ProgressRing { IsActive = true, Width = 28, Height = 28, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }),
             };
             _settingsTab = item;
             _tabs.TabItems.Add(item);
+            _tabs.SelectedItem = item;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var page = new SettingsPage();
+                page.CloseRequested += () =>
+                {
+                    _tabs.TabItems.Remove(item);
+                    _tabs.SelectedItem = _home;
+                    Render();
+                };
+                item.Content = Page(page.Root);
+                Log.Write($"timing: settings form built in {sw.ElapsedMilliseconds} ms");
+            });
+            return;
         }
         _tabs.SelectedItem = _settingsTab;
     }
