@@ -11,6 +11,9 @@ public partial class App : Application
 {
     private static DispatcherQueue? _ui;
     private static MainWindow? _main;
+
+    /// <summary>The main window's handle, for pickers (FileOpenPicker needs an owner window).</summary>
+    public static IntPtr MainHwnd => _main is null ? IntPtr.Zero : WinRT.Interop.WindowNative.GetWindowHandle(_main);
     private static Tray? _tray;
     private static PollLoop? _loop;
 

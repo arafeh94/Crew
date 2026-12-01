@@ -192,6 +192,20 @@ public sealed class StateStore : IDisposable
         }
     }
 
+    /// <summary>All actions taken on <paramref name="target"/> since <paramref name="since"/>, newest first.</summary>
+    public IReadOnlyList<ActionTaken> Actions(string target, DateTimeOffset since)
+    {
+        lock (_lock)
+        {
+            using var cmd = Cmd("SELECT target, kind, note, url, at FROM actions_taken WHERE target = $t AND at >= $s ORDER BY at DESC, id DESC",
+                ("$t", target.ToUpperInvariant()), ("$s", Time(since)));
+            using var r = cmd.ExecuteReader();
+            var list = new List<ActionTaken>();
+            while (r.Read()) list.Add(new ActionTaken(r.GetString(0), r.GetString(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3), ParseTime(r.GetString(4))));
+            return list;
+        }
+    }
+
     public static StateStore OpenFile(string path) => new($"Data Source={path}");
 
     public DateTimeOffset? GetCursor() => GetKv("cursor") is { } v ? ParseTime(v) : null;

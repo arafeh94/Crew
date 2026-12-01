@@ -37,9 +37,10 @@ public class BriefService(IRelay relay, IModelHealth? health = null)
 
     public async Task<BriefOutcome> GenerateAsync(IReadOnlyList<JiraIssue> board, IReadOnlyList<CrewEvent> last24h, CrewSettings s, DateTimeOffset now, CancellationToken ct,
         IReadOnlyDictionary<string, IReadOnlyList<IssueComment>>? comments = null,
-        IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>>? openWork = null)
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>>? openWork = null,
+        IReadOnlyDictionary<string, Git.GitFacts>? git = null)
     {
-        var prompt = BriefPrompt.Build(board, last24h, s.Team, s.StaleDays, now, comments, openWork);
+        var prompt = BriefPrompt.Build(board, last24h, s.Team, s.StaleDays, now, comments, openWork, s.MyAccountId, git);
         var (r, error) = await RelayTargets.AskFirstAsync<ActionBrief>(relay, prompt, BriefPrompt.Schema, s, TryParse, ct, health);
         return r is { } ok
             ? new BriefOutcome(Normalize(ok.Parsed, board, s.Team), ok.Result.Provider, ok.Result.Model, null)
@@ -141,6 +142,9 @@ public static class RelayTargets
     /// Asks each model in the chain until one answers with something <paramref name="parse"/> accepts.
     /// Models locked or disabled by <paramref name="health"/> are skipped; failures are reported to it.
     /// </summary>
+    /// <summary>Told about each model that failed and how long it took (the app logs it).</summary>
+    public static Action<string>? Attempt { get; set; }
+
     public static async Task<((AskResult Result, T Parsed)? Ok, string? Error)> AskFirstAsync<T>(
         IRelay relay, string prompt, JsonElement? schema, CrewSettings s, Parser<T> parse, CancellationToken ct, IModelHealth? health = null) where T : class
     {
@@ -157,6 +161,7 @@ public static class RelayTargets
             if (r.Error is null && parse(r, out var parsed) && parsed is not null)
                 return ((r, parsed), null);
             if (r.Error is { } err) health?.ReportFailure(model, err, now);
+            Attempt?.Invoke($"{model} failed after {(DateTimeOffset.UtcNow - now).TotalSeconds:0.0} s: {r.Error ?? "invalid answer"}");
             lastError = r.Error ?? "the model did not return a valid answer";
         }
         return (null, lastError ?? "no model available; check Settings → AI analysis");

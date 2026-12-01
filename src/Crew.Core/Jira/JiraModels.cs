@@ -13,7 +13,8 @@ public record JiraIssue(
     int SubtasksTotal,
     int SubtasksDone,
     int DescriptionChars = -1, // -1 = unknown (older snapshot); 0 = empty
-    string? StatusCategory = null); // new | indeterminate | done
+    string? StatusCategory = null, // new | indeterminate | done
+    string? Type = null); // issue type name (Bug, Task…); null in snapshots saved before it was read
 
 public record IssueTypeInfo(string Id, string Name, bool Subtask);
 
@@ -41,6 +42,18 @@ public interface IJiraClient
 
     /// <summary>Posts a comment whose body is an ADF document. Returns the comment's URL.</summary>
     Task<PostedComment> AddCommentAsync(string issueKey, object adfBody, CancellationToken ct);
+
+    /// <summary>Posts a comment written in Jira wiki markup (REST v2), e.g. to show uploaded images with !name|thumbnail!.</summary>
+    Task<PostedComment> AddWikiCommentAsync(string issueKey, string wikiBody, CancellationToken ct);
+
+    /// <summary>Replaces the description with Jira wiki markup (REST v2), e.g. to show uploaded images with !name|thumbnail!.</summary>
+    Task SetWikiDescriptionAsync(string issueKey, string wikiBody, CancellationToken ct);
+
+    /// <summary>Uploads files to the issue; returns them as Jira stored them.</summary>
+    Task<IReadOnlyList<JiraAttachment>> AddAttachmentsAsync(string issueKey, IReadOnlyList<UploadFile> files, CancellationToken ct);
+
+    /// <summary>The bytes of an attachment.</summary>
+    Task<byte[]> DownloadAttachmentAsync(string attachmentId, CancellationToken ct);
 
     /// <summary>accountId null = unassign.</summary>
     Task AssignAsync(string issueKey, string? accountId, CancellationToken ct);
@@ -75,7 +88,14 @@ public record IssueDetail(
     DateTimeOffset? StatusCategoryChanged,
     string Description,
     IReadOnlyList<IssueComment> Comments,
-    int CommentTotal);
+    int CommentTotal,
+    IReadOnlyList<JiraAttachment>? Attachments = null);
+
+/// <summary>A file attached to an issue.</summary>
+public record JiraAttachment(string Id, string FileName, string? MimeType, long Size);
+
+/// <summary>A file to upload to an issue.</summary>
+public record UploadFile(string FileName, byte[] Data, string ContentType);
 
 /// <summary>A workflow move allowed from the issue's current status.</summary>
 public record Transition(string Id, string Name, string ToStatus, string? ToCategory);

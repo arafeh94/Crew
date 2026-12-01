@@ -117,6 +117,22 @@ public class QuickIssueTests
     }
 
     [Fact]
+    public async Task Create_WithImages_UploadsAndShowsThemInDescription()
+    {
+        var jira = new FakeJira();
+        jira.IssueTypes.Add(new IssueTypeInfo("10001", "Task", false));
+        var d = new IssueDraft("PROJ", "task", null, "Edit details", "Users should edit details.", "note", null);
+        var created = await new QuickIssueService(jira, new FakeRelay()).CreateAsync(d, CancellationToken.None, null,
+            [new UploadFile("shot.png", [1, 2, 3], "image/png")]);
+        var up = Assert.Single(jira.Uploaded);
+        Assert.Equal(created.Key, up.Key);
+        var (key, body) = Assert.Single(jira.WikiDescriptions);
+        Assert.Equal(created.Key, key);
+        Assert.StartsWith("Users should edit details.", body);
+        Assert.Contains("!" + up.File.FileName + "|thumbnail!", body);
+    }
+
+    [Fact]
     public async Task Create_UnknownType_ListsWhatExists()
     {
         var jira = new FakeJira();

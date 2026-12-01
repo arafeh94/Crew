@@ -8,7 +8,8 @@ namespace Crew.App.Services;
 
 public static class Toasts
 {
-    private const string OpenArg = "open";
+    private const string IssueArg = "issue";
+    private const string OpenArg = "open"; // older toasts still in Action Center: the issue's Jira URL
     private const string ActionArg = "action";
     private const string MainAction = "main";
     private const string SettingsAction = "settings";
@@ -29,7 +30,7 @@ public static class Toasts
     {
         var (title, body) = EventText.For(e);
         Send(new AppNotificationBuilder()
-            .AddArgument(OpenArg, s.IssueUrl(e.IssueKey))
+            .AddArgument(IssueArg, e.IssueKey)
             .AddText(title)
             .AddText(body));
     }
@@ -49,8 +50,12 @@ public static class Toasts
     /// <summary>Routes a toast click (live, or the one that launched the app).</summary>
     public static void Handle(IDictionary<string, string> args)
     {
-        if (args.TryGetValue(OpenArg, out var url) && Uri.TryCreate(url, UriKind.Absolute, out var uri))
-            App.RunOnUi(() => _ = Windows.System.Launcher.LaunchUriAsync(uri));
+        // Issue toasts open the issue in a Crew tab, not Jira in the browser.
+        var key = args.TryGetValue(IssueArg, out var k) ? k
+            : args.TryGetValue(OpenArg, out var url) ? url[(url.LastIndexOf('/') + 1)..] // ".../browse/KEY"
+            : null;
+        if (!string.IsNullOrWhiteSpace(key))
+            App.RunOnUi(() => App.OpenIssue(key));
         else if (args.TryGetValue(ActionArg, out var a) && a == SettingsAction)
             App.RunOnUi(App.ShowSettings);
         else

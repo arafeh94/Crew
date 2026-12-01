@@ -101,6 +101,10 @@ public static class Adf
                 if (n.TryGetProperty("attrs", out var at))
                     sb.Append(at.TryGetProperty("text", out var a1) ? a1.GetString() : at.TryGetProperty("shortName", out var a2) ? a2.GetString() : "");
                 return;
+            case "media":
+                var alt = n.TryGetProperty("attrs", out var ma) && ma.TryGetProperty("alt", out var al) && al.ValueKind == JsonValueKind.String ? al.GetString() : null;
+                sb.Append(ImageToken(alt));
+                return;
             case "inlineCard" or "blockCard":
                 if (n.TryGetProperty("attrs", out var ca) && ca.TryGetProperty("url", out var u)) sb.Append(u.GetString());
                 return;
@@ -115,6 +119,105 @@ public static class Adf
         if (n.TryGetProperty("content", out var content)) Walk(content, sb, listDepth);
         if (type is "paragraph" or "heading" or "codeBlock" or "blockquote" or "rule" or "panel" or "tableRow") sb.Append('\n');
     }
+
+    /// <summary>
+    /// The ADF document as Crew's <see cref="Markup"/> text: `code`, **bold**, "- "/"1. " lists, ```lang code blocks```,
+    /// image tokens, blank lines between blocks. Used to show Jira formatting in Crew.
+    /// </summary>
+    public static string ToMarkup(JsonElement node)
+    {
+        var sb = new System.Text.StringBuilder();
+        MarkupBlocks(node, sb, 0);
+        return System.Text.RegularExpressions.Regex.Replace(sb.ToString(), @"\n{3,}", "\n\n").Trim();
+    }
+
+    private static void MarkupBlocks(JsonElement n, System.Text.StringBuilder sb, int depth)
+    {
+        if (n.ValueKind == JsonValueKind.Array) { foreach (var c in n.EnumerateArray()) MarkupBlocks(c, sb, depth); return; }
+        if (n.ValueKind == JsonValueKind.String) { sb.Append(n.GetString()); return; }
+        if (n.ValueKind != JsonValueKind.Object) return;
+        var type = n.TryGetProperty("type", out var t) ? t.GetString() : null;
+        var content = n.TryGetProperty("content", out var c0) ? c0 : default;
+        switch (type)
+        {
+            case "paragraph" or "heading":
+                if (content.ValueKind == JsonValueKind.Array) MarkupInline(content, sb);
+                sb.Append("\n\n");
+                return;
+            case "bulletList" or "orderedList":
+                var k = 0;
+                if (content.ValueKind == JsonValueKind.Array)
+                    foreach (var item in content.EnumerateArray())
+                    {
+                        sb.Append(new string(' ', depth * 2)).Append(type == "orderedList" ? $"{++k}. " : "- ");
+                        if (item.TryGetProperty("content", out var parts))
+                            foreach (var part in parts.EnumerateArray())
+                            {
+                                var pt = part.TryGetProperty("type", out var x) ? x.GetString() : null;
+                                if (pt is "bulletList" or "orderedList") { sb.Append('\n'); MarkupBlocks(part, sb, depth + 1); TrimBlank(sb); }
+                                else if (part.TryGetProperty("content", out var pc)) MarkupInline(pc, sb);
+                            }
+                        sb.Append('\n');
+                    }
+                if (depth == 0) sb.Append('\n');
+                return;
+            case "codeBlock":
+                var lang = n.TryGetProperty("attrs", out var ca) && ca.TryGetProperty("language", out var l) && l.ValueKind == JsonValueKind.String ? l.GetString() : null;
+                sb.Append("```").Append(lang).Append('\n');
+                if (content.ValueKind == JsonValueKind.Array) MarkupInline(content, sb, raw: true);
+                sb.Append("\n```\n\n");
+                return;
+            case "mediaSingle" or "mediaGroup":
+                if (content.ValueKind == JsonValueKind.Array) MarkupInline(content, sb);
+                sb.Append("\n\n");
+                return;
+            case "rule":
+                sb.Append("\n\n");
+                return;
+        }
+        if (content.ValueKind == JsonValueKind.Array) MarkupBlocks(content, sb, depth);
+    }
+
+    private static void TrimBlank(System.Text.StringBuilder sb)
+    {
+        while (sb.Length > 0 && sb[^1] == '\n') sb.Length--;
+    }
+
+    private static void MarkupInline(JsonElement nodes, System.Text.StringBuilder sb, bool raw = false)
+    {
+        foreach (var n in nodes.EnumerateArray())
+        {
+            var type = n.TryGetProperty("type", out var t) ? t.GetString() : null;
+            switch (type)
+            {
+                case "text":
+                    var text = n.TryGetProperty("text", out var tx) ? tx.GetString() ?? "" : "";
+                    if (raw) { sb.Append(text); break; }
+                    var marks = n.TryGetProperty("marks", out var m) && m.ValueKind == JsonValueKind.Array
+                        ? m.EnumerateArray().Select(x => x.TryGetProperty("type", out var mt) ? mt.GetString() : null).ToList()
+                        : [];
+                    sb.Append(marks.Contains("code") ? "`" + text + "`" : marks.Contains("strong") ? "**" + text + "**" : text);
+                    break;
+                case "hardBreak": sb.Append('\n'); break;
+                case "media":
+                    var alt = n.TryGetProperty("attrs", out var ma) && ma.TryGetProperty("alt", out var al) && al.ValueKind == JsonValueKind.String ? al.GetString() : null;
+                    sb.Append(ImageToken(alt));
+                    break;
+                default:
+                    // mentions, emoji, dates, cards: same text as the plain view
+                    var plain = new System.Text.StringBuilder();
+                    Walk(n, plain, 0);
+                    sb.Append(plain.ToString().TrimEnd('\n'));
+                    break;
+            }
+        }
+    }
+
+    /// <summary>How an image in a comment or description appears in plain text: "[image: name.png]" or "[image]".</summary>
+    public static string ImageToken(string? fileName) => string.IsNullOrWhiteSpace(fileName) ? "[image]" : $"[image: {fileName.Trim()}]";
+
+    /// <summary>Finds image tokens; group "name" is the file name (empty for "[image]").</summary>
+    public static readonly System.Text.RegularExpressions.Regex ImageTokens = new(@"\[image(?::\s*(?<name>[^\]\n]+))?\]");
 
     /// <summary>Account ids of the people @mentioned in an ADF document.</summary>
     public static IReadOnlyList<string> MentionIds(JsonElement node)

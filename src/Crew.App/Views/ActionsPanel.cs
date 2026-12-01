@@ -97,9 +97,14 @@ public sealed class ActionsPanel
         _cards.Children.Clear();
         SetHint("");
         _cards.Children.Add(SummaryCallout(b.Headline));
-        if (b.Cards.Count == 0)
-            _cards.Children.Add(Text("Nothing needs you right now.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
-        foreach (var c in b.Cards) _cards.Children.Add(CardView(c));
+        // Cards already acted on (replied, moved, assigned…) leave the list and wait under a collapsed "Done" section.
+        var since = DateTimeOffset.UtcNow.AddDays(-Crew.Core.State.ActionTaken.ShowForDays);
+        var done = b.Cards.Where(c => _host.State.LastAction(Crew.Core.State.ActionTaken.TargetOf(c.IssueKey, c.Person), since) is not null).ToList();
+        var open = b.Cards.Except(done).ToList();
+        if (open.Count == 0)
+            _cards.Children.Add(Text(done.Count > 0 ? "All done. Nothing else needs you right now." : "Nothing needs you right now.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
+        foreach (var c in open) _cards.Children.Add(CardView(c));
+        if (done.Count > 0) _cards.Children.Add(DoneSection(done));
         if (cached)
         {
             var again = new HyperlinkButton { Content = "Ask AI again", Padding = new Thickness(0), FontSize = 12 };
@@ -112,6 +117,38 @@ public sealed class ActionsPanel
             });
         }
         else _cards.Children.Add(Text($"Suggested by {meta} · AI-written, check before acting", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"));
+    }
+
+    private bool _doneOpen; // the Done section stays open across redraws once opened
+
+    /// <summary>"Done (3)": a collapsed list of the cards already acted on, opened on click.</summary>
+    private UIElement DoneSection(IReadOnlyList<ActionCard> done)
+    {
+        var list = new StackPanel { Spacing = 8, Visibility = _doneOpen ? Visibility.Visible : Visibility.Collapsed };
+        var link = new HyperlinkButton { Padding = new Thickness(0) };
+        void SetLink() => link.Content = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            Children = { new FontIcon { Glyph = _doneOpen ? "" : "", FontSize = 11 }, new TextBlock { Text = $"Done ({done.Count})" } },
+        };
+        SetLink();
+        var filled = false;
+        void Fill()
+        {
+            if (filled) return;
+            filled = true;
+            foreach (var c in done) list.Children.Add(CardView(c));
+        }
+        if (_doneOpen) Fill();
+        link.Click += (_, _) =>
+        {
+            _doneOpen = !_doneOpen;
+            if (_doneOpen) Fill();
+            list.Visibility = _doneOpen ? Visibility.Visible : Visibility.Collapsed;
+            SetLink();
+        };
+        return new StackPanel { Spacing = 8, Children = { link, list } };
     }
 
     // Fixed colours so the ranking reads the same in light and dark themes (theme "critical" is pale pink in dark).
@@ -225,20 +262,7 @@ public sealed class ActionsPanel
     }
 
 
-    private static Border TakenPill(Crew.Core.State.ActionTaken t)
-    {
-        var ago = Crew.Core.Board.BoardView.Ago(t.At, DateTimeOffset.UtcNow);
-        if (t.Kind == "comment") return Pill("✓ Replied", Theme.Current.Success);
-        var text = t.Kind switch
-                {
-                    "assigned" when t.Target.StartsWith("PERSON:") => $"✓ Assigned {t.Note} · ",
-                    "assigned" => $"✓ Assigned to {t.Note} · ",
-                    "moved" => $"✓ Moved to {t.Note} · ",
-                    "unassigned" => "✓ Unassigned · ",
-                    _ => "✓ Done · ",
-                } + ago;
-        return Pill(text, Theme.Current.Success);
-    }
+    private static Border TakenPill(Crew.Core.State.ActionTaken t) => ActionControls.TakenPill(t);
 
     /// <summary>Click on a card: only the actions the AI chose for it (validated), plus a link to the issue tab.</summary>
     private Flyout ActionFlyout(ActionCard c)

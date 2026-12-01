@@ -3,6 +3,7 @@ using Crew.Core.Ai;
 using Crew.Core.Board;
 using Crew.Core.Changes;
 using Crew.Core.Polling;
+using Crew.Core.Settings;
 using Crew.Core.State;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -17,12 +18,22 @@ public sealed class MainWindow : Window
     private const string Everyone = "";
     private readonly AppHost _host = AppHost.Instance;
     private readonly StackPanel _members = new() { Spacing = 12 };
-    private readonly StackPanel _feed = new() { Spacing = 4 };
+    private readonly StackPanel _feed = new() { Spacing = 0 };
     private readonly ComboBox _filter = new() { MinWidth = 180 };
     private readonly TextBlock _status = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
     private readonly QuickIssuePanel _quick = new();
     private readonly ActionsPanel _actions = new();
     private readonly Button _refresh = IconButton("\uE72C", "Refresh now");
+    // Board view: Everyone, Assigned to me, or one team member (top right of the board).
+    private const string ViewMine = "me";
+    private readonly ComboBox _view = new() { MinWidth = 180 };
+    private bool _renderingView; // filling the view list must not count as the user picking
+    private readonly ComboBox _statusFilter = new() { MinWidth = 140 };
+    private readonly ComboBox _typeFilter = new() { MinWidth = 130 };
+    private IReadOnlyList<Crew.Core.Jira.JiraIssue>? _found; // board search result (BoardFilter.NeedsSearch); null while loading
+    private string? _foundJql; // the search _found answers
+    private string? _foundError;
+    private int _searchRun; // which search is current; an older one's result is dropped
     private bool _allowClose;
 
     public MainWindow()
@@ -249,7 +260,87 @@ public sealed class MainWindow : Window
         Close();
     }
 
-    private void OnPolled(PollResult _) => App.RunOnUi(Render);
+    private void OnPolled(PollResult result) => App.RunOnUi(() =>
+    {
+        Render();
+        if (BoardFilter.NeedsSearch(_host.Settings)) _ = SearchBoardAsync(keepOld: true);
+    });
+
+    /// <summary>The board view picked in the dropdown: "" everyone, "me", or a member's account id. Saved.</summary>
+    private void SetView(string view)
+    {
+        var mine = view == ViewMine;
+        var member = mine || view == Everyone ? null : view;
+        if (_host.Settings.BoardMineOnly == mine && _host.Settings.BoardMember == member) return;
+        SaveBoardFilters(x => { x.BoardMineOnly = mine; x.BoardMember = member; });
+    }
+
+    /// <summary>Applies a filter change to the live settings and the settings file, then redraws the board from the top.</summary>
+    private void SaveBoardFilters(Action<CrewSettings> change)
+    {
+        change(_host.Settings);
+        var s = _host.SettingsStore.Load();
+        change(s);
+        _host.SettingsStore.Save(s);
+        RenderBoard();
+        _boardScroll.ChangeView(null, 0, null, disableAnimation: true);
+    }
+
+    private void RenderViewFilter()
+    {
+        var s = _host.Settings;
+        var current = s.BoardMineOnly ? ViewMine : s.Team.Any(m => m.AccountId == s.BoardMember) ? s.BoardMember! : Everyone;
+        _renderingView = true;
+        _view.Items.Clear();
+        _view.Items.Add(new ComboBoxItem { Content = "Everyone", Tag = Everyone });
+        _view.Items.Add(new ComboBoxItem { Content = "Assigned to me", Tag = ViewMine });
+        foreach (var m in s.Team)
+            _view.Items.Add(new ComboBoxItem { Content = m.DisplayName, Tag = m.AccountId });
+        _view.SelectedItem = _view.Items.Cast<ComboBoxItem>().First(i => (string)i.Tag == current);
+
+        _statusFilter.Items.Clear();
+        foreach (var (key, label) in BoardFilter.Statuses) _statusFilter.Items.Add(new ComboBoxItem { Content = label, Tag = key });
+        var status = BoardFilter.Status(s);
+        _statusFilter.SelectedItem = _statusFilter.Items.Cast<ComboBoxItem>().First(i => (string)i.Tag == status);
+        _renderingView = false;
+    }
+
+    /// <summary>"All types" plus the types on the board (and the chosen one, so it stays selectable).</summary>
+    private void RenderTypeFilter(IReadOnlyList<Crew.Core.Jira.JiraIssue> issues)
+    {
+        var chosen = _host.Settings.BoardType ?? "";
+        _renderingView = true;
+        _typeFilter.Items.Clear();
+        _typeFilter.Items.Add(new ComboBoxItem { Content = "All types", Tag = "" });
+        foreach (var t in BoardFilter.Types(issues, _host.Settings.BoardType))
+            _typeFilter.Items.Add(new ComboBoxItem { Content = t, Tag = t });
+        _typeFilter.SelectedItem = _typeFilter.Items.Cast<ComboBoxItem>().FirstOrDefault(i => ((string)i.Tag).Equals(chosen, StringComparison.OrdinalIgnoreCase)) ?? _typeFilter.Items[0];
+        _renderingView = false;
+    }
+
+    /// <summary>Runs the board's Jira search for the current filters and redraws when it answers.</summary>
+    private async Task SearchBoardAsync(bool keepOld)
+    {
+        var jql = BoardFilter.Jql(_host.Settings);
+        var run = ++_searchRun;
+        if (!keepOld || _foundJql != jql) { _found = null; _foundError = null; }
+        _foundJql = jql;
+        try
+        {
+            var list = await _host.Jira.SearchAsync(jql, CancellationToken.None, max: 300);
+            if (run != _searchRun) return;
+            _found = list;
+            _foundError = null;
+        }
+        catch (Exception ex)
+        {
+            if (run != _searchRun) return;
+            Log.Write("board search: " + ex.Message);
+            _foundError = "Couldn't load issues: " + ex.Message;
+            _found ??= [];
+        }
+        RenderBoard();
+    }
 
     private UIElement Layout()
     {
@@ -260,10 +351,29 @@ public sealed class MainWindow : Window
         _host.NotificationsChanged += () => App.RunOnUi(UpdateBadge);
         UpdateBadge();
         settings.Click += (_, _) => App.ShowSettings();
+        _view.SelectionChanged += (_, _) =>
+        {
+            if (!_renderingView && (_view.SelectedItem as ComboBoxItem)?.Tag is string v) SetView(v);
+        };
+        _statusFilter.SelectionChanged += (_, _) =>
+        {
+            if (!_renderingView && (_statusFilter.SelectedItem as ComboBoxItem)?.Tag is string v && v != BoardFilter.Status(_host.Settings))
+                SaveBoardFilters(x => x.BoardStatus = v);
+        };
+        _typeFilter.SelectionChanged += (_, _) =>
+        {
+            if (_renderingView || (_typeFilter.SelectedItem as ComboBoxItem)?.Tag is not string v) return;
+            var type = v.Length == 0 ? null : v;
+            if (type != _host.Settings.BoardType) SaveBoardFilters(x => x.BoardType = type);
+        };
         _refresh.Click += async (_, _) =>
         {
             _refresh.IsEnabled = false;
-            try { await App.RefreshNowAsync(); }
+            try
+            {
+                await App.RefreshNowAsync();
+                if (BoardFilter.NeedsSearch(_host.Settings)) await SearchBoardAsync(keepOld: true);
+            }
             finally { _refresh.IsEnabled = true; Render(); }
         };
         _filter.SelectionChanged += (_, _) => RenderFeed();
@@ -281,7 +391,20 @@ public sealed class MainWindow : Window
         header.Children.Add(statusBox);
         header.Children.Add(buttons);
 
-        var left = _boardScroll = new ScrollViewer { Content = _members, Padding = new Thickness(24, 8, 12, 24) };
+        var boardHeader = new Grid { ColumnSpacing = 8 };
+        boardHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        boardHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var boardTitle = Text("Team", "SubtitleTextBlockStyle");
+        boardTitle.VerticalAlignment = VerticalAlignment.Center;
+        boardHeader.Children.Add(boardTitle);
+        var filters = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _typeFilter, _statusFilter, _view } };
+        Grid.SetColumn(filters, 1);
+        boardHeader.Children.Add(filters);
+        var left = _boardScroll = new ScrollViewer
+        {
+            Content = new StackPanel { Spacing = 16, Children = { boardHeader, _members } },
+            Padding = new Thickness(24, 8, 12, 24),
+        };
 
 
         var feedHeader = new Grid { ColumnSpacing = 8 };
@@ -316,6 +439,7 @@ public sealed class MainWindow : Window
     private void Render()
     {
         RenderStatus();
+        RenderViewFilter();
         RenderBoard();
         RenderFilter();
         RenderFeed();
@@ -474,12 +598,38 @@ public sealed class MainWindow : Window
         _taskViews.Clear();
         _flashLayers.Clear();
         var s = _host.Settings;
-        if (s.Team.Count == 0)
+        if (!s.BoardMineOnly && s.Team.Count == 0)
         {
+            RenderTypeFilter([]);
             _members.Children.Add(Card(Text("No team yet. Open Settings → Team → Load team from Jira.")));
             return;
         }
-        foreach (var row in BoardView.Build(_host.State.LoadBoard(), s, DateTimeOffset.UtcNow))
+        IReadOnlyList<Crew.Core.Jira.JiraIssue>? all;
+        if (BoardFilter.NeedsSearch(s))
+        {
+            if (_foundJql != BoardFilter.Jql(s)) _ = SearchBoardAsync(keepOld: false); // filters changed: clears _found first
+            all = _found;
+        }
+        else all = _host.State.LoadBoard();
+        RenderTypeFilter(all ?? []);
+        if (all is null)
+        {
+            _members.Children.Add(Card(SkeletonLines(4)));
+            return;
+        }
+        if (_foundError is not null && BoardFilter.NeedsSearch(s))
+            _members.Children.Add(Text(_foundError, "CaptionTextBlockStyle", "SystemFillColorCriticalBrush"));
+        var issues = BoardFilter.ByType(all, s.BoardType);
+        if (s.BoardMineOnly)
+        {
+            RenderMine(issues);
+            return;
+        }
+        var working = BoardFilter.Status(s) == BoardFilter.Working;
+        var rows = BoardView.Build(issues, s, DateTimeOffset.UtcNow);
+        if (s.BoardMember is { } only && rows.Any(r => r.Member.AccountId == only))
+            rows = rows.Where(r => r.Member.AccountId == only).ToList();
+        foreach (var row in rows)
         {
             var panel = new StackPanel { Spacing = 6 };
             var head = new Grid();
@@ -489,7 +639,9 @@ public sealed class MainWindow : Window
             name.VerticalAlignment = VerticalAlignment.Center;
             head.Children.Add(name);
             panel.Children.Add(head);
-            if (row.Tasks.Count == 0)
+            if (row.Tasks.Count == 0 && !working)
+                panel.Children.Add(Text("No issues match the filters", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+            else if (row.Tasks.Count == 0)
             {
                 panel.Children.Add(Text("Nothing in progress", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
                 var first = row.Member.DisplayName.Split(' ', '.', '_')[0];
@@ -520,6 +672,26 @@ public sealed class MainWindow : Window
         CarryFlash();
     }
 
+    /// <summary>The "Assigned to me" board: one card of your issues that match the filters.</summary>
+    private void RenderMine(IReadOnlyList<Crew.Core.Jira.JiraIssue> issues)
+    {
+        var panel = new StackPanel { Spacing = 6 };
+        var head = new Grid();
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.Children.Add(Text("Assigned to me", "BodyStrongTextBlockStyle"));
+        var count = Text(issues.Count.ToString(), "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
+        count.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(count, 1);
+        head.Children.Add(count);
+        panel.Children.Add(head);
+        if (issues.Count == 0)
+            panel.Children.Add(Text("No issues match the filters", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+        foreach (var t in BoardView.Rows(issues, _host.Settings, DateTimeOffset.UtcNow)) panel.Children.Add(TaskView(t));
+        _members.Children.Add(Card(panel));
+        CarryFlash();
+    }
+
     private UIElement TaskView(TaskRow t)
     {
         var line1 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -530,6 +702,7 @@ public sealed class MainWindow : Window
         line1.Children.Add(new TextBlock { Text = t.Summary, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 460 });
 
         var meta = new List<string> { t.Status, BoardView.FormatDuration(t.InStatus) + " in status" };
+        if (t.Type is { } type) meta.Insert(0, type);
         if (t.SubtasksTotal > 0) meta.Add($"subtasks {t.SubtasksDone}/{t.SubtasksTotal}");
         var line2 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         line2.Children.Add(Text(string.Join(" · ", meta), "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"));
@@ -596,6 +769,12 @@ public sealed class MainWindow : Window
     private void RenderFeed()
     {
         _feed.Children.Clear();
+        _feedRows.Clear();
+        if (!_feedMenuHooked)
+        {
+            _feedMenuHooked = true;
+            _feed.RightTapped += (_, e) => { ColumnMenu().ShowAt(_feed, e.GetPosition(_feed)); e.Handled = true; };
+        }
         var who = (_filter.SelectedItem as ComboBoxItem)?.Tag as string ?? Everyone;
         var now = DateTimeOffset.UtcNow;
         var events = _host.State.RecentEvents(StateStore.FeedLimit)
@@ -606,33 +785,222 @@ public sealed class MainWindow : Window
             _feed.Children.Add(Text("No activity yet.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
             return;
         }
+        var cols = _host.Settings.EffectiveFeedColumns().Where(c => c.Visible).ToList();
+        _feed.Children.Add(HeaderRow(cols));
         foreach (var e in events)
         {
-            var (title, body) = EventText.For(e);
-            var item = new StackPanel { Spacing = 2, Padding = new Thickness(0, 6, 0, 6) };
-            var top = new Grid();
-            top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            top.Children.Add(Text(title, "BodyStrongTextBlockStyle"));
-            var ago = Text(BoardView.Ago(e.At, now), "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
-            Grid.SetColumn(ago, 1);
-            top.Children.Add(ago);
-            item.Children.Add(top);
-            item.Children.Add(Text(e.ByMe ? body + " · you" : body, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"));
-            if (e.Kind != EventKind.Notice)
+            if (e.Kind == EventKind.Notice)
             {
-                var url = _host.Settings.IssueUrl(e.IssueKey);
-                _feed.Children.Add(new HyperlinkButton
+                var notice = FeedRow(cols);
+                var first = 0;
+                if (cols[0].Id == "When")
                 {
-                    NavigateUri = new Uri(url),
-                    Padding = new Thickness(6, 0, 6, 0),
-                    HorizontalAlignment = HorizontalAlignment.Stretch,
-                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                    Foreground = Brush("TextFillColorPrimaryBrush"),
-                    Content = item,
-                });
+                    notice.Children.Add(Cell(BoardView.Ago(e.At, now), "TextFillColorTertiaryBrush"));
+                    first = 1;
+                }
+                var text = Cell(e.Summary, "TextFillColorSecondaryBrush");
+                Grid.SetColumn(text, first);
+                Grid.SetColumnSpan(text, cols.Count + 1 - first);
+                notice.Children.Add(text);
+                _feed.Children.Add(notice);
+                continue;
             }
-            else _feed.Children.Add(item);
+            var row = FeedRow(cols);
+            for (var i = 0; i < cols.Count; i++)
+            {
+                var cell = EventCell(cols[i].Id, e, now);
+                Grid.SetColumn(cell, i);
+                row.Children.Add(cell);
+            }
+            var key = e.IssueKey;
+            var link = new HyperlinkButton
+            {
+                Padding = new Thickness(0),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Foreground = Brush("TextFillColorPrimaryBrush"),
+                Content = row,
+            };
+            link.Click += (_, _) => OpenIssueTab(key);
+            _feed.Children.Add(link);
         }
+    }
+
+    private static readonly Dictionary<string, string> ColumnTitles = new()
+    {
+        ["When"] = "When", ["Issue"] = "Issue", ["Person"] = "Person",
+        ["Change"] = "Change", ["By"] = "By", ["Summary"] = "Summary",
+    };
+
+    private static TextBlock EventCell(string column, CrewEvent e, DateTimeOffset now)
+    {
+        var (person, change, by) = Columns(e);
+        return column switch
+        {
+            "When" => Cell(BoardView.Ago(e.At, now), "TextFillColorTertiaryBrush"),
+            "Issue" => Cell(IssueNumber(e.IssueKey), weight: FontWeights.SemiBold),
+            "Person" => Cell(person),
+            "Change" => Cell(change),
+            "By" => Cell(e.ByMe ? "you" : by, "TextFillColorSecondaryBrush"),
+            "Summary" => Cell(e.Summary, "TextFillColorSecondaryBrush"),
+            _ => Cell(""),
+        };
+    }
+
+    /// <summary>Who the event is about, what changed, and who did it.</summary>
+    private static (string Person, string Change, string By) Columns(CrewEvent e)
+    {
+        var member = e.Member.DisplayName;
+        var actor = e.Actor?.DisplayName ?? "Jira";
+        return e.Kind switch
+        {
+            EventKind.Started => (member, "Started", member),
+            EventKind.StatusChanged => (member, $"{e.From} → {e.To}", actor),
+            EventKind.Assigned => (member, "Assigned", actor),
+            EventKind.Unassigned => (member, "Unassigned", actor),
+            EventKind.Commented => (member, "Commented: “" + e.To + "”", actor),
+            EventKind.Replied => (member, "Replied: “" + e.To + "”", actor),
+            _ => (member, "", actor),
+        };
+    }
+
+    /// <summary>"INSTRUCT-1065" becomes "1065".</summary>
+    private static string IssueNumber(string key) => key[(key.LastIndexOf('-') + 1)..];
+
+    // Every row of the table (header included), so a column drag resizes them all at once.
+    private readonly List<Grid> _feedRows = [];
+    private bool _feedMenuHooked;
+    private const double MinColumnWidth = 28;
+    private const double CellGap = 10; // space between a cell's text and the next column
+
+    /// <summary>A row with one fixed-width column per visible table column, then a filler.</summary>
+    private Grid FeedRow(List<FeedColumn> cols)
+    {
+        var g = new Grid { Padding = new Thickness(6, 5, 6, 5) };
+        foreach (var c in cols) g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(c.Width) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _feedRows.Add(g);
+        return g;
+    }
+
+    /// <summary>Column titles with a drag handle on each right edge.</summary>
+    private Grid HeaderRow(List<FeedColumn> cols)
+    {
+        var row = FeedRow(cols);
+        for (var i = 0; i < cols.Count; i++)
+        {
+            var title = Header(ColumnTitles[cols[i].Id]);
+            title.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(title, i);
+            row.Children.Add(title);
+
+            var grip = new ResizeGrip();
+            Grid.SetColumn(grip, i);
+            row.Children.Add(grip);
+            var index = i;
+            double startX = 0, startWidth = 0;
+            var dragging = false;
+            grip.PointerPressed += (_, e) =>
+            {
+                if (!e.GetCurrentPoint(grip).Properties.IsLeftButtonPressed) return;
+                dragging = grip.CapturePointer(e.Pointer);
+                startX = e.GetCurrentPoint(_feed).Position.X;
+                startWidth = row.ColumnDefinitions[index].Width.Value;
+                e.Handled = true;
+            };
+            grip.PointerMoved += (_, e) =>
+            {
+                if (!dragging) return;
+                var w = Math.Max(MinColumnWidth, Math.Round(startWidth + e.GetCurrentPoint(_feed).Position.X - startX));
+                foreach (var r in _feedRows)
+                    if (r.ColumnDefinitions.Count > index) r.ColumnDefinitions[index].Width = new GridLength(w);
+                e.Handled = true;
+            };
+            grip.PointerReleased += (_, e) =>
+            {
+                if (!dragging) return;
+                dragging = false;
+                grip.ReleasePointerCapture(e.Pointer);
+                var id = cols[index].Id;
+                var width = row.ColumnDefinitions[index].Width.Value;
+                SaveColumns(list => list.Select(c => c.Id == id ? c with { Width = width } : c).ToList());
+                e.Handled = true;
+            };
+            grip.PointerCaptureLost += (_, _) => dragging = false;
+        }
+        return row;
+    }
+
+    /// <summary>A checkmark per column, like Task Manager. The last visible column can't be turned off.</summary>
+    private MenuFlyout ColumnMenu()
+    {
+        var menu = new MenuFlyout();
+        var cols = _host.Settings.EffectiveFeedColumns();
+        var visible = cols.Count(c => c.Visible);
+        foreach (var c in cols)
+        {
+            var item = new ToggleMenuFlyoutItem
+            {
+                Text = ColumnTitles[c.Id],
+                IsChecked = c.Visible,
+                IsEnabled = !(c.Visible && visible == 1),
+            };
+            var id = c.Id;
+            item.Click += (_, _) =>
+            {
+                SaveColumns(list => list.Select(x => x.Id == id ? x with { Visible = !x.Visible } : x).ToList());
+                RenderFeed();
+            };
+            menu.Items.Add(item);
+        }
+        menu.Items.Add(new MenuFlyoutSeparator());
+        var reset = new MenuFlyoutItem { Text = "Reset columns" };
+        reset.Click += (_, _) => { SaveColumns(_ => CrewSettings.DefaultFeedColumns()); RenderFeed(); };
+        menu.Items.Add(reset);
+        return menu;
+    }
+
+    /// <summary>Changes the column layout and saves it to the settings file straight away.</summary>
+    private void SaveColumns(Func<List<FeedColumn>, List<FeedColumn>> change)
+    {
+        var cols = change(_host.Settings.EffectiveFeedColumns());
+        _host.Settings.FeedColumns = cols;
+        var s = _host.SettingsStore.Load();
+        s.FeedColumns = cols;
+        _host.SettingsStore.Save(s);
+    }
+
+    private static TextBlock Cell(string text, string? brush = null, Windows.UI.Text.FontWeight? weight = null)
+    {
+        var t = Text(text, "CaptionTextBlockStyle", brush);
+        t.TextWrapping = TextWrapping.NoWrap;
+        t.TextTrimming = TextTrimming.CharacterEllipsis;
+        t.Margin = new Thickness(0, 0, CellGap, 0);
+        if (weight is { } w) t.FontWeight = w;
+        return t;
+    }
+
+    private static TextBlock Header(string text) => new()
+    {
+        Text = text.ToUpperInvariant(),
+        FontSize = 10,
+        FontWeight = FontWeights.SemiBold,
+        CharacterSpacing = 80,
+        Foreground = Brush("TextFillColorTertiaryBrush"),
+        TextTrimming = TextTrimming.Clip,
+        Margin = new Thickness(0, 0, CellGap, 0),
+    };
+}
+
+/// <summary>The drag handle on a header cell's right edge: invisible, shown only by the resize cursor.</summary>
+internal sealed class ResizeGrip : Grid
+{
+    public ResizeGrip()
+    {
+        Width = 9;
+        Margin = new Thickness(0, -3, -4, -3);
+        HorizontalAlignment = HorizontalAlignment.Right;
+        Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        ProtectedCursor = Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.SizeWestEast);
     }
 }

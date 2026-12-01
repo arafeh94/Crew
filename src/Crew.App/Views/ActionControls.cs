@@ -5,6 +5,7 @@ using Crew.Core.Settings;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Windows.ApplicationModel.DataTransfer;
 using static Crew.App.Views.WindowHelpers;
 
 namespace Crew.App.Views;
@@ -89,6 +90,9 @@ public static class ActionControls
 
         // Footer: something on the left (chips / note), busy + button on the right.
         UIElement? footerLeft;
+        Button? aiButton = null; // comment cards only, just before Send
+        Button? attachButton = null; // comment cards only, before the AI button
+        Action<IReadOnlyList<UploadFile>>? addImages = null; // comment cards: images dropped on the card
 
         switch (a.Type)
         {
@@ -96,7 +100,7 @@ public static class ActionControls
             {
                 var text = new TextBox
                 {
-                    Text = a.Comment ?? "",
+                    Text = Handles.Tag(a.Comment ?? "", host.Settings.Team), // AI writes "@Full Name"; make it a real tag
                     PlaceholderText = "Write a comment. Type @name to tag someone.",
                     AcceptsReturn = true,
                     TextWrapping = TextWrapping.Wrap,
@@ -122,12 +126,117 @@ public static class ActionControls
                 }
                 text.TextChanged += (_, _) => UpdateTags();
                 UpdateTags();
+                // Attached images: listed under the box as clickable names (open in the image viewer) with an ×.
+                var images = new List<UploadFile>();
+                var attached = new StackPanel { Spacing = 2, Visibility = Visibility.Collapsed };
+                void RenderImages()
+                {
+                    attached.Children.Clear();
+                    attached.Visibility = images.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+                    foreach (var img in images)
+                    {
+                        var open = new HyperlinkButton
+                        {
+                            Padding = new Thickness(0),
+                            Content = new StackPanel
+                            {
+                                Orientation = Orientation.Horizontal,
+                                Spacing = 6,
+                                Children =
+                                {
+                                    new FontIcon { Glyph = "", FontSize = 12 },
+                                    new TextBlock { Text = img.FileName, FontSize = 12 },
+                                },
+                            },
+                        };
+                        open.Click += async (_, _) =>
+                        {
+                            try { await Images.OpenAsync(img.FileName, img.Data); }
+                            catch (Exception ex) { ShowError("Couldn't open the image: " + ex.Message); }
+                        };
+                        var remove = IconButton("", "Remove " + img.FileName);
+                        remove.Width = remove.Height = 24;
+                        ((FontIcon)remove.Content).FontSize = 10;
+                        remove.Click += (_, _) => { images.Remove(img); RenderImages(); };
+                        attached.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { open, remove } });
+                    }
+                }
+                addImages = files =>
+                {
+                    images.AddRange(files);
+                    RenderImages();
+                };
+
+                // Every paste is read here (the decision needs the clipboard's text, which is async): screenshots,
+                // image files and image paths attach; anything else is inserted as text at the caret.
+                text.Paste += async (_, e) =>
+                {
+                    e.Handled = true;
+                    try
+                    {
+                        var (pasted, plain) = await Images.ReadPasteAsync(Clipboard.GetContent());
+                        if (pasted.Count > 0) { addImages(pasted); return; }
+                        if (string.IsNullOrEmpty(plain)) return;
+                        var at = text.SelectionStart;
+                        text.SelectedText = plain;
+                        text.SelectionStart = at + plain.Length;
+                        text.SelectionLength = 0;
+                    }
+                    catch (Exception ex) { ShowError("Couldn't paste: " + ex.Message); }
+                };
+
+                attachButton = IconButton("", "Attach images");
+                attachButton.Click += async (_, _) =>
+                {
+                    var picker = new Windows.Storage.Pickers.FileOpenPicker();
+                    WinRT.Interop.InitializeWithWindow.Initialize(picker, App.MainHwnd);
+                    foreach (var ext in Images.Extensions) picker.FileTypeFilter.Add(ext);
+                    try
+                    {
+                        var files = await picker.PickMultipleFilesAsync();
+                        if (files.Count > 0) addImages(await Images.FromItemsAsync(files));
+                    }
+                    catch (Exception ex) { ShowError("Couldn't attach: " + ex.Message); }
+                };
+
                 button.Click += async (_, _) => await Run(async () =>
                 {
-                    var posted = await host.PostCommentAsync(issueKey, text.Text, CancellationToken.None);
-                    return $"Comment posted on {posted.IssueKey}.";
+                    var posted = await host.PostCommentAsync(issueKey, text.Text, CancellationToken.None, images.ToList());
+                    var n = images.Count;
+                    images.Clear();
+                    RenderImages();
+                    return n == 0 ? $"Comment posted on {posted.IssueKey}." : $"Comment with {n} image{(n == 1 ? "" : "s")} posted on {posted.IssueKey}.";
                 });
                 body.Children.Add(text);
+                body.Children.Add(attached);
+                // AI: write a comment from the issue's context, or improve what's typed, and put it in the box.
+                aiButton = IconButton("", "Write with AI");
+                aiButton.Click += async (_, _) =>
+                {
+                    aiButton.IsEnabled = false;
+                    text.IsEnabled = false;
+                    var icon = aiButton.Content;
+                    aiButton.Content = Bone(16, 16, 8); // skeleton while the AI writes
+                    ShowError("");
+                    try
+                    {
+                        var r = await host.WriteCommentAsync(issueKey, text.Text, CancellationToken.None);
+                        if (r.Text is { } written)
+                        {
+                            var tagged = Handles.Tag(written, host.Settings.Team);
+                            text.Text = tagged;
+                            text.SelectionStart = tagged.Length;
+                        }
+                        else ShowError("AI couldn't write a comment: " + r.Error);
+                    }
+                    catch (Exception ex) { ShowError("AI couldn't write a comment: " + ex.Message); }
+                    finally
+                    {
+                        aiButton.Content = icon;
+                        aiButton.IsEnabled = true;
+                        text.IsEnabled = true;
+                    }
+                };
                 footerLeft = chips;
                 break;
             }
@@ -257,18 +366,131 @@ public static class ActionControls
         Grid.SetColumn(button, 2);
         footer.Children.Add(busy);
         footer.Children.Add(button);
+        if (aiButton is not null || attachButton is not null)
+        {
+            // Same slot as busy (an empty placeholder), so the tools sit right before Send: attach, then AI.
+            var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+            if (attachButton is not null) tools.Children.Add(attachButton);
+            if (aiButton is not null) tools.Children.Add(aiButton);
+            Grid.SetColumn(tools, 1);
+            footer.Children.Add(tools);
+        }
         body.Children.Add(footer);
         body.Children.Add(status);
 
+        var card = CardShell(body);
+        if (addImages is { } add) AcceptImageDrops(card, add, ShowError);
+        return card;
+    }
+
+    private static Border CardShell(UIElement body) => new()
+    {
+        Background = Brush("CrewPageBackground"),
+        BorderBrush = Brush("CrewDivider"),
+        BorderThickness = new Thickness(1),
+        CornerRadius = new CornerRadius(8),
+        Padding = new Thickness(14, 12, 14, 12),
+        Child = body,
+    };
+
+    /// <summary>The green "✓ Replied" / "✓ Moved to Done · 2h ago" status of an action already taken.</summary>
+    public static Border TakenPill(Crew.Core.State.ActionTaken t)
+    {
+        var ago = Crew.Core.Board.BoardView.Ago(t.At, DateTimeOffset.UtcNow);
+        var text = t.Kind switch
+        {
+            "comment" => "✓ Replied · ",
+            "assigned" when t.Target.StartsWith("PERSON:") => $"✓ Assigned {t.Note} · ",
+            "assigned" => $"✓ Assigned to {t.Note} · ",
+            "moved" => $"✓ Moved to {t.Note} · ",
+            "unassigned" => "✓ Unassigned · ",
+            _ => "✓ Done · ",
+        } + ago;
+        var hex = Theme.Current.Success;
         return new Border
         {
-            Background = Brush("CrewPageBackground"),
-            BorderBrush = Brush("CrewDivider"),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(14, 12, 14, 12),
-            Child = body,
+            Background = Theme.Soft(hex),
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(7, 1, 7, 2),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeights.SemiBold, CharacterSpacing = 40, Foreground = Theme.B(hex) },
         };
+    }
+
+    /// <summary>
+    /// The action taken on the issue (since <paramref name="since"/>) that carries out this suggestion, if any:
+    /// a comment for a comment, a move to the same status, an assign to the same person, an unassign.
+    /// </summary>
+    public static Crew.Core.State.ActionTaken? TakenFor(ActionSpec a, IReadOnlyList<Crew.Core.State.ActionTaken> taken, IReadOnlyList<Transition>? transitions = null) =>
+        taken.FirstOrDefault(t => a.Type switch
+        {
+            SupportedActions.Comment => t.Kind == "comment",
+            SupportedActions.Transition => t.Kind == "moved" && a.Transition is { } name
+                && (t.Note.Equals(name, StringComparison.OrdinalIgnoreCase)
+                    || transitions?.FirstOrDefault(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase))?.ToStatus.Equals(t.Note, StringComparison.OrdinalIgnoreCase) == true),
+            SupportedActions.Assign => t.Kind == "assigned" && a.Assignee is { } m && t.Note == m.DisplayName,
+            SupportedActions.Unassign => t.Kind == "unassigned",
+            _ => false,
+        });
+
+    /// <summary>A suggestion already carried out: its title with the green status, the reason, and what was posted. No controls.</summary>
+    public static UIElement BuildTaken(ActionSpec a, Crew.Core.State.ActionTaken t)
+    {
+        var (glyph, _, _) = Look(a.Type);
+        var header = new Grid { ColumnSpacing = 10 };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var icon = new FontIcon { Glyph = glyph, FontSize = 14, Foreground = Brush("TextFillColorTertiaryBrush"), VerticalAlignment = VerticalAlignment.Center };
+        var title = Highlighted(a.Label, "BodyStrongTextBlockStyle", "TextFillColorSecondaryBrush");
+        title.VerticalAlignment = VerticalAlignment.Center;
+        var pill = TakenPill(t);
+        Grid.SetColumn(title, 1);
+        Grid.SetColumn(pill, 2);
+        header.Children.Add(icon);
+        header.Children.Add(title);
+        header.Children.Add(pill);
+        var body = new StackPanel { Spacing = 8, Children = { header } };
+        if (t.Kind == "comment" && t.Note.Length > 0)
+        {
+            var quote = Text($"“{t.Note}”", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
+            quote.FontStyle = Windows.UI.Text.FontStyle.Italic;
+            quote.MaxLines = 3;
+            quote.TextTrimming = TextTrimming.CharacterEllipsis;
+            quote.Margin = new Thickness(24, 0, 0, 0);
+            body.Children.Add(quote);
+        }
+        return CardShell(body);
+    }
+
+    /// <summary>
+    /// Image files dragged onto the card are attached. Registered with handledEventsToo: the comment box
+    /// handles drags itself (for text) and would otherwise swallow file drops.
+    /// </summary>
+    internal static void AcceptImageDrops(Border card, Action<IReadOnlyList<UploadFile>> add, Action<string> showError)
+    {
+        card.AllowDrop = true;
+        card.AddHandler(UIElement.DragOverEvent, new DragEventHandler((_, e) =>
+        {
+            if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+            e.AcceptedOperation = DataPackageOperation.Copy;
+            e.DragUIOverride.Caption = "Attach";
+            e.Handled = true;
+        }), handledEventsToo: true);
+        card.AddHandler(UIElement.DropEvent, new DragEventHandler(async (_, e) =>
+        {
+            if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+            e.Handled = true;
+            var deferral = e.GetDeferral();
+            try
+            {
+                var files = await Images.FromItemsAsync(await e.DataView.GetStorageItemsAsync());
+                if (files.Count == 0) showError("Only images can be attached (png, jpg, gif, bmp, webp).");
+                else add(files);
+            }
+            catch (Exception ex) { showError("Couldn't attach: " + ex.Message); }
+            finally { deferral.Complete(); }
+        }), handledEventsToo: true);
     }
 
     /// <summary>Icon, type tag and the one-word button for each supported action.</summary>

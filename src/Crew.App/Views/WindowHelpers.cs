@@ -149,6 +149,10 @@ internal static partial class WindowHelpers
             CornerRadius = new CornerRadius(0),
             BorderThickness = new Thickness(0),
             VerticalAlignment = VerticalAlignment.Top,
+            // Like the system caption buttons: never a tab stop, so opening the window doesn't
+            // land keyboard focus here and draw a focus box around it.
+            IsTabStop = false,
+            UseSystemFocusVisuals = false,
         };
         var clear = new SolidColorBrush(Colors.Transparent);
         Paint(b, clear, Hex(p.Card), Hex(p.Card), Hex(p.Text2), Hex(p.Text1), clear, clear);

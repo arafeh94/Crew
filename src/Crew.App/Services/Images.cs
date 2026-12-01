@@ -1,0 +1,120 @@
+using Crew.Core.Jira;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Graphics.Imaging;
+using Windows.Storage;
+using Windows.Storage.Streams;
+
+namespace Crew.App.Services;
+
+/// <summary>Images for comments: reading them from the clipboard, drops and files, and opening them in the OS viewer.</summary>
+public static class Images
+{
+    private static readonly Dictionary<string, string> Types = new(StringComparer.OrdinalIgnoreCase)
+    {
+        [".png"] = "image/png",
+        [".jpg"] = "image/jpeg",
+        [".jpeg"] = "image/jpeg",
+        [".gif"] = "image/gif",
+        [".bmp"] = "image/bmp",
+        [".webp"] = "image/webp",
+    };
+
+    public static IEnumerable<string> Extensions => Types.Keys;
+
+    public static bool IsImage(string fileName) => Types.ContainsKey(Path.GetExtension(fileName));
+
+    /// <summary>
+    /// What a paste should do: attach images, or insert text. Images win when the clipboard holds image files,
+    /// a bitmap with no text (a screenshot), or text that is just the path of an image file (clipboard managers
+    /// such as ClipVault or Win+V history put the saved image's path there). Otherwise the text is pasted
+    /// (Word, for example, adds a picture of copied text).
+    /// </summary>
+    public static async Task<(IReadOnlyList<UploadFile> Images, string? Text)> ReadPasteAsync(DataPackageView view)
+    {
+        var text = view.Contains(StandardDataFormats.Text) ? await view.GetTextAsync() : null;
+        if (text is not null && ImagePath(text) is { } path)
+            return ([await FromItemsAsync([await StorageFile.GetFileFromPathAsync(path)]) is { Count: > 0 } f ? f[0] : throw new IOException("Couldn't read " + path)], null);
+        if (view.Contains(StandardDataFormats.StorageItems))
+        {
+            var files = await FromItemsAsync(await view.GetStorageItemsAsync());
+            if (files.Count > 0) return (files, null);
+        }
+        if (view.Contains(StandardDataFormats.Bitmap) && string.IsNullOrWhiteSpace(text))
+            return ([new UploadFile($"screenshot-{DateTime.Now:HHmmss}.png", await ToPngAsync(await view.GetBitmapAsync()), "image/png")], null);
+        return ([], text);
+    }
+
+    /// <summary>The text as an existing image file's path ("C:\…\x.png", quotes allowed), or null.</summary>
+    private static string? ImagePath(string text)
+    {
+        var t = text.Trim().Trim('"');
+        if (t.Length == 0 || t.Contains('\n') || !Path.IsPathRooted(t) || !IsImage(t)) return null;
+        try { return File.Exists(t) ? t : null; }
+        catch (Exception) { return null; }
+    }
+
+    public static async Task<IReadOnlyList<UploadFile>> FromItemsAsync(IEnumerable<IStorageItem> items)
+    {
+        var result = new List<UploadFile>();
+        foreach (var f in items.OfType<StorageFile>().Where(f => IsImage(f.Name)))
+            result.Add(new UploadFile(f.Name, await ReadAsync(f), Types[Path.GetExtension(f.Name)]));
+        return result;
+    }
+
+    private static async Task<byte[]> ReadAsync(StorageFile f)
+    {
+        var buffer = await FileIO.ReadBufferAsync(f);
+        var bytes = new byte[buffer.Length];
+        using var reader = DataReader.FromBuffer(buffer);
+        reader.ReadBytes(bytes);
+        return bytes;
+    }
+
+    /// <summary>Clipboard bitmaps come in various formats (often BMP/DIB); Jira gets PNG.</summary>
+    private static async Task<byte[]> ToPngAsync(RandomAccessStreamReference reference)
+    {
+        using var source = await reference.OpenReadAsync();
+        var decoder = await BitmapDecoder.CreateAsync(source);
+        using var bitmap = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied);
+        using var output = new InMemoryRandomAccessStream();
+        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, output);
+        encoder.SetSoftwareBitmap(bitmap);
+        await encoder.FlushAsync();
+        var bytes = new byte[output.Size];
+        using var reader = new DataReader(output.GetInputStreamAt(0));
+        await reader.LoadAsync((uint)output.Size);
+        reader.ReadBytes(bytes);
+        return bytes;
+    }
+
+    /// <summary>Writes the image to Crew's temp folder and opens it with the default image viewer.</summary>
+    public static async Task OpenAsync(string fileName, byte[] data)
+    {
+        var dir = Path.Combine(TempRoot(), Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, Path.GetFileName(fileName));
+        await File.WriteAllBytesAsync(path, data);
+        var file = await StorageFile.GetFileFromPathAsync(path);
+        await Windows.System.Launcher.LaunchFileAsync(file);
+    }
+
+    /// <summary>Downloads a Jira attachment (once per run) and opens it.</summary>
+    public static async Task OpenAttachmentAsync(JiraAttachment a)
+    {
+        var dir = Path.Combine(TempRoot(), "jira-" + a.Id);
+        var path = Path.Combine(dir, Path.GetFileName(a.FileName));
+        if (!File.Exists(path))
+        {
+            var data = await AppHost.Instance.Jira.DownloadAttachmentAsync(a.Id, CancellationToken.None);
+            Directory.CreateDirectory(dir);
+            await File.WriteAllBytesAsync(path, data);
+        }
+        await Windows.System.Launcher.LaunchFileAsync(await StorageFile.GetFileFromPathAsync(path));
+    }
+
+    private static string TempRoot()
+    {
+        try { return Path.Combine(ApplicationData.Current.TemporaryFolder.Path, "images"); }
+        catch (InvalidOperationException) { return Path.Combine(Path.GetTempPath(), "Crew", "images"); } // unpackaged
+    }
+}

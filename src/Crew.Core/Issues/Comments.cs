@@ -9,22 +9,66 @@ public partial class CommentService(IJiraClient jira)
 {
     public const int MaxLength = 5000;
 
-    public async Task<PostedComment> PostAsync(string issueKey, string text, IReadOnlyList<TeamMember> team, CancellationToken ct)
+    public const long MaxImageBytes = 25 * 1024 * 1024;
+
+    /// <summary>
+    /// Posts the comment. With images: uploads them to the issue, then posts the comment in wiki markup so
+    /// the images show inside it (Jira's ADF can't reference an uploaded file reliably).
+    /// </summary>
+    public async Task<PostedComment> PostAsync(string issueKey, string text, IReadOnlyList<TeamMember> team, CancellationToken ct,
+        IReadOnlyList<UploadFile>? images = null)
     {
         text = Ai.Highlights.Strip(text).Trim(); // highlight markers are for Crew's UI, never for Jira
-        if (text.Length == 0) throw new JiraException(400, "The comment is empty.");
+        images ??= [];
+        if (text.Length == 0 && images.Count == 0) throw new JiraException(400, "The comment is empty.");
         if (text.Length > MaxLength) throw new JiraException(400, $"The comment is longer than {MaxLength} characters.");
         if (!IssueKey().IsMatch(issueKey)) throw new JiraException(400, $"\"{issueKey}\" is not an issue key.");
-        return await jira.AddCommentAsync(issueKey.ToUpperInvariant(), Body(text, team), ct);
+        if (images.FirstOrDefault(i => i.Data.LongLength > MaxImageBytes) is { } big)
+            throw new JiraException(400, $"{big.FileName} is larger than {MaxImageBytes / 1024 / 1024} MB.");
+        var key = issueKey.ToUpperInvariant();
+        if (images.Count == 0) return await jira.AddCommentAsync(key, Body(text, team), ct);
+
+        var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
+        var named = images.Select((f, i) => f with { FileName = UploadName(f.FileName, stamp, i) }).ToList();
+        var uploaded = await jira.AddAttachmentsAsync(key, named, ct);
+        var names = uploaded.Count == named.Count ? uploaded.Select(a => a.FileName).ToList() : named.Select(f => f.FileName).ToList();
+        return await jira.AddWikiCommentAsync(key, WikiBody(text, team, names), ct);
     }
+
+    /// <summary>A unique, markup-safe name: "my shot.png" → "my-shot-20261201-091500.png" (so !name! finds this upload).</summary>
+    public static string UploadName(string original, string stamp, int index)
+    {
+        var ext = System.IO.Path.GetExtension(original);
+        var stem = SafeName().Replace(System.IO.Path.GetFileNameWithoutExtension(original), "-").Trim('-');
+        if (stem.Length == 0) stem = "image";
+        if (stem.Length > 60) stem = stem[..60];
+        return $"{stem}-{stamp}{(index > 0 ? "-" + (index + 1) : "")}{(ext.Length > 0 ? ext.ToLowerInvariant() : ".png")}";
+    }
+
+    /// <summary>
+    /// The comment in Jira wiki markup (see <see cref="Markup"/>): formatting becomes wiki formatting, team @names
+    /// become [~accountid:…] mentions, other wiki characters are escaped, and each image is shown with !name|thumbnail!.
+    /// </summary>
+    public static string WikiBody(string text, IReadOnlyList<TeamMember> team, IReadOnlyList<string> imageNames)
+    {
+        var sb = new System.Text.StringBuilder(Markup.ToWiki(text, word => Resolve(word, team)));
+        foreach (var name in imageNames)
+        {
+            if (sb.Length > 0) sb.Append("\n\n");
+            sb.Append('!').Append(name).Append("|thumbnail!");
+        }
+        return sb.ToString();
+    }
+
+    private static Adf.Mention? Resolve(string word, IReadOnlyList<TeamMember> team) =>
+        Handles.Resolve(word, team).Member is { } m ? new Adf.Mention(m.AccountId, m.DisplayName) : null;
+
+    [GeneratedRegex(@"[^A-Za-z0-9._-]+")]
+    private static partial Regex SafeName();
 
     /// <summary>The ADF body; exposed for tests.</summary>
     public static object Body(string text, IReadOnlyList<TeamMember> team) =>
-        Adf.FromTextWithMentions(text, word =>
-        {
-            var (m, _) = Handles.Resolve(word, team);
-            return m is null ? null : new Adf.Mention(m.AccountId, m.DisplayName);
-        });
+        Markup.ToAdf(text, word => Resolve(word, team));
 
     /// <summary>Team members a comment would mention (for the confirm box).</summary>
     public static IReadOnlyList<TeamMember> Mentioned(string text, IReadOnlyList<TeamMember> team) =>

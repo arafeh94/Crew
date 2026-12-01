@@ -4,23 +4,27 @@ using Crew.Core.Settings;
 
 namespace Crew.Core.Board;
 
-public record TaskRow(string Key, string Summary, string Status, string? Priority, TimeSpan InStatus, int SubtasksTotal, int SubtasksDone, bool Stale, string Url);
+public record TaskRow(string Key, string Summary, string Status, string? Priority, TimeSpan InStatus, int SubtasksTotal, int SubtasksDone, bool Stale, string Url, string? Type = null);
 
 public record MemberRow(TeamMember Member, IReadOnlyList<TaskRow> Tasks);
 
 public static class BoardView
 {
     public static IReadOnlyList<MemberRow> Build(IReadOnlyList<JiraIssue> board, CrewSettings s, DateTimeOffset now) =>
-        s.Team.Select(m => new MemberRow(m, board
-                .Where(i => i.Assignee?.AccountId == m.AccountId)
-                .OrderByDescending(i => i.Updated)
-                .Select(i => new TaskRow(
-                    i.Key, i.Summary, i.Status, i.Priority,
-                    now - (i.StatusCategoryChanged ?? i.Updated),
-                    i.SubtasksTotal, i.SubtasksDone,
-                    now - i.Updated > TimeSpan.FromDays(s.StaleDays),
-                    s.IssueUrl(i.Key)))
-                .ToList()))
+        s.Team.Select(m => new MemberRow(m, Rows(board.Where(i => i.Assignee?.AccountId == m.AccountId), s, now)))
+            .ToList();
+
+    /// <summary>Board rows for any set of issues, newest update first.</summary>
+    public static IReadOnlyList<TaskRow> Rows(IEnumerable<JiraIssue> issues, CrewSettings s, DateTimeOffset now) =>
+        issues
+            .OrderByDescending(i => i.Updated)
+            .Select(i => new TaskRow(
+                i.Key, i.Summary, i.Status, i.Priority,
+                now - (i.StatusCategoryChanged ?? i.Updated),
+                i.SubtasksTotal, i.SubtasksDone,
+                now - i.Updated > TimeSpan.FromDays(s.StaleDays),
+                s.IssueUrl(i.Key),
+                i.Type))
             .ToList();
 
     public static string FormatDuration(TimeSpan t)

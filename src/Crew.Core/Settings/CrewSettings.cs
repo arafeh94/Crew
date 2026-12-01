@@ -2,6 +2,9 @@ namespace Crew.Core.Settings;
 
 public record TeamMember(string AccountId, string DisplayName);
 
+/// <summary>One column of the activity table: its id, width in pixels, and whether it is shown.</summary>
+public record FeedColumn(string Id, double Width, bool Visible);
+
 public class CrewSettings
 {
     public string JiraBaseUrl { get; set; } = "https://example.atlassian.net";
@@ -53,6 +56,44 @@ public class CrewSettings
     public string WidgetCorner { get; set; } = "BottomRight";
     public int? WidgetX { get; set; }
     public int? WidgetY { get; set; }
+
+    /// <summary>Board view "Assigned to me": only the open issues assigned to the signed-in user.</summary>
+    public bool BoardMineOnly { get; set; }
+
+    /// <summary>Board view for one team member (account id). Null = everyone. Ignored while <see cref="BoardMineOnly"/>.</summary>
+    public string? BoardMember { get; set; }
+
+    /// <summary>Board status filter (Board.BoardFilter keys). Null = the default for the view.</summary>
+    public string? BoardStatus { get; set; }
+
+    /// <summary>Board issue-type filter (type name). Null = all types.</summary>
+    public string? BoardType { get; set; }
+
+    /// <summary>Local git repo folders. Crew reads branches and commits that name an issue key, so the AI can see what is merged.</summary>
+    public List<string> GitRepos { get; set; } = [];
+
+    /// <summary>Activity table columns in display order. Resized and toggled from the table header.</summary>
+    public List<FeedColumn> FeedColumns { get; set; } = DefaultFeedColumns();
+
+    public static List<FeedColumn> DefaultFeedColumns() =>
+    [
+        new("When", 60, true),
+        new("Issue", 44, true),
+        new("Person", 120, true),
+        new("Change", 170, true),
+        new("By", 100, true),
+        new("Summary", 240, false),
+    ];
+
+    /// <summary>The saved columns, minus unknown ids, plus any known column missing from the file (hidden).</summary>
+    public List<FeedColumn> EffectiveFeedColumns()
+    {
+        var defaults = DefaultFeedColumns();
+        var list = (FeedColumns ?? []).Where(c => defaults.Any(d => d.Id == c.Id)).DistinctBy(c => c.Id).ToList();
+        list.AddRange(defaults.Where(d => !list.Any(c => c.Id == d.Id)).Select(d => d with { Visible = false }));
+        if (!list.Any(c => c.Visible)) return defaults;
+        return list;
+    }
 
     public int EffectivePollSeconds => Math.Max(30, PollSeconds);
 

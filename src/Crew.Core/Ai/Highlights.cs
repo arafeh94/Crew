@@ -24,22 +24,24 @@ public static class Highlights
     public static IReadOnlyList<(string Text, Level Level)> Parse(string text)
     {
         var runs = new List<(string, Level)>();
-        var level = Level.None;
+        // Each mark toggles on its own, so nested marks like **!!stalled!!** work; urgent wins when both are on.
+        bool important = false, urgent = false;
+        Level Current() => urgent ? Level.Urgent : important ? Level.Important : Level.None;
         var sb = new System.Text.StringBuilder();
-        void Flush() { if (sb.Length > 0) { runs.Add((sb.ToString(), level)); sb.Clear(); } }
+        void Flush() { if (sb.Length > 0) { runs.Add((sb.ToString(), Current())); sb.Clear(); } }
         for (var i = 0; i < text.Length; i++)
         {
-            if (i + 1 < text.Length && text[i] == '*' && text[i + 1] == '*' && level != Level.Urgent)
+            if (i + 1 < text.Length && text[i] == '*' && text[i + 1] == '*')
             {
                 Flush();
-                level = level == Level.Important ? Level.None : Level.Important;
+                important = !important;
                 i++;
                 continue;
             }
-            if (i + 1 < text.Length && text[i] == '!' && text[i + 1] == '!' && level != Level.Important)
+            if (i + 1 < text.Length && text[i] == '!' && text[i + 1] == '!')
             {
                 Flush();
-                level = level == Level.Urgent ? Level.None : Level.Urgent;
+                urgent = !urgent;
                 i++;
                 continue;
             }

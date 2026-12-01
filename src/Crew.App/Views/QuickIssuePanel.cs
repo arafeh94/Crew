@@ -18,17 +18,16 @@ public sealed class QuickIssuePanel
     private readonly AppHost _host = AppHost.Instance;
     private readonly AutoSuggestBox _box = new()
     {
-        PlaceholderText = "@task @sam @5 @3days \"what to do\"   ·   type @ for people, types, tier (@5) and days (@3days), Enter to draft",
+        PlaceholderText = "@task @sam @3days what to do · Enter to draft",
         UpdateTextOnSelect = false,
         QueryIcon = new SymbolIcon(Symbol.Send),
     };
     private readonly StackPanel _skeleton = new() { Spacing = 10, Visibility = Visibility.Collapsed };
     private readonly TextBlock _message = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
-    private readonly HyperlinkButton _createdLink = new() { Visibility = Visibility.Collapsed, Padding = new Thickness(0) };
     private readonly StackPanel _preview = new() { Spacing = 10, Visibility = Visibility.Collapsed };
     private readonly ComboBox _type = new() { Header = "Type", MinWidth = 120 };
     private readonly ComboBox _assignee = new() { Header = "Assignee", MinWidth = 220 };
-    private readonly TextBox _summary = new() { Header = "Summary" };
+    private readonly TextBox _summary = new() { Header = "Title" };
     private readonly TextBox _description = new() { Header = "Description", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 110, MaxHeight = 260 };
     private readonly TextBlock _draftedBy = Text("", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
     private readonly Button _create = CrewButton("\uE710", "Create", primary: true);
@@ -69,6 +68,24 @@ public sealed class QuickIssuePanel
         _preview.Children.Add(pickers);
         _preview.Children.Add(_summary);
         _preview.Children.Add(_description);
+        _preview.Children.Add(_attached);
+        _description.PlaceholderText = "Paste or drop screenshots here to attach them.";
+        // Screenshots, image files and image paths (ClipVault, Win+V) attach; other text is inserted at the caret.
+        _description.Paste += async (_, e) =>
+        {
+            e.Handled = true;
+            try
+            {
+                var (pasted, plain) = await Images.ReadPasteAsync(Windows.ApplicationModel.DataTransfer.Clipboard.GetContent());
+                if (pasted.Count > 0) { AddImages(pasted); return; }
+                if (string.IsNullOrEmpty(plain)) return;
+                var at = _description.SelectionStart;
+                _description.SelectedText = plain;
+                _description.SelectionStart = at + plain.Length;
+                _description.SelectionLength = 0;
+            }
+            catch (Exception ex) { Error("Couldn't paste: " + ex.Message); }
+        };
         _planRoot = _plan.Root;
         _preview.Children.Add(_planRoot);
         _assignee.SelectionChanged += (_, _) => UpdatePlan();
@@ -80,8 +97,53 @@ public sealed class QuickIssuePanel
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.Children.Add(Text("New issue", "SubtitleTextBlockStyle"));
 
-        var status = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _message, _createdLink } };
-        Root = Card(new StackPanel { Spacing = 10, Children = { header, _box, status, _skeleton, _preview } });
+        var status = new StackPanel { Orientation = Orientation.Horizontal, Children = { _message } };
+        var card = Card(new StackPanel { Spacing = 10, Children = { header, _box, status, _skeleton, _preview } });
+        ActionControls.AcceptImageDrops(card, files => { if (_draft is not null) AddImages(files); }, Error);
+        Root = card;
+    }
+
+    private readonly List<UploadFile> _images = [];
+    private readonly StackPanel _attached = new() { Spacing = 2, Visibility = Visibility.Collapsed };
+
+    private void AddImages(IReadOnlyList<UploadFile> files)
+    {
+        _images.AddRange(files);
+        RenderImages();
+    }
+
+    /// <summary>Attached images under the description: click a name to open it, × to remove it.</summary>
+    private void RenderImages()
+    {
+        _attached.Children.Clear();
+        _attached.Visibility = _images.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        foreach (var img in _images)
+        {
+            var open = new HyperlinkButton
+            {
+                Padding = new Thickness(0),
+                Content = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 6,
+                    Children =
+                    {
+                        new FontIcon { Glyph = "", FontSize = 12 },
+                        new TextBlock { Text = img.FileName, FontSize = 12 },
+                    },
+                },
+            };
+            open.Click += async (_, _) =>
+            {
+                try { await Images.OpenAsync(img.FileName, img.Data); }
+                catch (Exception ex) { Error("Couldn't open the image: " + ex.Message); }
+            };
+            var remove = IconButton("", "Remove " + img.FileName);
+            remove.Width = remove.Height = 24;
+            ((FontIcon)remove.Content).FontSize = 10;
+            remove.Click += (_, _) => { _images.Remove(img); RenderImages(); };
+            _attached.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { open, remove } });
+        }
     }
 
     public UIElement Root { get; }
@@ -161,7 +223,6 @@ public sealed class QuickIssuePanel
 
     private async Task DraftAsync()
     {
-        _createdLink.Visibility = Visibility.Collapsed;
         if (!_host.IsConfigured) { Error("Connect Crew to Jira first (Settings)."); return; }
         Busy(true, "Drafting with AI…");
         try
@@ -207,7 +268,7 @@ public sealed class QuickIssuePanel
             Summary = _summary.Text.Trim(),
             Description = _description.Text.Trim(),
         };
-        if (edited.Summary.Length == 0) { Error("Add a summary."); return; }
+        if (edited.Summary.Length == 0) { Error("Add a title."); return; }
         Crew.Core.Issues.TaskPlan? plan = null;
         if (edited.Assignee is not null)
         {
@@ -219,13 +280,20 @@ public sealed class QuickIssuePanel
         Busy(true, "Creating in Jira…");
         try
         {
-            var created = await _host.CreateIssueAsync(edited, CancellationToken.None, plan);
+            var created = await _host.CreateIssueAsync(edited, CancellationToken.None, plan, _images.ToList());
             Reset(keepText: false);
-            _message.Foreground = Brush("SystemFillColorSuccessBrush");
-            _message.Text = $"Created {Cap(edited.Type).ToLowerInvariant()}{(edited.Assignee is null ? "" : " for " + edited.Assignee.DisplayName)}:";
-            _createdLink.Content = created.Key;
-            _createdLink.NavigateUri = new Uri(created.Url);
-            _createdLink.Visibility = Visibility.Visible;
+            // One line of caption text; the key is an inline link that opens the issue in a Crew tab.
+            _message.Foreground = Brush("TextFillColorSecondaryBrush");
+            _message.Inlines.Clear();
+            _message.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run
+            {
+                Text = $"Created {Cap(edited.Type).ToLowerInvariant()}{(edited.Assignee is null ? "" : " for " + edited.Assignee.DisplayName)} · ",
+            });
+            var link = new Microsoft.UI.Xaml.Documents.Hyperlink { UnderlineStyle = Microsoft.UI.Xaml.Documents.UnderlineStyle.None };
+            link.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = created.Key, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+            var key = created.Key;
+            link.Click += (_, _) => App.OpenIssue(key);
+            _message.Inlines.Add(link);
         }
         catch (JiraException ex) { Error(ex.Message); }
         catch (HttpRequestException ex) { Error("Can't reach Jira: " + ex.Message); }
@@ -239,6 +307,8 @@ public sealed class QuickIssuePanel
     private void Reset(bool keepText)
     {
         _draft = null;
+        _images.Clear();
+        RenderImages();
         _preview.Visibility = Visibility.Collapsed;
         if (!keepText) _box.Text = "";
         _message.Text = "";

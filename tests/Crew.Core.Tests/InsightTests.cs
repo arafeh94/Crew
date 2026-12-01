@@ -73,6 +73,23 @@ public class InsightTests
     }
 
     [Fact]
+    public void LeadComments_AreMarked()
+    {
+        var lead = new Crew.Core.Jira.JiraUser("me1", "Mohamad");
+        Assert.Equal("Mohamad (THE LEAD)", Crew.Core.Ai.BriefPrompt.Who(lead, "me1"));
+        Assert.Equal("Mohamad", Crew.Core.Ai.BriefPrompt.Who(lead, "other"));
+        Assert.Equal("someone", Crew.Core.Ai.BriefPrompt.Who(null, "me1"));
+    }
+
+    [Fact]
+    public void Highlights_Nested_NoMarkersLeft()
+    {
+        var runs = Crew.Core.Ai.Highlights.Parse("or **!!it is stalled!!**.");
+        Assert.Equal(new[] { "or ", "it is stalled", "." }, runs.Select(r => r.Text));
+        Assert.Equal(Crew.Core.Ai.Highlights.Level.Urgent, runs[1].Level);
+    }
+
+    [Fact]
     public void Short_CutsAtSentence()
     {
         var longText = string.Join(" ", Enumerable.Repeat("This sentence is about twelve words long and keeps going on.", 8));
@@ -132,7 +149,7 @@ public class InsightTests
         var c = new JiraClient(new HttpClient(h), "https://x.atlassian.net", "e", "t");
         var d = await c.GetIssueAsync("PROJ-1", CancellationToken.None);
         Assert.Equal(("Bug", "In Progress", "indeterminate", "High"), (d.Type, d.Status, d.StatusCategory, d.Priority));
-        Assert.Equal("Steps:\n- open page", d.Description);
+        Assert.Equal("Steps:\n\n- open page", d.Description); // Markup: blocks keep Jira's structure
         Assert.Equal("@Sara update?", Assert.Single(d.Comments).Text);
         Assert.Equal("Fred", d.Comments[0].Author!.DisplayName);
     }

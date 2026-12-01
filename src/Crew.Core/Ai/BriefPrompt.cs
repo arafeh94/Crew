@@ -61,9 +61,28 @@ public static class BriefPrompt
     public const int CommentChars = 300;
 
     /// <param name="comments">Latest comments per issue key (optional; read from Jira when generating).</param>
+    /// <summary>The lead's own comments are questions or instructions (often AI-drafted), never proof the work is done.</summary>
+    public const string LeadRule =
+        "Comments marked THE LEAD were written by the lead you are advising (often drafted with AI help). They are questions or instructions, " +
+        "NOT evidence: never conclude work is finished, merged or blocked from the lead's own words; only the assignee or another teammate can confirm that. " +
+        "If the lead already asked and nobody answered, say it is unanswered and suggest a follow-up instead of repeating the claim.";
+
+    /// <summary>How to use the git facts Crew reads from the lead's local repos.</summary>
+    public const string GitRule =
+        "GIT lines come from the team's repositories and are reliable: code MERGED into main (or a commit on main) means the coding is done " +
+        "(suggest moving it on, e.g. to review/testing/Done, citing the merge); a branch not merged means work is still open (say how long since its last commit); " +
+        "no branch or commit means no code mentions the key yet (the work may not have started, or the commits don't name the key). Never say merged without a GIT line showing it.";
+
+    /// <summary>Comment author for the prompt; the lead's own comments are marked.</summary>
+    public static string Who(Crew.Core.Jira.JiraUser? author, string? leadAccountId) =>
+        author is null ? "someone"
+        : leadAccountId is not null && author.AccountId == leadAccountId ? $"{author.DisplayName} (THE LEAD)"
+        : author.DisplayName;
+
     public static string Build(IReadOnlyList<JiraIssue> board, IReadOnlyList<CrewEvent> events, IReadOnlyList<TeamMember> team, int staleDays, DateTimeOffset now,
         IReadOnlyDictionary<string, IReadOnlyList<IssueComment>>? comments = null,
-        IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>>? openWork = null)
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>>? openWork = null, string? leadAccountId = null,
+        IReadOnlyDictionary<string, Crew.Core.Git.GitFacts>? git = null)
     {
         var inv = CultureInfo.InvariantCulture;
         var sb = new StringBuilder();
@@ -80,7 +99,8 @@ public static class BriefPrompt
         sb.AppendLine("  priority = high (stale a long time, blocking, or empty task), medium, or low;");
         sb.AppendLine("  actions = 1 to 3 buttons the lead can click, best first. Each: type, label (button text, imperative, max 5 words), and only the fields that type needs (others null).");
         sb.AppendLine("    For a card WITH an issueKey, choose only from:");
-        sb.AppendLine("      comment    = post a comment on the issue; \"comment\" = the full text: short, friendly, specific, starting with @ and the first name of who should answer.");
+        sb.AppendLine("      comment    = post a comment on the issue; \"comment\" = the full text: short, friendly, specific, starting with the @tag of who should answer.");
+        sb.AppendLine("        Tags (write exactly, no spaces): " + string.Join(", ", Crew.Core.Issues.Handles.For(team).Select(kv => $"@{kv.Key} = {kv.Value.DisplayName}")) + ".");
         sb.AppendLine("      transition = move the issue to a status; \"transition\" = the target status, e.g. Done (to close), In Review, To Do.");
         sb.AppendLine("      assign     = reassign; \"assignee\" = a team member's name exactly as listed below.");
         sb.AppendLine("      unassign   = remove the assignee (e.g. to put the work back in the pool).");
@@ -91,6 +111,8 @@ public static class BriefPrompt
         sb.AppendLine("    make a card whose first action is a transition to Done (or In Review / Testing if the comment says only testing is left),");
         sb.AppendLine("    and quote that comment briefly in \"issue\". Otherwise suggest closing only if the data shows the work is finished or abandoned.");
         sb.AppendLine("    Also use comments to spot blockers or unanswered questions (then a comment action to the right person).");
+        sb.AppendLine("    " + LeadRule);
+        if (git is not null) sb.AppendLine("    " + GitRule);
         sb.AppendLine("A person is idle ONLY if they have nothing in progress AND no other open work in review, testing, paused or blocked.");
         sb.AppendLine("If someone has nothing in progress but has work in review / paused / blocked, do not suggest giving them work; mention that work instead.");
         sb.AppendLine("Good reasons for a card: STALE work; NO DESCRIPTION or a very short one (ask what is in the task);");
@@ -119,6 +141,12 @@ public static class BriefPrompt
                 var subs = i.SubtasksTotal > 0 ? $", subtasks {i.SubtasksDone}/{i.SubtasksTotal}" : "";
                 var prio = i.Priority is null ? "" : $", priority {i.Priority}";
                 sb.AppendLine($"  - {i.Key} \"{i.Summary}\" [{i.Status} for {(now - since).TotalDays.ToString("0.#", inv)}d, last update {(now - i.Updated).TotalDays.ToString("0.#", inv)}d ago{prio}{subs}]{(flags.Count > 0 ? " " + string.Join(" ", flags) : "")}");
+                if (git is not null && git.TryGetValue(i.Key, out var g))
+                {
+                    sb.AppendLine("      git:");
+                    var lines = g.Any ? g.ForPrompt(now) : "- no branch or commit mentions this issue";
+                    foreach (var l in lines.Split('\n', StringSplitOptions.RemoveEmptyEntries)) sb.AppendLine("      " + l.TrimEnd('\r'));
+                }
                 if (comments is not null && comments.TryGetValue(i.Key, out var list) && list.Count > 0)
                 {
                     sb.AppendLine("      latest comments (oldest first):");
@@ -126,7 +154,7 @@ public static class BriefPrompt
                     {
                         var text = c.Text.Replace('\n', ' ').Trim();
                         if (text.Length > CommentChars) text = text[..CommentChars] + "…";
-                        sb.AppendLine($"      - {(now - c.Created).TotalDays.ToString("0.#", inv)}d ago {c.Author?.DisplayName ?? "someone"}: {text}");
+                        sb.AppendLine($"      - {(now - c.Created).TotalDays.ToString("0.#", inv)}d ago {Who(c.Author, leadAccountId)}: {text}");
                     }
                 }
             }

@@ -80,6 +80,38 @@ public class FakeJira : IJiraClient
         return Task.FromResult(new PostedComment(issueKey, "c" + Comments.Count, $"https://x/browse/{issueKey}?focusedCommentId=c{Comments.Count}"));
     }
 
+    public List<(string Key, string Body)> WikiComments { get; } = [];
+
+    public Task<PostedComment> AddWikiCommentAsync(string issueKey, string wikiBody, CancellationToken ct)
+    {
+        WikiComments.Add((issueKey, wikiBody));
+        return Task.FromResult(new PostedComment(issueKey, "w" + WikiComments.Count, $"https://x/browse/{issueKey}?focusedCommentId=w{WikiComments.Count}"));
+    }
+
+    public List<(string Key, string Body)> WikiDescriptions { get; } = [];
+
+    public Task SetWikiDescriptionAsync(string issueKey, string wikiBody, CancellationToken ct)
+    {
+        WikiDescriptions.Add((issueKey, wikiBody));
+        return Task.CompletedTask;
+    }
+
+    public List<(string Key, UploadFile File)> Uploaded { get; } = [];
+
+    public Task<IReadOnlyList<JiraAttachment>> AddAttachmentsAsync(string issueKey, IReadOnlyList<UploadFile> files, CancellationToken ct)
+    {
+        var result = new List<JiraAttachment>();
+        foreach (var f in files)
+        {
+            Uploaded.Add((issueKey, f));
+            result.Add(new JiraAttachment("a" + Uploaded.Count, f.FileName, f.ContentType, f.Data.Length));
+        }
+        return Task.FromResult<IReadOnlyList<JiraAttachment>>(result);
+    }
+
+    public Task<byte[]> DownloadAttachmentAsync(string attachmentId, CancellationToken ct) =>
+        Task.FromResult(Uploaded.Where((_, i) => "a" + (i + 1) == attachmentId).Select(u => u.File.Data).FirstOrDefault() ?? []);
+
     public Dictionary<string, List<JiraComment>> IssueComments { get; } = [];
 
     public Task<IReadOnlyList<JiraComment>> CommentsAsync(string issueKey, CancellationToken ct) =>

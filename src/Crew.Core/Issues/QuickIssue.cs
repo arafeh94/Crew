@@ -72,6 +72,23 @@ public static class Handles
         };
     }
 
+    /// <summary>
+    /// Rewrites "@Full Name" (as AI text often writes it, with spaces) to the member's @handle, so the tag resolves.
+    /// Longest names first, so "@Mohammad Ahmad" wins over a lone "@Mohammad".
+    /// </summary>
+    public static string Tag(string text, IReadOnlyList<TeamMember> team)
+    {
+        if (text.IndexOf('@') < 0 || team.Count == 0) return text;
+        foreach (var (handle, m) in For(team).OrderByDescending(kv => kv.Value.DisplayName.Length))
+        {
+            var parts = Regex.Split(m.DisplayName.Trim(), @"[\s._\-]+").Where(p => p.Length > 0).Select(Regex.Escape).ToArray();
+            if (parts.Length < 2) continue; // one-word names are already handles
+            var pattern = @"(?<![\p{L}\p{N}])@" + string.Join(@"[\s._\-]+", parts) + @"(?![\p{L}\p{N}])";
+            text = Regex.Replace(text, pattern, "@" + handle, RegexOptions.IgnoreCase);
+        }
+        return text;
+    }
+
     private static string First(string name) => Normalize(Regex.Split(name.Trim(), @"[\s._\-]+")[0]);
     private static string Full(string name) => Normalize(name);
 
@@ -222,13 +239,29 @@ public class QuickIssueService(IJiraClient jira, IRelay relay, IModelHealth? hea
     }
 
     /// <param name="plan">Tier and due date, set right after the issue is created.</param>
-    public async Task<CreatedIssue> CreateAsync(IssueDraft d, CancellationToken ct, TaskPlan? plan = null)
+    /// <param name="images">Uploaded after creation and shown at the end of the description.</param>
+    public async Task<CreatedIssue> CreateAsync(IssueDraft d, CancellationToken ct, TaskPlan? plan = null, IReadOnlyList<UploadFile>? images = null)
     {
+        images ??= [];
+        if (images.FirstOrDefault(i => i.Data.LongLength > CommentService.MaxImageBytes) is { } big)
+            throw new JiraException(400, $"{big.FileName} is larger than {CommentService.MaxImageBytes / 1024 / 1024} MB.");
         if (string.IsNullOrWhiteSpace(d.Summary)) throw new JiraException(400, "The summary is empty.");
         var types = await jira.IssueTypesAsync(d.ProjectKey, ct);
         var type = types.FirstOrDefault(t => !t.Subtask && t.Name.Equals(d.Type, StringComparison.OrdinalIgnoreCase))
             ?? throw new JiraException(400, $"Project {d.ProjectKey} has no \"{d.Type}\" issue type. It has: {string.Join(", ", types.Where(t => !t.Subtask).Select(t => t.Name))}.");
         var created = await jira.CreateIssueAsync(new NewIssue(d.ProjectKey, type.Id, Clip(d.Summary), d.Description, d.Assignee?.AccountId), ct);
+        if (images.Count > 0)
+        {
+            try
+            {
+                var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
+                var named = images.Select((f, i) => f with { FileName = CommentService.UploadName(f.FileName, stamp, i) }).ToList();
+                var uploaded = await jira.AddAttachmentsAsync(created.Key, named, ct);
+                var names = uploaded.Count == named.Count ? uploaded.Select(a => a.FileName).ToList() : named.Select(f => f.FileName).ToList();
+                await jira.SetWikiDescriptionAsync(created.Key, CommentService.WikiBody(d.Description, [], names), ct);
+            }
+            catch (JiraException ex) { throw new JiraException(ex.Status, $"Created {created.Key}, but couldn't add the images: {ex.Message}"); }
+        }
         if (plan is null) return created;
         try { await TaskPlans.ApplyAsync(jira, created.Key, plan, ct); }
         catch (JiraException ex) { throw new JiraException(ex.Status, $"Created {created.Key}, but couldn't set the tier and date: {ex.Message}"); }

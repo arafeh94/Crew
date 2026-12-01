@@ -51,6 +51,10 @@ public sealed class SettingsPage
     private readonly ToggleSwitch _daily = new() { Header = "Daily team brief" };
     private readonly TimePicker _dailyAt = new() { Header = "Daily brief at", ClockIdentifier = "24HourClock", MinuteIncrement = 5 };
 
+    // Git
+    private readonly TextBox _gitRepos = new() { Header = "Repository folders (one per line)", AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, MinHeight = 64, PlaceholderText = @"C:\code\backend" };
+    private readonly TextBlock _gitResult = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+
     // General
     private readonly ToggleSwitch _startup = new() { Header = "Start with Windows" };
     private readonly ComboBox _theme = new() { Header = "Theme", MinWidth = 260 };
@@ -115,6 +119,10 @@ public sealed class SettingsPage
             _aiResult.Text = "Saved AI answers cleared. The next request asks the AI again.";
         };
         testAi.Click += async (_, _) => await TestAiAsync();
+        var addRepo = CrewButton("\uE8B7", "Add");
+        addRepo.Click += async (_, _) => await AddRepoAsync();
+        var checkGit = CrewButton("\uE73E", "Check");
+        checkGit.Click += async (_, _) => await CheckGitAsync();
         var save = CrewButton("\uE74E", "Save", primary: true);
         save.Click += async (_, _) => await SaveAsync();
         var cancel = CrewButton("\uE711", "Cancel", text: true);
@@ -131,6 +139,9 @@ public sealed class SettingsPage
         panel.Children.Add(Section("AI analysis", _relayKey,
             Text("Models, tried in order. If one fails Crew uses the next: limits lock it until they reset, broken models are stopped until you re-enable them.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             _chainRows, Row(_model, loadModels), _fallback, Row(testAi, clearAi, _aiResult), _daily, _dailyAt));
+        panel.Children.Add(Section("Git",
+            Text("Crew reads these repos for branches and commits that name an issue key (e.g. INSTRUCT-24) and whether they are merged into main, so the AI knows what really shipped. It only reads and fetches; it never changes your files.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
+            _gitRepos, Row(addRepo, checkGit, _gitResult)));
         panel.Children.Add(Section("General", _theme, _widgetCorner, _widgetOpacity, _startup, _apiOn, _apiPort, _apiStatus));
 
         var footer = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Padding = new Thickness(24, 12, 24, 16), Children = { _saveResult, save, cancel } };
@@ -213,6 +224,7 @@ public sealed class SettingsPage
             if (string.Equals(name, _s.Theme, StringComparison.OrdinalIgnoreCase)) _theme.SelectedItem = item;
         }
         _theme.SelectedItem ??= _theme.Items[0];
+        _gitRepos.Text = string.Join("\r", _s.GitRepos);
         _apiOn.IsOn = _s.ApiEnabled;
         _apiPort.Value = _s.ApiPort;
         _apiStatus.Text = LocalApi.Status + " · see README → Local API";
@@ -453,6 +465,7 @@ public sealed class SettingsPage
         App.ApplyWidgetSettings(_s.WidgetOpacity, _s.WidgetCorner);
         var oldTheme = _s.Theme;
         _s.Theme = (_theme.SelectedItem as ComboBoxItem)?.Tag as string ?? Theme.System;
+        _s.GitRepos = GitRepoLines();
         _s.ApiEnabled = _apiOn.IsOn;
         _s.ApiPort = double.IsNaN(_apiPort.Value) ? Crew.Core.Api.ApiServer.DefaultPort : (int)_apiPort.Value;
 
@@ -466,12 +479,50 @@ public sealed class SettingsPage
             _saveResult.Text = "";
         }
 
+        // Changed from the main window since this page opened: keep what is on disk.
+        var onDisk = _host.SettingsStore.Load();
+        _s.FeedColumns = onDisk.FeedColumns;
+        _s.BoardMineOnly = onDisk.BoardMineOnly;
+        _s.BoardMember = onDisk.BoardMember;
+        _s.BoardStatus = onDisk.BoardStatus;
+        _s.BoardType = onDisk.BoardType;
         _host.SettingsStore.Save(_s);
         _host.ReloadSettings();
         await ApplyStartupAsync(_s.StartWithWindows);
         _ = App.RefreshNowAsync();
         CloseRequested?.Invoke();
         if (!string.Equals(oldTheme, _s.Theme, StringComparison.OrdinalIgnoreCase)) App.RunOnUi(() => App.ApplyTheme(_s.Theme));
+    }
+
+    private List<string> GitRepoLines() =>
+        _gitRepos.Text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(l => l.Trim('"')).Where(l => l.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+    private async Task AddRepoAsync()
+    {
+        var picker = new Windows.Storage.Pickers.FolderPicker();
+        picker.FileTypeFilter.Add("*");
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, App.MainHwnd);
+        if (await picker.PickSingleFolderAsync() is not { } folder) return;
+        var lines = GitRepoLines();
+        if (!lines.Contains(folder.Path, StringComparer.OrdinalIgnoreCase)) lines.Add(folder.Path);
+        _gitRepos.Text = string.Join("\r", lines);
+        await CheckGitAsync();
+    }
+
+    /// <summary>Checks each folder is a git repo with a main branch.</summary>
+    private async Task CheckGitAsync()
+    {
+        var lines = GitRepoLines();
+        if (lines.Count == 0) { _gitResult.Text = "No folders yet."; return; }
+        _gitResult.Text = "Checking…";
+        var results = new List<string>();
+        foreach (var repo in lines)
+        {
+            var error = await Task.Run(() => _host.Git.CheckAsync(repo, CancellationToken.None));
+            results.Add($"{System.IO.Path.GetFileName(repo.TrimEnd('\\', '/'))}: {error ?? "ok"}");
+        }
+        _gitResult.Text = string.Join(" · ", results);
     }
 
     private static async Task ApplyStartupAsync(bool on)

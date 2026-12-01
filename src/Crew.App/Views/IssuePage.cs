@@ -6,6 +6,7 @@ using Crew.Core.Settings;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using static Crew.App.Views.WindowHelpers;
 
@@ -131,8 +132,11 @@ public sealed class IssuePage
         _suggested.Children.Add(SkeletonCards(2));
     }
 
+    private IssueInsight? _insight; // the suggestions shown, redrawn with their status after an action runs
+
     private void RenderInsight(IssueInsight ins)
     {
+        _insight = ins;
         _ai.Children.Clear();
         _suggested.Children.Clear();
         if (ins.Unavailable is { } u)
@@ -149,12 +153,27 @@ public sealed class IssuePage
             ? $"Saved answer from {when} ({ins.DraftedBy}): the issue hasn't changed since. Use ⇄ (top right) to ask again."
             : $"Written by {ins.DraftedBy} from the description, history and comments · AI-written, check before acting", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"));
 
+        RenderSuggested(ins);
+    }
+
+    /// <summary>The suggestions; one already carried out since the AI wrote it shows its status ("✓ Replied") instead of controls.</summary>
+    private void RenderSuggested(IssueInsight ins)
+    {
+        _suggested.Children.Clear();
         if (ins.Actions.Count == 0)
             _suggested.Children.Add(Text("Nothing to do right now.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
+        var since = ins.At ?? DateTimeOffset.UtcNow.AddDays(-Crew.Core.State.ActionTaken.ShowForDays);
+        var taken = _host.State.Actions(_key, since).ToList();
         var first = true;
         foreach (var a in ins.Actions)
         {
             var spec = new ActionSpec(a.Type, a.Label, a.Reason, a.Comment, a.Transition?.Name, a.Assignee);
+            if (ActionControls.TakenFor(spec, taken, _ctx?.Transitions) is { } t)
+            {
+                taken.Remove(t); // one action marks one suggestion
+                _suggested.Children.Add(ActionControls.BuildTaken(spec, t));
+                continue;
+            }
             _suggested.Children.Add(ActionControls.Build(spec, _key, null, Done, null, primary: first));
             first = false;
         }
@@ -250,6 +269,7 @@ public sealed class IssuePage
     private void Done(string message)
     {
         _hint.Text = "✓ " + message;
+        if (_insight is { Unavailable: null } ins) RenderSuggested(ins); // the done suggestion shows its status
         _ = LoadAsync(analyze: false); // refresh facts and the manual pickers
     }
 
@@ -267,38 +287,203 @@ public sealed class IssuePage
             foreach (var t in ctx.Transitions)
                 move.Items.Add(new ComboBoxItem { Content = t.Name.Equals(t.ToStatus, StringComparison.OrdinalIgnoreCase) ? t.ToStatus : $"{t.Name} → {t.ToStatus}", Tag = t.Name });
             _manual.Children.Add(Text("Status", "BodyStrongTextBlockStyle"));
-            _manual.Children.Add(PickAndRun(move, "Move", name => new ActionSpec(SupportedActions.Transition, "Move", null, null, name, null)));
+            _manual.Children.Add(PickAndRun(move, "", "Move", async name =>
+            {
+                var t = await _host.TransitionAsync(_key, name, CancellationToken.None);
+                return $"{_key} moved to {t.ToStatus}.";
+            }));
         }
 
         var assign = new ComboBox { PlaceholderText = i.Assignee is null ? "Unassigned · assign to…" : $"{i.Assignee.DisplayName} · reassign to…", MinWidth = 240 };
         foreach (var m in _host.Settings.Team.Where(m => m.AccountId != i.Assignee?.AccountId))
             assign.Items.Add(new ComboBoxItem { Content = m.DisplayName, Tag = m.AccountId });
         _manual.Children.Add(Text("Assignee", "BodyStrongTextBlockStyle"));
-        _manual.Children.Add(PickAndRun(assign, "Assign", id =>
-            new ActionSpec(SupportedActions.Assign, "Assign", null, null, null, _host.Settings.Team.First(m => m.AccountId == id))));
+        _manual.Children.Add(PickAndRun(assign, "", "Assign", async id =>
+        {
+            var member = _host.Settings.Team.First(m => m.AccountId == id);
+            await _host.AssignAsync(_key, member, CancellationToken.None);
+            return $"{_key} assigned to {member.DisplayName}.";
+        }));
         if (i.Assignee is not null)
             _manual.Children.Add(ActionControls.Build(new ActionSpec(SupportedActions.Unassign, $"Unassign {i.Assignee.DisplayName}", null, null, null, null), _key, null, Done, null, primary: false));
     }
 
-    /// <summary>A picker and a button; the button runs the action built from the picked value.</summary>
-    private UIElement PickAndRun(ComboBox pick, string label, Func<string, ActionSpec> spec)
+    /// <summary>
+    /// A picker and a button that is always clickable: with nothing picked it opens the picker,
+    /// otherwise it runs the action for the picked value. Errors show under the row.
+    /// </summary>
+    private UIElement PickAndRun(ComboBox pick, string glyph, string label, Func<string, Task<string>> run)
     {
-        var holder = new StackPanel { Spacing = 6 };
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { pick } };
-        var slot = new ContentControl();
-        row.Children.Add(slot);
-        holder.Children.Add(row);
-        var placeholder = CrewButton("\uE8FB", label, primary: true);
-        placeholder.IsEnabled = false;
-        slot.Content = placeholder;
-        pick.SelectionChanged += (_, _) =>
+        var button = CrewButton(glyph, label, primary: true);
+        var error = Text("", "CaptionTextBlockStyle", "SystemFillColorCriticalBrush");
+        error.Visibility = Visibility.Collapsed;
+        button.Click += async (_, _) =>
         {
-            if ((pick.SelectedItem as ComboBoxItem)?.Tag is not string value) return;
-            // Rebuild the button for the picked value; ActionControls runs it and reports errors under it.
-            var control = (StackPanel)ActionControls.Build(spec(value) with { Label = label }, _key, null, Done, null, primary: true);
-            slot.Content = control;
+            if ((pick.SelectedItem as ComboBoxItem)?.Tag is not string value)
+            {
+                pick.IsDropDownOpen = true;
+                return;
+            }
+            button.IsEnabled = false;
+            var content = button.Content;
+            button.Content = Bone(40, 10, 5); // skeleton while it runs
+            error.Visibility = Visibility.Collapsed;
+            try { Done(await run(value)); }
+            catch (Crew.Core.Jira.JiraException ex) { error.Text = ex.Message; error.Visibility = Visibility.Visible; }
+            catch (HttpRequestException ex) { error.Text = "Can't reach Jira: " + ex.Message; error.Visibility = Visibility.Visible; }
+            catch (Exception ex) { error.Text = ex.Message; error.Visibility = Visibility.Visible; }
+            finally
+            {
+                button.IsEnabled = true;
+                button.Content = content;
+            }
         };
-        return holder;
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { pick, button } };
+        return new StackPanel { Spacing = 6, Children = { row, error } };
+    }
+
+    /// <summary>
+    /// Images pasted in Jira's editor carry no file name ("[image]"), so they are matched by order: the
+    /// description, then comments oldest first, take the issue's image attachments in upload order, skipping
+    /// attachments that a named image already refers to. Keys: the description string, or the comment.
+    /// </summary>
+    private static Dictionary<object, List<Crew.Core.Jira.JiraAttachment>> UnnamedImages(Crew.Core.Jira.IssueDetail i)
+    {
+        var result = new Dictionary<object, List<Crew.Core.Jira.JiraAttachment>>();
+        var texts = new List<(object Key, string Text)> { (i.Description, i.Description) };
+        texts.AddRange(i.Comments.OrderBy(c => c.Created).Select(c => ((object)c, c.Text)));
+        var named = texts.SelectMany(t => Crew.Core.Jira.Adf.ImageTokens.Matches(t.Text).Select(m => m.Groups["name"].Value.Trim()))
+            .Where(n => n.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var pool = new Queue<Crew.Core.Jira.JiraAttachment>((i.Attachments ?? [])
+            .Where(a => Images.IsImage(a.FileName) && !named.Contains(a.FileName))
+            .OrderBy(a => long.TryParse(a.Id, out var n) ? n : long.MaxValue));
+        foreach (var (key, text) in texts)
+        {
+            var count = Crew.Core.Jira.Adf.ImageTokens.Matches(text).Count(m => m.Groups["name"].Value.Trim().Length == 0);
+            var list = new List<Crew.Core.Jira.JiraAttachment>();
+            while (count-- > 0 && pool.Count > 0) list.Add(pool.Dequeue());
+            result[key] = list;
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Comment or description text (Crew's Markup, read from Jira's formatting) as WinUI blocks: paragraphs,
+    /// bullet/numbered lists, **bold**, `inline code` in a monospace font, and code blocks in a shaded box.
+    /// Each "[image: name]" becomes a link that opens the attachment in the OS image viewer; images with no
+    /// name take <paramref name="unnamed"/> in order. Images with no matching attachment stay as plain text.
+    /// </summary>
+    private StackPanel FormattedText(string text, IReadOnlyList<Crew.Core.Jira.JiraAttachment> attachments, IReadOnlyList<Crew.Core.Jira.JiraAttachment> unnamed)
+    {
+        var panel = new StackPanel { Spacing = 8 };
+        var nextUnnamed = 0;
+        var mono = new FontFamily("Cascadia Mono, Consolas");
+
+        TextBlock Block()
+        {
+            var b = Text("", "BodyTextBlockStyle");
+            b.IsTextSelectionEnabled = true;
+            return b;
+        }
+
+        // Plain text with image tokens turned into links.
+        void AddText(InlineCollection into, string s, bool bold)
+        {
+            var last = 0;
+            foreach (System.Text.RegularExpressions.Match m in Crew.Core.Jira.Adf.ImageTokens.Matches(s))
+            {
+                if (m.Index > last) into.Add(new Run { Text = s[last..m.Index], FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal });
+                last = m.Index + m.Length;
+                var name = m.Groups["name"].Value.Trim();
+                var file = name.Length > 0
+                    ? attachments.LastOrDefault(a => a.FileName.Equals(name, StringComparison.OrdinalIgnoreCase))
+                    : nextUnnamed < unnamed.Count ? unnamed[nextUnnamed++] : null;
+                if (name.Length == 0 && file is not null) name = file.FileName;
+                var label = "\U0001F5BC " + (name.Length > 0 ? name : "image");
+                if (file is null)
+                {
+                    into.Add(new Run { Text = label, Foreground = Brush("TextFillColorSecondaryBrush") });
+                    continue;
+                }
+                var link = new Hyperlink { UnderlineStyle = UnderlineStyle.None };
+                link.Inlines.Add(new Run { Text = label });
+                link.Click += async (_, _) =>
+                {
+                    try { await Images.OpenAttachmentAsync(file); }
+                    catch (Exception ex) { _hint.Text = "Couldn't open " + file.FileName + ": " + ex.Message; }
+                };
+                into.Add(link);
+            }
+            if (last < s.Length) into.Add(new Run { Text = s[last..], FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal });
+        }
+
+        void AddLine(InlineCollection into, string line)
+        {
+            foreach (var part in Markup.Inlines(line))
+            {
+                if (part.Kind == Markup.InlineKind.Code)
+                    into.Add(new Run { Text = part.Text, FontFamily = mono, Foreground = Brush("AccentTextFillColorPrimaryBrush") });
+                else AddText(into, part.Text, part.Kind == Markup.InlineKind.Bold);
+            }
+        }
+
+        UIElement ListItem(string marker, string item)
+        {
+            var row = new Grid { ColumnSpacing = 8, Margin = new Thickness(4, 0, 0, 0) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var m = Text(marker, "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
+            var body = Block();
+            AddLine(body.Inlines, item);
+            Grid.SetColumn(body, 1);
+            row.Children.Add(m);
+            row.Children.Add(body);
+            return row;
+        }
+
+        foreach (var block in Markup.Parse(text))
+        {
+            switch (block)
+            {
+                case Markup.Paragraph p:
+                    var tb = Block();
+                    for (var i = 0; i < p.Lines.Count; i++)
+                    {
+                        if (i > 0) tb.Inlines.Add(new LineBreak());
+                        AddLine(tb.Inlines, p.Lines[i]);
+                    }
+                    panel.Children.Add(tb);
+                    break;
+                case Markup.BulletList l:
+                    var bullets = new StackPanel { Spacing = 2 };
+                    foreach (var item in l.Items) bullets.Children.Add(ListItem("•", item));
+                    panel.Children.Add(bullets);
+                    break;
+                case Markup.OrderedList l:
+                    var numbers = new StackPanel { Spacing = 2 };
+                    for (var i = 0; i < l.Items.Count; i++) numbers.Children.Add(ListItem((i + 1) + ".", l.Items[i]));
+                    panel.Children.Add(numbers);
+                    break;
+                case Markup.CodeBlock c:
+                    var code = new TextBlock { Text = c.Text, FontFamily = mono, FontSize = 13, IsTextSelectionEnabled = true, TextWrapping = TextWrapping.NoWrap };
+                    panel.Children.Add(new Border
+                    {
+                        Background = Brush("CrewChipBackground"),
+                        CornerRadius = new CornerRadius(6),
+                        Padding = new Thickness(12, 8, 12, 8),
+                        Child = new ScrollViewer
+                        {
+                            Content = code,
+                            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                            HorizontalScrollMode = ScrollMode.Auto,
+                            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                            VerticalScrollMode = ScrollMode.Disabled,
+                        },
+                    });
+                    break;
+            }
+        }
+        return panel;
     }
 
     /// <summary>History as a table: When | Who | Field | From → To.</summary>
@@ -340,15 +525,50 @@ public sealed class IssuePage
             Grid.SetColumnSpan(line, 4);
             Add(line, row, 0);
             Add(Cell(BoardView.Ago(h.Created, now), "TextFillColorSecondaryBrush"), row, 0);
-            Add(Cell(h.Author?.DisplayName ?? "Jira"), row, 1);
+            Add(Cell(h.Author is { } who ? Names.Short(who.DisplayName) : "Jira"), row, 1);
             Add(Cell(char.ToUpperInvariant(x.Field[0]) + x.Field[1..], "TextFillColorSecondaryBrush"), row, 2);
             var change = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-            change.Children.Add(Cell(x.FromText ?? "none", "TextFillColorSecondaryBrush"));
+            var person = x.Field.Equals("assignee", StringComparison.OrdinalIgnoreCase);
+            string Value(string? v) => v is null ? "none" : person ? Names.Short(v) : v;
+            change.Children.Add(Cell(Value(x.FromText), "TextFillColorSecondaryBrush"));
             change.Children.Add(new FontIcon { Glyph = "\uE72A", FontSize = 11, Foreground = Brush("TextFillColorTertiaryBrush") });
-            change.Children.Add(Cell(x.ToText ?? "none", null, bold: true));
+            change.Children.Add(Cell(Value(x.ToText), null, bold: true));
             Add(change, row, 3);
         }
         return g;
+    }
+
+    /// <summary>What the repos say: a one-line verdict, then branches and the latest commits naming the issue.</summary>
+    private static UIElement GitView(Crew.Core.Git.GitFacts g)
+    {
+        var panel = new StackPanel { Spacing = 8 };
+        panel.Children.Add(Text("Git", "SubtitleTextBlockStyle"));
+        if (!g.Any)
+        {
+            panel.Children.Add(Text($"No branch or commit mentions {g.IssueKey}.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+            foreach (var e in g.Errors) panel.Children.Add(Text(e, "CaptionTextBlockStyle", "SystemFillColorCautionBrush"));
+            return panel;
+        }
+        var merged = g.Commits.Any(c => c.OnMain) || g.Branches.Any(b => b.Merged);
+        var head = Text(g.Headline(), "BodyStrongTextBlockStyle");
+        if (merged) head.Foreground = Theme.B(Theme.Current.Success);
+        panel.Children.Add(head);
+        var now = DateTimeOffset.UtcNow;
+        foreach (var b in g.Branches.OrderByDescending(b => b.LastCommit))
+        {
+            var line = new TextBlock { TextWrapping = TextWrapping.Wrap, Style = Style("BodyTextBlockStyle") };
+            line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = b.Name, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono, Consolas") });
+            line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = $"  {b.Repo} · {(b.Merged ? "merged" : "not merged")} · last commit {Crew.Core.Board.BoardView.Ago(b.LastCommit, now)}", Foreground = Brush("TextFillColorSecondaryBrush") });
+            panel.Children.Add(line);
+        }
+        foreach (var c in g.Commits.OrderByDescending(c => c.At).Take(5))
+        {
+            var line = new TextBlock { TextWrapping = TextWrapping.Wrap, Style = Style("CaptionTextBlockStyle"), Foreground = Brush("TextFillColorSecondaryBrush") };
+            line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = c.Hash[..Math.Min(8, c.Hash.Length)] + "  ", FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono, Consolas") });
+            line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = $"{c.Subject} · {Names.Short(c.Author)} · {Crew.Core.Board.BoardView.Ago(c.At, now)}{(c.OnMain ? " · on main" : "")}" });
+            panel.Children.Add(line);
+        }
+        return panel;
     }
 
     private void RenderFacts(IssueContext ctx)
@@ -356,6 +576,8 @@ public sealed class IssuePage
         var i = ctx.Issue;
         var now = DateTimeOffset.UtcNow;
         _title.Text = i.Summary;
+        // The one hover hint the lead asked for: long titles are cut with "…", so hovering shows the whole title.
+        ToolTipService.SetToolTip(_title, i.Summary);
         TitleChanged?.Invoke(i.Summary);
         var parts = new List<string> { i.Type ?? "Issue", i.Status + " for " + BoardView.FormatDuration(now - (i.StatusCategoryChanged ?? i.Updated)) };
         if (i.Priority is { } p) parts.Add(p + " priority");
@@ -364,17 +586,19 @@ public sealed class IssuePage
         _meta.Text = string.Join(" · ", parts);
 
         _facts.Children.Clear();
-        var desc = Text(i.Description.Length == 0 ? "No description." : i.Description, "BodyTextBlockStyle", i.Description.Length == 0 ? "TextFillColorTertiaryBrush" : null);
-        desc.IsTextSelectionEnabled = true;
+        var unnamed = UnnamedImages(i);
+        var desc = i.Description.Length == 0
+            ? (FrameworkElement)Text("No description.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush")
+            : FormattedText(i.Description, i.Attachments ?? [], unnamed.TryGetValue(i.Description, out var d0) ? d0 : []);
         _facts.Children.Add(Card(new StackPanel { Spacing = 8, Children = { Text("Description", "SubtitleTextBlockStyle"), desc } }));
+        if (ctx.Git is { } git) _facts.Children.Add(Card(GitView(git)));
 
         var comments = new StackPanel { Spacing = 12 };
         comments.Children.Add(Text(i.CommentTotal > i.Comments.Count ? $"Comments (latest {i.Comments.Count} of {i.CommentTotal})" : "Comments", "SubtitleTextBlockStyle"));
         if (i.Comments.Count == 0) comments.Children.Add(Text("No comments.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
         foreach (var c in i.Comments.OrderByDescending(c => c.Created).Take(15))
         {
-            var body = Text(c.Text, "BodyTextBlockStyle");
-            body.IsTextSelectionEnabled = true;
+            var body = FormattedText(c.Text, i.Attachments ?? [], unnamed.TryGetValue(c, out var u) ? u : []);
             comments.Children.Add(new StackPanel
             {
                 Spacing = 2,

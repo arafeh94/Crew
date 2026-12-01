@@ -8,7 +8,7 @@ namespace Crew.Core.Jira;
 
 public partial class JiraClient : IJiraClient
 {
-    private const string SearchFields = "summary,status,assignee,priority,updated,statuscategorychangedate,subtasks,description";
+    private const string SearchFields = "summary,status,assignee,priority,updated,statuscategorychangedate,subtasks,description,issuetype";
     private readonly HttpClient _http;
     private readonly string _baseUrl;
     private readonly AuthenticationHeaderValue _auth;
@@ -113,6 +113,51 @@ public partial class JiraClient : IJiraClient
         return new PostedComment(issueKey, id, $"{_baseUrl}/browse/{issueKey}?focusedCommentId={id}");
     }
 
+    public async Task<PostedComment> AddWikiCommentAsync(string issueKey, string wikiBody, CancellationToken ct)
+    {
+        var body = JsonSerializer.Serialize(new { body = wikiBody });
+        using var doc = await SendAsync(HttpMethod.Post, $"/rest/api/2/issue/{Uri.EscapeDataString(issueKey)}/comment", body, ct);
+        var id = Str(doc.RootElement, "id") ?? "";
+        return new PostedComment(issueKey, id, $"{_baseUrl}/browse/{issueKey}?focusedCommentId={id}");
+    }
+
+    public async Task SetWikiDescriptionAsync(string issueKey, string wikiBody, CancellationToken ct)
+    {
+        var body = JsonSerializer.Serialize(new { fields = new { description = wikiBody } });
+        using var _ = await SendAsync(HttpMethod.Put, $"/rest/api/2/issue/{Uri.EscapeDataString(issueKey)}", body, ct);
+    }
+
+    public async Task<IReadOnlyList<JiraAttachment>> AddAttachmentsAsync(string issueKey, IReadOnlyList<UploadFile> files, CancellationToken ct)
+    {
+        using var form = new MultipartFormDataContent();
+        foreach (var f in files)
+        {
+            var part = new ByteArrayContent(f.Data);
+            part.Headers.ContentType = new MediaTypeHeaderValue(f.ContentType);
+            form.Add(part, "file", f.FileName);
+        }
+        using var doc = await SendAsync(HttpMethod.Post, $"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}/attachments", form, ct,
+            r => r.Headers.Add("X-Atlassian-Token", "no-check")); // Jira's CSRF check for uploads
+        return doc.RootElement.ValueKind == JsonValueKind.Array
+            ? doc.RootElement.EnumerateArray().Select(ParseAttachment).OfType<JiraAttachment>().ToList()
+            : [];
+    }
+
+    public async Task<byte[]> DownloadAttachmentAsync(string attachmentId, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, $"{_baseUrl}/rest/api/3/attachment/content/{Uri.EscapeDataString(attachmentId)}");
+        req.Headers.Authorization = _auth;
+        using var resp = await _http.SendAsync(req, ct); // follows Jira's redirect to the media store
+        if (!resp.IsSuccessStatusCode) throw new JiraException((int)resp.StatusCode, $"Couldn't download the attachment ({(int)resp.StatusCode})");
+        return await resp.Content.ReadAsByteArrayAsync(ct);
+    }
+
+    private static JiraAttachment? ParseAttachment(JsonElement a) =>
+        Str(a, "id") is { } id
+            ? new JiraAttachment(id, Str(a, "filename") ?? id, Str(a, "mimeType"),
+                a.TryGetProperty("size", out var s) && s.ValueKind == JsonValueKind.Number ? s.GetInt64() : 0)
+            : null;
+
     public async Task AssignAsync(string issueKey, string? accountId, CancellationToken ct)
     {
         var body = JsonSerializer.Serialize(new { accountId }); // null → {"accountId":null} = unassign
@@ -155,7 +200,7 @@ public partial class JiraClient : IJiraClient
 
     public async Task<IssueDetail> GetIssueAsync(string issueKey, CancellationToken ct)
     {
-        using var doc = await GetAsync($"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}?fields=summary,status,issuetype,assignee,reporter,priority,created,updated,statuscategorychangedate,description,comment", ct);
+        using var doc = await GetAsync($"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}?fields=summary,status,issuetype,assignee,reporter,priority,created,updated,statuscategorychangedate,description,comment,attachment", ct);
         var i = doc.RootElement;
         var f = i.GetProperty("fields");
         var comments = new List<IssueComment>();
@@ -168,7 +213,7 @@ public partial class JiraClient : IJiraClient
                     comments.Add(new IssueComment(
                         c.TryGetProperty("author", out var a) ? ParseUser(a) : null,
                         ParseDate(Str(c, "created")!),
-                        c.TryGetProperty("body", out var b) ? Adf.ToPlainText(b) : ""));
+                        c.TryGetProperty("body", out var b) ? Adf.ToMarkup(b) : "")); // formatting kept for display
         }
         var status = f.TryGetProperty("status", out var st) ? st : default;
         var scd = Str(f, "statuscategorychangedate");
@@ -184,9 +229,12 @@ public partial class JiraClient : IJiraClient
             ParseDate(Str(f, "created")!),
             ParseDate(Str(f, "updated")!),
             scd is null ? null : ParseDate(scd),
-            f.TryGetProperty("description", out var d) ? Adf.ToPlainText(d) : "",
+            f.TryGetProperty("description", out var d) ? Adf.ToMarkup(d) : "",
             comments,
-            Math.Max(total, comments.Count));
+            Math.Max(total, comments.Count),
+            f.TryGetProperty("attachment", out var att) && att.ValueKind == JsonValueKind.Array
+                ? att.EnumerateArray().Select(ParseAttachment).OfType<JiraAttachment>().ToList()
+                : []);
     }
 
     public async Task<IReadOnlyList<Transition>> TransitionsAsync(string issueKey, CancellationToken ct)
@@ -212,11 +260,15 @@ public partial class JiraClient : IJiraClient
 
     private Task<JsonDocument> GetAsync(string pathAndQuery, CancellationToken ct) => SendAsync(HttpMethod.Get, pathAndQuery, null, ct);
 
-    private async Task<JsonDocument> SendAsync(HttpMethod method, string pathAndQuery, string? jsonBody, CancellationToken ct)
+    private Task<JsonDocument> SendAsync(HttpMethod method, string pathAndQuery, string? jsonBody, CancellationToken ct) =>
+        SendAsync(method, pathAndQuery, jsonBody is null ? null : new StringContent(jsonBody, Encoding.UTF8, "application/json"), ct);
+
+    private async Task<JsonDocument> SendAsync(HttpMethod method, string pathAndQuery, HttpContent? content, CancellationToken ct, Action<HttpRequestMessage>? prepare = null)
     {
         using var req = new HttpRequestMessage(method, _baseUrl + pathAndQuery);
-        if (jsonBody != null) req.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
+        if (content != null) req.Content = content;
         req.Headers.Authorization = _auth;
+        prepare?.Invoke(req);
         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         using var resp = await _http.SendAsync(req, ct);
         var status = (int)resp.StatusCode;
@@ -287,7 +339,8 @@ public partial class JiraClient : IJiraClient
             scd is null ? null : ParseDate(scd),
             total, done,
             f.TryGetProperty("description", out var d) ? Adf.TextLength(d) : -1,
-            status.ValueKind == JsonValueKind.Object && status.TryGetProperty("statusCategory", out var cat) ? Str(cat, "key") : null);
+            status.ValueKind == JsonValueKind.Object && status.TryGetProperty("statusCategory", out var cat) ? Str(cat, "key") : null,
+            f.TryGetProperty("issuetype", out var it) && it.ValueKind == JsonValueKind.Object ? Str(it, "name") : null);
     }
 
     private static JiraUser? ParseUser(JsonElement u) =>

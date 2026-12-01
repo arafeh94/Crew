@@ -8,7 +8,8 @@ using Crew.Core.Settings;
 namespace Crew.Core.Issues;
 
 /// <summary>Everything Crew reads about one issue for the issue window and the AI.</summary>
-public record IssueContext(IssueDetail Issue, IReadOnlyList<ChangeHistory> History, IReadOnlyList<Transition> Transitions);
+/// <param name="Git">What the lead's local repos say about the issue (null when no repos are set).</param>
+public record IssueContext(IssueDetail Issue, IReadOnlyList<ChangeHistory> History, IReadOnlyList<Transition> Transitions, Git.GitFacts? Git = null);
 
 /// <summary>Actions Crew can carry out. The AI may only pick from these.</summary>
 public static class SupportedActions
@@ -216,7 +217,7 @@ public class InsightService(IJiraClient jira, IRelay relay, IModelHealth? health
         sb.AppendLine("  Do not restate the description, the title, dates or the history; the lead sees those already. No markdown.");
         sb.AppendLine("- health: critical (long stale, blocked, high priority with no progress, or unclear and stuck), at-risk (slowing down, unanswered questions, thin description), ok.");
         sb.AppendLine($"- actions: 0 to {MaxActions} actions, most useful first, chosen ONLY from these types:");
-        sb.AppendLine("    comment    = post a comment on the issue. Put the full text in \"comment\": short, friendly, specific; start with @ and the first name of the person who should answer.");
+        sb.AppendLine("    comment    = post a comment on the issue. Put the full text in \"comment\": short, friendly, specific; start with the @handle (from TEAM below, written exactly, no spaces) of the person who should answer.");
         sb.AppendLine("    transition = move the issue. Put in \"transition\" one name EXACTLY from AVAILABLE TRANSITIONS below (e.g. to close it, use the transition to Done).");
         sb.AppendLine("    assign     = reassign. Put in \"assignee\" one name EXACTLY from TEAM below.");
         sb.AppendLine("    unassign   = remove the assignee.");
@@ -225,6 +226,8 @@ public class InsightService(IJiraClient jira, IRelay relay, IModelHealth? health
         sb.AppendLine("  READ THE COMMENTS: if a recent comment says the work is finished, tested, merged, deployed, verified or no longer needed,");
         sb.AppendLine("  the first action should be a transition to Done (or to the review/testing status if only testing is left), with the comment as the reason.");
         sb.AppendLine("  Otherwise recommend closing only if the history shows the work is finished or abandoned. Use comments to spot blockers and unanswered questions.");
+        sb.AppendLine("  " + Ai.BriefPrompt.LeadRule);
+        sb.AppendLine("  " + Ai.BriefPrompt.GitRule);
         sb.AppendLine("Use only the facts below. Never invent people, statuses or events.");
         sb.AppendLine(Ai.Highlights.Instruction("summary and each action's reason"));
         sb.AppendLine();
@@ -247,14 +250,20 @@ public class InsightService(IJiraClient jira, IRelay relay, IModelHealth? health
         var comments = i.Comments.OrderBy(c => c.Created).TakeLast(CommentsShown).ToList();
         if (comments.Count == 0) sb.AppendLine("- none");
         foreach (var c in comments)
-            sb.AppendLine($"- {c.Created.ToLocalTime().ToString("yyyy-MM-dd", inv)} {c.Author?.DisplayName ?? "someone"}: {Clip(c.Text.Replace('\n', ' '), CommentMax)}");
+            sb.AppendLine($"- {c.Created.ToLocalTime().ToString("yyyy-MM-dd", inv)} {Ai.BriefPrompt.Who(c.Author, s.MyAccountId)}: {Clip(c.Text.Replace('\n', ' '), CommentMax)}");
         sb.AppendLine();
+        if (ctx.Git is { } git)
+        {
+            sb.AppendLine("GIT (from the team's repositories; reliable evidence of the code's state):");
+            sb.AppendLine(git.Any ? git.ForPrompt(now).TrimEnd() : "- no branch or commit mentions this issue");
+            sb.AppendLine();
+        }
         sb.AppendLine("AVAILABLE TRANSITIONS (name → resulting status):");
         if (ctx.Transitions.Count == 0) sb.AppendLine("- none");
         foreach (var t in ctx.Transitions) sb.AppendLine($"- {t.Name} → {t.ToStatus}");
         sb.AppendLine();
         sb.AppendLine("TEAM (people you may mention or assign):");
-        foreach (var m in s.Team) sb.AppendLine($"- {m.DisplayName}");
+        foreach (var (handle, m) in Handles.For(s.Team)) sb.AppendLine($"- {m.DisplayName} (tag: @{handle})");
         return sb.ToString();
     }
 

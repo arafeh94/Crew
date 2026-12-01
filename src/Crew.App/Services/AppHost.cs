@@ -34,6 +34,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         Settings = SettingsStore.Load();
         State = StateStore.OpenFile(Paths.Db);
         Secrets = new VaultSecretStore();
+        RelayTargets.Attempt = m => Log.Write("ai: " + m);
         ReloadSettings();
     }
 
@@ -67,7 +68,40 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
     public AssignmentService Assignments { get; private set; } = null!;
     public InsightService Insights { get; private set; } = null!;
 
-    public Task<IssueContext> LoadIssueAsync(string issueKey, CancellationToken ct) => Insights.LoadAsync(issueKey, ct);
+    /// <summary>Reads the lead's local repos (Settings → Git repositories) for branches and commits naming an issue.</summary>
+    public Crew.Core.Git.GitService Git { get; } = new(new Crew.Core.Git.ProcessGitRunner());
+
+    /// <summary>The issue, its history and transitions, plus what git says about it when repos are set.</summary>
+    public async Task<IssueContext> LoadIssueAsync(string issueKey, CancellationToken ct)
+    {
+        var ctx = Insights.LoadAsync(issueKey, ct);
+        var git = GitFactsAsync([issueKey], ct, fetch: false); // opening a tab never waits on the network
+        await Task.WhenAll(ctx, git);
+        return git.Result is { } facts && facts.TryGetValue(issueKey.Trim().ToUpperInvariant(), out var g) ? ctx.Result with { Git = g } : ctx.Result;
+    }
+
+    /// <summary>Git facts per issue key, or null when no repos are set. Fetches first (at most every 15 minutes).</summary>
+    /// <param name="fetch">Wait for the fetch; otherwise use what is local and fetch in the background for next time.</param>
+    public async Task<IReadOnlyDictionary<string, Crew.Core.Git.GitFacts>?> GitFactsAsync(IEnumerable<string> issueKeys, CancellationToken ct, bool fetch = true)
+    {
+        var repos = Settings.GitRepos.Where(r => !string.IsNullOrWhiteSpace(r)).ToList();
+        if (repos.Count == 0) return null;
+        return await Task.Run(async () =>
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            if (fetch) await Git.FetchAsync(repos, DateTimeOffset.UtcNow, ct);
+            else _ = Git.FetchAsync(repos, DateTimeOffset.UtcNow, CancellationToken.None);
+            var result = new Dictionary<string, Crew.Core.Git.GitFacts>(StringComparer.OrdinalIgnoreCase);
+            foreach (var key in issueKeys.Select(k => k.Trim().ToUpperInvariant()).Distinct())
+            {
+                var facts = await Git.FactsAsync(repos, key, ct);
+                foreach (var e in facts.Errors) Log.Write("git: " + e);
+                result[key] = facts;
+            }
+            Log.Write($"timing: git facts for {result.Count} issue(s) in {watch.ElapsedMilliseconds} ms");
+            return (IReadOnlyDictionary<string, Crew.Core.Git.GitFacts>)result;
+        }, ct);
+    }
 
     /// <summary>
     /// AI summary and actions for the issue. Reuses the saved answer when nothing about the issue changed
@@ -87,7 +121,9 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
             }
             catch (JsonException) { /* fall through and ask again */ }
         }
+        var watch = System.Diagnostics.Stopwatch.StartNew();
         var fresh = await Task.Run(() => Insights.AnalyzeAsync(ctx, Settings, now, ct), ct) with { At = now };
+        Log.Write($"timing: AI insight {ctx.Issue.Key} in {watch.Elapsed.TotalSeconds:0.0} s by {fresh.DraftedBy ?? "none"}{(fresh.Unavailable is { } u ? " · " + u : "")}");
         if (fresh.Unavailable is null) State.SetCached(cacheKey, fingerprint, JsonSerializer.Serialize(fresh, BriefService.Json), now);
         return fresh;
     }
@@ -180,12 +216,22 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         _ = RefreshAsync(CancellationToken.None);
     }
 
-    public async Task<PostedComment> PostCommentAsync(string issueKey, string text, CancellationToken ct)
+    public Task<PostedComment> PostCommentAsync(string issueKey, string text, CancellationToken ct) =>
+        PostCommentAsync(issueKey, text, ct, null);
+
+    public async Task<PostedComment> PostCommentAsync(string issueKey, string text, CancellationToken ct, IReadOnlyList<UploadFile>? images)
     {
-        var posted = await Comments.PostAsync(issueKey, text, Settings.Team, ct);
+        var posted = await Comments.PostAsync(issueKey, text, Settings.Team, ct, images);
         State.RecordAction(posted.IssueKey, "comment", text.Trim(), posted.Url, DateTimeOffset.UtcNow);
         ActionTaken?.Invoke();
         return posted;
+    }
+
+    /// <summary>The comment box's AI button: writes a comment for the issue, or improves <paramref name="draft"/>.</summary>
+    public async Task<Crew.Core.Issues.WrittenComment> WriteCommentAsync(string issueKey, string draft, CancellationToken ct)
+    {
+        var issue = await Jira.GetIssueAsync(issueKey, ct);
+        return await Task.Run(() => Crew.Core.Issues.CommentWriter.WriteAsync(Relay, issue, draft, Settings, ct, Health), ct);
     }
 
     public void MarkActionDone(string target, string note)
@@ -200,9 +246,10 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
     public Task<(IssueDraft? Draft, string? Error)> DraftIssueAsync(string text, CancellationToken ct) =>
         Task.Run(() => QuickIssues.DraftAsync(text, Settings, ct), ct); // AI work off the UI thread
 
-    public async Task<CreatedIssue> CreateIssueAsync(IssueDraft draft, CancellationToken ct, Crew.Core.Issues.TaskPlan? plan = null)
+    public async Task<CreatedIssue> CreateIssueAsync(IssueDraft draft, CancellationToken ct, Crew.Core.Issues.TaskPlan? plan = null,
+        IReadOnlyList<UploadFile>? images = null)
     {
-        var created = await QuickIssues.CreateAsync(draft, ct, plan);
+        var created = await QuickIssues.CreateAsync(draft, ct, plan, images);
         _ = RefreshAsync(CancellationToken.None); // show it on the board if it is already In Progress
         return created;
     }
@@ -266,7 +313,10 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
                 .ToDictionary(r => r.Member.AccountId, r => r.OpenByStatus!);
         }
         catch (Exception ex) when (ex is JiraException or HttpRequestException or TaskCanceledException) { }
-        var fingerprint = Fingerprint.Actions(board, events, comments, Settings, now, openWork);
+        IReadOnlyDictionary<string, Crew.Core.Git.GitFacts>? git = null;
+        try { git = await GitFactsAsync(board.Select(i => i.Key), ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write("git: " + ex.Message); }
+        var fingerprint = Fingerprint.Actions(board, events, comments, Settings, now, openWork, git);
 
         BriefOutcome outcome;
         if (!force && State.GetCached("actions", fingerprint) is not null && LastBrief() is { } saved)
@@ -275,7 +325,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         }
         else
         {
-            outcome = await Task.Run(() => Briefs.GenerateAsync(board, events, Settings, now, ct, comments, openWork), ct) with { At = now };
+            outcome = await Task.Run(() => Briefs.GenerateAsync(board, events, Settings, now, ct, comments, openWork, git), ct) with { At = now };
             if (outcome.Brief is { } b)
             {
                 var json = JsonSerializer.Serialize(b, BriefService.Json);
