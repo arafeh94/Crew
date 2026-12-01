@@ -7,10 +7,12 @@ Windows 11 tray app and Widgets board card that watches the team on Jira: who ha
 
 ## Required repositories
 
-| Repository | What it is | Needed for |
+Crew needs **both** of these. **Relay must exist on the PC, be installed and be running before you install Crew**: Crew's install script registers Crew with Relay, and every AI feature goes through it.
+
+| Repository | What it is | Why Crew needs it |
 |---|---|---|
-| [arafeh94/Crew](https://github.com/arafeh94/Crew) (private) | This app | Everything |
-| [arafeh94/relay](https://github.com/arafeh94/relay) (private) | Local MCP server that runs LLM CLIs and models on this PC; Crew talks to it at `http://127.0.0.1:4791/mcp` | AI features (action cards, issue summaries, issue drafting). Crew works without it: no AI, and new issues use your text as written. |
+| [arafeh94/Crew](https://github.com/arafeh94/Crew) (private) | This app | — |
+| [arafeh94/relay](https://github.com/arafeh94/relay) (private) | Local MCP server that runs LLM CLIs and models on this PC, at `http://127.0.0.1:4791/mcp` | Action cards, issue summaries and "More detail", issue drafting, model list and fallback. `build\relay-route.ps1` (install step 2) fails without it. |
 
 Both are private: you need read access on GitHub (`gh auth login` or a token) to clone them.
 
@@ -25,14 +27,14 @@ Install these once (all from an ordinary PowerShell unless noted):
 | .NET 8 SDK | Build and test Crew | `winget install Microsoft.DotNet.SDK.8` |
 | .NET 8 Desktop Runtime | Run Crew | `winget install Microsoft.DotNet.DesktopRuntime.8` |
 | Windows App Runtime 1.8 | WinUI 3 / Windows App SDK runtime Crew is built against | `winget install Microsoft.WindowsAppRuntime.1.8` |
-| Rust toolchain (for Relay) | Relay is built from source | `winget install Rustlang.Rustup`, then `rustup default stable` |
+| Rust toolchain | Relay (required) is built from source | `winget install Rustlang.Rustup`, then `rustup default stable` |
 | A Jira Cloud account + API token | Crew reads and updates Jira as you | id.atlassian.com → Security → **Create API token** (not "with scopes") |
 
 Visual Studio is optional: the MSIX packaging tools come from NuGet.
 
 ## Install
 
-### 1. Relay (for the AI features)
+### 1. Relay (required, install it first)
 
 ```powershell
 git clone https://github.com/arafeh94/relay.git
@@ -41,7 +43,9 @@ cargo build --release
 .\target\release\relay.exe install
 ```
 
-`relay install` puts Relay in `%LOCALAPPDATA%\Relay`, starts it at login and serves it on `http://127.0.0.1:4791/mcp`. Set up at least one provider (an LLM CLI or model server) as the Relay README describes. Skip this whole step if you don't want AI features.
+`relay install` puts Relay in `%LOCALAPPDATA%\Relay`, starts it at login and serves it on `http://127.0.0.1:4791/mcp`. Then set up at least one provider (an LLM CLI or model server) as the Relay README describes.
+
+Check it before going on: `& "$env:LOCALAPPDATA\Relay\bin\relay.exe" --version` prints a version, and `relay key list` works.
 
 ### 2. Crew
 
@@ -56,7 +60,7 @@ cd Crew
    # admin PowerShell, once:
    Import-Certificate -FilePath build\crew.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople
    ```
-2. **Relay route and key** (skip without Relay). Adds Crew's `team-watch` route (free models first, then the laptop's Ollama), restarts Relay and prints Crew's key once:
+2. **Relay route and key** (needs Relay from step 1). Adds Crew's `team-watch` route (free models first, then the laptop's Ollama), restarts Relay and prints Crew's key once:
    ```powershell
    powershell -ExecutionPolicy Bypass -File build\relay-route.ps1
    ```
