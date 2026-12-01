@@ -59,7 +59,7 @@ public sealed partial class WidgetWindow : Window
         RenderTotals([]);
         _clock.Text = DateTime.Now.ToString("HH:mm");
         Fit();
-        PlaceBottomRight();
+        Place(_host.Settings.WidgetCorner);
 
         _host.Polled += OnPolled;
         Closed += (_, _) => _host.Polled -= OnPolled;
@@ -299,17 +299,24 @@ public sealed partial class WidgetWindow : Window
         var scale = GetDpiForWindow(WindowNative.GetWindowHandle(this)) / 96.0;
         var rows = Math.Max(1, Math.Min(FeedRows, _feed.Children.Count));
         var height = 28 + 46 + 1 + 10 + rows * 21 + 6;
-        AppWindow.Resize(new Windows.Graphics.SizeInt32((int)(TileWidth * scale), (int)(height * scale)));
+        var size = new Windows.Graphics.SizeInt32((int)(TileWidth * scale), (int)(height * scale));
+        if (size.Width == AppWindow.Size.Width && size.Height == AppWindow.Size.Height) return;
+        AppWindow.Resize(size);
+        Place(_host.Settings.WidgetCorner); // keep the corner when the height changes
     }
 
-    /// <summary>Bottom-right of the screen, above the taskbar.</summary>
-    public void PlaceBottomRight()
+    /// <summary>Moves the tile to a corner of the screen's work area (inside the taskbar), 16 px in.</summary>
+    public void Place(string? corner)
     {
         if (DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary) is not { } area) return;
         var size = AppWindow.Size;
+        var w = area.WorkArea;
+        var margin = (int)(16 * GetDpiForWindow(WindowNative.GetWindowHandle(this)) / 96.0);
+        var left = corner is "TopLeft" or "BottomLeft";
+        var top = corner is "TopLeft" or "TopRight";
         AppWindow.Move(new Windows.Graphics.PointInt32(
-            area.WorkArea.X + area.WorkArea.Width - size.Width - 16,
-            area.WorkArea.Y + area.WorkArea.Height - size.Height - 16));
+            left ? w.X + margin : w.X + w.Width - size.Width - margin,
+            top ? w.Y + margin : w.Y + w.Height - size.Height - margin));
     }
 
     private struct POINT { public int X; public int Y; }

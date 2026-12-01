@@ -49,6 +49,9 @@ public class CrewSettings
     /// <summary>Glance tile (widget mode) opacity in percent, 20–100.</summary>
     public int WidgetOpacity { get; set; } = 40;
 
+    /// <summary>Glance tile corner: BottomRight, BottomLeft, TopRight or TopLeft.</summary>
+    public string WidgetCorner { get; set; } = "BottomRight";
+
     public int EffectivePollSeconds => Math.Max(30, PollSeconds);
 
     public string IssueUrl(string key) => $"{JiraBaseUrl.TrimEnd('/')}/browse/{key}";

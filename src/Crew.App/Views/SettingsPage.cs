@@ -46,6 +46,7 @@ public sealed class SettingsPage
     // General
     private readonly ToggleSwitch _startup = new() { Header = "Start with Windows" };
     private readonly ComboBox _theme = new() { Header = "Theme", MinWidth = 260 };
+    private readonly ComboBox _widgetCorner = new() { Header = "Glance tile position", MinWidth = 200 };
     private readonly Slider _widgetOpacity = new() { Header = "Glance tile opacity (%)", Minimum = 20, Maximum = 100, StepFrequency = 5, MaxWidth = 360, HorizontalAlignment = HorizontalAlignment.Left };
     private readonly ToggleSwitch _apiOn = new() { Header = "Local API for other programs on this PC (127.0.0.1, no key)" };
     private readonly NumberBox _apiPort = new() { Header = "Local API port", Minimum = 1024, Maximum = 65535, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline };
@@ -107,7 +108,7 @@ public sealed class SettingsPage
         panel.Children.Add(Section("AI analysis", _relayKey,
             Text("Models, tried in order. If one fails Crew uses the next: limits lock it until they reset, broken models are stopped until you re-enable them.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             _chainRows, Row(_model, addModel, loadModels), _fallback, Row(testAi, _aiResult), _daily, _dailyAt));
-        panel.Children.Add(Section("General", _theme, _widgetOpacity, _startup, _apiOn, _apiPort, _apiStatus));
+        panel.Children.Add(Section("General", _theme, _widgetCorner, _widgetOpacity, _startup, _apiOn, _apiPort, _apiStatus));
 
         var footer = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Padding = new Thickness(24, 12, 24, 16), Children = { _saveResult, save, cancel } };
         _saveResult.VerticalAlignment = VerticalAlignment.Center;
@@ -169,6 +170,13 @@ public sealed class SettingsPage
         _dailyAt.Time = _s.DailyBriefAt.ToTimeSpan();
         _startup.IsOn = _s.StartWithWindows;
         _widgetOpacity.Value = Math.Clamp(_s.WidgetOpacity, 20, 100);
+        foreach (var (key, label) in new[] { ("BottomRight", "Bottom right"), ("BottomLeft", "Bottom left"), ("TopRight", "Top right"), ("TopLeft", "Top left") })
+        {
+            var item = new ComboBoxItem { Content = label, Tag = key };
+            _widgetCorner.Items.Add(item);
+            if (key == _s.WidgetCorner) _widgetCorner.SelectedItem = item;
+        }
+        _widgetCorner.SelectedItem ??= _widgetCorner.Items[0];
         foreach (var name in Theme.Names)
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
@@ -403,7 +411,8 @@ public sealed class SettingsPage
         _s.DailyBriefAt = TimeOnly.FromTimeSpan(_dailyAt.Time);
         _s.StartWithWindows = _startup.IsOn;
         _s.WidgetOpacity = (int)_widgetOpacity.Value;
-        App.SetWidgetOpacity(_s.WidgetOpacity);
+        _s.WidgetCorner = (_widgetCorner.SelectedItem as ComboBoxItem)?.Tag as string ?? "BottomRight";
+        App.ApplyWidgetSettings(_s.WidgetOpacity, _s.WidgetCorner);
         var oldTheme = _s.Theme;
         _s.Theme = (_theme.SelectedItem as ComboBoxItem)?.Tag as string ?? Theme.System;
         _s.ApiEnabled = _apiOn.IsOn;

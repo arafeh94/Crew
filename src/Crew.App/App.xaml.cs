@@ -104,7 +104,12 @@ public partial class App : Application
         else _widget.AppWindow.Show();
     }
 
-    public static void SetWidgetOpacity(int percent) => _widget?.SetOpacity(percent);
+    /// <summary>Applies the glance tile settings (opacity, corner) to an open tile.</summary>
+    public static void ApplyWidgetSettings(int opacity, string corner)
+    {
+        _widget?.SetOpacity(opacity);
+        _widget?.Place(corner);
+    }
 
     /// <summary>Hides the glance tile; Crew keeps running in the tray.</summary>
     public static void CloseWidget()
