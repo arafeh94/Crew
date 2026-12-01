@@ -273,9 +273,26 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
     public bool IsConfigured =>
         !string.IsNullOrWhiteSpace(Settings.JiraEmail) && Secrets.Get(SecretNames.Jira) is not null;
 
+    /// <summary>Older settings have your account id but not your name ("@me" shows it): fetch and save it once.</summary>
+    private async Task LearnMyNameAsync()
+    {
+        try
+        {
+            var me = await Jira.MyselfAsync(CancellationToken.None);
+            var s = SettingsStore.Load();
+            s.MyDisplayName = me.DisplayName;
+            SettingsStore.Save(s);
+            Settings.MyDisplayName = me.DisplayName;
+            Crew.Core.Issues.Handles.Me = Settings.Me();
+        }
+        catch (Exception ex) { Log.Write("couldn't read your Jira name: " + ex.Message); }
+    }
+
     public void ReloadSettings()
     {
         Settings = SettingsStore.Load();
+        Crew.Core.Issues.Handles.Me = Settings.Me();
+        if (Settings.MyAccountId is not null && Settings.MyDisplayName is null) _ = LearnMyNameAsync();
         Jira = new JiraClient(_http, Settings.JiraBaseUrl, Settings.JiraEmail, Secrets.Get(SecretNames.Jira) ?? "");
         Poller = new Poller(Jira, State, () => Settings, TimeProvider.System);
 

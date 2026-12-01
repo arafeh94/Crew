@@ -54,6 +54,14 @@ public class CrewSettings
     public bool StartWithWindows { get; set; } = true;
     public string? MyAccountId { get; set; }
 
+    /// <summary>Your Jira name, for "@me".</summary>
+    public string? MyDisplayName { get; set; }
+
+    /// <summary>You as a mentionable person ("@me"), once Crew knows your account.</summary>
+    public TeamMember? Me() => MyAccountId is { } id
+        ? Team.FirstOrDefault(m => m.AccountId == id) ?? new TeamMember(id, MyDisplayName ?? "You")
+        : null;
+
     /// <summary>Local HTTP API on 127.0.0.1 for other programs on this PC.</summary>
     public bool ApiEnabled { get; set; } = true;
     public int ApiPort { get; set; } = 4792;

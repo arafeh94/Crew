@@ -231,17 +231,30 @@ public sealed class SettingsPage
         FillModels([], null);
     }
 
+    /// <summary>The typed group, or the picked one; null when empty.</summary>
+    private static string? GroupOf(ComboBox box) =>
+        !string.IsNullOrWhiteSpace(box.Text) ? box.Text.Trim()
+        : box.SelectedItem is string s && !string.IsNullOrWhiteSpace(s) ? s.Trim()
+        : null;
+
     private void AddTeamRow(string accountId, string jiraName, string displayName, bool isChecked, string? group = null)
     {
         var check = new CheckBox { IsChecked = isChecked, MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
         var name = new TextBox { Text = displayName, Width = 220 };
         // Type a new group or pick one already used by someone else.
-        var groupBox = new ComboBox { IsEditable = true, PlaceholderText = "Group", Width = 160, Text = group ?? "" };
+        var groupBox = new ComboBox { IsEditable = true, PlaceholderText = "Group", Width = 160 };
+        // An editable ComboBox drops Text set before its template loads, so the saved group is a selected item too.
+        if (!string.IsNullOrWhiteSpace(group))
+        {
+            groupBox.Items.Add(group);
+            groupBox.SelectedItem = group;
+            groupBox.Loaded += (_, _) => { if (string.IsNullOrEmpty(groupBox.Text)) groupBox.Text = group; };
+        }
         groupBox.DropDownOpened += (_, _) =>
         {
             var typed = groupBox.Text;
             groupBox.Items.Clear();
-            foreach (var g in _team.Select(t => t.Group.Text?.Trim()).OfType<string>().Where(g => g.Length > 0)
+            foreach (var g in _team.Select(t => GroupOf(t.Group)).OfType<string>()
                          .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.CurrentCultureIgnoreCase))
                 groupBox.Items.Add(g);
             groupBox.Text = typed;
@@ -275,6 +288,7 @@ public sealed class SettingsPage
         {
             var me = await jira.MyselfAsync(CancellationToken.None);
             _s.MyAccountId = me.AccountId;
+            _s.MyDisplayName = me.DisplayName;
             _jiraResult.Text = $"Connected as {me.DisplayName}";
         }
         catch (Exception ex) { _jiraResult.Text = ex is JiraException je ? je.Message : "Can't reach Jira: " + ex.Message; }
@@ -459,7 +473,7 @@ public sealed class SettingsPage
         _s.ProjectKeys = projects.Select(p => p.ToUpperInvariant()).ToList();
         _s.Team = _team.Where(t => t.Check.IsChecked == true)
             .Select(t => new TeamMember(t.AccountId, string.IsNullOrWhiteSpace(t.Name.Text) ? t.JiraName : t.Name.Text.Trim(),
-                string.IsNullOrWhiteSpace(t.Group.Text) ? null : t.Group.Text.Trim()))
+                GroupOf(t.Group)))
             .ToList();
         _s.InProgressStatuses = statuses;
         _s.StaleDays = double.IsNaN(_staleDays.Value) ? 3 : (int)_staleDays.Value;
@@ -484,9 +498,14 @@ public sealed class SettingsPage
         if (!string.IsNullOrEmpty(_token.Password)) _host.Secrets.Set(SecretNames.Jira, _token.Password);
         if (!string.IsNullOrEmpty(_relayKey.Password)) _host.Secrets.Set(SecretNames.Relay, _relayKey.Password);
 
-        if (_s.MyAccountId is null && EnteredJira(_saveResult) is { } jira)
+        if ((_s.MyAccountId is null || _s.MyDisplayName is null) && EnteredJira(_saveResult) is { } jira)
         {
-            try { _s.MyAccountId = (await jira.MyselfAsync(CancellationToken.None)).AccountId; }
+            try
+            {
+                var me = await jira.MyselfAsync(CancellationToken.None);
+                _s.MyAccountId = me.AccountId;
+                _s.MyDisplayName = me.DisplayName;
+            }
             catch (Exception) { /* Test connection reports this; saving still works */ }
             _saveResult.Text = "";
         }

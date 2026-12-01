@@ -19,14 +19,14 @@ public sealed class MainWindow : Window
     private readonly AppHost _host = AppHost.Instance;
     private readonly StackPanel _members = new() { Spacing = 12 };
     private readonly StackPanel _feed = new() { Spacing = 0 };
-    private readonly ComboBox _filter = new() { MinWidth = 180 };
+    private readonly PeoplePicker _filter = new(180);
     private readonly TextBlock _status = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
     private readonly QuickIssuePanel _quick = new();
     private readonly ActionsPanel _actions = new();
     private readonly Button _refresh = IconButton("\uE72C", "Refresh now");
     // Board view: Everyone, Assigned to me, or one team member (top right of the board).
     private const string ViewMine = "me";
-    private readonly ComboBox _view = new() { MinWidth = 180 };
+    private readonly PeoplePicker _view = new(180);
     private bool _renderingView; // filling the view list must not count as the user picking
     private readonly ComboBox _statusFilter = new() { MinWidth = 140 };
     private readonly ComboBox _typeFilter = new() { MinWidth = 130 };
@@ -277,50 +277,7 @@ public sealed class MainWindow : Window
         SaveBoardFilters(x => { x.BoardMineOnly = mine; x.BoardMember = member; x.BoardGroup = group; });
     }
 
-    private const string GroupTag = "group:";
-
-    /// <summary>
-    /// Team members for a person filter. With groups: each group is a selectable header (filters to the whole group)
-    /// with its members indented under it; people without a group come last under "No group".
-    /// </summary>
-    private static void AddPeople(ComboBox box, IReadOnlyList<TeamMember> team)
-    {
-        var groups = TeamGroups.Names(team);
-        if (groups.Count == 0)
-        {
-            foreach (var m in team) box.Items.Add(new ComboBoxItem { Content = m.DisplayName, Tag = m.AccountId });
-            return;
-        }
-        ComboBoxItem Member(TeamMember m) => new() { Content = m.DisplayName, Tag = m.AccountId, Padding = new Thickness(30, 5, 11, 7) };
-        foreach (var g in groups)
-        {
-            var members = TeamGroups.Members(team, g);
-            box.Items.Add(new ComboBoxItem
-            {
-                Tag = GroupTag + g,
-                Content = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    Spacing = 8,
-                    Children =
-                    {
-                        new FontIcon { Glyph = "", FontSize = 13, VerticalAlignment = VerticalAlignment.Center },
-                        new TextBlock { Text = g, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center },
-                        new TextBlock { Text = members.Count.ToString(), Foreground = Brush("TextFillColorTertiaryBrush"), VerticalAlignment = VerticalAlignment.Center },
-                    },
-                },
-            });
-            foreach (var m in members) box.Items.Add(Member(m));
-        }
-        var rest = team.Where(m => string.IsNullOrWhiteSpace(m.Group)).ToList();
-        if (rest.Count == 0) return;
-        box.Items.Add(new ComboBoxItem
-        {
-            IsEnabled = false,
-            Content = new TextBlock { Text = "No group", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("TextFillColorTertiaryBrush") },
-        });
-        foreach (var m in rest) box.Items.Add(Member(m));
-    }
+    private const string GroupTag = PeoplePicker.GroupTag;
 
     /// <summary>Applies a filter change to the live settings and the settings file, then redraws the board from the top.</summary>
     private void SaveBoardFilters(Action<CrewSettings> change)
@@ -341,11 +298,7 @@ public sealed class MainWindow : Window
             : s.BoardGroup is { } g && TeamGroups.Members(s.Team, g).Count > 0 ? GroupTag + TeamGroups.Names(s.Team).First(n => n.Equals(g.Trim(), StringComparison.OrdinalIgnoreCase))
             : Everyone;
         _renderingView = true;
-        _view.Items.Clear();
-        _view.Items.Add(new ComboBoxItem { Content = "Everyone", Tag = Everyone });
-        _view.Items.Add(new ComboBoxItem { Content = "Assigned to me", Tag = ViewMine });
-        AddPeople(_view, s.Team);
-        _view.SelectedItem = _view.Items.Cast<ComboBoxItem>().First(i => (string)i.Tag == current);
+        _view.Set([(Everyone, "Everyone"), (ViewMine, "Assigned to me")], s.Team, current);
 
         _statusFilter.Items.Clear();
         foreach (var (key, label) in BoardFilter.Statuses) _statusFilter.Items.Add(new ComboBoxItem { Content = label, Tag = key });
@@ -400,10 +353,7 @@ public sealed class MainWindow : Window
         _host.NotificationsChanged += () => App.RunOnUi(UpdateBadge);
         UpdateBadge();
         settings.Click += (_, _) => App.ShowSettings();
-        _view.SelectionChanged += (_, _) =>
-        {
-            if (!_renderingView && (_view.SelectedItem as ComboBoxItem)?.Tag is string v) SetView(v);
-        };
+        _view.Changed += SetView;
         _statusFilter.SelectionChanged += (_, _) =>
         {
             if (!_renderingView && (_statusFilter.SelectedItem as ComboBoxItem)?.Tag is string v && v != BoardFilter.Status(_host.Settings))
@@ -425,7 +375,7 @@ public sealed class MainWindow : Window
             }
             finally { _refresh.IsEnabled = true; Render(); }
         };
-        _filter.SelectionChanged += (_, _) => RenderFeed();
+        _filter.Changed += _ => RenderFeed();
 
         var header = new Grid { Padding = new Thickness(24, 16, 24, 8), ColumnSpacing = 12 };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -446,7 +396,7 @@ public sealed class MainWindow : Window
         var boardTitle = Text("Team", "SubtitleTextBlockStyle");
         boardTitle.VerticalAlignment = VerticalAlignment.Center;
         boardHeader.Children.Add(boardTitle);
-        var filters = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _typeFilter, _statusFilter, _view } };
+        var filters = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _typeFilter, _statusFilter, _view.Root } };
         Grid.SetColumn(filters, 1);
         boardHeader.Children.Add(filters);
         var left = _boardScroll = new ScrollViewer
@@ -460,8 +410,8 @@ public sealed class MainWindow : Window
         feedHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         feedHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         feedHeader.Children.Add(Text("Activity", "SubtitleTextBlockStyle"));
-        Grid.SetColumn(_filter, 1);
-        feedHeader.Children.Add(_filter);
+        Grid.SetColumn((FrameworkElement)_filter.Root, 1);
+        feedHeader.Children.Add(_filter.Root);
 
         var right = new ScrollViewer
         {
@@ -811,11 +761,7 @@ public sealed class MainWindow : Window
 
     private void RenderFilter()
     {
-        var selected = (_filter.SelectedItem as ComboBoxItem)?.Tag as string ?? Everyone;
-        _filter.Items.Clear();
-        _filter.Items.Add(new ComboBoxItem { Content = "Everyone", Tag = Everyone });
-        AddPeople(_filter, _host.Settings.Team);
-        _filter.SelectedItem = _filter.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == selected) ?? _filter.Items[0];
+        _filter.Set([(Everyone, "Everyone")], _host.Settings.Team, _filter.Selected);
     }
 
     private void RenderFeed()
@@ -827,12 +773,15 @@ public sealed class MainWindow : Window
             _feedMenuHooked = true;
             _feed.RightTapped += (_, e) => { ColumnMenu().ShowAt(_feed, e.GetPosition(_feed)); e.Handled = true; };
         }
-        var who = (_filter.SelectedItem as ComboBoxItem)?.Tag as string ?? Everyone;
+        var who = _filter.Selected;
         var groupIds = who.StartsWith(GroupTag, StringComparison.Ordinal)
             ? TeamGroups.Members(_host.Settings.Team, who[GroupTag.Length..]).Select(m => m.AccountId).ToHashSet()
             : null;
         var now = DateTimeOffset.UtcNow;
+        // Only the team ticked in Settings: events stored for people since removed from the team stay hidden.
+        var team = _host.Settings.Team.Select(m => m.AccountId).ToHashSet();
         var events = _host.State.RecentEvents(StateStore.FeedLimit)
+            .Where(e => e.Kind == EventKind.Notice || team.Contains(e.Member.AccountId))
             .Where(e => who == Everyone || e.Kind == EventKind.Notice || (who.StartsWith(GroupTag, StringComparison.Ordinal)
                 ? groupIds!.Contains(e.Member.AccountId)
                 : e.Member.AccountId == who))

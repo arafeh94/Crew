@@ -1,0 +1,167 @@
+using Crew.Core.Settings;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Windows.System;
+using static Crew.App.Views.WindowHelpers;
+
+namespace Crew.App.Views;
+
+/// <summary>
+/// A dropdown of fixed choices (Everyone, Assigned to me) and the team, with a search box on top.
+/// With groups, each group is a pickable header with its members indented under it; people without a group
+/// come last under "No group". Typing filters by person or group name (a matching group shows all its members);
+/// Enter picks the first match. Tags: the fixed tags, <see cref="GroupTag"/> + name, or a member's account id.
+/// </summary>
+public sealed class PeoplePicker
+{
+    public const string GroupTag = "group:";
+
+    private sealed record Entry(string? Tag, string Text, int Kind, int Count = 0); // Kind: 0 fixed, 1 group, 2 member, 3 label
+
+    private readonly Button _button;
+    private readonly TextBlock _label = new() { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Flyout _flyout = new() { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
+    private readonly TextBox _search = new() { PlaceholderText = "Search people or groups" };
+    private readonly ListView _list = new() { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 420 };
+    private IReadOnlyList<(string Tag, string Label)> _fixed = [];
+    private IReadOnlyList<TeamMember> _team = [];
+
+    public PeoplePicker(double minWidth)
+    {
+        var content = new Grid { ColumnSpacing = 8 };
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var chevron = new FontIcon { Glyph = "", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(chevron, 1);
+        content.Children.Add(_label);
+        content.Children.Add(chevron);
+        _button = new Button
+        {
+            Content = content,
+            MinWidth = minWidth,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(12, 5, 10, 6),
+            Flyout = _flyout,
+        };
+
+        _flyout.Content = new StackPanel { Spacing = 6, Children = { _search, _list } };
+        _flyout.FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
+        {
+            Setters = { new Setter(FrameworkElement.MinWidthProperty, 260), new Setter(Control.PaddingProperty, new Thickness(6)) },
+        };
+        _flyout.Opening += (_, _) =>
+        {
+            _search.Text = "";
+            Fill("");
+            ((StackPanel)_flyout.Content).MinWidth = Math.Max(_button.ActualWidth, 248);
+        };
+        _flyout.Opened += (_, _) => _search.Focus(FocusState.Programmatic);
+        _search.TextChanged += (_, _) => Fill(_search.Text);
+        _search.KeyDown += (_, e) =>
+        {
+            if (e.Key == VirtualKey.Enter && _list.Items.OfType<ListViewItem>().FirstOrDefault(i => i.Tag is string) is { } first)
+            {
+                Pick((string)first.Tag);
+                e.Handled = true;
+            }
+            else if (e.Key == VirtualKey.Down && _list.Items.Count > 0)
+            {
+                _list.Focus(FocusState.Keyboard);
+                e.Handled = true;
+            }
+        };
+        _list.KeyDown += (_, e) =>
+        {
+            if (e.Key == VirtualKey.Enter && (_list.SelectedItem as ListViewItem)?.Tag is string tag) { Pick(tag); e.Handled = true; }
+        };
+    }
+
+    public UIElement Root => _button;
+
+    /// <summary>The chosen tag.</summary>
+    public string Selected { get; private set; } = "";
+
+    /// <summary>Raised when the user picks an entry (not when <see cref="Set"/> is called).</summary>
+    public event Action<string>? Changed;
+
+    /// <summary>Fills the choices and selects <paramref name="selected"/> (the first choice if it isn't there).</summary>
+    public void Set(IReadOnlyList<(string Tag, string Label)> fixedChoices, IReadOnlyList<TeamMember> team, string selected)
+    {
+        _fixed = fixedChoices;
+        _team = team;
+        var all = Entries("");
+        Selected = all.Any(e => e.Tag == selected) ? selected : fixedChoices.Count > 0 ? fixedChoices[0].Tag : "";
+        _label.Text = all.FirstOrDefault(e => e.Tag == Selected)?.Text ?? "";
+    }
+
+    private void Pick(string tag)
+    {
+        _flyout.Hide();
+        if (tag == Selected) return;
+        Selected = tag;
+        _label.Text = Entries("").FirstOrDefault(e => e.Tag == tag)?.Text ?? "";
+        Changed?.Invoke(tag);
+    }
+
+    private List<Entry> Entries(string query)
+    {
+        var q = query.Trim();
+        bool Hit(string s) => q.Length == 0 || s.Contains(q, StringComparison.CurrentCultureIgnoreCase);
+        var result = _fixed.Where(f => Hit(f.Label)).Select(f => new Entry(f.Tag, f.Label, 0)).ToList();
+        var groups = TeamGroups.Names(_team);
+        if (groups.Count == 0)
+        {
+            result.AddRange(_team.Where(m => Hit(m.DisplayName)).Select(m => new Entry(m.AccountId, m.DisplayName, 2)));
+            return result;
+        }
+        foreach (var g in groups)
+        {
+            var members = TeamGroups.Members(_team, g);
+            var shown = Hit(g) ? members : members.Where(m => Hit(m.DisplayName)).ToList();
+            if (shown.Count == 0 && !Hit(g)) continue;
+            result.Add(new Entry(GroupTag + g, g, 1, members.Count));
+            result.AddRange(shown.Select(m => new Entry(m.AccountId, m.DisplayName, 2)));
+        }
+        var rest = _team.Where(m => string.IsNullOrWhiteSpace(m.Group) && Hit(m.DisplayName)).ToList();
+        if (rest.Count > 0)
+        {
+            result.Add(new Entry(null, "No group", 3));
+            result.AddRange(rest.Select(m => new Entry(m.AccountId, m.DisplayName, 2)));
+        }
+        return result;
+    }
+
+    private void Fill(string query)
+    {
+        _list.Items.Clear();
+        var entries = Entries(query);
+        var indent = TeamGroups.Names(_team).Count > 0;
+        foreach (var e in entries)
+        {
+            var item = new ListViewItem { Tag = e.Tag, Padding = new Thickness(e.Kind == 2 && indent ? 30 : 12, 6, 12, 6), MinHeight = 0 };
+            item.Content = e.Kind switch
+            {
+                1 => new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 8,
+                    Children =
+                    {
+                        new FontIcon { Glyph = "", FontSize = 13, VerticalAlignment = VerticalAlignment.Center },
+                        new TextBlock { Text = e.Text, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center },
+                        new TextBlock { Text = e.Count.ToString(), Foreground = Brush("TextFillColorTertiaryBrush"), VerticalAlignment = VerticalAlignment.Center },
+                    },
+                },
+                3 => new TextBlock { Text = e.Text, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("TextFillColorTertiaryBrush") },
+                _ => new TextBlock { Text = e.Text },
+            };
+            if (e.Tag is null) item.IsEnabled = false;
+            else item.Tapped += (_, _) => Pick(e.Tag);
+            _list.Items.Add(item);
+            if (e.Tag == Selected) _list.SelectedItem = item;
+        }
+        if (entries.Count == 0)
+            _list.Items.Add(new ListViewItem { IsEnabled = false, Content = Text("No one matches.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush") });
+    }
+}

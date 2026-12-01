@@ -16,6 +16,11 @@ public static class Handles
 {
     public static readonly string[] Types = ["bug", "task"];
 
+    /// <summary>"@me": the signed-in Jira user, set by the app from settings. Null until Crew knows who you are.</summary>
+    public static TeamMember? Me { get; set; }
+
+    public const string MeHandle = "me";
+
     public static IReadOnlyDictionary<string, TeamMember> For(IReadOnlyList<TeamMember> team)
     {
         var byFirst = team.GroupBy(m => First(m.DisplayName)).ToDictionary(g => g.Key, g => g.Count());
@@ -52,7 +57,10 @@ public static class Handles
             .Where(kv => p == "" || kv.Key.StartsWith(p, StringComparison.OrdinalIgnoreCase) || Normalize(kv.Value.DisplayName).Contains(p))
             .OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
             .Select(kv => new MentionSuggestion(kv.Key, $"@{kv.Key} · {kv.Value.DisplayName}", false));
-        return types.Concat(people).ToList();
+        var me = Me is { } you && MeHandle.StartsWith(p, StringComparison.OrdinalIgnoreCase)
+            ? [new MentionSuggestion(MeHandle, $"@{MeHandle} · you ({you.DisplayName})", false)]
+            : Array.Empty<MentionSuggestion>();
+        return types.Concat(me).Concat(people).ToList();
     }
 
     /// <summary>Resolves "@sam", "@sam.astor" or "@samasfour" to a member. Error text when unknown or ambiguous.</summary>
@@ -61,6 +69,9 @@ public static class Handles
         var w = Normalize(word);
         var handles = For(team);
         if (handles.TryGetValue(w, out var exact)) return (exact, null);
+        if (w == MeHandle)
+            return Me is { } me ? (team.FirstOrDefault(m => m.AccountId == me.AccountId) ?? me, null)
+                : (null, "Crew doesn't know who you are yet: Settings → Jira → Test.");
         var full = team.Where(m => Full(m.DisplayName) == w).ToList();
         if (full.Count == 1) return (full[0], null);
         var prefix = handles.Where(kv => kv.Key.StartsWith(w, StringComparison.OrdinalIgnoreCase) || Full(kv.Value.DisplayName).StartsWith(w)).Select(kv => kv.Value).Distinct().ToList();

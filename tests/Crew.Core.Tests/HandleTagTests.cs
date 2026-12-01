@@ -28,3 +28,26 @@ public class HandleTagTests
         Assert.Equal("@Sam Astorx", Handles.Tag("@Sam Astorx", Team));
     }
 }
+
+public class MeHandleTests
+{
+    [Fact]
+    public void AtMe_ResolvesToSignedInUser_InParserAndComments()
+    {
+        TeamMember[] team = [new("s1", "Sam Astor")];
+        var old = Handles.Me;
+        try
+        {
+            Handles.Me = null;
+            Assert.NotNull(Handles.Resolve("me", team).Error);
+            Handles.Me = new TeamMember("me1", "Lead Person");
+            Assert.Equal("me1", Handles.Resolve("me", team).Member!.AccountId);
+            Assert.Contains(Handles.Suggest("m", team), x => x.Handle == "me");
+            var (cmd, err) = QuickIssueParser.Parse("@task @me \"check the logs\"", team);
+            Assert.Null(err);
+            Assert.Equal("me1", cmd!.Assignee!.AccountId);
+            Assert.Equal("me1", Assert.Single(CommentService.Mentioned("@me please look", team)).AccountId);
+        }
+        finally { Handles.Me = old; }
+    }
+}

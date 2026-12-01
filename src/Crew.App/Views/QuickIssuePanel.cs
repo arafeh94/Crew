@@ -243,6 +243,9 @@ public sealed class QuickIssuePanel
         _assignee.Items.Clear();
         _assignee.Items.Add(new ComboBoxItem { Content = "Unassigned", Tag = null });
         foreach (var m in _host.Settings.Team) _assignee.Items.Add(new ComboBoxItem { Content = m.DisplayName, Tag = m });
+        // You ("@me"), when you aren't in the team list.
+        if (_host.Settings.Me() is { } me && _host.Settings.Team.All(m => m.AccountId != me.AccountId))
+            _assignee.Items.Insert(1, new ComboBoxItem { Content = me.DisplayName + " (me)", Tag = me });
         _assignee.SelectedItem = _assignee.Items.Cast<ComboBoxItem>().FirstOrDefault(i => i.Tag is TeamMember m && m.AccountId == d.Assignee?.AccountId) ?? _assignee.Items[0];
         _summary.Text = d.Summary;
         _description.Text = d.Description;
