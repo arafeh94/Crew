@@ -116,30 +116,22 @@ public sealed class ActionsPanel
     private static readonly Windows.UI.Color Medium = Windows.UI.Color.FromArgb(255, 0xE0, 0xA5, 0x26);
     private static readonly Windows.UI.Color Low = Windows.UI.Color.FromArgb(255, 0x7B, 0x84, 0x94);
 
-    /// <summary>The AI's one-line summary of all cards, as a tinted callout.</summary>
-    private static UIElement SummaryCallout(string text)
+    /// <summary>The AI's one-line summary of all cards: a quiet neutral block in the theme's surface colour.</summary>
+    private static UIElement SummaryCallout(string text) => new Border
     {
-        var a = Theme.Parse(Theme.Current.Accent);
-        var row = new Grid { ColumnSpacing = 12 };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.Children.Add(new FontIcon { Glyph = "\uE82F", FontSize = 16, Foreground = Brush("AccentTextFillColorPrimaryBrush"), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 0, 0) });
-        var body = new StackPanel { Spacing = 2 };
-        body.Children.Add(new TextBlock { Text = "SUMMARY", FontSize = 10.5, FontWeight = FontWeights.SemiBold, CharacterSpacing = 80, Foreground = Brush("AccentTextFillColorPrimaryBrush") });
-        body.Children.Add(Text(text, "BodyTextBlockStyle", "TextFillColorPrimaryBrush"));
-        Grid.SetColumn(body, 1);
-        row.Children.Add(body);
-        return new Border
+        Background = Brush("CrewPageBackground"),
+        CornerRadius = new CornerRadius(8),
+        Padding = new Thickness(14, 10, 14, 11),
+        Child = new StackPanel
         {
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(Theme.Current.Dark ? (byte)0x1F : (byte)0x14, a.R, a.G, a.B)),
-            BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x40, a.R, a.G, a.B)),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(12, 10, 12, 10),
-            Child = row,
-        };
-    }
-
+            Spacing = 3,
+            Children =
+            {
+                new TextBlock { Text = "SUMMARY", FontSize = 10.5, FontWeight = FontWeights.SemiBold, CharacterSpacing = 80, Foreground = Brush("TextFillColorTertiaryBrush") },
+                Text(text, "BodyTextBlockStyle", "TextFillColorPrimaryBrush"),
+            },
+        },
+    };
     private UIElement CardView(ActionCard c)
     {
         var (color, barWidth) = c.Priority switch
