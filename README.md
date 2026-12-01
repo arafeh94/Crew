@@ -5,35 +5,90 @@ Windows 11 tray app and Widgets board card that watches the team on Jira: who ha
 - Design: [docs/superpowers/specs/2026-11-30-crew-design.md](docs/superpowers/specs/2026-11-30-crew-design.md)
 - Plan: [docs/superpowers/plans/2026-11-30-crew.md](docs/superpowers/plans/2026-11-30-crew.md)
 
+## Required repositories
+
+| Repository | What it is | Needed for |
+|---|---|---|
+| [arafeh94/Crew](https://github.com/arafeh94/Crew) (private) | This app | Everything |
+| [arafeh94/relay](https://github.com/arafeh94/relay) (private) | Local MCP server that runs LLM CLIs and models on this PC; Crew talks to it at `http://127.0.0.1:4791/mcp` | AI features (action cards, issue summaries, issue drafting). Crew works without it: no AI, and new issues use your text as written. |
+
+Both are private: you need read access on GitHub (`gh auth login` or a token) to clone them.
+
 ## Prerequisites
 
-- Windows 11 with the Windows App Runtime 1.8 and the .NET 8 Desktop Runtime.
-- .NET SDK 8 to build. Visual Studio is optional (the MSIX tooling comes from NuGet).
-- A Jira Cloud account and API token (id.atlassian.com → Security → API tokens).
-- Relay running locally (`http://127.0.0.1:4791/mcp`) for action cards and issue drafting. Crew works without it: no action cards, and new issues use your text as written.
+Install these once (all from an ordinary PowerShell unless noted):
+
+| What | Why | How |
+|---|---|---|
+| Windows 11 (22H2 or later) | Crew is a packaged WinUI 3 app with a Widgets board card | — |
+| Git | Clone the repositories | `winget install Git.Git` |
+| .NET 8 SDK | Build and test Crew | `winget install Microsoft.DotNet.SDK.8` |
+| .NET 8 Desktop Runtime | Run Crew | `winget install Microsoft.DotNet.DesktopRuntime.8` |
+| Windows App Runtime 1.8 | WinUI 3 / Windows App SDK runtime Crew is built against | `winget install Microsoft.WindowsAppRuntime.1.8` |
+| Rust toolchain (for Relay) | Relay is built from source | `winget install Rustlang.Rustup`, then `rustup default stable` |
+| A Jira Cloud account + API token | Crew reads and updates Jira as you | id.atlassian.com → Security → **Create API token** (not "with scopes") |
+
+Visual Studio is optional: the MSIX packaging tools come from NuGet.
 
 ## Install
 
-1. Create the signing certificate, then trust it once from an **admin** PowerShell (the script prints the exact command):
+### 1. Relay (for the AI features)
+
+```powershell
+git clone https://github.com/arafeh94/relay.git
+cd relay
+cargo build --release
+.\target\release\relay.exe install
+```
+
+`relay install` puts Relay in `%LOCALAPPDATA%\Relay`, starts it at login and serves it on `http://127.0.0.1:4791/mcp`. Set up at least one provider (an LLM CLI or model server) as the Relay README describes. Skip this whole step if you don't want AI features.
+
+### 2. Crew
+
+```powershell
+git clone https://github.com/arafeh94/Crew.git
+cd Crew
+```
+
+1. **Signing certificate.** Create it, then trust it once from an **admin** PowerShell (the script prints the exact command):
    ```powershell
-   build\make-cert.ps1
+   powershell -ExecutionPolicy Bypass -File build\make-cert.ps1
+   # admin PowerShell, once:
    Import-Certificate -FilePath build\crew.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople
    ```
-2. Add the `team-watch` Relay route and create Crew's Relay key (printed once):
+2. **Relay route and key** (skip without Relay). Adds Crew's `team-watch` route (free models first, then the laptop's Ollama), restarts Relay and prints Crew's key once:
    ```powershell
-   build\relay-route.ps1
+   powershell -ExecutionPolicy Bypass -File build\relay-route.ps1
    ```
-3. Test, package and install:
+   Run it in your own terminal so the key isn't logged anywhere else.
+3. **Test, package and install:**
    ```powershell
-   build\package.ps1 -Install
+   powershell -ExecutionPolicy Bypass -File build\package.ps1 -Install
    ```
-4. Start **Crew** from the Start menu. Settings opens on first run: Jira email + API token, **Test connection**, **Load team from Jira**, tick your people, paste the Relay key, pick a model, **Save**.
-5. Add the card: Win+W → **+** → Crew (medium or large).
+   Runs the tests, builds a signed MSIX with a new version number and installs it. Run it again after pulling changes to update.
 
-Crew then lives in the tray (left-click opens the window; right-click for Refresh now, Settings, Quit) and starts with Windows.
+### 3. First run
 
-Secrets (Jira token, Relay key) are kept in Windows Credential Locker as `Crew/Jira` and `Crew/Relay`; `settings.json` and `crew.db` live in the package's LocalState folder.
+Start **Crew** from the Start menu. Settings opens in a tab:
 
+1. **Jira:** your Atlassian email and API token → **Test**. You should see "Connected as …".
+2. **Team:** **Load team** → tick the people to watch (rename them if you like) → check the "in progress" status names match your board.
+3. **AI analysis:** paste the Relay key → search and add models in the order to try them → **Test**.
+4. **Save.** The board fills on the next poll.
+
+Crew then lives in the tray (left-click opens it; right-click for Refresh now, Settings, Quit) and starts with Windows. The picture-in-picture button next to minimize switches to the glance tile. Optional: Win+W → **+** → Crew adds the Widgets board card.
+
+### Where things are stored
+
+- Settings: `settings.json`, and state (feed, AI cache, model health): `crew.db`, both in `%LOCALAPPDATA%\Packages\Crew_<id>\LocalState`.
+- Secrets (Jira token, Relay key): Windows Credential Locker, as `Crew/Jira` and `Crew/Relay`. Never in files or the repo.
+- Errors: `crew.log` next to `settings.json`.
+
+### Uninstall
+
+```powershell
+Get-AppxPackage Crew | Remove-AppxPackage
+```
 ## Using Crew
 
 **Tabs.** The main window has Explorer-style tabs in the title bar. **Crew** (the board) is always the first tab. Clicking a task opens it in its own tab, or switches to that tab if it's already open. Close tabs with ×, or use ← to go back to the board.
