@@ -53,7 +53,7 @@ public static class Theme
             Name = "Glance", Dark = true,
             Strip = "#141414", Page = "#1A1A1A", Card = "#222222", Card2 = "#2B2B2B", Border = "#343434",
             Text1 = "#EDEDED", Text2 = "#A3A3A3", Text3 = "#6E6E6E",
-            Accent = "#E2602A", AccentHover = "#EE7038", AccentPressed = "#C95220", AccentText = "#FF9A66", OnAccent = "#FFFFFF",
+            Accent = "#C2410C", AccentHover = "#D14B13", AccentPressed = "#A8380A", AccentText = "#FF9A66", OnAccent = "#FFFFFF",
             Success = "#3CC47C", Warning = "#E8B931", Critical = "#F05252", Info = "#5EA2FF", Review = "#A78BFA",
         },
         new()
@@ -77,7 +77,7 @@ public static class Theme
             Name = "Graphite", Dark = true,
             Strip = "#111111", Page = "#171717", Card = "#1F1F1F", Card2 = "#272727", Border = "#303030",
             Text1 = "#EDEDED", Text2 = "#A8A8A8", Text3 = "#707070",
-            Accent = "#0F9488", AccentHover = "#13A89A", AccentPressed = "#0C7C72", AccentText = "#5EEAD4", OnAccent = "#FFFFFF",
+            Accent = "#0D7F75", AccentHover = "#0F8F84", AccentPressed = "#0A6A62", AccentText = "#5EEAD4", OnAccent = "#FFFFFF",
             Success = "#4ADE80", Warning = "#E9B949", Critical = "#F26D6D", Info = "#60A5FA", Review = "#A78BFA",
         },
         new()
