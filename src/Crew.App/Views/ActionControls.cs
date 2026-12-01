@@ -35,15 +35,15 @@ public static class ActionControls
             status.Text = message;
             status.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
         }
-        var busy = new ProgressRing { IsActive = false, Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+        var busy = new Border { Width = 0, Visibility = Visibility.Collapsed }; // layout slot kept; loading shows inside the button
 
         var button = CrewButton(glyph, verb, primary);
 
         async Task Run(Func<Task<string>> work)
         {
             button.IsEnabled = false;
-            busy.IsActive = true;
-            busy.Visibility = Visibility.Visible;
+            var label = button.Content;
+            button.Content = Bone(40, 10, 5); // skeleton while the action runs
             ShowError("");
             try { onDone(await work()); }
             catch (JiraException ex) { ShowError(ex.Message); }
@@ -52,8 +52,7 @@ public static class ActionControls
             finally
             {
                 button.IsEnabled = true;
-                busy.IsActive = false;
-                busy.Visibility = Visibility.Collapsed;
+                button.Content = label;
             }
         }
 

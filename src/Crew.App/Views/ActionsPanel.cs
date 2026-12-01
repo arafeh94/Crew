@@ -15,7 +15,7 @@ public sealed class ActionsPanel
     private readonly AppHost _host = AppHost.Instance;
     private readonly StackPanel _cards = new() { Spacing = 8 };
     private readonly Button _generate = IconButton("\uE82F", "Suggest actions");
-    private readonly ProgressRing _busy = new() { IsActive = false, Width = 20, Height = 20 };
+
     private readonly TextBlock _hint = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
 
     public ActionsPanel()
@@ -26,9 +26,7 @@ public sealed class ActionsPanel
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.Children.Add(Text("Actions", "SubtitleTextBlockStyle"));
-        Grid.SetColumn(_busy, 1);
         Grid.SetColumn(_generate, 2);
-        header.Children.Add(_busy);
         header.Children.Add(_generate);
         Root = Card(new StackPanel { Spacing = 12, Children = { header, _hint, _cards } });
 
@@ -45,13 +43,16 @@ public sealed class ActionsPanel
     private async Task GenerateAsync(bool force = false)
     {
         _generate.IsEnabled = false;
-        _busy.IsActive = true;
+        _cards.Children.Clear();
+        _hint.Text = "";
+        _cards.Children.Add(Bone(0, 14));
+        _cards.Children.Add(SkeletonCards(3));
         try { await _host.GenerateBriefAsync(CancellationToken.None, force); }
         catch (Exception ex) { Show(new BriefOutcome(null, null, null, "Actions unavailable: " + ex.Message)); }
         finally
         {
             _generate.IsEnabled = true;
-            _busy.IsActive = false;
+
         }
     }
 

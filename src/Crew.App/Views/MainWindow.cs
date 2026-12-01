@@ -185,12 +185,14 @@ public sealed class MainWindow : Window
     {
         if (_settingsTab is null || !_tabs.TabItems.Contains(_settingsTab))
         {
-            // Show the tab at once with a spinner; build the (large) form on the next UI turn.
+            // Show the tab at once with a skeleton; build the (large) form on the next UI turn.
+            // TabView shows a tab's content as it was when selected, so swap the child of a fixed holder.
+            var holder = new Grid { Background = Brush("CrewPageBackground"), Children = { SkeletonForm() } };
             var item = new TabViewItem
             {
                 Header = TabTitle("Settings"),
                 IconSource = new SymbolIconSource { Symbol = Symbol.Setting },
-                Content = Page(new ProgressRing { IsActive = true, Width = 28, Height = 28, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }),
+                Content = holder,
             };
             _settingsTab = item;
             _tabs.TabItems.Add(item);
@@ -205,7 +207,8 @@ public sealed class MainWindow : Window
                     _tabs.SelectedItem = _home;
                     Render();
                 };
-                item.Content = Page(page.Root);
+                holder.Children.Clear();
+                holder.Children.Add(page.Root);
                 Log.Write($"timing: settings form built in {sw.ElapsedMilliseconds} ms");
             });
             return;

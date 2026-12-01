@@ -22,7 +22,7 @@ public sealed class QuickIssuePanel
         UpdateTextOnSelect = false,
         QueryIcon = new SymbolIcon(Symbol.Send),
     };
-    private readonly ProgressRing _busy = new() { IsActive = false, Width = 20, Height = 20 };
+    private readonly StackPanel _skeleton = new() { Spacing = 10, Visibility = Visibility.Collapsed };
     private readonly TextBlock _message = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
     private readonly HyperlinkButton _createdLink = new() { Visibility = Visibility.Collapsed, Padding = new Thickness(0) };
     private readonly StackPanel _preview = new() { Spacing = 10, Visibility = Visibility.Collapsed };
@@ -74,11 +74,9 @@ public sealed class QuickIssuePanel
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.Children.Add(Text("New issue", "SubtitleTextBlockStyle"));
-        Grid.SetColumn(_busy, 1);
-        header.Children.Add(_busy);
 
         var status = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _message, _createdLink } };
-        Root = Card(new StackPanel { Spacing = 10, Children = { header, _box, status, _preview } });
+        Root = Card(new StackPanel { Spacing = 10, Children = { header, _box, status, _skeleton, _preview } });
     }
 
     public UIElement Root { get; }
@@ -209,7 +207,16 @@ public sealed class QuickIssuePanel
 
     private void Busy(bool on, string? text = null)
     {
-        _busy.IsActive = on;
+        // Skeleton of the preview (type, assignee, summary, description) while working.
+        if (_skeleton.Children.Count == 0)
+        {
+            _skeleton.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { Bone(120, 32, 6), Bone(220, 32, 6) } });
+            _skeleton.Children.Add(Bone(0, 32, 6));
+            _skeleton.Children.Add(Bone(0, 96, 6));
+        }
+        _skeleton.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        if (on) _preview.Visibility = Visibility.Collapsed;
+        if (!on && _draft is not null) _preview.Visibility = Visibility.Visible;
         _box.IsEnabled = !on;
         if (text != null)
         {

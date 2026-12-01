@@ -199,6 +199,93 @@ internal static partial class WindowHelpers
         };
         return Style(b, primary ? ButtonKind.Contained : text ? ButtonKind.Text : ButtonKind.Outlined);
     }
+    // ---- Skeleton loading: grey shapes in the layout of what is coming, gently pulsing. ----
+
+    /// <summary>One pulsing placeholder block.</summary>
+    public static Border Bone(double width, double height, double radius = 4)
+    {
+        var p = Crew.App.Services.Theme.Current;
+        var b = new Border
+        {
+            Height = height,
+            CornerRadius = new CornerRadius(radius),
+            Background = Hex(p.Text3, (byte)(p.Dark ? 0x38 : 0x2A)),
+            HorizontalAlignment = HorizontalAlignment.Left,
+        };
+        if (width > 0) b.Width = width; else b.HorizontalAlignment = HorizontalAlignment.Stretch;
+        Pulse(b);
+        return b;
+    }
+
+    private static void Pulse(UIElement e)
+    {
+        var anim = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
+        {
+            From = 0.45,
+            To = 1,
+            Duration = new Duration(TimeSpan.FromMilliseconds(850)),
+            AutoReverse = true,
+            RepeatBehavior = Microsoft.UI.Xaml.Media.Animation.RepeatBehavior.Forever,
+            EasingFunction = new Microsoft.UI.Xaml.Media.Animation.SineEase(),
+        };
+        Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(anim, e);
+        Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(anim, "Opacity");
+        var sb = new Microsoft.UI.Xaml.Media.Animation.Storyboard { Children = { anim } };
+        if (e is FrameworkElement fe) fe.Loaded += (_, _) => sb.Begin();
+    }
+
+    /// <summary>Text-like lines: full widths with a shorter last line.</summary>
+    public static StackPanel SkeletonLines(int lines, double lineHeight = 12, double lastWidth = 0.6)
+    {
+        var panel = new StackPanel { Spacing = 8 };
+        for (var i = 0; i < lines; i++)
+        {
+            var bone = Bone(0, lineHeight);
+            if (i == lines - 1 && lines > 1) bone.Margin = new Thickness(0, 0, 0, 0);
+            panel.Children.Add(i == lines - 1 && lines > 1
+                ? new Grid { ColumnDefinitions = { new ColumnDefinition { Width = new GridLength(lastWidth, GridUnitType.Star) }, new ColumnDefinition { Width = new GridLength(1 - lastWidth, GridUnitType.Star) } }, Children = { bone } }
+                : bone);
+        }
+        return panel;
+    }
+
+    /// <summary>Placeholder cards (e.g. action cards while the AI works).</summary>
+    public static StackPanel SkeletonCards(int count)
+    {
+        var panel = new StackPanel { Spacing = 10 };
+        for (var i = 0; i < count; i++)
+        {
+            var inner = new StackPanel { Spacing = 8 };
+            inner.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { Bone(90, 14), Bone(70, 14), Bone(40, 14) } });
+            inner.Children.Add(SkeletonLines(2, 11, 0.7));
+            panel.Children.Add(new Border
+            {
+                Padding = new Thickness(12),
+                CornerRadius = new CornerRadius(8),
+                BorderThickness = new Thickness(1),
+                BorderBrush = Brush("CrewDivider"),
+                Child = inner,
+            });
+        }
+        return panel;
+    }
+
+    /// <summary>A settings-like form: title, then section cards with labelled fields.</summary>
+    public static UIElement SkeletonForm()
+    {
+        var panel = new StackPanel { Spacing = 24, Padding = new Thickness(24, 16, 24, 24) };
+        panel.Children.Add(Bone(160, 28, 6));
+        foreach (var fields in new[] { 4, 3, 5 })
+        {
+            var section = new StackPanel { Spacing = 14 };
+            section.Children.Add(Bone(120, 20, 5));
+            for (var i = 0; i < fields; i++)
+                section.Children.Add(new StackPanel { Spacing = 6, Children = { Bone(140, 12), Bone(0, 32, 6) } });
+            panel.Children.Add(Card(section));
+        }
+        return new ScrollViewer { Content = panel };
+    }
+
     public static Border Card(UIElement child) => new()
     {
         Background = Brush("CardBackgroundFillColorDefaultBrush"),

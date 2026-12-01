@@ -17,8 +17,9 @@ namespace Crew.App.Views;
 /// <summary>
 /// The glance tile (widget mode): a small borderless always-on-top window with team totals
 /// (to do, active, stale, done 7d) and the last 5 changes (name · task · new status). Rows open the issue in Jira.
-/// Drag by the header; the picture-in-picture button returns to the full window; × hides the tile.
-/// The whole tile is see-through (Settings → General → Glance tile opacity, default 60%).
+/// The picture-in-picture button returns to the full window; × hides the tile.
+/// The tile is see-through (Settings → General → Glance tile opacity, default 40%) and click-through:
+/// clicks pass to the window underneath, except on those two buttons.
 /// </summary>
 public sealed partial class WidgetWindow : Window
 {
@@ -29,6 +30,8 @@ public sealed partial class WidgetWindow : Window
     private readonly Grid _totals = new();
     private readonly StackPanel _feed = new() { Spacing = 1 };
     private string? _newestId;
+    private readonly List<Button> _clickable = [];
+    private bool _passThrough;
 
     public WidgetWindow()
     {
@@ -61,6 +64,55 @@ public sealed partial class WidgetWindow : Window
         _host.Polled += OnPolled;
         Closed += (_, _) => _host.Polled -= OnPolled;
         _ = RefreshAsync();
+        StartClickThrough();
+    }
+
+    /// <summary>
+    /// Click-through: the window ignores the mouse (WS_EX_TRANSPARENT) except while the pointer is over one of
+    /// its buttons. A transparent window gets no pointer events, so the pointer position is checked on a timer.
+    /// </summary>
+    private void StartClickThrough()
+    {
+        var timer = DispatcherQueue.CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(50);
+        timer.Tick += (_, _) => UpdatePassThrough();
+        timer.Start();
+        Closed += (_, _) => timer.Stop();
+        UpdatePassThrough();
+    }
+
+    private void UpdatePassThrough()
+    {
+        if (!GetCursorPos(out var cursor)) return;
+        var overButton = false;
+        if (Content?.XamlRoot is { } root)
+        {
+            var scale = root.RasterizationScale;
+            var origin = AppWindow.Position;
+            foreach (var b in _clickable)
+            {
+                if (b.ActualWidth == 0) continue;
+                var r = b.TransformToVisual(null).TransformBounds(new Windows.Foundation.Rect(0, 0, b.ActualWidth, b.ActualHeight));
+                var left = origin.X + r.X * scale;
+                var top = origin.Y + r.Y * scale;
+                if (cursor.X >= left && cursor.X < left + r.Width * scale && cursor.Y >= top && cursor.Y < top + r.Height * scale)
+                {
+                    overButton = true;
+                    break;
+                }
+            }
+        }
+        SetPassThrough(!overButton);
+    }
+
+    private void SetPassThrough(bool on)
+    {
+        if (on == _passThrough) return;
+        _passThrough = on;
+        var hwnd = WindowNative.GetWindowHandle(this);
+        var ex = GetWindowLongPtr(hwnd, -20 /* GWL_EXSTYLE */);
+        ex = on ? ex | 0x20 /* WS_EX_TRANSPARENT */ : ex & ~(nint)0x20;
+        SetWindowLongPtr(hwnd, -20, ex | 0x80000 /* keep WS_EX_LAYERED */);
     }
 
     /// <summary>Whole-window opacity in percent (20–100).</summary>
@@ -83,6 +135,8 @@ public sealed partial class WidgetWindow : Window
         var close = CaptionButton(CloseIcon, "Hide", 28);
         close.Width = 34;
         close.Click += (_, _) => App.CloseWidget();
+        _clickable.Add(back);
+        _clickable.Add(close);
 
         var header = new Grid { Padding = new Thickness(10, 0, 0, 0), Height = 28 };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -102,13 +156,6 @@ public sealed partial class WidgetWindow : Window
         header.Children.Add(title);
         header.Children.Add(back);
         header.Children.Add(close);
-        // No title bar: drag the tile by its header.
-        header.PointerPressed += (_, e) =>
-        {
-            if (!e.GetCurrentPoint(header).Properties.IsLeftButtonPressed || IsInButton(e.OriginalSource as DependencyObject)) return;
-            ReleaseCapture();
-            SendMessage(WindowNative.GetWindowHandle(this), 0xA1 /* WM_NCLBUTTONDOWN */, 2 /* HTCAPTION */, 0);
-        };
 
         for (var i = 0; i < 4; i++) _totals.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var totalsBox = new Border { Padding = new Thickness(6, 4, 6, 6), Child = _totals };
@@ -125,12 +172,6 @@ public sealed partial class WidgetWindow : Window
         };
     }
 
-    private static bool IsInButton(DependencyObject? d)
-    {
-        for (; d is not null; d = VisualTreeHelper.GetParent(d))
-            if (d is Button) return true;
-        return false;
-    }
 
     private async Task RefreshAsync()
     {
@@ -159,7 +200,9 @@ public sealed partial class WidgetWindow : Window
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Children =
                 {
-                    new TextBlock { Text = n, FontSize = 17, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Foreground = Brush(brush ?? "TextFillColorPrimaryBrush") },
+                    rows.Count == 0
+                        ? new Border { Height = 23, Child = Bone(26, 16, 4), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+                        : new TextBlock { Text = n, FontSize = 17, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Foreground = Brush(brush ?? "TextFillColorPrimaryBrush") },
                     new TextBlock { Text = label, FontSize = 10.5, HorizontalAlignment = HorizontalAlignment.Center, Foreground = Brush("TextFillColorTertiaryBrush") },
                 },
             };
@@ -200,7 +243,6 @@ public sealed partial class WidgetWindow : Window
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(62) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
 
         var name = new TextBlock { Text = ShortName(e.Member.AccountId, e.Member.DisplayName, s.Team), FontSize = 11.5, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         var key = new TextBlock { Text = e.IssueKey, FontSize = 11, FontFamily = new FontFamily("Cascadia Mono, Consolas"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Foreground = Brush("TextFillColorSecondaryBrush") };
@@ -213,23 +255,15 @@ public sealed partial class WidgetWindow : Window
             MaxWidth = 96,
             Child = new TextBlock { Text = pillText, FontSize = 10.5, Foreground = new SolidColorBrush(fore), TextTrimming = TextTrimming.CharacterEllipsis },
         };
-        var open = new FontIcon { Glyph = "", FontSize = 10, Opacity = 0, VerticalAlignment = VerticalAlignment.Center, Foreground = Brush("TextFillColorSecondaryBrush") };
         Grid.SetColumn(key, 1);
         Grid.SetColumn(pill, 2);
-        Grid.SetColumn(open, 3);
         grid.Children.Add(name);
         grid.Children.Add(key);
         grid.Children.Add(pill);
-        grid.Children.Add(open);
 
-        // The whole row opens the issue; the open icon appears on hover.
+        // Rows are read-only: the tile is click-through.
         var clear = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        var hover = Brush("CardBackgroundFillColorSecondaryBrush");
         grid.Background = clear;
-        grid.PointerEntered += (_, _) => { grid.Background = hover; open.Opacity = 1; };
-        grid.PointerExited += (_, _) => { grid.Background = clear; open.Opacity = 0; };
-        var url = s.IssueUrl(e.IssueKey);
-        grid.Tapped += async (_, _) => await Windows.System.Launcher.LaunchUriAsync(new Uri(url));
 
         if (flash) Flash(grid, clear);
         return grid;
@@ -278,12 +312,11 @@ public sealed partial class WidgetWindow : Window
             area.WorkArea.Y + area.WorkArea.Height - size.Height - 16));
     }
 
+    private struct POINT { public int X; public int Y; }
+
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool ReleaseCapture();
-
-    [LibraryImport("user32.dll", EntryPoint = "SendMessageW")]
-    private static partial IntPtr SendMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+    private static partial bool GetCursorPos(out POINT point);
 
     [LibraryImport("user32.dll")]
     private static partial uint GetDpiForWindow(IntPtr hwnd);

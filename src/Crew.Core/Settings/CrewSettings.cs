@@ -47,7 +47,7 @@ public class CrewSettings
     public string Theme { get; set; } = "System";
 
     /// <summary>Glance tile (widget mode) opacity in percent, 20–100.</summary>
-    public int WidgetOpacity { get; set; } = 60;
+    public int WidgetOpacity { get; set; } = 40;
 
     public int EffectivePollSeconds => Math.Max(30, PollSeconds);
 

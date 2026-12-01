@@ -35,6 +35,9 @@ public sealed class IssuePage
         _key = key.ToUpperInvariant();
         _back = back;
         Root = Layout();
+        // Skeleton for the facts until the issue is read.
+        foreach (var lines in new[] { 5, 4, 3 })
+            _facts.Children.Add(Card(new StackPanel { Spacing = 12, Children = { Bone(120, 20, 5), SkeletonLines(lines) } }));
         _ = LoadAsync(analyze: true);
     }
 
@@ -123,7 +126,9 @@ public sealed class IssuePage
     {
         _ai.Children.Clear();
         _suggested.Children.Clear();
-        _ai.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new ProgressRing { IsActive = true, Width = 18, Height = 18 }, Text(text, "BodyTextBlockStyle", "TextFillColorSecondaryBrush") } });
+        _ai.Children.Add(Bone(70, 18, 4));
+        _ai.Children.Add(SkeletonLines(3));
+        _suggested.Children.Add(SkeletonCards(2));
     }
 
     private void RenderInsight(IssueInsight ins)
