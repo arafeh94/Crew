@@ -149,23 +149,67 @@ public static class ActionControls
                 break;
             case SupportedActions.AssignWork when person is not null:
             {
-                var pick = new ComboBox { PlaceholderText = "Loading unassigned To Do issues…", HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = false };
+                // Search the unassigned To Do issues by key, summary words or priority; every word must match.
+                var pick = new AutoSuggestBox
+                {
+                    PlaceholderText = "Loading unassigned To Do issues…",
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    IsEnabled = false,
+                    QueryIcon = new SymbolIcon(Symbol.Find),
+                };
+                var options = new List<(string Key, string Label)>();
+                string? chosen = null;
+                void Show(string query)
+                {
+                    var words = query.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    var hits = options.Where(o => words.All(w => o.Label.Contains(w, StringComparison.OrdinalIgnoreCase))).Take(60).Select(o => o.Label).ToList();
+                    pick.ItemsSource = hits.Count > 0 ? hits : ["No issues match"];
+                    pick.IsSuggestionListOpen = true;
+                }
                 pick.Loaded += async (_, _) =>
                 {
-                    if (pick.Items.Count > 0) return;
+                    if (options.Count > 0) return;
                     try
                     {
                         var list = await host.UnassignedAsync(CancellationToken.None);
                         foreach (var i in list)
-                            pick.Items.Add(new ComboBoxItem { Content = $"{i.Key}  {i.Summary}{(i.Priority is { } p ? "  ·  " + p : "")}", Tag = i.Key });
-                        pick.PlaceholderText = list.Count == 0 ? "No unassigned To Do issues" : "Pick an issue";
+                            options.Add((i.Key, $"{i.Key}  {i.Summary}{(i.Priority is { } p ? "  ·  " + p : "")}"));
+                        pick.PlaceholderText = list.Count == 0 ? "No unassigned To Do issues" : $"Search {list.Count} unassigned issues: key, words, priority…";
                         pick.IsEnabled = list.Count > 0;
                     }
                     catch (Exception ex) { pick.PlaceholderText = "Couldn't load issues"; ShowError(ex.Message); }
                 };
+                pick.GotFocus += (_, _) => { if (pick.Text.Length == 0 && options.Count > 0) Show(""); };
+                pick.TextChanged += (box, e) =>
+                {
+                    if (e.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
+                    chosen = null;
+                    Show(box.Text);
+                };
+                pick.SuggestionChosen += (_, e) =>
+                {
+                    var label = e.SelectedItem as string;
+                    chosen = options.FirstOrDefault(o => o.Label == label).Key;
+                };
+                pick.QuerySubmitted += (_, e) =>
+                {
+                    var label = e.ChosenSuggestion as string;
+                    if (label is null)
+                    {
+                        var words = pick.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                        var hits = options.Where(o => words.All(w => o.Label.Contains(w, StringComparison.OrdinalIgnoreCase))).ToList();
+                        if (hits.Count == 1) label = hits[0].Label;
+                    }
+                    if (options.FirstOrDefault(o => o.Label == label) is { Key: not null } hit)
+                    {
+                        chosen = hit.Key;
+                        pick.Text = hit.Label;
+                        pick.IsSuggestionListOpen = false;
+                    }
+                };
                 button.Click += async (_, _) =>
                 {
-                    if ((pick.SelectedItem as ComboBoxItem)?.Tag is not string key) { ShowError("Pick an issue first."); return; }
+                    if (chosen is not string key) { ShowError("Search and pick an issue first."); return; }
                     await Run(async () =>
                     {
                         await host.AssignAsync(key, person, CancellationToken.None);
