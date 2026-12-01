@@ -291,14 +291,14 @@ public static class ActionControls
         var initials = string.Concat(parts.Take(2).Select(p => char.ToUpperInvariant(p[0])));
         var avatar = new Border
         {
-            Width = 20,
-            Height = 20,
-            CornerRadius = new CornerRadius(10),
+            Width = 18,
+            Height = 18,
+            CornerRadius = new CornerRadius(9),
             Background = Theme.Soft(Theme.Current.Accent),
             Child = new TextBlock
             {
                 Text = initials,
-                FontSize = 9.5,
+                FontSize = 8.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = Theme.B(Theme.Current.AccentText),
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -308,14 +308,14 @@ public static class ActionControls
         return new Border
         {
             Background = Brush("CrewChipBackground"),
-            CornerRadius = new CornerRadius(12),
-            Padding = new Thickness(2, 2, 10, 2),
+            CornerRadius = new CornerRadius(14),
+            Padding = new Thickness(5, 4, 12, 4),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
             Child = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
-                Spacing = 6,
+                Spacing = 8,
                 Children = { avatar, new TextBlock { Text = name, FontSize = 12, Foreground = Brush("CrewChipForeground"), VerticalAlignment = VerticalAlignment.Center } },
             },
         };
