@@ -35,7 +35,15 @@ public sealed class SettingsPage
 
     // AI
     private readonly PasswordBox _relayKey = new() { Header = "Relay key (from: relay key add crew)" };
-    private readonly ComboBox _model = new() { Header = "Add a model", MinWidth = 420 };
+    private readonly AutoSuggestBox _model = new()
+    {
+        Header = "Add a model",
+        PlaceholderText = "Search models: name, provider, free, paid, local…",
+        MinWidth = 420,
+        QueryIcon = new SymbolIcon(Symbol.Find),
+        UpdateTextOnSelect = false,
+    };
+    private List<ModelChoice> _choices = [];
     private readonly ToggleSwitch _fallback = new() { Header = "After the list, fall back to Auto (free → laptop Ollama)" };
     private readonly StackPanel _chainRows = new() { Spacing = 6 };
     private List<ModelRef> _chain = [];
@@ -82,12 +90,21 @@ public sealed class SettingsPage
         loadTeam.Click += async (_, _) => await LoadTeamAsync();
         var loadModels = CrewButton("\uE72C", "Reload");
         loadModels.Click += async (_, _) => await LoadModelsAsync();
-        var addModel = CrewButton("\uE710", "Add");
-        addModel.Click += (_, _) =>
+        // Search to add: filter as you type (every word must match); picking a result adds it to the list.
+        _model.TextChanged += (box, e) =>
         {
-            if ((_model.SelectedItem as ComboBoxItem)?.Tag is not ModelChoice m) return;
+            if (e.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
+            ShowModelMatches(box.Text);
+        };
+        _model.GotFocus += (_, _) => { if (_model.Text.Length == 0) ShowModelMatches(""); };
+        _model.QuerySubmitted += (_, e) =>
+        {
+            var label = e.ChosenSuggestion as string ?? (MatchingModels(_model.Text).Count == 1 ? Label(MatchingModels(_model.Text)[0]) : null);
+            if (_choices.FirstOrDefault(c => Label(c) == label) is not { } m) return;
             var r = new ModelRef(m.Provider, m.Model);
             if (_chain.All(x => x.Id != r.Id)) _chain.Add(r);
+            _model.Text = "";
+            _model.IsSuggestionListOpen = false;
             RenderChain();
         };
         var testAi = CrewButton("\uE73E", "Test");
@@ -107,7 +124,7 @@ public sealed class SettingsPage
         panel.Children.Add(Section("Alerts", _poll, _ownChanges));
         panel.Children.Add(Section("AI analysis", _relayKey,
             Text("Models, tried in order. If one fails Crew uses the next: limits lock it until they reset, broken models are stopped until you re-enable them.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
-            _chainRows, Row(_model, addModel, loadModels), _fallback, Row(testAi, _aiResult), _daily, _dailyAt));
+            _chainRows, Row(_model, loadModels), _fallback, Row(testAi, _aiResult), _daily, _dailyAt));
         panel.Children.Add(Section("General", _theme, _widgetCorner, _widgetOpacity, _startup, _apiOn, _apiPort, _apiStatus));
 
         var footer = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Padding = new Thickness(24, 12, 24, 16), Children = { _saveResult, save, cancel } };
@@ -267,8 +284,7 @@ public sealed class SettingsPage
                 return await relay.ModelsAsync(CancellationToken.None);
             });
             Log.Write($"timing: relay models loaded in {sw.ElapsedMilliseconds} ms");
-            var selected = (_model.SelectedItem as ComboBoxItem)?.Tag as ModelChoice;
-            FillModels(ModelCatalog.Build(list, _s.LocalProviders), selected);
+            FillModels(ModelCatalog.Build(list, _s.LocalProviders), null);
             _aiResult.Text = "";
         }
         catch (Exception ex) { _aiResult.Text = ex is HttpRequestException ? RelayClient.NotRunning : ex.Message; }
@@ -276,12 +292,28 @@ public sealed class SettingsPage
 
     private void FillModels(IReadOnlyList<ModelChoice> choices, ModelChoice? keep)
     {
-        _model.Items.Clear();
-        if (choices.Count == 0) choices = [new ModelChoice(ModelCatalog.AutoLabel, null, null, true, false, "")];
-        foreach (var c in choices)
-            _model.Items.Add(new ComboBoxItem { Content = Label(c), Tag = c }); // paid models can be picked too
-        _model.SelectedItem = _model.Items.Cast<ComboBoxItem>().FirstOrDefault(i => keep is not null && i.Tag is ModelChoice m && m.Provider == keep.Provider && m.Model == keep.Model)
-                              ?? _model.Items[0];
+        // Every model can be picked, paid ones included.
+        _choices = choices.Count == 0 ? [new ModelChoice(ModelCatalog.AutoLabel, null, null, true, false, "")] : choices.ToList();
+        _model.PlaceholderText = $"Search {_choices.Count} models: name, provider, free, paid, local…";
+    }
+
+    /// <summary>Models whose label contains every word typed (case-insensitive).</summary>
+    private List<ModelChoice> MatchingModels(string query)
+    {
+        var words = query.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return _choices.Where(c =>
+        {
+            var label = Label(c);
+            return words.All(w => label.Contains(w, StringComparison.OrdinalIgnoreCase));
+        }).ToList();
+    }
+
+    private void ShowModelMatches(string query)
+    {
+        var matches = MatchingModels(query).Take(60).Select(Label).ToList();
+        if (matches.Count == 0) matches = ["No models match"];
+        _model.ItemsSource = matches;
+        _model.IsSuggestionListOpen = true;
     }
 
     private string Label(ModelChoice c)
