@@ -119,6 +119,40 @@ public partial class JiraClient : IJiraClient
         using var _ = await SendAsync(HttpMethod.Put, $"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}/assignee", body, ct);
     }
 
+    public async Task<IReadOnlyList<JiraComment>> CommentsAsync(string issueKey, CancellationToken ct)
+    {
+        using var doc = await GetAsync($"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}/comment?orderBy=-created&maxResults=50", ct);
+        var list = new List<JiraComment>();
+        if (doc.RootElement.TryGetProperty("comments", out var cs) && cs.ValueKind == JsonValueKind.Array)
+            foreach (var c in cs.EnumerateArray())
+            {
+                var body = c.TryGetProperty("body", out var b) ? b : default;
+                list.Add(new JiraComment(
+                    Str(c, "id") ?? "",
+                    c.TryGetProperty("author", out var a) ? ParseUser(a) : null,
+                    ParseDate(Str(c, "created")!),
+                    body.ValueKind == JsonValueKind.Undefined ? "" : Adf.ToPlainText(body),
+                    body.ValueKind == JsonValueKind.Undefined ? [] : Adf.MentionIds(body)));
+            }
+        list.Sort((x, y) => x.Created.CompareTo(y.Created));
+        return list;
+    }
+
+    public async Task<IReadOnlyDictionary<string, string>> EditableFieldsAsync(string issueKey, CancellationToken ct)
+    {
+        using var doc = await GetAsync($"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}/editmeta", ct);
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (doc.RootElement.TryGetProperty("fields", out var f) && f.ValueKind == JsonValueKind.Object)
+            foreach (var p in f.EnumerateObject()) result[p.Name] = Str(p.Value, "name") ?? p.Name;
+        return result;
+    }
+
+    public async Task UpdateFieldsAsync(string issueKey, IReadOnlyDictionary<string, object?> fields, CancellationToken ct)
+    {
+        var body = JsonSerializer.Serialize(new { fields });
+        using var _ = await SendAsync(HttpMethod.Put, $"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}", body, ct);
+    }
+
     public async Task<IssueDetail> GetIssueAsync(string issueKey, CancellationToken ct)
     {
         using var doc = await GetAsync($"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}?fields=summary,status,issuetype,assignee,reporter,priority,created,updated,statuscategorychangedate,description,comment", ct);

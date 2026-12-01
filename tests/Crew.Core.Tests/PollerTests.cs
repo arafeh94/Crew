@@ -54,6 +54,20 @@ public sealed class PollerTests : IDisposable
     }
 
     [Fact]
+    public async Task Poll_NewComment_EmitsEventOnce()
+    {
+        await BaselineAsync();
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        _jira.IssueComments["PROJ-1"] = [new JiraComment("c9", Fred, _clock.GetUtcNow(), "Done, please review", [])];
+        var r = await _poller.PollAsync(_ct);
+        var e = Assert.Single(r.NewEvents);
+        Assert.Equal(EventKind.Commented, e.Kind);
+        Assert.True(_state.IsSeen("comment:c9"));
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Empty((await _poller.PollAsync(_ct)).NewEvents);
+    }
+
+    [Fact]
     public async Task Poll_NewHistory_EmitsEventOnce()
     {
         await BaselineAsync();

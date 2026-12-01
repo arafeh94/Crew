@@ -2,7 +2,9 @@ using Crew.Core.Jira;
 
 namespace Crew.Core.State;
 
-public enum EventKind { Started, StatusChanged, Assigned, Unassigned, Notice }
+/// <summary>Commented: someone commented on a team member's issue. Replied: a comment answering you (on an issue you
+/// commented on, or @mentioning you). For both, To holds the comment text.</summary>
+public enum EventKind { Started, StatusChanged, Assigned, Unassigned, Notice, Commented, Replied }
 
 /// <summary>Something the lead did about an action card: posted a comment, or marked it done.</summary>
 public record ActionTaken(string Target, string Kind, string Note, string? Url, DateTimeOffset At)

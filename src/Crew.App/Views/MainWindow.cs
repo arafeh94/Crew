@@ -35,6 +35,7 @@ public sealed class MainWindow : Window
             w.Hide();
         };
         _actions.NewTaskFor = _quick.Prefill;
+        _actions.RevealTask = RevealTask;
         Content = Tabs(Layout());
         if (Content is FrameworkElement root) root.RequestedTheme = Theme.ElementTheme;
         // Caption buttons (min/max/close) in the theme's colours.
@@ -280,7 +281,7 @@ public sealed class MainWindow : Window
         header.Children.Add(statusBox);
         header.Children.Add(buttons);
 
-        var left = new ScrollViewer { Content = _members, Padding = new Thickness(24, 8, 12, 24) };
+        var left = _boardScroll = new ScrollViewer { Content = _members, Padding = new Thickness(24, 8, 12, 24) };
 
 
         var feedHeader = new Grid { ColumnSpacing = 8 };
@@ -329,9 +330,149 @@ public sealed class MainWindow : Window
         _status.Foreground = Brush(last.Ok ? "TextFillColorSecondaryBrush" : "SystemFillColorCautionBrush");
     }
 
+    /// <summary>Board rows by issue key, rebuilt on every render.</summary>
+    private readonly Dictionary<string, FrameworkElement> _taskViews = new(StringComparer.OrdinalIgnoreCase);
+
+    private ScrollViewer _boardScroll = null!;
+
+    /// <summary>Scrolls the board to the issue and flashes it; opens the issue tab if it isn't on the board.</summary>
+    public void RevealTask(string issueKey)
+    {
+        if (!_taskViews.TryGetValue(issueKey, out var view))
+        {
+            Log.Write($"reveal {issueKey}: not on the board, opening its tab");
+            OpenIssueTab(issueKey);
+            return;
+        }
+        _tabs.SelectedItem = _home;
+        if (view.IsLoaded && view.ActualHeight > 0)
+        {
+            Log.Write($"reveal {issueKey}: flash");
+            ScrollTo(view);
+            Flash(issueKey, view);
+            return;
+        }
+
+        // The home tab was hidden: wait until the row is laid out again.
+        Log.Write($"reveal {issueKey}: waiting for the board to lay out");
+        void Ready(object? _, object __)
+        {
+            if (view.ActualHeight == 0) return;
+            view.LayoutUpdated -= Ready;
+            ScrollTo(view);
+            Flash(issueKey, view);
+        }
+        view.LayoutUpdated += Ready;
+    }
+
+    /// <summary>Scrolls so the row sits about a third of the way down the board.</summary>
+    private void ScrollTo(FrameworkElement view)
+    {
+        var y = view.TransformToVisual(_members).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+        var target = Math.Max(0, y - _boardScroll.ViewportHeight * 0.3);
+        _boardScroll.ChangeView(null, target, null, disableAnimation: false);
+    }
+
+    // The flash in progress. Each board row has its own highlight layer (TaskView). Its opacity is animated on the
+    // compositor thread, so the fade stays smooth while the UI thread scrolls or re-renders the board.
+    private const double FlashIn = 0.25, FlashHold = 1.0, FlashTotal = 3.0;
+    private string? _flashKey;
+    private Border? _flashLayer;
+    private DateTime _flashStarted;
+    private int _flashRun; // which animation is current; a stopped one's Completed must not touch a newer one
+
+    private static Microsoft.UI.Composition.Visual VisualOf(UIElement e) =>
+        Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(e);
+
+    private void EndFlash()
+    {
+        _flashRun++;
+        if (_flashLayer is not null)
+        {
+            var v = VisualOf(_flashLayer);
+            v.StopAnimation("Opacity");
+            v.Opacity = 0;
+        }
+        _flashKey = null;
+        _flashLayer = null;
+    }
+
+    /// <summary>A soft accent glow behind the row: quick to appear, then a slow fade back to normal.</summary>
+    private void Flash(string issueKey, FrameworkElement view)
+    {
+        if (!_flashLayers.TryGetValue(issueKey, out var layer)) return;
+        EndFlash(); // a new click replaces a flash still running
+        var v = VisualOf(layer);
+        var c = v.Compositor;
+        var anim = c.CreateScalarKeyFrameAnimation();
+        anim.Duration = TimeSpan.FromSeconds(FlashTotal);
+        anim.InsertKeyFrame(0f, 0f);
+        anim.InsertKeyFrame((float)(FlashIn / FlashTotal), 1f, EaseOut(c));
+        anim.InsertKeyFrame((float)(FlashHold / FlashTotal), 1f); // hold while the scroll lands
+        anim.InsertKeyFrame(1f, 0f, EaseInOut(c));
+        Run(issueKey, layer, anim, DateTime.UtcNow);
+    }
+
+    private void Run(string issueKey, Border layer, Microsoft.UI.Composition.ScalarKeyFrameAnimation anim, DateTime started)
+    {
+        var v = VisualOf(layer);
+        var run = ++_flashRun;
+        var batch = v.Compositor.CreateScopedBatch(Microsoft.UI.Composition.CompositionBatchTypes.Animation);
+        v.StartAnimation("Opacity", anim);
+        batch.End();
+        batch.Completed += (_, _) =>
+        {
+            if (run != _flashRun) return;
+            v.Opacity = 0;
+            _flashKey = null;
+            _flashLayer = null;
+        };
+        _flashKey = issueKey;
+        _flashLayer = layer;
+        _flashStarted = started;
+    }
+
+    private static Microsoft.UI.Composition.CompositionEasingFunction EaseOut(Microsoft.UI.Composition.Compositor c) =>
+        c.CreateCubicBezierEasingFunction(new System.Numerics.Vector2(0.25f, 0.1f), new System.Numerics.Vector2(0.25f, 1f));
+
+    private static Microsoft.UI.Composition.CompositionEasingFunction EaseInOut(Microsoft.UI.Composition.Compositor c) =>
+        c.CreateCubicBezierEasingFunction(new System.Numerics.Vector2(0.37f, 0f), new System.Numerics.Vector2(0.63f, 1f));
+
+    /// <summary>After a re-render, the new row for the same issue picks up the glow and finishes the fade.</summary>
+    private void CarryFlash()
+    {
+        if (_flashKey is not { } key || _flashLayer is null) return;
+        var elapsed = (DateTime.UtcNow - _flashStarted).TotalSeconds;
+        _flashLayer = null; // the old row is gone
+        _flashRun++;
+        if (elapsed >= FlashTotal || !_flashLayers.TryGetValue(key, out var layer)) { _flashKey = null; return; }
+
+        var c = VisualOf(layer).Compositor;
+        var anim = c.CreateScalarKeyFrameAnimation();
+        var remaining = FlashTotal - elapsed;
+        anim.Duration = TimeSpan.FromSeconds(remaining);
+        if (elapsed < FlashHold)
+        {
+            anim.InsertKeyFrame(0f, 1f);
+            anim.InsertKeyFrame((float)((FlashHold - elapsed) / remaining), 1f);
+        }
+        else
+        {
+            // Roughly where the fade was: ease-in-out is near linear in the middle.
+            anim.InsertKeyFrame(0f, (float)(1 - (elapsed - FlashHold) / (FlashTotal - FlashHold)));
+        }
+        anim.InsertKeyFrame(1f, 0f, EaseInOut(c));
+        Run(key, layer, anim, _flashStarted);
+    }
+
+    /// <summary>Highlight layers by issue key, rebuilt on every render.</summary>
+    private readonly Dictionary<string, Border> _flashLayers = new(StringComparer.OrdinalIgnoreCase);
+
     private void RenderBoard()
     {
         _members.Children.Clear();
+        _taskViews.Clear();
+        _flashLayers.Clear();
         var s = _host.Settings;
         if (s.Team.Count == 0)
         {
@@ -376,6 +517,7 @@ public sealed class MainWindow : Window
             foreach (var t in row.Tasks) panel.Children.Add(TaskView(t));
             _members.Children.Add(Card(panel));
         }
+        CarryFlash();
     }
 
     private UIElement TaskView(TaskRow t)
@@ -416,7 +558,19 @@ public sealed class MainWindow : Window
             OpenIssueTab(t.Key, select: false);
             e.Handled = true;
         }), handledEventsToo: true);
-        return link;
+        // Highlight layer behind the row, invisible until RevealTask flashes it.
+        var accent = Theme.Parse(Theme.Current.Accent);
+        var layer = new Border
+        {
+            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb((byte)(Theme.Current.Dark ? 0x40 : 0x30), accent.R, accent.G, accent.B)),
+            CornerRadius = new CornerRadius(4),
+            IsHitTestVisible = false,
+        };
+        VisualOf(layer).Opacity = 0; // shown only by Flash, on the compositor
+        var row = new Grid { Children = { layer, link } };
+        _taskViews[t.Key] = row;
+        _flashLayers[t.Key] = layer;
+        return row;
     }
 
     private static (string? Glyph, string Brush) PriorityGlyph(string? p) => p?.ToLowerInvariant() switch

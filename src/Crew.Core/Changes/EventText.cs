@@ -17,6 +17,8 @@ public static class EventText
             EventKind.StatusChanged => ($"{actor} moved {member}'s {e.IssueKey}: {e.From} → {e.To}", e.Summary),
             EventKind.Assigned => ($"{e.IssueKey} assigned to {member}", $"{e.Summary} · by {actor}"),
             EventKind.Unassigned => ($"{member} unassigned from {e.IssueKey}", $"{e.Summary} · by {actor}"),
+            EventKind.Replied => ($"{actor} replied on {e.IssueKey}", $"“{e.To}” · {e.Summary}"),
+            EventKind.Commented => ($"{actor} commented on {e.IssueKey}", $"“{e.To}” · {e.Summary}"),
             _ => ("Crew", e.Summary),
         };
     }

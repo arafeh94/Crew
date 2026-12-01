@@ -493,6 +493,8 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
         EventKind.StatusChanged => "statusChanged",
         EventKind.Assigned => "assigned",
         EventKind.Unassigned => "unassigned",
+        EventKind.Commented => "commented",
+        EventKind.Replied => "replied",
         _ => "notice",
     };
 }

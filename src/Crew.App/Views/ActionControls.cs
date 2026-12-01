@@ -104,13 +104,20 @@ public static class ActionControls
                     Padding = new Thickness(10, 7, 10, 7),
                 };
                 Calm(text);
+                SelectAfterMentions(text);
                 var chips = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
                 void UpdateTags()
                 {
                     chips.Children.Clear();
                     var who = CommentService.Mentioned(text.Text, host.Settings.Team);
-                    if (who.Count == 0) { chips.Children.Add(Text("No one tagged", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush")); return; }
-                    chips.Children.Add(Text("Notifies", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"));
+                    TextBlock Label(string text, string brush)
+                    {
+                        var t = Text(text, "CaptionTextBlockStyle", brush);
+                        t.VerticalAlignment = VerticalAlignment.Center; // level with the middle of the name chips
+                        return t;
+                    }
+                    if (who.Count == 0) { chips.Children.Add(Label("No one tagged", "TextFillColorTertiaryBrush")); return; }
+                    chips.Children.Add(Label("Notifies", "TextFillColorSecondaryBrush"));
                     foreach (var m in who) chips.Children.Add(Chip(m.DisplayName));
                 }
                 text.TextChanged += (_, _) => UpdateTags();
@@ -208,16 +215,20 @@ public static class ActionControls
                         pick.IsSuggestionListOpen = false;
                     }
                 };
+                var plan = new PlanPicker();
                 button.Click += async (_, _) =>
                 {
                     if (chosen is not string key) { ShowError("Search and pick an issue first."); return; }
+                    if (plan.Problem is { } problem) { ShowError(problem); return; }
+                    var p = plan.Plan;
                     await Run(async () =>
                     {
-                        await host.AssignAsync(key, person, CancellationToken.None);
-                        return $"{key} assigned to {person.DisplayName}.";
+                        await host.AssignAsync(key, person, CancellationToken.None, p);
+                        return $"{key} assigned to {person.DisplayName} · {p.Points} pts · due {p.Due:ddd d MMM}.";
                     });
                 };
                 body.Children.Add(pick);
+                body.Children.Add(plan.Root);
                 footerLeft = Chip(person.DisplayName);
                 break;
             }
@@ -271,6 +282,28 @@ public static class ActionControls
         SupportedActions.NewTask => ("", "New task", "Start"),
         _ => ("", "Action", "Run"),
     };
+
+    /// <summary>
+    /// First click into a pre-filled comment selects everything after the leading @mentions, so typing replaces
+    /// the AI's wording but keeps the tags. Opening the card (which focuses the box) selects nothing, and
+    /// later clicks place the caret as usual.
+    /// </summary>
+    private static void SelectAfterMentions(TextBox t)
+    {
+        var done = false;
+        // Released, not pressed: the click places the caret on press, which would undo the selection.
+        t.AddHandler(UIElement.PointerReleasedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) =>
+        {
+            if (done || string.IsNullOrEmpty(t.Text) || t.SelectionLength > 0) return; // a drag-select wins
+            done = true;
+            t.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                var start = System.Text.RegularExpressions.Regex.Match(t.Text, @"^(\s*@\S+)*\s*").Length;
+                if (start >= t.Text.Length) return;
+                t.Select(start, t.Text.Length - start);
+            });
+        }), handledEventsToo: true);
+    }
 
     /// <summary>A quieter text box background so a pre-filled comment doesn't glare.</summary>
     private static void Calm(TextBox t)

@@ -49,6 +49,9 @@ public sealed class ActionsPanel
     /// <summary>Fills the New issue box (set by the window).</summary>
     public Action<string>? NewTaskFor { get; set; }
 
+    /// <summary>Scrolls the board to an issue and flashes it (set by the window).</summary>
+    public Action<string>? RevealTask { get; set; }
+
     private async Task GenerateAsync(bool force = false)
     {
         _generate.IsEnabled = false;
@@ -144,15 +147,35 @@ public sealed class ActionsPanel
         var barWidth = c.Priority == "high" ? 5.0 : 3.0;
         var brush = Theme.B(priorityHex);
 
-        var top = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        if (c.IssueKey is { } key) top.Children.Add(new TextBlock { Text = key, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        // Header: key · person (trims) · pills. A grid, not a horizontal stack, so the pills never run off the card.
+        var top = new Grid { ColumnSpacing = 8 };
+        void Add(FrameworkElement e, GridLength width)
+        {
+            top.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
+            Grid.SetColumn(e, top.ColumnDefinitions.Count - 1);
+            top.Children.Add(e);
+        }
+        if (c.IssueKey is { } key)
+        {
+            // The key jumps to the task on the board (scroll + flash); the rest of the card opens the actions.
+            var jump = new HyperlinkButton
+            {
+                Content = new TextBlock { Text = key, FontWeight = FontWeights.SemiBold },
+                Padding = new Thickness(0),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            jump.Click += (_, _) => RevealTask?.Invoke(key);
+            Add(jump, GridLength.Auto);
+        }
         var person = Text(c.Person, "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
         person.VerticalAlignment = VerticalAlignment.Center;
-        top.Children.Add(person);
-        top.Children.Add(Pill(c.Priority.ToUpperInvariant(), priorityHex));
+        person.TextWrapping = TextWrapping.NoWrap;
+        person.TextTrimming = TextTrimming.CharacterEllipsis;
+        Add(person, new GridLength(1, GridUnitType.Star));
+        Add(Pill(c.Priority.ToUpperInvariant(), priorityHex), GridLength.Auto);
 
         var taken = _host.State.LastAction(Crew.Core.State.ActionTaken.TargetOf(c.IssueKey, c.Person), DateTimeOffset.UtcNow.AddDays(-Crew.Core.State.ActionTaken.ShowForDays));
-        if (taken is not null) top.Children.Add(TakenPill(taken));
+        if (taken is not null) Add(TakenPill(taken), GridLength.Auto);
 
         var body = new StackPanel { Spacing = 4 };
         body.Children.Add(top);
@@ -182,6 +205,14 @@ public sealed class ActionsPanel
             Padding = new Thickness(10),
             Background = Brush("CardBackgroundFillColorSecondaryBrush"),
         };
+        // Calm hover: the card keeps its colour (the default hover fill flashed); only a thin border shows.
+        var cardBrush = Brush("CardBackgroundFillColorSecondaryBrush");
+        button.Resources["ButtonBackgroundPointerOver"] = cardBrush;
+        button.Resources["ButtonBackgroundPressed"] = cardBrush;
+        button.Resources["ButtonBorderBrushPointerOver"] = Brush("CrewDivider");
+        button.Resources["ButtonBorderBrushPressed"] = Brush("CrewDivider");
+        button.Resources["ButtonForegroundPointerOver"] = Brush("TextFillColorPrimaryBrush");
+        button.Resources["ButtonForegroundPressed"] = Brush("TextFillColorPrimaryBrush");
         if (c.Priority == "high")
         {
             button.BorderBrush = Theme.B(priorityHex, 0x70);
@@ -197,9 +228,9 @@ public sealed class ActionsPanel
     private static Border TakenPill(Crew.Core.State.ActionTaken t)
     {
         var ago = Crew.Core.Board.BoardView.Ago(t.At, DateTimeOffset.UtcNow);
+        if (t.Kind == "comment") return Pill("✓ Replied", Theme.Current.Success);
         var text = t.Kind switch
                 {
-                    "comment" => "✓ Comment sent · ",
                     "assigned" when t.Target.StartsWith("PERSON:") => $"✓ Assigned {t.Note} · ",
                     "assigned" => $"✓ Assigned to {t.Note} · ",
                     "moved" => $"✓ Moved to {t.Note} · ",
@@ -213,18 +244,27 @@ public sealed class ActionsPanel
     private Flyout ActionFlyout(ActionCard c)
     {
         var flyout = new Flyout { FlyoutPresenterStyle = ActionControls.WideFlyout() };
-        var panel = new StackPanel { Spacing = 14, Width = 460 };
+        var panel = new StackPanel { Spacing = 16, Width = 540 };
 
-        // Header: KEY · person · priority
-        var meta = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        if (c.IssueKey is { } k) meta.Children.Add(new TextBlock { Text = k, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
-        var who = Text(c.Person, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
-        who.VerticalAlignment = VerticalAlignment.Center;
-        meta.Children.Add(who);
-        meta.Children.Add(Pill(c.Priority.ToUpperInvariant(), Theme.Priority(c.Priority)));
+        // Header: "KEY – Title" on the left; who's on it and the priority on the right.
+        var header = new Grid { ColumnSpacing = 12 };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var left = c.IssueKey is { } k ? IssueTitle(k, flyout) : Text(c.Person, "BodyStrongTextBlockStyle");
+        ((FrameworkElement)left).VerticalAlignment = VerticalAlignment.Center;
+        header.Children.Add(left);
+        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Top };
+        if (c.IssueKey is not null) right.Children.Add(ActionControls.Chip(c.Person));
+        right.Children.Add(Pill(c.Priority.ToUpperInvariant(), Theme.Priority(c.Priority)));
+        Grid.SetColumn(right, 1);
+        header.Children.Add(right);
+
         var title = Highlighted(c.Action, "SubtitleTextBlockStyle");
         title.FontSize = 18;
-        panel.Children.Add(new StackPanel { Spacing = 4, Children = { meta, title, Highlighted(c.Issue, "BodyTextBlockStyle", "TextFillColorSecondaryBrush") } });
+        var why = Highlighted(c.Issue, "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
+        panel.Children.Add(header);
+        panel.Children.Add(new Border { Height = 1, Background = Brush("CrewDivider"), Margin = new Thickness(0, -4, 0, -4) });
+        panel.Children.Add(new StackPanel { Spacing = 6, Children = { title, why } });
 
         var person = ActionControls.Member(c.Person);
         var first = true;
@@ -259,6 +299,61 @@ public sealed class ActionsPanel
         flyout.Content = panel;
         return flyout;
     }
+    /// <summary>
+    /// "KEY – Title", so the lead knows what the card is about. The title comes from the board when the issue is
+    /// there, else from Jira the first time the card opens (a skeleton line meanwhile).
+    /// </summary>
+    private UIElement IssueTitle(string key, Flyout flyout)
+    {
+        var summary = new Microsoft.UI.Xaml.Documents.Run { Foreground = Brush("TextFillColorSecondaryBrush"), FontWeight = FontWeights.Normal };
+        var text = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap,
+            MaxLines = 2,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            FontSize = 15,
+            FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        text.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = key });
+        text.Inlines.Add(summary);
+        // Stretching holder: gives the text a finite width, so a long title wraps instead of running under the chips.
+        var holder = new ContentControl
+        {
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            IsTabStop = false,
+        };
+
+        var known = _host.State.LoadBoard().FirstOrDefault(i => i.Key.Equals(key, StringComparison.OrdinalIgnoreCase))?.Summary;
+        if (known is not null) { summary.Text = " \u2013 " + known; holder.Content = text; return holder; }
+
+        var loading = new Grid { ColumnSpacing = 10 };
+        loading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        loading.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var bone = Bone(180, 12);
+        bone.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(bone, 1);
+        loading.Children.Add(text);
+        loading.Children.Add(bone);
+        holder.Content = loading;
+        var asked = false;
+        flyout.Opening += async (_, _) =>
+        {
+            if (asked) return;
+            asked = true;
+            try
+            {
+                var issue = await _host.Jira.GetIssueAsync(key, CancellationToken.None);
+                summary.Text = " \u2013 " + issue.Summary;
+            }
+            catch (Exception) { } // the key alone still works
+            loading.Children.Clear();
+            holder.Content = text;
+        };
+        return holder;
+    }
+
     private static string Url(ActionCard c, CrewSettings s)
     {
         if (c.IssueKey is { } key) return s.IssueUrl(key);

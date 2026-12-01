@@ -80,6 +80,23 @@ public class FakeJira : IJiraClient
         return Task.FromResult(new PostedComment(issueKey, "c" + Comments.Count, $"https://x/browse/{issueKey}?focusedCommentId=c{Comments.Count}"));
     }
 
+    public Dictionary<string, List<JiraComment>> IssueComments { get; } = [];
+
+    public Task<IReadOnlyList<JiraComment>> CommentsAsync(string issueKey, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<JiraComment>>(IssueComments.TryGetValue(issueKey, out var l) ? l.ToList() : []);
+
+    public Dictionary<string, string> Editable { get; } = new() { ["customfield_10016"] = "Story point estimate", ["duedate"] = "Due date" };
+    public List<(string Key, IReadOnlyDictionary<string, object?> Fields)> Updated { get; } = [];
+
+    public Task<IReadOnlyDictionary<string, string>> EditableFieldsAsync(string issueKey, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyDictionary<string, string>>(new Dictionary<string, string>(Editable));
+
+    public Task UpdateFieldsAsync(string issueKey, IReadOnlyDictionary<string, object?> fields, CancellationToken ct)
+    {
+        Updated.Add((issueKey, fields));
+        return Task.CompletedTask;
+    }
+
     public Task<CreatedIssue> CreateIssueAsync(NewIssue issue, CancellationToken ct)
     {
         Created.Add(issue);

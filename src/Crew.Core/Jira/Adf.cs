@@ -116,6 +116,23 @@ public static class Adf
         if (type is "paragraph" or "heading" or "codeBlock" or "blockquote" or "rule" or "panel" or "tableRow") sb.Append('\n');
     }
 
+    /// <summary>Account ids of the people @mentioned in an ADF document.</summary>
+    public static IReadOnlyList<string> MentionIds(JsonElement node)
+    {
+        var ids = new List<string>();
+        void Visit(JsonElement n)
+        {
+            if (n.ValueKind == JsonValueKind.Array) { foreach (var c in n.EnumerateArray()) Visit(c); return; }
+            if (n.ValueKind != JsonValueKind.Object) return;
+            if (n.TryGetProperty("type", out var t) && t.GetString() == "mention"
+                && n.TryGetProperty("attrs", out var a) && a.TryGetProperty("id", out var id) && id.GetString() is { } s)
+                ids.Add(s);
+            if (n.TryGetProperty("content", out var content)) Visit(content);
+        }
+        Visit(node);
+        return ids.Distinct().ToList();
+    }
+
     /// <summary>Characters of text in an ADF node (0 for null/empty).</summary>
     public static int TextLength(JsonElement node)
     {

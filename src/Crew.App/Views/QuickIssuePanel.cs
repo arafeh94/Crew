@@ -18,7 +18,7 @@ public sealed class QuickIssuePanel
     private readonly AppHost _host = AppHost.Instance;
     private readonly AutoSuggestBox _box = new()
     {
-        PlaceholderText = "@bug @sam \"what's broken\"   ·   type @ for people and types, Enter to draft",
+        PlaceholderText = "@task @sam @5 @3days \"what to do\"   ·   type @ for people, types, tier (@5) and days (@3days), Enter to draft",
         UpdateTextOnSelect = false,
         QueryIcon = new SymbolIcon(Symbol.Send),
     };
@@ -34,6 +34,8 @@ public sealed class QuickIssuePanel
     private readonly Button _create = CrewButton("\uE710", "Create", primary: true);
     private List<MentionSuggestion> _suggestions = [];
     private IssueDraft? _draft;
+    private readonly PlanPicker _plan = new();
+    private UIElement _planRoot = null!;
 
     public QuickIssuePanel()
     {
@@ -48,7 +50,7 @@ public sealed class QuickIssuePanel
         _box.PreviewKeyDown += (_, e) =>
         {
             if (e.Key != Windows.System.VirtualKey.Tab) return;
-            if (LastToken(_box.Text) is not { } token || !token.StartsWith('@')) return;
+            if (TokenAtCaret() is not { Token: var token } || !token.StartsWith('@')) return;
             var first = Handles.Suggest(token[1..], _host.Settings.Team).FirstOrDefault();
             if (first is null) return;
             _suggestions = [first];
@@ -67,6 +69,9 @@ public sealed class QuickIssuePanel
         _preview.Children.Add(pickers);
         _preview.Children.Add(_summary);
         _preview.Children.Add(_description);
+        _planRoot = _plan.Root;
+        _preview.Children.Add(_planRoot);
+        _assignee.SelectionChanged += (_, _) => UpdatePlan();
         _preview.Children.Add(_draftedBy);
         _preview.Children.Add(buttons);
 
@@ -92,7 +97,8 @@ public sealed class QuickIssuePanel
     private void OnTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs? e)
     {
         if (e is not null && e.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
-        var token = LastToken(sender.Text);
+        if (e is not null && _showingError) { _message.Text = ""; _showingError = false; } // an old error no longer applies
+        var token = TokenAtCaret()?.Token;
         if (token is null || !token.StartsWith('@'))
         {
             sender.ItemsSource = null;
@@ -110,10 +116,38 @@ public sealed class QuickIssuePanel
         var s = _suggestions.FirstOrDefault(x => x.Label == label);
         if (s is null) return;
         var text = _box.Text;
-        var start = text.Length - (LastToken(text)?.Length ?? 0);
-        _box.Text = text[..start] + "@" + s.Handle + " ";
+        var at = TokenAtCaret() ?? (text.Length, text.Length, "");
+        // Replace the whole word under the caret (also the part after it), keep one space after.
+        var end = at.End;
+        var after = text[end..];
+        var insert = "@" + s.Handle + (after.StartsWith(' ') ? "" : " ");
+        _box.Text = text[..at.Start] + insert + after;
         _box.IsSuggestionListOpen = false;
-        MoveCaretToEnd();
+        var caret = at.Start + insert.Length + (after.StartsWith(' ') ? 1 : 0);
+        if (Find<TextBox>(_box) is { } inner)
+        {
+            inner.Focus(FocusState.Programmatic);
+            inner.SelectionStart = Math.Min(caret, inner.Text.Length);
+        }
+        _caret = caret;
+    }
+
+    /// <summary>Caret position in the box, kept from the last edit (clicking a suggestion moves focus away).</summary>
+    private int _caret;
+
+    /// <summary>The word the caret is in or just after: its span and the part before the caret.</summary>
+    private static readonly char[] Space = [' ', '\t', '\n', '\r'];
+
+    private (int Start, int End, string Token)? TokenAtCaret()
+    {
+        var text = _box.Text;
+        if (Find<TextBox>(_box) is { FocusState: not FocusState.Unfocused } inner) _caret = inner.SelectionStart;
+        var caret = Math.Clamp(_caret, 0, text.Length);
+        if (caret == 0 || char.IsWhiteSpace(text[caret - 1])) return null;
+        var start = text.LastIndexOfAny(Space, caret - 1) + 1;
+        var end = text.IndexOfAny(Space, caret);
+        if (end < 0) end = text.Length;
+        return (start, end, text[start..caret]);
     }
 
     private void MoveCaretToEnd()
@@ -123,13 +157,6 @@ public sealed class QuickIssuePanel
             inner.Focus(FocusState.Programmatic);
             inner.SelectionStart = inner.Text.Length;
         }
-    }
-
-    private static string? LastToken(string text)
-    {
-        if (text.Length == 0 || char.IsWhiteSpace(text[^1])) return null;
-        var i = text.LastIndexOfAny([' ', '\t', '\n']);
-        return text[(i + 1)..];
     }
 
     private async Task DraftAsync()
@@ -161,8 +188,14 @@ public sealed class QuickIssuePanel
         _draftedBy.Text = d.DraftedBy is null
             ? $"AI unavailable: using your text as written. Will be created in {d.ProjectKey}."
             : $"Written by {d.DraftedBy} from your note. Edit anything, then create in {d.ProjectKey}.";
+        _plan.Set(d.Points, d.Days is { } n ? DateOnly.FromDateTime(DateTime.Today).AddDays(n) : null);
+        UpdatePlan();
         _preview.Visibility = Visibility.Visible;
     }
+
+    /// <summary>Tier and due date apply when the issue is handed to someone.</summary>
+    private void UpdatePlan() =>
+        _planRoot.Visibility = (_assignee.SelectedItem as ComboBoxItem)?.Tag is TeamMember ? Visibility.Visible : Visibility.Collapsed;
 
     private async Task CreateAsync()
     {
@@ -175,12 +208,18 @@ public sealed class QuickIssuePanel
             Description = _description.Text.Trim(),
         };
         if (edited.Summary.Length == 0) { Error("Add a summary."); return; }
+        Crew.Core.Issues.TaskPlan? plan = null;
+        if (edited.Assignee is not null)
+        {
+            if (_plan.Problem is { } problem) { Error(problem); return; }
+            plan = _plan.Plan;
+        }
 
         _create.IsEnabled = false;
         Busy(true, "Creating in Jira…");
         try
         {
-            var created = await _host.CreateIssueAsync(edited, CancellationToken.None);
+            var created = await _host.CreateIssueAsync(edited, CancellationToken.None, plan);
             Reset(keepText: false);
             _message.Foreground = Brush("SystemFillColorSuccessBrush");
             _message.Text = $"Created {Cap(edited.Type).ToLowerInvariant()}{(edited.Assignee is null ? "" : " for " + edited.Assignee.DisplayName)}:";
@@ -225,8 +264,11 @@ public sealed class QuickIssuePanel
         }
     }
 
+    private bool _showingError;
+
     private void Error(string text)
     {
+        _showingError = true;
         _message.Foreground = Brush("SystemFillColorCriticalBrush");
         _message.Text = text;
     }

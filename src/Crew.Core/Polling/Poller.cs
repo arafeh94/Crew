@@ -59,6 +59,16 @@ public class Poller(IJiraClient jira, StateStore state, Func<CrewSettings> setti
                     newHistoryIds.Add(h.Id);
                     events.AddRange(ChangeDetector.Detect(issue, h, s));
                 }
+                // Comments don't appear in the changelog: read them separately.
+                var comments = await jira.CommentsAsync(issue.Key, ct);
+                for (var i = 0; i < comments.Count; i++)
+                {
+                    var c = comments[i];
+                    var id = "comment:" + c.Id;
+                    if (c.Created < since || state.IsSeen(id)) continue;
+                    newHistoryIds.Add(id);
+                    if (ChangeDetector.Comment(issue, c, comments.Take(i), s) is { } e) events.Add(e);
+                }
             }
             var board = await BoardAsync(s, ct);
 

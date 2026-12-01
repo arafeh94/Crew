@@ -25,6 +25,9 @@ public record CreatedIssue(string Key, string Url);
 /// <summary>One changelog item. FromText/ToText are Jira's fromString/toString (renamed: a record cannot have a ToString property).</summary>
 public record ChangeItem(string Field, string? From, string? FromText, string? To, string? ToText);
 
+/// <summary>A comment with the account ids it @mentions.</summary>
+public record JiraComment(string Id, JiraUser? Author, DateTimeOffset Created, string Text, IReadOnlyList<string> Mentions);
+
 public record ChangeHistory(string Id, JiraUser? Author, DateTimeOffset Created, IReadOnlyList<ChangeItem> Items);
 
 public interface IJiraClient
@@ -45,6 +48,15 @@ public interface IJiraClient
     Task<IssueDetail> GetIssueAsync(string issueKey, CancellationToken ct);
     Task<IReadOnlyList<Transition>> TransitionsAsync(string issueKey, CancellationToken ct);
     Task TransitionAsync(string issueKey, string transitionId, CancellationToken ct);
+
+    /// <summary>The issue's latest comments (up to 50), oldest first.</summary>
+    Task<IReadOnlyList<JiraComment>> CommentsAsync(string issueKey, CancellationToken ct);
+
+    /// <summary>Fields this user can edit on the issue: id → name (from editmeta).</summary>
+    Task<IReadOnlyDictionary<string, string>> EditableFieldsAsync(string issueKey, CancellationToken ct);
+
+    /// <summary>Sets issue fields (PUT /issue/{key}).</summary>
+    Task UpdateFieldsAsync(string issueKey, IReadOnlyDictionary<string, object?> fields, CancellationToken ct);
 }
 
 public record IssueComment(JiraUser? Author, DateTimeOffset Created, string Text);

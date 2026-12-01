@@ -164,9 +164,13 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         return list;
     }
 
-    public async Task AssignAsync(string issueKey, TeamMember member, CancellationToken ct)
+    // The local API assigns and creates without a tier or date.
+    Task Crew.Core.Api.ICrewApiHost.AssignAsync(string issueKey, TeamMember member, CancellationToken ct) => AssignAsync(issueKey, member, ct);
+    Task<CreatedIssue> Crew.Core.Api.ICrewApiHost.CreateIssueAsync(IssueDraft draft, CancellationToken ct) => CreateIssueAsync(draft, ct);
+
+    public async Task AssignAsync(string issueKey, TeamMember member, CancellationToken ct, Crew.Core.Issues.TaskPlan? plan = null)
     {
-        await Assignments.AssignAsync(issueKey, member, ct);
+        await Assignments.AssignAsync(issueKey, member, ct, plan);
         _unassigned = null;
         var key = issueKey.ToUpperInvariant();
         var now = DateTimeOffset.UtcNow;
@@ -196,9 +200,9 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
     public Task<(IssueDraft? Draft, string? Error)> DraftIssueAsync(string text, CancellationToken ct) =>
         Task.Run(() => QuickIssues.DraftAsync(text, Settings, ct), ct); // AI work off the UI thread
 
-    public async Task<CreatedIssue> CreateIssueAsync(IssueDraft draft, CancellationToken ct)
+    public async Task<CreatedIssue> CreateIssueAsync(IssueDraft draft, CancellationToken ct, Crew.Core.Issues.TaskPlan? plan = null)
     {
-        var created = await QuickIssues.CreateAsync(draft, ct);
+        var created = await QuickIssues.CreateAsync(draft, ct, plan);
         _ = RefreshAsync(CancellationToken.None); // show it on the board if it is already In Progress
         return created;
     }

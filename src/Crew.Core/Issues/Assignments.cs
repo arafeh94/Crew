@@ -12,10 +12,13 @@ public class AssignmentService(IJiraClient jira)
     public Task<IReadOnlyList<JiraIssue>> CandidatesAsync(CrewSettings s, CancellationToken ct) =>
         jira.SearchAsync(Jql.Unassigned(s.ProjectKeys), ct, MaxCandidates);
 
-    public async Task AssignAsync(string issueKey, TeamMember member, CancellationToken ct)
+    /// <param name="plan">Tier and due date, written before assigning so a failure leaves the issue unassigned.</param>
+    public async Task AssignAsync(string issueKey, TeamMember member, CancellationToken ct, TaskPlan? plan = null)
     {
         if (!System.Text.RegularExpressions.Regex.IsMatch(issueKey, @"^[A-Za-z][A-Za-z0-9_]*-\d+$"))
             throw new JiraException(400, $"\"{issueKey}\" is not an issue key.");
-        await jira.AssignAsync(issueKey.ToUpperInvariant(), member.AccountId, ct);
+        var key = issueKey.ToUpperInvariant();
+        if (plan is not null) await TaskPlans.ApplyAsync(jira, key, plan, ct);
+        await jira.AssignAsync(key, member.AccountId, ct);
     }
 }
