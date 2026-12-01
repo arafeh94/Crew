@@ -75,21 +75,24 @@ function New-Brand([int]$size, [bool]$warning = $false) {
     $path.AddArc($m - $d, $m - $d, $d, $d, 0, 90); $path.AddArc(0, $m - $d, $d, $d, 90, 90); $path.CloseFigure()
     $g.FillPath($grad, $path)
 
-    # Black inset square
-    $in = [Math]::Round($size * 0.17); $side = $size - 2 * $in
-    $g.FillRectangle([System.Drawing.Brushes]::Black, $in, $in, $side, $side)
-
-    # White "C" (top-left of the square) and three dots (bottom-left), scaled to the square
-    $fontPx = [Math]::Max(6, $side * 0.64)
-    $font = New-Object System.Drawing.Font 'Segoe UI Black', $fontPx, ([System.Drawing.FontStyle]::Bold), ([System.Drawing.GraphicsUnit]::Pixel)
-    $fmt = [System.Drawing.StringFormat]::GenericTypographic
-    $g.DrawString('C', $font, [System.Drawing.Brushes]::White, ($in + $side * 0.08), ($in - $side * 0.02), $fmt)
-    $dot = [Math]::Max(1.4, $side * 0.12)
-    $dy = $in + $side * 0.80
-    for ($i = 0; $i -lt 3; $i++) {
-        $g.FillEllipse([System.Drawing.Brushes]::White, ($in + $side * 0.12 + $i * $dot * 1.6), $dy - $dot / 2, $dot, $dot)
-    }
-    $g.Dispose()
+    # Three chevrons pointing up-right, stacked diagonally: the crew moving forward together
+    # (a nod to Jira's arrows, not its logo). Front one solid white, the two behind fade.
+    $w = [Math]::Max(1.6, $size * 0.105)          # stroke width
+    $arm = $size * 0.30                            # chevron arm length
+    $step = $size * 0.135                          # diagonal offset between chevrons
+    $tipX = $size * 0.775; $tipY = $size * 0.225   # front chevron corner (group centred)
+    $alphas = @(110, 170, 255)                     # back -> front
+    for ($k = 2; $k -ge 0; $k--) {
+        $ox = $tipX - $k * $step; $oy = $tipY + $k * $step
+        $pen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb($alphas[2 - $k], 255, 255, 255)), $w
+        $pen.StartCap = 'Round'; $pen.EndCap = 'Round'; $pen.LineJoin = 'Round'
+        $pts = [System.Drawing.PointF[]]@(
+            (New-Object System.Drawing.PointF ($ox - $arm), $oy),
+            (New-Object System.Drawing.PointF $ox, $oy),
+            (New-Object System.Drawing.PointF $ox, ($oy + $arm)))
+        $g.DrawLines($pen, $pts)
+        $pen.Dispose()
+    }    $g.Dispose()
     return $bmp
 }
 
