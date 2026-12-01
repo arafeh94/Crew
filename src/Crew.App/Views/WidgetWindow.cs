@@ -30,8 +30,22 @@ public sealed partial class WidgetWindow : Window
     private readonly Grid _totals = new();
     private readonly StackPanel _feed = new() { Spacing = 1 };
     private string? _newestId;
-    private readonly List<Button> _clickable = [];
+    private readonly List<FrameworkElement> _clickable = [];
     private bool _passThrough;
+    private Border _grip = null!;
+
+    /// <summary>Remembers where the tile was dragged (Settings shows "Custom").</summary>
+    private void SaveDraggedPosition()
+    {
+        var s = _host.SettingsStore.Load();
+        s.WidgetCorner = "Custom";
+        s.WidgetX = AppWindow.Position.X;
+        s.WidgetY = AppWindow.Position.Y;
+        _host.SettingsStore.Save(s);
+        _host.Settings.WidgetCorner = "Custom";
+        _host.Settings.WidgetX = s.WidgetX;
+        _host.Settings.WidgetY = s.WidgetY;
+    }
 
     public WidgetWindow()
     {
@@ -138,9 +152,30 @@ public sealed partial class WidgetWindow : Window
         _clickable.Add(back);
         _clickable.Add(close);
 
+        // Grip: drag the tile anywhere (it stays clickable while the rest of the tile is click-through).
+        var grip = new Border
+        {
+            Width = 26,
+            Height = 28,
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            Child = new FontIcon { Glyph = "\uE76F", FontSize = 12, Foreground = Brush("TextFillColorTertiaryBrush"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+        };
+        grip.PointerEntered += (_, _) => ((FontIcon)grip.Child).Foreground = Brush("TextFillColorPrimaryBrush");
+        grip.PointerExited += (_, _) => ((FontIcon)grip.Child).Foreground = Brush("TextFillColorTertiaryBrush");
+        grip.PointerPressed += (_, e) =>
+        {
+            if (!e.GetCurrentPoint(grip).Properties.IsLeftButtonPressed) return;
+            ReleaseCapture();
+            SendMessage(WindowNative.GetWindowHandle(this), 0xA1 /* WM_NCLBUTTONDOWN */, 2 /* HTCAPTION */, 0); // returns when the drag ends
+            SaveDraggedPosition();
+        };
+        _clickable.Add(grip);
+        _grip = grip;
+
         var header = new Grid { Padding = new Thickness(10, 0, 0, 0), Height = 28 };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var title = new StackPanel
@@ -151,8 +186,10 @@ public sealed partial class WidgetWindow : Window
             Children = { new TextBlock { Text = "Crew", FontSize = 11.5, FontWeight = FontWeights.SemiBold }, _clock },
         };
         _clock.Foreground = Brush("TextFillColorSecondaryBrush");
-        Grid.SetColumn(back, 2);
-        Grid.SetColumn(close, 3);
+        Grid.SetColumn(_grip, 2);
+        Grid.SetColumn(back, 3);
+        Grid.SetColumn(close, 4);
+        header.Children.Add(_grip);
         header.Children.Add(title);
         header.Children.Add(back);
         header.Children.Add(close);
@@ -311,6 +348,15 @@ public sealed partial class WidgetWindow : Window
         if (DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary) is not { } area) return;
         var size = AppWindow.Size;
         var w = area.WorkArea;
+        if (corner == "Custom" && _host.Settings.WidgetX is int x && _host.Settings.WidgetY is int y)
+        {
+            // Where it was dragged, kept on a screen if displays changed.
+            var target = DisplayArea.GetFromPoint(new Windows.Graphics.PointInt32(x, y), DisplayAreaFallback.Nearest).WorkArea;
+            AppWindow.Move(new Windows.Graphics.PointInt32(
+                Math.Clamp(x, target.X, target.X + Math.Max(0, target.Width - size.Width)),
+                Math.Clamp(y, target.Y, target.Y + Math.Max(0, target.Height - size.Height))));
+            return;
+        }
         var margin = (int)(16 * GetDpiForWindow(WindowNative.GetWindowHandle(this)) / 96.0);
         var left = corner is "TopLeft" or "BottomLeft";
         var top = corner is "TopLeft" or "TopRight";
@@ -318,6 +364,13 @@ public sealed partial class WidgetWindow : Window
             left ? w.X + margin : w.X + w.Width - size.Width - margin,
             top ? w.Y + margin : w.Y + w.Height - size.Height - margin));
     }
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool ReleaseCapture();
+
+    [LibraryImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static partial IntPtr SendMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
 
     private struct POINT { public int X; public int Y; }
 

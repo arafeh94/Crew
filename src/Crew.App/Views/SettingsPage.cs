@@ -193,7 +193,7 @@ public sealed class SettingsPage
         _dailyAt.Time = _s.DailyBriefAt.ToTimeSpan();
         _startup.IsOn = _s.StartWithWindows;
         _widgetOpacity.Value = Math.Clamp(_s.WidgetOpacity, 20, 100);
-        foreach (var (key, label) in new[] { ("BottomRight", "Bottom right"), ("BottomLeft", "Bottom left"), ("TopRight", "Top right"), ("TopLeft", "Top left") })
+        foreach (var (key, label) in new[] { ("BottomRight", "Bottom right"), ("BottomLeft", "Bottom left"), ("TopRight", "Top right"), ("TopLeft", "Top left"), ("Custom", "Custom (where you dragged it)") })
         {
             var item = new ComboBoxItem { Content = label, Tag = key };
             _widgetCorner.Items.Add(item);

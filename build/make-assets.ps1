@@ -1,13 +1,14 @@
-﻿# Draws Crew's tray icons, package logos and widget images into src\Crew.App\Assets.
+# Draws Crew's tray icons, package logos and widget images into src\Crew.App\Assets.
 # Re-run after changing the art. Requires Windows PowerShell 5.1 (System.Drawing).
+# Small sizes (taskbar, tray, Start) use a solid rounded tile with a white mark so they stay readable.
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 
 $assets = Join-Path $PSScriptRoot '..\src\Crew.App\Assets'
 New-Item -ItemType Directory -Force (Join-Path $assets 'Widget') | Out-Null
 
-$accent = [System.Drawing.Color]::FromArgb(255, 0, 103, 192)   # Windows blue
-$warn   = [System.Drawing.Color]::FromArgb(255, 232, 145, 0)
+$accent = [System.Drawing.Color]::FromArgb(255, 59, 130, 246)  # Crew blue (#3B82F6)
+$warn   = [System.Drawing.Color]::FromArgb(255, 240, 164, 58)  # amber (#F0A43A)
 
 function New-Mark([int]$size, [System.Drawing.Color]$color, [bool]$transparent = $true) {
     $bmp = New-Object System.Drawing.Bitmap $size, $size
@@ -26,13 +27,38 @@ function New-Mark([int]$size, [System.Drawing.Color]$color, [bool]$transparent =
     return $bmp
 }
 
+# Rounded tile with a bold white crew mark: two people in front, one behind. Readable at 16 px.
+function New-Tile([int]$size, [System.Drawing.Color]$color) {
+    $bmp = New-Object System.Drawing.Bitmap $size, $size
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.SmoothingMode = 'AntiAlias'
+    $g.Clear([System.Drawing.Color]::Transparent)
+    $radius = [Math]::Max(2, $size * 0.22)
+    $path = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $d = 2 * $radius; $m = $size - 1
+    $path.AddArc(0, 0, $d, $d, 180, 90); $path.AddArc($m - $d, 0, $d, $d, 270, 90)
+    $path.AddArc($m - $d, $m - $d, $d, $d, 0, 90); $path.AddArc(0, $m - $d, $d, $d, 90, 90); $path.CloseFigure()
+    $g.FillPath((New-Object System.Drawing.SolidBrush $color), $path)
+    $white = [System.Drawing.Brushes]::White
+    $dim = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(150, 255, 255, 255))
+    # back person (centre, smaller, semi-white), then two front people (left, right)
+    $people = @(@(0.50, 0.33, 0.115, $dim), @(0.31, 0.43, 0.135, $white), @(0.69, 0.43, 0.135, $white))
+    foreach ($p in $people) {
+        $cx = $size * $p[0]; $cy = $size * $p[1]; $r = $size * $p[2]
+        $g.FillEllipse($p[3], $cx - $r, $cy - $r, 2 * $r, 2 * $r)
+        $g.FillPie($p[3], $cx - $r * 1.55, $cy + $r * 1.25, 3.1 * $r, 3.1 * $r, 180, 180)
+    }
+    $g.Dispose()
+    return $bmp
+}
+
 function Save-Png($bmp, $name) { $bmp.Save((Join-Path $assets $name), [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose() }
 
 function Save-Ico([System.Drawing.Color]$color, $name) {
     # PNG-compressed multi-size .ico
     $sizes = 16, 24, 32, 48, 256
     $pngs = foreach ($s in $sizes) {
-        $b = New-Mark $s $color
+        $b = New-Tile $s $color
         $ms = New-Object System.IO.MemoryStream
         $b.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png); $b.Dispose()
         , $ms.ToArray()
@@ -54,11 +80,15 @@ function Save-Ico([System.Drawing.Color]$color, $name) {
 Save-Ico $accent 'crew.ico'
 Save-Ico $warn 'crew-warning.ico'
 
-Save-Png (New-Mark 44 $accent) 'Square44x44Logo.png'
-Save-Png (New-Mark 44 $accent) 'Square44x44Logo.targetsize-44_altform-unplated.png'
-Save-Png (New-Mark 150 $accent $false) 'Square150x150Logo.png'
-Save-Png (New-Mark 50 $accent $false) 'StoreLogo.png'
-Save-Png (New-Mark 256 $accent) 'Widget\icon.png'
+Save-Png (New-Tile 44 $accent) 'Square44x44Logo.png'
+# Taskbar / Start / tray pick the exact size they need from these:
+foreach ($t in 16, 20, 24, 30, 32, 36, 40, 44, 48, 60, 64, 72, 80, 96, 256) {
+    Save-Png (New-Tile $t $accent) "Square44x44Logo.targetsize-${t}_altform-unplated.png"
+    Save-Png (New-Tile $t $accent) "Square44x44Logo.targetsize-${t}.png"
+}
+Save-Png (New-Tile 150 $accent) 'Square150x150Logo.png'
+Save-Png (New-Tile 50 $accent) 'StoreLogo.png'
+Save-Png (New-Tile 256 $accent) 'Widget\icon.png'
 
 # Wide tile and splash: mark centred on accent.
 foreach ($spec in @(@('Wide310x150Logo.png', 310, 150), @('SplashScreen.png', 620, 300))) {
