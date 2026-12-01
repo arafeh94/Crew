@@ -36,9 +36,10 @@ public class BriefService(IRelay relay, IModelHealth? health = null)
     private static readonly string[] Priorities = ["high", "medium", "low"];
 
     public async Task<BriefOutcome> GenerateAsync(IReadOnlyList<JiraIssue> board, IReadOnlyList<CrewEvent> last24h, CrewSettings s, DateTimeOffset now, CancellationToken ct,
-        IReadOnlyDictionary<string, IReadOnlyList<IssueComment>>? comments = null)
+        IReadOnlyDictionary<string, IReadOnlyList<IssueComment>>? comments = null,
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>>? openWork = null)
     {
-        var prompt = BriefPrompt.Build(board, last24h, s.Team, s.StaleDays, now, comments);
+        var prompt = BriefPrompt.Build(board, last24h, s.Team, s.StaleDays, now, comments, openWork);
         var (r, error) = await RelayTargets.AskFirstAsync<ActionBrief>(relay, prompt, BriefPrompt.Schema, s, TryParse, ct, health);
         return r is { } ok
             ? new BriefOutcome(Normalize(ok.Parsed, board, s.Team), ok.Result.Provider, ok.Result.Model, null)

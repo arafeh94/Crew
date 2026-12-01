@@ -1,17 +1,18 @@
-﻿using Crew.Core.Jira;
+using Crew.Core.Jira;
 using Crew.Core.Settings;
 
 namespace Crew.Core.Board;
 
 /// <summary>One row of widget mode: how much each person has in each state.</summary>
-public record TeamCount(TeamMember Member, int ToDo, int InProgress, int Stale, int Done, string Url);
+/// <param name="OpenByStatus">Open (not done) work per status name, e.g. In Review 2, Paused 1, To Do 7.</param>
+public record TeamCount(TeamMember Member, int ToDo, int InProgress, int Stale, int Done, string Url, IReadOnlyDictionary<string, int>? OpenByStatus = null);
 
 public static class TeamCounts
 {
     public const int DoneDays = 7;
 
     /// <summary>
-    /// To do = status category "new"; in progress = an in-progress status (settings) or category "indeterminate";
+    /// To do = status category "new"; in progress = one of the configured in-progress statuses (same as the board);
     /// stale = in progress with no update for StaleDays; done = moved to Done in the last 7 days.
     /// </summary>
     public static IReadOnlyList<TeamCount> Build(IReadOnlyList<JiraIssue> issues, CrewSettings s, DateTimeOffset now) =>
@@ -19,7 +20,7 @@ public static class TeamCounts
         {
             var mine = issues.Where(i => i.Assignee?.AccountId == m.AccountId).ToList();
             bool Progress(JiraIssue i) => i.StatusCategory != "done" &&
-                (s.InProgressStatuses.Any(x => x.Equals(i.Status, StringComparison.OrdinalIgnoreCase)) || i.StatusCategory == "indeterminate");
+                s.InProgressStatuses.Any(x => x.Equals(i.Status, StringComparison.OrdinalIgnoreCase));
             var progress = mine.Where(Progress).ToList();
             return new TeamCount(
                 m,
@@ -27,7 +28,10 @@ public static class TeamCounts
                 progress.Count,
                 progress.Count(i => now - i.Updated > TimeSpan.FromDays(s.StaleDays)),
                 mine.Count(i => i.StatusCategory == "done" && (i.StatusCategoryChanged ?? i.Updated) >= now.AddDays(-DoneDays)),
-                OpenWorkUrl(s, m));
+                OpenWorkUrl(s, m),
+                mine.Where(i => i.StatusCategory != "done")
+                    .GroupBy(i => i.Status, StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase));
         }).ToList();
 
     /// <summary>Jira issue search for the person''s open work.</summary>

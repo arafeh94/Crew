@@ -36,6 +36,9 @@ public interface ICrewApiHost
     /// <summary>Marks an action card as handled ("done") without posting anything to Jira.</summary>
     void MarkActionDone(string target, string note);
 
+    /// <summary>Forgets saved AI answers (cards and insights).</summary>
+    void ClearAiCache();
+
     Task<IReadOnlyList<JiraIssue>> UnassignedAsync(CancellationToken ct);
 
     /// <summary>Assigns the issue in Jira and records it as an action taken for that person.</summary>
@@ -67,6 +70,7 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
         "GET  /api/actions",
         "POST /api/actions",
         "POST /api/actions/done   {\"issueKey\": \"PROJ-24\"} or {\"person\": \"Fred\"}",
+        "POST /api/cache/clear",
         "GET  /api/unassigned",
         "POST /api/issues/{key}/assign     {\"assignee\": \"@tom\"}",
         "POST /api/issues/{key}/unassign",
@@ -106,12 +110,13 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
             "/api/actions" when post => await GenerateBriefAsync(ct, query["force"] is "true" or "1"),
             "/api/actions/done" when post => MarkDone(body),
             "/api/unassigned" when get => await UnassignedAsync(ct),
+            "/api/cache/clear" when post => ClearCache(),
             "/api/mentions" when get => Ok(Handles.Suggest(query["q"]?.TrimStart('@') ?? "", host.Settings.Team)
                 .Select(m => new { handle = "@" + m.Handle, label = m.Label, kind = m.IsType ? "type" : "person" })),
             "/api/issues/draft" when post => await DraftIssueAsync(body, ct),
             "/api/issues" when post => await CreateIssueAsync(body, ct),
             "/api/refresh" when post => await RefreshAsync(ct),
-            "/api/health" or "/api/team" or "/api/board" or "/api/in-progress" or "/api/events" or "/api/actions" or "/api/actions/done" or "/api/unassigned" or "/api/mentions"
+            "/api/health" or "/api/team" or "/api/board" or "/api/in-progress" or "/api/events" or "/api/actions" or "/api/actions/done" or "/api/unassigned" or "/api/cache/clear" or "/api/mentions"
                 or "/api/issues/draft" or "/api/issues" or "/api/refresh" or "/" or "/api" =>
                 new ApiResponse(405, new { error = $"{method} is not allowed on {path}", endpoints = Endpoints }),
             _ => new ApiResponse(404, new { error = $"No endpoint {path}", endpoints = Endpoints }),
@@ -337,6 +342,12 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
         }
         catch (JiraException ex) { return new ApiResponse(ex.Status == 404 ? 404 : ex.Status is >= 400 and < 500 && !ex.IsAuth ? 400 : 502, new { error = ex.Message }); }
         catch (HttpRequestException ex) { return new ApiResponse(502, new { error = "Can't reach Jira: " + ex.Message }); }
+    }
+
+    private ApiResponse ClearCache()
+    {
+        host.ClearAiCache();
+        return Ok(new { cleared = true });
     }
 
     private sealed record CommentRequest(string? Text);

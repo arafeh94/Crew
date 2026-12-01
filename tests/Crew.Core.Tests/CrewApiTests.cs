@@ -290,6 +290,7 @@ public sealed class CrewApiTests : IDisposable
         public List<(string Key, string Text)> Comments { get; } = [];
 
         public void MarkActionDone(string target, string note) => State.RecordAction(target, "done", note, null, T0);
+        public void ClearAiCache() => State.ClearAiCache();
 
         public List<(string Key, string AccountId)> Assigned { get; } = [];
         public List<(string Key, string Transition)> Moved { get; } = [];

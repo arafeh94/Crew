@@ -188,7 +188,7 @@ public sealed partial class WidgetWindow : Window
         (string n, string label, string? brush)[] items =
         [
             (rows.Count == 0 ? "–" : rows.Sum(r => r.ToDo).ToString(), "to do", null),
-            (rows.Count == 0 ? "–" : rows.Sum(r => r.InProgress).ToString(), "active", "AccentTextFillColorPrimaryBrush"),
+            (rows.Count == 0 ? "–" : rows.Sum(r => r.InProgress).ToString(), "in progress", "AccentTextFillColorPrimaryBrush"),
             (rows.Count == 0 ? "–" : rows.Sum(r => r.Stale).ToString(), "stale", "SystemFillColorCautionBrush"),
             (rows.Count == 0 ? "–" : rows.Sum(r => r.Done).ToString(), "done 7d", "SystemFillColorSuccessBrush"),
         ];

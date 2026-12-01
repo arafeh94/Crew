@@ -15,9 +15,14 @@ namespace Crew.Core.Ai;
 public static class Fingerprint
 {
     public static string Actions(IReadOnlyList<JiraIssue> board, IReadOnlyList<CrewEvent> events,
-        IReadOnlyDictionary<string, IReadOnlyList<IssueComment>>? comments, CrewSettings s, DateTimeOffset now)
+        IReadOnlyDictionary<string, IReadOnlyList<IssueComment>>? comments, CrewSettings s, DateTimeOffset now,
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>>? openWork = null)
     {
         var sb = Common(s, now);
+        if (openWork is not null)
+            foreach (var (who, byStatus) in openWork.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+                foreach (var (status, n) in byStatus.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+                    sb.Append("w:").Append(who).Append('|').Append(status).Append('=').Append(n).Append('\n');
         sb.Append("stale:").Append(s.StaleDays).Append('\n');
         foreach (var i in board.OrderBy(i => i.Key, StringComparer.Ordinal))
         {
@@ -46,7 +51,7 @@ public static class Fingerprint
     private static StringBuilder Common(CrewSettings s, DateTimeOffset now)
     {
         var sb = new StringBuilder();
-        sb.Append("v1|").Append(s.AiProvider).Append('/').Append(s.AiModel).Append('\n');
+        sb.Append("v2|").Append(s.AiProvider).Append('/').Append(s.AiModel).Append('\n');
         foreach (var m in s.Team) sb.Append("m:").Append(m.AccountId).Append('=').Append(m.DisplayName).Append('\n');
         return sb;
     }

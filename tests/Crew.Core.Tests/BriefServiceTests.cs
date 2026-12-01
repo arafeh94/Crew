@@ -178,6 +178,18 @@ public class BriefServiceTests
     }
 
     [Fact]
+    public void Prompt_ShowsOtherOpenWork_SoPeopleInReviewAreNotIdle()
+    {
+        var openWork = new Dictionary<string, IReadOnlyDictionary<string, int>>
+        {
+            ["a2"] = new Dictionary<string, int> { ["In Review"] = 1, ["Paused"] = 3, ["To Do"] = 11 },
+        };
+        var p = BriefPrompt.Build([Issue(Sara)], [], TestSettings().Team, 3, T0, null, openWork);
+        Assert.Contains("nothing in progress (other open work: To Do 11, Paused 3, In Review 1)", p);
+        Assert.Contains("idle ONLY if", p);
+    }
+
+    [Fact]
     [Trait("live", "1")]
     public async Task Live_ModelsAndAsk()
     {

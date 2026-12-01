@@ -32,10 +32,19 @@ public sealed class ActionsPanel
 
         _host.BriefChanged += o => App.RunOnUi(() => Show(o));
         _host.ActionTaken += () => App.RunOnUi(ShowStored);
+        _host.AiCacheCleared += () => App.RunOnUi(ShowStored);
+        SetHint("");
         ShowStored();
     }
 
     public UIElement Root { get; }
+
+    /// <summary>The hint line takes no space when empty (no gap under the title).</summary>
+    private void SetHint(string text)
+    {
+        _hint.Text = text;
+        _hint.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
+    }
 
     /// <summary>Fills the New issue box (set by the window).</summary>
     public Action<string>? NewTaskFor { get; set; }
@@ -44,8 +53,8 @@ public sealed class ActionsPanel
     {
         _generate.IsEnabled = false;
         _cards.Children.Clear();
-        _hint.Text = "";
-        _cards.Children.Add(Bone(0, 14));
+        SetHint("");
+        _cards.Children.Add(new Border { CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), BorderBrush = Brush("CrewDivider"), Padding = new Thickness(12, 10, 12, 10), Child = new StackPanel { Spacing = 6, Children = { Bone(60, 10), SkeletonLines(2, 12, 0.7) } } });
         _cards.Children.Add(SkeletonCards(3));
         try { await _host.GenerateBriefAsync(CancellationToken.None, force); }
         catch (Exception ex) { Show(new BriefOutcome(null, null, null, "Actions unavailable: " + ex.Message)); }
@@ -62,7 +71,7 @@ public sealed class ActionsPanel
         else
         {
             _cards.Children.Clear();
-            _hint.Text = "";
+            SetHint("");
             _cards.Children.Add(Text("No actions yet. Click Suggest actions, or wait for the daily run.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
         }
     }
@@ -76,15 +85,15 @@ public sealed class ActionsPanel
             return;
         }
         _cards.Children.Clear();
-        _hint.Text = "";
+        SetHint("");
         _cards.Children.Add(Text(o.Unavailable ?? "Actions unavailable", "BodyTextBlockStyle", "SystemFillColorCautionBrush"));
     }
 
     private void Render(ActionBrief b, string meta, bool cached = false)
     {
         _cards.Children.Clear();
-        _hint.Text = "";
-        _cards.Children.Add(Text(b.Headline, "BodyStrongTextBlockStyle"));
+        SetHint("");
+        _cards.Children.Add(SummaryCallout(b.Headline));
         if (b.Cards.Count == 0)
             _cards.Children.Add(Text("Nothing needs you right now.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
         foreach (var c in b.Cards) _cards.Children.Add(CardView(c));
@@ -106,6 +115,30 @@ public sealed class ActionsPanel
     private static readonly Windows.UI.Color High = Windows.UI.Color.FromArgb(255, 0xEF, 0x5A, 0x5A);
     private static readonly Windows.UI.Color Medium = Windows.UI.Color.FromArgb(255, 0xE0, 0xA5, 0x26);
     private static readonly Windows.UI.Color Low = Windows.UI.Color.FromArgb(255, 0x7B, 0x84, 0x94);
+
+    /// <summary>The AI's one-line summary of all cards, as a tinted callout.</summary>
+    private static UIElement SummaryCallout(string text)
+    {
+        var a = Theme.Parse(Theme.Current.Accent);
+        var row = new Grid { ColumnSpacing = 12 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.Children.Add(new FontIcon { Glyph = "\uE82F", FontSize = 16, Foreground = Brush("AccentTextFillColorPrimaryBrush"), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 0, 0) });
+        var body = new StackPanel { Spacing = 2 };
+        body.Children.Add(new TextBlock { Text = "SUMMARY", FontSize = 10.5, FontWeight = FontWeights.SemiBold, CharacterSpacing = 80, Foreground = Brush("AccentTextFillColorPrimaryBrush") });
+        body.Children.Add(Text(text, "BodyTextBlockStyle", "TextFillColorPrimaryBrush"));
+        Grid.SetColumn(body, 1);
+        row.Children.Add(body);
+        return new Border
+        {
+            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(Theme.Current.Dark ? (byte)0x1F : (byte)0x14, a.R, a.G, a.B)),
+            BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x40, a.R, a.G, a.B)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12, 10, 12, 10),
+            Child = row,
+        };
+    }
 
     private UIElement CardView(ActionCard c)
     {
@@ -238,7 +271,7 @@ public sealed class ActionsPanel
             panel.Children.Add(ActionControls.Build(spec, c.IssueKey, person, msg =>
             {
                 flyout.Hide();
-                _hint.Text = msg;
+                SetHint(msg);
             }, NewTaskFor, primary: first));
             first = false;
         }

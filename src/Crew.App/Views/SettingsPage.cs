@@ -108,6 +108,12 @@ public sealed class SettingsPage
             RenderChain();
         };
         var testAi = CrewButton("\uE73E", "Test");
+        var clearAi = CrewButton("\uE74D", "Clear saved AI answers");
+        clearAi.Click += (_, _) =>
+        {
+            AppHost.Instance.ClearAiCache();
+            _aiResult.Text = "Saved AI answers cleared. The next request asks the AI again.";
+        };
         testAi.Click += async (_, _) => await TestAiAsync();
         var save = CrewButton("\uE74E", "Save", primary: true);
         save.Click += async (_, _) => await SaveAsync();
@@ -124,7 +130,7 @@ public sealed class SettingsPage
         panel.Children.Add(Section("Alerts", _poll, _ownChanges));
         panel.Children.Add(Section("AI analysis", _relayKey,
             Text("Models, tried in order. If one fails Crew uses the next: limits lock it until they reset, broken models are stopped until you re-enable them.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
-            _chainRows, Row(_model, loadModels), _fallback, Row(testAi, _aiResult), _daily, _dailyAt));
+            _chainRows, Row(_model, loadModels), _fallback, Row(testAi, clearAi, _aiResult), _daily, _dailyAt));
         panel.Children.Add(Section("General", _theme, _widgetCorner, _widgetOpacity, _startup, _apiOn, _apiPort, _apiStatus));
 
         var footer = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Padding = new Thickness(24, 12, 24, 16), Children = { _saveResult, save, cancel } };

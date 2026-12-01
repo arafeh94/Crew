@@ -144,6 +144,18 @@ public sealed class StateStore : IDisposable
         }
     }
 
+    /// <summary>Forgets all saved AI answers (action cards and issue insights) so the next request asks the AI.</summary>
+    public void ClearAiCache()
+    {
+        lock (_lock)
+        {
+            using var a = Cmd("DELETE FROM ai_cache");
+            a.ExecuteNonQuery();
+            using var b = Cmd("DELETE FROM brief");
+            b.ExecuteNonQuery();
+        }
+    }
+
     /// <summary>Saves an AI answer under <paramref name="key"/> with the fingerprint of the request that produced it.</summary>
     public void SetCached(string key, string fingerprint, string json, DateTimeOffset at)
     {

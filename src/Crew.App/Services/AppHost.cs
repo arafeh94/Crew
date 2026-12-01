@@ -234,7 +234,15 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         var board = State.LoadBoard();
         var events = State.RecentEvents(StateStore.FeedLimit, now.AddHours(-24));
         var comments = await LatestCommentsAsync(board, ct);
-        var fingerprint = Fingerprint.Actions(board, events, comments, Settings, now);
+        // Each person's other open work (in review, paused…), so nobody with waiting work is called idle.
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>>? openWork = null;
+        try
+        {
+            openWork = (await TeamCountsAsync(ct)).Where(r => r.OpenByStatus is not null)
+                .ToDictionary(r => r.Member.AccountId, r => r.OpenByStatus!);
+        }
+        catch (Exception ex) when (ex is JiraException or HttpRequestException or TaskCanceledException) { }
+        var fingerprint = Fingerprint.Actions(board, events, comments, Settings, now, openWork);
 
         BriefOutcome outcome;
         if (!force && State.GetCached("actions", fingerprint) is not null && LastBrief() is { } saved)
@@ -243,7 +251,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         }
         else
         {
-            outcome = await Task.Run(() => Briefs.GenerateAsync(board, events, Settings, now, ct, comments), ct) with { At = now };
+            outcome = await Task.Run(() => Briefs.GenerateAsync(board, events, Settings, now, ct, comments, openWork), ct) with { At = now };
             if (outcome.Brief is { } b)
             {
                 var json = JsonSerializer.Serialize(b, BriefService.Json);
@@ -259,6 +267,16 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTimeOffset Updated, IReadOnlyList<IssueComment> Comments)> _commentCache = new();
 
     public event Action<BriefOutcome>? BriefChanged;
+
+    /// <summary>Raised after saved AI answers are cleared.</summary>
+    public event Action? AiCacheCleared;
+
+    public void ClearAiCache()
+    {
+        State.ClearAiCache();
+        _counts = null;
+        AiCacheCleared?.Invoke();
+    }
 
     /// <summary>Latest comments of each board issue for the action cards (4 Jira calls at a time; failures skipped).</summary>
     private async Task<IReadOnlyDictionary<string, IReadOnlyList<IssueComment>>> LatestCommentsAsync(IReadOnlyList<JiraIssue> board, CancellationToken ct)

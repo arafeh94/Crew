@@ -62,7 +62,8 @@ public static class BriefPrompt
 
     /// <param name="comments">Latest comments per issue key (optional; read from Jira when generating).</param>
     public static string Build(IReadOnlyList<JiraIssue> board, IReadOnlyList<CrewEvent> events, IReadOnlyList<TeamMember> team, int staleDays, DateTimeOffset now,
-        IReadOnlyDictionary<string, IReadOnlyList<IssueComment>>? comments = null)
+        IReadOnlyDictionary<string, IReadOnlyList<IssueComment>>? comments = null,
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>>? openWork = null)
     {
         var inv = CultureInfo.InvariantCulture;
         var sb = new StringBuilder();
@@ -83,13 +84,15 @@ public static class BriefPrompt
         sb.AppendLine("      transition = move the issue to a status; \"transition\" = the target status, e.g. Done (to close), In Review, To Do.");
         sb.AppendLine("      assign     = reassign; \"assignee\" = a team member's name exactly as listed below.");
         sb.AppendLine("      unassign   = remove the assignee (e.g. to put the work back in the pool).");
-        sb.AppendLine("    For a card WITHOUT an issueKey (a person with nothing in progress), choose only from:");
+        sb.AppendLine("    For a card WITHOUT an issueKey (a person who is truly idle), choose only from:");
         sb.AppendLine("      assign_work = give them an existing unassigned task (the lead picks which);");
         sb.AppendLine("      new_task    = create a new task for them.");
         sb.AppendLine("    READ THE COMMENTS: if a recent comment says the work is finished, tested, merged, deployed, verified or no longer needed,");
         sb.AppendLine("    make a card whose first action is a transition to Done (or In Review / Testing if the comment says only testing is left),");
         sb.AppendLine("    and quote that comment briefly in \"issue\". Otherwise suggest closing only if the data shows the work is finished or abandoned.");
         sb.AppendLine("    Also use comments to spot blockers or unanswered questions (then a comment action to the right person).");
+        sb.AppendLine("A person is idle ONLY if they have nothing in progress AND no other open work in review, testing, paused or blocked.");
+        sb.AppendLine("If someone has nothing in progress but has work in review / paused / blocked, do not suggest giving them work; mention that work instead.");
         sb.AppendLine("Good reasons for a card: STALE work; NO DESCRIPTION or a very short one (ask what is in the task);");
         sb.AppendLine("many tasks in progress at once; work moved back (e.g. In Review → In Progress); someone with nothing in progress.");
         sb.AppendLine("Only use issues and people listed below. Never invent keys, people or facts. If nothing needs attention, return no cards.");
@@ -99,7 +102,12 @@ public static class BriefPrompt
         {
             var mine = board.Where(i => i.Assignee?.AccountId == m.AccountId).ToList();
             sb.AppendLine($"* {m.DisplayName}");
-            if (mine.Count == 0) sb.AppendLine("  - nothing in progress");
+            var other = openWork is not null && openWork.TryGetValue(m.AccountId, out var byStatus)
+                ? string.Join(", ", byStatus.Where(kv => !mine.Any(i => i.Status.Equals(kv.Key, StringComparison.OrdinalIgnoreCase)))
+                    .OrderByDescending(kv => kv.Value).Select(kv => $"{kv.Key} {kv.Value}"))
+                : "";
+            if (mine.Count == 0) sb.AppendLine(other.Length > 0 ? $"  - nothing in progress (other open work: {other})" : "  - nothing in progress and no other open work");
+            else if (other.Length > 0) sb.AppendLine($"  - other open work: {other}");
             foreach (var i in mine)
             {
                 var since = i.StatusCategoryChanged ?? i.Updated;
