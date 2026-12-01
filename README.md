@@ -82,6 +82,18 @@ Start **Crew** from the Start menu. Settings opens in a tab:
 
 Crew then lives in the tray (left-click opens it; right-click for Refresh now, Settings, Quit) and starts with Windows. The picture-in-picture button next to minimize switches to the glance tile. Optional: Win+W → **+** → Crew adds the Widgets board card.
 
+### Installing with a coding agent
+
+If you are an AI coding agent (Claude Code or similar) asked to install Crew, do it in this order and verify each step:
+
+1. **Relay first.** Check `& "$env:LOCALAPPDATA\Relay\bin\relay.exe" --version`. If it is missing, clone [arafeh94/relay](https://github.com/arafeh94/relay) and follow its README section "Installing with a coding agent" until `relay key list` works and at least one provider passes `relay test`.
+2. **Prerequisites.** `dotnet --list-sdks` must show 8.x; `dotnet --list-runtimes` must show `Microsoft.WindowsDesktop.App 8.x`; `Get-AppxPackage Microsoft.WindowsAppRuntime.1.8` must return a package. Install anything missing with the `winget` commands in Prerequisites.
+3. **Clone** [arafeh94/Crew](https://github.com/arafeh94/Crew) and run `dotnet test tests\Crew.Core.Tests`. All tests must pass.
+4. **Certificate.** Run `build\make-cert.ps1`. Trusting the certificate needs an **admin** PowerShell: give the user the exact `Import-Certificate` command it prints and wait for them to confirm. Don't try to elevate yourself.
+5. **Relay route and key.** `build\relay-route.ps1` restarts Relay and prints Crew's key once. Ask the user to run it in their own terminal (the key is a secret: don't capture it in logs or files). They paste it into Crew's Settings later.
+6. **Install.** `build\package.ps1 -Install`. Then start Crew (`Start-Process "shell:AppsFolder\$((Get-AppxPackage Crew).PackageFamilyName)!App"`) and check `Invoke-RestMethod http://127.0.0.1:4792/api/health` answers (status `not-configured` is expected before Settings).
+7. **Hand over** the first-run steps to the user: the Jira API token and the Relay key are theirs to enter in Settings. Never put them in files, the repo or chat.
+8. If something fails, read `crew.log` in `%LOCALAPPDATA%\Packages\Crew_<id>\LocalState` and report the error.
 ### Where things are stored
 
 - Settings: `settings.json`, and state (feed, AI cache, model health): `crew.db`, both in `%LOCALAPPDATA%\Packages\Crew_<id>\LocalState`.
