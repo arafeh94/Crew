@@ -31,7 +31,7 @@ public record SuggestedAction(string Type, string Label, string Reason, string? 
 
 /// <summary>The longer "More detail" write-up for one issue.</summary>
 public record ExtendedInsight(string About, string State, string History, IReadOnlyList<string> OpenQuestions, IReadOnlyList<string> NextSteps,
-    string? DraftedBy = null, string? Unavailable = null, bool Cached = false, DateTimeOffset? At = null);
+    string? DraftedBy = null, string? Unavailable = null, bool Cached = false, DateTimeOffset? At = null, IReadOnlyList<string>? Signals = null);
 
 public record IssueInsight(string? Summary, string Health, IReadOnlyList<SuggestedAction> Actions, string? DraftedBy, string? Unavailable,
     bool Cached = false, DateTimeOffset? At = null);
@@ -135,18 +135,19 @@ public class InsightService(IJiraClient jira, IRelay relay, IModelHealth? health
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["about", "state", "history", "openQuestions", "nextSteps"],
+          "required": ["about", "state", "history", "openQuestions", "nextSteps", "signals"],
           "properties": {
             "about": { "type": "string" },
             "state": { "type": "string" },
             "history": { "type": "string" },
             "openQuestions": { "type": "array", "items": { "type": "string" }, "maxItems": 6 },
-            "nextSteps": { "type": "array", "items": { "type": "string" }, "maxItems": 5 }
+            "nextSteps": { "type": "array", "items": { "type": "string" }, "maxItems": 5 },
+            "signals": { "type": "array", "items": { "type": "string" }, "maxItems": 4 }
           }
         }
         """).RootElement.Clone();
 
-    private sealed record RawExtended(string? About, string? State, string? History, IReadOnlyList<string>? OpenQuestions, IReadOnlyList<string>? NextSteps);
+    private sealed record RawExtended(string? About, string? State, string? History, IReadOnlyList<string>? OpenQuestions, IReadOnlyList<string>? NextSteps, IReadOnlyList<string>? Signals);
 
     /// <summary>The longer write-up: what it is, where it stands, history highlights, open questions, next steps.</summary>
     public async Task<ExtendedInsight> ExplainAsync(IssueContext ctx, CrewSettings s, DateTimeOffset now, CancellationToken ct)
@@ -167,7 +168,7 @@ public class InsightService(IJiraClient jira, IRelay relay, IModelHealth? health
         var x = hit.Parsed;
         static IReadOnlyList<string> Clean(IReadOnlyList<string>? l) => (l ?? []).Select(t => t.Trim().TrimStart('-', '•', ' ')).Where(t => t.Length > 0).ToList();
         return new ExtendedInsight(x.About?.Trim() ?? "", x.State?.Trim() ?? "", x.History?.Trim() ?? "", Clean(x.OpenQuestions), Clean(x.NextSteps),
-            $"{hit.Result.Provider}/{hit.Result.Model}");
+            $"{hit.Result.Provider}/{hit.Result.Model}", Signals: Clean(x.Signals));
     }
 
     public static string ExtendedPrompt(IssueContext ctx, CrewSettings s, DateTimeOffset now)
@@ -184,6 +185,8 @@ public class InsightService(IJiraClient jira, IRelay relay, IModelHealth? health
         sb.AppendLine("- history: 2–4 sentences on the important moments (status moves, reassignments, decisions in comments).");
         sb.AppendLine("- openQuestions: the questions still unanswered (from the description and comments); empty if none.");
         sb.AppendLine("- nextSteps: 1–4 concrete next steps, each one short imperative sentence.");
+        sb.AppendLine("- signals: tone and sentiment worth knowing from the comments and description: frustration, someone repeating a");
+        sb.AppendLine("  request, warnings, pressure from a deadline. Each one short, with who said it and a brief quote. Empty if none.");
         sb.AppendLine("Use only the facts below. Never invent people, dates or decisions.");
         sb.AppendLine();
         sb.Append(facts);

@@ -1,16 +1,51 @@
 ﻿namespace Crew.Core.Ai;
 
 /// <summary>
-/// The highlight standard for AI-written text shown in Crew: key phrases wrapped in **double asterisks**,
-/// rendered semibold in the accent colour. Never used in text that is sent to Jira.
+/// The highlight standard for AI-written text shown in Crew. Two levels, chosen by the AI anywhere in the text:
+/// **important** (rendered blue) and !!urgent!! (rendered yellow: urgent, critical, blockers, deadlines, risks,
+/// and negative sentiment such as frustration, repeated requests or warnings). Never used in text sent to Jira.
 /// </summary>
 public static class Highlights
 {
     public static string Instruction(string where) =>
-        $"HIGHLIGHTS: in {where}, wrap the 1–2 most important phrases in **double asterisks** (the blocker, the decision needed, " +
-        "the owner, a key date, what done means). Keep highlights short (2–6 words). Never put asterisks inside comment text " +
-        "(it is posted to Jira as written). Use no other markdown.";
+        $"HIGHLIGHTS: in {where}, mark what the lead must not miss, anywhere in the sentence (not only names or statuses):\n" +
+        "  **phrase** = important (a key fact, decision, owner, what done means);\n" +
+        "  !!phrase!! = urgent or critical: blockers, deadlines, risks, and negative sentiment in comments\n" +
+        "  (frustration, someone repeating a request, warnings like \"do not use this function\").\n" +
+        "  Keep each mark short (2–8 words), 1–3 marks per field, only where it truly matters. Never mark inside\n" +
+        "  comment text (it is posted to Jira as written). Use no other markdown.";
 
     /// <summary>Removes highlight markers (for text that leaves Crew, e.g. comments posted to Jira).</summary>
-    public static string Strip(string text) => text.Replace("**", "");
+    public static string Strip(string text) => text.Replace("**", "").Replace("!!", "");
+
+    public enum Level { None, Important, Urgent }
+
+    /// <summary>Splits text into runs with their highlight level.</summary>
+    public static IReadOnlyList<(string Text, Level Level)> Parse(string text)
+    {
+        var runs = new List<(string, Level)>();
+        var level = Level.None;
+        var sb = new System.Text.StringBuilder();
+        void Flush() { if (sb.Length > 0) { runs.Add((sb.ToString(), level)); sb.Clear(); } }
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (i + 1 < text.Length && text[i] == '*' && text[i + 1] == '*' && level != Level.Urgent)
+            {
+                Flush();
+                level = level == Level.Important ? Level.None : Level.Important;
+                i++;
+                continue;
+            }
+            if (i + 1 < text.Length && text[i] == '!' && text[i + 1] == '!' && level != Level.Important)
+            {
+                Flush();
+                level = level == Level.Urgent ? Level.None : Level.Urgent;
+                i++;
+                continue;
+            }
+            sb.Append(text[i]);
+        }
+        Flush();
+        return runs;
+    }
 }

@@ -229,6 +229,7 @@ public sealed class IssuePage
         Section("History", x.History);
         List("Open questions", x.OpenQuestions);
         List("Next steps", x.NextSteps);
+        List("Signals", x.Signals ?? []);
         var when = x.At is { } at ? at.ToLocalTime().ToString("ddd HH:mm") : "";
         body.Children.Add(Text(x.Cached ? $"Saved answer from {when} ({x.DraftedBy}); the issue hasn't changed since." : $"Written by {x.DraftedBy}", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"));
     }

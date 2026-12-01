@@ -287,23 +287,22 @@ internal static partial class WindowHelpers
     }
 
     /// <summary>
-    /// Text where **phrases** are highlighted: semibold in the theme's accent colour. Other asterisks are dropped.
+    /// AI text with highlights: **important** in the info colour (blue), !!urgent!! in the warning colour (yellow).
     /// </summary>
     public static TextBlock Highlighted(string text, string style = "BodyTextBlockStyle", string? brush = null)
     {
         var t = new TextBlock { TextWrapping = TextWrapping.Wrap };
         if (Style(style) is { } s) t.Style = s;
         if (brush is not null) t.Foreground = Brush(brush);
-        var parts = text.Split("**");
-        for (var i = 0; i < parts.Length; i++)
+        var p = Crew.App.Services.Theme.Current;
+        foreach (var (piece, level) in Crew.Core.Ai.Highlights.Parse(text))
         {
-            var piece = parts[i].Replace("*", "");
-            if (piece.Length == 0) continue;
             var run = new Microsoft.UI.Xaml.Documents.Run { Text = piece };
-            if (i % 2 == 1) // inside **…**
+            if (level != Crew.Core.Ai.Highlights.Level.None)
             {
                 run.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
-                run.Foreground = Brush("AccentTextFillColorPrimaryBrush");
+                // important = blue (info), urgent / negative sentiment = yellow (warning)
+                run.Foreground = Hex(level == Crew.Core.Ai.Highlights.Level.Urgent ? p.Warning : p.Info);
             }
             t.Inlines.Add(run);
         }

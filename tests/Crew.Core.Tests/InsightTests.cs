@@ -63,6 +63,16 @@ public class InsightTests
     }
 
     [Fact]
+    public void Highlights_TwoLevels()
+    {
+        var runs = Crew.Core.Ai.Highlights.Parse("Owner is **Amy**; !!asked three times!! to stop.");
+        Assert.Equal(new[] { "Owner is ", "Amy", "; ", "asked three times", " to stop." }, runs.Select(r => r.Text));
+        Assert.Equal(Crew.Core.Ai.Highlights.Level.Important, runs[1].Level);
+        Assert.Equal(Crew.Core.Ai.Highlights.Level.Urgent, runs[3].Level);
+        Assert.Equal("a b", Crew.Core.Ai.Highlights.Strip("**a** !!b!!"));
+    }
+
+    [Fact]
     public void Short_CutsAtSentence()
     {
         var longText = string.Join(" ", Enumerable.Repeat("This sentence is about twelve words long and keeps going on.", 8));
