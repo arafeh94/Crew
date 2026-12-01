@@ -142,7 +142,7 @@ public sealed class IssuePage
             return;
         }
         _ai.Children.Add(HealthPill(ins.Health));
-        _ai.Children.Add(Text(ins.Summary ?? "No summary.", "BodyTextBlockStyle"));
+        _ai.Children.Add(Highlighted(ins.Summary ?? "No summary."));
         _ai.Children.Add(MoreDetail());
         var when = ins.At is { } at ? at.ToLocalTime().ToString("ddd HH:mm") : "";
         _ai.Children.Add(Text(ins.Cached
@@ -235,22 +235,17 @@ public sealed class IssuePage
 
     private static Border HealthPill(string health)
     {
-        var (text, color) = health switch
-        {
-            "critical" => ("CRITICAL", Windows.UI.Color.FromArgb(255, 0xEF, 0x5A, 0x5A)),
-            "at-risk" => ("AT RISK", Windows.UI.Color.FromArgb(255, 0xE0, 0xA5, 0x26)),
-            _ => ("OK", Windows.UI.Color.FromArgb(255, 0x2E, 0xA6, 0x6B)),
-        };
+        var hex = Theme.Health(health);
+        var text = health switch { "critical" => "CRITICAL", "at-risk" => "AT RISK", _ => "OK" };
         return new Border
         {
-            Background = new SolidColorBrush(color),
+            Background = Theme.Soft(hex),
             CornerRadius = new CornerRadius(4),
             Padding = new Thickness(8, 2, 8, 3),
             HorizontalAlignment = HorizontalAlignment.Left,
-            Child = new TextBlock { Text = text, FontSize = 12, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Microsoft.UI.Colors.White) },
+            Child = new TextBlock { Text = text, FontSize = 11.5, FontWeight = FontWeights.SemiBold, CharacterSpacing = 40, Foreground = Theme.B(hex) },
         };
     }
-
     private void Done(string message)
     {
         _hint.Text = "✓ " + message;

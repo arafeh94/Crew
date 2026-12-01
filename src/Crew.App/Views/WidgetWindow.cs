@@ -274,7 +274,7 @@ public sealed partial class WidgetWindow : Window
             EventKind.Unassigned => "unassigned",
             _ => "new",
         };
-        var (back, fore) = Theme.StatusPill(moved ? e.To : null, false);
+        var (back, fore) = Theme.StatusPill(moved ? e.To : null);
 
         var grid = new Grid { ColumnSpacing = 6, Padding = new Thickness(4, 1, 2, 1), Height = 20, CornerRadius = new CornerRadius(4) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(62) });
@@ -285,12 +285,12 @@ public sealed partial class WidgetWindow : Window
         var key = new TextBlock { Text = e.IssueKey, FontSize = 11, FontFamily = new FontFamily("Cascadia Mono, Consolas"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Foreground = Brush("TextFillColorSecondaryBrush") };
         var pill = new Border
         {
-            Background = new SolidColorBrush(back),
+            Background = back,
             CornerRadius = new CornerRadius(3),
             Padding = new Thickness(5, 0, 5, 1),
             VerticalAlignment = VerticalAlignment.Center,
             MaxWidth = 96,
-            Child = new TextBlock { Text = pillText, FontSize = 10.5, Foreground = new SolidColorBrush(fore), TextTrimming = TextTrimming.CharacterEllipsis },
+            Child = new TextBlock { Text = pillText, FontSize = 10.5, Foreground = fore, TextTrimming = TextTrimming.CharacterEllipsis },
         };
         Grid.SetColumn(key, 1);
         Grid.SetColumn(pill, 2);
@@ -309,8 +309,7 @@ public sealed partial class WidgetWindow : Window
     /// <summary>Briefly highlights a new row.</summary>
     private void Flash(Grid row, Brush normal)
     {
-        var a = Theme.Parse(Theme.Current.Accent);
-        row.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x55, a.R, a.G, a.B));
+        row.Background = Theme.Soft(Theme.Current.Accent);
         var timer = DispatcherQueue.CreateTimer();
         timer.Interval = TimeSpan.FromMilliseconds(1400);
         timer.IsRepeating = false;

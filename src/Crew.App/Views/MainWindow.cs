@@ -42,7 +42,7 @@ public sealed class MainWindow : Window
         tb.ButtonBackgroundColor = Microsoft.UI.Colors.Transparent;
         tb.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
         tb.ButtonForegroundColor = Theme.Parse(Theme.Current.Text2);
-        tb.ButtonHoverBackgroundColor = Theme.Parse(Theme.Current.TabHover);
+        tb.ButtonHoverBackgroundColor = Theme.Parse(Theme.Current.Card);
         tb.ButtonHoverForegroundColor = Theme.Parse(Theme.Current.Text1);
         tb.ButtonPressedBackgroundColor = Theme.Parse(Theme.Current.Card);
         tb.ButtonPressedForegroundColor = Theme.Parse(Theme.Current.Text1);
@@ -154,7 +154,7 @@ public sealed class MainWindow : Window
         VerticalAlignment = VerticalAlignment.Top,
         Margin = new Thickness(0, 2, 2, 0),
         IsHitTestVisible = false,
-        Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Theme.Parse(Theme.Current.Critical)),
+        Background = Theme.B(Theme.Current.Critical),
     };
 
     private void UpdateBadge()

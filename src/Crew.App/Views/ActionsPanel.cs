@@ -112,9 +112,15 @@ public sealed class ActionsPanel
     }
 
     // Fixed colours so the ranking reads the same in light and dark themes (theme "critical" is pale pink in dark).
-    private static readonly Windows.UI.Color High = Windows.UI.Color.FromArgb(255, 0xEF, 0x5A, 0x5A);
-    private static readonly Windows.UI.Color Medium = Windows.UI.Color.FromArgb(255, 0xE0, 0xA5, 0x26);
-    private static readonly Windows.UI.Color Low = Windows.UI.Color.FromArgb(255, 0x7B, 0x84, 0x94);
+    /// <summary>A soft pill (tinted background, coloured text): priority, done tags, health.</summary>
+    private static Border Pill(string text, string hex) => new()
+    {
+        Background = Theme.Soft(hex),
+        CornerRadius = new CornerRadius(4),
+        Padding = new Thickness(7, 1, 7, 2),
+        VerticalAlignment = VerticalAlignment.Center,
+        Child = new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeights.SemiBold, CharacterSpacing = 40, Foreground = Theme.B(hex) },
+    };
 
     /// <summary>The AI's one-line summary of all cards: a quiet neutral block in the theme's surface colour.</summary>
     private static UIElement SummaryCallout(string text) => new Border
@@ -128,43 +134,30 @@ public sealed class ActionsPanel
             Children =
             {
                 new TextBlock { Text = "SUMMARY", FontSize = 10.5, FontWeight = FontWeights.SemiBold, CharacterSpacing = 80, Foreground = Brush("TextFillColorTertiaryBrush") },
-                Text(text, "BodyTextBlockStyle", "TextFillColorPrimaryBrush"),
+                Highlighted(text),
             },
         },
     };
     private UIElement CardView(ActionCard c)
     {
-        var (color, barWidth) = c.Priority switch
-        {
-            "high" => (High, 6.0),
-            "low" => (Low, 3.0),
-            _ => (Medium, 3.0),
-        };
-        var brush = new SolidColorBrush(color);
+        var priorityHex = Theme.Priority(c.Priority);
+        var barWidth = c.Priority == "high" ? 5.0 : 3.0;
+        var brush = Theme.B(priorityHex);
 
         var top = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         if (c.IssueKey is { } key) top.Children.Add(new TextBlock { Text = key, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         var person = Text(c.Person, "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
         person.VerticalAlignment = VerticalAlignment.Center;
         top.Children.Add(person);
-        top.Children.Add(c.Priority == "high"
-            ? new Border
-            {
-                Background = brush,
-                CornerRadius = new CornerRadius(4),
-                Padding = new Thickness(8, 1, 8, 2),
-                VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock { Text = "HIGH", FontSize = 12, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Microsoft.UI.Colors.White) },
-            }
-            : new TextBlock { Text = c.Priority, FontSize = 12, Foreground = brush, VerticalAlignment = VerticalAlignment.Center });
+        top.Children.Add(Pill(c.Priority.ToUpperInvariant(), priorityHex));
 
         var taken = _host.State.LastAction(Crew.Core.State.ActionTaken.TargetOf(c.IssueKey, c.Person), DateTimeOffset.UtcNow.AddDays(-Crew.Core.State.ActionTaken.ShowForDays));
         if (taken is not null) top.Children.Add(TakenPill(taken));
 
         var body = new StackPanel { Spacing = 4 };
         body.Children.Add(top);
-        body.Children.Add(Text(c.Issue, "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
-        var action = Text("→ " + c.Action, "BodyStrongTextBlockStyle");
+        body.Children.Add(Highlighted(c.Issue, "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
+        var action = Highlighted("→ " + c.Action, "BodyStrongTextBlockStyle");
         if (c.Priority == "low") action.Foreground = Brush("TextFillColorSecondaryBrush");
         body.Children.Add(action);
         if ((c.Comment ?? c.Actions?.FirstOrDefault(a => a.Comment is not null)?.Comment) is { } comment)
@@ -191,7 +184,7 @@ public sealed class ActionsPanel
         };
         if (c.Priority == "high")
         {
-            button.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(110, color.R, color.G, color.B));
+            button.BorderBrush = Theme.B(priorityHex, 0x70);
             button.BorderThickness = new Thickness(1);
         }
 
@@ -200,20 +193,11 @@ public sealed class ActionsPanel
         return button;
     }
 
-    private static readonly Windows.UI.Color Done = Windows.UI.Color.FromArgb(255, 0x2E, 0xA6, 0x6B);
 
     private static Border TakenPill(Crew.Core.State.ActionTaken t)
     {
         var ago = Crew.Core.Board.BoardView.Ago(t.At, DateTimeOffset.UtcNow);
-        var pill = new Border
-        {
-            Background = new SolidColorBrush(Done),
-            CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(8, 1, 8, 2),
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock
-            {
-                Text = t.Kind switch
+        var text = t.Kind switch
                 {
                     "comment" => "✓ Comment sent · ",
                     "assigned" when t.Target.StartsWith("PERSON:") => $"✓ Assigned {t.Note} · ",
@@ -221,13 +205,8 @@ public sealed class ActionsPanel
                     "moved" => $"✓ Moved to {t.Note} · ",
                     "unassigned" => "✓ Unassigned · ",
                     _ => "✓ Done · ",
-                } + ago,
-                FontSize = 12,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
-            },
-        };
-        return pill;
+                } + ago;
+        return Pill(text, Theme.Current.Success);
     }
 
     /// <summary>Click on a card: only the actions the AI chose for it (validated), plus a link to the issue tab.</summary>
@@ -242,18 +221,10 @@ public sealed class ActionsPanel
         var who = Text(c.Person, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
         who.VerticalAlignment = VerticalAlignment.Center;
         meta.Children.Add(who);
-        var (color, _) = c.Priority switch { "high" => (High, 0.0), "low" => (Low, 0.0), _ => (Medium, 0.0) };
-        meta.Children.Add(new Border
-        {
-            Background = new SolidColorBrush(color),
-            CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(6, 0, 6, 1),
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock { Text = c.Priority.ToUpperInvariant(), FontSize = 11, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Microsoft.UI.Colors.White) },
-        });
-        var title = Text(c.Action, "SubtitleTextBlockStyle");
+        meta.Children.Add(Pill(c.Priority.ToUpperInvariant(), Theme.Priority(c.Priority)));
+        var title = Highlighted(c.Action, "SubtitleTextBlockStyle");
         title.FontSize = 18;
-        panel.Children.Add(new StackPanel { Spacing = 4, Children = { meta, title, Text(c.Issue, "BodyTextBlockStyle", "TextFillColorSecondaryBrush") } });
+        panel.Children.Add(new StackPanel { Spacing = 4, Children = { meta, title, Highlighted(c.Issue, "BodyTextBlockStyle", "TextFillColorSecondaryBrush") } });
 
         var person = ActionControls.Member(c.Person);
         var first = true;

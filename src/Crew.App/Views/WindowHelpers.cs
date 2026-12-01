@@ -41,7 +41,7 @@ internal static partial class WindowHelpers
     public static Brush Brush(string key) =>
         Application.Current.Resources.TryGetValue("Crew:" + key, out var c) && c is Brush crew ? crew
         : Application.Current.Resources.TryGetValue(key, out var b) && b is Brush brush ? brush
-        : new SolidColorBrush(Colors.Gray);
+        : Hex(Crew.App.Services.Theme.Current.Text2);
 
     public static TextBlock Text(string text, string? style = null, string? brush = null)
     {
@@ -98,17 +98,17 @@ internal static partial class WindowHelpers
         switch (kind)
         {
             case ButtonKind.Contained:
-                var white = new SolidColorBrush(Colors.White);
-                Paint(b, Hex(p.Accent), Hex(p.AccentHover), Hex(p.AccentPressed), white, new SolidColorBrush(Colors.White), Hex(p.Accent), Hex(p.AccentHover),
-                    Hex(p.Accent, 0x40), new SolidColorBrush(Windows.UI.Color.FromArgb(0xA0, 255, 255, 255)));
+                Paint(b, Hex(p.Accent), Hex(p.AccentHover), Hex(p.AccentPressed), Hex(p.OnAccent), Hex(p.OnAccent), Hex(p.Accent), Hex(p.AccentHover),
+                    Hex(p.Accent, 0x40), Hex(p.OnAccent, 0xA0));
                 b.Translation = new System.Numerics.Vector3(0, 0, 8); // MUI elevation
                 b.Shadow = new ThemeShadow();
                 break;
             case ButtonKind.Outlined:
-                Paint(b, clear, Hex(p.Accent, 0x14), Hex(p.Accent, 0x24), Hex(p.AccentText), Hex(p.AccentText), Hex(p.Accent, 0x80), Hex(p.Accent, 0xD0));
+                // Outlined = neutral: thin border, normal text; hover lifts to the raised surface.
+                Paint(b, clear, Hex(p.Card2), Hex(p.Border), Hex(p.Text1), Hex(p.Text1), Hex(p.Border), Hex(p.Text3));
                 break;
             default:
-                Paint(b, clear, Hex(p.Accent, 0x14), Hex(p.Accent, 0x24), Hex(p.AccentText), Hex(p.AccentText), clear, clear);
+                Paint(b, clear, Hex(p.Card2), Hex(p.Border), Hex(p.Text2), Hex(p.Text1), clear, clear);
                 break;
         }
         b.CornerRadius = new CornerRadius(4);
@@ -151,7 +151,7 @@ internal static partial class WindowHelpers
             VerticalAlignment = VerticalAlignment.Top,
         };
         var clear = new SolidColorBrush(Colors.Transparent);
-        Paint(b, clear, Hex(p.TabHover), Hex(p.Card), Hex(p.Text2), Hex(p.Text1), clear, clear);
+        Paint(b, clear, Hex(p.Card), Hex(p.Card), Hex(p.Text2), Hex(p.Text1), clear, clear);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, name);
         return b;
     }
@@ -289,10 +289,11 @@ internal static partial class WindowHelpers
     /// <summary>
     /// Text where **phrases** are highlighted: semibold in the theme's accent colour. Other asterisks are dropped.
     /// </summary>
-    public static TextBlock Highlighted(string text, string style = "BodyTextBlockStyle")
+    public static TextBlock Highlighted(string text, string style = "BodyTextBlockStyle", string? brush = null)
     {
-        var t = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+        var t = new TextBlock { TextWrapping = TextWrapping.Wrap };
         if (Style(style) is { } s) t.Style = s;
+        if (brush is not null) t.Foreground = Brush(brush);
         var parts = text.Split("**");
         for (var i = 0; i < parts.Length; i++)
         {

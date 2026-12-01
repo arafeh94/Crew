@@ -96,6 +96,7 @@ public static class BriefPrompt
         sb.AppendLine("Good reasons for a card: STALE work; NO DESCRIPTION or a very short one (ask what is in the task);");
         sb.AppendLine("many tasks in progress at once; work moved back (e.g. In Review → In Progress); someone with nothing in progress.");
         sb.AppendLine("Only use issues and people listed below. Never invent keys, people or facts. If nothing needs attention, return no cards.");
+        sb.AppendLine(Highlights.Instruction("headline, issue and action"));
         sb.AppendLine();
         sb.AppendLine($"TEAM MEMBERS AND IN-PROGRESS WORK (STALE = no update for more than {staleDays} days):");
         foreach (var m in team)

@@ -5,43 +5,104 @@ using Windows.UI;
 
 namespace Crew.App.Services;
 
-/// <summary>A complete Crew colour set. Colours are "#RRGGBB".</summary>
-public record Palette(
-    string Name, bool Dark,
-    string Strip, string Page, string Card, string Card2, string Divider,
-    string Text1, string Text2, string Text3,
-    string Accent, string AccentHover, string AccentPressed, string AccentText,
-    string Chip, string ChipText,
-    string Critical, string Caution, string CautionBg, string Success,
-    string TabHover, string TabSeparator);
+/// <summary>
+/// One complete colour set. Every view takes its colours from these tokens (through Theme or the
+/// resource keys Theme.Apply writes); nothing else in the app picks a colour.
+/// </summary>
+public sealed record Palette
+{
+    public required string Name { get; init; }
+    public required bool Dark { get; init; }
 
-/// <summary>Crew's themes. Applied by writing Crew's colour keys into the application resources.</summary>
+    // Surfaces, darkest to lightest (dark themes): strip < page < card < card2. Border separates them.
+    public required string Strip { get; init; }
+    public required string Page { get; init; }
+    public required string Card { get; init; }
+    public required string Card2 { get; init; }
+    public required string Border { get; init; }
+
+    // Text: primary, secondary, muted.
+    public required string Text1 { get; init; }
+    public required string Text2 { get; init; }
+    public required string Text3 { get; init; }
+
+    // The one accent: main button, highlights, links, focus, toggles. OnAccent = text on an accent fill.
+    public required string Accent { get; init; }
+    public required string AccentHover { get; init; }
+    public required string AccentPressed { get; init; }
+    public required string AccentText { get; init; }
+    public required string OnAccent { get; init; }
+
+    // Status, only where something has that meaning.
+    public required string Success { get; init; }
+    public required string Warning { get; init; }
+    public required string Critical { get; init; }
+    public required string Info { get; init; }
+    public required string Review { get; init; }
+}
+
 public static class Theme
 {
     public const string System = "System";
 
     public static readonly IReadOnlyList<Palette> All =
     [
-        // Glance: neutral dark grey, as in the glance-tile design; the default for dark mode.
-        new("Glance", true, "#161616", "#1C1C1C", "#242424", "#2B2B2B", "#333333", "#F2F2F2", "#B3B3B3", "#7A7A7A",
-            "#4C8DFF", "#66A0FF", "#3B7AE8", "#5EA2FF", "#1E3354", "#8DBBFF", "#F25555", "#F0A43A", "#3A2A10", "#3CC85F", "#262626", "#3D3D3D"),
-        new("Slate", true, "#0F1115", "#161A20", "#1E232B", "#252B35", "#2A303A", "#E8ECF2", "#A4ACB9", "#6F7887",
-            "#3B82F6", "#5B97F8", "#2F6FD8", "#6EA8FF", "#1D2A44", "#A9C7FF", "#EF5A5A", "#F2C14E", "#3A2F12", "#3CC47C", "#1A1E25", "#3A414D"),
-        new("Midnight", true, "#060A12", "#0B1220", "#111A2E", "#16213A", "#1E2A44", "#E6EDF7", "#9AA8BF", "#62708A",
-            "#4F8CFF", "#6EA0FF", "#3D76E6", "#7FAEFF", "#13254A", "#A8C4FF", "#FF6B6B", "#F5C451", "#33290F", "#3DD68C", "#0E1628", "#2A3756"),
-        new("Graphite", true, "#111111", "#171717", "#1F1F1F", "#262626", "#2E2E2E", "#EDEDED", "#A8A8A8", "#707070",
-            "#14B8A6", "#2DD4BF", "#0F9C8C", "#5EEAD4", "#123A36", "#99F6E4", "#F26D6D", "#E9B949", "#352B10", "#4ADE80", "#1B1B1B", "#3A3A3A"),
-        new("Light", false, "#E6E9EF", "#F4F6F9", "#FFFFFF", "#F8FAFC", "#DDE2EA", "#1B2230", "#4C5566", "#7B8494",
-            "#2563EB", "#3B74EE", "#1D4FC4", "#2563EB", "#E3ECFD", "#1D4ED8", "#D93A3A", "#9A6A00", "#FDF1D3", "#1F8A52", "#EEF1F5", "#B9C0CC"),
-        new("Paper", false, "#EAE4D9", "#F7F4EE", "#FFFDF9", "#FBF8F2", "#E4DDD1", "#2B2620", "#5E564B", "#8A8175",
-            "#C2410C", "#D4561F", "#A6370A", "#B23C0B", "#FBE6D7", "#9A3412", "#C9362F", "#8A5A00", "#F8EBCB", "#2F7D4B", "#F1ECE3", "#C6BCAC"),
+        // Default dark: neutral greys + brand orange (from the icon).
+        new()
+        {
+            Name = "Glance", Dark = true,
+            Strip = "#141414", Page = "#1A1A1A", Card = "#222222", Card2 = "#2B2B2B", Border = "#343434",
+            Text1 = "#EDEDED", Text2 = "#A3A3A3", Text3 = "#6E6E6E",
+            Accent = "#FF7A3D", AccentHover = "#FF8F5C", AccentPressed = "#E8692E", AccentText = "#FF9A66", OnAccent = "#1A1A1A",
+            Success = "#3CC47C", Warning = "#E8B931", Critical = "#F05252", Info = "#5EA2FF", Review = "#A78BFA",
+        },
+        new()
+        {
+            Name = "Slate", Dark = true,
+            Strip = "#0F1115", Page = "#161A20", Card = "#1E232B", Card2 = "#262C36", Border = "#2E3541",
+            Text1 = "#E8ECF2", Text2 = "#A4ACB9", Text3 = "#6F7887",
+            Accent = "#3B82F6", AccentHover = "#5B97F8", AccentPressed = "#2F6FD8", AccentText = "#7DB0FF", OnAccent = "#FFFFFF",
+            Success = "#3CC47C", Warning = "#E8B931", Critical = "#F05252", Info = "#5EA2FF", Review = "#A78BFA",
+        },
+        new()
+        {
+            Name = "Midnight", Dark = true,
+            Strip = "#070B14", Page = "#0B1220", Card = "#111A2E", Card2 = "#18233B", Border = "#22304D",
+            Text1 = "#E6EDF7", Text2 = "#9AA8BF", Text3 = "#62708A",
+            Accent = "#8B5CF6", AccentHover = "#A07BF8", AccentPressed = "#7444E0", AccentText = "#B9A0FF", OnAccent = "#FFFFFF",
+            Success = "#3DD68C", Warning = "#F5C451", Critical = "#FF6B6B", Info = "#6EA8FF", Review = "#C4B5FD",
+        },
+        new()
+        {
+            Name = "Graphite", Dark = true,
+            Strip = "#111111", Page = "#171717", Card = "#1F1F1F", Card2 = "#272727", Border = "#303030",
+            Text1 = "#EDEDED", Text2 = "#A8A8A8", Text3 = "#707070",
+            Accent = "#14B8A6", AccentHover = "#2DD4BF", AccentPressed = "#0F9C8C", AccentText = "#5EEAD4", OnAccent = "#0B1F1D",
+            Success = "#4ADE80", Warning = "#E9B949", Critical = "#F26D6D", Info = "#60A5FA", Review = "#A78BFA",
+        },
+        new()
+        {
+            Name = "Light", Dark = false,
+            Strip = "#E9EBEF", Page = "#F5F6F8", Card = "#FFFFFF", Card2 = "#F2F4F7", Border = "#DDE1E7",
+            Text1 = "#1B2230", Text2 = "#4C5566", Text3 = "#7B8494",
+            Accent = "#E8622A", AccentHover = "#F0733E", AccentPressed = "#CF5520", AccentText = "#C2410C", OnAccent = "#FFFFFF",
+            Success = "#1F8A52", Warning = "#A16207", Critical = "#D93A3A", Info = "#2563EB", Review = "#7C3AED",
+        },
+        new()
+        {
+            Name = "Paper", Dark = false,
+            Strip = "#EAE4D9", Page = "#F7F4EE", Card = "#FFFDF9", Card2 = "#F3EEE6", Border = "#E4DDD1",
+            Text1 = "#2B2620", Text2 = "#5E564B", Text3 = "#8A8175",
+            Accent = "#2F6E5B", AccentHover = "#3A8169", AccentPressed = "#265A4A", AccentText = "#2F6E5B", OnAccent = "#FFFFFF",
+            Success = "#2F7D4B", Warning = "#8A5A00", Critical = "#C9362F", Info = "#2D5DA8", Review = "#6D4BB8",
+        },
     ];
 
     public static IEnumerable<string> Names => new[] { System }.Concat(All.Select(p => p.Name));
 
     public static Palette Current { get; private set; } = All[0];
 
-    /// <summary>Resolves "System" to Slate or Light following the Windows app mode.</summary>
+    /// <summary>Resolves "System" to Glance or Light following the Windows app mode.</summary>
     public static Palette Resolve(string? name)
     {
         if (All.FirstOrDefault(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } p) return p;
@@ -49,40 +110,108 @@ public static class Theme
         return All.First(x => x.Name == (dark ? "Glance" : "Light"));
     }
 
-    /// <summary>Writes the palette into the app resources. Windows created afterwards use it.</summary>
+    // ---- Token helpers for views ----
+
+    public static SolidColorBrush B(string hex, byte alpha = 255)
+    {
+        var c = Parse(hex);
+        return new SolidColorBrush(Color.FromArgb(alpha, c.R, c.G, c.B));
+    }
+
+    /// <summary>A soft tint of a colour for backgrounds (pills, badges, avatars).</summary>
+    public static SolidColorBrush Soft(string hex) => B(hex, Current.Dark ? (byte)0x2E : (byte)0x22);
+
+    /// <summary>Colour for a priority: high = critical, medium = warning, low = muted text.</summary>
+    public static string Priority(string? priority) => priority?.ToLowerInvariant() switch
+    {
+        "high" or "highest" or "critical" or "blocker" => Current.Critical,
+        "low" or "lowest" or "trivial" => Current.Text3,
+        _ => Current.Warning,
+    };
+
+    /// <summary>Colour for an AI health rating.</summary>
+    public static string Health(string health) => health switch
+    {
+        "critical" => Current.Critical,
+        "at-risk" => Current.Warning,
+        _ => Current.Success,
+    };
+
+    /// <summary>Colour for a Jira status: progress = info, review/testing = review, done = success, blocked = critical.</summary>
+    public static string Status(string? status)
+    {
+        var s = (status ?? "").ToLowerInvariant();
+        if (s.Contains("done") || s.Contains("closed") || s.Contains("resolved")) return Current.Success;
+        if (s.Contains("review") || s.Contains("test") || s.Contains("qa")) return Current.Review;
+        if (s.Contains("progress") || s.Contains("doing") || s.Contains("develop")) return Current.Info;
+        if (s.Contains("block") || s.Contains("won't") || s.Contains("cancel")) return Current.Critical;
+        return Current.Text2;
+    }
+
+    /// <summary>Pill colours for a status: soft tint background, coloured text.</summary>
+    public static (SolidColorBrush Back, SolidColorBrush Fore) StatusPill(string? status)
+    {
+        var hex = Status(status);
+        return (Soft(hex), B(hex));
+    }
+
+    public static ElementTheme ElementTheme => Current.Dark ? ElementTheme.Dark : ElementTheme.Light;
+
+    /// <summary>Writes the palette into the app resources (its own merged dictionary). Windows built afterwards use it.</summary>
     public static void Apply(string? name)
     {
         var p = Resolve(name);
         Current = p;
-        // Crew's colours live in their own dictionary, merged after XamlControlsResources so they win.
-        // Switching themes replaces that dictionary.
         var app = Application.Current.Resources;
         if (_dictionary is not null) app.MergedDictionaries.Remove(_dictionary);
         var r = new ResourceDictionary();
-        void Put(string key, object value) => r[key] = value;
-        void Set(string key, string hex) => Put(key, new SolidColorBrush(Parse(hex)));
+        void Set(string key, string hex, byte alpha = 255) => r[key] = B(hex, alpha);
+        void SetColor(string key, string hex) => r[key] = Parse(hex);
 
+        // Crew keys
         Set("CrewStripBackground", p.Strip);
         Set("CrewPageBackground", p.Page);
-        Set("CrewDivider", p.Divider);
-        Set("CrewChipBackground", p.Chip);
-        Set("CrewChipForeground", p.ChipText);
+        Set("CrewDivider", p.Border);
+        Set("CrewChipBackground", p.Card2);   // chips and tags are neutral
+        Set("CrewChipForeground", p.Text2);
+
+        // System keys Crew's views ask for (via WindowHelpers.Brush, "Crew:" wins)
         Set("Crew:CardBackgroundFillColorDefaultBrush", p.Card);
         Set("Crew:CardBackgroundFillColorSecondaryBrush", p.Card2);
-        Set("Crew:CardStrokeColorDefaultBrush", p.Divider);
+        Set("Crew:CardStrokeColorDefaultBrush", p.Border);
         Set("Crew:TextFillColorPrimaryBrush", p.Text1);
         Set("Crew:TextFillColorSecondaryBrush", p.Text2);
         Set("Crew:TextFillColorTertiaryBrush", p.Text3);
         Set("Crew:AccentTextFillColorPrimaryBrush", p.AccentText);
         Set("Crew:SystemFillColorCriticalBrush", p.Critical);
-        Set("Crew:SystemFillColorCautionBrush", p.Caution);
-        Set("Crew:SystemFillColorCautionBackgroundBrush", p.CautionBg);
+        Set("Crew:SystemFillColorCautionBrush", p.Warning);
+        Set("Crew:SystemFillColorCautionBackgroundBrush", p.Warning, p.Dark ? (byte)0x2E : (byte)0x22);
         Set("Crew:SystemFillColorSuccessBrush", p.Success);
-        Set("Crew:SystemFillColorAttentionBrush", p.AccentText);
+        Set("Crew:SystemFillColorAttentionBrush", p.Info);
 
+        // The app's accent for built-in controls (links, focus, toggles, sliders, checkboxes, selection)
+        SetColor("SystemAccentColor", p.Accent);
+        SetColor("SystemAccentColorLight1", p.AccentHover);
+        SetColor("SystemAccentColorLight2", p.AccentText);
+        SetColor("SystemAccentColorLight3", p.AccentText);
+        SetColor("SystemAccentColorDark1", p.AccentPressed);
+        SetColor("SystemAccentColorDark2", p.AccentPressed);
+        SetColor("SystemAccentColorDark3", p.AccentPressed);
+        Set("AccentFillColorDefaultBrush", p.Accent);
+        Set("AccentFillColorSecondaryBrush", p.AccentHover);
+        Set("AccentFillColorTertiaryBrush", p.AccentPressed);
+        Set("AccentTextFillColorPrimaryBrush", p.AccentText);
+        Set("AccentTextFillColorSecondaryBrush", p.AccentText);
+        Set("AccentTextFillColorTertiaryBrush", p.AccentHover);
+        Set("HyperlinkButtonForeground", p.AccentText);
+        Set("HyperlinkButtonForegroundPointerOver", p.AccentHover);
+        Set("HyperlinkButtonForegroundPressed", p.AccentPressed);
+        Set("TextOnAccentFillColorPrimaryBrush", p.OnAccent);
+
+        // Tabs
         Set("TabViewBackground", p.Strip);
-        Set("TabViewItemHeaderBackgroundPointerOver", p.TabHover);
-        Set("TabViewItemHeaderBackgroundPressed", p.Card);
+        Set("TabViewItemHeaderBackgroundPointerOver", p.Card);
+        Set("TabViewItemHeaderBackgroundPressed", p.Card2);
         Set("TabViewItemHeaderBackgroundSelected", p.Page);
         Set("TabViewItemHeaderBackgroundSelectedPointerOver", p.Page);
         Set("TabViewItemHeaderForeground", p.Text2);
@@ -90,32 +219,15 @@ public static class Theme
         Set("TabViewItemHeaderForegroundSelected", p.Text1);
         Set("TabViewItemIconForeground", p.Text3);
         Set("TabViewItemIconForegroundSelected", p.AccentText);
-        Set("TabViewItemSeparator", p.TabSeparator);
-        Set("TabViewSelectedItemBorderBrush", p.Divider);
-        Put("TabViewItemHeaderBackground", new SolidColorBrush(Colors.Transparent));
+        Set("TabViewItemSeparator", p.Border);
+        Set("TabViewSelectedItemBorderBrush", p.Border);
+        r["TabViewItemHeaderBackground"] = new SolidColorBrush(Colors.Transparent);
+
         app.MergedDictionaries.Add(r);
         _dictionary = r;
     }
 
     private static ResourceDictionary? _dictionary;
-
-    public static ElementTheme ElementTheme => Current.Dark ? ElementTheme.Dark : ElementTheme.Light;
-
-    /// <summary>Pill colours (background, text) for a status, as in the glance tile.</summary>
-    public static (Color Back, Color Fore) StatusPill(string? status, bool done)
-    {
-        var s = (status ?? "").ToLowerInvariant();
-        var dark = Current.Dark;
-        if (done || s.Contains("done") || s.Contains("closed") || s.Contains("resolved"))
-            return dark ? (Parse("#10331C"), Parse("#3DD56D")) : (Parse("#DCF5E3"), Parse("#1B7A3A"));
-        if (s.Contains("review") || s.Contains("test") || s.Contains("qa"))
-            return dark ? (Parse("#2B2766"), Parse("#A9A3FF")) : (Parse("#E7E5FF"), Parse("#4B42C9"));
-        if (s.Contains("progress") || s.Contains("doing") || s.Contains("develop"))
-            return dark ? (Parse("#173A63"), Parse("#6CB0FF")) : (Parse("#DCEBFF"), Parse("#1D5FC2"));
-        if (s.Contains("block") || s.Contains("won't") || s.Contains("cancel"))
-            return dark ? (Parse("#3D1717"), Parse("#FF7A7A")) : (Parse("#FDE2E2"), Parse("#B42323"));
-        return dark ? (Parse("#333333"), Parse("#D0D0D0")) : (Parse("#E8E8E8"), Parse("#404040"));
-    }
 
     public static Color Parse(string hex)
     {

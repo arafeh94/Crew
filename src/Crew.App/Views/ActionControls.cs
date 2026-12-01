@@ -61,8 +61,9 @@ public static class ActionControls
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var icon = new FontIcon { Glyph = glyph, FontSize = 14, Foreground = Brush("AccentTextFillColorPrimaryBrush"), VerticalAlignment = VerticalAlignment.Center };
-        var title = new TextBlock { Text = a.Label, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+        var icon = new FontIcon { Glyph = glyph, FontSize = 14, Foreground = Brush("TextFillColorSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center };
+        var title = Highlighted(a.Label, "BodyStrongTextBlockStyle");
+        title.VerticalAlignment = VerticalAlignment.Center;
         var typeTag = new Border
         {
             Background = Brush("CrewChipBackground"),
@@ -81,7 +82,7 @@ public static class ActionControls
         body.Children.Add(header);
         if (!string.IsNullOrWhiteSpace(a.Reason))
         {
-            var reason = Text(a.Reason, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+            var reason = Highlighted(a.Reason, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
             reason.Margin = new Thickness(24, -4, 0, 0);
             body.Children.Add(reason);
         }
@@ -293,13 +294,13 @@ public static class ActionControls
             Width = 20,
             Height = 20,
             CornerRadius = new CornerRadius(10),
-            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Theme.Parse(Theme.Current.Accent)),
+            Background = Theme.Soft(Theme.Current.Accent),
             Child = new TextBlock
             {
                 Text = initials,
                 FontSize = 9.5,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.White),
+                Foreground = Theme.B(Theme.Current.AccentText),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
             },

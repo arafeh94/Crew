@@ -11,7 +11,7 @@ public partial class CommentService(IJiraClient jira)
 
     public async Task<PostedComment> PostAsync(string issueKey, string text, IReadOnlyList<TeamMember> team, CancellationToken ct)
     {
-        text = text.Trim();
+        text = Ai.Highlights.Strip(text).Trim(); // highlight markers are for Crew's UI, never for Jira
         if (text.Length == 0) throw new JiraException(400, "The comment is empty.");
         if (text.Length > MaxLength) throw new JiraException(400, $"The comment is longer than {MaxLength} characters.");
         if (!IssueKey().IsMatch(issueKey)) throw new JiraException(400, $"\"{issueKey}\" is not an issue key.");
