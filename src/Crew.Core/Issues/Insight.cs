@@ -177,7 +177,9 @@ public class InsightService(IJiraClient jira, IRelay relay, IModelHealth? health
         var sb = new StringBuilder();
         sb.AppendLine("You explain one Jira issue to a team lead who has a few minutes to understand it fully.");
         sb.AppendLine($"Today is {now.ToLocalTime().ToString("dddd yyyy-MM-dd", CultureInfo.InvariantCulture)}.");
-        sb.AppendLine("Return JSON matching the schema, plain text (no markdown):");
+        sb.AppendLine("Return JSON matching the schema, plain text except for highlights:");
+        sb.AppendLine("HIGHLIGHTS: in each section, wrap the 1–2 most important phrases in **double asterisks** (the blocker, the decision needed,");
+        sb.AppendLine("the owner, a key date, what done means). Keep highlights short (2–6 words). Use no other markdown.");
         sb.AppendLine("- about: 2–3 sentences on what the issue is for and what done looks like.");
         sb.AppendLine("- state: 2–3 sentences on where it stands now: who has it, how long, what is finished and what is not.");
         sb.AppendLine("- history: 2–4 sentences on the important moments (status moves, reassignments, decisions in comments).");

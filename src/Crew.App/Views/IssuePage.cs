@@ -214,14 +214,14 @@ public sealed class IssuePage
         void Section(string title, string text)
         {
             if (string.IsNullOrWhiteSpace(text)) return;
-            body.Children.Add(new StackPanel { Spacing = 3, Children = { Label(title), Text(text, "BodyTextBlockStyle") } });
+            body.Children.Add(new StackPanel { Spacing = 3, Children = { Label(title), Highlighted(text) } });
         }
         void List(string title, IReadOnlyList<string> items)
         {
             if (items.Count == 0) return;
             var p = new StackPanel { Spacing = 3 };
             p.Children.Add(Label(title));
-            foreach (var i in items) p.Children.Add(Text("•  " + i, "BodyTextBlockStyle"));
+            foreach (var i in items) p.Children.Add(Highlighted("•  " + i));
             body.Children.Add(p);
         }
         Section("About", x.About);

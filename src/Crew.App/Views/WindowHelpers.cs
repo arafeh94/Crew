@@ -286,6 +286,29 @@ internal static partial class WindowHelpers
         return new ScrollViewer { Content = panel };
     }
 
+    /// <summary>
+    /// Text where **phrases** are highlighted: semibold in the theme's accent colour. Other asterisks are dropped.
+    /// </summary>
+    public static TextBlock Highlighted(string text, string style = "BodyTextBlockStyle")
+    {
+        var t = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+        if (Style(style) is { } s) t.Style = s;
+        var parts = text.Split("**");
+        for (var i = 0; i < parts.Length; i++)
+        {
+            var piece = parts[i].Replace("*", "");
+            if (piece.Length == 0) continue;
+            var run = new Microsoft.UI.Xaml.Documents.Run { Text = piece };
+            if (i % 2 == 1) // inside **…**
+            {
+                run.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+                run.Foreground = Brush("AccentTextFillColorPrimaryBrush");
+            }
+            t.Inlines.Add(run);
+        }
+        return t;
+    }
+
     public static Border Card(UIElement child) => new()
     {
         Background = Brush("CardBackgroundFillColorDefaultBrush"),
