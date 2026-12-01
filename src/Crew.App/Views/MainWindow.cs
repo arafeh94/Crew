@@ -266,13 +266,60 @@ public sealed class MainWindow : Window
         if (BoardFilter.NeedsSearch(_host.Settings)) _ = SearchBoardAsync(keepOld: true);
     });
 
-    /// <summary>The board view picked in the dropdown: "" everyone, "me", or a member's account id. Saved.</summary>
+    /// <summary>The board view picked in the dropdown: "" everyone, "me", "group:Name", or a member's account id. Saved.</summary>
     private void SetView(string view)
     {
         var mine = view == ViewMine;
-        var member = mine || view == Everyone ? null : view;
-        if (_host.Settings.BoardMineOnly == mine && _host.Settings.BoardMember == member) return;
-        SaveBoardFilters(x => { x.BoardMineOnly = mine; x.BoardMember = member; });
+        var group = view.StartsWith(GroupTag, StringComparison.Ordinal) ? view[GroupTag.Length..] : null;
+        var member = mine || group is not null || view == Everyone ? null : view;
+        var s = _host.Settings;
+        if (s.BoardMineOnly == mine && s.BoardMember == member && s.BoardGroup == group) return;
+        SaveBoardFilters(x => { x.BoardMineOnly = mine; x.BoardMember = member; x.BoardGroup = group; });
+    }
+
+    private const string GroupTag = "group:";
+
+    /// <summary>
+    /// Team members for a person filter. With groups: each group is a selectable header (filters to the whole group)
+    /// with its members indented under it; people without a group come last under "No group".
+    /// </summary>
+    private static void AddPeople(ComboBox box, IReadOnlyList<TeamMember> team)
+    {
+        var groups = TeamGroups.Names(team);
+        if (groups.Count == 0)
+        {
+            foreach (var m in team) box.Items.Add(new ComboBoxItem { Content = m.DisplayName, Tag = m.AccountId });
+            return;
+        }
+        ComboBoxItem Member(TeamMember m) => new() { Content = m.DisplayName, Tag = m.AccountId, Padding = new Thickness(30, 5, 11, 7) };
+        foreach (var g in groups)
+        {
+            var members = TeamGroups.Members(team, g);
+            box.Items.Add(new ComboBoxItem
+            {
+                Tag = GroupTag + g,
+                Content = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 8,
+                    Children =
+                    {
+                        new FontIcon { Glyph = "", FontSize = 13, VerticalAlignment = VerticalAlignment.Center },
+                        new TextBlock { Text = g, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center },
+                        new TextBlock { Text = members.Count.ToString(), Foreground = Brush("TextFillColorTertiaryBrush"), VerticalAlignment = VerticalAlignment.Center },
+                    },
+                },
+            });
+            foreach (var m in members) box.Items.Add(Member(m));
+        }
+        var rest = team.Where(m => string.IsNullOrWhiteSpace(m.Group)).ToList();
+        if (rest.Count == 0) return;
+        box.Items.Add(new ComboBoxItem
+        {
+            IsEnabled = false,
+            Content = new TextBlock { Text = "No group", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("TextFillColorTertiaryBrush") },
+        });
+        foreach (var m in rest) box.Items.Add(Member(m));
     }
 
     /// <summary>Applies a filter change to the live settings and the settings file, then redraws the board from the top.</summary>
@@ -289,13 +336,15 @@ public sealed class MainWindow : Window
     private void RenderViewFilter()
     {
         var s = _host.Settings;
-        var current = s.BoardMineOnly ? ViewMine : s.Team.Any(m => m.AccountId == s.BoardMember) ? s.BoardMember! : Everyone;
+        var current = s.BoardMineOnly ? ViewMine
+            : s.Team.Any(m => m.AccountId == s.BoardMember) ? s.BoardMember!
+            : s.BoardGroup is { } g && TeamGroups.Members(s.Team, g).Count > 0 ? GroupTag + TeamGroups.Names(s.Team).First(n => n.Equals(g.Trim(), StringComparison.OrdinalIgnoreCase))
+            : Everyone;
         _renderingView = true;
         _view.Items.Clear();
         _view.Items.Add(new ComboBoxItem { Content = "Everyone", Tag = Everyone });
         _view.Items.Add(new ComboBoxItem { Content = "Assigned to me", Tag = ViewMine });
-        foreach (var m in s.Team)
-            _view.Items.Add(new ComboBoxItem { Content = m.DisplayName, Tag = m.AccountId });
+        AddPeople(_view, s.Team);
         _view.SelectedItem = _view.Items.Cast<ComboBoxItem>().First(i => (string)i.Tag == current);
 
         _statusFilter.Items.Clear();
@@ -627,8 +676,12 @@ public sealed class MainWindow : Window
         }
         var working = BoardFilter.Status(s) == BoardFilter.Working;
         var rows = BoardView.Build(issues, s, DateTimeOffset.UtcNow);
-        if (s.BoardMember is { } only && rows.Any(r => r.Member.AccountId == only))
-            rows = rows.Where(r => r.Member.AccountId == only).ToList();
+        if (s.BoardMember is not null || s.BoardGroup is not null)
+        {
+            var shown = BoardFilter.Shown(s).Select(m => m.AccountId).ToHashSet();
+            var only = rows.Where(r => shown.Contains(r.Member.AccountId)).ToList();
+            if (only.Count > 0) rows = only;
+        }
         foreach (var row in rows)
         {
             var panel = new StackPanel { Spacing = 6 };
@@ -761,8 +814,7 @@ public sealed class MainWindow : Window
         var selected = (_filter.SelectedItem as ComboBoxItem)?.Tag as string ?? Everyone;
         _filter.Items.Clear();
         _filter.Items.Add(new ComboBoxItem { Content = "Everyone", Tag = Everyone });
-        foreach (var m in _host.Settings.Team)
-            _filter.Items.Add(new ComboBoxItem { Content = m.DisplayName, Tag = m.AccountId });
+        AddPeople(_filter, _host.Settings.Team);
         _filter.SelectedItem = _filter.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == selected) ?? _filter.Items[0];
     }
 
@@ -776,9 +828,14 @@ public sealed class MainWindow : Window
             _feed.RightTapped += (_, e) => { ColumnMenu().ShowAt(_feed, e.GetPosition(_feed)); e.Handled = true; };
         }
         var who = (_filter.SelectedItem as ComboBoxItem)?.Tag as string ?? Everyone;
+        var groupIds = who.StartsWith(GroupTag, StringComparison.Ordinal)
+            ? TeamGroups.Members(_host.Settings.Team, who[GroupTag.Length..]).Select(m => m.AccountId).ToHashSet()
+            : null;
         var now = DateTimeOffset.UtcNow;
         var events = _host.State.RecentEvents(StateStore.FeedLimit)
-            .Where(e => who == Everyone || e.Member.AccountId == who || e.Kind == EventKind.Notice)
+            .Where(e => who == Everyone || e.Kind == EventKind.Notice || (who.StartsWith(GroupTag, StringComparison.Ordinal)
+                ? groupIds!.Contains(e.Member.AccountId)
+                : e.Member.AccountId == who))
             .ToList();
         if (events.Count == 0)
         {

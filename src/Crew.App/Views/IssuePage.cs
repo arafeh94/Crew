@@ -571,6 +571,160 @@ public sealed class IssuePage
         return panel;
     }
 
+    /// <summary>The description being edited (kept across reloads of the facts), with the images pasted into it.</summary>
+    private (string Text, List<UploadFile> Images)? _editing;
+
+    /// <summary>Description card: the formatted text with an Edit button, or the editor while editing.</summary>
+    private Border DescriptionCard(IssueDetail i, IReadOnlyList<JiraAttachment> unnamed)
+    {
+        var body = new StackPanel { Spacing = 8 };
+        var card = Card(body);
+        var header = new Grid();
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.Children.Add(Text("Description", "SubtitleTextBlockStyle"));
+        body.Children.Add(header);
+
+        if (_editing is not { } editing)
+        {
+            var edit = IconButton("", "Edit description");
+            Grid.SetColumn(edit, 1);
+            header.Children.Add(edit);
+            // Images pasted in Jira have no name; the editor names them so they stay where they are when saved.
+            var n = 0;
+            var text = Crew.Core.Jira.Adf.ImageTokens.Replace(i.Description, m =>
+                m.Groups["name"].Value.Trim().Length > 0 || n >= unnamed.Count ? m.Value : Crew.Core.Jira.Adf.ImageToken(unnamed[n++].FileName));
+            edit.Click += (_, _) =>
+            {
+                // TextBox lines end in "\r"; "\n" (or "\r\n") from Jira would show doubled or broken lines.
+                _editing = (text.Replace("\r\n", "\n").Replace('\r', '\n').Replace('\n', '\r'), []);
+                ReplaceCard(card, DescriptionCard(i, unnamed));
+            };
+            body.Children.Add(i.Description.Length == 0
+                ? Text("No description.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush")
+                : FormattedText(i.Description, i.Attachments ?? [], unnamed));
+            return card;
+        }
+
+        var box = new TextBox
+        {
+            PlaceholderText = "Describe the work. Paste or drop screenshots to add them.",
+            AcceptsReturn = true, // before Text: a single-line TextBox keeps only the first line of what it's given
+            TextWrapping = TextWrapping.Wrap,
+            MinHeight = 140,
+            MaxHeight = 480,
+            Padding = new Thickness(10, 7, 10, 7),
+        };
+        box.Text = editing.Text;
+        ScrollViewer.SetVerticalScrollBarVisibility(box, ScrollBarVisibility.Auto);
+        ActionControls.Calm(box);
+        box.TextChanged += (_, _) => _editing = (box.Text, editing.Images);
+        var error = Text("", "CaptionTextBlockStyle", "SystemFillColorCriticalBrush");
+        error.Visibility = Visibility.Collapsed;
+        void ShowError(string s) { error.Text = s; error.Visibility = s.Length == 0 ? Visibility.Collapsed : Visibility.Visible; }
+
+        // A pasted or dropped image goes in at the caret as "[image: name]" and is uploaded on save.
+        void InsertImages(IReadOnlyList<UploadFile> files)
+        {
+            var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
+            var tokens = new List<string>();
+            foreach (var f in files)
+            {
+                var named = f with { FileName = CommentService.UploadName(f.FileName, stamp, editing.Images.Count) };
+                editing.Images.Add(named);
+                tokens.Add(Crew.Core.Jira.Adf.ImageToken(named.FileName));
+            }
+            var insert = string.Join("\n", tokens);
+            var at = box.SelectionStart;
+            box.SelectedText = insert;
+            box.SelectionStart = at + insert.Length;
+            box.SelectionLength = 0;
+        }
+        box.Paste += async (_, e) =>
+        {
+            e.Handled = true;
+            try
+            {
+                var (pasted, plain) = await Images.ReadPasteAsync(Windows.ApplicationModel.DataTransfer.Clipboard.GetContent());
+                if (pasted.Count > 0) { InsertImages(pasted); return; }
+                if (string.IsNullOrEmpty(plain)) return;
+                var at = box.SelectionStart;
+                box.SelectedText = plain;
+                box.SelectionStart = at + plain.Length;
+                box.SelectionLength = 0;
+            }
+            catch (Exception ex) { ShowError("Couldn't paste: " + ex.Message); }
+        };
+        ActionControls.AcceptImageDrops(card, InsertImages, ShowError);
+
+        var save = CrewButton("", "Save", primary: true);
+        var cancel = CrewButton("", "Cancel", text: true);
+        cancel.Click += (_, _) =>
+        {
+            _editing = null;
+            ReplaceCard(card, DescriptionCard(i, unnamed));
+        };
+        save.Click += async (_, _) =>
+        {
+            save.IsEnabled = cancel.IsEnabled = box.IsEnabled = false;
+            ShowError("");
+            try
+            {
+                var names = (i.Attachments ?? []).Select(a => a.FileName).ToList();
+                await _host.SaveDescriptionAsync(_key, box.Text, names, editing.Images, CancellationToken.None);
+                _editing = null;
+                _hint.Text = "✓ Description saved.";
+                await LoadAsync(analyze: false);
+            }
+            catch (Exception ex)
+            {
+                ShowError("Couldn't save: " + (ex is HttpRequestException ? "can't reach Jira. " : "") + ex.Message);
+                save.IsEnabled = cancel.IsEnabled = box.IsEnabled = true;
+            }
+        };
+        body.Children.Add(box);
+        body.Children.Add(Text("**bold**, `code`, - lists, 1. lists and ```code blocks``` become Jira formatting. Headings and tables are saved as plain text.",
+            "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"));
+        body.Children.Add(error);
+        // AI: improve what's typed, or write a description from the title and comments when the box is empty.
+        var ai = CrewButton("", "Improve", text: true);
+        void SetAiLabel() => ((TextBlock)((StackPanel)ai.Content).Children[1]).Text = box.Text.Trim().Length == 0 ? "WRITE" : "IMPROVE";
+        ai.Click += async (_, _) =>
+        {
+            save.IsEnabled = cancel.IsEnabled = ai.IsEnabled = box.IsEnabled = false;
+            ShowError("");
+            var content = ai.Content;
+            ai.Content = Bone(90, 16, 4); // skeleton while the AI writes
+            try
+            {
+                var r = await _host.WriteDescriptionAsync(_key, box.Text, CancellationToken.None);
+                if (r.Text is { } written)
+                {
+                    box.Text = Handles.Tag(written, _host.Settings.Team).Replace("\r\n", "\n").Replace('\n', '\r');
+                    box.SelectionStart = box.Text.Length;
+                }
+                else ShowError("AI couldn't write it: " + r.Error);
+            }
+            catch (Exception ex) { ShowError("AI couldn't write it: " + ex.Message); }
+            finally
+            {
+                ai.Content = content;
+                SetAiLabel();
+                save.IsEnabled = cancel.IsEnabled = ai.IsEnabled = box.IsEnabled = true;
+            }
+        };
+        body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { save, ai, cancel } });
+        box.Loaded += (_, _) => { box.Focus(FocusState.Programmatic); box.SelectionStart = box.Text.Length; };
+        return card;
+    }
+
+    private void ReplaceCard(Border old, Border replacement)
+    {
+        var at = _facts.Children.IndexOf(old);
+        if (at < 0) return;
+        _facts.Children[at] = replacement;
+    }
+
     private void RenderFacts(IssueContext ctx)
     {
         var i = ctx.Issue;
@@ -587,10 +741,7 @@ public sealed class IssuePage
 
         _facts.Children.Clear();
         var unnamed = UnnamedImages(i);
-        var desc = i.Description.Length == 0
-            ? (FrameworkElement)Text("No description.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush")
-            : FormattedText(i.Description, i.Attachments ?? [], unnamed.TryGetValue(i.Description, out var d0) ? d0 : []);
-        _facts.Children.Add(Card(new StackPanel { Spacing = 8, Children = { Text("Description", "SubtitleTextBlockStyle"), desc } }));
+        _facts.Children.Add(DescriptionCard(i, unnamed.TryGetValue(i.Description, out var d0) ? d0 : []));
         if (ctx.Git is { } git) _facts.Children.Add(Card(GitView(git)));
 
         var comments = new StackPanel { Spacing = 12 };

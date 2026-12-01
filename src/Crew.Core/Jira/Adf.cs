@@ -8,7 +8,7 @@ public static class Adf
     /// <summary>Blank lines separate paragraphs; single newlines become hard breaks.</summary>
     public static object FromPlainText(string text)
     {
-        var paragraphs = text.Replace("\r\n", "\n").Split("\n\n", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        var paragraphs = text.Replace("\r\n", "\n").Replace('\r', '\n').Split("\n\n", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(p =>
             {
                 var content = new List<object>();
@@ -33,7 +33,7 @@ public static class Adf
     /// </summary>
     public static object FromTextWithMentions(string text, Func<string, Mention?> resolve)
     {
-        var paragraphs = text.Replace("\r\n", "\n").Split("\n\n", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        var paragraphs = text.Replace("\r\n", "\n").Replace('\r', '\n').Split("\n\n", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(p =>
             {
                 var content = new List<object>();
@@ -197,6 +197,8 @@ public static class Adf
                         ? m.EnumerateArray().Select(x => x.TryGetProperty("type", out var mt) ? mt.GetString() : null).ToList()
                         : [];
                     sb.Append(marks.Contains("code") ? "`" + text + "`" : marks.Contains("strong") ? "**" + text + "**" : text);
+                    // A link whose text isn't its address keeps the address, so editing the text doesn't lose it.
+                    if (LinkHref(n) is { } href && href != text.Trim()) sb.Append(" (").Append(href).Append(')');
                     break;
                 case "hardBreak": sb.Append('\n'); break;
                 case "media":
@@ -211,6 +213,16 @@ public static class Adf
                     break;
             }
         }
+    }
+
+    private static string? LinkHref(JsonElement textNode)
+    {
+        if (!textNode.TryGetProperty("marks", out var marks) || marks.ValueKind != JsonValueKind.Array) return null;
+        foreach (var m in marks.EnumerateArray())
+            if (m.TryGetProperty("type", out var t) && t.GetString() == "link"
+                && m.TryGetProperty("attrs", out var a) && a.TryGetProperty("href", out var h) && h.ValueKind == JsonValueKind.String)
+                return h.GetString();
+        return null;
     }
 
     /// <summary>How an image in a comment or description appears in plain text: "[image: name.png]" or "[image]".</summary>

@@ -1,6 +1,18 @@
 namespace Crew.Core.Settings;
 
-public record TeamMember(string AccountId, string DisplayName);
+/// <param name="Group">The member's group (e.g. "Backend"), set in Settings; null = no group.</param>
+public record TeamMember(string AccountId, string DisplayName, string? Group = null);
+
+/// <summary>Team groups, in the order they first appear in the team list.</summary>
+public static class TeamGroups
+{
+    public static IReadOnlyList<string> Names(IEnumerable<TeamMember> team) =>
+        team.Select(m => m.Group?.Trim()).OfType<string>().Where(g => g.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+    public static IReadOnlyList<TeamMember> Members(IEnumerable<TeamMember> team, string group) =>
+        team.Where(m => string.Equals(m.Group?.Trim(), group.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+}
 
 /// <summary>One column of the activity table: its id, width in pixels, and whether it is shown.</summary>
 public record FeedColumn(string Id, double Width, bool Visible);
@@ -62,6 +74,9 @@ public class CrewSettings
 
     /// <summary>Board view for one team member (account id). Null = everyone. Ignored while <see cref="BoardMineOnly"/>.</summary>
     public string? BoardMember { get; set; }
+
+    /// <summary>Board view for one group of the team. Ignored while <see cref="BoardMineOnly"/> or <see cref="BoardMember"/> is set.</summary>
+    public string? BoardGroup { get; set; }
 
     /// <summary>Board status filter (Board.BoardFilter keys). Null = the default for the view.</summary>
     public string? BoardStatus { get; set; }

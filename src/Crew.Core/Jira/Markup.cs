@@ -22,7 +22,7 @@ public static partial class Markup
     public static IReadOnlyList<Block> Parse(string text)
     {
         var blocks = new List<Block>();
-        var lines = text.Replace("\r\n", "\n").Split('\n');
+        var lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'); // WinUI TextBox lines end in a lone \r
         var para = new List<string>();
         List<string>? bullets = null, numbers = null;
 
@@ -218,7 +218,18 @@ public static partial class Markup
             }
             var inner = new StringBuilder();
             foreach (var (t, mention) in Mentions(part.Text, resolve))
-                inner.Append(mention is { } m ? "[~accountid:" + m.AccountId + "]" : WikiEscape(t!, lineStart && sb.Length == 0 && inner.Length == 0));
+            {
+                if (mention is { } m) { inner.Append("[~accountid:" + m.AccountId + "]"); continue; }
+                // URLs stay as typed (escaping "_" or "~" would break them); Jira links bare URLs itself.
+                var last = 0;
+                foreach (Match u in Url().Matches(t!))
+                {
+                    inner.Append(WikiEscape(t![last..u.Index], lineStart && sb.Length == 0 && inner.Length == 0));
+                    inner.Append(u.Value);
+                    last = u.Index + u.Length;
+                }
+                inner.Append(WikiEscape(t![last..], lineStart && sb.Length == 0 && inner.Length == 0));
+            }
             sb.Append(part.Kind == InlineKind.Bold ? "*" + inner + "*" : inner.ToString());
         }
         return sb.ToString();
@@ -237,6 +248,9 @@ public static partial class Markup
         }
         return sb.ToString();
     }
+
+    [GeneratedRegex(@"https?://[^\s()<>]+[^\s()<>.,;:!?'""]")]
+    private static partial Regex Url();
 
     [GeneratedRegex(@"^\s*[-*]\s+(.+)$")]
     private static partial Regex BulletItem();

@@ -100,13 +100,14 @@ public static class ActionControls
             {
                 var text = new TextBox
                 {
-                    Text = Handles.Tag(a.Comment ?? "", host.Settings.Team), // AI writes "@Full Name"; make it a real tag
                     PlaceholderText = "Write a comment. Type @name to tag someone.",
-                    AcceptsReturn = true,
+                    AcceptsReturn = true, // before Text: a single-line TextBox keeps only the first line of what it's given
                     TextWrapping = TextWrapping.Wrap,
                     MinHeight = 76,
                     Padding = new Thickness(10, 7, 10, 7),
                 };
+                // AI writes "@Full Name"; make it a real tag. TextBox lines end in "\r".
+                text.Text = Handles.Tag(a.Comment ?? "", host.Settings.Team).Replace("\r\n", "\n").Replace('\n', '\r');
                 Calm(text);
                 SelectAfterMentions(text);
                 var chips = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
@@ -528,7 +529,7 @@ public static class ActionControls
     }
 
     /// <summary>A quieter text box background so a pre-filled comment doesn't glare.</summary>
-    private static void Calm(TextBox t)
+    internal static void Calm(TextBox t)
     {
         var bg = Brush("CardBackgroundFillColorDefaultBrush");
         t.Resources["TextControlBackground"] = bg;

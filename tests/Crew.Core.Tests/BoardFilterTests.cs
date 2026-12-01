@@ -22,6 +22,31 @@ public class BoardFilterTests
         new(key, "s", "In Progress", null, null, DateTimeOffset.UtcNow, null, 0, 0, Type: type);
 
     [Fact]
+    public void Group_LimitsBoardToItsMembers_AndSurvivesSaving()
+    {
+        var s = S(x =>
+        {
+            x.Team = [new("a1", "Ann", "Backend"), new("b1", "Bob", "Mobile"), new("c1", "Cat", "backend ")];
+            x.BoardGroup = "Backend";
+        });
+        Assert.Equal(["Backend", "Mobile"], TeamGroups.Names(s.Team));
+        Assert.Equal(["a1", "c1"], BoardFilter.Shown(s).Select(m => m.AccountId));
+        Assert.Contains("assignee in (\"a1\",\"c1\")", BoardFilter.Jql(S(x => { x.Team = s.Team; x.BoardGroup = "Backend"; x.BoardStatus = BoardFilter.Open; })));
+        Assert.Equal(3, BoardFilter.Shown(S(x => { x.Team = s.Team; x.BoardGroup = "Gone"; })).Count); // empty group: everyone
+
+        var path = Path.Combine(Path.GetTempPath(), "crew-groups-" + Guid.NewGuid().ToString("N")[..8] + ".json");
+        try
+        {
+            var store = new SettingsStore(path);
+            store.Save(s);
+            var back = store.Load();
+            Assert.Equal("Mobile", back.Team.Single(m => m.AccountId == "b1").Group);
+            Assert.Equal("Backend", back.BoardGroup);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public void Defaults_TeamUsesSnapshot_MineShowsAllOpen()
     {
         Assert.Equal(BoardFilter.Working, BoardFilter.Status(S()));

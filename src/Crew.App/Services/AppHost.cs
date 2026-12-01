@@ -65,6 +65,11 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
     }
     public QuickIssueService QuickIssues { get; private set; } = null!;
     public CommentService Comments { get; private set; } = null!;
+    public DescriptionService Descriptions { get; private set; } = null!;
+
+    /// <summary>Saves the issue's description (Crew markup with [image: name] tokens).</summary>
+    public Task SaveDescriptionAsync(string issueKey, string text, IReadOnlyCollection<string> attachments, IReadOnlyList<UploadFile> newImages, CancellationToken ct) =>
+        Descriptions.SaveAsync(issueKey.ToUpperInvariant(), text, Settings.Team, attachments, newImages, ct);
     public AssignmentService Assignments { get; private set; } = null!;
     public InsightService Insights { get; private set; } = null!;
 
@@ -234,6 +239,13 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         return await Task.Run(() => Crew.Core.Issues.CommentWriter.WriteAsync(Relay, issue, draft, Settings, ct, Health), ct);
     }
 
+    /// <summary>The description editor's AI button: improves <paramref name="draft"/>, or writes one when it is empty.</summary>
+    public async Task<Crew.Core.Issues.WrittenComment> WriteDescriptionAsync(string issueKey, string draft, CancellationToken ct)
+    {
+        var issue = await Jira.GetIssueAsync(issueKey, ct);
+        return await Task.Run(() => Crew.Core.Issues.DescriptionWriter.WriteAsync(Relay, issue, draft, Settings, ct, Health), ct);
+    }
+
     public void MarkActionDone(string target, string note)
     {
         State.RecordAction(target, "done", note, null, DateTimeOffset.UtcNow);
@@ -278,6 +290,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         Briefs = new BriefService(_relay, Health);
         QuickIssues = new QuickIssueService(Jira, _relay, Health);
         Comments = new CommentService(Jira);
+        Descriptions = new DescriptionService(Jira);
         Assignments = new AssignmentService(Jira);
         Insights = new InsightService(Jira, _relay, Health);
         if (old is IAsyncDisposable d) _ = d.DisposeAsync().AsTask();

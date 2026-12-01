@@ -36,7 +36,7 @@ public static class BoardFilter
     {
         var who = s.BoardMineOnly ? "assignee = currentUser()"
             : s.BoardMember is { } m ? $"assignee = {Quote(m)}"
-            : $"assignee in ({List(s.Team.Select(t => t.AccountId))})";
+            : $"assignee in ({List(Shown(s).Select(t => t.AccountId))})";
         var status = Status(s) switch
         {
             ToDo => "statusCategory = \"To Do\"",
@@ -46,6 +46,14 @@ public static class BoardFilter
             _ => $"status in ({List(s.InProgressStatuses)})",
         };
         return $"project in ({List(s.ProjectKeys)}) AND {who} AND {status} ORDER BY updated DESC";
+    }
+
+    /// <summary>The members the board shows: one member, the chosen group (if it still has anyone), or the whole team.</summary>
+    public static IReadOnlyList<TeamMember> Shown(CrewSettings s)
+    {
+        if (s.BoardMember is { } id && s.Team.FirstOrDefault(m => m.AccountId == id) is { } one) return [one];
+        if (s.BoardGroup is { } g && TeamGroups.Members(s.Team, g) is { Count: > 0 } group) return group;
+        return s.Team;
     }
 
     /// <summary>Keeps issues of the chosen type (all when none is chosen).</summary>

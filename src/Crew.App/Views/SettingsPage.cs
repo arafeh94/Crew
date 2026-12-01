@@ -66,7 +66,7 @@ public sealed class SettingsPage
 
     private readonly TextBlock _saveResult = Text("", "CaptionTextBlockStyle", "SystemFillColorCriticalBrush");
 
-    private sealed record TeamRow(string AccountId, string JiraName, CheckBox Check, TextBox Name);
+    private sealed record TeamRow(string AccountId, string JiraName, CheckBox Check, TextBox Name, ComboBox Group);
     private readonly List<TeamRow> _team = [];
 
     /// <summary>Raised on Save or Cancel; the window closes the tab.</summary>
@@ -133,7 +133,7 @@ public sealed class SettingsPage
         panel.Children.Add(Section("Jira", _baseUrl, _email, _token, _projects, Row(testJira, _jiraResult)));
         panel.Children.Add(Section("Team",
             Row(loadTeam, _teamResult),
-            Text("Tick the people to watch. You can shorten their names; toasts use these names.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
+            Text("Tick the people to watch. You can shorten their names (toasts use them) and put people in groups to filter by.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             _teamRows, _statuses, _staleDays));
         panel.Children.Add(Section("Alerts", _poll, _ownChanges));
         panel.Children.Add(Section("AI analysis", _relayKey,
@@ -189,7 +189,7 @@ public sealed class SettingsPage
         _email.Text = _s.JiraEmail;
         if (_host.Secrets.Get(SecretNames.Jira) != null) _token.PlaceholderText = StoredSecret;
         _projects.Text = string.Join(", ", _s.ProjectKeys);
-        foreach (var m in _s.Team) AddTeamRow(m.AccountId, m.DisplayName, m.DisplayName, true);
+        foreach (var m in _s.Team) AddTeamRow(m.AccountId, m.DisplayName, m.DisplayName, true, m.Group);
         _statuses.Text = string.Join(", ", _s.InProgressStatuses);
         _staleDays.Value = _s.StaleDays;
         _poll.Value = _s.EffectivePollSeconds;
@@ -231,14 +231,25 @@ public sealed class SettingsPage
         FillModels([], null);
     }
 
-    private void AddTeamRow(string accountId, string jiraName, string displayName, bool isChecked)
+    private void AddTeamRow(string accountId, string jiraName, string displayName, bool isChecked, string? group = null)
     {
         var check = new CheckBox { IsChecked = isChecked, MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
         var name = new TextBox { Text = displayName, Width = 220 };
+        // Type a new group or pick one already used by someone else.
+        var groupBox = new ComboBox { IsEditable = true, PlaceholderText = "Group", Width = 160, Text = group ?? "" };
+        groupBox.DropDownOpened += (_, _) =>
+        {
+            var typed = groupBox.Text;
+            groupBox.Items.Clear();
+            foreach (var g in _team.Select(t => t.Group.Text?.Trim()).OfType<string>().Where(g => g.Length > 0)
+                         .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.CurrentCultureIgnoreCase))
+                groupBox.Items.Add(g);
+            groupBox.Text = typed;
+        };
         var jira = Text(jiraName == displayName ? "" : jiraName, "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
         jira.VerticalAlignment = VerticalAlignment.Center;
-        _teamRows.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { check, name, jira } });
-        _team.Add(new TeamRow(accountId, jiraName, check, name));
+        _teamRows.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { check, name, groupBox, jira } });
+        _team.Add(new TeamRow(accountId, jiraName, check, name, groupBox));
     }
 
     private string? EnteredToken() => string.IsNullOrEmpty(_token.Password) ? _host.Secrets.Get(SecretNames.Jira) : _token.Password;
@@ -447,7 +458,8 @@ public sealed class SettingsPage
         _s.JiraEmail = _email.Text.Trim();
         _s.ProjectKeys = projects.Select(p => p.ToUpperInvariant()).ToList();
         _s.Team = _team.Where(t => t.Check.IsChecked == true)
-            .Select(t => new TeamMember(t.AccountId, string.IsNullOrWhiteSpace(t.Name.Text) ? t.JiraName : t.Name.Text.Trim()))
+            .Select(t => new TeamMember(t.AccountId, string.IsNullOrWhiteSpace(t.Name.Text) ? t.JiraName : t.Name.Text.Trim(),
+                string.IsNullOrWhiteSpace(t.Group.Text) ? null : t.Group.Text.Trim()))
             .ToList();
         _s.InProgressStatuses = statuses;
         _s.StaleDays = double.IsNaN(_staleDays.Value) ? 3 : (int)_staleDays.Value;
@@ -484,6 +496,7 @@ public sealed class SettingsPage
         _s.FeedColumns = onDisk.FeedColumns;
         _s.BoardMineOnly = onDisk.BoardMineOnly;
         _s.BoardMember = onDisk.BoardMember;
+        _s.BoardGroup = onDisk.BoardGroup;
         _s.BoardStatus = onDisk.BoardStatus;
         _s.BoardType = onDisk.BoardType;
         _host.SettingsStore.Save(_s);
