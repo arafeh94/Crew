@@ -52,13 +52,54 @@ function New-Tile([int]$size, [System.Drawing.Color]$color) {
     return $bmp
 }
 
+# Brand icon: vivid diagonal gradient tile, a black inset square with a bold white "C" and three dots (the crew).
+function New-Brand([int]$size, [bool]$warning = $false) {
+    $bmp = New-Object System.Drawing.Bitmap $size, $size
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.SmoothingMode = 'AntiAlias'; $g.TextRenderingHint = 'AntiAliasGridFit'
+    $g.Clear([System.Drawing.Color]::Transparent)
+    $rect = New-Object System.Drawing.RectangleF 0, 0, $size, $size
+    $grad = New-Object System.Drawing.Drawing2D.LinearGradientBrush $rect, ([System.Drawing.Color]::Black), ([System.Drawing.Color]::White), 45.0
+    $blend = New-Object System.Drawing.Drawing2D.ColorBlend 3
+    $blend.Colors = if ($warning) {
+        @([System.Drawing.Color]::FromArgb(255, 255, 196, 0), [System.Drawing.Color]::FromArgb(255, 255, 122, 24), [System.Drawing.Color]::FromArgb(255, 230, 40, 60))
+    } else {
+        @([System.Drawing.Color]::FromArgb(255, 255, 61, 135), [System.Drawing.Color]::FromArgb(255, 255, 153, 28), [System.Drawing.Color]::FromArgb(255, 45, 125, 255))
+    }
+    $blend.Positions = @(0.0, 0.5, 1.0)
+    $grad.InterpolationColors = $blend
+    $radius = [Math]::Max(2, $size * 0.2)
+    $path = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $d = 2 * $radius; $m = $size - 1
+    $path.AddArc(0, 0, $d, $d, 180, 90); $path.AddArc($m - $d, 0, $d, $d, 270, 90)
+    $path.AddArc($m - $d, $m - $d, $d, $d, 0, 90); $path.AddArc(0, $m - $d, $d, $d, 90, 90); $path.CloseFigure()
+    $g.FillPath($grad, $path)
+
+    # Black inset square
+    $in = [Math]::Round($size * 0.17); $side = $size - 2 * $in
+    $g.FillRectangle([System.Drawing.Brushes]::Black, $in, $in, $side, $side)
+
+    # White "C" (top-left of the square) and three dots (bottom-left), scaled to the square
+    $fontPx = [Math]::Max(6, $side * 0.64)
+    $font = New-Object System.Drawing.Font 'Segoe UI Black', $fontPx, ([System.Drawing.FontStyle]::Bold), ([System.Drawing.GraphicsUnit]::Pixel)
+    $fmt = [System.Drawing.StringFormat]::GenericTypographic
+    $g.DrawString('C', $font, [System.Drawing.Brushes]::White, ($in + $side * 0.08), ($in - $side * 0.02), $fmt)
+    $dot = [Math]::Max(1.4, $side * 0.12)
+    $dy = $in + $side * 0.80
+    for ($i = 0; $i -lt 3; $i++) {
+        $g.FillEllipse([System.Drawing.Brushes]::White, ($in + $side * 0.12 + $i * $dot * 1.6), $dy - $dot / 2, $dot, $dot)
+    }
+    $g.Dispose()
+    return $bmp
+}
+
 function Save-Png($bmp, $name) { $bmp.Save((Join-Path $assets $name), [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose() }
 
 function Save-Ico([System.Drawing.Color]$color, $name) {
     # PNG-compressed multi-size .ico
     $sizes = 16, 24, 32, 48, 256
     $pngs = foreach ($s in $sizes) {
-        $b = New-Tile $s $color
+        $b = New-Brand $s ($color -eq $warn)
         $ms = New-Object System.IO.MemoryStream
         $b.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png); $b.Dispose()
         , $ms.ToArray()
@@ -80,15 +121,15 @@ function Save-Ico([System.Drawing.Color]$color, $name) {
 Save-Ico $accent 'crew.ico'
 Save-Ico $warn 'crew-warning.ico'
 
-Save-Png (New-Tile 44 $accent) 'Square44x44Logo.png'
+Save-Png (New-Brand 44) 'Square44x44Logo.png'
 # Taskbar / Start / tray pick the exact size they need from these:
 foreach ($t in 16, 20, 24, 30, 32, 36, 40, 44, 48, 60, 64, 72, 80, 96, 256) {
-    Save-Png (New-Tile $t $accent) "Square44x44Logo.targetsize-${t}_altform-unplated.png"
-    Save-Png (New-Tile $t $accent) "Square44x44Logo.targetsize-${t}.png"
+    Save-Png (New-Brand $t) "Square44x44Logo.targetsize-${t}_altform-unplated.png"
+    Save-Png (New-Brand $t) "Square44x44Logo.targetsize-${t}.png"
 }
-Save-Png (New-Tile 150 $accent) 'Square150x150Logo.png'
-Save-Png (New-Tile 50 $accent) 'StoreLogo.png'
-Save-Png (New-Tile 256 $accent) 'Widget\icon.png'
+Save-Png (New-Brand 150) 'Square150x150Logo.png'
+Save-Png (New-Brand 50) 'StoreLogo.png'
+Save-Png (New-Brand 256) 'Widget\icon.png'
 
 # Wide tile and splash: mark centred on accent.
 foreach ($spec in @(@('Wide310x150Logo.png', 310, 150), @('SplashScreen.png', 620, 300))) {
