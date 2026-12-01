@@ -48,6 +48,16 @@ public class InsightTests
     }
 
     [Fact]
+    public void Short_CutsAtSentence()
+    {
+        var longText = string.Join(" ", Enumerable.Repeat("This sentence is about twelve words long and keeps going on.", 8));
+        var s = InsightService.Short(longText);
+        Assert.True(s.Length <= InsightService.SummaryMax);
+        Assert.EndsWith(".", s);
+        Assert.Equal("Short one.", InsightService.Short("Short one."));
+    }
+
+    [Fact]
     public async Task Analyze_AiDown_Unavailable_NoActions()
     {
         var relay = new FakeRelay();

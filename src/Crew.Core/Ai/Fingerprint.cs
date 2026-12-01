@@ -51,7 +51,7 @@ public static class Fingerprint
     private static StringBuilder Common(CrewSettings s, DateTimeOffset now)
     {
         var sb = new StringBuilder();
-        sb.Append("v2|").Append(s.AiProvider).Append('/').Append(s.AiModel).Append('\n');
+        sb.Append("v3|").Append(s.AiProvider).Append('/').Append(s.AiModel).Append('\n');
         foreach (var m in s.Team) sb.Append("m:").Append(m.AccountId).Append('=').Append(m.DisplayName).Append('\n');
         return sb;
     }

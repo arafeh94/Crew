@@ -116,7 +116,7 @@ public class InsightService(IJiraClient jira, IRelay relay, IModelHealth? health
             if (actions.Count == MaxActions) break;
         }
         var health = Healths.Contains(raw.Health?.ToLowerInvariant()) ? raw.Health!.ToLowerInvariant() : "at-risk";
-        return new IssueInsight(string.IsNullOrWhiteSpace(raw.Summary) ? null : raw.Summary.Trim(), health, actions, null, null);
+        return new IssueInsight(string.IsNullOrWhiteSpace(raw.Summary) ? null : Short(raw.Summary.Trim()), health, actions, null, null);
     }
 
     public static Transition? FindTransition(string? name, IReadOnlyList<Transition> transitions)
@@ -146,7 +146,8 @@ public class InsightService(IJiraClient jira, IRelay relay, IModelHealth? health
         sb.AppendLine($"Today is {now.ToLocalTime().ToString("dddd yyyy-MM-dd HH:mm", inv)}.");
         sb.AppendLine();
         sb.AppendLine("Return JSON matching the schema:");
-        sb.AppendLine("- summary: 2–4 plain sentences: what the issue is about, where it stands, and what is blocking or missing. No markdown.");
+        sb.AppendLine("- summary: AT MOST 2 short sentences, about 35 words in total: where it stands and what is blocking or missing.");
+        sb.AppendLine("  Do not restate the description, the title, dates or the history; the lead sees those already. No markdown.");
         sb.AppendLine("- health: critical (long stale, blocked, high priority with no progress, or unclear and stuck), at-risk (slowing down, unanswered questions, thin description), ok.");
         sb.AppendLine($"- actions: 0 to {MaxActions} actions, most useful first, chosen ONLY from these types:");
         sb.AppendLine("    comment    = post a comment on the issue. Put the full text in \"comment\": short, friendly, specific; start with @ and the first name of the person who should answer.");
@@ -188,6 +189,16 @@ public class InsightService(IJiraClient jira, IRelay relay, IModelHealth? health
         sb.AppendLine("TEAM (people you may mention or assign):");
         foreach (var m in s.Team) sb.AppendLine($"- {m.DisplayName}");
         return sb.ToString();
+    }
+
+    public const int SummaryMax = 260;
+
+    /// <summary>Keeps the summary short even if the model rambles: whole sentences up to ~260 characters.</summary>
+    public static string Short(string s)
+    {
+        if (s.Length <= SummaryMax) return s;
+        var cut = s.LastIndexOfAny(['.', '!', '?'], SummaryMax);
+        return cut > 60 ? s[..(cut + 1)] : s[..SummaryMax].TrimEnd() + "…";
     }
 
     private static string Or(string s, string fallback) => string.IsNullOrWhiteSpace(s) ? fallback : s;
