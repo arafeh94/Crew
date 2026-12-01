@@ -1,5 +1,7 @@
 # Crew
 
+> **Installing?** Follow [INSTALL.md](INSTALL.md) (step by step, for people) or give an AI agent [AGENTS.md](AGENTS.md).
+
 Windows 11 tray app and Widgets board card that watches the team on Jira: who has what In Progress, a toast for every change, AI action cards (what to follow up on, with a ready comment), and a one-line "new issue" box (`@bug @sam "what's broken"`) that drafts the issue with AI and creates it in Jira.
 
 - Design: [docs/superpowers/specs/2026-11-30-crew-design.md](docs/superpowers/specs/2026-11-30-crew-design.md)
