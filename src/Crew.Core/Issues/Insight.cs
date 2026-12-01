@@ -29,6 +29,10 @@ public static class SupportedActions
 /// <summary>A validated, ready-to-run action. Exactly the fields its Type needs are set.</summary>
 public record SuggestedAction(string Type, string Label, string Reason, string? Comment, Transition? Transition, TeamMember? Assignee);
 
+/// <summary>The longer "More detail" write-up for one issue.</summary>
+public record ExtendedInsight(string About, string State, string History, IReadOnlyList<string> OpenQuestions, IReadOnlyList<string> NextSteps,
+    string? DraftedBy = null, string? Unavailable = null, bool Cached = false, DateTimeOffset? At = null);
+
 public record IssueInsight(string? Summary, string Health, IReadOnlyList<SuggestedAction> Actions, string? DraftedBy, string? Unavailable,
     bool Cached = false, DateTimeOffset? At = null);
 
@@ -125,6 +129,64 @@ public class InsightService(IJiraClient jira, IRelay relay, IModelHealth? health
         name = name.Trim();
         return transitions.FirstOrDefault(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
             ?? transitions.FirstOrDefault(t => t.ToStatus.Equals(name, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public static readonly JsonElement ExtendedSchema = JsonDocument.Parse("""
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["about", "state", "history", "openQuestions", "nextSteps"],
+          "properties": {
+            "about": { "type": "string" },
+            "state": { "type": "string" },
+            "history": { "type": "string" },
+            "openQuestions": { "type": "array", "items": { "type": "string" }, "maxItems": 6 },
+            "nextSteps": { "type": "array", "items": { "type": "string" }, "maxItems": 5 }
+          }
+        }
+        """).RootElement.Clone();
+
+    private sealed record RawExtended(string? About, string? State, string? History, IReadOnlyList<string>? OpenQuestions, IReadOnlyList<string>? NextSteps);
+
+    /// <summary>The longer write-up: what it is, where it stands, history highlights, open questions, next steps.</summary>
+    public async Task<ExtendedInsight> ExplainAsync(IssueContext ctx, CrewSettings s, DateTimeOffset now, CancellationToken ct)
+    {
+        var (ok, error) = await RelayTargets.AskFirstAsync<RawExtended>(relay, ExtendedPrompt(ctx, s, now), ExtendedSchema, s,
+            (AskResult r, out RawExtended? v) =>
+            {
+                v = null;
+                try
+                {
+                    if (r.Json is { } j) v = j.Deserialize<RawExtended>(BriefService.Json);
+                    else if (!string.IsNullOrWhiteSpace(r.Answer)) v = JsonSerializer.Deserialize<RawExtended>(RelayTargets.StripFence(r.Answer), BriefService.Json);
+                }
+                catch (JsonException) { return false; }
+                return v is { About: not null };
+            }, ct, health);
+        if (ok is not { } hit) return new ExtendedInsight("", "", "", [], [], null, $"AI unavailable: {error}");
+        var x = hit.Parsed;
+        static IReadOnlyList<string> Clean(IReadOnlyList<string>? l) => (l ?? []).Select(t => t.Trim().TrimStart('-', '•', ' ')).Where(t => t.Length > 0).ToList();
+        return new ExtendedInsight(x.About?.Trim() ?? "", x.State?.Trim() ?? "", x.History?.Trim() ?? "", Clean(x.OpenQuestions), Clean(x.NextSteps),
+            $"{hit.Result.Provider}/{hit.Result.Model}");
+    }
+
+    public static string ExtendedPrompt(IssueContext ctx, CrewSettings s, DateTimeOffset now)
+    {
+        var full = Prompt(ctx, s, now);
+        var facts = full[full.IndexOf("ISSUE ", StringComparison.Ordinal)..];
+        var sb = new StringBuilder();
+        sb.AppendLine("You explain one Jira issue to a team lead who has a few minutes to understand it fully.");
+        sb.AppendLine($"Today is {now.ToLocalTime().ToString("dddd yyyy-MM-dd", CultureInfo.InvariantCulture)}.");
+        sb.AppendLine("Return JSON matching the schema, plain text (no markdown):");
+        sb.AppendLine("- about: 2–3 sentences on what the issue is for and what done looks like.");
+        sb.AppendLine("- state: 2–3 sentences on where it stands now: who has it, how long, what is finished and what is not.");
+        sb.AppendLine("- history: 2–4 sentences on the important moments (status moves, reassignments, decisions in comments).");
+        sb.AppendLine("- openQuestions: the questions still unanswered (from the description and comments); empty if none.");
+        sb.AppendLine("- nextSteps: 1–4 concrete next steps, each one short imperative sentence.");
+        sb.AppendLine("Use only the facts below. Never invent people, dates or decisions.");
+        sb.AppendLine();
+        sb.Append(facts);
+        return sb.ToString();
     }
 
     public static TeamMember? FindMember(string? name, IReadOnlyList<TeamMember> team)

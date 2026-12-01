@@ -52,7 +52,7 @@ public sealed class IssuePage
         var open = IconButton("\uE8A7", "Open in Jira");
         open.Click += async (_, _) => await Windows.System.Launcher.LaunchUriAsync(new Uri(_host.Settings.IssueUrl(_key)));
         var reanalyze = IconButton("\uE895", "Ask AI again");
-        reanalyze.Click += async (_, _) => await LoadAsync(analyze: true, force: true);
+        reanalyze.Click += async (_, _) => { _forceExtended = true; await LoadAsync(analyze: true, force: true); };
 
         var header = new Grid { Padding = new Thickness(24, 16, 24, 8), ColumnSpacing = 12 };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -143,6 +143,7 @@ public sealed class IssuePage
         }
         _ai.Children.Add(HealthPill(ins.Health));
         _ai.Children.Add(Text(ins.Summary ?? "No summary.", "BodyTextBlockStyle"));
+        _ai.Children.Add(MoreDetail());
         var when = ins.At is { } at ? at.ToLocalTime().ToString("ddd HH:mm") : "";
         _ai.Children.Add(Text(ins.Cached
             ? $"Saved answer from {when} ({ins.DraftedBy}): the issue hasn't changed since. Use ⇄ (top right) to ask again."
@@ -157,6 +158,79 @@ public sealed class IssuePage
             _suggested.Children.Add(ActionControls.Build(spec, _key, null, Done, null, primary: first));
             first = false;
         }
+    }
+
+    private bool _forceExtended;
+
+    /// <summary>"More detail": the longer AI write-up in sections, loaded on demand and cached.</summary>
+    private UIElement MoreDetail()
+    {
+        var holder = new StackPanel { Spacing = 10 };
+        var link = new HyperlinkButton { Padding = new Thickness(0) };
+        void SetLink(bool open) => link.Content = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            Children = { new FontIcon { Glyph = open ? "\uE70E" : "\uE70D", FontSize = 11 }, new TextBlock { Text = open ? "Less" : "More detail" } },
+        };
+        SetLink(false);
+        var body = new StackPanel { Spacing = 12, Visibility = Visibility.Collapsed };
+        var loaded = false;
+        link.Click += async (_, _) =>
+        {
+            var open = body.Visibility == Visibility.Collapsed;
+            body.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            SetLink(open);
+            if (!open || loaded || _ctx is null) return;
+            body.Children.Clear();
+            foreach (var n in new[] { 2, 2, 3 }) body.Children.Add(new StackPanel { Spacing = 6, Children = { Bone(90, 11), SkeletonLines(n) } });
+            try
+            {
+                var x = await _host.ExplainIssueAsync(_ctx, CancellationToken.None, _forceExtended);
+                _forceExtended = false;
+                RenderExtended(body, x);
+                loaded = x.Unavailable is null;
+            }
+            catch (Exception ex)
+            {
+                body.Children.Clear();
+                body.Children.Add(Text("More detail unavailable: " + ex.Message, "BodyTextBlockStyle", "SystemFillColorCautionBrush"));
+            }
+        };
+        holder.Children.Add(link);
+        holder.Children.Add(body);
+        return holder;
+    }
+
+    private static void RenderExtended(StackPanel body, ExtendedInsight x)
+    {
+        body.Children.Clear();
+        if (x.Unavailable is { } u)
+        {
+            body.Children.Add(Text(u, "BodyTextBlockStyle", "SystemFillColorCautionBrush"));
+            return;
+        }
+        static UIElement Label(string t) => new TextBlock { Text = t.ToUpperInvariant(), FontSize = 10.5, FontWeight = FontWeights.SemiBold, CharacterSpacing = 80, Foreground = Brush("TextFillColorTertiaryBrush") };
+        void Section(string title, string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return;
+            body.Children.Add(new StackPanel { Spacing = 3, Children = { Label(title), Text(text, "BodyTextBlockStyle") } });
+        }
+        void List(string title, IReadOnlyList<string> items)
+        {
+            if (items.Count == 0) return;
+            var p = new StackPanel { Spacing = 3 };
+            p.Children.Add(Label(title));
+            foreach (var i in items) p.Children.Add(Text("•  " + i, "BodyTextBlockStyle"));
+            body.Children.Add(p);
+        }
+        Section("About", x.About);
+        Section("Where it stands", x.State);
+        Section("History", x.History);
+        List("Open questions", x.OpenQuestions);
+        List("Next steps", x.NextSteps);
+        var when = x.At is { } at ? at.ToLocalTime().ToString("ddd HH:mm") : "";
+        body.Children.Add(Text(x.Cached ? $"Saved answer from {when} ({x.DraftedBy}); the issue hasn't changed since." : $"Written by {x.DraftedBy}", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"));
     }
 
     private static Border HealthPill(string health)

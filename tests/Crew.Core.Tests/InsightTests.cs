@@ -48,6 +48,21 @@ public class InsightTests
     }
 
     [Fact]
+    public async Task Explain_ReturnsSections_FromFacts()
+    {
+        var relay = new FakeRelay();
+        relay.Results.Enqueue(Answer("""
+            {"about":"Sync report copies.","state":"Sara has it, stalled.","history":"Started 28 days ago.","openQuestions":["- Which copies?"],"nextSteps":["Ask Sara for status"]}
+            """));
+        var x = await new InsightService(new FakeJira(), relay).ExplainAsync(Ctx(), Settings(), T0, CancellationToken.None);
+        Assert.Equal(("Sync report copies.", "Which copies?", "Ask Sara for status"), (x.About, x.OpenQuestions[0], x.NextSteps[0]));
+        var p = Assert.Single(relay.Requests).Prompt;
+        Assert.Contains("openQuestions", p);
+        Assert.Contains("ISSUE PROJ-836", p);
+        Assert.Contains("Fred: Any news on this?", p);
+    }
+
+    [Fact]
     public void Short_CutsAtSentence()
     {
         var longText = string.Join(" ", Enumerable.Repeat("This sentence is about twelve words long and keeps going on.", 8));

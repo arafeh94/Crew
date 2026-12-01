@@ -92,6 +92,26 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         return fresh;
     }
 
+    /// <summary>"More detail" for an issue; cached like the short summary (same fingerprint), unless forced.</summary>
+    public async Task<ExtendedInsight> ExplainIssueAsync(IssueContext ctx, CancellationToken ct, bool force = false)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var cacheKey = "insight-long:" + ctx.Issue.Key;
+        var fingerprint = Fingerprint.Issue(ctx, Settings, now);
+        if (!force && State.GetCached(cacheKey, fingerprint) is { } hit)
+        {
+            try
+            {
+                if (JsonSerializer.Deserialize<ExtendedInsight>(hit.Json, BriefService.Json) is { } saved)
+                    return saved with { Cached = true, At = hit.At };
+            }
+            catch (JsonException) { }
+        }
+        var fresh = await Task.Run(() => Insights.ExplainAsync(ctx, Settings, now, ct), ct) with { At = now };
+        if (fresh.Unavailable is null) State.SetCached(cacheKey, fingerprint, JsonSerializer.Serialize(fresh, BriefService.Json), now);
+        return fresh;
+    }
+
     public async Task<(IssueContext Context, IssueInsight Insight)> InsightAsync(string issueKey, CancellationToken ct, bool force = false)
     {
         var ctx = await LoadIssueAsync(issueKey, ct);
