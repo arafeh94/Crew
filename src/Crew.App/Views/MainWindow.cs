@@ -26,10 +26,10 @@ public sealed class MainWindow : Window
     private readonly Button _refresh = IconButton("\uE72C", "Refresh now");
     // Board view: Everyone, Assigned to me, or one team member (top right of the board).
     private const string ViewMine = "me";
+    private const string ViewUnassigned = "unassigned";
     private readonly PeoplePicker _view = new(180);
-    private bool _renderingView; // filling the view list must not count as the user picking
-    private readonly ComboBox _statusFilter = new() { MinWidth = 140 };
-    private readonly ComboBox _typeFilter = new() { MinWidth = 130 };
+    private readonly GridPicker _statusFilter = new(minWidth: 150);
+    private readonly GridPicker _typeFilter = new(minWidth: 140);
     private IReadOnlyList<Crew.Core.Jira.JiraIssue>? _found; // board search result (BoardFilter.NeedsSearch); null while loading
     private string? _foundJql; // the search _found answers
     private string? _foundError;
@@ -242,7 +242,7 @@ public sealed class MainWindow : Window
                 Header = TabTitle(key),
                 Tag = key,
                 IconSource = new SymbolIconSource { Symbol = Symbol.Document },
-                Content = Page(page.Root),
+                Content = Opening(Page(page.Root)),
             };
             var item = existing;
             page.TitleChanged += summary =>
@@ -252,6 +252,21 @@ public sealed class MainWindow : Window
             _tabs.TabItems.Add(existing);
         }
         if (select) _tabs.SelectedItem = existing;
+    }
+
+    /// <summary>A new tab's page slides up and fades in once, the first time it shows (not on every revisit).</summary>
+    private static UIElement Opening(UIElement page)
+    {
+        if (page is not FrameworkElement fe) return page;
+        fe.Transitions = [new Microsoft.UI.Xaml.Media.Animation.EntranceThemeTransition { FromVerticalOffset = 28, IsStaggeringEnabled = false }];
+        async void Done(object _, RoutedEventArgs __)
+        {
+            fe.Loaded -= Done;
+            await Task.Delay(1000); // let the animation finish, then drop it so switching back doesn't replay it
+            fe.Transitions = null;
+        }
+        fe.Loaded += Done;
+        return fe;
     }
 
     public void CloseForQuit()
@@ -270,11 +285,12 @@ public sealed class MainWindow : Window
     private void SetView(string view)
     {
         var mine = view == ViewMine;
+        var unassigned = view == ViewUnassigned;
         var group = view.StartsWith(GroupTag, StringComparison.Ordinal) ? view[GroupTag.Length..] : null;
-        var member = mine || group is not null || view == Everyone ? null : view;
+        var member = mine || unassigned || group is not null || view == Everyone ? null : view;
         var s = _host.Settings;
-        if (s.BoardMineOnly == mine && s.BoardMember == member && s.BoardGroup == group) return;
-        SaveBoardFilters(x => { x.BoardMineOnly = mine; x.BoardMember = member; x.BoardGroup = group; });
+        if (s.BoardMineOnly == mine && s.BoardUnassigned == unassigned && s.BoardMember == member && s.BoardGroup == group) return;
+        SaveBoardFilters(x => { x.BoardMineOnly = mine; x.BoardUnassigned = unassigned; x.BoardMember = member; x.BoardGroup = group; });
     }
 
     private const string GroupTag = PeoplePicker.GroupTag;
@@ -294,30 +310,21 @@ public sealed class MainWindow : Window
     {
         var s = _host.Settings;
         var current = s.BoardMineOnly ? ViewMine
+            : BoardFilter.Unassigned(s) ? ViewUnassigned
             : s.Team.Any(m => m.AccountId == s.BoardMember) ? s.BoardMember!
             : s.BoardGroup is { } g && TeamGroups.Members(s.Team, g).Count > 0 ? GroupTag + TeamGroups.Names(s.Team).First(n => n.Equals(g.Trim(), StringComparison.OrdinalIgnoreCase))
             : Everyone;
-        _renderingView = true;
-        _view.Set([(Everyone, "Everyone"), (ViewMine, "Assigned to me")], s.Team, current);
+        _view.Set([(Everyone, "Everyone"), (ViewMine, "Assigned to me"), (ViewUnassigned, "Unassigned")], s.Team, current);
 
-        _statusFilter.Items.Clear();
-        foreach (var (key, label) in BoardFilter.Statuses) _statusFilter.Items.Add(new ComboBoxItem { Content = label, Tag = key });
-        var status = BoardFilter.Status(s);
-        _statusFilter.SelectedItem = _statusFilter.Items.Cast<ComboBoxItem>().First(i => (string)i.Tag == status);
-        _renderingView = false;
+        _statusFilter.Set(BoardFilter.Statuses.Select(x => (x.Key, x.Label, Glyphs.BoardStatus(x.Key))).ToList(), BoardFilter.Status(s));
     }
 
     /// <summary>"All types" plus the types on the board (and the chosen one, so it stays selectable).</summary>
     private void RenderTypeFilter(IReadOnlyList<Crew.Core.Jira.JiraIssue> issues)
     {
         var chosen = _host.Settings.BoardType ?? "";
-        _renderingView = true;
-        _typeFilter.Items.Clear();
-        _typeFilter.Items.Add(new ComboBoxItem { Content = "All types", Tag = "" });
-        foreach (var t in BoardFilter.Types(issues, _host.Settings.BoardType))
-            _typeFilter.Items.Add(new ComboBoxItem { Content = t, Tag = t });
-        _typeFilter.SelectedItem = _typeFilter.Items.Cast<ComboBoxItem>().FirstOrDefault(i => ((string)i.Tag).Equals(chosen, StringComparison.OrdinalIgnoreCase)) ?? _typeFilter.Items[0];
-        _renderingView = false;
+        var types = BoardFilter.Types(issues, _host.Settings.BoardType).Select(t => (t, t, Glyphs.Type(t)));
+        _typeFilter.Set(types.Prepend(("", "All types", Glyphs.Type(""))).ToList(), chosen);
     }
 
     /// <summary>Runs the board's Jira search for the current filters and redraws when it answers.</summary>
@@ -348,20 +355,24 @@ public sealed class MainWindow : Window
     {
         var settings = IconButton("\uE713", "Settings");
         var bell = IconButton("\uEA8F", "Notifications");
+        var discord = IconButton("\uE7F6", "Join Discord meet");
+        discord.Click += async (_, _) =>
+        {
+            if (Uri.TryCreate(_host.Settings.DiscordChannels.FirstOrDefault()?.Url, UriKind.Absolute, out var url))
+                await OpenLinkAsync(url);
+        };
         bell.Click += (_, _) => OpenNotificationsTab();
         var bellHolder = new Grid { Children = { bell, _badge } };
         _host.NotificationsChanged += () => App.RunOnUi(UpdateBadge);
         UpdateBadge();
         settings.Click += (_, _) => App.ShowSettings();
         _view.Changed += SetView;
-        _statusFilter.SelectionChanged += (_, _) =>
+        _statusFilter.Changed += v =>
         {
-            if (!_renderingView && (_statusFilter.SelectedItem as ComboBoxItem)?.Tag is string v && v != BoardFilter.Status(_host.Settings))
-                SaveBoardFilters(x => x.BoardStatus = v);
+            if (v != BoardFilter.Status(_host.Settings)) SaveBoardFilters(x => x.BoardStatus = v);
         };
-        _typeFilter.SelectionChanged += (_, _) =>
+        _typeFilter.Changed += v =>
         {
-            if (_renderingView || (_typeFilter.SelectedItem as ComboBoxItem)?.Tag is not string v) return;
             var type = v.Length == 0 ? null : v;
             if (type != _host.Settings.BoardType) SaveBoardFilters(x => x.BoardType = type);
         };
@@ -383,7 +394,7 @@ public sealed class MainWindow : Window
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var title = Text("Crew", "TitleTextBlockStyle");
         var statusBox = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { _status } };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { bellHolder, _refresh, settings } };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { discord, bellHolder, _refresh, settings } };
         Grid.SetColumn(statusBox, 1);
         Grid.SetColumn(buttons, 2);
         header.Children.Add(title);
@@ -396,7 +407,7 @@ public sealed class MainWindow : Window
         var boardTitle = Text("Team", "SubtitleTextBlockStyle");
         boardTitle.VerticalAlignment = VerticalAlignment.Center;
         boardHeader.Children.Add(boardTitle);
-        var filters = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _typeFilter, _statusFilter, _view.Root } };
+        var filters = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _typeFilter.Root, _statusFilter.Root, _view.Root } };
         Grid.SetColumn(filters, 1);
         boardHeader.Children.Add(filters);
         var left = _boardScroll = new ScrollViewer
@@ -413,11 +424,15 @@ public sealed class MainWindow : Window
         Grid.SetColumn((FrameworkElement)_filter.Root, 1);
         feedHeader.Children.Add(_filter.Root);
 
-        var right = new ScrollViewer
-        {
-            Padding = new Thickness(12, 8, 24, 24),
-            Content = new StackPanel { Spacing = 16, Children = { _quick.Root, _actions.Root, feedHeader, _feed } },
-        };
+        var rightStack = new StackPanel { Spacing = 16, Children = { _quick.Root, _actions.Root, feedHeader, _feed } };
+        var rightScroll = new ScrollViewer { Padding = new Thickness(12, 8, 24, 24), Content = rightStack };
+        var right = new Grid();
+        right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        right.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        var jump = SectionTabs(rightScroll, rightStack, [("", "New issue", (FrameworkElement)_quick.Root), ("\uE9D5", "Actions", (FrameworkElement)_actions.Root), ("", "Activity", feedHeader)]);
+        Grid.SetRow(rightScroll, 1);
+        right.Children.Add(jump);
+        right.Children.Add(rightScroll);
 
         var body = new Grid();
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
@@ -433,6 +448,87 @@ public sealed class MainWindow : Window
         root.Children.Add(header);
         root.Children.Add(body);
         return root;
+    }
+
+    /// <summary>
+    /// A segmented control over a scrolling column: picking a segment scrolls to its section; scrolling moves the
+    /// highlight to the section at the top (the last one once the column is scrolled to the bottom).
+    /// </summary>
+    private static UIElement SectionTabs(ScrollViewer scroll, FrameworkElement content, IReadOnlyList<(string Glyph, string Label, FrameworkElement Section)> sections)
+    {
+        var row = new Grid { ColumnSpacing = 2 };
+        var segments = new List<(Border Box, FontIcon Icon, TextBlock Label)>();
+        var selected = 0;
+        var scrolling = false; // a click is scrolling: don't move the highlight on the way
+
+        void Paint()
+        {
+            for (var i = 0; i < segments.Count; i++)
+            {
+                var (box, icon, label) = segments[i];
+                var on = i == selected;
+                box.Background = on ? Brush("CardBackgroundFillColorDefaultBrush") : new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                box.BorderBrush = on ? Brush("CardStrokeColorDefaultBrush") : new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                var fg = Brush(on ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush");
+                icon.Foreground = fg;
+                label.Foreground = fg;
+            }
+        }
+
+        double Top(FrameworkElement e) => e.TransformToVisual(content).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+
+        for (var i = 0; i < sections.Count; i++)
+        {
+            var index = i;
+            var icon = new FontIcon { Glyph = sections[i].Glyph, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+            var label = new TextBlock { Text = sections[i].Label, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+            var box = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(8, 5, 8, 6),
+                Child = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, HorizontalAlignment = HorizontalAlignment.Center, Children = { icon, label } },
+            };
+            box.PointerEntered += (_, _) => { if (index != selected) { icon.Foreground = Brush("TextFillColorPrimaryBrush"); label.Foreground = icon.Foreground; } };
+            box.PointerExited += (_, _) => Paint();
+            box.Tapped += (_, _) =>
+            {
+                selected = index;
+                Paint();
+                if (!sections[index].Section.IsLoaded) return;
+                var target = Math.Clamp(Top(sections[index].Section) - 8, 0, scroll.ScrollableHeight);
+                if (Math.Abs(target - scroll.VerticalOffset) < 1) return; // already there: no ViewChanged would follow
+                scrolling = true;
+                scroll.ChangeView(null, target, null);
+            };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            Grid.SetColumn(box, i);
+            row.Children.Add(box);
+            segments.Add((box, icon, label));
+        }
+        Paint();
+
+        scroll.ViewChanged += (_, e) =>
+        {
+            if (e.IsIntermediate) return;
+            if (scrolling) { scrolling = false; return; }
+            var y = scroll.VerticalOffset;
+            selected = scroll.ScrollableHeight > 0 && y >= scroll.ScrollableHeight - 2 ? sections.Count - 1
+                : sections.Select((s, i) => (s, i)).LastOrDefault(x => x.s.Section.IsLoaded && Top(x.s.Section) - 24 <= y).i;
+            Paint();
+        };
+
+        // Same left/right inset as the cards in the column below.
+        return new Border
+        {
+            Margin = new Thickness(12, 8, 24, 0),
+            Padding = new Thickness(3),
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1),
+            BorderBrush = Brush("CardStrokeColorDefaultBrush"),
+            Background = Brush("CardBackgroundFillColorSecondaryBrush"),
+            Child = row,
+        };
     }
 
     private void Render()
@@ -597,7 +693,7 @@ public sealed class MainWindow : Window
         _taskViews.Clear();
         _flashLayers.Clear();
         var s = _host.Settings;
-        if (!s.BoardMineOnly && s.Team.Count == 0)
+        if (!s.BoardMineOnly && !BoardFilter.Unassigned(s) && s.Team.Count == 0)
         {
             RenderTypeFilter([]);
             _members.Children.Add(Card(Text("No team yet. Open Settings → Team → Load team from Jira.")));
@@ -619,9 +715,9 @@ public sealed class MainWindow : Window
         if (_foundError is not null && BoardFilter.NeedsSearch(s))
             _members.Children.Add(Text(_foundError, "CaptionTextBlockStyle", "SystemFillColorCriticalBrush"));
         var issues = BoardFilter.ByType(all, s.BoardType);
-        if (s.BoardMineOnly)
+        if (s.BoardMineOnly || BoardFilter.Unassigned(s))
         {
-            RenderMine(issues);
+            RenderList(s.BoardMineOnly ? "Assigned to me" : "Unassigned", issues);
             return;
         }
         var working = BoardFilter.Status(s) == BoardFilter.Working;
@@ -676,13 +772,14 @@ public sealed class MainWindow : Window
     }
 
     /// <summary>The "Assigned to me" board: one card of your issues that match the filters.</summary>
-    private void RenderMine(IReadOnlyList<Crew.Core.Jira.JiraIssue> issues)
+    /// <summary>One card listing the issues, for views that aren't per person ("Assigned to me", "Unassigned").</summary>
+    private void RenderList(string title, IReadOnlyList<Crew.Core.Jira.JiraIssue> issues)
     {
         var panel = new StackPanel { Spacing = 6 };
         var head = new Grid();
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.Children.Add(Text("Assigned to me", "BodyStrongTextBlockStyle"));
+        head.Children.Add(Text(title, "BodyStrongTextBlockStyle"));
         var count = Text(issues.Count.ToString(), "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
         count.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(count, 1);

@@ -13,7 +13,7 @@ namespace Crew.App.Views;
 /// come last under "No group". Typing filters by person or group name (a matching group shows all its members);
 /// Enter picks the first match. Tags: the fixed tags, <see cref="GroupTag"/> + name, or a member's account id.
 /// </summary>
-public sealed class PeoplePicker
+public sealed class PeoplePicker : IPicker
 {
     public const string GroupTag = "group:";
 
@@ -27,8 +27,12 @@ public sealed class PeoplePicker
     private IReadOnlyList<(string Tag, string Label)> _fixed = [];
     private IReadOnlyList<TeamMember> _team = [];
 
-    public PeoplePicker(double minWidth)
+    private readonly bool _pickGroups;
+
+    /// <param name="pickGroups">False for choosing one person (assigning): groups show as headings only.</param>
+    public PeoplePicker(double minWidth, bool pickGroups = true)
     {
+        _pickGroups = pickGroups;
         var content = new Grid { ColumnSpacing = 8 };
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -79,6 +83,11 @@ public sealed class PeoplePicker
 
     public UIElement Root => _button;
 
+    /// <summary>Shown while nothing is chosen. With it, <see cref="Set"/> leaves the picker empty instead of taking the first choice.</summary>
+    public string? Placeholder { get; init; }
+
+    public void Open() => _flyout.ShowAt(_button);
+
     /// <summary>The chosen tag.</summary>
     public string Selected { get; private set; } = "";
 
@@ -91,8 +100,8 @@ public sealed class PeoplePicker
         _fixed = fixedChoices;
         _team = team;
         var all = Entries("");
-        Selected = all.Any(e => e.Tag == selected) ? selected : fixedChoices.Count > 0 ? fixedChoices[0].Tag : "";
-        _label.Text = all.FirstOrDefault(e => e.Tag == Selected)?.Text ?? "";
+        Selected = all.Any(e => e.Tag == selected) ? selected : Placeholder is null && fixedChoices.Count > 0 ? fixedChoices[0].Tag : "";
+        ShowLabel();
     }
 
     private void Pick(string tag)
@@ -100,8 +109,15 @@ public sealed class PeoplePicker
         _flyout.Hide();
         if (tag == Selected) return;
         Selected = tag;
-        _label.Text = Entries("").FirstOrDefault(e => e.Tag == tag)?.Text ?? "";
+        ShowLabel();
         Changed?.Invoke(tag);
+    }
+
+    private void ShowLabel()
+    {
+        var text = Entries("").FirstOrDefault(e => e.Tag == Selected && e.Tag is not null)?.Text;
+        _label.Text = text ?? Placeholder ?? "";
+        _label.Foreground = Brush(text is null && Placeholder is not null ? "TextFillColorSecondaryBrush" : "TextFillColorPrimaryBrush");
     }
 
     private List<Entry> Entries(string query)
@@ -120,7 +136,7 @@ public sealed class PeoplePicker
             var members = TeamGroups.Members(_team, g);
             var shown = Hit(g) ? members : members.Where(m => Hit(m.DisplayName)).ToList();
             if (shown.Count == 0 && !Hit(g)) continue;
-            result.Add(new Entry(GroupTag + g, g, 1, members.Count));
+            result.Add(new Entry(_pickGroups ? GroupTag + g : null, g, 1, members.Count));
             result.AddRange(shown.Select(m => new Entry(m.AccountId, m.DisplayName, 2)));
         }
         var rest = _team.Where(m => string.IsNullOrWhiteSpace(m.Group) && Hit(m.DisplayName)).ToList();

@@ -27,14 +27,18 @@ public static class BoardFilter
 
     /// <summary>The saved status, or the default: all open for "Assigned to me" (as before), else "Working on".</summary>
     public static string Status(CrewSettings s) =>
-        Statuses.Any(x => x.Key == s.BoardStatus) ? s.BoardStatus! : s.BoardMineOnly ? Open : Working;
+        Statuses.Any(x => x.Key == s.BoardStatus) ? s.BoardStatus! : s.BoardMineOnly || Unassigned(s) ? Open : Working;
+
+    /// <summary>The "Unassigned" view ("Assigned to me" wins if both are set).</summary>
+    public static bool Unassigned(CrewSettings s) => s.BoardUnassigned && !s.BoardMineOnly;
 
     /// <summary>True when the board can't come from the poller's snapshot (which only holds the team's working issues).</summary>
-    public static bool NeedsSearch(CrewSettings s) => s.BoardMineOnly || Status(s) != Working;
+    public static bool NeedsSearch(CrewSettings s) => s.BoardMineOnly || Unassigned(s) || Status(s) != Working;
 
     public static string Jql(CrewSettings s)
     {
         var who = s.BoardMineOnly ? "assignee = currentUser()"
+            : Unassigned(s) ? "assignee is EMPTY"
             : s.BoardMember is { } m ? $"assignee = {Quote(m)}"
             : $"assignee in ({List(Shown(s).Select(t => t.AccountId))})";
         var status = Status(s) switch

@@ -70,6 +70,34 @@ public partial class CommentService(IJiraClient jira)
     public static object Body(string text, IReadOnlyList<TeamMember> team) =>
         Markup.ToAdf(text, word => Resolve(word, team));
 
+    /// <summary>
+    /// "@discord", "@lounge" (any <see cref="DiscordChannel"/> handle) become an invite to that channel, so the
+    /// comment notifies whoever is tagged and Jira keeps a record that a meeting was asked for.
+    /// </summary>
+    public static string ExpandDiscord(string text, IReadOnlyList<DiscordChannel> channels) =>
+        Word().Replace(text, m => channels.FirstOrDefault(c => c.Handle.Equals(m.Groups[1].Value, StringComparison.OrdinalIgnoreCase)) is { Url.Length: > 0 } ch
+            ? $"join the {ch.Name}: {ch.Url.Trim()}"
+            : m.Value);
+
+    /// <summary>The text without its channel @handles (for drafting an issue; the links are added separately).</summary>
+    public static string WithoutInvites(string text, IReadOnlyList<DiscordChannel> channels) =>
+        Regex.Replace(Word().Replace(text, m => channels.Any(c => c.Handle.Equals(m.Groups[1].Value, StringComparison.OrdinalIgnoreCase)) ? "" : m.Value), @"[ \t]{2,}", " ").Trim();
+
+    /// <summary>"Join the Discord meet: url", one line per channel.</summary>
+    public static string InviteLines(IReadOnlyList<DiscordChannel> channels) =>
+        string.Join("\n", channels.Select(c => $"Join the {c.Name}: {c.Url.Trim()}"));
+
+    /// <summary>The channels a comment invites to, once each, in the order written.</summary>
+    public static IReadOnlyList<DiscordChannel> Invited(string text, IReadOnlyList<DiscordChannel> channels) =>
+        Word().Matches(text)
+            .Select(m => channels.FirstOrDefault(c => c.Url.Length > 0 && c.Handle.Equals(m.Groups[1].Value, StringComparison.OrdinalIgnoreCase)))
+            .OfType<DiscordChannel>()
+            .Distinct()
+            .ToList();
+
+    [GeneratedRegex(@"(?<![\p{L}\p{N}@])@([\p{L}\p{N}]+)(?![\p{L}\p{N}_-])")]
+    private static partial Regex Word();
+
     /// <summary>Team members a comment would mention (for the confirm box).</summary>
     public static IReadOnlyList<TeamMember> Mentioned(string text, IReadOnlyList<TeamMember> team) =>
         Mention().Matches(text)

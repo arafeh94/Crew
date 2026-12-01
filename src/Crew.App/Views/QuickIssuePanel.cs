@@ -25,8 +25,8 @@ public sealed class QuickIssuePanel
     private readonly StackPanel _skeleton = new() { Spacing = 10, Visibility = Visibility.Collapsed };
     private readonly TextBlock _message = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
     private readonly StackPanel _preview = new() { Spacing = 10, Visibility = Visibility.Collapsed };
-    private readonly ComboBox _type = new() { Header = "Type", MinWidth = 120 };
-    private readonly ComboBox _assignee = new() { Header = "Assignee", MinWidth = 220 };
+    private readonly GridPicker _type = new(minWidth: 130);
+    private readonly PeoplePicker _assignee = new(220, pickGroups: false);
     private readonly TextBox _summary = new() { Header = "Title" };
     private readonly TextBox _description = new() { Header = "Description", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 110, MaxHeight = 260 };
     private readonly TextBlock _draftedBy = Text("", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
@@ -50,25 +50,27 @@ public sealed class QuickIssuePanel
         {
             if (e.Key != Windows.System.VirtualKey.Tab) return;
             if (TokenAtCaret() is not { Token: var token } || !token.StartsWith('@')) return;
-            var first = Handles.Suggest(token[1..], _host.Settings.Team).FirstOrDefault();
+            var first = Suggest(token[1..]).FirstOrDefault();
             if (first is null) return;
             _suggestions = [first];
             Insert(first.Label);
             e.Handled = true;
         };
 
-        foreach (var t in Handles.Types) _type.Items.Add(new ComboBoxItem { Content = Cap(t), Tag = t });
+        _type.Set(Handles.Types.Select(t => (t, Cap(t), Glyphs.Type(t))).ToList(), Handles.Types[0]);
 
         var cancel = CrewButton("\uE711", "Cancel", text: true);
         cancel.Click += (_, _) => Reset(keepText: true);
         _create.Click += async (_, _) => await CreateAsync();
 
-        var pickers = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { _type, _assignee } };
+        static UIElement Labeled(string label, UIElement picker) => new StackPanel { Spacing = 6, Children = { Text(label), picker } };
+        var pickers = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { Labeled("Type", _type.Root), Labeled("Assignee", _assignee.Root) } };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _create, cancel } };
         _preview.Children.Add(pickers);
         _preview.Children.Add(_summary);
         _preview.Children.Add(_description);
         _preview.Children.Add(_attached);
+        _preview.Children.Add(LinksUnder(_description));
         _description.PlaceholderText = "Paste or drop screenshots here to attach them.";
         // Screenshots, image files and image paths (ClipVault, Win+V) attach; other text is inserted at the caret.
         _description.Paste += async (_, e) =>
@@ -88,7 +90,7 @@ public sealed class QuickIssuePanel
         };
         _planRoot = _plan.Root;
         _preview.Children.Add(_planRoot);
-        _assignee.SelectionChanged += (_, _) => UpdatePlan();
+        _assignee.Changed += _ => UpdatePlan();
         _preview.Children.Add(_draftedBy);
         _preview.Children.Add(buttons);
 
@@ -167,7 +169,7 @@ public sealed class QuickIssuePanel
             sender.IsSuggestionListOpen = false;
             return;
         }
-        _suggestions = Handles.Suggest(token[1..], _host.Settings.Team).ToList();
+        _suggestions = Suggest(token[1..]);
         sender.ItemsSource = _suggestions.Select(s => s.Label).ToList();
         sender.IsSuggestionListOpen = _suggestions.Count > 0;
     }
@@ -227,8 +229,12 @@ public sealed class QuickIssuePanel
         Busy(true, "Drafting with AI…");
         try
         {
-            var (draft, error) = await _host.DraftIssueAsync(_box.Text, CancellationToken.None);
+            var channels = _host.Settings.DiscordChannels;
+            var invites = CommentService.Invited(_box.Text, channels);
+            var (draft, error) = await _host.DraftIssueAsync(CommentService.WithoutInvites(_box.Text, channels), CancellationToken.None);
             if (draft is null) { Error(error ?? "Couldn't read that."); return; }
+            if (invites.Count > 0)
+                draft = draft with { Description = (draft.Description.TrimEnd() + "\n\n" + CommentService.InviteLines(invites)).TrimStart() };
             ShowPreview(draft);
             _message.Text = "";
         }
@@ -236,17 +242,22 @@ public sealed class QuickIssuePanel
         finally { Busy(false); }
     }
 
+    /// <summary>Types, people, then the Discord channels (@discord adds the meet link to the description).</summary>
+    private List<MentionSuggestion> Suggest(string partial) =>
+        Handles.Suggest(partial, _host.Settings.Team)
+            .Concat(_host.Settings.DiscordChannels.Where(c => c.Handle.StartsWith(partial, StringComparison.OrdinalIgnoreCase))
+                .Select(c => new MentionSuggestion(c.Handle, $"@{c.Handle} · add the {c.Name} link", true)))
+            .ToList();
+
     private void ShowPreview(IssueDraft d)
     {
         _draft = d;
-        _type.SelectedItem = _type.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == d.Type) ?? _type.Items[0];
-        _assignee.Items.Clear();
-        _assignee.Items.Add(new ComboBoxItem { Content = "Unassigned", Tag = null });
-        foreach (var m in _host.Settings.Team) _assignee.Items.Add(new ComboBoxItem { Content = m.DisplayName, Tag = m });
-        // You ("@me"), when you aren't in the team list.
+        _type.Set(Handles.Types.Select(t => (t, Cap(t), Glyphs.Type(t))).ToList(), d.Type);
+        // Unassigned, you ("@me") when you aren't in the team list, then the team.
+        List<(string Tag, string Label)> fixedChoices = [("", "Unassigned")];
         if (_host.Settings.Me() is { } me && _host.Settings.Team.All(m => m.AccountId != me.AccountId))
-            _assignee.Items.Insert(1, new ComboBoxItem { Content = me.DisplayName + " (me)", Tag = me });
-        _assignee.SelectedItem = _assignee.Items.Cast<ComboBoxItem>().FirstOrDefault(i => i.Tag is TeamMember m && m.AccountId == d.Assignee?.AccountId) ?? _assignee.Items[0];
+            fixedChoices.Add((me.AccountId, me.DisplayName + " (me)"));
+        _assignee.Set(fixedChoices, _host.Settings.Team, d.Assignee?.AccountId ?? "");
         _summary.Text = d.Summary;
         _description.Text = d.Description;
         _draftedBy.Text = d.DraftedBy is null
@@ -259,15 +270,23 @@ public sealed class QuickIssuePanel
 
     /// <summary>Tier and due date apply when the issue is handed to someone.</summary>
     private void UpdatePlan() =>
-        _planRoot.Visibility = (_assignee.SelectedItem as ComboBoxItem)?.Tag is TeamMember ? Visibility.Visible : Visibility.Collapsed;
+        _planRoot.Visibility = ChosenAssignee() is not null ? Visibility.Visible : Visibility.Collapsed;
+
+    private TeamMember? ChosenAssignee()
+    {
+        var id = _assignee.Selected;
+        if (id.Length == 0) return null;
+        return _host.Settings.Team.FirstOrDefault(m => m.AccountId == id)
+            ?? (_host.Settings.Me() is { } me && me.AccountId == id ? me : null);
+    }
 
     private async Task CreateAsync()
     {
         if (_draft is null) return;
         var edited = _draft with
         {
-            Type = (string)((ComboBoxItem)_type.SelectedItem).Tag,
-            Assignee = (_assignee.SelectedItem as ComboBoxItem)?.Tag as TeamMember,
+            Type = _type.Selected,
+            Assignee = ChosenAssignee(),
             Summary = _summary.Text.Trim(),
             Description = _description.Text.Trim(),
         };

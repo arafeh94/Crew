@@ -226,6 +226,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
 
     public async Task<PostedComment> PostCommentAsync(string issueKey, string text, CancellationToken ct, IReadOnlyList<UploadFile>? images)
     {
+        text = Crew.Core.Issues.CommentService.ExpandDiscord(text, Settings.DiscordChannels);
         var posted = await Comments.PostAsync(issueKey, text, Settings.Team, ct, images);
         State.RecordAction(posted.IssueKey, "comment", text.Trim(), posted.Url, DateTimeOffset.UtcNow);
         ActionTaken?.Invoke();

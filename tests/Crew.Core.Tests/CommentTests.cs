@@ -54,3 +54,43 @@ public class CommentTests
         await Assert.ThrowsAsync<JiraException>(() => svc.PostAsync("not a key", "hi", Team, CancellationToken.None));
     }
 }
+
+public class DiscordInviteTests
+{
+    private static readonly List<DiscordChannel> Channels =
+    [
+        new("discord", "Discord meet", "https://discord.gg/meet"),
+        new("lounge", "Discord lounge", "https://discord.gg/lounge"),
+    ];
+
+    [Fact]
+    public void Expand_TurnsHandlesIntoInvites_LeavesOtherWordsAlone()
+    {
+        var text = CommentService.ExpandDiscord("@sam can we talk? @Discord. Later @lounge, not me@discord or @discordia", Channels);
+        Assert.Equal("@sam can we talk? join the Discord meet: https://discord.gg/meet. Later join the Discord lounge: https://discord.gg/lounge, not me@discord or @discordia", text);
+    }
+
+    [Fact]
+    public void Invited_ListsEachChannelOnce()
+    {
+        var invited = CommentService.Invited("@lounge then @discord and @lounge again", Channels);
+        Assert.Equal(new[] { "lounge", "discord" }, invited.Select(c => c.Handle));
+    }
+
+    [Fact]
+    public void Body_MakesInviteLinkClickable()
+    {
+        var text = CommentService.ExpandDiscord("@discord now", Channels);
+        var nodes = JsonDocument.Parse(JsonSerializer.Serialize(CommentService.Body(text, []))).RootElement.GetProperty("content")[0].GetProperty("content");
+        Assert.Equal("join the Discord meet: ", nodes[0].GetProperty("text").GetString());
+        Assert.Equal("https://discord.gg/meet", nodes[1].GetProperty("marks")[0].GetProperty("attrs").GetProperty("href").GetString());
+        Assert.Equal(" now", nodes[2].GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public void WithoutInvites_DropsChannelHandles_KeepsPeople()
+    {
+        Assert.Equal("@me go to now", CommentService.WithoutInvites("@me go to @discord now", Channels));
+        Assert.Equal("Join the Discord meet: https://discord.gg/meet", CommentService.InviteLines([Channels[0]]));
+    }
+}

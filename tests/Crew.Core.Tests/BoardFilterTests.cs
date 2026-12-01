@@ -75,6 +75,16 @@ public class BoardFilterTests
     }
 
     [Fact]
+    public void Unassigned_SearchesIssuesWithNoAssignee_AllOpenByDefault()
+    {
+        var u = S(s => s.BoardUnassigned = true);
+        Assert.True(BoardFilter.NeedsSearch(u));
+        Assert.Equal(BoardFilter.Open, BoardFilter.Status(u));
+        Assert.Contains("AND assignee is EMPTY AND statusCategory != Done ORDER BY", BoardFilter.Jql(u));
+        Assert.False(BoardFilter.Unassigned(S(s => { s.BoardUnassigned = true; s.BoardMineOnly = true; })));
+    }
+
+    [Fact]
     public void Types_AndByType()
     {
         var issues = new[] { I("P-1", "Bug"), I("P-2", "Task"), I("P-3", "bug"), I("P-4", null) };

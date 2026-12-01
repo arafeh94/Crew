@@ -34,6 +34,54 @@ internal static partial class WindowHelpers
         SetForegroundWindow(WindowNative.GetWindowHandle(w));
     }
 
+    /// <summary>
+    /// The web addresses typed in an editable box, listed under it as clickable links (a text box can't hold
+    /// links itself), the same way attached images are listed. Known Discord channels show by name. Updates as
+    /// the text changes; hidden when there are none.
+    /// </summary>
+    public static UIElement LinksUnder(TextBox box)
+    {
+        var list = new StackPanel { Spacing = 2, Visibility = Visibility.Collapsed };
+        var shown = "";
+        void Render()
+        {
+            var urls = Crew.Core.Jira.Markup.WebAddress.Matches(box.Text).Select(m => m.Value).Distinct().ToList();
+            var key = string.Join("\n", urls);
+            if (key == shown) return;
+            shown = key;
+            list.Children.Clear();
+            list.Visibility = urls.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            var channels = Crew.App.Services.AppHost.Instance.Settings.DiscordChannels;
+            foreach (var url in urls)
+            {
+                if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) continue;
+                var name = channels.FirstOrDefault(c => c.Url.Trim().Equals(url, StringComparison.OrdinalIgnoreCase))?.Name;
+                var link = new HyperlinkButton
+                {
+                    Padding = new Thickness(0),
+                    Content = new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        Spacing = 6,
+                        Children =
+                        {
+                            new FontIcon { Glyph = "", FontSize = 12 },
+                            new TextBlock { Text = name ?? url, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 420 },
+                        },
+                    },
+                };
+                link.Click += async (_, _) => await OpenLinkAsync(uri);
+                list.Children.Add(link);
+            }
+        }
+        box.TextChanged += (_, _) => Render();
+        box.Loaded += (_, _) => Render();
+        return list;
+    }
+
+    /// <summary>Opens a web address in the browser.</summary>
+    public static async Task OpenLinkAsync(Uri uri) => await Windows.System.Launcher.LaunchUriAsync(uri);
+
     public static Style? Style(string key) =>
         Application.Current.Resources.TryGetValue(key, out var s) ? s as Style : null;
 

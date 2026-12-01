@@ -121,12 +121,22 @@ public static class ActionControls
                         t.VerticalAlignment = VerticalAlignment.Center; // level with the middle of the name chips
                         return t;
                     }
-                    if (who.Count == 0) { chips.Children.Add(Label("No one tagged", "TextFillColorTertiaryBrush")); return; }
-                    chips.Children.Add(Label("Notifies", "TextFillColorSecondaryBrush"));
-                    foreach (var m in who) chips.Children.Add(Chip(m.DisplayName));
+                    var invites = CommentService.Invited(text.Text, host.Settings.DiscordChannels);
+                    if (who.Count == 0 && invites.Count == 0) { chips.Children.Add(Label("No one tagged", "TextFillColorTertiaryBrush")); return; }
+                    if (who.Count > 0)
+                    {
+                        chips.Children.Add(Label("Notifies", "TextFillColorSecondaryBrush"));
+                        foreach (var m in who) chips.Children.Add(Chip(m.DisplayName));
+                    }
+                    if (invites.Count > 0)
+                    {
+                        chips.Children.Add(Label("Invites to", "TextFillColorSecondaryBrush"));
+                        foreach (var c in invites) chips.Children.Add(Chip(c.Name));
+                    }
                 }
                 text.TextChanged += (_, _) => UpdateTags();
                 UpdateTags();
+                MentionPopup.Attach(text, () => host.Settings.Team, () => host.Settings.DiscordChannels);
                 // Attached images: listed under the box as clickable names (open in the image viewer) with an ×.
                 var images = new List<UploadFile>();
                 var attached = new StackPanel { Spacing = 2, Visibility = Visibility.Collapsed };
@@ -210,8 +220,9 @@ public static class ActionControls
                 });
                 body.Children.Add(text);
                 body.Children.Add(attached);
+                body.Children.Add(LinksUnder(text));
                 // AI: write a comment from the issue's context, or improve what's typed, and put it in the box.
-                aiButton = IconButton("", "Write with AI");
+                aiButton = IconButton("\uE945", "Write with AI");
                 aiButton.Click += async (_, _) =>
                 {
                     aiButton.IsEnabled = false;

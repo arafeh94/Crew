@@ -514,6 +514,7 @@ public sealed class SettingsPage
         var onDisk = _host.SettingsStore.Load();
         _s.FeedColumns = onDisk.FeedColumns;
         _s.BoardMineOnly = onDisk.BoardMineOnly;
+        _s.BoardUnassigned = onDisk.BoardUnassigned;
         _s.BoardMember = onDisk.BoardMember;
         _s.BoardGroup = onDisk.BoardGroup;
         _s.BoardStatus = onDisk.BoardStatus;

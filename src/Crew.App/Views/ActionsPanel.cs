@@ -14,7 +14,7 @@ public sealed class ActionsPanel
 {
     private readonly AppHost _host = AppHost.Instance;
     private readonly StackPanel _cards = new() { Spacing = 8 };
-    private readonly Button _generate = IconButton("\uE82F", "Suggest actions");
+    private readonly Button _generate = IconButton("\uE945", "Suggest actions");
 
     private readonly TextBlock _hint = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
 
@@ -304,9 +304,13 @@ public sealed class ActionsPanel
         }
         if (first) panel.Children.Add(Text("No action available for this card.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
 
+        // Footer: the issue link on the left; Dismiss (quiet, away from the main action) on the right.
+        panel.Children.Add(new Border { Height = 1, Background = Brush("CrewDivider"), Margin = new Thickness(0, 2, 0, 0) });
+        var footer = new Grid { ColumnSpacing = 12 };
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         if (c.IssueKey is { } key)
         {
-            panel.Children.Add(new Border { Height = 1, Background = Brush("CrewDivider"), Margin = new Thickness(0, 2, 0, 0) });
             var details = new HyperlinkButton
             {
                 Padding = new Thickness(0),
@@ -318,8 +322,20 @@ public sealed class ActionsPanel
                 },
             };
             details.Click += (_, _) => { flyout.Hide(); App.OpenIssue(key); };
-            panel.Children.Add(details);
+            details.VerticalAlignment = VerticalAlignment.Center;
+            footer.Children.Add(details);
         }
+        var target = Crew.Core.State.ActionTaken.TargetOf(c.IssueKey, c.Person);
+        if (_host.State.LastAction(target, DateTimeOffset.UtcNow.AddDays(-Crew.Core.State.ActionTaken.ShowForDays)) is null)
+        {
+            var dismiss = CrewButton("", "Dismiss", text: true);
+            dismiss.VerticalAlignment = VerticalAlignment.Center;
+            dismiss.Click += (_, _) => { flyout.Hide(); _host.MarkActionDone(target, "Dismissed"); };
+            Grid.SetColumn(dismiss, 1);
+            footer.Children.Add(dismiss);
+        }
+        if (footer.Children.Count > 0) panel.Children.Add(footer);
+        else panel.Children.RemoveAt(panel.Children.Count - 1); // no footer: drop its divider
         flyout.Content = panel;
         return flyout;
     }

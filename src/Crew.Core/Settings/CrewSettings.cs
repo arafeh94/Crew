@@ -17,9 +17,23 @@ public static class TeamGroups
 /// <summary>One column of the activity table: its id, width in pixels, and whether it is shown.</summary>
 public record FeedColumn(string Id, double Width, bool Visible);
 
+/// <summary>A Discord channel invite: "@handle" in a comment becomes "join the {Name}: {Url}".</summary>
+public record DiscordChannel(string Handle, string Name, string Url);
+
 public class CrewSettings
 {
     public string JiraBaseUrl { get; set; } = "https://example.atlassian.net";
+
+    /// <summary>
+    /// Discord channels a comment can invite to with @handle. The first is the meet channel, which the header's
+    /// Discord button opens. Direct channel links (discord.com/channels/server/channel), not invites, so people
+    /// already on the server land in the channel instead of an invite page.
+    /// </summary>
+    public List<DiscordChannel> DiscordChannels { get; set; } =
+    [
+        new("discord", "Discord meet", "https://discord.com/channels/1345127220816904304/1345127220816904308"),
+        new("lounge", "Discord lounge", "https://discord.com/channels/1345127220816904304/1345128556207804425"),
+    ];
     public string JiraEmail { get; set; } = "";
     public List<string> ProjectKeys { get; set; } = ["PROJ"];
     public List<TeamMember> Team { get; set; } = [];
@@ -79,6 +93,9 @@ public class CrewSettings
 
     /// <summary>Board view "Assigned to me": only the open issues assigned to the signed-in user.</summary>
     public bool BoardMineOnly { get; set; }
+
+    /// <summary>Board view "Unassigned": the project's issues with no assignee. Ignored while <see cref="BoardMineOnly"/>.</summary>
+    public bool BoardUnassigned { get; set; }
 
     /// <summary>Board view for one team member (account id). Null = everyone. Ignored while <see cref="BoardMineOnly"/>.</summary>
     public string? BoardMember { get; set; }

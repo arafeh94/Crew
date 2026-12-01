@@ -158,13 +158,34 @@ public static partial class Markup
             {
                 if (mention is { } m)
                     yield return new { type = "mention", attrs = new { id = m.AccountId, text = "@" + m.DisplayName, accessLevel = "" } };
-                else if (part.Kind == InlineKind.Bold)
-                    yield return new { type = "text", text = text!, marks = new[] { new { type = "strong" } } };
                 else
-                    yield return new { type = "text", text = text! };
+                    foreach (var node in AdfText(text!, part.Kind == InlineKind.Bold)) yield return node;
             }
         }
     }
+
+    /// <summary>Text nodes; web addresses get a link mark so they're clickable in Jira (ADF doesn't link bare URLs).</summary>
+    private static IEnumerable<object> AdfText(string text, bool bold)
+    {
+        object Node(string t, string? href)
+        {
+            var marks = new List<object>();
+            if (bold) marks.Add(new { type = "strong" });
+            if (href is not null) marks.Add(new { type = "link", attrs = new { href } });
+            return marks.Count == 0 ? new { type = "text", text = t } : new { type = "text", text = t, marks };
+        }
+        var last = 0;
+        foreach (Match u in Url().Matches(text))
+        {
+            if (u.Index > last) yield return Node(text[last..u.Index], null);
+            yield return Node(u.Value, u.Value);
+            last = u.Index + u.Length;
+        }
+        if (last < text.Length) yield return Node(text[last..], null);
+    }
+
+    /// <summary>Web addresses as Crew finds them in text (for making them clickable).</summary>
+    public static Regex WebAddress => Url();
 
     // ---------- Wiki markup (REST v2, used when images are attached) ----------
 

@@ -283,9 +283,8 @@ public sealed class IssuePage
 
         if (ctx.Transitions.Count > 0)
         {
-            var move = new ComboBox { PlaceholderText = $"Move from {i.Status} to…", MinWidth = 240 };
-            foreach (var t in ctx.Transitions)
-                move.Items.Add(new ComboBoxItem { Content = t.Name.Equals(t.ToStatus, StringComparison.OrdinalIgnoreCase) ? t.ToStatus : $"{t.Name} → {t.ToStatus}", Tag = t.Name });
+            var move = new GridPicker(minWidth: 240) { Placeholder = $"Move from {i.Status} to…" };
+            move.Set(ctx.Transitions.Select(t => (t.Name, t.Name.Equals(t.ToStatus, StringComparison.OrdinalIgnoreCase) ? t.ToStatus : $"{t.Name} → {t.ToStatus}", Glyphs.Status(t.ToStatus, t.ToCategory))).ToList(), "");
             _manual.Children.Add(Text("Status", "BodyStrongTextBlockStyle"));
             _manual.Children.Add(PickAndRun(move, "", "Move", async name =>
             {
@@ -294,9 +293,8 @@ public sealed class IssuePage
             }));
         }
 
-        var assign = new ComboBox { PlaceholderText = i.Assignee is null ? "Unassigned · assign to…" : $"{i.Assignee.DisplayName} · reassign to…", MinWidth = 240 };
-        foreach (var m in _host.Settings.Team.Where(m => m.AccountId != i.Assignee?.AccountId))
-            assign.Items.Add(new ComboBoxItem { Content = m.DisplayName, Tag = m.AccountId });
+        var assign = new PeoplePicker(240, pickGroups: false) { Placeholder = i.Assignee is null ? "Unassigned · assign to…" : $"{i.Assignee.DisplayName} · reassign to…" };
+        assign.Set([], _host.Settings.Team.Where(m => m.AccountId != i.Assignee?.AccountId).ToList(), "");
         _manual.Children.Add(Text("Assignee", "BodyStrongTextBlockStyle"));
         _manual.Children.Add(PickAndRun(assign, "", "Assign", async id =>
         {
@@ -312,16 +310,16 @@ public sealed class IssuePage
     /// A picker and a button that is always clickable: with nothing picked it opens the picker,
     /// otherwise it runs the action for the picked value. Errors show under the row.
     /// </summary>
-    private UIElement PickAndRun(ComboBox pick, string glyph, string label, Func<string, Task<string>> run)
+    private UIElement PickAndRun(IPicker pick, string glyph, string label, Func<string, Task<string>> run)
     {
         var button = CrewButton(glyph, label, primary: true);
         var error = Text("", "CaptionTextBlockStyle", "SystemFillColorCriticalBrush");
         error.Visibility = Visibility.Collapsed;
         button.Click += async (_, _) =>
         {
-            if ((pick.SelectedItem as ComboBoxItem)?.Tag is not string value)
+            if (pick.Selected is not { Length: > 0 } value)
             {
-                pick.IsDropDownOpen = true;
+                pick.Open();
                 return;
             }
             button.IsEnabled = false;
@@ -338,7 +336,7 @@ public sealed class IssuePage
                 button.Content = content;
             }
         };
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { pick, button } };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { pick.Root, button } };
         return new StackPanel { Spacing = 6, Children = { row, error } };
     }
 
@@ -392,7 +390,7 @@ public sealed class IssuePage
             var last = 0;
             foreach (System.Text.RegularExpressions.Match m in Crew.Core.Jira.Adf.ImageTokens.Matches(s))
             {
-                if (m.Index > last) into.Add(new Run { Text = s[last..m.Index], FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal });
+                if (m.Index > last) AddPlain(into, s[last..m.Index], bold);
                 last = m.Index + m.Length;
                 var name = m.Groups["name"].Value.Trim();
                 var file = name.Length > 0
@@ -414,7 +412,25 @@ public sealed class IssuePage
                 };
                 into.Add(link);
             }
-            if (last < s.Length) into.Add(new Run { Text = s[last..], FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal });
+            if (last < s.Length) AddPlain(into, s[last..], bold);
+        }
+
+        // Text with web addresses (e.g. a Discord invite) as clickable links.
+        void AddPlain(InlineCollection into, string s, bool bold)
+        {
+            var weight = bold ? FontWeights.SemiBold : FontWeights.Normal;
+            var last = 0;
+            foreach (System.Text.RegularExpressions.Match u in Markup.WebAddress.Matches(s))
+            {
+                if (u.Index > last) into.Add(new Run { Text = s[last..u.Index], FontWeight = weight });
+                last = u.Index + u.Length;
+                if (!Uri.TryCreate(u.Value, UriKind.Absolute, out var uri)) { into.Add(new Run { Text = u.Value, FontWeight = weight }); continue; }
+                var link = new Hyperlink { UnderlineStyle = UnderlineStyle.None };
+                link.Inlines.Add(new Run { Text = u.Value, FontWeight = weight });
+                link.Click += async (_, _) => await OpenLinkAsync(uri);
+                into.Add(link);
+            }
+            if (last < s.Length) into.Add(new Run { Text = s[last..], FontWeight = weight });
         }
 
         void AddLine(InlineCollection into, string line)
@@ -683,6 +699,7 @@ public sealed class IssuePage
             }
         };
         body.Children.Add(box);
+        body.Children.Add(LinksUnder(box));
         body.Children.Add(Text("**bold**, `code`, - lists, 1. lists and ```code blocks``` become Jira formatting. Headings and tables are saved as plain text.",
             "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"));
         body.Children.Add(error);
