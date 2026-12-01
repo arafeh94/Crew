@@ -231,7 +231,7 @@ public sealed class QuickIssuePanel
         {
             var channels = _host.Settings.DiscordChannels;
             var invites = CommentService.Invited(_box.Text, channels);
-            var (draft, error) = await _host.DraftIssueAsync(CommentService.WithoutInvites(_box.Text, channels), CancellationToken.None);
+            var (draft, error) = await _host.DraftIssueAsync(CommentService.ExpandBranches(CommentService.WithoutInvites(_box.Text, channels), _host.Settings.BaseBranches), CancellationToken.None);
             if (draft is null) { Error(error ?? "Couldn't read that."); return; }
             if (invites.Count > 0)
                 draft = draft with { Description = (draft.Description.TrimEnd() + "\n\n" + CommentService.InviteLines(invites)).TrimStart() };
@@ -242,11 +242,12 @@ public sealed class QuickIssuePanel
         finally { Busy(false); }
     }
 
-    /// <summary>Types, people, then the Discord channels (@discord adds the meet link to the description).</summary>
+    /// <summary>Types, people, the Discord channels (@discord adds the meet link to the description), then branches.</summary>
     private List<MentionSuggestion> Suggest(string partial) =>
         Handles.Suggest(partial, _host.Settings.Team)
             .Concat(_host.Settings.DiscordChannels.Where(c => c.Handle.StartsWith(partial, StringComparison.OrdinalIgnoreCase))
                 .Select(c => new MentionSuggestion(c.Handle, $"@{c.Handle} · add the {c.Name} link", true)))
+            .Concat(MentionPopup.BranchSuggestions(partial, _host.Settings.BaseBranches))
             .ToList();
 
     private void ShowPreview(IssueDraft d)

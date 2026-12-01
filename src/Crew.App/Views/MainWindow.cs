@@ -228,6 +228,36 @@ public sealed class MainWindow : Window
         _tabs.SelectedItem = _settingsTab;
     }
 
+    // The right column: New issue / Actions / Activity, or a task's details when a board row is clicked.
+    private readonly Grid _right = new();
+    private UIElement[] _rightNormal = [];
+    private (string Key, UIElement Root)? _panel;
+
+    /// <summary>
+    /// Shows the task in the right column instead of New issue / Actions / Activity: description, add comment,
+    /// comments, git and history. Its ✕ brings the column back; its open button opens the full tab.
+    /// </summary>
+    private void ShowTaskPanel(string issueKey)
+    {
+        var key = issueKey.ToUpperInvariant();
+        if (_panel is { } open && open.Key == key) return;
+        CloseTaskPanel();
+        var page = new IssuePage(key, CloseTaskPanel, panel: true, openTab: () => { CloseTaskPanel(); OpenIssueTab(key); });
+        var root = Opening(page.Root);
+        Grid.SetRowSpan((FrameworkElement)root, 2);
+        foreach (var e in _rightNormal) e.Visibility = Visibility.Collapsed;
+        _right.Children.Add(root);
+        _panel = (key, root);
+    }
+
+    private void CloseTaskPanel()
+    {
+        if (_panel is not { } open) return;
+        _right.Children.Remove(open.Root);
+        _panel = null;
+        foreach (var e in _rightNormal) e.Visibility = Visibility.Visible;
+    }
+
     /// <summary>Opens the issue in a tab, or switches to it if it is already open.</summary>
     /// <param name="select">False = open in the background (middle click); the AI analysis starts either way.</param>
     public void OpenIssueTab(string issueKey, bool select = true)
@@ -295,6 +325,133 @@ public sealed class MainWindow : Window
 
     private const string GroupTag = PeoplePicker.GroupTag;
 
+    private readonly TextBox _search = new()
+    {
+        PlaceholderText = "Search the board: key, words, status, type, priority, person",
+        Padding = new Thickness(36, 6, 130, 6), // room for the search icon, and for the "Enter · ask AI" hint left of the box's clear (×)
+    };
+    private DispatcherTimer? _searchDelay;
+
+    /// <summary>An AI search shown instead of the board: the question, the Jira search it became, and its result.</summary>
+    private sealed record AiSearch(string Question, string? Jql = null, string? Explanation = null,
+        IReadOnlyList<Crew.Core.Jira.JiraIssue>? Issues = null, string? Error = null, bool Busy = false);
+    private AiSearch? _aiSearch;
+    private int _aiSearchRun;
+
+    /// <summary>Asks the AI to turn the box's text into a Jira search and shows what it finds.</summary>
+    private async Task RunAiSearchAsync()
+    {
+        var question = _search.Text.Trim();
+        if (question.Length == 0) return;
+        var run = ++_aiSearchRun;
+        _aiSearch = new AiSearch(question, Busy: true);
+        RenderBoard();
+        AiSearch result;
+        try
+        {
+            var (jql, why, issues, error) = await _host.AiSearchAsync(question, CancellationToken.None);
+            result = new AiSearch(question, jql, why, issues, error);
+        }
+        catch (Exception ex) { result = new AiSearch(question, Error: ex.Message); }
+        if (run != _aiSearchRun || _aiSearch?.Question != question) return; // cleared or asked again meanwhile
+        _aiSearch = result;
+        RenderBoard();
+    }
+
+    /// <summary>The AI search's result: what it searched for, then the issues as one list (or why it failed).</summary>
+    private void RenderAiSearch(AiSearch ai)
+    {
+        var clear = CrewButton("", "Clear", text: true);
+        clear.Click += (_, _) => { _search.Text = ""; _aiSearch = null; RenderBoard(); };
+        var head = new Grid { ColumnSpacing = 12 };
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var about = new StackPanel { Spacing = 2 };
+        about.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Children = { new FontIcon { Glyph = "", FontSize = 14 }, Text(ai.Busy ? "Searching with AI…" : ai.Explanation is { Length: > 0 } e ? e : "AI search", "BodyStrongTextBlockStyle") },
+        });
+        if (ai.Jql is { } jql)
+        {
+            var q = Text(jql, "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
+            q.IsTextSelectionEnabled = true;
+            q.TextWrapping = TextWrapping.Wrap;
+            about.Children.Add(q);
+        }
+        Grid.SetColumn(clear, 1);
+        head.Children.Add(about);
+        head.Children.Add(clear);
+        _members.Children.Add(head);
+        if (ai.Busy) { _members.Children.Add(Card(SkeletonLines(4))); return; }
+        if (ai.Error is { } err)
+        {
+            var t = Text("AI search failed: " + err, "BodyTextBlockStyle", "SystemFillColorCriticalBrush");
+            t.TextWrapping = TextWrapping.Wrap;
+            _members.Children.Add(Card(t));
+            return;
+        }
+        RenderList(ai.Issues!.Count >= Crew.Core.Board.JqlWriter.MaxResults ? $"First {ai.Issues.Count} results" : "Results", ai.Issues);
+    }
+
+    /// <summary>The board's search box: filters the loaded issues as you type (every word must match). Esc clears it.</summary>
+    private UIElement BoardSearch()
+    {
+        var icon = new FontIcon
+        {
+            Glyph = "\uE721",
+            FontSize = 14,
+            Margin = new Thickness(12, 0, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = Brush("TextFillColorTertiaryBrush"),
+            IsHitTestVisible = false,
+        };
+        _search.TextChanged += (_, _) =>
+        {
+            // Redraw once typing pauses, not on every key.
+            _searchDelay ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+            _searchDelay.Stop();
+            _searchDelay.Tick -= OnSearchPause;
+            _searchDelay.Tick += OnSearchPause;
+            _searchDelay.Start();
+        };
+        _search.KeyDown += (_, e) =>
+        {
+            if (e.Key == Windows.System.VirtualKey.Escape && _search.Text.Length > 0) { _search.Text = ""; e.Handled = true; }
+            else if (e.Key == Windows.System.VirtualKey.Enter && _search.Text.Trim().Length > 0) { _ = RunAiSearchAsync(); e.Handled = true; }
+        };
+        // While typing: a quiet hint that Enter asks the AI (no button).
+        var hint = Text("Enter · ask AI", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
+        hint.HorizontalAlignment = HorizontalAlignment.Right;
+        hint.VerticalAlignment = VerticalAlignment.Center;
+        hint.Margin = new Thickness(0, 0, 40, 0); // left of the box's clear button
+        hint.IsHitTestVisible = false;
+        hint.Visibility = Visibility.Collapsed;
+        _search.TextChanged += (_, _) => hint.Visibility = _search.Text.Trim().Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        return new Grid { Children = { _search, icon, hint } };
+    }
+
+    private void OnSearchPause(object? sender, object e)
+    {
+        _searchDelay?.Stop();
+        // Typing again leaves an AI search: the box filters the board as usual.
+        if (_aiSearch is { } ai && ai.Question != _search.Text.Trim()) _aiSearch = null;
+        RenderBoard();
+    }
+
+    /// <summary>Resets the board filters to All types, In Progress, Everyone; shown only when they differ.</summary>
+    private readonly Button _defaults = CrewButton("\uE7A7", "Default", text: true);
+
+    private void ShowDefaults()
+    {
+        var s = _host.Settings;
+        var isDefault = s.BoardType is null && BoardFilter.Status(s) == BoardFilter.DefaultStatus
+            && !s.BoardMineOnly && !s.BoardUnassigned && s.BoardMember is null && s.BoardGroup is null;
+        _defaults.Visibility = isDefault ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     /// <summary>Applies a filter change to the live settings and the settings file, then redraws the board from the top.</summary>
     private void SaveBoardFilters(Action<CrewSettings> change)
     {
@@ -302,6 +459,7 @@ public sealed class MainWindow : Window
         var s = _host.SettingsStore.Load();
         change(s);
         _host.SettingsStore.Save(s);
+        ShowDefaults();
         RenderBoard();
         _boardScroll.ChangeView(null, 0, null, disableAnimation: true);
     }
@@ -316,7 +474,38 @@ public sealed class MainWindow : Window
             : Everyone;
         _view.Set([(Everyone, "Everyone"), (ViewMine, "Assigned to me"), (ViewUnassigned, "Unassigned")], s.Team, current);
 
-        _statusFilter.Set(BoardFilter.Statuses.Select(x => (x.Key, x.Label, Glyphs.BoardStatus(x.Key))).ToList(), BoardFilter.Status(s));
+        RenderStatusFilter();
+        ShowDefaults();
+    }
+
+    private IReadOnlyList<Crew.Core.Jira.JiraStatus>? _statusList;
+    private bool _statusLoading;
+
+    /// <summary>The projects' real statuses (exact names, workflow order); the chosen one alone until they load.</summary>
+    private void RenderStatusFilter()
+    {
+        var chosen = BoardFilter.Status(_host.Settings);
+        var list = (_statusList ?? []).ToList();
+        var isExact = chosen != BoardFilter.All && !chosen.StartsWith(BoardFilter.CustomTag, StringComparison.Ordinal);
+        if (isExact && !list.Any(x => x.Name.Equals(chosen, StringComparison.OrdinalIgnoreCase))) list.Insert(0, new Crew.Core.Jira.JiraStatus(chosen, null));
+        // All, then the projects' statuses in workflow order, then the custom filters from Settings → Jira.
+        var tiles = new List<(string, string, string)> { (BoardFilter.All, "All", "") };
+        tiles.AddRange(list.Select(x => (x.Name, x.Name, Glyphs.Status(x.Name, x.Category))));
+        tiles.AddRange(_host.Settings.CustomStatusFilters.Where(f => f.Statuses.Count > 0)
+            .Select(f => (BoardFilter.CustomTag + f.Name, f.Name, "")));
+        _statusFilter.Set(tiles, chosen);
+        if (_statusList is not null || _statusLoading || !_host.IsConfigured) return;
+        _statusLoading = true;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var loaded = await _host.StatusesAsync(CancellationToken.None);
+                App.RunOnUi(() => { _statusList = loaded; RenderStatusFilter(); });
+            }
+            catch (Exception) { /* offline: the chosen status stays; tried again on the next render */ }
+            finally { _statusLoading = false; }
+        });
     }
 
     /// <summary>"All types" plus the types on the board (and the chosen one, so it stays selectable).</summary>
@@ -366,6 +555,7 @@ public sealed class MainWindow : Window
         _host.NotificationsChanged += () => App.RunOnUi(UpdateBadge);
         UpdateBadge();
         settings.Click += (_, _) => App.ShowSettings();
+        _members.SizeChanged += (_, _) => LayoutGrid(force: false);
         _view.Changed += SetView;
         _statusFilter.Changed += v =>
         {
@@ -407,12 +597,25 @@ public sealed class MainWindow : Window
         var boardTitle = Text("Team", "SubtitleTextBlockStyle");
         boardTitle.VerticalAlignment = VerticalAlignment.Center;
         boardHeader.Children.Add(boardTitle);
-        var filters = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _typeFilter.Root, _statusFilter.Root, _view.Root } };
+        _defaults.Click += (_, _) =>
+        {
+            SaveBoardFilters(x =>
+            {
+                x.BoardType = null;
+                x.BoardStatus = null; // In Progress
+                x.BoardMineOnly = false;
+                x.BoardUnassigned = false;
+                x.BoardMember = null;
+                x.BoardGroup = null;
+            });
+            RenderViewFilter();
+        };
+        var filters = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _defaults, _typeFilter.Root, _statusFilter.Root, _view.Root } };
         Grid.SetColumn(filters, 1);
         boardHeader.Children.Add(filters);
         var left = _boardScroll = new ScrollViewer
         {
-            Content = new StackPanel { Spacing = 16, Children = { boardHeader, _members } },
+            Content = new StackPanel { Spacing = 16, Children = { boardHeader, BoardSearch(), _members } },
             Padding = new Thickness(24, 8, 12, 24),
         };
 
@@ -426,13 +629,14 @@ public sealed class MainWindow : Window
 
         var rightStack = new StackPanel { Spacing = 16, Children = { _quick.Root, _actions.Root, feedHeader, _feed } };
         var rightScroll = new ScrollViewer { Padding = new Thickness(12, 8, 24, 24), Content = rightStack };
-        var right = new Grid();
+        var right = _right;
         right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         right.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         var jump = SectionTabs(rightScroll, rightStack, [("", "New issue", (FrameworkElement)_quick.Root), ("\uE9D5", "Actions", (FrameworkElement)_actions.Root), ("", "Activity", feedHeader)]);
         Grid.SetRow(rightScroll, 1);
         right.Children.Add(jump);
         right.Children.Add(rightScroll);
+        _rightNormal = [jump, rightScroll];
 
         var body = new Grid();
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
@@ -692,6 +896,7 @@ public sealed class MainWindow : Window
         _members.Children.Clear();
         _taskViews.Clear();
         _flashLayers.Clear();
+        if (_aiSearch is { } aiSearch) { RenderAiSearch(aiSearch); CarryFlash(); return; }
         var s = _host.Settings;
         if (!s.BoardMineOnly && !BoardFilter.Unassigned(s) && s.Team.Count == 0)
         {
@@ -714,20 +919,24 @@ public sealed class MainWindow : Window
         }
         if (_foundError is not null && BoardFilter.NeedsSearch(s))
             _members.Children.Add(Text(_foundError, "CaptionTextBlockStyle", "SystemFillColorCriticalBrush"));
-        var issues = BoardFilter.ByType(all, s.BoardType);
+        var issues = BoardFilter.BySearch(BoardFilter.ByType(all, s.BoardType), _search.Text);
         if (s.BoardMineOnly || BoardFilter.Unassigned(s))
         {
             RenderList(s.BoardMineOnly ? "Assigned to me" : "Unassigned", issues);
             return;
         }
-        var working = BoardFilter.Status(s) == BoardFilter.Working;
+        var working = !BoardFilter.NeedsSearch(s); // the live snapshot of who is working
         var rows = BoardView.Build(issues, s, DateTimeOffset.UtcNow);
+        var cards = new List<(UIElement Card, int Weight)>();
         if (s.BoardMember is not null || s.BoardGroup is not null)
         {
             var shown = BoardFilter.Shown(s).Select(m => m.AccountId).ToHashSet();
             var only = rows.Where(r => shown.Contains(r.Member.AccountId)).ToList();
             if (only.Count > 0) rows = only;
         }
+        if (_search.Text.Trim().Length > 0) rows = rows.Where(r => r.Tasks.Count > 0).ToList(); // searching: only people with matches
+        if (_search.Text.Trim().Length > 0 && rows.Count == 0)
+            _members.Children.Add(Card(Text("No issues match the search", "BodyTextBlockStyle", "TextFillColorTertiaryBrush")));
         foreach (var row in rows)
         {
             var panel = new StackPanel { Spacing = 6 };
@@ -766,9 +975,61 @@ public sealed class MainWindow : Window
                 panel.Children.Add(picker);
             }
             foreach (var t in row.Tasks) panel.Children.Add(TaskView(t));
-            _members.Children.Add(Card(panel));
+            cards.Add((Card(panel), row.Tasks.Count + 2));
         }
+        AddMemberCards(cards);
         CarryFlash();
+    }
+
+    // Grid view: the member cards in masonry columns (each card goes to the shortest column).
+    private const double GridCardWidth = 440;
+    private readonly List<StackPanel> _gridColumns = [];
+    private List<(UIElement Card, int Weight)> _gridCards = [];
+    private Grid? _grid;
+
+    /// <summary>Adds the member cards as a list, or in columns when Settings → General → Board view is Grid.</summary>
+    private void AddMemberCards(List<(UIElement Card, int Weight)> cards)
+    {
+        foreach (var c in _gridColumns) c.Children.Clear();
+        _gridColumns.Clear();
+        _grid = null;
+        if (!string.Equals(_host.Settings.BoardLayout, "grid", StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (var (card, _) in cards) _members.Children.Add(card);
+            return;
+        }
+        _gridCards = cards;
+        _grid = new Grid { ColumnSpacing = 12 };
+        _members.Children.Add(_grid);
+        LayoutGrid(force: true);
+    }
+
+    /// <summary>Lays the cards out again when the number of columns that fit changes.</summary>
+    private void LayoutGrid(bool force)
+    {
+        if (_grid is null) return;
+        var width = _members.ActualWidth > 0 ? _members.ActualWidth : 1200;
+        var count = Math.Max(1, (int)((width + 12) / (GridCardWidth + 12)));
+        if (!force && count == _gridColumns.Count) return;
+        foreach (var c in _gridColumns) c.Children.Clear(); // cards can only have one parent
+        _gridColumns.Clear();
+        _grid.Children.Clear();
+        _grid.ColumnDefinitions.Clear();
+        var heights = new int[count];
+        for (var i = 0; i < count; i++)
+        {
+            _grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var column = new StackPanel { Spacing = 12 };
+            Grid.SetColumn(column, i);
+            _grid.Children.Add(column);
+            _gridColumns.Add(column);
+        }
+        foreach (var (card, weight) in _gridCards)
+        {
+            var shortest = Array.IndexOf(heights, heights.Min());
+            _gridColumns[shortest].Children.Add(card);
+            heights[shortest] += weight;
+        }
     }
 
     /// <summary>The "Assigned to me" board: one card of your issues that match the filters.</summary>
@@ -794,12 +1055,20 @@ public sealed class MainWindow : Window
 
     private UIElement TaskView(TaskRow t)
     {
-        var line1 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        // Priority, key, then the summary cut to the room left (rows are narrower in the grid view).
+        var line1 = new Grid { ColumnSpacing = 8 };
+        line1.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        line1.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        line1.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var (glyph, brush) = PriorityGlyph(t.Priority);
         if (glyph != null)
             line1.Children.Add(new FontIcon { Glyph = glyph, FontSize = 12, Foreground = Brush(brush), VerticalAlignment = VerticalAlignment.Center });
-        line1.Children.Add(new TextBlock { Text = t.Key, FontWeight = FontWeights.SemiBold });
-        line1.Children.Add(new TextBlock { Text = t.Summary, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 460 });
+        var keyText = new TextBlock { Text = t.Key, FontWeight = FontWeights.SemiBold };
+        Grid.SetColumn(keyText, 1);
+        line1.Children.Add(keyText);
+        var summaryText = new TextBlock { Text = t.Summary, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 700, HorizontalAlignment = HorizontalAlignment.Left };
+        Grid.SetColumn(summaryText, 2);
+        line1.Children.Add(summaryText);
 
         var meta = new List<string> { t.Status, BoardView.FormatDuration(t.InStatus) + " in status" };
         if (t.Type is { } type) meta.Insert(0, type);
@@ -819,11 +1088,11 @@ public sealed class MainWindow : Window
         {
             Padding = new Thickness(6, 4, 6, 4),
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Left,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Foreground = Brush("TextFillColorPrimaryBrush"),
             Content = new StackPanel { Spacing = 2, Children = { line1, line2 } },
         };
-        link.Click += (_, _) => OpenIssueTab(t.Key);
+        link.Click += (_, _) => ShowTaskPanel(t.Key);
         // Middle click: open in a background tab (the AI starts working on it right away).
         link.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>
         {
@@ -840,10 +1109,46 @@ public sealed class MainWindow : Window
             IsHitTestVisible = false,
         };
         VisualOf(layer).Opacity = 0; // shown only by Flash, on the compositor
-        var row = new Grid { Children = { layer, link } };
+        var forward = IconButton("", "Move to the next status");
+        forward.VerticalAlignment = VerticalAlignment.Center;
+        forward.Click += async (_, _) => await ForwardAsync(t, forward);
+        Grid.SetColumn(forward, 1);
+        Grid.SetColumnSpan(layer, 2);
+        var row = new Grid { Children = { layer, link, forward } };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _taskViews[t.Key] = row;
         _flashLayers[t.Key] = layer;
         return row;
+    }
+
+    /// <summary>
+    /// The row's ">>": the statuses the task can move forward to, as status tiles with the next one first.
+    /// Picking one moves it in Jira (the board refreshes). Nothing moves without that second click.
+    /// </summary>
+    private async Task ForwardAsync(TaskRow t, Button anchor)
+    {
+        void Say(string message) => new Flyout { Content = Text(message, "BodyTextBlockStyle") }.ShowAt(anchor);
+        anchor.IsEnabled = false;
+        IReadOnlyList<Crew.Core.Jira.Transition> forward;
+        try
+        {
+            forward = Crew.Core.Issues.Workflow.Forward(t.Status, await _host.Jira.TransitionsAsync(t.Key, CancellationToken.None));
+        }
+        catch (Exception ex) { anchor.IsEnabled = true; Say("Couldn't read the next statuses: " + ex.Message); return; }
+        anchor.IsEnabled = true;
+        if (forward.Count == 0) { Say($"{t.Key} has no status after {t.Status}."); return; }
+
+        var pick = new GridPicker(0) { Header = $"Move {t.Key} from {t.Status} to", Command = true };
+        pick.Set(forward.Select(x => (x.Name, x.ToStatus, Glyphs.Status(x.ToStatus, x.ToCategory))).ToList(), forward[0].Name);
+        pick.Changed += async name =>
+        {
+            anchor.IsEnabled = false;
+            try { await _host.TransitionAsync(t.Key, name, CancellationToken.None); }
+            catch (Exception ex) { Say($"Couldn't move {t.Key}: {ex.Message}"); }
+            finally { anchor.IsEnabled = true; }
+        };
+        pick.OpenAt(anchor);
     }
 
     private static (string? Glyph, string Brush) PriorityGlyph(string? p) => p?.ToLowerInvariant() switch

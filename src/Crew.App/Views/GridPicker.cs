@@ -63,6 +63,15 @@ public sealed class GridPicker : IPicker
 
     public void Open() => _flyout.ShowAt(_button);
 
+    /// <summary>Opens the tiles from another element (a command picker: its own button isn't shown).</summary>
+    public void OpenAt(FrameworkElement anchor) => _flyout.ShowAt(anchor);
+
+    /// <summary>A heading above the tiles (e.g. "Move PROJ-1 to").</summary>
+    public string? Header { get; init; }
+
+    /// <summary>A menu of actions, not a setting: picking any tile raises <see cref="Changed"/>, the highlighted one too.</summary>
+    public bool Command { get; init; }
+
     /// <summary>The chosen tag.</summary>
     public string Selected { get; private set; } = "";
 
@@ -89,13 +98,19 @@ public sealed class GridPicker : IPicker
     private void Pick(string tag)
     {
         _flyout.Hide();
-        if (tag == Selected) return;
+        if (tag == Selected && !Command) return;
         Show(_choices.First(c => c.Tag == tag));
         Changed?.Invoke(tag);
     }
 
     private void Fill()
     {
+        if (Header is not null && _flyout.Content == _grid)
+        {
+            var title = Text(Header, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+            title.Margin = new Thickness(6, 2, 6, 4);
+            _flyout.Content = new StackPanel { Children = { title, _grid } };
+        }
         _grid.Items.Clear();
         // Each tile takes its size plus a 2px margin all round; fix the grid's size so rows wrap at _columns
         // and nothing is left below the last row.

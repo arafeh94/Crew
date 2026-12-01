@@ -89,6 +89,19 @@ public partial class JiraClient : IJiraClient
             .ToList();
     }
 
+    public async Task<IReadOnlyList<JiraStatus>> StatusesAsync(string projectKey, CancellationToken ct)
+    {
+        // One entry per issue type, each with its workflow's statuses.
+        using var doc = await GetAsync($"/rest/api/3/project/{Uri.EscapeDataString(projectKey)}/statuses", ct);
+        if (doc.RootElement.ValueKind != JsonValueKind.Array) return [];
+        return doc.RootElement.EnumerateArray()
+            .SelectMany(t => t.TryGetProperty("statuses", out var st) && st.ValueKind == JsonValueKind.Array ? st.EnumerateArray() : Enumerable.Empty<JsonElement>())
+            .Select(x => new JiraStatus(Str(x, "name") ?? "", x.TryGetProperty("statusCategory", out var c) ? Str(c, "key") : null))
+            .Where(x => x.Name.Length > 0)
+            .DistinctBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
     public async Task<CreatedIssue> CreateIssueAsync(NewIssue issue, CancellationToken ct)
     {
         var fields = new Dictionary<string, object>

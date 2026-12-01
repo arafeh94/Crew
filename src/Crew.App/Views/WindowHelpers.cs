@@ -209,12 +209,50 @@ internal static partial class WindowHelpers
     }
 
     /// <summary>MUI icon button: round, no fill until hovered (name is for screen readers).</summary>
-    public static Button IconButton(string glyph, string name)
+    public static Button IconButton(string glyph, string name) => IconButton(new FontIcon { Glyph = glyph, FontSize = 16 }, name);
+
+    /// <summary>A git branch (Octicons "git-branch", 16×16), like Jira's "Create branch".</summary>
+    public static IconElement BranchIcon() => new PathIcon
+    {
+        Data = (Microsoft.UI.Xaml.Media.Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Microsoft.UI.Xaml.Media.Geometry),
+            "M9.5 3.25a2.25 2.25 0 1 1 3 2.122V6A2.5 2.5 0 0 1 10 8.5H6a1 1 0 0 0-1 1v1.128a2.251 2.251 0 1 1-1.5 0V5.372a2.25 2.25 0 1 1 1.5 0v1.836A2.493 2.493 0 0 1 6 7h4a1 1 0 0 0 1-1v-.628A2.25 2.25 0 0 1 9.5 3.25Zm-6 0a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Zm8.25-.75a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5ZM4.25 12a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Z"),
+        Width = 16,
+        Height = 16,
+    };
+
+    /// <summary>Claude's spark: ten rays of two lengths from the centre, widening outwards (16×16).</summary>
+    public static IconElement ClaudeIcon()
+    {
+        var d = new System.Text.StringBuilder("F1 ");
+        static string P(double x, double y) => $"{x.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)},{y.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)}";
+        const int rays = 10;
+        for (var i = 0; i < rays; i++)
+        {
+            var a = (i * 360.0 / rays + (i % 2 == 0 ? 0 : 8) - 90) * Math.PI / 180;
+            var length = i % 2 == 0 ? 7.6 : 6.0;
+            double cx = Math.Cos(a), cy = Math.Sin(a), px = -cy, py = cx;
+            double baseR = 0, baseW = 0.35, tipW = 0.8; // rays meet in the middle and widen outwards
+            var b1 = (8 + cx * baseR + px * baseW, 8 + cy * baseR + py * baseW);
+            var b2 = (8 + cx * baseR - px * baseW, 8 + cy * baseR - py * baseW);
+            var t1 = (8 + cx * length + px * tipW, 8 + cy * length + py * tipW);
+            var t2 = (8 + cx * length - px * tipW, 8 + cy * length - py * tipW);
+            d.Append($"M{P(b1.Item1, b1.Item2)} L{P(t1.Item1, t1.Item2)} L{P(t2.Item1, t2.Item2)} L{P(b2.Item1, b2.Item2)} Z ");
+        }
+        return new PathIcon
+        {
+            Data = (Microsoft.UI.Xaml.Media.Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Microsoft.UI.Xaml.Media.Geometry), d.ToString()),
+            Width = 16,
+            Height = 16,
+        };
+    }
+
+    /// <summary>MUI icon button around any icon (e.g. <see cref="BranchIcon"/>).</summary>
+    public static Button IconButton(IconElement icon, string name)
     {
         var p = Crew.App.Services.Theme.Current;
         var b = new Button
         {
-            Content = new FontIcon { Glyph = glyph, FontSize = 16 },
+            Content = icon,
             Width = 38,
             Height = 38,
             Padding = new Thickness(0),

@@ -20,7 +20,9 @@ public class SettingsStore(string path)
         try
         {
             var s = JsonSerializer.Deserialize<CrewSettings>(File.ReadAllText(Path), Json);
-            return s ?? throw new JsonException("settings file is null");
+            if (s is null) throw new JsonException("settings file is null");
+            s.MigrateGitRepos();
+            return s;
         }
         catch (JsonException)
         {

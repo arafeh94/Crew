@@ -94,3 +94,22 @@ public class DiscordInviteTests
         Assert.Equal("Join the Discord meet: https://discord.gg/meet", CommentService.InviteLines([Channels[0]]));
     }
 }
+
+public class BranchTagTests
+{
+    private static readonly IReadOnlyList<string> Bases = ["app", "uat", "dev", "release-1"];
+
+    [Fact]
+    public void Branch_tags_become_code()
+    {
+        Assert.Equal("Merged into `dev`, then `uat`.", Crew.Core.Issues.CommentService.ExpandBranches("Merged into @dev, then @UAT.", Bases));
+        Assert.Equal("On `release-1` now", Crew.Core.Issues.CommentService.ExpandBranches("On @release-1 now", Bases));
+        Assert.Equal("ask @devon and a@dev.com", Crew.Core.Issues.CommentService.ExpandBranches("ask @devon and a@dev.com", Bases));
+    }
+
+    [Fact]
+    public void Tagged_branches_once_each_in_order()
+    {
+        Assert.Equal(new[] { "uat", "dev" }, Crew.Core.Issues.CommentService.TaggedBranches("@uat then @dev and @uat again @sara", Bases));
+    }
+}

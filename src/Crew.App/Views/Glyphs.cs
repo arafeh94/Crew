@@ -1,21 +1,8 @@
-using Crew.Core.Board;
-
 namespace Crew.App.Views;
 
 /// <summary>Icons shared by every status and issue-type choice, so the same thing always has the same icon.</summary>
 public static class Glyphs
 {
-    /// <summary>The board's status filters.</summary>
-    public static string BoardStatus(string status) => status switch
-    {
-        BoardFilter.Working => "",    // play
-        BoardFilter.ToDo => "",       // clock
-        BoardFilter.InProgress => "", // sync
-        BoardFilter.Open => "",       // list
-        BoardFilter.Done => "",       // completed
-        _ => "",
-    };
-
     /// <summary>A Jira status, by its category when known (new / indeterminate / done), else by its name.</summary>
     public static string Status(string name, string? category = null)
     {

@@ -98,6 +98,28 @@ public partial class CommentService(IJiraClient jira)
     [GeneratedRegex(@"(?<![\p{L}\p{N}@])@([\p{L}\p{N}]+)(?![\p{L}\p{N}_-])")]
     private static partial Regex Word();
 
+    /// <summary>
+    /// "@dev", "@uat" (any branch in <paramref name="branches"/>, Settings → Projects → Base branches) become the
+    /// branch name as code ("merged into `dev`"), so Jira shows a branch, not a person.
+    /// </summary>
+    public static string ExpandBranches(string text, IReadOnlyList<string> branches) =>
+        BranchWord().Replace(text, m => MatchBranch(m, branches) is { } b ? $"`{b}`" + m.Groups[1].Value[b.Length..] : m.Value);
+
+    /// <summary>The branches a text tags, once each, in the order written.</summary>
+    public static IReadOnlyList<string> TaggedBranches(string text, IReadOnlyList<string> branches) =>
+        BranchWord().Matches(text).Select(m => MatchBranch(m, branches)).OfType<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+    /// <summary>The branch an @word names (trailing punctuation such as "@dev." ignored), as the list spells it.</summary>
+    private static string? MatchBranch(Match m, IReadOnlyList<string> branches)
+    {
+        var word = m.Groups[1].Value.TrimEnd('.', '-', '/');
+        return branches.FirstOrDefault(b => b.Equals(word, StringComparison.OrdinalIgnoreCase));
+    }
+
+    [GeneratedRegex(@"(?<![\p{L}\p{N}@`])@([\p{L}\p{N}][\p{L}\p{N}._/-]*)")]
+    private static partial Regex BranchWord();
+
     /// <summary>Team members a comment would mention (for the confirm box).</summary>
     public static IReadOnlyList<TeamMember> Mentioned(string text, IReadOnlyList<TeamMember> team) =>
         Mention().Matches(text)

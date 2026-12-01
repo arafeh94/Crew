@@ -148,13 +148,17 @@ public static class RelayTargets
     public static async Task<((AskResult Result, T Parsed)? Ok, string? Error)> AskFirstAsync<T>(
         IRelay relay, string prompt, JsonElement? schema, CrewSettings s, Parser<T> parse, CancellationToken ct, IModelHealth? health = null) where T : class
     {
-        string? lastError = null;
+        // Why each model didn't answer, so the error names them all (not just the last one tried).
+        var reasons = new List<string>();
+        string? only = null; // the bare error, when just one model was in the running
+        static string Short(string s) => (s = s.ReplaceLineEndings(" ").Trim()).Length > 110 ? s[..110] + "…" : s;
         foreach (var (model, req) in For(prompt, schema, s))
         {
             var now = DateTimeOffset.UtcNow;
             if (health is not null && !health.IsAvailable(model, now, out var why))
             {
-                lastError ??= $"{model} is {why}";
+                reasons.Add($"{model} is {Short(why ?? "unavailable")}");
+                only = $"{model} is {why}";
                 continue;
             }
             var r = await relay.AskAsync(req, ct);
@@ -162,9 +166,15 @@ public static class RelayTargets
                 return ((r, parsed), null);
             if (r.Error is { } err) health?.ReportFailure(model, err, now);
             Attempt?.Invoke($"{model} failed after {(DateTimeOffset.UtcNow - now).TotalSeconds:0.0} s: {r.Error ?? "invalid answer"}");
-            lastError = r.Error ?? "the model did not return a valid answer";
+            only = r.Error ?? "the model did not return a valid answer";
+            reasons.Add($"{model}: {Short(r.Error is { } e ? Failures.Explain(e) : only)}");
         }
-        return (null, lastError ?? "no model available; check Settings → AI analysis");
+        return (null, reasons.Count switch
+        {
+            0 => "no model available; check Settings → AI analysis",
+            1 => only!,
+            _ => "no model answered. " + string.Join(" · ", reasons) + ". Check Settings → AI analysis.",
+        });
     }
     public static string StripFence(string s)
     {

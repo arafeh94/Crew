@@ -26,7 +26,7 @@ public sealed class NotificationsPage
 
         Root = new ScrollViewer
         {
-            Content = new StackPanel { Spacing = 16, Padding = new Thickness(24, 16, 24, 24), MaxWidth = 900, HorizontalAlignment = HorizontalAlignment.Left, Children = { header, _list } },
+            Content = new StackPanel { Spacing = 16, Padding = new Thickness(24, 16, 24, 24), HorizontalAlignment = HorizontalAlignment.Stretch, Children = { header, _list } },
         };
         _host.NotificationsChanged += () => App.RunOnUi(Render);
         Render();
@@ -52,12 +52,55 @@ public sealed class NotificationsPage
             top.Children.Add(new FontIcon { Glyph = "", FontSize = 14, Foreground = Brush("SystemFillColorCriticalBrush"), VerticalAlignment = VerticalAlignment.Center });
             top.Children.Add(new TextBlock { Text = n.Title, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
             body.Children.Add(top);
-            var detail = Text(n.Body, "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
-            detail.IsTextSelectionEnabled = true;
-            body.Children.Add(detail);
-            body.Children.Add(Text(BoardView.Ago(n.At, now), "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"));
+            // Collapsed: one readable line. Expanded: the full error as sent (often JSON), selectable.
+            var summary = Text(Summary(n.Body), "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
+            summary.MaxLines = 2;
+            summary.TextTrimming = TextTrimming.CharacterEllipsis;
+            body.Children.Add(summary);
+            var full = new TextBlock
+            {
+                Text = n.Body.Trim(),
+                FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono, Consolas"),
+                FontSize = 12.5,
+                TextWrapping = TextWrapping.Wrap,
+                IsTextSelectionEnabled = true,
+                Foreground = Brush("TextFillColorSecondaryBrush"),
+            };
+            var fullBox = new Border
+            {
+                Child = full,
+                Visibility = Visibility.Collapsed,
+                Background = Brush("CardBackgroundFillColorSecondaryBrush"),
+                BorderBrush = Brush("CardStrokeColorDefaultBrush"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(12, 10, 12, 10),
+                Margin = new Thickness(0, 4, 0, 0),
+            };
+            var chevron = new FontIcon { Glyph = "", FontSize = 11 };
+            var toggleLabel = new TextBlock { Text = "Show details" };
+            var toggle = new HyperlinkButton
+            {
+                Padding = new Thickness(0),
+                Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { toggleLabel, chevron } },
+            };
+            toggle.Click += (_, _) =>
+            {
+                var open = fullBox.Visibility == Visibility.Collapsed;
+                fullBox.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+                summary.Visibility = open ? Visibility.Collapsed : Visibility.Visible;
+                toggleLabel.Text = open ? "Hide details" : "Show details";
+                chevron.Glyph = open ? "" : "";
+            };
+            body.Children.Add(fullBox);
+            var foot = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+            var ago = Text(BoardView.Ago(n.At, now), "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
+            ago.VerticalAlignment = VerticalAlignment.Center;
+            foot.Children.Add(ago);
+            foot.Children.Add(toggle);
+            body.Children.Add(foot);
 
-            var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Top };
             if (n.Model is { } model && _host.State.GetModelState(model) is { Disabled: true })
             {
                 var enable = CrewButton("", "Re-enable", primary: true);
@@ -78,5 +121,23 @@ public sealed class NotificationsPage
             row.Children.Add(buttons);
             _list.Children.Add(Card(row));
         }
+    }
+
+    /// <summary>
+    /// One readable line: the explanation before "Reason:", plus the error's own "message" when the reason is JSON
+    /// (e.g. "It hit a limit; Crew uses the next model meanwhile. Free usage limit reached…").
+    /// </summary>
+    private static string Summary(string body)
+    {
+        var text = body.Trim();
+        var cut = text.IndexOf("Reason:", StringComparison.OrdinalIgnoreCase);
+        var lead = (cut >= 0 ? text[..cut] : text).Trim();
+        var m = System.Text.RegularExpressions.Regex.Match(text, "\"message\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+        string message;
+        try { message = m.Success ? System.Text.RegularExpressions.Regex.Unescape(m.Groups[1].Value) : ""; }
+        catch (ArgumentException) { message = m.Groups[1].Value; }
+        if (message.Length == 0 && cut >= 0) message = text[(cut + "Reason:".Length)..].Trim();
+        var line = (lead + " " + message).Trim();
+        return System.Text.RegularExpressions.Regex.Replace(line, @"\s+", " ");
     }
 }

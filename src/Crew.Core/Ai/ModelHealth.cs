@@ -79,8 +79,14 @@ public static partial class Failures
     [GeneratedRegex(@"rate.?limit|\b429\b|quota|usage limit|limit reached|too many requests|exhausted|insufficient credit|credits|billing|resets?\b|try again (in|after|later)|overloaded")]
     private static partial Regex Limit();
 
-    [GeneratedRegex(@"not found|\b404\b|unknown model|no such model|model .*(does not exist|unavailable|not available|not supported)|unsupported|invalid model|unauthori[sz]ed|\b401\b|\b403\b|forbidden|invalid api key|not configured|provider .*not found|no provider")]
+    [GeneratedRegex(@"not found|\b404\b|unknown model|no such model|model .*(does not exist|unavailable|not available|not supported)|unsupported|invalid model|unauthori[sz]ed|\b401\b|\b403\b|forbidden|invalid api key|not configured|provider .*not found|no provider|no_readonly_mode|read-?only mode")]
     private static partial Regex Broken();
+
+    /// <summary>The error in words a lead understands, where Relay's code alone says little.</summary>
+    public static string Explain(string error) =>
+        error.Contains("no_readonly_mode", StringComparison.OrdinalIgnoreCase)
+            ? $"this provider can't answer in read-only mode, which Crew always asks for ({error.Trim()})"
+            : error;
 
     [GeneratedRegex(@"(?:in|after|retry[- ]after:?|wait)\s*(?<n>\d+(?:\.\d+)?)\s*(?<u>ms|milliseconds?|s|sec(?:ond)?s?|m|min(?:ute)?s?|h|hours?|hrs?|d|days?)\b", RegexOptions.IgnoreCase)]
     private static partial Regex Wait();
@@ -103,6 +109,7 @@ public class ModelHealth(StateStore state, Action<string, string, string?>? noti
 
     public void ReportFailure(ModelRef m, string error, DateTimeOffset now)
     {
+        error = Failures.Explain(error);
         var reason = error.Length > 300 ? error[..300] + "…" : error;
         switch (Failures.Classify(error))
         {

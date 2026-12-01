@@ -122,7 +122,8 @@ public static class ActionControls
                         return t;
                     }
                     var invites = CommentService.Invited(text.Text, host.Settings.DiscordChannels);
-                    if (who.Count == 0 && invites.Count == 0) { chips.Children.Add(Label("No one tagged", "TextFillColorTertiaryBrush")); return; }
+                    var branches = CommentService.TaggedBranches(text.Text, host.Settings.BaseBranches);
+                    if (who.Count == 0 && invites.Count == 0 && branches.Count == 0) { chips.Children.Add(Label("No one tagged", "TextFillColorTertiaryBrush")); return; }
                     if (who.Count > 0)
                     {
                         chips.Children.Add(Label("Notifies", "TextFillColorSecondaryBrush"));
@@ -133,10 +134,15 @@ public static class ActionControls
                         chips.Children.Add(Label("Invites to", "TextFillColorSecondaryBrush"));
                         foreach (var c in invites) chips.Children.Add(Chip(c.Name));
                     }
+                    if (branches.Count > 0)
+                    {
+                        chips.Children.Add(Label(branches.Count == 1 ? "Branch" : "Branches", "TextFillColorSecondaryBrush"));
+                        foreach (var b in branches) chips.Children.Add(Chip(b));
+                    }
                 }
                 text.TextChanged += (_, _) => UpdateTags();
                 UpdateTags();
-                MentionPopup.Attach(text, () => host.Settings.Team, () => host.Settings.DiscordChannels);
+                MentionPopup.Attach(text, () => host.Settings.Team, () => host.Settings.DiscordChannels, () => host.Settings.BaseBranches);
                 // Attached images: listed under the box as clickable names (open in the image viewer) with an ×.
                 var images = new List<UploadFile>();
                 var attached = new StackPanel { Spacing = 2, Visibility = Visibility.Collapsed };
@@ -285,14 +291,29 @@ public static class ActionControls
                     HorizontalAlignment = HorizontalAlignment.Stretch,
                     IsEnabled = false,
                     QueryIcon = new SymbolIcon(Symbol.Find),
+                    UpdateTextOnSelect = false, // suggestions are rows (label + open button): the text is set from the label
                 };
                 var options = new List<(string Key, string Label)>();
                 string? chosen = null;
+                // A suggestion: the issue's label, with a button at the end that opens it in a Crew tab.
+                UIElement Row((string Key, string Label) o)
+                {
+                    var open = IconButton("\uE8A7", $"Open {o.Key} in a tab");
+                    open.Width = open.Height = 30;
+                    open.Click += (_, _) => { pick.IsSuggestionListOpen = false; App.OpenIssue(o.Key); };
+                    var label = new TextBlock { Text = o.Label, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+                    var row = new Grid { Tag = o.Key, ColumnSpacing = 8, Children = { label, open } };
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    Grid.SetColumn(open, 1);
+                    return row;
+                }
+                string? KeyOf(object? item) => (item as FrameworkElement)?.Tag as string;
                 void Show(string query)
                 {
                     var words = query.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                    var hits = options.Where(o => words.All(w => o.Label.Contains(w, StringComparison.OrdinalIgnoreCase))).Take(60).Select(o => o.Label).ToList();
-                    pick.ItemsSource = hits.Count > 0 ? hits : ["No issues match"];
+                    var hits = options.Where(o => words.All(w => o.Label.Contains(w, StringComparison.OrdinalIgnoreCase))).Take(60).Select(Row).ToList<object>();
+                    pick.ItemsSource = hits.Count > 0 ? hits : new List<object> { "No issues match" };
                     pick.IsSuggestionListOpen = true;
                 }
                 pick.Loaded += async (_, _) =>
@@ -317,12 +338,13 @@ public static class ActionControls
                 };
                 pick.SuggestionChosen += (_, e) =>
                 {
-                    var label = e.SelectedItem as string;
-                    chosen = options.FirstOrDefault(o => o.Label == label).Key;
+                    if (KeyOf(e.SelectedItem) is not { } key) return;
+                    chosen = key;
+                    pick.Text = options.First(o => o.Key == key).Label;
                 };
                 pick.QuerySubmitted += (_, e) =>
                 {
-                    var label = e.ChosenSuggestion as string;
+                    var label = KeyOf(e.ChosenSuggestion) is { } key ? options.First(o => o.Key == key).Label : null;
                     if (label is null)
                     {
                         var words = pick.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);

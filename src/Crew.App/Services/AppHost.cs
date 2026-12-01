@@ -89,7 +89,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
     /// <param name="fetch">Wait for the fetch; otherwise use what is local and fetch in the background for next time.</param>
     public async Task<IReadOnlyDictionary<string, Crew.Core.Git.GitFacts>?> GitFactsAsync(IEnumerable<string> issueKeys, CancellationToken ct, bool fetch = true)
     {
-        var repos = Settings.GitRepos.Where(r => !string.IsNullOrWhiteSpace(r)).ToList();
+        var repos = Settings.GitRepos();
         if (repos.Count == 0) return null;
         return await Task.Run(async () =>
         {
@@ -196,6 +196,21 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
 
     private (DateTimeOffset At, IReadOnlyList<JiraIssue> Issues)? _unassigned;
 
+    private IReadOnlyList<JiraStatus>? _statuses;
+    private string? _statusesFor;
+
+    /// <summary>The statuses the projects' workflows use, in workflow order (read once per set of projects).</summary>
+    public async Task<IReadOnlyList<JiraStatus>> StatusesAsync(CancellationToken ct)
+    {
+        var projects = string.Join(",", Settings.ProjectKeys);
+        if (_statuses is not null && _statusesFor == projects) return _statuses;
+        var all = new List<JiraStatus>();
+        foreach (var p in Settings.ProjectKeys) all.AddRange(await Jira.StatusesAsync(p, ct));
+        _statuses = Crew.Core.Board.BoardFilter.Ordered(all);
+        _statusesFor = projects;
+        return _statuses;
+    }
+
     /// <summary>Unassigned To Do issues, shared by every picker for 2 minutes (and dropped after an assignment).</summary>
     public async Task<IReadOnlyList<JiraIssue>> UnassignedAsync(CancellationToken ct)
     {
@@ -227,6 +242,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
     public async Task<PostedComment> PostCommentAsync(string issueKey, string text, CancellationToken ct, IReadOnlyList<UploadFile>? images)
     {
         text = Crew.Core.Issues.CommentService.ExpandDiscord(text, Settings.DiscordChannels);
+        text = Crew.Core.Issues.CommentService.ExpandBranches(text, Settings.BaseBranches);
         var posted = await Comments.PostAsync(issueKey, text, Settings.Team, ct, images);
         State.RecordAction(posted.IssueKey, "comment", text.Trim(), posted.Url, DateTimeOffset.UtcNow);
         ActionTaken?.Invoke();
@@ -245,6 +261,29 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
     {
         var issue = await Jira.GetIssueAsync(issueKey, ct);
         return await Task.Run(() => Crew.Core.Issues.DescriptionWriter.WriteAsync(Relay, issue, draft, Settings, ct, Health), ct);
+    }
+
+    /// <summary>Custom status filters from the lead's description, using only the projects' real statuses.</summary>
+    public async Task<(List<Crew.Core.Settings.StatusFilter>? Filters, string? Error)> WriteStatusFiltersAsync(string description, CancellationToken ct)
+    {
+        var statuses = await StatusesAsync(ct);
+        return await Task.Run(() => Crew.Core.Board.StatusFilterWriter.WriteAsync(Relay, description, statuses, Settings, ct, Health), ct);
+    }
+
+    /// <summary>The board's AI search: a question → a Jira search within the lead's projects → its issues (up to 100).</summary>
+    public async Task<(string? Jql, string? Explanation, IReadOnlyList<JiraIssue>? Issues, string? Error)> AiSearchAsync(string question, CancellationToken ct)
+    {
+        IReadOnlyList<JiraStatus> statuses;
+        try { statuses = await StatusesAsync(ct); }
+        catch (Exception) { statuses = []; } // the AI can still write a query without them
+        var (query, error) = await Task.Run(() => Crew.Core.Board.JqlWriter.WriteAsync(Relay, question, statuses, Settings, DateTimeOffset.Now, ct, Health), ct);
+        if (query is null) return (null, null, null, error);
+        try
+        {
+            var issues = await Jira.SearchAsync(query.Jql, ct, Crew.Core.Board.JqlWriter.MaxResults);
+            return (query.Jql, query.Explanation, issues, null);
+        }
+        catch (JiraException ex) { return (query.Jql, query.Explanation, null, "Jira didn't accept the AI's search: " + ex.Message); }
     }
 
     public void MarkActionDone(string target, string note)

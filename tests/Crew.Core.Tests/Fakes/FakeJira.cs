@@ -50,6 +50,11 @@ public class FakeJira : IJiraClient
     public Task<IReadOnlyList<IssueTypeInfo>> IssueTypesAsync(string projectKey, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<IssueTypeInfo>>(IssueTypes.ToList());
 
+    public List<JiraStatus> Statuses { get; } = [];
+
+    public Task<IReadOnlyList<JiraStatus>> StatusesAsync(string projectKey, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<JiraStatus>>(Statuses.ToList());
+
     public List<(string Key, string? AccountId)> Assigned { get; } = [];
     public Dictionary<string, IssueDetail> Details { get; } = [];
     public List<Transition> AvailableTransitions { get; } = [];

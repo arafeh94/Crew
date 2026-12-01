@@ -18,6 +18,9 @@ public record JiraIssue(
 
 public record IssueTypeInfo(string Id, string Name, bool Subtask);
 
+/// <summary>A workflow status a project uses; Category is Jira's "new", "indeterminate" or "done".</summary>
+public record JiraStatus(string Name, string? Category);
+
 /// <summary>A new Jira issue. Description is plain text; paragraphs split on blank lines.</summary>
 public record NewIssue(string ProjectKey, string IssueTypeId, string Summary, string Description, string? AssigneeAccountId);
 
@@ -38,6 +41,9 @@ public interface IJiraClient
     Task<IReadOnlyList<ChangeHistory>> ChangelogAsync(string issueKey, CancellationToken ct);
     Task<IReadOnlyList<JiraUser>> AssignableUsersAsync(string projectKey, CancellationToken ct);
     Task<IReadOnlyList<IssueTypeInfo>> IssueTypesAsync(string projectKey, CancellationToken ct);
+
+    /// <summary>Every status the project's workflows use, once each.</summary>
+    Task<IReadOnlyList<JiraStatus>> StatusesAsync(string projectKey, CancellationToken ct);
     Task<CreatedIssue> CreateIssueAsync(NewIssue issue, CancellationToken ct);
 
     /// <summary>Posts a comment whose body is an ADF document. Returns the comment's URL.</summary>

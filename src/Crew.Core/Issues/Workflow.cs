@@ -1,0 +1,49 @@
+using Crew.Core.Jira;
+
+namespace Crew.Core.Issues;
+
+/// <summary>
+/// Which way a status move goes. Stages by name (to do → in progress → review → QA/test → UAT/staging → ready →
+/// done), else by status category. "Forward" moves the task to a later stage; blocked/on hold isn't forward.
+/// </summary>
+public static class Workflow
+{
+    /// <summary>The moves Jira allows that go forward, the next stage first. Empty at the last stage.</summary>
+    public static IReadOnlyList<Transition> Forward(string currentStatus, IReadOnlyList<Transition> transitions)
+    {
+        var now = Stage(currentStatus, null);
+        return transitions
+            .Where(t => !t.ToStatus.Equals(currentStatus, StringComparison.OrdinalIgnoreCase) && !Paused(t.ToStatus))
+            .Select((t, order) => (t, order, stage: Stage(t.ToStatus, t.ToCategory)))
+            .Where(x => x.stage > now)
+            .OrderBy(x => x.stage).ThenBy(x => x.order)
+            .Select(x => x.t)
+            .DistinctBy(t => t.ToStatus, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    private static bool Paused(string status)
+    {
+        var s = status.ToLowerInvariant();
+        return s.Contains("block") || s.Contains("hold") || s.Contains("cancel") || s.Contains("won't") || s.Contains("reject");
+    }
+
+    /// <summary>How far along a status is (higher = later).</summary>
+    public static double Stage(string status, string? category)
+    {
+        var s = status.ToLowerInvariant();
+        if (s.Contains("done") || s.Contains("closed") || s.Contains("resolved") || s.Contains("complete") || s.Contains("released")) return 9;
+        if (s.Contains("ready") || s.Contains("deploy")) return 6;
+        if (s.Contains("uat") || s.Contains("staging") || s.Contains("acceptance")) return 5;
+        if (s.Contains("qa") || s.Contains("test") || s.Contains("verif")) return 4;
+        if (s.Contains("review")) return 3;
+        if (s.Contains("to do") || s.Contains("todo") || s.Contains("open") || s.Contains("backlog") || s.Contains("new") || s.Contains("selected")) return 0;
+        if (s.Contains("progress") || s.Contains("doing") || s.Contains("develop") || s.Contains("working")) return 2;
+        return category?.ToLowerInvariant() switch
+        {
+            "new" => 0.5,
+            "done" => 9,
+            _ => 3.5, // an in-progress status the names above don't cover
+        };
+    }
+}

@@ -99,18 +99,27 @@ public static class Images
     }
 
     /// <summary>Downloads a Jira attachment (once per run) and opens it.</summary>
-    public static async Task OpenAttachmentAsync(JiraAttachment a)
+    public static async Task OpenAttachmentAsync(JiraAttachment a) =>
+        await Windows.System.Launcher.LaunchFileAsync(await StorageFile.GetFileFromPathAsync(await DownloadAsync(a, CancellationToken.None)));
+
+    /// <summary>Downloads a Jira attachment to Crew's temp folder (once per run) and returns its path.</summary>
+    public static async Task<string> DownloadAsync(JiraAttachment a, CancellationToken ct)
     {
-        var dir = Path.Combine(TempRoot(), "jira-" + a.Id);
+        var dir = AttachmentFolder(a);
         var path = Path.Combine(dir, Path.GetFileName(a.FileName));
         if (!File.Exists(path))
         {
-            var data = await AppHost.Instance.Jira.DownloadAttachmentAsync(a.Id, CancellationToken.None);
+            var data = await AppHost.Instance.Jira.DownloadAttachmentAsync(a.Id, ct);
             Directory.CreateDirectory(dir);
-            await File.WriteAllBytesAsync(path, data);
+            await File.WriteAllBytesAsync(path, data, ct);
         }
-        await Windows.System.Launcher.LaunchFileAsync(await StorageFile.GetFileFromPathAsync(path));
+        return path;
     }
+
+    /// <summary>Where <see cref="DownloadAsync"/> puts attachments: one folder per attachment under this root.</summary>
+    public static string AttachmentsRoot => TempRoot();
+
+    private static string AttachmentFolder(JiraAttachment a) => Path.Combine(TempRoot(), "jira-" + a.Id);
 
     private static string TempRoot()
     {

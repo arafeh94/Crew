@@ -31,15 +31,53 @@ public sealed class IssuePage
 
     private readonly Action _back;
 
-    public IssuePage(string key, Action back)
+    private readonly bool _panel;
+    private readonly Action? _openTab;
+
+    /// <param name="panel">
+    /// The main window's side panel: a compact header and one column (description, add comment, comments, git,
+    /// history), without the AI summary or actions. <paramref name="back"/> closes it; <paramref name="openTab"/>
+    /// opens the full issue tab.
+    /// </param>
+    public IssuePage(string key, Action back, bool panel = false, Action? openTab = null)
     {
         _key = key.ToUpperInvariant();
         _back = back;
-        Root = Layout();
+        _panel = panel;
+        _openTab = openTab;
+        Root = panel ? PanelLayout() : Layout();
         // Skeleton for the facts until the issue is read.
         foreach (var lines in new[] { 5, 4, 3 })
             _facts.Children.Add(Card(new StackPanel { Spacing = 12, Children = { Bone(120, 20, 5), SkeletonLines(lines) } }));
-        _ = LoadAsync(analyze: true);
+        _ = LoadAsync(analyze: !panel);
+    }
+
+    /// <summary>The side panel: key with open-in-tab and close, title, status line, then the issue's facts.</summary>
+    private UIElement PanelLayout()
+    {
+        var open = IconButton("\uE8A7", "Open in a tab");
+        open.Click += (_, _) => _openTab?.Invoke();
+        var close = IconButton("\uE711", "Close");
+        close.Click += (_, _) => _back();
+        var keyRow = new Grid();
+        keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var keyText = Text(_key, "SubtitleTextBlockStyle");
+        keyText.VerticalAlignment = VerticalAlignment.Center;
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { open, close } };
+        Grid.SetColumn(buttons, 1);
+        keyRow.Children.Add(keyText);
+        keyRow.Children.Add(buttons);
+        _title.Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"];
+        var header = new StackPanel { Spacing = 4, Padding = new Thickness(12, 8, 24, 8), Children = { keyRow, _title, _meta, _hint } };
+        var scroll = new ScrollViewer { Padding = new Thickness(12, 4, 24, 24), Content = _facts };
+        var root = new Grid();
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        Grid.SetRow(scroll, 1);
+        root.Children.Add(header);
+        root.Children.Add(scroll);
+        return root;
     }
 
     public string Key => _key;
@@ -52,6 +90,10 @@ public sealed class IssuePage
     {
         var open = IconButton("\uE8A7", "Open in Jira");
         open.Click += async (_, _) => await Windows.System.Launcher.LaunchUriAsync(new Uri(_host.Settings.IssueUrl(_key)));
+        var claude = IconButton(ClaudeIcon(), "Open with Claude");
+        claude.Click += async (_, _) => await OpenWithClaudeAsync(claude);
+        var branch = IconButton(BranchIcon(), "Create git branch");
+        branch.Click += (_, _) => OpenBranchPicker(branch);
         var reanalyze = IconButton("\uE895", "Ask AI again");
         reanalyze.Click += async (_, _) => { _forceExtended = true; await LoadAsync(analyze: true, force: true); };
 
@@ -63,7 +105,7 @@ public sealed class IssuePage
         back.Click += (_, _) => _back();
         var keyRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { back, Text(_key, "TitleTextBlockStyle") } };
         var titles = new StackPanel { Spacing = 4, Children = { keyRow, _title, _meta, _hint } };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Top, Children = { reanalyze, open } };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Top, Children = { branch, claude, reanalyze, open } };
         Grid.SetColumn(buttons, 1);
         header.Children.Add(titles);
         header.Children.Add(buttons);
@@ -98,6 +140,281 @@ public sealed class IssuePage
         root.Children.Add(header);
         root.Children.Add(body);
         return root;
+    }
+
+    /// <summary>
+    /// Starts Claude Code on this task in a project folder (Settings → Projects): straight away with one folder,
+    /// from a menu with several, or after picking a folder (which is saved) with none.
+    /// </summary>
+    private async Task OpenWithClaudeAsync(Button anchor)
+    {
+        if (_ctx is null) { _hint.Text = "The issue is still loading. Try again in a moment."; return; }
+        var paths = _host.Settings.ProjectPaths.Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
+        if (paths.Count == 0)
+        {
+            if (await AddProjectAsync() is { } added) StartClaude(added);
+            return;
+        }
+        if (paths.Count == 1) { StartClaude(paths[0]); return; }
+        // A branch was created for this issue: Claude opens in that project.
+        if (Branch() is { } b && paths.Contains(b.Project, StringComparer.OrdinalIgnoreCase)) { StartClaude(b.Project); return; }
+
+        var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
+        menu.Items.Add(new MenuFlyoutItem { Text = "Open Claude in…", IsEnabled = false });
+        foreach (var path in paths)
+        {
+            var duplicate = paths.Count(p => FolderName(p).Equals(FolderName(path), StringComparison.OrdinalIgnoreCase)) > 1;
+            var item = new MenuFlyoutItem { Text = duplicate ? path : FolderName(path), Icon = new FontIcon { Glyph = "" } };
+            item.Click += (_, _) => StartClaude(path);
+            menu.Items.Add(item);
+        }
+        menu.Items.Add(new MenuFlyoutSeparator());
+        var add = new MenuFlyoutItem { Text = "Add project folder", Icon = new FontIcon { Glyph = "" } };
+        add.Click += async (_, _) => { if (await AddProjectAsync() is { } added) StartClaude(added); };
+        menu.Items.Add(add);
+        menu.ShowAt(anchor);
+    }
+
+    private static readonly Crew.Core.Git.GitBranches Branches = new(new Crew.Core.Git.ProcessGitRunner());
+
+    /// <summary>The work branch created from Crew for this issue, if any.</summary>
+    private IssueBranch? Branch() => _host.Settings.IssueBranches.TryGetValue(_key, out var b) ? b : null;
+
+    /// <summary>
+    /// "Create git branch": the project on the left, the base branch on the right (the Settings list, those on the
+    /// remote), the new branch's name under them, then OK. Creates it locally and on the remote, notes it on Jira,
+    /// and remembers it so "Open with Claude" opens in that project on that branch.
+    /// </summary>
+    private void OpenBranchPicker(Button anchor)
+    {
+        if (_ctx is null) { _hint.Text = "The issue is still loading. Try again in a moment."; return; }
+        var flyout = new Flyout
+        {
+            Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight,
+            // The default presenter caps the width (~456) and scrolls sideways: let the panel set its own width.
+            FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
+            {
+                Setters =
+                {
+                    new Setter(FrameworkElement.MaxWidthProperty, 640),
+                    new Setter(Control.PaddingProperty, new Thickness(20, 16, 20, 16)),
+                    new Setter(ScrollViewer.HorizontalScrollModeProperty, ScrollMode.Disabled),
+                    new Setter(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled),
+                },
+            },
+        };
+        var paths = _host.Settings.ProjectPaths.Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
+        if (paths.Count == 0)
+        {
+            var add = CrewButton("", "Add project");
+            add.Click += async (_, _) => { flyout.Hide(); if (await AddProjectAsync() is not null) OpenBranchPicker(anchor); };
+            flyout.Content = new StackPanel { Spacing = 12, MaxWidth = 320, Children = { Text("Add a project folder first: the branch is created in it.", "BodyTextBlockStyle"), add } };
+            flyout.ShowAt(anchor);
+            return;
+        }
+
+        var projects = new ListView { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 180 };
+        var bases = new ListView { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 180 };
+        var name = new TextBox { Header = "New branch", Text = Crew.Core.Git.GitBranches.Name(_key, _ctx.Issue.Summary, _ctx.Issue.Type) };
+        var status = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+        status.TextWrapping = TextWrapping.Wrap;
+        var ok = CrewButton("", "OK", primary: true);
+        ok.IsEnabled = false;
+        string? remote = null;
+        var loads = 0;
+
+        static ListViewItem Item(string text, string tag, string? note = null)
+        {
+            var row = new StackPanel { Spacing = 1, Children = { new TextBlock { Text = text } } };
+            if (note is not null) row.Children.Add(Text(note, "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"));
+            return new ListViewItem { Content = row, Tag = tag, Padding = new Thickness(12, 6, 12, 6), MinHeight = 0 };
+        }
+        void Refresh() => ok.IsEnabled = remote is not null && projects.SelectedItem is ListViewItem && bases.SelectedItem is ListViewItem && name.Text.Trim().Length > 0;
+
+        async Task LoadBasesAsync(string project)
+        {
+            var load = ++loads;
+            var previous = (bases.SelectedItem as ListViewItem)?.Tag as string ?? Branch()?.Base;
+            bases.Items.Clear();
+            remote = null;
+            // Skeleton rows, one per base branch, while the remote is fetched.
+            var widths = new[] { 46.0, 34, 58, 40, 52 };
+            for (var i = 0; i < Math.Max(1, _host.Settings.BaseBranches.Count); i++)
+                bases.Items.Add(new ListViewItem { IsEnabled = false, MinHeight = 0, Padding = new Thickness(12, 9, 12, 9), Content = Bone(widths[i % widths.Length], 14, 4) });
+            status.Text = "";
+            Refresh();
+            try
+            {
+                var (r, list) = await Task.Run(() => Branches.BasesAsync(project, _host.Settings.BaseBranches, CancellationToken.None));
+                if (load != loads) return; // another project was picked meanwhile
+                remote = r;
+                bases.Items.Clear();
+                foreach (var (b, exists) in list)
+                {
+                    var item = Item(b, b, exists ? null : $"not on {r ?? "the remote"}");
+                    item.IsEnabled = exists;
+                    bases.Items.Add(item);
+                }
+                var enabled = bases.Items.OfType<ListViewItem>().Where(i => i.IsEnabled).ToList();
+                bases.SelectedItem = enabled.FirstOrDefault(i => (string)i.Tag == previous) ?? enabled.FirstOrDefault();
+                status.Text = r is null ? "This project has no git remote."
+                    : enabled.Count == 0 ? $"None of these branches is on {r}. Change the list in Settings → Projects."
+                    : "";
+            }
+            catch (Exception ex)
+            {
+                if (load != loads) return;
+                bases.Items.Clear();
+                status.Text = "Not a git project: " + ex.Message;
+            }
+            Refresh();
+        }
+
+        foreach (var p in paths)
+        {
+            var duplicate = paths.Count(x => FolderName(x).Equals(FolderName(p), StringComparison.OrdinalIgnoreCase)) > 1;
+            projects.Items.Add(Item(FolderName(p), p, duplicate ? p : null));
+        }
+        projects.SelectionChanged += async (_, _) => { if ((projects.SelectedItem as ListViewItem)?.Tag is string p) await LoadBasesAsync(p); };
+        bases.SelectionChanged += (_, _) => Refresh();
+        name.TextChanged += (_, _) => Refresh();
+
+        ok.Click += async (_, _) =>
+        {
+            if ((projects.SelectedItem as ListViewItem)?.Tag is not string project || (bases.SelectedItem as ListViewItem)?.Tag is not string from || remote is null) return;
+            var branchName = name.Text.Trim();
+            ok.IsEnabled = projects.IsEnabled = bases.IsEnabled = name.IsEnabled = false;
+            status.Text = $"Creating {branchName} from {remote}/{from} and pushing it…";
+            try
+            {
+                await Task.Run(() => Branches.CreateAsync(project, remote, branchName, from, CancellationToken.None));
+            }
+            catch (Exception ex)
+            {
+                status.Text = "Couldn't create the branch: " + ex.Message;
+                projects.IsEnabled = bases.IsEnabled = name.IsEnabled = true;
+                Refresh();
+                return;
+            }
+            var created = new IssueBranch(project, branchName, from);
+            void Remember(CrewSettings s) => s.IssueBranches[_key] = created;
+            Remember(_host.Settings);
+            var onDisk = _host.SettingsStore.Load();
+            Remember(onDisk);
+            _host.SettingsStore.Save(onDisk);
+
+            string jira;
+            try
+            {
+                await _host.PostCommentAsync(_key, $"Branch created: {branchName} (from {from}, in {FolderName(project)}).", CancellationToken.None, null);
+                jira = "noted on Jira";
+            }
+            catch (Exception ex) { jira = "the Jira comment failed: " + ex.Message; }
+            flyout.Hide();
+            Done($"Branch {branchName} created from {from} in {FolderName(project)} and pushed; {jira}.");
+        };
+
+        Grid Panel(string title, UIElement list, int column)
+        {
+            var g = new Grid { RowSpacing = 6 };
+            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var box = new Border
+            {
+                Child = list,
+                BorderBrush = Brush("CardStrokeColorDefaultBrush"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(0, 2, 0, 2),
+                VerticalAlignment = VerticalAlignment.Top,
+            };
+            Grid.SetRow(box, 1);
+            g.Children.Add(Text(title, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"));
+            g.Children.Add(box);
+            Grid.SetColumn(g, column);
+            return g;
+        }
+        var panels = new Grid { ColumnSpacing = 12 };
+        panels.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        panels.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        panels.Children.Add(Panel("Project", projects, 0));
+        panels.Children.Add(Panel("From branch", bases, 1));
+
+        var footer = new Grid { ColumnSpacing = 12 };
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(ok, 1);
+        ok.VerticalAlignment = VerticalAlignment.Top;
+        footer.Children.Add(status);
+        footer.Children.Add(ok);
+
+        flyout.Content = new StackPanel
+        {
+            Width = 420,
+            Spacing = 14,
+            Children = { Text("Create git branch", "BodyStrongTextBlockStyle"), panels, name, footer },
+        };
+        flyout.Opened += (_, _) =>
+        {
+            var last = Branch()?.Project;
+            projects.SelectedItem = projects.Items.OfType<ListViewItem>().FirstOrDefault(i => string.Equals((string)i.Tag, last, StringComparison.OrdinalIgnoreCase))
+                ?? projects.Items[0];
+        };
+        flyout.ShowAt(anchor);
+    }
+
+    private static string FolderName(string path) =>
+        System.IO.Path.GetFileName(path.TrimEnd('\\', '/')) is { Length: > 0 } n ? n : path;
+
+    /// <summary>Picks a project folder and saves it to Settings → Projects. Null if cancelled.</summary>
+    private async Task<string?> AddProjectAsync()
+    {
+        var picker = new Windows.Storage.Pickers.FolderPicker { CommitButtonText = "Open Claude here" };
+        picker.FileTypeFilter.Add("*");
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, App.MainHwnd);
+        if (await picker.PickSingleFolderAsync() is not { } folder) return null;
+        void Add(CrewSettings s)
+        {
+            if (!s.ProjectPaths.Contains(folder.Path, StringComparer.OrdinalIgnoreCase)) s.ProjectPaths.Add(folder.Path);
+        }
+        Add(_host.Settings);
+        var onDisk = _host.SettingsStore.Load();
+        Add(onDisk);
+        _host.SettingsStore.Save(onDisk);
+        return folder.Path;
+    }
+
+    private async void StartClaude(string folder)
+    {
+        if (_ctx is null) return;
+        var issue = _ctx.Issue;
+        var local = await DownloadForClaudeAsync(issue);
+        var error = ClaudeLauncher.Open(_host.Settings.AgentProvider, _host.Settings.AgentRunner, folder, _key,
+            ClaudeTask.SystemPrompt(_key), ClaudeTask.Prompt(issue, _host.Settings.IssueUrl(_key), local,
+                Branch() is { } b && string.Equals(b.Project, folder, StringComparison.OrdinalIgnoreCase) ? b : null),
+            local.Count > 0 ? [Images.AttachmentsRoot] : null);
+        _hint.Text = error ?? $"✓ Claude opened on {_key} in {FolderName(folder)}" + (local.Count > 0 ? $" with {local.Count} attachment{(local.Count == 1 ? "" : "s")}." : ".");
+    }
+
+    /// <summary>
+    /// Downloads the issue's attachments (up to 20 MB each) so Claude can open them: file name → local path.
+    /// One that fails stays listed as "only in Jira".
+    /// </summary>
+    private async Task<Dictionary<string, string>> DownloadForClaudeAsync(IssueDetail issue)
+    {
+        var files = (issue.Attachments ?? []).Where(a => a.Size <= 20_000_000).DistinctBy(a => a.FileName).ToList();
+        var local = new Dictionary<string, string>();
+        if (files.Count == 0) return local;
+        _hint.Text = $"Getting {files.Count} attachment{(files.Count == 1 ? "" : "s")} for Claude…";
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var results = await Task.WhenAll(files.Select(async a =>
+        {
+            try { return (a.FileName, Path: await Images.DownloadAsync(a, timeout.Token)); }
+            catch (Exception) { return (a.FileName, Path: (string?)null); }
+        }));
+        foreach (var (name, path) in results)
+            if (path is not null) local[name] = path;
+        return local;
     }
 
     /// <param name="force">Ask the AI even if the issue is unchanged since the saved answer ("Ask AI again").</param>
@@ -742,6 +1059,64 @@ public sealed class IssuePage
         _facts.Children[at] = replacement;
     }
 
+    /// <summary>
+    /// Assignee and reporter, under the description. The assignee is the shared people picker: picking someone
+    /// (or Unassigned) reassigns the issue in Jira right away.
+    /// </summary>
+    private UIElement PeopleCard(IssueDetail i)
+    {
+        var team = _host.Settings.Team;
+        var fixedChoices = new List<(string Tag, string Label)> { ("", "Unassigned") };
+        if (i.Assignee is { } a && team.All(m => m.AccountId != a.AccountId)) fixedChoices.Add((a.AccountId, a.DisplayName)); // not on the team: still shown
+        var assign = new PeoplePicker(220, pickGroups: false);
+        assign.Set(fixedChoices, team, i.Assignee?.AccountId ?? "");
+        var error = Text("", "CaptionTextBlockStyle", "SystemFillColorCriticalBrush");
+        error.TextWrapping = TextWrapping.Wrap;
+        error.Visibility = Visibility.Collapsed;
+        assign.Changed += async id =>
+        {
+            error.Visibility = Visibility.Collapsed;
+            try
+            {
+                if (id.Length == 0)
+                {
+                    await _host.UnassignAsync(_key, CancellationToken.None);
+                    Done($"{_key} unassigned.");
+                }
+                else if (team.FirstOrDefault(m => m.AccountId == id) is { } member)
+                {
+                    await _host.AssignAsync(_key, member, CancellationToken.None);
+                    Done($"{_key} assigned to {member.DisplayName}.");
+                }
+            }
+            catch (Exception ex)
+            {
+                error.Text = "Couldn't change the assignee: " + ex.Message;
+                error.Visibility = Visibility.Visible;
+            }
+        };
+
+        var grid = new Grid { ColumnSpacing = 16, RowSpacing = 10 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        void Add(string label, UIElement value, int row)
+        {
+            var l = Text(label, "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
+            l.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetRow(l, row);
+            if (value is FrameworkElement fe) { fe.HorizontalAlignment = HorizontalAlignment.Left; fe.VerticalAlignment = VerticalAlignment.Center; }
+            Grid.SetRow((FrameworkElement)value, row);
+            Grid.SetColumn((FrameworkElement)value, 1);
+            grid.Children.Add(l);
+            grid.Children.Add(value);
+        }
+        Add("Assignee", assign.Root, 0);
+        Add("Reporter", Text(i.Reporter?.DisplayName ?? "Unknown", "BodyTextBlockStyle"), 1);
+        return Card(new StackPanel { Spacing = 8, Children = { grid, error } });
+    }
+
     private void RenderFacts(IssueContext ctx)
     {
         var i = ctx.Issue;
@@ -759,7 +1134,18 @@ public sealed class IssuePage
         _facts.Children.Clear();
         var unnamed = UnnamedImages(i);
         _facts.Children.Add(DescriptionCard(i, unnamed.TryGetValue(i.Description, out var d0) ? d0 : []));
-        if (ctx.Git is { } git) _facts.Children.Add(Card(GitView(git)));
+        _facts.Children.Add(PeopleCard(i));
+        if (_panel)
+            _facts.Children.Add(Card(new StackPanel
+            {
+                Spacing = 10,
+                Children =
+                {
+                    Text("Add comment", "SubtitleTextBlockStyle"),
+                    ActionControls.Build(new ActionSpec(SupportedActions.Comment, "Post comment", null, "", null, null), _key, null, Done, null, primary: false),
+                },
+            }));
+        if (!_panel && ctx.Git is { } git) _facts.Children.Add(Card(GitView(git)));
 
         var comments = new StackPanel { Spacing = 12 };
         comments.Children.Add(Text(i.CommentTotal > i.Comments.Count ? $"Comments (latest {i.Comments.Count} of {i.CommentTotal})" : "Comments", "SubtitleTextBlockStyle"));
@@ -774,6 +1160,7 @@ public sealed class IssuePage
             });
         }
         _facts.Children.Add(Card(comments));
+        if (_panel && ctx.Git is { } panelGit) _facts.Children.Add(Card(GitView(panelGit))); // the side panel: after the discussion
 
         var history = new StackPanel { Spacing = 6 };
         history.Children.Add(Text("History", "SubtitleTextBlockStyle"));

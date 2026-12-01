@@ -27,6 +27,26 @@ public class SettingsTests
     }
 
     [Fact]
+    public void Load_MergesOldGitRepos_IntoProjectFolders()
+    {
+        var store = new SettingsStore(Path.Combine(TempDir(), "settings.json"));
+        File.WriteAllText(store.Path, """{ "gitRepos": ["C:\\a", "C:\\b"], "projectPaths": ["c:\\A", "C:\\c"] }""");
+        var loaded = store.Load();
+        Assert.Equal(new[] { "c:\\A", "C:\\c", "C:\\b" }, loaded.ProjectPaths);
+        store.Save(loaded);
+        Assert.DoesNotContain("gitRepos", File.ReadAllText(store.Path));
+    }
+
+    [Fact]
+    public void GitRepos_AreTheProjectFoldersWithGit()
+    {
+        var repo = TempDir();
+        Directory.CreateDirectory(Path.Combine(repo, ".git"));
+        var s = new CrewSettings { ProjectPaths = [repo, TempDir(), ""] };
+        Assert.Equal(new[] { repo }, s.GitRepos());
+    }
+
+    [Fact]
     public void SaveLoad_RoundTrips_Team()
     {
         var store = new SettingsStore(Path.Combine(TempDir(), "settings.json"));

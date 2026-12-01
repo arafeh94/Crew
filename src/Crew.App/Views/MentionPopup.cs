@@ -9,14 +9,14 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// People suggestions under a multi-line TextBox while an @word is being typed. Up/Down move, Enter or Tab
+/// People, Discord channel and branch suggestions under a multi-line TextBox while an @word is being typed. Up/Down move, Enter or Tab
 /// inserts the @handle, Esc closes. The popup never takes focus, so typing carries on in the box.
 /// </summary>
 public static class MentionPopup
 {
     private static readonly char[] Space = [' ', '\t', '\n', '\r'];
 
-    public static void Attach(TextBox box, Func<IReadOnlyList<TeamMember>> team, Func<IReadOnlyList<DiscordChannel>> channels)
+    public static void Attach(TextBox box, Func<IReadOnlyList<TeamMember>> team, Func<IReadOnlyList<DiscordChannel>> channels, Func<IReadOnlyList<string>>? branches = null)
     {
         var list = new ListView { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 260, MinWidth = 240 };
         var flyout = new Flyout
@@ -69,6 +69,7 @@ public static class MentionPopup
             shown = Handles.Suggest(partial, team()).Where(s => !s.IsType).Take(8).ToList();
             shown.AddRange(channels().Where(c => c.Handle.StartsWith(partial, StringComparison.OrdinalIgnoreCase))
                 .Select(c => new MentionSuggestion(c.Handle, $"@{c.Handle} · Invite to the {c.Name}", true)));
+            shown.AddRange(BranchSuggestions(partial, branches?.Invoke() ?? []));
             if (shown.Count == 0) { Close(); return; }
             list.Items.Clear();
             foreach (var s in shown)
@@ -112,6 +113,11 @@ public static class MentionPopup
             }
         };
     }
+
+    /// <summary>The base branches (Settings → Projects) starting with what was typed: "@dev · dev branch".</summary>
+    public static IEnumerable<MentionSuggestion> BranchSuggestions(string partial, IReadOnlyList<string> branches) =>
+        branches.Where(b => b.StartsWith(partial, StringComparison.OrdinalIgnoreCase))
+            .Select(b => new MentionSuggestion(b, $"@{b} · {b} branch", true));
 
     private static UIElement SuggestionView(MentionSuggestion s)
     {

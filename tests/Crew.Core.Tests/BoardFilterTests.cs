@@ -31,7 +31,7 @@ public class BoardFilterTests
         });
         Assert.Equal(["Backend", "Mobile"], TeamGroups.Names(s.Team));
         Assert.Equal(["a1", "c1"], BoardFilter.Shown(s).Select(m => m.AccountId));
-        Assert.Contains("assignee in (\"a1\",\"c1\")", BoardFilter.Jql(S(x => { x.Team = s.Team; x.BoardGroup = "Backend"; x.BoardStatus = BoardFilter.Open; })));
+        Assert.Contains("assignee in (\"a1\",\"c1\")", BoardFilter.Jql(S(x => { x.Team = s.Team; x.BoardGroup = "Backend"; x.BoardStatus = "To Do"; })));
         Assert.Equal(3, BoardFilter.Shown(S(x => { x.Team = s.Team; x.BoardGroup = "Gone"; })).Count); // empty group: everyone
 
         var path = Path.Combine(Path.GetTempPath(), "crew-groups-" + Guid.NewGuid().ToString("N")[..8] + ".json");
@@ -47,24 +47,55 @@ public class BoardFilterTests
     }
 
     [Fact]
-    public void Defaults_TeamUsesSnapshot_MineShowsAllOpen()
+    public void Default_is_in_progress_from_the_snapshot_other_statuses_search()
     {
-        Assert.Equal(BoardFilter.Working, BoardFilter.Status(S()));
+        Assert.Equal("In Progress", BoardFilter.Status(S()));
+        Assert.Equal("In Progress", BoardFilter.Status(S(s => s.BoardStatus = "working"))); // old saved key
         Assert.False(BoardFilter.NeedsSearch(S()));
-        var mine = S(s => s.BoardMineOnly = true);
-        Assert.Equal(BoardFilter.Open, BoardFilter.Status(mine));
-        Assert.True(BoardFilter.NeedsSearch(mine));
-        Assert.True(BoardFilter.NeedsSearch(S(s => s.BoardStatus = BoardFilter.ToDo)));
+        Assert.True(BoardFilter.NeedsSearch(S(s => s.BoardMineOnly = true)));
+        Assert.True(BoardFilter.NeedsSearch(S(s => s.BoardStatus = "To Do")));
     }
 
     [Theory]
-    [InlineData(BoardFilter.ToDo, "statusCategory = \"To Do\"")]
-    [InlineData(BoardFilter.InProgress, "status = \"In Progress\"")]
-    [InlineData(BoardFilter.Open, "statusCategory != Done")]
-    [InlineData(BoardFilter.Done, "statusCategory = Done AND statusCategoryChangedDate >= -7d")]
-    [InlineData(BoardFilter.Working, "status in (\"In Progress\")")]
-    public void Jql_Status(string status, string clause) =>
-        Assert.Contains(" AND " + clause + " ORDER BY", BoardFilter.Jql(S(s => s.BoardStatus = status)));
+    [InlineData("To Do")]
+    [InlineData("Under Refinement")]
+    [InlineData("In Progress")]
+    public void Jql_filters_exactly_on_the_status(string status) =>
+        Assert.Contains(" AND status = \"" + status + "\" ORDER BY", BoardFilter.Jql(S(s => s.BoardStatus = status)));
+
+    [Fact]
+    public void All_has_no_status_condition()
+    {
+        var all = S(s => s.BoardStatus = BoardFilter.All);
+        Assert.True(BoardFilter.NeedsSearch(all));
+        Assert.EndsWith("assignee in (\"a1\",\"b1\") ORDER BY updated DESC", BoardFilter.Jql(all));
+    }
+
+    [Fact]
+    public void Custom_filters_combine_statuses_and_round_trip()
+    {
+        var filters = BoardFilter.ParseCustom("Review & QA: In Review, In QA, in qa\r\n\r\nbad line\r\nEmpty:\r\nLater: Planned");
+        Assert.Equal(["Review & QA", "Later"], filters.Select(f => f.Name));
+        Assert.Equal(["In Review", "In QA"], filters[0].Statuses);
+        Assert.Equal(filters, BoardFilter.ParseCustom(BoardFilter.FormatCustom(filters)), new FilterComparer());
+
+        var s = S(x => { x.CustomStatusFilters = filters; x.BoardStatus = BoardFilter.CustomTag + "review & qa"; });
+        Assert.Contains(" AND status in (\"In Review\",\"In QA\") ORDER BY", BoardFilter.Jql(s));
+        Assert.Equal("In Progress", BoardFilter.Status(S(x => x.BoardStatus = BoardFilter.CustomTag + "Gone")));
+    }
+
+    private sealed class FilterComparer : IEqualityComparer<StatusFilter>
+    {
+        public bool Equals(StatusFilter? a, StatusFilter? b) => a!.Name == b!.Name && a.Statuses.SequenceEqual(b.Statuses);
+        public int GetHashCode(StatusFilter f) => f.Name.GetHashCode();
+    }
+
+    [Fact]
+    public void Statuses_are_offered_in_workflow_order()
+    {
+        var list = new[] { new JiraStatus("Done", "done"), new JiraStatus("In Review", "indeterminate"), new JiraStatus("To Do", "new"), new JiraStatus("In Progress", "indeterminate"), new JiraStatus("to do", "new") };
+        Assert.Equal(["To Do", "In Progress", "In Review", "Done"], BoardFilter.Ordered(list).Select(x => x.Name));
+    }
 
     [Fact]
     public void Jql_Who()
@@ -75,12 +106,11 @@ public class BoardFilterTests
     }
 
     [Fact]
-    public void Unassigned_SearchesIssuesWithNoAssignee_AllOpenByDefault()
+    public void Unassigned_SearchesIssuesWithNoAssignee()
     {
         var u = S(s => s.BoardUnassigned = true);
         Assert.True(BoardFilter.NeedsSearch(u));
-        Assert.Equal(BoardFilter.Open, BoardFilter.Status(u));
-        Assert.Contains("AND assignee is EMPTY AND statusCategory != Done ORDER BY", BoardFilter.Jql(u));
+        Assert.Contains("AND assignee is EMPTY AND status = \"In Progress\" ORDER BY", BoardFilter.Jql(u));
         Assert.False(BoardFilter.Unassigned(S(s => { s.BoardUnassigned = true; s.BoardMineOnly = true; })));
     }
 
@@ -91,5 +121,27 @@ public class BoardFilterTests
         Assert.Equal(["Bug", "Story", "Task"], BoardFilter.Types(issues, "Story"));
         Assert.Equal(["P-1", "P-3"], BoardFilter.ByType(issues, "BUG").Select(i => i.Key));
         Assert.Equal(4, BoardFilter.ByType(issues, null).Count);
+    }
+}
+
+public class BoardSearchTests
+{
+    private static Crew.Core.Jira.JiraIssue I(string key, string summary, string status, string? type, string? who) =>
+        new(key, summary, status, who is null ? null : new Crew.Core.Jira.JiraUser("x", who), "Medium", DateTimeOffset.UtcNow, null, 0, 0, Type: type);
+
+    [Fact]
+    public void Every_word_must_match_any_field()
+    {
+        var issues = new[]
+        {
+            I("INSTRUCT-1075", "Intelligence Hub: login activity", "Won't Do", "Task", null),
+            I("INSTRUCT-239", "Translation missing", "Won't Do", "Bug", "Layla Hammoud"),
+            I("INSTRUCT-14", "Prompt engineering", "Under Refinement", "Task", null),
+        };
+        Assert.Equal(3, Crew.Core.Board.BoardFilter.BySearch(issues, "  ").Count);
+        Assert.Equal(["INSTRUCT-1075"], Crew.Core.Board.BoardFilter.BySearch(issues, "hub LOGIN").Select(i => i.Key));
+        Assert.Equal(["INSTRUCT-239"], Crew.Core.Board.BoardFilter.BySearch(issues, "bug layla").Select(i => i.Key));
+        Assert.Equal(["INSTRUCT-14"], Crew.Core.Board.BoardFilter.BySearch(issues, "refinement").Select(i => i.Key));
+        Assert.Empty(Crew.Core.Board.BoardFilter.BySearch(issues, "hub bug"));
     }
 }

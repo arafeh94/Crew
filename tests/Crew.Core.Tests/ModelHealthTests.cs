@@ -104,6 +104,24 @@ public sealed class ModelHealthTests : IDisposable
     }
 
     [Fact]
+    public async Task AskFirst_NoReadonlyMode_StopsTheModel_AndTheErrorNamesEveryModel()
+    {
+        var s = TestSettings();
+        s.AiChain = [A, B];
+        s.AiFallbackToAuto = false;
+        _health.ReportFailure(A, "Free usage limit reached", DateTimeOffset.UtcNow);
+        var relay = new FakeRelay();
+        relay.Results.Enqueue(new AskResult(null, null, null, null, "no_readonly_mode: claude", 1));
+        var (ok, error) = await RelayTargets.AskFirstAsync<string>(relay, "p", null, s, (AskResult r, out string? v) => { v = r.Answer; return v != null; }, CancellationToken.None, _health);
+
+        Assert.Null(ok);
+        Assert.True(_state.GetModelState(B.Id)!.Disabled);
+        Assert.Contains("opencode / a-free is locked until", error);
+        Assert.Contains("claude / claude-sonnet-5-5: this provider can't answer in read-only mode", error);
+        Assert.Contains("read-only mode", _notes.Last().Body);
+    }
+
+    [Fact]
     public void EffectiveChain_LegacyPinned_AndAutoFallback()
     {
         var s = TestSettings();

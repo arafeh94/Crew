@@ -21,11 +21,11 @@ public sealed class SettingsPage
     private readonly TextBox _email = new() { Header = "Jira email" };
     private readonly PasswordBox _token = new() { Header = "Jira API token" };
     private readonly TextBox _projects = new() { Header = "Project keys (comma separated)" };
+    private readonly TextBox _customStatuses = new() { AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, MinHeight = 64, PlaceholderText = "Review & QA: In Review, In QA, Ready For QA   (or describe them, e.g. \"one for testing, one for planning\")" };
     private readonly TextBlock _jiraResult = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
 
     // Team
     private readonly StackPanel _teamRows = new() { Spacing = 4 };
-    private readonly TextBox _statuses = new() { Header = "\"In progress\" status names (comma separated)" };
     private readonly NumberBox _staleDays = new() { Header = "Stale after (days without update)", Minimum = 1, Maximum = 60, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline };
     private readonly TextBlock _teamResult = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
 
@@ -51,13 +51,18 @@ public sealed class SettingsPage
     private readonly ToggleSwitch _daily = new() { Header = "Daily team brief" };
     private readonly TimePicker _dailyAt = new() { Header = "Daily brief at", ClockIdentifier = "24HourClock", MinuteIncrement = 5 };
 
-    // Git
-    private readonly TextBox _gitRepos = new() { Header = "Repository folders (one per line)", AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, MinHeight = 64, PlaceholderText = @"C:\code\backend" };
+    // Projects: where Claude opens, and the git repos Crew reads
     private readonly TextBlock _gitResult = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+
+    private readonly TextBox _baseBranches = new() { Header = "Base branches for new work branches (comma separated, in order)", PlaceholderText = "app, uat, dev" };
+    private readonly ComboBox _agentProvider = new() { Header = "Agent", MinWidth = 220 };
+    private readonly TextBox _agentRunner = new() { Header = "Runner (optional)", PlaceholderText = "claude", MinWidth = 260 };
+    private readonly TextBox _projectPaths = new() { Header = "Project folders (one per line)", AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, MinHeight = 64, PlaceholderText = @"C:\code\my-app" };
 
     // General
     private readonly ToggleSwitch _startup = new() { Header = "Start with Windows" };
     private readonly ComboBox _theme = new() { Header = "Theme", MinWidth = 260 };
+    private readonly ComboBox _boardLayout = new() { Header = "Board view", MinWidth = 260 };
     private readonly ComboBox _widgetCorner = new() { Header = "Glance tile position", MinWidth = 200 };
     private readonly Slider _widgetOpacity = new() { Header = "Glance tile opacity (%)", Minimum = 20, Maximum = 100, StepFrequency = 5, MaxWidth = 360, HorizontalAlignment = HorizontalAlignment.Left };
     private readonly ToggleSwitch _apiOn = new() { Header = "Local API for other programs on this PC (127.0.0.1, no key)" };
@@ -119,8 +124,8 @@ public sealed class SettingsPage
             _aiResult.Text = "Saved AI answers cleared. The next request asks the AI again.";
         };
         testAi.Click += async (_, _) => await TestAiAsync();
-        var addRepo = CrewButton("\uE8B7", "Add");
-        addRepo.Click += async (_, _) => await AddRepoAsync();
+        var addProject = CrewButton("\uE8B7", "Add");
+        addProject.Click += async (_, _) => await AddProjectAsync();
         var checkGit = CrewButton("\uE73E", "Check");
         checkGit.Click += async (_, _) => await CheckGitAsync();
         var save = CrewButton("\uE74E", "Save", primary: true);
@@ -130,19 +135,23 @@ public sealed class SettingsPage
 
         var panel = new StackPanel { Spacing = 24, Padding = new Thickness(24, 16, 24, 24), HorizontalAlignment = HorizontalAlignment.Stretch };
         panel.Children.Add(Text("Settings", "TitleTextBlockStyle"));
-        panel.Children.Add(Section("Jira", _baseUrl, _email, _token, _projects, Row(testJira, _jiraResult)));
+        panel.Children.Add(Section("Jira", _baseUrl, _email, _token, _projects, Row(testJira, _jiraResult), CustomStatusesBox(),
+            Text("Each line adds a tile to the board's status filter that shows issues in any of those statuses. Use the exact status names from Jira, or describe the filters you want in your own words and press the lightning button: the AI writes the lines from your projects' real statuses.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush")));
         panel.Children.Add(Section("Team",
             Row(loadTeam, _teamResult),
             Text("Tick the people to watch. You can shorten their names (toasts use them) and put people in groups to filter by.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
-            _teamRows, _statuses, _staleDays));
+            _teamRows, _staleDays));
         panel.Children.Add(Section("Alerts", _poll, _ownChanges));
         panel.Children.Add(Section("AI analysis", _relayKey,
             Text("Models, tried in order. If one fails Crew uses the next: limits lock it until they reset, broken models are stopped until you re-enable them.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             _chainRows, Row(_model, loadModels), _fallback, Row(testAi, clearAi, _aiResult), _daily, _dailyAt));
-        panel.Children.Add(Section("Git",
-            Text("Crew reads these repos for branches and commits that name an issue key (e.g. INSTRUCT-24) and whether they are merged into main, so the AI knows what really shipped. It only reads and fetches; it never changes your files.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
-            _gitRepos, Row(addRepo, checkGit, _gitResult)));
-        panel.Children.Add(Section("General", _theme, _widgetCorner, _widgetOpacity, _startup, _apiOn, _apiPort, _apiStatus));
+        panel.Children.Add(Section("Projects",
+            Text("Where your project code is. \"Open with Claude\" on an issue starts Claude Code in one of these folders, ready to plan the task (it asks which when there are several). Folders that are git repos are also read for branches and commits that name an issue key (e.g. INSTRUCT-24) and whether they are merged into main, so the AI knows what really shipped. \"Create git branch\" on an issue makes a branch from one of the base branches below and pushes it; Crew never switches branches or changes your files.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
+            _projectPaths, Row(addProject, checkGit, _gitResult),
+            _baseBranches,
+            Row(_agentProvider, _agentRunner),
+            Text("\"Open with Claude\" starts the agent in a new terminal with the task. The agent decides which options Crew passes. The runner is what you type to start it, when that isn't just the agent's name: a program, a PowerShell profile command or a launcher (e.g. claude-work, ori claude).", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush")));
+        panel.Children.Add(Section("General", _theme, _boardLayout, _widgetCorner, _widgetOpacity, _startup, _apiOn, _apiPort, _apiStatus));
 
         var footer = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Padding = new Thickness(24, 12, 24, 16), Children = { _saveResult, save, cancel } };
         _saveResult.VerticalAlignment = VerticalAlignment.Center;
@@ -160,6 +169,60 @@ public sealed class SettingsPage
         root.Children.Add(scroll);
         root.Children.Add(footer);
         return root;
+    }
+
+    /// <summary>
+    /// The custom status filters box with the AI button inside it, top right: it turns what is written (a description
+    /// or rough lines) into "Name: Status, Status" lines using the projects' real statuses. Nothing is saved until Save.
+    /// </summary>
+    private UIElement CustomStatusesBox()
+    {
+        _customStatuses.Padding = new Thickness(10, 6, 48, 6); // room for the button
+        var write = IconButton("", "Write the filters with AI");
+        write.Width = write.Height = 32;
+        write.HorizontalAlignment = HorizontalAlignment.Right;
+        write.VerticalAlignment = VerticalAlignment.Top;
+        write.Margin = new Thickness(0, 4, 6, 0);
+        var result = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+        result.TextWrapping = TextWrapping.Wrap;
+        result.Visibility = Visibility.Collapsed;
+        write.Click += async (_, _) =>
+        {
+            write.IsEnabled = _customStatuses.IsEnabled = false;
+            result.Visibility = Visibility.Visible;
+            result.Foreground = Brush("TextFillColorSecondaryBrush");
+            result.Text = "Writing the filters with AI…";
+            try
+            {
+                var (filters, error) = await _host.WriteStatusFiltersAsync(_customStatuses.Text, CancellationToken.None);
+                if (filters is not null)
+                {
+                    _customStatuses.Text = Crew.Core.Board.BoardFilter.FormatCustom(filters);
+                    result.Text = $"✓ {filters.Count} filter{(filters.Count == 1 ? "" : "s")} written. Check them, then Save.";
+                }
+                else
+                {
+                    result.Foreground = Brush("SystemFillColorCriticalBrush");
+                    result.Text = "AI couldn't write the filters: " + error;
+                }
+            }
+            catch (Exception ex)
+            {
+                result.Foreground = Brush("SystemFillColorCriticalBrush");
+                result.Text = "AI couldn't write the filters: " + ex.Message;
+            }
+            finally { write.IsEnabled = _customStatuses.IsEnabled = true; }
+        };
+        return new StackPanel
+        {
+            Spacing = 8,
+            Children =
+            {
+                new TextBlock { Text = "Custom status filters (one per line: Name: Status, Status)" },
+                new Grid { Children = { _customStatuses, write } },
+                result,
+            },
+        };
     }
 
     private static UIElement Section(string title, params UIElement[] children)
@@ -190,7 +253,6 @@ public sealed class SettingsPage
         if (_host.Secrets.Get(SecretNames.Jira) != null) _token.PlaceholderText = StoredSecret;
         _projects.Text = string.Join(", ", _s.ProjectKeys);
         foreach (var m in _s.Team) AddTeamRow(m.AccountId, m.DisplayName, m.DisplayName, true, m.Group);
-        _statuses.Text = string.Join(", ", _s.InProgressStatuses);
         _staleDays.Value = _s.StaleDays;
         _poll.Value = _s.EffectivePollSeconds;
         _ownChanges.IsOn = _s.AlertOnMyChanges;
@@ -224,7 +286,26 @@ public sealed class SettingsPage
             if (string.Equals(name, _s.Theme, StringComparison.OrdinalIgnoreCase)) _theme.SelectedItem = item;
         }
         _theme.SelectedItem ??= _theme.Items[0];
-        _gitRepos.Text = string.Join("\r", _s.GitRepos);
+        foreach (var (key, label) in new[] { ("list", "List (one card per person, stacked)"), ("grid", "Grid (cards side by side)") })
+        {
+            var item = new ComboBoxItem { Content = label, Tag = key };
+            _boardLayout.Items.Add(item);
+            if (string.Equals(key, _s.BoardLayout, StringComparison.OrdinalIgnoreCase)) _boardLayout.SelectedItem = item;
+        }
+        _boardLayout.SelectedItem ??= _boardLayout.Items[0];
+        _customStatuses.Text = Crew.Core.Board.BoardFilter.FormatCustom(_s.CustomStatusFilters);
+        foreach (var (id, label) in ClaudeLauncher.Providers)
+        {
+            var item = new ComboBoxItem { Content = label, Tag = id };
+            _agentProvider.Items.Add(item);
+            if (id == _s.AgentProvider) _agentProvider.SelectedItem = item;
+        }
+        _agentProvider.SelectedItem ??= _agentProvider.Items[0];
+        _agentProvider.SelectionChanged += (_, _) => _agentRunner.PlaceholderText = (_agentProvider.SelectedItem as ComboBoxItem)?.Tag as string ?? "claude";
+        _agentRunner.PlaceholderText = (_agentProvider.SelectedItem as ComboBoxItem)?.Tag as string ?? "claude";
+        _agentRunner.Text = _s.AgentRunner;
+        _baseBranches.Text = string.Join(", ", _s.BaseBranches);
+        _projectPaths.Text = string.Join("\r", _s.ProjectPaths);
         _apiOn.IsOn = _s.ApiEnabled;
         _apiPort.Value = _s.ApiPort;
         _apiStatus.Text = LocalApi.Status + " · see README → Local API";
@@ -463,19 +544,18 @@ public sealed class SettingsPage
         _saveResult.Text = "";
         if (!Uri.TryCreate(_baseUrl.Text.Trim(), UriKind.Absolute, out _)) { _saveResult.Text = "The Jira site must be a URL."; return; }
         var projects = SplitList(_projects.Text);
-        var statuses = SplitList(_statuses.Text);
         if (projects.Count == 0) { _saveResult.Text = "Add at least one project key."; return; }
-        if (statuses.Count == 0) { _saveResult.Text = "Add at least one \"in progress\" status."; return; }
 
         var ai = AiSettingsFromForm();
         _s.JiraBaseUrl = _baseUrl.Text.Trim().TrimEnd('/');
         _s.JiraEmail = _email.Text.Trim();
         _s.ProjectKeys = projects.Select(p => p.ToUpperInvariant()).ToList();
+        _s.CustomStatusFilters = Crew.Core.Board.BoardFilter.ParseCustom(_customStatuses.Text);
+        _s.BoardLayout = (_boardLayout.SelectedItem as ComboBoxItem)?.Tag as string ?? "list";
         _s.Team = _team.Where(t => t.Check.IsChecked == true)
             .Select(t => new TeamMember(t.AccountId, string.IsNullOrWhiteSpace(t.Name.Text) ? t.JiraName : t.Name.Text.Trim(),
                 GroupOf(t.Group)))
             .ToList();
-        _s.InProgressStatuses = statuses;
         _s.StaleDays = double.IsNaN(_staleDays.Value) ? 3 : (int)_staleDays.Value;
         _s.PollSeconds = double.IsNaN(_poll.Value) ? 60 : Math.Max(30, (int)_poll.Value);
         _s.AlertOnMyChanges = _ownChanges.IsOn;
@@ -491,7 +571,11 @@ public sealed class SettingsPage
         App.ApplyWidgetSettings(_s.WidgetOpacity, _s.WidgetCorner);
         var oldTheme = _s.Theme;
         _s.Theme = (_theme.SelectedItem as ComboBoxItem)?.Tag as string ?? Theme.System;
-        _s.GitRepos = GitRepoLines();
+        _s.ProjectPaths = ProjectLines();
+        _s.AgentProvider = (_agentProvider.SelectedItem as ComboBoxItem)?.Tag as string ?? "claude";
+        _s.AgentRunner = _agentRunner.Text.Trim();
+        var bases = SplitList(_baseBranches.Text);
+        _s.BaseBranches = bases.Count > 0 ? bases : ["app", "uat", "dev"];
         _s.ApiEnabled = _apiOn.IsOn;
         _s.ApiPort = double.IsNaN(_apiPort.Value) ? Crew.Core.Api.ApiServer.DefaultPort : (int)_apiPort.Value;
 
@@ -519,6 +603,7 @@ public sealed class SettingsPage
         _s.BoardGroup = onDisk.BoardGroup;
         _s.BoardStatus = onDisk.BoardStatus;
         _s.BoardType = onDisk.BoardType;
+        _s.IssueBranches = onDisk.IssueBranches;
         _host.SettingsStore.Save(_s);
         _host.ReloadSettings();
         await ApplyStartupAsync(_s.StartWithWindows);
@@ -527,33 +612,37 @@ public sealed class SettingsPage
         if (!string.Equals(oldTheme, _s.Theme, StringComparison.OrdinalIgnoreCase)) App.RunOnUi(() => App.ApplyTheme(_s.Theme));
     }
 
-    private List<string> GitRepoLines() =>
-        _gitRepos.Text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+    private List<string> ProjectLines() =>
+        _projectPaths.Text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(l => l.Trim('"')).Where(l => l.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
-    private async Task AddRepoAsync()
+    private async Task AddProjectAsync()
     {
         var picker = new Windows.Storage.Pickers.FolderPicker();
         picker.FileTypeFilter.Add("*");
         WinRT.Interop.InitializeWithWindow.Initialize(picker, App.MainHwnd);
         if (await picker.PickSingleFolderAsync() is not { } folder) return;
-        var lines = GitRepoLines();
+        var lines = ProjectLines();
         if (!lines.Contains(folder.Path, StringComparer.OrdinalIgnoreCase)) lines.Add(folder.Path);
-        _gitRepos.Text = string.Join("\r", lines);
+        _projectPaths.Text = string.Join("\r", lines);
         await CheckGitAsync();
     }
 
-    /// <summary>Checks each folder is a git repo with a main branch.</summary>
+    /// <summary>Checks each folder exists and whether it is a git repo with a main branch (others are for Claude only).</summary>
     private async Task CheckGitAsync()
     {
-        var lines = GitRepoLines();
+        var lines = ProjectLines();
         if (lines.Count == 0) { _gitResult.Text = "No folders yet."; return; }
         _gitResult.Text = "Checking…";
         var results = new List<string>();
-        foreach (var repo in lines)
+        foreach (var folder in lines)
         {
-            var error = await Task.Run(() => _host.Git.CheckAsync(repo, CancellationToken.None));
-            results.Add($"{System.IO.Path.GetFileName(repo.TrimEnd('\\', '/'))}: {error ?? "ok"}");
+            var name = System.IO.Path.GetFileName(folder.TrimEnd('\\', '/'));
+            string? error;
+            if (!System.IO.Directory.Exists(folder)) error = "folder not found";
+            else if (!System.IO.Directory.Exists(System.IO.Path.Combine(folder, ".git")) && !System.IO.File.Exists(System.IO.Path.Combine(folder, ".git"))) error = "not a git repo (Claude only)";
+            else error = await Task.Run(() => _host.Git.CheckAsync(folder, CancellationToken.None));
+            results.Add($"{name}: {error ?? "ok"}");
         }
         _gitResult.Text = string.Join(" · ", results);
     }

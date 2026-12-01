@@ -18,6 +18,12 @@ public static class TeamGroups
 public record FeedColumn(string Id, double Width, bool Visible);
 
 /// <summary>A Discord channel invite: "@handle" in a comment becomes "join the {Name}: {Url}".</summary>
+/// <summary>A board status filter that combines several exact statuses under one name.</summary>
+public record StatusFilter(string Name, List<string> Statuses);
+
+/// <summary>A work branch Crew created for an issue: the project folder, the branch and what it started from.</summary>
+public record IssueBranch(string Project, string Branch, string Base);
+
 public record DiscordChannel(string Handle, string Name, string Url);
 
 public class CrewSettings
@@ -109,8 +115,52 @@ public class CrewSettings
     /// <summary>Board issue-type filter (type name). Null = all types.</summary>
     public string? BoardType { get; set; }
 
-    /// <summary>Local git repo folders. Crew reads branches and commits that name an issue key, so the AI can see what is merged.</summary>
-    public List<string> GitRepos { get; set; } = [];
+    /// <summary>How the main page shows the team: "list" (one card per person, stacked) or "grid" (cards in columns).</summary>
+    public string BoardLayout { get; set; } = "list";
+
+    /// <summary>Named groups of statuses the board's status filter also offers ("Review & QA": In Review, QA).</summary>
+    public List<StatusFilter> CustomStatusFilters { get; set; } = [];
+
+    /// <summary>
+    /// Folders where this user's project code lives. "Open with Claude" starts Claude Code in one of them, and the
+    /// ones that are git repos are read for branches and commits that name an issue key, so the AI sees what is merged.
+    /// </summary>
+    public List<string> ProjectPaths { get; set; } = [];
+
+    /// <summary>The coding agent "Open with Claude" starts: claude, opencode or codex. It decides the arguments Crew passes.</summary>
+    public string AgentProvider { get; set; } = "claude";
+
+    /// <summary>
+    /// What to type to start the agent, when not just the provider's command: a program, a PowerShell profile
+    /// command or a launcher with its arguments (e.g. "claude-work", "ori claude"). Empty: the provider's command.
+    /// </summary>
+    public string AgentRunner { get; set; } = "";
+
+    /// <summary>The branches a new work branch can start from ("Create branch"), in the order shown.</summary>
+    public List<string> BaseBranches { get; set; } = ["app", "uat", "dev"];
+
+    /// <summary>Work branches created from Crew, by issue key: where Claude opens and which branch it works on.</summary>
+    public Dictionary<string, IssueBranch> IssueBranches { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Old separate git repo list, read from older settings files and merged into <see cref="ProjectPaths"/> on load.</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("gitRepos")]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? LegacyGitRepos { get; set; }
+
+    /// <summary>The project folders that are git repos.</summary>
+    public List<string> GitRepos() => ProjectPaths
+        .Where(p => !string.IsNullOrWhiteSpace(p))
+        .Where(p => { try { return System.IO.Directory.Exists(System.IO.Path.Combine(p, ".git")) || System.IO.File.Exists(System.IO.Path.Combine(p, ".git")); } catch (Exception) { return false; } })
+        .ToList();
+
+    /// <summary>Moves the old git repo list into the project folders.</summary>
+    public void MigrateGitRepos()
+    {
+        if (LegacyGitRepos is null) return;
+        foreach (var r in LegacyGitRepos.Where(r => !string.IsNullOrWhiteSpace(r)))
+            if (!ProjectPaths.Contains(r, StringComparer.OrdinalIgnoreCase)) ProjectPaths.Add(r);
+        LegacyGitRepos = null;
+    }
 
     /// <summary>Activity table columns in display order. Resized and toggled from the table header.</summary>
     public List<FeedColumn> FeedColumns { get; set; } = DefaultFeedColumns();
