@@ -12,6 +12,9 @@ using static Crew.App.Views.WindowHelpers;
 
 namespace Crew.App.Views;
 
+/// <summary>What a board row already knows about an issue: shown in its page's header before Jira answers.</summary>
+public record IssuePreview(string Summary, string? Type, string Status, TimeSpan InStatus, string? Priority, string? Assignee = null);
+
 /// <summary>
 /// One issue, shown in a tab of the main window: AI summary + health + suggested actions (from the supported list),
 /// manual actions, and the facts (description, comments, history).
@@ -39,13 +42,26 @@ public sealed class IssuePage
     /// history), without the AI summary or actions. <paramref name="back"/> closes it; <paramref name="openTab"/>
     /// opens the full issue tab.
     /// </param>
-    public IssuePage(string key, Action back, bool panel = false, Action? openTab = null)
+    /// <param name="preview">What the board row already shows, so the header is filled before Jira answers.</param>
+    public IssuePage(string key, Action back, bool panel = false, Action? openTab = null, IssuePreview? preview = null)
     {
         _key = key.ToUpperInvariant();
         _back = back;
         _panel = panel;
         _openTab = openTab;
         Root = panel ? PanelLayout() : Layout();
+        // The hint line ("✓ Comment posted…") takes no room while empty.
+        _hint.Visibility = Visibility.Collapsed;
+        _hint.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) =>
+            _hint.Visibility = string.IsNullOrEmpty(_hint.Text) ? Visibility.Collapsed : Visibility.Visible);
+        if (preview is { } p)
+        {
+            _title.Text = p.Summary;
+            var parts = new List<string> { p.Type ?? "Issue", p.Status + " for " + BoardView.FormatDuration(p.InStatus) };
+            if (p.Priority is { } pr) parts.Add(pr + " priority");
+            if (p.Assignee is { } who) parts.Add("assigned to " + who);
+            _meta.Text = string.Join(" · ", parts);
+        }
         // Skeleton for the facts until the issue is read.
         foreach (var lines in new[] { 5, 4, 3 })
             _facts.Children.Add(Card(new StackPanel { Spacing = 12, Children = { Bone(120, 20, 5), SkeletonLines(lines) } }));
@@ -69,7 +85,7 @@ public sealed class IssuePage
         keyRow.Children.Add(keyText);
         keyRow.Children.Add(buttons);
         _title.Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"];
-        var header = new StackPanel { Spacing = 4, Padding = new Thickness(12, 8, 24, 8), Children = { keyRow, _title, _meta, _hint } };
+        var header = new StackPanel { Spacing = 4, Padding = new Thickness(12, 8, 24, 4), Children = { keyRow, _title, _meta, _hint } };
         var scroll = new ScrollViewer { Padding = new Thickness(12, 4, 24, 24), Content = _facts };
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -421,24 +437,46 @@ public sealed class IssuePage
     private async Task LoadAsync(bool analyze, bool force = false)
     {
         if (analyze) ShowAiBusy("Reading the issue…");
+        // Seen in the last few minutes: show that at once; the fresh copy below replaces it only if something changed.
+        if (_ctx is null && _host.CachedIssue(_key) is { } cached)
+        {
+            _ctx = cached;
+            RenderFacts(cached);
+            RenderManual(cached);
+        }
+        var shown = _ctx is null ? null : Stamp(_ctx);
+        IssueContext fresh;
         try
         {
-            _ctx = await _host.LoadIssueAsync(_key, CancellationToken.None);
+            // The issue's own text first (description, people, comments); history, moves and git fill in after.
+            fresh = await _host.LoadIssueAsync(_key, CancellationToken.None,
+                issueFirst: shown is null ? i => RenderFacts(new IssueContext(i, [], []), partial: true) : null);
         }
         catch (Exception ex)
         {
-            _ai.Children.Clear();
-            _ai.Children.Add(Text(ex is JiraException je ? je.Message : "Couldn't load the issue: " + ex.Message, "BodyTextBlockStyle", "SystemFillColorCriticalBrush"));
+            var message = Text(ex is JiraException je ? je.Message : "Couldn't load the issue: " + ex.Message, "BodyTextBlockStyle", "SystemFillColorCriticalBrush");
+            message.TextWrapping = TextWrapping.Wrap;
+            if (_panel) { if (_ctx is null) { _facts.Children.Clear(); _facts.Children.Add(Card(message)); } }
+            else { _ai.Children.Clear(); _ai.Children.Add(message); }
             return;
         }
-        RenderFacts(_ctx);
-        RenderManual(_ctx);
+        _ctx = fresh;
+        if (Stamp(fresh) != shown)
+        {
+            RenderFacts(fresh);
+            RenderManual(fresh);
+        }
         if (!analyze) return;
 
         ShowAiBusy("Asking the AI…");
         try { RenderInsight(await _host.AnalyzeIssueAsync(_ctx, CancellationToken.None, force)); }
         catch (Exception ex) { RenderInsight(new IssueInsight(null, "ok", [], null, "AI unavailable: " + ex.Message)); }
     }
+
+    /// <summary>What a redraw would change: the issue's update time, comments, history, moves and git.</summary>
+    private static string Stamp(IssueContext c) =>
+        $"{c.Issue.Updated:O}|{c.Issue.Comments.Count}|{c.Issue.CommentTotal}|{c.History.Count}|{c.Transitions.Count}|" +
+        $"{c.Git?.Branches.Count}|{c.Git?.Commits.Count}|{c.Issue.Assignee?.AccountId}|{c.Issue.Status}";
 
     private void ShowAiBusy(string text)
     {
@@ -984,9 +1022,12 @@ public sealed class IssuePage
         return Card(new StackPanel { Spacing = 8, Children = { grid, error } });
     }
 
-    private void RenderFacts(IssueContext ctx)
+    /// <param name="partial">Only the issue itself is known yet: Git and History show as skeletons until they arrive.</param>
+    private void RenderFacts(IssueContext ctx, bool partial = false)
     {
         var i = ctx.Issue;
+        var gitLoading = partial && _host.Settings.GitRepos().Count > 0;
+        static UIElement Loading() => Card(new StackPanel { Spacing = 12, Children = { Bone(90, 20, 5), SkeletonLines(3) } });
         var now = DateTimeOffset.UtcNow;
         _title.Text = i.Summary;
         // The one hover hint the lead asked for: long titles are cut with "…", so hovering shows the whole title.
@@ -1013,6 +1054,7 @@ public sealed class IssuePage
                 },
             }));
         if (!_panel && ctx.Git is { } git) _facts.Children.Add(Card(GitView(git)));
+        else if (!_panel && gitLoading) _facts.Children.Add(Loading());
 
         var comments = new StackPanel { Spacing = 12 };
         comments.Children.Add(Text(i.CommentTotal > i.Comments.Count ? $"Comments (latest {i.Comments.Count} of {i.CommentTotal})" : "Comments", "SubtitleTextBlockStyle"));
@@ -1028,6 +1070,9 @@ public sealed class IssuePage
         }
         _facts.Children.Add(Card(comments));
         if (_panel && ctx.Git is { } panelGit) _facts.Children.Add(Card(GitView(panelGit))); // the side panel: after the discussion
+        else if (_panel && gitLoading) _facts.Children.Add(Loading());
+
+        if (partial) { _facts.Children.Add(Loading()); return; } // history still loading
 
         var history = new StackPanel { Spacing = 6 };
         history.Children.Add(Text("History", "SubtitleTextBlockStyle"));

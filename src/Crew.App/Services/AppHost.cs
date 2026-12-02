@@ -77,12 +77,35 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
     public Crew.Core.Git.GitService Git { get; } = new(new Crew.Core.Git.ProcessGitRunner());
 
     /// <summary>The issue, its history and transitions, plus what git says about it when repos are set.</summary>
-    public async Task<IssueContext> LoadIssueAsync(string issueKey, CancellationToken ct)
+    /// <param name="issueFirst">
+    /// Called with the issue itself as soon as Jira returns it, before its history, moves and git facts (which load
+    /// at the same time), so a page can show the description and comments without waiting for the slowest part.
+    /// </param>
+    public async Task<IssueContext> LoadIssueAsync(string issueKey, CancellationToken ct, Action<IssueDetail>? issueFirst = null)
     {
-        var ctx = Insights.LoadAsync(issueKey, ct);
-        var git = GitFactsAsync([issueKey], ct, fetch: false); // opening a tab never waits on the network
-        await Task.WhenAll(ctx, git);
-        return git.Result is { } facts && facts.TryGetValue(issueKey.Trim().ToUpperInvariant(), out var g) ? ctx.Result with { Git = g } : ctx.Result;
+        var key = issueKey.Trim().ToUpperInvariant();
+        var issue = Jira.GetIssueAsync(key, ct);
+        var history = Jira.ChangelogAsync(key, ct);
+        var transitions = Jira.TransitionsAsync(key, ct);
+        var git = GitFactsAsync([key], ct, fetch: false); // opening a tab never waits on the network
+        if (issueFirst is not null) issueFirst(await issue);
+        await Task.WhenAll(issue, history, transitions, git);
+        var ctx = new IssueContext(issue.Result, history.Result, transitions.Result);
+        if (git.Result is { } facts && facts.TryGetValue(key, out var g)) ctx = ctx with { Git = g };
+        lock (_issueCache) _issueCache[key] = (ctx, DateTimeOffset.UtcNow);
+        return ctx;
+    }
+
+    private readonly Dictionary<string, (IssueContext Ctx, DateTimeOffset At)> _issueCache = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>How long a loaded issue is shown again at once (while a fresh copy loads behind it).</summary>
+    public static readonly TimeSpan IssueCacheFor = TimeSpan.FromMinutes(5);
+
+    /// <summary>The issue as last loaded, if that was less than <see cref="IssueCacheFor"/> ago.</summary>
+    public IssueContext? CachedIssue(string issueKey)
+    {
+        lock (_issueCache)
+            return _issueCache.TryGetValue(issueKey.Trim(), out var c) && DateTimeOffset.UtcNow - c.At < IssueCacheFor ? c.Ctx : null;
     }
 
     /// <summary>Git facts per issue key, or null when no repos are set. Fetches first (at most every 15 minutes).</summary>

@@ -256,12 +256,12 @@ public sealed class MainWindow : Window
     /// Shows the task in the right column instead of New issue / Actions / Activity: description, add comment,
     /// comments, git and history. Its ✕ brings the column back; its open button opens the full tab.
     /// </summary>
-    private void ShowTaskPanel(string issueKey)
+    private void ShowTaskPanel(string issueKey, IssuePreview? preview = null)
     {
         var key = issueKey.ToUpperInvariant();
         if (_panel is { } open && open.Key == key) return;
         CloseTaskPanel();
-        var page = new IssuePage(key, CloseTaskPanel, panel: true, openTab: () => { CloseTaskPanel(); OpenIssueTab(key); });
+        var page = new IssuePage(key, CloseTaskPanel, panel: true, openTab: () => { CloseTaskPanel(); OpenIssueTab(key); }, preview: preview);
         var root = Opening(page.Root);
         Grid.SetRowSpan((FrameworkElement)root, 2);
         foreach (var e in _rightNormal) e.Visibility = Visibility.Collapsed;
@@ -1126,7 +1126,7 @@ public sealed class MainWindow : Window
             Foreground = Brush("TextFillColorPrimaryBrush"),
             Content = new StackPanel { Spacing = 2, Children = { line1, line2 } },
         };
-        link.Click += (_, _) => ShowTaskPanel(t.Key);
+        link.Click += (_, _) => ShowTaskPanel(t.Key, new IssuePreview(t.Summary, t.Type, t.Status, t.InStatus, t.Priority));
         // Middle click: open in a background tab (the AI starts working on it right away).
         link.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>
         {
