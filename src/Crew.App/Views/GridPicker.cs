@@ -14,34 +14,18 @@ public sealed class GridPicker : IPicker
     private const double TileWidth = 96, TileHeight = 72;
 
     private readonly Button _button;
-    private readonly FontIcon _icon = new() { FontSize = 14, VerticalAlignment = VerticalAlignment.Center };
+    private readonly FontIcon _icon = new() { FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _label = new() { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     private readonly Flyout _flyout = new() { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
     private readonly GridView _grid = new() { SelectionMode = ListViewSelectionMode.Single };
     private readonly int _columns;
     private IReadOnlyList<(string Tag, string Label, string Glyph)> _choices = [];
 
-    public GridPicker(double minWidth, int columns = 3)
+    public GridPicker(int columns = 3)
     {
         _columns = columns;
-        var content = new Grid { ColumnSpacing = 8 };
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var chevron = new FontIcon { Glyph = "", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
-        Grid.SetColumn(_label, 1);
-        Grid.SetColumn(chevron, 2);
-        content.Children.Add(_icon);
-        content.Children.Add(_label);
-        content.Children.Add(chevron);
-        _button = new Button
-        {
-            Content = content,
-            MinWidth = minWidth,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Padding = new Thickness(12, 5, 10, 6),
-            Flyout = _flyout,
-        };
+        _button = PickerButton(_icon, _label);
+        _button.Flyout = _flyout;
 
         _flyout.Content = _grid;
         _flyout.FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))

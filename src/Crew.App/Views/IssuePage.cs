@@ -1309,7 +1309,7 @@ public sealed class IssuePage
         var team = _host.Settings.Team;
         var fixedChoices = new List<(string Tag, string Label)> { ("", "Unassigned") };
         if (i.Assignee is { } a && team.All(m => m.AccountId != a.AccountId)) fixedChoices.Add((a.AccountId, a.DisplayName)); // not on the team: still shown
-        var assign = _assignPicker = new PeoplePicker(220, pickGroups: false);
+        var assign = _assignPicker = new PeoplePicker(pickGroups: false);
         assign.Set(fixedChoices, team, i.Assignee?.AccountId ?? "");
         var error = Text("", "CaptionTextBlockStyle", "SystemFillColorCriticalBrush");
         error.TextWrapping = TextWrapping.Wrap;
@@ -1339,7 +1339,7 @@ public sealed class IssuePage
         };
 
         // Status: the current one, then the moves Jira allows (tiles name where each move leads).
-        var status = _statusPicker = new GridPicker(minWidth: 220);
+        var status = _statusPicker = new GridPicker();
         bool Shared(Crew.Core.Jira.Transition t) => moves.Count(x => x.ToStatus.Equals(t.ToStatus, StringComparison.OrdinalIgnoreCase)) > 1;
         var statusChoices = moves.Where(t => !t.ToStatus.Equals(i.Status, StringComparison.OrdinalIgnoreCase))
             .Select(t => (t.Name, Shared(t) ? t.Name : t.ToStatus, Glyphs.Status(t.ToStatus, t.ToCategory))).ToList();
@@ -1453,9 +1453,9 @@ public sealed class IssuePage
                 flyout.ShowAt(plus);
                 return;
             }
-            var phase = new GridPicker(200, columns: 2) { Placeholder = "Phase" };
+            var phase = new GridPicker(columns: 2) { Placeholder = "Phase" };
             phase.Set(fields.Select(f => (f.Id, f.Name, Glyphs.Status(f.Name))).ToList(), "");
-            var person = new PeoplePicker(200, pickGroups: false) { Placeholder = "Person" };
+            var person = new PeoplePicker(pickGroups: false) { Placeholder = "Person" };
             person.Set([], team, "");
             var add = CrewButton("", "Add", primary: true);
             add.IsEnabled = false;
@@ -1528,46 +1528,18 @@ public sealed class IssuePage
         _chips.Children.Clear();
         WirePriority();
         _currentPriority = priority;
-        static FontIcon Chevron() => new() { Glyph = "", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
-        static Button ChipButton(UIElement content) => new()
-        {
-            Content = content,
-            Padding = new Thickness(10, 5, 10, 6),
-            MinHeight = 34,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-
-        var statusRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        statusRow.Children.Add(new FontIcon { Glyph = Glyphs.Status(status), FontSize = 15, VerticalAlignment = VerticalAlignment.Center });
-        statusRow.Children.Add(new TextBlock { Text = status, VerticalAlignment = VerticalAlignment.Center });
-        statusRow.Children.Add(Chevron());
-        var statusChip = ChipButton(statusRow);
+        // The same picker button as the board's filters and the Assign card, sized to its content.
+        var statusChip = PickerButton(new FontIcon { Glyph = Glyphs.Status(status), FontSize = 13 }, new TextBlock { Text = status });
         statusChip.Click += (_, _) => { if (_statusPicker is { } p) p.OpenAt(statusChip); };
         _chips.Children.Add(statusChip);
 
-        var who = assignee ?? "Unassigned";
-        var parts = who.Split([' ', '.', '_', '-'], StringSplitOptions.RemoveEmptyEntries);
-        var initials = assignee is null ? "?" : string.Concat(parts.Take(2).Select(x => char.ToUpperInvariant(x[0])));
-        var personRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        personRow.Children.Add(new Border
-        {
-            Width = 22, Height = 22, CornerRadius = new CornerRadius(11),
-            Background = Theme.Soft(Theme.Current.Accent),
-            Child = new TextBlock { Text = initials, FontSize = 9.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(Theme.Current.AccentText), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
-        });
-        personRow.Children.Add(new TextBlock { Text = who, VerticalAlignment = VerticalAlignment.Center });
-        personRow.Children.Add(Chevron());
-        var personChip = ChipButton(personRow);
-        personChip.Padding = new Thickness(6, 5, 10, 6);
+        var personChip = PickerButton(Avatar(assignee), new TextBlock { Text = assignee ?? "Unassigned" });
         personChip.Click += (_, _) => { if (_assignPicker is { } p) p.OpenAt(personChip); };
         _chips.Children.Add(personChip);
 
         // Priority: the same tile picker as status, with Jira's priorities.
-        var prRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        prRow.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 8, Height = 8, Fill = Theme.B(Theme.Priority(priority)), VerticalAlignment = VerticalAlignment.Center });
-        prRow.Children.Add(new TextBlock { Text = priority is { Length: > 0 } ? priority : "No priority", VerticalAlignment = VerticalAlignment.Center });
-        prRow.Children.Add(Chevron());
-        var prChip = ChipButton(prRow);
+        var dot = new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 8, Height = 8, Fill = Theme.B(Theme.Priority(priority)) };
+        var prChip = PickerButton(dot, new TextBlock { Text = priority is { Length: > 0 } ? priority : "No priority" });
         prChip.Click += async (_, _) =>
         {
             try
@@ -1581,7 +1553,7 @@ public sealed class IssuePage
         _chips.Children.Add(prChip);
     }
 
-    private readonly GridPicker _priorityPicker = new(minWidth: 0);
+    private readonly GridPicker _priorityPicker = new();
     private bool _priorityWired;
     private string? _currentPriority;
 

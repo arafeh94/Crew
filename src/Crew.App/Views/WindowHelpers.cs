@@ -349,6 +349,101 @@ internal static partial class WindowHelpers
     }
 
     /// <summary>
+    /// The app's one dropdown button (board filters, Assign card, issue header): leading icon or avatar, label,
+    /// chevron right after it, sized to its content and all the same height.
+    /// </summary>
+    public static Button PickerButton(FrameworkElement leading, TextBlock label)
+    {
+        leading.VerticalAlignment = VerticalAlignment.Center;
+        label.VerticalAlignment = VerticalAlignment.Center;
+        label.FontSize = 13;
+        label.TextTrimming = TextTrimming.CharacterEllipsis;
+        label.MaxWidth = 220;
+        var chevron = new FontIcon { Glyph = "", FontSize = 10, VerticalAlignment = VerticalAlignment.Center };
+        return new Button
+        {
+            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, Children = { leading, label, chevron } },
+            Height = PickerHeight,
+            MinHeight = 0,
+            Padding = new Thickness(9, 0, 9, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+    }
+
+    /// <summary>
+    /// An icon-only button in the picker style (same height and outline), square: e.g. the board's reset filters.
+    /// </summary>
+    public static Button PickerIconButton(UIElement icon, string name)
+    {
+        var b = new Button
+        {
+            Content = icon,
+            Width = PickerHeight,
+            Height = PickerHeight,
+            MinWidth = 0,
+            MinHeight = 0,
+            Padding = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, name);
+        ToolTipService.SetToolTip(b, name);
+        return b;
+    }
+
+    /// <summary>"Back to default": a counter-clockwise arrow whose last stretch is dotted (16px).</summary>
+    public static UIElement ResetIcon()
+    {
+        var ink = Brush("TextFillColorPrimaryBrush");
+        var canvas = new Canvas { Width = 24, Height = 24 };
+        canvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Data = (Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Geometry),
+                "M3,12 A9,9 0 0 0 16.5,19.79 M12,3 A9.75,9.75 0 0 0 5.26,5.74 L3,8 M3,3 L3,8 L8,8"),
+            Stroke = ink,
+            StrokeThickness = 2,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round,
+        });
+        // The dotted stretch, from the solid arc's end round the right side to the top.
+        foreach (var (x, y) in new[] { (19.79, 16.5), (21.0, 12.0), (19.79, 7.5), (16.5, 4.21) })
+        {
+            var dot = new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 2.4, Height = 2.4, Fill = ink };
+            Canvas.SetLeft(dot, x - 1.2);
+            Canvas.SetTop(dot, y - 1.2);
+            canvas.Children.Add(dot);
+        }
+        return new Viewbox { Width = 16, Height = 16, Child = canvas };
+    }
+
+    /// <summary>Every picker button's height.</summary>
+    public const double PickerHeight = 30;
+
+    /// <summary>A person's initials in a small accent circle ("?" for no one).</summary>
+    public static Border Avatar(string? name, double size = 20)
+    {
+        var parts = (name ?? "").Split([' ', '.', '_', '-'], StringSplitOptions.RemoveEmptyEntries);
+        var initials = parts.Length == 0 ? "?" : string.Concat(parts.Take(2).Select(x => char.ToUpperInvariant(x[0])));
+        var t = Crew.App.Services.Theme.Current;
+        return new Border
+        {
+            Width = size,
+            Height = size,
+            CornerRadius = new CornerRadius(size / 2),
+            Background = Crew.App.Services.Theme.Soft(t.Accent),
+            Child = new TextBlock
+            {
+                Text = initials,
+                FontSize = size * 0.43,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = Crew.App.Services.Theme.B(t.AccentText),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            },
+        };
+    }
+
+    /// <summary>
     /// Crew''s standard (MUI) button: icon + uppercase label. primary = contained; text = text-only; otherwise outlined.
     /// </summary>
     public static Button CrewButton(string glyph, string label, bool primary = false, bool text = false)

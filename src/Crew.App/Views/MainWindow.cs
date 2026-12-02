@@ -19,7 +19,7 @@ public sealed class MainWindow : Window
     private readonly AppHost _host = AppHost.Instance;
     private readonly StackPanel _members = new() { Spacing = 12 };
     private readonly StackPanel _feed = new() { Spacing = 0 };
-    private readonly PeoplePicker _filter = new(180);
+    private readonly PeoplePicker _filter = new();
     private readonly TextBlock _status = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
     private readonly QuickIssuePanel _quick = new();
     private readonly ActionsPanel _actions = new();
@@ -27,9 +27,9 @@ public sealed class MainWindow : Window
     // Board view: Everyone, Assigned to me, or one team member (top right of the board).
     private const string ViewMine = "me";
     private const string ViewUnassigned = "unassigned";
-    private readonly PeoplePicker _view = new(180);
-    private readonly GridPicker _statusFilter = new(minWidth: 150);
-    private readonly GridPicker _typeFilter = new(minWidth: 140);
+    private readonly PeoplePicker _view = new();
+    private readonly GridPicker _statusFilter = new();
+    private readonly GridPicker _typeFilter = new();
     private IReadOnlyList<Crew.Core.Jira.JiraIssue>? _found; // board search result (BoardFilter.NeedsSearch); null while loading
     private string? _foundJql; // the search _found answers
     private string? _foundError;
@@ -601,7 +601,7 @@ public sealed class MainWindow : Window
     }
 
     /// <summary>Resets the board filters to All types, In Progress, Everyone; shown only when they differ.</summary>
-    private readonly Button _defaults = CrewButton("\uE7A7", "Default", text: true);
+    private readonly Button _defaults = PickerIconButton(ResetIcon(), "Reset filters to default");
 
     private void ShowDefaults()
     {
@@ -1258,7 +1258,7 @@ public sealed class MainWindow : Window
         anchor.IsEnabled = true;
         if (moves.Count == 0) { Say($"{t.Key} has no status after {t.Status}."); return; }
 
-        var pick = new GridPicker(0) { Header = $"Move {t.Key} from {t.Status} to", Command = true };
+        var pick = new GridPicker { Header = $"Move {t.Key} from {t.Status} to", Command = true };
         pick.Set(moves.Select(x => (x.Name, x.ToStatus, Glyphs.Status(x.ToStatus, x.ToCategory))).ToList(), moves[0].Name);
         pick.Changed += async name =>
         {

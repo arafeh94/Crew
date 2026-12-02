@@ -25,8 +25,8 @@ public sealed class QuickIssuePanel
     private readonly StackPanel _skeleton = new() { Spacing = 10, Visibility = Visibility.Collapsed };
     private readonly TextBlock _message = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
     private readonly StackPanel _preview = new() { Spacing = 10, Visibility = Visibility.Collapsed };
-    private readonly GridPicker _type = new(minWidth: 130);
-    private readonly PeoplePicker _assignee = new(220, pickGroups: false);
+    private readonly GridPicker _type = new();
+    private readonly PeoplePicker _assignee = new(pickGroups: false);
     private readonly TextBox _summary = new() { Header = "Title" };
     private readonly TextBox _description = new() { Header = "Description", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 110, MaxHeight = 260 };
     private readonly TextBlock _draftedBy = Text("", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");

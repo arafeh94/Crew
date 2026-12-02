@@ -21,6 +21,8 @@ public sealed class PeoplePicker : IPicker
 
     private readonly Button _button;
     private readonly TextBlock _label = new() { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+    /// <summary>Before the label: the chosen person's avatar, or a people icon for a group or "Everyone".</summary>
+    private readonly Border _lead = new();
     private readonly Flyout _flyout = new() { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
     private readonly TextBox _search = new() { PlaceholderText = "Search people or groups" };
     private readonly ListView _list = new() { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 420 };
@@ -30,24 +32,11 @@ public sealed class PeoplePicker : IPicker
     private readonly bool _pickGroups;
 
     /// <param name="pickGroups">False for choosing one person (assigning): groups show as headings only.</param>
-    public PeoplePicker(double minWidth, bool pickGroups = true)
+    public PeoplePicker(bool pickGroups = true)
     {
         _pickGroups = pickGroups;
-        var content = new Grid { ColumnSpacing = 8 };
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var chevron = new FontIcon { Glyph = "", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
-        Grid.SetColumn(chevron, 1);
-        content.Children.Add(_label);
-        content.Children.Add(chevron);
-        _button = new Button
-        {
-            Content = content,
-            MinWidth = minWidth,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Padding = new Thickness(12, 5, 10, 6),
-            Flyout = _flyout,
-        };
+        _button = PickerButton(_lead, _label);
+        _button.Flyout = _flyout;
 
         _flyout.Content = new StackPanel { Spacing = 6, Children = { _search, _list } };
         _flyout.FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
@@ -118,9 +107,16 @@ public sealed class PeoplePicker : IPicker
 
     private void ShowLabel()
     {
-        var text = Entries("").FirstOrDefault(e => e.Tag == Selected && e.Tag is not null)?.Text;
+        var entry = Entries("").FirstOrDefault(e => e.Tag == Selected && e.Tag is not null);
+        var text = entry?.Text;
         _label.Text = text ?? Placeholder ?? "";
         _label.Foreground = Brush(text is null && Placeholder is not null ? "TextFillColorSecondaryBrush" : "TextFillColorPrimaryBrush");
+        // A person (or, when assigning, "Unassigned") gets an avatar; a group or "Everyone"-style choice an icon.
+        var person = entry is { Kind: 2 } || (entry is { Kind: 0 } && !_pickGroups);
+        _lead.Child = entry is null ? null
+            : person ? Avatar(entry.Tag is { Length: > 0 } ? entry.Text : null)
+            : new FontIcon { Glyph = "", FontSize = 13 };
+        _lead.Visibility = entry is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private List<Entry> Entries(string query)
