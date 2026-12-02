@@ -714,19 +714,26 @@ public sealed class IssuePage
     /// description, then comments oldest first, take the issue's image attachments in upload order, skipping
     /// attachments that a named image already refers to. Keys: the description string, or the comment.
     /// </summary>
-    private static Dictionary<object, List<Crew.Core.Jira.JiraAttachment>> UnnamedImages(Crew.Core.Jira.IssueDetail i)
+    private static Dictionary<object, List<Crew.Core.Jira.JiraAttachment>> UnnamedImages(Crew.Core.Jira.IssueDetail i) =>
+        Unnamed(i, Crew.Core.Jira.Adf.ImageTokens, image: true);
+
+    /// <summary>The same for attached files that aren't pictures ("[file]" cards), from the non-image attachments.</summary>
+    private static Dictionary<object, List<Crew.Core.Jira.JiraAttachment>> UnnamedFiles(Crew.Core.Jira.IssueDetail i) =>
+        Unnamed(i, Crew.Core.Jira.Adf.FileTokens, image: false);
+
+    private static Dictionary<object, List<Crew.Core.Jira.JiraAttachment>> Unnamed(Crew.Core.Jira.IssueDetail i, System.Text.RegularExpressions.Regex tokens, bool image)
     {
         var result = new Dictionary<object, List<Crew.Core.Jira.JiraAttachment>>();
         var texts = new List<(object Key, string Text)> { (i.Description, i.Description) };
         texts.AddRange(i.Comments.OrderBy(c => c.Created).Select(c => ((object)c, c.Text)));
-        var named = texts.SelectMany(t => Crew.Core.Jira.Adf.ImageTokens.Matches(t.Text).Select(m => m.Groups["name"].Value.Trim()))
+        var named = texts.SelectMany(t => tokens.Matches(t.Text).Select(m => m.Groups["name"].Value.Trim()))
             .Where(n => n.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var pool = new Queue<Crew.Core.Jira.JiraAttachment>((i.Attachments ?? [])
-            .Where(a => Images.IsImage(a.FileName) && !named.Contains(a.FileName))
+            .Where(a => Images.IsImage(a.FileName) == image && !named.Contains(a.FileName))
             .OrderBy(a => long.TryParse(a.Id, out var n) ? n : long.MaxValue));
         foreach (var (key, text) in texts)
         {
-            var count = Crew.Core.Jira.Adf.ImageTokens.Matches(text).Count(m => m.Groups["name"].Value.Trim().Length == 0);
+            var count = tokens.Matches(text).Count(m => m.Groups["name"].Value.Trim().Length == 0);
             var list = new List<Crew.Core.Jira.JiraAttachment>();
             while (count-- > 0 && pool.Count > 0) list.Add(pool.Dequeue());
             result[key] = list;
@@ -735,8 +742,9 @@ public sealed class IssuePage
     }
 
     /// <summary>Jira text rendered (see <see cref="RichText.Render"/>); attachment errors show in the hint line.</summary>
-    private StackPanel FormattedText(string text, IReadOnlyList<Crew.Core.Jira.JiraAttachment> attachments, IReadOnlyList<Crew.Core.Jira.JiraAttachment> unnamed) =>
-        RichText.Render(text, attachments, unnamed, message => _hint.Text = message);
+    private StackPanel FormattedText(string text, IReadOnlyList<Crew.Core.Jira.JiraAttachment> attachments, IReadOnlyList<Crew.Core.Jira.JiraAttachment> unnamed,
+        IReadOnlyList<Crew.Core.Jira.JiraAttachment>? unnamedFiles = null) =>
+        RichText.Render(text, attachments, unnamed, message => _hint.Text = message, unnamedFiles);
 
     /// <summary>History as a table: When | Who | Field | From → To.</summary>
     private static UIElement HistoryTable(IReadOnlyList<(Crew.Core.Jira.ChangeHistory h, Crew.Core.Jira.ChangeItem x)> items, DateTimeOffset now)
@@ -846,6 +854,10 @@ public sealed class IssuePage
             var n = 0;
             var text = Crew.Core.Jira.Adf.ImageTokens.Replace(i.Description, m =>
                 m.Groups["name"].Value.Trim().Length > 0 || n >= unnamed.Count ? m.Value : Crew.Core.Jira.Adf.ImageToken(unnamed[n++].FileName));
+            var files = UnnamedFiles(i).TryGetValue(i.Description, out var df0) ? df0 : [];
+            var nf = 0;
+            text = Crew.Core.Jira.Adf.FileTokens.Replace(text, m =>
+                m.Groups["name"].Value.Trim().Length > 0 || nf >= files.Count ? m.Value : Crew.Core.Jira.Adf.FileToken(files[nf++].FileName));
             edit.Click += (_, _) =>
             {
                 // TextBox lines end in "\r"; "\n" (or "\r\n") from Jira would show doubled or broken lines.
@@ -854,7 +866,7 @@ public sealed class IssuePage
             };
             body.Children.Add(i.Description.Length == 0
                 ? Text("No description.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush")
-                : FormattedText(i.Description, i.Attachments ?? [], unnamed));
+                : FormattedText(i.Description, i.Attachments ?? [], unnamed, UnnamedFiles(i).TryGetValue(i.Description, out var df) ? df : []));
             return card;
         }
 
@@ -1155,6 +1167,7 @@ public sealed class IssuePage
 
         _facts.Children.Clear();
         var unnamed = UnnamedImages(i);
+        var unnamedFiles = UnnamedFiles(i);
         _facts.Children.Add(DescriptionCard(i, unnamed.TryGetValue(i.Description, out var d0) ? d0 : []));
         _facts.Children.Add(PeopleCard(i));
         if (!_panel && ctx.Git is { } git) _facts.Children.Add(Card(GitView(git)));
@@ -1165,7 +1178,7 @@ public sealed class IssuePage
         if (i.Comments.Count == 0) comments.Children.Add(Text("No comments.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
         foreach (var c in i.Comments.OrderByDescending(c => c.Created).Take(15))
         {
-            var body = FormattedText(c.Text, i.Attachments ?? [], unnamed.TryGetValue(c, out var u) ? u : []);
+            var body = FormattedText(c.Text, i.Attachments ?? [], unnamed.TryGetValue(c, out var u) ? u : [], unnamedFiles.TryGetValue(c, out var uf) ? uf : []);
             comments.Children.Add(new StackPanel
             {
                 Spacing = 2,

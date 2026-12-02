@@ -29,14 +29,15 @@ public static class Images
     /// such as ClipVault or Win+V history put the saved image's path there). Otherwise the text is pasted
     /// (Word, for example, adds a picture of copied text).
     /// </summary>
-    public static async Task<(IReadOnlyList<UploadFile> Images, string? Text)> ReadPasteAsync(DataPackageView view)
+    /// <param name="anyFile">Files copied in Explorer attach whatever they are (comments), not only images.</param>
+    public static async Task<(IReadOnlyList<UploadFile> Images, string? Text)> ReadPasteAsync(DataPackageView view, bool anyFile = false)
     {
         var text = view.Contains(StandardDataFormats.Text) ? await view.GetTextAsync() : null;
         if (text is not null && ImagePath(text) is { } path)
             return ([await FromItemsAsync([await StorageFile.GetFileFromPathAsync(path)]) is { Count: > 0 } f ? f[0] : throw new IOException("Couldn't read " + path)], null);
         if (view.Contains(StandardDataFormats.StorageItems))
         {
-            var files = await FromItemsAsync(await view.GetStorageItemsAsync());
+            var files = await FromItemsAsync(await view.GetStorageItemsAsync(), anyFile);
             if (files.Count > 0) return (files, null);
         }
         if (view.Contains(StandardDataFormats.Bitmap) && string.IsNullOrWhiteSpace(text))
@@ -53,11 +54,13 @@ public static class Images
         catch (Exception) { return null; }
     }
 
-    public static async Task<IReadOnlyList<UploadFile>> FromItemsAsync(IEnumerable<IStorageItem> items)
+    /// <param name="anyFile">False: only images are taken. True: every file (non-images upload as plain attachments).</param>
+    public static async Task<IReadOnlyList<UploadFile>> FromItemsAsync(IEnumerable<IStorageItem> items, bool anyFile = false)
     {
         var result = new List<UploadFile>();
-        foreach (var f in items.OfType<StorageFile>().Where(f => IsImage(f.Name)))
-            result.Add(new UploadFile(f.Name, await ReadAsync(f), Types[Path.GetExtension(f.Name)]));
+        foreach (var f in items.OfType<StorageFile>().Where(f => anyFile || IsImage(f.Name)))
+            result.Add(new UploadFile(f.Name, await ReadAsync(f),
+                Types.TryGetValue(Path.GetExtension(f.Name), out var type) ? type : string.IsNullOrEmpty(f.ContentType) ? "application/octet-stream" : f.ContentType));
         return result;
     }
 

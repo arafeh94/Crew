@@ -55,10 +55,16 @@ public partial class CommentService(IJiraClient jira)
         foreach (var name in imageNames)
         {
             if (sb.Length > 0) sb.Append("\n\n");
-            sb.Append('!').Append(name).Append("|thumbnail!");
+            // Images show inside the comment; other files (pdf, zip, logs ...) as a link to the attachment.
+            if (IsImage(name)) sb.Append('!').Append(name).Append("|thumbnail!");
+            else sb.Append("[^").Append(name).Append(']');
         }
         return sb.ToString();
     }
+
+    private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp" };
+
+    public static bool IsImage(string fileName) => ImageExtensions.Contains(System.IO.Path.GetExtension(fileName));
 
     private static Adf.Mention? Resolve(string word, IReadOnlyList<TeamMember> team) =>
         Handles.Resolve(word, team).Member is { } m ? new Adf.Mention(m.AccountId, m.DisplayName) : null;

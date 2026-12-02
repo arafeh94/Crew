@@ -39,8 +39,18 @@ public class DescriptionService(IJiraClient jira)
             names.Add(name);
             return "\u0001" + (names.Count - 1) + "\u0001";
         });
+        // Attached files (pdf, zip ...) the same way, back as [^name] links.
+        var files = new List<string>();
+        marked = Adf.FileTokens.Replace(marked, m =>
+        {
+            var name = m.Groups["name"].Value.Trim();
+            if (name.Length == 0 || !images.Contains(name)) return m.Value;
+            files.Add(name);
+            return "\u0002" + (files.Count - 1) + "\u0002";
+        });
         var wiki = Markup.ToWiki(marked, word => Handles.Resolve(word, team).Member is { } x ? new Adf.Mention(x.AccountId, x.DisplayName) : null);
         for (var i = 0; i < names.Count; i++) wiki = wiki.Replace("\u0001" + i + "\u0001", "!" + names[i] + "|thumbnail!");
+        for (var i = 0; i < files.Count; i++) wiki = wiki.Replace("\u0002" + i + "\u0002", "[^" + files[i] + "]");
         return wiki;
     }
 }

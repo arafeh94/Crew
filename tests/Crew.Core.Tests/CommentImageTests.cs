@@ -40,6 +40,33 @@ public class CommentImageTests
     }
 
     [Fact]
+    public async Task PostAsync_OtherFiles_AreLinkedNotShown()
+    {
+        var jira = new FakeJira();
+        await new CommentService(jira).PostAsync("PROJ-1", "logs attached", Team, CancellationToken.None,
+            [Png("a.png"), new UploadFile("report final.pdf", [1], "application/pdf")]);
+        var body = jira.WikiComments[0].Body;
+        Assert.Matches(@"!a-\d{8}-\d{6}\.png\|thumbnail!", body);
+        Assert.Matches(@"\[\^report-final-\d{8}-\d{6}-2\.pdf\]$", body);
+    }
+
+    [Fact]
+    public void FileCards_ReadAsFileTokens_AndSaveBackAsLinks()
+    {
+        var adf = JsonDocument.Parse("""
+            {"type":"doc","content":[
+              {"type":"paragraph","content":[{"type":"text","text":"Logs:"}]},
+              {"type":"mediaGroup","content":[{"type":"media","attrs":{"type":"file","alt":"run.log"}},{"type":"media","attrs":{"type":"file"}}]}
+            ]}
+            """).RootElement;
+        var markup = Adf.ToMarkup(adf);
+        Assert.Contains("[file: run.log]\n[file]", markup);
+        Assert.DoesNotMatch(Adf.ImageTokens, markup);
+        Assert.Contains("[file: run.log]", Adf.ToPlainText(adf));
+        Assert.Equal("Logs:\n\n[^run.log]", DescriptionService.ToWiki("Logs:\n\n[file: run.log]", Team, new HashSet<string>(["run.log"])));
+    }
+
+    [Fact]
     public async Task PostAsync_ImagesOnly_IsAllowed_EmptyIsNot()
     {
         var jira = new FakeJira();

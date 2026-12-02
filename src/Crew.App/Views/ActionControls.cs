@@ -143,7 +143,7 @@ public static class ActionControls
                 text.TextChanged += (_, _) => UpdateTags();
                 UpdateTags();
                 MentionPopup.Attach(text, () => host.Settings.Team, () => host.Settings.DiscordChannels, () => host.Settings.BaseBranches);
-                // Attached images: listed under the box as clickable names (open in the image viewer) with an ×.
+                // Attached files (any type; images show inside the comment): listed under the box as clickable names (open in the image viewer) with an ×.
                 var images = new List<UploadFile>();
                 var attached = new StackPanel { Spacing = 2, Visibility = Visibility.Collapsed };
                 void RenderImages()
@@ -161,7 +161,7 @@ public static class ActionControls
                                 Spacing = 6,
                                 Children =
                                 {
-                                    new FontIcon { Glyph = "", FontSize = 12 },
+                                    new FontIcon { Glyph = CommentService.IsImage(img.FileName) ? "\uEB9F" : "\uE8A5", FontSize = 12 },
                                     new TextBlock { Text = img.FileName, FontSize = 12 },
                                 },
                             },
@@ -169,7 +169,7 @@ public static class ActionControls
                         open.Click += async (_, _) =>
                         {
                             try { await Images.OpenAsync(img.FileName, img.Data); }
-                            catch (Exception ex) { ShowError("Couldn't open the image: " + ex.Message); }
+                            catch (Exception ex) { ShowError("Couldn't open the file: " + ex.Message); }
                         };
                         var remove = IconButton("", "Remove " + img.FileName);
                         remove.Width = remove.Height = 24;
@@ -191,7 +191,7 @@ public static class ActionControls
                     e.Handled = true;
                     try
                     {
-                        var (pasted, plain) = await Images.ReadPasteAsync(Clipboard.GetContent());
+                        var (pasted, plain) = await Images.ReadPasteAsync(Clipboard.GetContent(), anyFile: true);
                         if (pasted.Count > 0) { addImages(pasted); return; }
                         if (string.IsNullOrEmpty(plain)) return;
                         var at = text.SelectionStart;
@@ -202,16 +202,16 @@ public static class ActionControls
                     catch (Exception ex) { ShowError("Couldn't paste: " + ex.Message); }
                 };
 
-                attachButton = IconButton("", "Attach images");
+                attachButton = IconButton("", "Attach files");
                 attachButton.Click += async (_, _) =>
                 {
                     var picker = new Windows.Storage.Pickers.FileOpenPicker();
                     WinRT.Interop.InitializeWithWindow.Initialize(picker, App.MainHwnd);
-                    foreach (var ext in Images.Extensions) picker.FileTypeFilter.Add(ext);
+                    picker.FileTypeFilter.Add("*");
                     try
                     {
                         var files = await picker.PickMultipleFilesAsync();
-                        if (files.Count > 0) addImages(await Images.FromItemsAsync(files));
+                        if (files.Count > 0) addImages(await Images.FromItemsAsync(files, anyFile: true));
                     }
                     catch (Exception ex) { ShowError("Couldn't attach: " + ex.Message); }
                 };
@@ -222,7 +222,7 @@ public static class ActionControls
                     var n = images.Count;
                     images.Clear();
                     RenderImages();
-                    return n == 0 ? $"Comment posted on {posted.IssueKey}." : $"Comment with {n} image{(n == 1 ? "" : "s")} posted on {posted.IssueKey}.";
+                    return n == 0 ? $"Comment posted on {posted.IssueKey}." : $"Comment with {n} file{(n == 1 ? "" : "s")} posted on {posted.IssueKey}.";
                 });
                 body.Children.Add(text);
                 body.Children.Add(attached);
@@ -424,7 +424,7 @@ public static class ActionControls
         body.Children.Add(status);
 
         var card = CardShell(body);
-        if (addImages is { } add) AcceptImageDrops(card, add, ShowError);
+        if (addImages is { } add) AcceptImageDrops(card, add, ShowError, anyFile: true);
         return card;
     }
 
@@ -512,7 +512,7 @@ public static class ActionControls
     /// Image files dragged onto the card are attached. Registered with handledEventsToo: the comment box
     /// handles drags itself (for text) and would otherwise swallow file drops.
     /// </summary>
-    internal static void AcceptImageDrops(Border card, Action<IReadOnlyList<UploadFile>> add, Action<string> showError)
+    internal static void AcceptImageDrops(Border card, Action<IReadOnlyList<UploadFile>> add, Action<string> showError, bool anyFile = false)
     {
         card.AllowDrop = true;
         card.AddHandler(UIElement.DragOverEvent, new DragEventHandler((_, e) =>
@@ -529,7 +529,7 @@ public static class ActionControls
             var deferral = e.GetDeferral();
             try
             {
-                var files = await Images.FromItemsAsync(await e.DataView.GetStorageItemsAsync());
+                var files = await Images.FromItemsAsync(await e.DataView.GetStorageItemsAsync(), anyFile);
                 if (files.Count == 0) showError("Only images can be attached (png, jpg, gif, bmp, webp).");
                 else add(files);
             }

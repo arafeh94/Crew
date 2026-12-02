@@ -19,10 +19,13 @@ public static class RichText
     /// name take <paramref name="unnamed"/> in order. Images with no matching attachment stay as plain text.
     /// </summary>
     /// <param name="onError">Told when an attachment can't be opened (e.g. shown in a hint line).</param>
-    public static StackPanel Render(string text, IReadOnlyList<Crew.Core.Jira.JiraAttachment> attachments, IReadOnlyList<Crew.Core.Jira.JiraAttachment> unnamed, Action<string>? onError = null)
+    /// <param name="unnamedFiles">Attached files (not pictures) for "[file]" tokens with no name, in order.</param>
+    public static StackPanel Render(string text, IReadOnlyList<Crew.Core.Jira.JiraAttachment> attachments, IReadOnlyList<Crew.Core.Jira.JiraAttachment> unnamed, Action<string>? onError = null,
+        IReadOnlyList<Crew.Core.Jira.JiraAttachment>? unnamedFiles = null)
     {
         var panel = new StackPanel { Spacing = 8 };
         var nextUnnamed = 0;
+        var nextUnnamedFile = 0;
         var mono = new FontFamily("Cascadia Mono, Consolas");
 
         TextBlock Block()
@@ -36,16 +39,21 @@ public static class RichText
         void AddText(InlineCollection into, string s, bool bold)
         {
             var last = 0;
-            foreach (System.Text.RegularExpressions.Match m in Crew.Core.Jira.Adf.ImageTokens.Matches(s))
+            var tokens = Crew.Core.Jira.Adf.ImageTokens.Matches(s).Select(m => (m, image: true))
+                .Concat(Crew.Core.Jira.Adf.FileTokens.Matches(s).Select(m => (m, image: false)))
+                .OrderBy(x => x.m.Index);
+            foreach (var (m, image) in tokens)
             {
+                if (m.Index < last) continue;
                 if (m.Index > last) AddPlain(into, s[last..m.Index], bold);
                 last = m.Index + m.Length;
                 var name = m.Groups["name"].Value.Trim();
                 var file = name.Length > 0
                     ? attachments.LastOrDefault(a => a.FileName.Equals(name, StringComparison.OrdinalIgnoreCase))
-                    : nextUnnamed < unnamed.Count ? unnamed[nextUnnamed++] : null;
+                    : image ? (nextUnnamed < unnamed.Count ? unnamed[nextUnnamed++] : null)
+                    : (unnamedFiles is not null && nextUnnamedFile < unnamedFiles.Count ? unnamedFiles[nextUnnamedFile++] : null);
                 if (name.Length == 0 && file is not null) name = file.FileName;
-                var label = "\U0001F5BC " + (name.Length > 0 ? name : "image");
+                var label = (image ? "\U0001F5BC " : "\U0001F4CE ") + (name.Length > 0 ? name : image ? "image" : "file");
                 if (file is null)
                 {
                     into.Add(new Run { Text = label, Foreground = Brush("TextFillColorSecondaryBrush") });

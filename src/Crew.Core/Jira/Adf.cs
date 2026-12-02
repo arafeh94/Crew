@@ -102,8 +102,12 @@ public static class Adf
                     sb.Append(at.TryGetProperty("text", out var a1) ? a1.GetString() : at.TryGetProperty("shortName", out var a2) ? a2.GetString() : "");
                 return;
             case "media":
-                var alt = n.TryGetProperty("attrs", out var ma) && ma.TryGetProperty("alt", out var al) && al.ValueKind == JsonValueKind.String ? al.GetString() : null;
-                sb.Append(ImageToken(alt));
+                sb.Append(ImageToken(Alt(n)));
+                return;
+            case "mediaGroup":
+                // Files shown as cards (pdf, zip ...), not pictures.
+                if (n.TryGetProperty("content", out var files) && files.ValueKind == JsonValueKind.Array)
+                    foreach (var f in files.EnumerateArray()) sb.Append(FileToken(Alt(f))).Append('\n');
                 return;
             case "inlineCard" or "blockCard":
                 if (n.TryGetProperty("attrs", out var ca) && ca.TryGetProperty("url", out var u)) sb.Append(u.GetString());
@@ -167,8 +171,13 @@ public static class Adf
                 if (content.ValueKind == JsonValueKind.Array) MarkupInline(content, sb, raw: true);
                 sb.Append("\n```\n\n");
                 return;
-            case "mediaSingle" or "mediaGroup":
+            case "mediaSingle":
                 if (content.ValueKind == JsonValueKind.Array) MarkupInline(content, sb);
+                sb.Append("\n\n");
+                return;
+            case "mediaGroup":
+                if (content.ValueKind == JsonValueKind.Array)
+                    sb.Append(string.Join("\n", content.EnumerateArray().Select(f => FileToken(Alt(f)))));
                 sb.Append("\n\n");
                 return;
             case "rule":
@@ -202,8 +211,7 @@ public static class Adf
                     break;
                 case "hardBreak": sb.Append('\n'); break;
                 case "media":
-                    var alt = n.TryGetProperty("attrs", out var ma) && ma.TryGetProperty("alt", out var al) && al.ValueKind == JsonValueKind.String ? al.GetString() : null;
-                    sb.Append(ImageToken(alt));
+                    sb.Append(ImageToken(Alt(n)));
                     break;
                 default:
                     // mentions, emoji, dates, cards: same text as the plain view
@@ -227,6 +235,15 @@ public static class Adf
 
     /// <summary>How an image in a comment or description appears in plain text: "[image: name.png]" or "[image]".</summary>
     public static string ImageToken(string? fileName) => string.IsNullOrWhiteSpace(fileName) ? "[image]" : $"[image: {fileName.Trim()}]";
+
+    private static string? Alt(JsonElement media) =>
+        media.TryGetProperty("attrs", out var a) && a.TryGetProperty("alt", out var alt) && alt.ValueKind == JsonValueKind.String ? alt.GetString() : null;
+
+    /// <summary>How an attached file (not a picture) appears: "[file: name.pdf]" or "[file]".</summary>
+    public static string FileToken(string? fileName) => string.IsNullOrWhiteSpace(fileName) ? "[file]" : $"[file: {fileName.Trim()}]";
+
+    /// <summary>Finds file tokens; group "name" is the file name (empty for "[file]").</summary>
+    public static readonly System.Text.RegularExpressions.Regex FileTokens = new(@"\[file(?::\s*(?<name>[^\]\n]+))?\]");
 
     /// <summary>Finds image tokens; group "name" is the file name (empty for "[image]").</summary>
     public static readonly System.Text.RegularExpressions.Regex ImageTokens = new(@"\[image(?::\s*(?<name>[^\]\n]+))?\]");
