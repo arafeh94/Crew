@@ -22,6 +22,23 @@ public class WorkflowTests
     }
 
     [Fact]
+    public void Back_from_review_is_in_progress()
+    {
+        var moves = new[] { T("To Do", "new"), T("Blocked"), T("In Progress"), T("Ready For QA"), T("Done", "done") };
+        Assert.Equal("In Progress", Workflow.Back("In Review", moves)?.ToStatus);
+    }
+
+    [Fact]
+    public void No_back_from_in_progress_to_do_or_done()
+    {
+        var moves = new[] { T("To Do", "new"), T("In Progress"), T("In Review") };
+        Assert.Null(Workflow.Back("In Progress", moves));
+        Assert.Null(Workflow.Back("To Do", moves));
+        Assert.Null(Workflow.Back("Done", moves));
+        Assert.Null(Workflow.Back("In Review", [T("Done", "done")]));
+    }
+
+    [Fact]
     public void Nothing_forward_from_done() =>
         Assert.Empty(Workflow.Forward("Done", [T("To Do", "new"), T("In Progress")]));
 }

@@ -144,4 +144,35 @@ public class BoardSearchTests
         Assert.Equal(["INSTRUCT-14"], Crew.Core.Board.BoardFilter.BySearch(issues, "refinement").Select(i => i.Key));
         Assert.Empty(Crew.Core.Board.BoardFilter.BySearch(issues, "hub bug"));
     }
+
+    [Fact]
+    public void A_move_made_in_Crew_shows_at_once_then_expires()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var issues = new[] { I("INSTRUCT-1097", "Skill packages", "In Review", "Task", "Marwa") };
+        var moves = new Dictionary<string, (string, DateTimeOffset)>(StringComparer.OrdinalIgnoreCase) { ["instruct-1097"] = ("Done", now) };
+        var moved = Assert.Single(Crew.Core.Board.BoardFilter.WithMoves(issues, moves, now.AddSeconds(5)));
+        Assert.Equal("Done", moved.Status);
+        Assert.Equal(now, moved.StatusCategoryChanged);
+        var review = new Crew.Core.Settings.CrewSettings { BoardStatus = "In Review" };
+        Assert.Empty(Crew.Core.Board.BoardFilter.StillMatching(Crew.Core.Board.BoardFilter.WithMoves(issues, moves, now), review));
+
+        var later = now + Crew.Core.Board.BoardFilter.MoveShownFor;
+        Assert.Equal("In Review", Crew.Core.Board.BoardFilter.WithMoves(issues, moves, later)[0].Status);
+    }
+
+    [Fact]
+    public void Search_results_that_moved_on_are_dropped()
+    {
+        var issues = new[]
+        {
+            I("INSTRUCT-1041", "Input length", "In Review", "Bug", "Fouad"),
+            I("INSTRUCT-1097", "Skill packages", "Done", "Task", "Marwa"), // just moved; Jira's index still says In Review
+        };
+        var review = new Crew.Core.Settings.CrewSettings { BoardStatus = "In Review" };
+        Assert.Equal(["INSTRUCT-1041"], Crew.Core.Board.BoardFilter.StillMatching(issues, review).Select(i => i.Key));
+
+        var unassigned = new Crew.Core.Settings.CrewSettings { BoardStatus = Crew.Core.Board.BoardFilter.All, BoardUnassigned = true };
+        Assert.Empty(Crew.Core.Board.BoardFilter.StillMatching(issues, unassigned)); // both have someone now
+    }
 }

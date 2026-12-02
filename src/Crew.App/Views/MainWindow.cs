@@ -62,7 +62,8 @@ public sealed class MainWindow : Window
         tb.ButtonInactiveForegroundColor = Theme.Parse(Theme.Current.Text3);
         tb.PreferredHeightOption = Microsoft.UI.Windowing.TitleBarHeightOption.Tall; // as tall as the tab strip
         _host.Polled += OnPolled;
-        Closed += (_, _) => _host.Polled -= OnPolled;
+        _host.IssueChanged += OnIssueChanged;
+        Closed += (_, _) => { _host.Polled -= OnPolled; _host.IssueChanged -= OnIssueChanged; };
         Render();
     }
 
@@ -342,6 +343,25 @@ public sealed class MainWindow : Window
         if (select) _tabs.SelectedItem = existing;
     }
 
+    /// <summary>Opens the issue's Diff tab (files its branches change, side by side), or switches to it.</summary>
+    public void OpenDiffTab(string issueKey, IReadOnlyList<Crew.Core.Git.GitBranch> branches)
+    {
+        var tag = "diff:" + issueKey.ToUpperInvariant();
+        var existing = _tabs.TabItems.OfType<TabViewItem>().FirstOrDefault(t => t.Tag as string == tag);
+        if (existing is null)
+        {
+            existing = new TabViewItem
+            {
+                Header = TabTitle($"{issueKey} · Diff"),
+                Tag = tag,
+                IconSource = new FontIconSource { Glyph = DiffPage.Glyph },
+                Content = Opening(Page(new DiffPage(issueKey, branches).Root)),
+            };
+            _tabs.TabItems.Add(existing);
+        }
+        _tabs.SelectedItem = existing;
+    }
+
     /// <summary>A new tab's page slides up and fades in once, the first time it shows (not on every revisit).</summary>
     private static UIElement Opening(UIElement page)
     {
@@ -361,6 +381,21 @@ public sealed class MainWindow : Window
     {
         _allowClose = true;
         Close();
+    }
+
+    /// <summary>Moves made in Crew (key → new status, when): the board shows them at once, before the poll catches up.</summary>
+    private readonly Dictionary<string, (string Status, DateTimeOffset At)> _moves = new(StringComparer.OrdinalIgnoreCase);
+
+    private void OnIssueChanged(string key, string? status)
+    {
+        if (status is null) return;
+        App.RunOnUi(() =>
+        {
+            var now = DateTimeOffset.UtcNow;
+            foreach (var old in _moves.Where(m => now - m.Value.At >= BoardFilter.MoveShownFor).Select(m => m.Key).ToList()) _moves.Remove(old);
+            _moves[key] = (status, now);
+            RenderBoard();
+        });
     }
 
     private void OnPolled(PollResult result) => App.RunOnUi(() =>
@@ -701,7 +736,7 @@ public sealed class MainWindow : Window
         var right = _right;
         right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         right.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        var jump = SectionTabs(rightScroll, rightStack, [("", "New issue", (FrameworkElement)_quick.Root), ("\uE9D5", "Actions", (FrameworkElement)_actions.Root), ("", "Activity", feedHeader)]);
+        var jump = SectionTabs(rightScroll, rightStack, [("", "New issue", () => (FrameworkElement)_quick.Root), ("\uE9D5", "Actions", () => (FrameworkElement)_actions.Root),("", "Activity", () => feedHeader)], new Thickness(12, 8, 24, 0));
         Grid.SetRow(rightScroll, 1);
         right.Children.Add(jump);
         right.Children.Add(rightScroll);
@@ -721,87 +756,6 @@ public sealed class MainWindow : Window
         root.Children.Add(header);
         root.Children.Add(body);
         return root;
-    }
-
-    /// <summary>
-    /// A segmented control over a scrolling column: picking a segment scrolls to its section; scrolling moves the
-    /// highlight to the section at the top (the last one once the column is scrolled to the bottom).
-    /// </summary>
-    private static UIElement SectionTabs(ScrollViewer scroll, FrameworkElement content, IReadOnlyList<(string Glyph, string Label, FrameworkElement Section)> sections)
-    {
-        var row = new Grid { ColumnSpacing = 2 };
-        var segments = new List<(Border Box, FontIcon Icon, TextBlock Label)>();
-        var selected = 0;
-        var scrolling = false; // a click is scrolling: don't move the highlight on the way
-
-        void Paint()
-        {
-            for (var i = 0; i < segments.Count; i++)
-            {
-                var (box, icon, label) = segments[i];
-                var on = i == selected;
-                box.Background = on ? Brush("CardBackgroundFillColorDefaultBrush") : new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
-                box.BorderBrush = on ? Brush("CardStrokeColorDefaultBrush") : new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
-                var fg = Brush(on ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush");
-                icon.Foreground = fg;
-                label.Foreground = fg;
-            }
-        }
-
-        double Top(FrameworkElement e) => e.TransformToVisual(content).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
-
-        for (var i = 0; i < sections.Count; i++)
-        {
-            var index = i;
-            var icon = new FontIcon { Glyph = sections[i].Glyph, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
-            var label = new TextBlock { Text = sections[i].Label, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
-            var box = new Border
-            {
-                CornerRadius = new CornerRadius(6),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(8, 5, 8, 6),
-                Child = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, HorizontalAlignment = HorizontalAlignment.Center, Children = { icon, label } },
-            };
-            box.PointerEntered += (_, _) => { if (index != selected) { icon.Foreground = Brush("TextFillColorPrimaryBrush"); label.Foreground = icon.Foreground; } };
-            box.PointerExited += (_, _) => Paint();
-            box.Tapped += (_, _) =>
-            {
-                selected = index;
-                Paint();
-                if (!sections[index].Section.IsLoaded) return;
-                var target = Math.Clamp(Top(sections[index].Section) - 8, 0, scroll.ScrollableHeight);
-                if (Math.Abs(target - scroll.VerticalOffset) < 1) return; // already there: no ViewChanged would follow
-                scrolling = true;
-                scroll.ChangeView(null, target, null);
-            };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            Grid.SetColumn(box, i);
-            row.Children.Add(box);
-            segments.Add((box, icon, label));
-        }
-        Paint();
-
-        scroll.ViewChanged += (_, e) =>
-        {
-            if (e.IsIntermediate) return;
-            if (scrolling) { scrolling = false; return; }
-            var y = scroll.VerticalOffset;
-            selected = scroll.ScrollableHeight > 0 && y >= scroll.ScrollableHeight - 2 ? sections.Count - 1
-                : sections.Select((s, i) => (s, i)).LastOrDefault(x => x.s.Section.IsLoaded && Top(x.s.Section) - 24 <= y).i;
-            Paint();
-        };
-
-        // Same left/right inset as the cards in the column below.
-        return new Border
-        {
-            Margin = new Thickness(12, 8, 24, 0),
-            Padding = new Thickness(3),
-            CornerRadius = new CornerRadius(8),
-            BorderThickness = new Thickness(1),
-            BorderBrush = Brush("CardStrokeColorDefaultBrush"),
-            Background = Brush("CardBackgroundFillColorSecondaryBrush"),
-            Child = row,
-        };
     }
 
     private void Render()
@@ -977,9 +931,15 @@ public sealed class MainWindow : Window
         if (BoardFilter.NeedsSearch(s))
         {
             if (_foundJql != BoardFilter.Jql(s)) _ = SearchBoardAsync(keepOld: false); // filters changed: clears _found first
-            all = _found;
+            // Moves made here show at once; then results that no longer match go (Jira's index can lag a move).
+            all = _found is { } found ? BoardFilter.StillMatching(BoardFilter.WithMoves(found, _moves, DateTimeOffset.UtcNow), s) : null;
         }
-        else all = _host.State.LoadBoard();
+        else
+        {
+            // The in-progress snapshot: an issue just moved out of the in-progress statuses leaves it now, not at the next poll.
+            all = BoardFilter.WithMoves(_host.State.LoadBoard(), _moves, DateTimeOffset.UtcNow)
+                .Where(i => !_moves.ContainsKey(i.Key) || s.InProgressStatuses.Contains(i.Status, StringComparer.OrdinalIgnoreCase)).ToList();
+        }
         RenderTypeFilter(all ?? []);
         if (all is null)
         {
@@ -1196,28 +1156,32 @@ public sealed class MainWindow : Window
     }
 
     /// <summary>
-    /// The row's ">>": the statuses the task can move forward to, as status tiles with the next one first.
+    /// The row's ">>": the statuses the task can move forward to, as status tiles with the next one first,
+    /// plus "back to In Progress" from review/QA.
     /// Picking one moves it in Jira (the board refreshes). Nothing moves without that second click.
     /// </summary>
     private async Task ForwardAsync(TaskRow t, Button anchor)
     {
         void Say(string message) => new Flyout { Content = Text(message, "BodyTextBlockStyle") }.ShowAt(anchor);
         anchor.IsEnabled = false;
-        IReadOnlyList<Crew.Core.Jira.Transition> forward;
+        List<Crew.Core.Jira.Transition> moves;
         try
         {
-            forward = Crew.Core.Issues.Workflow.Forward(t.Status, await _host.Jira.TransitionsAsync(t.Key, CancellationToken.None));
+            var all = await _host.Jira.TransitionsAsync(t.Key, CancellationToken.None);
+            moves = [.. Crew.Core.Issues.Workflow.Forward(t.Status, all)];
+            // From review/QA: also offer going back to work, after the forward moves.
+            if (Crew.Core.Issues.Workflow.Back(t.Status, all) is { } back) moves.Add(back);
         }
         catch (Exception ex) { anchor.IsEnabled = true; Say("Couldn't read the next statuses: " + ex.Message); return; }
         anchor.IsEnabled = true;
-        if (forward.Count == 0) { Say($"{t.Key} has no status after {t.Status}."); return; }
+        if (moves.Count == 0) { Say($"{t.Key} has no status after {t.Status}."); return; }
 
         var pick = new GridPicker(0) { Header = $"Move {t.Key} from {t.Status} to", Command = true };
-        pick.Set(forward.Select(x => (x.Name, x.ToStatus, Glyphs.Status(x.ToStatus, x.ToCategory))).ToList(), forward[0].Name);
+        pick.Set(moves.Select(x => (x.Name, x.ToStatus, Glyphs.Status(x.ToStatus, x.ToCategory))).ToList(), moves[0].Name);
         pick.Changed += async name =>
         {
             anchor.IsEnabled = false;
-            try { await _host.TransitionAsync(t.Key, name, CancellationToken.None); }
+            try { await _host.TransitionAsync(t.Key, name, CancellationToken.None, moves); }
             catch (Exception ex) { Say($"Couldn't move {t.Key}: {ex.Message}"); }
             finally { anchor.IsEnabled = true; }
         };

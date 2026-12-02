@@ -24,7 +24,11 @@ public static class ActionControls
     /// <param name="onDone">Called with a short message after the action succeeded.</param>
     /// <param name="newTaskFor">Fills the New issue box.</param>
     /// <param name="primary">The first (recommended) action gets the blue button.</param>
-    public static UIElement Build(ActionSpec a, string? issueKey, TeamMember? person, Action<string> onDone, Action<string>? newTaskFor, bool primary)
+    /// <param name="bare">
+    /// Just the controls, without the card or its title row: for a place that already has its own card and
+    /// heading (the issue's comment box), so it isn't a card inside a card.
+    /// </param>
+    public static UIElement Build(ActionSpec a, string? issueKey, TeamMember? person, Action<string> onDone, Action<string>? newTaskFor, bool primary, bool bare = false)
     {
         var host = AppHost.Instance;
         var (glyph, tag, verb) = Look(a.Type);
@@ -80,7 +84,7 @@ public static class ActionControls
         header.Children.Add(typeTag);
 
         var body = new StackPanel { Spacing = 10 };
-        body.Children.Add(header);
+        if (!bare) body.Children.Add(header);
         if (!string.IsNullOrWhiteSpace(a.Reason))
         {
             var reason = Highlighted(a.Reason, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
@@ -98,9 +102,12 @@ public static class ActionControls
         {
             case SupportedActions.Comment when issueKey is not null:
             {
+                Func<Task> Post = null!; // set below, once the attachments exist
+                static bool Ctrl() => Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control)
+                    .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
                 var text = new TextBox
                 {
-                    PlaceholderText = "Write a comment. Type @name to tag someone.",
+                    PlaceholderText = "Write a comment. Type @name to tag someone. Ctrl+Enter sends.",
                     AcceptsReturn = true, // before Text: a single-line TextBox keeps only the first line of what it's given
                     TextWrapping = TextWrapping.Wrap,
                     MinHeight = 76,
@@ -142,6 +149,13 @@ public static class ActionControls
                 }
                 text.TextChanged += (_, _) => UpdateTags();
                 UpdateTags();
+                // Ctrl+Enter sends, like the Send button (plain Enter is a new line). Added before the @ popup so it wins there too.
+                text.PreviewKeyDown += (_, e) =>
+                {
+                    if (e.Key != Windows.System.VirtualKey.Enter || !Ctrl()) return;
+                    e.Handled = true;
+                    if (button.IsEnabled && text.Text.Trim().Length > 0) _ = Post();
+                };
                 MentionPopup.Attach(text, () => host.Settings.Team, () => host.Settings.DiscordChannels, () => host.Settings.BaseBranches);
                 // Attached files (any type; images show inside the comment): listed under the box as clickable names (open in the image viewer) with an ×.
                 var images = new List<UploadFile>();
@@ -216,7 +230,7 @@ public static class ActionControls
                     catch (Exception ex) { ShowError("Couldn't attach: " + ex.Message); }
                 };
 
-                button.Click += async (_, _) => await Run(async () =>
+                Post = () => Run(async () =>
                 {
                     var posted = await host.PostCommentAsync(issueKey, text.Text, CancellationToken.None, images.ToList());
                     var n = images.Count;
@@ -224,6 +238,7 @@ public static class ActionControls
                     RenderImages();
                     return n == 0 ? $"Comment posted on {posted.IssueKey}." : $"Comment with {n} file{(n == 1 ? "" : "s")} posted on {posted.IssueKey}.";
                 });
+                button.Click += async (_, _) => await Post();
                 body.Children.Add(text);
                 body.Children.Add(attached);
                 body.Children.Add(LinksUnder(text));
@@ -423,7 +438,7 @@ public static class ActionControls
         body.Children.Add(footer);
         body.Children.Add(status);
 
-        var card = CardShell(body);
+        var card = bare ? new Border { Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent), Child = body } : CardShell(body); // bare: a clear background, so files can still be dropped on it
         if (addImages is { } add) AcceptImageDrops(card, add, ShowError, anyFile: true);
         return card;
     }

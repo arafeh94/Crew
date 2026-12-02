@@ -481,6 +481,107 @@ internal static partial class WindowHelpers
         return t;
     }
 
+    /// <summary>
+    /// A scrolling column under a fixed header: content scrolling up goes under rounded corners (lined up with the
+    /// cards' sides), instead of a hard cut. The sides become a margin so the corners meet the cards. No shadow:
+    /// a gradient over the content looked like a broken edge from a distance.
+    /// </summary>
+    public static Border SoftScroll(ScrollViewer scroll, double left, double top, double right, double bottom)
+    {
+        scroll.Padding = new Thickness(0, top, 0, bottom);
+        return new Border
+        {
+            Margin = new Thickness(left, 0, right, 0),
+            CornerRadius = new CornerRadius(8), // clips the content to rounded corners
+            Child = scroll,
+        };
+    }
+
+    /// <summary>
+    /// A segmented control over a scrolling column: picking a segment scrolls to its section; scrolling moves the
+    /// highlight to the section at the top (the last one once the column is scrolled to the bottom). Sections are
+    /// looked up when needed (null = not shown yet), so a column that redraws its cards keeps working.
+    /// </summary>
+    public static Border SectionTabs(ScrollViewer scroll, FrameworkElement content, IReadOnlyList<(string Glyph, string Label, Func<FrameworkElement?> Section)> sections, Thickness margin)
+    {
+        var row = new Grid { ColumnSpacing = 2 };
+        var segments = new List<(Border Box, FontIcon Icon, TextBlock Label)>();
+        var selected = 0;
+        var scrolling = false; // a click is scrolling: don't move the highlight on the way
+
+        void Paint()
+        {
+            for (var i = 0; i < segments.Count; i++)
+            {
+                var (box, icon, label) = segments[i];
+                var on = i == selected;
+                box.Background = on ? Brush("CardBackgroundFillColorDefaultBrush") : new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                box.BorderBrush = on ? Brush("CardStrokeColorDefaultBrush") : new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                var fg = Brush(on ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush");
+                icon.Foreground = fg;
+                label.Foreground = fg;
+            }
+        }
+
+        FrameworkElement? Shown(int i) => sections[i].Section() is { IsLoaded: true } e ? e : null;
+        double Top(FrameworkElement e) => e.TransformToVisual(content).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+
+        for (var i = 0; i < sections.Count; i++)
+        {
+            var index = i;
+            var icon = new FontIcon { Glyph = sections[i].Glyph, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+            var label = new TextBlock { Text = sections[i].Label, FontSize = 13, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+            var box = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(8, 5, 8, 6),
+                Child = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, HorizontalAlignment = HorizontalAlignment.Center, Children = { icon, label } },
+            };
+            box.PointerEntered += (_, _) => { if (index != selected) { icon.Foreground = Brush("TextFillColorPrimaryBrush"); label.Foreground = icon.Foreground; } };
+            box.PointerExited += (_, _) => Paint();
+            box.Tapped += (_, _) =>
+            {
+                selected = index;
+                Paint();
+                if (Shown(index) is not { } section) return;
+                var target = Math.Clamp(Top(section) - 8, 0, scroll.ScrollableHeight);
+                if (Math.Abs(target - scroll.VerticalOffset) < 1) return; // already there: no ViewChanged would follow
+                scrolling = true;
+                scroll.ChangeView(null, target, null);
+            };
+            // No label = an icon-only segment (the "back to top" arrow): as narrow as its icon.
+            if (sections[i].Label.Length == 0) { label.Visibility = Visibility.Collapsed; box.Padding = new Thickness(12, 5, 12, 6); }
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = sections[i].Label.Length == 0 ? GridLength.Auto : new GridLength(1, GridUnitType.Star) });
+            Grid.SetColumn(box, i);
+            row.Children.Add(box);
+            segments.Add((box, icon, label));
+        }
+        Paint();
+
+        scroll.ViewChanged += (_, e) =>
+        {
+            if (e.IsIntermediate) return;
+            if (scrolling) { scrolling = false; return; }
+            var y = scroll.VerticalOffset;
+            selected = scroll.ScrollableHeight > 0 && y >= scroll.ScrollableHeight - 2 ? sections.Count - 1
+                : Enumerable.Range(0, sections.Count).LastOrDefault(i => Shown(i) is { } s && Top(s) - 24 <= y);
+            Paint();
+        };
+
+        // The margin lines it up with the cards in the column below.
+        return new Border
+        {
+            Margin = margin,
+            Padding = new Thickness(3),
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1),
+            BorderBrush = Brush("CardStrokeColorDefaultBrush"),
+            Background = Brush("CardBackgroundFillColorSecondaryBrush"),
+            Child = row,
+        };
+    }
+
     public static Border Card(UIElement child) => new()
     {
         Background = Brush("CardBackgroundFillColorDefaultBrush"),

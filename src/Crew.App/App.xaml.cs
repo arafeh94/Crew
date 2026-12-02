@@ -152,6 +152,13 @@ public partial class App : Application
         _main!.OpenIssueTab(issueKey);
     }
 
+    /// <summary>Opens the Diff tab for the issue's branches (or switches to it).</summary>
+    public static void OpenDiff(string issueKey, IReadOnlyList<Crew.Core.Git.GitBranch> branches)
+    {
+        ShowMain();
+        _main!.OpenDiffTab(issueKey, branches);
+    }
+
     /// <summary>Applies a new theme by rebuilding the main window (colours are read when views are built).</summary>
     public static void ApplyTheme(string name)
     {

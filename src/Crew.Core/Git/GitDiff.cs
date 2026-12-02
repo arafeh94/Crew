@@ -1,0 +1,176 @@
+using System.Text.RegularExpressions;
+
+namespace Crew.Core.Git;
+
+/// <summary>A branch compared with the base branch it came from, in one repo.</summary>
+public record DiffRange(string Repo, string RepoPath, string Branch, string Ref, string BaseName, string Base);
+
+/// <summary>A changed file. Status: A added, M modified, D deleted, R renamed. Added/Removed are -1 for a binary file.</summary>
+public record DiffFile(DiffRange Range, string Path, string? OldPath, char Status, int Added, int Removed)
+{
+    public bool Binary => Added < 0;
+    public string Name => Path[(Path.LastIndexOf('/') + 1)..];
+    public string Folder => Path.Contains('/') ? Path[..Path.LastIndexOf('/')] : "";
+}
+
+public enum DiffKind { Same, Changed, Added, Removed }
+
+/// <summary>One side-by-side line: old on the left, new on the right (null = nothing on that side).</summary>
+public record DiffRow(int? OldNo, string? Old, int? NewNo, string? New, DiffKind Kind);
+
+/// <summary>
+/// What a branch changes, read from the lead's local repos (read-only): the files, and each file side by side.
+/// Compared like a pull request: the branch against where it left the base branch (git's "base...branch").
+/// </summary>
+public sealed class GitDiffService(IGitRunner git)
+{
+    /// <summary>Above this many lines a file isn't shown side by side (it would be too slow to draw).</summary>
+    public const int MaxRows = 20000;
+
+    /// <summary>
+    /// The branch (local, else origin's copy) and the base it is compared with: of <paramref name="bases"/> (else
+    /// main), the one it left most recently, i.e. the fewest commits since the fork (a tie: the later in the list).
+    /// Null when the branch is gone.
+    /// </summary>
+    public async Task<DiffRange?> RangeAsync(string repoPath, string branch, IReadOnlyList<string> bases, CancellationToken ct)
+    {
+        var repo = System.IO.Path.GetFileName(repoPath.TrimEnd('\\', '/'));
+        var head = await FirstRefAsync(repoPath, [$"refs/heads/{branch}", $"refs/remotes/origin/{branch}"], ct);
+        if (head is null) return null;
+        var candidates = new List<(string Name, string Ref)>();
+        foreach (var b in bases.Count > 0 ? bases : ["main", "master"])
+            if (await FirstRefAsync(repoPath, [$"refs/remotes/origin/{b}", $"refs/heads/{b}"], ct) is { } r) candidates.Add((b, r));
+        (string Name, string Ref, int Ahead)? best = null;
+        foreach (var (name, r) in candidates)
+        {
+            try
+            {
+                var ahead = int.Parse((await git.RunAsync(repoPath, ["rev-list", "--count", $"{r}..{head}"], ct)).Trim());
+                // A tie goes to the later one: bases are listed app → uat → dev, and work branches off dev.
+                if (best is null || ahead <= best.Value.Ahead) best = (name, r, ahead);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { }
+        }
+        return best is { } b0 ? new DiffRange(repo, repoPath, branch, head, b0.Name, b0.Ref) : null;
+    }
+
+    private async Task<string?> FirstRefAsync(string repo, IEnumerable<string> refs, CancellationToken ct)
+    {
+        foreach (var r in refs)
+        {
+            try { await git.RunAsync(repo, ["rev-parse", "--verify", "--quiet", r], ct); return r; }
+            catch (Exception ex) when (ex is not OperationCanceledException) { }
+        }
+        return null;
+    }
+
+    /// <summary>The files the branch changes, in path order.</summary>
+    public async Task<IReadOnlyList<DiffFile>> FilesAsync(DiffRange range, CancellationToken ct)
+    {
+        var span = $"{range.Base}...{range.Ref}";
+        var names = await git.RunAsync(range.RepoPath, ["diff", "-M", "--name-status", "-z", span], ct);
+        var stats = await git.RunAsync(range.RepoPath, ["diff", "-M", "--numstat", "-z", span], ct);
+        return Files(range, names, stats);
+    }
+
+    /// <summary>Joins `git diff --name-status -z` and `--numstat -z` output into files.</summary>
+    public static IReadOnlyList<DiffFile> Files(DiffRange range, string nameStatus, string numstat)
+    {
+        var counts = new Dictionary<string, (int, int)>(StringComparer.Ordinal);
+        var s = numstat.Split('\0');
+        for (var i = 0; i < s.Length; i++)
+        {
+            var f = s[i].Split('\t');
+            if (f.Length < 3) continue;
+            var path = f[2];
+            if (path.Length == 0 && i + 2 < s.Length) { path = s[i + 2]; i += 2; } // rename: "a\tr\t\0old\0new"
+            counts[path] = (f[0] == "-" ? -1 : int.Parse(f[0]), f[1] == "-" ? -1 : int.Parse(f[1]));
+        }
+        var files = new List<DiffFile>();
+        var n = nameStatus.Split('\0');
+        for (var i = 0; i + 1 < n.Length; i++)
+        {
+            var code = n[i];
+            if (code.Length == 0) continue;
+            string path, old = null!;
+            if (code[0] is 'R' or 'C' && i + 2 < n.Length) { old = n[i + 1]; path = n[i + 2]; i += 2; }
+            else { path = n[i + 1]; i += 1; }
+            var (a, r) = counts.TryGetValue(path, out var c) ? c : (0, 0);
+            files.Add(new DiffFile(range, path, code[0] == 'R' ? old : null, code[0] == 'C' ? 'A' : code[0], a, r));
+        }
+        return files.OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>The whole file side by side (every line, changed ones marked).</summary>
+    public async Task<IReadOnlyList<DiffRow>> RowsAsync(DiffFile file, CancellationToken ct)
+    {
+        List<string> args = ["diff", "-M", "--no-color", "--no-ext-diff", "--unified=1000000", $"{file.Range.Base}...{file.Range.Ref}", "--"];
+        if (file.OldPath is { } old) args.Add(old);
+        args.Add(file.Path);
+        return Rows(await git.RunAsync(file.Range.RepoPath, args, ct));
+    }
+
+    private static readonly Regex Hunk = new(@"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@");
+
+    /// <summary>
+    /// A unified diff → side-by-side rows. Removed and added lines between two unchanged ones are paired row by
+    /// row (a changed line), the longer side's extra lines stand alone.
+    /// </summary>
+    public static IReadOnlyList<DiffRow> Rows(string unified)
+    {
+        var rows = new List<DiffRow>();
+        var removed = new List<(int No, string Text)>();
+        var added = new List<(int No, string Text)>();
+        int oldNo = 0, newNo = 0;
+        var inHunk = false;
+
+        void Flush()
+        {
+            for (var i = 0; i < Math.Max(removed.Count, added.Count); i++)
+            {
+                var o = i < removed.Count ? removed[i] : ((int No, string Text)?)null;
+                var n = i < added.Count ? added[i] : ((int No, string Text)?)null;
+                var kind = o is not null && n is not null ? DiffKind.Changed : o is not null ? DiffKind.Removed : DiffKind.Added;
+                rows.Add(new DiffRow(o?.No, o?.Text, n?.No, n?.Text, kind));
+            }
+            removed.Clear();
+            added.Clear();
+        }
+
+        foreach (var raw in unified.Split('\n'))
+        {
+            var line = raw.EndsWith('\r') ? raw[..^1] : raw;
+            if (Hunk.Match(line) is { Success: true } h)
+            {
+                Flush();
+                oldNo = int.Parse(h.Groups[1].Value);
+                newNo = int.Parse(h.Groups[2].Value);
+                inHunk = true;
+                continue;
+            }
+            if (!inHunk || line.Length == 0) continue;
+            switch (line[0])
+            {
+                case ' ':
+                    Flush();
+                    rows.Add(new DiffRow(oldNo++, line[1..], newNo++, line[1..], DiffKind.Same));
+                    break;
+                case '-': removed.Add((oldNo++, line[1..])); break;
+                case '+': added.Add((newNo++, line[1..])); break;
+                // '\ No newline at end of file' and anything else: skipped
+            }
+            if (rows.Count > MaxRows) break;
+        }
+        Flush();
+        return rows;
+    }
+
+    /// <summary>How many changes (runs of changed lines) the rows hold: IntelliJ's "4 differences".</summary>
+    public static int Differences(IReadOnlyList<DiffRow> rows)
+    {
+        var n = 0;
+        for (var i = 0; i < rows.Count; i++)
+            if (rows[i].Kind != DiffKind.Same && (i == 0 || rows[i - 1].Kind == DiffKind.Same)) n++;
+        return n;
+    }
+}

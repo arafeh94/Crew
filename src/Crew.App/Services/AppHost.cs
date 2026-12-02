@@ -75,6 +75,30 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
 
     /// <summary>Reads the lead's local repos (Settings → Git repositories) for branches and commits naming an issue.</summary>
     public Crew.Core.Git.GitService Git { get; } = new(new Crew.Core.Git.ProcessGitRunner());
+    public Crew.Core.Git.GitDiffService Diff { get; } = new(new Crew.Core.Git.ProcessGitRunner());
+
+    /// <summary>
+    /// What each of the issue's branches changes (against the base it left), one entry per branch found in a
+    /// repo. Off the UI thread. Branches that are gone or can't be compared are left out.
+    /// </summary>
+    public Task<IReadOnlyList<(Crew.Core.Git.DiffRange Range, IReadOnlyList<Crew.Core.Git.DiffFile> Files)>> DiffAsync(
+        IEnumerable<Crew.Core.Git.GitBranch> branches, CancellationToken ct) => Task.Run(async () =>
+    {
+        var repos = Settings.GitRepos();
+        var result = new List<(Crew.Core.Git.DiffRange, IReadOnlyList<Crew.Core.Git.DiffFile>)>();
+        foreach (var b in branches)
+        {
+            var path = repos.FirstOrDefault(r => Path.GetFileName(r.TrimEnd('\\', '/')).Equals(b.Repo, StringComparison.OrdinalIgnoreCase));
+            if (path is null) continue;
+            try
+            {
+                if (await Diff.RangeAsync(path, b.Name, Settings.BaseBranches, ct) is not { } range) continue;
+                result.Add((range, await Diff.FilesAsync(range, ct)));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write($"diff: {b.Repo}/{b.Name}: {ex.Message}"); }
+        }
+        return (IReadOnlyList<(Crew.Core.Git.DiffRange, IReadOnlyList<Crew.Core.Git.DiffFile>)>)result;
+    }, ct);
 
     /// <summary>The issue, its history and transitions, plus what git says about it when repos are set.</summary>
     /// <param name="issueFirst">
@@ -184,13 +208,27 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         return (ctx, await AnalyzeIssueAsync(ctx, ct, force));
     }
 
-    public async Task<Transition> TransitionAsync(string issueKey, string transitionOrStatus, CancellationToken ct)
+    public Task<Transition> TransitionAsync(string issueKey, string transitionOrStatus, CancellationToken ct) =>
+        TransitionAsync(issueKey, transitionOrStatus, ct, null);
+
+    /// <param name="known">The moves the caller already read from Jira (a picker's list): saves asking Jira again.</param>
+    public async Task<Transition> TransitionAsync(string issueKey, string transitionOrStatus, CancellationToken ct, IReadOnlyList<Transition>? known)
     {
         var key = issueKey.ToUpperInvariant();
-        var available = await Jira.TransitionsAsync(key, ct);
-        var t = InsightService.FindTransition(transitionOrStatus, available)
-            ?? throw new JiraException(400, $"{key} can't move to \"{transitionOrStatus}\" from its current status. It can move to: {string.Join(", ", available.Select(x => x.ToStatus).Distinct())}.");
-        await Jira.TransitionAsync(key, t.Id, ct);
+        var t = known is not null ? InsightService.FindTransition(transitionOrStatus, known) : null;
+        var moved = false;
+        if (t is not null)
+        {
+            try { await Jira.TransitionAsync(key, t.Id, ct); moved = true; }
+            catch (JiraException) { /* the list was out of date (the issue moved since): ask Jira below */ }
+        }
+        if (!moved || t is null)
+        {
+            var available = await Jira.TransitionsAsync(key, ct);
+            t = InsightService.FindTransition(transitionOrStatus, available)
+                ?? throw new JiraException(400, $"{key} can't move to \"{transitionOrStatus}\" from its current status. It can move to: {string.Join(", ", available.Select(x => x.ToStatus).Distinct())}.");
+            await Jira.TransitionAsync(key, t.Id, ct);
+        }
         State.RecordAction(key, "moved", t.ToStatus, Settings.IssueUrl(key), DateTimeOffset.UtcNow);
         ActionTaken?.Invoke();
         Changed(key, t.ToStatus);

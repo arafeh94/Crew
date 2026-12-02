@@ -94,6 +94,33 @@ public static class BoardFilter
         return s.Team;
     }
 
+    /// <summary>
+    /// Drops search results that no longer match the filters. Jira's search index lags a moment behind a change, so
+    /// an issue just moved to Done (or just assigned) can still come back for "In Review" (or "Unassigned"), with its
+    /// new status and assignee already in its fields.
+    /// </summary>
+    public static IReadOnlyList<JiraIssue> StillMatching(IReadOnlyList<JiraIssue> issues, CrewSettings s)
+    {
+        var statuses = StatusesShown(s);
+        var unassigned = !s.BoardMineOnly && Unassigned(s);
+        return issues.Where(i =>
+            (statuses.Count == 0 || statuses.Contains(i.Status, StringComparer.OrdinalIgnoreCase))
+            && (!unassigned || i.Assignee is null)).ToList();
+    }
+
+    /// <summary>How long a move made in Crew is shown over what Jira's search returns (its index catches up well before).</summary>
+    public static readonly TimeSpan MoveShownFor = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// Moves made in Crew in the last <see cref="MoveShownFor"/> (key → new status, when), shown on the board at once
+    /// instead of after the next poll: the issue gets its new status ("0m in status").
+    /// </summary>
+    public static IReadOnlyList<JiraIssue> WithMoves(IReadOnlyList<JiraIssue> issues, IReadOnlyDictionary<string, (string Status, DateTimeOffset At)> moves, DateTimeOffset now) =>
+        moves.Count == 0 ? issues : issues.Select(i =>
+            moves.TryGetValue(i.Key, out var m) && now - m.At < MoveShownFor && !i.Status.Equals(m.Status, StringComparison.OrdinalIgnoreCase)
+                ? i with { Status = m.Status, StatusCategoryChanged = m.At }
+                : i).ToList();
+
     /// <summary>Keeps issues of the chosen type (all when none is chosen).</summary>
     public static IReadOnlyList<JiraIssue> ByType(IReadOnlyList<JiraIssue> issues, string? type) =>
         string.IsNullOrEmpty(type) ? issues : issues.Where(i => string.Equals(i.Type, type, StringComparison.OrdinalIgnoreCase)).ToList();

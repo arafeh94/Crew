@@ -89,7 +89,7 @@ public static class MentionPopup
         box.TextChanged += (_, _) => Update();
         box.PreviewKeyDown += (_, e) =>
         {
-            if (!open || shown.Count == 0) return;
+            if (e.Handled || !open || shown.Count == 0) return; // e.g. Ctrl+Enter already sent the comment
             switch (e.Key)
             {
                 case VirtualKey.Down:

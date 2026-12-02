@@ -89,7 +89,10 @@ public sealed class IssuePage
         }
     }
 
-    /// <summary>The side panel: key with open-in-tab and close, title, status line, then the issue's facts.</summary>
+    /// <summary>The side panel's sections, for its tabs (null until drawn).</summary>
+    private FrameworkElement? _secDetails, _secPeople, _secComments, _secGit, _secHistory;
+
+    /// <summary>The side panel: key with open-in-tab and close, title, status line, tabs, then the issue's facts.</summary>
     private UIElement PanelLayout()
     {
         var open = IconButton("\uE8A7", "Open in a tab");
@@ -107,12 +110,25 @@ public sealed class IssuePage
         keyRow.Children.Add(buttons);
         _title.Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"];
         var header = new StackPanel { Spacing = 4, Padding = new Thickness(12, 8, 24, 4), Children = { keyRow, _title, _meta, _hint } };
-        var scroll = new ScrollViewer { Padding = new Thickness(12, 4, 24, 24), Content = _facts };
+        var viewer = new ScrollViewer { Content = _facts };
+        var scroll = SoftScroll(viewer, 12, 8, 24, 24);
+        // Same segmented tabs as the board's right column: jump to a section, follow the scroll.
+        var tabs = SectionTabs(viewer, _facts,
+        [
+            ("", "", () => _facts), // up arrow: back to the top
+            ("", "Assign", () => _secPeople),
+            ("", "Comments", () => _secComments),
+            ("", "Git", () => _secGit),
+            ("", "History", () => _secHistory),
+        ], new Thickness(12, 4, 24, 0));
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        Grid.SetRow(scroll, 1);
+        Grid.SetRow(tabs, 1);
+        Grid.SetRow(scroll, 2);
         root.Children.Add(header);
+        root.Children.Add(tabs);
         root.Children.Add(scroll);
         return root;
     }
@@ -161,9 +177,8 @@ public sealed class IssuePage
         header.Children.Add(titles);
         header.Children.Add(buttons);
 
-        var left = new ScrollViewer
+        var left = SoftScroll(new ScrollViewer
         {
-            Padding = new Thickness(24, 8, 12, 24),
             Content = new StackPanel
             {
                 Spacing = 16,
@@ -174,8 +189,8 @@ public sealed class IssuePage
                     Card(new StackPanel { Spacing = 10, Children = { Text("Other actions", "SubtitleTextBlockStyle"), _manual } }),
                 },
             },
-        };
-        var right = new ScrollViewer { Padding = new Thickness(12, 8, 24, 24), Content = _facts };
+        }, 24, 8, 12, 24);
+        var right = SoftScroll(new ScrollViewer { Content = _facts }, 12, 8, 24, 24);
 
         var body = new Grid();
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -599,6 +614,10 @@ public sealed class IssuePage
                 jira = "noted on Jira";
             }
             catch (Exception ex) { jira = "the Jira comment failed: " + ex.Message; }
+            // Fetch the merge now, so the Git card reloaded by Done shows it (not 15 minutes later).
+            status.Text = "Merged. Updating the Git card…";
+            try { await Task.Run(() => _host.Git.FetchNowAsync(project, CancellationToken.None)); }
+            catch (Exception ex) { Log.Write("git: fetch after merge failed: " + ex.Message); }
             flyout.Hide();
             Done($"Pull request #{pr.Number} merged into {pr.Base} ({Label(how).ToLowerInvariant()}); {jira}.");
         };
@@ -879,17 +898,19 @@ public sealed class IssuePage
         _manual.Children.Clear();
         var i = ctx.Issue;
 
-        _manual.Children.Add(Text("Comment", "BodyStrongTextBlockStyle"));
-        _manual.Children.Add(ActionControls.Build(new ActionSpec(SupportedActions.Comment, "Post comment", null, "", null, null), _key, null, Done, null, primary: false));
+        _manual.Children.Add(Text("Post comment", "BodyStrongTextBlockStyle"));
+        _manual.Children.Add(ActionControls.Build(new ActionSpec(SupportedActions.Comment, "Post comment", null, "", null, null), _key, null, Done, null, primary: false, bare: true));
 
         if (ctx.Transitions.Count > 0)
         {
             var move = new GridPicker(minWidth: 240) { Placeholder = $"Move from {i.Status} to…" };
-            move.Set(ctx.Transitions.Select(t => (t.Name, t.Name.Equals(t.ToStatus, StringComparison.OrdinalIgnoreCase) ? t.ToStatus : $"{t.Name} → {t.ToStatus}", Glyphs.Status(t.ToStatus, t.ToCategory))).ToList(), "");
+            // Tiles name the status the move leads to (like the board's ">>"); the move's own name only when two lead to the same status.
+            bool Shared(Crew.Core.Jira.Transition t) => ctx.Transitions.Count(x => x.ToStatus.Equals(t.ToStatus, StringComparison.OrdinalIgnoreCase)) > 1;
+            move.Set(ctx.Transitions.Select(t => (t.Name, Shared(t) ? t.Name : t.ToStatus, Glyphs.Status(t.ToStatus, t.ToCategory))).ToList(), "");
             _manual.Children.Add(Text("Status", "BodyStrongTextBlockStyle"));
             _manual.Children.Add(PickAndRun(move, "", "Move", async name =>
             {
-                var t = await _host.TransitionAsync(_key, name, CancellationToken.None);
+                var t = await _host.TransitionAsync(_key, name, CancellationToken.None, ctx.Transitions);
                 return $"{_key} moved to {t.ToStatus}.";
             }));
         }
@@ -1030,16 +1051,53 @@ public sealed class IssuePage
         return g;
     }
 
-    /// <summary>The Git card; while the issue is in review it has a Merge button (top right) for its pull request.</summary>
+    /// <summary>
+    /// The Git card. Top right: Diff (the files the branches change, with their count; opens the Diff tab) when
+    /// there is a branch, and Merge for the pull request while the issue is in review.
+    /// </summary>
     private UIElement GitCard(Crew.Core.Git.GitFacts g, IssueDetail i)
     {
         var view = GitView(g);
-        if (!i.Status.Contains("review", StringComparison.OrdinalIgnoreCase)) return Card(view);
-        var merge = CrewButton("\uE73E", "Merge");
-        merge.HorizontalAlignment = HorizontalAlignment.Right;
-        merge.VerticalAlignment = VerticalAlignment.Top;
-        merge.Click += (_, _) => OpenMergePicker(merge);
-        return Card(new Grid { Children = { view, merge } });
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top };
+        if (g.Branches.Count > 0) buttons.Children.Add(DiffButton(g.Branches));
+        if (i.Status.Contains("review", StringComparison.OrdinalIgnoreCase))
+        {
+            var merge = CrewButton("\uE73E", "Merge");
+            merge.Click += (_, _) => OpenMergePicker(merge);
+            buttons.Children.Add(merge);
+        }
+        return buttons.Children.Count == 0 ? Card(view) : Card(new Grid { Children = { view, buttons } });
+    }
+
+    /// <summary>"Diff  8": the count of changed files arrives a moment later (git runs in the background).</summary>
+    private Button DiffButton(IReadOnlyList<Crew.Core.Git.GitBranch> branches)
+    {
+        var diff = CrewButton(DiffPage.Glyph, "Diff");
+        var count = new TextBlock { FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = Brush("TextFillColorSecondaryBrush") };
+        var chip = new Border
+        {
+            Background = Brush("CrewChipBackground"),
+            CornerRadius = new CornerRadius(9),
+            Padding = new Thickness(7, 0, 7, 1),
+            MinWidth = 20,
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed,
+            Child = count,
+        };
+        ((StackPanel)diff.Content).Children.Add(chip);
+        diff.Click += (_, _) => App.OpenDiff(_key, branches);
+        diff.Loaded += async (_, _) =>
+        {
+            if (chip.Visibility == Visibility.Visible) return;
+            try
+            {
+                var diffs = await _host.DiffAsync(branches, CancellationToken.None);
+                count.Text = diffs.Sum(d => d.Files.Count).ToString();
+                chip.Visibility = Visibility.Visible;
+            }
+            catch (Exception ex) { Log.Write("diff count: " + ex.Message); }
+        };
+        return diff;
     }
 
     /// <summary>What the repos say: a one-line verdict, then branches and the latest commits naming the issue.</summary>
@@ -1419,10 +1477,11 @@ public sealed class IssuePage
         RenderMeta(i);
 
         _facts.Children.Clear();
+        _secDetails = _secPeople = _secComments = _secGit = _secHistory = null;
         var unnamed = UnnamedImages(i);
         var unnamedFiles = UnnamedFiles(i);
-        _facts.Children.Add(DescriptionCard(i, unnamed.TryGetValue(i.Description, out var d0) ? d0 : []));
-        _facts.Children.Add(PeopleCard(i));
+        _facts.Children.Add(_secDetails = DescriptionCard(i, unnamed.TryGetValue(i.Description, out var d0) ? d0 : []));
+        _facts.Children.Add(_secPeople = (FrameworkElement)PeopleCard(i));
         if (!_panel && ctx.Git is { } git) _facts.Children.Add(GitCard(git, i));
         else if (!_panel && gitLoading) _facts.Children.Add(Loading());
 
@@ -1438,19 +1497,19 @@ public sealed class IssuePage
                 Children = { Text($"{c.Author?.DisplayName ?? "Someone"} · {BoardView.Ago(c.Created, now)}", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"), body },
             });
         }
-        _facts.Children.Add(Card(comments));
+        _facts.Children.Add(_secComments = Card(comments));
         if (_panel) // the side panel: write below the discussion
             _facts.Children.Add(Card(new StackPanel
             {
                 Spacing = 10,
                 Children =
                 {
-                    Text("Add comment", "SubtitleTextBlockStyle"),
-                    ActionControls.Build(new ActionSpec(SupportedActions.Comment, "Post comment", null, "", null, null), _key, null, Done, null, primary: false),
+                    Text("Post comment", "SubtitleTextBlockStyle"),
+                    ActionControls.Build(new ActionSpec(SupportedActions.Comment, "Post comment", null, "", null, null), _key, null, Done, null, primary: false, bare: true),
                 },
             }));
-        if (_panel && ctx.Git is { } panelGit) _facts.Children.Add(GitCard(panelGit, i)); // the side panel: after the discussion
-        else if (_panel && gitLoading) _facts.Children.Add(Loading());
+        if (_panel && ctx.Git is { } panelGit) _facts.Children.Add(_secGit = (FrameworkElement)GitCard(panelGit, i)); // the side panel: after the discussion
+        else if (_panel && gitLoading) _facts.Children.Add(_secGit = (FrameworkElement)Loading());
 
         if (partial) { _facts.Children.Add(Loading()); return; } // history still loading
 
@@ -1461,6 +1520,6 @@ public sealed class IssuePage
             .OrderByDescending(p => p.h.Created).Take(25).ToList();
         if (items.Count == 0) history.Children.Add(Text("No status or assignee changes.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
         else history.Children.Add(HistoryTable(items.Select(p => (p.h, p.x)).ToList(), now));
-        _facts.Children.Add(Card(history));
+        _facts.Children.Add(_secHistory = Card(history));
     }
 }

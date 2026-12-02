@@ -1,0 +1,99 @@
+using Crew.Core.Git;
+
+namespace Crew.Core.Tests;
+
+public class GitDiffRowsTests
+{
+    [Fact]
+    public void Pairs_removed_and_added_lines_and_numbers_both_sides()
+    {
+        var diff = string.Join('\n',
+            "diff --git a/f.py b/f.py",
+            "--- a/f.py",
+            "+++ b/f.py",
+            "@@ -1,4 +1,5 @@",
+            " import a",
+            "-import b",
+            "+import c",
+            "+import d",
+            " x = 1",
+            "-y = 2",
+            "\\ No newline at end of file");
+        var rows = GitDiffService.Rows(diff);
+        Assert.Equal(5, rows.Count);
+        Assert.Equal(new DiffRow(1, "import a", 1, "import a", DiffKind.Same), rows[0]);
+        Assert.Equal(new DiffRow(2, "import b", 2, "import c", DiffKind.Changed), rows[1]);
+        Assert.Equal(new DiffRow(null, null, 3, "import d", DiffKind.Added), rows[2]);
+        Assert.Equal(new DiffRow(3, "x = 1", 4, "x = 1", DiffKind.Same), rows[3]);
+        Assert.Equal(new DiffRow(4, "y = 2", null, null, DiffKind.Removed), rows[4]);
+        Assert.Equal(2, GitDiffService.Differences(rows));
+    }
+}
+
+/// <summary>Real git on a throwaway repo: a branch off dev that edits, adds and renames files.</summary>
+public class GitDiffServiceTests : IDisposable
+{
+    private readonly string _repo = Path.Combine(Path.GetTempPath(), "crew-diff-" + Guid.NewGuid().ToString("N")[..8]);
+    private readonly ProcessGitRunner _git = new();
+
+    public GitDiffServiceTests() => Directory.CreateDirectory(_repo);
+
+    public void Dispose()
+    {
+        try
+        {
+            foreach (var f in Directory.EnumerateFiles(_repo, "*", SearchOption.AllDirectories)) File.SetAttributes(f, FileAttributes.Normal);
+            Directory.Delete(_repo, true);
+        }
+        catch (IOException) { }
+    }
+
+    private Task Git(params string[] args) => _git.RunAsync(_repo, args, CancellationToken.None);
+    private Task Commit(string m) => Git("-c", "user.name=Sam", "-c", "user.email=s@e.com", "commit", "-q", "-m", m);
+    private Task Write(string path, string text)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(_repo, path))!);
+        return File.WriteAllTextAsync(Path.Combine(_repo, path), text);
+    }
+
+    [Fact]
+    public async Task Compares_the_branch_with_where_it_left_dev()
+    {
+        await Git("init", "-q", "-b", "main");
+        await Write("app/a.py", "one\ntwo\nthree\n");
+        await Write("old.txt", "same\ncontent\nhere\n");
+        await Git("add", ".");
+        await Commit("initial");
+        await Git("checkout", "-q", "-b", "dev");
+        await Git("checkout", "-q", "-b", "PROJ-3-thing");
+        await Write("app/a.py", "one\n2\nthree\n");
+        await Write("app/new.py", "hello\n");
+        await Git("mv", "old.txt", "renamed.txt");
+        await Git("add", ".");
+        await Commit("PROJ-3 work");
+        await Git("checkout", "-q", "dev");
+        await Write("later.txt", "dev moved on\n"); // after the fork: not part of the branch's changes
+        await Git("add", ".");
+        await Commit("other");
+
+        var service = new GitDiffService(_git);
+        var range = await service.RangeAsync(_repo, "PROJ-3-thing", ["app", "dev"], CancellationToken.None);
+        Assert.NotNull(range);
+        Assert.Equal("dev", range.BaseName); // app doesn't exist; dev does
+
+        var files = await service.FilesAsync(range, CancellationToken.None);
+        Assert.Equal(["app/a.py", "app/new.py", "renamed.txt"], files.Select(f => f.Path));
+        Assert.Equal('M', files[0].Status);
+        Assert.Equal((1, 1), (files[0].Added, files[0].Removed));
+        Assert.Equal('A', files[1].Status);
+        Assert.Equal('R', files[2].Status);
+        Assert.Equal("old.txt", files[2].OldPath);
+
+        var rows = await service.RowsAsync(files[0], CancellationToken.None);
+        Assert.Equal(3, rows.Count);
+        Assert.Equal(new DiffRow(2, "two", 2, "2", DiffKind.Changed), rows[1]);
+        Assert.All((await service.RowsAsync(files[1], CancellationToken.None)), r => Assert.Equal(DiffKind.Added, r.Kind));
+
+        Assert.Null(await service.RangeAsync(_repo, "no-such-branch", ["dev"], CancellationToken.None));
+    }
+}

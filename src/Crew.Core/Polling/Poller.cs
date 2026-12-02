@@ -51,16 +51,18 @@ public class Poller(IJiraClient jira, StateStore state, Func<CrewSettings> setti
             var events = new List<CrewEvent>();
             var newHistoryIds = new List<string>();
             var since = cursor.Value - CreatedMargin;
-            foreach (var issue in changed)
+            // Each changed issue's history and comments, read a few issues at a time (one by one took seconds),
+            // then gone through in order as before.
+            var read = await ReadAllAsync(changed, ct);
+            foreach (var (issue, history, comments) in read)
             {
-                foreach (var h in await jira.ChangelogAsync(issue.Key, ct))
+                foreach (var h in history)
                 {
                     if (h.Created < since || state.IsSeen(h.Id)) continue;
                     newHistoryIds.Add(h.Id);
                     events.AddRange(ChangeDetector.Detect(issue, h, s));
                 }
-                // Comments don't appear in the changelog: read them separately.
-                var comments = await jira.CommentsAsync(issue.Key, ct);
+                // Comments don't appear in the changelog: read separately (above).
                 for (var i = 0; i < comments.Count; i++)
                 {
                     var c = comments[i];
@@ -93,6 +95,27 @@ public class Poller(IJiraClient jira, StateStore state, Func<CrewSettings> setti
         {
             return PollResult.Failed("Jira timed out", false, state.LoadBoard(), now);
         }
+    }
+
+    /// <summary>How many issues are read from Jira at the same time during a poll.</summary>
+    public const int ParallelReads = 6;
+
+    private async Task<List<(JiraIssue Issue, IReadOnlyList<ChangeHistory> History, IReadOnlyList<JiraComment> Comments)>> ReadAllAsync(
+        IReadOnlyList<JiraIssue> issues, CancellationToken ct)
+    {
+        using var gate = new SemaphoreSlim(ParallelReads);
+        var reads = issues.Select(async issue =>
+        {
+            await gate.WaitAsync(ct);
+            try
+            {
+                var history = jira.ChangelogAsync(issue.Key, ct);
+                var comments = jira.CommentsAsync(issue.Key, ct);
+                return (issue, await history, await comments);
+            }
+            finally { gate.Release(); }
+        }).ToList();
+        return [.. await Task.WhenAll(reads)];
     }
 
     private async Task<PollResult> BaselineAsync(CrewSettings s, DateTimeOffset now, CrewEvent? notice, CancellationToken ct)

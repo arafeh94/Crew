@@ -22,6 +22,18 @@ public static class Workflow
             .ToList();
     }
 
+    /// <summary>
+    /// The move back to work (an in-progress status) from a later stage such as review or QA, when Jira allows it.
+    /// None from to do, in progress or done.
+    /// </summary>
+    public static Transition? Back(string currentStatus, IReadOnlyList<Transition> transitions)
+    {
+        var now = Stage(currentStatus, null);
+        if (now <= 2 || now >= 9) return null;
+        return transitions.FirstOrDefault(t => !t.ToStatus.Equals(currentStatus, StringComparison.OrdinalIgnoreCase)
+            && !Paused(t.ToStatus) && Stage(t.ToStatus, t.ToCategory) == 2);
+    }
+
     private static bool Paused(string status)
     {
         var s = status.ToLowerInvariant();

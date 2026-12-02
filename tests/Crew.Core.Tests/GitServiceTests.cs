@@ -110,6 +110,31 @@ public class GitServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task SquashOfSeveralCommitsWithMergesFromDev_CountsAsMerged()
+    {
+        await Git("init", "-q", "-b", "main");
+        await Commit("initial");
+        await Git("checkout", "-q", "-b", "dev");
+        await Git("checkout", "-q", "-b", "PROJ-8-image");
+        await Commit("PROJ-8: subject image");
+        await Git("checkout", "-q", "dev");
+        await File.WriteAllTextAsync(Path.Combine(_repo, "other.txt"), "someone else's work\n");
+        await Git("add", "other.txt");
+        await Git("-c", "user.name=Sam", "-c", "user.email=s@e.com", "commit", "-q", "-m", "other work");
+        await Git("checkout", "-q", "PROJ-8-image");
+        await Git("-c", "user.name=Sam", "-c", "user.email=s@e.com", "merge", "-q", "--no-ff", "-m", "Merge origin/dev into PROJ-8-image", "dev");
+        await Commit("PROJ-8: background image");
+        await Git("checkout", "-q", "dev");
+        await Git("merge", "-q", "--squash", "PROJ-8-image");
+        await Git("-c", "user.name=Sam", "-c", "user.email=s@e.com", "commit", "-q", "-m", "Subject image (#846)");
+        await Git("checkout", "-q", "main");
+
+        var facts = await new GitService(_git).FactsAsync([_repo], "PROJ-8", CancellationToken.None, ["dev"]);
+        Assert.Equal(["dev"], Assert.Single(facts.Branches).Into);
+        Assert.Equal("Merged into dev", facts.Headline());
+    }
+
+    [Fact]
     public async Task Check_ReportsNonRepo()
     {
         var service = new GitService(_git);

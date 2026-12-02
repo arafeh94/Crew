@@ -11,7 +11,7 @@ namespace Crew.App.Views;
 /// </summary>
 public sealed class GridPicker : IPicker
 {
-    private const double TileWidth = 88, TileHeight = 56;
+    private const double TileWidth = 96, TileHeight = 72;
 
     private readonly Button _button;
     private readonly FontIcon _icon = new() { FontSize = 14, VerticalAlignment = VerticalAlignment.Center };
@@ -143,6 +143,8 @@ public sealed class GridPicker : IPicker
                             Text = c.Label,
                             FontSize = 12,
                             TextAlignment = TextAlignment.Center,
+                            TextWrapping = TextWrapping.Wrap, // two lines before trimming, so "Under Refinement" fits
+                            MaxLines = 2,
                             TextTrimming = TextTrimming.CharacterEllipsis,
                             HorizontalAlignment = HorizontalAlignment.Stretch,
                         },

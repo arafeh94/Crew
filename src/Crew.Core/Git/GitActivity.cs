@@ -140,6 +140,18 @@ public sealed class GitService(IGitRunner git)
         finally { _fetchLock.Release(); }
     }
 
+    /// <summary>Fetches one repo now, whenever it was last fetched (after a merge, so the Git card sees it).</summary>
+    public async Task FetchNowAsync(string repo, CancellationToken ct)
+    {
+        await _fetchLock.WaitAsync(ct);
+        try
+        {
+            _fetched[repo] = DateTimeOffset.UtcNow;
+            await git.RunAsync(repo, ["fetch", "--all", "--prune", "--quiet"], ct);
+        }
+        finally { _fetchLock.Release(); }
+    }
+
     /// <param name="bases">
     /// The branches work is merged into (Settings → Projects → base branches, e.g. app, uat, dev): "merged" means
     /// merged into one of these. Without any, the repo's main branch.
@@ -232,9 +244,19 @@ public sealed class GitService(IGitRunner git)
         try
         {
             var lines = (await git.RunAsync(repo, ["cherry", target, branch], ct)).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            return lines.Length > 0 && lines.All(l => l.StartsWith('-'));
+            if (lines.Length == 0) return false;
+            if (lines.All(l => l.StartsWith('-'))) return true;
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { return false; }
+        // A squash of several commits (often with merges from the target in between) matches none of them one by one:
+        // merging the branch into the target would then change nothing, so the target already has its changes.
+        try
+        {
+            var merged = (await git.RunAsync(repo, ["merge-tree", "--write-tree", target, branch], ct)).Split('\n')[0].Trim();
+            var tree = (await git.RunAsync(repo, ["rev-parse", target + "^{tree}"], ct)).Trim();
+            return merged.Length > 0 && merged == tree;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { return false; } // conflicts, or an old git
     }
 
     /// <summary>The main branch to compare against: origin's HEAD, else origin/main, origin/master, main, master.</summary>
