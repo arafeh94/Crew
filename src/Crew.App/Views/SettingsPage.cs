@@ -357,8 +357,15 @@ public sealed partial class SettingsPage
             if (id == _s.AgentProvider) _agentProvider.SelectedItem = item;
         }
         _agentProvider.SelectedItem ??= _agentProvider.Items[0];
-        _agentProvider.SelectionChanged += (_, _) => _agentRunner.PlaceholderText = (_agentProvider.SelectedItem as ComboBoxItem)?.Tag as string ?? "claude";
-        _agentRunner.PlaceholderText = (_agentProvider.SelectedItem as ComboBoxItem)?.Tag as string ?? "claude";
+        // The runner is a terminal command: only the CLIs take one.
+        void RunnerFor()
+        {
+            var id = (_agentProvider.SelectedItem as ComboBoxItem)?.Tag as string ?? "claude";
+            _agentRunner.IsEnabled = ClaudeLauncher.IsCli(id);
+            _agentRunner.PlaceholderText = ClaudeLauncher.IsCli(id) ? id : "not used by apps";
+        }
+        _agentProvider.SelectionChanged += (_, _) => RunnerFor();
+        RunnerFor();
         _agentRunner.Text = _s.AgentRunner;
         _baseBranches.Text = string.Join(", ", _s.BaseBranches);
         _projectPaths.Text = string.Join("\r", _s.ProjectPaths);

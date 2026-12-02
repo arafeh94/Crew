@@ -76,9 +76,24 @@ public static partial class ClaudeLauncher
     [GeneratedRegex(@"""([^""]*)""|\S+")]
     private static partial Regex Words();
 
-    /// <summary>The agents Crew can start, with the label Settings shows. The id is also the default command.</summary>
+    /// <summary>
+    /// The agents Crew can start, with the label Settings shows. For the CLIs the id is also the default command; the
+    /// others open an app (see <see cref="AgentApps"/>).
+    /// </summary>
     public static readonly IReadOnlyList<(string Id, string Label)> Providers =
-        [("claude", "Claude Code"), ("opencode", "OpenCode"), ("codex", "Codex")];
+    [
+        ("claude", "Claude CLI"), ("opencode", "OpenCode CLI"), ("codex", "Codex CLI"),
+        (AgentApps.ClaudeVsCode, "Claude VS Code"), (AgentApps.VsCode, "VS Code"), (AgentApps.ClaudeApp, "Claude App"),
+    ];
+
+    public static string Label(string provider) => Providers.FirstOrDefault(p => p.Id == provider).Label ?? provider;
+
+    /// <summary>A terminal agent (takes a runner); the others are apps.</summary>
+    public static bool IsCli(string provider) => !AgentApps.Handles(provider);
+
+    /// <summary>The first message for an app: the task, the guidance, and (planning) a plan first, since apps have no plan-mode switch.</summary>
+    private static string AppMessage(string task, string guidance, bool plan) =>
+        task + "\n\n---\n\n" + guidance + (plan ? "\n\nStart with a plan only: don't change any files until I approve it." : "");
 
     /// <summary>
     /// The provider's own arguments for starting on the task. Claude Code gets plan mode, the guidance as an added
@@ -112,6 +127,7 @@ public static partial class ClaudeLauncher
     public static string? Open(string provider, string? runner, string folder, string sessionName, string guidance, string task, IEnumerable<string>? extraFolders = null, bool plan = true)
     {
         if (Providers.All(p => p.Id != provider)) provider = DefaultCli;
+        if (AgentApps.Handles(provider)) return AgentApps.Open(provider, Label(provider), folder, sessionName, AppMessage(task, guidance, plan));
         return Start(provider, runner, folder, ProviderArgs(provider, sessionName, guidance, task, extraFolders, plan));
     }
 
@@ -122,6 +138,7 @@ public static partial class ClaudeLauncher
     public static string? RunCommand(string provider, string? runner, string folder, string title, string command)
     {
         if (Providers.All(p => p.Id != provider)) provider = DefaultCli;
+        if (AgentApps.Handles(provider)) return AgentApps.Open(provider, Label(provider), folder, title, command);
         List<string> args = provider switch
         {
             "opencode" => ["--prompt", command],

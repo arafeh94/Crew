@@ -79,6 +79,8 @@ public sealed class IssuePage
     }
     private readonly StackPanel _facts = new() { Spacing = 16 };
     private IssueContext? _ctx;
+    /// <summary>Done once the issue is here (cached or fresh): what Plan with Claude waits for.</summary>
+    private readonly TaskCompletionSource _ctxReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private readonly Action _back;
 
@@ -143,23 +145,139 @@ public sealed class IssuePage
     /// <summary>The side panel: key with open-in-tab and close, title, status line, tabs, then the issue's facts.</summary>
     /// <summary>
     /// "Plan with Claude", full width: the branch dialog (an existing branch is kept), then the coding agent from
-    /// Settings in plan mode. On the issue tab and in the home page's side panel alike.
+    /// Settings in plan mode. On the issue tab and in the home page's side panel alike. Clicked before the issue has
+    /// loaded, its label fades into a spinner and the dialog opens by itself once the issue is here.
     /// </summary>
+    private const string PlanIdle = "PLAN WITH CLAUDE";
+
+    /// <summary>The Plan buttons on screen (the tab's and the side panel's): their label and their spinning icon.</summary>
+    private readonly List<(Button Button, LiquidMorphText Label, Action<bool> Spin)> _planButtons = [];
+    private bool _planning;
+
     private Button PlanButton()
     {
         var plan = CrewButton("", "Plan with Claude", primary: true);
-        if (plan.Content is StackPanel content)
+        var icon = ClaudeIcon();
+        var iconFe = (FrameworkElement)icon;
+        iconFe.Width = 14;
+        iconFe.Height = 14;
+        var rotate = new RotateTransform();
+        iconFe.RenderTransform = rotate;
+        iconFe.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
+
+        var label = new LiquidMorphText(PlanIdle, Theme.B(Theme.Current.OnAccent).Color);
+        plan.Content = new StackPanel
         {
-            var icon = ClaudeIcon();
-            if (icon is FrameworkElement fe) { fe.Width = 14; fe.Height = 14; }
-            content.Children[0] = icon;
-            content.HorizontalAlignment = HorizontalAlignment.Center;
-        }
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Children = { icon, label },
+        };
+        plan.HorizontalContentAlignment = HorizontalAlignment.Center;
         plan.HorizontalAlignment = HorizontalAlignment.Stretch;
         plan.Padding = new Thickness(14, 10, 16, 10);
-        plan.Click += (_, _) => OpenBranchPicker(plan, plan: true);
+        // The blur never shows outside the button's rounded shape.
+        plan.SizeChanged += (_, _) => plan.Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, plan.ActualWidth, plan.ActualHeight) };
+
+        // The icon turns once every 1.6 s while busy, then eases back upright.
+        var spinClock = new System.Diagnostics.Stopwatch();
+        var turn = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
+        {
+            From = 0, To = 360, Duration = TimeSpan.FromMilliseconds(1600),
+            RepeatBehavior = Microsoft.UI.Xaml.Media.Animation.RepeatBehavior.Forever,
+        };
+        Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(turn, rotate);
+        Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(turn, "Angle");
+        var spin = new Microsoft.UI.Xaml.Media.Animation.Storyboard { Children = { turn } };
+        void Spin(bool on)
+        {
+            if (!new Windows.UI.ViewManagement.UISettings().AnimationsEnabled) return;
+            if (on) { spinClock.Restart(); spin.Begin(); return; }
+            if (!spinClock.IsRunning) return;
+            var angle = spinClock.Elapsed.TotalMilliseconds % 1600 / 1600 * 360;
+            spinClock.Reset();
+            spin.Stop();
+            var back = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
+            {
+                From = angle, To = 360, Duration = TimeSpan.FromMilliseconds(250 + (360 - angle) / 360 * 350),
+                EasingFunction = new Microsoft.UI.Xaml.Media.Animation.CubicEase { EasingMode = Microsoft.UI.Xaml.Media.Animation.EasingMode.EaseOut },
+            };
+            Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(back, rotate);
+            Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(back, "Angle");
+            var settle = new Microsoft.UI.Xaml.Media.Animation.Storyboard { Children = { back } };
+            settle.Completed += (_, _) => { settle.Stop(); rotate.Angle = 0; };
+            settle.Begin();
+        }
+
+        var entry = (plan, label, (Action<bool>)Spin);
+        plan.Loaded += (_, _) => { if (!_planButtons.Contains(entry)) _planButtons.Add(entry); };
+        plan.Unloaded += (_, _) => _planButtons.Remove(entry);
+
+        plan.Click += async (_, _) =>
+        {
+            if (_planning) return; // a double click never starts twice; the button keeps its look meanwhile
+            if (_ctx is null)
+            {
+                await PlanBusyAsync([$"READING {_key}", "LOADING DETAILS"], () => _ctxReady.Task);
+                if (plan.XamlRoot is null) return; // closed meanwhile
+                if (_ctx is null) { WindowHelpers.Toast(plan, "Couldn't load the issue, so there's nothing to plan yet."); return; }
+            }
+            OpenBranchPicker(plan, plan: true);
+        };
         return plan;
     }
+
+    /// <summary>
+    /// The Plan buttons show <paramref name="steps"/> in turn (melting from one to the next, each held about a second)
+    /// with the icon spinning while <paramref name="work"/> runs, then melt back to "Plan with Claude" whatever happens.
+    /// </summary>
+    private async Task PlanBusyAsync(IReadOnlyList<string> steps, Func<Task> work)
+    {
+        _planning = true;
+        var live = _planButtons.ToList();
+        using var stop = new CancellationTokenSource();
+        foreach (var b in live)
+        {
+            b.Spin(true);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b.Button, "Planning with Claude"); // not every word change
+        }
+        async Task Cycle()
+        {
+            try
+            {
+                for (var k = 0; ; k++)
+                {
+                    foreach (var b in live) b.Label.Text = steps[k % steps.Count];
+                    await Task.Delay(steps.Count == 1 ? Timeout.Infinite : 2000, stop.Token); // 900 ms melt + 1100 ms hold
+                }
+            }
+            catch (OperationCanceledException) { }
+        }
+        var cycling = Cycle();
+        try { await work(); }
+        finally
+        {
+            stop.Cancel();
+            await cycling;
+            foreach (var b in live) b.Label.Text = PlanIdle;
+            _planning = false;
+            _ = Restore();
+        }
+
+        async Task Restore()
+        {
+            await Task.WhenAll(live.Select(b => b.Label.WhenSettled()));
+            foreach (var b in live)
+            {
+                b.Spin(false);
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b.Button, PlanIdle);
+            }
+        }
+    }
+
+    /// <summary>Plan with Claude's last part: the task and attachments gathered and the agent started, the button busy meanwhile.</summary>
+    private void StartPlan(string project) =>
+        _ = PlanBusyAsync([$"PREPARING {_key}", $"OPENING {ClaudeLauncher.Label(_host.Settings.AgentProvider).ToUpperInvariant()}"], () => StartClaudeAsync(project));
 
     private UIElement PanelLayout()
     {
@@ -526,7 +644,7 @@ public sealed class IssuePage
             if (exists)
             {
                 flyout.Hide();
-                StartClaude(project);
+                if (plan) StartPlan(project); else StartClaude(project);
                 return;
             }
             string jira;
@@ -537,7 +655,7 @@ public sealed class IssuePage
             }
             catch (Exception ex) { jira = "the Jira comment failed: " + ex.Message; }
             flyout.Hide();
-            if (plan) { StartClaude(project); return; }
+            if (plan) { StartPlan(project); return; }
             Done($"Branch {branchName} created from {from} in {FolderName(project)} and pushed; {jira}.");
         };
 
@@ -778,7 +896,9 @@ public sealed class IssuePage
         return folder.Path;
     }
 
-    private async void StartClaude(string folder)
+    private async void StartClaude(string folder) => await StartClaudeAsync(folder);
+
+    private async Task StartClaudeAsync(string folder)
     {
         if (_ctx is null) return;
         var issue = _ctx.Issue;
@@ -790,7 +910,11 @@ public sealed class IssuePage
         // Opened: a toast, not a line left under the title. A failure stays on the page to read.
         _hint.Text = error ?? "";
         if (error is null)
-            WindowHelpers.Toast(_title, $"Claude opened on {_key} in {FolderName(folder)}" + (local.Count > 0 ? $" with {local.Count} attachment{(local.Count == 1 ? "" : "s")}" : ""));
+        {
+            var agent = _host.Settings.AgentProvider;
+            WindowHelpers.Toast(_title, $"{ClaudeLauncher.Label(agent)} {(ClaudeLauncher.IsCli(agent) ? "opened" : "opening")} on {_key} in {FolderName(folder)}"
+                + (local.Count > 0 ? $" with {local.Count} attachment{(local.Count == 1 ? "" : "s")}" : ""));
+        }
     }
 
     /// <summary>
@@ -822,6 +946,7 @@ public sealed class IssuePage
         if (_ctx is null && _host.CachedIssue(_key) is { } cached)
         {
             _ctx = cached;
+            _ctxReady.TrySetResult();
             RenderFacts(cached);
         }
         var shown = _ctx is null ? null : Stamp(_ctx);
@@ -834,6 +959,7 @@ public sealed class IssuePage
         }
         catch (Exception ex)
         {
+            if (_ctx is null) _ctxReady.TrySetResult(); // a Plan click waiting stops waiting
             var message = Text(ex is JiraException je ? je.Message : "Couldn't load the issue: " + ex.Message, "BodyTextBlockStyle", "SystemFillColorCriticalBrush");
             message.TextWrapping = TextWrapping.Wrap;
             if (_panel) { if (_ctx is null) { _facts.Children.Clear(); _facts.Children.Add(Card(message)); } }
@@ -841,6 +967,7 @@ public sealed class IssuePage
             return;
         }
         _ctx = fresh;
+        _ctxReady.TrySetResult();
         if (Stamp(fresh) != shown)
         {
             RenderFacts(fresh);
