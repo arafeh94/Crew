@@ -51,6 +51,9 @@ public interface ICrewApiHost
 
     /// <summary>Reads the issue (description, history, comments, transitions) and asks the AI for a summary and actions.</summary>
     Task<(IssueContext Context, IssueInsight Insight)> InsightAsync(string issueKey, CancellationToken ct, bool force = false);
+
+    /// <summary>Brings Crew to the front with the issue open.</summary>
+    void OpenIssue(string issueKey);
 }
 
 public record ApiResponse(int Status, object Body);
@@ -81,6 +84,7 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
         "POST /api/issues         {\"text\": ...} or a draft",
         "POST /api/issues/{key}/comments   {\"text\": \"@sam what is left here?\"}",
         "POST /api/refresh",
+        "POST /api/open   {\"url\": \"https://site.atlassian.net/browse/PROJ-24\"} or {\"key\": \"PROJ-24\"}",
     ];
 
     public async Task<ApiResponse> HandleAsync(string method, string path, NameValueCollection query, CancellationToken ct, string? body = null)
@@ -116,8 +120,9 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
             "/api/issues/draft" when post => await DraftIssueAsync(body, ct),
             "/api/issues" when post => await CreateIssueAsync(body, ct),
             "/api/refresh" when post => await RefreshAsync(ct),
+            "/api/open" when post => Open(body),
             "/api/health" or "/api/team" or "/api/board" or "/api/in-progress" or "/api/events" or "/api/actions" or "/api/actions/done" or "/api/unassigned" or "/api/cache/clear" or "/api/mentions"
-                or "/api/issues/draft" or "/api/issues" or "/api/refresh" or "/" or "/api" =>
+                or "/api/issues/draft" or "/api/issues" or "/api/refresh" or "/api/open" or "/" or "/api" =>
                 new ApiResponse(405, new { error = $"{method} is not allowed on {path}", endpoints = Endpoints }),
             _ => new ApiResponse(404, new { error = $"No endpoint {path}", endpoints = Endpoints }),
         };
@@ -392,6 +397,25 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
         }
         catch (JiraException ex) { return new ApiResponse(ex.Status == 404 ? 404 : ex.Status is >= 400 and < 500 && !ex.IsAuth ? 400 : 502, new { error = ex.Message }); }
         catch (HttpRequestException ex) { return new ApiResponse(502, new { error = "Can't reach Jira: " + ex.Message }); }
+    }
+
+    private sealed record OpenRequest(string? Url, string? Key);
+
+    /// <summary>Opens a Jira link (of this site) or key in Crew; 404 for other links, which stay in the browser.</summary>
+    private ApiResponse Open(string? body)
+    {
+        OpenRequest? req = null;
+        try { if (!string.IsNullOrWhiteSpace(body)) req = JsonSerializer.Deserialize<OpenRequest>(body, BriefService.Json); }
+        catch (JsonException) { }
+        if (req is null || (string.IsNullOrWhiteSpace(req.Url) && string.IsNullOrWhiteSpace(req.Key)))
+            return new ApiResponse(400, new { error = "Send JSON {\"url\": \"https://site.atlassian.net/browse/PROJ-24\"}" });
+        if (!host.IsConfigured) return new ApiResponse(409, new { error = "Crew is not connected to Jira yet; open Settings." });
+        var key = req.Url is { Length: > 0 } url
+            ? IssueLinks.Key(url, host.Settings.JiraBaseUrl)
+            : IssueLinks.Key(IssueLinks.Crew(req.Key!.Trim()), host.Settings.JiraBaseUrl);
+        if (key is null) return new ApiResponse(404, new { error = "Not an issue on this Jira site" });
+        host.OpenIssue(key);
+        return Ok(new { issueKey = key });
     }
 
     private sealed record IssueRequest(string? Text, string? Type, string? Assignee, string? Summary, string? Description, string? Project);

@@ -75,6 +75,7 @@ public sealed class SettingsPage
     private readonly Slider _widgetOpacity = new() { Header = "Glance tile opacity (%)", Minimum = 20, Maximum = 100, StepFrequency = 5, MaxWidth = 360, HorizontalAlignment = HorizontalAlignment.Left };
     private readonly ToggleSwitch _apiOn = new() { Header = "Local API for other programs on this PC (127.0.0.1, no key)" };
     private readonly NumberBox _apiPort = new() { Header = "Local API port", Minimum = 1024, Maximum = 65535, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline };
+    private readonly TextBlock _extensionResult = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
     private readonly TextBlock _apiStatus = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
 
     private readonly TextBlock _saveResult = Text("", "CaptionTextBlockStyle", "SystemFillColorCriticalBrush");
@@ -136,6 +137,8 @@ public sealed class SettingsPage
         addProject.Click += async (_, _) => await AddProjectAsync();
         var checkGit = CrewButton("\uE73E", "Check");
         checkGit.Click += async (_, _) => await CheckGitAsync();
+        var extension = CrewButton("\uE896", "Install browser extension");
+        extension.Click += (_, _) => InstallExtension();
         var save = CrewButton("\uE74E", "Save", primary: true);
         save.Click += async (_, _) => await SaveAsync();
         var cancel = CrewButton("\uE711", "Cancel", text: true);
@@ -159,7 +162,9 @@ public sealed class SettingsPage
             _baseBranches,
             Row(_agentProvider, _agentRunner),
             Text("\"Open with Claude\" starts the agent in a new terminal with the task. The agent decides which options Crew passes. The runner is what you type to start it, when that isn't just the agent's name: a program, a PowerShell profile command or a launcher (e.g. claude-work, ori claude).", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush")));
-        panel.Children.Add(Section("General", _theme, _boardLayout, _widgetCorner, _widgetOpacity, _startup, _apiOn, _apiPort, _apiStatus));
+        panel.Children.Add(Section("General", _theme, _boardLayout, _widgetCorner, _widgetOpacity, _startup, _apiOn, _apiPort, _apiStatus,
+            Text("The Crew links extension for Edge and Chrome opens Jira issue links in Crew and adds a Crew button to Jira's issue view. It needs the Local API.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
+            extension, _extensionResult));
 
         var footer = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Padding = new Thickness(24, 12, 24, 16), Children = { _saveResult, save, cancel } };
         _saveResult.VerticalAlignment = VerticalAlignment.Center;
@@ -548,6 +553,31 @@ public sealed class SettingsPage
                 _startup.Header = "Start with Windows (turned off in Task Manager → Startup apps)";
         }
         catch (Exception) { _startup.IsEnabled = false; } // not packaged
+    }
+
+    /// <summary>Copies the extension to a folder the browser can load, puts the folder on the clipboard and opens the extensions page.</summary>
+    private void InstallExtension()
+    {
+        _extensionResult.Visibility = Visibility.Visible;
+        try
+        {
+            BrowserExtension.Write(_s.ApiPort);
+        }
+        catch (Exception ex)
+        {
+            _extensionResult.Text = "Couldn't copy the extension: " + ex.Message;
+            return;
+        }
+        var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+        data.SetText(BrowserExtension.Folder);
+        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+        var browser = BrowserExtension.OpenExtensionsPage();
+        _extensionResult.Text = browser switch
+        {
+            null => $"Couldn't open your default browser. Open its extensions page, then load the folder below (the path is on the clipboard):\n{BrowserExtension.Folder}",
+            { IsFirefox: true } => $"In the Firefox page that just opened: click Load Temporary Add-on…, paste the folder path (it's on the clipboard) and pick manifest.json. Firefox drops add-ons loaded this way when it restarts; click this button again after a restart.\n{BrowserExtension.Folder}",
+            _ => $"In the {browser.Name} extensions page that just opened: turn on Developer mode, click Load unpacked and paste the folder path (it's on the clipboard):\n{BrowserExtension.Folder}",
+        };
     }
 
     private async Task SaveAsync()

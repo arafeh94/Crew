@@ -31,7 +31,17 @@ internal static partial class WindowHelpers
         w.AppWindow.Show();
         if (w.AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } p) p.Restore();
         w.Activate();
-        SetForegroundWindow(WindowNative.GetWindowHandle(w));
+        var hwnd = WindowNative.GetWindowHandle(w);
+        if (SetForegroundWindow(hwnd) && GetForegroundWindow() == hwnd) return;
+        // Asked from the background (a Jira link opened from the browser): Windows only lets the
+        // foreground app hand over focus, so join its input queue for the switch.
+        var fgThread = GetWindowThreadProcessId(GetForegroundWindow(), IntPtr.Zero);
+        var me = GetCurrentThreadId();
+        if (fgThread == 0 || fgThread == me) return;
+        AttachThreadInput(me, fgThread, true);
+        BringWindowToTop(hwnd);
+        SetForegroundWindow(hwnd);
+        AttachThreadInput(me, fgThread, false);
     }
 
     /// <summary>
@@ -80,7 +90,38 @@ internal static partial class WindowHelpers
     }
 
     /// <summary>Opens a web address in the browser.</summary>
-    public static async Task OpenLinkAsync(Uri uri) => await Windows.System.Launcher.LaunchUriAsync(uri);
+    /// <summary>A short message at the bottom of the window that fades out within a second.</summary>
+    public static async void Toast(FrameworkElement anyInWindow, string text)
+    {
+        if (anyInWindow.XamlRoot is not { } root) return;
+        var card = new Border
+        {
+            Background = Brush("CardBackgroundFillColorDefaultBrush"),
+            BorderBrush = Brush("CardStrokeColorDefaultBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(16, 8, 16, 8),
+            Child = new TextBlock { Text = text },
+            OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(150) },
+        };
+        var popup = new Microsoft.UI.Xaml.Controls.Primitives.Popup { XamlRoot = root, Child = card, IsHitTestVisible = false };
+        card.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        popup.HorizontalOffset = (root.Size.Width - card.DesiredSize.Width) / 2;
+        popup.VerticalOffset = root.Size.Height - card.DesiredSize.Height - 32;
+        popup.IsOpen = true;
+        await Task.Delay(750);
+        card.Opacity = 0;
+        await Task.Delay(200);
+        popup.IsOpen = false;
+    }
+
+    /// <summary>Opens a web link in the browser; Jira issue pages are marked so the browser extension keeps them there.</summary>
+    public static async Task OpenLinkAsync(Uri uri)
+    {
+        if (Crew.Core.Issues.IssueLinks.Key(uri.ToString(), Crew.App.Services.AppHost.Instance.Settings.JiraBaseUrl) is not null && uri.Scheme != Crew.Core.Issues.IssueLinks.Scheme)
+            uri = new Uri(Crew.Core.Issues.IssueLinks.ForBrowser(uri.ToString()));
+        await Windows.System.Launcher.LaunchUriAsync(uri);
+    }
 
     public static Style? Style(string key) =>
         Application.Current.Resources.TryGetValue(key, out var s) ? s as Style : null;
@@ -456,4 +497,21 @@ internal static partial class WindowHelpers
 
     [LibraryImport("user32.dll")]
     private static partial uint GetDpiForWindow(IntPtr hwnd);
+
+    [LibraryImport("user32.dll")]
+    private static partial IntPtr GetForegroundWindow();
+
+    [LibraryImport("user32.dll")]
+    private static partial uint GetWindowThreadProcessId(IntPtr hwnd, IntPtr processId);
+
+    [LibraryImport("kernel32.dll")]
+    private static partial uint GetCurrentThreadId();
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool AttachThreadInput(uint idAttach, uint idAttachTo, [MarshalAs(UnmanagedType.Bool)] bool attach);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool BringWindowToTop(IntPtr hwnd);
 }

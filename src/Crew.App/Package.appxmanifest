@@ -43,6 +43,13 @@
           <uap5:StartupTask TaskId="CrewStartup" Enabled="true" DisplayName="Crew" />
         </uap5:Extension>
 
+        <!-- crew://open/KEY opens the issue in Crew (the browser extension falls back to it when Crew isn't running). -->
+        <uap:Extension Category="windows.protocol">
+          <uap:Protocol Name="crew">
+            <uap:DisplayName>Crew</uap:DisplayName>
+          </uap:Protocol>
+        </uap:Extension>
+
         <!-- Toast clicks (AppNotificationManager.Register needs this when packaged). -->
         <desktop:Extension Category="windows.toastNotificationActivation">
           <desktop:ToastNotificationActivation ToastActivatorCLSID="5BE0CB62-79FC-4B0B-B6B5-DE30935AFD98" />

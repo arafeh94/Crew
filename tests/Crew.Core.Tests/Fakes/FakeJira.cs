@@ -133,6 +133,11 @@ public class FakeJira : IJiraClient
     public Task<IReadOnlyDictionary<string, string>> EditableFieldsAsync(string issueKey, CancellationToken ct) =>
         Task.FromResult<IReadOnlyDictionary<string, string>>(new Dictionary<string, string>(Editable));
 
+    public List<PeopleField> PeopleFields { get; } = [];
+
+    public Task<IReadOnlyList<PeopleField>> PeopleFieldsAsync(string issueKey, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<PeopleField>>(PeopleFields.ToList());
+
     public Task UpdateFieldsAsync(string issueKey, IReadOnlyDictionary<string, object?> fields, CancellationToken ct)
     {
         Updated.Add((issueKey, fields));

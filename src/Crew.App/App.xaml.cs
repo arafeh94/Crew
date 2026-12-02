@@ -52,6 +52,8 @@ public partial class App : Application
         _loop.Start();
         LocalApi.Apply();
         host.SettingsReloaded += LocalApi.Apply;
+        BrowserExtension.Refresh(host.Settings.ApiPort);
+        host.SettingsReloaded += () => BrowserExtension.Refresh(AppHost.Instance.Settings.ApiPort);
 
         if (!host.IsConfigured)
         {
@@ -68,6 +70,13 @@ public partial class App : Application
         {
             case ExtendedActivationKind.AppNotification:
                 Toasts.Handle(((AppNotificationActivatedEventArgs)a.Data).Arguments);
+                break;
+            case ExtendedActivationKind.Protocol:
+                var link = ((Windows.ApplicationModel.Activation.IProtocolActivatedEventArgs)a.Data).Uri?.ToString();
+                if (Crew.Core.Issues.IssueLinks.Key(link, AppHost.Instance.Settings.JiraBaseUrl) is { } key)
+                    RunOnUi(() => OpenIssue(key));
+                else
+                    RunOnUi(ShowMain);
                 break;
             case ExtendedActivationKind.StartupTask:
                 break; // start to tray

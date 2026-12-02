@@ -128,6 +128,19 @@ public sealed class CrewApiTests : IDisposable
     }
 
     [Fact]
+    public async Task Open_TakesThisSitesLinksOnly()
+    {
+        var (status, body) = await Call("POST", "/api/open", body: """{"url":"https://example.atlassian.net/browse/PROJ-24"}""");
+        Assert.Equal(200, status);
+        Assert.Equal("PROJ-24", body.GetProperty("issueKey").GetString());
+        Assert.Equal(200, (await Call("POST", "/api/open", body: """{"key":"proj-7"}""")).Status);
+        Assert.Equal(["PROJ-24", "PROJ-7"], _host.Opened);
+        Assert.Equal(404, (await Call("POST", "/api/open", body: """{"url":"https://other.atlassian.net/browse/PROJ-24"}""")).Status);
+        Assert.Equal(400, (await Call("POST", "/api/open", body: "{}")).Status);
+        Assert.Equal(405, (await Call("GET", "/api/open")).Status);
+    }
+
+    [Fact]
     public async Task Actions_ShowTaken_AfterCommentOrDone()
     {
         await Call("POST", "/api/actions");
@@ -320,6 +333,9 @@ public sealed class CrewApiTests : IDisposable
             State.RecordAction(Crew.Core.State.ActionTaken.TargetOf(null, member.DisplayName), "assigned", issueKey.ToUpperInvariant(), "u", T0);
             return Task.CompletedTask;
         }
+
+        public List<string> Opened { get; } = [];
+        public void OpenIssue(string issueKey) => Opened.Add(issueKey);
 
         public Task<PostedComment> PostCommentAsync(string issueKey, string text, CancellationToken ct)
         {

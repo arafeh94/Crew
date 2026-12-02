@@ -82,6 +82,18 @@ public interface IJiraClient
 
     /// <summary>Sets issue fields (PUT /issue/{key}).</summary>
     Task UpdateFieldsAsync(string issueKey, IReadOnlyDictionary<string, object?> fields, CancellationToken ct);
+
+    /// <summary>The issue's editable custom people fields (e.g. "QA") with who is in them now.</summary>
+    Task<IReadOnlyList<PeopleField>> PeopleFieldsAsync(string issueKey, CancellationToken ct);
+}
+
+/// <summary>A custom user-picker field on an issue, e.g. QA: aya.shahal, Tarek. Multi = holds several people.</summary>
+public record PeopleField(string Id, string Name, bool Multi, IReadOnlyList<JiraUser> People)
+{
+    /// <summary>The value Jira's PUT /issue expects for these people.</summary>
+    public static object? Value(bool multi, IReadOnlyList<string> accountIds) =>
+        multi ? accountIds.Select(id => new { accountId = id }).ToArray()
+        : accountIds.Count > 0 ? new { accountId = accountIds[0] } : null;
 }
 
 public record IssueComment(JiraUser? Author, DateTimeOffset Created, string Text);

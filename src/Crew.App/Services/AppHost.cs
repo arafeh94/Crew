@@ -176,6 +176,8 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         return fresh;
     }
 
+    public void OpenIssue(string issueKey) => App.RunOnUi(() => App.OpenIssue(issueKey));
+
     public async Task<(IssueContext Context, IssueInsight Insight)> InsightAsync(string issueKey, CancellationToken ct, bool force = false)
     {
         var ctx = await LoadIssueAsync(issueKey, ct);
@@ -257,6 +259,16 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         State.RecordAction(key, "assigned", member.DisplayName, Settings.IssueUrl(key), now);
         ActionTaken?.Invoke();
         _ = RefreshAsync(CancellationToken.None);
+    }
+
+    /// <summary>The issue's custom people fields (QA, Reviewer ...) and who is in each.</summary>
+    public Task<IReadOnlyList<PeopleField>> PeopleFieldsAsync(string issueKey, CancellationToken ct) => Jira.PeopleFieldsAsync(issueKey, ct);
+
+    /// <summary>Replaces who is in a people field (a single-person field keeps only the first).</summary>
+    public async Task SetPeopleFieldAsync(string issueKey, PeopleField field, IReadOnlyList<string> accountIds, CancellationToken ct)
+    {
+        await Jira.UpdateFieldsAsync(issueKey, new Dictionary<string, object?> { [field.Id] = PeopleField.Value(field.Multi, accountIds) }, ct);
+        lock (_issueCache) _issueCache.Remove(issueKey.Trim());
     }
 
     public Task<PostedComment> PostCommentAsync(string issueKey, string text, CancellationToken ct) =>

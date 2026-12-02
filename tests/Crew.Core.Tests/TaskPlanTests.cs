@@ -85,6 +85,23 @@ public class TaskPlanTests
         Assert.Equal(5, body.GetProperty("customfield_10016").GetInt32());
         Assert.Equal("2026-12-12", body.GetProperty("duedate").GetString());
     }
+
+    [Fact]
+    public async Task JiraClient_PeopleFields_ReadsUserPickers()
+    {
+        var h = new FakeHttpHandler()
+            .Respond("""{"fields":{"assignee":{"name":"Assignee","schema":{"type":"user"}},"customfield_1":{"name":"QA","schema":{"type":"array","items":"user"}},"customfield_2":{"name":"Reviewer","schema":{"type":"user"}},"customfield_3":{"name":"Story points","schema":{"type":"number"}}}}""")
+            .Respond("""{"fields":{"customfield_1":[{"accountId":"a1","displayName":"Aya"},{"accountId":"t1","displayName":"Tarek"}],"customfield_2":null}}""");
+        var c = new JiraClient(new HttpClient(h), "https://x.atlassian.net", "e", "t");
+        var f = await c.PeopleFieldsAsync("P-1", CancellationToken.None);
+        Assert.Equal(["QA", "Reviewer"], f.Select(x => x.Name));
+        Assert.True(f[0].Multi);
+        Assert.Equal(["Aya", "Tarek"], f[0].People.Select(p => p.DisplayName));
+        Assert.Empty(f[1].People);
+        Assert.Contains("fields=customfield_1,customfield_2", h.Requests[1].RequestUri!.Query);
+        Assert.Equal("""[{"accountId":"a1"}]""", JsonSerializer.Serialize(PeopleField.Value(true, ["a1"])));
+        Assert.Null(PeopleField.Value(false, []));
+    }
 }
 
 public class TaskPlanSyntaxTests

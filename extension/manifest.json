@@ -1,0 +1,52 @@
+{
+  "manifest_version": 3,
+  "name": "Crew links",
+  "version": "1.2",
+  "description": "Opens Jira issues in Crew: issue links go to Crew, and Jira's issue view gets a Crew button.",
+  "permissions": [
+    "declarativeNetRequestWithHostAccess",
+    "tabs"
+  ],
+  "host_permissions": [
+    "*://*.atlassian.net/*",
+    "http://127.0.0.1/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "scripts": [
+      "config.js",
+      "background.js"
+    ]
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.atlassian.net/*"
+      ],
+      "js": [
+        "jira.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "open.html",
+        "icon.png"
+      ],
+      "matches": [
+        "*://*.atlassian.net/*"
+      ]
+    }
+  ],
+  "icons": {
+    "128": "icon.png"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "crew-links@crew.local",
+      "strict_min_version": "128.0"
+    }
+  }
+}

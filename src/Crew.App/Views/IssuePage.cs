@@ -80,7 +80,7 @@ public sealed class IssuePage
         keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var keyText = Text(_key, "SubtitleTextBlockStyle");
         keyText.VerticalAlignment = VerticalAlignment.Center;
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { open, close } };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { ShareButton(), open, close } };
         Grid.SetColumn(buttons, 1);
         keyRow.Children.Add(keyText);
         keyRow.Children.Add(buttons);
@@ -102,10 +102,24 @@ public sealed class IssuePage
     /// <summary>Raised when the issue's summary is known (for the tab header).</summary>
     public event Action<string>? TitleChanged;
 
+    /// <summary>Copies a crew:// link to this issue and says so in a quick toast.</summary>
+    private Button ShareButton()
+    {
+        var share = IconButton("", "Copy Crew link");
+        share.Click += (_, _) =>
+        {
+            var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            data.SetText(Crew.Core.Issues.IssueLinks.Crew(_key));
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+            WindowHelpers.Toast(share, "Link copied");
+        };
+        return share;
+    }
+
     private UIElement Layout()
     {
         var open = IconButton("\uE8A7", "Open in Jira");
-        open.Click += async (_, _) => await Windows.System.Launcher.LaunchUriAsync(new Uri(_host.Settings.IssueUrl(_key)));
+        open.Click += async (_, _) => await WindowHelpers.OpenLinkAsync(new Uri(_host.Settings.IssueUrl(_key)));
         var claude = IconButton(ClaudeIcon(), "Open with Claude");
         claude.Click += async (_, _) => await OpenWithClaudeAsync(claude);
         var branch = IconButton(BranchIcon(), "Create git branch");
@@ -121,7 +135,7 @@ public sealed class IssuePage
         back.Click += (_, _) => _back();
         var keyRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { back, Text(_key, "TitleTextBlockStyle") } };
         var titles = new StackPanel { Spacing = 4, Children = { keyRow, _title, _meta, _hint } };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Top, Children = { branch, claude, reanalyze, open } };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Top, Children = { branch, claude, reanalyze, ShareButton(), open } };
         Grid.SetColumn(buttons, 1);
         header.Children.Add(titles);
         header.Children.Add(buttons);
@@ -1017,10 +1031,110 @@ public sealed class IssuePage
             grid.Children.Add(l);
             grid.Children.Add(value);
         }
-        Add("Assignee", assign.Root, 0);
+        var plus = IconButton("", "Add a phase assignee");
+        var assignRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { assign.Root, plus } };
+        Add("Assignee", assignRow, 0);
         Add("Reporter", Text(i.Reporter?.DisplayName ?? "Unknown", "BodyTextBlockStyle"), 1);
+
+        // Phase people (Jira custom user fields such as QA): a row per filled field under the assignee.
+        var phaseRows = new List<UIElement>();
+        void ShowError(string text) { error.Text = text; error.Visibility = Visibility.Visible; }
+        async Task SaveAsync(PeopleField field, IReadOnlyList<string> ids, string done)
+        {
+            error.Visibility = Visibility.Collapsed;
+            try
+            {
+                await _host.SetPeopleFieldAsync(_key, field, ids, CancellationToken.None);
+                _peopleFields = null;
+                Done(done);
+                await RenderPhases();
+            }
+            catch (Exception ex) { ShowError($"Couldn't change {field.Name}: " + ex.Message); }
+        }
+        async Task RenderPhases()
+        {
+            IReadOnlyList<PeopleField> fields;
+            try { fields = await (_peopleFields ??= _host.PeopleFieldsAsync(_key, CancellationToken.None)); }
+            catch (Exception ex) { _peopleFields = null; ShowError("Couldn't read the phase fields: " + ex.Message); return; }
+            foreach (var r in phaseRows) grid.Children.Remove(r);
+            phaseRows.Clear();
+            while (grid.RowDefinitions.Count > 1) grid.RowDefinitions.RemoveAt(grid.RowDefinitions.Count - 1);
+            var row = 1;
+            foreach (var f in fields.Where(f => f.People.Count > 0))
+            {
+                grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                var chips = new StackPanel { Spacing = 4 };
+                foreach (var person in f.People)
+                {
+                    var remove = new Button { Content = new FontIcon { Glyph = "", FontSize = 10 }, Padding = new Thickness(6), MinWidth = 0, MinHeight = 0, Background = Brush("SubtleFillColorTransparentBrush"), BorderThickness = new Thickness(0) };
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(remove, $"Remove {person.DisplayName} from {f.Name}");
+                    var field = f;
+                    remove.Click += async (_, _) => await SaveAsync(field, field.People.Where(p => p.AccountId != person.AccountId).Select(p => p.AccountId).ToList(), $"{person.DisplayName} removed from {field.Name}.");
+                    chips.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { Text(person.DisplayName, "BodyTextBlockStyle"), remove } });
+                }
+                var label = Text(f.Name, "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
+                label.VerticalAlignment = VerticalAlignment.Top;
+                label.Margin = new Thickness(0, 4, 0, 0);
+                Grid.SetRow(label, row);
+                Grid.SetRow(chips, row);
+                Grid.SetColumn(chips, 1);
+                grid.Children.Add(label);
+                grid.Children.Add(chips);
+                phaseRows.Add(label);
+                phaseRows.Add(chips);
+                row++;
+            }
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            foreach (var r in grid.Children.OfType<FrameworkElement>().Where(e => !phaseRows.Contains(e) && Grid.GetRow(e) > 0)) Grid.SetRow(r, row); // reporter last
+        }
+
+        // "+": pick a phase (a people field) and a team member, then Add.
+        plus.Click += async (_, _) =>
+        {
+            IReadOnlyList<PeopleField> fields;
+            try { fields = await (_peopleFields ??= _host.PeopleFieldsAsync(_key, CancellationToken.None)); }
+            catch (Exception ex) { _peopleFields = null; ShowError("Couldn't read the phase fields: " + ex.Message); return; }
+            var flyout = new Flyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft };
+            if (fields.Count == 0)
+            {
+                var none = Text("This issue has no phase fields (people fields like QA) you can edit.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
+                none.MaxWidth = 280;
+                none.TextWrapping = TextWrapping.Wrap;
+                flyout.Content = none;
+                flyout.ShowAt(plus);
+                return;
+            }
+            var phase = new GridPicker(200, columns: 2) { Placeholder = "Phase" };
+            phase.Set(fields.Select(f => (f.Id, f.Name, Glyphs.Status(f.Name))).ToList(), "");
+            var person = new PeoplePicker(200, pickGroups: false) { Placeholder = "Person" };
+            person.Set([], team, "");
+            var add = CrewButton("", "Add", primary: true);
+            add.IsEnabled = false;
+            void Ready() => add.IsEnabled = phase.Selected.Length > 0 && person.Selected.Length > 0;
+            phase.Changed += _ => Ready();
+            person.Changed += _ => Ready();
+            add.Click += async (_, _) =>
+            {
+                var field = fields.First(f => f.Id == phase.Selected);
+                var member = team.First(m => m.AccountId == person.Selected);
+                flyout.Hide();
+                if (field.People.Any(p => p.AccountId == member.AccountId)) return;
+                var ids = field.Multi ? field.People.Select(p => p.AccountId).Append(member.AccountId).ToList() : [member.AccountId];
+                await SaveAsync(field, ids, $"{member.DisplayName} added to {field.Name}.");
+            };
+            flyout.Content = new StackPanel
+            {
+                Spacing = 10,
+                Children = { phase.Root, person.Root, new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Children = { add } } },
+            };
+            flyout.ShowAt(plus);
+        };
+
+        _ = RenderPhases();
         return Card(new StackPanel { Spacing = 8, Children = { grid, error } });
     }
+
+    private Task<IReadOnlyList<PeopleField>>? _peopleFields;
 
     /// <param name="partial">Only the issue itself is known yet: Git and History show as skeletons until they arrive.</param>
     private void RenderFacts(IssueContext ctx, bool partial = false)
