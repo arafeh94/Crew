@@ -149,6 +149,11 @@ public sealed class MainWindow : Window
     private readonly Grid _pages = new();
     private readonly Dictionary<TabViewItem, UIElement> _tabPages = [];
 
+    /// <summary>Issue tabs closed lately, by key: reopened as they were (scroll, typed comment) instead of rebuilt.</summary>
+    private readonly Dictionary<string, (TabViewItem Item, UIElement Page, DateTimeOffset At)> _closedIssueTabs = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly TimeSpan ClosedTabsKeptFor = TimeSpan.FromHours(3);
+    private readonly Dictionary<string, IssuePage> _issuePages = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Moves new tabs' pages into <see cref="_pages"/>, drops closed ones, and shows the selected tab's page.</summary>
     private void SyncPages()
     {
@@ -164,7 +169,14 @@ public sealed class MainWindow : Window
         foreach (var gone in _tabPages.Keys.Where(k => !open.Contains(k)).ToList())
         {
             _pages.Children.Remove(_tabPages[gone]);
+            // A closed issue tab is kept, page and all, so opening the issue again within a while is instant.
+            if (gone.Tag is string key && !key.Contains(':')) _closedIssueTabs[key] = (gone, _tabPages[gone], DateTimeOffset.UtcNow);
             _tabPages.Remove(gone);
+        }
+        foreach (var stale in _closedIssueTabs.Where(e => DateTimeOffset.UtcNow - e.Value.At > ClosedTabsKeptFor).Select(e => e.Key).ToList())
+        {
+            _closedIssueTabs.Remove(stale);
+            _issuePages.Remove(stale);
         }
         foreach (var (item, page) in _tabPages)
             page.Visibility = ReferenceEquals(item, _tabs.SelectedItem) ? Visibility.Visible : Visibility.Collapsed;
@@ -519,9 +531,18 @@ public sealed class MainWindow : Window
     {
         var key = issueKey.ToUpperInvariant();
         var existing = _tabs.TabItems.OfType<TabViewItem>().FirstOrDefault(t => t.Tag as string == key);
+        if (existing is null && _closedIssueTabs.Remove(key, out var closed) && DateTimeOffset.UtcNow - closed.At <= ClosedTabsKeptFor)
+        {
+            // Closed lately: the same tab and page come back (the page refreshes itself when the issue changes).
+            existing = closed.Item;
+            existing.Content = closed.Page;
+            _tabs.TabItems.Add(existing);
+            if (_issuePages.TryGetValue(key, out var kept)) kept.Refresh(); // shown as it was, then brought up to date
+        }
         if (existing is null)
         {
             var page = new IssuePage(key, () => _tabs.SelectedItem = _home);
+            _issuePages[key] = page;
             existing = new TabViewItem
             {
                 Header = TabTitle(key),

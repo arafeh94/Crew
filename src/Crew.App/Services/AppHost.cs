@@ -117,7 +117,13 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         var ctx = new IssueContext(issue.Result, history.Result, transitions.Result);
         RememberMoves(key, issue.Result.Status, transitions.Result);
         if (git.Result is { } facts && facts.TryGetValue(key, out var g)) ctx = ctx with { Git = g };
-        lock (_issueCache) _issueCache[key] = (ctx, DateTimeOffset.UtcNow);
+        lock (_issueCache)
+        {
+            _issueCache[key] = (ctx, DateTimeOffset.UtcNow);
+            if (_issueCache.Count > IssueCacheMax)
+                foreach (var old in _issueCache.OrderBy(e => e.Value.At).Take(_issueCache.Count - IssueCacheMax).Select(e => e.Key).ToList())
+                    _issueCache.Remove(old);
+        }
         return ctx;
     }
 
@@ -168,8 +174,14 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
 
     private readonly Dictionary<string, (IssueContext Ctx, DateTimeOffset At)> _issueCache = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>How long a loaded issue is shown again at once (while a fresh copy loads behind it).</summary>
-    public static readonly TimeSpan IssueCacheFor = TimeSpan.FromMinutes(5);
+    /// <summary>
+    /// How long a loaded issue is shown again at once. It's only a first paint: a fresh copy always loads behind
+    /// it and replaces it if anything changed, so a long time costs nothing in accuracy.
+    /// </summary>
+    public static readonly TimeSpan IssueCacheFor = TimeSpan.FromHours(3);
+
+    /// <summary>The most issues remembered (the least recently loaded go first).</summary>
+    private const int IssueCacheMax = 200;
 
     /// <summary>The issue as last loaded, if that was less than <see cref="IssueCacheFor"/> ago.</summary>
     public IssueContext? CachedIssue(string issueKey)

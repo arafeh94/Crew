@@ -180,6 +180,9 @@ public sealed class IssuePage
     }
 
     public string Key => _key;
+
+    /// <summary>Reads the issue again and redraws what changed (a tab reopened after a while).</summary>
+    public void Refresh() => _ = LoadAsync(analyze: false);
     public UIElement Root { get; }
 
     /// <summary>Raised when the issue's summary is known (for the tab header).</summary>
