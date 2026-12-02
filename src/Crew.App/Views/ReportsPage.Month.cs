@@ -219,6 +219,8 @@ public sealed partial class ReportsPage
                     new TextBlock { Text = $"{m.InReview} in review", HorizontalAlignment = HorizontalAlignment.Right, FontSize = 13, Foreground = Theme.B(Waiting) },
                 },
             };
+            if (m.Hours is { } h) // time on the Teams clock that month
+                numbers.Children.Add(new TextBlock { Text = $"{h:0.#} h worked", HorizontalAlignment = HorizontalAlignment.Right, FontSize = 13, Foreground = Theme.B(Theme.Current.Text3) });
             Grid.SetColumn(numbers, 2);
             row.Children.Add(numbers);
             // No selection here: a click picks the person under By member and scrolls there.

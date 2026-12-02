@@ -1,0 +1,287 @@
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Crew.Core.Teams;
+
+/// <summary>A team the signed-in user is in.</summary>
+public record TeamInfo(string Id, string Name);
+
+/// <summary>The user's open time card: clocked in (since when), maybe on a break (since when), and in which team.</summary>
+public record TimeCard(string Id, DateTimeOffset ClockedInAt, bool OnBreak, DateTimeOffset? BreakSince, string TeamId = "");
+
+public enum ClockState { In, Break, Out }
+
+/// <summary>A member of a team: user id and display name.</summary>
+public record Member(string UserId, string Name);
+
+/// <summary>A teammate on the time clock today: in (since clock-in), on a break (since it started) or out (since clock-out).</summary>
+public record TeamClock(string UserId, string Name, ClockState State, DateTimeOffset Since);
+
+public class ShiftsException(int status, string message, string? code = null) : Exception(message)
+{
+    public int Status { get; } = status;
+    /// <summary>Graph's most specific error code (the inner one when there is one), e.g. TimeClockStateInvalid.</summary>
+    public string? Code { get; } = code;
+    /// <summary>Teams refused a clock-in because the user is already clocked in (in this team or another).</summary>
+    public bool AlreadyClockedIn => Code == "TimeClockStateInvalid" || (Status == 412 && Message.Contains("not clocked out", StringComparison.OrdinalIgnoreCase));
+}
+
+/// <summary>
+/// The Teams Shifts time clock through Microsoft Graph, as the signed-in user (delegated Schedule.ReadWrite.All):
+/// clock in, clock out, start and end a break, and find the user's open time card.
+/// https://learn.microsoft.com/graph/api/timecard-clockin
+/// </summary>
+/// <param name="membersToken">A token with TeamMember.Read.All, for the team's members and their names (a time card
+/// carries only a user id). Kept apart so that a missing consent costs only the names, never the clock.</param>
+public class ShiftsClient(HttpClient http, Func<CancellationToken, Task<string>> token, Func<CancellationToken, Task<string>>? membersToken = null)
+{
+    public const string Graph = "https://graph.microsoft.com/v1.0";
+    private static readonly string[] OpenStates = ["clockedIn", "onBreak"];
+
+    /// <summary>The signed-in user's id (time cards are listed for the whole team).</summary>
+    public async Task<string> MeAsync(CancellationToken ct) =>
+        (await SendAsync(HttpMethod.Get, Graph + "/me?$select=id", null, ct))?["id"]?.GetValue<string>()
+        ?? throw new ShiftsException(0, "Graph didn't say who you are.");
+
+    public async Task<IReadOnlyList<TeamInfo>> TeamsAsync(CancellationToken ct)
+    {
+        var json = await SendAsync(HttpMethod.Get, Graph + "/me/joinedTeams?$select=id,displayName", null, ct);
+        return (json?["value"]?.AsArray() ?? [])
+            .Select(t => new TeamInfo(t?["id"]?.GetValue<string>() ?? "", t?["displayName"]?.GetValue<string>() ?? ""))
+            .Where(t => t.Id.Length > 0)
+            .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    /// <summary>The user's time card in this team that is still open (clocked in or on a break), or null.</summary>
+    public async Task<TimeCard?> CurrentAsync(string teamId, string userId, CancellationToken ct)
+    {
+        foreach (var state in OpenStates)
+            await foreach (var card in CardsAsync(teamId, $"state eq '{state}'", ct))
+            {
+                // Checked here too, in case Graph ignores the filter.
+                if (Str(card["userId"]) == userId && OpenStates.Contains(Str(card["state"])) && Parse(card, teamId) is { } open)
+                    return open;
+            }
+        return null;
+    }
+
+    /// <summary>
+    /// Everyone on the team's time clock today, except <paramref name="exceptUserId"/>: who is in, on a break, or
+    /// clocked out since <paramref name="dayStart"/>. Cards carry user ids, usually without names: see
+    /// <see cref="WithRoster"/>. Clocked-out cards are left out when Graph won't filter them by date, rather than
+    /// reading the team's whole history.
+    /// </summary>
+    public Task<IReadOnlyList<TeamClock>> TeamTodayAsync(string teamId, DateTimeOffset dayStart, string exceptUserId, CancellationToken ct) =>
+        TeamCardsTodayAsync(teamId, dayStart, exceptUserId, ct);
+
+    /// <summary>The team's members with their names (TeamMember.Read.All, through the members token), page after page.</summary>
+    public async Task<IReadOnlyList<Member>> MembersAsync(string teamId, CancellationToken ct)
+    {
+        var members = new List<Member>();
+        string? url = $"{Graph}/teams/{Esc(teamId)}/members";
+        for (var page = 0; url is not null && page < 20; page++)
+        {
+            var json = await SendAsync(HttpMethod.Get, url, null, ct, membersToken ?? token);
+            foreach (var m in json?["value"]?.AsArray() ?? [])
+                if (Str(m?["userId"]) is { } id) members.Add(new Member(id, Str(m?["displayName"]) ?? ""));
+            url = Str(json?["@odata.nextLink"]);
+        }
+        return members;
+    }
+
+    /// <summary>
+    /// The time clock with the roster: each card gets its member's name, and members with no card today join as
+    /// out (Since = <see cref="DateTimeOffset.MinValue"/>: not in today), after those who clocked out, by name.
+    /// </summary>
+    public static IReadOnlyList<TeamClock> WithRoster(IReadOnlyList<TeamClock> today, IReadOnlyList<Member> members, string exceptUserId)
+    {
+        var names = members.GroupBy(m => m.UserId).ToDictionary(g => g.Key, g => g.First().Name);
+        var list = today.Select(p => p.Name.Length == 0 && names.TryGetValue(p.UserId, out var n) ? p with { Name = n } : p).ToList();
+        var seen = list.Select(p => p.UserId).ToHashSet();
+        list.AddRange(members
+            .Where(m => m.UserId != exceptUserId && seen.Add(m.UserId))
+            .OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(m => new TeamClock(m.UserId, m.Name, ClockState.Out, DateTimeOffset.MinValue)));
+        return list;
+    }
+
+    private async Task<IReadOnlyList<TeamClock>> TeamCardsTodayAsync(string teamId, DateTimeOffset dayStart, string exceptUserId, CancellationToken ct)
+    {
+        var people = new Dictionary<string, TeamClock>();
+        void Add(JsonNode card)
+        {
+            var user = Str(card["userId"]);
+            if (user is null || user == exceptUserId) return;
+            var entry = Entry(card, user);
+            if (entry is null) return;
+            // An open card wins over a closed one; between two closed ones, the latest clock-out.
+            if (!people.TryGetValue(user, out var had) || (had.State == ClockState.Out && (entry.State != ClockState.Out || entry.Since > had.Since)))
+                people[user] = entry;
+        }
+
+        foreach (var state in OpenStates)
+            await foreach (var card in CardsAsync(teamId, $"state eq '{state}'", ct))
+                if (OpenStates.Contains(Str(card["state"]))) Add(card);
+        try
+        {
+            var since = dayStart.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ");
+            await foreach (var card in CardsAsync(teamId, $"state eq 'clockedOut' and clockInEvent/dateTime ge {since}", ct))
+                if (Str(card["state"]) == "clockedOut" && Entry(card, "") is { } e && e.Since >= dayStart) Add(card);
+        }
+        catch (ShiftsException ex) when (ex.Status == 400) { }
+
+        return people.Values
+            .OrderBy(p => p.State)
+            .ThenBy(p => p.State == ClockState.Out ? -p.Since.ToUnixTimeSeconds() : p.Since.ToUnixTimeSeconds())
+            .ToList();
+    }
+
+    /// <summary>One card as a teammate's state: since clock-in when in, since the open break, since clock-out when out.</summary>
+    private static TeamClock? Entry(JsonNode card, string user)
+    {
+        // Cards usually carry only ids: an empty name is filled from the directory afterwards.
+        var name = Str(card["createdBy"]?["user"]?["displayName"]) ?? "";
+        if (Str(card["state"]) == "clockedOut")
+            return DateTimeOffset.TryParse(Str(card["clockOutEvent"]?["dateTime"]), out var outAt)
+                ? new TeamClock(user, name, ClockState.Out, outAt) : null;
+        if (Parse(card) is not { } open) return null;
+        return open.OnBreak
+            ? new TeamClock(user, name, ClockState.Break, open.BreakSince ?? open.ClockedInAt)
+            : new TeamClock(user, name, ClockState.In, open.ClockedInAt);
+    }
+
+    /// <summary>
+    /// Hours each person worked in [from, to) on this team's time clock. Asks Teams for the cards clocked in from a day
+    /// before (a night shift that started the evening before); when Teams refuses that filter, reads all the cards.
+    /// </summary>
+    public async Task<IReadOnlyList<WorkTime>> WorkAsync(string teamId, DateTimeOffset from, DateTimeOffset to, DateTimeOffset now, CancellationToken ct)
+    {
+        var cards = new List<JsonNode>();
+        var since = from.AddDays(-1).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ");
+        var until = to.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ");
+        try
+        {
+            await foreach (var card in CardsAsync(teamId, $"clockInEvent/dateTime ge {since} and clockInEvent/dateTime lt {until}", ct, 100))
+                cards.Add(card);
+        }
+        catch (ShiftsException ex) when (ex.Status == 400)
+        {
+            cards.Clear();
+            await foreach (var card in CardsAsync(teamId, "", ct, 200)) cards.Add(card);
+        }
+        return WorkHours.Tally(cards, from, to, now);
+    }
+
+    /// <summary>A team's time cards matching an OData filter, page after page (at most 20 pages).</summary>
+    private async IAsyncEnumerable<JsonNode> CardsAsync(string teamId, string filter, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct, int maxPages = 20)
+    {
+        string? url = $"{Graph}/teams/{Esc(teamId)}/schedule/timeCards" + (filter.Length > 0 ? "?$filter=" + filter : "");
+        for (var page = 0; url is not null && page < maxPages; page++)
+        {
+            var json = await SendAsync(HttpMethod.Get, url, null, ct);
+            foreach (var card in json?["value"]?.AsArray() ?? [])
+                if (card is not null) yield return card;
+            url = Str(json?["@odata.nextLink"]);
+        }
+    }
+
+    /// <summary>
+    /// The user's open time card in any of these teams, the first team first: Teams lets a user be clocked in on one
+    /// schedule at a time, and that needn't be the team picked in Crew. A team that refuses (no schedule, clock off) is skipped.
+    /// </summary>
+    public async Task<TimeCard?> FindOpenAsync(IEnumerable<string> teamIds, string userId, CancellationToken ct)
+    {
+        foreach (var team in teamIds.Where(t => t.Length > 0).Distinct())
+        {
+            try
+            {
+                if (await CurrentAsync(team, userId, ct) is { } open) return open;
+            }
+            catch (ShiftsException ex) when (ex.Status is 403 or 404) { }
+        }
+        return null;
+    }
+
+    public async Task<TimeCard> ClockInAsync(string teamId, CancellationToken ct) =>
+        Parse(await SendAsync(HttpMethod.Post, $"{Graph}/teams/{Esc(teamId)}/schedule/timeCards/clockIn", new JsonObject(), ct), teamId)
+        ?? throw new ShiftsException(0, "Clocked in, but Graph sent no time card back.");
+
+    public Task ClockOutAsync(string teamId, string cardId, CancellationToken ct) =>
+        SendAsync(HttpMethod.Post, $"{Graph}/teams/{Esc(teamId)}/schedule/timeCards/{Esc(cardId)}/clockOut", new JsonObject(), ct);
+
+    public Task StartBreakAsync(string teamId, string cardId, CancellationToken ct) =>
+        SendAsync(HttpMethod.Post, $"{Graph}/teams/{Esc(teamId)}/schedule/timeCards/{Esc(cardId)}/startBreak", new JsonObject(), ct);
+
+    public Task EndBreakAsync(string teamId, string cardId, CancellationToken ct) =>
+        SendAsync(HttpMethod.Post, $"{Graph}/teams/{Esc(teamId)}/schedule/timeCards/{Esc(cardId)}/endBreak", new JsonObject(), ct);
+
+    /// <summary>A time card from Graph's JSON: when the clock-in happened and whether a break is open.</summary>
+    public static TimeCard? Parse(JsonNode? card, string teamId = "")
+    {
+        var id = card?["id"]?.GetValue<string>();
+        if (id is null || !DateTimeOffset.TryParse(card?["clockInEvent"]?["dateTime"]?.GetValue<string>(), out var since)) return null;
+        DateTimeOffset? breakSince = null;
+        foreach (var b in card?["breaks"]?.AsArray() ?? [])
+            if (b?["end"] is null && DateTimeOffset.TryParse(b?["start"]?["dateTime"]?.GetValue<string>(), out var start)) breakSince = start;
+        var onBreak = card?["state"]?.GetValue<string>() == "onBreak" || breakSince is not null;
+        return new TimeCard(id, since, onBreak, onBreak ? breakSince : null, teamId);
+    }
+
+    private static string Esc(string s) => Uri.EscapeDataString(s);
+
+    private async Task<JsonNode?> SendAsync(HttpMethod method, string url, JsonNode? body, CancellationToken ct,
+        Func<CancellationToken, Task<string>>? withToken = null)
+    {
+        using var request = new HttpRequestMessage(method, url);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await (withToken ?? token)(ct));
+        if (body is not null) request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+        using var response = await http.SendAsync(request, ct);
+        var text = await response.Content.ReadAsStringAsync(ct);
+        if (!response.IsSuccessStatusCode)
+        {
+            var status = (int)response.StatusCode;
+            throw new ShiftsException(status, Message(status, text), Error(text).Code);
+        }
+        return text.Length == 0 ? null : JsonNode.Parse(text);
+    }
+
+    /// <summary>
+    /// Graph's error message and most specific code. Shifts sometimes puts a whole error JSON inside error.message:
+    /// that one is unwrapped, so the user reads a sentence, not JSON.
+    /// </summary>
+    public static (string? Message, string? Code) Error(string body)
+    {
+        string? message = null, code = null;
+        for (var depth = 0; depth < 3 && body.TrimStart().StartsWith('{'); depth++)
+        {
+            JsonNode? error;
+            try { error = JsonNode.Parse(body)?["error"]; }
+            catch (JsonException) { break; }
+            if (error is null) break;
+            code = Str(error["innererror"]?["code"]) ?? Str(error["code"]) ?? code;
+            message = Str(error["message"]);
+            if (message is null) break;
+            body = message;
+        }
+        return (message, code);
+    }
+
+    private static string? Str(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var s) && s.Length > 0 ? s : null;
+
+    /// <summary>Graph's error in plain words, with the usual causes spelled out.</summary>
+    public static string Message(int status, string body)
+    {
+        var (detail, code) = Error(body);
+        var hint = status switch
+        {
+            401 => "Connect your Microsoft account again (Settings → Microsoft account).",
+            403 => "Teams refused: the app needs Schedule.ReadWrite.All with admin consent, and you must be in this team's Shifts schedule.",
+            404 => "This team has no Shifts schedule, or the time clock is off (Shifts → Settings → Time clock).",
+            _ => null,
+        };
+        return string.Join(" ", new[] { hint, detail }.Where(s => !string.IsNullOrWhiteSpace(s))) is { Length: > 0 } m ? m : $"Teams answered {status}.";
+    }
+}

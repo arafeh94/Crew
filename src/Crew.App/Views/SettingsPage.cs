@@ -18,6 +18,12 @@ public sealed class SettingsPage
 
     // Jira
     private readonly TextBox _baseUrl = new() { Header = "Jira site" };
+    // Microsoft account (Teams time clock): the connected work account and the team whose Shifts schedule holds the
+    // time card. Crew's app registration is built in (TeamsClock.DefaultTenantId / DefaultClientId).
+    private readonly SearchPicker _teamsTeam = new("\uE716", "Search your teams") { Placeholder = "Connect to pick a team" };
+    private readonly TextBlock _teamsResult = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+    private string _teamsAccount = "";
+    private List<Crew.Core.Teams.TeamInfo> _teamsList = [];
     private readonly TextBox _email = new() { Header = "Jira email" };
     private readonly PasswordBox _token = new() { Header = "Jira API token" };
     private readonly TextBox _projects = new() { Header = "Project keys (comma separated)" };
@@ -135,7 +141,7 @@ public sealed class SettingsPage
         cancel.Click += (_, _) => CloseRequested?.Invoke();
 
         var panel = new StackPanel { Spacing = 24, Padding = new Thickness(24, 16, 24, 24), HorizontalAlignment = HorizontalAlignment.Stretch };
-        FrameworkElement secJira, secTeam, secAlerts, secAi, secProjects, secGeneral;
+        FrameworkElement secJira, secTeam, secAlerts, secAi, secProjects, secTeams, secGeneral;
         panel.Children.Add(Text("Settings", "TitleTextBlockStyle"));
         panel.Children.Add(secJira = Section("Jira", _baseUrl, _email, _token, _projects, Row(testJira, _jiraResult), CustomStatusesBox(),
             Text("Each line adds a tile to the board's status filter that shows issues in any of those statuses. Use the exact status names from Jira, or describe the filters you want in your own words and press the lightning button: the AI writes the lines from your projects' real statuses.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush")));
@@ -158,6 +164,19 @@ public sealed class SettingsPage
             Text("Saved commands per project, run from the Run button on the home page. With an agent, the command is its first message; with Terminal or PowerShell it runs in the project folder, in a window that stays open.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             _commandRows, AddCommandButton(),
             Text("\"Open with Claude\" starts the agent in a new terminal with the task. The agent decides which options Crew passes. The runner is what you type to start it, when that isn't just the agent's name: a program, a PowerShell profile command or a launcher (e.g. claude-work, ori claude).", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush")));
+        var teamsConnect = CrewButton("\uE77B", "Connect", primary: true);
+        teamsConnect.Click += async (_, _) => await TeamsConnectAsync();
+        var teamsOut = CrewButton("\uE711", "Disconnect", text: true);
+        teamsOut.Click += async (_, _) =>
+        {
+            await Services.TeamsClock.Instance.SignOutAsync();
+            _teamsAccount = ""; _teamsList = []; _teamsTeam.Set([], "");
+            _teamsResult.Text = "Disconnected. Save to turn the clock off.";
+        };
+        panel.Children.Add(secTeams = Section("Microsoft account",
+            Text("Connect your work Microsoft account to clock in and out of the Teams Shifts time clock from Crew's top bar. Windows keeps the sign-in; Crew never sees your password.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
+            Row(teamsConnect, teamsOut, _teamsResult),
+            Labelled("Team (its Shifts schedule holds your time card)", _teamsTeam.Root)));
         panel.Children.Add(secGeneral = Section("General", _theme, _boardLayout, _widgetCorner, _widgetOpacity, _startup, _apiOn, _apiPort, _apiStatus,
             Text("The Crew links extension for Edge and Chrome opens Jira issue links in Crew and adds a Crew button to Jira's issue view. It needs the Local API.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             extension, _extensionResult));
@@ -183,6 +202,7 @@ public sealed class SettingsPage
             ("", "Alerts", () => secAlerts),
             ("", "AI", () => secAi),
             ("", "Projects", () => secProjects),
+            ("", "Microsoft", () => secTeams),
             ("", "General", () => secGeneral),
         ], new Thickness(24, 12, 24, 0));
         Grid.SetRow(scroll, 1);
@@ -273,6 +293,10 @@ public sealed class SettingsPage
     private void LoadValues()
     {
         _baseUrl.Text = _s.JiraBaseUrl;
+        _teamsAccount = _s.TeamsAccount;
+        _teamsList = _s.TeamsTeamId.Length > 0 ? [new(_s.TeamsTeamId, _s.TeamsTeamName)] : [];
+        _teamsTeam.Set(_teamsList.Select(t => new SearchPicker.Choice(t.Id, t.Name)).ToList(), _s.TeamsTeamId);
+        _teamsResult.Text = _teamsAccount.Length > 0 ? "Connected as " + _teamsAccount : "Not connected";
         _email.Text = _s.JiraEmail;
         if (_host.Secrets.Get(SecretNames.Jira) != null) _token.PlaceholderText = StoredSecret;
         _projects.Text = string.Join(", ", _s.ProjectKeys);
@@ -478,6 +502,29 @@ public sealed class SettingsPage
         return (local ? "local" : c.Selectable ? "free" : "paid") + (c.Offline ? " · offline" : "");
     }
 
+    /// <summary>Windows' sign-in window for the work Microsoft account, then the user's teams for the picker.</summary>
+    private async Task TeamsConnectAsync()
+    {
+        _teamsResult.Text = "Connecting…";
+        try
+        {
+            var clock = Services.TeamsClock.Instance;
+            _teamsAccount = await clock.SignInAsync();
+            _teamsResult.Text = "Connected as " + _teamsAccount + ". Loading your teams…";
+            _teamsList = (await clock.Client(account: _teamsAccount).TeamsAsync(CancellationToken.None)).ToList();
+            var keep = _teamsList.Any(t => t.Id == _teamsTeam.Selected) ? _teamsTeam.Selected : _teamsList.Count == 1 ? _teamsList[0].Id : "";
+            _teamsTeam.Set(_teamsList.Select(t => new SearchPicker.Choice(t.Id, t.Name)).ToList(), keep);
+            _teamsResult.Text = _teamsList.Count == 0
+                ? $"Connected as {_teamsAccount}, but you aren't in any team."
+                : $"Connected as {_teamsAccount}. Pick the team, then Save.";
+        }
+        catch (Exception ex)
+        {
+            _teamsResult.Text = ex.Message;
+            Services.Log.Write("teams connect: " + ex.Message);
+        }
+    }
+
     /// <summary>A small header over a picker (pickers have none of their own).</summary>
     private static StackPanel Labelled(string header, UIElement picker) =>
         new() { Spacing = 6, Children = { new TextBlock { Text = header }, picker } };
@@ -608,6 +655,9 @@ public sealed class SettingsPage
 
         var ai = AiSettingsFromForm();
         _s.JiraBaseUrl = _baseUrl.Text.Trim().TrimEnd('/');
+        _s.TeamsAccount = _teamsAccount;
+        _s.TeamsTeamId = _teamsAccount.Length > 0 ? _teamsTeam.Selected : "";
+        _s.TeamsTeamName = _teamsList.FirstOrDefault(t => t.Id == _s.TeamsTeamId)?.Name ?? "";
         _s.JiraEmail = _email.Text.Trim();
         _s.ProjectKeys = projects.Select(p => p.ToUpperInvariant()).ToList();
         _s.CustomStatusFilters = Crew.Core.Board.BoardFilter.ParseCustom(_customStatuses.Text);

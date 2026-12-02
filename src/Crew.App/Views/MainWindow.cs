@@ -914,7 +914,9 @@ public sealed class MainWindow : Window
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var title = Text("Crew", "TitleTextBlockStyle");
         var statusBox = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { _status } };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { run, discord, reports, modelHolder, bellHolder, _refresh, settings } };
+        var clock = new ClockButton(); // Teams time clock, once set up in Settings → Microsoft account
+        clock.Root.SetValue(FrameworkElement.MarginProperty, new Thickness(0, 0, 8, 0));
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { clock.Root, run, discord, reports, modelHolder, bellHolder, _refresh, settings } };
         Grid.SetColumn(statusBox, 1);
         Grid.SetColumn(buttons, 2);
         header.Children.Add(title);
@@ -979,7 +981,8 @@ public sealed class MainWindow : Window
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         Grid.SetRow(body, 1);
-        root.Children.Add(header);
+        // The team's presence strip (Teams time clock, maximized) sits directly under the title.
+        root.Children.Add(new StackPanel { Children = { header, clock.Strip } });
         root.Children.Add(body);
         return root;
     }

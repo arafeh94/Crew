@@ -18,7 +18,7 @@ public record ScoredItem(List<string> Keys, string Title, int? Score, bool Estim
 }
 
 /// <summary>A member's month: what they finished, scored, and what sits in review right now.</summary>
-public record MemberReport(string AccountId, string Name, List<ScoredItem> Items, int InReview = 0, string? Note = null)
+public record MemberReport(string AccountId, string Name, List<ScoredItem> Items, int InReview = 0, string? Note = null, double? Hours = null)
 {
     public int Count => Items.Count(i => i.Score is not null);
     public int Sum => Items.Sum(i => i.Score ?? 0);
@@ -54,6 +54,8 @@ public static class MonthReports
     // The prompt is the lead's own (Settings → AI analysis → Report prompt): Crew holds no prompt text, only fills
     // these placeholders on every call. With no prompt there are no reports.
     public const string MonthPlaceholder = "{month}", MemberPlaceholder = "{member}", TasksPlaceholder = "{tasks}", AnchorsPlaceholder = "{anchors}";
+    /// <summary>The member's hours on the Teams time clock that month (Settings → Teams), e.g. "86.5 hours clocked in over 12 days".</summary>
+    public const string HoursPlaceholder = "{hours}";
 
 
     /// <summary>The JQL for issues that reached Done during the month, assigned to the given people.</summary>
@@ -70,14 +72,16 @@ public static class MonthReports
 
     /// <summary>
     /// The lead's prompt with its placeholders filled: {month}, {member}, {tasks} (the member's finished tasks, one
-    /// line each) and {anchors} (the lead's own scores). Nothing else is added: the prompt is entirely the lead's.
+    /// line each), {anchors} (the lead's own scores) and {hours} (their time on the Teams clock). Nothing else is
+    /// added: the prompt is entirely the lead's.
     /// </summary>
-    public static string Prompt(string template, string member, string monthTitle, IReadOnlyList<DetailedIssue> tasks, IReadOnlyList<ScoreAnchor> anchors)
+    public static string Prompt(string template, string member, string monthTitle, IReadOnlyList<DetailedIssue> tasks, IReadOnlyList<ScoreAnchor> anchors, string hours = "unknown (no Teams time clock data)")
     {
         var anchorLines = anchors.Count == 0 ? "(none yet)" : string.Join("\n", anchors.TakeLast(40).Select(a => $"- {a.Key} {a.Title} -> {a.Score}"));
         return template.Trim()
             .Replace(MonthPlaceholder, monthTitle, StringComparison.OrdinalIgnoreCase)
             .Replace(MemberPlaceholder, member, StringComparison.OrdinalIgnoreCase)
+            .Replace(HoursPlaceholder, hours, StringComparison.OrdinalIgnoreCase)
             .Replace(AnchorsPlaceholder, anchorLines, StringComparison.OrdinalIgnoreCase)
             .Replace(TasksPlaceholder, TaskLines(tasks), StringComparison.OrdinalIgnoreCase);
     }

@@ -52,6 +52,7 @@ public partial class App : Application
         _loop.Start();
         LocalApi.Apply();
         if (host.IsConfigured) host.ResumeReports(); // reports Crew was making when it last closed carry on
+        TeamsClock.Instance.Start(); // reads the Teams time clock now and every few minutes (once set up)
         host.SettingsReloaded += LocalApi.Apply;
         BrowserExtension.Refresh(host.Settings.ApiPort);
         host.SettingsReloaded += () => BrowserExtension.Refresh(AppHost.Instance.Settings.ApiPort);

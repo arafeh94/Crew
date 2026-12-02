@@ -528,6 +528,20 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
             Reports.SaveRun(run);
             string? model = run.Model;
             string? lastError = null;
+            // Hours on the Teams time clock (Settings → Teams), for {hours} and the report. Optional: without Teams
+            // the prompt says the hours are unknown.
+            Dictionary<string, Crew.Core.Teams.WorkTime>? hours = null;
+            try
+            {
+                Progress("Reading the month's hours from Teams…");
+                hours = await TeamsClock.Instance.MonthWorkAsync(year, month, people.Select(p => (p.AccountId, p.DisplayName)), ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write("report hours: Teams didn't answer: " + ex.Message); }
+            double? HoursOf(string id) => hours?.TryGetValue(id, out var w) == true ? w.Hours : null;
+            string HoursText(string id) =>
+                hours is null ? Crew.Core.Teams.WorkHours.Describe(null, false)
+                : !hours.TryGetValue(id, out var w) ? "unknown (not found on the Teams team)"
+                : Crew.Core.Teams.WorkHours.Describe(w.Worked > TimeSpan.Zero ? w : null, true);
             for (var n = 0; n < people.Count; n++)
             {
                 var m = people[n];
@@ -536,7 +550,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
                     && scored.Items.SelectMany(i => i.Keys).Order().SequenceEqual(mine.Select(t => t.Issue.Key).Order())
                     && scored.Items.Any(i => i.Score is not null))
                 {
-                    members.Add(scored with { InReview = inReview.GetValueOrDefault(m.AccountId) }); // same tasks: kept
+                    members.Add(scored with { InReview = inReview.GetValueOrDefault(m.AccountId), Hours = HoursOf(m.AccountId) }); // same tasks: kept
                     continue;
                 }
                 List<Crew.Core.Reports.ScoredItem> items = [];
@@ -545,7 +559,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
                 {
                     var scoring = $"Scoring {m.DisplayName} ({n + 1}/{people.Count}, {mine.Count} task{(mine.Count == 1 ? "" : "s")})";
                     Progress(scoring + "…");
-                    var prompt = Crew.Core.Reports.MonthReports.Prompt(s.ReportPrompt, m.DisplayName, title, mine, s.ReportAnchors);
+                    var prompt = Crew.Core.Reports.MonthReports.Prompt(s.ReportPrompt, m.DisplayName, title, mine, s.ReportAnchors, HoursText(m.AccountId));
                     var (ok, error) = await Task.Run(() => RelayTargets.AskFirstAsync<Crew.Core.Reports.MonthReports.Scored>(
                         Relay, prompt, null, s, // no schema: the answer format is in the lead's prompt
                         Crew.Core.Reports.MonthReports.TryParse, ct, Health,
@@ -559,7 +573,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
                         items = items.Select(it => before.Items.FirstOrDefault(b => b.Lead && b.Keys.SequenceEqual(it.Keys)) is { } led
                             ? it with { Score = led.Score, Lead = true, Estimated = false } : it).ToList();
                 }
-                var member = new Crew.Core.Reports.MemberReport(m.AccountId, m.DisplayName, items, inReview.GetValueOrDefault(m.AccountId), note);
+                var member = new Crew.Core.Reports.MemberReport(m.AccountId, m.DisplayName, items, inReview.GetValueOrDefault(m.AccountId), note, HoursOf(m.AccountId));
                 members.Add(member);
                 if (ct.IsCancellationRequested) break; // stopped: the run file goes, see StopReport
                 if (items.Any(i => i.Score is not null))

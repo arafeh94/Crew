@@ -1,0 +1,501 @@
+using Crew.Core.Teams;
+using Microsoft.Identity.Client;
+using Microsoft.Identity.Client.Broker;
+using Microsoft.Identity.Client.Extensions.Msal;
+
+namespace Crew.App.Services;
+
+/// <summary>
+/// Clock in and out of the Teams Shifts time clock (Microsoft Graph), as the user. Sign-in goes through Windows (WAM):
+/// Windows keeps the tokens; Crew remembers which account it was (Settings.TeamsAccount, and MSAL's account cache in
+/// LocalState\msal.cache, encrypted for the Windows user) so a restart signs in silently. The clock state is read
+/// at start, every few minutes and after each action.
+/// </summary>
+public sealed class TeamsClock
+{
+    public static TeamsClock Instance { get; } = new();
+
+    /// <summary>The team's members and their names (time cards carry only ids): a separate token, so a missing
+    /// consent for it costs only the names. Needs TeamMember.Read.All (delegated) on the app registration.</summary>
+    public static readonly string[] MemberScopes = ["https://graph.microsoft.com/TeamMember.Read.All"];
+
+    public static readonly string[] Scopes =
+    [
+        "https://graph.microsoft.com/User.Read",
+        "https://graph.microsoft.com/Team.ReadBasic.All",
+        "https://graph.microsoft.com/Schedule.ReadWrite.All",
+    ];
+
+    private static readonly TimeSpan Every = TimeSpan.FromMinutes(5);
+    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(30) };
+    private IPublicClientApplication? _app;
+    private string? _appKey; // tenant|client the app was built for
+    private string? _userId;
+    private Timer? _timer;
+
+    /// <summary>The open time card, or null when clocked out (or not read yet).</summary>
+    public TimeCard? Card { get; private set; }
+    /// <summary>True once the state was read at least once since start.</summary>
+    public bool Known { get; private set; }
+    public bool Busy { get; private set; }
+    public string? Error { get; private set; }
+    public event Action? Changed;
+
+    private static Crew.Core.Settings.CrewSettings S => AppHost.Instance.Settings;
+
+    // Crew's app registration in the company's Microsoft Entra ("Shifts Time Clock"): a public client with the
+    // broker redirect URI and the delegated Graph permissions above, admin consent granted. Ids, not secrets.
+    // Settings.TeamsTenantId / TeamsClientId override them (e.g. another company's registration).
+    public const string DefaultTenantId = "ea36d13d-5fd1-4ef6-aaf9-89432bb3ca56";
+    public const string DefaultClientId = "240fe9bc-d3db-43fb-b3d0-8a51bb557876";
+    private static string Tenant => S.TeamsTenantId.Length > 0 ? S.TeamsTenantId : DefaultTenantId;
+    private static string ClientId => S.TeamsClientId.Length > 0 ? S.TeamsClientId : DefaultClientId;
+
+    /// <summary>Set up in Settings: Microsoft account connected and a team picked.</summary>
+    public static bool Configured => S.TeamsAccount.Length > 0 && S.TeamsTeamId.Length > 0;
+
+    /// <summary>Reads the state now and then every few minutes.</summary>
+    public void Start()
+    {
+        _timer ??= new Timer(_ => _ = RefreshAsync(), null, TimeSpan.FromSeconds(3), Every);
+    }
+
+    private readonly SemaphoreSlim _appLock = new(1, 1);
+
+    /// <summary>
+    /// The MSAL app for this registration, with its account cache kept on disk (msal.cache in LocalState, encrypted
+    /// for this Windows user with DPAPI). Windows keeps the tokens; without the cache Crew forgets which account
+    /// was connected at every restart and the next action asks to sign in again.
+    /// </summary>
+    private async Task<IPublicClientApplication> AppAsync(string tenant, string clientId)
+    {
+        var key = tenant + "|" + clientId;
+        await _appLock.WaitAsync();
+        try
+        {
+            if (_app is not null && _appKey == key) return _app;
+            var app = PublicClientApplicationBuilder.Create(clientId)
+                .WithAuthority(AzureCloudInstance.AzurePublic, tenant)
+                .WithDefaultRedirectUri()
+                .WithParentActivityOrWindow(() => Crew.App.App.MainHwnd)
+                .WithBroker(new BrokerOptions(BrokerOptions.OperatingSystems.Windows) { Title = "Crew" })
+                .Build();
+            try
+            {
+                var storage = new StorageCreationPropertiesBuilder("msal.cache", Paths.LocalState).Build();
+                (await MsalCacheHelper.CreateAsync(storage)).RegisterCache(app.UserTokenCache);
+            }
+            catch (Exception ex) { Log.Write("teams clock: account cache unavailable, sign-in won't survive a restart: " + ex.Message); }
+            _app = app;
+            _appKey = key;
+            _userId = null;
+            _teams = null;
+        _members.Clear();
+            return app;
+        }
+        finally { _appLock.Release(); }
+    }
+
+    /// <summary>The Windows sign-in window: returns the account (e.g. name@company.com) once signed in.</summary>
+    /// <param name="loginHint">The account to sign in again (skips the account picker); null to pick one.</param>
+    public async Task<string> SignInAsync(string? loginHint = null)
+    {
+        var app = await AppAsync(Tenant, ClientId);
+        var ask = app.AcquireTokenInteractive(Scopes).WithExtraScopesToConsent(MemberScopes); // names consented in the same window
+        ask = string.IsNullOrEmpty(loginHint) ? ask.WithPrompt(Prompt.SelectAccount) : ask.WithLoginHint(loginHint);
+        var result = await ask.ExecuteAsync();
+        _userId = null;
+        _teams = null;
+        _members.Clear();
+        NeedsSignIn = false;
+        return result.Account.Username;
+    }
+
+    /// <summary>True when Windows no longer gives Crew a token silently: the next click signs in instead.</summary>
+    public bool NeedsSignIn { get; private set; }
+
+    /// <summary>
+    /// The top bar's click while signed out: Microsoft's sign-in window right away (for the connected account), then
+    /// the clock as it is; when <paramref name="thenClockIn"/> and still out, clocks in.
+    /// </summary>
+    public async Task SignInAgainAsync(bool thenClockIn)
+    {
+        if (Busy) return;
+        Busy = true;
+        Error = null;
+        Changed?.Invoke();
+        try
+        {
+            var account = await SignInAsync(S.TeamsAccount);
+            if (!account.Equals(S.TeamsAccount, StringComparison.OrdinalIgnoreCase))
+            {
+                // Signed in as someone else: that account is the connected one now.
+                S.TeamsAccount = account;
+                var saved = AppHost.Instance.SettingsStore.Load();
+                saved.TeamsAccount = account;
+                AppHost.Instance.SettingsStore.Save(saved);
+            }
+        }
+        catch (MsalException ex)
+        {
+            Error = ex.ErrorCode == MsalError.AuthenticationCanceledError ? "Sign-in cancelled." : "Couldn't sign in: " + ex.Message;
+            Log.Write("teams clock: sign in again: " + Describe(ex));
+        }
+        finally
+        {
+            Busy = false;
+            Changed?.Invoke();
+        }
+        if (NeedsSignIn) return;
+        await RefreshAsync();
+        if (thenClockIn && Known && Card is null && Error is null) await ClockInAsync();
+    }
+
+    /// <summary>
+    /// First connect, from the top bar: Microsoft's sign-in window, then the account and team are saved straight away
+    /// (no Settings, no Save) so Crew never asks again. Returns the user's teams; with one team (or the one picked
+    /// before) it's chosen here, otherwise the caller asks which and calls <see cref="ChooseTeam"/>.
+    /// </summary>
+    public async Task<IReadOnlyList<TeamInfo>> ConnectAsync()
+    {
+        if (Busy) return [];
+        Busy = true;
+        Error = null;
+        Changed?.Invoke();
+        IReadOnlyList<TeamInfo> teams = [];
+        TeamInfo? keep = null;
+        try
+        {
+            var account = await SignInAsync();
+            teams = await Client(account).TeamsAsync(CancellationToken.None);
+            keep = teams.FirstOrDefault(t => t.Id == S.TeamsTeamId) ?? (teams.Count == 1 ? teams[0] : null);
+            SaveConnection(account, keep);
+            if (teams.Count == 0) Error = "Signed in, but you're in no Teams team.";
+        }
+        catch (MsalException ex)
+        {
+            Error = ex.ErrorCode == MsalError.AuthenticationCanceledError ? "Sign-in cancelled." : "Couldn't sign in: " + ex.Message;
+            Log.Write("teams clock: connect: " + Describe(ex));
+        }
+        catch (Exception ex)
+        {
+            Error = ex.Message;
+            Log.Write("teams clock: connect: " + ex.Message);
+        }
+        finally
+        {
+            Busy = false;
+            Changed?.Invoke();
+        }
+        if (keep is not null) await RefreshAsync();
+        return teams;
+    }
+
+    /// <summary>The team picked after connecting: saved, then the clock is read.</summary>
+    public void ChooseTeam(TeamInfo team)
+    {
+        SaveConnection(S.TeamsAccount, team);
+        _ = RefreshAsync();
+    }
+
+    /// <summary>The connected account and team, written to disk and into the live settings at once.</summary>
+    private void SaveConnection(string account, TeamInfo? team)
+    {
+        var store = AppHost.Instance.SettingsStore;
+        var saved = store.Load();
+        foreach (var x in new[] { saved, S })
+        {
+            x.TeamsAccount = account;
+            if (team is null) continue;
+            x.TeamsTeamId = team.Id;
+            x.TeamsTeamName = team.Name;
+        }
+        store.Save(saved);
+        _userId = null;
+        _teams = null;
+        Card = _server = null;
+        Known = false;
+        NeedsSignIn = false;
+        Changed?.Invoke();
+    }
+
+    /// <summary>Disconnect: Crew forgets the account (Windows keeps the account itself), and the clock state.</summary>
+    public async Task SignOutAsync()
+    {
+        try
+        {
+            var app = await AppAsync(Tenant, ClientId);
+            foreach (var account in await app.GetAccountsAsync()) await app.RemoveAsync(account);
+        }
+        catch (Exception ex) { Log.Write("teams disconnect: " + ex.Message); }
+        _userId = null;
+        _teams = null;
+        _members.Clear();
+        Card = _server = null;
+        Known = false;
+        Error = null;
+        Changed?.Invoke();
+    }
+
+    /// <summary>A token without a window when Windows still has the sign-in; the window only when <paramref name="interactive"/>.</summary>
+    private async Task<string> TokenAsync(string tenant, string clientId, string account, bool interactive, CancellationToken ct, string[]? scopes = null)
+    {
+        scopes ??= Scopes;
+        var app = await AppAsync(tenant, clientId);
+        var accounts = await app.GetAccountsAsync();
+        var known = accounts.FirstOrDefault(a => a.Username.Equals(account, StringComparison.OrdinalIgnoreCase));
+        try
+        {
+            // The connected account, by object or by name: never Windows' default account, which may be a personal
+            // or another work account that this company's app registration refuses ("WAM Error").
+            var silent = known is not null ? app.AcquireTokenSilent(scopes, known)
+                : account.Length > 0 ? app.AcquireTokenSilent(scopes, account)
+                : throw new MsalUiRequiredException("no_account", "No Microsoft account connected.");
+            return (await silent.ExecuteAsync(ct)).AccessToken;
+        }
+        catch (MsalException ex) when (interactive)
+        {
+            Log.Write($"teams clock: silent sign-in failed, asking: {Describe(ex)}");
+            var again = app.AcquireTokenInteractive(scopes);
+            if (account.Length > 0) again = again.WithLoginHint(account);
+            return (await again.ExecuteAsync(ct)).AccessToken;
+        }
+    }
+
+    /// <summary>A Graph client for the saved account (or the one just connected in Settings, before Save).</summary>
+    public ShiftsClient Client(string? account = null, bool interactive = false) =>
+        new(_http,
+            ct => TokenAsync(Tenant, ClientId, account ?? S.TeamsAccount, interactive, ct),
+            ct => TokenAsync(Tenant, ClientId, account ?? S.TeamsAccount, false, ct, MemberScopes));
+
+    /// <summary>Each team's members (names and roster), read once an hour.</summary>
+    private readonly Dictionary<string, (IReadOnlyList<Member> List, DateTime At)> _members = [];
+    private bool _membersWarned;
+
+    /// <summary>The user's teams (for finding an open card outside the picked team), read once per session.</summary>
+    private IReadOnlyList<TeamInfo>? _teams;
+
+    /// <summary>The open card in any of the user's teams, the picked team first.</summary>
+    private async Task<TimeCard?> FindOpenAsync(ShiftsClient client)
+    {
+        _userId ??= await client.MeAsync(CancellationToken.None);
+        try { _teams ??= await client.TeamsAsync(CancellationToken.None); }
+        catch (ShiftsException ex) { Log.Write("teams clock: teams list: " + ex.Message); }
+        var order = new[] { S.TeamsTeamId }.Concat((_teams ?? []).Select(t => t.Id));
+        return await client.FindOpenAsync(order, _userId, CancellationToken.None);
+    }
+
+    private string TeamName(string teamId) =>
+        _teams?.FirstOrDefault(t => t.Id == teamId)?.Name ?? (teamId == S.TeamsTeamId ? S.TeamsTeamName : "another team");
+
+    /// <summary>The team a card belongs to (older cards carry none: the picked team).</summary>
+    private static string TeamOf(TimeCard card) => card.TeamId.Length > 0 ? card.TeamId : S.TeamsTeamId;
+
+    /// <summary>Teammates on the clock today (in, on a break, out), without the user; empty when Teams won't show them.</summary>
+    public IReadOnlyList<TeamClock> Team { get; private set; } = [];
+    /// <summary>The team <see cref="Team"/> is for: the one the user is clocked in on, else the picked one.</summary>
+    public string TeamTitle => TeamName(Card is { } c ? TeamOf(c) : S.TeamsTeamId);
+
+    public async Task RefreshAsync()
+    {
+        if (!Configured || Busy || Pending) return;
+        try
+        {
+            var client = Client();
+            var found = await FindOpenAsync(client);
+            if (Pending) return; // a click happened meanwhile: its write decides
+            Card = _server = found;
+            Known = true;
+            Error = null;
+            NeedsSignIn = false;
+            await LoadTeamAsync(client);
+        }
+        catch (Exception ex)
+        {
+            NeedsSignIn = ex is MsalException;
+            Error = NeedsSignIn ? "Signed out of Microsoft. Click to sign in." : ex.Message;
+            Log.Write("teams clock: " + Describe(ex));
+        }
+        Changed?.Invoke();
+    }
+
+    /// <summary>The team's members, from the hour-old copy when there is one; none when Teams refuses (no consent).</summary>
+    private async Task<IReadOnlyList<Member>> MembersAsync(ShiftsClient client, string team)
+    {
+        if (_members.TryGetValue(team, out var had) && DateTime.Now - had.At < TimeSpan.FromHours(1)) return had.List;
+        try
+        {
+            var list = await client.MembersAsync(team, CancellationToken.None);
+            _members[team] = (list, DateTime.Now);
+            _membersWarned = false;
+            return list;
+        }
+        catch (Exception ex) when (ex is ShiftsException or MsalException)
+        {
+            if (!_membersWarned)
+            {
+                _membersWarned = true;
+                Log.Write("teams clock: team members (names) unavailable, needs TeamMember.Read.All with admin consent: " + Describe(ex));
+            }
+            return had.List ?? [];
+        }
+    }
+
+    /// <summary>Reads who's in today on the user's team. A refusal (not allowed to see the team's cards) leaves it empty.</summary>
+    private async Task LoadTeamAsync(ShiftsClient client)
+    {
+        try
+        {
+            _userId ??= await client.MeAsync(CancellationToken.None);
+            var team = Card is { } c ? TeamOf(c) : S.TeamsTeamId;
+            var today = new DateTimeOffset(DateTime.Today);
+            var cards = await client.TeamTodayAsync(team, today, _userId, CancellationToken.None);
+            Team = ShiftsClient.WithRoster(cards, await MembersAsync(client, team), _userId);
+        }
+        catch (ShiftsException ex)
+        {
+            Team = [];
+            Log.Write("teams clock: team list: " + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// For the month report: each Jira person's time on the picked team's clock that month, matched by name to the
+    /// team's members. A person missing from the result wasn't found on the team; null when Teams isn't connected.
+    /// </summary>
+    public async Task<Dictionary<string, WorkTime>?> MonthWorkAsync(int year, int month, IEnumerable<(string AccountId, string Name)> people, CancellationToken ct)
+    {
+        if (!Configured) return null;
+        var client = Client();
+        var from = new DateTimeOffset(new DateTime(year, month, 1));
+        var work = await client.WorkAsync(S.TeamsTeamId, from, from.AddMonths(1), DateTimeOffset.Now, ct);
+        var members = await MembersAsync(client, S.TeamsTeamId);
+        var result = new Dictionary<string, WorkTime>();
+        foreach (var (id, name) in people)
+            if (WorkHours.Match(name, members) is { } user)
+                result[id] = work.FirstOrDefault(w => w.UserId == user) ?? new WorkTime(user, TimeSpan.Zero, 0);
+        Log.Write($"report hours: {result.Count} of {people.Count()} people matched on the Teams team, {work.Count} with time clocked");
+        return result;
+    }
+
+    /// <summary>For the log: MSAL's error code and type with the message (a bare "WAM Error" says nothing).</summary>
+    private static string Describe(Exception ex) => ex switch
+    {
+        MsalServiceException s => $"{s.GetType().Name} {s.ErrorCode} (status {s.StatusCode}): {s.Message}",
+        MsalException m => $"{m.GetType().Name} {m.ErrorCode}: {m.Message}",
+        _ => ex.Message,
+    };
+
+    // Clock in / out are optimistic: the chip changes on the click (Card), Teams is told in the background, one write
+    // at a time in click order. _server is what Teams last confirmed; a refusal puts Card back to it, with a toast.
+    private TimeCard? _server;
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private int _pending;
+
+    /// <summary>True while a clock write waits for Teams (the chip already shows the result).</summary>
+    public bool Pending => _pending > 0;
+
+    /// <summary>
+    /// Clocks in on the picked team: shown at once, sent in the background. When Teams says the user is already in
+    /// (from the Teams app, or on another team's schedule), Crew shows that open card instead of an error.
+    /// </summary>
+    public Task ClockInAsync()
+    {
+        if (Card is not null) return Task.CompletedTask;
+        Card = new TimeCard("", DateTimeOffset.Now, false, null, S.TeamsTeamId);
+        return Write(async c =>
+        {
+            if (_server is not null) return; // still in on Teams (a clock-out before this one failed)
+            try
+            {
+                _server = await c.ClockInAsync(S.TeamsTeamId, CancellationToken.None);
+            }
+            catch (ShiftsException ex) when (ex.AlreadyClockedIn)
+            {
+                _server = await FindOpenAsync(c) ?? throw new ShiftsException(ex.Status,
+                    "Teams says you're already clocked in, but Crew can't see that time card. Clock out in the Teams Shifts app, then try again.", ex.Code);
+                var team = TeamName(TeamOf(_server));
+                Log.Write($"teams clock: already in on {team} since {_server.ClockedInAt:O}");
+                Toasts.Keep("Teams clock", $"You were already clocked in on {team} since {_server.ClockedInAt.ToLocalTime():HH:mm}.", null);
+            }
+        });
+    }
+
+    /// <summary>Clocks out: shown at once, sent in the background.</summary>
+    public Task ClockOutAsync()
+    {
+        if (Card is null) return Task.CompletedTask;
+        Card = null;
+        return Write(async c =>
+        {
+            if (_server is not { } card) return;
+            var team = TeamOf(card);
+            // Teams clocks out only from "clocked in": a break has to end first ("must first clock in" otherwise).
+            if (card.OnBreak) await c.EndBreakAsync(team, card.Id, CancellationToken.None);
+            try
+            {
+                await c.ClockOutAsync(team, card.Id, CancellationToken.None);
+            }
+            catch (ShiftsException ex) when (ex.Code == "TimeClockStateInvalid" && !card.OnBreak)
+            {
+                // Crew thought there was no break (taken in the Teams app, say): end it, then clock out.
+                await c.EndBreakAsync(team, card.Id, CancellationToken.None);
+                await c.ClockOutAsync(team, card.Id, CancellationToken.None);
+            }
+            _server = null;
+        });
+    }
+
+    /// <summary>Starts a break, or ends the one that is open (shown at once too).</summary>
+    public Task BreakAsync()
+    {
+        if (Card is not { } shown) return Task.CompletedTask;
+        var start = !shown.OnBreak;
+        Card = shown with { OnBreak = start, BreakSince = start ? DateTimeOffset.Now : null };
+        return Write(async c =>
+        {
+            if (_server is not { } card) return;
+            var team = TeamOf(card);
+            if (start) await c.StartBreakAsync(team, card.Id, CancellationToken.None);
+            else await c.EndBreakAsync(team, card.Id, CancellationToken.None);
+            _userId ??= await c.MeAsync(CancellationToken.None);
+            _server = await c.CurrentAsync(team, _userId, CancellationToken.None) ?? card with { OnBreak = start };
+        });
+    }
+
+    /// <summary>
+    /// Runs one clock write after the ones before it. When the last one finishes the chip shows what Teams confirmed
+    /// (the real card, with its real start time); a failure shows it too, so the chip flips back, and a toast says why.
+    /// </summary>
+    private async Task Write(Func<ShiftsClient, Task> action)
+    {
+        Interlocked.Increment(ref _pending);
+        Error = null;
+        Changed?.Invoke();
+        await _gate.WaitAsync();
+        var client = Client(interactive: true);
+        try
+        {
+            await action(client);
+            Known = true;
+        }
+        catch (Exception ex)
+        {
+            Error = ex.Message;
+            Log.Write("teams clock: " + Describe(ex));
+            Toasts.Keep("Teams clock", ex.Message, null);
+            Card = _server; // undo what the click showed
+        }
+        finally
+        {
+            var last = Interlocked.Decrement(ref _pending) == 0;
+            if (last && Error is null) Card = _server;
+            _gate.Release();
+            Changed?.Invoke();
+        }
+        if (Pending) return;
+        try { await LoadTeamAsync(client); }
+        catch (Exception ex) { Log.Write("teams clock: team after write: " + ex.Message); }
+        Changed?.Invoke();
+    }
+}

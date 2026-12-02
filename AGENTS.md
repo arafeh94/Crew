@@ -125,10 +125,15 @@ editor or a script that reads and writes UTF-8. **Never rewrite them with Window
 - Agents don't drive the mouse or keyboard on someone's PC to test the UI: clicks land in whatever window is in front.
   Ask the person to look, or use `/api/open` and the log.
 
-## Contributing
+## Contributing: ship pull requests only
 
-- Work on a branch and open a pull request against `main`. Don't push to `main`.
-- One topic per pull request. Say what changed and how you checked it.
+- **Collaborators ship pull requests only, against `main`.** They never push to `main` and never merge their own pull
+  request: the owner (arafeh94) reviews and merges. Asked to "ship", a collaborator's agent opens a pull request and
+  stops there.
+- Only the owner ships straight to `main`.
+- The steps are in the project skill [`.claude/skills/ship-pr/SKILL.md`](.claude/skills/ship-pr/SKILL.md): branch from
+  the latest `main`, tests and build pass, commit, push the branch, `gh pr create`, give the link.
+- One topic per pull request. Say what changed, why, and how you checked it.
 - Agents end commit messages with their `Co-Authored-By:` line.
 
 More detail: [README.md](README.md).

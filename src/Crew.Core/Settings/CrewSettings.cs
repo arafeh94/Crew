@@ -126,7 +126,7 @@ public class CrewSettings
 
     /// <summary>
     /// The full prompt for the monthly reports (Reports tab), written by the lead with placeholders ({month}, {member},
-    /// {tasks}, {anchors}) that Crew fills. Crew holds no prompt of its own: empty means no reports.
+    /// {tasks}, {anchors}, {hours}) that Crew fills. Crew holds no prompt of its own: empty means no reports.
     /// </summary>
     public string ReportPrompt { get; set; } = "";
 
@@ -141,6 +141,17 @@ public class CrewSettings
 
     /// <summary>Colours chosen for projects, by folder name (#RRGGBB). Projects not listed get a fixed colour of their own.</summary>
     public Dictionary<string, string> ProjectColors { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    // Teams time clock (Shifts) through Microsoft Graph: Crew's app registration in the company's Entra (tenant and
+    // client ids, not secrets: there is no client secret), the account that signed in, and the team whose schedule
+    // the clock uses. The sign-in itself stays with Windows (WAM), never in these settings.
+    public string TeamsTenantId { get; set; } = "";
+    public string TeamsClientId { get; set; } = "";
+    public string TeamsAccount { get; set; } = "";
+    public string TeamsTeamId { get; set; } = "";
+    public string TeamsTeamName { get; set; } = "";
+    /// <summary>The team's presence: false = the strip under the title (maximized), true = only the top-bar chip.</summary>
+    public bool TeamsStripMinimized { get; set; }
 
     /// <summary>Saved commands per project, run from the home page's Run button (Settings → Projects → Commands).</summary>
     public List<ProjectCommand> ProjectCommands { get; set; } = [];
