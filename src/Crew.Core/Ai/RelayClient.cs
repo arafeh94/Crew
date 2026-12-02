@@ -34,6 +34,8 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IAsyncDispos
         if (r.Provider != null) args["provider"] = r.Provider;
         if (r.Model != null) args["model"] = r.Model;
         if (r.Schema is { } schema) args["schema"] = schema;
+        if (r.Attachments is { Count: > 0 } files) args["attachments"] = files.Select(f => new Dictionary<string, object?> { ["path"] = f }).ToList();
+        if (r.Cwd is not null) args["cwd"] = r.Cwd;
 
         var sw = Stopwatch.StartNew();
         try

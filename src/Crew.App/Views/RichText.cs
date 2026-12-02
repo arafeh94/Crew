@@ -42,9 +42,12 @@ public static class RichText
     /// <param name="onError">Told when an attachment can't be opened (e.g. shown in a hint line).</param>
     /// <param name="unnamedFiles">Attached files (not pictures) for "[file]" tokens with no name, in order.</param>
     public static StackPanel Render(string text, IReadOnlyList<Crew.Core.Jira.JiraAttachment> attachments, IReadOnlyList<Crew.Core.Jira.JiraAttachment> unnamed, Action<string>? onError = null,
-        IReadOnlyList<Crew.Core.Jira.JiraAttachment>? unnamedFiles = null)
+        IReadOnlyList<Crew.Core.Jira.JiraAttachment>? unnamedFiles = null, string? issueKey = null)
     {
         var panel = new StackPanel { Spacing = 8 };
+        // Jira's editor leaves paragraphs holding only invisible characters (zero-width space, joiners, BOM). They
+        // aren't whitespace, so each became a full empty line: a tall blank space under pictures.
+        text = System.Text.RegularExpressions.Regex.Replace(text, "[​-‍⁠﻿­]", "");
         var nextUnnamed = 0;
         var nextUnnamedFile = 0;
         var mono = new FontFamily("Cascadia Mono, Consolas");
@@ -52,28 +55,75 @@ public static class RichText
         TextBlock Block()
         {
             var b = Text("", "BodyTextBlockStyle");
+            // Text("") leaves one empty run inside: the block then never looked empty, so every paragraph began with
+            // a blank line and an "empty" block was added after each row of pictures (the tall gap below them).
+            b.Inlines.Clear();
             b.IsTextSelectionEnabled = true;
             return b;
+        }
+
+        // The attachment an "[image: …]" / "[file: …]" token stands for (by name; unnamed ones in order).
+        (Crew.Core.Jira.JiraAttachment? File, string Name) Resolve(System.Text.RegularExpressions.Match m, bool image)
+        {
+            var name = m.Groups["name"].Value.Trim();
+            var file = name.Length > 0
+                ? attachments.LastOrDefault(a => a.FileName.Equals(name, StringComparison.OrdinalIgnoreCase))
+                : image ? (nextUnnamed < unnamed.Count ? unnamed[nextUnnamed++] : null)
+                : (unnamedFiles is not null && nextUnnamedFile < unnamedFiles.Count ? unnamedFiles[nextUnnamedFile++] : null);
+            if (name.Length == 0 && file is not null) name = file.FileName;
+            return (file, name);
+        }
+
+        static IEnumerable<(System.Text.RegularExpressions.Match M, bool Image)> Tokens(string s) =>
+            Crew.Core.Jira.Adf.ImageTokens.Matches(s).Select(m => (m, true))
+                .Concat(Crew.Core.Jira.Adf.FileTokens.Matches(s).Select(m => (m, false)))
+                .OrderBy(x => x.Item1.Index);
+
+        // A line that is only attachments (how Jira places pasted images and files): shown as previews, like Jira.
+        bool MediaLine(string line)
+        {
+            var rest = line;
+            foreach (var (m, _) in Tokens(line).Reverse()) rest = rest.Remove(m.Index, m.Length);
+            return Tokens(line).Any() && rest.Trim().Length == 0;
+        }
+
+        // Attachments that follow each other (across lines and paragraphs) share one wrapping row of cards;
+        // any text in between starts a new row.
+        UIElementCollection? strip = null;
+        List<Crew.Core.Jira.JiraAttachment> gallery = []; // the row's pictures: the viewer steps through them
+        void Media(string line)
+        {
+            if (strip is null)
+            {
+                gallery = [];
+                var wrap = new VariableSizedWrapGrid
+                {
+                    Orientation = Orientation.Horizontal,
+                    ItemWidth = CardWidth + 10,
+                    ItemHeight = CardHeight + 10,
+                };
+                strip = wrap.Children;
+                panel.Children.Add(wrap);
+            }
+            foreach (var (m, image) in Tokens(line))
+            {
+                var (file, name) = Resolve(m, image);
+                strip.Add(file is null
+                    ? MissingCard(name.Length > 0 ? name : image ? "image" : "file", image)
+                    : image || Images.IsImage(file.FileName) ? ImageCard(file, onError, gallery, issueKey) : FileCard(file, onError));
+            }
         }
 
         // Plain text with image tokens turned into links.
         void AddText(InlineCollection into, string s, bool bold)
         {
             var last = 0;
-            var tokens = Crew.Core.Jira.Adf.ImageTokens.Matches(s).Select(m => (m, image: true))
-                .Concat(Crew.Core.Jira.Adf.FileTokens.Matches(s).Select(m => (m, image: false)))
-                .OrderBy(x => x.m.Index);
-            foreach (var (m, image) in tokens)
+            foreach (var (m, image) in Tokens(s))
             {
                 if (m.Index < last) continue;
                 if (m.Index > last) AddPlain(into, s[last..m.Index], bold);
                 last = m.Index + m.Length;
-                var name = m.Groups["name"].Value.Trim();
-                var file = name.Length > 0
-                    ? attachments.LastOrDefault(a => a.FileName.Equals(name, StringComparison.OrdinalIgnoreCase))
-                    : image ? (nextUnnamed < unnamed.Count ? unnamed[nextUnnamed++] : null)
-                    : (unnamedFiles is not null && nextUnnamedFile < unnamedFiles.Count ? unnamedFiles[nextUnnamedFile++] : null);
-                if (name.Length == 0 && file is not null) name = file.FileName;
+                var (file, name) = Resolve(m, image);
                 var label = (image ? "\U0001F5BC " : "\U0001F4CE ") + (name.Length > 0 ? name : image ? "image" : "file");
                 if (file is null)
                 {
@@ -154,24 +204,42 @@ public static class RichText
             {
                 case Markup.Paragraph p:
                     var tb = Block();
-                    for (var i = 0; i < p.Lines.Count; i++)
+                    foreach (var line in p.Lines)
                     {
-                        if (i > 0) tb.Inlines.Add(new LineBreak());
-                        AddLine(tb.Inlines, p.Lines[i]);
+                        if (MediaLine(line))
+                        {
+                            if (tb.Inlines.Count > 0) { panel.Children.Add(tb); tb = Block(); }
+                            Media(line);
+                            continue;
+                        }
+                        // A line that shows nothing (only spaces or invisible characters) adds no empty line: Jira's
+                        // text had several, each a blank line in the description (a tall gap under pictures).
+                        var before = tb.Inlines.Count;
+                        if (before > 0) tb.Inlines.Add(new LineBreak());
+                        AddLine(tb.Inlines, line);
+                        if (Blank(tb.Inlines.Skip(before)))
+                        {
+                            while (tb.Inlines.Count > before) tb.Inlines.RemoveAt(tb.Inlines.Count - 1);
+                            continue;
+                        }
+                        strip = null;
                     }
-                    panel.Children.Add(tb);
+                    if (tb.Inlines.Count > 0) panel.Children.Add(tb);
                     break;
                 case Markup.BulletList l:
+                    strip = null;
                     var bullets = new StackPanel { Spacing = 2 };
                     foreach (var item in l.Items) bullets.Children.Add(ListItem("•", item));
                     panel.Children.Add(bullets);
                     break;
                 case Markup.OrderedList l:
+                    strip = null;
                     var numbers = new StackPanel { Spacing = 2 };
                     for (var i = 0; i < l.Items.Count; i++) numbers.Children.Add(ListItem((i + 1) + ".", l.Items[i]));
                     panel.Children.Add(numbers);
                     break;
                 case Markup.CodeBlock c:
+                    strip = null;
                     var code = new TextBlock { Text = c.Text, FontFamily = mono, FontSize = 13, IsTextSelectionEnabled = true, TextWrapping = TextWrapping.NoWrap };
                     panel.Children.Add(new Border
                     {
@@ -192,4 +260,117 @@ public static class RichText
         }
         return panel;
     }
+
+    /// <summary>True when the inlines show nothing: no letter, digit, symbol or picture, only spaces and invisible characters.</summary>
+    private static bool Blank(IEnumerable<Inline> inlines)
+    {
+        foreach (var i in inlines)
+            switch (i)
+            {
+                case Run r when r.Text.Any(Visible): return false;
+                case Span sp when !Blank(sp.Inlines): return false;
+                case InlineUIContainer: return false;
+            }
+        return true;
+
+        static bool Visible(char c) => !char.IsWhiteSpace(c) && char.GetUnicodeCategory(c) is not
+            (System.Globalization.UnicodeCategory.Format or System.Globalization.UnicodeCategory.Control
+             or System.Globalization.UnicodeCategory.NonSpacingMark or System.Globalization.UnicodeCategory.EnclosingMark);
+    }
+
+    /// <summary>Largest image previewed; bigger ones show a file card (click opens them all the same).</summary>
+    private const long PreviewMaxBytes = 15_000_000;
+    private const double CardWidth = 180, CardHeight = 150, ThumbHeight = 110;
+
+    /// <summary>A card like Jira's attachment strip: the preview area on top, the file name under it; a click opens it.</summary>
+    private static Border AttachmentCard(UIElement preview, string name, Action<string>? onError, Crew.Core.Jira.JiraAttachment? file, Action? open = null)
+    {
+        var grid = new Grid();
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(ThumbHeight) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        var caption = new TextBlock
+        {
+            Text = name,
+            FontSize = 12,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Foreground = Brush("TextFillColorSecondaryBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(10, 0, 10, 0),
+        };
+        Grid.SetRow(caption, 1);
+        grid.Children.Add(preview);
+        grid.Children.Add(caption);
+        var card = new Border
+        {
+            Width = CardWidth,
+            Height = CardHeight,
+            Background = Brush("CrewChipBackground"),
+            BorderBrush = Brush("CardStrokeColorDefaultBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Child = grid,
+        };
+        if (open is not null) Pressable(card, open);
+        else if (file is not null)
+            Pressable(card, async () =>
+            {
+                try { await Images.OpenAttachmentAsync(file); }
+                catch (Exception ex) { onError?.Invoke("Couldn't open " + file.FileName + ": " + ex.Message); }
+            });
+        return card;
+    }
+
+    private static UIElement IconArea(string glyph) => new FontIcon
+    {
+        Glyph = glyph,
+        FontSize = 30,
+        Foreground = Brush("TextFillColorTertiaryBrush"),
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center,
+    };
+
+    /// <summary>An attached image: a thumbnail filling the top of the card (a skeleton while it downloads, once, kept on disk).</summary>
+    private static UIElement ImageCard(Crew.Core.Jira.JiraAttachment file, Action<string>? onError, List<Crew.Core.Jira.JiraAttachment> gallery, string? issueKey)
+    {
+        if (file.Size > PreviewMaxBytes) return FileCard(file, onError);
+        gallery.Add(file);
+        var area = new Border { Child = Bone(0, ThumbHeight, 0) };
+        _ = LoadAsync();
+        // A click opens Crew's viewer (zoom, previous/next through the row, full screen).
+        return AttachmentCard(area, file.FileName, onError, file, () => ImageViewer.Show(gallery, gallery.IndexOf(file), issueKey));
+
+        async Task LoadAsync()
+        {
+            try
+            {
+                var path = await Images.DownloadAsync(file, CancellationToken.None);
+                area.Child = new Image
+                {
+                    Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(path)) { DecodePixelWidth = (int)(CardWidth * 2) },
+                    Stretch = Stretch.UniformToFill,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Top,
+                };
+            }
+            catch (Exception) { area.Child = IconArea("\uEB9F"); } // couldn't preview: still opens on click
+        }
+    }
+
+    /// <summary>An attached file (not a picture): its icon, name and size.</summary>
+    private static UIElement FileCard(Crew.Core.Jira.JiraAttachment file, Action<string>? onError)
+    {
+        var size = file.Size >= 1_000_000 ? $"{file.Size / 1_000_000.0:0.#} MB" : $"{Math.Max(1, file.Size / 1000)} KB";
+        var icon = new StackPanel
+        {
+            Spacing = 6,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { IconArea(Images.IsImage(file.FileName) ? "\uEB9F" : "\uE8A5"), Text(size, "CaptionTextBlockStyle", "TextFillColorTertiaryBrush") },
+        };
+        return AttachmentCard(icon, file.FileName, onError, file);
+    }
+
+    /// <summary>An attachment the text names but Jira didn't list: its name, greyed, not clickable.</summary>
+    private static UIElement MissingCard(string name, bool image) =>
+        AttachmentCard(IconArea(image ? "\uEB9F" : "\uE8A5"), name, null, null);
 }

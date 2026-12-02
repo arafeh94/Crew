@@ -26,6 +26,22 @@ internal static partial class WindowHelpers
         }
     }
 
+    /// <summary>Caption buttons (min/max/close) in the theme's colours, as tall as a tab strip in the title bar.</summary>
+    public static void ThemeCaptionButtons(Window w)
+    {
+        var t = Crew.App.Services.Theme.Current;
+        var tb = w.AppWindow.TitleBar;
+        tb.ButtonBackgroundColor = Microsoft.UI.Colors.Transparent;
+        tb.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
+        tb.ButtonForegroundColor = Crew.App.Services.Theme.Parse(t.Text2);
+        tb.ButtonHoverBackgroundColor = Crew.App.Services.Theme.Parse(t.Card);
+        tb.ButtonHoverForegroundColor = Crew.App.Services.Theme.Parse(t.Text1);
+        tb.ButtonPressedBackgroundColor = Crew.App.Services.Theme.Parse(t.Card);
+        tb.ButtonPressedForegroundColor = Crew.App.Services.Theme.Parse(t.Text1);
+        tb.ButtonInactiveForegroundColor = Crew.App.Services.Theme.Parse(t.Text3);
+        tb.PreferredHeightOption = TitleBarHeightOption.Tall; // as tall as the tab strip
+    }
+
     public static void BringToFront(Window w)
     {
         w.AppWindow.Show();
@@ -702,8 +718,13 @@ internal static partial class WindowHelpers
         // Leaving a control inside the card also reaches here (the event bubbles): still over the card, stay lit.
         card.PointerExited += (_, e) =>
         {
+            // Still over the card only if something of the card is under the pointer: a position check alone
+            // kept rows lit when the pointer moved quickly to a row just below (it read as inside at the edge).
             var at = e.GetCurrentPoint(card).Position;
-            if (at.X > 0 && at.Y > 0 && at.X < card.ActualWidth && at.Y < card.ActualHeight)
+            var inside = at.X >= 1 && at.Y >= 1 && at.X <= card.ActualWidth - 1 && at.Y <= card.ActualHeight - 1
+                && card.XamlRoot is not null
+                && VisualTreeHelper.FindElementsInHostCoordinates(e.GetCurrentPoint(null).Position, card).Any();
+            if (inside)
             {
                 if (!down) card.Background = inOwn ? rest : hover;
                 return;

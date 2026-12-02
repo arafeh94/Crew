@@ -1011,7 +1011,7 @@ public sealed class IssuePage
     /// <summary>Jira text rendered (see <see cref="RichText.Render"/>); attachment errors show in the hint line.</summary>
     private StackPanel FormattedText(string text, IReadOnlyList<Crew.Core.Jira.JiraAttachment> attachments, IReadOnlyList<Crew.Core.Jira.JiraAttachment> unnamed,
         IReadOnlyList<Crew.Core.Jira.JiraAttachment>? unnamedFiles = null) =>
-        RichText.Render(text, attachments, unnamed, message => _hint.Text = message, unnamedFiles);
+        RichText.Render(text, attachments, unnamed, message => _hint.Text = message, unnamedFiles, _key);
 
     /// <summary>History as a table: When | Who | Field | From → To.</summary>
     private static UIElement HistoryTable(IReadOnlyList<(Crew.Core.Jira.ChangeHistory h, Crew.Core.Jira.ChangeItem x)> items, DateTimeOffset now)
@@ -1067,14 +1067,16 @@ public sealed class IssuePage
 
     /// <summary>
     /// The Git card. Top right: Diff (the files the branches change, with their count; opens the Diff tab) when
-    /// there is a branch, and Merge for the pull request while the issue is in review.
+    /// there is a branch, and Merge for the pull request while a branch is unmerged or the issue is in review.
     /// </summary>
     private UIElement GitCard(Crew.Core.Git.GitFacts g, IssueDetail i)
     {
         var view = GitView(g);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top };
         if (g.Branches.Count > 0) buttons.Children.Add(DiffButton(g.Branches));
-        if (i.Status.Contains("review", StringComparison.OrdinalIgnoreCase))
+        // Merge while a branch isn't merged yet (whatever the status), or in review (the pull request may be from a
+        // branch Crew can't see locally). The picker finds the issue's open pull request itself.
+        if (g.Branches.Any(b => !b.Merged) || i.Status.Contains("review", StringComparison.OrdinalIgnoreCase))
         {
             var merge = CrewButton("\uE73E", "Merge");
             merge.Click += (_, _) => OpenMergePicker(merge);
@@ -1125,10 +1127,6 @@ public sealed class IssuePage
             foreach (var e in g.Errors) panel.Children.Add(Text(e, "CaptionTextBlockStyle", "SystemFillColorCautionBrush"));
             return panel;
         }
-        var merged = g.AllMerged;
-        var head = Text(g.Headline(), "BodyStrongTextBlockStyle");
-        if (merged) head.Foreground = Theme.B(Theme.Current.Success);
-        panel.Children.Add(head);
         var now = DateTimeOffset.UtcNow;
         foreach (var b in g.Branches.OrderByDescending(b => b.LastCommit))
         {
@@ -1143,6 +1141,8 @@ public sealed class IssuePage
         {
             var line = new TextBlock { TextWrapping = TextWrapping.Wrap, Style = Style("CaptionTextBlockStyle"), Foreground = Brush("TextFillColorSecondaryBrush") };
             line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = c.Hash[..Math.Min(8, c.Hash.Length)] + "  ", FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono, Consolas") });
+            // Which repo the commit is in, in its project colour (the list mixes repos).
+            line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = c.Repo + "  ", Foreground = Theme.B(Theme.Project(c.Repo)), FontWeight = FontWeights.SemiBold });
             line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = $"{c.Subject} · {Names.Short(c.Author)} · {Crew.Core.Board.BoardView.Ago(c.At, now)}{(c.Merged ? " · in " + string.Join(", ", c.Targets) : "")}" });
             panel.Children.Add(line);
         }
@@ -1449,7 +1449,7 @@ public sealed class IssuePage
             foreach (var r in grid.Children.OfType<FrameworkElement>().Where(e => !phaseRows.Contains(e) && Grid.GetRow(e) > 1)) Grid.SetRow(r, row); // reporter last
         }
 
-        // "+": pick a phase (a people field) and a team member, then Add.
+        // "+": pick a phase (a people field), then a team member.
         plus.Click += async (_, _) =>
         {
             IReadOnlyList<PeopleField> fields;
@@ -1465,30 +1465,28 @@ public sealed class IssuePage
                 flyout.ShowAt(plus);
                 return;
             }
-            var phase = new GridPicker(columns: 2) { Placeholder = "Phase" };
-            phase.Set(fields.Select(f => (f.Id, f.Name, Glyphs.Status(f.Name))).ToList(), "");
+            // Two quick picks, no form: the phase (skipped when there's only one), then the person, who is added at once.
             var person = new PeoplePicker(pickGroups: false) { Placeholder = "Person" };
-            person.Set([], team, "");
-            var add = CrewButton("", "Add", primary: true);
-            add.IsEnabled = false;
-            void Ready() => add.IsEnabled = phase.Selected.Length > 0 && person.Selected.Length > 0;
-            phase.Changed += _ => Ready();
-            person.Changed += _ => Ready();
-            add.Click += async (_, _) =>
+            PeopleField? chosen = null;
+            person.Changed += async id =>
             {
-                var field = fields.First(f => f.Id == phase.Selected);
-                var member = team.First(m => m.AccountId == person.Selected);
-                flyout.Hide();
+                if (chosen is not { } field || team.FirstOrDefault(m => m.AccountId == id) is not { } member) return;
                 if (field.People.Any(p => p.AccountId == member.AccountId)) return;
                 var ids = field.Multi ? field.People.Select(p => p.AccountId).Append(member.AccountId).ToList() : [member.AccountId];
                 await SaveAsync(field, ids, $"{member.DisplayName} added to {field.Name}.");
             };
-            flyout.Content = new StackPanel
+            void PickPerson(PeopleField field)
             {
-                Spacing = 10,
-                Children = { phase.Root, person.Root, new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Children = { add } } },
-            };
-            flyout.ShowAt(plus);
+                chosen = field;
+                person.Set([], team.Where(m => field.People.All(p => p.AccountId != m.AccountId)).ToList(), "");
+                person.OpenAt(plus);
+            }
+            if (fields.Count == 1) { PickPerson(fields[0]); return; }
+            var phase = new GridPicker(columns: 2) { Placeholder = "Phase" };
+            phase.Set(fields.Select(f => (f.Id, f.Name, Glyphs.Status(f.Name))).ToList(), "");
+            // The phase list closes as it's picked; the person list opens once it has gone.
+            phase.Changed += id => plus.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => PickPerson(fields.First(f => f.Id == id)));
+            phase.OpenAt(plus);
         };
 
         _ = RenderPhases();

@@ -38,6 +38,10 @@ public sealed class DiffPage
     // The open file's diff: its scroller, its rows' panel, and where each change starts (for F7).
     private ScrollViewer? _scroll;
     private StackPanel? _rows;
+    /// <summary>Whole file: every line drawn, no folds (kept while moving between files).</summary>
+    private static bool _wholeFile;
+    /// <summary>Each row's two sides cut into coloured pieces (PyCharm colours, see <see cref="Syntax"/>).</summary>
+    private Dictionary<DiffRow, (List<(string Text, string? Color)>? Old, List<(string Text, string? Color)>? New)> _pieces = new(ReferenceEqualityComparer.Instance);
     private readonly List<FrameworkElement> _changes = [];
     private int _change = -1;
     private TextBlock? _position;
@@ -272,6 +276,13 @@ public sealed class DiffPage
             return;
         }
         _rows = new StackPanel();
+        // Colour each side top to bottom, so a docstring or block comment carries on over its lines.
+        var lang = Syntax.For(f.Path);
+        string? openOld = null, openNew = null;
+        _pieces = new(ReferenceEqualityComparer.Instance);
+        foreach (var r in rows)
+            _pieces[r] = (r.Old is null ? null : Syntax.Pieces(r.Old.Replace("	", "    "), lang, ref openOld),
+                          r.New is null ? null : Syntax.Pieces(r.New.Replace("	", "    "), lang, ref openNew));
         _changes.Clear();
         _change = -1;
         DrawRows(rows);
@@ -311,7 +322,11 @@ public sealed class DiffPage
         next.Click += (_, _) => StepFile(+1);
         var fileCount = new TextBlock { Text = $"{index + 1}/{_files.Count} files", FontSize = 12.5, Foreground = Brush("TextFillColorSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center };
         var divider = new Border { Width = 1, Height = 18, Background = Brush("CardStrokeColorDefaultBrush"), Margin = new Thickness(4, 0, 4, 0) };
-        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Children = { _position, up, down, divider, prev, fileCount, next } };
+        // Whole file / changes only: draws every line, or folds unchanged stretches again.
+        var whole = CrewButton(_wholeFile ? "" : "", _wholeFile ? "Changes only" : "Whole file", text: true);
+        whole.Click += async (_, _) => { _wholeFile = !_wholeFile; await OpenAsync(f); };
+        var divider0 = new Border { Width = 1, Height = 18, Background = Brush("CardStrokeColorDefaultBrush"), Margin = new Thickness(4, 0, 4, 0) };
+        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Children = { whole, divider0, _position, up, down, divider, prev, fileCount, next } };
         Grid.SetColumn(right, 1);
         bar.Children.Add(right);
         return bar;
@@ -388,7 +403,7 @@ public sealed class DiffPage
             // [i, end) unchanged: keep Context after the previous change and before the next one.
             var keepHead = i == 0 ? 0 : Context;
             var keepTail = end == rows.Count ? 0 : Context;
-            if (end - i <= keepHead + keepTail + 2)
+            if (_wholeFile || end - i <= keepHead + keepTail + 2)
             {
                 for (; i < end; i++, drawn++) _rows!.Children.Add(Line(rows[i]));
                 continue;
@@ -438,13 +453,14 @@ public sealed class DiffPage
     }
 
     /// <summary>One side-by-side line: removed/changed old text on red, added/changed new text on green.</summary>
-    private static Grid Line(DiffRow r)
+    private Grid Line(DiffRow r)
     {
         var g = RowGrid();
         var leftTint = r.Kind is DiffKind.Removed or DiffKind.Changed ? Theme.Soft(Theme.Current.Critical) : null;
         var rightTint = r.Kind is DiffKind.Added or DiffKind.Changed ? Theme.Soft(Theme.Current.Success) : null;
         var empty = Theme.B(Theme.Current.Text3, 0x14); // the side with no line: a faint fill, as in IntelliJ
-        void Side(int? no, string? text, int col, Brush? tint)
+        var pieces = _pieces.TryGetValue(r, out var p) ? p : default;
+        void Side(int? no, string? text, List<(string Text, string? Color)>? colored, int col, Brush? tint)
         {
             var number = new TextBlock
             {
@@ -464,15 +480,23 @@ public sealed class DiffPage
                 TextWrapping = TextWrapping.Wrap,
                 IsTextSelectionEnabled = true,
                 Padding = new Thickness(10, 1, 10, 1),
+                Foreground = Theme.B(Syntax.Plain),
             };
+            if (colored is not null)
+            {
+                content.Text = "";
+                content.Inlines.Clear();
+                foreach (var (piece, color) in colored)
+                    content.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = piece, Foreground = color is null ? null : Theme.B(color) });
+            }
             var cell = new Border { Background = tint ?? (no is null ? empty : null), Child = content };
             Grid.SetColumn(numberCell, col);
             Grid.SetColumn(cell, col + 1);
             g.Children.Add(numberCell);
             g.Children.Add(cell);
         }
-        Side(r.OldNo, r.Old, 0, leftTint);
-        Side(r.NewNo, r.New, 2, rightTint);
+        Side(r.OldNo, r.Old, pieces.Old, 0, leftTint);
+        Side(r.NewNo, r.New, pieces.New, 2, rightTint);
         // The divider between the sides.
         var divider = new Border { Width = 1, HorizontalAlignment = HorizontalAlignment.Left, Background = Brush("CardStrokeColorDefaultBrush") };
         Grid.SetColumn(divider, 2);

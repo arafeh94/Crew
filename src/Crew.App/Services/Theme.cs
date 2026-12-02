@@ -124,8 +124,27 @@ public static class Theme
     private static readonly string[] ProjectDark = ["#5EA2FF", "#A78BFA", "#2DD4BF", "#F472B6", "#FBBF24", "#A3E635", "#FB923C", "#38BDF8"];
     private static readonly string[] ProjectLight = ["#2563EB", "#7C3AED", "#0F766E", "#BE185D", "#A16207", "#4D7C0F", "#C2410C", "#0369A1"];
 
+    /// <summary>Colours to choose from for a project (Settings → Projects): the theme's project colours.</summary>
+    public static IReadOnlyList<string> ProjectChoices => Current.Dark ? ProjectDark : ProjectLight;
+
+    private static string? Chosen(string name)
+    {
+        try
+        {
+            return AppHost.Instance.Settings.ProjectColors is { } map && map.TryGetValue(name, out var hex) && hex.StartsWith('#') ? hex : null;
+        }
+        catch (Exception) { return null; } // settings not loaded yet
+    }
+
     /// <summary>A fixed colour per project (repo) name, the same on every run: string.GetHashCode is randomised per process.</summary>
     public static string Project(string name)
+    {
+        if (Chosen(name) is { } chosen) return chosen;
+        return Auto(name);
+    }
+
+    /// <summary>The colour a project gets when none was chosen in Settings.</summary>
+    public static string Auto(string name)
     {
         var h = 2166136261u;
         foreach (var ch in name.ToLowerInvariant()) h = (h ^ ch) * 16777619u;

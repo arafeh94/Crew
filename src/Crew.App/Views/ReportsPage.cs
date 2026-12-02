@@ -13,11 +13,12 @@ namespace Crew.App.Views;
 /// The Reports tab: the last 12 months as cards. A month opens its cached report, or makes one (Jira's finished
 /// work for the team, scored 1-10 per task by the AI). In a report, clicking a score lets the lead change it.
 /// </summary>
-public sealed class ReportsPage
+public sealed partial class ReportsPage
 {
     private const int Months = 12;
     private readonly AppHost _host = AppHost.Instance;
-    private readonly ContentControl _body = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
+    // The theme's text colour: text without a style of its own inherits it (in a tab it came out grey, as if disabled).
+    private readonly ContentControl _body = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, Foreground = Theme.B(Theme.Current.Text1) };
     private readonly ScrollViewer _scroll;
     private (int Year, int Month)? _open; // the month shown, or null for the month cards
     private string? _error;
@@ -122,10 +123,23 @@ public sealed class ReportsPage
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(title, 1);
-        head.Children.Add(back);
-        head.Children.Add(title);
         title.VerticalAlignment = VerticalAlignment.Center;
+        // Previous / next month, within the months the list shows (this month back to Months-1 ago).
+        var at = new DateTime(year, month, 1);
+        var newest = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+        var oldest = newest.AddMonths(-(Months - 1));
+        var prev = IconButton("", "Previous month");
+        var next = IconButton("", "Next month");
+        prev.IsEnabled = at > oldest;
+        next.IsEnabled = at < newest;
+        prev.Click += (_, _) => { var m = at.AddMonths(-1); ShowMonth(m.Year, m.Month); };
+        next.Click += (_, _) => { var m = at.AddMonths(1); ShowMonth(m.Year, m.Month); };
+        prev.VerticalAlignment = next.VerticalAlignment = VerticalAlignment.Center;
+        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { title, prev, next } };
+        title.Margin = new Thickness(0, 0, 8, 0);
+        Grid.SetColumn(titleRow, 1);
+        head.Children.Add(back);
+        head.Children.Add(titleRow);
         panel.Children.Add(head);
 
         string? progress;
@@ -150,7 +164,7 @@ public sealed class ReportsPage
             t.TextWrapping = TextWrapping.Wrap;
             panel.Children.Add(Card(t));
         }
-        var make = CrewButton("", report is null ? "Make report" : "Regenerate", primary: report is null);
+        var make = CrewButton("", report is null ? "Make report" : "Regenerate", primary: true);
         make.Click += (_, _) => { _error = null; Start(year, month); ShowMonth(year, month); };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center, Children = { make } };
         if (report is not null)
@@ -168,111 +182,18 @@ public sealed class ReportsPage
             return;
         }
 
-        panel.Children.Add(Text($"{report.TaskCount} finished tasks · made {report.GeneratedAt.ToLocalTime():MMM d, HH:mm}{(report.Model is { } m ? " · scored by " + m : "")} · AI-scored, check before using",
-            "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"));
-        foreach (var note in report.Notes)
+        // Beside the title: the days counted, when it was made and by which model.
+        var caption = new TextBlock
         {
-            var n = Text("• " + note, "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
-            n.TextWrapping = TextWrapping.Wrap;
-            panel.Children.Add(n);
-        }
-        panel.Children.Add(Card(Totals(report)));
-        foreach (var member in report.Ranked.Where(x => x.Items.Count > 0))
-            panel.Children.Add(Card(MemberView(report, member)));
+            Text = $"{Range(report)} · made {report.GeneratedAt.ToLocalTime().ToString("MMM d, HH:mm", CultureInfo.InvariantCulture)}{(report.Model is { } m ? " · " + m.Split('/')[^1] : "")}",
+            Foreground = Brush("TextFillColorTertiaryBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(16, 6, 0, 0),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        titleRow.Children.Add(caption);
+        RenderReport(panel, report);
         _body.Content = panel;
-    }
-
-    /// <summary>Member · scored items · sum · average · in review now, best first.</summary>
-    private static UIElement Totals(MonthReport report)
-    {
-        var grid = new Grid { ColumnSpacing = 24, RowSpacing = 8 };
-        foreach (var w in new[] { 1.0, 0, 0, 0, 0 })
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = w > 0 ? new GridLength(w, GridUnitType.Star) : GridLength.Auto });
-        var row = 0;
-        void Cell(string text, int col, bool head = false, bool strong = false)
-        {
-            var t = head ? Text(text.ToUpperInvariant(), "CaptionTextBlockStyle", "TextFillColorTertiaryBrush")
-                : Text(text, "BodyTextBlockStyle", strong ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush");
-            if (strong) t.FontWeight = FontWeights.SemiBold;
-            if (col > 0) t.HorizontalAlignment = HorizontalAlignment.Right;
-            Grid.SetRow(t, row);
-            Grid.SetColumn(t, col);
-            grid.Children.Add(t);
-        }
-        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        Cell("Member", 0, head: true); Cell("Items", 1, head: true); Cell("Sum", 2, head: true); Cell("Avg", 3, head: true); Cell("In review now", 4, head: true);
-        foreach (var m in report.Ranked)
-        {
-            row++;
-            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            Cell(m.Name, 0, strong: true);
-            Cell(m.Count.ToString(), 1);
-            Cell(m.Sum.ToString(), 2, strong: true);
-            Cell(m.Average.ToString("0.0", CultureInfo.InvariantCulture), 3);
-            Cell(m.InReview == 0 ? "—" : m.InReview.ToString(), 4);
-        }
-        return new StackPanel { Spacing = 12, Children = { Text("Totals", "SubtitleTextBlockStyle"), grid } };
-    }
-
-    /// <summary>A member's scored items, highest first: the score (click to change), then the task or group.</summary>
-    private UIElement MemberView(MonthReport report, MemberReport member)
-    {
-        var panel = new StackPanel { Spacing = 8 };
-        var head = new Grid();
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.Children.Add(Text(member.Name, "SubtitleTextBlockStyle"));
-        var sum = Text($"{member.Sum} points · {member.Tasks} task{(member.Tasks == 1 ? "" : "s")}", "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
-        sum.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(sum, 1);
-        head.Children.Add(sum);
-        panel.Children.Add(head);
-        if (member.Note is { } note)
-        {
-            var n = Text(note, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
-            n.TextWrapping = TextWrapping.Wrap;
-            panel.Children.Add(n);
-        }
-        for (var i = 0; i < member.Items.Count; i++)
-        {
-            var item = member.Items[i];
-            var index = i;
-            var chip = new Button
-            {
-                Content = new TextBlock { Text = item.Score?.ToString() ?? "–", FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center },
-                Width = 40,
-                MinWidth = 0,
-                Padding = new Thickness(0, 4, 0, 4),
-                VerticalAlignment = VerticalAlignment.Top,
-            };
-            chip.Click += (_, _) => PickScore(chip, report, member.AccountId, index, item.Score);
-            var text = new StackPanel { Spacing = 1 };
-            var line = item.Title + (item.Estimated ? "  ⚠" : "") + (item.Lead ? "  (you)" : "");
-            var titleText = Text(line, "BodyTextBlockStyle");
-            titleText.TextWrapping = TextWrapping.Wrap;
-            // The title opens a small overview of the task(s): Jira title, status and description.
-            var title = new HyperlinkButton
-            {
-                Content = titleText,
-                Padding = new Thickness(0),
-                Foreground = Brush("TextFillColorPrimaryBrush"),
-                HorizontalAlignment = HorizontalAlignment.Left,
-            };
-            title.Click += (_, _) => ShowOverview(title, item);
-            text.Children.Add(title);
-            var keys = Text(item.IsGroup ? $"{item.Keys.Count} tasks: {string.Join(", ", item.Keys)}" : item.Keys[0], "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
-            keys.TextWrapping = TextWrapping.Wrap;
-            text.Children.Add(keys);
-            var row = new Grid { ColumnSpacing = 12 };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            Grid.SetColumn(text, 1);
-            row.Children.Add(chip);
-            row.Children.Add(text);
-            panel.Children.Add(row);
-        }
-        panel.Children.Add(Text("⚠ scored from the title (no description) · (you) your own score · click a score to change it", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"));
-        return panel;
     }
 
     /// <summary>
@@ -330,7 +251,7 @@ public sealed class ReportsPage
                         // Rendered like the issue page: bold, code, lists, code blocks, links and images.
                         block.Children.Add(issue.Description.Trim().Length == 0
                             ? Text("No description.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush")
-                            : RichText.Render(issue.Description, issue.Attachments ?? [], []));
+                            : RichText.Render(issue.Description, issue.Attachments ?? [], [], issueKey: key));
                     }
                     list.Children.Add(block);
                 }
@@ -341,31 +262,25 @@ public sealed class ReportsPage
     }
 
     /// <summary>0-10 to pick from; the pick is saved and becomes an anchor for later months.</summary>
-    private void PickScore(Button anchor, MonthReport report, string accountId, int index, int? current)
+    private void PickScore(FrameworkElement anchor, MonthReport report, string accountId, int index, int? current)
     {
         var flyout = new Flyout { Placement = FlyoutPlacementMode.RightEdgeAlignedTop };
         var grid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 40, ItemHeight = 36, MaximumRowsOrColumns = 6 };
         for (var s = 0; s <= 10; s++)
         {
             var score = s;
-            var b = new Button
-            {
-                Content = s.ToString(),
-                Width = 36,
-                Height = 32,
-                MinWidth = 0,
-                Padding = new Thickness(0),
-                Style = s == current ? (Style)Application.Current.Resources["AccentButtonStyle"] : null,
-            };
-            b.Click += (_, _) =>
+            // The same five-step colours as the score chips; the current score is ringed.
+            var b = ScoreChip(s, 36, 32);
+            if (s == current) { b.BorderThickness = new Thickness(2); b.BorderBrush = Theme.B(Theme.Current.Text1); }
+            Pressable(b, () =>
             {
                 flyout.Hide();
                 _host.SetReportScore(report, accountId, index, score);
                 ShowMonth(report.Year, report.Month);
-            };
+            });
             grid.Children.Add(b);
         }
-        flyout.Content = new StackPanel { Spacing = 6, Children = { Text("Your score", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"), grid } };
+        flyout.Content = new StackPanel { Spacing = 6, Children = { Text("Your score: later reports learn from it", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"), grid } };
         flyout.ShowAt(anchor);
     }
 }

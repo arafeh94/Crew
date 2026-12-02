@@ -400,6 +400,41 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         return posted;
     }
 
+    /// <summary>
+    /// The image viewer's AI button: hands the picture with its marks and notes to the image model from Settings,
+    /// through Relay, which applies what they ask for and saves a new picture. Returns the new picture's path and
+    /// the model's short note on what it changed and suggests, or an error to show.
+    /// </summary>
+    public async Task<(string? Path, string? Note, string? Error)> EditImageAsync(string markedPng, CancellationToken ct)
+    {
+        if (Settings.ImageModel is not { IsAuto: false } model)
+            return (null, null, "Pick an image model in Settings → AI analysis");
+        var folder = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(markedPng)!, "ai-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(folder);
+        var output = System.IO.Path.Combine(folder, "result.png");
+        var prompt = $"""
+            The attached picture has marks drawn on it (lines, circles, arrows) and short text notes placed on it.
+            They are requests for changes to the picture.
+
+            Make a new version of the picture:
+            - Apply every change the marks and notes ask for.
+            - Leave out the marks and notes themselves; they are not part of the picture.
+            - Keep everything else as it is: layout, style, colours, text, size.
+            - Where the request leaves room, make the result look its best.
+
+            Save the new picture as a PNG file at: {output}
+
+            Then answer in at most two short sentences: what you changed, and one further improvement you suggest.
+            """;
+        var r = await Task.Run(() => Relay.AskAsync(
+            new Crew.Core.Ai.AskRequest(prompt, null, model.Provider, model.Model, "allow", null, [markedPng], folder), ct), ct);
+        // The file is what counts: some models report an error after saving, others save under another name.
+        var made = File.Exists(output) ? output
+            : Directory.EnumerateFiles(folder).Where(Images.IsImage).OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
+        if (made is not null) return (made, r.Answer?.Trim(), null);
+        return (null, null, r.Error ?? "The model answered but made no picture: pick a model that can edit images in Settings");
+    }
+
     /// <summary>The comment box's AI button: writes a comment for the issue, or improves <paramref name="draft"/>.</summary>
     public async Task<Crew.Core.Issues.WrittenComment> WriteCommentAsync(string issueKey, string draft, CancellationToken ct)
     {
@@ -486,12 +521,24 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
             var byPerson = tasks.Where(t => t.Issue.Assignee is not null).GroupBy(t => t.Issue.Assignee!.AccountId).ToDictionary(g => g.Key, g => g.ToList());
             var people = s.Team.Where(m => byPerson.ContainsKey(m.AccountId) || inReview.ContainsKey(m.AccountId)).OrderBy(m => m.DisplayName).ToList();
             var members = new List<Crew.Core.Reports.MemberReport>();
-            string? model = null;
+            // People already scored by an earlier run of this month that was cut short (Crew quit, PC restarted)
+            // or failed later on: their scores are read from the run file instead of asking the AI again.
+            var run = Reports.LoadRun(year, month) is { } kept && kept.StartedAt > DateTimeOffset.Now.AddDays(-7)
+                ? kept with { Running = true } : new Crew.Core.Reports.ReportRun(year, month, DateTimeOffset.Now, [], null);
+            Reports.SaveRun(run);
+            string? model = run.Model;
             string? lastError = null;
             for (var n = 0; n < people.Count; n++)
             {
                 var m = people[n];
                 var mine = byPerson.TryGetValue(m.AccountId, out var list) ? list : [];
+                if (run.Done.FirstOrDefault(x => x.AccountId == m.AccountId) is { } scored
+                    && scored.Items.SelectMany(i => i.Keys).Order().SequenceEqual(mine.Select(t => t.Issue.Key).Order())
+                    && scored.Items.Any(i => i.Score is not null))
+                {
+                    members.Add(scored with { InReview = inReview.GetValueOrDefault(m.AccountId) }); // same tasks: kept
+                    continue;
+                }
                 List<Crew.Core.Reports.ScoredItem> items = [];
                 string? note = null;
                 if (mine.Count > 0)
@@ -512,7 +559,14 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
                         items = items.Select(it => before.Items.FirstOrDefault(b => b.Lead && b.Keys.SequenceEqual(it.Keys)) is { } led
                             ? it with { Score = led.Score, Lead = true, Estimated = false } : it).ToList();
                 }
-                members.Add(new Crew.Core.Reports.MemberReport(m.AccountId, m.DisplayName, items, inReview.GetValueOrDefault(m.AccountId), note));
+                var member = new Crew.Core.Reports.MemberReport(m.AccountId, m.DisplayName, items, inReview.GetValueOrDefault(m.AccountId), note);
+                members.Add(member);
+                if (ct.IsCancellationRequested) break; // stopped: the run file goes, see StopReport
+                if (items.Any(i => i.Score is not null))
+                {
+                    run = run with { Done = [.. run.Done.Where(x => x.AccountId != m.AccountId), member], Model = model };
+                    Reports.SaveRun(run);
+                }
             }
             // Nothing scored at all (every model failed): say why and keep the month unmade, rather than cache an empty report.
             if (members.Any(x => x.Items.Count > 0) && members.All(x => x.Items.All(i => i.Score is null)))
@@ -521,7 +575,14 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
             report = report with { Notes = Crew.Core.Reports.MonthReports.Notes(tasks, report, now) };
             ct.ThrowIfCancellationRequested(); // stopped while the last answer came in: save nothing
             Reports.Save(report);
+            Reports.DeleteRun(year, month);
             return report;
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            // Failed: keep what was scored for the next try, but don't restart it by itself.
+            if (Reports.LoadRun(year, month) is { } r) Reports.SaveRun(r with { Running = false });
+            throw;
         }
         finally
         {
@@ -531,6 +592,23 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
     }
 
     private readonly Dictionary<string, CancellationTokenSource> _reportRuns = [];
+
+    /// <summary>
+    /// Carries on the reports that were being made when Crew last closed (their run files say so). Called once
+    /// at startup; people already scored are not asked again.
+    /// </summary>
+    public void ResumeReports()
+    {
+        try
+        {
+            foreach (var run in Reports.Interrupted())
+            {
+                Log.Write($"resuming the {run.Year}-{run.Month:00} report ({run.Done.Count} people already scored)");
+                StartReport(run.Year, run.Month);
+            }
+        }
+        catch (Exception ex) { Log.Write("couldn't resume reports: " + ex.Message); }
+    }
 
     /// <summary>Starts making a month's report in the background (once at a time per month). <paramref name="failed"/> gets errors; Stop isn't one.</summary>
     public void StartReport(int year, int month, Action<Exception>? failed = null)
@@ -561,6 +639,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
     {
         var id = Crew.Core.Reports.MonthReport.Key(year, month);
         lock (_reportRuns) if (_reportRuns.TryGetValue(id, out var cts)) cts.Cancel();
+        try { Reports.DeleteRun(year, month); } catch (IOException) { /* in use: the run removes it as it stops */ }
         lock (ReportProgress) ReportProgress.Remove(id); // the page shows it stopped at once
         ReportChanged?.Invoke(id);
     }

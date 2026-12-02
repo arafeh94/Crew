@@ -99,4 +99,26 @@ public class MonthReportTests
         Assert.True(s.Items[0].Estimated);
         Assert.Equal("Solid month.", s.Note);
     }
+
+    [Fact]
+    public void A_run_cut_short_is_kept_and_found_again()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "crew-run-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new ReportStore(dir);
+            var done = new MemberReport("a1", "Ann", [new ScoredItem(["X-1"], "Thing", 7)]);
+            store.SaveRun(new ReportRun(2026, 11, DateTimeOffset.Now, [done], "p/m"));
+            store.SaveRun(new ReportRun(2026, 10, DateTimeOffset.Now, [], null, Running: false));
+
+            var run = store.LoadRun(2026, 11);
+            Assert.Equal(7, run!.Done.Single().Items.Single().Score);
+            Assert.Equal("p/m", run.Model);
+            Assert.Equal(11, Assert.Single(store.Interrupted()).Month); // a failed run doesn't restart by itself
+
+            store.DeleteRun(2026, 11);
+            Assert.Null(store.LoadRun(2026, 11));
+        }
+        finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+    }
 }

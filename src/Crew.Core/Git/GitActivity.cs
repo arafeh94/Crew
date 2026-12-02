@@ -248,8 +248,22 @@ public sealed class GitService(IGitRunner git)
             if (lines.All(l => l.StartsWith('-'))) return true;
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { return false; }
-        // A squash of several commits (often with merges from the target in between) matches none of them one by one:
-        // merging the branch into the target would then change nothing, so the target already has its changes.
+        // A squash of several commits (often with merges from the target in between) matches none of them one by one.
+        // So compare the branch as one squash: its whole change over the merge base, as a commit object that no ref
+        // points at (git cleans it up), checked with git cherry against the target's commits since that base. This
+        // still finds the squash after the target changed the same lines later, unlike the merge-tree check below.
+        try
+        {
+            var mergeBase = (await git.RunAsync(repo, ["merge-base", target, branch], ct)).Trim();
+            if (mergeBase.Length > 0)
+            {
+                var squash = (await git.RunAsync(repo, ["commit-tree", branch + "^{tree}", "-p", mergeBase, "-m", "crew squash check"], ct)).Trim();
+                var verdict = (await git.RunAsync(repo, ["cherry", target, squash], ct)).Trim();
+                if (verdict.StartsWith('-')) return true;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { }
+        // Else: merging the branch into the target would change nothing, so the target already has its changes.
         try
         {
             var merged = (await git.RunAsync(repo, ["merge-tree", "--write-tree", target, branch], ct)).Split('\n')[0].Trim();

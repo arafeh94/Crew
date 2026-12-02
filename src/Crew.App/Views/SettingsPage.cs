@@ -35,15 +35,12 @@ public sealed class SettingsPage
 
     // AI
     private readonly PasswordBox _relayKey = new() { Header = "Relay key (from: relay key add crew)" };
-    private readonly AutoSuggestBox _model = new()
-    {
-        Header = "Add a model",
-        PlaceholderText = "Search models: name, provider, free, paid, local…",
-        MinWidth = 420,
-        QueryIcon = new SymbolIcon(Symbol.Find),
-        UpdateTextOnSelect = false,
-    };
+    /// <summary>Adds a model to the list: the same dropdown with search as the assignee picker.</summary>
+    private readonly SearchPicker _model = new("", "Search models: name, provider, free, paid, local") { Placeholder = "Add a model", Command = true };
     private List<ModelChoice> _choices = [];
+    /// <summary>The image viewer's AI model: the same models, one pick.</summary>
+    private readonly SearchPicker _imageModel = new("", "Search models: pick one that can edit images") { Placeholder = "Not chosen" };
+    private ModelRef? _imagePick;
     private readonly ToggleSwitch _fallback = new() { Header = "After the list, fall back to Auto (free → laptop Ollama)" };
     private readonly StackPanel _chainRows = new() { Spacing = 6 };
     private List<ModelRef> _chain = [];
@@ -110,23 +107,14 @@ public sealed class SettingsPage
         loadTeam.Click += async (_, _) => await LoadTeamAsync();
         var loadModels = CrewButton("\uE72C", "Reload");
         loadModels.Click += async (_, _) => await LoadModelsAsync();
-        // Search to add: filter as you type (every word must match); picking a result adds it to the list.
-        _model.TextChanged += (box, e) =>
+        // Picking a model adds it to the list (in order); the image model is a single choice.
+        _model.Changed += tag =>
         {
-            if (e.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
-            ShowModelMatches(box.Text);
-        };
-        _model.GotFocus += (_, _) => { if (_model.Text.Length == 0) ShowModelMatches(""); };
-        _model.QuerySubmitted += (_, e) =>
-        {
-            var label = e.ChosenSuggestion as string ?? (MatchingModels(_model.Text).Count == 1 ? Label(MatchingModels(_model.Text)[0]) : null);
-            if (_choices.FirstOrDefault(c => Label(c) == label) is not { } m) return;
-            var r = new ModelRef(m.Provider, m.Model);
+            if (Ref(tag) is not { } r) return;
             if (_chain.All(x => x.Id != r.Id)) _chain.Add(r);
-            _model.Text = "";
-            _model.IsSuggestionListOpen = false;
             RenderChain();
         };
+        _imageModel.Changed += tag => _imagePick = Ref(tag);
         var testAi = CrewButton("\uE73E", "Test");
         var clearAi = CrewButton("\uE74D", "Clear saved AI answers");
         clearAi.Click += (_, _) =>
@@ -147,27 +135,30 @@ public sealed class SettingsPage
         cancel.Click += (_, _) => CloseRequested?.Invoke();
 
         var panel = new StackPanel { Spacing = 24, Padding = new Thickness(24, 16, 24, 24), HorizontalAlignment = HorizontalAlignment.Stretch };
+        FrameworkElement secJira, secTeam, secAlerts, secAi, secProjects, secGeneral;
         panel.Children.Add(Text("Settings", "TitleTextBlockStyle"));
-        panel.Children.Add(Section("Jira", _baseUrl, _email, _token, _projects, Row(testJira, _jiraResult), CustomStatusesBox(),
+        panel.Children.Add(secJira = Section("Jira", _baseUrl, _email, _token, _projects, Row(testJira, _jiraResult), CustomStatusesBox(),
             Text("Each line adds a tile to the board's status filter that shows issues in any of those statuses. Use the exact status names from Jira, or describe the filters you want in your own words and press the lightning button: the AI writes the lines from your projects' real statuses.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush")));
-        panel.Children.Add(Section("Team",
+        panel.Children.Add(secTeam = Section("Team",
             Row(loadTeam, _teamResult),
             Text("Tick the people to watch. You can shorten their names (toasts use them) and put people in groups to filter by.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             _teamRows, _staleDays));
-        panel.Children.Add(Section("Alerts", _poll, _ownChanges));
-        panel.Children.Add(Section("AI analysis", _relayKey,
+        panel.Children.Add(secAlerts = Section("Alerts", _poll, _ownChanges));
+        panel.Children.Add(secAi = Section("AI analysis", _relayKey,
             Text("Models, tried in order. If one fails Crew uses the next: limits lock it until they reset, broken models are stopped until you re-enable them.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
-            _chainRows, Row(_model, loadModels), _fallback, Row(testAi, clearAi, _aiResult), _daily, _dailyAt, _reportPrompt));
-        panel.Children.Add(Section("Projects",
+            _chainRows, Row(_model.Root, loadModels), _fallback,
+            Labelled("Image model (the image viewer's AI button)", _imageModel.Root), Row(testAi, clearAi, _aiResult), _daily, _dailyAt, _reportPrompt));
+        panel.Children.Add(secProjects = Section("Projects",
             Text("Where your project code is. \"Open with Claude\" on an issue starts Claude Code in one of these folders, ready to plan the task (it asks which when there are several). Folders that are git repos are also read for branches and commits that name an issue key (e.g. INSTRUCT-24) and whether they are merged into the base branches below, so the AI knows what really shipped. \"Create git branch\" on an issue makes a branch from one of the base branches below and pushes it; Crew never switches branches or changes your files.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             _projectPaths, Row(addProject, checkGit, _gitResult),
+            _colorRows,
             _baseBranches,
             Row(_agentProvider, _agentRunner),
             Text("Commands", "BodyStrongTextBlockStyle"),
             Text("Saved commands per project, run from the Run button on the home page. With an agent, the command is its first message; with Terminal or PowerShell it runs in the project folder, in a window that stays open.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             _commandRows, AddCommandButton(),
             Text("\"Open with Claude\" starts the agent in a new terminal with the task. The agent decides which options Crew passes. The runner is what you type to start it, when that isn't just the agent's name: a program, a PowerShell profile command or a launcher (e.g. claude-work, ori claude).", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush")));
-        panel.Children.Add(Section("General", _theme, _boardLayout, _widgetCorner, _widgetOpacity, _startup, _apiOn, _apiPort, _apiStatus,
+        panel.Children.Add(secGeneral = Section("General", _theme, _boardLayout, _widgetCorner, _widgetOpacity, _startup, _apiOn, _apiPort, _apiStatus,
             Text("The Crew links extension for Edge and Chrome opens Jira issue links in Crew and adds a Crew button to Jira's issue view. It needs the Local API.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             extension, _extensionResult));
 
@@ -175,6 +166,7 @@ public sealed class SettingsPage
         _saveResult.VerticalAlignment = VerticalAlignment.Center;
 
         var root = new Grid();
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var scroll = new ScrollViewer
@@ -183,7 +175,19 @@ public sealed class SettingsPage
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             HorizontalScrollMode = ScrollMode.Disabled,
         };
-        Grid.SetRow(footer, 1);
+        // The same segmented tabs as the board and issue pages: jump to a section, follow the scroll.
+        var tabs = SectionTabs(scroll, panel,
+        [
+            ("", "Jira", () => secJira),
+            ("", "Team", () => secTeam),
+            ("", "Alerts", () => secAlerts),
+            ("", "AI", () => secAi),
+            ("", "Projects", () => secProjects),
+            ("", "General", () => secGeneral),
+        ], new Thickness(24, 12, 24, 0));
+        Grid.SetRow(scroll, 1);
+        Grid.SetRow(footer, 2);
+        root.Children.Add(tabs);
         root.Children.Add(scroll);
         root.Children.Add(footer);
         return root;
@@ -243,7 +247,7 @@ public sealed class SettingsPage
         };
     }
 
-    private static UIElement Section(string title, params UIElement[] children)
+    private static FrameworkElement Section(string title, params UIElement[] children)
     {
         var p = new StackPanel { Spacing = 12 };
         p.Children.Add(Text(title, "SubtitleTextBlockStyle"));
@@ -282,6 +286,8 @@ public sealed class SettingsPage
             : _s.AiProvider is not null ? [new ModelRef(_s.AiProvider, _s.AiModel)]
             : [new ModelRef(null, null)];
         RenderChain();
+        _imagePick = _s.ImageModel;
+        FillModelPickers();
         _daily.IsOn = _s.DailyBrief;
         _dailyAt.Time = _s.DailyBriefAt.ToTimeSpan();
         _startup.IsOn = _s.StartWithWindows;
@@ -329,7 +335,9 @@ public sealed class SettingsPage
         _projectPaths.Text = string.Join("\r", _s.ProjectPaths);
         foreach (var c in _s.ProjectCommands) AddCommandRow(c);
         // New or removed folders show up in the commands' project lists.
-        _projectPaths.LostFocus += (_, _) => { foreach (var c in _commands) FillProjects(c.Project, c.Project.SelectedItem is ComboBoxItem { Tag: string sel } ? sel : null); };
+        _projectPaths.LostFocus += (_, _) => { foreach (var c in _commands) FillProjects(c.Project, c.Project.SelectedItem is ComboBoxItem { Tag: string sel } ? sel : null); RenderColors(); };
+        _colors = new(_s.ProjectColors, StringComparer.OrdinalIgnoreCase);
+        RenderColors();
         _apiOn.IsOn = _s.ApiEnabled;
         _apiPort.Value = _s.ApiPort;
         _apiStatus.Text = LocalApi.Status + " · see README → Local API";
@@ -442,35 +450,38 @@ public sealed class SettingsPage
     {
         // Every model can be picked, paid ones included.
         _choices = choices.Count == 0 ? [new ModelChoice(ModelCatalog.AutoLabel, null, null, true, false, "")] : choices.ToList();
-        _model.PlaceholderText = $"Search {_choices.Count} models: name, provider, free, paid, local…";
+        FillModelPickers();
     }
 
-    /// <summary>Models whose label contains every word typed (case-insensitive).</summary>
-    private List<ModelChoice> MatchingModels(string query)
+    /// <summary>Both model dropdowns: models under their provider, with free / paid / local on the right.</summary>
+    private void FillModelPickers()
     {
-        var words = query.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return _choices.Where(c =>
-        {
-            var label = Label(c);
-            return words.All(w => label.Contains(w, StringComparison.OrdinalIgnoreCase));
-        }).ToList();
+        var list = _choices.Select(c => new SearchPicker.Choice(Id(c), c.IsAuto ? c.Label : c.Model ?? "", c.IsAuto ? null : c.Provider, c.IsAuto ? null : Kind(c))).ToList();
+        _model.Set(list, "");
+        var images = list.Where(c => c.Tag != "auto").ToList();
+        // The saved image model shows even before the models are loaded (or if Relay no longer lists it).
+        if (_imagePick is { IsAuto: false } pick && images.All(c => c.Tag != pick.Id))
+            images.Insert(0, new SearchPicker.Choice(pick.Id, pick.Model ?? "", pick.Provider, null));
+        _imageModel.Set(images, _imagePick?.Id ?? "");
     }
 
-    private void ShowModelMatches(string query)
-    {
-        var matches = MatchingModels(query).Take(60).Select(Label).ToList();
-        if (matches.Count == 0) matches = ["No models match"];
-        _model.ItemsSource = matches;
-        _model.IsSuggestionListOpen = true;
-    }
+    private static string Id(ModelChoice c) => new ModelRef(c.Provider, c.Model).Id;
 
-    private string Label(ModelChoice c)
+    private ModelRef? Ref(string tag) =>
+        tag == "auto" ? new ModelRef(null, null)
+        : _choices.FirstOrDefault(c => Id(c) == tag) is { } m ? new ModelRef(m.Provider, m.Model)
+        : _imagePick is { } p && p.Id == tag ? p : null;
+
+    private string Kind(ModelChoice c)
     {
-        if (c.IsAuto) return c.Label;
         var local = _s.LocalProviders.Contains(c.Provider!, StringComparer.OrdinalIgnoreCase);
-        var kind = local ? "local" : c.Selectable ? "free" : "paid";
-        return $"{c.Provider} / {c.Model} · {kind}{(c.Offline ? " · offline" : "")}";
+        return (local ? "local" : c.Selectable ? "free" : "paid") + (c.Offline ? " · offline" : "");
     }
+
+    /// <summary>A small header over a picker (pickers have none of their own).</summary>
+    private static StackPanel Labelled(string header, UIElement picker) =>
+        new() { Spacing = 6, Children = { new TextBlock { Text = header }, picker } };
+
 
     /// <summary>The ordered model list with health, move up/down, remove and re-enable.</summary>
     private void RenderChain()
@@ -614,6 +625,7 @@ public sealed class SettingsPage
         _s.AiProvider = null; // replaced by the chain
         _s.AiModel = null;
         _s.AiFallbackToAuto = _fallback.IsOn;
+        _s.ImageModel = _imagePick;
         _s.DailyBrief = _daily.IsOn;
         _s.DailyBriefAt = TimeOnly.FromTimeSpan(_dailyAt.Time);
         _s.StartWithWindows = _startup.IsOn;
@@ -623,6 +635,8 @@ public sealed class SettingsPage
         var oldTheme = _s.Theme;
         _s.Theme = (_theme.SelectedItem as ComboBoxItem)?.Tag as string ?? Theme.System;
         _s.ProjectPaths = ProjectLines();
+        _s.ProjectColors = _colors.Where(c => ProjectLines().Any(l => System.IO.Path.GetFileName(l.TrimEnd('\\', '/')).Equals(c.Key, StringComparison.OrdinalIgnoreCase)))
+            .ToDictionary(c => c.Key, c => c.Value, StringComparer.OrdinalIgnoreCase);
         _s.AgentProvider = (_agentProvider.SelectedItem as ComboBoxItem)?.Tag as string ?? "claude";
         _s.AgentRunner = _agentRunner.Text.Trim();
         _s.ProjectCommands = _commands
@@ -745,6 +759,68 @@ public sealed class SettingsPage
             row.Children.Add(cells[i]);
         }
         return row;
+    }
+
+    private readonly StackPanel _colorRows = new() { Spacing = 6 };
+    private Dictionary<string, string> _colors = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Each project's colour (as names show it on issues and the board): a swatch that opens the colours to pick
+    /// from, with Auto (the colour it gets by itself). Saved with Save.
+    /// </summary>
+    private void RenderColors()
+    {
+        _colorRows.Children.Clear();
+        var names = ProjectLines().Select(l => System.IO.Path.GetFileName(l.TrimEnd('\\', '/'))).Where(n => n.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (names.Count == 0) return;
+        _colorRows.Children.Add(Text("Colours", "BodyStrongTextBlockStyle"));
+        var wrap = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 220, ItemHeight = 40 };
+        foreach (var name in names)
+        {
+            var hex = _colors.TryGetValue(name, out var c) ? c : Theme.Auto(name);
+            var dot = new Border { Width = 16, Height = 16, CornerRadius = new CornerRadius(8), Background = Theme.B(hex), VerticalAlignment = VerticalAlignment.Center };
+            var label = new TextBlock { Text = name, Foreground = Theme.B(hex), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 150 };
+            var button = new Button
+            {
+                Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { dot, label } },
+                Padding = new Thickness(10, 5, 12, 6),
+                Margin = new Thickness(0, 0, 8, 0),
+                Background = Brush("CrewChipBackground"),
+                BorderThickness = new Thickness(1),
+                BorderBrush = Brush("CardStrokeColorDefaultBrush"),
+                CornerRadius = new CornerRadius(6),
+            };
+            button.Click += (_, _) => PickColor(button, name);
+            wrap.Children.Add(button);
+        }
+        _colorRows.Children.Add(wrap);
+    }
+
+    private void PickColor(FrameworkElement anchor, string name)
+    {
+        var flyout = new Flyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft };
+        var grid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 34, ItemHeight = 34, MaximumRowsOrColumns = 6 };
+        var choices = Theme.ProjectChoices.Concat([Theme.Current.Accent, Theme.Current.Critical, Theme.Current.Success, Theme.Current.Warning])
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var current = _colors.TryGetValue(name, out var cur) ? cur : null;
+        foreach (var hex in choices)
+        {
+            var swatch = new Button
+            {
+                Width = 28, Height = 28, MinWidth = 0, MinHeight = 0, Padding = new Thickness(0),
+                CornerRadius = new CornerRadius(14),
+                Background = Theme.B(hex),
+                BorderThickness = new Thickness(2),
+                BorderBrush = string.Equals(hex, current, StringComparison.OrdinalIgnoreCase) ? Brush("TextFillColorPrimaryBrush") : new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            };
+            swatch.Click += (_, _) => { _colors[name] = hex; flyout.Hide(); RenderColors(); };
+            grid.Children.Add(swatch);
+        }
+        var auto = CrewButton("\uE72C", "Auto", text: true);
+        auto.Click += (_, _) => { _colors.Remove(name); flyout.Hide(); RenderColors(); };
+        flyout.Content = new StackPanel { Spacing = 8, Children = { Text(name, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"), grid, auto } };
+        flyout.ShowAt(anchor);
     }
 
     private List<string> ProjectLines() =>

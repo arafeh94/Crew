@@ -50,17 +50,7 @@ public sealed class MainWindow : Window
         Content = Tabs(Layout());
         WheelPassThrough((UIElement)Content);
         if (Content is FrameworkElement root) root.RequestedTheme = Theme.ElementTheme;
-        // Caption buttons (min/max/close) in the theme's colours.
-        var tb = AppWindow.TitleBar;
-        tb.ButtonBackgroundColor = Microsoft.UI.Colors.Transparent;
-        tb.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
-        tb.ButtonForegroundColor = Theme.Parse(Theme.Current.Text2);
-        tb.ButtonHoverBackgroundColor = Theme.Parse(Theme.Current.Card);
-        tb.ButtonHoverForegroundColor = Theme.Parse(Theme.Current.Text1);
-        tb.ButtonPressedBackgroundColor = Theme.Parse(Theme.Current.Card);
-        tb.ButtonPressedForegroundColor = Theme.Parse(Theme.Current.Text1);
-        tb.ButtonInactiveForegroundColor = Theme.Parse(Theme.Current.Text3);
-        tb.PreferredHeightOption = Microsoft.UI.Windowing.TitleBarHeightOption.Tall; // as tall as the tab strip
+        ThemeCaptionButtons(this);
         _host.Polled += OnPolled;
         _host.IssueChanged += OnIssueChanged;
         Closed += (_, _) => { _host.Polled -= OnPolled; _host.IssueChanged -= OnIssueChanged; };

@@ -55,6 +55,9 @@ public class CrewSettings
     public string? AiModel { get; set; }
     public bool AiFallbackToAuto { get; set; } = true;
 
+    /// <summary>The Relay model that edits pictures (the image viewer's AI button). Null = not chosen yet.</summary>
+    public Ai.ModelRef? ImageModel { get; set; }
+
     /// <summary>
     /// Models to try in order (any model, paid included). Empty = the single pinned model above, or Auto.
     /// A failing model is locked or disabled by ModelHealth and the next one is used.
@@ -135,6 +138,9 @@ public class CrewSettings
     /// ones that are git repos are read for branches and commits that name an issue key, so the AI sees what is merged.
     /// </summary>
     public List<string> ProjectPaths { get; set; } = [];
+
+    /// <summary>Colours chosen for projects, by folder name (#RRGGBB). Projects not listed get a fixed colour of their own.</summary>
+    public Dictionary<string, string> ProjectColors { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Saved commands per project, run from the home page's Run button (Settings → Projects → Commands).</summary>
     public List<ProjectCommand> ProjectCommands { get; set; } = [];

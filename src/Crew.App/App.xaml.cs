@@ -51,6 +51,7 @@ public partial class App : Application
         host.RefreshHook = _loop.TickAsync;
         _loop.Start();
         LocalApi.Apply();
+        if (host.IsConfigured) host.ResumeReports(); // reports Crew was making when it last closed carry on
         host.SettingsReloaded += LocalApi.Apply;
         BrowserExtension.Refresh(host.Settings.ApiPort);
         host.SettingsReloaded += () => BrowserExtension.Refresh(AppHost.Instance.Settings.ApiPort);

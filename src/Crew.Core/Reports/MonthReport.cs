@@ -211,4 +211,52 @@ public sealed class ReportStore(string folder)
         File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(report, Json));
         File.Move(path + ".tmp", path, overwrite: true);
     }
+
+    // ---- A report being made: each person's scores are written down as soon as they're in, so a run cut short
+    // (Crew quit, PC restarted) picks up where it stopped instead of asking the AI again. ----
+
+    private string RunPathOf(int year, int month) => System.IO.Path.Combine(Folder, MonthReport.Key(year, month) + ".run.json");
+
+    public ReportRun? LoadRun(int year, int month)
+    {
+        try
+        {
+            var path = RunPathOf(year, month);
+            return File.Exists(path) ? JsonSerializer.Deserialize<ReportRun>(File.ReadAllText(path), Json) : null;
+        }
+        catch (Exception ex) when (ex is JsonException or IOException) { return null; }
+    }
+
+    public void SaveRun(ReportRun run)
+    {
+        Directory.CreateDirectory(Folder);
+        var path = RunPathOf(run.Year, run.Month);
+        File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(run, Json));
+        File.Move(path + ".tmp", path, overwrite: true);
+    }
+
+    public void DeleteRun(int year, int month)
+    {
+        var path = RunPathOf(year, month);
+        if (File.Exists(path)) File.Delete(path);
+    }
+
+    /// <summary>Runs that were still going when Crew last closed: they carry on at the next start.</summary>
+    public IReadOnlyList<ReportRun> Interrupted()
+    {
+        if (!Directory.Exists(Folder)) return [];
+        var runs = new List<ReportRun>();
+        foreach (var file in Directory.EnumerateFiles(Folder, "*.run.json"))
+        {
+            try { if (JsonSerializer.Deserialize<ReportRun>(File.ReadAllText(file), Json) is { Running: true } r) runs.Add(r); }
+            catch (Exception ex) when (ex is JsonException or IOException) { /* unreadable: ignored */ }
+        }
+        return runs;
+    }
 }
+
+/// <summary>
+/// A month's report in the making: the people scored so far (by account id) and the model used.
+/// <paramref name="Running"/> is false once it failed: its scores still count when it is made again.
+/// </summary>
+public record ReportRun(int Year, int Month, DateTimeOffset StartedAt, List<MemberReport> Done, string? Model, bool Running = true);
