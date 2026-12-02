@@ -10,11 +10,11 @@ namespace Crew.App.Services;
 /// <list type="bullet">
 /// <item>Claude in VS Code: the project opened (or brought to the front) in VS Code, then the Claude Code extension's
 /// link vscode://anthropic.claude-code/open?prompt=… starts a new Claude session in that window.</item>
-/// <item>VS Code chat: the project in VS Code, then <c>code chat -r -m agent</c> with the task on stdin (any length).</item>
+/// <item>VS Code chat: the project in VS Code, then <c>code chat -r -m agent</c> with the message on stdin.</item>
 /// <item>The Claude app: claude://code/new?q=…&amp;folder=… opens a Claude Code session in the desktop app, in the folder.</item>
 /// </list>
-/// None of them has a plan-mode switch from outside, so the first message asks for a plan first. A task too long
-/// for a link goes in a file and the message points to it.
+/// None of them has a plan-mode switch from outside, so the first message asks for a plan first. For VS Code the
+/// message is always short, with the task in a file it points to; for the Claude app only when it's too long for a link.
 /// </summary>
 public static class AgentApps
 {
@@ -22,8 +22,11 @@ public static class AgentApps
 
     public static bool Handles(string provider) => provider is ClaudeVsCode or VsCode or ClaudeApp;
 
-    /// <summary>The longest task sent inside a link (the Claude app keeps 14,336 characters); longer goes in a file.</summary>
-    private const int MaxInLink = 12000;
+    /// <summary>The longest message the Claude app's link takes (it keeps 14,336 characters); longer goes in a file.</summary>
+    private const int MaxForClaudeApp = 14000;
+
+    /// <summary>The line that asks for a plan before any change (apps have no plan-mode switch).</summary>
+    public const string PlanFirst = "Start with a plan only: don't change any files until I approve it.";
 
     /// <summary>Starts it in the background (VS Code needs a moment to open the folder). Returns an error found up front, or null.</summary>
     public static string? Open(string provider, string label, string folder, string sessionName, string text)
@@ -44,14 +47,14 @@ public static class AgentApps
                 {
                     case ClaudeVsCode:
                         await OpenFolderAsync(code!, folder);
-                        Start(code!, "--open-url", "--", "vscode://anthropic.claude-code/open?prompt=" + Uri.EscapeDataString(Fit(sessionName, text)));
+                        Start(code!, "--open-url", "--", "vscode://anthropic.claude-code/open?prompt=" + Uri.EscapeDataString(Brief(sessionName, text)));
                         break;
                     case VsCode:
                         await OpenFolderAsync(code!, folder);
-                        ChatFromStdin(code!, folder, text);
+                        ChatFromStdin(code!, folder, Brief(sessionName, text));
                         break;
                     case ClaudeApp:
-                        var uri = new Uri("claude://code/new?q=" + Uri.EscapeDataString(Fit(sessionName, text)) + "&folder=" + Uri.EscapeDataString(folder));
+                        var uri = new Uri("claude://code/new?q=" + Uri.EscapeDataString(Fit(sessionName, text, MaxForClaudeApp)) + "&folder=" + Uri.EscapeDataString(folder));
                         if (!await Windows.System.Launcher.LaunchUriAsync(uri))
                             throw new InvalidOperationException("The Claude app isn't installed, or didn't take the link.");
                         break;
@@ -67,15 +70,36 @@ public static class AgentApps
         return null;
     }
 
-    /// <summary>The task itself when it fits in a link; otherwise saved to a file the short message points to.</summary>
-    private static string Fit(string sessionName, string text)
+    /// <summary>The task itself when it fits in the Claude app's link; otherwise saved to a file the short message points to.</summary>
+    private static string Fit(string sessionName, string text, int max)
     {
-        if (text.Length <= MaxInLink) return text;
+        text = Clean(text);
+        return text.Length <= max ? text : $"The task is long, so it's in a file: read {Save(sessionName, text)} and follow it.";
+    }
+
+    /// <summary>
+    /// For VS Code (the Claude extension refuses a link over 5,000 characters): always a short message, with the full
+    /// task and guidance in a file it points to.
+    /// </summary>
+    private static string Brief(string sessionName, string text)
+    {
+        var file = Save(sessionName, Clean(text));
+        return $"Work on {sessionName}. The full task and how to work on it are in {file}: read that file first and follow it."
+            + (text.Contains(PlanFirst) ? " " + PlanFirst : "");
+    }
+
+    /// <summary>Line breaks as LF, and no other control characters: links refuse them (all but line breaks and tabs).</summary>
+    private static string Clean(string text) =>
+        string.Concat(text.Replace("\r\n", "\n").Replace('\r', '\n')
+            .Where(c => c is '\n' or '\t' || !(c <= (char)31 || c is >= (char)127 and <= (char)159)));
+
+    private static string Save(string sessionName, string text)
+    {
         var dir = Path.Combine(Paths.LocalState, "tasks");
         Directory.CreateDirectory(dir);
         var file = Path.Combine(dir, string.Concat(sessionName.Split(Path.GetInvalidFileNameChars())).Replace(' ', '-') + ".md");
         File.WriteAllText(file, text, new UTF8Encoding(false));
-        return $"The task is long, so it's in a file: read {file} and follow it.";
+        return file;
     }
 
     /// <summary>Code.exe from the vscode: link handler (where VS Code registered itself), else the usual install folders.</summary>

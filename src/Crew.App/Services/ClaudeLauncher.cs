@@ -93,7 +93,7 @@ public static partial class ClaudeLauncher
 
     /// <summary>The first message for an app: the task, the guidance, and (planning) a plan first, since apps have no plan-mode switch.</summary>
     private static string AppMessage(string task, string guidance, bool plan) =>
-        task + "\n\n---\n\n" + guidance + (plan ? "\n\nStart with a plan only: don't change any files until I approve it." : "");
+        task + "\n\n---\n\n" + guidance + (plan ? "\n\n" + AgentApps.PlanFirst : "");
 
     /// <summary>
     /// The provider's own arguments for starting on the task. Claude Code gets plan mode, the guidance as an added
