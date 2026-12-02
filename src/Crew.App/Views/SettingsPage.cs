@@ -57,6 +57,7 @@ public sealed partial class SettingsPage
     // Projects: where Claude opens, and the git repos Crew reads
     private readonly TextBlock _gitResult = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
 
+    private readonly TextBlock _branchResult = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
     private readonly TextBox _baseBranches = new() { Header = "Base branches for new work branches (comma separated, in order)", PlaceholderText = "app, uat, dev" };
     private readonly ComboBox _agentProvider = new() { Header = "Agent", MinWidth = 220 };
     private readonly TextBox _agentRunner = new() { Header = "Runner (optional)", PlaceholderText = "claude", MinWidth = 260 };
@@ -159,6 +160,7 @@ public sealed partial class SettingsPage
             _projectPaths, Row(addProject, checkGit, _gitResult),
             _colorRows,
             _baseBranches,
+            Row(DetectBranchesButton(), _branchResult),
             Row(_agentProvider, _agentRunner),
             Text("Commands", "BodyStrongTextBlockStyle"),
             Text("Saved commands per project, run from the Run button on the home page. With an agent, the command is its first message; with Terminal or PowerShell it runs in the project folder, in a window that stays open.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
@@ -735,9 +737,13 @@ public sealed partial class SettingsPage
         _s.BoardType = onDisk.BoardType;
         _s.IssueBranches = onDisk.IssueBranches;
         _s.MergeMethod = onDisk.MergeMethod;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
         _host.SettingsStore.Save(_s);
+        var saved = sw.ElapsedMilliseconds;
         _host.ReloadSettings();
+        var reloaded = sw.ElapsedMilliseconds;
         await ApplyStartupAsync(_s.StartWithWindows);
+        Log.Write($"timing: settings saved in {saved} ms, reloaded at {reloaded} ms, start-with-Windows at {sw.ElapsedMilliseconds} ms");
         _ = App.RefreshNowAsync();
         if (close) CloseRequested?.Invoke();
         if (!string.Equals(oldTheme, _s.Theme, StringComparison.OrdinalIgnoreCase)) App.RunOnUi(() => App.ApplyTheme(_s.Theme));
@@ -914,12 +920,49 @@ public sealed partial class SettingsPage
         _gitResult.Text = string.Join(" · ", results);
     }
 
+    private Button DetectBranchesButton()
+    {
+        var detect = CrewButton("", "Detect");
+        detect.Click += async (_, _) => await DetectBranchesAsync(detect);
+        return detect;
+    }
+
+    /// <summary>
+    /// Fills the base branches from the project repos: each one's active environment branches on its remote (default
+    /// branch, app / main / uat / staging / qa / dev… with a commit in the last 30 days), production-like first. Nothing is saved until Save / Next.
+    /// </summary>
+    private async Task DetectBranchesAsync(Button button)
+    {
+        var folders = ProjectLines();
+        if (folders.Count == 0) { _branchResult.Text = "Add project folders first."; return; }
+        button.IsEnabled = false;
+        _branchResult.Text = "Reading the branches on each project's remote…";
+        try
+        {
+            var branches = new Crew.Core.Git.GitBranches(new Crew.Core.Git.ProcessGitRunner());
+            var found = await Task.WhenAll(folders.Select(f => Task.Run(async () =>
+            {
+                try { return (Folder: f, Bases: await branches.DetectBasesAsync(f, CancellationToken.None), Error: (string?)null); }
+                catch (Exception ex) { return (Folder: f, Bases: (IReadOnlyList<string>)[], Error: (string?)ex.Message); }
+            })));
+            // Across projects: in the order the detection gives, a branch found in several projects once.
+            var all = Crew.Core.Git.GitBranches.PickBases(found.SelectMany(x => x.Bases).Select(b => (b, DateTimeOffset.Now)), null, DateTimeOffset.Now);
+            if (all.Count == 0) { _branchResult.Text = "No long-lived branches found. Type them in."; return; }
+            _baseBranches.Text = string.Join(", ", all);
+            _branchResult.Text = string.Join(" · ", found.Select(x =>
+                $"{System.IO.Path.GetFileName(x.Folder.TrimEnd('\\', '/'))}: " + (x.Error is not null ? "not a git repo" : x.Bases.Count == 0 ? "none" : string.Join(", ", x.Bases))));
+        }
+        finally { button.IsEnabled = true; }
+    }
+
     private static async Task ApplyStartupAsync(bool on)
     {
         try
         {
             var task = await StartupTask.GetAsync("CrewStartup");
-            if (on && task.State == StartupTaskState.Disabled) await task.RequestEnableAsync();
+            // Windows may answer with a prompt that never comes up: wait 5 s at most, never block saving on it.
+            if (on && task.State == StartupTaskState.Disabled)
+                await Task.WhenAny(task.RequestEnableAsync().AsTask(), Task.Delay(TimeSpan.FromSeconds(5)));
             else if (!on && task.State == StartupTaskState.Enabled) task.Disable();
         }
         catch (Exception) { /* not packaged */ }

@@ -108,6 +108,8 @@ thing and change them too.
 - `Text("")` leaves an empty Run, which still takes a line: clear `Inlines` before adding your own.
 - A `Run` with `Foreground = null` draws nothing: leave Foreground unset for the default colour.
 - `ScrollViewer.MinZoomFactor` below 0.1 crashes.
+- A `TabViewItem` keeps showing the content it had when it was selected: setting its `Content` later doesn't show.
+  Give the tab a fixed holder (`Grid`) and change the holder's children.
 - A popup that shouldn't take focus (so typing carries on): show it with `FlyoutShowMode.Transient`.
 
 ## File encoding

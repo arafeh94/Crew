@@ -82,6 +82,7 @@ public sealed class MainWindow : Window
         Children = { content },
     };
     private TabViewItem _home = null!;
+    private Grid _homeHolder = null!;
 
     /// <summary>Explorer-style tabs in the title bar: the board is the fixed first tab; issues open as tabs.</summary>
     private UIElement Tabs(UIElement board)
@@ -91,7 +92,9 @@ public sealed class MainWindow : Window
             Header = TabTitle("Crew"),
             IsClosable = false,
             IconSource = new SymbolIconSource { Symbol = Symbol.Home },
-            Content = Page(board),
+            // A fixed holder: TabView shows a tab's content as it was when selected, so onboarding goes on top of the
+            // board inside it instead of replacing the tab's content.
+            Content = _homeHolder = new Grid { Children = { Page(board) } },
         };
         _tabs.Background = Brush("CrewStripBackground");
         _tabs.TabItems.Add(_home);
@@ -456,15 +459,15 @@ public sealed class MainWindow : Window
     /// </summary>
     public void ShowOnboarding(IReadOnlyList<string> steps)
     {
-        var board = _home.Content;
         var page = new SettingsPage(steps);
+        var cover = new Grid { Background = Brush("CrewPageBackground"), Children = { page.Root } };
         page.CloseRequested += () =>
         {
-            _home.Content = board;
+            _homeHolder.Children.Remove(cover);
             _tabs.SelectedItem = _home;
             Render();
         };
-        _home.Content = new Grid { Background = Brush("CrewPageBackground"), Children = { page.Root } };
+        _homeHolder.Children.Add(cover);
         _tabs.SelectedItem = _home;
     }
 

@@ -24,6 +24,35 @@ public class GitBranchesTests : IDisposable
 
     private Task<string> Git(string repo, params string[] args) => _git.RunAsync(repo, args, CancellationToken.None);
 
+    private static readonly DateTimeOffset Now = new(2026, 12, 2, 12, 0, 0, TimeSpan.Zero);
+    private static (string, DateTimeOffset) B(string name, int daysAgo) => (name, Now.AddDays(-daysAgo));
+
+    [Fact]
+    public void PickBases_keeps_active_environment_branches_production_first()
+    {
+        var picked = GitBranches.PickBases(
+            [B("dev", 0), B("uat", 0), B("app", 2), B("main", 33), B("staging", 65), B("feature/INSTRUCT-1-x", 0), B("sandbox", 1)], "main", Now);
+        // main and staging haven't moved in a month; sandbox is no environment name.
+        Assert.Equal(["app", "uat", "dev"], picked);
+    }
+
+    [Fact]
+    public void PickBases_keeps_an_active_unusual_default_branch_and_falls_back_to_it()
+    {
+        Assert.Equal(["trunk", "dev"], GitBranches.PickBases([B("dev", 1), B("trunk", 3)], "trunk", Now));
+        Assert.Equal(["trunk"], GitBranches.PickBases([B("trunk", 300), B("spike", 1)], "trunk", Now));
+    }
+
+    [Fact]
+    public async Task DetectBases_reads_the_remote_branches()
+    {
+        await SetUp();
+        await Git(Clone, "push", "-q", "origin", "HEAD:feature/PROJ-5-thing", "HEAD:uat", "HEAD:sandbox");
+        var found = await new GitBranches(_git).DetectBasesAsync(Clone, CancellationToken.None);
+        Assert.Equal(["app", "main", "uat", "dev"], found.OrderBy(b => b == "app" || b == "main" ? 0 : b == "uat" ? 1 : 2).ToList());
+        Assert.Equal("dev", found[^1]);
+    }
+
     [Fact]
     public async Task Exists_sees_a_branch_here_or_only_on_the_remote()
     {

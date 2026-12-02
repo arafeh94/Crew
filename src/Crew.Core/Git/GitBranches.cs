@@ -62,6 +62,70 @@ public sealed partial class GitBranches(IGitRunner git)
         return (remote, wanted.Select(w => (w, refs.Contains($"{remote}/{w}"))).ToList());
     }
 
+    /// <summary>
+    /// The repo's base branches, for Settings → base branches: the remote's default branch and the usual environment
+    /// names (app, main, uat, staging, qa, dev…) that had a commit in the last 30 days, so an abandoned main or
+    /// staging drops out. Fetches the remote first. Ordered as <see cref="PickBases"/> does.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> DetectBasesAsync(string repo, CancellationToken ct, DateTimeOffset? now = null)
+    {
+        var remote = await RemoteAsync(repo, ct);
+        if (remote is null) return [];
+        try { await git.RunAsync(repo, ["fetch", remote, "--prune", "--quiet"], ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { /* offline: what is local */ }
+        string? defaultBranch = null;
+        try
+        {
+            var head = (await git.RunAsync(repo, ["symbolic-ref", "--short", $"refs/remotes/{remote}/HEAD"], ct)).Trim();
+            if (head.StartsWith(remote + "/")) defaultBranch = head[(remote.Length + 1)..];
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { }
+        // Every branch with its last commit date, in one call.
+        var branches = new List<(string, DateTimeOffset)>();
+        foreach (var line in (await git.RunAsync(repo, ["for-each-ref", "--format=%(refname:short)|%(committerdate:iso-strict)", $"refs/remotes/{remote}"], ct))
+                     .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var bar = line.LastIndexOf('|');
+            if (bar < 0 || !line.StartsWith(remote + "/") || !DateTimeOffset.TryParse(line[(bar + 1)..], out var at)) continue;
+            branches.Add((line[(remote.Length + 1)..bar], at));
+        }
+        return PickBases(branches, defaultBranch, now ?? DateTimeOffset.Now);
+    }
+
+    private static readonly string[][] Tiers =
+    [
+        ["main", "master", "app", "prod", "production", "release", "live"],
+        ["uat", "staging", "stage", "preprod", "pre-prod", "demo"],
+        ["qa", "test", "testing"],
+        ["dev", "develop", "development", "integration"],
+    ];
+
+    private static int Tier(string name)
+    {
+        for (var i = 0; i < Tiers.Length; i++)
+            if (Tiers[i].Contains(name, StringComparer.OrdinalIgnoreCase)) return i;
+        return -1;
+    }
+
+    /// <summary>
+    /// The default branch and known environment branches with a commit in the last 30 days, production-like first
+    /// (what a new branch starts from by default), then staging / UAT, QA, development. Nothing active: the default
+    /// branch alone.
+    /// </summary>
+    public static IReadOnlyList<string> PickBases(IEnumerable<(string Name, DateTimeOffset LastCommit)> branches, string? defaultBranch, DateTimeOffset now)
+    {
+        var list = branches.ToList();
+        var picked = list
+            .Where(b => (b.Name == defaultBranch || Tier(b.Name) >= 0) && b.LastCommit >= now.AddDays(-30))
+            .OrderBy(b => Tier(b.Name) < 0 ? 0 : Tier(b.Name))
+            .ThenByDescending(b => b.LastCommit)
+            .Select(b => b.Name)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (picked.Count == 0 && defaultBranch is not null && list.Any(b => b.Name == defaultBranch)) picked.Add(defaultBranch);
+        return picked;
+    }
+
     /// <summary>True when the branch is already here, locally or on the remote (as last fetched).</summary>
     public async Task<bool> ExistsAsync(string repo, string? remote, string name, CancellationToken ct)
     {

@@ -92,7 +92,15 @@ public sealed partial class SettingsPage
                 if (skipping || step.Optional || step.Id == Onboarding.Branches)
                     if (!_s.OnboardedSteps.Contains(step.Id)) _s.OnboardedSteps.Add(step.Id);
                 var last = index == steps.Count - 1;
-                if (!await SaveAsync(close: last))
+                if (last)
+                {
+                    // Finish: the board at once; the save carries on behind it (the checks above already passed).
+                    CloseRequested?.Invoke();
+                    if (!await SaveAsync(close: false)) Services.Toasts.Keep("Crew setup", "Setup not saved: " + _saveResult.Text, null);
+                    return;
+                }
+                status.Text = "Saving…";
+                if (!await SaveAsync(close: false))
                 {
                     status.Foreground = Theme.B(t.Critical);
                     status.Text = _saveResult.Text;
@@ -103,7 +111,7 @@ public sealed partial class SettingsPage
                 while (index < steps.Count && steps[index].Id == Onboarding.Branches && ProjectLines().Count == 0) index++;
                 if (index >= steps.Count)
                 {
-                    if (!last) CloseRequested?.Invoke();
+                    CloseRequested?.Invoke();
                     return;
                 }
                 Show();
@@ -300,7 +308,13 @@ public sealed partial class SettingsPage
 
         yield return new Step(Onboarding.Branches, "", "Branches", "Base branches",
             "The branches new work branches are made from, in the order you merge through them (for example dev, uat, app). Crew also checks whether an issue's work has reached each of them.",
-            () => Fields(_baseBranches),
+            () =>
+            {
+                var detect = CrewButton("", "Detect");
+                detect.Click += async (_, _) => await DetectBranchesAsync(detect);
+                if (_baseBranches.Text.Trim() is "" or "main") _ = DetectBranchesAsync(detect); // nothing chosen yet: look straight away
+                return Fields(_baseBranches, Row(detect, Free(_branchResult)));
+            },
             () => Task.FromResult(SplitList(_baseBranches.Text).Count == 0 ? "Add at least one branch." : null));
 
         yield return new Step(Onboarding.Ai, "", "AI", "AI helpers",
