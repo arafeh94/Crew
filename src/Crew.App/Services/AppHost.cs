@@ -115,9 +115,55 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         if (issueFirst is not null) issueFirst(await issue);
         await Task.WhenAll(issue, history, transitions, git);
         var ctx = new IssueContext(issue.Result, history.Result, transitions.Result);
+        RememberMoves(key, issue.Result.Status, transitions.Result);
         if (git.Result is { } facts && facts.TryGetValue(key, out var g)) ctx = ctx with { Git = g };
         lock (_issueCache) _issueCache[key] = (ctx, DateTimeOffset.UtcNow);
         return ctx;
+    }
+
+    // The moves Jira allows, remembered per issue+status and per project+status (issues of a project share a
+    // workflow), so the board's move picker opens at once instead of waiting on Jira each time.
+    private readonly Dictionary<string, IReadOnlyList<Crew.Core.Jira.Transition>> _moveCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _moveWarming = new(StringComparer.OrdinalIgnoreCase);
+
+    private static string ProjectOf(string key) => key.Split('-')[0];
+
+    private void RememberMoves(string key, string status, IReadOnlyList<Crew.Core.Jira.Transition> moves)
+    {
+        lock (_moveCache)
+        {
+            _moveCache[key + "|" + status] = moves;
+            _moveCache[ProjectOf(key) + "|" + status] = moves;
+        }
+    }
+
+    /// <summary>The moves last seen for this issue in this status, else for another issue of its project in it.</summary>
+    public IReadOnlyList<Crew.Core.Jira.Transition>? KnownMoves(string key, string status)
+    {
+        lock (_moveCache)
+            return _moveCache.TryGetValue(key + "|" + status, out var m) ? m
+                : _moveCache.TryGetValue(ProjectOf(key) + "|" + status, out var p) ? p : null;
+    }
+
+    /// <summary>Asks Jira for the issue's moves now (and remembers them).</summary>
+    public async Task<IReadOnlyList<Crew.Core.Jira.Transition>> MovesAsync(string key, string status, CancellationToken ct)
+    {
+        var moves = await Jira.TransitionsAsync(key, ct);
+        RememberMoves(key, status, moves);
+        return moves;
+    }
+
+    /// <summary>Reads the moves for a project+status in the background once, so the first pick is quick too.</summary>
+    public void WarmMoves(string key, string status)
+    {
+        var slot = ProjectOf(key) + "|" + status;
+        lock (_moveCache)
+            if (_moveCache.ContainsKey(slot) || !_moveWarming.Add(slot)) return;
+        _ = Task.Run(async () =>
+        {
+            try { await MovesAsync(key, status, CancellationToken.None); }
+            catch { lock (_moveCache) _moveWarming.Remove(slot); } // try again next time
+        });
     }
 
     private readonly Dictionary<string, (IssueContext Ctx, DateTimeOffset At)> _issueCache = new(StringComparer.OrdinalIgnoreCase);

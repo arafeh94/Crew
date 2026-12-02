@@ -130,6 +130,36 @@ public sealed class InboxPage
         }
     }
 
+    private static readonly System.Text.RegularExpressions.Regex Keys = new(@"\b[A-Z][A-Z0-9]+-\d+\b");
+    private static readonly System.Text.RegularExpressions.Regex Move = new(@": (?<from>[^:→]+?) → (?<to>.+)$");
+    private static readonly System.Text.RegularExpressions.Regex People = new(
+        @"^(?<p>.+?) (?=started |moved |replied on |commented on |unassigned from )|moved (?<p>.+?)'s |assigned to (?<p>.+)$");
+
+    /// <summary>
+    /// The title with its main parts in the palette's colours: people in the accent colour, issue keys in the info
+    /// colour, and a move's statuses each in their own status colour ("In Progress → In Review").
+    /// </summary>
+    private static void ColorTitle(TextBlock block, string text)
+    {
+        var spans = new List<(int Start, int Length, Microsoft.UI.Xaml.Media.Brush Brush)>();
+        foreach (System.Text.RegularExpressions.Match m in People.Matches(text))
+            if (m.Groups["p"].Success) spans.Add((m.Groups["p"].Index, m.Groups["p"].Length, Brush("AccentTextFillColorPrimaryBrush")));
+        foreach (System.Text.RegularExpressions.Match m in Keys.Matches(text))
+            spans.Add((m.Index, m.Length, Crew.App.Services.Theme.B(Crew.App.Services.Theme.Current.Info)));
+        if (Move.Match(text) is { Success: true } mv)
+            foreach (var g in new[] { mv.Groups["from"], mv.Groups["to"] })
+                spans.Add((g.Index, g.Length, Crew.App.Services.Theme.B(Crew.App.Services.Theme.Status(g.Value.Trim()))));
+        var at = 0;
+        foreach (var (start, length, brush) in spans.OrderBy(x => x.Start))
+        {
+            if (start < at) continue; // overlapping: the first wins
+            if (start > at) block.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = text[at..start] });
+            block.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = text.Substring(start, length), Foreground = brush });
+            at = start + length;
+        }
+        if (at < text.Length) block.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = text[at..] });
+    }
+
     private UIElement Row(Crew.Core.State.StateStore.SentToast t, DateTimeOffset now)
     {
         var isNew = !t.Read; // new until opened here (or "Mark all read")
@@ -142,7 +172,8 @@ public sealed class InboxPage
             VerticalAlignment = VerticalAlignment.Top,
             Background = isNew ? Brush("AccentFillColorDefaultBrush") : new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
         };
-        var title = new TextBlock { Text = t.Title, FontWeight = isNew ? FontWeights.SemiBold : FontWeights.Normal, TextWrapping = TextWrapping.Wrap };
+        var title = new TextBlock { FontWeight = isNew ? FontWeights.SemiBold : FontWeights.Normal, TextWrapping = TextWrapping.Wrap };
+        ColorTitle(title, t.Title);
         var body = Text(t.Body, "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
         body.TextWrapping = TextWrapping.Wrap;
         var meta = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
@@ -158,26 +189,42 @@ public sealed class InboxPage
         if (t.Body.Trim().Length > 0) text.Children.Add(body);
         text.Children.Add(meta);
 
+        // "Read" clears the mark without opening anything; shown only while the notification is new.
+        var read = CrewButton("", "Read", text: true);
+        read.VerticalAlignment = VerticalAlignment.Center;
+        read.Visibility = isNew ? Visibility.Visible : Visibility.Collapsed;
+        // The card itself turns Card2 on hover, the text button's own hover colour: step the button one shade up
+        // so hovering it still shows.
+        SetResource(read.Resources, "ButtonBackgroundPointerOver", Theme.B(Theme.Current.Border));
+        SetResource(read.Resources, "ButtonBackgroundPressed", Theme.B(Theme.Current.Text3, 0x60));
+
         var grid = new Grid { ColumnSpacing = 12 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(text, 1);
+        Grid.SetColumn(read, 2);
         grid.Children.Add(dot);
         grid.Children.Add(text);
+        grid.Children.Add(read);
         var card = Card(grid);
         card.Padding = new Thickness(14, 12, 16, 12);
         // Opening a notification clears its mark; one about an issue also opens it in a Crew tab (not Jira).
         var id = t.Id;
+        void MarkRead()
+        {
+            if (!isNew) return;
+            _host.State.MarkToastRead(id);
+            isNew = false;
+            dot.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            title.FontWeight = FontWeights.Normal;
+            read.Visibility = Visibility.Collapsed;
+            _markAll.Visibility = _host.State.Toasts().Any(x => !x.Read) ? Visibility.Visible : Visibility.Collapsed;
+        }
+        read.Click += (_, _) => MarkRead();
         Pressable(card, () =>
         {
-            if (isNew)
-            {
-                _host.State.MarkToastRead(id);
-                isNew = false;
-                dot.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
-                title.FontWeight = FontWeights.Normal;
-                _markAll.Visibility = _host.State.Toasts().Any(x => !x.Read) ? Visibility.Visible : Visibility.Collapsed;
-            }
+            MarkRead();
             if (t.IssueKey is { } open) App.OpenIssue(open);
         });
         return card;

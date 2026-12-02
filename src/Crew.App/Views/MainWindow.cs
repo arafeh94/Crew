@@ -551,7 +551,8 @@ public sealed class MainWindow : Window
             _members.Children.Add(Card(t));
             return;
         }
-        RenderList(ai.Issues!.Count >= Crew.Core.Board.JqlWriter.MaxResults ? $"First {ai.Issues.Count} results" : "Results", ai.Issues);
+        RenderList(ai.Issues!.Count >= Crew.Core.Board.JqlWriter.MaxResults ? $"First {ai.Issues.Count} results" : "Results", ai.Issues,
+            highlight: SearchedWords(ai.Jql));
     }
 
     /// <summary>The board's search box: filters the loaded issues as you type (every word must match). Esc clears it.</summary>
@@ -1149,7 +1150,7 @@ public sealed class MainWindow : Window
 
     /// <summary>The "Assigned to me" board: one card of your issues that match the filters.</summary>
     /// <summary>One card listing the issues, for views that aren't per person ("Assigned to me", "Unassigned").</summary>
-    private void RenderList(string title, IReadOnlyList<Crew.Core.Jira.JiraIssue> issues)
+    private void RenderList(string title, IReadOnlyList<Crew.Core.Jira.JiraIssue> issues, IReadOnlyList<string>? highlight = null)
     {
         var panel = new StackPanel { Spacing = 6 };
         var head = new Grid();
@@ -1163,12 +1164,39 @@ public sealed class MainWindow : Window
         panel.Children.Add(head);
         if (issues.Count == 0)
             panel.Children.Add(Text("No issues match the filters", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
-        foreach (var t in BoardView.Rows(issues, _host.Settings, DateTimeOffset.UtcNow)) panel.Children.Add(TaskView(t));
+        foreach (var t in BoardView.Rows(issues, _host.Settings, DateTimeOffset.UtcNow)) panel.Children.Add(TaskView(t, highlight));
         _members.Children.Add(Card(panel));
         CarryFlash();
     }
 
-    private UIElement TaskView(TaskRow t)
+    /// <summary>The words an AI search looked for in text: those in its JQL's <c>text ~ "…"</c> and <c>summary ~ "…"</c> clauses.</summary>
+    private static IReadOnlyList<string> SearchedWords(string? jql)
+    {
+        if (string.IsNullOrEmpty(jql)) return [];
+        return System.Text.RegularExpressions.Regex
+            .Matches(jql, @"\b(?:text|summary)\s*~\s*""((?:[^""\\]|\\.)*)""", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+            .SelectMany(m => System.Text.RegularExpressions.Regex.Split(m.Groups[1].Value, @"[^\p{L}\p{N}]+"))
+            .Where(w => w.Length >= 2)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    /// <summary>Marks every place the words occur in the text block (case ignored), like a find-in-page highlight.</summary>
+    private static void HighlightWords(TextBlock block, IReadOnlyList<string> words)
+    {
+        var text = block.Text;
+        var highlighter = new Microsoft.UI.Xaml.Documents.TextHighlighter
+        {
+            Background = Brush("SystemFillColorCautionBackgroundBrush"),
+            Foreground = Brush("SystemFillColorCautionBrush"),
+        };
+        foreach (var word in words)
+            for (var at = text.IndexOf(word, StringComparison.OrdinalIgnoreCase); at >= 0; at = text.IndexOf(word, at + word.Length, StringComparison.OrdinalIgnoreCase))
+                highlighter.Ranges.Add(new Microsoft.UI.Xaml.Documents.TextRange { StartIndex = at, Length = word.Length });
+        if (highlighter.Ranges.Count > 0) block.TextHighlighters.Add(highlighter);
+    }
+
+    private UIElement TaskView(TaskRow t, IReadOnlyList<string>? highlight = null)
     {
         // Priority, key, then the summary cut to the room left (rows are narrower in the grid view).
         var line1 = new Grid { ColumnSpacing = 8 };
@@ -1182,6 +1210,7 @@ public sealed class MainWindow : Window
         Grid.SetColumn(keyText, 1);
         line1.Children.Add(keyText);
         var summaryText = new TextBlock { Text = t.Summary, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 700, HorizontalAlignment = HorizontalAlignment.Left };
+        if (highlight is { Count: > 0 }) HighlightWords(summaryText, highlight);
         Grid.SetColumn(summaryText, 2);
         line1.Children.Add(summaryText);
 
@@ -1227,6 +1256,7 @@ public sealed class MainWindow : Window
         var forward = IconButton("", "Move to the next status");
         forward.VerticalAlignment = VerticalAlignment.Center;
         forward.Click += async (_, _) => await ForwardAsync(t, forward);
+        _host.WarmMoves(t.Key, t.Status);
         Grid.SetColumn(forward, 1);
         Grid.SetColumnSpan(layer, 2);
         var row = new Grid { Children = { layer, link, forward } };
@@ -1245,17 +1275,20 @@ public sealed class MainWindow : Window
     private async Task ForwardAsync(TaskRow t, Button anchor)
     {
         void Say(string message) => new Flyout { Content = Text(message, "BodyTextBlockStyle") }.ShowAt(anchor);
-        anchor.IsEnabled = false;
-        List<Crew.Core.Jira.Transition> moves;
-        try
+        // Known moves (this issue, or its project, in this status) open the picker at once; they're re-read behind
+        // it, and a move Jira no longer allows is retried with fresh ones when it's picked.
+        var all = _host.KnownMoves(t.Key, t.Status);
+        if (all is null)
         {
-            var all = await _host.Jira.TransitionsAsync(t.Key, CancellationToken.None);
-            moves = [.. Crew.Core.Issues.Workflow.Forward(t.Status, all)];
-            // From review/QA: also offer going back to work, after the forward moves.
-            if (Crew.Core.Issues.Workflow.Back(t.Status, all) is { } back) moves.Add(back);
+            anchor.IsEnabled = false;
+            try { all = await _host.MovesAsync(t.Key, t.Status, CancellationToken.None); }
+            catch (Exception ex) { anchor.IsEnabled = true; Say("Couldn't read the next statuses: " + ex.Message); return; }
+            anchor.IsEnabled = true;
         }
-        catch (Exception ex) { anchor.IsEnabled = true; Say("Couldn't read the next statuses: " + ex.Message); return; }
-        anchor.IsEnabled = true;
+        else _ = _host.MovesAsync(t.Key, t.Status, CancellationToken.None).ContinueWith(_ => { }, TaskScheduler.Default);
+        List<Crew.Core.Jira.Transition> moves = [.. Crew.Core.Issues.Workflow.Forward(t.Status, all)];
+        // From review/QA: also offer going back to work, after the forward moves.
+        if (Crew.Core.Issues.Workflow.Back(t.Status, all) is { } back) moves.Add(back);
         if (moves.Count == 0) { Say($"{t.Key} has no status after {t.Status}."); return; }
 
         var pick = new GridPicker { Header = $"Move {t.Key} from {t.Status} to", Command = true };
