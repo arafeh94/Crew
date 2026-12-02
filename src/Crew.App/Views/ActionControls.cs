@@ -654,6 +654,7 @@ public static class ActionControls
     /// <summary>Flyout presenter wide enough for the action box, with even padding on every side.</summary>
     public static Style WideFlyout() => new(typeof(FlyoutPresenter))
     {
+        BasedOn = WindowHelpers.FlyoutBase(),
         Setters =
         {
             new Setter(Control.BackgroundProperty, Brush("CardBackgroundFillColorDefaultBrush")),

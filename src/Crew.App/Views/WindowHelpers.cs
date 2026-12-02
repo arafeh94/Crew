@@ -684,15 +684,33 @@ internal static partial class WindowHelpers
     /// Makes a card clickable with the app's button feel: lighter on hover, deeper while pressed, then runs
     /// <paramref name="onClick"/> on release over it (moving off before releasing cancels, like a button).
     /// </summary>
-    public static Border Pressable(Border card, Action onClick)
+    /// <param name="own">Controls inside the card with their own hover (e.g. a Read button): over one, the card isn't lit too.</param>
+    public static Border Pressable(Border card, Action onClick, params FrameworkElement[] own)
     {
         var rest = card.Background;
         var hover = Crew.App.Services.Theme.B(Crew.App.Services.Theme.Current.Card2);
         var pressed = Crew.App.Services.Theme.B(Crew.App.Services.Theme.Current.Border);
         var over = false;
         var down = false;
-        card.PointerEntered += (_, _) => { over = true; card.Background = down ? pressed : hover; };
-        card.PointerExited += (_, _) => { over = false; card.Background = rest; };
+        var inOwn = false;
+        foreach (var o in own)
+        {
+            o.PointerEntered += (_, _) => { inOwn = true; if (!down) card.Background = rest; };
+            o.PointerExited += (_, _) => { inOwn = false; if (over && !down) card.Background = hover; };
+        }
+        card.PointerEntered += (_, _) => { over = true; card.Background = down ? pressed : inOwn ? rest : hover; };
+        // Leaving a control inside the card also reaches here (the event bubbles): still over the card, stay lit.
+        card.PointerExited += (_, e) =>
+        {
+            var at = e.GetCurrentPoint(card).Position;
+            if (at.X > 0 && at.Y > 0 && at.X < card.ActualWidth && at.Y < card.ActualHeight)
+            {
+                if (!down) card.Background = inOwn ? rest : hover;
+                return;
+            }
+            over = false;
+            card.Background = rest;
+        };
         card.PointerCanceled += (_, _) => { down = false; card.Background = rest; };
         card.PointerCaptureLost += (_, _) => { down = false; card.Background = over ? hover : rest; };
         card.PointerPressed += (_, e) =>
@@ -712,6 +730,10 @@ internal static partial class WindowHelpers
         };
         return card;
     }
+
+    /// <summary>App.xaml's popup look (rounded corners, soft shadow): popups with their own presenter style base on it.</summary>
+    public static Style? FlyoutBase() =>
+        Application.Current.Resources.TryGetValue("CrewFlyoutPresenter", out var s) ? s as Style : null;
 
     public static Border Card(UIElement child) => new()
     {

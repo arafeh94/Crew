@@ -111,11 +111,32 @@ public static partial class ClaudeLauncher
     /// <param name="runner">What to type to start it, e.g. "claude-work" or "ori claude". Empty: the provider's command.</param>
     public static string? Open(string provider, string? runner, string folder, string sessionName, string guidance, string task, IEnumerable<string>? extraFolders = null, bool plan = true)
     {
-        if (!Directory.Exists(folder)) return $"The folder {folder} doesn't exist. Fix it in Settings → Projects.";
         if (Providers.All(p => p.Id != provider)) provider = DefaultCli;
+        return Start(provider, runner, folder, ProviderArgs(provider, sessionName, guidance, task, extraFolders, plan));
+    }
+
+    /// <summary>
+    /// Starts an agent in <paramref name="folder"/> with <paramref name="command"/> as its first message (a saved
+    /// project command): Claude Code named after the command, OpenCode with --prompt, Codex with it as the argument.
+    /// </summary>
+    public static string? RunCommand(string provider, string? runner, string folder, string title, string command)
+    {
+        if (Providers.All(p => p.Id != provider)) provider = DefaultCli;
+        List<string> args = provider switch
+        {
+            "opencode" => ["--prompt", command],
+            "codex" => [command],
+            _ => ["--name", title, "--", command],
+        };
+        return Start(provider, runner, folder, args);
+    }
+
+    private static string? Start(string provider, string? runner, string folder, List<string> providerArgs)
+    {
+        if (!Directory.Exists(folder)) return $"The folder {folder} doesn't exist. Fix it in Settings → Projects.";
         var words = SplitCommand(string.IsNullOrWhiteSpace(runner) ? provider : runner.Trim());
         if (words.Count == 0) words = [provider];
-        var args = words.Skip(1).Concat(ProviderArgs(provider, sessionName, guidance, task, extraFolders, plan)).ToList();
+        var args = words.Skip(1).Concat(providerArgs).ToList();
 
         if (Resolve(words[0]) is not var (program, before))
         {

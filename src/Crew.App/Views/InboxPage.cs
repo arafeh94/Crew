@@ -113,12 +113,22 @@ public sealed class InboxPage
             return;
         }
         var now = DateTimeOffset.UtcNow;
-        foreach (var day in items.GroupBy(t => t.At.ToLocalTime().Date))
+        void Head(string label)
         {
-            var label = day.Key == DateTime.Today ? "Today" : day.Key == DateTime.Today.AddDays(-1) ? "Yesterday" : day.Key.ToString("dddd d MMMM");
             var head = Text(label, "BodyStrongTextBlockStyle", "TextFillColorSecondaryBrush");
             head.Margin = new Thickness(2, _list.Children.Count == 0 ? 0 : 10, 0, 0);
             _list.Children.Add(head);
+        }
+        // Unread first (all of them, newest first), then what was read, by day.
+        var unread = all.Where(t => !t.Read).ToList();
+        if (unread.Count > 0)
+        {
+            Head(unread.Count == 1 ? "New" : $"New · {unread.Count}");
+            foreach (var t in unread) _list.Children.Add(Row(t, now));
+        }
+        foreach (var day in items.Where(t => t.Read).GroupBy(t => t.At.ToLocalTime().Date))
+        {
+            Head(day.Key == DateTime.Today ? "Today" : day.Key == DateTime.Today.AddDays(-1) ? "Yesterday" : day.Key.ToString("dddd d MMMM"));
             foreach (var t in day) _list.Children.Add(Row(t, now));
         }
         if (all.Count > items.Count)
@@ -190,13 +200,30 @@ public sealed class InboxPage
         text.Children.Add(meta);
 
         // "Read" clears the mark without opening anything; shown only while the notification is new.
-        var read = CrewButton("", "Read", text: true);
-        read.VerticalAlignment = VerticalAlignment.Center;
-        read.Visibility = isNew ? Visibility.Visible : Visibility.Collapsed;
-        // The card itself turns Card2 on hover, the text button's own hover colour: step the button one shade up
-        // so hovering it still shows.
-        SetResource(read.Resources, "ButtonBackgroundPointerOver", Theme.B(Theme.Current.Border));
-        SetResource(read.Resources, "ButtonBackgroundPressed", Theme.B(Theme.Current.Text3, 0x60));
+        // Not a Button: a button inside a clickable card lit up together with the card (two highlights). This one
+        // is drawn here, and while the mouse is over it only it is lit (Pressable's "own" keeps the card normal).
+        var read = new Border
+        {
+            Child = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                Children =
+                {
+                    new FontIcon { Glyph = "", FontSize = 13 },
+                    new TextBlock { Text = "READ", FontSize = 12.5, FontWeight = FontWeights.SemiBold, CharacterSpacing = 50 },
+                },
+            },
+            Padding = new Thickness(14, 6, 16, 6),
+            CornerRadius = new CornerRadius(4),
+            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = isNew ? Visibility.Visible : Visibility.Collapsed,
+        };
+        read.PointerEntered += (_, _) => read.Background = Theme.B(Theme.Current.Border);
+        read.PointerExited += (_, _) => read.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        read.PointerPressed += (_, e) => { e.Handled = true; read.Background = Theme.B(Theme.Current.Text3, 0x60); }; // not a card press
+        read.PointerReleased += (_, e) => { e.Handled = true; MarkRead(); };
 
         var grid = new Grid { ColumnSpacing = 12 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -210,23 +237,19 @@ public sealed class InboxPage
         var card = Card(grid);
         card.Padding = new Thickness(14, 12, 16, 12);
         // Opening a notification clears its mark; one about an issue also opens it in a Crew tab (not Jira).
-        var id = t.Id;
+        // Read: it moves down among the read ones, and the next new one slides into its place (under the mouse).
         void MarkRead()
         {
             if (!isNew) return;
-            _host.State.MarkToastRead(id);
+            _host.State.MarkToastRead(t.Id);
             isNew = false;
-            dot.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
-            title.FontWeight = FontWeights.Normal;
-            read.Visibility = Visibility.Collapsed;
-            _markAll.Visibility = _host.State.Toasts().Any(x => !x.Read) ? Visibility.Visible : Visibility.Collapsed;
+            Render();
         }
-        read.Click += (_, _) => MarkRead();
         Pressable(card, () =>
         {
             MarkRead();
             if (t.IssueKey is { } open) App.OpenIssue(open);
-        });
+        }, read);
         return card;
     }
 }

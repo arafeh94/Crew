@@ -41,6 +41,7 @@ public sealed class PeoplePicker : IPicker
         _flyout.Content = new StackPanel { Spacing = 6, Children = { _search, _list } };
         _flyout.FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
         {
+            BasedOn = WindowHelpers.FlyoutBase(),
             Setters = { new Setter(FrameworkElement.MinWidthProperty, 260), new Setter(Control.PaddingProperty, new Thickness(6)) },
         };
         _flyout.Opening += (_, _) =>

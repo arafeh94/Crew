@@ -136,6 +136,9 @@ public class CrewSettings
     /// </summary>
     public List<string> ProjectPaths { get; set; } = [];
 
+    /// <summary>Saved commands per project, run from the home page's Run button (Settings → Projects → Commands).</summary>
+    public List<ProjectCommand> ProjectCommands { get; set; } = [];
+
     /// <summary>The coding agent "Open with Claude" starts: claude, opencode or codex. It decides the arguments Crew passes.</summary>
     public string AgentProvider { get; set; } = "claude";
 
@@ -203,4 +206,16 @@ public class CrewSettings
     public int EffectivePollSeconds => Math.Max(30, PollSeconds);
 
     public string IssueUrl(string key) => $"{JiraBaseUrl.TrimEnd('/')}/browse/{key}";
+}
+
+/// <summary>
+/// A saved command for a project. <see cref="Program"/> is an agent (claude, opencode, codex: the command is its
+/// first message) or a shell (terminal, powershell: the command runs in the project folder).
+/// </summary>
+public class ProjectCommand
+{
+    public string Program { get; set; } = "terminal";
+    public string Project { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string Command { get; set; } = "";
 }

@@ -30,6 +30,7 @@ public sealed class GridPicker : IPicker
         _flyout.Content = _grid;
         _flyout.FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
         {
+            BasedOn = WindowHelpers.FlyoutBase(),
             Setters = { new Setter(Control.PaddingProperty, new Thickness(4)) },
         };
         _flyout.Opening += (_, _) => Fill();

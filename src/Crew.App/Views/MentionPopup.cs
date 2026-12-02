@@ -25,6 +25,7 @@ public static class MentionPopup
             Content = list,
             FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
             {
+                BasedOn = WindowHelpers.FlyoutBase(),
                 Setters = { new Setter(Control.PaddingProperty, new Thickness(4)), new Setter(FrameworkElement.MinWidthProperty, 0) },
             },
         };

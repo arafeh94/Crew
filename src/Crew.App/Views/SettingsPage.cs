@@ -57,6 +57,8 @@ public sealed class SettingsPage
     private readonly TextBox _baseBranches = new() { Header = "Base branches for new work branches (comma separated, in order)", PlaceholderText = "app, uat, dev" };
     private readonly ComboBox _agentProvider = new() { Header = "Agent", MinWidth = 220 };
     private readonly TextBox _agentRunner = new() { Header = "Runner (optional)", PlaceholderText = "claude", MinWidth = 260 };
+    private readonly StackPanel _commandRows = new() { Spacing = 8 };
+    private readonly List<(ComboBox Program, ComboBox Project, TextBox Title, TextBox Command, UIElement Row)> _commands = [];
     private readonly TextBox _projectPaths = new() { Header = "Project folders (one per line)", AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, MinHeight = 64, PlaceholderText = @"C:\code\my-app" };
 
     // General
@@ -161,6 +163,9 @@ public sealed class SettingsPage
             _projectPaths, Row(addProject, checkGit, _gitResult),
             _baseBranches,
             Row(_agentProvider, _agentRunner),
+            Text("Commands", "BodyStrongTextBlockStyle"),
+            Text("Saved commands per project, run from the Run button on the home page. With an agent, the command is its first message; with Terminal or PowerShell it runs in the project folder, in a window that stays open.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
+            _commandRows, AddCommandButton(),
             Text("\"Open with Claude\" starts the agent in a new terminal with the task. The agent decides which options Crew passes. The runner is what you type to start it, when that isn't just the agent's name: a program, a PowerShell profile command or a launcher (e.g. claude-work, ori claude).", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush")));
         panel.Children.Add(Section("General", _theme, _boardLayout, _widgetCorner, _widgetOpacity, _startup, _apiOn, _apiPort, _apiStatus,
             Text("The Crew links extension for Edge and Chrome opens Jira issue links in Crew and adds a Crew button to Jira's issue view. It needs the Local API.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
@@ -322,6 +327,9 @@ public sealed class SettingsPage
         _agentRunner.Text = _s.AgentRunner;
         _baseBranches.Text = string.Join(", ", _s.BaseBranches);
         _projectPaths.Text = string.Join("\r", _s.ProjectPaths);
+        foreach (var c in _s.ProjectCommands) AddCommandRow(c);
+        // New or removed folders show up in the commands' project lists.
+        _projectPaths.LostFocus += (_, _) => { foreach (var c in _commands) FillProjects(c.Project, c.Project.SelectedItem is ComboBoxItem { Tag: string sel } ? sel : null); };
         _apiOn.IsOn = _s.ApiEnabled;
         _apiPort.Value = _s.ApiPort;
         _apiStatus.Text = LocalApi.Status + " · see README → Local API";
@@ -617,6 +625,16 @@ public sealed class SettingsPage
         _s.ProjectPaths = ProjectLines();
         _s.AgentProvider = (_agentProvider.SelectedItem as ComboBoxItem)?.Tag as string ?? "claude";
         _s.AgentRunner = _agentRunner.Text.Trim();
+        _s.ProjectCommands = _commands
+            .Select(c => new ProjectCommand
+            {
+                Program = (c.Program.SelectedItem as ComboBoxItem)?.Tag as string ?? "terminal",
+                Project = (c.Project.SelectedItem as ComboBoxItem)?.Tag as string ?? "",
+                Title = c.Title.Text.Trim(),
+                Command = c.Command.Text.Trim(),
+            })
+            .Where(c => c.Command.Length > 0)
+            .ToList();
         var bases = SplitList(_baseBranches.Text);
         _s.BaseBranches = bases.Count > 0 ? bases : ["main"];
         _s.ApiEnabled = _apiOn.IsOn;
@@ -654,6 +672,79 @@ public sealed class SettingsPage
         _ = App.RefreshNowAsync();
         CloseRequested?.Invoke();
         if (!string.Equals(oldTheme, _s.Theme, StringComparison.OrdinalIgnoreCase)) App.RunOnUi(() => App.ApplyTheme(_s.Theme));
+    }
+
+    private Button AddCommandButton()
+    {
+        var add = CrewButton("", "Add command");
+        add.HorizontalAlignment = HorizontalAlignment.Left;
+        add.Click += (_, _) => AddCommandRow(null);
+        return add;
+    }
+
+    private void FillProjects(ComboBox box, string? selected)
+    {
+        box.Items.Clear();
+        foreach (var path in ProjectLines())
+        {
+            var name = Path.GetFileName(path.TrimEnd('\\', '/'));
+            var item = new ComboBoxItem { Content = name.Length > 0 ? name : path, Tag = path };
+            box.Items.Add(item);
+            if (string.Equals(path, selected, StringComparison.OrdinalIgnoreCase)) box.SelectedItem = item;
+        }
+        if (box.SelectedItem is null && box.Items.Count > 0) box.SelectedIndex = 0;
+    }
+
+    /// <summary>One command: program, project, title and the command, with a remove button.</summary>
+    private void AddCommandRow(ProjectCommand? c)
+    {
+        var program = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+        foreach (var (id, label) in CommandRunner.Programs)
+        {
+            var item = new ComboBoxItem { Content = label, Tag = id };
+            program.Items.Add(item);
+            if (id == (c?.Program ?? "terminal")) program.SelectedItem = item;
+        }
+        program.SelectedItem ??= program.Items[0];
+        var project = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+        FillProjects(project, c?.Project);
+        var title = new TextBox { PlaceholderText = "Run tests", Text = c?.Title ?? "" };
+        var command = new TextBox { PlaceholderText = "pytest -q", Text = c?.Command ?? "" };
+        var remove = IconButton("", "Remove command");
+        remove.VerticalAlignment = VerticalAlignment.Center;
+
+        // A table: the column names once above the rows, every row on the same columns.
+        if (_commandRows.Children.Count == 0)
+            _commandRows.Children.Add(CommandGrid(
+                Text("Program", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
+                Text("Project", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
+                Text("Title", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
+                Text("Command", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
+                new Border()));
+        var row = CommandGrid(program, project, title, command, remove);
+        var entry = (program, project, title, command, (UIElement)row);
+        _commands.Add(entry);
+        _commandRows.Children.Add(row);
+        remove.Click += (_, _) =>
+        {
+            _commands.Remove(entry);
+            _commandRows.Children.Remove(row);
+            if (_commands.Count == 0) _commandRows.Children.Clear(); // no rows: no header either
+        };
+    }
+
+    private static Grid CommandGrid(params FrameworkElement[] cells)
+    {
+        var row = new Grid { ColumnSpacing = 12 };
+        foreach (var w in new[] { new GridLength(170), new GridLength(170), new GridLength(200), new GridLength(1, GridUnitType.Star), new GridLength(40) })
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
+        for (var i = 0; i < cells.Length; i++)
+        {
+            cells[i].VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(cells[i], i);
+            row.Children.Add(cells[i]);
+        }
+        return row;
     }
 
     private List<string> ProjectLines() =>

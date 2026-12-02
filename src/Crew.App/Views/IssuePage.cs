@@ -311,12 +311,13 @@ public sealed class IssuePage
     private IssueBranch? Branch() => _host.Settings.IssueBranches.TryGetValue(_key, out var b) ? b : null;
 
     /// <summary>The flyout of the two-panel git pickers (create branch, merge).</summary>
-    private static Flyout PickerFlyout(Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode placement) => new()
+    internal static Flyout PickerFlyout(Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode placement) => new()
     {
         Placement = placement,
         // The default presenter caps the width (~456) and scrolls sideways: let the panel set its own width.
         FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
         {
+            BasedOn = WindowHelpers.FlyoutBase(),
             Setters =
             {
                 new Setter(FrameworkElement.MaxWidthProperty, 640),
@@ -327,14 +328,22 @@ public sealed class IssuePage
         },
     };
 
-    private static ListViewItem PickerItem(string text, string tag, string? note = null)
+    internal static ListViewItem PickerItem(string text, string tag, string? note = null)
     {
         var row = new StackPanel { Spacing = 1, Children = { new TextBlock { Text = text, TextTrimming = TextTrimming.CharacterEllipsis } } };
-        if (note is not null) row.Children.Add(Text(note, "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"));
+        if (note is not null)
+        {
+            // One line: a long note (a command, a commit) is cut with "…" instead of growing the row.
+            var n = Text(note, "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
+            n.TextWrapping = TextWrapping.NoWrap;
+            n.TextTrimming = TextTrimming.CharacterEllipsis;
+            n.MaxLines = 1;
+            row.Children.Add(n);
+        }
         return new ListViewItem { Content = row, Tag = tag, Padding = new Thickness(12, 6, 12, 6), MinHeight = 0 };
     }
 
-    private static Grid PickerPanel(string title, UIElement list, int column)
+    internal static Grid PickerPanel(string title, UIElement list, int column)
     {
         var g = new Grid { RowSpacing = 6 };
         g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -355,7 +364,7 @@ public sealed class IssuePage
         return g;
     }
 
-    private static Grid TwoPanels(UIElement left, UIElement right)
+    internal static Grid TwoPanels(UIElement left, UIElement right)
     {
         var panels = new Grid { ColumnSpacing = 12 };
         panels.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -365,7 +374,7 @@ public sealed class IssuePage
         return panels;
     }
 
-    private static Grid PickerFooter(UIElement status, FrameworkElement ok)
+    internal static Grid PickerFooter(UIElement status, FrameworkElement ok)
     {
         var footer = new Grid { ColumnSpacing = 12 };
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });

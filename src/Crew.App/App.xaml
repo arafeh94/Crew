@@ -9,6 +9,17 @@
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
             <!-- Crew's colours are set from code at startup: Services/Theme.cs (Settings > General > Theme). -->
+            <!-- Every popup, menu and dialog: rounder corners and a soft shadow. Code-made popups base on these. -->
+            <CornerRadius x:Key="OverlayCornerRadius">10</CornerRadius>
+            <Style x:Key="CrewFlyoutPresenter" TargetType="FlyoutPresenter">
+                <Setter Property="CornerRadius" Value="10" />
+                <Setter Property="IsDefaultShadowEnabled" Value="True" />
+            </Style>
+            <Style TargetType="FlyoutPresenter" BasedOn="{StaticResource CrewFlyoutPresenter}" />
+            <Style TargetType="MenuFlyoutPresenter">
+                <Setter Property="CornerRadius" Value="10" />
+                <Setter Property="IsDefaultShadowEnabled" Value="True" />
+            </Style>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

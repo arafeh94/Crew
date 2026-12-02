@@ -239,6 +239,136 @@ public sealed class MainWindow : Window
         _inboxBadge.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    /// <summary>
+    /// The Run popup: projects on the left, that project's saved commands on the right (Settings → Projects →
+    /// Commands), and Run. An agent command opens the agent with it; a shell command runs in the project folder.
+    /// </summary>
+    private void OpenRunCommand(Button anchor)
+    {
+        var s = _host.Settings;
+        var commands = s.ProjectCommands.Where(c => !string.IsNullOrWhiteSpace(c.Command)).ToList();
+        var flyout = IssuePage.PickerFlyout(Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight);
+        if (commands.Count == 0)
+        {
+            var go = CrewButton("", "Settings");
+            go.Click += (_, _) => { flyout.Hide(); OpenSettingsTab(); };
+            flyout.Content = new StackPanel
+            {
+                Spacing = 12,
+                MaxWidth = 360,
+                Children = { Text("No commands yet. Add them in Settings → Projects → Commands.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"), go },
+            };
+            flyout.ShowAt(anchor);
+            return;
+        }
+        static string Folder(string p) => System.IO.Path.GetFileName(p.TrimEnd('\\', '/')) is { Length: > 0 } n ? n : p;
+        var projects = commands.Select(c => c.Project).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var projectList = new ListView { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 320 };
+        foreach (var p in projects)
+        {
+            var n = commands.Count(c => string.Equals(c.Project, p, StringComparison.OrdinalIgnoreCase));
+            projectList.Items.Add(IssuePage.PickerItem(Folder(p), p, n == 1 ? "1 command" : $"{n} commands"));
+        }
+        var commandList = new ListView { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 320 };
+        var status = Text("", "CaptionTextBlockStyle", "SystemFillColorCriticalBrush");
+        status.TextWrapping = TextWrapping.Wrap;
+        var runButton = CrewButton("", "Run", primary: true);
+
+        List<ProjectCommand> shown = [];
+        void FillCommands()
+        {
+            commandList.Items.Clear();
+            var project = (projectList.SelectedItem as ListViewItem)?.Tag as string;
+            shown = commands.Where(c => string.Equals(c.Project, project, StringComparison.OrdinalIgnoreCase)).ToList();
+            for (var i = 0; i < shown.Count; i++)
+            {
+                var c = shown[i];
+                commandList.Items.Add(IssuePage.PickerItem(string.IsNullOrWhiteSpace(c.Title) ? c.Command : c.Title, i.ToString(), CommandRunner.Label(c.Program) + " · " + c.Command));
+            }
+            if (commandList.Items.Count > 0) commandList.SelectedIndex = 0;
+        }
+        void Update() => runButton.IsEnabled = commandList.SelectedItem is not null;
+        projectList.SelectionChanged += (_, _) => { FillCommands(); Update(); };
+        commandList.SelectionChanged += (_, _) => Update();
+        StackPanel main = null!; // the two panels, set below; the inputs step swaps it out and back
+        void RunSelected()
+        {
+            if ((commandList.SelectedItem as ListViewItem)?.Tag is not string tag) return;
+            var c = shown[int.Parse(tag)];
+            var inputs = CommandInputs.Parse(c.Command);
+            if (inputs.Count == 0) { status.Text = CommandRunner.Run(c, s) ?? ""; if (status.Text.Length == 0) flyout.Hide(); return; }
+            AskInputs(c, inputs);
+        }
+
+        // The command has "{…}" inputs: ask for them in the same popup, then run it with them filled in.
+        void AskInputs(ProjectCommand c, IReadOnlyList<CommandInputs.Input> inputs)
+        {
+            var fields = new StackPanel { Spacing = 12 };
+            var values = new List<(CommandInputs.Input Input, Func<string> Value)>();
+            foreach (var input in inputs)
+            {
+                if (input.Kind == CommandInputs.Kind.Branch)
+                {
+                    // The base branches from Settings, in the shared tile picker.
+                    var pick = new GridPicker { Placeholder = "Pick a branch" };
+                    pick.Set(s.BaseBranches.Select(b => (b, b, "")).ToList(), "");
+                    fields.Children.Add(new StackPanel { Spacing = 6, Children = { Text(input.Label, "BodyTextBlockStyle", "TextFillColorSecondaryBrush"), pick.Root } });
+                    values.Add((input, () => pick.Selected));
+                }
+                else
+                {
+                    var box = new TextBox { Header = input.Label, PlaceholderText = input.Label };
+                    fields.Children.Add(box);
+                    values.Add((input, () => box.Text.Trim()));
+                }
+            }
+            var error = Text("", "CaptionTextBlockStyle", "SystemFillColorCriticalBrush");
+            error.TextWrapping = TextWrapping.Wrap;
+            var back = CrewButton("", "Back", text: true);
+            back.Click += (_, _) => flyout.Content = main;
+            var go = CrewButton("", "Run", primary: true);
+            void Go()
+            {
+                var missing = values.FirstOrDefault(v => v.Value().Length == 0);
+                if (missing.Input is not null) { error.Text = $"Fill in {missing.Input.Label}."; return; }
+                var filled = CommandInputs.Fill(c.Command, values.ToDictionary(v => v.Input.Token, v => v.Value()));
+                var result = CommandRunner.Run(new ProjectCommand { Program = c.Program, Project = c.Project, Title = c.Title, Command = filled }, s);
+                if (result is null) flyout.Hide();
+                else error.Text = result;
+            }
+            go.Click += (_, _) => Go();
+            foreach (var box in fields.Children.OfType<TextBox>())
+                box.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) { e.Handled = true; Go(); } };
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { back, go } };
+            flyout.Content = new StackPanel
+            {
+                Spacing = 12,
+                Width = 560,
+                Children =
+                {
+                    Text(string.IsNullOrWhiteSpace(c.Title) ? "Run" : c.Title, "SubtitleTextBlockStyle"),
+                    Text(CommandRunner.Label(c.Program) + " · " + c.Command, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
+                    fields,
+                    IssuePage.PickerFooter(error, buttons),
+                },
+            };
+            fields.Children.OfType<TextBox>().FirstOrDefault()?.Focus(FocusState.Programmatic);
+        }
+        runButton.Click += (_, _) => RunSelected();
+        commandList.DoubleTapped += (_, _) => RunSelected(); // a double-click runs it too
+        projectList.SelectedIndex = 0;
+
+        var panels = IssuePage.TwoPanels(IssuePage.PickerPanel("Project", projectList, 0), IssuePage.PickerPanel("Command", commandList, 1));
+        main = new StackPanel
+        {
+            Spacing = 12,
+            Width = 560,
+            Children = { Text("Run a command", "SubtitleTextBlockStyle"), panels, IssuePage.PickerFooter(status, runButton) },
+        };
+        flyout.Content = main;
+        flyout.ShowAt(anchor);
+    }
+
     private TabViewItem? _discordTab;
     private DiscordPage? _discord;
 
@@ -705,6 +835,8 @@ public sealed class MainWindow : Window
         var settings = IconButton("\uE713", "Settings");
         var bell = IconButton("\uEA8F", "Inbox");
         var modelIssues = IconButton("\uE7BA", "AI model problems");
+        var run = IconButton("\uE756", "Run a project command");
+        run.Click += (_, _) => OpenRunCommand(run);
         var discord = IconButton("\uE7F6", "Join Discord meet");
         discord.Click += (_, _) =>
         {
@@ -771,7 +903,7 @@ public sealed class MainWindow : Window
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var title = Text("Crew", "TitleTextBlockStyle");
         var statusBox = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { _status } };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { discord, reports, modelHolder, bellHolder, _refresh, settings } };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { run, discord, reports, modelHolder, bellHolder, _refresh, settings } };
         Grid.SetColumn(statusBox, 1);
         Grid.SetColumn(buttons, 2);
         header.Children.Add(title);

@@ -1,0 +1,46 @@
+using System.Diagnostics;
+using System.IO;
+using Crew.Core.Settings;
+
+namespace Crew.App.Services;
+
+/// <summary>
+/// Runs a saved project command (Settings → Projects → Commands): through an agent, or in a terminal window that
+/// opens in the project folder and stays open so the output can be read.
+/// </summary>
+public static class CommandRunner
+{
+    /// <summary>The programs a command can run with: the agents, then the shells. The id is what Settings saves.</summary>
+    public static IReadOnlyList<(string Id, string Label)> Programs =>
+        [.. ClaudeLauncher.Providers, ("terminal", "Terminal (cmd)"), ("powershell", "PowerShell")];
+
+    public static string Label(string program) => Programs.FirstOrDefault(p => p.Id == program).Label ?? program;
+
+    public static bool IsAgent(string program) => ClaudeLauncher.Providers.Any(p => p.Id == program);
+
+    /// <summary>Runs it. Returns an error, or null.</summary>
+    public static string? Run(ProjectCommand c, CrewSettings s)
+    {
+        if (string.IsNullOrWhiteSpace(c.Command)) return "The command is empty. Fill it in Settings → Projects → Commands.";
+        if (!Directory.Exists(c.Project)) return $"The folder {c.Project} doesn't exist. Fix it in Settings → Projects.";
+        var title = string.IsNullOrWhiteSpace(c.Title) ? c.Command : c.Title;
+        if (IsAgent(c.Program))
+            // The runner set for the default agent applies when the command uses that same agent.
+            return ClaudeLauncher.RunCommand(c.Program, c.Program == s.AgentProvider ? s.AgentRunner : null, c.Project, title, c.Command);
+        try
+        {
+            var start = c.Program == "powershell"
+                ? new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"))
+                : new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"));
+            start.WorkingDirectory = c.Project;
+            start.UseShellExecute = false; // a console program started from a window app gets its own window
+            start.CreateNoWindow = false;
+            if (c.Program == "powershell")
+                foreach (var a in new[] { "-NoExit", "-NoLogo", "-Command", c.Command }) start.ArgumentList.Add(a);
+            else start.Arguments = "/k " + c.Command; // cmd reads the rest of the line as the command
+            Process.Start(start);
+            return null;
+        }
+        catch (Exception ex) { return $"Couldn't run {title}: {ex.Message}"; }
+    }
+}

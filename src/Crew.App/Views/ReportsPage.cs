@@ -289,6 +289,7 @@ public sealed class ReportsPage
             Content = new ScrollViewer { MaxHeight = 480, Content = list, Padding = new Thickness(0, 0, 12, 0) },
             FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
             {
+                BasedOn = WindowHelpers.FlyoutBase(),
                 Setters = { new Setter(FrameworkElement.MaxWidthProperty, 560), new Setter(Control.PaddingProperty, new Thickness(16, 14, 8, 14)) },
             },
         };
