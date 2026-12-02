@@ -127,8 +127,43 @@ public sealed class MainWindow : Window
         _tabs.TabStripFooter = drag;
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(drag);
-        // Solid page colour behind the tab content, so short pages don't show the window backdrop below them.
-        return new Grid { Background = Brush("CrewPageBackground"), Children = { _tabs } };
+        // TabView rebuilds a tab's whole page each time it is selected (slow for the board and Settings). So the
+        // pages live in one grid below the strip, built once, and switching tabs only shows one and hides the rest.
+        _tabs.VerticalAlignment = VerticalAlignment.Top;
+        _tabs.TabItemsChanged += (_, _) => SyncPages();
+        _tabs.SelectionChanged += (_, _) => SyncPages();
+        SyncPages();
+        var root = new Grid { Background = Brush("CrewPageBackground") }; // short pages don't show the backdrop
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        Grid.SetRow(_pages, 1);
+        root.Children.Add(_tabs);
+        root.Children.Add(_pages);
+        return root;
+    }
+
+    private readonly Grid _pages = new();
+    private readonly Dictionary<TabViewItem, UIElement> _tabPages = [];
+
+    /// <summary>Moves new tabs' pages into <see cref="_pages"/>, drops closed ones, and shows the selected tab's page.</summary>
+    private void SyncPages()
+    {
+        var open = _tabs.TabItems.OfType<TabViewItem>().ToList();
+        foreach (var item in open)
+            if (item.Content is UIElement page)
+            {
+                item.Content = null;
+                if (_tabPages.Remove(item, out var old)) _pages.Children.Remove(old);
+                _tabPages[item] = page;
+                _pages.Children.Add(page);
+            }
+        foreach (var gone in _tabPages.Keys.Where(k => !open.Contains(k)).ToList())
+        {
+            _pages.Children.Remove(_tabPages[gone]);
+            _tabPages.Remove(gone);
+        }
+        foreach (var (item, page) in _tabPages)
+            page.Visibility = ReferenceEquals(item, _tabs.SelectedItem) ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private readonly Button _widgetButton = CaptionButton(EnterCompactIcon, "Widget mode (keep on top)");
