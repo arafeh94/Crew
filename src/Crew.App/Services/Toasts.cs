@@ -26,9 +26,26 @@ public static class Toasts
         try { AppNotificationManager.Default.Unregister(); } catch (Exception) { /* shutting down */ }
     }
 
+    /// <summary>Raised after a notification is kept for the Inbox (the bell's badge and the Inbox tab refresh).</summary>
+    public static event Action? Kept;
+
+    /// <summary>Keeps a notification for the Inbox. A batch ("12 changes") keeps each change on its own.</summary>
+    public static void Keep(string title, string body, string? issueKey)
+    {
+        try { AppHost.Instance.State.AddToast(title, body, issueKey, DateTimeOffset.UtcNow); Kept?.Invoke(); }
+        catch (Exception ex) { Log.Write("inbox: " + ex.Message); }
+    }
+
+    public static void Keep(CrewEvent e)
+    {
+        var (title, body) = EventText.For(e);
+        Keep(title, body, e.IssueKey);
+    }
+
     public static void Show(CrewEvent e, CrewSettings s)
     {
         var (title, body) = EventText.For(e);
+        Keep(title, body, e.IssueKey);
         Send(new AppNotificationBuilder()
             .AddArgument(IssueArg, e.IssueKey)
             .AddText(title)
@@ -41,11 +58,14 @@ public static class Toasts
         Send(new AppNotificationBuilder().AddArgument(ActionArg, MainAction).AddText(title).AddText(body));
     }
 
-    public static void ShowText(string title, string body, bool opensSettings = false) =>
+    public static void ShowText(string title, string body, bool opensSettings = false)
+    {
+        Keep(title, body, null);
         Send(new AppNotificationBuilder()
             .AddArgument(ActionArg, opensSettings ? SettingsAction : MainAction)
             .AddText(title)
             .AddText(body));
+    }
 
     /// <summary>Routes a toast click (live, or the one that launched the app).</summary>
     public static void Handle(IDictionary<string, string> args)

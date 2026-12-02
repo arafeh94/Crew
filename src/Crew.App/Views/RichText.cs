@@ -12,6 +12,27 @@ namespace Crew.App.Views;
 /// <summary>Jira text (Crew's Markup) as WinUI blocks, shared by the issue page, side panel and report overviews.</summary>
 public static class RichText
 {
+    private static (string Names, System.Text.RegularExpressions.Regex? Rx) _mentions = ("", null);
+
+    /// <summary>
+    /// "@" + a team member's (or your) Jira name: how Jira mentions read in comment text. Longest names first, so
+    /// "@Ahmad Hammoud" isn't cut to "@Ahmad". Rebuilt only when the team changes. Null with no team.
+    /// </summary>
+    private static System.Text.RegularExpressions.Regex? MentionPattern()
+    {
+        var s = AppHost.Instance.Settings;
+        var names = s.Team.Select(m => m.DisplayName).Append(s.MyDisplayName)
+            .OfType<string>().Where(n => n.Trim().Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(n => n.Length).ToList();
+        var key = string.Join("\n", names);
+        if (key == _mentions.Names) return _mentions.Rx;
+        var rx = names.Count == 0 ? null : new System.Text.RegularExpressions.Regex(
+            @"(?<![\w@])@(?:" + string.Join("|", names.Select(System.Text.RegularExpressions.Regex.Escape)) + @")(?![\w.])",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        _mentions = (key, rx);
+        return rx;
+    }
+
     /// <summary>
     /// Comment or description text (Crew's Markup, read from Jira's formatting) as WinUI blocks: paragraphs,
     /// bullet/numbered lists, **bold**, `inline code` in a monospace font, and code blocks in a shaded box.
@@ -71,8 +92,22 @@ public static class RichText
             if (last < s.Length) AddPlain(into, s[last..], bold);
         }
 
-        // Text with web addresses (e.g. a Discord invite) as clickable links.
+        // Tagged people ("@Ahmad Hammoud", "@mohamad.hammoud") stand out in the accent colour.
         void AddPlain(InlineCollection into, string s, bool bold)
+        {
+            var last = 0;
+            if (MentionPattern() is { } rx)
+                foreach (System.Text.RegularExpressions.Match m in rx.Matches(s))
+                {
+                    if (m.Index > last) AddLinks(into, s[last..m.Index], bold);
+                    into.Add(new Run { Text = m.Value, FontWeight = FontWeights.SemiBold, Foreground = Brush("AccentTextFillColorPrimaryBrush") });
+                    last = m.Index + m.Length;
+                }
+            if (last < s.Length) AddLinks(into, s[last..], bold);
+        }
+
+        // Text with web addresses (e.g. a Discord invite) as clickable links.
+        void AddLinks(InlineCollection into, string s, bool bold)
         {
             var weight = bold ? FontWeights.SemiBold : FontWeights.Normal;
             var last = 0;

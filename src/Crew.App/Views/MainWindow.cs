@@ -218,6 +218,69 @@ public sealed class MainWindow : Window
     }
 
     private TabViewItem? _reportsTab;
+    private TabViewItem? _inboxTab;
+    private InboxPage? _inbox;
+    private readonly InfoBadge _inboxBadge = new()
+    {
+        HorizontalAlignment = HorizontalAlignment.Right,
+        VerticalAlignment = VerticalAlignment.Top,
+        Margin = new Thickness(0, 2, 2, 0),
+        IsHitTestVisible = false,
+        Background = Theme.B(Theme.Current.Accent),
+    };
+
+    /// <summary>The bell's badge: notifications that arrived since the Inbox was last open (kept at 0 while it's showing).</summary>
+    private void UpdateInboxBadge()
+    {
+        if (_inboxTab is not null && ReferenceEquals(_tabs.SelectedItem, _inboxTab)) _inbox?.MarkSeen();
+        var seen = _host.State.InboxSeen();
+        var n = _host.State.Toasts(100).Count(t => t.Id > seen);
+        _inboxBadge.Value = n;
+        _inboxBadge.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private TabViewItem? _discordTab;
+    private DiscordPage? _discord;
+
+    /// <summary>
+    /// Opens Discord in a Crew tab at the channel (signed in once, then kept), or switches to it. Hidden tabs stay
+    /// alive, so a voice call continues while you work in other tabs.
+    /// </summary>
+    public void OpenDiscordTab(Uri channel)
+    {
+        if (_discordTab is null || !_tabs.TabItems.Contains(_discordTab))
+        {
+            _discord = new DiscordPage(channel);
+            _discordTab = new TabViewItem
+            {
+                Header = TabTitle("Discord"),
+                IconSource = new FontIconSource { Glyph = "" },
+                Content = Page(_discord.Root),
+            };
+            _tabs.TabItems.Add(_discordTab);
+        }
+        _tabs.SelectedItem = _discordTab;
+    }
+
+    /// <summary>Opens the Inbox tab (the Windows notifications Crew showed) or switches to it.</summary>
+    public void OpenInboxTab()
+    {
+        if (_inboxTab is null || !_tabs.TabItems.Contains(_inboxTab))
+        {
+            _inbox = new InboxPage();
+            _inboxTab = new TabViewItem
+            {
+                Header = TabTitle("Inbox"),
+                IconSource = new FontIconSource { Glyph = "" },
+                Content = Opening(Page(_inbox.Root)),
+            };
+            _tabs.TabItems.Add(_inboxTab);
+        }
+        else _inbox?.Reopened();
+        _tabs.SelectedItem = _inboxTab;
+        _inbox?.MarkSeen();
+        UpdateInboxBadge();
+    }
 
     /// <summary>Opens the Reports tab (monthly performance) or switches to it.</summary>
     public void OpenReportsTab()
@@ -242,7 +305,7 @@ public sealed class MainWindow : Window
         {
             _notificationsTab = new TabViewItem
             {
-                Header = TabTitle("Notifications"),
+                Header = TabTitle("AI model problems"),
                 IconSource = new SymbolIconSource { Symbol = Symbol.Important },
                 Content = Page(new NotificationsPage().Root),
             };
@@ -636,14 +699,16 @@ public sealed class MainWindow : Window
     private UIElement Layout()
     {
         var settings = IconButton("\uE713", "Settings");
-        var bell = IconButton("\uEA8F", "Notifications");
+        var bell = IconButton("\uEA8F", "Inbox");
+        var modelIssues = IconButton("\uE7BA", "AI model problems");
         var discord = IconButton("\uE7F6", "Join Discord meet");
-        discord.Click += async (_, _) =>
+        discord.Click += (_, _) =>
         {
             if (Uri.TryCreate(_host.Settings.DiscordChannels.FirstOrDefault()?.Url, UriKind.Absolute, out var url))
-                await OpenLinkAsync(url);
+                OpenDiscordTab(url);
         };
-        bell.Click += (_, _) => OpenNotificationsTab();
+        bell.Click += (_, _) => OpenInboxTab();
+        modelIssues.Click += (_, _) => OpenNotificationsTab();
         var reports = IconButton("\uE9D2", "Reports");
         reports.Click += (_, _) => OpenReportsTab();
         // Reports exist only once the lead has written the report prompt (Settings \u2192 AI analysis); none by default.
@@ -655,9 +720,17 @@ public sealed class MainWindow : Window
         }
         ShowReports();
         _host.SettingsReloaded += () => App.RunOnUi(ShowReports);
-        var bellHolder = new Grid { Children = { bell, _badge } };
+        var modelHolder = new Grid { Children = { modelIssues, _badge } };
+        var bellHolder = new Grid { Children = { bell, _inboxBadge } };
         _host.NotificationsChanged += () => App.RunOnUi(UpdateBadge);
         UpdateBadge();
+        // Model problems: the warning only shows while there are some.
+        void ShowModelIssues() => modelHolder.Visibility = _host.Notifications().Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _host.NotificationsChanged += () => App.RunOnUi(ShowModelIssues);
+        ShowModelIssues();
+        Services.Toasts.Kept += () => App.RunOnUi(UpdateInboxBadge);
+        try { InboxPage.Backfill(_host); } catch (Exception ex) { Log.Write("inbox backfill: " + ex.Message); }
+        UpdateInboxBadge();
         settings.Click += (_, _) => App.ShowSettings();
         _members.SizeChanged += (_, _) => LayoutGrid(force: false);
         _view.Changed += SetView;
@@ -688,7 +761,7 @@ public sealed class MainWindow : Window
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var title = Text("Crew", "TitleTextBlockStyle");
         var statusBox = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { _status } };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { discord, reports, bellHolder, _refresh, settings } };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { discord, reports, modelHolder, bellHolder, _refresh, settings } };
         Grid.SetColumn(statusBox, 1);
         Grid.SetColumn(buttons, 2);
         header.Children.Add(title);

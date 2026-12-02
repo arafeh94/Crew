@@ -57,7 +57,11 @@ public sealed class PollLoop
             return;
         }
         _authToastShown = false;
-        if (r.Batch) Toasts.ShowBatch(r.ToToast.Count);
+        if (r.Batch)
+        {
+            foreach (var e in r.ToToast) Toasts.Keep(e); // one Windows toast, but each change in the Inbox
+            Toasts.ShowBatch(r.ToToast.Count);
+        }
         else foreach (var e in r.ToToast) Toasts.Show(e, _host.Settings);
     }
 

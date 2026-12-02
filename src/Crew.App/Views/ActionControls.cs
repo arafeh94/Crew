@@ -230,13 +230,28 @@ public static class ActionControls
                     catch (Exception ex) { ShowError("Couldn't attach: " + ex.Message); }
                 };
 
+                // The box empties the moment the comment is sent (not when the issue reloads, ~2 s later);
+                // if Jira refuses it, the text and files come back so nothing is lost.
                 Post = () => Run(async () =>
                 {
-                    var posted = await host.PostCommentAsync(issueKey, text.Text, CancellationToken.None, images.ToList());
-                    var n = images.Count;
+                    var sent = text.Text;
+                    var files = images.ToList();
+                    text.Text = "";
                     images.Clear();
                     RenderImages();
-                    return n == 0 ? $"Comment posted on {posted.IssueKey}." : $"Comment with {n} file{(n == 1 ? "" : "s")} posted on {posted.IssueKey}.";
+                    try
+                    {
+                        var posted = await host.PostCommentAsync(issueKey, sent, CancellationToken.None, files);
+                        var n = files.Count;
+                        return n == 0 ? $"Comment posted on {posted.IssueKey}." : $"Comment with {n} file{(n == 1 ? "" : "s")} posted on {posted.IssueKey}.";
+                    }
+                    catch
+                    {
+                        if (text.Text.Length == 0) text.Text = sent;
+                        images.InsertRange(0, files);
+                        RenderImages();
+                        throw;
+                    }
                 });
                 button.Click += async (_, _) => await Post();
                 body.Children.Add(text);

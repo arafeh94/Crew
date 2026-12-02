@@ -34,7 +34,37 @@ public sealed class StateStore : IDisposable
             CREATE TABLE IF NOT EXISTS model_health(model TEXT PRIMARY KEY, state TEXT NOT NULL, until TEXT, reason TEXT NOT NULL, at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL,
                 model TEXT, at TEXT NOT NULL, dismissed INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS toasts(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL,
+                issue_key TEXT, at TEXT NOT NULL);
             """);
+    }
+
+    public record SentToast(long Id, string Title, string Body, string? IssueKey, DateTimeOffset At);
+
+    /// <summary>Keeps a Windows notification Crew showed, for the Inbox (the last 30 days are kept).</summary>
+    public void AddToast(string title, string body, string? issueKey, DateTimeOffset at)
+    {
+        lock (_lock)
+        {
+            using var cmd = Cmd("INSERT INTO toasts(title, body, issue_key, at) VALUES ($t, $b, $k, $at)",
+                ("$t", title), ("$b", body), ("$k", string.IsNullOrWhiteSpace(issueKey) ? DBNull.Value : issueKey), ("$at", Time(at)));
+            cmd.ExecuteNonQuery();
+            using var prune = Cmd("DELETE FROM toasts WHERE at < $cut", ("$cut", Time(at.AddDays(-30))));
+            prune.ExecuteNonQuery();
+        }
+    }
+
+    /// <summary>The notifications Crew showed, newest first.</summary>
+    public IReadOnlyList<SentToast> Toasts(int limit = 300)
+    {
+        lock (_lock)
+        {
+            using var cmd = Cmd("SELECT id, title, body, issue_key, at FROM toasts ORDER BY id DESC LIMIT $n", ("$n", limit));
+            using var r = cmd.ExecuteReader();
+            var list = new List<SentToast>();
+            while (r.Read()) list.Add(new SentToast(r.GetInt64(0), r.GetString(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3), ParseTime(r.GetString(4))));
+            return list;
+        }
     }
 
     /// <summary>
@@ -207,6 +237,10 @@ public sealed class StateStore : IDisposable
     }
 
     public static StateStore OpenFile(string path) => new($"Data Source={path}");
+
+    /// <summary>The newest Inbox notification the lead has seen (the bell's badge counts newer ones).</summary>
+    public long InboxSeen() => GetKv("inboxSeen") is { } v && long.TryParse(v, out var id) ? id : 0;
+    public void SetInboxSeen(long id) => SetKv("inboxSeen", id.ToString(CultureInfo.InvariantCulture));
 
     public DateTimeOffset? GetCursor() => GetKv("cursor") is { } v ? ParseTime(v) : null;
     public void SetCursor(DateTimeOffset at) => SetKv("cursor", Time(at));

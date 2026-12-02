@@ -901,65 +901,7 @@ public sealed class IssuePage
         _manual.Children.Add(Text("Post comment", "BodyStrongTextBlockStyle"));
         _manual.Children.Add(ActionControls.Build(new ActionSpec(SupportedActions.Comment, "Post comment", null, "", null, null), _key, null, Done, null, primary: false, bare: true));
 
-        if (ctx.Transitions.Count > 0)
-        {
-            var move = new GridPicker(minWidth: 240) { Placeholder = $"Move from {i.Status} to…" };
-            // Tiles name the status the move leads to (like the board's ">>"); the move's own name only when two lead to the same status.
-            bool Shared(Crew.Core.Jira.Transition t) => ctx.Transitions.Count(x => x.ToStatus.Equals(t.ToStatus, StringComparison.OrdinalIgnoreCase)) > 1;
-            move.Set(ctx.Transitions.Select(t => (t.Name, Shared(t) ? t.Name : t.ToStatus, Glyphs.Status(t.ToStatus, t.ToCategory))).ToList(), "");
-            _manual.Children.Add(Text("Status", "BodyStrongTextBlockStyle"));
-            _manual.Children.Add(PickAndRun(move, "", "Move", async name =>
-            {
-                var t = await _host.TransitionAsync(_key, name, CancellationToken.None, ctx.Transitions);
-                return $"{_key} moved to {t.ToStatus}.";
-            }));
-        }
-
-        var assign = new PeoplePicker(240, pickGroups: false) { Placeholder = i.Assignee is null ? "Unassigned · assign to…" : $"{i.Assignee.DisplayName} · reassign to…" };
-        assign.Set([], _host.Settings.Team.Where(m => m.AccountId != i.Assignee?.AccountId).ToList(), "");
-        _manual.Children.Add(Text("Assignee", "BodyStrongTextBlockStyle"));
-        _manual.Children.Add(PickAndRun(assign, "", "Assign", async id =>
-        {
-            var member = _host.Settings.Team.First(m => m.AccountId == id);
-            await _host.AssignAsync(_key, member, CancellationToken.None);
-            return $"{_key} assigned to {member.DisplayName}.";
-        }));
-        if (i.Assignee is not null)
-            _manual.Children.Add(ActionControls.Build(new ActionSpec(SupportedActions.Unassign, $"Unassign {i.Assignee.DisplayName}", null, null, null, null), _key, null, Done, null, primary: false));
-    }
-
-    /// <summary>
-    /// A picker and a button that is always clickable: with nothing picked it opens the picker,
-    /// otherwise it runs the action for the picked value. Errors show under the row.
-    /// </summary>
-    private UIElement PickAndRun(IPicker pick, string glyph, string label, Func<string, Task<string>> run)
-    {
-        var button = CrewButton(glyph, label, primary: true);
-        var error = Text("", "CaptionTextBlockStyle", "SystemFillColorCriticalBrush");
-        error.Visibility = Visibility.Collapsed;
-        button.Click += async (_, _) =>
-        {
-            if (pick.Selected is not { Length: > 0 } value)
-            {
-                pick.Open();
-                return;
-            }
-            button.IsEnabled = false;
-            var content = button.Content;
-            button.Content = Bone(40, 10, 5); // skeleton while it runs
-            error.Visibility = Visibility.Collapsed;
-            try { Done(await run(value)); }
-            catch (Crew.Core.Jira.JiraException ex) { error.Text = ex.Message; error.Visibility = Visibility.Visible; }
-            catch (HttpRequestException ex) { error.Text = "Can't reach Jira: " + ex.Message; error.Visibility = Visibility.Visible; }
-            catch (Exception ex) { error.Text = ex.Message; error.Visibility = Visibility.Visible; }
-            finally
-            {
-                button.IsEnabled = true;
-                button.Content = content;
-            }
-        };
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { pick.Root, button } };
-        return new StackPanel { Spacing = 6, Children = { row, error } };
+        // Status and assignee are changed in the Assign card (one place, applied on pick).
     }
 
     /// <summary>
@@ -1298,7 +1240,11 @@ public sealed class IssuePage
     /// Assignee and reporter, under the description. The assignee is the shared people picker: picking someone
     /// (or Unassigned) reassigns the issue in Jira right away.
     /// </summary>
-    private UIElement PeopleCard(IssueDetail i)
+    /// <summary>
+    /// Status, assignee, phase people and reporter, each changed right on pick (no separate button). The one
+    /// place in the issue for status and assignee.
+    /// </summary>
+    private UIElement PeopleCard(IssueDetail i, IReadOnlyList<Crew.Core.Jira.Transition> moves)
     {
         var team = _host.Settings.Team;
         var fixedChoices = new List<(string Tag, string Label)> { ("", "Unassigned") };
@@ -1331,9 +1277,33 @@ public sealed class IssuePage
             }
         };
 
+        // Status: the current one, then the moves Jira allows (tiles name where each move leads).
+        var status = new GridPicker(minWidth: 220);
+        bool Shared(Crew.Core.Jira.Transition t) => moves.Count(x => x.ToStatus.Equals(t.ToStatus, StringComparison.OrdinalIgnoreCase)) > 1;
+        var statusChoices = moves.Where(t => !t.ToStatus.Equals(i.Status, StringComparison.OrdinalIgnoreCase))
+            .Select(t => (t.Name, Shared(t) ? t.Name : t.ToStatus, Glyphs.Status(t.ToStatus, t.ToCategory))).ToList();
+        statusChoices.Insert(0, ("", i.Status, Glyphs.Status(i.Status, i.StatusCategory)));
+        status.Set(statusChoices, "");
+        status.Changed += async name =>
+        {
+            if (name.Length == 0) return; // the current status
+            error.Visibility = Visibility.Collapsed;
+            try
+            {
+                var t = await _host.TransitionAsync(_key, name, CancellationToken.None, moves);
+                Done($"{_key} moved to {t.ToStatus}.");
+            }
+            catch (Exception ex)
+            {
+                error.Text = "Couldn't change the status: " + ex.Message;
+                error.Visibility = Visibility.Visible;
+            }
+        };
+
         var grid = new Grid { ColumnSpacing = 16, RowSpacing = 10 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         void Add(string label, UIElement value, int row)
@@ -1349,8 +1319,9 @@ public sealed class IssuePage
         }
         var plus = IconButton("", "Add a phase assignee");
         var assignRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { assign.Root, plus } };
-        Add("Assignee", assignRow, 0);
-        Add("Reporter", Text(i.Reporter?.DisplayName ?? "Unknown", "BodyTextBlockStyle"), 1);
+        Add("Status", status.Root, 0);
+        Add("Assignee", assignRow, 1);
+        Add("Reporter", Text(i.Reporter?.DisplayName ?? "Unknown", "BodyTextBlockStyle"), 2);
 
         // Phase people (Jira custom user fields such as QA): a row per filled field under the assignee.
         var phaseRows = new List<UIElement>();
@@ -1374,8 +1345,8 @@ public sealed class IssuePage
             catch (Exception ex) { _peopleFields = null; ShowError("Couldn't read the phase fields: " + ex.Message); return; }
             foreach (var r in phaseRows) grid.Children.Remove(r);
             phaseRows.Clear();
-            while (grid.RowDefinitions.Count > 1) grid.RowDefinitions.RemoveAt(grid.RowDefinitions.Count - 1);
-            var row = 1;
+            while (grid.RowDefinitions.Count > 2) grid.RowDefinitions.RemoveAt(grid.RowDefinitions.Count - 1);
+            var row = 2;
             foreach (var f in fields.Where(f => f.People.Count > 0))
             {
                 grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -1401,7 +1372,7 @@ public sealed class IssuePage
                 row++;
             }
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            foreach (var r in grid.Children.OfType<FrameworkElement>().Where(e => !phaseRows.Contains(e) && Grid.GetRow(e) > 0)) Grid.SetRow(r, row); // reporter last
+            foreach (var r in grid.Children.OfType<FrameworkElement>().Where(e => !phaseRows.Contains(e) && Grid.GetRow(e) > 1)) Grid.SetRow(r, row); // reporter last
         }
 
         // "+": pick a phase (a people field) and a team member, then Add.
@@ -1481,7 +1452,7 @@ public sealed class IssuePage
         var unnamed = UnnamedImages(i);
         var unnamedFiles = UnnamedFiles(i);
         _facts.Children.Add(_secDetails = DescriptionCard(i, unnamed.TryGetValue(i.Description, out var d0) ? d0 : []));
-        _facts.Children.Add(_secPeople = (FrameworkElement)PeopleCard(i));
+        _facts.Children.Add(_secPeople = (FrameworkElement)PeopleCard(i, ctx.Transitions));
         if (!_panel && ctx.Git is { } git) _facts.Children.Add(GitCard(git, i));
         else if (!_panel && gitLoading) _facts.Children.Add(Loading());
 
