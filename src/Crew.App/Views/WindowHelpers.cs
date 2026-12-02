@@ -582,6 +582,39 @@ internal static partial class WindowHelpers
         };
     }
 
+    /// <summary>
+    /// Makes a card clickable with the app's button feel: lighter on hover, deeper while pressed, then runs
+    /// <paramref name="onClick"/> on release over it (moving off before releasing cancels, like a button).
+    /// </summary>
+    public static Border Pressable(Border card, Action onClick)
+    {
+        var rest = card.Background;
+        var hover = Crew.App.Services.Theme.B(Crew.App.Services.Theme.Current.Card2);
+        var pressed = Crew.App.Services.Theme.B(Crew.App.Services.Theme.Current.Border);
+        var over = false;
+        var down = false;
+        card.PointerEntered += (_, _) => { over = true; card.Background = down ? pressed : hover; };
+        card.PointerExited += (_, _) => { over = false; card.Background = rest; };
+        card.PointerCanceled += (_, _) => { down = false; card.Background = rest; };
+        card.PointerCaptureLost += (_, _) => { down = false; card.Background = over ? hover : rest; };
+        card.PointerPressed += (_, e) =>
+        {
+            if (!e.GetCurrentPoint(card).Properties.IsLeftButtonPressed) return;
+            down = true;
+            card.Background = pressed;
+            card.CapturePointer(e.Pointer);
+        };
+        card.PointerReleased += (_, e) =>
+        {
+            var click = down && over;
+            down = false;
+            card.ReleasePointerCapture(e.Pointer);
+            card.Background = over ? hover : rest;
+            if (click) onClick();
+        };
+        return card;
+    }
+
     public static Border Card(UIElement child) => new()
     {
         Background = Brush("CardBackgroundFillColorDefaultBrush"),

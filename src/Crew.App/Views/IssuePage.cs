@@ -65,7 +65,10 @@ public sealed class IssuePage
         // Skeleton for the facts until the issue is read.
         foreach (var lines in new[] { 5, 4, 3 })
             _facts.Children.Add(Card(new StackPanel { Spacing = 12, Children = { Bone(120, 20, 5), SkeletonLines(lines) } }));
-        _ = LoadAsync(analyze: !panel);
+        // Filled right after it shows, not during the click that opened it: drawing a remembered issue (comments,
+        // people, git) inside the click held the tab switch for a second or two.
+        Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread()
+            .TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => _ = LoadAsync(analyze: !panel));
 
         // Changed from anywhere in Crew (the board's >> move, an assign, a comment): a move shows its new status at
         // once; then the issue is read again and the cards are redrawn only if something in them changed.
@@ -190,7 +193,23 @@ public sealed class IssuePage
                 },
             },
         }, 24, 8, 12, 24);
-        var right = SoftScroll(new ScrollViewer { Content = _facts }, 12, 8, 24, 24);
+        // The issue column gets the same section tabs as the side panel: jump to a section, follow the scroll.
+        var factsViewer = new ScrollViewer { Content = _facts };
+        var factsTabs = SectionTabs(factsViewer, _facts,
+        [
+            ("", "", () => _facts), // up arrow: back to the top
+            ("", "Assign", () => _secPeople),
+            ("", "Comments", () => _secComments),
+            ("", "Git", () => _secGit),
+            ("", "History", () => _secHistory),
+        ], new Thickness(12, 8, 24, 0));
+        var factsScroll = SoftScroll(factsViewer, 12, 8, 24, 24);
+        var right = new Grid();
+        right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        right.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        Grid.SetRow(factsScroll, 1);
+        right.Children.Add(factsTabs);
+        right.Children.Add(factsScroll);
 
         var body = new Grid();
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -1453,8 +1472,8 @@ public sealed class IssuePage
         var unnamedFiles = UnnamedFiles(i);
         _facts.Children.Add(_secDetails = DescriptionCard(i, unnamed.TryGetValue(i.Description, out var d0) ? d0 : []));
         _facts.Children.Add(_secPeople = (FrameworkElement)PeopleCard(i, ctx.Transitions));
-        if (!_panel && ctx.Git is { } git) _facts.Children.Add(GitCard(git, i));
-        else if (!_panel && gitLoading) _facts.Children.Add(Loading());
+        if (!_panel && ctx.Git is { } git) _facts.Children.Add(_secGit = (FrameworkElement)GitCard(git, i));
+        else if (!_panel && gitLoading) _facts.Children.Add(_secGit = (FrameworkElement)Loading());
 
         var comments = new StackPanel { Spacing = 12 };
         comments.Children.Add(Text(i.CommentTotal > i.Comments.Count ? $"Comments (latest {i.Comments.Count} of {i.CommentTotal})" : "Comments", "SubtitleTextBlockStyle"));

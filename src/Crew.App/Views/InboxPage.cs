@@ -17,6 +17,12 @@ public sealed class InboxPage
     private readonly StackPanel _list = new() { Spacing = 8 };
     private long _seenBefore;
 
+    /// <summary>Rows drawn at first; "Show older" adds this many more each time (hundreds of cards made the tab stutter).</summary>
+    private const int Page = 40;
+    private int _shown = Page;
+    private long _drawnNewest = -1;
+    private bool _renderQueued;
+
     public InboxPage()
     {
         var header = Text("Inbox", "TitleTextBlockStyle");
@@ -26,8 +32,22 @@ public sealed class InboxPage
             Content = new StackPanel { Spacing = 16, Padding = new Thickness(24, 16, 24, 24), Children = { new StackPanel { Spacing = 4, Children = { header, note } }, _list } },
         };
         _seenBefore = _host.State.InboxSeen();
-        Toasts.Kept += () => App.RunOnUi(Render);
-        Render();
+        // Many notifications can arrive in one poll: redraw once for all of them.
+        Toasts.Kept += () => App.RunOnUi(QueueRender);
+        // The tab shows at once with a skeleton; the rows are drawn right after, not during the click.
+        _list.Children.Add(Card(SkeletonLines(6)));
+        QueueRender();
+    }
+
+    private void QueueRender()
+    {
+        if (_renderQueued) return;
+        _renderQueued = true;
+        Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            _renderQueued = false;
+            Render();
+        });
     }
 
     public UIElement Root { get; }
@@ -60,14 +80,20 @@ public sealed class InboxPage
     /// <summary>Called when the tab is shown again: what arrived since is marked new.</summary>
     public void Reopened()
     {
-        _seenBefore = _host.State.InboxSeen();
-        Render();
+        var seen = _host.State.InboxSeen();
+        var newest = _host.State.Toasts(1).FirstOrDefault()?.Id ?? 0;
+        if (seen == _seenBefore && newest == _drawnNewest) return; // nothing changed: keep what is drawn
+        _seenBefore = seen;
+        _shown = Page;
+        QueueRender();
     }
 
     private void Render()
     {
         _list.Children.Clear();
-        var items = _host.State.Toasts();
+        var all = _host.State.Toasts();
+        _drawnNewest = all.FirstOrDefault()?.Id ?? 0;
+        var items = all.Take(_shown).ToList();
         if (items.Count == 0)
         {
             _list.Children.Add(Card(Text("No notifications yet. Changes to your team's issues show up here as Crew notifies you.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush")));
@@ -81,6 +107,13 @@ public sealed class InboxPage
             head.Margin = new Thickness(2, _list.Children.Count == 0 ? 0 : 10, 0, 0);
             _list.Children.Add(head);
             foreach (var t in day) _list.Children.Add(Row(t, now));
+        }
+        if (all.Count > items.Count)
+        {
+            var older = CrewButton("", "Show older", text: true);
+            older.HorizontalAlignment = HorizontalAlignment.Center;
+            older.Click += (_, _) => { _shown += Page; Render(); };
+            _list.Children.Add(older);
         }
     }
 
@@ -120,7 +153,7 @@ public sealed class InboxPage
         grid.Children.Add(text);
         var card = Card(grid);
         card.Padding = new Thickness(14, 12, 16, 12);
-        if (t.IssueKey is { } open) card.Tapped += (_, _) => App.OpenIssue(open); // in a Crew tab, not Jira
+        if (t.IssueKey is { } open) Pressable(card, () => App.OpenIssue(open)); // in a Crew tab, not Jira
         return card;
     }
 }

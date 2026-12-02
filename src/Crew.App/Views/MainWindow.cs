@@ -267,12 +267,15 @@ public sealed class MainWindow : Window
     {
         if (_inboxTab is null || !_tabs.TabItems.Contains(_inboxTab))
         {
-            _inbox = new InboxPage();
+            // One page for the window's life: reopening the tab reuses it (redrawn only if something changed).
+            var fresh = _inbox is null;
+            _inbox ??= new InboxPage();
+            if (!fresh) _inbox.Reopened();
             _inboxTab = new TabViewItem
             {
                 Header = TabTitle("Inbox"),
                 IconSource = new FontIconSource { Glyph = "" },
-                Content = Opening(Page(_inbox.Root)),
+                Content = Page(_inbox.Root),
             };
             _tabs.TabItems.Add(_inboxTab);
         }
@@ -394,7 +397,7 @@ public sealed class MainWindow : Window
                 Header = TabTitle(key),
                 Tag = key,
                 IconSource = new SymbolIconSource { Symbol = Symbol.Document },
-                Content = Opening(Page(page.Root)),
+                Content = Page(page.Root), // no slide-in: it stuttered while the issue filled in; the switch is instant
             };
             var item = existing;
             page.TitleChanged += summary =>
@@ -728,7 +731,13 @@ public sealed class MainWindow : Window
         void ShowModelIssues() => modelHolder.Visibility = _host.Notifications().Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         _host.NotificationsChanged += () => App.RunOnUi(ShowModelIssues);
         ShowModelIssues();
-        Services.Toasts.Kept += () => App.RunOnUi(UpdateInboxBadge);
+        var badgeQueued = false; // a poll can keep many notifications: count once for all of them
+        Services.Toasts.Kept += () => App.RunOnUi(() =>
+        {
+            if (badgeQueued) return;
+            badgeQueued = true;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => { badgeQueued = false; UpdateInboxBadge(); });
+        });
         try { InboxPage.Backfill(_host); } catch (Exception ex) { Log.Write("inbox backfill: " + ex.Message); }
         UpdateInboxBadge();
         settings.Click += (_, _) => App.ShowSettings();
