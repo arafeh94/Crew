@@ -1043,16 +1043,6 @@ public sealed class IssuePage
         var unnamed = UnnamedImages(i);
         _facts.Children.Add(DescriptionCard(i, unnamed.TryGetValue(i.Description, out var d0) ? d0 : []));
         _facts.Children.Add(PeopleCard(i));
-        if (_panel)
-            _facts.Children.Add(Card(new StackPanel
-            {
-                Spacing = 10,
-                Children =
-                {
-                    Text("Add comment", "SubtitleTextBlockStyle"),
-                    ActionControls.Build(new ActionSpec(SupportedActions.Comment, "Post comment", null, "", null, null), _key, null, Done, null, primary: false),
-                },
-            }));
         if (!_panel && ctx.Git is { } git) _facts.Children.Add(Card(GitView(git)));
         else if (!_panel && gitLoading) _facts.Children.Add(Loading());
 
@@ -1069,6 +1059,16 @@ public sealed class IssuePage
             });
         }
         _facts.Children.Add(Card(comments));
+        if (_panel) // the side panel: write below the discussion
+            _facts.Children.Add(Card(new StackPanel
+            {
+                Spacing = 10,
+                Children =
+                {
+                    Text("Add comment", "SubtitleTextBlockStyle"),
+                    ActionControls.Build(new ActionSpec(SupportedActions.Comment, "Post comment", null, "", null, null), _key, null, Done, null, primary: false),
+                },
+            }));
         if (_panel && ctx.Git is { } panelGit) _facts.Children.Add(Card(GitView(panelGit))); // the side panel: after the discussion
         else if (_panel && gitLoading) _facts.Children.Add(Loading());
 
