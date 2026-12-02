@@ -1,0 +1,65 @@
+using Crew.Core.Ai;
+using Crew.Core.Settings;
+
+namespace Crew.Core.Tests;
+
+public class OnboardingTests
+{
+    private static CrewSettings Ready() => new()
+    {
+        JiraBaseUrl = "https://x.atlassian.net",
+        JiraEmail = "me@x.com",
+        ProjectKeys = ["P"],
+        Team = [new TeamMember("a", "Aya")],
+        TeamsAccount = "me@x.com",
+        TeamsTeamId = "t",
+        ProjectPaths = [@"C:\code\app"],
+        BaseBranches = ["dev", "app"],
+        AiChain = [new ModelRef("claude", "sonnet")],
+        ImageModel = new ModelRef("gemini", "flash"),
+    };
+
+    [Fact]
+    public void A_fresh_install_asks_every_step_but_branches()
+    {
+        // No project folders yet: branches are asked only once there are some.
+        Assert.Equal([Onboarding.Jira, Onboarding.Team, Onboarding.Teams, Onboarding.Projects, Onboarding.Ai],
+            Onboarding.Missing(new CrewSettings(), false, false));
+    }
+
+    [Fact]
+    public void A_set_up_user_is_asked_nothing()
+    {
+        Assert.Empty(Onboarding.Missing(Ready(), true, true));
+    }
+
+    [Fact]
+    public void Missing_secrets_bring_back_their_steps()
+    {
+        Assert.Equal([Onboarding.Jira, Onboarding.Ai], Onboarding.Missing(Ready(), false, false));
+    }
+
+    [Fact]
+    public void Skipped_projects_and_confirmed_branches_are_not_asked_again()
+    {
+        var s = Ready();
+        s.ProjectPaths = [];
+        Assert.Equal([Onboarding.Projects], Onboarding.Missing(s, true, true));
+        s.OnboardedSteps = [Onboarding.Projects];
+        Assert.Empty(Onboarding.Missing(s, true, true));
+
+        s.ProjectPaths = [@"C:\code\app"];
+        s.BaseBranches = ["main"]; // the untouched default: asked once
+        Assert.Equal([Onboarding.Branches], Onboarding.Missing(s, true, true));
+        s.OnboardedSteps.Add(Onboarding.Branches);
+        Assert.Empty(Onboarding.Missing(s, true, true));
+    }
+
+    [Fact]
+    public void Ai_needs_a_model_chain_and_a_vision_model()
+    {
+        var s = Ready();
+        s.ImageModel = null;
+        Assert.Equal([Onboarding.Ai], Onboarding.Missing(s, true, true));
+    }
+}

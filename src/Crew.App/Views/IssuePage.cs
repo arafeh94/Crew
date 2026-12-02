@@ -141,6 +141,26 @@ public sealed class IssuePage
     private FrameworkElement? _secDetails, _secPeople, _secComments, _secGit, _secHistory;
 
     /// <summary>The side panel: key with open-in-tab and close, title, status line, tabs, then the issue's facts.</summary>
+    /// <summary>
+    /// "Plan with Claude", full width: the branch dialog (an existing branch is kept), then the coding agent from
+    /// Settings in plan mode. On the issue tab and in the home page's side panel alike.
+    /// </summary>
+    private Button PlanButton()
+    {
+        var plan = CrewButton("", "Plan with Claude", primary: true);
+        if (plan.Content is StackPanel content)
+        {
+            var icon = ClaudeIcon();
+            if (icon is FrameworkElement fe) { fe.Width = 14; fe.Height = 14; }
+            content.Children[0] = icon;
+            content.HorizontalAlignment = HorizontalAlignment.Center;
+        }
+        plan.HorizontalAlignment = HorizontalAlignment.Stretch;
+        plan.Padding = new Thickness(14, 10, 16, 10);
+        plan.Click += (_, _) => OpenBranchPicker(plan, plan: true);
+        return plan;
+    }
+
     private UIElement PanelLayout()
     {
         var open = IconButton("\uE8A7", "Open in a tab");
@@ -155,7 +175,9 @@ public sealed class IssuePage
         keyRow.Children.Add(KeyLabel());
         keyRow.Children.Add(buttons);
         _title.TextWrapping = TextWrapping.Wrap;
-        var header = new StackPanel { Spacing = 4, Padding = new Thickness(12, 8, 24, 4), Children = { keyRow, _title, _chips, _hint } };
+        var plan = PlanButton();
+        plan.Margin = new Thickness(0, 8, 0, 2);
+        var header = new StackPanel { Spacing = 4, Padding = new Thickness(12, 8, 24, 4), Children = { keyRow, _title, _chips, plan, _hint } };
         var viewer = new ScrollViewer { Content = _facts };
         var scroll = SoftScroll(viewer, 12, 8, 24, 24);
         // Same segmented tabs as the board's right column: jump to a section, follow the scroll.
@@ -210,6 +232,7 @@ public sealed class IssuePage
         claude.Click += async (_, _) => await OpenWithClaudeAsync(claude);
         var branch = IconButton(BranchIcon(), "Create git branch");
         branch.Click += (_, _) => OpenBranchPicker(branch);
+        var plan = PlanButton();
         var reanalyze = IconButton("\uE895", "Ask AI again");
         reanalyze.Click += async (_, _) => { _forceExtended = true; await LoadAsync(analyze: true, force: true); };
 
@@ -235,6 +258,7 @@ public sealed class IssuePage
                 Spacing = 16,
                 Children =
                 {
+                    plan,
                     Card(new StackPanel { Spacing = 10, Children = { Text("AI summary", "SubtitleTextBlockStyle"), _ai } }),
                     Card(new StackPanel { Spacing = 10, Children = { Text("Suggested actions", "SubtitleTextBlockStyle"), _suggested } }),
                 },
@@ -393,8 +417,10 @@ public sealed class IssuePage
     /// "Create git branch": the project on the left, the base branch on the right (the Settings list, those on the
     /// remote), the new branch's name under them, then OK. Creates it locally and on the remote, notes it on Jira,
     /// and remembers it so "Open with Claude" opens in that project on that branch.
+    /// With <paramref name="plan"/> ("Plan with Claude"): a branch that already exists is used as it is, not created,
+    /// then the coding agent from Settings opens in that project in plan mode with the planning prompt.
     /// </summary>
-    private void OpenBranchPicker(Button anchor)
+    private void OpenBranchPicker(FrameworkElement anchor, bool plan = false)
     {
         if (_ctx is null) { _hint.Text = "The issue is still loading. Try again in a moment."; return; }
         var flyout = PickerFlyout(Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight);
@@ -402,7 +428,7 @@ public sealed class IssuePage
         if (paths.Count == 0)
         {
             var add = CrewButton("", "Add project");
-            add.Click += async (_, _) => { flyout.Hide(); if (await AddProjectAsync() is not null) OpenBranchPicker(anchor); };
+            add.Click += async (_, _) => { flyout.Hide(); if (await AddProjectAsync() is not null) OpenBranchPicker(anchor, plan); };
             flyout.Content = new StackPanel { Spacing = 12, MaxWidth = 320, Children = { Text("Add a project folder first: the branch is created in it.", "BodyTextBlockStyle"), add } };
             flyout.ShowAt(anchor);
             return;
@@ -410,7 +436,8 @@ public sealed class IssuePage
 
         var projects = new ListView { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 180 };
         var bases = new ListView { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 180 };
-        var name = new TextBox { Header = "New branch", Text = Crew.Core.Git.GitBranches.Name(_key, _ctx.Issue.Summary, _ctx.Issue.Type) };
+        // Planning again: the branch made for this issue before is the one Claude works on.
+        var name = new TextBox { Header = plan ? "Branch" : "New branch", Text = plan && Branch() is { } had ? had.Branch : Crew.Core.Git.GitBranches.Name(_key, _ctx.Issue.Summary, _ctx.Issue.Type) };
         var status = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
         status.TextWrapping = TextWrapping.Wrap;
         var ok = CrewButton("", "OK", primary: true);
@@ -474,10 +501,12 @@ public sealed class IssuePage
             if ((projects.SelectedItem as ListViewItem)?.Tag is not string project || (bases.SelectedItem as ListViewItem)?.Tag is not string from || remote is null) return;
             var branchName = name.Text.Trim();
             ok.IsEnabled = projects.IsEnabled = bases.IsEnabled = name.IsEnabled = false;
-            status.Text = $"Creating {branchName} from {remote}/{from} and pushing it…";
+            var exists = false;
             try
             {
-                await Task.Run(() => Branches.CreateAsync(project, remote, branchName, from, CancellationToken.None));
+                exists = plan && await Task.Run(() => Branches.ExistsAsync(project, remote, branchName, CancellationToken.None));
+                status.Text = exists ? $"{branchName} already exists: opening Claude on it…" : $"Creating {branchName} from {remote}/{from} and pushing it…";
+                if (!exists) await Task.Run(() => Branches.CreateAsync(project, remote, branchName, from, CancellationToken.None));
             }
             catch (Exception ex)
             {
@@ -486,13 +515,20 @@ public sealed class IssuePage
                 Refresh();
                 return;
             }
-            var created = new IssueBranch(project, branchName, from);
+            var created = exists && Branch() is { } known && known.Branch == branchName && string.Equals(known.Project, project, StringComparison.OrdinalIgnoreCase)
+                ? known : new IssueBranch(project, branchName, from);
             void Remember(CrewSettings s) => s.IssueBranches[_key] = created;
             Remember(_host.Settings);
             var onDisk = _host.SettingsStore.Load();
             Remember(onDisk);
             _host.SettingsStore.Save(onDisk);
 
+            if (exists)
+            {
+                flyout.Hide();
+                StartClaude(project);
+                return;
+            }
             string jira;
             try
             {
@@ -501,6 +537,7 @@ public sealed class IssuePage
             }
             catch (Exception ex) { jira = "the Jira comment failed: " + ex.Message; }
             flyout.Hide();
+            if (plan) { StartClaude(project); return; }
             Done($"Branch {branchName} created from {from} in {FolderName(project)} and pushed; {jira}.");
         };
 
@@ -511,7 +548,7 @@ public sealed class IssuePage
         {
             Width = 420,
             Spacing = 14,
-            Children = { Text("Create git branch", "BodyStrongTextBlockStyle"), panels, name, footer },
+            Children = { Text(plan ? "Plan with Claude" : "Create git branch", "BodyStrongTextBlockStyle"), panels, name, footer },
         };
         flyout.Opened += (_, _) =>
         {
@@ -750,7 +787,10 @@ public sealed class IssuePage
             ClaudeTask.SystemPrompt(_key, _host.Settings.ApiEnabled ? _host.Settings.ApiPort : null), ClaudeTask.Prompt(issue, _host.Settings.IssueUrl(_key), local,
                 Branch() is { } b && string.Equals(b.Project, folder, StringComparison.OrdinalIgnoreCase) ? b : null),
             local.Count > 0 ? [Images.AttachmentsRoot] : null);
-        _hint.Text = error ?? $"✓ Claude opened on {_key} in {FolderName(folder)}" + (local.Count > 0 ? $" with {local.Count} attachment{(local.Count == 1 ? "" : "s")}." : ".");
+        // Opened: a toast, not a line left under the title. A failure stays on the page to read.
+        _hint.Text = error ?? "";
+        if (error is null)
+            WindowHelpers.Toast(_title, $"Claude opened on {_key} in {FolderName(folder)}" + (local.Count > 0 ? $" with {local.Count} attachment{(local.Count == 1 ? "" : "s")}" : ""));
     }
 
     /// <summary>

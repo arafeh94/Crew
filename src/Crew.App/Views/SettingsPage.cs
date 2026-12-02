@@ -10,7 +10,7 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>Settings, shown as a tab of the main window.</summary>
-public sealed class SettingsPage
+public sealed partial class SettingsPage
 {
     private const string StoredSecret = "Stored — leave empty to keep";
     private readonly AppHost _host = AppHost.Instance;
@@ -93,11 +93,19 @@ public sealed class SettingsPage
 
     public UIElement Root { get; }
 
-    public SettingsPage()
+    /// <param name="onboarding">First run: only these steps (Onboarding.*), one page each, instead of the whole page.</param>
+    public SettingsPage(IReadOnlyList<string>? onboarding = null)
     {
-
         _s = _host.SettingsStore.Load();
-        Root = Layout();
+        // Picking a model adds it to the list (in order); the image model is a single choice.
+        _model.Changed += tag =>
+        {
+            if (Ref(tag) is not { } r) return;
+            if (_chain.All(x => x.Id != r.Id)) _chain.Add(r);
+            RenderChain();
+        };
+        _imageModel.Changed += tag => _imagePick = Ref(tag);
+        Root = onboarding is { Count: > 0 } ? Wizard(onboarding) : Layout();
         LoadValues();
         _ = LoadModelsAsync();
         _ = LoadStartupAsync();
@@ -113,14 +121,6 @@ public sealed class SettingsPage
         loadTeam.Click += async (_, _) => await LoadTeamAsync();
         var loadModels = CrewButton("\uE72C", "Reload");
         loadModels.Click += async (_, _) => await LoadModelsAsync();
-        // Picking a model adds it to the list (in order); the image model is a single choice.
-        _model.Changed += tag =>
-        {
-            if (Ref(tag) is not { } r) return;
-            if (_chain.All(x => x.Id != r.Id)) _chain.Add(r);
-            RenderChain();
-        };
-        _imageModel.Changed += tag => _imagePick = Ref(tag);
         var testAi = CrewButton("\uE73E", "Test");
         var clearAi = CrewButton("\uE74D", "Clear saved AI answers");
         clearAi.Click += (_, _) =>
@@ -177,7 +177,10 @@ public sealed class SettingsPage
             Text("Connect your work Microsoft account to clock in and out of the Teams Shifts time clock from Crew's top bar. Windows keeps the sign-in; Crew never sees your password.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             Row(teamsConnect, teamsOut, _teamsResult),
             Labelled("Team (its Shifts schedule holds your time card)", _teamsTeam.Root)));
-        panel.Children.Add(secGeneral = Section("General", _theme, _boardLayout, _widgetCorner, _widgetOpacity, _startup, _apiOn, _apiPort, _apiStatus,
+        // The first-run steps again, filled with what's set now (unsaved changes on this page are dropped).
+        var setup = CrewButton("", "Run setup");
+        setup.Click += (_, _) => { CloseRequested?.Invoke(); App.RunSetup(); };
+        panel.Children.Add(secGeneral = Section("General", setup, _theme, _boardLayout, _widgetCorner, _widgetOpacity, _startup, _apiOn, _apiPort, _apiStatus,
             Text("The Crew links extension for Edge and Chrome opens Jira issue links in Crew and adds a Crew button to Jira's issue view. It needs the Local API.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             extension, _extensionResult));
 
@@ -417,9 +420,9 @@ public sealed class SettingsPage
         return new JiraClient(new HttpClient { Timeout = TimeSpan.FromSeconds(20) }, _baseUrl.Text.Trim(), _email.Text.Trim(), token);
     }
 
-    private async Task TestJiraAsync()
+    private async Task<bool> TestJiraAsync()
     {
-        if (EnteredJira(_jiraResult) is not { } jira) return;
+        if (EnteredJira(_jiraResult) is not { } jira) return false;
         _jiraResult.Text = "Connecting…";
         try
         {
@@ -427,8 +430,9 @@ public sealed class SettingsPage
             _s.MyAccountId = me.AccountId;
             _s.MyDisplayName = me.DisplayName;
             _jiraResult.Text = $"Connected as {me.DisplayName}";
+            return true;
         }
-        catch (Exception ex) { _jiraResult.Text = ex is JiraException je ? je.Message : "Can't reach Jira: " + ex.Message; }
+        catch (Exception ex) { _jiraResult.Text = ex is JiraException je ? je.Message : "Can't reach Jira: " + ex.Message; return false; }
     }
 
     private async Task LoadTeamAsync()
@@ -646,12 +650,13 @@ public sealed class SettingsPage
         };
     }
 
-    private async Task SaveAsync()
+    /// <param name="close">Close the page after saving (not between onboarding steps).</param>
+    private async Task<bool> SaveAsync(bool close = true)
     {
         _saveResult.Text = "";
-        if (!Uri.TryCreate(_baseUrl.Text.Trim(), UriKind.Absolute, out _)) { _saveResult.Text = "The Jira site must be a URL."; return; }
+        if (!Uri.TryCreate(_baseUrl.Text.Trim(), UriKind.Absolute, out _)) { _saveResult.Text = "The Jira site must be a URL."; return false; }
         var projects = SplitList(_projects.Text);
-        if (projects.Count == 0) { _saveResult.Text = "Add at least one project key."; return; }
+        if (projects.Count == 0) { _saveResult.Text = "Add at least one project key."; return false; }
 
         var ai = AiSettingsFromForm();
         _s.JiraBaseUrl = _baseUrl.Text.Trim().TrimEnd('/');
@@ -734,8 +739,9 @@ public sealed class SettingsPage
         _host.ReloadSettings();
         await ApplyStartupAsync(_s.StartWithWindows);
         _ = App.RefreshNowAsync();
-        CloseRequested?.Invoke();
+        if (close) CloseRequested?.Invoke();
         if (!string.Equals(oldTheme, _s.Theme, StringComparison.OrdinalIgnoreCase)) App.RunOnUi(() => App.ApplyTheme(_s.Theme));
+        return true;
     }
 
     private Button AddCommandButton()

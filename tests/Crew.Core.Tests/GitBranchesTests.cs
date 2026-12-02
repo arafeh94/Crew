@@ -24,6 +24,19 @@ public class GitBranchesTests : IDisposable
 
     private Task<string> Git(string repo, params string[] args) => _git.RunAsync(repo, args, CancellationToken.None);
 
+    [Fact]
+    public async Task Exists_sees_a_branch_here_or_only_on_the_remote()
+    {
+        await SetUp();
+        var branches = new GitBranches(_git);
+        Assert.False(await branches.ExistsAsync(Clone, "origin", "feature/X-1", CancellationToken.None));
+        await branches.CreateAsync(Clone, "origin", "feature/X-1", "app", CancellationToken.None);
+        Assert.True(await branches.ExistsAsync(Clone, "origin", "feature/X-1", CancellationToken.None));
+        await Git(Clone, "branch", "-q", "-D", "feature/X-1"); // gone here, still on the remote
+        Assert.True(await branches.ExistsAsync(Clone, "origin", "feature/X-1", CancellationToken.None));
+        Assert.True(await branches.ExistsAsync(Clone, "origin", "app", CancellationToken.None));
+    }
+
     private async Task SetUp()
     {
         await Git(_root, "init", "-q", "--bare", "-b", "main", Remote);

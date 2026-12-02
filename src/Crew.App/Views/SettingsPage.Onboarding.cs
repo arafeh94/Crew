@@ -1,0 +1,327 @@
+using Crew.App.Services;
+using Crew.Core.Settings;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using static Crew.App.Views.WindowHelpers;
+
+namespace Crew.App.Views;
+
+/// <summary>
+/// First run: the settings Crew can't work without, one page per step (Jira, team, Microsoft Teams, project folders,
+/// base branches, AI), before the home page. The steps are the Settings page's own fields and checks, so the two
+/// never differ. Each step is checked and saved on Next; Finish closes it.
+/// </summary>
+public sealed partial class SettingsPage
+{
+    private sealed record Step(string Id, string Glyph, string Short, string Title, string Intro, Func<UIElement> Body, Func<Task<string?>> Check, bool Optional = false);
+
+    private UIElement Wizard(IReadOnlyList<string> wanted)
+    {
+        var t = Theme.Current;
+        var steps = Steps().Where(s => wanted.Contains(s.Id)).ToList();
+        var index = 0;
+
+        var dots = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center };
+        var title = new TextBlock { FontSize = 26, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Theme.B(t.Text1), TextWrapping = TextWrapping.Wrap };
+        var intro = new TextBlock { FontSize = 14, Foreground = Theme.B(t.Text2), TextWrapping = TextWrapping.Wrap, LineHeight = 21 };
+        var count = new TextBlock { FontSize = 12.5, Foreground = Theme.B(t.Text3), CharacterSpacing = 40 };
+        var body = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        var status = new TextBlock { FontSize = 12.5, Foreground = Theme.B(t.Critical), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+        var back = CrewButton("", "Back", text: true);
+        var skip = CrewButton("", "Skip", text: true);
+        var next = CrewButton("", "Next", primary: true);
+
+        // A pill per step: done ones ticked, the current one in the accent, the rest quiet.
+        void RenderDots()
+        {
+            dots.Children.Clear();
+            for (var i = 0; i < steps.Count; i++)
+            {
+                var done = i < index;
+                var now = i == index;
+                var color = now ? t.Accent : done ? t.Success : t.Text3;
+                dots.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(14),
+                    Padding = new Thickness(10, 5, 12, 5),
+                    BorderThickness = new Thickness(1),
+                    BorderBrush = Theme.B(now ? t.Accent : t.Border),
+                    Background = now ? Theme.Soft(t.Accent) : Theme.B(t.Card),
+                    Child = new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        Spacing = 7,
+                        Children =
+                        {
+                            new FontIcon { Glyph = done ? "" : steps[i].Glyph, FontSize = 12, Foreground = Theme.B(color), VerticalAlignment = VerticalAlignment.Center },
+                            new TextBlock { Text = steps[i].Short, FontSize = 12.5, Foreground = Theme.B(now ? t.Text1 : t.Text2), VerticalAlignment = VerticalAlignment.Center },
+                        },
+                    },
+                });
+            }
+        }
+
+        void Show()
+        {
+            var step = steps[index];
+            RenderDots();
+            count.Text = $"STEP {index + 1} OF {steps.Count}" + (step.Optional ? " · OPTIONAL" : "");
+            title.Text = step.Title;
+            intro.Text = step.Intro;
+            body.Content = step.Body();
+            status.Text = "";
+            back.Visibility = index > 0 ? Visibility.Visible : Visibility.Collapsed;
+            skip.Visibility = step.Optional ? Visibility.Visible : Visibility.Collapsed;
+            SetLabel(next, index == steps.Count - 1 ? "Finish" : "Next");
+        }
+
+        async Task Advance(bool skipping)
+        {
+            var step = steps[index];
+            next.IsEnabled = back.IsEnabled = skip.IsEnabled = false;
+            status.Foreground = Theme.B(t.Text2);
+            status.Text = skipping ? "" : "Checking…";
+            try
+            {
+                if (!skipping && await step.Check() is { } problem)
+                {
+                    status.Foreground = Theme.B(t.Critical);
+                    status.Text = problem;
+                    return;
+                }
+                if (skipping || step.Optional || step.Id == Onboarding.Branches)
+                    if (!_s.OnboardedSteps.Contains(step.Id)) _s.OnboardedSteps.Add(step.Id);
+                var last = index == steps.Count - 1;
+                if (!await SaveAsync(close: last))
+                {
+                    status.Foreground = Theme.B(t.Critical);
+                    status.Text = _saveResult.Text;
+                    return;
+                }
+                // No project folders: there are no branches to ask about.
+                index++;
+                while (index < steps.Count && steps[index].Id == Onboarding.Branches && ProjectLines().Count == 0) index++;
+                if (index >= steps.Count)
+                {
+                    if (!last) CloseRequested?.Invoke();
+                    return;
+                }
+                Show();
+            }
+            finally { next.IsEnabled = back.IsEnabled = skip.IsEnabled = true; }
+        }
+
+        next.Click += async (_, _) => await Advance(skipping: false);
+        skip.Click += async (_, _) => await Advance(skipping: true);
+        back.Click += (_, _) =>
+        {
+            if (index == 0) return;
+            index--;
+            while (index > 0 && steps[index].Id == Onboarding.Branches && ProjectLines().Count == 0) index--;
+            Show();
+        };
+
+        var head = new StackPanel
+        {
+            Spacing = 10,
+            Children =
+            {
+                new TextBlock { Text = "Set up Crew", FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Theme.B(t.AccentText), HorizontalAlignment = HorizontalAlignment.Center },
+                dots,
+            },
+        };
+        var card = new Border
+        {
+            CornerRadius = new CornerRadius(14),
+            BorderThickness = new Thickness(1),
+            BorderBrush = Theme.B(t.Border),
+            Background = Theme.B(t.Card),
+            Padding = new Thickness(32, 28, 32, 28),
+            Child = new StackPanel { Spacing = 14, Children = { count, title, intro, new Border { Height = 4 }, body } },
+        };
+        var page = new StackPanel { Spacing = 24, MaxWidth = 760, Padding = new Thickness(24, 28, 24, 24), Children = { head, card } };
+        var scroll = new ScrollViewer
+        {
+            Content = page,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            HorizontalScrollMode = ScrollMode.Disabled,
+        };
+
+        var footer = new Grid { ColumnSpacing = 8, Padding = new Thickness(24, 12, 24, 16), MaxWidth = 808 };
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(status, 1);
+        Grid.SetColumn(skip, 2);
+        Grid.SetColumn(next, 3);
+        footer.Children.Add(back);
+        footer.Children.Add(status);
+        footer.Children.Add(skip);
+        footer.Children.Add(next);
+
+        var root = new Grid();
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(footer, 1);
+        root.Children.Add(scroll);
+        root.Children.Add(footer);
+        Show();
+        return root;
+    }
+
+    /// <summary>A CrewButton's label (its second child), upper-cased like CrewButton does.</summary>
+    private static void SetLabel(Button b, string label)
+    {
+        if (b.Content is StackPanel { Children: [_, TextBlock text] }) text.Text = label.ToUpperInvariant();
+    }
+
+    private static TextBlock Note(string text) => new()
+    {
+        Text = text,
+        FontSize = 13,
+        TextWrapping = TextWrapping.Wrap,
+        Foreground = Theme.B(Theme.Current.Text2),
+    };
+
+    /// <summary>A warning box: what won't work without this step.</summary>
+    private static Border Warning(string text) => new()
+    {
+        CornerRadius = new CornerRadius(8),
+        Padding = new Thickness(12, 10, 12, 10),
+        Background = Theme.Soft(Theme.Current.Warning),
+        BorderThickness = new Thickness(1),
+        BorderBrush = Theme.B(Theme.Current.Warning, 0x55),
+        Child = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 10,
+            Children =
+            {
+                new FontIcon { Glyph = "", FontSize = 14, Foreground = Theme.B(Theme.Current.Warning), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 0, 0) },
+                new TextBlock { Text = text, FontSize = 13, TextWrapping = TextWrapping.Wrap, Foreground = Theme.B(Theme.Current.Text1), MaxWidth = 600 },
+            },
+        },
+    };
+
+    /// <summary>Moves a field out of whatever panel held it on an earlier visit, so it can be shown again.</summary>
+    private static T Free<T>(T e) where T : FrameworkElement
+    {
+        if (e.Parent is Panel p) p.Children.Remove(e);
+        else if (e.Parent is ContentControl c) c.Content = null;
+        else if (e.Parent is Border b) b.Child = null;
+        return e;
+    }
+
+    private static StackPanel Fields(params UIElement[] children)
+    {
+        var p = new StackPanel { Spacing = 14 };
+        foreach (var c in children) p.Children.Add(c is FrameworkElement f ? Free(f) : c);
+        return p;
+    }
+
+    private IEnumerable<Step> Steps()
+    {
+        yield return new Step(Onboarding.Jira, "", "Jira", "Connect to Jira",
+            "Your Atlassian site, the email you sign in with, and an API token (id.atlassian.com → Security → Create API token, not the one \"with scopes\"). Project keys are the boards Crew watches, for example INSTRUCT.",
+            () =>
+            {
+                var test = CrewButton("", "Test");
+                test.Click += async (_, _) => await TestJiraAsync();
+                return Fields(_baseUrl, _email, _token, _projects, Row(test, Free(_jiraResult)));
+            },
+            async () =>
+            {
+                if (!Uri.TryCreate(_baseUrl.Text.Trim(), UriKind.Absolute, out _)) return "The Jira site must be a URL, e.g. https://company.atlassian.net.";
+                if (SplitList(_projects.Text).Count == 0) return "Add at least one project key.";
+                return await TestJiraAsync() ? null : _jiraResult.Text;
+            });
+
+        yield return new Step(Onboarding.Team, "", "Team", "Load your team",
+            "Tick the people you lead. Crew watches their work on the board, alerts you about it, and scores it in the monthly reports. You can shorten names and put people in groups.",
+            () =>
+            {
+                var load = CrewButton("", "Load team");
+                load.Click += async (_, _) => await LoadTeamAsync();
+                if (_team.Count == 0) _ = LoadTeamAsync(); // straight away: the Jira step just passed
+                return Fields(Row(load, Free(_teamResult)), _teamRows);
+            },
+            () => Task.FromResult(_team.Any(m => m.Check.IsChecked == true) ? null : "Tick at least one person."));
+
+        yield return new Step(Onboarding.Teams, "", "Teams", "Connect Microsoft Teams",
+            "Your work Microsoft account, to clock in and out from Crew's top bar and to count working hours in the monthly reports. Windows keeps the sign-in; Crew never sees your password. Then pick the team whose Shifts schedule you clock into.",
+            () =>
+            {
+                var connect = CrewButton("", _teamsAccount.Length == 0 ? "Connect" : "Switch account", primary: _teamsAccount.Length == 0);
+                // Which team: asked as soon as the account is connected (the clock needs the team's Shifts schedule).
+                var which = new StackPanel
+                {
+                    Spacing = 8,
+                    Visibility = _teamsAccount.Length > 0 ? Visibility.Visible : Visibility.Collapsed,
+                    Children =
+                    {
+                        new TextBlock { Text = "Which team do you clock into?", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold },
+                        Note("Clock in and out won't work without it: the time card lives in that team's Shifts schedule."),
+                        Free((FrameworkElement)_teamsTeam.Root),
+                    },
+                };
+                connect.Click += async (_, _) =>
+                {
+                    await TeamsConnectAsync();
+                    if (_teamsAccount.Length == 0) return;
+                    SetLabel(connect, "Switch account");
+                    which.Visibility = Visibility.Visible;
+                    if (_teamsTeam.Selected.Length == 0 && _teamsList.Count > 1) _teamsTeam.Open(); // the choice, straight away
+                    _teamsResult.Text = _teamsTeam.Selected.Length > 0 ? $"Connected as {_teamsAccount}." : $"Connected as {_teamsAccount}. Now pick your team.";
+                };
+                return Fields(Row(connect, Free(_teamsResult)), which);
+            },
+            () => Task.FromResult(
+                _teamsAccount.Length == 0 ? "Connect your Microsoft account first."
+                : _teamsTeam.Selected.Length == 0 ? "Pick the team you clock into: clock in won't work without it."
+                : null));
+
+        yield return new Step(Onboarding.Projects, "", "Projects", "Your project folders",
+            "The folders where your code is cloned, one per line. Crew reads their git history for each issue and opens your coding agent in them.",
+            () =>
+            {
+                var add = CrewButton("", "Add");
+                add.Click += async (_, _) => await AddProjectAsync();
+                var check = CrewButton("", "Check");
+                check.Click += async (_, _) => await CheckGitAsync();
+                return Fields(
+                    Warning("Optional, but without project folders git won't work in Crew (branches, merges, what shipped) and neither will Create git branch or Plan with Claude. You can add them later in Settings → Projects."),
+                    _projectPaths, Row(add, check, Free(_gitResult)),
+                    Note("The coding agent Plan with Claude opens, and the command that starts it when it isn't just the agent's name (e.g. claude-work)."),
+                    Row(Free(_agentProvider), Free(_agentRunner)));
+            },
+            () => Task.FromResult(ProjectLines().Count == 0 ? "Add a folder, or Skip." : null),
+            Optional: true);
+
+        yield return new Step(Onboarding.Branches, "", "Branches", "Base branches",
+            "The branches new work branches are made from, in the order you merge through them (for example dev, uat, app). Crew also checks whether an issue's work has reached each of them.",
+            () => Fields(_baseBranches),
+            () => Task.FromResult(SplitList(_baseBranches.Text).Count == 0 ? "Add at least one branch." : null));
+
+        yield return new Step(Onboarding.Ai, "", "AI", "AI helpers",
+            "Crew's AI runs through Relay. Paste Crew's Relay key, then pick the models to ask, in order: if one fails or hits a limit, Crew uses the next. The vision model is the one the image drawer uses to read and edit images.",
+            () =>
+            {
+                var reload = CrewButton("", "Reload");
+                reload.Click += async (_, _) => await LoadModelsAsync();
+                var test = CrewButton("", "Test");
+                test.Click += async (_, _) => await TestAiAsync();
+                RenderChain();
+                return Fields(_relayKey,
+                    new TextBlock { Text = "Helper models, in order", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold },
+                    _chainRows, Row(Free((FrameworkElement)_model.Root), reload),
+                    Labelled("Vision model (the image drawer)", Free((FrameworkElement)_imageModel.Root)),
+                    Row(test, Free(_aiResult)));
+            },
+            () => Task.FromResult(
+                string.IsNullOrEmpty(EnteredRelayKey()) ? "Paste the Relay key."
+                : _chain.Count == 0 ? "Pick at least one helper model."
+                : _imagePick is null ? "Pick the vision model."
+                : null));
+    }
+}

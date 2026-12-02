@@ -57,9 +57,15 @@ public partial class App : Application
         BrowserExtension.Refresh(host.Settings.ApiPort);
         host.SettingsReloaded += () => BrowserExtension.Refresh(AppHost.Instance.Settings.ApiPort);
 
-        if (!host.IsConfigured)
+        // Anything Crew needs that isn't set up yet (Jira, team, Teams, projects, branches, AI): asked for, one
+        // step per page, before the home page.
+        var missing = Crew.Core.Settings.Onboarding.Missing(host.Settings,
+            host.Secrets.Get(Crew.Core.Settings.SecretNames.Jira) is not null, host.Secrets.Get(Crew.Core.Settings.SecretNames.Relay) is not null);
+        if (missing.Count > 0)
         {
-            ShowSettings();
+            Log.Write("onboarding: " + string.Join(", ", missing));
+            ShowMain();
+            _main!.ShowOnboarding(missing);
             return;
         }
         HandleActivation(AppInstance.GetCurrent().GetActivatedEventArgs(), firstStart: true);
@@ -170,6 +176,13 @@ public partial class App : Application
         _main = new MainWindow();
         _main.BringToFront();
         old.CloseForQuit();
+    }
+
+    /// <summary>All the onboarding steps again, from Settings → General → Run setup.</summary>
+    public static void RunSetup()
+    {
+        ShowMain();
+        _main!.ShowOnboarding(Crew.Core.Settings.Onboarding.Order);
     }
 
     /// <summary>Shows the main window with Settings open in a tab.</summary>

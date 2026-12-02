@@ -150,6 +150,9 @@ public class CrewSettings
     public string TeamsAccount { get; set; } = "";
     public string TeamsTeamId { get; set; } = "";
     public string TeamsTeamName { get; set; } = "";
+
+    /// <summary>First-run steps the user finished or skipped (Onboarding): not asked again.</summary>
+    public List<string> OnboardedSteps { get; set; } = [];
     /// <summary>The team's presence: false = the strip under the title (maximized), true = only the top-bar chip.</summary>
     public bool TeamsStripMinimized { get; set; }
 

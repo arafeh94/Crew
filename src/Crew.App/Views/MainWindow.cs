@@ -450,6 +450,24 @@ public sealed class MainWindow : Window
     }
 
     /// <summary>Opens Settings in a tab (or switches to it). Save/Cancel close the tab.</summary>
+    /// <summary>
+    /// First run (or a setting Crew needs went missing): the onboarding steps fill the home tab until they're done,
+    /// then the board comes back.
+    /// </summary>
+    public void ShowOnboarding(IReadOnlyList<string> steps)
+    {
+        var board = _home.Content;
+        var page = new SettingsPage(steps);
+        page.CloseRequested += () =>
+        {
+            _home.Content = board;
+            _tabs.SelectedItem = _home;
+            Render();
+        };
+        _home.Content = new Grid { Background = Brush("CrewPageBackground"), Children = { page.Root } };
+        _tabs.SelectedItem = _home;
+    }
+
     public void OpenSettingsTab()
     {
         if (_settingsTab is null || !_tabs.TabItems.Contains(_settingsTab))

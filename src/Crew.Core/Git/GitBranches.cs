@@ -62,6 +62,13 @@ public sealed partial class GitBranches(IGitRunner git)
         return (remote, wanted.Select(w => (w, refs.Contains($"{remote}/{w}"))).ToList());
     }
 
+    /// <summary>True when the branch is already here, locally or on the remote (as last fetched).</summary>
+    public async Task<bool> ExistsAsync(string repo, string? remote, string name, CancellationToken ct)
+    {
+        if ((await git.RunAsync(repo, ["branch", "--list", name], ct)).Trim().Length > 0) return true;
+        return remote is not null && (await git.RunAsync(repo, ["branch", "-r", "--list", $"{remote}/{name}"], ct)).Trim().Length > 0;
+    }
+
     /// <summary>
     /// Creates <paramref name="name"/> from remote/<paramref name="baseBranch"/> and pushes it with tracking.
     /// If the push fails the local branch is removed again, so nothing is half done. Throws with git's message.
