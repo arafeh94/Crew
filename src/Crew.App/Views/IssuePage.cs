@@ -66,6 +66,27 @@ public sealed class IssuePage
         foreach (var lines in new[] { 5, 4, 3 })
             _facts.Children.Add(Card(new StackPanel { Spacing = 12, Children = { Bone(120, 20, 5), SkeletonLines(lines) } }));
         _ = LoadAsync(analyze: !panel);
+
+        // Changed from anywhere in Crew (the board's >> move, an assign, a comment): a move shows its new status at
+        // once; then the issue is read again and the cards are redrawn only if something in them changed.
+        void OnChanged(string changed, string? status)
+        {
+            if (changed != _key) return;
+            App.RunOnUi(() =>
+            {
+                if (status is not null && _ctx is { } c && c.Issue.Status != status)
+                {
+                    _ctx = c with { Issue = c.Issue with { Status = status, StatusCategoryChanged = DateTimeOffset.UtcNow } };
+                    RenderMeta(_ctx.Issue);
+                }
+                _ = LoadAsync(analyze: false);
+            });
+        }
+        if (Root is FrameworkElement fe)
+        {
+            fe.Loaded += (_, _) => { _host.IssueChanged -= OnChanged; _host.IssueChanged += OnChanged; };
+            fe.Unloaded += (_, _) => _host.IssueChanged -= OnChanged;
+        }
     }
 
     /// <summary>The side panel: key with open-in-tab and close, title, status line, then the issue's facts.</summary>
@@ -210,6 +231,73 @@ public sealed class IssuePage
     /// <summary>The work branch created from Crew for this issue, if any.</summary>
     private IssueBranch? Branch() => _host.Settings.IssueBranches.TryGetValue(_key, out var b) ? b : null;
 
+    /// <summary>The flyout of the two-panel git pickers (create branch, merge).</summary>
+    private static Flyout PickerFlyout(Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode placement) => new()
+    {
+        Placement = placement,
+        // The default presenter caps the width (~456) and scrolls sideways: let the panel set its own width.
+        FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
+        {
+            Setters =
+            {
+                new Setter(FrameworkElement.MaxWidthProperty, 640),
+                new Setter(Control.PaddingProperty, new Thickness(20, 16, 20, 16)),
+                new Setter(ScrollViewer.HorizontalScrollModeProperty, ScrollMode.Disabled),
+                new Setter(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled),
+            },
+        },
+    };
+
+    private static ListViewItem PickerItem(string text, string tag, string? note = null)
+    {
+        var row = new StackPanel { Spacing = 1, Children = { new TextBlock { Text = text, TextTrimming = TextTrimming.CharacterEllipsis } } };
+        if (note is not null) row.Children.Add(Text(note, "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"));
+        return new ListViewItem { Content = row, Tag = tag, Padding = new Thickness(12, 6, 12, 6), MinHeight = 0 };
+    }
+
+    private static Grid PickerPanel(string title, UIElement list, int column)
+    {
+        var g = new Grid { RowSpacing = 6 };
+        g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var box = new Border
+        {
+            Child = list,
+            BorderBrush = Brush("CardStrokeColorDefaultBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(0, 2, 0, 2),
+            VerticalAlignment = VerticalAlignment.Top,
+        };
+        Grid.SetRow(box, 1);
+        g.Children.Add(Text(title, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"));
+        g.Children.Add(box);
+        Grid.SetColumn(g, column);
+        return g;
+    }
+
+    private static Grid TwoPanels(UIElement left, UIElement right)
+    {
+        var panels = new Grid { ColumnSpacing = 12 };
+        panels.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        panels.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        panels.Children.Add(left);
+        panels.Children.Add(right);
+        return panels;
+    }
+
+    private static Grid PickerFooter(UIElement status, FrameworkElement ok)
+    {
+        var footer = new Grid { ColumnSpacing = 12 };
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(ok, 1);
+        ok.VerticalAlignment = VerticalAlignment.Top;
+        footer.Children.Add(status);
+        footer.Children.Add(ok);
+        return footer;
+    }
+
     /// <summary>
     /// "Create git branch": the project on the left, the base branch on the right (the Settings list, those on the
     /// remote), the new branch's name under them, then OK. Creates it locally and on the remote, notes it on Jira,
@@ -218,21 +306,7 @@ public sealed class IssuePage
     private void OpenBranchPicker(Button anchor)
     {
         if (_ctx is null) { _hint.Text = "The issue is still loading. Try again in a moment."; return; }
-        var flyout = new Flyout
-        {
-            Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight,
-            // The default presenter caps the width (~456) and scrolls sideways: let the panel set its own width.
-            FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
-            {
-                Setters =
-                {
-                    new Setter(FrameworkElement.MaxWidthProperty, 640),
-                    new Setter(Control.PaddingProperty, new Thickness(20, 16, 20, 16)),
-                    new Setter(ScrollViewer.HorizontalScrollModeProperty, ScrollMode.Disabled),
-                    new Setter(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled),
-                },
-            },
-        };
+        var flyout = PickerFlyout(Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight);
         var paths = _host.Settings.ProjectPaths.Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
         if (paths.Count == 0)
         {
@@ -253,12 +327,7 @@ public sealed class IssuePage
         string? remote = null;
         var loads = 0;
 
-        static ListViewItem Item(string text, string tag, string? note = null)
-        {
-            var row = new StackPanel { Spacing = 1, Children = { new TextBlock { Text = text } } };
-            if (note is not null) row.Children.Add(Text(note, "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"));
-            return new ListViewItem { Content = row, Tag = tag, Padding = new Thickness(12, 6, 12, 6), MinHeight = 0 };
-        }
+        static ListViewItem Item(string text, string tag, string? note = null) => PickerItem(text, tag, note);
         void Refresh() => ok.IsEnabled = remote is not null && projects.SelectedItem is ListViewItem && bases.SelectedItem is ListViewItem && name.Text.Trim().Length > 0;
 
         async Task LoadBasesAsync(string project)
@@ -344,39 +413,8 @@ public sealed class IssuePage
             Done($"Branch {branchName} created from {from} in {FolderName(project)} and pushed; {jira}.");
         };
 
-        Grid Panel(string title, UIElement list, int column)
-        {
-            var g = new Grid { RowSpacing = 6 };
-            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var box = new Border
-            {
-                Child = list,
-                BorderBrush = Brush("CardStrokeColorDefaultBrush"),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(0, 2, 0, 2),
-                VerticalAlignment = VerticalAlignment.Top,
-            };
-            Grid.SetRow(box, 1);
-            g.Children.Add(Text(title, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"));
-            g.Children.Add(box);
-            Grid.SetColumn(g, column);
-            return g;
-        }
-        var panels = new Grid { ColumnSpacing = 12 };
-        panels.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        panels.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        panels.Children.Add(Panel("Project", projects, 0));
-        panels.Children.Add(Panel("From branch", bases, 1));
-
-        var footer = new Grid { ColumnSpacing = 12 };
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(ok, 1);
-        ok.VerticalAlignment = VerticalAlignment.Top;
-        footer.Children.Add(status);
-        footer.Children.Add(ok);
+        var panels = TwoPanels(PickerPanel("Project", projects, 0), PickerPanel("From branch", bases, 1));
+        var footer = PickerFooter(status, ok);
 
         flyout.Content = new StackPanel
         {
@@ -389,6 +427,200 @@ public sealed class IssuePage
             var last = Branch()?.Project;
             projects.SelectedItem = projects.Items.OfType<ListViewItem>().FirstOrDefault(i => string.Equals((string)i.Tag, last, StringComparison.OrdinalIgnoreCase))
                 ?? projects.Items[0];
+        };
+        flyout.ShowAt(anchor);
+    }
+
+    private static readonly Crew.Core.Git.PullRequests Prs = new(new Crew.Core.Git.ProcessGitRunner("gh"));
+
+    /// <summary>
+    /// Merge: Project | open pull requests side by side. The project and pull request are picked for you when
+    /// the issue's branch (the one Crew created, or one naming the key, as Jira's Development field links them)
+    /// has an open pull request. Merging uses GitHub's CLI with a method the repo allows.
+    /// </summary>
+    private void OpenMergePicker(Button anchor)
+    {
+        var flyout = PickerFlyout(Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight);
+        var paths = _host.Settings.GitRepos().ToList();
+        if (paths.Count == 0)
+        {
+            flyout.Content = Text("Add your project folders in Settings → Projects first.", "BodyTextBlockStyle");
+            flyout.ShowAt(anchor);
+            return;
+        }
+        var projects = new ListView { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 220 };
+        var prs = new ListView { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 220 };
+        var status = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+        status.TextWrapping = TextWrapping.Wrap;
+        var ours = Branch();
+        var lists = paths.ToDictionary(p => p, p => Task.Run(() => Prs.OpenAsync(p, CancellationToken.None)), StringComparer.OrdinalIgnoreCase);
+        var allowed = paths.ToDictionary(p => p, p => Task.Run(() => Prs.AllowedAsync(p, CancellationToken.None)), StringComparer.OrdinalIgnoreCase);
+
+        // Merge | ▾ : the arrow picks merge, squash or rebase; the pick is the button's action and is remembered.
+        var method = Crew.Core.Git.PullRequests.Methods.Any(m => m.Id == _host.Settings.MergeMethod) ? _host.Settings.MergeMethod : "merge";
+        string Label(string id) => Crew.Core.Git.PullRequests.Methods.First(m => m.Id == id).Label;
+        var merge = CrewButton("\uE73E", Label(method), primary: true);
+        merge.IsEnabled = false;
+        merge.CornerRadius = new CornerRadius(4, 0, 0, 4);
+        var arrow = CrewButton("\uE70D", "", primary: true);
+        arrow.CornerRadius = new CornerRadius(0, 4, 4, 0);
+        arrow.Padding = new Thickness(8, 6, 8, 6);
+        arrow.Margin = new Thickness(1, 0, 0, 0);
+        arrow.IsEnabled = false; // enabled with Merge, so both halves look the same
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(arrow, "Merge method");
+        var methods = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
+        arrow.Flyout = methods;
+        void SetLabel()
+        {
+            var look = (StackPanel)merge.Content;
+            look.Children.OfType<TextBlock>().First().Text = Label(method).ToUpperInvariant();
+        }
+        methods.Opening += async (_, _) =>
+        {
+            methods.Items.Clear();
+            IReadOnlySet<string>? ok = null;
+            if ((projects.SelectedItem as ListViewItem)?.Tag is string project)
+                try { ok = await allowed[project]; } catch (Exception) { }
+            foreach (var (id, label) in Crew.Core.Git.PullRequests.Methods)
+            {
+                var item = new RadioMenuFlyoutItem { Text = label, GroupName = "merge-method", IsChecked = id == method, IsEnabled = ok is null || ok.Contains(id) };
+                item.Click += (_, _) =>
+                {
+                    method = id;
+                    SetLabel();
+                    void Remember(CrewSettings s) => s.MergeMethod = id;
+                    Remember(_host.Settings);
+                    var onDisk = _host.SettingsStore.Load();
+                    Remember(onDisk);
+                    _host.SettingsStore.Save(onDisk);
+                };
+                methods.Items.Add(item);
+            }
+        };
+        // AI review: Claude (Settings → Projects → agent) in the project, on the pull request's branch, with the task.
+        var review = CrewButton("\uE99A", "AI review");
+        review.IsEnabled = false;
+        review.Margin = new Thickness(0, 0, 8, 0);
+        review.Click += async (_, _) =>
+        {
+            if ((projects.SelectedItem as ListViewItem)?.Tag is not string project || (prs.SelectedItem as ListViewItem)?.Tag is not string n || _ctx is null) return;
+            var pr = (await lists[project]).First(x => x.Number.ToString() == n);
+            review.IsEnabled = false;
+            var issue = _ctx.Issue;
+            var local = await DownloadForClaudeAsync(issue);
+            var error = ClaudeLauncher.Open(_host.Settings.AgentProvider, _host.Settings.AgentRunner, project, $"{_key} review #{pr.Number}",
+                ClaudeTask.ReviewSystemPrompt(_key, pr.Number, pr.Head, pr.Base, _host.Settings.ApiEnabled ? _host.Settings.ApiPort : null,
+                    issue.Assignee is { } who && Handles.For(_host.Settings.Team).FirstOrDefault(h => h.Value.AccountId == who.AccountId).Key is { } handle ? "@" + handle : null),
+                ClaudeTask.ReviewPrompt(issue, _host.Settings.IssueUrl(_key), local, pr.Number, pr.Head, pr.Base, pr.Url),
+                local.Count > 0 ? [Images.AttachmentsRoot] : null, plan: false);
+            Refresh();
+            if (error is not null) { status.Text = error; return; }
+            flyout.Hide();
+            Done($"Claude is reviewing #{pr.Number} in {FolderName(project)}.");
+        };
+        var mergeButton = new StackPanel { Orientation = Orientation.Horizontal, Children = { review, merge, arrow } };
+        var shown = 0;
+
+        void Refresh() => merge.IsEnabled = arrow.IsEnabled = review.IsEnabled = projects.SelectedItem is ListViewItem && (prs.SelectedItem as ListViewItem)?.Tag is string;
+        SetLabel();
+
+        // Skeleton rows (title and branch line) while GitHub answers.
+        void Skeleton()
+        {
+            prs.Items.Clear();
+            foreach (var w in new[] { 190.0, 140, 170 })
+                prs.Items.Add(new ListViewItem
+                {
+                    IsEnabled = false,
+                    MinHeight = 0,
+                    Padding = new Thickness(12, 8, 12, 8),
+                    Content = new StackPanel { Spacing = 5, Children = { Bone(w, 14, 4), Bone(w * 0.7, 10, 3) } },
+                });
+        }
+
+        async Task ShowPrsAsync(string project)
+        {
+            var load = ++shown;
+            Skeleton();
+            status.Text = "";
+            Refresh();
+            IReadOnlyList<Crew.Core.Git.PullRequest> list;
+            try { list = await lists[project]; }
+            catch (Exception ex)
+            {
+                if (load != shown) return;
+                prs.Items.Clear();
+                status.Text = ex.Message.Contains("gh", StringComparison.OrdinalIgnoreCase) || ex is System.ComponentModel.Win32Exception
+                    ? "Merging needs GitHub's CLI: install it (winget install GitHub.cli) and run gh auth login."
+                    : "Couldn't read the pull requests: " + ex.Message;
+                return;
+            }
+            if (load != shown) return;
+            prs.Items.Clear();
+            foreach (var pr in list)
+                prs.Items.Add(PickerItem($"#{pr.Number}  {pr.Title}", pr.Number.ToString(),
+                    $"{pr.Head} → {pr.Base} · {pr.Author}{(pr.Draft ? " · draft" : "")}"));
+            if (list.Count == 0) status.Text = "No open pull requests in this project.";
+            var match = Crew.Core.Git.PullRequests.ForIssue(list, _key, ours?.Project.Equals(project, StringComparison.OrdinalIgnoreCase) == true ? ours.Branch : null);
+            prs.SelectedItem = match is null ? null : prs.Items.OfType<ListViewItem>().FirstOrDefault(i => (string)i.Tag == match.Number.ToString());
+            Refresh();
+        }
+
+        foreach (var p in paths)
+        {
+            var duplicate = paths.Count(x => FolderName(x).Equals(FolderName(p), StringComparison.OrdinalIgnoreCase)) > 1;
+            projects.Items.Add(PickerItem(FolderName(p), p, duplicate ? p : null));
+        }
+        projects.SelectionChanged += async (_, _) => { if ((projects.SelectedItem as ListViewItem)?.Tag is string p) await ShowPrsAsync(p); };
+        prs.SelectionChanged += (_, _) => Refresh();
+
+        merge.Click += async (_, _) =>
+        {
+            if ((projects.SelectedItem as ListViewItem)?.Tag is not string project || (prs.SelectedItem as ListViewItem)?.Tag is not string n) return;
+            var pr = (await lists[project]).First(x => x.Number.ToString() == n);
+            merge.IsEnabled = arrow.IsEnabled = review.IsEnabled = projects.IsEnabled = prs.IsEnabled = false;
+            var mergeLook = merge.Content;
+            merge.Content = Bone(70, 14, 4); // GitHub is merging
+            status.Text = $"Merging #{pr.Number} into {pr.Base}…";
+            var how = method;
+            try { await Task.Run(() => Prs.MergeAsync(project, pr.Number, how, CancellationToken.None)); }
+            catch (Exception ex)
+            {
+                status.Text = $"Couldn't merge #{pr.Number}: " + ex.Message;
+                merge.Content = mergeLook;
+                arrow.IsEnabled = projects.IsEnabled = prs.IsEnabled = true;
+                Refresh();
+                return;
+            }
+            string jira;
+            try
+            {
+                await _host.PostCommentAsync(_key, $"Merged pull request #{pr.Number} ({pr.Head} → {pr.Base}, in {FolderName(project)}): {pr.Url}", CancellationToken.None, null);
+                jira = "noted on Jira";
+            }
+            catch (Exception ex) { jira = "the Jira comment failed: " + ex.Message; }
+            flyout.Hide();
+            Done($"Pull request #{pr.Number} merged into {pr.Base} ({Label(how).ToLowerInvariant()}); {jira}.");
+        };
+
+        flyout.Content = new StackPanel
+        {
+            Width = 560,
+            Spacing = 14,
+            Children = { Text("Merge pull request", "BodyStrongTextBlockStyle"), TwoPanels(PickerPanel("Project", projects, 0), PickerPanel("Pull requests", prs, 1)), PickerFooter(status, mergeButton) },
+        };
+        Skeleton(); // shown at once, also while finding which project has the issue's pull request
+        flyout.Opened += async (_, _) =>
+        {
+            // The project: the one Crew made the issue's branch in, else the one with the issue's pull request.
+            var pick = ours is not null && paths.Contains(ours.Project, StringComparer.OrdinalIgnoreCase) ? ours.Project : null;
+            if (pick is null)
+                foreach (var p in paths)
+                {
+                    try { if (Crew.Core.Git.PullRequests.ForIssue(await lists[p], _key) is not null) { pick = p; break; } }
+                    catch (Exception) { }
+                }
+            projects.SelectedItem = projects.Items.OfType<ListViewItem>().FirstOrDefault(i => string.Equals((string)i.Tag, pick ?? paths[0], StringComparison.OrdinalIgnoreCase));
         };
         flyout.ShowAt(anchor);
     }
@@ -798,6 +1030,18 @@ public sealed class IssuePage
         return g;
     }
 
+    /// <summary>The Git card; while the issue is in review it has a Merge button (top right) for its pull request.</summary>
+    private UIElement GitCard(Crew.Core.Git.GitFacts g, IssueDetail i)
+    {
+        var view = GitView(g);
+        if (!i.Status.Contains("review", StringComparison.OrdinalIgnoreCase)) return Card(view);
+        var merge = CrewButton("\uE73E", "Merge");
+        merge.HorizontalAlignment = HorizontalAlignment.Right;
+        merge.VerticalAlignment = VerticalAlignment.Top;
+        merge.Click += (_, _) => OpenMergePicker(merge);
+        return Card(new Grid { Children = { view, merge } });
+    }
+
     /// <summary>What the repos say: a one-line verdict, then branches and the latest commits naming the issue.</summary>
     private static UIElement GitView(Crew.Core.Git.GitFacts g)
     {
@@ -809,7 +1053,7 @@ public sealed class IssuePage
             foreach (var e in g.Errors) panel.Children.Add(Text(e, "CaptionTextBlockStyle", "SystemFillColorCautionBrush"));
             return panel;
         }
-        var merged = g.Commits.Any(c => c.OnMain) || g.Branches.Any(b => b.Merged);
+        var merged = g.AllMerged;
         var head = Text(g.Headline(), "BodyStrongTextBlockStyle");
         if (merged) head.Foreground = Theme.B(Theme.Current.Success);
         panel.Children.Add(head);
@@ -818,14 +1062,16 @@ public sealed class IssuePage
         {
             var line = new TextBlock { TextWrapping = TextWrapping.Wrap, Style = Style("BodyTextBlockStyle") };
             line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = b.Name, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono, Consolas") });
-            line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = $"  {b.Repo} · {(b.Merged ? "merged" : "not merged")} · last commit {Crew.Core.Board.BoardView.Ago(b.LastCommit, now)}", Foreground = Brush("TextFillColorSecondaryBrush") });
+            line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = "  " });
+            line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = b.Repo, Foreground = Theme.B(Theme.Project(b.Repo)), FontWeight = FontWeights.SemiBold });
+            line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = $" · {b.State}{(b.TagList.Count > 0 ? " · tagged " + string.Join(", ", b.TagList.Count > 3 ? b.TagList.Take(3).Append($"+{b.TagList.Count - 3}") : b.TagList) : "")} · last commit {Crew.Core.Board.BoardView.Ago(b.LastCommit, now)}", Foreground = Brush("TextFillColorSecondaryBrush") });
             panel.Children.Add(line);
         }
         foreach (var c in g.Commits.OrderByDescending(c => c.At).Take(5))
         {
             var line = new TextBlock { TextWrapping = TextWrapping.Wrap, Style = Style("CaptionTextBlockStyle"), Foreground = Brush("TextFillColorSecondaryBrush") };
             line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = c.Hash[..Math.Min(8, c.Hash.Length)] + "  ", FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono, Consolas") });
-            line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = $"{c.Subject} · {Names.Short(c.Author)} · {Crew.Core.Board.BoardView.Ago(c.At, now)}{(c.OnMain ? " · on main" : "")}" });
+            line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = $"{c.Subject} · {Names.Short(c.Author)} · {Crew.Core.Board.BoardView.Ago(c.At, now)}{(c.Merged ? " · in " + string.Join(", ", c.Targets) : "")}" });
             panel.Children.Add(line);
         }
         return panel;
@@ -1148,6 +1394,17 @@ public sealed class IssuePage
 
     private Task<IReadOnlyList<PeopleField>>? _peopleFields;
 
+    /// <summary>The line under the title: type · status for how long · priority · assignee · updated.</summary>
+    private void RenderMeta(IssueDetail i)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var parts = new List<string> { i.Type ?? "Issue", i.Status + " for " + BoardView.FormatDuration(now - (i.StatusCategoryChanged ?? i.Updated)) };
+        if (i.Priority is { } p) parts.Add(p + " priority");
+        parts.Add(i.Assignee is null ? "unassigned" : "assigned to " + i.Assignee.DisplayName);
+        parts.Add("updated " + BoardView.Ago(i.Updated, now));
+        _meta.Text = string.Join(" · ", parts);
+    }
+
     /// <param name="partial">Only the issue itself is known yet: Git and History show as skeletons until they arrive.</param>
     private void RenderFacts(IssueContext ctx, bool partial = false)
     {
@@ -1159,18 +1416,14 @@ public sealed class IssuePage
         // The one hover hint the lead asked for: long titles are cut with "…", so hovering shows the whole title.
         ToolTipService.SetToolTip(_title, i.Summary);
         TitleChanged?.Invoke(i.Summary);
-        var parts = new List<string> { i.Type ?? "Issue", i.Status + " for " + BoardView.FormatDuration(now - (i.StatusCategoryChanged ?? i.Updated)) };
-        if (i.Priority is { } p) parts.Add(p + " priority");
-        parts.Add(i.Assignee is null ? "unassigned" : "assigned to " + i.Assignee.DisplayName);
-        parts.Add("updated " + BoardView.Ago(i.Updated, now));
-        _meta.Text = string.Join(" · ", parts);
+        RenderMeta(i);
 
         _facts.Children.Clear();
         var unnamed = UnnamedImages(i);
         var unnamedFiles = UnnamedFiles(i);
         _facts.Children.Add(DescriptionCard(i, unnamed.TryGetValue(i.Description, out var d0) ? d0 : []));
         _facts.Children.Add(PeopleCard(i));
-        if (!_panel && ctx.Git is { } git) _facts.Children.Add(Card(GitView(git)));
+        if (!_panel && ctx.Git is { } git) _facts.Children.Add(GitCard(git, i));
         else if (!_panel && gitLoading) _facts.Children.Add(Loading());
 
         var comments = new StackPanel { Spacing = 12 };
@@ -1196,7 +1449,7 @@ public sealed class IssuePage
                     ActionControls.Build(new ActionSpec(SupportedActions.Comment, "Post comment", null, "", null, null), _key, null, Done, null, primary: false),
                 },
             }));
-        if (_panel && ctx.Git is { } panelGit) _facts.Children.Add(Card(GitView(panelGit))); // the side panel: after the discussion
+        if (_panel && ctx.Git is { } panelGit) _facts.Children.Add(GitCard(panelGit, i)); // the side panel: after the discussion
         else if (_panel && gitLoading) _facts.Children.Add(Loading());
 
         if (partial) { _facts.Children.Add(Loading()); return; } // history still loading

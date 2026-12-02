@@ -124,6 +124,9 @@ public sealed class MainWindow : Window
         Grid.SetColumn(_widgetButton, 1);
         drag.Children.Add(_widgetButton);
         _widgetButton.LayoutUpdated += (_, _) => UpdateTitleBarButton();
+        // The caption buttons' size changes without a layout pass here: DPI or display change, maximize, restore.
+        AppWindow.Changed += (_, e) => { if (e.DidSizeChange || e.DidPresenterChange) UpdateTitleBarButton(); };
+        _widgetButton.Loaded += (_, _) => _widgetButton.XamlRoot.Changed += (_, _) => UpdateTitleBarButton();
         _tabs.TabStripFooter = drag;
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(drag);
@@ -177,8 +180,9 @@ public sealed class MainWindow : Window
     {
         if (_widgetButton.XamlRoot is null || _widgetButton.ActualWidth == 0) return;
         var scale = _widgetButton.XamlRoot.RasterizationScale;
-        // Flush against minimize, and exactly as tall as the caption buttons.
-        var right = AppWindow.TitleBar.RightInset / scale;
+        // Flush against minimize, and exactly as tall as the caption buttons. On some PCs Windows reports no inset
+        // until later (it then sat on top of the close button): assume the standard three 46 px buttons meanwhile.
+        var right = AppWindow.TitleBar.RightInset > 0 ? AppWindow.TitleBar.RightInset / scale : 3 * 46;
         var height = AppWindow.TitleBar.Height / scale;
         if (Math.Abs(_widgetButton.Margin.Right - right) > 0.5 || (height > 0 && Math.Abs(_widgetButton.Height - height) > 0.5))
         {

@@ -14,6 +14,29 @@ public class ClaudeTaskTests
         [new JiraAttachment("1", "mock.png", "image/png", 10)]);
 
     [Fact]
+    public void Review_prompt_has_the_task_and_the_pull_request()
+    {
+        var p = ClaudeTask.ReviewPrompt(Issue(), "https://x/browse/INSTRUCT-1107", new Dictionary<string, string> { ["mock.png"] = @"C:\t\mock.png" },
+            843, "INSTRUCT-1107-tutor", "dev", "https://github.com/o/r/pull/843");
+        Assert.StartsWith("Jira task: INSTRUCT-1107 — Modify AI tutor", p);
+        Assert.Contains(@"mock.png: C:\t\mock.png", p);
+        Assert.Contains("Review pull request #843 (INSTRUCT-1107-tutor → dev)", p);
+        Assert.DoesNotContain("Let's start planning", p);
+
+        var s = ClaudeTask.ReviewSystemPrompt("INSTRUCT-1107", 843, "INSTRUCT-1107-tutor", "dev", 4792);
+        Assert.Contains("gh pr checkout 843", s);
+        Assert.Contains("git diff origin/dev...HEAD", s);
+        Assert.Contains("never stash, reset or", s);
+        Assert.Contains("http://127.0.0.1:4792/api/issues/INSTRUCT-1107/comments", s);
+        Assert.Contains("ask me: \"Post a summary of this review as a comment on INSTRUCT-1107 in Jira?\"", s);
+        Assert.Contains("post a summary, not the full review", s);
+        Assert.DoesNotContain("127.0.0.1", ClaudeTask.ReviewSystemPrompt("INSTRUCT-1107", 843, "h", "dev"));
+        var tagged = ClaudeTask.ReviewSystemPrompt("INSTRUCT-1107", 843, "h", "dev", 4792, "@fouad");
+        Assert.Contains("@fouad **Review of PR #843**", tagged);
+        Assert.Contains("Keep the @fouad at the start", tagged);
+    }
+
+    [Fact]
     public void Prompt_has_the_task_comments_in_order_and_the_ask()
     {
         var p = ClaudeTask.Prompt(Issue(

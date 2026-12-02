@@ -65,8 +65,8 @@ public static class Fingerprint
     {
         sb.Append("g:").Append(g.IssueKey).Append('\n');
         foreach (var b in g.Branches.OrderBy(b => b.Repo + "/" + b.Name, StringComparer.Ordinal))
-            sb.Append("gb:").Append(b.Repo).Append('/').Append(b.Name).Append('|').Append(Time(b.LastCommit)).Append('|').Append(b.Merged).Append('\n');
-        foreach (var c in g.Commits.OrderBy(c => c.Hash, StringComparer.Ordinal)) sb.Append("gc:").Append(c.Hash).Append('|').Append(c.OnMain).Append('\n');
+            sb.Append("gb:").Append(b.Repo).Append('/').Append(b.Name).Append('|').Append(Time(b.LastCommit)).Append('|').Append(b.State).Append('\n');
+        foreach (var c in g.Commits.OrderBy(c => c.Hash, StringComparer.Ordinal)) sb.Append("gc:").Append(c.Hash).Append('|').Append(string.Join(",", c.Targets)).Append('\n');
     }
 
     private static string Time(DateTimeOffset t) => t.UtcTicks.ToString(CultureInfo.InvariantCulture);

@@ -85,7 +85,8 @@ public static partial class ClaudeLauncher
     /// system prompt, a session name and access to the downloaded attachments. OpenCode (--prompt) and Codex (the
     /// first argument) have no system-prompt option: the guidance follows the task in the first message.
     /// </summary>
-    public static List<string> ProviderArgs(string provider, string sessionName, string guidance, string task, IEnumerable<string>? extraFolders)
+    /// <param name="plan">Claude starts in plan mode (read-only until a plan is approved); off for a review, which switches branches.</param>
+    public static List<string> ProviderArgs(string provider, string sessionName, string guidance, string task, IEnumerable<string>? extraFolders, bool plan = true)
     {
         var combined = task + "\n\n---\n\n" + guidance;
         switch (provider)
@@ -93,7 +94,8 @@ public static partial class ClaudeLauncher
             case "opencode": return ["--prompt", combined];
             case "codex": return [combined];
             default:
-                var args = new List<string> { "--permission-mode", "plan", "--name", sessionName, "--append-system-prompt", guidance };
+                var args = plan ? new List<string> { "--permission-mode", "plan" } : [];
+                args.AddRange(["--name", sessionName, "--append-system-prompt", guidance]);
                 foreach (var dir in extraFolders ?? []) args.AddRange(["--add-dir", dir]); // e.g. downloaded attachments
                 args.Add("--"); // the prompt is never read as an option
                 args.Add(task);
@@ -107,13 +109,13 @@ public static partial class ClaudeLauncher
     /// </summary>
     /// <param name="provider">An id from <see cref="Providers"/>.</param>
     /// <param name="runner">What to type to start it, e.g. "claude-work" or "ori claude". Empty: the provider's command.</param>
-    public static string? Open(string provider, string? runner, string folder, string sessionName, string guidance, string task, IEnumerable<string>? extraFolders = null)
+    public static string? Open(string provider, string? runner, string folder, string sessionName, string guidance, string task, IEnumerable<string>? extraFolders = null, bool plan = true)
     {
         if (!Directory.Exists(folder)) return $"The folder {folder} doesn't exist. Fix it in Settings → Projects.";
         if (Providers.All(p => p.Id != provider)) provider = DefaultCli;
         var words = SplitCommand(string.IsNullOrWhiteSpace(runner) ? provider : runner.Trim());
         if (words.Count == 0) words = [provider];
-        var args = words.Skip(1).Concat(ProviderArgs(provider, sessionName, guidance, task, extraFolders)).ToList();
+        var args = words.Skip(1).Concat(ProviderArgs(provider, sessionName, guidance, task, extraFolders, plan)).ToList();
 
         if (Resolve(words[0]) is not var (program, before))
         {

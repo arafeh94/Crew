@@ -145,10 +145,16 @@ public class CrewSettings
     /// </summary>
     public string AgentRunner { get; set; } = "";
 
-    /// <summary>The branches a new work branch can start from ("Create branch"), in the order shown.</summary>
-    public List<string> BaseBranches { get; set; } = ["app", "uat", "dev"];
+    /// <summary>
+    /// The team's base branches, in order: new work branches start from one ("Create branch"), and work counts as
+    /// merged once it reaches one (the Git card). "main" until the lead sets their own (e.g. app, uat, dev).
+    /// </summary>
+    public List<string> BaseBranches { get; set; } = ["main"];
 
     /// <summary>Work branches created from Crew, by issue key: where Claude opens and which branch it works on.</summary>
+    /// <summary>The merge button's method (merge, squash, rebase): the last one picked from its arrow.</summary>
+    public string MergeMethod { get; set; } = "merge";
+
     public Dictionary<string, IssueBranch> IssueBranches { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Old separate git repo list, read from older settings files and merged into <see cref="ProjectPaths"/> on load.</summary>

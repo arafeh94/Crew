@@ -122,7 +122,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
             var result = new Dictionary<string, Crew.Core.Git.GitFacts>(StringComparer.OrdinalIgnoreCase);
             foreach (var key in issueKeys.Select(k => k.Trim().ToUpperInvariant()).Distinct())
             {
-                var facts = await Git.FactsAsync(repos, key, ct);
+                var facts = await Git.FactsAsync(repos, key, ct, Settings.BaseBranches);
                 foreach (var e in facts.Errors) Log.Write("git: " + e);
                 result[key] = facts;
             }
@@ -193,6 +193,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         await Jira.TransitionAsync(key, t.Id, ct);
         State.RecordAction(key, "moved", t.ToStatus, Settings.IssueUrl(key), DateTimeOffset.UtcNow);
         ActionTaken?.Invoke();
+        Changed(key, t.ToStatus);
         _ = RefreshAsync(CancellationToken.None);
         return t;
     }
@@ -203,6 +204,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         await Jira.AssignAsync(key, null, ct);
         State.RecordAction(key, "unassigned", "", Settings.IssueUrl(key), DateTimeOffset.UtcNow);
         ActionTaken?.Invoke();
+        Changed(key);
         _ = RefreshAsync(CancellationToken.None);
     }
 
@@ -258,6 +260,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         State.RecordAction(Crew.Core.State.ActionTaken.TargetOf(null, member.DisplayName), "assigned", key, Settings.IssueUrl(key), now);
         State.RecordAction(key, "assigned", member.DisplayName, Settings.IssueUrl(key), now);
         ActionTaken?.Invoke();
+        Changed(key);
         _ = RefreshAsync(CancellationToken.None);
     }
 
@@ -268,7 +271,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
     public async Task SetPeopleFieldAsync(string issueKey, PeopleField field, IReadOnlyList<string> accountIds, CancellationToken ct)
     {
         await Jira.UpdateFieldsAsync(issueKey, new Dictionary<string, object?> { [field.Id] = PeopleField.Value(field.Multi, accountIds) }, ct);
-        lock (_issueCache) _issueCache.Remove(issueKey.Trim());
+        Changed(issueKey);
     }
 
     public Task<PostedComment> PostCommentAsync(string issueKey, string text, CancellationToken ct) =>
@@ -281,6 +284,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         var posted = await Comments.PostAsync(issueKey, text, Settings.Team, ct, images);
         State.RecordAction(posted.IssueKey, "comment", text.Trim(), posted.Url, DateTimeOffset.UtcNow);
         ActionTaken?.Invoke();
+        Changed(posted.IssueKey);
         return posted;
     }
 
@@ -484,6 +488,19 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
 
     /// <summary>Raised after a comment is posted or a card is marked done (from the window or the API).</summary>
     public event Action? ActionTaken;
+
+    /// <summary>
+    /// An issue was changed from Crew (moved, assigned, commented ...): open views of it update. Status = the new
+    /// status after a move, so they can show it at once, before Jira is read again.
+    /// </summary>
+    public event Action<string, string?>? IssueChanged;
+
+    private void Changed(string issueKey, string? status = null)
+    {
+        var key = issueKey.Trim().ToUpperInvariant();
+        lock (_issueCache) _issueCache.Remove(key);
+        IssueChanged?.Invoke(key, status);
+    }
 
     public Task<(IssueDraft? Draft, string? Error)> DraftIssueAsync(string text, CancellationToken ct) =>
         Task.Run(() => QuickIssues.DraftAsync(text, Settings, ct), ct); // AI work off the UI thread

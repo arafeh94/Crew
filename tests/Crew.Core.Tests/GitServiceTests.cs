@@ -51,18 +51,62 @@ public class GitServiceTests : IDisposable
         var branch = Assert.Single(done.Branches);
         Assert.Equal("feature/PROJ-24-login", branch.Name);
         Assert.True(branch.Merged);
-        Assert.All(done.Commits, c => Assert.True(c.OnMain));
+        Assert.All(done.Commits, c => Assert.True(c.Merged));
         Assert.DoesNotContain(done.Commits, c => c.Subject.Contains("PROJ-240"));
         Assert.Equal("Merged into main", done.Headline());
         Assert.Contains("MERGED into main", done.ForPrompt(DateTimeOffset.UtcNow));
 
         var open = await service.FactsAsync([_repo], "PROJ-7", CancellationToken.None);
         Assert.False(Assert.Single(open.Branches).Merged);
-        Assert.False(Assert.Single(open.Commits).OnMain);
+        Assert.False(Assert.Single(open.Commits).Merged);
         Assert.Equal("On 1 branch, not merged yet", open.Headline());
 
         var none = await service.FactsAsync([_repo], "PROJ-99", CancellationToken.None);
         Assert.False(none.Any);
+    }
+
+    [Fact]
+    public async Task MergedIntoDev_ButNotMain_SaysSo()
+    {
+        await Git("init", "-q", "-b", "main");
+        await Commit("initial");
+        await Git("checkout", "-q", "-b", "dev");
+        await Git("checkout", "-q", "-b", "PROJ-5-admin-grades");
+        await Commit("PROJ-5: admin gradebook");
+        await Git("checkout", "-q", "dev");
+        await Git("-c", "user.name=Sam", "-c", "user.email=s@e.com", "merge", "-q", "--no-ff", "-m", "Merge pull request #844", "PROJ-5-admin-grades");
+        await Git("checkout", "-q", "main");
+
+        var facts = await new GitService(_git).FactsAsync([_repo], "PROJ-5", CancellationToken.None, ["app", "uat", "dev"]);
+        var branch = Assert.Single(facts.Branches);
+        Assert.True(branch.Merged);
+        Assert.Equal(["dev"], branch.Into);
+        Assert.Equal("merged into dev", branch.State);
+        Assert.Equal("Merged into dev", facts.Headline());
+        Assert.Contains("MERGED into dev", facts.ForPrompt(DateTimeOffset.UtcNow));
+    }
+
+    [Fact]
+    public async Task SquashMergedIntoDev_CountsAsMerged()
+    {
+        await Git("init", "-q", "-b", "main");
+        await Commit("initial");
+        await Git("checkout", "-q", "-b", "dev");
+        await Git("checkout", "-q", "-b", "PROJ-6-x");
+        await Commit("PROJ-6: thing");
+        await Git("checkout", "-q", "dev");
+        await Git("merge", "-q", "--squash", "PROJ-6-x");
+        await Git("-c", "user.name=Sam", "-c", "user.email=s@e.com", "commit", "-q", "-m", "Merge pull request #845 from org/PROJ-6-x");
+        await Git("checkout", "-q", "main");
+
+        await Git("tag", "v1.0", "dev"); // a release cut from dev, holding the squash commit
+        await Git("tag", "v0.9", "main"); // older, without the work
+
+        var facts = await new GitService(_git).FactsAsync([_repo], "PROJ-6", CancellationToken.None, ["dev"]);
+        Assert.Equal(["dev"], Assert.Single(facts.Branches).Into);
+        Assert.Equal(["v1.0"], facts.Branches[0].TagList);
+        Assert.Contains("released in tag v1.0", facts.ForPrompt(DateTimeOffset.UtcNow));
+        Assert.Equal("Merged into dev", facts.Headline());
     }
 
     [Fact]

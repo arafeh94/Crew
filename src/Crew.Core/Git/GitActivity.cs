@@ -5,11 +5,27 @@ using System.Text.RegularExpressions;
 
 namespace Crew.Core.Git;
 
-/// <summary>A commit whose message names the issue. OnMain = reachable from the repo's main branch (merged).</summary>
-public record GitCommit(string Repo, string Hash, string Subject, string Author, DateTimeOffset At, bool OnMain);
+/// <summary>A commit whose message names the issue. In = the target branches (e.g. dev) it already reached.</summary>
+public record GitCommit(string Repo, string Hash, string Subject, string Author, DateTimeOffset At, IReadOnlyList<string>? In = null)
+{
+    public IReadOnlyList<string> Targets => In ?? [];
+    public bool Merged => Targets.Count > 0;
+}
 
-/// <summary>A branch whose name contains the issue key. Merged = fully contained in the main branch.</summary>
-public record GitBranch(string Repo, string Name, DateTimeOffset LastCommit, bool Merged);
+/// <summary>
+/// A branch whose name contains the issue key. MergedInto = the target branches (Settings → Projects → base
+/// branches, e.g. app, uat, dev) that already have its changes, by merge, squash or rebase.
+/// </summary>
+/// <param name="Tags">Tags (releases) that already contain the work, oldest first.</param>
+public record GitBranch(string Repo, string Name, DateTimeOffset LastCommit, IReadOnlyList<string>? MergedInto = null, IReadOnlyList<string>? Tags = null)
+{
+    public IReadOnlyList<string> Into => MergedInto ?? [];
+    public IReadOnlyList<string> TagList => Tags ?? [];
+    public bool Merged => Into.Count > 0;
+
+    /// <summary>"merged into dev", "not merged".</summary>
+    public string State => Merged ? "merged into " + string.Join(", ", Into) : "not merged";
+}
 
 /// <summary>What the lead's local git repos say about one issue.</summary>
 public record GitFacts(string IssueKey, IReadOnlyList<GitBranch> Branches, IReadOnlyList<GitCommit> Commits, IReadOnlyList<string> Errors)
@@ -24,23 +40,26 @@ public record GitFacts(string IssueKey, IReadOnlyList<GitBranch> Branches, IRead
         string Ago(DateTimeOffset t) => (now - t).TotalDays.ToString("0.#", inv) + "d ago";
         var sb = new StringBuilder();
         foreach (var b in Branches.OrderByDescending(b => b.LastCommit))
-            sb.AppendLine($"- branch {b.Name} ({b.Repo}): last commit {Ago(b.LastCommit)}, {(b.Merged ? "MERGED into main" : "not merged into main")}");
+            sb.AppendLine($"- branch {b.Name} ({b.Repo}): last commit {Ago(b.LastCommit)}, {(b.Merged ? "MERGED into " + string.Join(", ", b.Into) : "not merged yet")}{(b.TagList.Count > 0 ? ", released in tag " + string.Join(", ", b.TagList) : "")}");
         foreach (var c in Commits.OrderByDescending(c => c.At).Take(8))
-            sb.AppendLine($"- commit {c.Hash[..Math.Min(8, c.Hash.Length)]} ({c.Repo}) {Ago(c.At)} by {c.Author}: \"{c.Subject}\" — {(c.OnMain ? "on main" : "not on main yet")}");
+            sb.AppendLine($"- commit {c.Hash[..Math.Min(8, c.Hash.Length)]} ({c.Repo}) {Ago(c.At)} by {c.Author}: \"{c.Subject}\" — {(c.Merged ? "in " + string.Join(", ", c.Targets) : "not merged yet")}");
         return sb.ToString();
     }
 
-    /// <summary>A short headline: merged, in progress on a branch, or nothing.</summary>
+    /// <summary>Where the work got: "Merged into dev", "Partly merged into dev · 1 open branch", "On 2 branches, not merged yet".</summary>
     public string Headline()
     {
         if (!Any) return "";
-        var merged = Commits.Any(c => c.OnMain) || Branches.Any(b => b.Merged);
+        static string Join(IEnumerable<string> names) => string.Join(", ", names.Distinct(StringComparer.OrdinalIgnoreCase));
         var open = Branches.Count(b => !b.Merged);
-        return merged && open == 0 ? "Merged into main"
-            : merged ? $"Partly merged · {open} open branch{(open == 1 ? "" : "es")}"
-            : open > 0 ? $"On {open} branch{(open == 1 ? "" : "es")}, not merged yet"
-            : "Commits, not merged yet";
+        var into = Branches.SelectMany(b => b.Into).Concat(Commits.SelectMany(c => c.Targets)).ToList();
+        if (into.Count == 0)
+            return open > 0 ? $"On {open} branch{(open == 1 ? "" : "es")}, not merged yet" : "Commits, not merged yet";
+        return open == 0 ? $"Merged into {Join(into)}" : $"Partly merged into {Join(into)} · {open} open branch{(open == 1 ? "" : "es")}";
     }
+
+    /// <summary>Everything found is merged somewhere (the green headline).</summary>
+    public bool AllMerged => Any && Branches.All(b => b.Merged) && (Branches.Count > 0 || Commits.Any(c => c.Merged));
 }
 
 /// <summary>Runs git. Swappable for tests.</summary>
@@ -50,11 +69,12 @@ public interface IGitRunner
     Task<string> RunAsync(string repo, IReadOnlyList<string> args, CancellationToken ct);
 }
 
-public sealed class ProcessGitRunner : IGitRunner
+/// <summary>Runs git (or another repo tool such as the GitHub CLI "gh", run inside the repo folder).</summary>
+public sealed class ProcessGitRunner(string program = "git") : IGitRunner
 {
     public async Task<string> RunAsync(string repo, IReadOnlyList<string> args, CancellationToken ct)
     {
-        var psi = new ProcessStartInfo("git")
+        var psi = new ProcessStartInfo(program)
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -62,18 +82,19 @@ public sealed class ProcessGitRunner : IGitRunner
             CreateNoWindow = true,
             StandardOutputEncoding = Encoding.UTF8,
         };
-        psi.ArgumentList.Add("-C");
-        psi.ArgumentList.Add(repo);
+        if (program == "git") { psi.ArgumentList.Add("-C"); psi.ArgumentList.Add(repo); }
+        else psi.WorkingDirectory = repo;
         foreach (var a in args) psi.ArgumentList.Add(a);
         psi.Environment["GIT_TERMINAL_PROMPT"] = "0"; // never wait for a password
-        using var p = Process.Start(psi) ?? throw new InvalidOperationException("git did not start");
+        psi.Environment["GH_PROMPT_DISABLED"] = "1";
+        using var p = Process.Start(psi) ?? throw new InvalidOperationException(program + " did not start");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(60));
         var stdout = p.StandardOutput.ReadToEndAsync(timeout.Token);
         var stderr = p.StandardError.ReadToEndAsync(timeout.Token);
         try { await p.WaitForExitAsync(timeout.Token); }
         catch (OperationCanceledException) { try { p.Kill(true); } catch { } throw; }
-        if (p.ExitCode != 0) throw new InvalidOperationException((await stderr).Trim() is { Length: > 0 } e ? e : $"git exited with {p.ExitCode}");
+        if (p.ExitCode != 0) throw new InvalidOperationException((await stderr).Trim() is { Length: > 0 } e ? e : $"{program} exited with {p.ExitCode}");
         return await stdout;
     }
 }
@@ -119,7 +140,11 @@ public sealed class GitService(IGitRunner git)
         finally { _fetchLock.Release(); }
     }
 
-    public async Task<GitFacts> FactsAsync(IReadOnlyList<string> repos, string issueKey, CancellationToken ct)
+    /// <param name="bases">
+    /// The branches work is merged into (Settings → Projects → base branches, e.g. app, uat, dev): "merged" means
+    /// merged into one of these. Without any, the repo's main branch.
+    /// </param>
+    public async Task<GitFacts> FactsAsync(IReadOnlyList<string> repos, string issueKey, CancellationToken ct, IReadOnlyList<string>? bases = null)
     {
         var key = issueKey.Trim().ToUpperInvariant();
         var branches = new List<GitBranch>();
@@ -130,22 +155,48 @@ public sealed class GitService(IGitRunner git)
             try
             {
                 var name = Path.GetFileName(repo.TrimEnd('\\', '/'));
-                var main = await MainAsync(repo, ct);
-                // Commits mentioning the key (any branch), and which of them are on main.
                 var grep = Regex.Escape(key) + "([^0-9]|$)";
+                static HashSet<string> Lines(string s) => s.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet();
+
+                // The targets: each base branch (the remote's copy, else local), or main when none are set.
+                var targets = new List<(string Name, string Ref, HashSet<string> Branches, HashSet<string> Commits)>();
+                async Task AddTarget(string label, string target) => targets.Add((label, target,
+                    Lines(await git.RunAsync(repo, ["for-each-ref", "--merged", target, "--format=%(refname)", "refs/heads", "refs/remotes"], ct)),
+                    Lines(await git.RunAsync(repo, ["log", target, "-i", "-E", "--grep=" + grep, "-n", "200", "--format=%H"], ct))));
+                foreach (var b in bases ?? [])
+                    foreach (var candidate in new[] { $"refs/remotes/origin/{b}", $"refs/heads/{b}" })
+                    {
+                        try { await git.RunAsync(repo, ["rev-parse", "--verify", "--quiet", candidate], ct); }
+                        catch (Exception ex) when (ex is not OperationCanceledException) { continue; }
+                        await AddTarget(b, candidate);
+                        break;
+                    }
+                if ((bases ?? []).Count == 0 && await MainAsync(repo, ct) is { } main)
+                    await AddTarget(main.Split('/')[^1], main);
+
+                // Commits mentioning the key (any branch), and which targets have them.
                 var log = await git.RunAsync(repo, ["log", "--all", "-i", "-E", "--grep=" + grep, "-n", "30", $"--format=%H{Sep}%an{Sep}%aI{Sep}%s"], ct);
-                var onMain = main is null ? [] : (await git.RunAsync(repo, ["log", main, "-i", "-E", "--grep=" + grep, "-n", "200", "--format=%H"], ct))
-                    .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet();
                 foreach (var line in log.Split('\n', StringSplitOptions.RemoveEmptyEntries))
                 {
                     var f = line.TrimEnd('\r').Split(Sep);
                     if (f.Length < 4) continue;
-                    commits.Add(new GitCommit(name, f[0], f[3], f[1], DateTimeOffset.Parse(f[2], CultureInfo.InvariantCulture), onMain.Contains(f[0])));
+                    commits.Add(new GitCommit(name, f[0], f[3], f[1], DateTimeOffset.Parse(f[2], CultureInfo.InvariantCulture),
+                        targets.Where(t => t.Commits.Contains(f[0])).Select(t => t.Name).ToList()));
                 }
+
+                // Tags holding the key's merged commits (a squash merge's commit names the key too), oldest first.
+                async Task<List<string>> TagsContaining(string rev)
+                {
+                    try { return (await git.RunAsync(repo, ["tag", "--contains", rev, "--sort=creatordate"], ct)).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList(); }
+                    catch (Exception ex) when (ex is not OperationCanceledException) { return []; }
+                }
+                var commitTags = new List<string>();
+                foreach (var c in commits.Where(c => c.Repo == name && c.Merged).Take(5))
+                    foreach (var tag in await TagsContaining(c.Hash))
+                        if (!commitTags.Contains(tag)) commitTags.Add(tag);
+
                 // Branches named after the key, local and remote (a remote copy of a local branch counts once).
                 var refs = await git.RunAsync(repo, ["for-each-ref", $"--format=%(refname){Sep}%(refname:short){Sep}%(committerdate:iso-strict)", "refs/heads", "refs/remotes"], ct);
-                var merged = main is null ? [] : (await git.RunAsync(repo, ["for-each-ref", "--merged", main, "--format=%(refname)", "refs/heads", "refs/remotes"], ct))
-                    .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet();
                 var keyRx = new Regex(@"(^|[^A-Za-z0-9])" + Regex.Escape(key) + @"([^0-9]|$)", RegexOptions.IgnoreCase);
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var line in refs.Split('\n', StringSplitOptions.RemoveEmptyEntries)
@@ -156,13 +207,34 @@ public sealed class GitService(IGitRunner git)
                     if (full.EndsWith("/HEAD") || !keyRx.IsMatch(shortName)) continue;
                     var bare = full.StartsWith("refs/remotes/") ? string.Join('/', shortName.Split('/').Skip(1)) : shortName;
                     if (!seen.Add(bare)) continue;
-                    var at = DateTimeOffset.TryParse(line[2], CultureInfo.InvariantCulture, DateTimeStyles.None, out var t) ? t : DateTimeOffset.MinValue;
-                    branches.Add(new GitBranch(name, bare, at, merged.Contains(full)));
+                    if (targets.Any(t => t.Ref.EndsWith("/" + bare, StringComparison.OrdinalIgnoreCase))) continue; // dev itself
+                    var at = DateTimeOffset.TryParse(line[2], CultureInfo.InvariantCulture, DateTimeStyles.None, out var t0) ? t0 : DateTimeOffset.MinValue;
+                    // Squash and rebase merges (GitHub's "Squash and merge") leave the branch's commits out of the
+                    // target's history, so a target that already has the same changes counts too (git cherry).
+                    var into = new List<string>();
+                    foreach (var target in targets)
+                        if (target.Branches.Contains(full) || await SameChangesAsync(repo, target.Ref, full, ct)) into.Add(target.Name);
+                    var tags = (await TagsContaining(full)).Concat(commitTags).Distinct().ToList();
+                    branches.Add(new GitBranch(name, bare, at, into, tags));
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException) { errors.Add($"{repo}: {ex.Message}"); }
         }
         return new GitFacts(key, branches, commits, errors);
+    }
+
+    /// <summary>
+    /// True when every commit the branch adds over <paramref name="target"/> already has an equivalent change there
+    /// (same patch), i.e. it was squash- or rebase-merged. False for a branch with nothing of its own.
+    /// </summary>
+    private async Task<bool> SameChangesAsync(string repo, string target, string branch, CancellationToken ct)
+    {
+        try
+        {
+            var lines = (await git.RunAsync(repo, ["cherry", target, branch], ct)).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            return lines.Length > 0 && lines.All(l => l.StartsWith('-'));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { return false; }
     }
 
     /// <summary>The main branch to compare against: origin's HEAD, else origin/main, origin/master, main, master.</summary>

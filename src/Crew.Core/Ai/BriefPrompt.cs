@@ -69,7 +69,7 @@ public static class BriefPrompt
 
     /// <summary>How to use the git facts Crew reads from the lead's local repos.</summary>
     public const string GitRule =
-        "GIT lines come from the team's repositories and are reliable: code MERGED into main (or a commit on main) means the coding is done " +
+        "GIT lines come from the team's repositories and are reliable: code MERGED into a branch (or a commit in one, e.g. 'in dev') means the coding is done " +
         "(suggest moving it on, e.g. to review/testing/Done, citing the merge); a branch not merged means work is still open (say how long since its last commit); " +
         "no branch or commit means no code mentions the key yet (the work may not have started, or the commits don't name the key). Never say merged without a GIT line showing it.";
 

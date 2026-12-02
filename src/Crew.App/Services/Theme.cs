@@ -121,6 +121,18 @@ public static class Theme
     /// <summary>A soft tint of a colour for backgrounds (pills, badges, avatars).</summary>
     public static SolidColorBrush Soft(string hex) => B(hex, Current.Dark ? (byte)0x2E : (byte)0x22);
 
+    private static readonly string[] ProjectDark = ["#5EA2FF", "#A78BFA", "#2DD4BF", "#F472B6", "#FBBF24", "#A3E635", "#FB923C", "#38BDF8"];
+    private static readonly string[] ProjectLight = ["#2563EB", "#7C3AED", "#0F766E", "#BE185D", "#A16207", "#4D7C0F", "#C2410C", "#0369A1"];
+
+    /// <summary>A fixed colour per project (repo) name, the same on every run: string.GetHashCode is randomised per process.</summary>
+    public static string Project(string name)
+    {
+        var h = 2166136261u;
+        foreach (var ch in name.ToLowerInvariant()) h = (h ^ ch) * 16777619u;
+        var set = Current.Dark ? ProjectDark : ProjectLight;
+        return set[h % (uint)set.Length];
+    }
+
     /// <summary>Colour for a priority: high = critical, medium = warning, low = muted text.</summary>
     public static string Priority(string? priority) => priority?.ToLowerInvariant() switch
     {

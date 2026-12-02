@@ -157,7 +157,7 @@ public sealed class SettingsPage
             Text("Models, tried in order. If one fails Crew uses the next: limits lock it until they reset, broken models are stopped until you re-enable them.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             _chainRows, Row(_model, loadModels), _fallback, Row(testAi, clearAi, _aiResult), _daily, _dailyAt, _reportPrompt));
         panel.Children.Add(Section("Projects",
-            Text("Where your project code is. \"Open with Claude\" on an issue starts Claude Code in one of these folders, ready to plan the task (it asks which when there are several). Folders that are git repos are also read for branches and commits that name an issue key (e.g. INSTRUCT-24) and whether they are merged into main, so the AI knows what really shipped. \"Create git branch\" on an issue makes a branch from one of the base branches below and pushes it; Crew never switches branches or changes your files.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
+            Text("Where your project code is. \"Open with Claude\" on an issue starts Claude Code in one of these folders, ready to plan the task (it asks which when there are several). Folders that are git repos are also read for branches and commits that name an issue key (e.g. INSTRUCT-24) and whether they are merged into the base branches below, so the AI knows what really shipped. \"Create git branch\" on an issue makes a branch from one of the base branches below and pushes it; Crew never switches branches or changes your files.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             _projectPaths, Row(addProject, checkGit, _gitResult),
             _baseBranches,
             Row(_agentProvider, _agentRunner),
@@ -618,7 +618,7 @@ public sealed class SettingsPage
         _s.AgentProvider = (_agentProvider.SelectedItem as ComboBoxItem)?.Tag as string ?? "claude";
         _s.AgentRunner = _agentRunner.Text.Trim();
         var bases = SplitList(_baseBranches.Text);
-        _s.BaseBranches = bases.Count > 0 ? bases : ["app", "uat", "dev"];
+        _s.BaseBranches = bases.Count > 0 ? bases : ["main"];
         _s.ApiEnabled = _apiOn.IsOn;
         _s.ApiPort = double.IsNaN(_apiPort.Value) ? Crew.Core.Api.ApiServer.DefaultPort : (int)_apiPort.Value;
 
@@ -647,6 +647,7 @@ public sealed class SettingsPage
         _s.BoardStatus = onDisk.BoardStatus;
         _s.BoardType = onDisk.BoardType;
         _s.IssueBranches = onDisk.IssueBranches;
+        _s.MergeMethod = onDisk.MergeMethod;
         _host.SettingsStore.Save(_s);
         _host.ReloadSettings();
         await ApplyStartupAsync(_s.StartWithWindows);
