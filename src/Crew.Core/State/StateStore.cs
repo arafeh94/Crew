@@ -37,9 +37,27 @@ public sealed class StateStore : IDisposable
             CREATE TABLE IF NOT EXISTS toasts(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL,
                 issue_key TEXT, at TEXT NOT NULL);
             """);
+        // Inbox read marks (added later): what was already seen before this column existed counts as read.
+        try
+        {
+            Exec("ALTER TABLE toasts ADD COLUMN read INTEGER NOT NULL DEFAULT 0");
+            using var cmd = Cmd("UPDATE toasts SET read = 1 WHERE id <= $seen", ("$seen", InboxSeen()));
+            cmd.ExecuteNonQuery();
+        }
+        catch (SqliteException) { } // already there
     }
 
-    public record SentToast(long Id, string Title, string Body, string? IssueKey, DateTimeOffset At);
+    public record SentToast(long Id, string Title, string Body, string? IssueKey, DateTimeOffset At, bool Read = false);
+
+    /// <summary>Marks one Inbox notification read (opened), or all of them when <paramref name="id"/> is null.</summary>
+    public void MarkToastRead(long? id)
+    {
+        lock (_lock)
+        {
+            using var cmd = id is { } one ? Cmd("UPDATE toasts SET read = 1 WHERE id = $id", ("$id", one)) : Cmd("UPDATE toasts SET read = 1 WHERE read = 0");
+            cmd.ExecuteNonQuery();
+        }
+    }
 
     /// <summary>Keeps a Windows notification Crew showed, for the Inbox (the last 30 days are kept).</summary>
     public void AddToast(string title, string body, string? issueKey, DateTimeOffset at)
@@ -59,10 +77,10 @@ public sealed class StateStore : IDisposable
     {
         lock (_lock)
         {
-            using var cmd = Cmd("SELECT id, title, body, issue_key, at FROM toasts ORDER BY id DESC LIMIT $n", ("$n", limit));
+            using var cmd = Cmd("SELECT id, title, body, issue_key, at, read FROM toasts ORDER BY id DESC LIMIT $n", ("$n", limit));
             using var r = cmd.ExecuteReader();
             var list = new List<SentToast>();
-            while (r.Read()) list.Add(new SentToast(r.GetInt64(0), r.GetString(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3), ParseTime(r.GetString(4))));
+            while (r.Read()) list.Add(new SentToast(r.GetInt64(0), r.GetString(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3), ParseTime(r.GetString(4)), r.GetInt64(5) != 0));
             return list;
         }
     }

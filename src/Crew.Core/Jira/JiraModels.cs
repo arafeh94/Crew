@@ -80,6 +80,8 @@ public interface IJiraClient
     /// <summary>Fields this user can edit on the issue: id → name (from editmeta).</summary>
     Task<IReadOnlyDictionary<string, string>> EditableFieldsAsync(string issueKey, CancellationToken ct);
 
+    /// <summary>The site's priorities, highest first.</summary>
+    Task<IReadOnlyList<string>> PrioritiesAsync(CancellationToken ct);
     /// <summary>Sets issue fields (PUT /issue/{key}).</summary>
     Task UpdateFieldsAsync(string issueKey, IReadOnlyDictionary<string, object?> fields, CancellationToken ct);
 

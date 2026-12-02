@@ -10,7 +10,7 @@
   IgnorableNamespaces="uap uap3 uap5 com desktop rescap">
 
   <!-- Publisher must equal the signing certificate subject (build\make-cert.ps1). -->
-  <Identity Name="Crew" Publisher="CN=Crew" Version="1.0.0.0" />
+  <Identity Name="Crew" Publisher="CN=Crew" Version="1.0.335.20483" />
 
   <Properties>
     <DisplayName>Crew</DisplayName>

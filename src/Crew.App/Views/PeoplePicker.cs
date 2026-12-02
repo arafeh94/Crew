@@ -88,6 +88,9 @@ public sealed class PeoplePicker : IPicker
 
     public void Open() => _flyout.ShowAt(_button);
 
+    /// <summary>Opens the list from another element (the issue header's assignee chip).</summary>
+    public void OpenAt(FrameworkElement anchor) => _flyout.ShowAt(anchor);
+
     /// <summary>The chosen tag.</summary>
     public string Selected { get; private set; } = "";
 

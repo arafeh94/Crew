@@ -231,6 +231,17 @@ public partial class JiraClient : IJiraClient
         return result;
     }
 
+    /// <summary>The site's priorities, in Jira's order (highest first).</summary>
+    public async Task<IReadOnlyList<string>> PrioritiesAsync(CancellationToken ct)
+    {
+        using var doc = await GetAsync("/rest/api/3/priority", ct);
+        var list = new List<string>();
+        if (doc.RootElement.ValueKind == JsonValueKind.Array)
+            foreach (var p in doc.RootElement.EnumerateArray())
+                if (Str(p, "name") is { } name) list.Add(name);
+        return list;
+    }
+
     public async Task UpdateFieldsAsync(string issueKey, IReadOnlyDictionary<string, object?> fields, CancellationToken ct)
     {
         var body = JsonSerializer.Serialize(new { fields });

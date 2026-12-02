@@ -488,10 +488,13 @@ internal static partial class WindowHelpers
     /// </summary>
     public static Border SoftScroll(ScrollViewer scroll, double left, double top, double right, double bottom)
     {
-        scroll.Padding = new Thickness(0, top, 0, bottom);
+        // The scrollbar gets its own lane right of the cards instead of being drawn over their edge; the column
+        // keeps the same outer width (the lane comes out of the right margin).
+        const double Lane = 14;
+        scroll.Padding = new Thickness(0, top, Lane, bottom);
         return new Border
         {
-            Margin = new Thickness(left, 0, right, 0),
+            Margin = new Thickness(left, 0, Math.Max(0, right - Lane), 0),
             CornerRadius = new CornerRadius(8), // clips the content to rounded corners
             Child = scroll,
         };

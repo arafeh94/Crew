@@ -138,6 +138,8 @@ public class FakeJira : IJiraClient
     public Task<IReadOnlyList<PeopleField>> PeopleFieldsAsync(string issueKey, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<PeopleField>>(PeopleFields.ToList());
 
+    public Task<IReadOnlyList<string>> PrioritiesAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>(["Highest", "High", "Medium", "Low", "Lowest"]);
+
     public Task UpdateFieldsAsync(string issueKey, IReadOnlyDictionary<string, object?> fields, CancellationToken ct)
     {
         Updated.Add((issueKey, fields));

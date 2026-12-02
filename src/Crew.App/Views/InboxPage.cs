@@ -23,13 +23,24 @@ public sealed class InboxPage
     private long _drawnNewest = -1;
     private bool _renderQueued;
 
+    /// <summary>Clears every "new" mark at once; shown only while some are left.</summary>
+    private readonly Button _markAll = CrewButton("", "Mark all read", text: true);
+
     public InboxPage()
     {
         var header = Text("Inbox", "TitleTextBlockStyle");
         var note = Text("The notifications Crew showed on Windows, newest first.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
+        _markAll.Click += (_, _) => { _host.State.MarkToastRead(null); QueueRender(); };
+        var top = new Grid();
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _markAll.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(_markAll, 1);
+        top.Children.Add(new StackPanel { Spacing = 4, Children = { header, note } });
+        top.Children.Add(_markAll);
         Root = new ScrollViewer
         {
-            Content = new StackPanel { Spacing = 16, Padding = new Thickness(24, 16, 24, 24), Children = { new StackPanel { Spacing = 4, Children = { header, note } }, _list } },
+            Content = new StackPanel { Spacing = 16, Padding = new Thickness(24, 16, 24, 24), Children = { top, _list } },
         };
         _seenBefore = _host.State.InboxSeen();
         // Many notifications can arrive in one poll: redraw once for all of them.
@@ -68,6 +79,7 @@ public sealed class InboxPage
             state.AddToast(title, body, e.IssueKey, e.At);
         }
         if (state.Toasts(1).FirstOrDefault() is { } newest) state.SetInboxSeen(newest.Id);
+        state.MarkToastRead(null); // old news: not marked new
     }
 
     /// <summary>Marks everything shown as seen (the bell's badge clears); what was new stays marked until next time.</summary>
@@ -93,6 +105,7 @@ public sealed class InboxPage
         _list.Children.Clear();
         var all = _host.State.Toasts();
         _drawnNewest = all.FirstOrDefault()?.Id ?? 0;
+        _markAll.Visibility = all.Any(t => !t.Read) ? Visibility.Visible : Visibility.Collapsed;
         var items = all.Take(_shown).ToList();
         if (items.Count == 0)
         {
@@ -119,7 +132,7 @@ public sealed class InboxPage
 
     private UIElement Row(Crew.Core.State.StateStore.SentToast t, DateTimeOffset now)
     {
-        var isNew = t.Id > _seenBefore;
+        var isNew = !t.Read; // new until opened here (or "Mark all read")
         var dot = new Border
         {
             Width = 8,
@@ -153,7 +166,20 @@ public sealed class InboxPage
         grid.Children.Add(text);
         var card = Card(grid);
         card.Padding = new Thickness(14, 12, 16, 12);
-        if (t.IssueKey is { } open) Pressable(card, () => App.OpenIssue(open)); // in a Crew tab, not Jira
+        // Opening a notification clears its mark; one about an issue also opens it in a Crew tab (not Jira).
+        var id = t.Id;
+        Pressable(card, () =>
+        {
+            if (isNew)
+            {
+                _host.State.MarkToastRead(id);
+                isNew = false;
+                dot.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                title.FontWeight = FontWeights.Normal;
+                _markAll.Visibility = _host.State.Toasts().Any(x => !x.Read) ? Visibility.Visible : Visibility.Collapsed;
+            }
+            if (t.IssueKey is { } open) App.OpenIssue(open);
+        });
         return card;
     }
 }

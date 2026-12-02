@@ -305,6 +305,22 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
     /// <summary>The issue's custom people fields (QA, Reviewer ...) and who is in each.</summary>
     public Task<IReadOnlyList<PeopleField>> PeopleFieldsAsync(string issueKey, CancellationToken ct) => Jira.PeopleFieldsAsync(issueKey, ct);
 
+    private IReadOnlyList<string>? _priorities;
+
+    /// <summary>The site's priorities (read once per run).</summary>
+    public async Task<IReadOnlyList<string>> PrioritiesAsync(CancellationToken ct) =>
+        _priorities ??= await Jira.PrioritiesAsync(ct);
+
+    /// <summary>Changes an issue's priority (urgency).</summary>
+    public async Task SetPriorityAsync(string issueKey, string priority, CancellationToken ct)
+    {
+        await Jira.UpdateFieldsAsync(issueKey, new Dictionary<string, object?> { ["priority"] = new { name = priority } }, ct);
+        var key = issueKey.ToUpperInvariant();
+        State.RecordAction(key, "priority", priority, Settings.IssueUrl(key), DateTimeOffset.UtcNow);
+        Changed(issueKey);
+        _ = RefreshAsync(CancellationToken.None);
+    }
+
     /// <summary>Replaces who is in a people field (a single-person field keeps only the first).</summary>
     public async Task SetPeopleFieldAsync(string issueKey, PeopleField field, IReadOnlyList<string> accountIds, CancellationToken ct)
     {

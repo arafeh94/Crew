@@ -16,19 +16,67 @@ namespace Crew.App.Views;
 public record IssuePreview(string Summary, string? Type, string Status, TimeSpan InStatus, string? Priority, string? Assignee = null);
 
 /// <summary>
-/// One issue, shown in a tab of the main window: AI summary + health + suggested actions (from the supported list),
-/// manual actions, and the facts (description, comments, history).
+/// One issue, shown in a tab of the main window: the facts (description, comments, history) and manual actions on
+/// the left, with AI summary + health + suggested actions (from the supported list) in a side panel on the right.
 /// </summary>
 public sealed class IssuePage
 {
     private readonly AppHost _host = AppHost.Instance;
     private readonly string _key;
     private readonly TextBlock _title = Text("", "SubtitleTextBlockStyle");
-    private readonly TextBlock _meta = Text("", "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
+    /// <summary>Under the title: status, assignee and priority as chips (status and assignee jump to the Assign card).</summary>
+    private readonly StackPanel _chips = new() { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 6, 0, 0) };
+    private readonly FontIcon _typeIcon = new() { FontSize = 14, Glyph = Glyphs.Type("task") };
     private readonly TextBlock _hint = Text("", "BodyTextBlockStyle", "SystemFillColorSuccessBrush");
     private readonly StackPanel _ai = new() { Spacing = 10 };
     private readonly StackPanel _suggested = new() { Spacing = 14 };
-    private readonly StackPanel _manual = new() { Spacing = 14 };
+    private UIElement? _composer;
+
+    /// <summary>
+    /// The comment box, made once per page and moved into each redraw of the Comments card, so what is being typed
+    /// (and attached) survives a refresh.
+    /// </summary>
+    private void AddComposer(Panel into)
+    {
+        _composer ??= ActionControls.Build(new ActionSpec(SupportedActions.Comment, "Post comment", null, "", null, null), _key, null, Done, null, primary: false, bare: true);
+        // Out of the previous card first: an element can only be in one place (WinUI's Parent isn't reliable for
+        // a card that has already left the page, so the card is remembered here).
+        _composerHost?.Children.Remove(_composer);
+        into.Children.Add(_composer);
+        _composerHost = into;
+    }
+
+    private Panel? _composerHost;
+
+    /// <summary>A card's title with one icon button on the right, laid out like the Description card's (same size).</summary>
+    private static (Grid Header, Button Button) CardHeader(string title, string glyph, string name)
+    {
+        var header = new Grid();
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.Children.Add(Text(title, "SubtitleTextBlockStyle"));
+        var button = IconButton(glyph, name);
+        Grid.SetColumn(button, 1);
+        header.Children.Add(button);
+        return (header, button);
+    }
+
+    /// <summary>Scrolls the comment box into view and puts the cursor in it.</summary>
+    private void FocusComposer()
+    {
+        if (_composer is null || FindTextBox(_composer) is not { } box) return;
+        box.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true, VerticalAlignmentRatio = 0.5 });
+        box.Focus(FocusState.Programmatic);
+        box.Select(box.Text.Length, 0);
+    }
+
+    private static TextBox? FindTextBox(DependencyObject root)
+    {
+        if (root is TextBox t) return t;
+        for (var n = 0; n < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(root); n++)
+            if (FindTextBox(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(root, n)) is { } found) return found;
+        return null;
+    }
     private readonly StackPanel _facts = new() { Spacing = 16 };
     private IssueContext? _ctx;
 
@@ -57,10 +105,7 @@ public sealed class IssuePage
         if (preview is { } p)
         {
             _title.Text = p.Summary;
-            var parts = new List<string> { p.Type ?? "Issue", p.Status + " for " + BoardView.FormatDuration(p.InStatus) };
-            if (p.Priority is { } pr) parts.Add(pr + " priority");
-            if (p.Assignee is { } who) parts.Add("assigned to " + who);
-            _meta.Text = string.Join(" · ", parts);
+            RenderChips(p.Type, p.Status, p.Assignee, p.Priority);
         }
         // Skeleton for the facts until the issue is read.
         foreach (var lines in new[] { 5, 4, 3 })
@@ -105,14 +150,12 @@ public sealed class IssuePage
         var keyRow = new Grid();
         keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var keyText = Text(_key, "SubtitleTextBlockStyle");
-        keyText.VerticalAlignment = VerticalAlignment.Center;
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { ShareButton(), open, close } };
         Grid.SetColumn(buttons, 1);
-        keyRow.Children.Add(keyText);
+        keyRow.Children.Add(KeyLabel());
         keyRow.Children.Add(buttons);
-        _title.Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"];
-        var header = new StackPanel { Spacing = 4, Padding = new Thickness(12, 8, 24, 4), Children = { keyRow, _title, _meta, _hint } };
+        _title.TextWrapping = TextWrapping.Wrap;
+        var header = new StackPanel { Spacing = 4, Padding = new Thickness(12, 8, 24, 4), Children = { keyRow, _title, _chips, _hint } };
         var viewer = new ScrollViewer { Content = _facts };
         var scroll = SoftScroll(viewer, 12, 8, 24, 24);
         // Same segmented tabs as the board's right column: jump to a section, follow the scroll.
@@ -173,14 +216,16 @@ public sealed class IssuePage
         var back = IconButton("\uE72B", "Back to the board");
         back.VerticalAlignment = VerticalAlignment.Center;
         back.Click += (_, _) => _back();
-        var keyRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { back, Text(_key, "TitleTextBlockStyle") } };
-        var titles = new StackPanel { Spacing = 4, Children = { keyRow, _title, _meta, _hint } };
+        var keyRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { back, KeyLabel() } };
+        _title.TextWrapping = TextWrapping.Wrap;
+        var titles = new StackPanel { Spacing = 4, Children = { keyRow, _title, _chips, _hint } };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Top, Children = { branch, claude, reanalyze, ShareButton(), open } };
         Grid.SetColumn(buttons, 1);
         header.Children.Add(titles);
         header.Children.Add(buttons);
 
-        var left = SoftScroll(new ScrollViewer
+        // The AI summary and suggested actions: a narrower side panel on the right.
+        var right = SoftScroll(new ScrollViewer
         {
             Content = new StackPanel
             {
@@ -189,11 +234,11 @@ public sealed class IssuePage
                 {
                     Card(new StackPanel { Spacing = 10, Children = { Text("AI summary", "SubtitleTextBlockStyle"), _ai } }),
                     Card(new StackPanel { Spacing = 10, Children = { Text("Suggested actions", "SubtitleTextBlockStyle"), _suggested } }),
-                    Card(new StackPanel { Spacing = 10, Children = { Text("Other actions", "SubtitleTextBlockStyle"), _manual } }),
                 },
             },
-        }, 24, 8, 12, 24);
-        // The issue column gets the same section tabs as the side panel: jump to a section, follow the scroll.
+        }, 12, 8, 24, 24);
+        // The issue itself on the left (main column), with the same section tabs as the side panel: jump to a
+        // section, follow the scroll.
         var factsViewer = new ScrollViewer { Content = _facts };
         var factsTabs = SectionTabs(factsViewer, _facts,
         [
@@ -202,18 +247,18 @@ public sealed class IssuePage
             ("", "Comments", () => _secComments),
             ("", "Git", () => _secGit),
             ("", "History", () => _secHistory),
-        ], new Thickness(12, 8, 24, 0));
-        var factsScroll = SoftScroll(factsViewer, 12, 8, 24, 24);
-        var right = new Grid();
-        right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        right.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        ], new Thickness(24, 8, 12, 0));
+        var factsScroll = SoftScroll(factsViewer, 24, 8, 12, 24);
+        var left = new Grid();
+        left.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        left.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         Grid.SetRow(factsScroll, 1);
-        right.Children.Add(factsTabs);
-        right.Children.Add(factsScroll);
+        left.Children.Add(factsTabs);
+        left.Children.Add(factsScroll);
 
         var body = new Grid();
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(380) });
         Grid.SetColumn(right, 1);
         body.Children.Add(left);
         body.Children.Add(right);
@@ -726,7 +771,6 @@ public sealed class IssuePage
         {
             _ctx = cached;
             RenderFacts(cached);
-            RenderManual(cached);
         }
         var shown = _ctx is null ? null : Stamp(_ctx);
         IssueContext fresh;
@@ -748,7 +792,6 @@ public sealed class IssuePage
         if (Stamp(fresh) != shown)
         {
             RenderFacts(fresh);
-            RenderManual(fresh);
         }
         if (!analyze) return;
 
@@ -905,23 +948,21 @@ public sealed class IssuePage
             Child = new TextBlock { Text = text, FontSize = 11.5, FontWeight = FontWeights.SemiBold, CharacterSpacing = 40, Foreground = Theme.B(hex) },
         };
     }
+    /// <summary>A failed change, also shown under the title (the header chips may have started it).</summary>
+    private void Failed(string message)
+    {
+        _hint.Foreground = Brush("SystemFillColorCriticalBrush");
+        _hint.Text = message;
+    }
+
     private void Done(string message)
     {
+        _hint.Foreground = Brush("SystemFillColorSuccessBrush");
         _hint.Text = "✓ " + message;
         if (_insight is { Unavailable: null } ins) RenderSuggested(ins); // the done suggestion shows its status
         _ = LoadAsync(analyze: false); // refresh facts and the manual pickers
     }
 
-    private void RenderManual(IssueContext ctx)
-    {
-        _manual.Children.Clear();
-        var i = ctx.Issue;
-
-        _manual.Children.Add(Text("Post comment", "BodyStrongTextBlockStyle"));
-        _manual.Children.Add(ActionControls.Build(new ActionSpec(SupportedActions.Comment, "Post comment", null, "", null, null), _key, null, Done, null, primary: false, bare: true));
-
-        // Status and assignee are changed in the Assign card (one place, applied on pick).
-    }
 
     /// <summary>
     /// Images pasted in Jira's editor carry no file name ("[image]"), so they are matched by order: the
@@ -1081,7 +1122,7 @@ public sealed class IssuePage
         {
             var line = new TextBlock { TextWrapping = TextWrapping.Wrap, Style = Style("BodyTextBlockStyle") };
             line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = b.Name, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono, Consolas") });
-            line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = "  " });
+            line.Inlines.Add(new Microsoft.UI.Xaml.Documents.LineBreak()); // the project starts the second line
             line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = b.Repo, Foreground = Theme.B(Theme.Project(b.Repo)), FontWeight = FontWeights.SemiBold });
             line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = $" · {b.State}{(b.TagList.Count > 0 ? " · tagged " + string.Join(", ", b.TagList.Count > 3 ? b.TagList.Take(3).Append($"+{b.TagList.Count - 3}") : b.TagList) : "")} · last commit {Crew.Core.Board.BoardView.Ago(b.LastCommit, now)}", Foreground = Brush("TextFillColorSecondaryBrush") });
             panel.Children.Add(line);
@@ -1268,7 +1309,7 @@ public sealed class IssuePage
         var team = _host.Settings.Team;
         var fixedChoices = new List<(string Tag, string Label)> { ("", "Unassigned") };
         if (i.Assignee is { } a && team.All(m => m.AccountId != a.AccountId)) fixedChoices.Add((a.AccountId, a.DisplayName)); // not on the team: still shown
-        var assign = new PeoplePicker(220, pickGroups: false);
+        var assign = _assignPicker = new PeoplePicker(220, pickGroups: false);
         assign.Set(fixedChoices, team, i.Assignee?.AccountId ?? "");
         var error = Text("", "CaptionTextBlockStyle", "SystemFillColorCriticalBrush");
         error.TextWrapping = TextWrapping.Wrap;
@@ -1293,11 +1334,12 @@ public sealed class IssuePage
             {
                 error.Text = "Couldn't change the assignee: " + ex.Message;
                 error.Visibility = Visibility.Visible;
+                Failed(error.Text);
             }
         };
 
         // Status: the current one, then the moves Jira allows (tiles name where each move leads).
-        var status = new GridPicker(minWidth: 220);
+        var status = _statusPicker = new GridPicker(minWidth: 220);
         bool Shared(Crew.Core.Jira.Transition t) => moves.Count(x => x.ToStatus.Equals(t.ToStatus, StringComparison.OrdinalIgnoreCase)) > 1;
         var statusChoices = moves.Where(t => !t.ToStatus.Equals(i.Status, StringComparison.OrdinalIgnoreCase))
             .Select(t => (t.Name, Shared(t) ? t.Name : t.ToStatus, Glyphs.Status(t.ToStatus, t.ToCategory))).ToList();
@@ -1316,6 +1358,7 @@ public sealed class IssuePage
             {
                 error.Text = "Couldn't change the status: " + ex.Message;
                 error.Visibility = Visibility.Visible;
+                Failed(error.Text);
             }
         };
 
@@ -1443,15 +1486,129 @@ public sealed class IssuePage
     private Task<IReadOnlyList<PeopleField>>? _peopleFields;
 
     /// <summary>The line under the title: type · status for how long · priority · assignee · updated.</summary>
-    private void RenderMeta(IssueDetail i)
+    private void RenderMeta(IssueDetail i) => RenderChips(i.Type, i.Status, i.Assignee?.DisplayName, i.Priority);
+
+    /// <summary>The type icon, the key in a code font and a small copy button (copies the key).</summary>
+    private UIElement KeyLabel()
     {
-        var now = DateTimeOffset.UtcNow;
-        var parts = new List<string> { i.Type ?? "Issue", i.Status + " for " + BoardView.FormatDuration(now - (i.StatusCategoryChanged ?? i.Updated)) };
-        if (i.Priority is { } p) parts.Add(p + " priority");
-        parts.Add(i.Assignee is null ? "unassigned" : "assigned to " + i.Assignee.DisplayName);
-        parts.Add("updated " + BoardView.Ago(i.Updated, now));
-        _meta.Text = string.Join(" · ", parts);
+        _typeIcon.Foreground = Theme.B(Theme.Current.Info);
+        _typeIcon.VerticalAlignment = VerticalAlignment.Center;
+        var key = new TextBlock
+        {
+            Text = _key,
+            FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono, Consolas"),
+            FontSize = 14,
+            Foreground = Brush("TextFillColorSecondaryBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var copy = IconButton(new FontIcon { Glyph = "\uE8C8", FontSize = 13 }, "Copy key");
+        copy.Width = copy.Height = 28;
+        copy.CornerRadius = new CornerRadius(14);
+        copy.VerticalAlignment = VerticalAlignment.Center;
+        copy.Click += (_, _) =>
+        {
+            var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            data.SetText(_key);
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+            WindowHelpers.Toast(copy, "Key copied");
+        };
+        return new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center, Children = { _typeIcon, key, copy } };
     }
+
+    private GridPicker? _statusPicker;
+    private PeoplePicker? _assignPicker;
+
+    /// <summary>
+    /// Status, assignee and priority under the title, drawn like the app's picker buttons. Status and assignee
+    /// open the same pickers as the Assign card (one choice, one picker) and change the issue right there.
+    /// </summary>
+    private void RenderChips(string? type, string status, string? assignee, string? priority)
+    {
+        _typeIcon.Glyph = Glyphs.Type(type ?? "task");
+        _chips.Children.Clear();
+        WirePriority();
+        _currentPriority = priority;
+        static FontIcon Chevron() => new() { Glyph = "", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        static Button ChipButton(UIElement content) => new()
+        {
+            Content = content,
+            Padding = new Thickness(10, 5, 10, 6),
+            MinHeight = 34,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        var statusRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        statusRow.Children.Add(new FontIcon { Glyph = Glyphs.Status(status), FontSize = 15, VerticalAlignment = VerticalAlignment.Center });
+        statusRow.Children.Add(new TextBlock { Text = status, VerticalAlignment = VerticalAlignment.Center });
+        statusRow.Children.Add(Chevron());
+        var statusChip = ChipButton(statusRow);
+        statusChip.Click += (_, _) => { if (_statusPicker is { } p) p.OpenAt(statusChip); };
+        _chips.Children.Add(statusChip);
+
+        var who = assignee ?? "Unassigned";
+        var parts = who.Split([' ', '.', '_', '-'], StringSplitOptions.RemoveEmptyEntries);
+        var initials = assignee is null ? "?" : string.Concat(parts.Take(2).Select(x => char.ToUpperInvariant(x[0])));
+        var personRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        personRow.Children.Add(new Border
+        {
+            Width = 22, Height = 22, CornerRadius = new CornerRadius(11),
+            Background = Theme.Soft(Theme.Current.Accent),
+            Child = new TextBlock { Text = initials, FontSize = 9.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(Theme.Current.AccentText), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+        });
+        personRow.Children.Add(new TextBlock { Text = who, VerticalAlignment = VerticalAlignment.Center });
+        personRow.Children.Add(Chevron());
+        var personChip = ChipButton(personRow);
+        personChip.Padding = new Thickness(6, 5, 10, 6);
+        personChip.Click += (_, _) => { if (_assignPicker is { } p) p.OpenAt(personChip); };
+        _chips.Children.Add(personChip);
+
+        // Priority: the same tile picker as status, with Jira's priorities.
+        var prRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        prRow.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 8, Height = 8, Fill = Theme.B(Theme.Priority(priority)), VerticalAlignment = VerticalAlignment.Center });
+        prRow.Children.Add(new TextBlock { Text = priority is { Length: > 0 } ? priority : "No priority", VerticalAlignment = VerticalAlignment.Center });
+        prRow.Children.Add(Chevron());
+        var prChip = ChipButton(prRow);
+        prChip.Click += async (_, _) =>
+        {
+            try
+            {
+                var all = await _host.PrioritiesAsync(CancellationToken.None);
+                _priorityPicker.Set(all.Select(n => (n, n, PriorityGlyph(n))).ToList(), all.FirstOrDefault(n => n.Equals(priority, StringComparison.OrdinalIgnoreCase)) ?? "");
+                _priorityPicker.OpenAt(prChip);
+            }
+            catch (Exception ex) { Failed("Couldn't read the priorities: " + ex.Message); }
+        };
+        _chips.Children.Add(prChip);
+    }
+
+    private readonly GridPicker _priorityPicker = new(minWidth: 0);
+    private bool _priorityWired;
+    private string? _currentPriority;
+
+    private void WirePriority()
+    {
+        if (_priorityWired) return;
+        _priorityWired = true;
+        _priorityPicker.Changed += async name =>
+        {
+            if (name.Length == 0 || name.Equals(_currentPriority, StringComparison.OrdinalIgnoreCase)) return;
+            try
+            {
+                await _host.SetPriorityAsync(_key, name, CancellationToken.None);
+                Done($"{_key} priority set to {name}.");
+            }
+            catch (Exception ex) { Failed("Couldn't change the priority: " + ex.Message); }
+        };
+    }
+
+    private static string PriorityGlyph(string name) => name.ToLowerInvariant() switch
+    {
+        "highest" or "blocker" or "critical" => "", // up arrow
+        "high" => "",                               // chevron up
+        "low" => "",                                // chevron down
+        "lowest" or "trivial" => "",                // down arrow
+        _ => "",                                    // dash: medium
+    };
 
     /// <param name="partial">Only the issue itself is known yet: Git and History show as skeletons until they arrive.</param>
     private void RenderFacts(IssueContext ctx, bool partial = false)
@@ -1464,7 +1621,6 @@ public sealed class IssuePage
         // The one hover hint the lead asked for: long titles are cut with "…", so hovering shows the whole title.
         ToolTipService.SetToolTip(_title, i.Summary);
         TitleChanged?.Invoke(i.Summary);
-        RenderMeta(i);
 
         _facts.Children.Clear();
         _secDetails = _secPeople = _secComments = _secGit = _secHistory = null;
@@ -1472,13 +1628,18 @@ public sealed class IssuePage
         var unnamedFiles = UnnamedFiles(i);
         _facts.Children.Add(_secDetails = DescriptionCard(i, unnamed.TryGetValue(i.Description, out var d0) ? d0 : []));
         _facts.Children.Add(_secPeople = (FrameworkElement)PeopleCard(i, ctx.Transitions));
+        RenderMeta(i); // after the Assign card: the header chips open its pickers
         if (!_panel && ctx.Git is { } git) _facts.Children.Add(_secGit = (FrameworkElement)GitCard(git, i));
         else if (!_panel && gitLoading) _facts.Children.Add(_secGit = (FrameworkElement)Loading());
 
         var comments = new StackPanel { Spacing = 12 };
-        comments.Children.Add(Text(i.CommentTotal > i.Comments.Count ? $"Comments (latest {i.Comments.Count} of {i.CommentTotal})" : "Comments", "SubtitleTextBlockStyle"));
-        if (i.Comments.Count == 0) comments.Children.Add(Text("No comments.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
-        foreach (var c in i.Comments.OrderByDescending(c => c.Created).Take(15))
+        // The heading, with a button that jumps down to the comment box (it sits under the discussion) and focuses it.
+        var (commentsHead, write) = CardHeader(i.CommentTotal > i.Comments.Count ? $"Comments (latest {i.Comments.Count} of {i.CommentTotal})" : "Comments", "", "Write a comment");
+        write.Click += (_, _) => FocusComposer();
+        comments.Children.Add(commentsHead);
+        if (i.Comments.Count == 0) comments.Children.Add(Text("No comments yet.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+        // Like a chat: the latest 15, oldest first, so the newest sits right above the box.
+        foreach (var c in i.Comments.OrderByDescending(c => c.Created).Take(15).Reverse())
         {
             var body = FormattedText(c.Text, i.Attachments ?? [], unnamed.TryGetValue(c, out var u) ? u : [], unnamedFiles.TryGetValue(c, out var uf) ? uf : []);
             comments.Children.Add(new StackPanel
@@ -1487,17 +1648,8 @@ public sealed class IssuePage
                 Children = { Text($"{c.Author?.DisplayName ?? "Someone"} · {BoardView.Ago(c.Created, now)}", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"), body },
             });
         }
+        AddComposer(comments); // write under the discussion, in the same card
         _facts.Children.Add(_secComments = Card(comments));
-        if (_panel) // the side panel: write below the discussion
-            _facts.Children.Add(Card(new StackPanel
-            {
-                Spacing = 10,
-                Children =
-                {
-                    Text("Post comment", "SubtitleTextBlockStyle"),
-                    ActionControls.Build(new ActionSpec(SupportedActions.Comment, "Post comment", null, "", null, null), _key, null, Done, null, primary: false, bare: true),
-                },
-            }));
         if (_panel && ctx.Git is { } panelGit) _facts.Children.Add(_secGit = (FrameworkElement)GitCard(panelGit, i)); // the side panel: after the discussion
         else if (_panel && gitLoading) _facts.Children.Add(_secGit = (FrameworkElement)Loading());
 
