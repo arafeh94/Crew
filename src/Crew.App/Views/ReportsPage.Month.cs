@@ -456,7 +456,9 @@ public sealed partial class ReportsPage
             Tile("Points", m.Sum.ToString(), finished.Count == 0 ? null : $"team avg {teamAvg:0.#}"),
             Tile("Tasks finished", m.Tasks.ToString(), null),
             Tile("Avg score", scored.Count == 0 ? "–" : m.Average.ToString("0.0", CultureInfo.InvariantCulture), "per item"),
-            Tile("In review", m.InReview.ToString(), "not scored yet", accent: m.InReview > 0 ? Waiting : null)));
+            // Time on the Teams clock that month (Settings → Teams), with the points it turned into.
+            Tile("Hours worked", m.Hours is { } h ? h.ToString("0.#", CultureInfo.InvariantCulture) : "–",
+                m.Hours is > 0 and var hrs ? $"{m.Sum / hrs:0.##} pts per hour" : m.Hours is null ? "not on the Teams clock" : "no time clocked")));
 
         if (m.Note is { Length: > 0 } note)
         {
