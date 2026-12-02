@@ -295,12 +295,21 @@ public static class ActionControls
                 };
                 var options = new List<(string Key, string Label)>();
                 string? chosen = null;
+                var openingIssue = false;
                 // A suggestion: the issue's label, with a button at the end that opens it in a Crew tab.
                 UIElement Row((string Key, string Label) o)
                 {
                     var open = IconButton("\uE8A7", $"Open {o.Key} in a tab");
                     open.Width = open.Height = 30;
-                    open.Click += (_, _) => { pick.IsSuggestionListOpen = false; App.OpenIssue(o.Key); };
+                    // The list takes the click for picking the row (and closes, removing this button) before the
+                    // button's Click fires: act on the press instead, and skip the row pick that follows.
+                    open.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>
+                    {
+                        e.Handled = true;
+                        openingIssue = true;
+                        pick.IsSuggestionListOpen = false;
+                        App.OpenIssue(o.Key);
+                    }), handledEventsToo: true);
                     var label = new TextBlock { Text = o.Label, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
                     var row = new Grid { Tag = o.Key, ColumnSpacing = 8, Children = { label, open } };
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -315,6 +324,7 @@ public static class ActionControls
                     var hits = options.Where(o => words.All(w => o.Label.Contains(w, StringComparison.OrdinalIgnoreCase))).Take(60).Select(Row).ToList<object>();
                     pick.ItemsSource = hits.Count > 0 ? hits : new List<object> { "No issues match" };
                     pick.IsSuggestionListOpen = true;
+                    openingIssue = false;
                 }
                 pick.Loaded += async (_, _) =>
                 {
@@ -338,6 +348,7 @@ public static class ActionControls
                 };
                 pick.SuggestionChosen += (_, e) =>
                 {
+                    if (openingIssue) { openingIssue = false; return; } // the row's open button, not a pick
                     if (KeyOf(e.SelectedItem) is not { } key) return;
                     chosen = key;
                     pick.Text = options.First(o => o.Key == key).Label;

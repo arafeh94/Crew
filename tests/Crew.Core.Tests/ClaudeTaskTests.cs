@@ -63,4 +63,16 @@ public class ClaudeTaskTests
         Assert.Contains("--grep=INSTRUCT-1107", s);
         Assert.Contains("wait for me to approve", s);
     }
+
+    [Fact]
+    public void Approved_plan_is_posted_through_crews_api_when_it_is_on()
+    {
+        var on = ClaudeTask.SystemPrompt("INSTRUCT-1107", 4792);
+        Assert.Contains("http://127.0.0.1:4792/api/issues/INSTRUCT-1107/comments", on);
+        Assert.Contains("before you change any file", on);
+        var lines = on.ReplaceLineEndings("\n").Split('\n');
+        Assert.Contains("$plan = @'", lines);
+        Assert.Contains("'@", lines); // PowerShell needs the here-string end at column 0
+        Assert.DoesNotContain("/api/issues/", ClaudeTask.SystemPrompt("INSTRUCT-1107"));
+    }
 }

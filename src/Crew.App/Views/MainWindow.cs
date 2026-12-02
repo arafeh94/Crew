@@ -48,6 +48,7 @@ public sealed class MainWindow : Window
         _actions.NewTaskFor = _quick.Prefill;
         _actions.RevealTask = RevealTask;
         Content = Tabs(Layout());
+        WheelPassThrough((UIElement)Content);
         if (Content is FrameworkElement root) root.RequestedTheme = Theme.ElementTheme;
         // Caption buttons (min/max/close) in the theme's colours.
         var tb = AppWindow.TitleBar;
@@ -174,6 +175,24 @@ public sealed class MainWindow : Window
         var n = _host.Notifications().Count;
         _badge.Value = n;
         _badge.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private TabViewItem? _reportsTab;
+
+    /// <summary>Opens the Reports tab (monthly performance) or switches to it.</summary>
+    public void OpenReportsTab()
+    {
+        if (_reportsTab is null || !_tabs.TabItems.Contains(_reportsTab))
+        {
+            _reportsTab = new TabViewItem
+            {
+                Header = TabTitle("Reports"),
+                IconSource = new FontIconSource { Glyph = "\uE9D2" },
+                Content = Opening(Page(new ReportsPage().Root)),
+            };
+            _tabs.TabItems.Add(_reportsTab);
+        }
+        _tabs.SelectedItem = _reportsTab;
     }
 
     /// <summary>Opens the Notifications tab (model errors) or switches to it.</summary>
@@ -551,6 +570,17 @@ public sealed class MainWindow : Window
                 await OpenLinkAsync(url);
         };
         bell.Click += (_, _) => OpenNotificationsTab();
+        var reports = IconButton("\uE9D2", "Reports");
+        reports.Click += (_, _) => OpenReportsTab();
+        // Reports exist only once the lead has written the report prompt (Settings \u2192 AI analysis); none by default.
+        void ShowReports()
+        {
+            var ready = Crew.Core.Reports.MonthReports.Problem(_host.Settings.ReportPrompt) is null;
+            reports.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
+            if (!ready && _reportsTab is not null && _tabs.TabItems.Contains(_reportsTab)) _tabs.TabItems.Remove(_reportsTab);
+        }
+        ShowReports();
+        _host.SettingsReloaded += () => App.RunOnUi(ShowReports);
         var bellHolder = new Grid { Children = { bell, _badge } };
         _host.NotificationsChanged += () => App.RunOnUi(UpdateBadge);
         UpdateBadge();
@@ -584,7 +614,7 @@ public sealed class MainWindow : Window
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var title = Text("Crew", "TitleTextBlockStyle");
         var statusBox = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { _status } };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { discord, bellHolder, _refresh, settings } };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { discord, reports, bellHolder, _refresh, settings } };
         Grid.SetColumn(statusBox, 1);
         Grid.SetColumn(buttons, 2);
         header.Children.Add(title);
@@ -946,6 +976,10 @@ public sealed class MainWindow : Window
             var name = Text(row.Member.DisplayName, "BodyStrongTextBlockStyle");
             name.VerticalAlignment = VerticalAlignment.Center;
             head.Children.Add(name);
+            var count = Text(row.Tasks.Count.ToString(), "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
+            count.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(count, 1);
+            head.Children.Add(count);
             panel.Children.Add(head);
             if (row.Tasks.Count == 0 && !working)
                 panel.Children.Add(Text("No issues match the filters", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));

@@ -390,7 +390,7 @@ public sealed class IssuePage
         var issue = _ctx.Issue;
         var local = await DownloadForClaudeAsync(issue);
         var error = ClaudeLauncher.Open(_host.Settings.AgentProvider, _host.Settings.AgentRunner, folder, _key,
-            ClaudeTask.SystemPrompt(_key), ClaudeTask.Prompt(issue, _host.Settings.IssueUrl(_key), local,
+            ClaudeTask.SystemPrompt(_key, _host.Settings.ApiEnabled ? _host.Settings.ApiPort : null), ClaudeTask.Prompt(issue, _host.Settings.IssueUrl(_key), local,
                 Branch() is { } b && string.Equals(b.Project, folder, StringComparison.OrdinalIgnoreCase) ? b : null),
             local.Count > 0 ? [Images.AttachmentsRoot] : null);
         _hint.Text = error ?? $"✓ Claude opened on {_key} in {FolderName(folder)}" + (local.Count > 0 ? $" with {local.Count} attachment{(local.Count == 1 ? "" : "s")}." : ".");
@@ -682,142 +682,9 @@ public sealed class IssuePage
         return result;
     }
 
-    /// <summary>
-    /// Comment or description text (Crew's Markup, read from Jira's formatting) as WinUI blocks: paragraphs,
-    /// bullet/numbered lists, **bold**, `inline code` in a monospace font, and code blocks in a shaded box.
-    /// Each "[image: name]" becomes a link that opens the attachment in the OS image viewer; images with no
-    /// name take <paramref name="unnamed"/> in order. Images with no matching attachment stay as plain text.
-    /// </summary>
-    private StackPanel FormattedText(string text, IReadOnlyList<Crew.Core.Jira.JiraAttachment> attachments, IReadOnlyList<Crew.Core.Jira.JiraAttachment> unnamed)
-    {
-        var panel = new StackPanel { Spacing = 8 };
-        var nextUnnamed = 0;
-        var mono = new FontFamily("Cascadia Mono, Consolas");
-
-        TextBlock Block()
-        {
-            var b = Text("", "BodyTextBlockStyle");
-            b.IsTextSelectionEnabled = true;
-            return b;
-        }
-
-        // Plain text with image tokens turned into links.
-        void AddText(InlineCollection into, string s, bool bold)
-        {
-            var last = 0;
-            foreach (System.Text.RegularExpressions.Match m in Crew.Core.Jira.Adf.ImageTokens.Matches(s))
-            {
-                if (m.Index > last) AddPlain(into, s[last..m.Index], bold);
-                last = m.Index + m.Length;
-                var name = m.Groups["name"].Value.Trim();
-                var file = name.Length > 0
-                    ? attachments.LastOrDefault(a => a.FileName.Equals(name, StringComparison.OrdinalIgnoreCase))
-                    : nextUnnamed < unnamed.Count ? unnamed[nextUnnamed++] : null;
-                if (name.Length == 0 && file is not null) name = file.FileName;
-                var label = "\U0001F5BC " + (name.Length > 0 ? name : "image");
-                if (file is null)
-                {
-                    into.Add(new Run { Text = label, Foreground = Brush("TextFillColorSecondaryBrush") });
-                    continue;
-                }
-                var link = new Hyperlink { UnderlineStyle = UnderlineStyle.None };
-                link.Inlines.Add(new Run { Text = label });
-                link.Click += async (_, _) =>
-                {
-                    try { await Images.OpenAttachmentAsync(file); }
-                    catch (Exception ex) { _hint.Text = "Couldn't open " + file.FileName + ": " + ex.Message; }
-                };
-                into.Add(link);
-            }
-            if (last < s.Length) AddPlain(into, s[last..], bold);
-        }
-
-        // Text with web addresses (e.g. a Discord invite) as clickable links.
-        void AddPlain(InlineCollection into, string s, bool bold)
-        {
-            var weight = bold ? FontWeights.SemiBold : FontWeights.Normal;
-            var last = 0;
-            foreach (System.Text.RegularExpressions.Match u in Markup.WebAddress.Matches(s))
-            {
-                if (u.Index > last) into.Add(new Run { Text = s[last..u.Index], FontWeight = weight });
-                last = u.Index + u.Length;
-                if (!Uri.TryCreate(u.Value, UriKind.Absolute, out var uri)) { into.Add(new Run { Text = u.Value, FontWeight = weight }); continue; }
-                var link = new Hyperlink { UnderlineStyle = UnderlineStyle.None };
-                link.Inlines.Add(new Run { Text = u.Value, FontWeight = weight });
-                link.Click += async (_, _) => await OpenLinkAsync(uri);
-                into.Add(link);
-            }
-            if (last < s.Length) into.Add(new Run { Text = s[last..], FontWeight = weight });
-        }
-
-        void AddLine(InlineCollection into, string line)
-        {
-            foreach (var part in Markup.Inlines(line))
-            {
-                if (part.Kind == Markup.InlineKind.Code)
-                    into.Add(new Run { Text = part.Text, FontFamily = mono, Foreground = Brush("AccentTextFillColorPrimaryBrush") });
-                else AddText(into, part.Text, part.Kind == Markup.InlineKind.Bold);
-            }
-        }
-
-        UIElement ListItem(string marker, string item)
-        {
-            var row = new Grid { ColumnSpacing = 8, Margin = new Thickness(4, 0, 0, 0) };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var m = Text(marker, "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
-            var body = Block();
-            AddLine(body.Inlines, item);
-            Grid.SetColumn(body, 1);
-            row.Children.Add(m);
-            row.Children.Add(body);
-            return row;
-        }
-
-        foreach (var block in Markup.Parse(text))
-        {
-            switch (block)
-            {
-                case Markup.Paragraph p:
-                    var tb = Block();
-                    for (var i = 0; i < p.Lines.Count; i++)
-                    {
-                        if (i > 0) tb.Inlines.Add(new LineBreak());
-                        AddLine(tb.Inlines, p.Lines[i]);
-                    }
-                    panel.Children.Add(tb);
-                    break;
-                case Markup.BulletList l:
-                    var bullets = new StackPanel { Spacing = 2 };
-                    foreach (var item in l.Items) bullets.Children.Add(ListItem("•", item));
-                    panel.Children.Add(bullets);
-                    break;
-                case Markup.OrderedList l:
-                    var numbers = new StackPanel { Spacing = 2 };
-                    for (var i = 0; i < l.Items.Count; i++) numbers.Children.Add(ListItem((i + 1) + ".", l.Items[i]));
-                    panel.Children.Add(numbers);
-                    break;
-                case Markup.CodeBlock c:
-                    var code = new TextBlock { Text = c.Text, FontFamily = mono, FontSize = 13, IsTextSelectionEnabled = true, TextWrapping = TextWrapping.NoWrap };
-                    panel.Children.Add(new Border
-                    {
-                        Background = Brush("CrewChipBackground"),
-                        CornerRadius = new CornerRadius(6),
-                        Padding = new Thickness(12, 8, 12, 8),
-                        Child = new ScrollViewer
-                        {
-                            Content = code,
-                            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                            HorizontalScrollMode = ScrollMode.Auto,
-                            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                            VerticalScrollMode = ScrollMode.Disabled,
-                        },
-                    });
-                    break;
-            }
-        }
-        return panel;
-    }
+    /// <summary>Jira text rendered (see <see cref="RichText.Render"/>); attachment errors show in the hint line.</summary>
+    private StackPanel FormattedText(string text, IReadOnlyList<Crew.Core.Jira.JiraAttachment> attachments, IReadOnlyList<Crew.Core.Jira.JiraAttachment> unnamed) =>
+        RichText.Render(text, attachments, unnamed, message => _hint.Text = message);
 
     /// <summary>History as a table: When | Who | Field | From → To.</summary>
     private static UIElement HistoryTable(IReadOnlyList<(Crew.Core.Jira.ChangeHistory h, Crew.Core.Jira.ChangeItem x)> items, DateTimeOffset now)

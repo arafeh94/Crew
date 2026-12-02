@@ -63,6 +63,14 @@ public sealed class SettingsPage
     private readonly ToggleSwitch _startup = new() { Header = "Start with Windows" };
     private readonly ComboBox _theme = new() { Header = "Theme", MinWidth = 260 };
     private readonly ComboBox _boardLayout = new() { Header = "Board view", MinWidth = 260 };
+    private readonly TextBox _reportPrompt = new()
+    {
+        Header = "Report prompt",
+        AcceptsReturn = true,
+        TextWrapping = TextWrapping.Wrap,
+        MinHeight = 140,
+        MaxHeight = 360,
+    };
     private readonly ComboBox _widgetCorner = new() { Header = "Glance tile position", MinWidth = 200 };
     private readonly Slider _widgetOpacity = new() { Header = "Glance tile opacity (%)", Minimum = 20, Maximum = 100, StepFrequency = 5, MaxWidth = 360, HorizontalAlignment = HorizontalAlignment.Left };
     private readonly ToggleSwitch _apiOn = new() { Header = "Local API for other programs on this PC (127.0.0.1, no key)" };
@@ -144,7 +152,7 @@ public sealed class SettingsPage
         panel.Children.Add(Section("Alerts", _poll, _ownChanges));
         panel.Children.Add(Section("AI analysis", _relayKey,
             Text("Models, tried in order. If one fails Crew uses the next: limits lock it until they reset, broken models are stopped until you re-enable them.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
-            _chainRows, Row(_model, loadModels), _fallback, Row(testAi, clearAi, _aiResult), _daily, _dailyAt));
+            _chainRows, Row(_model, loadModels), _fallback, Row(testAi, clearAi, _aiResult), _daily, _dailyAt, _reportPrompt));
         panel.Children.Add(Section("Projects",
             Text("Where your project code is. \"Open with Claude\" on an issue starts Claude Code in one of these folders, ready to plan the task (it asks which when there are several). Folders that are git repos are also read for branches and commits that name an issue key (e.g. INSTRUCT-24) and whether they are merged into main, so the AI knows what really shipped. \"Create git branch\" on an issue makes a branch from one of the base branches below and pushes it; Crew never switches branches or changes your files.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             _projectPaths, Row(addProject, checkGit, _gitResult),
@@ -236,11 +244,13 @@ public sealed class SettingsPage
     private static StackPanel Row(params UIElement[] children)
     {
         // Next to a labelled field (e.g. a dropdown with a header), line buttons up with the field, not the label.
-        var labelled = children.Any(c => c is ComboBox { Header: not null });
+        static bool Field(UIElement c) => c is ComboBox or AutoSuggestBox or TextBox;
+        static bool Labelled(UIElement c) => c is ComboBox { Header: not null } or AutoSuggestBox { Header: not null } or TextBox { Header: not null };
+        var labelled = children.Any(Labelled);
         var p = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
         foreach (var c in children)
         {
-            if (c is FrameworkElement f && c is not ComboBox) f.VerticalAlignment = labelled ? VerticalAlignment.Bottom : VerticalAlignment.Center;
+            if (c is FrameworkElement f && !Field(c)) f.VerticalAlignment = labelled ? VerticalAlignment.Bottom : VerticalAlignment.Center;
             p.Children.Add(c);
         }
         return p;
@@ -294,6 +304,7 @@ public sealed class SettingsPage
         }
         _boardLayout.SelectedItem ??= _boardLayout.Items[0];
         _customStatuses.Text = Crew.Core.Board.BoardFilter.FormatCustom(_s.CustomStatusFilters);
+        _reportPrompt.Text = _s.ReportPrompt.Replace("\r\n", "\r").Replace("\n", "\r");
         foreach (var (id, label) in ClaudeLauncher.Providers)
         {
             var item = new ComboBoxItem { Content = label, Tag = id };
@@ -551,6 +562,8 @@ public sealed class SettingsPage
         _s.JiraEmail = _email.Text.Trim();
         _s.ProjectKeys = projects.Select(p => p.ToUpperInvariant()).ToList();
         _s.CustomStatusFilters = Crew.Core.Board.BoardFilter.ParseCustom(_customStatuses.Text);
+        _s.ReportPrompt = _reportPrompt.Text.Replace("\r", "\n").Trim();
+        _s.ReportAnchors = _host.SettingsStore.Load().ReportAnchors; // set from reports, not this page
         _s.BoardLayout = (_boardLayout.SelectedItem as ComboBoxItem)?.Tag as string ?? "list";
         _s.Team = _team.Where(t => t.Check.IsChecked == true)
             .Select(t => new TeamMember(t.AccountId, string.IsNullOrWhiteSpace(t.Name.Text) ? t.JiraName : t.Name.Text.Trim(),

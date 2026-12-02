@@ -246,6 +246,47 @@ internal static partial class WindowHelpers
         };
     }
 
+    /// <summary>
+    /// Multi-line TextBoxes take the mouse wheel even when they have nothing to scroll, so the page under the pointer
+    /// stops scrolling. Watching every wheel event in the window (handled ones too): over a text box that can't
+    /// scroll further that way, the page it sits in scrolls instead.
+    /// </summary>
+    public static void WheelPassThrough(UIElement root) =>
+        root.AddHandler(UIElement.PointerWheelChangedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>
+        {
+            if (!e.Handled || Ancestor<TextBox>(e.OriginalSource as DependencyObject) is not { } box) return;
+            var point = e.GetCurrentPoint(box).Properties;
+            if (point.IsHorizontalMouseWheel || point.MouseWheelDelta == 0) return;
+            var delta = point.MouseWheelDelta;
+            // The box's own scroller: if it can still move this way, the wheel is the box's.
+            if (Descendant<ScrollViewer>(box) is { ScrollableHeight: > 0.5 } inner)
+            {
+                var atTop = inner.VerticalOffset <= 0.5;
+                var atBottom = inner.VerticalOffset >= inner.ScrollableHeight - 0.5;
+                if ((delta > 0 && !atTop) || (delta < 0 && !atBottom)) return;
+            }
+            if (Ancestor<ScrollViewer>(VisualTreeHelper.GetParent(box)) is not { } page || page.ScrollableHeight <= 0) return;
+            page.ChangeView(null, Math.Clamp(page.VerticalOffset - delta, 0, page.ScrollableHeight), null, disableAnimation: false);
+        }), handledEventsToo: true);
+
+    private static T? Ancestor<T>(DependencyObject? node) where T : DependencyObject
+    {
+        for (var n = node; n is not null; n = VisualTreeHelper.GetParent(n))
+            if (n is T t) return t;
+        return null;
+    }
+
+    private static T? Descendant<T>(DependencyObject node) where T : DependencyObject
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+        {
+            var child = VisualTreeHelper.GetChild(node, i);
+            if (child is T t) return t;
+            if (Descendant<T>(child) is { } found) return found;
+        }
+        return null;
+    }
+
     /// <summary>MUI icon button around any icon (e.g. <see cref="BranchIcon"/>).</summary>
     public static Button IconButton(IconElement icon, string name)
     {

@@ -52,6 +52,11 @@ public class FakeJira : IJiraClient
 
     public List<JiraStatus> Statuses { get; } = [];
 
+    public List<DetailedIssue> Detailed { get; } = [];
+
+    public Task<IReadOnlyList<DetailedIssue>> SearchDetailedAsync(string jql, CancellationToken ct, int descriptionChars = 600, int max = 1000) =>
+        Task.FromResult<IReadOnlyList<DetailedIssue>>(Detailed.ToList());
+
     public Task<IReadOnlyList<JiraStatus>> StatusesAsync(string projectKey, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<JiraStatus>>(Statuses.ToList());
 

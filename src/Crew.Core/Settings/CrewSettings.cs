@@ -122,6 +122,15 @@ public class CrewSettings
     public List<StatusFilter> CustomStatusFilters { get; set; } = [];
 
     /// <summary>
+    /// The full prompt for the monthly reports (Reports tab), written by the lead with placeholders ({month}, {member},
+    /// {tasks}, {anchors}) that Crew fills. Crew holds no prompt of its own: empty means no reports.
+    /// </summary>
+    public string ReportPrompt { get; set; } = "";
+
+    /// <summary>Scores the lead set in reports: shown to the AI as the scale for later months (latest 40 used).</summary>
+    public List<Reports.ScoreAnchor> ReportAnchors { get; set; } = [];
+
+    /// <summary>
     /// Folders where this user's project code lives. "Open with Claude" starts Claude Code in one of them, and the
     /// ones that are git repos are read for branches and commits that name an issue key, so the AI sees what is merged.
     /// </summary>

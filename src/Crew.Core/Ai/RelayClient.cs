@@ -15,6 +15,7 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IAsyncDispos
     /// <summary>Free models can be slow on big prompts; the library default (100 s) is too short.</summary>
     public static readonly TimeSpan CallTimeout = TimeSpan.FromMinutes(5);
     public const string TooSlow = "the model took more than 5 minutes; try again or pick a faster model in Settings";
+    public const string Interrupted = "the call to Relay was interrupted before the model answered; try again";
 
     private readonly SemaphoreSlim _connectGate = new(1, 1);
     private McpClient? _client;
@@ -45,7 +46,10 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IAsyncDispos
             var message = ex switch
             {
                 HttpRequestException => NotRunning,
-                TaskCanceledException => TooSlow,
+                // Only a call that ran the full time limit is "too slow"; one cut short was interrupted (e.g. the
+                // connection closed), which says nothing about the model.
+                TaskCanceledException when sw.Elapsed >= CallTimeout - TimeSpan.FromSeconds(5) => TooSlow,
+                TaskCanceledException => Interrupted,
                 _ => ex.Message,
             };
             return new AskResult(null, null, r.Provider, r.Model, message, sw.ElapsedMilliseconds);

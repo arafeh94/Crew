@@ -45,6 +45,32 @@ public partial class JiraClient : IJiraClient
         }
     }
 
+    public async Task<IReadOnlyList<DetailedIssue>> SearchDetailedAsync(string jql, CancellationToken ct, int descriptionChars = 600, int max = 1000)
+    {
+        var result = new List<DetailedIssue>();
+        string? token = null;
+        while (true)
+        {
+            var url = $"/rest/api/3/search/jql?jql={Uri.EscapeDataString(jql)}&fields={SearchFields},parent&maxResults=100";
+            if (token != null) url += "&nextPageToken=" + Uri.EscapeDataString(token);
+            using var doc = await GetAsync(url, ct);
+            var root = doc.RootElement;
+            if (root.TryGetProperty("issues", out var issues))
+                foreach (var i in issues.EnumerateArray())
+                {
+                    var f = i.GetProperty("fields");
+                    var text = f.TryGetProperty("description", out var d) && d.ValueKind == JsonValueKind.Object ? Adf.ToPlainText(d).Trim() : "";
+                    if (text.Length > descriptionChars) text = text[..descriptionChars] + "…";
+                    var parent = f.TryGetProperty("parent", out var p) && p.ValueKind == JsonValueKind.Object ? Str(p, "key") : null;
+                    result.Add(new DetailedIssue(ParseIssue(i), text, parent));
+                }
+            if (result.Count >= max) return result.Take(max).ToList();
+            token = Str(root, "nextPageToken");
+            var isLast = root.TryGetProperty("isLast", out var il) && il.ValueKind == JsonValueKind.True;
+            if (isLast || string.IsNullOrEmpty(token)) return result;
+        }
+    }
+
     public async Task<IReadOnlyList<ChangeHistory>> ChangelogAsync(string issueKey, CancellationToken ct)
     {
         var result = new List<ChangeHistory>();

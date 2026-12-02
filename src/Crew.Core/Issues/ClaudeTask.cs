@@ -81,7 +81,36 @@ public static partial class ClaudeTask
     }
 
     /// <summary>How to work on the task (plan first, grounded in the code), sent as the system prompt, or after the task.</summary>
-    public static string SystemPrompt(string key) => $$"""
+    /// <param name="crewApiPort">Crew's local API port, so the approved plan is posted on the issue; null when the API is off.</param>
+    public static string SystemPrompt(string key, int? crewApiPort = null) => Guidance(key) + (crewApiPort is { } port ? PostPlan(key, port) : "");
+
+    /// <summary>After approval, before any change: the plan goes on the Jira issue as a comment through Crew's local API.</summary>
+    private static string PostPlan(string key, int port) => $$"""
+
+
+        ## Post the approved plan on {{key}}
+        Once I approve the plan, and before you change any file, post the final plan as a comment on {{key}} so the
+        team sees it in Jira. Crew (running on this PC) posts it as me through its local API:
+
+        ```powershell
+        $plan = @'
+        **Plan** (branch `<branch>`)
+        <the approved plan>
+        '@
+        Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:{{port}}/api/issues/{{key}}/comments" -ContentType "application/json; charset=utf-8" -Body ([Text.Encoding]::UTF8.GetBytes((@{ text = $plan } | ConvertTo-Json)))
+        ```
+
+        - Write it in the format Crew turns into Jira formatting: **bold**, `inline code`, "- " bullets, "1. " numbered
+          lines, fenced code blocks, blank lines between paragraphs. No headings, tables or link markup.
+        - Keep it the plan we agreed, shortened for teammates: goal, acceptance criteria, changes by file, order of
+          work, testing, open questions.
+        - Don't write @names in it: Crew turns them into real mentions that notify people (unless I ask you to tag someone).
+        - The reply has the comment's url; tell me it's posted. If the call fails (Crew not running, API off), say so
+          and carry on: the comment isn't worth blocking the work.
+        - Post once for the approved plan; post again only if we change the plan substantially.
+        """;
+
+    private static string Guidance(string key) => $$"""
         # How to work on {{key}}
 
         I opened this session from Crew, my Jira dashboard, to implement {{key}} in the project in the current
@@ -123,7 +152,7 @@ public static partial class ClaudeTask
         - Follow the approved plan step by step; if reality differs from the plan, say so and adjust it with
           me instead of silently changing direction.
         - Put the key in commit messages ("{{key}}: ..."). Don't push, open pull requests or change the Jira issue
-          unless asked.
+          unless asked (posting the approved plan as a comment, below, is the one exception).
         - Finish with a summary of what was done against the acceptance criteria and what is left.
         """;
 

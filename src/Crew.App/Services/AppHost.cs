@@ -286,6 +286,161 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         catch (JiraException ex) { return (query.Jql, query.Explanation, null, "Jira didn't accept the AI's search: " + ex.Message); }
     }
 
+    // ---- Monthly reports (Reports tab) ----
+
+    private Crew.Core.Reports.ReportStore? _reports;
+
+    /// <summary>Cached month reports, next to the settings file (reports\yyyy-MM.json).</summary>
+    public Crew.Core.Reports.ReportStore Reports =>
+        _reports ??= new(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(SettingsStore.Path))!, "reports"));
+
+    /// <summary>The reports being made right now, by month id; the Reports tab shows their progress.</summary>
+    public Dictionary<string, string> ReportProgress { get; } = [];
+
+    /// <summary>Raised (on a background thread) when a report's progress changes or it finishes.</summary>
+    public event Action<string>? ReportChanged;
+
+    /// <summary>
+    /// Makes a month's report: the team's issues that reached Done that month (with descriptions), what each person
+    /// has in review now, then one AI call per person to score their tasks. Scores the lead set in an earlier version
+    /// of this month are kept. Saved to the cache.
+    /// </summary>
+    public async Task<Crew.Core.Reports.MonthReport> GenerateReportAsync(int year, int month, CancellationToken ct)
+    {
+        var id = Crew.Core.Reports.MonthReport.Key(year, month);
+        void Progress(string text)
+        {
+            if (ct.IsCancellationRequested) return; // stopped: don't show it running again
+            lock (ReportProgress) ReportProgress[id] = text;
+            ReportChanged?.Invoke(id);
+        }
+        try
+        {
+            var s = Settings;
+            if (Crew.Core.Reports.MonthReports.Problem(s.ReportPrompt) is { } missing) throw new InvalidOperationException(missing);
+            if (s.Team.Count == 0) throw new InvalidOperationException("No team yet: Settings → Team → Load team.");
+            Progress("Reading the month's finished work from Jira…");
+            var tasks = await Jira.SearchDetailedAsync(Crew.Core.Reports.MonthReports.Jql(s.ProjectKeys, s.Team.Select(m => m.AccountId), year, month), ct);
+
+            // What sits in review or QA right now, per person (not scored: shown beside the totals).
+            var open = await Jira.SearchAsync(
+                $"project in ({string.Join(",", s.ProjectKeys.Select(k => $"\"{k}\""))}) AND assignee in ({string.Join(",", s.Team.Select(m => $"\"{m.AccountId}\""))}) AND statusCategory = \"In Progress\"", ct);
+            var inReview = open.Where(i => i.Assignee is not null && Crew.Core.Issues.Workflow.Stage(i.Status, i.StatusCategory) is >= 3 and < 9)
+                .GroupBy(i => i.Assignee!.AccountId).ToDictionary(g => g.Key, g => g.Count());
+
+            var now = DateTimeOffset.Now;
+            var partial = year == now.Year && month == now.Month;
+            var previous = Reports.Load(year, month);
+            var title = new DateTime(year, month, 1).ToString("MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
+            var byPerson = tasks.Where(t => t.Issue.Assignee is not null).GroupBy(t => t.Issue.Assignee!.AccountId).ToDictionary(g => g.Key, g => g.ToList());
+            var people = s.Team.Where(m => byPerson.ContainsKey(m.AccountId) || inReview.ContainsKey(m.AccountId)).OrderBy(m => m.DisplayName).ToList();
+            var members = new List<Crew.Core.Reports.MemberReport>();
+            string? model = null;
+            string? lastError = null;
+            for (var n = 0; n < people.Count; n++)
+            {
+                var m = people[n];
+                var mine = byPerson.TryGetValue(m.AccountId, out var list) ? list : [];
+                List<Crew.Core.Reports.ScoredItem> items = [];
+                string? note = null;
+                if (mine.Count > 0)
+                {
+                    var scoring = $"Scoring {m.DisplayName} ({n + 1}/{people.Count}, {mine.Count} task{(mine.Count == 1 ? "" : "s")})";
+                    Progress(scoring + "…");
+                    var prompt = Crew.Core.Reports.MonthReports.Prompt(s.ReportPrompt, m.DisplayName, title, mine, s.ReportAnchors);
+                    var (ok, error) = await Task.Run(() => RelayTargets.AskFirstAsync<Crew.Core.Reports.MonthReports.Scored>(
+                        Relay, prompt, null, s, // no schema: the answer format is in the lead's prompt
+                        Crew.Core.Reports.MonthReports.TryParse, ct, Health,
+                        trying: model => Progress($"{scoring} · {model}…")), ct);
+                    items = Crew.Core.Reports.MonthReports.Check(ok?.Parsed.Items ?? [], mine);
+                    note = ok?.Parsed.Note ?? (error is null ? null : "The AI couldn't score this month: " + error);
+                    if (ok is null) lastError = error;
+                    if (ok is { } r && model is null) model = $"{r.Result.Provider}/{r.Result.Model}";
+                    // Keep scores the lead set before (same tasks).
+                    if (previous?.Members.FirstOrDefault(x => x.AccountId == m.AccountId) is { } before)
+                        items = items.Select(it => before.Items.FirstOrDefault(b => b.Lead && b.Keys.SequenceEqual(it.Keys)) is { } led
+                            ? it with { Score = led.Score, Lead = true, Estimated = false } : it).ToList();
+                }
+                members.Add(new Crew.Core.Reports.MemberReport(m.AccountId, m.DisplayName, items, inReview.GetValueOrDefault(m.AccountId), note));
+            }
+            // Nothing scored at all (every model failed): say why and keep the month unmade, rather than cache an empty report.
+            if (members.Any(x => x.Items.Count > 0) && members.All(x => x.Items.All(i => i.Score is null)))
+                throw new InvalidOperationException("No AI model could score the work, so nothing was saved. " + (lastError ?? "Check Settings → AI analysis."));
+            var report = new Crew.Core.Reports.MonthReport(year, month, now, partial, tasks.Count, members, [], model);
+            report = report with { Notes = Crew.Core.Reports.MonthReports.Notes(tasks, report, now) };
+            ct.ThrowIfCancellationRequested(); // stopped while the last answer came in: save nothing
+            Reports.Save(report);
+            return report;
+        }
+        finally
+        {
+            lock (ReportProgress) ReportProgress.Remove(id);
+            ReportChanged?.Invoke(id);
+        }
+    }
+
+    private readonly Dictionary<string, CancellationTokenSource> _reportRuns = [];
+
+    /// <summary>Starts making a month's report in the background (once at a time per month). <paramref name="failed"/> gets errors; Stop isn't one.</summary>
+    public void StartReport(int year, int month, Action<Exception>? failed = null)
+    {
+        var id = Crew.Core.Reports.MonthReport.Key(year, month);
+        var cts = new CancellationTokenSource();
+        lock (_reportRuns)
+        {
+            if (_reportRuns.ContainsKey(id)) return;
+            _reportRuns[id] = cts;
+        }
+        _ = Task.Run(async () =>
+        {
+            try { await GenerateReportAsync(year, month, cts.Token); }
+            catch (OperationCanceledException) { /* stopped */ }
+            catch (Exception ex) { if (!cts.IsCancellationRequested) failed?.Invoke(ex); }
+            finally
+            {
+                lock (_reportRuns) _reportRuns.Remove(id);
+                cts.Dispose();
+                ReportChanged?.Invoke(id);
+            }
+        });
+    }
+
+    /// <summary>Stops making a month's report: nothing is saved, the month stays as it was.</summary>
+    public void StopReport(int year, int month)
+    {
+        var id = Crew.Core.Reports.MonthReport.Key(year, month);
+        lock (_reportRuns) if (_reportRuns.TryGetValue(id, out var cts)) cts.Cancel();
+        lock (ReportProgress) ReportProgress.Remove(id); // the page shows it stopped at once
+        ReportChanged?.Invoke(id);
+    }
+
+    /// <summary>Deletes a month's cached report (the lead's anchors stay in Settings).</summary>
+    public void ClearReport(int year, int month)
+    {
+        Reports.Delete(year, month);
+        ReportChanged?.Invoke(Crew.Core.Reports.MonthReport.Key(year, month));
+    }
+
+    /// <summary>The lead sets an item's score: saved in the report, and kept as an anchor for scoring later months.</summary>
+    public Crew.Core.Reports.MonthReport SetReportScore(Crew.Core.Reports.MonthReport report, string accountId, int index, int score)
+    {
+        var updated = report.WithScore(accountId, index, score);
+        Reports.Save(updated);
+        var item = updated.Members.First(m => m.AccountId == accountId).Items[index];
+        var anchor = new Crew.Core.Reports.ScoreAnchor(string.Join(", ", item.Keys), item.Title, score);
+        void Add(CrewSettings x)
+        {
+            x.ReportAnchors.RemoveAll(a => a.Key == anchor.Key);
+            x.ReportAnchors.Add(anchor);
+            if (x.ReportAnchors.Count > 60) x.ReportAnchors.RemoveRange(0, x.ReportAnchors.Count - 60);
+        }
+        Add(Settings);
+        var onDisk = SettingsStore.Load();
+        Add(onDisk);
+        SettingsStore.Save(onDisk);
+        return updated;
+    }
+
     public void MarkActionDone(string target, string note)
     {
         State.RecordAction(target, "done", note, null, DateTimeOffset.UtcNow);
@@ -350,7 +505,10 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         Descriptions = new DescriptionService(Jira);
         Assignments = new AssignmentService(Jira);
         Insights = new InsightService(Jira, _relay, Health);
-        if (old is IAsyncDisposable d) _ = d.DisposeAsync().AsTask();
+        // Close the old connection only after calls already running on it could have finished (a report or brief
+        // in progress keeps going); closing it at once cut them off mid-answer.
+        if (old is IAsyncDisposable d)
+            _ = Task.Delay(RelayClient.CallTimeout + TimeSpan.FromMinutes(1)).ContinueWith(_ => d.DisposeAsync().AsTask(), TaskScheduler.Default);
         // Warm up the Relay connection in the background so the first AI action doesn't stall.
         if (_relay is RelayClient warm) _ = Task.Run(async () => { try { await warm.ModelsAsync(CancellationToken.None); } catch (Exception) { } });
         SettingsReloaded?.Invoke();

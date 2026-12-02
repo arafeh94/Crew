@@ -146,7 +146,8 @@ public static class RelayTargets
     public static Action<string>? Attempt { get; set; }
 
     public static async Task<((AskResult Result, T Parsed)? Ok, string? Error)> AskFirstAsync<T>(
-        IRelay relay, string prompt, JsonElement? schema, CrewSettings s, Parser<T> parse, CancellationToken ct, IModelHealth? health = null) where T : class
+        IRelay relay, string prompt, JsonElement? schema, CrewSettings s, Parser<T> parse, CancellationToken ct, IModelHealth? health = null,
+        Action<ModelRef>? trying = null) where T : class
     {
         // Why each model didn't answer, so the error names them all (not just the last one tried).
         var reasons = new List<string>();
@@ -161,6 +162,7 @@ public static class RelayTargets
                 only = $"{model} is {why}";
                 continue;
             }
+            trying?.Invoke(model); // e.g. a progress line naming the model being asked
             var r = await relay.AskAsync(req, ct);
             if (r.Error is null && parse(r, out var parsed) && parsed is not null)
                 return ((r, parsed), null);
