@@ -31,6 +31,17 @@ public class DescriptionTests
     }
 
     [Fact]
+    public async Task Save_UploadsAPastedTextFileAndLinksIt()
+    {
+        var jira = new FakeJira();
+        var log = new UploadFile("pasted-text-1.txt", [65], "text/plain");
+        await new DescriptionService(jira).SaveAsync("PROJ-1", "The log:\n[file: pasted-text-1.txt]", Team, [], [log], CancellationToken.None);
+        Assert.Equal("pasted-text-1.txt", Assert.Single(jira.Uploaded).File.FileName);
+        var (_, body) = Assert.Single(jira.WikiDescriptions);
+        Assert.Equal("The log:\n[^pasted-text-1.txt]", body);
+    }
+
+    [Fact]
     public void ToWiki_TextBoxLineEndings_KeepParagraphs()
     {
         var wiki = DescriptionService.ToWiki("First line.\r\rSecond line.\rSame paragraph.", Team, new HashSet<string>());

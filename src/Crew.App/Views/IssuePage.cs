@@ -1205,7 +1205,7 @@ public sealed class IssuePage
         error.Visibility = Visibility.Collapsed;
         void ShowError(string s) { error.Text = s; error.Visibility = s.Length == 0 ? Visibility.Collapsed : Visibility.Visible; }
 
-        // A pasted or dropped image goes in at the caret as "[image: name]" and is uploaded on save.
+        // A pasted or dropped image goes in at the caret as "[image: name]" (other files as "[file: name]"), uploaded on save.
         void InsertImages(IReadOnlyList<UploadFile> files)
         {
             var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
@@ -1214,7 +1214,7 @@ public sealed class IssuePage
             {
                 var named = f with { FileName = CommentService.UploadName(f.FileName, stamp, editing.Images.Count) };
                 editing.Images.Add(named);
-                tokens.Add(Crew.Core.Jira.Adf.ImageToken(named.FileName));
+                tokens.Add(CommentService.IsImage(named.FileName) ? Crew.Core.Jira.Adf.ImageToken(named.FileName) : Crew.Core.Jira.Adf.FileToken(named.FileName));
             }
             var insert = string.Join("\n", tokens);
             var at = box.SelectionStart;
@@ -1230,10 +1230,7 @@ public sealed class IssuePage
                 var (pasted, plain) = await Images.ReadPasteAsync(Windows.ApplicationModel.DataTransfer.Clipboard.GetContent());
                 if (pasted.Count > 0) { InsertImages(pasted); return; }
                 if (string.IsNullOrEmpty(plain)) return;
-                var at = box.SelectionStart;
-                box.SelectedText = plain;
-                box.SelectionStart = at + plain.Length;
-                box.SelectionLength = 0;
+                PasteText(box, plain, InsertImages); // a long paste can become an attached file
             }
             catch (Exception ex) { ShowError("Couldn't paste: " + ex.Message); }
         };

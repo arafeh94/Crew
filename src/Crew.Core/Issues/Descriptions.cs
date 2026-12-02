@@ -18,7 +18,9 @@ public class DescriptionService(IJiraClient jira)
     {
         text = Ai.Highlights.Strip(text).Trim();
         if (text.Length > MaxLength) throw new JiraException(400, $"The description is longer than {MaxLength} characters.");
-        var used = Adf.ImageTokens.Matches(text).Select(m => m.Groups["name"].Value.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // Pasted pictures ([image: name]) and files ([file: name], e.g. a long paste made a file) still in the text.
+        var used = Adf.ImageTokens.Matches(text).Concat(Adf.FileTokens.Matches(text))
+            .Select(m => m.Groups["name"].Value.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var upload = newImages.Where(f => used.Contains(f.FileName)).ToList();
         if (upload.FirstOrDefault(i => i.Data.LongLength > CommentService.MaxImageBytes) is { } big)
             throw new JiraException(400, $"{big.FileName} is larger than {CommentService.MaxImageBytes / 1024 / 1024} MB.");

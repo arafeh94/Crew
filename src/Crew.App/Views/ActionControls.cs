@@ -199,7 +199,8 @@ public static class ActionControls
                 };
 
                 // Every paste is read here (the decision needs the clipboard's text, which is async): screenshots,
-                // image files and image paths attach; anything else is inserted as text at the caret.
+                // image files and image paths attach; anything else is inserted as text at the caret (a long text
+                // can be turned into an attached file).
                 text.Paste += async (_, e) =>
                 {
                     e.Handled = true;
@@ -208,10 +209,7 @@ public static class ActionControls
                         var (pasted, plain) = await Images.ReadPasteAsync(Clipboard.GetContent(), anyFile: true);
                         if (pasted.Count > 0) { addImages(pasted); return; }
                         if (string.IsNullOrEmpty(plain)) return;
-                        var at = text.SelectionStart;
-                        text.SelectedText = plain;
-                        text.SelectionStart = at + plain.Length;
-                        text.SelectionLength = 0;
+                        PasteText(text, plain, files => addImages(files)); // a long paste can become a file
                     }
                     catch (Exception ex) { ShowError("Couldn't paste: " + ex.Message); }
                 };

@@ -81,10 +81,7 @@ public sealed class QuickIssuePanel
                 var (pasted, plain) = await Images.ReadPasteAsync(Windows.ApplicationModel.DataTransfer.Clipboard.GetContent());
                 if (pasted.Count > 0) { AddImages(pasted); return; }
                 if (string.IsNullOrEmpty(plain)) return;
-                var at = _description.SelectionStart;
-                _description.SelectedText = plain;
-                _description.SelectionStart = at + plain.Length;
-                _description.SelectionLength = 0;
+                PasteText(_description, plain, AddImages); // a long paste can become an attached file
             }
             catch (Exception ex) { Error("Couldn't paste: " + ex.Message); }
         };

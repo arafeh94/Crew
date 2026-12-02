@@ -701,6 +701,51 @@ internal static partial class WindowHelpers
     /// <paramref name="onClick"/> on release over it (moving off before releasing cancels, like a button).
     /// </summary>
     /// <param name="own">Controls inside the card with their own hover (e.g. a Read button): over one, the card isn't lit too.</param>
+    /// <summary>A paste longer than this (characters) is offered as a file instead.</summary>
+    public const int LongPasteChars = 200;
+
+    /// <summary>
+    /// Puts pasted text in at the caret. A long paste (a log, a stack trace, a JSON body) also gets a small
+    /// "Make it a file" button by the box: it takes the text back out and attaches it as pasted-text.txt (.json when
+    /// it is JSON) through <paramref name="attach"/>. The button doesn't take focus, so typing on just carries on.
+    /// </summary>
+    public static void PasteText(TextBox box, string text, Action<IReadOnlyList<Crew.Core.Jira.UploadFile>>? attach)
+    {
+        var at = box.SelectionStart;
+        box.SelectedText = text;
+        box.SelectionStart = at + text.Length;
+        box.SelectionLength = 0;
+        var lines = text.Count(c => c == '\n') + 1;
+        if (attach is null || text.Length <= LongPasteChars) return;
+
+        var flyout = new Flyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.TopEdgeAlignedRight };
+        var asFile = CrewButton("", "Make it a file", primary: true);
+        asFile.Click += (_, _) =>
+        {
+            flyout.Hide();
+            // The box keeps each line break as a lone CR: take that text back out, where it went in or else wherever it is now.
+            var inserted = text.Replace("\r\n", "\r").Replace("\n", "\r");
+            var where = at + inserted.Length <= box.Text.Length && string.CompareOrdinal(box.Text, at, inserted, 0, inserted.Length) == 0
+                ? at : box.Text.IndexOf(inserted, StringComparison.Ordinal);
+            if (where >= 0) box.Text = box.Text.Remove(where, inserted.Length);
+            box.SelectionStart = Math.Min(at, box.Text.Length);
+            var trimmed = text.TrimStart();
+            var json = trimmed.StartsWith('{') || trimmed.StartsWith('[');
+            attach([new Crew.Core.Jira.UploadFile(json ? "pasted-text.json" : "pasted-text.txt", System.Text.Encoding.UTF8.GetBytes(text), json ? "application/json" : "text/plain")]);
+        };
+        flyout.Content = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 12,
+            Children =
+            {
+                new TextBlock { Text = $"Long paste · {lines} line{(lines == 1 ? "" : "s")}", VerticalAlignment = VerticalAlignment.Center, Foreground = Brush("TextFillColorSecondaryBrush") },
+                asFile,
+            },
+        };
+        flyout.ShowAt(box, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { ShowMode = Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowMode.Transient });
+    }
+
     public static Border Pressable(Border card, Action onClick, params FrameworkElement[] own)
     {
         var rest = card.Background;

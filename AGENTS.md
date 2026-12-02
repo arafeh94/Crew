@@ -65,4 +65,69 @@
 - Crew won't start or misbehaves: read `crew.log` in `%LOCALAPPDATA%\Packages\Crew_<id>\LocalState` and report it.
 - Update later: `git pull`, then step 6 again.
 
+# Working on Crew: instructions for collaborators and their agents
+
+Crew is a WinUI 3 / .NET 8 app: `src/Crew.App` is the UI, `src/Crew.Core` the logic (Jira, git, AI, reports), tested in
+`tests/Crew.Core.Tests`.
+
+## Dev loop
+
+- **Build, install, run:** `powershell -ExecutionPolicy Bypass -File build\package.ps1 -Install`, then start Crew
+  (step 7 above) and check `/api/health`.
+- **Open an issue without clicking:** `POST http://127.0.0.1:4792/api/open` with `{"key":"PROJ-123"}`.
+- **Log:** `crew.log` in `%LOCALAPPDATA%\Packages\Crew_<id>\LocalState`.
+- **Tests:** `dotnet test tests\Crew.Core.Tests` passes before every commit. A change to Crew.Core logic comes with a test.
+
+## UI rules
+
+- **One palette.** Every colour comes from the theme chosen in Settings: `Theme.Current.*`, `Theme.B(...)`,
+  `Theme.Soft(...)`. No hard-coded hex, and no WinUI text-colour resources such as `TextFillColorPrimaryBrush` (in a
+  tab they came out grey, as if disabled). The diff view's code colours (`Syntax.cs`) are the one exception.
+- **Short buttons** through `CrewButton` (one or two words). No hover hint text. No status text left behind after a
+  click.
+- **Skeletons** (`Bone`, `SkeletonLines`) while something loads, not spinners or "Loading…".
+- **Issues open in Crew**, in a tab (`App.OpenIssue`), never in the browser.
+
+## Shared components
+
+The same kind of choice uses the same component everywhere. Changing one changes all of them:
+
+- people: `PeoplePicker`
+- statuses, issue types and phases: `GridPicker` with icons from `Glyphs`
+- long lists (AI models, anything with many choices): `SearchPicker`, a dropdown with a search box. Never an
+  AutoSuggestBox.
+- clickable cards: `Pressable`; panels: `Card`; jump-to-section tabs: `SectionTabs`
+- pasted text in a box that posts to Jira: `PasteText` (a paste over 200 characters can become a file)
+
+Before adding a control, look for the shared one. When changing a picker, find the other places that choose the same
+thing and change them too.
+
+## WinUI traps we hit
+
+- A repeating `LinearGradientBrush` (stripes) dims the whole page while it's on screen. Use solid brushes.
+- `Text("")` leaves an empty Run, which still takes a line: clear `Inlines` before adding your own.
+- `ScrollViewer.MinZoomFactor` below 0.1 crashes.
+- A popup that shouldn't take focus (so typing carries on): show it with `FlyoutShowMode.Transient`.
+
+## File encoding
+
+Source files are UTF-8 and hold icon glyphs (Segoe Fluent private-use characters) and "·", "→", "…". Edit them with an
+editor or a script that reads and writes UTF-8. **Never rewrite them with Windows PowerShell `Get-Content` /
+`Set-Content`:** it reads them as ANSI and every icon turns into boxes, while the build still passes.
+
+## Real systems
+
+- Crew works on the real Jira: a click while testing posts a real comment, moves a real issue or assigns a real
+  person. Use a test issue.
+- Git: Crew reads the configured repos and only ever runs `fetch` (plus merges the user starts in the UI). Don't add
+  anything that changes someone's repo without their click.
+- Agents don't drive the mouse or keyboard on someone's PC to test the UI: clicks land in whatever window is in front.
+  Ask the person to look, or use `/api/open` and the log.
+
+## Contributing
+
+- Work on a branch and open a pull request against `main`. Don't push to `main`.
+- One topic per pull request. Say what changed and how you checked it.
+- Agents end commit messages with their `Co-Authored-By:` line.
+
 More detail: [README.md](README.md).
