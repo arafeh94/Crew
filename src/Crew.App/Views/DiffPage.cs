@@ -155,29 +155,79 @@ public sealed class DiffPage
         branch.TextTrimming = TextTrimming.CharacterEllipsis;
         _fileList.Children.Add(branch);
 
-        foreach (var folder in files.GroupBy(f => f.Folder))
+        // Folders as a tree, as in PyCharm's changes view: each level indented under its parent, and a chain of
+        // folders with nothing else in them on one line ("app/modules"), so every line stays short.
+        var root = new Folder("");
+        foreach (var f in files)
         {
-            if (folder.Key.Length > 0)
+            var node = root;
+            foreach (var part in f.Folder.Split('/', StringSplitOptions.RemoveEmptyEntries))
             {
-                var name = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(6, 6, 6, 2) };
-                name.Children.Add(new FontIcon { Glyph = "", FontSize = 12, Foreground = Brush("TextFillColorTertiaryBrush") });
-                var t = Text(folder.Key, "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
-                t.TextTrimming = TextTrimming.CharacterEllipsis;
-                name.Children.Add(t);
-                _fileList.Children.Add(name);
+                if (!node.Folders.TryGetValue(part, out var child)) node.Folders[part] = child = new Folder(part);
+                node = child;
             }
-            foreach (var f in folder)
+            node.Files.Add(f);
+        }
+        AddFolder(root, _fileList, 0);
+    }
+
+    private sealed class Folder(string name)
+    {
+        public string Name = name;
+        public readonly SortedDictionary<string, Folder> Folders = new(StringComparer.OrdinalIgnoreCase);
+        public readonly List<DiffFile> Files = [];
+    }
+
+    private const double Indent = 16;
+
+    /// <summary>A folder's subfolders (each with a row that folds it on click), then its files.</summary>
+    private void AddFolder(Folder folder, Panel into, int depth)
+    {
+        foreach (var sub in folder.Folders.Values)
+        {
+            var node = sub;
+            var name = node.Name;
+            while (node.Files.Count == 0 && node.Folders.Count == 1)
             {
-                _files.Add(f);
-                var row = FileRow(f, indent: folder.Key.Length > 0);
-                _fileRows[f] = row;
-                _fileList.Children.Add(row);
+                node = node.Folders.Values.First();
+                name += "/" + node.Name;
             }
+            var inside = new StackPanel { Spacing = 2 };
+            var chevron = new FontIcon { Glyph = "", FontSize = 10, Foreground = Brush("TextFillColorTertiaryBrush"), VerticalAlignment = VerticalAlignment.Center };
+            var label = new TextBlock { Text = name, FontSize = 12.5, Foreground = Brush("TextFillColorSecondaryBrush"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+            var head = new Border
+            {
+                Padding = new Thickness(6 + depth * Indent, 5, 8, 3),
+                CornerRadius = new CornerRadius(6),
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                Child = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 6,
+                    Children = { chevron, new FontIcon { Glyph = "", FontSize = 12, Foreground = Brush("TextFillColorTertiaryBrush"), VerticalAlignment = VerticalAlignment.Center }, label },
+                },
+            };
+            head.Tapped += (_, _) =>
+            {
+                var open = inside.Visibility == Visibility.Collapsed;
+                inside.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+                chevron.Glyph = open ? "" : "";
+            };
+            into.Children.Add(head);
+            into.Children.Add(inside);
+            AddFolder(node, inside, depth + 1);
+        }
+        foreach (var f in folder.Files.OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase))
+        {
+            _files.Add(f); // in the order shown, for previous / next file
+            var row = FileRow(f, 6 + depth * Indent + (depth > 0 ? 4 : 0));
+            _fileRows[f] = row;
+            into.Children.Add(row);
         }
     }
 
     /// <summary>A file in the list: status letter, name, +added −removed; click opens it.</summary>
-    private Border FileRow(DiffFile f, bool indent)
+    private Border FileRow(DiffFile f, double left)
     {
         var grid = new Grid { ColumnSpacing = 8 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -194,7 +244,7 @@ public sealed class DiffPage
         grid.Children.Add(counts);
         var row = new Border
         {
-            Padding = new Thickness(indent ? 22 : 6, 5, 8, 5),
+            Padding = new Thickness(left, 5, 8, 5),
             CornerRadius = new CornerRadius(6),
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
             Child = grid,
@@ -487,7 +537,12 @@ public sealed class DiffPage
                 content.Text = "";
                 content.Inlines.Clear();
                 foreach (var (piece, color) in colored)
-                    content.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = piece, Foreground = color is null ? null : Theme.B(color) });
+                {
+                    // Plain pieces take the line's colour: a Run given a null Foreground draws nothing at all.
+                    var run = new Microsoft.UI.Xaml.Documents.Run { Text = piece };
+                    if (color is not null) run.Foreground = Theme.B(color);
+                    content.Inlines.Add(run);
+                }
             }
             var cell = new Border { Background = tint ?? (no is null ? empty : null), Child = content };
             Grid.SetColumn(numberCell, col);

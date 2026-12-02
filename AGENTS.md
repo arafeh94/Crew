@@ -106,6 +106,7 @@ thing and change them too.
 
 - A repeating `LinearGradientBrush` (stripes) dims the whole page while it's on screen. Use solid brushes.
 - `Text("")` leaves an empty Run, which still takes a line: clear `Inlines` before adding your own.
+- A `Run` with `Foreground = null` draws nothing: leave Foreground unset for the default colour.
 - `ScrollViewer.MinZoomFactor` below 0.1 crashes.
 - A popup that shouldn't take focus (so typing carries on): show it with `FlyoutShowMode.Transient`.
 
