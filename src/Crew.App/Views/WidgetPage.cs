@@ -13,7 +13,7 @@ namespace Crew.App.Views;
 /// floating over it. Edit (Save while editing) and Uninstall sit on the tab itself, at its end (<see cref="Actions"/>).
 /// The widget runs from Crew's start.
 /// </summary>
-public sealed class WidgetPage
+public sealed partial class WidgetPage
 {
     private enum Mode { Builder, Working, Editing, Saved, Loading }
 
@@ -47,6 +47,7 @@ public sealed class WidgetPage
     private Mode _mode;
     private Mode _before;
     private bool _loaded;
+    private bool _closed;
 
     public UIElement Root => _root;
     /// <summary>The widget's own buttons (crew.tabButtons), then Refresh, Edit/Save and Uninstall, for the tab header.</summary>
@@ -190,6 +191,7 @@ public sealed class WidgetPage
     /// <summary>Stops the widget when its tab goes away without a save (or the window closes).</summary>
     public async Task CloseAsync(bool discard)
     {
+        _closed = true;
         await _view.ShutdownAsync(clearData: discard);
         if (discard) _host.Store.Delete(Id);
     }
@@ -246,8 +248,10 @@ public sealed class WidgetPage
         }
         catch (Exception ex) { result = new RoundResult(false, ex.Message); }
 
+        if (_closed) return;
         if (!result.Ok)
         {
+            Notify($"{Name}: the agent stopped", result.Error ?? "It couldn't build the widget.");
             Show(_before);
             var error = _before == Mode.Builder ? _builderError : _editError;
             error.Text = result.Error ?? "the agent couldn't build it";
@@ -256,6 +260,7 @@ public sealed class WidgetPage
         }
         input.Text = "";
         UpdateHeader();
+        Notify($"{Name} is ready", _before == Mode.Builder ? "The agent finished building your widget." : "The agent finished your change.");
         _view.ExpectReady();
         if (_loaded) _view.Reload(); else await LoadAsync();
         Show(Mode.Editing);
@@ -340,6 +345,31 @@ public sealed class WidgetPage
         Name = info.Name;
         Icon = info.Icon;
         HeaderChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// Tells the user an agent round ended, unless they are already looking at this tab with Crew in front:
+    /// a build takes minutes, and they usually go do something else meanwhile.
+    /// </summary>
+    private void Notify(string title, string body)
+    {
+        if (_root.IsLoaded && Foreground.IsOurs()) return;
+        Toasts.ShowWidget(title, body, Id);
+    }
+
+    private static partial class Foreground
+    {
+        public static bool IsOurs()
+        {
+            GetWindowThreadProcessId(GetForegroundWindow(), out var pid);
+            return pid == (uint)Environment.ProcessId;
+        }
+
+        [System.Runtime.InteropServices.LibraryImport("user32.dll")]
+        private static partial IntPtr GetForegroundWindow();
+
+        [System.Runtime.InteropServices.LibraryImport("user32.dll")]
+        private static partial uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
     }
 
     private static TextBox Input(string placeholder) => new() { PlaceholderText = placeholder, AcceptsReturn = false };

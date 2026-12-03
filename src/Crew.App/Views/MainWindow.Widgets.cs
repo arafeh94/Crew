@@ -44,6 +44,12 @@ public sealed partial class MainWindow
         if (select) _tabs.SelectedItem = item;
     }
 
+    public void SelectWidget(string id)
+    {
+        var item = _widgetPages.FirstOrDefault(e => e.Value.Id == id).Key;
+        if (item is not null) _tabs.SelectedItem = item;
+    }
+
     private void NewWidget()
     {
         var info = WidgetHost.Instance.Store.Create();

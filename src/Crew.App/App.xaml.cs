@@ -182,6 +182,13 @@ public partial class App : Application
         _main!.AddInstalledWidget(widgetId, select);
     }
 
+    /// <summary>Brings up a widget's tab, if it is still open (from a "widget ready" notification).</summary>
+    public static void ShowWidget(string widgetId)
+    {
+        ShowMain();
+        _main!.SelectWidget(widgetId);
+    }
+
     /// <summary>After a reinstall: the widget's tab loads the new files (or opens, if it has none).</summary>
     public static void ReloadWidget(string widgetId, bool select = true)
     {

@@ -11,6 +11,7 @@ public static class Toasts
     private const string IssueArg = "issue";
     private const string OpenArg = "open"; // older toasts still in Action Center: the issue's Jira URL
     private const string ActionArg = "action";
+    private const string WidgetArg = "widget";
     private const string MainAction = "main";
     private const string SettingsAction = "settings";
 
@@ -67,9 +68,18 @@ public static class Toasts
             .AddText(body));
     }
 
+    /// <summary>A widget's agent finished (or stopped); a click brings up that widget's tab. Not kept for the Inbox.</summary>
+    public static void ShowWidget(string title, string body, string widgetId) =>
+        Send(new AppNotificationBuilder().AddArgument(WidgetArg, widgetId).AddText(title).AddText(body));
+
     /// <summary>Routes a toast click (live, or the one that launched the app).</summary>
     public static void Handle(IDictionary<string, string> args)
     {
+        if (args.TryGetValue(WidgetArg, out var widget) && widget.Length > 0)
+        {
+            App.RunOnUi(() => App.ShowWidget(widget));
+            return;
+        }
         // Issue toasts open the issue in a Crew tab, not Jira in the browser.
         var key = args.TryGetValue(IssueArg, out var k) ? k
             : args.TryGetValue(OpenArg, out var url) ? url[(url.LastIndexOf('/') + 1)..] // ".../browse/KEY"
