@@ -761,6 +761,7 @@ public sealed partial class SettingsPage
         _s.BoardType = onDisk.BoardType;
         _s.IssueBranches = onDisk.IssueBranches;
         _s.MergeMethod = onDisk.MergeMethod;
+        _s.PinnedTabs = onDisk.PinnedTabs;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         _host.SettingsStore.Save(_s);
         var saved = sw.ElapsedMilliseconds;

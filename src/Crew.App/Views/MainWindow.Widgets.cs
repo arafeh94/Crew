@@ -8,7 +8,7 @@ using Microsoft.UI.Xaml.Controls;
 namespace Crew.App.Views;
 
 /// <summary>
-/// Widget tabs: the + button, the launcher, pinned widgets after Home, and what they see. A pinned widget's tab is only
+/// Widget tabs: the + button, the launcher, pinned widgets before Home (first in the strip, as browsers keep pinned tabs), and what they see. A pinned widget's tab is only
 /// its icon, with no ✕; an unpinned (or not yet saved) one shows its icon, name, ⋯ and ✕. Every saved widget runs from Crew's start (always
 /// awake); an unpinned one has no tab until it is opened from the launcher, and closing its tab only hides it again.
 /// </summary>
@@ -111,7 +111,7 @@ public sealed partial class MainWindow
         _tabs.SelectedItem = item;
     }
 
-    /// <summary>A launcher pin: pinned, the tab joins the pinned ones (opened if it was closed); unpinned, it moves after them.</summary>
+    /// <summary>A launcher pin: pinned, the tab joins the pinned ones before Home (opened if it was closed); unpinned, it moves just after Home.</summary>
     private void SetPinned(string id, bool pinned)
     {
         WidgetHost.Instance.Store.SetPinned(id, pinned);
@@ -121,8 +121,8 @@ public sealed partial class MainWindow
         var open = _tabs.TabItems.Contains(item);
         Restyle(item);
         if (!pinned && !open) return;
-        if (open) _tabs.TabItems.Remove(item);
-        _tabs.TabItems.Insert(PinnedEnd(), item);
+        if (open) MoveTab(item, () => pinned ? PinnedEnd() : PinnedEnd() + 1);
+        else _tabs.TabItems.Insert(PinnedEnd(), item);
         if (selected) _tabs.SelectedItem = item;
     }
 
@@ -185,12 +185,31 @@ public sealed partial class MainWindow
         _pages.Children.Add(page);
     }
 
-    /// <summary>Where the next pinned widget goes: after Home and the pinned widgets before it.</summary>
-    private int PinnedEnd()
+    /// <summary>Where the next pinned widget goes: last of the pinned ones, just before Home.</summary>
+    private int PinnedEnd() => Math.Max(0, _tabs.TabItems.IndexOf(_home));
+
+    private bool IsPinnedTab(object item) => item is TabViewItem t && (_pinnedTabs.Contains(t) || _widgetPages.TryGetValue(t, out var p) && IsPinned(p));
+
+    /// <summary>
+    /// After a tab is dragged: pinned widgets stay first, then Home, then the rest, each keeping the order it was dragged
+    /// into (a pinned tab dropped after Home goes back before it, any other tab dropped before Home goes after it).
+    /// </summary>
+    private void KeepPinnedFirst()
     {
-        var i = 1;
-        while (i < _tabs.TabItems.Count && _tabs.TabItems[i] is TabViewItem t && _widgetPages.TryGetValue(t, out var p) && IsPinned(p)) i++;
-        return i;
+        var items = _tabs.TabItems.Cast<object>().ToList();
+        var want = items.Where(IsPinnedTab).Append(_home).Concat(items.Where(i => !IsPinnedTab(i) && !ReferenceEquals(i, _home))).ToList();
+        if (!want.SequenceEqual(items))
+        {
+            var selected = _tabs.SelectedItem;
+            for (var k = 0; k < want.Count; k++)
+                if (!ReferenceEquals(_tabs.TabItems[k], want[k]) && want[k] is TabViewItem t)
+                {
+                    var at = k;
+                    MoveTab(t, () => at);
+                }
+            _tabs.SelectedItem = selected;
+        }
+        SavePins(); // the pinned tabs' order, as dragged
     }
 
     /// <summary>A widget was saved: pinned (a new one always is), its tab joins the pinned ones.</summary>
@@ -199,8 +218,7 @@ public sealed partial class MainWindow
         var item = _widgetPages.First(e => ReferenceEquals(e.Value, page)).Key;
         Restyle(item);
         if (!IsPinned(page) || _tabs.TabItems.IndexOf(item) is var at && at >= 0 && at < PinnedEnd()) return;
-        _tabs.TabItems.Remove(item);
-        _tabs.TabItems.Insert(PinnedEnd(), item);
+        MoveTab(item, PinnedEnd);
         _tabs.SelectedItem = item;
     }
 

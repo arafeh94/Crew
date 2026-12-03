@@ -57,6 +57,8 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) => { _host.Polled -= OnPolled; _host.IssueChanged -= OnIssueChanged; };
         Render();
         StartWidgets();
+        // The pinned tabs come back once the window is up (issue pages start loading in the background).
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => _ = RestorePinsAsync());
     }
 
     public void BringToFront()
@@ -110,12 +112,15 @@ public sealed partial class MainWindow : Window
             {
                 t.KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
                 t.MinWidth = ReferenceEquals(t, _home) ? HomeTabWidth : 0; // others tight to their content (the style's minimum is wider)
+                AddPinMenu(t);
             }
         };
         _home.KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
         _home.MinWidth = HomeTabWidth; // the board's tab keeps a set width, a bit under the old equal tabs' 240
+        _tabs.TabDragCompleted += (_, _) => KeepPinnedFirst();
         _tabs.TabCloseRequested += async (_, e) =>
         {
+            if (_pinnedTabs.Contains(e.Tab)) return; // a pinned tab stays (unpin it first), as in browsers
             if (await CloseWidgetTabAsync(e.Tab)) _tabs.TabItems.Remove(e.Tab);
         };
         _tabs.AddTabButtonClick += (_, _) => NewWidget();
@@ -178,6 +183,7 @@ public sealed partial class MainWindow : Window
     /// <summary>Moves new tabs' pages into <see cref="_pages"/>, drops closed ones, and shows the selected tab's page.</summary>
     private void SyncPages()
     {
+        if (_moving) return; // a tab being moved (pinned, unpinned) is back in a moment: its page stays
         var open = _tabs.TabItems.OfType<TabViewItem>().ToList();
         foreach (var item in open)
             if (item.Content is UIElement page)
@@ -468,10 +474,11 @@ public sealed partial class MainWindow : Window
     /// Opens Discord in a Crew tab at the channel (signed in once, then kept), or switches to it. Hidden tabs stay
     /// alive, so a voice call continues while you work in other tabs.
     /// </summary>
-    public void OpenDiscordTab(Uri channel)
+    public void OpenDiscordTab(Uri channel, bool select = true)
     {
         if (_discordTab is null || !_tabs.TabItems.Contains(_discordTab))
         {
+            _discordUrl = channel;
             _discord = new DiscordPage(channel);
             _discordTab = new TabViewItem
             {
@@ -481,11 +488,11 @@ public sealed partial class MainWindow : Window
             };
             _tabs.TabItems.Add(_discordTab);
         }
-        _tabs.SelectedItem = _discordTab;
+        if (select) _tabs.SelectedItem = _discordTab;
     }
 
     /// <summary>Opens the Inbox tab (the Windows notifications Crew showed) or switches to it.</summary>
-    public void OpenInboxTab()
+    public void OpenInboxTab(bool select = true)
     {
         if (_inboxTab is null || !_tabs.TabItems.Contains(_inboxTab))
         {
@@ -502,13 +509,14 @@ public sealed partial class MainWindow : Window
             _tabs.TabItems.Add(_inboxTab);
         }
         else _inbox?.Reopened();
+        if (!select) return;
         _tabs.SelectedItem = _inboxTab;
         _inbox?.MarkSeen();
         UpdateInboxBadge();
     }
 
     /// <summary>Opens the Reports tab (monthly performance) or switches to it.</summary>
-    public void OpenReportsTab()
+    public void OpenReportsTab(bool select = true)
     {
         if (_reportsTab is null || !_tabs.TabItems.Contains(_reportsTab))
         {
@@ -520,11 +528,11 @@ public sealed partial class MainWindow : Window
             };
             _tabs.TabItems.Add(_reportsTab);
         }
-        _tabs.SelectedItem = _reportsTab;
+        if (select) _tabs.SelectedItem = _reportsTab;
     }
 
     /// <summary>Opens the Notifications tab (model errors) or switches to it.</summary>
-    public void OpenNotificationsTab()
+    public void OpenNotificationsTab(bool select = true)
     {
         if (_notificationsTab is null || !_tabs.TabItems.Contains(_notificationsTab))
         {
@@ -536,7 +544,7 @@ public sealed partial class MainWindow : Window
             };
             _tabs.TabItems.Add(_notificationsTab);
         }
-        _tabs.SelectedItem = _notificationsTab;
+        if (select) _tabs.SelectedItem = _notificationsTab;
     }
 
     /// <summary>Opens Settings in a tab (or switches to it). Save/Cancel close the tab.</summary>
@@ -655,7 +663,7 @@ public sealed partial class MainWindow : Window
             var item = existing;
             page.TitleChanged += summary =>
             {
-                item.Header = TabTitle(summary.Length > 26 ? $"{key} · {summary[..25].TrimEnd()}…" : $"{key} · {summary}");
+                SetTabTitle(item, TabTitle(summary.Length > 26 ? $"{key} · {summary[..25].TrimEnd()}…" : $"{key} · {summary}"));
             };
             _tabs.TabItems.Add(existing);
         }
@@ -663,7 +671,7 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>Opens the issue's Diff tab (files its branches change, side by side), or switches to it.</summary>
-    public void OpenDiffTab(string issueKey, IReadOnlyList<Crew.Core.Git.GitBranch> branches)
+    public void OpenDiffTab(string issueKey, IReadOnlyList<Crew.Core.Git.GitBranch> branches, bool select = true)
     {
         var tag = "diff:" + issueKey.ToUpperInvariant();
         var existing = _tabs.TabItems.OfType<TabViewItem>().FirstOrDefault(t => t.Tag as string == tag);
@@ -678,7 +686,7 @@ public sealed partial class MainWindow : Window
             };
             _tabs.TabItems.Add(existing);
         }
-        _tabs.SelectedItem = existing;
+        if (select) _tabs.SelectedItem = existing;
     }
 
     /// <summary>A new tab's page slides up and fades in once, the first time it shows (not on every revisit).</summary>

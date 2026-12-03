@@ -192,6 +192,9 @@ public class CrewSettings
     /// <summary>The merge button's method (merge, squash, rebase): the last one picked from its arrow.</summary>
     public string MergeMethod { get; set; } = "merge";
 
+    /// <summary>Tabs pinned in the strip (before Crew), in order: "issue:KEY", "diff:KEY", "inbox", "reports", "notifications", "discord:URL". Reopened at start.</summary>
+    public List<string> PinnedTabs { get; set; } = [];
+
     public Dictionary<string, IssueBranch> IssueBranches { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Old separate git repo list, read from older settings files and merged into <see cref="ProjectPaths"/> on load.</summary>
