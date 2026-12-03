@@ -173,7 +173,7 @@ public sealed class ClockButton
         }
         else if (_clock.Card is { } card)
         {
-            _myLabel.Text = "In · " + Span(now - card.ClockedInAt);
+            _myLabel.Text = "Online · " + Span(now - card.ClockedInAt);
             color = t.Success;
         }
         else
@@ -199,7 +199,7 @@ public sealed class ClockButton
         _teamChip.Background = Theme.B(t.Card2);
         _teamChip.BorderBrush = Theme.B(t.Border);
         _teamLabel.Foreground = Theme.B(t.Text1);
-        _teamLabel.Text = $"{ins} in" + (breaks > 0 ? $" · {breaks} break" : "");
+        _teamLabel.Text = $"{ins} online" + (breaks > 0 ? $" · {breaks} on break" : "");
         _faces.Children.Clear();
         foreach (var p in team.Where(p => p.State != ClockState.Out).Take(3))
             _faces.Children.Add(Face(p, _faces.Children.Count == 0));
@@ -218,7 +218,7 @@ public sealed class ClockButton
 
         var chips = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         chips.Children.Add(StateChip(null, $"All {team.Count}"));
-        foreach (var (state, label) in new[] { (ClockState.In, "clocked in"), (ClockState.Break, "on break"), (ClockState.Out, "clocked out") })
+        foreach (var (state, label) in new[] { (ClockState.In, "online"), (ClockState.Break, "on break"), (ClockState.Out, "offline") })
         {
             var count = team.Count(p => p.State == state);
             if (count == 0) continue;
@@ -249,7 +249,7 @@ public sealed class ClockButton
         _strip.Child = new StackPanel { Children = { top, faces } };
     }
 
-    /// <summary>"6 clocked in" in the state's colour; clicked, the strip shows only those people ("All": everyone).</summary>
+    /// <summary>"6 online" in the state's colour; clicked, the strip shows only those people ("All": everyone).</summary>
     private Border StateChip(ClockState? state, string label)
     {
         var t = Theme.Current;
@@ -429,7 +429,7 @@ public sealed class ClockButton
         panel.Children.Add(rows);
         if (shownOut < outs.Count)
         {
-            var more = new HyperlinkButton { Content = $"+ {outs.Count - shownOut} more clocked out", Padding = new Thickness(0), Foreground = Theme.B(t.AccentText) };
+            var more = new HyperlinkButton { Content = $"+ {outs.Count - shownOut} more offline", Padding = new Thickness(0), Foreground = Theme.B(t.AccentText) };
             more.Click += (_, _) => { _showAllOut = true; _flyout.Content = Panel(); };
             panel.Children.Add(more);
         }
@@ -452,10 +452,10 @@ public sealed class ClockButton
         marker.HorizontalAlignment = HorizontalAlignment.Center;
         var (since, sinceColor) = p.State switch
         {
-            ClockState.In => ("in " + Span(now - p.Since), t.Text2),
-            ClockState.Break => ("break " + Span(now - p.Since), t.Warning),
-            _ when p.Since == DateTimeOffset.MinValue => ("not in today", t.Text3),
-            _ => ($"out since {p.Since.ToLocalTime():HH:mm}", t.Text3),
+            ClockState.In => ("online " + Span(now - p.Since), t.Text2),
+            ClockState.Break => ("on break " + Span(now - p.Since), t.Warning),
+            _ when p.Since == DateTimeOffset.MinValue => ("offline today", t.Text3),
+            _ => ($"offline since {p.Since.ToLocalTime():HH:mm}", t.Text3),
         };
         var name = new TextBlock
         {
