@@ -819,9 +819,10 @@
     render(); save();
     try {
       const i = await jira("GET", `/rest/api/3/issue/${encodeURIComponent(key)}?fields=${FIELDS}`);
-      if (S.issue?.key === key) { S.issue = simple(i); renderHead(); }
+      if (S.issue?.key === key) { S.issue = simple(i); renderHead(); liveSeen = { key, at: i.fields?.updated || null }; }
     } catch { /* the header keeps what the list knew; the comments load on their own */ }
     await loadComments();
+    live(LIVE.fast);
   }
 
   async function loadComments(quiet) {
@@ -2555,9 +2556,50 @@
     closeSuggest(); ta._sync(); ta.focus();
   }
 
+  // ---------- live updates for the open chat ----------
+  // Jira can't push to a desktop app, so the open chat asks Jira every few seconds for just its issue's `updated`
+  // time (a tiny request: Jira moves it on any new, edited or deleted comment, and on status or assignee changes) and
+  // reloads only when it moved. Every 3 s while you're using the chat or messages are coming in, every 15 s after
+  // 2 minutes of quiet, never while the tab or the window is hidden. A full reload every 30 s catches anything else.
+  const LIVE = { fast: 3000, slow: 15000, quietAfter: 120000, full: 30000 };
+  let liveTimer = null, liveBusy = false, lastActive = Date.now(), liveSeen = { key: null, at: null };
+  const liveVisible = () => S.shown && !document.hidden;
+  const liveActive = () => document.hasFocus() || Date.now() - lastActive < LIVE.quietAfter;
+  function live(delay) {
+    clearTimeout(liveTimer);
+    liveTimer = liveVisible() ? setTimeout(liveCheck, delay ?? (liveActive() ? LIVE.fast : LIVE.slow)) : null;
+  }
+  async function liveCheck() {
+    const key = S.issue?.key;
+    if (!key || liveBusy || S.sending || S.loading || !liveVisible()) return live();
+    liveBusy = true;
+    try {
+      if (Date.now() - (S.loadedAt || 0) > LIVE.full) await loadComments(true);
+      else {
+        const i = await jira("GET", `/rest/api/3/issue/${encodeURIComponent(key)}?fields=updated`);
+        const at = i?.fields?.updated || null;
+        if (S.issue?.key === key && (liveSeen.key !== key || liveSeen.at !== at)) {
+          const moved = liveSeen.key === key;
+          liveSeen = { key, at };
+          await loadComments(true);
+          if (moved) {
+            lastActive = Date.now();   // a conversation going on keeps the fast pace
+            const h = await jira("GET", `/rest/api/3/issue/${encodeURIComponent(key)}?fields=${FIELDS}`).catch(() => null);
+            if (h && S.issue?.key === key) { S.issue = simple(h); renderHead(); }
+          }
+        }
+      }
+    } catch { /* offline or Jira busy: try again next time */ }
+    liveBusy = false;
+    live();
+  }
+  // Using the chat after a quiet spell, or coming back to the window, checks at once.
+  const liveWake = () => { const was = liveActive(); lastActive = Date.now(); if (!was) live(0); };
+  for (const ev of ["pointerdown", "keydown", "wheel"]) document.addEventListener(ev, liveWake, { passive: true, capture: true });
+  window.addEventListener("focus", () => { lastActive = Date.now(); live(0); });
+  document.addEventListener("visibilitychange", () => live(document.hidden ? undefined : 0));
+
   // ---------- start ----------
-  let timer = null;
-  const tick = () => { clearInterval(timer); timer = S.shown ? setInterval(() => { if (S.issue && !S.sending) loadComments(true); }, 30000) : null; };
 
   // The chat wallpaper follows the theme: the doodle on light or on dark.
   const setDark = dark => document.documentElement.classList.toggle("dark", dark !== false);
@@ -2587,14 +2629,13 @@
       app.append(el("div", { class: "center" }, el("div", { class: "err" }, e.message)));
     }
     crew.on("themeChanged", t => setDark(t?.dark));
-    crew.on("comment", p => { if (p && S.issue && p.key === S.issue.key) loadComments(true); });
-    // Coming back to the tab also picks up custom status filters changed in Settings meanwhile.
-    // Coming back to the tab: let the switch draw first, then refresh only what's out of date
-    // (comments older than 30 s, custom status filters changed in Settings meanwhile).
-    crew.on("shown", () => { S.shown = true; tick(); setTimeout(() => { if (!S.shown) return;
-      if (S.issue && !S.loading && Date.now() - (S.loadedAt || 0) > 30000) loadComments(true);
+    crew.on("comment", p => { if (p && S.issue && p.key === S.issue.key) { lastActive = Date.now(); loadComments(true); } });
+    // Coming back to the tab: let the switch draw first, then check the open chat at once and pick up custom status
+    // filters changed in Settings meanwhile.
+    crew.on("shown", () => { S.shown = true; lastActive = Date.now(); setTimeout(() => { if (!S.shown) return;
+      live(0);
       crew.context().then(c => { const was = JSON.stringify(S.ctx?.statusFilters || []); S.ctx = c; if (JSON.stringify(c.statusFilters || []) !== was) renderList(); }).catch(() => {}); }, 400); });
-    crew.on("hidden", () => { S.shown = false; tick(); });
+    crew.on("hidden", () => { S.shown = false; live(); });
     // "Jira Chat" on comment notifications in Crew's Inbox and in every issue's Comments card: brings this tab up
     // with that issue's comments open.
     if (crew.buttons) crew.buttons(chatButtons()).catch(() => {});
@@ -2604,7 +2645,7 @@
       if (crew.show) crew.show().catch(() => {});
       if (S.issue?.key !== key || S.threadError) openIssue(key);
     });
-    tick();
+    live();
     requestAnimationFrame(() => crew.ready());
   }
   start();
