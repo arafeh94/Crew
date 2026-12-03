@@ -96,12 +96,17 @@
     width: 100%; height: 72px; padding: 0 12px; text-align: left; border-radius: 0; }
   .task::after { content: ""; position: absolute; left: 74px; right: 12px; bottom: 0; height: 1px; background: rgba(255,255,255,0.06); }
   .task:hover, .task.active { background: #202222; border-radius: 8px; }
-  .task.open { background: #2A2B2B; border-radius: 8px; }
+  /* The chat you're on: a green tint and a bar on its left edge, clear even beside a hovered row. */
+  .task.open { background: color-mix(in srgb, var(--accent) 16%, #1b1c1c); border-radius: 8px; }
+  .task.open:hover { background: color-mix(in srgb, var(--accent) 22%, #1b1c1c); }
+  .task.open::before { content: ""; position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px; border-radius: 0 3px 3px 0; background: var(--accent); }
+  .task.open .sum { color: #fff; font-weight: 600; }
   .task:hover::after, .task.open::after, .task.active::after { opacity: 0; }
   .task .av { grid-row: 1 / 3; width: 48px; height: 48px; font-size: 16px; }
   .task .line { grid-column: 2; display: flex; align-items: baseline; gap: 8px; min-width: 0; }
   .task .sum { flex: 1; min-width: 0; font-size: 16px; color: #E9EDEF; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .task .time { flex: none; font-size: 12px; color: #A2A2A2; white-space: nowrap; }
+  .task .pinmark { flex: none; font-size: 13px; color: #A2A2A2; }
   .task .sub { grid-column: 2; display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; color: #A2A2A2; }
   .task .prev { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .task .sub .key { font-size: 13px; font-weight: 600; }
@@ -214,6 +219,23 @@
   .body .mention:hover { text-decoration: underline; }
   .file { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; margin: 4px 4px 0 0; border-radius: 8px; background: var(--card2); color: var(--t1); font-size: 12px; text-decoration: none !important; }
   .mine .file { background: color-mix(in srgb, var(--page) 25%, transparent); color: var(--t1); }
+  /* A file in a message: a document card. The one bold thing is the badge, a page with a folded corner in the file
+     type's colour (--ft); the name, size and download button stay quiet around it. */
+  .body a.fcard { display: flex; align-items: center; gap: 12px; width: 300px; max-width: 100%; margin: 6px 0 2px; padding: 10px 10px 10px 10px;
+    border-radius: 8px; background: color-mix(in srgb, var(--page) 32%, transparent); color: var(--t1); font-size: 14px; }
+  .body a.fcard:hover { background: color-mix(in srgb, var(--page) 48%, transparent); }
+  .fcard + .fcard { margin-top: 4px; }
+  .fbadge { position: relative; flex: none; width: 34px; height: 42px; border-radius: 4px; display: grid; place-items: end center; padding-bottom: 6px;
+    background: var(--ft, #64748B); color: #fff; font-size: 9.5px; font-weight: 700; letter-spacing: .02em;
+    clip-path: polygon(0 0, calc(100% - 11px) 0, 100% 11px, 100% 100%, 0 100%); }
+  .fbadge::after { content: ""; position: absolute; top: 0; right: 0; width: 11px; height: 11px; border-bottom-left-radius: 3px;
+    background: color-mix(in srgb, #fff 45%, var(--ft, #64748B)); }
+  .fmeta2 { flex: 1; min-width: 0; display: grid; gap: 2px; }
+  .fcard .fname { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; white-space: normal; line-height: 1.3; }
+  .fcard .fsub { font-size: 12px; color: var(--meta, var(--t3)); }
+  .fcard .fdl { flex: none; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-size: 14px; color: var(--t2);
+    border: 1px solid color-mix(in srgb, var(--t1) 22%, transparent); }
+  .body a.fcard:hover .fdl { color: var(--t1); border-color: color-mix(in srgb, var(--t1) 40%, transparent); }
   .day { align-self: center; margin: 12px 0; font-size: 12.5px; color: #A2A2A2; padding: 5px 12px; border-radius: 8px; background: #1D1F1F; box-shadow: 0 1px 1px rgba(0,0,0,.18); position: sticky; top: 0; z-index: 1; }
 
   /* composer */
@@ -597,6 +619,7 @@
   const KEY_RE = /\b([A-Z][A-Z0-9_]+-\d+)\b/g;
   const S = {
     ctx: null, me: null, team: [],
+    pinned: [], pinnedIssues: null,   // pinned chats: their keys (latest pinned first) and the tasks read from Jira
     side: true, menu: false, menuQ: "", pins: ["*"], chipScroll: 0, revealOpen: true, assignee: null, status: null, issues: null, loadingIssues: false,
     query: "", results: null, active: -1,
     issue: null, comments: null, threadError: "",
@@ -819,7 +842,7 @@
     render(); save();
     try {
       const i = await jira("GET", `/rest/api/3/issue/${encodeURIComponent(key)}?fields=${FIELDS}`);
-      if (S.issue?.key === key) { S.issue = simple(i); renderHead(); liveSeen = { key, at: i.fields?.updated || null }; }
+      if (S.issue?.key === key) { S.issue = simple(i); renderHead(); renderList(); liveSeen = { key, at: i.fields?.updated || null }; }
     } catch { /* the header keeps what the list knew; the comments load on their own */ }
     await loadComments();
     live(LIVE.fast);
@@ -954,14 +977,60 @@
   // Settings → Jira → Custom status filters, as Crew passes them; statuses compared case-blind.
   const customFilters = () => (S.ctx?.statusFilters || []).filter(c => c?.name && c.statuses?.length)
     .map(c => ({ name: c.name, set: new Set(c.statuses.map(x => String(x).toLowerCase())) }));
+  // "Pinned" in the status filters: the chats you pinned, whoever's they are and whatever their status.
+  const PINNED = "pinned:";
+  const isPinned = key => S.pinned.includes(key);
+  async function loadPinned() {
+    const keys = S.pinned.slice();
+    if (!keys.length) { S.pinnedIssues = []; renderList(); return; }
+    try {
+      const b = await jira("GET", `/rest/api/3/search/jql?maxResults=100&fields=${FIELDS}&jql=` + encodeURIComponent(`key in (${keys.join(",")})`));
+      const got = (b.issues || []).map(simple);
+      if (S.pinned.join() !== keys.join()) return;   // pinned or unpinned meanwhile: that call reads them again
+      S.pinnedIssues = keys.map(k => got.find(i => i.key === k)).filter(Boolean);
+      baselineSeen(S.pinnedIssues);
+    } catch { if (!S.pinnedIssues) S.pinnedIssues = []; }
+    renderList();
+  }
+  function togglePinChat(i) {
+    const on = !isPinned(i.key);
+    S.pinned = on ? [i.key, ...S.pinned] : S.pinned.filter(k => k !== i.key);
+    S.pinnedIssues = on ? [i, ...(S.pinnedIssues || []).filter(x => x.key !== i.key)] : (S.pinnedIssues || []).filter(x => x.key !== i.key);
+    crew.storage.set("pinnedChats", S.pinned).catch(() => {});
+    toast(on ? "Chat pinned" : "Chat unpinned");
+    renderList();
+    if (on) loadPinned();
+  }
+  // Right-click a chat (in the list or its header): Pin chat / Unpin chat, at the pointer.
+  function openChatMenu(i, anchor, e) {
+    e.preventDefault(); e.stopPropagation();
+    closeMsgMenu();
+    const menu = popoverMenu("Chat options", [{ icon: ICONS.pin, label: isPinned(i.key) ? "Unpin chat" : "Pin chat", onclick: () => { closeMsgMenu(); togglePinChat(i); } }], () => closeMsgMenu());
+    menu.classList.add("mmenu");
+    document.body.append(menu);
+    menu.style.left = Math.round(Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, e.clientX))) + "px";
+    menu.style.top = Math.round(Math.max(8, Math.min(innerHeight - menu.offsetHeight - 8, e.clientY))) + "px";
+    msgMenu = { nodes: [menu], bubble: anchor };
+    menu.buttons[0].focus();
+  }
+  const pickFilter = key => { S.status = key; S.active = -1; if (key === PINNED) loadPinned(); save(); renderList(); };
+
   const inFilter = i => {
+    if (S.status === PINNED) return isPinned(i.key);
     if (!S.status) return true;
     const name = i.status?.name || "No status";
     if (!S.status.startsWith(CUSTOM)) return name === S.status;
     const c = customFilters().find(c => c.name === S.status.slice(CUSTOM.length));
     return !c || c.set.has(name.toLowerCase());
   };
-  const visible = () => S.query ? (S.results || []) : (S.issues || []).filter(inFilter);
+  // The list: search results, or this person's tasks in the picked filter. The chat you're on always shows, on top,
+  // when the filter or the person would hide it (opened from Crew, a link, or another status), so it stays highlighted.
+  const visible = () => {
+    if (S.query) return S.results || [];
+    const tasks = S.status === PINNED ? (S.pinnedIssues || []).map(p => (S.issues || []).find(i => i.key === p.key) || p) : (S.issues || []).filter(inFilter);
+    const open = S.issue?.key && S.issues && !tasks.some(i => i.key === S.issue.key) ? S.issues.find(i => i.key === S.issue.key) || S.issue : null;
+    return open ? [open, ...tasks] : tasks;
+  };
 
   const taskAv = (i, small) => { const who = i.reporter || i.assignee || i.key; return el("span", { class: "av" + (small ? " small" : ""), style: `background:hsl(${hue(who)} 45% 42%)`, "aria-hidden": "true" }, initials(who)); };
   // WhatsApp's times: the clock today, "Yesterday", the weekday this week, else the date.
@@ -1000,7 +1069,8 @@
     return (who ? who + ": " : "") + (c.text || "").trim();
   }
   function taskRow(i, n) {
-    return el("button", { class: "task" + (i.key === S.issue?.key ? " open" : "") + (n === S.active ? " active" : "") + (unread(i) ? " unread" : ""), onclick: () => openIssue(i.key) },
+    const row = el("button", { class: "task" + (i.key === S.issue?.key ? " open" : "") + (n === S.active ? " active" : "") + (unread(i) ? " unread" : ""), onclick: () => openIssue(i.key),
+      oncontextmenu: e => openChatMenu(i, row, e) },
       taskAv(i),
       // Like a WhatsApp chat row: title and time, then the key (coloured by status) with the last message, and
       // a badge for messages you haven't seen.
@@ -1008,9 +1078,12 @@
       el("span", { class: "line" }, el("span", { class: "sum", "data-hint-cut": "", html: mdInline(i.summary || i.key) }), el("span", { class: "time" }, when(lastAt(i) || i.updated))),
       el("span", { class: "sub" },
         el("span", { class: "prev" }, el("span", { class: "key tone-" + statusTone(i), title: statusLabel(i) }, i.key), preview(i) ? " · " + preview(i) : ""),
+        isPinned(i.key) ? el("span", { class: "i pinmark", title: "Pinned", "aria-label": "Pinned" }, "\ue718") : null,
         unread(i) ? el("span", { class: "badge", "aria-label": unread(i) + " unread" }, String(unread(i))) : null));
+    return row;
   }
 
+  let revealedKey = null;   // the open chat renderList last scrolled into view
   function renderList() {
     const list = document.getElementById("list"), chips = document.getElementById("chips");
     if (!list) return;
@@ -1034,6 +1107,7 @@
     // Options: All, the custom filters from Settings → Jira (a name for a set of statuses), then each status.
     // Values: null for All, "custom:Name" for a custom filter, the status name otherwise.
     const options = [{ key: null, label: "All", n: S.issues.length, colour: "var(--t3)" },
+      { key: PINNED, label: "Pinned", n: S.pinned.length, colour: "var(--accent)" },
       ...customFilters().map(c => ({ key: CUSTOM + c.name, label: c.name, n: S.issues.filter(i => c.set.has((i.status?.name || "").toLowerCase())).length, colour: "var(--accent)" })),
       ...groups.map(([name, g]) => ({ key: name, label: name, n: g.n, colour: catColour(g.cat) }))];
     // Your pins and the status you picked are yours, not tied to whose tasks you're looking at: a status this person
@@ -1051,7 +1125,7 @@
       S.pins = pinned(k) ? S.pins.filter(p => p !== pk(k)) : [...S.pins, pk(k)];
       save(); renderList();
     };
-    const chip = o => el("button", { class: "chip" + (o.key === null ? " all" : "") + (S.status === o.key ? " sel" : ""), onclick: () => { S.status = o.key; S.active = -1; save(); renderList(); } },
+    const chip = o => el("button", { class: "chip" + (o.key === null ? " all" : "") + (S.status === o.key ? " sel" : ""), onclick: () => pickFilter(o.key) },
       el("span", { class: "label" }, o.label), el("span", { class: "n" }, o.n));
     const scroller = el("div", { class: "cscroll" });
     const row = [...(pinned(null) ? [opt(null)] : []), ...S.pins.filter(p => p !== ALL).map(opt).filter(Boolean)];
@@ -1088,7 +1162,7 @@
         options.map((o, n) => {
           const sep = n > 0 && (o.key?.startsWith(CUSTOM) ? false : options[n - 1].key?.startsWith(CUSTOM));
           return el("div", { class: "srow" + (S.status === o.key ? " sel" : "") + (sep ? " sep" : "") },
-            el("button", { class: "pick", role: "menuitem", onclick: () => { S.status = o.key; S.moreChips = false; S.active = -1; save(); renderList(); } },
+            el("button", { class: "pick", role: "menuitem", onclick: () => { S.moreChips = false; pickFilter(o.key); } },
               el("span", { class: "dot", style: "background:" + o.colour }), el("span", { class: "label" }, o.label), el("span", { class: "n" }, o.n)),
             el("button", { class: "pin" + (pinned(o.key) ? " on" : ""),
                 "aria-label": (pinned(o.key) ? "Unpin " : "Pin ") + o.label, "aria-pressed": pinned(o.key) ? "true" : "false",
@@ -1096,11 +1170,14 @@
               el("span", { class: "i" }, pinned(o.key) ? "" : "")));
         })));
     const tasks = visible();
-    if (!tasks.length) list.append(el("div", { class: "center" }, S.issues.length ? "No tasks here." : "No open tasks for " + S.assignee.name + "."));
+    if (!tasks.length) list.append(el("div", { class: "center" }, S.status === PINNED ? (S.pinnedIssues ? "No pinned chats. Right-click a chat to pin it." : "Loading pinned chats…")
+      : S.issues.length ? "No tasks here." : "No open tasks for " + S.assignee.name + "."));
     tasks.forEach((i, n) => list.append(taskRow(i, n)));
     if (!S.query) list.scrollTop = keepScroll;
-    // Only when the widget first shows its list: bring the task you had open into view.
-    if (S.revealOpen && tasks.length) { S.revealOpen = false; list.querySelector(".task.open")?.scrollIntoView({ block: "nearest" }); }
+    // When the widget first shows its list, and whenever another chat opens (from Crew or a link too): bring the
+    // chat you're on into view. Not on every redraw, so scrolling the list yourself isn't undone.
+    const openRow = list.querySelector(".task.open");
+    if (openRow && (S.revealOpen || revealedKey !== S.issue?.key)) { S.revealOpen = false; revealedKey = S.issue.key; openRow.scrollIntoView({ block: "nearest" }); }
     list.scrollLeft = 0;
   }
 
@@ -1132,8 +1209,8 @@
   function chatHead() {
     const i = S.issue;
     // The whole header shows or hides the task list; only the key opens the issue in Crew.
-    return el("div", { class: "head", role: "button", tabindex: "0", "aria-label": "Pick another task",
-      onclick: () => setSide(!S.side),
+    const head = el("div", { class: "head", role: "button", tabindex: "0", "aria-label": "Pick another task",
+      onclick: () => setSide(!S.side), oncontextmenu: e => openChatMenu(i, head, e),
       onkeydown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.currentTarget.click(); } } },
       el("span", { class: "i muted" }, S.side ? "\ue76b" : "\ue700"),
       i.summary ? taskAv(i, true) : el("span", { class: "bone round", style: "width:34px;height:34px" }),
@@ -1143,6 +1220,7 @@
           el("a", { class: "key", href: "#", onclick: e => { e.preventDefault(); e.stopPropagation(); describe(i, e.currentTarget); },
             oncontextmenu: e => { e.preventDefault(); e.stopPropagation(); } }, i.key),
           i.summary ? (i.status ? " · " + i.status.name : "") + " · " + (i.assignee || "Unassigned") : "")));
+    return head;
   }
 
   // ---------- voice notes ----------
@@ -1704,6 +1782,17 @@
   function attId(url) { const m = /\/(?:attachment|thumbnail)\/(?:content\/|thumbnail\/)?(\d+)(?:[\/?#]|$)/.exec(url || ""); return m && m[1]; }
   const imgName = (img, url) => img.getAttribute("alt") || img.getAttribute("title") || img.closest("a")?.getAttribute("file-preview-title")
     || decodeURIComponent((url || "").split(/[?#]/)[0].split("/").pop() || "");
+  // A link to a Jira task (on this site): /browse/KEY, /issues/KEY, or a board with ?selectedIssue=KEY. It opens the
+  // task's tab in Crew instead of the browser. Other Jira pages (boards, filters, Confluence) still open in the browser.
+  function issueInUrl(href) {
+    if (!href || href === "#" || !jiraHosted(href)) return null;
+    let u;
+    try { u = new URL(href, S.ctx?.user?.siteUrl || "https://x.invalid"); } catch { return null; }
+    const key = (/\/(?:browse|issues)\/([A-Z][A-Z0-9_]+-\d+)(?:[/?#]|$)/i.exec(u.pathname)?.[1] || u.searchParams.get("selectedIssue") || "").toUpperCase();
+    return /^[A-Z][A-Z0-9_]+-\d+$/.test(key) ? key : null;
+  }
+  // GitHub links (pull requests, commits…) aren't supported in Crew yet: a toast says so instead of opening them.
+  const isGitHub = href => { try { return /(^|\.)github\.com$/i.test(new URL(href).host); } catch { return false; } };
   const jiraHosted = url => { if (!/^https?:/i.test(url || "")) return true; /* relative: Jira's */ try { const u = new URL(url); return u.host === new URL(S.ctx?.user?.siteUrl || "https://x.invalid").host || /atlassian\.(net|com)$/.test(u.host); } catch { return true; } };
 
   function body(html, author) {
@@ -1740,8 +1829,11 @@
         chip.className = "file"; chip.href = "#"; chip.dataset.file = id; chip.dataset.name = name;
         chip.innerHTML = '<span class="i"></span>'; chip.append(name);
         a.replaceWith(chip);
-      } else if (/\/browse\/([A-Z][A-Z0-9_]+-\d+)/.test(href)) {
-        a.dataset.issue = /\/browse\/([A-Z][A-Z0-9_]+-\d+)/.exec(href)[1];
+      } else if (issueInUrl(href)) {
+        a.dataset.issue = issueInUrl(href); a.title = href;
+        a.href = "#";
+      } else if (isGitHub(href)) {
+        a.dataset.github = href; a.title = href;
         a.href = "#";
       } else if (/^https?:/i.test(href)) a.target = "_blank";
       else if (!a.classList.contains("user-hover")) a.removeAttribute("href");
@@ -1764,10 +1856,11 @@
     }
     const out = el("div", { class: "body" });
     out.append(...root.childNodes);
-    // An audio attachment (a voice note) plays in place instead of being a file to download.
+    // An audio attachment (a voice note) plays in place instead of being a file to download; any other file is a
+    // document card (fileCard). Clicking either kind of file still downloads it (data-file).
     out.querySelectorAll("a.file[data-file]").forEach(chip => {
       const name = chip.dataset.name || "", id = chip.dataset.file;
-      if (AUDIO_RE.test(name)) chip.replaceWith(voiceNote(() => attachment(id, audioMime(name)), author || "Someone"));
+      chip.replaceWith(AUDIO_RE.test(name) ? voiceNote(() => attachment(id, audioMime(name)), author || "Someone") : fileCard(id, name));
     });
     // A picture that can't load becomes a small chip, never the browser's broken-image icon.
     const missing = (img, name) => img.replaceWith(el("span", { class: "file missing" }, icon(""), name ? name + " — unavailable" : "Image unavailable"));
@@ -1800,16 +1893,40 @@
     if (stay && t) t.scrollTop = t.scrollHeight;
   }
 
-  // The issue's attachments by file name, fetched once per issue, for pictures whose address carries no id.
+  // The issue's attachments, fetched once per issue: ids by file name (pictures whose address carries no id) and
+  // sizes by id (the file cards).
   const byName = new Map();
-  function attachmentIdByName(name) {
+  function issueAttachments() {
     const key = S.issue?.key;
-    if (!key || !name) return Promise.resolve(null);
+    if (!key) return Promise.resolve({ ids: new Map(), sizes: new Map() });
     if (!byName.has(key))
       byName.set(key, jira("GET", `/rest/api/3/issue/${encodeURIComponent(key)}?fields=attachment`)
-        .then(i => new Map((i.fields?.attachment || []).map(a => [a.filename, a.id])))
+        .then(i => { const all = i.fields?.attachment || []; return { ids: new Map(all.map(a => [a.filename, a.id])), sizes: new Map(all.map(a => [String(a.id), a.size])) }; })
         .catch(e => { byName.delete(key); throw e; }));
-    return byName.get(key).then(m => m.get(name) || null);
+    return byName.get(key);
+  }
+  function attachmentIdByName(name) {
+    if (!name) return Promise.resolve(null);
+    return issueAttachments().then(m => m.ids.get(name) || null);
+  }
+
+  // A file's type: the badge's label (its extension) and colour, by family, so a Word file reads as Word at a glance.
+  const FILE_TYPES = [
+    [/^docx?$|^rtf$|^odt$/, "#2B7CD3"], [/^pdf$/, "#E5484D"], [/^xlsx?$|^csv$|^ods$/, "#1F9D55"], [/^pptx?$|^odp$/, "#E8743B"],
+    [/^(mp4|mov|mkv|webm|avi|m4v)$/, "#8B5CF6"], [/^(png|jpe?g|gif|webp|bmp|svg|heic)$/, "#0EA5E9"], [/^(zip|rar|7z|gz|tar)$/, "#A1887F"],
+    [/^(json|xml|ya?ml|html?|js|ts|cs|py|sql|log)$/, "#64748B"],
+  ];
+  function fileCard(id, name) {
+    const ext = (/\.([a-z0-9]{1,5})$/i.exec(name) || [])[1]?.toLowerCase() || "";
+    const colour = (FILE_TYPES.find(([re]) => re.test(ext)) || [null, "#64748B"])[1];
+    const label = ext ? ext.toUpperCase().slice(0, 4) : "FILE";
+    const sub = el("span", { class: "fsub" }, label);
+    const card = el("a", { class: "file fcard", href: "#", title: name, "aria-label": "Download " + name, "data-file": id, "data-name": name },
+      el("span", { class: "fbadge", style: "--ft:" + colour, "aria-hidden": "true" }, label),
+      el("span", { class: "fmeta2" }, el("span", { class: "fname" }, name), sub),
+      el("span", { class: "fdl", "aria-hidden": "true" }, icon("\uE896")));
+    issueAttachments().then(m => { const size = m.sizes.get(String(id)); if (size) sub.textContent = label + " · " + fileSize(size); }).catch(() => {});
+    return card;
   }
 
   function attachment(id, mime) {
@@ -1834,6 +1951,7 @@
     if (who) { e.preventDefault(); tagPerson(who.dataset.mention, who.dataset.account); return; }
     const issue = e.target.closest("[data-issue]");
     if (issue) { e.preventDefault(); crew.openIssue(issue.dataset.issue); return; }
+    if (e.target.closest("[data-github]")) { e.preventDefault(); toast("GitHub links aren't supported yet", 2400); return; }
     const file = e.target.closest("[data-file]");
     if (file) {
       e.preventDefault();
@@ -2616,6 +2734,7 @@
       S.me = S.ctx.user?.accountId ? { accountId: S.ctx.user.accountId, name: S.ctx.user.name || "Me" } : null;
       S.team = S.ctx.team || [];
       S.seen = (await crew.storage.get("seen").catch(() => null)) || {};
+      S.pinned = (await crew.storage.get("pinnedChats").catch(() => null)) || [];
       S.marks = Object.assign({ reactions: {}, pinned: {}, starred: {} }, (await crew.storage.get("marks").catch(() => null)) || {});
       const saved = await crew.storage.get("state").catch(() => null);
       if (saved) { S.assignee = saved.assignee || null; S.status = saved.status || null; S.side = saved.side !== false || !saved.key; S.sideW = saved.sideW || null; S.pins = Array.isArray(saved.pins2) ? saved.pins2 : ["*", ...(Array.isArray(saved.pins) ? saved.pins : [])]; }
@@ -2623,6 +2742,7 @@
       if (!S.assignee && S.me) S.assignee = { id: S.me.accountId, name: S.me.name };
       render();
       if (S.assignee) loadIssues();
+      loadPinned();
       if (saved?.key) openIssue(saved.key);
     } catch (e) {
       app.innerHTML = ""; app.className = "no-side";
@@ -2643,6 +2763,13 @@
       const key = chatKey(b);
       if (!key) return;
       if (crew.show) crew.show().catch(() => {});
+      // From an Inbox notification: show the tasks of whoever it's from (Layla replied → Layla's tasks). The chat
+      // itself stays on top of their list even when it isn't theirs.
+      const from = chatPerson(b, people().filter(p => p.id !== "unassigned"));
+      if (from && S.assignee?.id !== from.id) {
+        S.assignee = { id: from.id, name: from.name }; S.menu = false; S.query = ""; S.results = null;
+        save(); renderSide(); loadIssues();
+      }
       if (S.issue?.key !== key || S.threadError) openIssue(key);
     });
     live();
