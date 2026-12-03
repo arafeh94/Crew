@@ -194,17 +194,18 @@ public class BridgeTests
     }
 
     [Fact]
-    public void TabButtons_read_and_check_the_list()
+    public void TabButtons_the_older_call_still_reads_tab_buttons()
     {
-        var list = TabButtons.Read(JsonDocument.Parse("""[{"id":"toggle","icon":"","label":"Play"},{"id":"next","icon":""}]""").RootElement);
-        Assert.Equal([new TabButton("toggle", "", "Play"), new TabButton("next", "", "next")], list);
-        Assert.Empty(TabButtons.Read(JsonDocument.Parse("[]").RootElement));
-        Assert.Empty(TabButtons.Read(default));
-        Assert.Throws<ArgumentException>(() => TabButtons.Read(JsonDocument.Parse("""[{"icon":"x"}]""").RootElement));
-        Assert.Throws<ArgumentException>(() => TabButtons.Read(JsonDocument.Parse("""[{"id":"a","icon":"play"}]""").RootElement));
-        Assert.Throws<ArgumentException>(() => TabButtons.Read(JsonDocument.Parse("""[{"id":"a","icon":"x"},{"id":"a","icon":"y"}]""").RootElement));
-        Assert.Throws<ArgumentException>(() => TabButtons.Read(JsonDocument.Parse("""[{"id":"a","icon":"x"},{"id":"b","icon":"x"},{"id":"c","icon":"x"},{"id":"d","icon":"x"}]""").RootElement));
+        var list = WidgetButtons.Read(JsonDocument.Parse("""[{"id":"toggle","icon":"","label":"Play"},{"id":"next","icon":""}]""").RootElement, ButtonPlaces.Tab);
+        Assert.Equal([new WidgetButton("toggle", "tab", "", "Play"), new WidgetButton("next", "tab", "", "next")], list);
+        Assert.Empty(WidgetButtons.Read(JsonDocument.Parse("[]").RootElement, ButtonPlaces.Tab));
+        Assert.Empty(WidgetButtons.Read(default, ButtonPlaces.Tab));
+        Assert.Throws<ArgumentException>(() => WidgetButtons.Read(JsonDocument.Parse("""[{"icon":"x"}]""").RootElement, ButtonPlaces.Tab));
+        Assert.Throws<ArgumentException>(() => WidgetButtons.Read(JsonDocument.Parse("""[{"id":"a","icon":"play"}]""").RootElement, ButtonPlaces.Tab));
+        Assert.Throws<ArgumentException>(() => WidgetButtons.Read(JsonDocument.Parse("""[{"id":"a","icon":"x"},{"id":"a","icon":"y"}]""").RootElement, ButtonPlaces.Tab));
+        Assert.Throws<ArgumentException>(() => WidgetButtons.Read(JsonDocument.Parse("""[{"id":"a","icon":"x"},{"id":"b","icon":"x"},{"id":"c","icon":"x"},{"id":"d","icon":"x"}]""").RootElement, ButtonPlaces.Tab));
         Assert.Contains("tabButtons", Bridge.Methods);
-        Assert.Contains("crew.tabButtons(", WidgetPrompt.Reference());
+        Assert.Contains("buttons", Bridge.Methods);
+        Assert.Contains("crew.buttons(", WidgetPrompt.Reference());
     }
 }

@@ -5,6 +5,7 @@ using Crew.Core.Changes;
 using Crew.Core.Polling;
 using Crew.Core.Settings;
 using Crew.Core.State;
+using Crew.Core.Widgets;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -122,6 +123,12 @@ public sealed partial class MainWindow : Window
         // Settings and widget mode sit in the title bar, just left of the minimize button.
         _settingsButton.Click += (_, _) => OpenSettingsTab();
         _widgetButton.Click += (_, _) => App.EnterWidgetMode();
+        // Widgets' own title-bar buttons (place "titlebar") come first, caption-sized like Settings; the drag room
+        // stays the same however many there are.
+        _titleWidgets = new WidgetButtonRow(ButtonPlaces.Titlebar, TitlebarPayload,
+            WidgetButtonRow.Icon(b => CaptionButton(WidgetButtonRow.IconOf(b, 15), b.Label, _settingsButton.Height)), spacing: 0);
+        _titleWidgets.Changed += () => drag.MinWidth = 276 + 46 * _titleWidgets.Root.Children.Count;
+        _titleButtons.Children.Add(_titleWidgets.Root);
         _titleButtons.Children.Add(_settingsButton);
         _titleButtons.Children.Add(_widgetButton);
         Grid.SetColumn(_titleButtons, 1);
@@ -234,6 +241,7 @@ public sealed partial class MainWindow : Window
     private readonly Button _settingsButton = CaptionButton(new FontIcon { Glyph = "\uE713", FontSize = 15 }, "Settings");
     private readonly Button _widgetButton = CaptionButton(EnterCompactIcon, "Widget mode (keep on top)");
     private readonly StackPanel _titleButtons = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
+    private WidgetButtonRow _titleWidgets = null!;
     private Windows.Graphics.RectInt32 _passthrough;
 
     /// <summary>
@@ -252,7 +260,11 @@ public sealed partial class MainWindow : Window
         if (Math.Abs(row.Margin.Right - right) > 0.5 || (height > 0 && Math.Abs(_widgetButton.Height - height) > 0.5))
         {
             row.Margin = new Thickness(0, 0, right, 0);
-            if (height > 0) _settingsButton.Height = _widgetButton.Height = height;
+            if (height > 0)
+            {
+                _settingsButton.Height = _widgetButton.Height = height;
+                foreach (var w in _titleWidgets.Root.Children.OfType<Button>()) w.Height = height;
+            }
             return; // layout runs again with the new size
         }
         var b = row.TransformToVisual(null).TransformBounds(new Windows.Foundation.Rect(0, 0, row.ActualWidth, row.ActualHeight));
@@ -1488,10 +1500,15 @@ public sealed partial class MainWindow : Window
         forward.VerticalAlignment = VerticalAlignment.Center;
         forward.Click += async (_, _) => await ForwardAsync(t, forward);
         _host.WarmMoves(t.Key, t.Status);
-        Grid.SetColumn(forward, 1);
-        Grid.SetColumnSpan(layer, 2);
-        var row = new Grid { Children = { layer, link, forward } };
+        // Widgets' card buttons (place "card"): redrawn with the board, see CardButtonsChanged.
+        var widgets = new WidgetButtonRow(ButtonPlaces.Card, () => CardPayload(t), live: false).Root;
+        widgets.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(widgets, 1);
+        Grid.SetColumn(forward, 2);
+        Grid.SetColumnSpan(layer, 3);
+        var row = new Grid { Children = { layer, link, widgets, forward } };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _taskViews[t.Key] = row;
         _flashLayers[t.Key] = layer;

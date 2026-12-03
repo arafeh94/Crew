@@ -94,18 +94,30 @@ public sealed class WidgetView : Grid
     }
     public event Action? Ready;
 
-    /// <summary>The buttons the page put on its tab (crew.tabButtons); empty again after a reload.</summary>
-    public IReadOnlyList<TabButton> TabButtons { get; private set; } = [];
-    public event Action? TabButtonsChanged;
+    /// <summary>The buttons the page put on Crew's components (crew.buttons); empty again after a reload.</summary>
+    public IReadOnlyList<WidgetButton> Buttons { get; private set; } = [];
 
-    public void SetTabButtons(IReadOnlyList<TabButton> buttons)
+    /// <summary>crew.buttons: replaces all of the page's buttons.</summary>
+    public void SetButtons(IReadOnlyList<WidgetButton> buttons)
     {
-        TabButtons = buttons;
-        TabButtonsChanged?.Invoke();
+        if (buttons.Count == 0 && Buttons.Count == 0) return;
+        Buttons = buttons;
+        WidgetHost.Instance.RaiseButtonsChanged();
     }
 
-    /// <summary>One of the page's tab buttons was clicked.</summary>
-    public void ClickTabButton(string id) => Post(Bridge.Event("tabButton", new { id }));
+    /// <summary>crew.tabButtons (the older call): replaces only the buttons on the widget's tab.</summary>
+    public void SetTabButtons(IReadOnlyList<WidgetButton> buttons) =>
+        SetButtons([.. Buttons.Where(b => b.Place != ButtonPlaces.Tab), .. buttons]);
+
+    /// <summary>
+    /// One of the page's buttons was clicked: the button event with its place's payload. Tab buttons also send the
+    /// older tabButton event, for widgets built before crew.buttons.
+    /// </summary>
+    public void ClickButton(WidgetButton b, object payload)
+    {
+        Post(Bridge.Event("button", new { id = b.Id, place = b.Place, payload }));
+        if (b.Place == ButtonPlaces.Tab) Post(Bridge.Event("tabButton", new { id = b.Id }));
+    }
 
     public WidgetView(string id)
     {
@@ -219,7 +231,7 @@ public sealed class WidgetView : Grid
     public void Reload()
     {
         _stopped.Visibility = Visibility.Collapsed;
-        SetTabButtons([]);
+        SetButtons([]);
         _web.CoreWebView2?.Navigate($"https://{Host}/index.html?r={Environment.TickCount64}");
     }
 

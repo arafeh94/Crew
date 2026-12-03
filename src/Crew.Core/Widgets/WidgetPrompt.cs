@@ -73,7 +73,7 @@ public static class WidgetPrompt
         | `polled` | `{at}` | Crew finished checking Jira |
         | `themeChanged` | `theme` | the user switched theme (the CSS variables update too) |
         | `shown`, `hidden` | none | the widget's tab was selected or left |
-        | `tabButton` | `{id}` | the user clicked one of the widget's tab buttons (see `crew.tabButtons`) |
+        | `button` | `{id, place, payload}` | the user clicked one of the widget's buttons (see Buttons below) |
         | `window` | `window` | resized, minimized, maximized, restored, or compact mode on or off |
 
         The page also gets the browser's normal `resize` event.
@@ -89,9 +89,38 @@ public static class WidgetPrompt
         | `crew.clock("in" \| "out" \| "break")` | Clock in, out, or start/end a break on the Teams time clock. |
         | `crew.notify(title, text)` | Show a Windows notification from Crew. |
         | `crew.ready()` | The widget has drawn: hide Crew's loading animation. |
+        | `crew.show()` | Bring the widget's own tab to the front (e.g. when one of its buttons elsewhere was clicked). |
         | `crew.comment(key, text, {files?, mentions?})` | Post a comment as the user, the way Crew does: `@handle` mentions, images shown inline, other files linked. `files`: `[{name, type, data}]`, data base64. `@handle` is the name lower-cased with only letters and digits ("Sam Astor" → `@samastor`); team members resolve on their own, add anyone else as `mentions: [{accountId, displayName}]`. Returns `{issueKey, url}`. |
         | `crew.attachment(id)` | A Jira attachment's content as a `data:` URL, for `<img src>` or download links (Jira's own file URLs need the user's login). |
-        | `crew.tabButtons([{id, icon, label}])` | Put up to 3 small buttons on the widget's own tab, before Crew's Refresh, Edit and Uninstall: `icon` is one Segoe Fluent Icons glyph (e.g. `"\uE768"` play, `"\uE769"` pause), `label` its name for screen readers. Clicks arrive as the `tabButton` event with the button's `id`, even while another tab is open. Call it again to change them (e.g. play ↔ pause); `[]` removes them. They reset when the page reloads. |
+
+        ## Buttons
+
+        `crew.buttons([{id, place, icon, label, path?, kinds?}])` puts small icon buttons on Crew's own components. `icon` is
+        one Segoe Fluent Icons glyph (e.g. `"\uE768"` play, `"\uE769"` pause, `"\uE916"` stopwatch), `label` its name:
+        shown as the button's text in the Inbox, read out by screen readers elsewhere. `path` draws an icon of your own
+        instead of the glyph: SVG path data (`d`) in a 16×16 box, filled even-odd in the button's colour (shapes
+        inside shapes become holes), at most 4000 characters; keep `icon` as the fallback. `kinds` is for `inbox` buttons
+        only: the notification kinds the button shows on, any of `comment` (a comment or a reply on an issue),
+        `status`, `assigned`, `unassigned`, `started`, `other`; leave it out to show on every notification. At most 3
+        per place. Each call replaces all of the widget's buttons: call it again to change
+        them (e.g. play ↔ pause); `[]` removes them all. They also go away when the page reloads, so set them on start.
+
+        A click arrives as the `button` event `{id, place, payload}`, also while another tab is open. The same `id` can
+        be used in several places; `place` tells them apart. `payload` depends on the place:
+
+        | Place | Where | `payload` |
+        |---|---|---|
+        | `tab` | the widget's own tab, before Crew's Refresh, Edit and Uninstall | `{}` |
+        | `titlebar` | the window's title bar, left of Settings; on every tab | `{tab: "home" \| "issue" \| "widget" \| "other", issue}`: the selected tab, and the issue on screen (the issue tab's, or Home's side-panel issue), or null |
+        | `issue` | an issue's header, in its own tab and in Home's side panel | `{issue, view: "tab" \| "panel"}`: the issue shown there |
+        | `card` | each issue row on Home's board, left of its "move to the next status" button | `{issue, hoursInStatus, stale, subtasks: {done, total} \| null}`: the row's issue and what the row shows |
+        | `comments` | an issue's Comments card, left of its "write a comment" button, in the issue's tab and in Home's side panel | `{issue, view: "tab" \| "panel"}`: the issue whose comments these are |
+        | `inbox` | each notification in the Inbox, next to READ (only on the `kinds` it names) | `{notification: {id, title, text, issueKey, at, kind}, issue}`: the notification, and the issue it is about or null |
+
+        ```js
+        crew.buttons([{ id: "log", place: "issue", icon: "\uE916", label: "Log time" }]);
+        crew.on("button", b => { if (b.id === "log") logTime(b.payload.issue.key); });
+        ```
 
         ## Theme
 

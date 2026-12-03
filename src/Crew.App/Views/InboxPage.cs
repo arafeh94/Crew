@@ -1,5 +1,6 @@
 using Crew.App.Services;
 using Crew.Core.Board;
+using Crew.Core.Widgets;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -22,6 +23,7 @@ public sealed class InboxPage
     private int _shown = Page;
     private long _drawnNewest = -1;
     private bool _renderQueued;
+    private IReadOnlyList<WidgetButton> _inboxButtons = [];
 
     /// <summary>Clears every "new" mark at once; shown only while some are left.</summary>
     private readonly Button _markAll = CrewButton("", "Mark all read", text: true);
@@ -45,6 +47,13 @@ public sealed class InboxPage
         _seenBefore = _host.State.InboxSeen();
         // Many notifications can arrive in one poll: redraw once for all of them.
         Toasts.Kept += () => App.RunOnUi(QueueRender);
+        WidgetHost.Instance.ButtonsChanged += () =>
+        {
+            var now = WidgetHost.Instance.Buttons(ButtonPlaces.Inbox).Select(x => x.Button).ToList();
+            if (now.SequenceEqual(_inboxButtons)) return;
+            _inboxButtons = now;
+            QueueRender();
+        };
         // The tab shows at once with a skeleton; the rows are drawn right after, not during the click.
         _list.Children.Add(Card(SkeletonLines(6)));
         QueueRender();
@@ -170,6 +179,41 @@ public sealed class InboxPage
         if (at < text.Length) block.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = text[at..] });
     }
 
+    private static readonly string ReadGlyph = "";
+
+    /// <summary>
+    /// A row's action (READ, and widgets' buttons): icon and upper-case text, lit only while the mouse is on it.
+    /// Not a Button: a button inside a clickable card lit up together with the card (two highlights). This one is
+    /// drawn here, and while the mouse is over it only it is lit (Pressable's "own" keeps the card normal).
+    /// </summary>
+    private static Border RowAction(IconElement icon, string text, Action onClick)
+    {
+        var clear = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        var b = new Border
+        {
+            Child = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                Children =
+                {
+                    icon,
+                    new TextBlock { Text = text.ToUpperInvariant(), FontSize = 12.5, FontWeight = FontWeights.SemiBold, CharacterSpacing = 50 },
+                },
+            },
+            Padding = new Thickness(14, 6, 16, 6),
+            CornerRadius = new CornerRadius(4),
+            Background = clear,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, text);
+        b.PointerEntered += (_, _) => b.Background = Theme.B(Theme.Current.Border);
+        b.PointerExited += (_, _) => b.Background = clear;
+        b.PointerPressed += (_, e) => { e.Handled = true; b.Background = Theme.B(Theme.Current.Text3, 0x60); }; // not a card press
+        b.PointerReleased += (_, e) => { e.Handled = true; b.Background = clear; onClick(); };
+        return b;
+    }
+
     private UIElement Row(Crew.Core.State.StateStore.SentToast t, DateTimeOffset now)
     {
         var isNew = !t.Read; // new until opened here (or "Mark all read")
@@ -202,38 +246,25 @@ public sealed class InboxPage
         // "Read" clears the mark without opening anything; shown only while the notification is new.
         // Not a Button: a button inside a clickable card lit up together with the card (two highlights). This one
         // is drawn here, and while the mouse is over it only it is lit (Pressable's "own" keeps the card normal).
-        var read = new Border
-        {
-            Child = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 8,
-                Children =
-                {
-                    new FontIcon { Glyph = "", FontSize = 13 },
-                    new TextBlock { Text = "READ", FontSize = 12.5, FontWeight = FontWeights.SemiBold, CharacterSpacing = 50 },
-                },
-            },
-            Padding = new Thickness(14, 6, 16, 6),
-            CornerRadius = new CornerRadius(4),
-            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            VerticalAlignment = VerticalAlignment.Center,
-            Visibility = isNew ? Visibility.Visible : Visibility.Collapsed,
-        };
-        read.PointerEntered += (_, _) => read.Background = Theme.B(Theme.Current.Border);
-        read.PointerExited += (_, _) => read.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        read.PointerPressed += (_, e) => { e.Handled = true; read.Background = Theme.B(Theme.Current.Text3, 0x60); }; // not a card press
-        read.PointerReleased += (_, e) => { e.Handled = true; MarkRead(); };
+        var read = RowAction(new FontIcon { Glyph = ReadGlyph, FontSize = 13 }, "Read", () => MarkRead());
+        read.Visibility = isNew ? Visibility.Visible : Visibility.Collapsed;
+        // Widgets' buttons for notifications (place "inbox"), next to READ: only those for this kind of notification.
+        var kind = NotificationKinds.Of(t.Title);
+        var widgets = new WidgetButtonRow(ButtonPlaces.Inbox, () => new InboxClick(
+                new InboxNotification(t.Id, t.Title, t.Body, t.IssueKey, t.At, kind), t.IssueKey is { } about ? WidgetHost.IssueOf(about) : null),
+            (b, click) => RowAction(WidgetButtonRow.IconOf(b, 13), b.Label, () => { MarkRead(); click(); }), live: false, where: b => b.ShowsOn(kind)).Root;
+        widgets.VerticalAlignment = VerticalAlignment.Center;
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center, Children = { widgets, read } };
 
         var grid = new Grid { ColumnSpacing = 12 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(text, 1);
-        Grid.SetColumn(read, 2);
+        Grid.SetColumn(actions, 2);
         grid.Children.Add(dot);
         grid.Children.Add(text);
-        grid.Children.Add(read);
+        grid.Children.Add(actions);
         var card = Card(grid);
         card.Padding = new Thickness(14, 12, 16, 12);
         // Opening a notification clears its mark; one about an issue also opens it in a Crew tab (not Jira).
@@ -249,7 +280,7 @@ public sealed class InboxPage
         {
             MarkRead();
             if (t.IssueKey is { } open) App.OpenIssue(open);
-        }, read);
+        }, read, widgets);
         return card;
     }
 }

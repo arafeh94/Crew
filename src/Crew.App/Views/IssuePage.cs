@@ -3,6 +3,7 @@ using Crew.Core.Board;
 using Crew.Core.Issues;
 using Crew.Core.Jira;
 using Crew.Core.Settings;
+using Crew.Core.Widgets;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -49,15 +50,18 @@ public sealed class IssuePage
     private Panel? _composerHost;
 
     /// <summary>A card's title with one icon button on the right, laid out like the Description card's (same size).</summary>
-    private static (Grid Header, Button Button) CardHeader(string title, string glyph, string name)
+    /// <param name="before">Put left of the button (widgets' buttons for the card).</param>
+    private static (Grid Header, Button Button) CardHeader(string title, string glyph, string name, UIElement? before = null)
     {
         var header = new Grid();
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.Children.Add(Text(title, "SubtitleTextBlockStyle"));
         var button = IconButton(glyph, name);
-        Grid.SetColumn(button, 1);
-        header.Children.Add(button);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { button } };
+        if (before is not null) buttons.Children.Insert(0, before);
+        Grid.SetColumn(buttons, 1);
+        header.Children.Add(buttons);
         return (header, button);
     }
 
@@ -85,6 +89,7 @@ public sealed class IssuePage
     private readonly Action _back;
 
     private readonly bool _panel;
+    private readonly IssuePreview? _preview;
     private readonly Action? _openTab;
 
     /// <param name="panel">
@@ -99,6 +104,7 @@ public sealed class IssuePage
         _back = back;
         _panel = panel;
         _openTab = openTab;
+        _preview = preview;
         Root = panel ? PanelLayout() : Layout();
         // The hint line ("✓ Comment posted…") takes no room while empty.
         _hint.Visibility = Visibility.Collapsed;
@@ -288,7 +294,7 @@ public sealed class IssuePage
         var keyRow = new Grid();
         keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { ShareButton(), open, close } };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { WidgetRow().Root, ShareButton(), open, close } };
         Grid.SetColumn(buttons, 1);
         keyRow.Children.Add(KeyLabel());
         keyRow.Children.Add(buttons);
@@ -328,6 +334,14 @@ public sealed class IssuePage
     /// <summary>Raised when the issue's summary is known (for the tab header).</summary>
     public event Action<string>? TitleChanged;
 
+    /// <summary>
+    /// Widgets' buttons for this issue: place "issue" first in the header's button row, "comments" in the Comments
+    /// card's header. Both send the issue and which view it is in.
+    /// </summary>
+    private WidgetButtonRow WidgetRow(string place = ButtonPlaces.Issue) => new(place, () => new IssueClick(
+        _ctx is { } c ? WidgetHost.Issue(c.Issue.Key, c.Issue.Summary, c.Issue.Status, c.Issue.Assignee?.DisplayName, c.Issue.Priority, c.Issue.Type) : WidgetHost.IssueOf(_key, _preview),
+        _panel ? "panel" : "tab"), spacing: place == ButtonPlaces.Issue && !_panel ? 8 : 4);
+
     /// <summary>Copies a crew:// link to this issue and says so in a quick toast.</summary>
     private Button ShareButton()
     {
@@ -363,7 +377,7 @@ public sealed class IssuePage
         var keyRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { back, KeyLabel() } };
         _title.TextWrapping = TextWrapping.Wrap;
         var titles = new StackPanel { Spacing = 4, Children = { keyRow, _title, _chips, _hint } };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Top, Children = { branch, claude, reanalyze, ShareButton(), open } };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Top, Children = { WidgetRow().Root, branch, claude, reanalyze, ShareButton(), open } };
         Grid.SetColumn(buttons, 1);
         header.Children.Add(titles);
         header.Children.Add(buttons);
@@ -1780,7 +1794,8 @@ public sealed class IssuePage
 
         var comments = new StackPanel { Spacing = 12 };
         // The heading, with a button that jumps down to the comment box (it sits under the discussion) and focuses it.
-        var (commentsHead, write) = CardHeader(i.CommentTotal > i.Comments.Count ? $"Comments (latest {i.Comments.Count} of {i.CommentTotal})" : "Comments", "", "Write a comment");
+        var (commentsHead, write) = CardHeader(i.CommentTotal > i.Comments.Count ? $"Comments (latest {i.Comments.Count} of {i.CommentTotal})" : "Comments", "", "Write a comment",
+            WidgetRow(ButtonPlaces.Comments).Root);
         write.Click += (_, _) => FocusComposer();
         comments.Children.Add(commentsHead);
         if (i.Comments.Count == 0) comments.Children.Add(Text("No comments yet.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));

@@ -672,9 +672,9 @@
   // Play/Pause on the Music tab itself, so it works from any Crew tab. Sent only when it changes.
   let tabShown;
   function tabButton(kind) {
-    if (!crew || !crew.tabButtons || kind === tabShown) return;
+    if (!crew || !crew.buttons || kind === tabShown) return;
     tabShown = kind;
-    crew.tabButtons(kind ? [{ id: "toggle", icon: kind === "play" ? G.play : G.pause, label: kind === "play" ? "Play" : "Pause" }] : []).catch(() => {});
+    crew.buttons(kind ? [{ id: "toggle", place: "tab", icon: kind === "play" ? G.play : G.pause, label: kind === "play" ? "Play" : "Pause" }] : []).catch(() => {});
   }
 
   function renderControls() {
@@ -796,7 +796,7 @@
       crew.on("clockOut", () => onPresence("clockOut"));
       crew.on("break", () => onPresence("break"));
       crew.on("clockIn", () => onPresence("clockIn"));
-      crew.on("tabButton", b => { if (b?.id === "toggle") toggle(); });
+      crew.on("button", b => { if (b?.id === "toggle") toggle(); });
       try { await scan(); } catch (e) { scanning = false; toast(e.message); }
       const last = state.last;
       const t = last && lib.tracks.get(last.trackId), g = last && lib.groups.get(last.groupId);

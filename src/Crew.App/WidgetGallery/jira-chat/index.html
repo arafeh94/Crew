@@ -587,6 +587,7 @@
 <input id="filepick" type="file" multiple hidden>
 <script src="delayed-loading.js"></script>
 <script src="plan.js"></script>
+<script src="crew-buttons.js"></script>
 <script>
 (() => {
   const crew = window.crew;
@@ -2594,6 +2595,15 @@
       if (S.issue && !S.loading && Date.now() - (S.loadedAt || 0) > 30000) loadComments(true);
       crew.context().then(c => { const was = JSON.stringify(S.ctx?.statusFilters || []); S.ctx = c; if (JSON.stringify(c.statusFilters || []) !== was) renderList(); }).catch(() => {}); }, 400); });
     crew.on("hidden", () => { S.shown = false; tick(); });
+    // "Jira Chat" on comment notifications in Crew's Inbox and in every issue's Comments card: brings this tab up
+    // with that issue's comments open.
+    if (crew.buttons) crew.buttons(chatButtons()).catch(() => {});
+    crew.on("button", b => {
+      const key = chatKey(b);
+      if (!key) return;
+      if (crew.show) crew.show().catch(() => {});
+      if (S.issue?.key !== key || S.threadError) openIssue(key);
+    });
     tick();
     requestAnimationFrame(() => crew.ready());
   }

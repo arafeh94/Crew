@@ -65,7 +65,19 @@ public sealed class WidgetHost
 
     public void Register(WidgetView v) { if (!_views.Contains(v)) _views.Add(v); }
 
-    public void Unregister(WidgetView v) => _views.Remove(v);
+    public void Unregister(WidgetView v)
+    {
+        if (_views.Remove(v) && v.Buttons.Count > 0) RaiseButtonsChanged();
+    }
+
+    /// <summary>A widget added, changed or removed buttons (crew.buttons), in any place.</summary>
+    public event Action? ButtonsChanged;
+
+    public void RaiseButtonsChanged() => ButtonsChanged?.Invoke();
+
+    /// <summary>The live widgets' buttons for one place, in tab order; <paramref name="only"/> keeps one widget's.</summary>
+    public IReadOnlyList<(WidgetView View, WidgetButton Button)> Buttons(string place, WidgetView? only = null) =>
+        [.. _views.Where(v => only is null || ReferenceEquals(v, only)).SelectMany(v => v.Buttons.Where(b => b.Place == place).Select(b => (v, b)))];
 
     public void Raise(string name, object? payload)
     {
@@ -138,6 +150,22 @@ public sealed class WidgetHost
 
     public static ContextIssue Issue(string key, string summary, string status, string? assignee, string? priority, string? type) =>
         new(key, summary, status, assignee, priority, type, AppHost.Instance.Settings.IssueUrl(key));
+
+    /// <summary>
+    /// An issue as widgets see it, from the best Crew has: the issue as last loaded, the polled board, else what the
+    /// caller already shows (a board row's preview) or the key alone.
+    /// </summary>
+    public static ContextIssue IssueOf(string key, IssuePreview? preview = null)
+    {
+        var host = AppHost.Instance;
+        if (host.CachedIssue(key) is { } ctx)
+        {
+            var d = ctx.Issue;
+            return Issue(d.Key, d.Summary, d.Status, d.Assignee?.DisplayName, d.Priority, d.Type);
+        }
+        if (host.Last?.Board.FirstOrDefault(i => string.Equals(i.Key, key, StringComparison.OrdinalIgnoreCase)) is { } polled) return Issue(polled);
+        return Issue(key, preview?.Summary ?? "", preview?.Status ?? "", preview?.Assignee, preview?.Priority, preview?.Type);
+    }
 
     private void NotificationsChanged()
     {
@@ -224,6 +252,9 @@ public sealed class WidgetHost
                 case "ready":
                     view.MarkReady();
                     return Bridge.Reply(call.Id, null);
+                case "show":
+                    App.ShowWidget(view.Id);
+                    return Bridge.Reply(call.Id, null);
                 case "pickFolder":
                     var picker = new Windows.Storage.Pickers.FolderPicker();
                     picker.FileTypeFilter.Add("*");
@@ -268,8 +299,11 @@ public sealed class WidgetHost
                 case "attachment":
                     var bytes = await AppHost.Instance.Jira.DownloadAttachmentAsync(Arg(0), CancellationToken.None);
                     return Bridge.Reply(call.Id, WidgetComment.DataUrl(bytes, a.GetArrayLength() > 1 && a[1].ValueKind == JsonValueKind.String ? a[1].GetString() : Sniff(bytes)));
+                case "buttons":
+                    view.SetButtons(WidgetButtons.Read(a.GetArrayLength() > 0 ? a[0] : default));
+                    return Bridge.Reply(call.Id, null);
                 case "tabButtons":
-                    view.SetTabButtons(TabButtons.Read(a.GetArrayLength() > 0 ? a[0] : default));
+                    view.SetTabButtons(WidgetButtons.Read(a.GetArrayLength() > 0 ? a[0] : default, ButtonPlaces.Tab));
                     return Bridge.Reply(call.Id, null);
                 default:
                     return Bridge.Error(call.Id, $"unknown method {call.Method}");

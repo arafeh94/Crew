@@ -42,7 +42,6 @@ public sealed partial class WidgetPage
     private readonly Button _uninstall = IconButton("", "Uninstall");
     private readonly Button _refresh = IconButton("", "Refresh");
     private readonly StackPanel _actions;
-    private readonly StackPanel _widgetButtons = new() { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
 
     private Mode _mode;
     private Mode _before;
@@ -134,8 +133,7 @@ public sealed partial class WidgetPage
             },
         };
         foreach (var b in new[] { _refresh, _editOrSave, _uninstall }) { b.Width = b.Height = 22; if (b.Content is FontIcon f) f.FontSize = 10; b.VerticalAlignment = VerticalAlignment.Center; }
-        _actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { _widgetButtons, _refresh, _editOrSave, _uninstall } };
-        _view.TabButtonsChanged += ShowTabButtons;
+        _actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { TabButtons().Root, _refresh, _editOrSave, _uninstall } };
         _editBar.Children.Add(editPanel);
 
         _root.Children.Add(_view);
@@ -151,19 +149,18 @@ public sealed partial class WidgetPage
         }
     }
 
-    /// <summary>Redraws the widget's own tab buttons; a click goes back to the page as the tabButton event.</summary>
-    private void ShowTabButtons()
+    /// <summary>The widget's own buttons on its tab (place "tab"), as small as Crew's Refresh, Edit and Uninstall there.</summary>
+    private WidgetButtonRow TabButtons()
     {
-        _widgetButtons.Children.Clear();
-        foreach (var t in _view.TabButtons)
+        var row = new WidgetButtonRow(ButtonPlaces.Tab, () => new { }, WidgetButtonRow.Icon(t =>
         {
-            var b = IconButton(new FontIcon { Glyph = t.Icon, FontSize = 10 }, t.Label);
+            var b = IconButton(WidgetButtonRow.IconOf(t, 10), t.Label);
             b.Width = b.Height = 22;
             b.VerticalAlignment = VerticalAlignment.Center;
-            var id = t.Id;
-            b.Click += (_, _) => _view.ClickTabButton(id);
-            _widgetButtons.Children.Add(b);
-        }
+            return b;
+        }), only: _view, spacing: 2);
+        row.Root.VerticalAlignment = VerticalAlignment.Center;
+        return row;
     }
 
     /// <summary>

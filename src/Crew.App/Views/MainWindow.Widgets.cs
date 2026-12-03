@@ -31,8 +31,36 @@ public sealed partial class MainWindow
         {
             foreach (var page in _widgetPages.Values.ToList()) await page.CloseAsync(discard: !page.Saved);
         };
+        host.ButtonsChanged += CardButtonsChanged;
         foreach (var info in host.Store.LoadSaved()) AddWidgetTab(new WidgetPage(info.Id, isNew: false, Pinned, Removed), select: false);
     }
+
+    private IReadOnlyList<WidgetButton> _cardButtons = [];
+
+    /// <summary>Board rows draw widgets' card buttons when they are built: redraw the board when those change.</summary>
+    private void CardButtonsChanged()
+    {
+        var now = WidgetHost.Instance.Buttons(ButtonPlaces.Card).Select(x => x.Button).ToList();
+        if (now.SequenceEqual(_cardButtons)) return;
+        _cardButtons = now;
+        RenderBoard();
+    }
+
+    /// <summary>A card button's payload: the row's issue and what the row shows about it.</summary>
+    private static CardClick CardPayload(TaskRow t) => new(
+        WidgetHost.IssueOf(t.Key, new IssuePreview(t.Summary, t.Type, t.Status, t.InStatus, t.Priority)),
+        Math.Round(t.InStatus.TotalHours, 1),
+        t.Stale,
+        t.SubtasksTotal > 0 ? new ContextSubtasks(t.SubtasksDone, t.SubtasksTotal) : null);
+
+    /// <summary>A title-bar button's payload: the selected tab, and the issue on screen in it.</summary>
+    private TitlebarClick TitlebarPayload() => _tabs.SelectedItem switch
+    {
+        var home when ReferenceEquals(home, _home) => new("home", FocusedIssue()),
+        TabViewItem { Tag: string tag } when tag.StartsWith(WidgetTag, StringComparison.Ordinal) => new("widget", null),
+        TabViewItem { Tag: string key } when !key.Contains(':') => new("issue", WidgetHost.IssueOf(key)),
+        _ => new("other", null),
+    };
 
     public void AddInstalledWidget(string id, bool select = true) => AddWidgetTab(new WidgetPage(id, isNew: false, Pinned, Removed), select);
 
