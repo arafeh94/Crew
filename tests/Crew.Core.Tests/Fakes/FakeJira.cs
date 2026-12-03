@@ -131,6 +131,13 @@ public class FakeJira : IJiraClient
     public Task<byte[]> DownloadAttachmentAsync(string attachmentId, CancellationToken ct) =>
         Task.FromResult(Uploaded.Where((_, i) => "a" + (i + 1) == attachmentId).Select(u => u.File.Data).FirstOrDefault() ?? []);
 
+    public async Task DownloadAttachmentToAsync(string attachmentId, Stream dest, IProgress<(long Received, long? Total)>? progress, CancellationToken ct)
+    {
+        var data = await DownloadAttachmentAsync(attachmentId, ct);
+        await dest.WriteAsync(data, ct);
+        progress?.Report((data.Length, data.Length));
+    }
+
     public Dictionary<string, List<JiraComment>> IssueComments { get; } = [];
 
     public Task<IReadOnlyList<JiraComment>> CommentsAsync(string issueKey, CancellationToken ct) =>

@@ -70,6 +70,9 @@ public interface IJiraClient
     /// <summary>The bytes of an attachment.</summary>
     Task<byte[]> DownloadAttachmentAsync(string attachmentId, CancellationToken ct);
 
+    /// <summary>Streams an attachment into <paramref name="dest"/>, reporting (bytes so far, total if known) as it goes.</summary>
+    Task DownloadAttachmentToAsync(string attachmentId, Stream dest, IProgress<(long Received, long? Total)>? progress, CancellationToken ct);
+
     /// <summary>accountId null = unassign.</summary>
     Task AssignAsync(string issueKey, string? accountId, CancellationToken ct);
 

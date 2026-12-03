@@ -168,10 +168,7 @@ public sealed class WidgetView : Grid
                 var name = Path.GetFileName(op.ResultFilePath);
                 if (op.State == CoreWebView2DownloadState.Interrupted)
                     Toast(this, $"Couldn't download {name}: {op.InterruptReason}", error: true);
-                if (op.State != CoreWebView2DownloadState.Completed) return;
-                Toast(this, $"Downloaded {name} · saved in Downloads");
-                try { await Windows.System.Launcher.LaunchFileAsync(await Windows.Storage.StorageFile.GetFileFromPathAsync(op.ResultFilePath)); }
-                catch (Exception ex) { Log.Write($"widget {Id}: open {name}: {ex.Message}"); }
+                if (op.State == CoreWebView2DownloadState.Completed) await DownloadedAsync(op.ResultFilePath);
             };
         };
 
@@ -239,6 +236,15 @@ public sealed class WidgetView : Grid
     }
 
     /// <summary>Sends a reply or event to the page (ignored until the page's browser exists).</summary>
+    /// <summary>A file this widget downloaded is in Downloads: say so, and open it in its app.</summary>
+    public async Task DownloadedAsync(string path)
+    {
+        var name = Path.GetFileName(path);
+        Toast(this, $"Downloaded {name} · saved in Downloads");
+        try { await Windows.System.Launcher.LaunchFileAsync(await Windows.Storage.StorageFile.GetFileFromPathAsync(path)); }
+        catch (Exception ex) { Log.Write($"widget {Id}: open {name}: {ex.Message}"); }
+    }
+
     public void Post(string json)
     {
         if (_web.CoreWebView2 is not { } core) return;

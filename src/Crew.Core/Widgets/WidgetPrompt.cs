@@ -92,6 +92,7 @@ public static class WidgetPrompt
         | `crew.show()` | Bring the widget's own tab to the front (e.g. when one of its buttons elsewhere was clicked). |
         | `crew.comment(key, text, {files?, mentions?})` | Post a comment as the user, the way Crew does: `@handle` mentions, images shown inline, other files linked. `files`: `[{name, type, data}]`, data base64. `@handle` is the name lower-cased with only letters and digits ("Sam Astor" → `@samastor`); team members resolve on their own, add anyone else as `mentions: [{accountId, displayName}]`. Returns `{issueKey, url}`. |
         | `crew.attachment(id)` | A Jira attachment's content as a `data:` URL, for `<img src>` or download links (Jira's own file URLs need the user's login). |
+        | `crew.download(id, name)` | Saves a Jira attachment in Downloads and opens it; resolves `{path, name}`. While it runs, `downloadProgress` events `{id, received, total}` come (total null if unknown). Use it for files to download (big ones too): it shows progress, a `data:` URL doesn't. |
 
         ## Buttons
 

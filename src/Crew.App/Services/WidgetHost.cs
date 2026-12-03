@@ -198,6 +198,41 @@ public sealed class WidgetHost
         : b.Length >= 12 && b[8] == 0x57 && b[9] == 0x45 && b[10] == 0x42 && b[11] == 0x50 ? "image/webp"
         : null;
 
+    /// <summary>
+    /// crew.download: streams a Jira attachment into Downloads (a free name, like a browser), sending the page
+    /// downloadProgress events {id, received, total} at most ~8 times a second, then opens it. A failed download
+    /// leaves no half file behind.
+    /// </summary>
+    private static async Task<object> DownloadAsync(WidgetView view, string id, string name)
+    {
+        if (id.Length == 0) throw new ArgumentException("no attachment id");
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+        Directory.CreateDirectory(folder);
+        var path = DownloadName.Free(folder, name.Length > 0 ? name : "attachment-" + id);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var sent = -1.0;
+        // Progress<T> reports on the UI thread (the bridge call came from it), where the page can be posted to.
+        var progress = new Progress<(long Received, long? Total)>(p =>
+        {
+            var done = p.Total is { } t && p.Received >= t;
+            if (!done && clock.Elapsed.TotalMilliseconds - sent < 120) return;
+            sent = clock.Elapsed.TotalMilliseconds;
+            view.Post(Bridge.Event("downloadProgress", new { id, received = p.Received, total = p.Total }));
+        });
+        try
+        {
+            await using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+                await AppHost.Instance.Jira.DownloadAttachmentToAsync(id, file, progress, CancellationToken.None);
+        }
+        catch
+        {
+            try { File.Delete(path); } catch { }
+            throw;
+        }
+        _ = view.DownloadedAsync(path);
+        return new { path, name = Path.GetFileName(path) };
+    }
+
     /// <summary>Answers one call from a widget page.</summary>
     public async Task<string> DispatchAsync(WidgetView view, string message)
     {
@@ -299,6 +334,8 @@ public sealed class WidgetHost
                 case "attachment":
                     var bytes = await AppHost.Instance.Jira.DownloadAttachmentAsync(Arg(0), CancellationToken.None);
                     return Bridge.Reply(call.Id, WidgetComment.DataUrl(bytes, a.GetArrayLength() > 1 && a[1].ValueKind == JsonValueKind.String ? a[1].GetString() : Sniff(bytes)));
+                case "download":
+                    return Bridge.Reply(call.Id, await DownloadAsync(view, Arg(0), Arg(1)));
                 case "buttons":
                     view.SetButtons(WidgetButtons.Read(a.GetArrayLength() > 0 ? a[0] : default));
                     return Bridge.Reply(call.Id, null);

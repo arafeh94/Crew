@@ -202,6 +202,27 @@ public partial class JiraClient : IJiraClient
         return await resp.Content.ReadAsByteArrayAsync(ct);
     }
 
+    public async Task DownloadAttachmentToAsync(string attachmentId, Stream dest, IProgress<(long Received, long? Total)>? progress, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, $"{_baseUrl}/rest/api/3/attachment/content/{Uri.EscapeDataString(attachmentId)}");
+        req.Headers.Authorization = _auth;
+        // Headers only: the body is read as it arrives (and isn't bound by the client's timeout, so big files finish).
+        using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+        if (!resp.IsSuccessStatusCode) throw new JiraException((int)resp.StatusCode, $"Couldn't download the attachment ({(int)resp.StatusCode})");
+        var total = resp.Content.Headers.ContentLength;
+        await using var src = await resp.Content.ReadAsStreamAsync(ct);
+        var buffer = new byte[81920];
+        long received = 0;
+        int n;
+        progress?.Report((0, total));
+        while ((n = await src.ReadAsync(buffer, ct)) > 0)
+        {
+            await dest.WriteAsync(buffer.AsMemory(0, n), ct);
+            received += n;
+            progress?.Report((received, total));
+        }
+    }
+
     private static JiraAttachment? ParseAttachment(JsonElement a) =>
         Str(a, "id") is { } id
             ? new JiraAttachment(id, Str(a, "filename") ?? id, Str(a, "mimeType"),
