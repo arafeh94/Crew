@@ -206,6 +206,49 @@ public sealed class WidgetStoreTests : IDisposable
     }
 
     [Fact]
+    public void Reinstall_replaces_the_files_and_keeps_data_and_folders()
+    {
+        var gallery = Path.Combine(_root, "_gallery", "music");
+        Directory.CreateDirectory(gallery);
+        File.WriteAllText(Path.Combine(gallery, "index.html"), "v1");
+        File.WriteAllText(Path.Combine(gallery, "old.js"), "old");
+        File.WriteAllText(Path.Combine(gallery, "meta.json"), """{"name":"Music","icon":"x"}""");
+        var item = new GalleryItem("music", "Music", "x", "", gallery);
+
+        Assert.Null(_store.Installed(item));
+        var info = _store.Install(gallery);
+        Assert.Equal("music", info.Gallery);
+        Assert.Equal(info.Id, _store.Installed(item)?.Id);
+        _store.AddFolder(info.Id, _root);
+        _store.DataSet(info.Id, "k", JsonDocument.Parse("1").RootElement);
+
+        File.WriteAllText(Path.Combine(gallery, "index.html"), "v2");
+        File.Delete(Path.Combine(gallery, "old.js"));
+        var again = _store.Reinstall(info.Id, gallery);
+
+        Assert.Equal(info.Id, again.Id);
+        Assert.Equal("v2", Read(info.Id));
+        Assert.False(File.Exists(Path.Combine(_store.CurrentDir(info.Id), "old.js")));
+        Assert.Equal(again.Round, again.SavedVersion);
+        Assert.Single(again.Folders!);
+        Assert.Equal(1, _store.DataGet(info.Id, "k")?.GetInt32());
+        // What Crew loads at start is the reinstalled copy.
+        _store.LoadSaved();
+        Assert.Equal("v2", Read(info.Id));
+    }
+
+    [Fact]
+    public void Installed_matches_older_installs_by_name()
+    {
+        var info = _store.Create();
+        _store.Put(info with { Name = "Jira Chat" });
+        _store.Snapshot(info.Id);
+        _store.Save(info.Id);
+        Assert.Equal(info.Id, _store.Installed(new GalleryItem("jira-chat", "Jira Chat", "", "", "x"))?.Id);
+        Assert.Null(_store.Installed(new GalleryItem("music", "Music", "", "", "x")));
+    }
+
+    [Fact]
     public void Delete_removes_the_folder()
     {
         var id = _store.Create().Id;

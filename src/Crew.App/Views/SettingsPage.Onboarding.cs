@@ -343,7 +343,7 @@ public sealed partial class SettingsPage
             () => Fields(
                 Labelled("Widget builder (the agent that builds widgets from the + tab)", Free((FrameworkElement)_widgetBuilder.Root)),
                 new TextBlock { Text = "Ready-made widgets", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold },
-                GalleryCards(onboarding: true)),
+                GalleryCards.Build(onboarding: true)),
             () => Task.FromResult<string?>(null),
             Optional: true);
     }

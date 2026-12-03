@@ -1,0 +1,96 @@
+using Crew.App.Services;
+using Crew.Core.Widgets;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using static Crew.App.Views.WindowHelpers;
+
+namespace Crew.App.Views;
+
+/// <summary>
+/// The ready-made widgets shipped in WidgetGallery\, as cards in a grid, each with Install, or Reinstall when it is
+/// already installed (fresh files from this build; its saved data and folders stay). Settings → Widgets, setup and
+/// the empty widget builder all show this one component.
+/// </summary>
+internal static class GalleryCards
+{
+    /// <param name="onboarding">Setup: install in place (stay on the step) and mark the card installed.</param>
+    /// <param name="installed">Called with the widget's id after an install or reinstall.</param>
+    public static UIElement Build(bool onboarding = false, Action<string>? installed = null)
+    {
+        var items = Gallery.List(Path.Combine(AppContext.BaseDirectory, "WidgetGallery"));
+        if (items.Count == 0) return Text("No ready-made widgets in this build.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+        return new ItemsRepeater
+        {
+            Layout = new UniformGridLayout
+            {
+                MinItemWidth = 230,
+                MinItemHeight = 132,
+                MinRowSpacing = 10,
+                MinColumnSpacing = 10,
+                ItemsStretch = UniformGridLayoutItemsStretch.Fill,
+            },
+            ItemsSource = items.Cast<object>().ToList(),
+            ItemTemplate = new RowFactory(o => Card((GalleryItem)o, onboarding, installed)),
+        };
+    }
+
+    private static UIElement Card(GalleryItem item, bool onboarding, Action<string>? installed)
+    {
+        var store = WidgetHost.Instance.Store;
+        var already = store.Installed(item) is not null;
+        var button = already ? CrewButton("", "Reinstall") : CrewButton("", "Install", primary: true);
+        button.HorizontalAlignment = HorizontalAlignment.Right;
+        button.VerticalAlignment = VerticalAlignment.Bottom;
+        button.Click += (_, _) =>
+        {
+            string id;
+            if (store.Installed(item) is { } existing)
+            {
+                id = store.Reinstall(existing.Id, item.Dir).Id;
+                App.ReloadWidget(id, select: !onboarding);
+            }
+            else
+            {
+                id = store.Install(item.Dir).Id;
+                App.ShowInstalledWidget(id, select: !onboarding);
+            }
+            installed?.Invoke(id);
+            if (!onboarding) { Relabel(button, "Reinstall"); return; }
+            Relabel(button, "Installed");
+            button.IsEnabled = false;
+        };
+
+        var title = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 10,
+            Children =
+            {
+                new FontIcon { Glyph = item.Icon, FontSize = 20, VerticalAlignment = VerticalAlignment.Center, Foreground = Theme.B(Theme.Current.Accent) },
+                Text(item.Name, "BodyStrongTextBlockStyle"),
+            },
+        };
+        var description = Text(item.Description, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+        description.TextWrapping = TextWrapping.Wrap;
+        description.TextTrimming = TextTrimming.CharacterEllipsis;
+        description.MaxLines = 2;
+
+        var grid = new Grid { RowSpacing = 6 };
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(description, 1);
+        Grid.SetRow(button, 2);
+        grid.Children.Add(title);
+        grid.Children.Add(description);
+        grid.Children.Add(button);
+        var card = WindowHelpers.Card(grid);
+        card.Padding = new Thickness(14);
+        return card;
+    }
+
+    private static void Relabel(Button b, string label)
+    {
+        if (b.Content is StackPanel { Children: [_, TextBlock text] }) text.Text = label.ToUpperInvariant();
+    }
+}

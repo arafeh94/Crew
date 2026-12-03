@@ -280,7 +280,7 @@
   // ---------- state ----------
   let state = { volume: 0.8, shuffle: false, repeat: "group", pauseOnClockOut: true, pauseOnBreak: false, last: null, selected: null, open: [] };
   let folders = [], lib = { roots: [], groups: new Map(), tracks: new Map() };
-  let scanning = true, scannedAt = 0;
+  let scanning = true, scannedAt = 0, scanSig = "";
   let selected = null;            // group id shown in the library (null: all folders, on narrow screens)
   let view = "lib";
   let queue = [], at = -1, playGroupId = null;
@@ -309,6 +309,10 @@
       try { files[f.id] = await crew.listFiles(f.id, { extensions: L.EXT }); }
       catch (e) { files[f.id] = []; toast(`${f.name}: ${e.message}`); }
     }));
+    // What the folders hold, to tell whether a rescan found anything new.
+    const sig = JSON.stringify(folders.map(f => [f.id, f.path, (files[f.id] || []).map(x => [x.path, x.size])]));
+    const changed = sig !== scanSig;
+    scanSig = sig;
     lib = L.buildTree(folders, id => files[id]);
     for (const t of lib.tracks.values()) applyMeta(t);
     for (const id of Object.keys(meta)) if (!lib.tracks.has(id)) delete meta[id];
@@ -328,13 +332,16 @@
         at = queue.findIndex(t => t.id === current.id);
       }
     }
+    return changed;
   }
 
-  async function rescan() {
+  // quiet: a background check (coming back to the tab) redraws only if the folders changed.
+  async function rescan(quiet = false) {
     $("refresh").disabled = true;
-    try { await scan(); } catch (e) { toast(e.message); }
+    let changed = true;
+    try { changed = await scan(); } catch (e) { toast(e.message); }
     $("refresh").disabled = false;
-    renderAll();
+    if (!quiet || changed) renderAll();
   }
 
   function applyMeta(t) {
@@ -662,6 +669,14 @@
     windowRows($("panelRows"), $("panelList"), g, g.tracks);
   }
 
+  // Play/Pause on the Music tab itself, so it works from any Crew tab. Sent only when it changes.
+  let tabShown;
+  function tabButton(kind) {
+    if (!crew || !crew.tabButtons || kind === tabShown) return;
+    tabShown = kind;
+    crew.tabButtons(kind ? [{ id: "toggle", icon: kind === "play" ? G.play : G.pause, label: kind === "play" ? "Play" : "Pause" }] : []).catch(() => {});
+  }
+
   function renderControls() {
     $("app").classList.toggle("paused", audio.paused);
     const none = !current() && !lib.roots.length;
@@ -672,6 +687,7 @@
       b.disabled = none;
     });
     all('[data-act="prev"],[data-act="next"]').forEach(b => b.disabled = !current());
+    tabButton(none ? null : audio.paused ? "play" : "pause");
     all('[data-act="shuffle"]').forEach(b => { b.classList.toggle("on", state.shuffle); b.setAttribute("aria-pressed", state.shuffle); });
     all('[data-act="repeat"]').forEach(b => {
       b.classList.toggle("on", state.repeat !== "off");
@@ -765,7 +781,8 @@
   });
 
   // Re-scan when the Music tab comes back into view (files may have been added meanwhile).
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && !scanning && Date.now() - scannedAt > 10000) rescan(); });
+  // Coming back to the tab checks the folders at most once a minute, and redraws only when something changed.
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && !scanning && Date.now() - scannedAt > 60000) rescan(true); });
 
   // ---------- start ----------
   async function start() {
@@ -779,6 +796,7 @@
       crew.on("clockOut", () => onPresence("clockOut"));
       crew.on("break", () => onPresence("break"));
       crew.on("clockIn", () => onPresence("clockIn"));
+      crew.on("tabButton", b => { if (b?.id === "toggle") toggle(); });
       try { await scan(); } catch (e) { scanning = false; toast(e.message); }
       const last = state.last;
       const t = last && lib.tracks.get(last.trackId), g = last && lib.groups.get(last.groupId);

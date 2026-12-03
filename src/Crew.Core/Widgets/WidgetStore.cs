@@ -7,8 +7,9 @@ namespace Crew.Core.Widgets;
 public record WidgetFolder(string Id, string Name, string Path);
 
 /// <summary>widget.json. Round: the latest round copy (versions\NNNN); SavedVersion null = never saved.</summary>
+/// <param name="Gallery">The ready-made widget (its gallery folder name) it was installed from, if any.</param>
 public record WidgetInfo(string Id, string Name, string Icon, DateTimeOffset Created, int? SavedVersion, int Round, string? TaskId,
-    IReadOnlyList<WidgetFolder>? Folders = null, int NextFolder = 1);
+    IReadOnlyList<WidgetFolder>? Folders = null, int NextFolder = 1, string? Gallery = null);
 
 /// <summary>
 /// One folder per widget: current\ (what the tab shows), versions\NNNN\ (a copy after each good agent round) and
@@ -94,10 +95,53 @@ public sealed class WidgetStore(string root)
         var info = Create();
         CopyDir(galleryDir, CurrentDir(info.Id));
         var (name, icon, _) = Meta.Read(Path.Combine(galleryDir, "meta.json"));
-        Put(info with { Name = name ?? info.Name, Icon = icon ?? info.Icon });
+        Put(info with { Name = name ?? info.Name, Icon = icon ?? info.Icon, Gallery = Slug(galleryDir) });
         Snapshot(info.Id);
         Save(info.Id);
         return Get(info.Id);
+    }
+
+    private static string Slug(string galleryDir) => Path.GetFileName(Path.TrimEndingDirectorySeparator(galleryDir));
+
+    /// <summary>
+    /// The saved widget installed from this gallery folder, or null. Widgets installed before Crew noted the source
+    /// match by name.
+    /// </summary>
+    public WidgetInfo? Installed(GalleryItem item)
+    {
+        if (!Directory.Exists(root)) return null;
+        WidgetInfo? byName = null;
+        foreach (var dir in Directory.GetDirectories(root))
+        {
+            var id = Path.GetFileName(dir);
+            WidgetInfo info;
+            try
+            {
+                if (!File.Exists(InfoPath(id))) continue;
+                info = Get(id);
+            }
+            catch (JsonException) { continue; }
+            if (info.SavedVersion is null) continue;
+            if (info.Gallery == item.Slug) return info;
+            if (info.Gallery is null && string.Equals(info.Name, item.Name, StringComparison.OrdinalIgnoreCase)) byName ??= info;
+        }
+        return byName;
+    }
+
+    /// <summary>
+    /// Replaces an installed widget's files with the gallery's current copy, saved as a new round. Its id, saved data
+    /// (crew.storage) and folders stay.
+    /// </summary>
+    public WidgetInfo Reinstall(string id, string galleryDir)
+    {
+        ClearDir(CurrentDir(id));
+        CopyDir(galleryDir, CurrentDir(id));
+        var info = Get(id);
+        var (name, icon, _) = Meta.Read(Path.Combine(galleryDir, "meta.json"));
+        Put(info with { Name = name ?? info.Name, Icon = icon ?? info.Icon, Gallery = Slug(galleryDir) });
+        Snapshot(id);
+        Save(id);
+        return Get(id);
     }
 
     public WidgetFolder AddFolder(string id, string path)

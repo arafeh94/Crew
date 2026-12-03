@@ -42,12 +42,49 @@ public sealed class WidgetView : Grid
 
     private bool IsOwn(string host) => host == Host || (host.StartsWith(Id + "-", StringComparison.Ordinal) && host.EndsWith(".widget.crew", StringComparison.Ordinal));
 
+    // Folders picked after the page loaded. WebView2 applies a folder mapping only from the page's next load, so
+    // until then Crew answers their requests itself (FolderServe); otherwise the first play after a pick fails.
+    private readonly HashSet<string> _liveFolders = [];
+    private bool _navigated;
+
     /// <summary>Serves every folder the widget was given (at load and after a pick).</summary>
     public void MapFolders()
     {
         if (_web.CoreWebView2 is not { } core) return;
         foreach (var f in WidgetHost.Instance.Store.Get(Id).Folders ?? [])
+        {
             core.SetVirtualHostNameToFolderMapping(FolderHost(f.Id), f.Path, CoreWebView2HostResourceAccessKind.Allow);
+            if (_navigated && _liveFolders.Add(f.Id))
+                core.AddWebResourceRequestedFilter($"https://{FolderHost(f.Id)}/*", CoreWebView2WebResourceContext.All);
+        }
+    }
+
+    private string? LiveFolderPath(string host) =>
+        (WidgetHost.Instance.Store.Get(Id).Folders ?? []).FirstOrDefault(f => _liveFolders.Contains(f.Id) && FolderHost(f.Id) == host)?.Path;
+
+    /// <summary>One file from a live folder: whole, or the asked byte range (at most FolderServe.Chunk), so media can seek.</summary>
+    private static async Task<CoreWebView2WebResourceResponse> ServeFileAsync(CoreWebView2Environment env, string root, Uri uri, string? range)
+    {
+        var file = FolderServe.Resolve(root, uri.AbsolutePath);
+        if (file is null) return env.CreateWebResourceResponse(null, 404, "Not Found", "");
+        var type = FolderServe.ContentType(file);
+        var length = new FileInfo(file).Length;
+        var r = FolderServe.Range(range, length, out var unsatisfiable);
+        if (unsatisfiable) return env.CreateWebResourceResponse(null, 416, "Range Not Satisfiable", $"Content-Range: bytes */{length}");
+        if (r is not { } span)
+        {
+            var whole = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 16, useAsync: true);
+            return env.CreateWebResourceResponse(whole.AsRandomAccessStream(), 200, "OK",
+                $"Content-Type: {type}\r\nContent-Length: {length}\r\nAccept-Ranges: bytes\r\nCache-Control: no-cache");
+        }
+        var bytes = new byte[span.End - span.Start + 1];
+        await using (var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 16, useAsync: true))
+        {
+            fs.Seek(span.Start, SeekOrigin.Begin);
+            await fs.ReadExactlyAsync(bytes);
+        }
+        return env.CreateWebResourceResponse(new MemoryStream(bytes).AsRandomAccessStream(), 206, "Partial Content",
+            $"Content-Type: {type}\r\nContent-Length: {bytes.Length}\r\nContent-Range: bytes {span.Start}-{span.End}/{length}\r\nAccept-Ranges: bytes\r\nCache-Control: no-cache");
     }
 
     public void UnmapFolder(string folderId)
@@ -56,6 +93,19 @@ public sealed class WidgetView : Grid
         catch (ArgumentException) { }
     }
     public event Action? Ready;
+
+    /// <summary>The buttons the page put on its tab (crew.tabButtons); empty again after a reload.</summary>
+    public IReadOnlyList<TabButton> TabButtons { get; private set; } = [];
+    public event Action? TabButtonsChanged;
+
+    public void SetTabButtons(IReadOnlyList<TabButton> buttons)
+    {
+        TabButtons = buttons;
+        TabButtonsChanged?.Invoke();
+    }
+
+    /// <summary>One of the page's tab buttons was clicked.</summary>
+    public void ClickTabButton(string id) => Post(Bridge.Event("tabButton", new { id }));
 
     public WidgetView(string id)
     {
@@ -136,7 +186,17 @@ public sealed class WidgetView : Grid
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.Document, CoreWebView2WebResourceRequestSourceKinds.Document);
         core.WebResourceRequested += async (_, e) =>
         {
-            if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || IsOwn(uri.Host)) return;
+            if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")) return;
+            if (IsOwn(uri.Host))
+            {
+                if (uri.Host == Host || LiveFolderPath(uri.Host) is not { } root) return;
+                var range = e.Request.Headers.Contains("Range") ? e.Request.Headers.GetHeader("Range") : null;
+                var wait = e.GetDeferral();
+                try { e.Response = await ServeFileAsync(env, root, uri, range); }
+                catch (Exception ex) { Log.Write($"widget {Id}: file {uri.AbsolutePath}: {ex.Message}"); }
+                finally { wait.Complete(); }
+                return;
+            }
             var deferral = e.GetDeferral();
             try { e.Response = await FrameAsync(env, core, e.Request, uri); }
             catch (Exception ex) { Log.Write($"widget {Id}: frame {uri.Host}: {ex.Message}"); }
@@ -145,6 +205,7 @@ public sealed class WidgetView : Grid
 
         WidgetHost.Instance.Register(this);
         core.Navigate($"https://{Host}/index.html");
+        _navigated = true;
     }
 
     /// <summary>Sends a reply or event to the page (ignored until the page's browser exists).</summary>
@@ -158,6 +219,7 @@ public sealed class WidgetView : Grid
     public void Reload()
     {
         _stopped.Visibility = Visibility.Collapsed;
+        SetTabButtons([]);
         _web.CoreWebView2?.Navigate($"https://{Host}/index.html?r={Environment.TickCount64}");
     }
 

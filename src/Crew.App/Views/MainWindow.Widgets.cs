@@ -36,6 +36,14 @@ public sealed partial class MainWindow
 
     public void AddInstalledWidget(string id, bool select = true) => AddWidgetTab(new WidgetPage(id, isNew: false, Pinned, Removed), select);
 
+    public void ReloadWidget(string id, bool select = true)
+    {
+        var (item, page) = _widgetPages.FirstOrDefault(e => e.Value.Id == id);
+        if (page is null) { AddInstalledWidget(id, select); return; }
+        page.Reinstalled();
+        if (select) _tabs.SelectedItem = item;
+    }
+
     private void NewWidget()
     {
         var info = WidgetHost.Instance.Store.Create();

@@ -179,7 +179,54 @@ public sealed partial class MainWindow : Window
             _issuePages.Remove(stale);
         }
         foreach (var (item, page) in _tabPages)
-            page.Visibility = ReferenceEquals(item, _tabs.SelectedItem) ? Visibility.Visible : Visibility.Collapsed;
+        {
+            var shown = ReferenceEquals(item, _tabs.SelectedItem);
+            if (ReferenceEquals(item, _home)) KeepLaidOut(page, shown);
+            else page.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+        }
+        TimeTabSwitch();
+    }
+
+    /// <summary>
+    /// The Crew page is rebuilt on every poll. Collapsed, it skipped layout, so coming back to it after a poll laid out
+    /// the whole board and feed at once (the slow return). Hidden instead by drawing nothing and taking no input, it
+    /// keeps its layout up to date in the background, so showing it again is only a redraw.
+    /// </summary>
+    private void KeepLaidOut(UIElement page, bool shown)
+    {
+        if (!_homeGuarded)
+        {
+            _homeGuarded = true;
+            // Keyboard focus (Tab, arrows) never lands on it while it's hidden.
+            page.GettingFocus += (_, e) => { if (!ReferenceEquals(_tabs.SelectedItem, _home)) e.TryCancel(); };
+        }
+        page.Visibility = Visibility.Visible;
+        page.Opacity = shown ? 1 : 0;
+        page.IsHitTestVisible = shown;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(page,
+            shown ? Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Content : Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+        if (shown) Canvas.SetZIndex(page, 1); else Canvas.SetZIndex(page, -1);
+    }
+
+    private bool _homeGuarded;
+    private object? _timedTab;
+
+    /// <summary>Logs how long each tab takes from being picked to its first frame on screen (crew.log), to find slow ones.</summary>
+    private void TimeTabSwitch()
+    {
+        if (_tabs.SelectedItem is not TabViewItem item || ReferenceEquals(item, _timedTab)) return;
+        _timedTab = item;
+        var name = ReferenceEquals(item, _home) ? "Crew" : item.Tag as string ?? "tab";
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var frames = 0;
+        void Tick(object? _, object __)
+        {
+            // Rendering comes before each frame: the second one means the first frame with the new tab was drawn.
+            if (++frames < 2) return;
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= Tick;
+            Log.Write($"tab {name}: shown in {watch.ElapsedMilliseconds} ms");
+        }
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += Tick;
     }
 
     private readonly Button _widgetButton = CaptionButton(EnterCompactIcon, "Widget mode (keep on top)");
@@ -1526,43 +1573,50 @@ public sealed partial class MainWindow : Window
         }
         var cols = _host.Settings.EffectiveFeedColumns().Where(c => c.Visible).ToList();
         _feed.Children.Add(HeaderRow(cols));
-        foreach (var e in events)
+        // Up to FeedLimit (500) rows: built only as they scroll into view, so showing the Crew tab again
+        // lays out a screenful instead of thousands of cells.
+        _feed.Children.Add(new ItemsRepeater
         {
-            if (e.Kind == EventKind.Notice)
+            ItemsSource = events.Cast<object>().ToList(),
+            ItemTemplate = new RowFactory(o => FeedItem((CrewEvent)o, cols, now)),
+        });
+    }
+
+    private UIElement FeedItem(CrewEvent e, List<FeedColumn> cols, DateTimeOffset now)
+    {
+        if (e.Kind == EventKind.Notice)
+        {
+            var notice = FeedRow(cols);
+            var first = 0;
+            if (cols[0].Id == "When")
             {
-                var notice = FeedRow(cols);
-                var first = 0;
-                if (cols[0].Id == "When")
-                {
-                    notice.Children.Add(Cell(BoardView.Ago(e.At, now), "TextFillColorTertiaryBrush"));
-                    first = 1;
-                }
-                var text = Cell(e.Summary, "TextFillColorSecondaryBrush");
-                Grid.SetColumn(text, first);
-                Grid.SetColumnSpan(text, cols.Count + 1 - first);
-                notice.Children.Add(text);
-                _feed.Children.Add(notice);
-                continue;
+                notice.Children.Add(Cell(BoardView.Ago(e.At, now), "TextFillColorTertiaryBrush"));
+                first = 1;
             }
-            var row = FeedRow(cols);
-            for (var i = 0; i < cols.Count; i++)
-            {
-                var cell = EventCell(cols[i].Id, e, now);
-                Grid.SetColumn(cell, i);
-                row.Children.Add(cell);
-            }
-            var key = e.IssueKey;
-            var link = new HyperlinkButton
-            {
-                Padding = new Thickness(0),
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Foreground = Brush("TextFillColorPrimaryBrush"),
-                Content = row,
-            };
-            link.Click += (_, _) => OpenIssueTab(key);
-            _feed.Children.Add(link);
+            var text = Cell(e.Summary, "TextFillColorSecondaryBrush");
+            Grid.SetColumn(text, first);
+            Grid.SetColumnSpan(text, cols.Count + 1 - first);
+            notice.Children.Add(text);
+            return notice;
         }
+        var row = FeedRow(cols);
+        for (var i = 0; i < cols.Count; i++)
+        {
+            var cell = EventCell(cols[i].Id, e, now);
+            Grid.SetColumn(cell, i);
+            row.Children.Add(cell);
+        }
+        var key = e.IssueKey;
+        var link = new HyperlinkButton
+        {
+            Padding = new Thickness(0),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Foreground = Brush("TextFillColorPrimaryBrush"),
+            Content = row,
+        };
+        link.Click += (_, _) => OpenIssueTab(key);
+        return link;
     }
 
     private static readonly Dictionary<string, string> ColumnTitles = new()

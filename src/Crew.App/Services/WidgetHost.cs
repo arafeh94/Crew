@@ -268,6 +268,9 @@ public sealed class WidgetHost
                 case "attachment":
                     var bytes = await AppHost.Instance.Jira.DownloadAttachmentAsync(Arg(0), CancellationToken.None);
                     return Bridge.Reply(call.Id, WidgetComment.DataUrl(bytes, a.GetArrayLength() > 1 && a[1].ValueKind == JsonValueKind.String ? a[1].GetString() : Sniff(bytes)));
+                case "tabButtons":
+                    view.SetTabButtons(TabButtons.Read(a.GetArrayLength() > 0 ? a[0] : default));
+                    return Bridge.Reply(call.Id, null);
                 default:
                     return Bridge.Error(call.Id, $"unknown method {call.Method}");
             }

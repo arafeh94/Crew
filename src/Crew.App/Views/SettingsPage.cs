@@ -164,7 +164,7 @@ public sealed partial class SettingsPage
             Labelled("Widget builder (the agent that builds widgets from the + tab)", _widgetBuilder.Root),
             Text("Gallery", "BodyStrongTextBlockStyle"),
             Text("Ready-made widgets. Install adds one as a pinned tab; then it's yours: change it by asking, or remove it with its trash button.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
-            GalleryCards()));
+            GalleryCards.Build()));
         panel.Children.Add(secProjects = Section("Projects",
             Text("Where your project code is. \"Open with Claude\" on an issue starts Claude Code in one of these folders, ready to plan the task (it asks which when there are several). Folders that are git repos are also read for branches and commits that name an issue key (e.g. INSTRUCT-24) and whether they are merged into the base branches below, so the AI knows what really shipped. \"Create git branch\" on an issue makes a branch from one of the base branches below and pushes it; Crew never switches branches or changes your files.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             _projectPaths, Row(addProject, checkGit, _gitResult),
@@ -558,42 +558,6 @@ public sealed partial class SettingsPage
     /// <summary>A small header over a picker (pickers have none of their own).</summary>
     private static StackPanel Labelled(string header, UIElement picker) =>
         new() { Spacing = 6, Children = { new TextBlock { Text = header }, picker } };
-
-    /// <summary>One card per ready-made widget shipped in WidgetGallery\, each with Install.</summary>
-    /// <param name="onboarding">Setup: install in place (stay on the step) and mark the card installed.</param>
-    private static UIElement GalleryCards(bool onboarding = false)
-    {
-        var list = new StackPanel { Spacing = 8 };
-        var items = Crew.Core.Widgets.Gallery.List(Path.Combine(AppContext.BaseDirectory, "WidgetGallery"));
-        if (items.Count == 0) list.Children.Add(Text("No ready-made widgets in this build.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"));
-        foreach (var item in items)
-        {
-            var install = CrewButton("", "Install", primary: true);
-            install.VerticalAlignment = VerticalAlignment.Center;
-            install.Click += (_, _) =>
-            {
-                var info = WidgetHost.Instance.Store.Install(item.Dir);
-                App.ShowInstalledWidget(info.Id, select: !onboarding);
-                if (!onboarding) return;
-                SetLabel(install, "Installed");
-                install.IsEnabled = false;
-            };
-            var row = new Grid { ColumnSpacing = 12 };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var icon = new FontIcon { Glyph = item.Icon, FontSize = 22, VerticalAlignment = VerticalAlignment.Center, Foreground = Theme.B(Theme.Current.Accent) };
-            var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { Text(item.Name, "BodyStrongTextBlockStyle") } };
-            if (item.Description.Length > 0) words.Children.Add(Text(item.Description, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"));
-            Grid.SetColumn(words, 1);
-            Grid.SetColumn(install, 2);
-            row.Children.Add(icon);
-            row.Children.Add(words);
-            row.Children.Add(install);
-            list.Children.Add(Card(row));
-        }
-        return list;
-    }
 
     /// <summary>The ordered model list with health, move up/down, remove and re-enable.</summary>
     private void RenderChain()

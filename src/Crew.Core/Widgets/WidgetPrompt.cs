@@ -73,6 +73,7 @@ public static class WidgetPrompt
         | `polled` | `{at}` | Crew finished checking Jira |
         | `themeChanged` | `theme` | the user switched theme (the CSS variables update too) |
         | `shown`, `hidden` | none | the widget's tab was selected or left |
+        | `tabButton` | `{id}` | the user clicked one of the widget's tab buttons (see `crew.tabButtons`) |
         | `window` | `window` | resized, minimized, maximized, restored, or compact mode on or off |
 
         The page also gets the browser's normal `resize` event.
@@ -90,6 +91,7 @@ public static class WidgetPrompt
         | `crew.ready()` | The widget has drawn: hide Crew's loading animation. |
         | `crew.comment(key, text, {files?, mentions?})` | Post a comment as the user, the way Crew does: `@handle` mentions, images shown inline, other files linked. `files`: `[{name, type, data}]`, data base64. `@handle` is the name lower-cased with only letters and digits ("Sam Astor" → `@samastor`); team members resolve on their own, add anyone else as `mentions: [{accountId, displayName}]`. Returns `{issueKey, url}`. |
         | `crew.attachment(id)` | A Jira attachment's content as a `data:` URL, for `<img src>` or download links (Jira's own file URLs need the user's login). |
+        | `crew.tabButtons([{id, icon, label}])` | Put up to 3 small buttons on the widget's own tab, before Crew's Refresh, Edit and Uninstall: `icon` is one Segoe Fluent Icons glyph (e.g. `"\uE768"` play, `"\uE769"` pause), `label` its name for screen readers. Clicks arrive as the `tabButton` event with the button's `id`, even while another tab is open. Call it again to change them (e.g. play ↔ pause); `[]` removes them. They reset when the page reloads. |
 
         ## Theme
 

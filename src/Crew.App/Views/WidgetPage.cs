@@ -30,7 +30,8 @@ public sealed class WidgetPage
     private readonly Grid _overlay;
     private readonly BuildingAnimation _overlayAnimation = new();
 
-    private readonly Grid _editBar = new() { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(12) };
+    // While editing: the widget faded behind, the edit input at the bottom centre.
+    private readonly Grid _editBar = new() { Background = Theme.B(Theme.Current.Page, 0xB8) };
     private readonly TextBox _editInput = Input("Ask for a change");
     private readonly TextBlock _editError = ErrorText();
     private readonly Button _undo = CrewButton("", "Undo");
@@ -39,13 +40,14 @@ public sealed class WidgetPage
     private readonly Button _uninstall = IconButton("", "Uninstall");
     private readonly Button _refresh = IconButton("", "Refresh");
     private readonly StackPanel _actions;
+    private readonly StackPanel _widgetButtons = new() { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
 
     private Mode _mode;
     private Mode _before;
     private bool _loaded;
 
     public UIElement Root => _root;
-    /// <summary>Refresh, Edit/Save and Uninstall, for the tab header.</summary>
+    /// <summary>The widget's own buttons (crew.tabButtons), then Refresh, Edit/Save and Uninstall, for the tab header.</summary>
     public UIElement Actions => _actions;
     public string Id { get; }
     public string Name { get; private set; }
@@ -72,6 +74,10 @@ public sealed class WidgetPage
         };
         _builderInput.Width = 520;
         _builderInput.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) { e.Handled = true; _ = SendAsync(_builderInput); } };
+        // The builder: describe a widget in the middle, or start from a ready-made one at the bottom.
+        // Installing one from this still-empty tab closes it, since the widget opens in its own tab.
+        _builder.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        _builder.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _builder.Children.Add(new StackPanel
         {
             Spacing = 14,
@@ -79,6 +85,20 @@ public sealed class WidgetPage
             VerticalAlignment = VerticalAlignment.Center,
             Children = { _builderAnimation, Spaced(_builderInput, 28), hint, _builderError },
         });
+        var gallery = new StackPanel
+        {
+            Spacing = 10,
+            MaxWidth = 980,
+            Margin = new Thickness(24, 0, 24, 24),
+            Children =
+            {
+                Text("Or start from a ready-made widget", "BodyStrongTextBlockStyle"),
+                GalleryCards.Build(installed: id => { if (id != Id && _mode == Mode.Builder && !Saved) _ = CancelAsync(); }),
+            },
+        };
+        var galleryScroll = new ScrollViewer { Content = gallery, MaxHeight = 360, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        Grid.SetRow(galleryScroll, 1);
+        _builder.Children.Add(galleryScroll);
 
         _overlay = new Grid { Background = Theme.B(Theme.Current.Page, 0xEE), Children = { _overlayAnimation } };
 
@@ -96,7 +116,9 @@ public sealed class WidgetPage
             CornerRadius = new CornerRadius(10),
             Padding = new Thickness(8),
             MaxWidth = 760,
-            HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = new Thickness(12, 12, 12, 24),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Bottom,
             Child = new StackPanel
             {
                 Spacing = 6,
@@ -108,7 +130,8 @@ public sealed class WidgetPage
             },
         };
         foreach (var b in new[] { _refresh, _editOrSave, _uninstall }) { b.Width = b.Height = 22; if (b.Content is FontIcon f) f.FontSize = 10; b.VerticalAlignment = VerticalAlignment.Center; }
-        _actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { _refresh, _editOrSave, _uninstall } };
+        _actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { _widgetButtons, _refresh, _editOrSave, _uninstall } };
+        _view.TabButtonsChanged += ShowTabButtons;
         _editBar.Children.Add(editPanel);
 
         _root.Children.Add(_view);
@@ -121,6 +144,21 @@ public sealed class WidgetPage
         {
             Show(Mode.Loading);
             _ = LoadAsync();
+        }
+    }
+
+    /// <summary>Redraws the widget's own tab buttons; a click goes back to the page as the tabButton event.</summary>
+    private void ShowTabButtons()
+    {
+        _widgetButtons.Children.Clear();
+        foreach (var t in _view.TabButtons)
+        {
+            var b = IconButton(new FontIcon { Glyph = t.Icon, FontSize = 10 }, t.Label);
+            b.Width = b.Height = 22;
+            b.VerticalAlignment = VerticalAlignment.Center;
+            var id = t.Id;
+            b.Click += (_, _) => _view.ClickTabButton(id);
+            _widgetButtons.Children.Add(b);
         }
     }
 
@@ -235,6 +273,13 @@ public sealed class WidgetPage
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
         await CloseAsync(discard: true);
         _removed(this);
+    }
+
+    /// <summary>Its files were replaced from the gallery: show the new name and load the new page.</summary>
+    public void Reinstalled()
+    {
+        UpdateHeader();
+        _view.Reload();
     }
 
     private void UpdateHeader()

@@ -182,6 +182,13 @@ public partial class App : Application
         _main!.AddInstalledWidget(widgetId, select);
     }
 
+    /// <summary>After a reinstall: the widget's tab loads the new files (or opens, if it has none).</summary>
+    public static void ReloadWidget(string widgetId, bool select = true)
+    {
+        ShowMain();
+        _main!.ReloadWidget(widgetId, select);
+    }
+
     /// <summary>Opens the Diff tab for the issue's branches (or switches to it).</summary>
     public static void OpenDiff(string issueKey, IReadOnlyList<Crew.Core.Git.GitBranch> branches)
     {
