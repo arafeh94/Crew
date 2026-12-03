@@ -20,7 +20,7 @@ input,textarea{font:inherit;color:inherit}
 .h{font-family:'Space Grotesk',"Segoe UI Variable Display","Segoe UI",sans-serif;font-weight:700}
 .muted{color:var(--muted)}
 .cap{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
-.ib{width:32px;height:32px;border-radius:8px;border:0;background:none;color:var(--muted);display:inline-flex;align-items:center;justify-content:center;transition:background .15s,color .15s,transform .15s}
+.ib{width:32px;height:32px;border-radius:6px;border:0;background:none;color:var(--muted);display:inline-flex;align-items:center;justify-content:center;transition:background .15s,color .15s,transform .15s}
 .ib:hover{background:rgba(255,255,255,.07);color:var(--text)}
 .ib:active{transform:scale(.9)}
 .ib.on{color:var(--accent)}
@@ -29,14 +29,14 @@ input,textarea{font:inherit;color:inherit}
 /* header */
 header{display:flex;align-items:center;gap:14px;padding:20px 32px;flex-wrap:wrap}
 .count{height:24px;padding:0 9px;border-radius:12px;background:var(--raised);color:var(--muted);font-size:12px;font-weight:600;display:flex;align-items:center}
-.search{width:340px;max-width:100%;height:40px;display:flex;align-items:center;gap:10px;padding:0 14px;border-radius:12px;background:var(--field);border:1px solid var(--line2);color:var(--muted);transition:border-color .15s}
+.search{width:340px;max-width:100%;height:40px;display:flex;align-items:center;gap:10px;padding:0 14px;border-radius:8px;background:var(--field);border:1px solid var(--line2);color:var(--muted);transition:border-color .15s}
 .search:focus-within{border-color:var(--accent-line)}
 .search input{flex:1;min-width:0;border:0;background:none;outline:none;color:var(--text)}
-.seg{position:relative;display:flex;padding:3px;border-radius:12px;background:var(--field);border:1px solid var(--line2)}
-.seg button{position:relative;z-index:1;height:34px;padding:0 14px;border:0;background:none;color:var(--muted);display:flex;align-items:center;gap:6px;border-radius:9px;transition:color .2s}
+.seg{position:relative;display:flex;padding:3px;border-radius:8px;background:var(--field);border:1px solid var(--line2)}
+.seg button{position:relative;z-index:1;height:34px;padding:0 14px;border:0;background:none;color:var(--muted);display:flex;align-items:center;gap:6px;border-radius:6px;transition:color .2s}
 .seg button[aria-pressed=true]{color:var(--text)}
-.seg .ind{position:absolute;top:3px;bottom:3px;border-radius:9px;background:var(--raised);transition:left .25s cubic-bezier(.2,.9,.3,1.1),width .25s}
-.newbtn{margin-left:auto;height:42px;padding:0 18px;border-radius:12px;border:0;background:var(--accent-btn);color:var(--on-accent);font-weight:600;display:flex;align-items:center;gap:8px;transition:transform .15s,box-shadow .2s}
+.seg .ind{position:absolute;top:3px;bottom:3px;border-radius:6px;background:var(--raised);transition:left .25s cubic-bezier(.2,.9,.3,1.1),width .25s}
+.newbtn{margin-left:auto;height:42px;padding:0 18px;border-radius:8px;border:0;background:var(--accent-btn);color:var(--on-accent);font-weight:600;display:flex;align-items:center;gap:8px;transition:transform .15s,box-shadow .2s}
 .newbtn:hover{transform:translateY(-1px);box-shadow:0 8px 20px color-mix(in srgb,var(--accent-btn) 35%,transparent)}
 .kbd{font-size:11px;padding:1px 6px;border-radius:5px;border:1px solid rgba(255,255,255,.35);opacity:.8}
 
@@ -45,13 +45,13 @@ main{flex:1;min-height:0;overflow:auto;padding:0 32px 32px}
 @keyframes fade{from{opacity:0;transform:translateY(6px)}}
 
 /* chips */
-.chip{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:11px;border:0;background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent-soft);font-size:12px;font-weight:600;vertical-align:middle;text-decoration:none;transition:background .15s}
+.chip{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:5px;border:0;background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent-soft);font-size:12px;font-weight:600;vertical-align:middle;text-decoration:none;transition:background .15s}
 .chip:hover{background:color-mix(in srgb,var(--accent) 25%,transparent);color:var(--accent-soft)}
 .chip .av{display:inline-grid;place-items:center;width:16px;height:16px;margin-left:-5px;border-radius:50%;background:color-mix(in srgb,var(--accent) 35%,transparent);font-size:9px}
 
 /* grid */
 .cols{columns:280px;column-gap:16px}
-.card{break-inside:avoid;margin-bottom:16px;border-radius:16px;padding:16px 16px 8px;border:1px solid;cursor:pointer;position:relative;transition:transform .2s,box-shadow .2s}
+.card{break-inside:avoid;margin-bottom:16px;border-radius:10px;padding:16px 16px 8px;border:1px solid;cursor:pointer;position:relative;transition:transform .2s,box-shadow .2s}
 .card:hover{transform:translateY(-4px);box-shadow:0 16px 32px rgba(0,0,0,.45)}
 .card .acts{opacity:0;transition:opacity .15s}
 .card:hover .acts,.card:focus-within .acts{opacity:1}
@@ -77,15 +77,15 @@ main{flex:1;min-height:0;overflow:auto;padding:0 32px 32px}
 
 /* attachments */
 .att{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px}
-.thumb{position:relative;width:72px;height:54px;border-radius:8px;overflow:hidden;background:#111;border:1px solid rgba(255,255,255,.08)}
+.thumb{position:relative;width:72px;height:54px;border-radius:5px;overflow:hidden;background:#111;border:1px solid rgba(255,255,255,.08)}
 .thumb img{width:100%;height:100%;object-fit:cover;display:block}
 .thumb img:not([src]){visibility:hidden}
-.fpill{display:flex;align-items:center;gap:8px;height:34px;padding:0 10px;border-radius:9px;background:rgba(0,0,0,.25);border:1px solid rgba(255,255,255,.08);font-size:12px;max-width:100%}
+.fpill{display:flex;align-items:center;gap:8px;height:34px;padding:0 10px;border-radius:6px;background:rgba(0,0,0,.25);border:1px solid rgba(255,255,255,.08);font-size:12px;max-width:100%}
 .fpill span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.more{display:flex;align-items:center;justify-content:center;width:54px;height:54px;border-radius:8px;background:rgba(0,0,0,.25);color:var(--muted);font-size:12px;font-weight:600}
+.more{display:flex;align-items:center;justify-content:center;width:54px;height:54px;border-radius:5px;background:rgba(0,0,0,.25);color:var(--muted);font-size:12px;font-weight:600}
 
 /* palette */
-.pal{position:absolute;z-index:20;display:flex;gap:8px;padding:10px;border-radius:14px;background:#262626;border:1px solid #333;box-shadow:0 12px 30px rgba(0,0,0,.5);animation:palin .16s ease-out}
+.pal{position:absolute;z-index:20;display:flex;gap:8px;padding:10px;border-radius:8px;background:#262626;border:1px solid #333;box-shadow:0 12px 30px rgba(0,0,0,.5);animation:palin .16s ease-out}
 @keyframes palin{from{transform:scale(.85);opacity:0}}
 .sw{width:26px;height:26px;border-radius:13px;border:0;transition:transform .15s}
 .sw:hover{transform:scale(1.2)}
@@ -93,14 +93,14 @@ main{flex:1;min-height:0;overflow:auto;padding:0 32px 32px}
 
 /* list view */
 .split{display:flex;gap:20px;height:100%;min-height:0}
-.side{width:360px;flex-shrink:0;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:8px;overflow:auto;display:flex;flex-direction:column;gap:2px}
-.li{width:100%;text-align:left;border:0;padding:12px 14px;border-radius:12px;background:transparent;display:flex;gap:12px;align-items:flex-start;transition:background .15s}
+.side{width:360px;flex-shrink:0;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px;overflow:auto;display:flex;flex-direction:column;gap:2px}
+.li{width:100%;text-align:left;border:0;padding:12px 14px;border-radius:6px;background:transparent;display:flex;gap:12px;align-items:flex-start;transition:background .15s}
 .li:hover{background:color-mix(in srgb,var(--text) 5%,var(--panel))}
 .li.sel{background:var(--accent-bg)}
 .li .t{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .li.sel .t{color:var(--accent-soft)}
 .dot{width:10px;height:10px;border-radius:5px;flex-shrink:0;margin-top:5px}
-.pane{flex:1;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:auto}
+.pane{flex:1;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:auto}
 
 /* editor */
 .ed{display:flex;flex-direction:column;gap:16px;padding:22px 26px;position:relative;min-height:100%}
@@ -121,19 +121,19 @@ main{flex:1;min-height:0;overflow:auto;padding:0 32px 32px}
 .additem{display:flex;align-items:center;gap:10px;height:32px;border:0;background:none;color:var(--muted);padding:0}
 .additem:hover{color:var(--text)}
 .links{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.drop{border:1.5px dashed rgba(255,255,255,.14);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:12px;transition:border-color .15s,background .15s}
+.drop{border:1.5px dashed rgba(255,255,255,.14);border-radius:8px;padding:14px;display:flex;flex-direction:column;gap:12px;transition:border-color .15s,background .15s}
 .drop.over{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 6%,transparent)}
 .ed .thumb{width:140px;height:100px}
 .ed .thumb button.open{display:block;width:100%;height:100%;padding:0;border:0;background:none}
-.ed .fcard{position:relative;display:flex;align-items:center;gap:12px;width:240px;height:64px;padding:0 12px;border-radius:12px;background:rgba(0,0,0,.25);border:1px solid rgba(255,255,255,.08);text-decoration:none;color:var(--text);text-align:left}
-.ficon{width:38px;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;flex-shrink:0;color:#fff}
+.ed .fcard{position:relative;display:flex;align-items:center;gap:12px;width:240px;height:64px;padding:0 12px;border-radius:8px;background:rgba(0,0,0,.25);border:1px solid rgba(255,255,255,.08);text-decoration:none;color:var(--text);text-align:left}
+.ficon{width:38px;height:38px;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;flex-shrink:0;color:#fff}
 .rm{position:absolute;top:4px;right:4px;width:22px;height:22px;border-radius:11px;border:0;background:rgba(0,0,0,.7);color:#fff;display:flex;align-items:center;justify-content:center;opacity:0;transition:opacity .15s}
 .thumb:hover .rm,.fwrap:hover .rm,.rm:focus-visible{opacity:1}
 .attin{animation:pop .45s cubic-bezier(.2,.9,.3,1.3)}
 
 /* tag suggestions (#task, @teammate) */
-.suggest{display:flex;flex-direction:column;gap:1px;padding:4px;border:1px solid var(--line2);border-radius:12px;background:var(--bg);list-style:none;margin:0}
-.sug{display:flex;align-items:center;gap:8px;min-width:0;padding:6px 10px;text-align:left;border:0;border-radius:8px;background:none;color:var(--muted);font-size:13px}
+.suggest{display:flex;flex-direction:column;gap:1px;padding:4px;border:1px solid var(--line2);border-radius:8px;background:var(--bg);list-style:none;margin:0}
+.sug{display:flex;align-items:center;gap:8px;min-width:0;padding:6px 10px;text-align:left;border:0;border-radius:5px;background:none;color:var(--muted);font-size:13px}
 .sug.sel,.sug:hover{background:rgba(255,255,255,.07);color:var(--text)}
 .sug b{color:var(--accent);font-weight:600;flex:none}
 .sug .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -144,22 +144,22 @@ main{flex:1;min-height:0;overflow:auto;padding:0 32px 32px}
 /* focus overlay */
 .overlay{position:fixed;inset:0;z-index:50;background:rgba(10,10,10,.55);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:32px;animation:fadeonly .25s}
 @keyframes fadeonly{from{opacity:0}}
-.sheet{width:680px;max-width:100%;max-height:calc(100vh - 64px);overflow:auto;border-radius:24px;border:1px solid;box-shadow:0 40px 80px rgba(0,0,0,.6);animation:zoom .35s cubic-bezier(.2,.9,.3,1.2)}
+.sheet{width:680px;max-width:100%;max-height:calc(100vh - 64px);overflow:auto;border-radius:12px;border:1px solid;box-shadow:0 40px 80px rgba(0,0,0,.6);animation:zoom .35s cubic-bezier(.2,.9,.3,1.2)}
 @keyframes zoom{from{transform:scale(.85);opacity:0}}
 .closing .sheet{animation:zoomout .2s ease-in forwards}
 .closing{animation:fadeout .2s forwards}
 @keyframes zoomout{to{transform:scale(.9);opacity:0}}
 @keyframes fadeout{to{opacity:0}}
 .viewer{position:fixed;inset:0;z-index:70;background:rgba(10,10,10,.85);display:flex;align-items:center;justify-content:center;padding:32px;animation:fadeonly .2s;cursor:zoom-out}
-.viewer img{max-width:100%;max-height:100%;border-radius:12px;box-shadow:0 40px 80px rgba(0,0,0,.6)}
+.viewer img{max-width:100%;max-height:100%;border-radius:8px;box-shadow:0 40px 80px rgba(0,0,0,.6)}
 
 /* empty */
 .empty{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:24px;padding-bottom:40px;text-align:center}
 .stack{position:relative;width:240px;height:180px}
-.stack div{position:absolute;width:130px;height:120px;border-radius:12px;border:1px solid;animation:bob 3.4s ease-in-out infinite}
+.stack div{position:absolute;width:130px;height:120px;border-radius:8px;border:1px solid;animation:bob 3.4s ease-in-out infinite}
 @keyframes bob{0%,100%{transform:translateY(0) rotate(var(--r))}50%{transform:translateY(-12px) rotate(var(--r))}}
 .tw{display:inline-block;overflow:hidden;white-space:nowrap;vertical-align:bottom;border-right:2px solid var(--accent);color:var(--text);animation:type 5s steps(36) infinite}
-@keyframes type{0%,10%{max-width:0}45%,70%{max-width:420px}90%,100%{max-width:0}}
+@keyframes type{0%,10%{max-width:0}45%,70%{max-width:var(--w,420px)}90%,100%{max-width:0}}
 .cta{animation:glow 2s infinite}
 @keyframes glow{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--accent-btn) 50%,transparent)}50%{box-shadow:0 0 0 10px transparent}}
 
@@ -173,11 +173,11 @@ main{flex:1;min-height:0;overflow:auto;padding:0 32px 32px}
 @keyframes cl-pop{0%,10%{transform:translateY(10px) scale(.6);opacity:0}25%,80%{transform:none;opacity:1}100%{opacity:0}}
 
 /* toast */
-.toast{position:fixed;left:50%;bottom:32px;z-index:60;transform:translateX(-50%);display:flex;align-items:center;gap:14px;padding:10px 10px 10px 18px;border-radius:16px;background:#262626;border:1px solid #333;box-shadow:0 20px 40px rgba(0,0,0,.5);overflow:hidden;animation:up .35s cubic-bezier(.2,.9,.3,1.2)}
+.toast{position:fixed;left:50%;bottom:32px;z-index:60;transform:translateX(-50%);display:flex;align-items:center;gap:14px;padding:10px 10px 10px 18px;border-radius:10px;background:#262626;border:1px solid #333;box-shadow:0 20px 40px rgba(0,0,0,.5);overflow:hidden;animation:up .35s cubic-bezier(.2,.9,.3,1.2)}
 @keyframes up{from{transform:translate(-50%,40px);opacity:0}}
 .toast .bar{position:absolute;left:0;bottom:0;height:3px;background:var(--accent);animation:shrink 5s linear forwards}
 @keyframes shrink{from{width:100%}to{width:0}}
-.toast button{height:34px;padding:0 14px;border-radius:10px;border:0;background:var(--accent-btn);color:var(--on-accent);font-weight:600}
+.toast button{height:34px;padding:0 14px;border-radius:6px;border:0;background:var(--accent-btn);color:var(--on-accent);font-weight:600}
 .hidden{display:none!important}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 @media (max-width:760px){header{padding:16px}main{padding:0 16px 16px}.split{flex-direction:column}.side{width:100%;max-height:40%}}
@@ -298,7 +298,7 @@ function attachPreview(n) {
   const imgs = n.files.filter(f => f.isImage), docs = n.files.filter(f => !f.isImage);
   return `${imgs.length ? `<div class="att">${imgs.slice(0, 3).map(f => `<div class="thumb">${imgTag(f)}</div>`).join('')}
     ${imgs.length > 3 ? `<div class="more">+${imgs.length - 3}</div>` : ''}</div>` : ''}
-    ${docs.length ? `<div class="att">${docs.slice(0, 2).map(f => `<div class="fpill"><span class="ficon" style="width:22px;height:22px;border-radius:6px;font-size:8px;background:${N.extColor(f.name)}">${esc(N.ext(f.name))}</span><span>${esc(f.name)}</span></div>`).join('')}
+    ${docs.length ? `<div class="att">${docs.slice(0, 2).map(f => `<div class="fpill"><span class="ficon" style="width:22px;height:22px;border-radius:4px;font-size:8px;background:${N.extColor(f.name)}">${esc(N.ext(f.name))}</span><span>${esc(f.name)}</span></div>`).join('')}
     ${docs.length > 2 ? `<div class="fpill muted">+${docs.length - 2} files</div>` : ''}</div>` : ''}`;
 }
 function palette(n, where) {
@@ -424,6 +424,32 @@ function closeFocus(after) {
 }
 
 /* ---------- empty ---------- */
+// The "Try:" line cycles through these: each types in, holds, erases, then the next one starts.
+const TIPS = [
+  'Follow up on INSTRUCT-1011 with Aya',
+  'Type # to tag a task, @ to tag a teammate',
+  'Paste a screenshot straight into a note',
+  'Turn a note into a checklist',
+  'Pin the notes you need every day',
+  'Drop a PDF or a spreadsheet on a note',
+  'Press N to start a note from anywhere',
+];
+let tipAt = 0;
+// Fits the typing to the tip: its width and one step per character. The text only changes while the line is erased.
+function fitTip(el) {
+  const m = el.cloneNode(true);
+  m.style.cssText = 'position:absolute;visibility:hidden;max-width:none;animation:none';
+  el.after(m);
+  el.style.setProperty('--w', Math.ceil(m.getBoundingClientRect().width) + 'px');
+  m.remove();
+  el.style.animationTimingFunction = `steps(${el.textContent.length})`;
+}
+function startTips() {
+  const el = $('#main .tw'); if (!el) return;
+  fitTip(el);
+  document.fonts?.ready.then(() => el.isConnected && fitTip(el));
+  el.addEventListener('animationiteration', () => { tipAt++; el.textContent = TIPS[tipAt % TIPS.length]; fitTip(el); });
+}
 function renderEmpty() {
   $('#main').innerHTML = `<div class="empty fade">
     <div class="stack" aria-hidden="true">
@@ -434,7 +460,7 @@ function renderEmpty() {
         <span class="chip" style="align-self:flex-start;margin-top:auto">${I.link}1011</span></div>
     </div>
     <span class="h" style="font-size:26px">Nothing jotted yet</span>
-    <span class="muted" style="font-size:17px">Try: <span class="tw">Follow up on INSTRUCT-1011 with Aya</span></span>
+    <span class="muted" style="font-size:17px">Try: <span class="tw">${esc(TIPS[tipAt % TIPS.length])}</span></span>
     <button class="newbtn cta" style="margin:0" data-act="new">${I.plus}Write the first note</button>
   </div>`;
 }
@@ -449,7 +475,7 @@ function render(anim) {
   if (!S.loaded) return;
   $('#count').textContent = S.notes.length;
   setIndicator();
-  if (!S.notes.length) { renderEmpty(); hydrate(); return; }
+  if (!S.notes.length) { renderEmpty(); startTips(); hydrate(); return; }
   S.view === 'grid' ? renderGrid(anim) : renderList(anim);
   S.newId = null;
 }
