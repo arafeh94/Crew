@@ -288,7 +288,7 @@ Only picked folders are reachable, only from the widget that picked them.
   Install copies it in as a saved, pinned widget (round 1, no agent session). Installing twice gives two copies.
 - An installed gallery widget is an ordinary widget: edit by asking (a fresh agent session on its files, since it has
   none), uninstall with the trash. A newer Crew never changes widgets already installed.
-- First set: **Clock**, **Focus**, **Team pulse**, **Inbox stream**, **Web frame**, **Music**.
+- First set: **Music** only (decided). Clock, Focus, Team pulse, Inbox stream and Web frame come later.
 
 ### Music (gallery widget)
 

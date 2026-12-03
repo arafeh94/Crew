@@ -377,7 +377,7 @@ Tests (write first, watch fail): AddFolder ids/dedupe/persist across Get; Forget
 
 ### Task 13: The gallery widgets
 
-**Files:** Create `src/Crew.App/WidgetGallery/{clock,focus,team-pulse,inbox,web-frame,music}/index.html` + `meta.json`.
+**Files:** Create `src/Crew.App/WidgetGallery/music/index.html` + `meta.json`. (Scope cut by the user 2026-12-02: Music only for now; Clock, Focus, Team pulse, Inbox and Web frame later.)
 
 Each: plain HTML/CSS/JS, `--crew-*` variables, fills the page, `crew.ready()` after first draw, works with no Teams/Jira data (shows a short "not set up" line). Clock: state, since, today, month hours, In/Break/Out. Focus: focused issue (or "Click an issue on Home"), description via `crew.jira`, comment box, open-for timer. Team pulse: team in-progress with time in status, stale highlighted, click → `crew.focusIssue`. Inbox: live list of issueAssigned/comment/issueChanged/notification events, newest first, kept in `crew.storage` (last 200). Web frame: URL bar + iframe, last URL stored. Music: per spec.
 
