@@ -19,7 +19,7 @@ namespace Crew.App.Views;
 /// </summary>
 public sealed class AgentTimeline : Grid
 {
-    private const double ColumnWidth = 460, RowHeight = 62, Visible = 4;
+    private const double ColumnWidth = 360, RowHeight = 62, Visible = 4, PulseRoom = 16;
     private static readonly double[] Fade = [0.3, 0.55, 0.8, 1];
     private static readonly TimeSpan Slide = TimeSpan.FromMilliseconds(500), Hold = TimeSpan.FromMilliseconds(700);
 
@@ -40,7 +40,6 @@ public sealed class AgentTimeline : Grid
         HorizontalAlignment = HorizontalAlignment.Center;
         VerticalAlignment = VerticalAlignment.Center;
         IsHitTestVisible = false;
-        Width = ColumnWidth;
 
         var header = new StackPanel { Spacing = 14, HorizontalAlignment = HorizontalAlignment.Center };
         header.Children.Add(Logo());
@@ -52,7 +51,7 @@ public sealed class AgentTimeline : Grid
             Foreground = Theme.B(Theme.Current.Text1),
             HorizontalAlignment = HorizontalAlignment.Center,
         });
-        _request = new TextBlock { FontSize = 13, Foreground = Theme.B(Theme.Current.Text2), MaxWidth = 360, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap };
+        _request = new TextBlock { FontSize = 13, Foreground = Theme.B(Theme.Current.Text2), MaxWidth = 420, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap };
         _clock = new TextBlock { FontSize = 13, Foreground = Theme.B(Theme.Current.Text2), Text = " · 0:00" };
         var sub = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
         sub.Children.Add(_request);
@@ -64,11 +63,13 @@ public sealed class AgentTimeline : Grid
         {
             Width = ColumnWidth,
             Height = RowHeight * Visible,
-            Clip = new RectangleGeometry { Rect = new Rect(0, 0, ColumnWidth, RowHeight * Visible) },
+            // Room around the column for the active dot's pulse, which grows past the node's left and top edges.
+            Clip = new RectangleGeometry { Rect = new Rect(-PulseRoom, -PulseRoom, ColumnWidth + 2 * PulseRoom, RowHeight * Visible + PulseRoom) },
             Children = { _rows },
         };
 
         var stack = new StackPanel { Spacing = 36 };
+        viewport.HorizontalAlignment = HorizontalAlignment.Center;
         stack.Children.Add(header);
         stack.Children.Add(viewport);
         Children.Add(stack);
@@ -112,6 +113,16 @@ public sealed class AgentTimeline : Grid
     public void Push(AgentStep step)
     {
         if (!_running) return;
+        // A step already on screen or waiting can come again with its detail: update it where it is.
+        foreach (var child in _rows.Children)
+            if (child is FrameworkElement { Tag: Row row } && row.Id == step.Id) { row.Update(step); return; }
+        if (_waiting.Any(w => w.Id == step.Id))
+        {
+            var kept = _waiting.Select(w => w.Id == step.Id ? step : w).ToList();
+            _waiting.Clear();
+            foreach (var w in kept) _waiting.Enqueue(w);
+            return;
+        }
         _waiting.Enqueue(step);
         if (!_pumping) _ = PumpAsync();
     }
@@ -296,14 +307,17 @@ public sealed class AgentTimeline : Grid
         public readonly Grid Root;
         private readonly Grid _node = new() { Width = 20, Height = 20, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, NodeTop - 10, 0, 0) };
         private readonly Rectangle _line;
-        private readonly TextBlock _title;
-        private readonly string _text;
+        private readonly TextBlock _title, _detail;
+        private string _text;
+        private bool _done;
         private readonly Storyboard _pulse = new() { RepeatBehavior = RepeatBehavior.Forever };
+        public readonly int Id;
 
         public Row(AgentStep step)
         {
+            Id = step.Id;
             _text = step.Title;
-            Root = new Grid { Height = RowHeight, ColumnSpacing = 16 };
+            Root = new Grid { Height = RowHeight, ColumnSpacing = 16, Tag = this };
             Root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
             Root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
@@ -323,15 +337,15 @@ public sealed class AgentTimeline : Grid
             };
             var words = new StackPanel { Spacing = 3 };
             words.Children.Add(_title);
-            if (step.Detail.Length > 0)
-                words.Children.Add(new TextBlock
-                {
-                    Text = step.Detail,
-                    FontSize = 12.5,
-                    Foreground = Theme.B(Theme.Current.Text3),
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    TextWrapping = TextWrapping.NoWrap,
-                });
+            _detail = new TextBlock
+            {
+                FontSize = 12.5,
+                Foreground = Theme.B(Theme.Current.Text3),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = TextWrapping.NoWrap,
+            };
+            words.Children.Add(_detail);
+            Update(step);
             SetColumn(words, 1);
             Root.Children.Add(words);
 
@@ -360,8 +374,18 @@ public sealed class AgentTimeline : Grid
             _pulse.Begin();
         }
 
+        /// <summary>The same step again, now with what it works on.</summary>
+        public void Update(AgentStep step)
+        {
+            _text = step.Title;
+            _title.Text = _done ? _text : _text + "…";
+            _detail.Text = step.Detail;
+            _detail.Visibility = step.Detail.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
         public void Done()
         {
+            _done = true;
             _pulse.Stop();
             _line.Height = RowHeight;
             _title.Text = _text;

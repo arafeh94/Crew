@@ -29,6 +29,55 @@ public sealed class AgentStepsTests
         Assert.Equal([1, 2, 3, 4, 5], steps.Select(s => s.Id));
     }
 
+    private static string Ev(string ev) => "{\"type\":\"stream_event\",\"event\":" + ev + ",\"session_id\":\"s\"}\n";
+    private static string Piece(int index, string json) =>
+        Ev("{\"type\":\"content_block_delta\",\"index\":" + index + ",\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":" + JsonSerializer.Serialize(json) + "}}");
+
+    [Fact]
+    public void A_call_shows_when_it_starts_and_gains_its_file_name_while_still_streaming()
+    {
+        var feed = new AgentSteps();
+        var started = feed.Feed(
+            Ev("""{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}""")
+            + Ev("""{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hmm"}}""")
+            + Ev("""{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_1","name":"Write","input":{}}}""")
+            + Piece(1, "{\"file_path\": \"C:\\\\w\\\\current\\\\index"));
+        Assert.Equal([(1, "Thinking", ""), (2, "Writing a file", "")], started.Select(s => (s.Id, s.Title, s.Detail)));
+
+        // The name completes, then a long file body streams: the same step gets its detail once.
+        var named = feed.Feed(Piece(1, ".html\", \"content\": \"<html><body>\\\"url\\\": \\\"x\\\"") + Piece(1, "</body></html>\"}"));
+        Assert.Equal([(2, "Writing a file", "index.html")], named.Select(s => (s.Id, s.Title, s.Detail)));
+
+        // When the call ends and the whole message arrives, nothing new is shown for it.
+        var ended = feed.Feed(
+            Ev("""{"type":"content_block_stop","index":1}""")
+            + Assistant(Tool("Write", """{"file_path":"C:/w/current/index.html","content":"<html>"}""").Replace("\"id\":\"x\"", "\"id\":\"toolu_1\"")));
+        Assert.Empty(ended);
+    }
+
+    [Fact]
+    public void A_note_after_a_think_fills_in_that_step()
+    {
+        var feed = new AgentSteps();
+        var steps = feed.Feed(
+            Ev("""{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}""")
+            + Assistant("""{"type":"text","text":"Checking the layout."}"""));
+        Assert.Equal([(1, "Thinking", ""), (1, "Thinking", "Checking the layout.")], steps.Select(s => (s.Id, s.Title, s.Detail)));
+    }
+
+    [Fact]
+    public void A_command_shows_its_description_once_the_call_is_complete()
+    {
+        var feed = new AgentSteps();
+        var steps = feed.Feed(
+            Ev("""{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"Bash","input":{}}}""")
+            + Piece(0, "{\"command\": \"ls -la\", ")
+            + Piece(0, "\"description\": \"List the folder\"}")
+            + Ev("""{"type":"content_block_stop","index":0}"""));
+        Assert.Equal([(1, "Running a command", ""), (1, "Running a command", "ls -la"), (1, "Running a command", "List the folder")],
+            steps.Select(s => (s.Id, s.Title, s.Detail)));
+    }
+
     [Fact]
     public void A_line_split_across_pieces_is_read_once_it_is_whole()
     {
