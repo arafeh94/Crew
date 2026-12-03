@@ -2,269 +2,787 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Quick notes</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
 <style>
-  :root {
-    --page: var(--crew-page, #1c1c1c); --card: var(--crew-card, #262626); --card2: var(--crew-card2, #2e2e2e);
-    --border: var(--crew-border, #3a3a3a); --t1: var(--crew-text1, #f2f2f2); --t2: var(--crew-text2, #bdbdbd);
-    --t3: var(--crew-text3, #8a8a8a); --accent: var(--crew-accent, #4a8cff); --on-accent: var(--crew-on-accent, #fff);
-    --success: var(--crew-success, #3fb950); --warning: var(--crew-warning, #d29922); --info: var(--crew-info, #58a6ff);
-    --review: var(--crew-review, #a371f7); --critical: var(--crew-critical, #e5484d);
-  }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--page); color: var(--t1); font: 14px "Segoe UI Variable Text", "Segoe UI", sans-serif; overflow: hidden; }
-  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; border-radius: 8px; }
-  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .i { font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets"; font-size: 16px; line-height: 1; }
-  #app { display: grid; grid-template-rows: auto 1fr; height: 100%; }
+/* App colours come from Crew's theme (--crew-*); the fallbacks are the prototype's. Note colours are per note (notes.js). */
+:root{--bg:var(--crew-page,#161616);--panel:var(--crew-strip,#1B1B1B);--line:var(--crew-border,#262626);--line2:var(--crew-border,#2C2C2C);
+  --text:var(--crew-text1,#F2F2F2);--muted:var(--crew-text2,#A3A3A3);--accent:var(--crew-accent,#FB8A3C);--accent-btn:var(--crew-accent-pressed,#C2410C);
+  --on-accent:var(--crew-on-accent,#fff);--field:var(--crew-card,#1F1F1F);--raised:var(--crew-card2,#262626);
+  --accent-bg:color-mix(in srgb,var(--accent) 12%,var(--panel));--accent-soft:color-mix(in srgb,var(--accent) 55%,#fff);
+  --accent-line:color-mix(in srgb,var(--accent) 32%,var(--field))}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font-family:Inter,"Segoe UI Variable Text","Segoe UI",sans-serif;font-size:14px}
+button{font:inherit;cursor:pointer;color:inherit}
+input,textarea{font:inherit;color:inherit}
+.app{height:100vh;display:flex;flex-direction:column;overflow:hidden}
+.h{font-family:'Space Grotesk',"Segoe UI Variable Display","Segoe UI",sans-serif;font-weight:700}
+.muted{color:var(--muted)}
+.cap{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.ib{width:32px;height:32px;border-radius:8px;border:0;background:none;color:var(--muted);display:inline-flex;align-items:center;justify-content:center;transition:background .15s,color .15s,transform .15s}
+.ib:hover{background:rgba(255,255,255,.07);color:var(--text)}
+.ib:active{transform:scale(.9)}
+.ib.on{color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
-  header { display: flex; align-items: center; gap: 10px; padding: 14px 18px 10px; flex-wrap: wrap; }
-  header h1 { font-size: 18px; font-weight: 600; margin: 0 8px 0 0; }
-  .search { display: flex; align-items: center; gap: 8px; padding: 0 10px; height: 32px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--t3); flex: 0 1 260px; min-width: 140px; }
-  .search input { flex: 1; min-width: 0; border: 0; background: none; color: var(--t1); font: inherit; outline: none; }
-  .spacer { flex: 1; }
-  .btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid var(--border); background: var(--card); }
-  .btn:hover { background: var(--card2); }
-  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-  .btn.primary:hover { filter: brightness(1.1); }
+/* header */
+header{display:flex;align-items:center;gap:14px;padding:20px 32px;flex-wrap:wrap}
+.count{height:24px;padding:0 9px;border-radius:12px;background:var(--raised);color:var(--muted);font-size:12px;font-weight:600;display:flex;align-items:center}
+.search{width:340px;max-width:100%;height:40px;display:flex;align-items:center;gap:10px;padding:0 14px;border-radius:12px;background:var(--field);border:1px solid var(--line2);color:var(--muted);transition:border-color .15s}
+.search:focus-within{border-color:var(--accent-line)}
+.search input{flex:1;min-width:0;border:0;background:none;outline:none;color:var(--text)}
+.seg{position:relative;display:flex;padding:3px;border-radius:12px;background:var(--field);border:1px solid var(--line2)}
+.seg button{position:relative;z-index:1;height:34px;padding:0 14px;border:0;background:none;color:var(--muted);display:flex;align-items:center;gap:6px;border-radius:9px;transition:color .2s}
+.seg button[aria-pressed=true]{color:var(--text)}
+.seg .ind{position:absolute;top:3px;bottom:3px;border-radius:9px;background:var(--raised);transition:left .25s cubic-bezier(.2,.9,.3,1.1),width .25s}
+.newbtn{margin-left:auto;height:42px;padding:0 18px;border-radius:12px;border:0;background:var(--accent-btn);color:var(--on-accent);font-weight:600;display:flex;align-items:center;gap:8px;transition:transform .15s,box-shadow .2s}
+.newbtn:hover{transform:translateY(-1px);box-shadow:0 8px 20px color-mix(in srgb,var(--accent-btn) 35%,transparent)}
+.kbd{font-size:11px;padding:1px 6px;border-radius:5px;border:1px solid rgba(255,255,255,.35);opacity:.8}
 
-  main { overflow: auto; padding: 4px 18px 18px; }
-  .notes { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; align-items: start; }
-  .note { --c: var(--border); position: relative; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px 10px 14px;
-          background: var(--card); border: 1px solid var(--border); border-left: 4px solid var(--c); border-radius: 10px; }
-  .note[data-color]:not([data-color=""]) { background: color-mix(in srgb, var(--c) 12%, var(--card)); }
-  .note[data-color=accent] { --c: var(--accent); } .note[data-color=success] { --c: var(--success); }
-  .note[data-color=warning] { --c: var(--warning); } .note[data-color=info] { --c: var(--info); }
-  .note[data-color=review] { --c: var(--review); } .note[data-color=critical] { --c: var(--critical); }
-  .note:focus-within { border-color: var(--accent); border-left-color: var(--c); }
-  .note textarea { width: 100%; min-height: 60px; resize: none; overflow: hidden; border: 0; outline: none; background: none; color: var(--t1);
-                   font: inherit; line-height: 1.45; padding: 0; }
-  .note textarea::placeholder { color: var(--t3); }
-  .bar { display: flex; align-items: center; gap: 2px; color: var(--t3); font-size: 12px; }
-  .bar .when { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .bar button { width: 28px; height: 28px; color: var(--t3); }
-  .bar button:hover { background: var(--card2); color: var(--t1); }
-  .bar button.on { color: var(--accent); }
-  .bar .pinmark { color: var(--accent); font-size: 12px; margin-right: 6px; }
-  .swatches { display: none; gap: 6px; padding: 2px 0; }
-  .note.picking .swatches { display: flex; }
-  .swatch { width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--border); background: var(--card); }
-  .swatch[data-set=accent] { background: var(--accent); } .swatch[data-set=success] { background: var(--success); }
-  .swatch[data-set=warning] { background: var(--warning); } .swatch[data-set=info] { background: var(--info); }
-  .swatch[data-set=review] { background: var(--review); } .swatch[data-set=critical] { background: var(--critical); }
-  .swatch.sel { border-color: var(--t1); }
-  .keys { display: flex; flex-wrap: wrap; gap: 6px; }
-  .keys:empty { display: none; }
-  .key { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 10px; border: 1px solid var(--border); border-radius: 999px;
-         background: var(--page); color: var(--t2); font-size: 12px; }
-  .key:hover { background: var(--card2); color: var(--t1); }
-  .key b { color: var(--accent); font-weight: 600; flex: none; }
-  .key span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .key.missing b { color: var(--t3); }
-  .bone { display: inline-block; width: 90px; height: 8px; border-radius: 4px; background: var(--card2); animation: pulse 1.2s ease-in-out infinite; }
-  @keyframes pulse { 50% { opacity: .5; } }
+main{flex:1;min-height:0;overflow:auto;padding:0 32px 32px}
+.fade{animation:fade .25s ease-out}
+@keyframes fade{from{opacity:0;transform:translateY(6px)}}
 
-  .empty { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--t2); text-align: center; padding: 20px; }
-  .empty .big { font-size: 42px; color: var(--accent); }
-  .err { color: var(--critical); font-size: 12px; margin-top: 10px; }
+/* chips */
+.chip{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:11px;border:0;background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent-soft);font-size:12px;font-weight:600;vertical-align:middle;text-decoration:none;transition:background .15s}
+.chip:hover{background:color-mix(in srgb,var(--accent) 25%,transparent);color:var(--accent-soft)}
+.chip .av{display:inline-grid;place-items:center;width:16px;height:16px;margin-left:-5px;border-radius:50%;background:color-mix(in srgb,var(--accent) 35%,transparent);font-size:9px}
 
-  .toast { position: fixed; left: 50%; bottom: 18px; transform: translate(-50%, 20px); opacity: 0; pointer-events: none; transition: .15s;
-           display: flex; align-items: center; gap: 14px; padding: 8px 8px 8px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--card2); }
-  .toast.show { transform: translate(-50%, 0); opacity: 1; pointer-events: auto; }
-  .toast button { color: var(--accent); font-weight: 600; padding: 4px 10px; }
-  .toast button:hover { background: var(--card); }
+/* grid */
+.cols{columns:280px;column-gap:16px}
+.card{break-inside:avoid;margin-bottom:16px;border-radius:16px;padding:16px 16px 8px;border:1px solid;cursor:pointer;position:relative;transition:transform .2s,box-shadow .2s}
+.card:hover{transform:translateY(-4px);box-shadow:0 16px 32px rgba(0,0,0,.45)}
+.card .acts{opacity:0;transition:opacity .15s}
+.card:hover .acts,.card:focus-within .acts{opacity:1}
+.card .body{margin:0 0 10px;line-height:1.55;font-size:15px;white-space:pre-wrap;word-break:break-word}
+.card .body:empty::before{content:'Empty note';color:var(--muted)}
+.pop{animation:pop .55s cubic-bezier(.2,.9,.3,1.3)}
+@keyframes pop{0%{transform:scale(.6) rotate(-4deg);opacity:0}60%{transform:scale(1.04) rotate(1deg);opacity:1}100%{transform:none}}
+.out{animation:out .25s ease-in forwards;pointer-events:none}
+@keyframes out{to{transform:scale(.7) rotate(6deg) translateY(20px);opacity:0}}
+.foot{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);min-height:34px}
 
-  @media (max-width: 420px) { header { padding: 10px 12px 8px; } main { padding: 4px 12px 12px; } header h1, .spacer { display: none; } .search { flex: 1; } }
+/* checklist */
+.items{list-style:none;margin:0 0 10px;padding:0;display:flex;flex-direction:column;gap:2px}
+.item{display:flex;align-items:center;gap:10px;min-height:30px}
+.cb{appearance:none;width:18px;height:18px;flex-shrink:0;border-radius:5px;border:2px solid #5A5A5A;display:grid;place-content:center;cursor:pointer;transition:background .15s,border-color .15s;margin:0}
+.cb::after{content:'';width:9px;height:5px;border:2px solid #fff;border-top:0;border-right:0;transform:rotate(-45deg) scale(0);transition:transform .2s cubic-bezier(.2,.9,.3,1.5);margin-top:-2px}
+.cb:checked{background:var(--accent-btn);border-color:var(--accent-btn)}
+.cb:checked::after{transform:rotate(-45deg) scale(1)}
+.itxt{flex:1;transition:color .2s}
+.done .itxt{color:var(--muted);text-decoration:line-through}
+.prog{height:3px;border-radius:2px;background:rgba(255,255,255,.08);margin:0 0 10px;overflow:hidden}
+.prog i{display:block;height:100%;background:var(--accent);transition:width .3s}
+
+/* attachments */
+.att{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px}
+.thumb{position:relative;width:72px;height:54px;border-radius:8px;overflow:hidden;background:#111;border:1px solid rgba(255,255,255,.08)}
+.thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.thumb img:not([src]){visibility:hidden}
+.fpill{display:flex;align-items:center;gap:8px;height:34px;padding:0 10px;border-radius:9px;background:rgba(0,0,0,.25);border:1px solid rgba(255,255,255,.08);font-size:12px;max-width:100%}
+.fpill span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.more{display:flex;align-items:center;justify-content:center;width:54px;height:54px;border-radius:8px;background:rgba(0,0,0,.25);color:var(--muted);font-size:12px;font-weight:600}
+
+/* palette */
+.pal{position:absolute;z-index:20;display:flex;gap:8px;padding:10px;border-radius:14px;background:#262626;border:1px solid #333;box-shadow:0 12px 30px rgba(0,0,0,.5);animation:palin .16s ease-out}
+@keyframes palin{from{transform:scale(.85);opacity:0}}
+.sw{width:26px;height:26px;border-radius:13px;border:0;transition:transform .15s}
+.sw:hover{transform:scale(1.2)}
+.sw.sel{outline:2px solid #fff;outline-offset:2px}
+
+/* list view */
+.split{display:flex;gap:20px;height:100%;min-height:0}
+.side{width:360px;flex-shrink:0;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:8px;overflow:auto;display:flex;flex-direction:column;gap:2px}
+.li{width:100%;text-align:left;border:0;padding:12px 14px;border-radius:12px;background:transparent;display:flex;gap:12px;align-items:flex-start;transition:background .15s}
+.li:hover{background:color-mix(in srgb,var(--text) 5%,var(--panel))}
+.li.sel{background:var(--accent-bg)}
+.li .t{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.li.sel .t{color:var(--accent-soft)}
+.dot{width:10px;height:10px;border-radius:5px;flex-shrink:0;margin-top:5px}
+.pane{flex:1;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:auto}
+
+/* editor */
+.ed{display:flex;flex-direction:column;gap:16px;padding:22px 26px;position:relative;min-height:100%}
+.ed-top{display:flex;align-items:center;gap:8px;font-size:13px}
+.saved{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px;border:0;background:none;padding:0;cursor:default}
+.saved i{width:7px;height:7px;border-radius:4px;background:#34D399}
+.saving i{background:var(--accent);animation:pulse .8s ease-in-out infinite}
+.saved.failed{color:#F87171;cursor:pointer}
+.saved.failed i{background:#F87171}
+.saved.failed:hover{text-decoration:underline}
+@keyframes pulse{50%{opacity:.3}}
+.ed textarea.body{width:100%;border:0;background:none;outline:none;resize:none;font-size:20px;line-height:1.5;min-height:60px;overflow:hidden}
+.ed textarea.body::placeholder{color:#6F6F6F}
+.ed .item input.itxt{flex:1;border:0;background:none;outline:none;font-size:15px;padding:4px 0}
+.ed .done input.itxt{color:var(--muted);text-decoration:line-through}
+.ed .item .x{opacity:0}
+.ed .item:hover .x,.ed .item:focus-within .x{opacity:1}
+.additem{display:flex;align-items:center;gap:10px;height:32px;border:0;background:none;color:var(--muted);padding:0}
+.additem:hover{color:var(--text)}
+.links{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.drop{border:1.5px dashed rgba(255,255,255,.14);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:12px;transition:border-color .15s,background .15s}
+.drop.over{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 6%,transparent)}
+.ed .thumb{width:140px;height:100px}
+.ed .thumb button.open{display:block;width:100%;height:100%;padding:0;border:0;background:none}
+.ed .fcard{position:relative;display:flex;align-items:center;gap:12px;width:240px;height:64px;padding:0 12px;border-radius:12px;background:rgba(0,0,0,.25);border:1px solid rgba(255,255,255,.08);text-decoration:none;color:var(--text);text-align:left}
+.ficon{width:38px;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;flex-shrink:0;color:#fff}
+.rm{position:absolute;top:4px;right:4px;width:22px;height:22px;border-radius:11px;border:0;background:rgba(0,0,0,.7);color:#fff;display:flex;align-items:center;justify-content:center;opacity:0;transition:opacity .15s}
+.thumb:hover .rm,.fwrap:hover .rm,.rm:focus-visible{opacity:1}
+.attin{animation:pop .45s cubic-bezier(.2,.9,.3,1.3)}
+
+/* tag suggestions (#task, @teammate) */
+.suggest{display:flex;flex-direction:column;gap:1px;padding:4px;border:1px solid var(--line2);border-radius:12px;background:var(--bg);list-style:none;margin:0}
+.sug{display:flex;align-items:center;gap:8px;min-width:0;padding:6px 10px;text-align:left;border:0;border-radius:8px;background:none;color:var(--muted);font-size:13px}
+.sug.sel,.sug:hover{background:rgba(255,255,255,.07);color:var(--text)}
+.sug b{color:var(--accent);font-weight:600;flex:none}
+.sug .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sug .av{display:inline-grid;place-items:center;flex:none;width:20px;height:20px;border-radius:50%;background:color-mix(in srgb,var(--accent) 25%,transparent);color:var(--text);font-size:10px;font-weight:600}
+.sug-none{padding:6px 10px;color:var(--muted);font-size:13px}
+.bone{display:inline-block;width:120px;height:8px;border-radius:4px;background:rgba(255,255,255,.08);animation:pulse 1.2s ease-in-out infinite}
+
+/* focus overlay */
+.overlay{position:fixed;inset:0;z-index:50;background:rgba(10,10,10,.55);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:32px;animation:fadeonly .25s}
+@keyframes fadeonly{from{opacity:0}}
+.sheet{width:680px;max-width:100%;max-height:calc(100vh - 64px);overflow:auto;border-radius:24px;border:1px solid;box-shadow:0 40px 80px rgba(0,0,0,.6);animation:zoom .35s cubic-bezier(.2,.9,.3,1.2)}
+@keyframes zoom{from{transform:scale(.85);opacity:0}}
+.closing .sheet{animation:zoomout .2s ease-in forwards}
+.closing{animation:fadeout .2s forwards}
+@keyframes zoomout{to{transform:scale(.9);opacity:0}}
+@keyframes fadeout{to{opacity:0}}
+.viewer{position:fixed;inset:0;z-index:70;background:rgba(10,10,10,.85);display:flex;align-items:center;justify-content:center;padding:32px;animation:fadeonly .2s;cursor:zoom-out}
+.viewer img{max-width:100%;max-height:100%;border-radius:12px;box-shadow:0 40px 80px rgba(0,0,0,.6)}
+
+/* empty */
+.empty{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:24px;padding-bottom:40px;text-align:center}
+.stack{position:relative;width:240px;height:180px}
+.stack div{position:absolute;width:130px;height:120px;border-radius:12px;border:1px solid;animation:bob 3.4s ease-in-out infinite}
+@keyframes bob{0%,100%{transform:translateY(0) rotate(var(--r))}50%{transform:translateY(-12px) rotate(var(--r))}}
+.tw{display:inline-block;overflow:hidden;white-space:nowrap;vertical-align:bottom;border-right:2px solid var(--accent);color:var(--text);animation:type 5s steps(36) infinite}
+@keyframes type{0%,10%{max-width:0}45%,70%{max-width:420px}90%,100%{max-width:0}}
+.cta{animation:glow 2s infinite}
+@keyframes glow{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--accent-btn) 50%,transparent)}50%{box-shadow:0 0 0 10px transparent}}
+
+/* loader: Crew's bubble pop, only when loading takes over 300 ms */
+.loading{height:100%;display:flex;align-items:center;justify-content:center}
+.cl-stack{width:120px;display:flex;flex-direction:column;gap:6px}
+.cl-b{height:22px;animation:cl-pop 2.4s ease-out infinite;transform-origin:bottom}
+.cl-in{align-self:flex-start;width:64px;background:var(--raised);border:1px solid color-mix(in srgb,var(--text) 14%,transparent);border-radius:10px 10px 10px 3px}
+.cl-out{align-self:flex-end;width:48px;background:var(--accent);border-radius:10px 10px 3px 10px;animation-delay:.3s}
+.cl-wide{width:80px;animation-delay:.6s}
+@keyframes cl-pop{0%,10%{transform:translateY(10px) scale(.6);opacity:0}25%,80%{transform:none;opacity:1}100%{opacity:0}}
+
+/* toast */
+.toast{position:fixed;left:50%;bottom:32px;z-index:60;transform:translateX(-50%);display:flex;align-items:center;gap:14px;padding:10px 10px 10px 18px;border-radius:16px;background:#262626;border:1px solid #333;box-shadow:0 20px 40px rgba(0,0,0,.5);overflow:hidden;animation:up .35s cubic-bezier(.2,.9,.3,1.2)}
+@keyframes up{from{transform:translate(-50%,40px);opacity:0}}
+.toast .bar{position:absolute;left:0;bottom:0;height:3px;background:var(--accent);animation:shrink 5s linear forwards}
+@keyframes shrink{from{width:100%}to{width:0}}
+.toast button{height:34px;padding:0 14px;border-radius:10px;border:0;background:var(--accent-btn);color:var(--on-accent);font-weight:600}
+.hidden{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media (max-width:760px){header{padding:16px}main{padding:0 16px 16px}.split{flex-direction:column}.side{width:100%;max-height:40%}}
 </style>
 </head>
 <body>
-<div id="app">
+<div class="app">
   <header>
-    <h1>Notes</h1>
-    <label class="search"><span class="i">&#xE721;</span><input id="q" type="search" placeholder="Search notes" aria-label="Search notes"></label>
-    <span class="spacer"></span>
-    <button class="btn primary" id="add"><span class="i">&#xE710;</span>Note</button>
+    <span class="h" style="font-size:26px">Notes</span>
+    <span id="count" class="count">0</span>
+    <label class="search">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+      <input id="q" aria-label="Search notes" placeholder="Search notes, items, files or INSTRUCT-…">
+    </label>
+    <div class="seg" role="group" aria-label="View">
+      <span class="ind" id="ind"></span>
+      <button data-view="grid" aria-pressed="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Grid</button>
+      <button data-view="list" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>List</button>
+    </div>
+    <button class="newbtn" id="newNote"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Note <span class="kbd">N</span></button>
   </header>
   <main id="main"></main>
 </div>
-<div class="toast" id="toast" role="status"><span>Note deleted</span><button id="undo">Undo</button></div>
-<script src="notes.js"></script>
+<div id="overlayRoot"></div>
+<div id="viewerRoot"></div>
+<div id="toastRoot"></div>
+<input type="file" id="filePick" multiple class="hidden">
+<!-- The ?v= changes with every release of these files: Crew's browser caches them, and a page with an older one breaks. -->
+<script src="notes.js?v=2"></script>
+<script src="store.js?v=2"></script>
 <script>
 (() => {
-  const N = window.NotesLib;
-  const crew = window.crew;
-  const $ = id => document.getElementById(id);
-  const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-  const glyph = { pin: "", unpin: "", color: "", del: "" };
+const N = window.NotesLib;
+const crew = window.crew;
+const { COLORS } = N;
+const I = {
+  pin:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5M9 3h6l-1 6 4 4H6l4-4z"/></svg>',
+  pal:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.5-.8 1.5-1.5 0-1-.8-1.4-.8-2.3 0-.9.7-1.6 1.6-1.6H17a4 4 0 0 0 4-4c0-4.7-4-8.6-9-8.6z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="14.5" cy="7" r="1"/></svg>',
+  trash:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>',
+  clip:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12l-8.5 8.5a5 5 0 0 1-7-7L14 5a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 8"/></svg>',
+  clipSm:'<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12l-8.5 8.5a5 5 0 0 1-7-7L14 5a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 8"/></svg>',
+  check:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8 12l3 3 5-6"/></svg>',
+  close:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>',
+  x:'<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>',
+  plus:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
+  link:'<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>',
+};
 
-  let notes = [];
-  let query = "";
-  let error = "";
-  let undo = null;            // {removed, index, timer}
-  const issues = new Map();   // key → {summary} | null (not found) | "loading"
+/* ---------- helpers ---------- */
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const initials = name => name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+const issueChip = k => `<button type="button" class="chip" data-issue="${esc(k)}" aria-label="Open ${esc(k)}">${I.link}${esc(k)}</button>`;
+const personChip = (h, m) => `<button type="button" class="chip" data-person="${esc(h)}" aria-label="Notes tagging ${esc(m.name)}"><span class="av">${esc(initials(m.name))}</span>${esc(m.name)}</button>`;
+// Text with issue keys and tagged teammates as chips.
+const rich = t => N.tokens(t, people).map(x => x.issue ? issueChip(x.issue) : x.person ? personChip(x.person, x.member) : esc(x.text)).join('');
+const ago = ts => N.ago(ts, Date.now());
+const btn = (icon, label, act, extra = '') => `<button class="ib ${extra}" data-act="${act}" aria-label="${label}" title="${label}">${icon}</button>`;
+const MB = Math.round(N.MAX_FILE / 1048576);
 
-  // Storage: crew.storage inside Crew, localStorage when the page is opened on its own.
-  const store = {
-    async get() {
-      if (crew) return crew.storage.get("notes");
-      try { return JSON.parse(localStorage.getItem("crew-quick-notes") || "null"); } catch { return null; }
-    },
-    async set(v) {
-      if (crew) return crew.storage.set("notes", v);
-      localStorage.setItem("crew-quick-notes", JSON.stringify(v));
-    },
+/* ---------- state ---------- */
+const S = {
+  view: 'grid', q: '', focusId: null, selId: null, palette: null, newId: null,
+  notes: [], loaded: false,
+  pending: null,              // a deleted note in its undo window: {note, idx, timer}
+};
+let people = new Map();       // handle → teammate, from crew.context()
+let known = [];               // [{key, summary}] Crew already has, for #task suggestions
+const byId = id => S.notes.find(n => n.id === id);
+const touch = n => { n.updatedAt = Date.now(); };
+
+/* ---------- storage (all of it goes through notesStore) ---------- */
+const store = NotesStore.createNotesStore({
+  kv: NotesStore.kvBackend(crew),
+  blobs: NotesStore.idbBackend(),
+  // A note in its undo window is still saved, so closing Crew then doesn't lose it.
+  snapshot: () => S.pending ? N.restore(S.notes, S.pending.note, S.pending.idx) : S.notes,
+  onStatus: (state, err) => { paintStatus(); if (state === 'error' && err?.quota) infoToast('Storage full — remove some attachments'); },
+});
+const saveNow = () => store.saveNow();
+const saveSoon = () => store.saveSoon();
+const savePrefs = () => store.savePrefs({ view: S.view, selectedId: S.selId });
+
+function statusHtml() {
+  const st = store.status;
+  if (st === 'error') return `<button type="button" class="saved failed" data-act="retry"><i></i>Not saved — retry</button>`;
+  return `<span class="saved ${st === 'saving' ? 'saving' : ''}"><i></i>${st === 'saving' ? 'Saving…' : 'Saved'}</span>`;
+}
+function paintStatus() { document.querySelectorAll('[data-status]').forEach(s => { s.innerHTML = statusHtml(); }); }
+
+/* ---------- attachments on screen ---------- */
+// Images load only when their card is on screen; URLs of files that left the screen are revoked after each render.
+const seen = new IntersectionObserver(entries => entries.forEach(e => {
+  if (!e.isIntersecting) return;
+  seen.unobserve(e.target);
+  const ref = fileRef(e.target.dataset.file);
+  if (ref) store.fileUrl(ref).then(u => { if (u) document.querySelectorAll(`img[data-file="${CSS.escape(ref.id)}"]`).forEach(i => { if (!i.src) i.src = u; }); });
+}), { rootMargin: '200px' });
+function fileRef(id) { for (const n of S.notes) { const f = n.files.find(x => x.id === id); if (f) return f; } return null; }
+const imgTag = f => { const u = store.cachedUrl(f); return `<img data-file="${esc(f.id)}" ${u ? `src="${u}"` : ''} alt="${esc(f.name)}">`; };
+function hydrate() {
+  document.querySelectorAll('img[data-file]:not([src])').forEach(i => seen.observe(i));
+  const keep = new Set([...document.querySelectorAll('[data-file]')].map(el => fileRef(el.dataset.file)?.storageKey).filter(Boolean));
+  store.release(keep);
+}
+
+/* ---------- rendering: shared bits ---------- */
+function checklistPreview(n) {
+  if (!n.items.length) return '';
+  const done = n.items.filter(i => i.done).length;
+  const shown = n.items.slice(0, 5);
+  return `<div class="prog" aria-hidden="true"><i style="width:${done / n.items.length * 100}%"></i></div>
+  <ul class="items">${shown.map(i => `<li class="item ${i.done ? 'done' : ''}"><input type="checkbox" class="cb" data-toggle="${esc(i.id)}" ${i.done ? 'checked' : ''} aria-label="${esc(i.text || 'Item')}"><span class="itxt">${rich(i.text)}</span></li>`).join('')}
+  ${n.items.length > 5 ? `<li class="muted" style="font-size:12px;padding-left:28px">+${n.items.length - 5} more · ${done}/${n.items.length} done</li>` : ''}</ul>`;
+}
+function attachPreview(n) {
+  if (!n.files.length) return '';
+  const imgs = n.files.filter(f => f.isImage), docs = n.files.filter(f => !f.isImage);
+  return `${imgs.length ? `<div class="att">${imgs.slice(0, 3).map(f => `<div class="thumb">${imgTag(f)}</div>`).join('')}
+    ${imgs.length > 3 ? `<div class="more">+${imgs.length - 3}</div>` : ''}</div>` : ''}
+    ${docs.length ? `<div class="att">${docs.slice(0, 2).map(f => `<div class="fpill"><span class="ficon" style="width:22px;height:22px;border-radius:6px;font-size:8px;background:${N.extColor(f.name)}">${esc(N.ext(f.name))}</span><span>${esc(f.name)}</span></div>`).join('')}
+    ${docs.length > 2 ? `<div class="fpill muted">+${docs.length - 2} files</div>` : ''}</div>` : ''}`;
+}
+function palette(n, where) {
+  if (S.palette !== n.id + '|' + where) return '';
+  const pos = where === 'card' ? 'bottom:44px;right:8px' : 'top:56px;right:20px';
+  return `<div class="pal" style="${pos}" role="group" aria-label="Note colour">${Object.entries(COLORS).map(([k, c]) =>
+    `<button class="sw ${n.color === k ? 'sel' : ''}" style="background:${c.dot}" data-color="${k}" aria-label="${k}"></button>`).join('')}</div>`;
+}
+
+/* ---------- grid ---------- */
+function cardHtml(n) {
+  const c = COLORS[n.color];
+  const cls = ['card', S.newId === n.id ? 'pop' : ''].join(' ');
+  return `<article class="${cls}" data-id="${esc(n.id)}" tabindex="0" aria-label="Open note" style="background:${c.bg};border-color:${c.bd}">
+    ${n.text ? `<p class="body">${rich(n.text)}</p>` : (n.items.length || n.files.length ? '' : '<p class="body"></p>')}
+    ${checklistPreview(n)}${attachPreview(n)}
+    <div class="foot">${n.pinned ? `<span style="color:${c.dot};display:flex">${I.pin}</span>` : ''}<span>${ago(n.updatedAt)}</span>
+      ${n.files.length ? `<span style="display:flex;align-items:center;gap:3px">· ${I.clipSm}${n.files.length}</span>` : ''}
+      <span style="margin-left:auto"></span>
+      <span class="acts">${btn(I.pin, n.pinned ? 'Unpin' : 'Pin', 'pin', n.pinned ? 'on' : '')}${btn(I.pal, 'Colour', 'palette')}${btn(I.trash, 'Delete', 'delete')}</span>
+    </div>${palette(n, 'card')}</article>`;
+}
+const filtered = () => N.sorted(N.filter(S.notes, S.q));
+function renderGrid(anim) {
+  const list = filtered();
+  const pinned = list.filter(n => n.pinned), others = list.filter(n => !n.pinned);
+  const sec = (t, arr) => arr.length ? `<div class="cap" style="margin:4px 0 12px">${t}</div><div class="cols">${arr.map(cardHtml).join('')}</div>` : '';
+  $('#main').innerHTML = `<div class="${anim ? 'fade' : ''}">${list.length ? sec('Pinned', pinned) + sec(pinned.length ? 'Others' : 'All notes', others)
+    : `<p class="muted" style="text-align:center;margin-top:80px">No notes match “${esc(S.q)}”.</p>`}</div>`;
+  hydrate();
+}
+
+/* ---------- list view ---------- */
+function renderSide() {
+  const list = filtered();
+  const side = $('#side'); if (!side) return;
+  side.innerHTML = list.length ? list.map(n => `<button class="li ${n.id === S.selId ? 'sel' : ''}" data-sel="${esc(n.id)}"><span class="dot" style="background:${COLORS[n.color].dot}"></span>
+      <span style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px"><span class="t">${esc(N.title(n))}</span><span class="muted" style="font-size:12px">${esc(N.subline(n, Date.now()))}</span></span>
+      ${n.pinned ? `<span style="color:${COLORS[n.color].dot};display:flex">${I.pin}</span>` : ''}</button>`).join('')
+    : `<p class="muted" style="padding:16px">No notes match “${esc(S.q)}”.</p>`;
+}
+function renderList(anim) {
+  if (!byId(S.selId)) { S.selId = (filtered()[0] || {}).id; savePrefs(); }
+  $('#main').innerHTML = `<div class="split ${anim ? 'fade' : ''}"><nav class="side" id="side" aria-label="Notes"></nav><section class="pane" id="pane"></section></div>`;
+  renderSide();
+  renderEditor($('#pane'), byId(S.selId), 'pane');
+}
+
+/* ---------- editor (shared by focus + list pane) ---------- */
+function linksHtml(n) {
+  const keys = N.issues(n);
+  const tagged = N.mentions(n.text + '\n' + n.items.map(i => i.text).join('\n'), people);
+  return keys.length || tagged.length ? `<span class="cap">Linked</span>${tagged.map(t => personChip(t.handle, t.member)).join('')}${keys.map(issueChip).join('')}` : '';
+}
+function renderEditor(root, n, mode) {
+  if (!root) return;
+  closeSuggest();
+  if (!n) { root.style.background = ''; root.style.borderColor = ''; root.innerHTML = '<p class="muted" style="padding:24px">Select a note.</p>'; return; }
+  const c = COLORS[n.color];
+  root.style.background = c.bg;
+  root.style.borderColor = c.bd;
+  const links = linksHtml(n);
+  root.innerHTML = `<div class="ed" data-ed="${esc(n.id)}">
+    <div class="ed-top">
+      <span class="dot" style="margin:0;background:${c.dot}"></span>
+      <span class="muted" data-edited>${n.pinned ? 'Pinned · ' : ''}edited ${ago(n.updatedAt).toLowerCase()}</span>
+      <span data-status>${statusHtml()}</span>
+      <span style="margin-left:auto"></span>
+      ${btn(I.check, 'Add checklist item', 'additem')}${btn(I.clip, 'Attach files', 'attach')}${btn(I.pin, n.pinned ? 'Unpin' : 'Pin', 'pin', n.pinned ? 'on' : '')}${btn(I.pal, 'Colour', 'palette')}${btn(I.trash, 'Delete', 'delete')}
+      ${mode === 'focus' ? btn(I.close, 'Close (Esc)', 'close') : ''}
+    </div>
+    ${palette(n, mode)}
+    <textarea class="body" rows="1" placeholder="Write a note… issue keys like INSTRUCT-1011 become links" aria-label="Note text">${esc(n.text)}</textarea>
+    ${n.items.length ? `<ul class="items" style="margin:0">${n.items.map(i => `<li class="item ${i.done ? 'done' : ''}" data-item="${esc(i.id)}">
+      <input type="checkbox" class="cb" data-toggle="${esc(i.id)}" ${i.done ? 'checked' : ''} aria-label="Done">
+      <input class="itxt" value="${esc(i.text)}" placeholder="List item" aria-label="List item">
+      <button class="ib x" data-act="rmitem" aria-label="Remove item">${I.x}</button></li>`).join('')}</ul>` : ''}
+    <button class="additem" data-act="additem">${I.plus}${n.items.length ? 'Add item' : 'Add a checklist'}</button>
+    ${links ? `<div class="links">${links}</div>` : ''}
+    <div class="drop" data-drop="${esc(n.id)}">
+      ${n.files.length ? `<div class="att" style="margin:0;gap:10px">${n.files.map(f => f.isImage
+        ? `<div class="thumb ${fresh.has(f.id) ? 'attin' : ''}"><button type="button" class="open" data-view-file="${esc(f.id)}" aria-label="Open ${esc(f.name)}">${imgTag(f)}</button><button class="rm" data-rmfile="${esc(f.id)}" aria-label="Remove ${esc(f.name)}">${I.x}</button></div>`
+        : `<div style="position:relative" class="fwrap ${fresh.has(f.id) ? 'attin' : ''}"><button type="button" class="fcard" data-file="${esc(f.id)}" data-save-file="${esc(f.id)}" aria-label="Download ${esc(f.name)}"><span class="ficon" style="background:${N.extColor(f.name)}">${esc(N.ext(f.name))}</span><span style="min-width:0;display:flex;flex-direction:column;gap:2px"><span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.name)}</span><span class="muted" style="font-size:12px">${N.fmtSize(f.size)}</span></span></button><button class="rm" data-rmfile="${esc(f.id)}" aria-label="Remove ${esc(f.name)}">${I.x}</button></div>`).join('')}</div>` : ''}
+      <span class="muted" style="font-size:13px;display:flex;align-items:center;gap:8px">${I.clip}Drop images or files here, paste a screenshot, or <button class="additem" style="height:auto;color:var(--accent);display:inline" data-act="attach">browse</button></span>
+    </div>
+  </div>`;
+  n.files.forEach(f => fresh.delete(f.id));
+  autosize(root.querySelector('textarea.body'));
+  hydrate();
+}
+const fresh = new Set();      // attachments that just arrived: they pop in once
+function autosize(t) { if (!t) return; t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }
+
+/* ---------- focus overlay ---------- */
+let returnFocus = null;
+function renderOverlay() {
+  const root = $('#overlayRoot');
+  const n = byId(S.focusId);
+  if (!n) { root.innerHTML = ''; return; }
+  const c = COLORS[n.color];
+  root.innerHTML = `<div class="overlay" id="ov" role="dialog" aria-modal="true" aria-label="Edit note"><div class="sheet" id="sheet" style="background:${c.bg};border-color:${c.bd}"></div></div>`;
+  renderEditor($('#sheet'), n, 'focus');
+}
+function openFocus(id, caretEnd = true) {
+  returnFocus = document.activeElement;
+  S.focusId = id; S.palette = null; renderOverlay();
+  const t = $('#sheet textarea.body'); if (t) { t.focus(); if (caretEnd) t.setSelectionRange(t.value.length, t.value.length); }
+}
+function closeFocus(after) {
+  const ov = $('#ov'); if (!ov || ov.classList.contains('closing')) return;
+  const id = S.focusId;
+  store.flush();
+  ov.classList.add('closing');
+  setTimeout(() => {
+    S.focusId = null; S.palette = null; renderOverlay();
+    const n = byId(id);
+    if (n && N.isEmpty(n)) { S.notes = S.notes.filter(x => x !== n); saveNow(); }   // an empty note just goes, no toast
+    render();
+    const back = returnFocus && document.contains(returnFocus) ? returnFocus : document.querySelector(`.card[data-id="${CSS.escape(id)}"]`);
+    back?.focus?.();
+    after?.();
+  }, 190);
+}
+
+/* ---------- empty ---------- */
+function renderEmpty() {
+  $('#main').innerHTML = `<div class="empty fade">
+    <div class="stack" aria-hidden="true">
+      <div style="--r:-10deg;left:10px;top:30px;background:#231E35;border-color:#3A3158;animation-delay:.6s"></div>
+      <div style="--r:8deg;right:10px;top:20px;background:#132828;border-color:#1F4545;animation-delay:1.2s"></div>
+      <div style="--r:-2deg;left:55px;top:10px;height:130px;background:#2E1C12;border-color:#4F2A14;padding:16px;display:flex;flex-direction:column;gap:8px">
+        <span style="height:8px;width:80%;border-radius:4px;background:#4F2A14"></span><span style="height:8px;width:60%;border-radius:4px;background:#4F2A14"></span>
+        <span class="chip" style="align-self:flex-start;margin-top:auto">${I.link}1011</span></div>
+    </div>
+    <span class="h" style="font-size:26px">Nothing jotted yet</span>
+    <span class="muted" style="font-size:17px">Try: <span class="tw">Follow up on INSTRUCT-1011 with Aya</span></span>
+    <button class="newbtn cta" style="margin:0" data-act="new">${I.plus}Write the first note</button>
+  </div>`;
+}
+
+/* ---------- top-level render ---------- */
+function setIndicator() {
+  const b = document.querySelector(`.seg button[data-view="${S.view}"]`), ind = $('#ind');
+  ind.style.left = b.offsetLeft + 'px'; ind.style.width = b.offsetWidth + 'px';
+  document.querySelectorAll('.seg button').forEach(x => x.setAttribute('aria-pressed', x.dataset.view === S.view));
+}
+function render(anim) {
+  if (!S.loaded) return;
+  $('#count').textContent = S.notes.length;
+  setIndicator();
+  if (!S.notes.length) { renderEmpty(); hydrate(); return; }
+  S.view === 'grid' ? renderGrid(anim) : renderList(anim);
+  S.newId = null;
+}
+function refreshPreviews() {           // cheap refresh while typing, never touches the active editor
+  if (!S.loaded) return;
+  $('#count').textContent = S.notes.length;
+  if (!S.notes.length) return;
+  if (S.view === 'grid') renderGrid(); else renderSide();
+}
+function rerenderEditors() {           // after structural edits
+  if (S.focusId) { const n = byId(S.focusId); const sh = $('#sheet'); if (sh && n) { sh.style.background = COLORS[n.color].bg; sh.style.borderColor = COLORS[n.color].bd; renderEditor(sh, n, 'focus'); } }
+  if (S.view === 'list' && $('#pane')) renderEditor($('#pane'), byId(S.selId), 'pane');
+  refreshPreviews();
+}
+
+/* ---------- actions ---------- */
+function newNote() {
+  if (!S.loaded) return;
+  store.flush();
+  const n = N.create(Date.now());
+  S.notes.unshift(n); S.newId = n.id;
+  saveNow();
+  if (S.view === 'list') { S.selId = n.id; savePrefs(); render(); $('#pane textarea.body').focus(); }
+  else { render(); openFocus(n.id); }
+}
+// The deletion is written once the undo window closes (or another delete starts); the bytes go then too.
+function commitPending() {
+  const p = S.pending; if (!p) return;
+  clearTimeout(p.timer); S.pending = null;
+  saveNow().then(() => { if (store.status !== 'error') store.deleteFiles(p.note.files); });
+}
+function deleteNote(id) {
+  const idx = S.notes.findIndex(n => n.id === id); if (idx < 0) return;
+  const note = S.notes[idx];
+  const doIt = () => {
+    commitPending();
+    const at = S.notes.indexOf(note); if (at < 0) return;
+    S.notes.splice(at, 1);
+    S.pending = { note, idx: at, timer: setTimeout(() => { commitPending(); hideToast(); }, 5000) };
+    if (S.selId === id) { S.selId = (filtered()[0] || {}).id; savePrefs(); }
+    render(); showToast();
   };
-  let saveTimer = 0;
-  const saveNow = () => { clearTimeout(saveTimer); saveTimer = 0; store.set(notes).catch(e => { error = `Couldn't save: ${e.message}`; render(); }); };
-  const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 400); };
-
-  function keysHtml(text) {
-    return N.issueKeys(text).map(k => {
-      const info = issues.get(k);
-      const body = info === "loading" || info === undefined ? `<span class="bone"></span>` : info ? `<span>${esc(info.summary)}</span>` : "";
-      return `<button class="key${info === null ? " missing" : ""}" data-open="${esc(k)}"><b>${esc(k)}</b>${body}</button>`;
-    }).join("");
+  if (S.focusId === id) { closeFocus(doIt); return; }
+  const el = document.querySelector(`.card[data-id="${CSS.escape(id)}"]`);
+  if (el) { el.classList.add('out'); setTimeout(doIt, 240); } else doIt();
+}
+let toastTimer;
+function showToast() {
+  clearTimeout(toastTimer);
+  $('#toastRoot').innerHTML = `<div class="toast" role="status"><span>Note deleted</span><button id="undo">Undo</button><span class="bar"></span></div>`;
+  $('#undo').onclick = () => {
+    const p = S.pending; if (!p) return hideToast();
+    clearTimeout(p.timer); S.pending = null;
+    S.notes = N.restore(S.notes, p.note, p.idx);
+    S.newId = p.note.id; S.selId = p.note.id;
+    hideToast(); render(); saveNow(); savePrefs();
+  };
+}
+function hideToast() { clearTimeout(toastTimer); $('#toastRoot').innerHTML = ''; }
+function infoToast(msg) {
+  clearTimeout(toastTimer);
+  $('#toastRoot').innerHTML = `<div class="toast" role="status" style="padding-right:18px"><span>${esc(msg)}</span><span class="bar" style="animation-duration:2.5s"></span></div>`;
+  toastTimer = setTimeout(hideToast, 2500);
+}
+async function addFiles(n, fileList) {
+  const files = [...fileList];
+  if (files.some(f => f.size > N.MAX_FILE)) infoToast(`File too large (max ${MB} MB)`);
+  for (const f of files.filter(f => f.size <= N.MAX_FILE)) {
+    try {
+      const ref = await store.putFile(f, f.name || 'pasted-image.png');
+      if (!byId(n.id)) { store.deleteFiles([ref]); continue; }      // the note went while the file was being stored
+      store.adoptUrl(ref, f);
+      n.files.push(ref); fresh.add(ref.id);
+      touch(n); saveNow(); rerenderEditors();
+    } catch (e) {
+      infoToast(e.quota ? 'Storage full — remove some attachments' : `Couldn't attach ${f.name || 'the file'}`);
+    }
   }
+}
+async function saveFile(f) {
+  const url = await store.fileUrl(f);
+  if (!url) return infoToast(`${f.name} is no longer stored`);
+  const a = document.createElement('a'); a.href = url; a.download = f.name; document.body.append(a); a.click(); a.remove();
+}
+async function viewImage(f) {
+  const url = await store.fileUrl(f); if (!url) return;
+  $('#viewerRoot').innerHTML = `<div class="viewer" data-viewer role="dialog" aria-modal="true" aria-label="${esc(f.name)}" tabindex="-1"><img src="${url}" alt="${esc(f.name)}"></div>`;
+  $('#viewerRoot .viewer').focus();
+}
+const closeViewer = () => { $('#viewerRoot').innerHTML = ''; };
+function addItem(n, afterId) {
+  const it = { id: N.uid(), text: '', done: false };
+  const i = afterId ? n.items.findIndex(x => x.id === afterId) + 1 : n.items.length;
+  n.items.splice(i, 0, it); touch(n); saveNow(); rerenderEditors();
+  const sel = `[data-item="${CSS.escape(it.id)}"] input.itxt`;
+  const el = (S.focusId ? $('#sheet ' + sel) : null) || $('#pane ' + sel);
+  el && el.focus();
+}
+const noteOf = el => { const ed = el.closest('[data-ed]'), card = el.closest('[data-id]'); return byId((ed && ed.dataset.ed) || (card && card.dataset.id)); };
+const openIssue = key => { if (crew) crew.openIssue(key); else infoToast(`Opens ${key} in Crew`); };
 
-  function noteHtml(n) {
-    return `<div class="note" data-id="${esc(n.id)}" data-color="${esc(n.color)}">
-      <textarea rows="3" placeholder="Write a note… issue keys like PROJ-12 link to the issue" aria-label="Note">${esc(n.text)}</textarea>
-      <div class="keys">${keysHtml(n.text)}</div>
-      <div class="swatches">${N.COLORS.map(c => `<button class="swatch${c === n.color ? " sel" : ""}" data-set="${c}" aria-label="${c || "plain"} colour"></button>`).join("")}</div>
-      <div class="bar">
-        ${n.pinned ? `<span class="i pinmark">${glyph.pin}</span>` : ""}
-        <span class="when">${esc(N.ago(n.updated, Date.now()))}</span>
-        <button data-act="pin" class="${n.pinned ? "on" : ""}" aria-label="${n.pinned ? "Unpin" : "Pin"}"><span class="i">${n.pinned ? glyph.unpin : glyph.pin}</span></button>
-        <button data-act="color" aria-label="Colour"><span class="i">${glyph.color}</span></button>
-        <button data-act="delete" aria-label="Delete"><span class="i">${glyph.del}</span></button>
-      </div>
-    </div>`;
+/* ---------- #task and @teammate suggestions while typing ---------- */
+let sug = null;               // {el, tag, items, sel, searching, box}
+let searchTimer = 0, searchSeq = 0;
+const found = new Map();      // query → [{key, summary}] from Jira's issue picker (read only)
+function suggestFor(t) {
+  const tag = t.selectionStart === t.selectionEnd ? N.trigger(t.value, t.selectionStart) : null;
+  if (!tag) return closeSuggest();
+  let items, searching = false;
+  if (tag.kind === 'person') items = N.matchPeople(people, tag.query).map(p => ({ person: p }));
+  else {
+    const q = tag.query.trim(), remote = found.get(q.toLowerCase());
+    items = N.matchTasks([...known, ...(remote || [])], q).map(task => ({ task }));
+    if (crew && q.length >= 2 && !remote) { searching = true; searchTasks(q, t); }
   }
+  if (tag.kind === 'person' && !people.size) return closeSuggest();
+  const same = sug && sug.el === t && sug.tag.kind === tag.kind;
+  sug = { el: t, tag, items, searching, box: same ? sug.box : null, sel: same ? Math.min(sug.sel, Math.max(0, items.length - 1)) : 0 };
+  drawSuggest();
+}
+function searchTasks(q, t) {
+  clearTimeout(searchTimer);
+  const seq = ++searchSeq;
+  searchTimer = setTimeout(async () => {
+    let list = [];
+    try {
+      const r = await crew.jira('GET', `/rest/api/3/issue/picker?query=${encodeURIComponent(q)}&showSubTasks=true`);
+      if (r.status === 200) list = (r.body?.sections || []).flatMap(s => s.issues || []).map(i => ({ key: i.key, summary: i.summaryText || '' }));
+    } catch { }
+    found.set(q.toLowerCase(), list);
+    if (seq === searchSeq && document.activeElement === t) suggestFor(t);
+  }, 250);
+}
+function drawSuggest() {
+  if (!sug) return;
+  const inItem = sug.el.closest('li.item');
+  if (!sug.box || !sug.box.isConnected) {
+    sug.box = document.createElement(inItem ? 'li' : 'div');
+    sug.box.className = 'suggest'; sug.box.setAttribute('role', 'listbox'); sug.box.setAttribute('aria-label', 'Suggestions');
+    (inItem || sug.el).after(sug.box);
+  }
+  sug.box.innerHTML = sug.items.length ? sug.items.map((it, i) => {
+    const sel = i === sug.sel ? ' sel' : '';
+    return it.person
+      ? `<button class="sug${sel}" role="option" data-pick="${i}" tabindex="-1"><span class="av">${esc(initials(it.person.member.name))}</span><span class="name">${esc(it.person.member.name)}</span><span class="muted">@${esc(it.person.handle)}</span></button>`
+      : `<button class="sug${sel}" role="option" data-pick="${i}" tabindex="-1"><b>${esc(it.task.key)}</b><span class="name">${esc(it.task.summary)}</span></button>`;
+  }).join('')
+    : sug.searching ? `<div class="sug-none"><span class="bone"></span></div>`
+    : `<div class="sug-none">${sug.tag.kind === 'person' ? 'No teammate matches' : sug.tag.query.trim().length >= 2 ? 'No task matches' : 'Type a key or words from the summary'}</div>`;
+}
+function closeSuggest() { if (!sug) return; sug.box?.remove(); sug = null; }
+function pick(i) {
+  const it = sug?.items[i], t = sug?.el;
+  if (!it || !t) return closeSuggest();
+  const value = it.person ? `@${it.person.handle}` : it.task.key;
+  const out = N.insertTag(t.value, sug.tag, t.selectionStart, value);
+  closeSuggest();
+  t.value = out.text;
+  t.setSelectionRange(out.caret, out.caret);
+  t.dispatchEvent(new Event('input', { bubbles: true }));
+}
+async function loadContext() {
+  if (!crew) return;
+  try {
+    const ctx = await crew.context();
+    people = N.handles(ctx.team || []);
+    known = [...(ctx.focusedIssue ? [ctx.focusedIssue] : []), ...(ctx.board?.issues || []), ...(ctx.team || []).flatMap(m => m.inProgress || [])]
+      .filter(i => i && i.key).map(i => ({ key: i.key, summary: i.summary || '' }));
+    if (!S.focusId && !document.activeElement?.matches('input,textarea')) render();
+  } catch { }
+}
 
-  function render() {
-    const main = $("main");
-    const errHtml = error ? `<div class="err">${esc(error)}</div>` : "";
-    if (notes.length === 0) {
-      main.innerHTML = `<div class="empty"><div class="i big">&#xE70B;</div>
-        <div>Jot down anything. Issue keys like PROJ-12 become links to the issue.</div>
-        <button class="btn primary" data-new><span class="i">&#xE710;</span>New note</button>${errHtml}</div>`;
+/* ---------- events ---------- */
+document.addEventListener('mousedown', e => { if (e.target.closest('[data-pick]')) e.preventDefault(); });
+document.addEventListener('click', e => {
+  const t = e.target;
+  if (t.closest('[data-viewer]')) return closeViewer();
+  const pk = t.closest('[data-pick]');
+  if (pk) return pick(Number(pk.dataset.pick));
+  const chip = t.closest('[data-issue]');
+  if (chip) { e.preventDefault(); e.stopPropagation(); openIssue(chip.dataset.issue); return; }
+  const who = t.closest('[data-person]');
+  if (who) {
+    e.preventDefault(); e.stopPropagation();
+    const show = () => { S.q = '@' + who.dataset.person; $('#q').value = S.q; render(); };
+    S.focusId ? closeFocus(show) : show();
+    return;
+  }
+  if (t.closest('.seg button')) { const v = t.closest('.seg button').dataset.view; if (v !== S.view) { store.flush(); S.view = v; S.palette = null; savePrefs(); render(true); } return; }
+  if (t.closest('#newNote') || t.closest('[data-act="new"]')) return newNote();
+  const sw = t.closest('[data-color]');
+  if (sw) { const n = noteOf(sw); n.color = sw.dataset.color; S.palette = null; touch(n); saveNow(); S.focusId ? (renderOverlay(), refreshPreviews()) : (S.view === 'grid' ? renderGrid() : rerenderEditors()); return; }
+  const rmf = t.closest('[data-rmfile]');
+  if (rmf) {
+    const n = noteOf(rmf); const f = n.files.find(x => x.id === rmf.dataset.rmfile);
+    n.files = n.files.filter(x => x !== f); touch(n);
+    saveNow().then(() => { if (store.status !== 'error' && f) store.deleteFiles([f]); });
+    rerenderEditors(); return;
+  }
+  const vf = t.closest('[data-view-file]'); if (vf) { const f = fileRef(vf.dataset.viewFile); if (f) viewImage(f); return; }
+  const sf = t.closest('[data-save-file]'); if (sf) { const f = fileRef(sf.dataset.saveFile); if (f) saveFile(f); return; }
+  if (t.closest('[data-toggle]')) return; // handled by change
+  const sel = t.closest('[data-sel]');
+  if (sel) { store.flush(); S.selId = sel.dataset.sel; S.palette = null; savePrefs(); renderSide(); renderEditor($('#pane'), byId(S.selId), 'pane'); return; }
+  const a = t.closest('[data-act]');
+  if (a) {
+    if (a.dataset.act === 'retry') { store.retry(); return; }
+    const n = noteOf(a); if (!n) return;
+    const where = a.closest('.card') ? 'card' : (S.focusId ? 'focus' : 'pane');
+    switch (a.dataset.act) {
+      case 'pin': n.pinned = !n.pinned; touch(n); saveNow(); S.focusId || S.view === 'list' ? rerenderEditors() : renderGrid(); break;
+      case 'palette': S.palette = S.palette === n.id + '|' + where ? null : n.id + '|' + where; where === 'card' ? renderGrid() : rerenderEditors(); break;
+      case 'delete': deleteNote(n.id); break;
+      case 'close': closeFocus(); break;
+      case 'additem': addItem(n); break;
+      case 'rmitem': { const id = a.closest('[data-item]').dataset.item; n.items = n.items.filter(i => i.id !== id); touch(n); saveNow(); rerenderEditors(); break; }
+      case 'attach': $('#filePick').dataset.for = n.id; $('#filePick').click(); break;
+    }
+    return;
+  }
+  if (S.palette && !t.closest('.pal')) { S.palette = null; S.focusId ? rerenderEditors() : (S.view === 'grid' ? renderGrid() : rerenderEditors()); }
+  const card = t.closest('.card');
+  if (card) return openFocus(card.dataset.id);
+  if (t.id === 'ov') closeFocus();
+});
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.dataset.toggle) {
+    const n = noteOf(t); const it = n.items.find(i => i.id === t.dataset.toggle);
+    it.done = t.checked; touch(n); saveNow();
+    t.closest('.item').classList.toggle('done', it.done);
+    setTimeout(() => (t.closest('.card') ? renderGrid() : rerenderEditors()), 220);
+  }
+  if (t.id === 'filePick') { const n = byId(t.dataset.for); if (n && t.files.length) addFiles(n, t.files); t.value = ''; }
+});
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (t.id === 'q') { S.q = t.value; S.notes.length && (S.view === 'grid' ? renderGrid() : renderSide()); return; }
+  const n = noteOf(t); if (!n) return;
+  if (t.matches('textarea.body')) { n.text = t.value; autosize(t); }
+  else if (t.matches('input.itxt')) { n.items.find(i => i.id === t.closest('[data-item]').dataset.item).text = t.value; }
+  else return;
+  touch(n); saveSoon(); refreshPreviews();
+  suggestFor(t);
+  const ed = t.closest('.ed');
+  const edited = ed.querySelector('[data-edited]'); if (edited) edited.textContent = `${n.pinned ? 'Pinned · ' : ''}edited just now`;
+  // keep "Linked" chips in sync without stealing focus
+  const html = linksHtml(n);
+  let box = ed.querySelector('.links');
+  if (!box && html) { box = document.createElement('div'); box.className = 'links'; ed.querySelector('.drop').before(box); }
+  if (box) { html ? box.innerHTML = html : box.remove(); }
+});
+document.addEventListener('focusout', e => {
+  if (e.target.matches?.('textarea.body, input.itxt')) { closeSuggest(); store.flush(); }
+});
+document.addEventListener('keyup', e => {
+  if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key) && e.target.matches?.('textarea.body, input.itxt')) suggestFor(e.target);
+});
+document.addEventListener('keydown', e => {
+  const t = e.target;
+  if ($('#viewerRoot .viewer')) { if (e.key === 'Escape' || e.key === 'Enter') { e.preventDefault(); closeViewer(); } return; }
+  if (sug && t === sug.el) {
+    const n = sug.items.length;
+    if (e.key === 'Escape') { e.preventDefault(); return closeSuggest(); }
+    if (n && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); sug.sel = (sug.sel + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; return drawSuggest(); }
+    if (n && (e.key === 'Enter' || e.key === 'Tab')) { e.preventDefault(); return pick(sug.sel); }
+  }
+  if (t.matches('input.itxt')) {
+    const n = noteOf(t), id = t.closest('[data-item]').dataset.item;
+    if (e.key === 'Enter') { e.preventDefault(); return addItem(n, id); }
+    if (e.key === 'Backspace' && !t.value) {
+      e.preventDefault(); const idx = n.items.findIndex(i => i.id === id);
+      n.items.splice(idx, 1); touch(n); saveNow(); rerenderEditors();
+      const prev = n.items[idx - 1]; const root = S.focusId ? '#sheet ' : '#pane ';
+      const el = prev ? $(root + `[data-item="${CSS.escape(prev.id)}"] input.itxt`) : $(root + 'textarea.body'); el && el.focus();
       return;
     }
-    const shown = N.filter(N.sorted(notes), query);
-    main.innerHTML = shown.length
-      ? `<div class="notes">${shown.map(noteHtml).join("")}</div>${errHtml}`
-      : `<div class="empty"><div>No notes match “${esc(query)}”.</div>${errHtml}</div>`;
-    main.querySelectorAll("textarea").forEach(grow);
-    fetchKeys();
   }
-
-  const grow = t => { t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; };
-  const card = id => document.querySelector(`.note[data-id="${CSS.escape(id)}"]`);
-
-  // Issue summaries for the chips, fetched once per key.
-  function fetchKeys() {
-    if (!crew) return;
-    const wanted = new Set(notes.flatMap(n => N.issueKeys(n.text)));
-    for (const k of wanted) {
-      if (issues.has(k)) continue;
-      issues.set(k, "loading");
-      crew.jira("GET", `/rest/api/3/issue/${encodeURIComponent(k)}?fields=summary`)
-        .then(r => issues.set(k, r.status === 200 && r.body?.fields ? { summary: r.body.fields.summary || "" } : null))
-        .catch(() => issues.delete(k))
-        .finally(refreshKeys);
+  if (e.key === 'Escape') { if (S.palette) { S.palette = null; rerenderEditors(); if (S.view === 'grid' && !S.focusId) renderGrid(); return; } if (S.focusId) return closeFocus(); }
+  // Keep Tab inside the focus sheet while it is open.
+  if (e.key === 'Tab' && S.focusId && $('#sheet')) {
+    const f = [...$('#sheet').querySelectorAll('button,input,textarea,[tabindex="0"]')].filter(x => !x.disabled && x.offsetParent);
+    if (f.length) {
+      const first = f[0], last = f[f.length - 1];
+      if (!$('#sheet').contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+      else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
     }
   }
-  function refreshKeys() {
-    for (const n of notes) { const c = card(n.id); if (c) c.querySelector(".keys").innerHTML = keysHtml(n.text); }
+  if (t.matches('.card') && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return openFocus(t.dataset.id); }
+  if (e.key.toLowerCase() === 'n' && !t.matches('input,textarea') && !e.ctrlKey && !e.metaKey && !e.altKey && !S.focusId) { e.preventDefault(); newNote(); }
+});
+// drag & drop + paste
+document.addEventListener('dragover', e => { const d = e.target.closest && e.target.closest('[data-drop]'); if (d) { e.preventDefault(); d.classList.add('over'); } });
+document.addEventListener('dragleave', e => { const d = e.target.closest && e.target.closest('[data-drop]'); if (d && !d.contains(e.relatedTarget)) d.classList.remove('over'); });
+document.addEventListener('drop', e => { const d = e.target.closest && e.target.closest('[data-drop]'); if (d) { e.preventDefault(); d.classList.remove('over'); const n = byId(d.dataset.drop); if (n && e.dataTransfer.files.length) addFiles(n, e.dataTransfer.files); } });
+document.addEventListener('paste', e => {
+  const ed = e.target.closest && e.target.closest('[data-ed]'); if (!ed) return;
+  const files = [...(e.clipboardData.files || [])]; if (files.length) { e.preventDefault(); addFiles(byId(ed.dataset.ed), files); }
+});
+window.addEventListener('resize', setIndicator);
+setInterval(() => { if (!S.focusId && !document.activeElement.matches('input,textarea')) refreshPreviews(); }, 30000);
+// Get every last keystroke written when the tab is left or Crew closes.
+window.addEventListener('pagehide', () => store.flush());
+document.addEventListener('visibilitychange', () => { if (document.hidden) store.flush(); });
+
+/* ---------- start ---------- */
+async function start() {
+  const slow = setTimeout(() => {
+    if (!S.loaded) $('#main').innerHTML = `<div class="loading" role="status" aria-label="Loading notes"><div class="cl-stack" aria-hidden="true"><span class="cl-b cl-in"></span><span class="cl-b cl-out"></span><span class="cl-b cl-in cl-wide"></span></div></div>`;
+  }, 300);
+  try {
+    const { notes, prefs } = await store.load();
+    S.notes = notes; S.view = prefs.view; S.selId = prefs.selectedId || null;
+  } catch (e) {
+    clearTimeout(slow);
+    $('#main').innerHTML = `<p class="muted" style="text-align:center;margin-top:80px">Couldn't load notes: ${esc(e.message || e)}</p>`;
+    if (crew) crew.ready();
+    return;
   }
-
-  function addNote() {
-    if (query) { query = ""; $("q").value = ""; }
-    const n = N.create(Date.now());
-    notes = [n, ...notes];
-    saveNow();
-    render();
-    card(n.id)?.querySelector("textarea").focus();
+  clearTimeout(slow);
+  S.loaded = true;
+  render();
+  if (crew) {
+    crew.on('hidden', () => store.flush());
+    crew.on('shown', loadContext);
+    crew.on('boardChanged', loadContext);
+    requestAnimationFrame(() => crew.ready());
   }
-
-  function deleteNote(id, withUndo = true) {
-    const r = N.remove(notes, id);
-    if (!r.removed) return;
-    notes = r.notes;
-    saveNow();
-    render();
-    if (!withUndo) return;
-    if (undo) clearTimeout(undo.timer);
-    undo = { removed: r.removed, index: r.index, timer: setTimeout(hideToast, 6000) };
-    $("toast").classList.add("show");
-  }
-  function hideToast() { $("toast").classList.remove("show"); undo = null; }
-  $("undo").onclick = () => {
-    if (!undo) return;
-    notes = N.restore(notes, undo.removed, undo.index);
-    clearTimeout(undo.timer);
-    hideToast();
-    saveNow();
-    render();
-  };
-
-  $("add").onclick = addNote;
-  $("q").addEventListener("input", e => { query = e.target.value; render(); });
-
-  let keysTimer = 0;
-  document.addEventListener("input", e => {
-    const t = e.target.closest(".note textarea");
-    if (!t) return;
-    const id = t.closest(".note").dataset.id;
-    notes = N.update(notes, id, { text: t.value }, Date.now());
-    grow(t);
-    card(id).querySelector(".when").textContent = N.ago(Date.now(), Date.now());
-    saveSoon();
-    clearTimeout(keysTimer);
-    keysTimer = setTimeout(() => { const c = card(id); if (c) { c.querySelector(".keys").innerHTML = keysHtml(t.value); fetchKeys(); } }, 600);
-  });
-
-  // A new note left empty goes away when you leave it.
-  document.addEventListener("focusout", e => {
-    const t = e.target.closest?.(".note textarea");
-    if (!t || t.value.trim()) return;
-    const id = t.closest(".note").dataset.id;
-    setTimeout(() => { if (!card(id)?.contains(document.activeElement)) deleteNote(id, false); }, 0);
-  });
-
-  document.addEventListener("click", e => {
-    if (e.target.closest("[data-new]")) return addNote();
-    const open = e.target.closest("[data-open]");
-    if (open) { if (crew) crew.openIssue(open.dataset.open); return; }
-    const note = e.target.closest(".note");
-    if (!note) return;
-    const id = note.dataset.id;
-    const sw = e.target.closest("[data-set]");
-    if (sw) { notes = N.update(notes, id, { color: sw.dataset.set }, Date.now()); saveNow(); render(); return; }
-    const act = e.target.closest("[data-act]")?.dataset.act;
-    if (act === "pin") { const n = notes.find(x => x.id === id); notes = N.update(notes, id, { pinned: !n.pinned }, Date.now()); saveNow(); render(); }
-    else if (act === "color") note.classList.toggle("picking");
-    else if (act === "delete") deleteNote(id);
-  });
-
-  document.addEventListener("keydown", e => {
-    if (e.key === "Escape" && e.target.closest("textarea, #q")) e.target.blur();
-  });
-
-  // Keep "5 min ago" honest and get every last keystroke saved.
-  setInterval(() => document.querySelectorAll(".note").forEach(c => {
-    const n = notes.find(x => x.id === c.dataset.id);
-    if (n) c.querySelector(".when").textContent = N.ago(n.updated, Date.now());
-  }), 60000);
-  window.addEventListener("beforeunload", () => { if (saveTimer) saveNow(); });
-
-  async function start() {
-    try { notes = N.normalize(await store.get()); } catch (e) { error = e.message; }
-    if (crew) crew.on("hidden", () => { if (saveTimer) saveNow(); });
-    render();
-    if (crew) requestAnimationFrame(() => crew.ready());
-  }
-  start();
+  loadContext();
+  store.cleanOrphans(S.notes).catch(() => {});
+}
+start();
 })();
 </script>
 </body>
