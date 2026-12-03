@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Music</title>
+<style>
+  :root {
+    --page: var(--crew-page, #1c1c1c); --card: var(--crew-card, #262626); --card2: var(--crew-card2, #2e2e2e);
+    --border: var(--crew-border, #3a3a3a); --t1: var(--crew-text1, #f2f2f2); --t2: var(--crew-text2, #bdbdbd);
+    --t3: var(--crew-text3, #8a8a8a); --accent: var(--crew-accent, #4a8cff); --on-accent: var(--crew-on-accent, #fff);
+    --critical: var(--crew-critical, #e5484d);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--page); color: var(--t1); font: 14px "Segoe UI Variable Text", "Segoe UI", sans-serif; overflow: hidden; }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; border-radius: 8px; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .i { font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets"; font-size: 16px; line-height: 1; }
+  #app { display: grid; grid-template-rows: auto 1fr auto; height: 100%; }
+
+  header { display: flex; align-items: center; gap: 10px; padding: 14px 18px 10px; flex-wrap: wrap; }
+  header h1 { font-size: 18px; font-weight: 600; margin: 0 8px 0 0; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; border: 1px solid var(--border); border-radius: 999px; color: var(--t2); font-size: 12px; max-width: 260px; }
+  .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chip button { width: 20px; height: 20px; border-radius: 50%; color: var(--t3); }
+  .chip button:hover { background: var(--card2); color: var(--t1); }
+  .btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid var(--border); background: var(--card); }
+  .btn:hover { background: var(--card2); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .spacer { flex: 1; }
+  .opt { display: inline-flex; align-items: center; gap: 6px; color: var(--t2); font-size: 12px; cursor: pointer; user-select: none; }
+  .opt input { accent-color: var(--accent); margin: 0; }
+
+  main { overflow: auto; padding: 4px 18px 16px; }
+  .groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+  .group { text-align: left; padding: 12px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; display: flex; flex-direction: column; gap: 4px; min-height: 104px; }
+  .group:hover { background: var(--card2); }
+  .group.sel { border-color: var(--accent); }
+  .group .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .group .count { color: var(--t3); font-size: 12px; }
+  .group .play { margin-top: auto; align-self: flex-start; padding: 5px 10px; background: var(--accent); color: var(--on-accent); border-radius: 999px; font-size: 12px; display: inline-flex; gap: 6px; align-items: center; }
+  .group.playing .name::before { content: "\E768  "; font-family: "Segoe Fluent Icons"; color: var(--accent); font-size: 12px; }
+  h2 { font-size: 13px; font-weight: 600; color: var(--t2); margin: 18px 0 6px; }
+  .tracks { list-style: none; margin: 0; padding: 0; }
+  .tracks li { display: grid; grid-template-columns: 32px 1fr auto; align-items: center; padding: 6px 8px; border-radius: 8px; cursor: pointer; }
+  .tracks li:hover { background: var(--card); }
+  .tracks li.now { color: var(--accent); }
+  .tracks .n { color: var(--t3); font-size: 12px; }
+  .tracks .sub { color: var(--t3); font-size: 12px; }
+  .empty { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--t2); text-align: center; }
+  .empty .big { font-size: 42px; color: var(--accent); }
+  .err { color: var(--critical); font-size: 12px; }
+
+  footer { display: grid; grid-template-columns: auto 1fr auto; gap: 14px; align-items: center; padding: 10px 18px; border-top: 1px solid var(--border); background: var(--card); }
+  .controls { display: flex; align-items: center; gap: 2px; }
+  .controls button { width: 36px; height: 36px; border-radius: 50%; }
+  .controls button:hover { background: var(--card2); }
+  .controls .main { background: var(--accent); color: var(--on-accent); width: 40px; height: 40px; }
+  .controls .main:hover { background: var(--accent); filter: brightness(1.1); }
+  .on { color: var(--accent); }
+  .now { min-width: 0; }
+  .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .seek { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; color: var(--t3); font-size: 12px; font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .vol { display: flex; align-items: center; gap: 6px; width: 140px; }
+  .vol button { width: 32px; height: 32px; border-radius: 50%; }
+
+  @media (max-height: 300px) { header, main { display: none; } #app { grid-template-rows: 1fr; } footer { border-top: 0; height: 100%; } }
+  @media (max-width: 560px) { .vol { display: none; } footer { grid-template-columns: auto 1fr; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>Music</h1>
+    <div id="chips" style="display:contents"></div>
+    <button class="btn" id="add"><span class="i">&#xE710;</span>Folder</button>
+    <span class="spacer"></span>
+    <label class="opt"><input type="checkbox" id="pauseOut">Pause on clock out</label>
+    <label class="opt"><input type="checkbox" id="pauseBreak">Pause on break</label>
+  </header>
+  <main id="main"></main>
+  <footer>
+    <div class="controls">
+      <button id="prev" title="Previous"><span class="i">&#xE892;</span></button>
+      <button id="play" class="main" title="Play"><span class="i">&#xE768;</span></button>
+      <button id="next" title="Next"><span class="i">&#xE893;</span></button>
+    </div>
+    <div class="now">
+      <div class="title" id="title">Nothing playing</div>
+      <div class="seek"><span id="at">0:00</span><input type="range" id="pos" min="0" max="0" step="0.1" value="0"><span id="dur">0:00</span></div>
+    </div>
+    <div class="controls">
+      <button id="shuffle" title="Shuffle"><span class="i">&#xE8B1;</span></button>
+      <button id="repeat" title="Repeat"><span class="i">&#xE8EE;</span></button>
+      <div class="vol"><button id="mute" title="Mute"><span class="i">&#xE767;</span></button><input type="range" id="vol" min="0" max="1" step="0.01"></div>
+    </div>
+  </footer>
+</div>
+<audio id="audio" preload="metadata"></audio>
+<script>
+(() => {
+  const EXT = ["mp3", "m4a", "aac", "flac", "wav", "ogg", "opus"];
+  const crew = window.crew;
+  const $ = id => document.getElementById(id);
+  const audio = $("audio");
+  const glyph = { play: "", pause: "", repeatAll: "", repeatOne: "", vol: "", mute: "" };
+
+  let folders = [];          // [{id, name, path}]
+  let groups = [];           // [{key, name, tracks: [{path, name, url, folderId}]}]
+  let selected = null;       // group key shown in the list
+  let queue = [];            // tracks of the playing group, in play order
+  let at = -1;               // index in queue
+  let playingGroup = null;
+  let state = { volume: 0.8, shuffle: false, repeat: "group", pauseOnClockOut: true, pauseOnBreak: false, last: null, selected: null };
+  let error = "";
+
+  const save = () => crew && crew.storage.set("state", state).catch(() => {});
+  const title = t => t.name.replace(/\.[^.]+$/, "");
+  const time = s => !isFinite(s) ? "0:00" : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+  const subfolder = t => { const parts = t.path.split("/"); return parts.length > 2 ? parts.slice(1, -1).join(" / ") : ""; };
+  const esc = s =>s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+  async function load() {
+    if (!crew) return;
+    folders = await crew.folders();
+    const found = [];
+    for (const f of folders) {
+      let files = [];
+      try { files = await crew.listFiles(f.id, { extensions: EXT }); }
+      catch (e) { error = `${f.name}: ${e.message}`; continue; }
+      const byFolder = new Map();
+      for (const file of files) {
+        const name = file.folder || "Loose";
+        if (!byFolder.has(name)) byFolder.set(name, []);
+        byFolder.get(name).push({ path: file.path, name: file.name, url: file.url, folderId: f.id });
+      }
+      for (const [name, tracks] of byFolder)
+        found.push({ key: `${f.id}:${name}`, name: name === "Loose" && folders.length > 1 ? `Loose · ${f.name}` : name, tracks });
+    }
+    groups = found.sort((a, b) => (a.name === "Loose") - (b.name === "Loose") || a.name.localeCompare(b.name, undefined, { numeric: true }));
+    if (!groups.some(g => g.key === selected)) selected = groups[0]?.key ?? null;
+  }
+
+  function render() {
+    $("chips").innerHTML = folders.map(f =>
+      `<span class="chip" title="${esc(f.path)}"><span>${esc(f.name)}</span><button data-forget="${f.id}" title="Remove"><span class="i">&#xE711;</span></button></span>`).join("");
+    const main = $("main");
+    if (!crew) { main.innerHTML = `<div class="empty"><div>Open this in Crew to play music.</div></div>`; return; }
+    if (folders.length === 0) {
+      main.innerHTML = `<div class="empty"><div class="i big">&#xE8D6;</div><div>Add a music folder to start. Each folder inside it becomes a group.</div>
+        <button class="btn primary" data-add><span class="i">&#xE710;</span>Add folder</button>${error ? `<div class="err">${esc(error)}</div>` : ""}</div>`;
+      return;
+    }
+    if (groups.length === 0) { main.innerHTML = `<div class="empty"><div>No music found in ${folders.map(f => esc(f.name)).join(", ")}.</div></div>`; return; }
+    const g = groups.find(x => x.key === selected);
+    const now = queue[at];
+    main.innerHTML = `<div class="groups">${groups.map(x => `
+        <div class="group${x.key === selected ? " sel" : ""}${x.key === playingGroup ? " playing" : ""}" data-group="${esc(x.key)}" role="button" tabindex="0">
+          <div class="name">${esc(x.name)}</div><div class="count">${x.tracks.length} track${x.tracks.length === 1 ? "" : "s"}</div>
+          <button class="play" data-play="${esc(x.key)}"><span class="i">&#xE768;</span>Play</button>
+        </div>`).join("")}</div>
+      ${error ? `<div class="err">${esc(error)}</div>` : ""}
+      ${g ? `<h2>${esc(g.name)}</h2><ol class="tracks">${g.tracks.map((t, i) => `
+        <li data-track="${i}" class="${now && now.url === t.url ? "now" : ""}"><span class="n">${i + 1}</span><span>${esc(title(t))}</span>
+        <span class="sub">${esc(subfolder(t))}</span></li>`).join("")}</ol>` : ""}`;
+  }
+
+  function renderBar() {
+    const t = queue[at];
+    $("title").textContent = t ? `${title(t)} — ${groups.find(g => g.key === playingGroup)?.name ?? ""}` : "Nothing playing";
+    $("play").firstElementChild.textContent = audio.paused ? glyph.play : glyph.pause;
+    $("shuffle").classList.toggle("on", state.shuffle);
+    $("repeat").classList.toggle("on", state.repeat !== "off");
+    $("repeat").firstElementChild.textContent = state.repeat === "one" ? glyph.repeatOne : glyph.repeatAll;
+    $("repeat").title = { off: "Repeat: off", group: "Repeat: group", one: "Repeat: this track" }[state.repeat];
+    $("mute").firstElementChild.textContent = audio.muted || audio.volume === 0 ? glyph.mute : glyph.vol;
+  }
+
+  function order(tracks, first) {
+    const list = [...tracks];
+    if (!state.shuffle) return list;
+    for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
+    if (first) { const k = list.indexOf(first); [list[0], list[k]] = [list[k], list[0]]; }
+    return list;
+  }
+
+  function startGroup(key, track, position = 0, autoplay = true) {
+    const g = groups.find(x => x.key === key);
+    if (!g || g.tracks.length === 0) return;
+    playingGroup = key;
+    queue = order(g.tracks, track ?? null);
+    at = track ? queue.indexOf(track) : 0;
+    loadTrack(position, autoplay);
+  }
+
+  function loadTrack(position = 0, autoplay = true) {
+    const t = queue[at];
+    if (!t) return;
+    audio.src = t.url;
+    audio.currentTime = 0;
+    if (position > 0) audio.addEventListener("loadedmetadata", () => { audio.currentTime = Math.min(position, audio.duration || position); showTime(); }, { once: true });
+    if (autoplay) audio.play().catch(e => { error = e.message; render(); });
+    state.last = { group: playingGroup, path: t.path, folderId: t.folderId, position };
+    save();
+    media(t);
+    render();
+    renderBar();
+  }
+
+  function step(dir) {
+    if (!queue.length) return;
+    if (dir < 0 && audio.currentTime > 3) { audio.currentTime = 0; return; }
+    at += dir;
+    if (at >= queue.length) { if (state.repeat === "off") { at = queue.length - 1; audio.pause(); return; } at = 0; }
+    if (at < 0) at = state.repeat === "off" ? 0 : queue.length - 1;
+    loadTrack();
+  }
+
+  function toggle() {
+    if (!queue.length) { const key = selected ?? groups[0]?.key; if (key) startGroup(key); return; }
+    audio.paused ? audio.play() : audio.pause();
+  }
+
+  function media(t) {
+    if (!("mediaSession" in navigator)) return;
+    navigator.mediaSession.metadata = new MediaMetadata({ title: title(t), artist: groups.find(g => g.key === playingGroup)?.name ?? "", album: "Crew" });
+  }
+  if ("mediaSession" in navigator) {
+    navigator.mediaSession.setActionHandler("play", () => audio.play());
+    navigator.mediaSession.setActionHandler("pause", () => audio.pause());
+    navigator.mediaSession.setActionHandler("previoustrack", () => step(-1));
+    navigator.mediaSession.setActionHandler("nexttrack", () => step(1));
+    navigator.mediaSession.setActionHandler("seekto", e => { audio.currentTime = e.seekTime; });
+  }
+
+  audio.addEventListener("ended", () => state.repeat === "one" ? (audio.currentTime = 0, audio.play()) : step(1));
+  audio.addEventListener("play", renderBar);
+  audio.addEventListener("pause", () => { renderBar(); if (state.last) { state.last.position = audio.currentTime; save(); } });
+  audio.addEventListener("loadedmetadata", () => { $("pos").max = audio.duration || 0; $("dur").textContent = time(audio.duration); });
+  audio.addEventListener("error", () => { error = `Can't play ${queue[at]?.name ?? "this file"}.`; render(); });
+  let lastSave = 0;
+  const showTime = () => {
+    if (!dragging) $("pos").value = audio.currentTime;
+    $("at").textContent = time(audio.currentTime);
+  };
+  audio.addEventListener("seeked", showTime);
+  audio.addEventListener("timeupdate", () => {
+    showTime();
+    if (!audio.paused && state.last && Date.now() - lastSave > 5000) { lastSave = Date.now(); state.last.position = audio.currentTime; save(); }
+  });
+  let dragging = false;
+  $("pos").addEventListener("input", () => { dragging = true; $("at").textContent = time(+$("pos").value); });
+  $("pos").addEventListener("change", () => { audio.currentTime = +$("pos").value; dragging = false; });
+  $("vol").addEventListener("input", () => { audio.volume = state.volume = +$("vol").value; audio.muted = false; renderBar(); });
+  $("vol").addEventListener("change", save);
+  $("mute").onclick = () => { audio.muted = !audio.muted; renderBar(); };
+  $("play").onclick = toggle;
+  $("prev").onclick = () => step(-1);
+  $("next").onclick = () => step(1);
+  $("shuffle").onclick = () => {
+    state.shuffle = !state.shuffle; save();
+    const g = groups.find(x => x.key === playingGroup), t = queue[at];
+    if (g && t) { queue = order(g.tracks, t); at = queue.indexOf(t); }
+    renderBar();
+  };
+  $("repeat").onclick = () => { state.repeat = { off: "group", group: "one", one: "off" }[state.repeat]; save(); renderBar(); };
+  $("pauseOut").onchange = e => { state.pauseOnClockOut = e.target.checked; save(); };
+  $("pauseBreak").onchange = e => { state.pauseOnBreak = e.target.checked; save(); };
+
+  async function addFolder() {
+    try {
+      const f = await crew.pickFolder();
+      if (!f) return;
+      error = "";
+      await load();
+      const first = groups.find(g => g.key.startsWith(f.id + ":"));
+      if (first) { selected = first.key; state.selected = selected; save(); }
+      render();
+    } catch (e) { error = e.message; render(); }
+  }
+  $("add").onclick = addFolder;
+
+  document.addEventListener("click", async e => {
+    const el = e.target.closest("[data-play],[data-group],[data-track],[data-forget],[data-add]");
+    if (!el) return;
+    if (el.dataset.add !== undefined) return addFolder();
+    if (el.dataset.forget) {
+      await crew.forgetFolder(el.dataset.forget);
+      if (queue[at]?.folderId === el.dataset.forget) { audio.pause(); audio.removeAttribute("src"); queue = []; at = -1; playingGroup = null; state.last = null; save(); }
+      await load(); render(); renderBar();
+      return;
+    }
+    if (el.dataset.play) { e.stopPropagation(); selected = el.dataset.play; state.selected = selected; return startGroup(el.dataset.play); }
+    if (el.dataset.group) { selected = el.dataset.group; state.selected = selected; save(); return render(); }
+    if (el.dataset.track) { const g = groups.find(x => x.key === selected); return startGroup(selected, g.tracks[+el.dataset.track]); }
+  });
+  document.addEventListener("keydown", e => {
+    if (e.target.closest("input")) return;
+    const g = e.target.closest("[data-group]");
+    if (g && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); selected = g.dataset.group; render(); return; }
+    if (e.key === " ") { e.preventDefault(); toggle(); }
+  });
+
+  async function start() {
+    if (crew) {
+      try { state = { ...state, ...(await crew.storage.get("state") || {}) }; } catch { }
+      crew.on("clockOut", () => { if (state.pauseOnClockOut) audio.pause(); });
+      crew.on("break", () => { if (state.pauseOnBreak) audio.pause(); });
+      try { await load(); } catch (e) { error = e.message; }
+      if (state.selected && groups.some(g => g.key === state.selected)) selected = state.selected;
+      const last = state.last;
+      const g = last && groups.find(x => x.key === last.group);
+      const t = g && g.tracks.find(x => x.path === last.path && x.folderId === last.folderId);
+      if (t) startGroup(g.key, t, last.position || 0, false);
+    }
+    audio.volume = state.volume;
+    $("vol").value = state.volume;
+    $("pauseOut").checked = state.pauseOnClockOut;
+    $("pauseBreak").checked = state.pauseOnBreak;
+    render();
+    renderBar();
+    if (crew) requestAnimationFrame(() => crew.ready());
+  }
+  start();
+})();
+</script>
+</body>
+</html>
