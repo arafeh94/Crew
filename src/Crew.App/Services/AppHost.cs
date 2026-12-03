@@ -382,6 +382,14 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         _ = RefreshAsync(CancellationToken.None);
     }
 
+    /// <summary>Renames an issue: its summary, the title shown everywhere.</summary>
+    public async Task SetSummaryAsync(string issueKey, string summary, CancellationToken ct)
+    {
+        await Jira.UpdateFieldsAsync(issueKey, new Dictionary<string, object?> { ["summary"] = summary }, ct);
+        Changed(issueKey);
+        _ = RefreshAsync(CancellationToken.None);
+    }
+
     /// <summary>Replaces who is in a people field (a single-person field keeps only the first).</summary>
     public async Task SetPeopleFieldAsync(string issueKey, PeopleField field, IReadOnlyList<string> accountIds, CancellationToken ct)
     {

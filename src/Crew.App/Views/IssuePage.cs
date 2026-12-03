@@ -301,7 +301,7 @@ public sealed class IssuePage
         _title.TextWrapping = TextWrapping.Wrap;
         var plan = PlanButton();
         plan.Margin = new Thickness(0, 8, 0, 2);
-        var header = new StackPanel { Spacing = 4, Padding = new Thickness(12, 8, 24, 4), Children = { keyRow, _title, _chips, plan, _hint } };
+        var header = new StackPanel { Spacing = 4, Padding = new Thickness(12, 8, 24, 4), Children = { keyRow, TitleRow(), _chips, plan, _hint } };
         var viewer = new ScrollViewer { Content = _facts };
         var scroll = SoftScroll(viewer, 12, 8, 24, 24);
         // Same segmented tabs as the board's right column: jump to a section, follow the scroll.
@@ -376,7 +376,7 @@ public sealed class IssuePage
         back.Click += (_, _) => _back();
         var keyRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { back, KeyLabel() } };
         _title.TextWrapping = TextWrapping.Wrap;
-        var titles = new StackPanel { Spacing = 4, Children = { keyRow, _title, _chips, _hint } };
+        var titles = new StackPanel { Spacing = 4, Children = { keyRow, TitleRow(), _chips, _hint } };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Top, Children = { WidgetRow().Root, branch, claude, reanalyze, ShareButton(), open } };
         Grid.SetColumn(buttons, 1);
         header.Children.Add(titles);
@@ -1141,6 +1141,78 @@ public sealed class IssuePage
             Child = new TextBlock { Text = text, FontSize = 11.5, FontWeight = FontWeights.SemiBold, CharacterSpacing = 40, Foreground = Theme.B(hex) },
         };
     }
+    /// <summary>
+    /// The title with a pencil right after it. The pencil turns the title into a text box: Enter or ✓ saves the new
+    /// title to Jira, Esc or ✕ puts it back.
+    /// </summary>
+    private UIElement TitleRow()
+    {
+        var edit = IconButton("\uE70F", "Edit title");
+        var box = new TextBox
+        {
+            MaxLength = 255, // Jira's limit on a summary
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 20,
+            FontWeight = FontWeights.SemiBold,
+            Visibility = Visibility.Collapsed,
+        };
+        var save = IconButton("\uE73E", "Save title");
+        var cancel = IconButton("\uE711", "Cancel");
+        var editing = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Visibility = Visibility.Collapsed, Children = { save, cancel } };
+        // The pencil sits right after the text: the title gets the row's width minus the pencil, and wraps in it.
+        var row = new Grid { ColumnSpacing = 4 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        edit.VerticalAlignment = editing.VerticalAlignment = VerticalAlignment.Top;
+        edit.HorizontalAlignment = editing.HorizontalAlignment = HorizontalAlignment.Left;
+        Grid.SetColumn(edit, 1);
+        Grid.SetColumn(editing, 1);
+        row.Children.Add(_title);
+        row.Children.Add(box);
+        row.Children.Add(edit);
+        row.Children.Add(editing);
+        row.SizeChanged += (_, e) => _title.MaxWidth = box.Width = Math.Max(80, e.NewSize.Width - 44 - (editing.Visibility == Visibility.Visible ? 44 : 0));
+
+        void Editing(bool on)
+        {
+            _title.Visibility = edit.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+            box.Visibility = editing.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            if (row.ActualWidth > 0) box.Width = Math.Max(80, row.ActualWidth - 92);
+        }
+        edit.Click += (_, _) =>
+        {
+            box.Text = _title.Text;
+            Editing(true);
+            box.Focus(FocusState.Programmatic);
+            box.SelectAll();
+        };
+        cancel.Click += (_, _) => Editing(false);
+        async void Save()
+        {
+            var text = box.Text.Trim();
+            if (text.Length == 0 || text == _title.Text) { Editing(false); return; }
+            box.IsEnabled = save.IsEnabled = cancel.IsEnabled = false;
+            try
+            {
+                await _host.SetSummaryAsync(_key, text, CancellationToken.None);
+                _title.Text = text;
+                ToolTipService.SetToolTip(_title, text);
+                TitleChanged?.Invoke(text);
+                Editing(false);
+                Done($"{_key} renamed.");
+            }
+            catch (Exception ex) { Failed("Couldn't rename the task: " + ex.Message); }
+            finally { box.IsEnabled = save.IsEnabled = cancel.IsEnabled = true; }
+        }
+        save.Click += (_, _) => Save();
+        box.KeyDown += (_, e) =>
+        {
+            if (e.Key == Windows.System.VirtualKey.Enter) { e.Handled = true; Save(); }
+            else if (e.Key == Windows.System.VirtualKey.Escape) { e.Handled = true; Editing(false); }
+        };
+        return row;
+    }
+
     /// <summary>A failed change, also shown under the title (the header chips may have started it).</summary>
     private void Failed(string message)
     {
