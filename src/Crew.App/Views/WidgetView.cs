@@ -36,6 +36,25 @@ public sealed class WidgetView : Grid
 
     public string Id { get; }
     public string Host => Id + ".widget.crew";
+
+    /// <summary>Where a folder the widget picked is served: https://&lt;id&gt;-&lt;folderId&gt;.widget.crew/.</summary>
+    public string FolderHost(string folderId) => $"{Id}-{folderId}.widget.crew";
+
+    private bool IsOwn(string host) => host == Host || (host.StartsWith(Id + "-", StringComparison.Ordinal) && host.EndsWith(".widget.crew", StringComparison.Ordinal));
+
+    /// <summary>Serves every folder the widget was given (at load and after a pick).</summary>
+    public void MapFolders()
+    {
+        if (_web.CoreWebView2 is not { } core) return;
+        foreach (var f in WidgetHost.Instance.Store.Get(Id).Folders ?? [])
+            core.SetVirtualHostNameToFolderMapping(FolderHost(f.Id), f.Path, CoreWebView2HostResourceAccessKind.Allow);
+    }
+
+    public void UnmapFolder(string folderId)
+    {
+        try { _web.CoreWebView2?.ClearVirtualHostNameToFolderMapping(FolderHost(folderId)); }
+        catch (ArgumentException) { }
+    }
     public event Action? Ready;
 
     public WidgetView(string id)
@@ -72,6 +91,7 @@ public sealed class WidgetView : Grid
         core.Settings.IsStatusBarEnabled = false;
         core.Settings.AreDevToolsEnabled = true;
         core.SetVirtualHostNameToFolderMapping(Host, WidgetHost.Instance.Store.CurrentDir(Id), CoreWebView2HostResourceAccessKind.Allow);
+        MapFolders();
         await core.AddScriptToExecuteOnDocumentCreatedAsync(Bridge.Script);
         await SetThemeScriptAsync();
 
@@ -116,7 +136,7 @@ public sealed class WidgetView : Grid
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.Document, CoreWebView2WebResourceRequestSourceKinds.Document);
         core.WebResourceRequested += async (_, e) =>
         {
-            if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || uri.Host == Host) return;
+            if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || IsOwn(uri.Host)) return;
             var deferral = e.GetDeferral();
             try { e.Response = await FrameAsync(env, core, e.Request, uri); }
             catch (Exception ex) { Log.Write($"widget {Id}: frame {uri.Host}: {ex.Message}"); }

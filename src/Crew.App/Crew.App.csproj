@@ -29,6 +29,7 @@
     <Content Include="Assets\**\*" />
     <Content Include="Widget\Templates\*.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Public\**\*" />
+    <Content Include="WidgetGallery\**\*" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\extension\**\*" Link="Extension\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

@@ -217,6 +217,43 @@ public sealed class WidgetHost
                 case "ready":
                     view.MarkReady();
                     return Bridge.Reply(call.Id, null);
+                case "pickFolder":
+                    var picker = new Windows.Storage.Pickers.FolderPicker();
+                    picker.FileTypeFilter.Add("*");
+                    WinRT.Interop.InitializeWithWindow.Initialize(picker, App.MainHwnd);
+                    var picked = await picker.PickSingleFolderAsync();
+                    if (picked is null) return Bridge.Reply(call.Id, null);
+                    var folder = Store.AddFolder(view.Id, picked.Path);
+                    view.MapFolders();
+                    return Bridge.Reply(call.Id, folder);
+                case "folders":
+                    return Bridge.Reply(call.Id, Store.Get(view.Id).Folders ?? []);
+                case "listFiles":
+                    var given = (Store.Get(view.Id).Folders ?? []).FirstOrDefault(f => f.Id == Arg(0))
+                        ?? throw new ArgumentException($"no folder {Arg(0)}: ask for one with crew.pickFolder()");
+                    var list = a.GetArrayLength() > 1 && a[1].ValueKind == JsonValueKind.Object && a[1].TryGetProperty("extensions", out var ext) && ext.ValueKind == JsonValueKind.Array
+                        ? ext.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToList()
+                        : null;
+                    var files = await Task.Run(() => WidgetFiles.List(given.Path, list));
+                    var root = $"https://{view.FolderHost(given.Id)}/";
+                    return Bridge.Reply(call.Id, files.Select(f => new
+                    {
+                        f.Path, f.Folder, f.Name, f.Size,
+                        url = root + string.Join("/", f.Path.Split('/').Select(Uri.EscapeDataString)),
+                    }));
+                case "forgetFolder":
+                    view.UnmapFolder(Arg(0));
+                    return Bridge.Reply(call.Id, Store.ForgetFolder(view.Id, Arg(0)));
+                case "storageGet":
+                    return Bridge.Reply(call.Id, Store.DataGet(view.Id, Arg(0)));
+                case "storageSet":
+                    if (Arg(0).Length == 0) throw new ArgumentException("storage.set needs a key");
+                    Store.DataSet(view.Id, Arg(0), a.GetArrayLength() > 1 ? a[1] : JsonDocument.Parse("null").RootElement);
+                    return Bridge.Reply(call.Id, null);
+                case "storageRemove":
+                    return Bridge.Reply(call.Id, Store.DataRemove(view.Id, Arg(0)));
+                case "storageKeys":
+                    return Bridge.Reply(call.Id, Store.DataKeys(view.Id));
                 default:
                     return Bridge.Error(call.Id, $"unknown method {call.Method}");
             }

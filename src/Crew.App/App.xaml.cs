@@ -169,6 +169,13 @@ public partial class App : Application
         _main!.OpenIssueTab(issueKey);
     }
 
+    /// <summary>A widget just installed from the gallery: its pinned tab, selected.</summary>
+    public static void ShowInstalledWidget(string widgetId)
+    {
+        ShowMain();
+        _main!.AddInstalledWidget(widgetId);
+    }
+
     /// <summary>Opens the Diff tab for the issue's branches (or switches to it).</summary>
     public static void OpenDiff(string issueKey, IReadOnlyList<Crew.Core.Git.GitBranch> branches)
     {
