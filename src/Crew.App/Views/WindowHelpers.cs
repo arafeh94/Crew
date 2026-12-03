@@ -348,7 +348,7 @@ internal static partial class WindowHelpers
     }
 
     /// <summary>MUI icon button around any icon (e.g. <see cref="BranchIcon"/>).</summary>
-    public static Button IconButton(IconElement icon, string name)
+    public static Button IconButton(UIElement icon, string name)
     {
         var p = Crew.App.Services.Theme.Current;
         var b = new Button

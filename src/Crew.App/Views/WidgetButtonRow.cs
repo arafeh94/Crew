@@ -64,18 +64,25 @@ public sealed class WidgetButtonRow
     }
 
     /// <summary>
-    /// A widget button's icon at a size: its own path (16×16 box, scaled) when it gave one, else its glyph. A path
-    /// that doesn't parse falls back to the glyph (or a blank square when there is none).
+    /// A widget button's icon at a size: its own path when it gave one, else its glyph. A path that doesn't parse
+    /// falls back to the glyph (or a blank square when there is none). The path is drawn like Crew's own vector icons:
+    /// a PathIcon in a Viewbox (a PathIcon scaled by a geometry transform drew nothing).
     /// </summary>
-    public static IconElement IconOf(WidgetButton b, double size)
+    public static FrameworkElement IconOf(WidgetButton b, double size)
     {
         if (b.Path is { } path)
         {
             try
             {
                 var g = (Microsoft.UI.Xaml.Media.Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Microsoft.UI.Xaml.Media.Geometry), path);
-                g.Transform = new Microsoft.UI.Xaml.Media.ScaleTransform { ScaleX = size / 16, ScaleY = size / 16 };
-                return new PathIcon { Data = g, Width = size, Height = size };
+                return new Viewbox
+                {
+                    Width = size,
+                    Height = size,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = new PathIcon { Data = g },
+                };
             }
             catch (Exception ex) { Log.Write($"widget button {b.Id}: path: {ex.Message}"); }
         }

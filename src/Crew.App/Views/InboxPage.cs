@@ -186,7 +186,7 @@ public sealed class InboxPage
     /// Not a Button: a button inside a clickable card lit up together with the card (two highlights). This one is
     /// drawn here, and while the mouse is over it only it is lit (Pressable's "own" keeps the card normal).
     /// </summary>
-    private static Border RowAction(IconElement icon, string text, Action onClick)
+    private static Border RowAction(UIElement icon, string text, Action onClick)
     {
         var clear = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
         var b = new Border
