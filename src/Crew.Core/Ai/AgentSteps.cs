@@ -53,14 +53,52 @@ public sealed class AgentSteps
     private void Add(List<AgentStep> steps, string title, string detail)
     {
         if (_last == (title, detail)) return;
-        // A note right after a think is what the think was about: it fills that step in rather than adding one.
-        var same = _last == (title, "") && detail.Length > 0 && _open.Count == 0;
         _last = (title, detail);
-        steps.Add(new AgentStep(same ? _next : ++_next, title, detail));
+        // A note right after a think is what the think was about: it fills that step in rather than adding one.
+        if (title == "Thinking" && detail.Length > 0 && _thinking == _next && _next > 0)
+        {
+            _thinking = -1;
+            steps.Add(new AgentStep(_next, title, detail));
+            return;
+        }
+        steps.Add(new AgentStep(++_next, title, detail));
+        _thinking = title == "Thinking" && detail.Length == 0 ? _next : -1;
+        _thinkTokens = 0;
+        _thinkShown = "";
     }
+
+    // The think in progress (its step, or -1) and how much it has reasoned: its words aren't sent, only a count.
+    private int _thinking = -1;
+    private long _thinkTokens;
+    private string _thinkShown = "";
+
+    private void Thought(long tokens, List<AgentStep> steps)
+    {
+        if (_thinking != _next || _next == 0)
+        {
+            if (_open.Count > 0) return;
+            Add(steps, "Thinking", "");
+        }
+        _thinkTokens += tokens;
+        var shown = Tokens(_thinkTokens) + " so far";
+        if (shown == _thinkShown) return;
+        _thinkShown = shown;
+        steps.Add(new AgentStep(_next, "Thinking", shown));
+    }
+
+    /// <summary>"850 tokens", "24.9k tokens".</summary>
+    public static string Tokens(long n) =>
+        n < 1000 ? $"{n} tokens" : (n / 1000.0).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + "k tokens";
 
     private void Read(string line, List<AgentStep> steps)
     {
+        if (line.StartsWith("{\"type\":\"system\",\"subtype\":\"thinking_tokens\"", StringComparison.Ordinal))
+        {
+            using var t = JsonDocument.Parse(line);
+            if (t.RootElement.TryGetProperty("estimated_tokens_delta", out var d) && d.ValueKind == JsonValueKind.Number)
+                Thought(d.GetInt64(), steps);
+            return;
+        }
         if (line.StartsWith("{\"type\":\"stream_event\"", StringComparison.Ordinal))
         {
             // Most streaming lines are pieces of text; only tool calls and thinking are followed.

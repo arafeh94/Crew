@@ -65,6 +65,24 @@ public sealed class AgentStepsTests
         Assert.Equal([(1, "Thinking", ""), (1, "Thinking", "Checking the layout.")], steps.Select(s => (s.Id, s.Title, s.Detail)));
     }
 
+    private static string Tokens(int delta) => "{\"type\":\"system\",\"subtype\":\"thinking_tokens\",\"estimated_tokens\":1,\"estimated_tokens_delta\":" + delta + "}\n";
+
+    [Fact]
+    public void A_long_think_counts_up_its_reasoning_then_takes_its_note()
+    {
+        var feed = new AgentSteps();
+        var steps = feed.Feed(
+            Ev("""{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}""")
+            + Tokens(400) + Tokens(500) + Tokens(150)
+            + Assistant("""{"type":"text","text":"Drawing the week chart."}""")
+            + Assistant(Tool("Read", """{"file_path":"a.css"}""")) + Tokens(50));
+        Assert.Equal(
+            [(1, "Thinking", ""), (1, "Thinking", "400 tokens so far"), (1, "Thinking", "900 tokens so far"), (1, "Thinking", "1.1k tokens so far"),
+             (1, "Thinking", "Drawing the week chart."), (2, "Reading a file", "a.css"), (3, "Thinking", ""), (3, "Thinking", "50 tokens so far")],
+            steps.Select(s => (s.Id, s.Title, s.Detail)));
+        Assert.Equal("24.9k tokens", AgentSteps.Tokens(24_850));
+    }
+
     [Fact]
     public void A_command_shows_its_description_once_the_call_is_complete()
     {

@@ -19,12 +19,14 @@ namespace Crew.App.Views;
 /// </summary>
 public sealed class AgentTimeline : Grid
 {
-    private const double ColumnWidth = 360, RowHeight = 62, Visible = 4, PulseRoom = 16;
+    private const double MinColumn = 220, MaxColumn = 420, RowHeight = 62, Visible = 4, PulseRoom = 16;
     private static readonly double[] Fade = [0.3, 0.55, 0.8, 1];
     private static readonly TimeSpan Slide = TimeSpan.FromMilliseconds(500), Hold = TimeSpan.FromMilliseconds(700);
 
     private readonly StackPanel _rows = new() { VerticalAlignment = VerticalAlignment.Top };
     private readonly TranslateTransform _shift = new();
+    private readonly Grid _viewport;
+    private double _column;
     private readonly TextBlock _request, _clock;
     private readonly Border[] _rings = new Border[2];
     private readonly Storyboard _ringStory = new();
@@ -59,22 +61,16 @@ public sealed class AgentTimeline : Grid
         header.Children.Add(sub);
 
         _rows.RenderTransform = _shift;
-        var viewport = new Grid
-        {
-            Width = ColumnWidth,
-            Height = RowHeight * Visible,
-            // Room around the column for the active dot's pulse, which grows past the node's left and top edges.
-            Clip = new RectangleGeometry { Rect = new Rect(-PulseRoom, -PulseRoom, ColumnWidth + 2 * PulseRoom, RowHeight * Visible + PulseRoom) },
-            Children = { _rows },
-        };
+        // Room inside the clip, around the rows, for the active dot's pulse: it grows past the node's left and top edges.
+        _viewport = new Grid { Height = RowHeight * Visible + PulseRoom, Padding = new Thickness(PulseRoom, PulseRoom, PulseRoom, 0), HorizontalAlignment = HorizontalAlignment.Center, Children = { _rows } };
+        SetColumnWidth(MinColumn);
 
-        var stack = new StackPanel { Spacing = 36 };
-        viewport.HorizontalAlignment = HorizontalAlignment.Center;
+        var stack = new StackPanel { Spacing = 36 - PulseRoom };
         stack.Children.Add(header);
-        stack.Children.Add(viewport);
+        stack.Children.Add(_viewport);
         Children.Add(stack);
 
-        _tick.Tick += (_, _) => ShowClock();
+        _tick.Tick += (_, _) => { ShowClock(); _active?.Tick(); };
         Loaded += (_, _) => { if (_running) Animate(); };
         Unloaded += (_, _) => _ringStory.Stop();
     }
@@ -90,6 +86,7 @@ public sealed class AgentTimeline : Grid
         _pumping = false;
         _rows.Children.Clear();
         _shift.Y = 0;
+        SetColumnWidth(MinColumn);
         _active = null;
         _request.Text = OneLine(request);
         _elapsed.Restart();
@@ -115,7 +112,7 @@ public sealed class AgentTimeline : Grid
         if (!_running) return;
         // A step already on screen or waiting can come again with its detail: update it where it is.
         foreach (var child in _rows.Children)
-            if (child is FrameworkElement { Tag: Row row } && row.Id == step.Id) { row.Update(step); return; }
+            if (child is FrameworkElement { Tag: Row row } && row.Id == step.Id) { row.Update(step); Fit(row.Root); return; }
         if (_waiting.Any(w => w.Id == step.Id))
         {
             var kept = _waiting.Select(w => w.Id == step.Id ? step : w).ToList();
@@ -149,6 +146,7 @@ public sealed class AgentTimeline : Grid
         _active?.Done();
         _active = new Row(step);
         _rows.Children.Add(_active.Root);
+        Fit(_active.Root);
         var count = _rows.Children.Count;
         if (count <= Visible)
         {
@@ -188,6 +186,24 @@ public sealed class AgentTimeline : Grid
             SetFades(_rows.Children.Count);
         };
         story.Begin();
+    }
+
+    /// <summary>
+    /// The column is as wide as its widest step, so dots and words sit centred under the title rather than at the
+    /// left of a wide, mostly empty column. It only grows during a round, so the line doesn't jump about.
+    /// </summary>
+    private void Fit(FrameworkElement row)
+    {
+        row.Measure(new Size(double.PositiveInfinity, RowHeight));
+        var wanted = Math.Clamp(Math.Ceiling(row.DesiredSize.Width), MinColumn, MaxColumn);
+        if (wanted > _column) SetColumnWidth(wanted);
+    }
+
+    private void SetColumnWidth(double width)
+    {
+        _column = width;
+        _viewport.Width = width + 2 * PulseRoom;
+        _viewport.Clip = new RectangleGeometry { Rect = new Rect(0, 0, width + 2 * PulseRoom, RowHeight * Visible + PulseRoom) };
     }
 
     /// <summary>A full column fades toward the top; a short one shows every row plainly.</summary>
@@ -310,6 +326,8 @@ public sealed class AgentTimeline : Grid
         private readonly TextBlock _title, _detail;
         private string _text;
         private bool _done;
+        private readonly Stopwatch _took = Stopwatch.StartNew();
+        private readonly TextBlock _time = new() { FontSize = 12.5, Foreground = Theme.B(Theme.Current.Text3), VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(10, 0, 0, 1) };
         private readonly Storyboard _pulse = new() { RepeatBehavior = RepeatBehavior.Forever };
         public readonly int Id;
 
@@ -336,7 +354,14 @@ public sealed class AgentTimeline : Grid
                 TextWrapping = TextWrapping.NoWrap,
             };
             var words = new StackPanel { Spacing = 3 };
-            words.Children.Add(_title);
+            // The title, then how long this step has taken: a long step visibly ticks instead of looking frozen.
+            var heading = new Grid();
+            heading.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Auto) });
+            heading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            SetColumn(_time, 1);
+            heading.Children.Add(_title);
+            heading.Children.Add(_time);
+            words.Children.Add(heading);
             _detail = new TextBlock
             {
                 FontSize = 12.5,
@@ -383,8 +408,17 @@ public sealed class AgentTimeline : Grid
             _detail.Visibility = step.Detail.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
+        /// <summary>Shows the time spent so far, once it is long enough to matter.</summary>
+        public void Tick()
+        {
+            var t = _took.Elapsed;
+            _time.Text = t.TotalSeconds < 3 ? "" : t.TotalMinutes < 1 ? $"{(int)t.TotalSeconds}s" : $"{(int)t.TotalMinutes}:{t.Seconds:00}";
+        }
+
         public void Done()
         {
+            Tick();
+            _took.Stop();
             _done = true;
             _pulse.Stop();
             _line.Height = RowHeight;
