@@ -159,8 +159,10 @@ public sealed partial class SettingsPage
             Text("Models, tried in order. If one fails Crew uses the next: limits lock it until they reset, broken models are stopped until you re-enable them.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             _chainRows, Row(_model.Root, loadModels), _fallback,
             Labelled("Image model (the image viewer's AI button)", _imageModel.Root),
-            Labelled("Widget builder (the agent that builds widgets from the + tab)", _widgetBuilder.Root), Row(testAi, clearAi, _aiResult), _daily, _dailyAt, _reportPrompt));
-        panel.Children.Add(secWidgets = Section("Widget gallery",
+            Row(testAi, clearAi, _aiResult), _daily, _dailyAt, _reportPrompt));
+        panel.Children.Add(secWidgets = Section("Widgets",
+            Labelled("Widget builder (the agent that builds widgets from the + tab)", _widgetBuilder.Root),
+            Text("Gallery", "BodyStrongTextBlockStyle"),
             Text("Ready-made widgets. Install adds one as a pinned tab; then it's yours: change it by asking, or remove it with its trash button.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             GalleryCards()));
         panel.Children.Add(secProjects = Section("Projects",

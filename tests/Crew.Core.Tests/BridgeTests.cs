@@ -71,8 +71,11 @@ public class BridgeTests
             null,
             new ContextBoard(new ContextFilter(null, null, null, null, false, false, null), []),
             new ContextIssue("PROJ-1", "Fix it", "In Progress", "Me", "High", "Bug", "https://x/browse/PROJ-1"),
-            [], null, [], [], new ContextTheme("Dark", true, new Dictionary<string, string>()), new ContextWindow(800, 600, "normal"));
+            [], null, [], [], new ContextTheme("Dark", true, new Dictionary<string, string>()), new ContextWindow(800, 600, "normal"),
+            [new ContextStatusFilter("Active", ["To Do", "In Progress"])]);
         using var doc = JsonDocument.Parse(WidgetContext.Serialize(ctx));
+        Assert.Equal("Active", doc.RootElement.GetProperty("statusFilters")[0].GetProperty("name").GetString());
+        Assert.Equal("In Progress", doc.RootElement.GetProperty("statusFilters")[0].GetProperty("statuses")[1].GetString());
         Assert.Equal("PROJ-1", doc.RootElement.GetProperty("focusedIssue").GetProperty("key").GetString());
         Assert.Equal("break", doc.RootElement.GetProperty("clock").GetProperty("state").GetString());
         Assert.Equal(JsonValueKind.Null, doc.RootElement.GetProperty("workHours").ValueKind);

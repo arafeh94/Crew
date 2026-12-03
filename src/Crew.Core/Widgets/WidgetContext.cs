@@ -19,6 +19,9 @@ public record ContextIssue(string Key, string Summary, string Status, string? As
 
 public record ContextMember(string AccountId, string Name, IReadOnlyList<ContextIssue> InProgress);
 
+/// <summary>A custom status filter from Settings → Jira: a name for a set of Jira statuses.</summary>
+public record ContextStatusFilter(string Name, IReadOnlyList<string> Statuses);
+
 public record ContextNotification(long Id, string Title, string Text, string? IssueKey, DateTimeOffset At);
 
 /// <param name="Colors">Palette entries by property name (Page, Text1, AccentHover, …) → #rrggbb.</param>
@@ -39,7 +42,8 @@ public record WidgetContext(
     IReadOnlyList<ContextNotification> Notifications,
     IReadOnlyList<string> Repos,
     ContextTheme Theme,
-    ContextWindow Window)
+    ContextWindow Window,
+    IReadOnlyList<ContextStatusFilter>? StatusFilters = null)
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 

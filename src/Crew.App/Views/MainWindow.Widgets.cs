@@ -44,9 +44,19 @@ public sealed partial class MainWindow
 
     private void AddWidgetTab(WidgetPage page, bool select)
     {
+        // The header: the name, then the widget's Edit and Uninstall at the tab's end.
+        var title = TabTitle(page.Name);
+        var header = new Grid { HorizontalAlignment = HorizontalAlignment.Stretch, ColumnSpacing = 8 };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        title.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn((FrameworkElement)page.Actions, 1);
+        header.Children.Add(title);
+        header.Children.Add(page.Actions);
         var item = new TabViewItem
         {
-            Header = TabTitle(page.Name),
+            Header = header,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
             IconSource = new FontIconSource { Glyph = page.Icon },
             Tag = WidgetTag + page.Id,
             IsClosable = !page.Saved,
@@ -54,7 +64,7 @@ public sealed partial class MainWindow
         };
         page.HeaderChanged += () =>
         {
-            item.Header = TabTitle(page.Name);
+            title.Text = page.Name;
             item.IconSource = new FontIconSource { Glyph = page.Icon };
         };
         _widgetPages[item] = page;
@@ -173,6 +183,7 @@ public sealed partial class MainWindow
             _host.Notifications().Select(WidgetHost.Notification).ToList(),
             s.ProjectPaths,
             WidgetHost.CurrentTheme(),
-            WindowNow());
+            WindowNow(),
+            s.CustomStatusFilters.Where(f => f.Statuses.Count > 0).Select(f => new ContextStatusFilter(f.Name, f.Statuses)).ToList());
     }
 }

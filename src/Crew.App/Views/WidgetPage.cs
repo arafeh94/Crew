@@ -10,7 +10,8 @@ namespace Crew.App.Views;
 /// <summary>
 /// A widget's tab. New: the builder (animation, input, hint). Each request is an agent round, with the animation
 /// over the page while it runs. Editing: the widget full page with the input, Undo, Cancel, Save and Uninstall
-/// floating over it. Saved: just Edit and Uninstall at the top right. The widget runs from Crew's start.
+/// floating over it. Edit (Save while editing) and Uninstall sit on the tab itself, at its end (<see cref="Actions"/>).
+/// The widget runs from Crew's start.
 /// </summary>
 public sealed class WidgetPage
 {
@@ -36,13 +37,16 @@ public sealed class WidgetPage
     private readonly Button _cancel = CrewButton("", "Cancel");
     private readonly Button _editOrSave = IconButton("", "Edit");
     private readonly Button _uninstall = IconButton("", "Uninstall");
-    private readonly Border _icons;
+    private readonly Button _refresh = IconButton("", "Refresh");
+    private readonly StackPanel _actions;
 
     private Mode _mode;
     private Mode _before;
     private bool _loaded;
 
     public UIElement Root => _root;
+    /// <summary>Refresh, Edit/Save and Uninstall, for the tab header.</summary>
+    public UIElement Actions => _actions;
     public string Id { get; }
     public string Name { get; private set; }
     public string Icon { get; private set; }
@@ -83,6 +87,7 @@ public sealed class WidgetPage
         _cancel.Click += (_, _) => _ = CancelAsync();
         _editOrSave.Click += (_, _) => { if (_mode == Mode.Editing) Save(); else Show(Mode.Editing); };
         _uninstall.Click += (_, _) => _ = UninstallAsync();
+        _refresh.Click += (_, _) => _view.Reload();
         var editPanel = new Border
         {
             Background = Theme.B(Theme.Current.Card),
@@ -102,25 +107,14 @@ public sealed class WidgetPage
                 },
             },
         };
-        _icons = new Border
-        {
-            Background = Theme.B(Theme.Current.Card),
-            BorderBrush = Theme.B(Theme.Current.Border),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(22),
-            Padding = new Thickness(2),
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(12),
-            Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { _editOrSave, _uninstall } },
-        };
+        foreach (var b in new[] { _refresh, _editOrSave, _uninstall }) { b.Width = b.Height = 22; if (b.Content is FontIcon f) f.FontSize = 10; b.VerticalAlignment = VerticalAlignment.Center; }
+        _actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { _refresh, _editOrSave, _uninstall } };
         _editBar.Children.Add(editPanel);
 
         _root.Children.Add(_view);
         _root.Children.Add(_builder);
         _root.Children.Add(_overlay);
         _root.Children.Add(_editBar);
-        _root.Children.Add(_icons);
 
         if (isNew) Show(Mode.Builder);
         else
@@ -159,9 +153,9 @@ public sealed class WidgetPage
         _overlay.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         if (busy) _overlayAnimation.Start(); else _overlayAnimation.Stop();
         _editBar.Visibility = mode == Mode.Editing ? Visibility.Visible : Visibility.Collapsed;
-        _icons.Visibility = mode is Mode.Editing or Mode.Saved ? Visibility.Visible : Visibility.Collapsed;
+        _actions.Visibility = mode is Mode.Editing or Mode.Saved ? Visibility.Visible : Visibility.Collapsed;
         _undo.Visibility = info.Round > Math.Max(1, info.SavedVersion ?? 1) ? Visibility.Visible : Visibility.Collapsed;
-        _editOrSave.Content = new FontIcon { Glyph = mode == Mode.Editing ? "" : "", FontSize = 16 };
+        _editOrSave.Content = new FontIcon { Glyph = mode == Mode.Editing ? "" : "", FontSize = 10 };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_editOrSave, mode == Mode.Editing ? "Save" : "Edit");
         if (mode == Mode.Editing) _editInput.Focus(FocusState.Programmatic);
         if (mode == Mode.Builder) _builderInput.Focus(FocusState.Programmatic);

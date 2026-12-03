@@ -12,56 +12,172 @@
     --info: var(--crew-info, #58a6ff);
   }
   * { box-sizing: border-box; }
+  /* Thin, quiet scrollbars like WhatsApp's: no arrows, no track, a slim rounded thumb. */
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--t1) 18%, transparent); border-radius: 3px; }
+  ::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--t1) 32%, transparent); }
+  ::-webkit-scrollbar-button { display: none; }
   html, body { margin: 0; height: 100%; background: var(--page); color: var(--t1); font: 14px "Segoe UI Variable Text", "Segoe UI", sans-serif; overflow: hidden; }
   button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; border-radius: 8px; }
   button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .search input:focus-visible, textarea:focus-visible { outline: none; }
   .search:focus-within { border-color: var(--accent); }
   .i { font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets"; font-size: 16px; line-height: 1; }
-  #app { display: grid; grid-template-rows: auto 1fr auto; height: 100%; }
+  #app { display: grid; grid-template-columns: var(--side-w, 252px) minmax(0, 1fr); height: 100%; }
+  /* The sidebar's right edge: drag to resize, double-click to reset. */
+  .grip { position: absolute; top: 0; right: -4px; width: 8px; height: 100%; cursor: col-resize; z-index: 7; }
+  .grip::after { content: ""; position: absolute; left: 3px; top: 0; width: 2px; height: 100%; background: transparent; transition: background .15s; }
+  /* The line shows only after resting on the edge for 1.5 s (or at once while dragging), and goes at once. */
+  .grip:hover::after { background: var(--accent); transition-delay: 1.5s; }
+  .grip.drag::after { background: var(--accent); transition-delay: 0s; }
+  body.resizing { cursor: col-resize; user-select: none; }
+  body.resizing iframe, body.resizing .thread { pointer-events: none; }
+  @media (max-width: 720px) { .grip { display: none; } }
+  #app.no-side { grid-template-columns: minmax(0, 1fr); }
+  #app.no-side #side { display: none; }
+  .main { display: grid; grid-template-rows: auto 1fr auto; min-width: 0; min-height: 0; height: 100%; }
+  @media (max-width: 720px) { #app { grid-template-columns: minmax(0, 1fr); } #app:not(.no-side) .main { display: none; } #side { border-right: 0 !important; } }
   .muted { color: var(--t3); }
   .err { color: var(--critical); font-size: 12px; }
 
-  /* picker */
-  .picker { display: grid; grid-template-rows: auto auto 1fr; min-height: 0; height: 100%; }
-  .bar { display: flex; gap: 10px; align-items: center; padding: 14px 18px 8px; }
-  .bar h1 { font-size: 18px; font-weight: 600; margin: 0 8px 0 0; white-space: nowrap; }
-  .search { flex: 1; display: flex; align-items: center; gap: 8px; padding: 0 10px; background: var(--card); border: 1px solid var(--border); border-radius: 8px; height: 34px; }
-  .search input { flex: 1; background: none; border: 0; color: var(--t1); font: inherit; outline: none; }
-  .tabs { display: flex; gap: 4px; padding: 0 18px; border-bottom: 1px solid var(--border); }
-  .tab { padding: 8px 12px; color: var(--t2); border-radius: 0; border-bottom: 2px solid transparent; display: flex; gap: 6px; align-items: center; }
-  .tab .val { color: var(--t3); font-size: 12px; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tab.sel { color: var(--t1); border-bottom-color: var(--accent); }
-  .tab:disabled { opacity: .45; cursor: default; }
-  .list { overflow: auto; padding: 8px 12px 16px; }
-  .row { display: grid; grid-template-columns: 32px 1fr auto; gap: 10px; align-items: center; width: 100%; text-align: left; padding: 8px 8px; border-radius: 8px; }
-  .row:hover, .row.active { background: var(--card); }
+  /* side: the tasks, like a chat app's conversation list */
+  #side { position: relative; display: grid; grid-template-rows: auto auto auto 1fr; min-width: 0; min-height: 0; height: 100%; border-right: 1px solid var(--border); background: var(--card); }
+  .bar { display: flex; align-items: center; gap: 6px; padding: 14px 14px 8px; }
+  .person { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 8px 0 6px; border-radius: 10px; }
+  .person:hover, .person.open { background: var(--card2); }
+  .person .who { flex: 1; min-width: 0; text-align: left; }
+  .person .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .person .sub { color: var(--t3); font-size: 11px; }
+  .search { display: flex; align-items: center; gap: 8px; margin: 0 16px; padding: 0 10px; background: var(--page); border: 1px solid var(--border); border-radius: 8px; height: 34px; }
+  .search input { flex: 1; min-width: 0; background: none; border: 0; color: var(--t1); font: inherit; outline: none; }
+  /* The pinned chips and More scroll sideways together (mouse wheel, or the hairline bar). */
+  .chips { display: flex; align-items: center; gap: 6px; padding: 10px 16px 10px; min-width: 0; }
+  .cscroll { flex: 0 1 auto; min-width: 0; display: flex; gap: 6px; overflow-x: auto; overflow-y: hidden; padding-bottom: 4px; margin-bottom: -4px; }
+  /* A hairline: no arrows, no track, a 2px thumb that only shows while you hover the row. */
+  .cscroll::-webkit-scrollbar { height: 2px; }
+  .cscroll::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+  .cscroll::-webkit-scrollbar-track { background: transparent; }
+  .cscroll::-webkit-scrollbar-thumb { background: transparent; border-radius: 1px; }
+  .cscroll:hover::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--t1) 25%, transparent); }
+  .cscroll.fade-r { mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent); }
+  .cscroll.fade-l { mask-image: linear-gradient(to right, transparent, #000 24px); }
+  .cscroll.fade-l.fade-r { mask-image: linear-gradient(to right, transparent, #000 24px, #000 calc(100% - 24px), transparent); }
+  .cscroll:empty { display: none; }
+  .chip { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 9px; border-radius: 999px; background: var(--card2); color: var(--t2); font-size: 12px; white-space: nowrap; }
+  .chip .label { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+  /* More stays at the row's right end while the pinned chips scroll under it. */
+  .chip .n, .chip .i { flex: none; }
+  .smenu { position: absolute; z-index: 8; right: 16px; min-width: 200px; max-height: 320px; overflow: auto; padding: 4px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 12px 32px rgba(0,0,0,.35); }
+  .smenu .srow { display: flex; align-items: center; border-radius: 6px; }
+  .smenu .srow:hover, .smenu .srow.sel { background: var(--card2); }
+  .smenu .pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 6px 4px 6px 10px; text-align: left; font-size: 13px; }
+  .smenu .pick .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .smenu .pin { flex: none; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 6px; color: var(--t3); }
+  .smenu .pin .i { font-size: 13px; }
+  .smenu .pin:hover { color: var(--t1); background: var(--card); }
+  .smenu .pin.on { color: var(--accent); }
+  .smenu .pin:disabled { opacity: .45; cursor: default; background: none; }
+  .smenu .srow.sep { margin-top: 5px; position: relative; }
+  .smenu .srow.sep::before { content: ""; position: absolute; left: 8px; right: 8px; top: -3px; border-top: 1px solid var(--border); }
+  .smenu .n { margin-left: auto; color: var(--t3); font-size: 12px; }
+  .smenu .dot { width: 8px; height: 8px; }
+  .chip:hover { color: var(--t1); }
+  .chip.sel { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); font-weight: 600; }
+  .chip .n { opacity: .65; font-size: 11px; font-variant-numeric: tabular-nums; }
+  .chip.more { padding: 0 10px; }
+  .list { overflow-x: hidden; overflow-y: auto; padding: 2px 0 12px; min-height: 0; }
+  /* A task row reads like a chat in WhatsApp's list: round icon, title and time, then key and status. */
+  /* Rows like WhatsApp's: the selected and hovered one is an inset card with rounded corners. */
+  .task { position: relative; display: grid; grid-template-columns: 36px minmax(0, 1fr); column-gap: 12px; align-items: center; width: calc(100% - 16px); margin: 0 8px; text-align: left; padding: 11px 8px; border-radius: 10px; }
+  .task::after { content: ""; position: absolute; left: 56px; right: 8px; bottom: 0; height: 1px; background: var(--border); opacity: .5; }
+  .task .line { grid-column: 2; display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .task:hover, .task.active { background: var(--card2); }
+  .task.open { background: var(--card2); }
+  .task:hover::after, .task.open::after, .task.active::after { opacity: 0; }
+  .task .av { grid-row: 1 / 3; }
+  .task .sum { flex: 1; min-width: 0; font-size: 13px; color: var(--t1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sum code, .summary code { font: .92em Cascadia Mono, Consolas, monospace; padding: 0 4px; border-radius: 4px; background: color-mix(in srgb, var(--t1) 10%, transparent); }
+  .task .time { flex: none; font-size: 10px; color: var(--t3); white-space: nowrap; }
+  .task .sub { grid-column: 2; margin-top: 2px; font-size: 11px; color: var(--t3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .task .sub .key { font-size: 11px; font-weight: 600; }
+  .av { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; flex: none; font-size: 13px; font-weight: 600; color: #fff; }
+  .av.small { width: 34px; height: 34px; font-size: 12px; }
+  .menu { position: absolute; left: 10px; right: 10px; top: 56px; z-index: 6; max-height: min(70vh, 460px); display: grid; grid-template-rows: auto 1fr; background: var(--card); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 12px 32px rgba(0,0,0,.35); overflow: hidden; }
+  .menu .search { margin: 8px; }
+  .menu .rows { overflow: auto; padding: 0 4px 6px; }
+  .row { display: grid; grid-template-columns: 32px 1fr auto; gap: 10px; align-items: center; width: 100%; text-align: left; padding: 7px 8px; border-radius: 8px; }
+  .row:hover, .row.active { background: var(--card2); }
   .row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row .sub { color: var(--t3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .row .count { color: var(--t2); font-size: 12px; background: var(--card2); border-radius: 999px; padding: 2px 8px; }
-  .avatar { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 600; color: var(--on-accent); background: var(--accent); flex: none; }
+  .avatar { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 600; color: #fff; background: var(--accent); flex: none; }
   .avatar.small { width: 26px; height: 26px; font-size: 11px; }
-  .dot { width: 10px; height: 10px; border-radius: 50%; justify-self: center; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; justify-self: center; flex: none; }
   .key { color: var(--accent); font-weight: 600; font-size: 12px; }
   .status { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--card2); color: var(--t2); white-space: nowrap; }
   .status.done { color: var(--success); } .status.indeterminate { color: var(--info); }
   .center { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--t2); text-align: center; padding: 20px; }
   .center .big { font-size: 42px; color: var(--accent); }
+  .skel { height: 52px; margin: 6px 16px; border-radius: 10px; background: var(--card2); animation: pulse 1.2s ease-in-out infinite; }
+  .bone { display: block; background: var(--card2); border-radius: 10px; animation: pulse 1.2s ease-in-out infinite; }
+  .bone.round { width: 28px; height: 28px; border-radius: 50%; flex: none; }
+  .bone.line { height: 10px; border-radius: 5px; }
+  /* The chat's loading, error and empty states share one slot in the middle of the thread. */
+  .slot { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 24px; text-align: center; color: var(--t2); font-size: 13px; }
+  /* Empty and error messages sit on a small card with a shadow, so they read clearly over the wallpaper. */
+  .slot.note { padding: 10px 16px; border-radius: 10px; background: var(--card); color: var(--t1);
+    box-shadow: 0 2px 8px rgba(0,0,0,.28), 0 1px 1px rgba(0,0,0,.18); }
+  .slot .retry { height: 30px; padding: 0 14px; border-radius: 8px; background: var(--accent); color: var(--on-accent); font-weight: 600; }
+  .slot .retry:hover { filter: brightness(1.1); }
+  /* Bubble pop: two incoming outlines and one outgoing bubble rise in turn. */
+  .chat-loader { display: flex; flex-direction: column; align-items: center; gap: 16px; transition: opacity .15s; }
+  .chat-loader.leaving { opacity: 0; }
+  .cl-stack { width: 120px; display: flex; flex-direction: column; gap: 6px; }
+  /* Solid bubbles with a shadow, like the real ones, so they stand out from the wallpaper. */
+  .cl-b { height: 22px; animation: cl-pop 2.4s ease-out infinite; transform-origin: bottom; box-shadow: 0 2px 6px rgba(0,0,0,.35), 0 1px 1px rgba(0,0,0,.25); }
+  .cl-in { align-self: flex-start; width: 64px; background: var(--card2); border: 1px solid color-mix(in srgb, var(--t1) 14%, transparent); border-radius: 10px 10px 10px 3px; }
+  .cl-out { align-self: flex-end; width: 48px; background: var(--accent); border-radius: 10px 10px 3px 10px; animation-delay: .3s;
+    box-shadow: 0 2px 10px color-mix(in srgb, var(--accent) 45%, transparent), 0 1px 1px rgba(0,0,0,.25); }
+  .cl-wide { width: 80px; animation-delay: .6s; }
+  .cl-label { font-size: 12px; color: var(--t2); padding: 4px 12px; border-radius: 8px; background: var(--card); box-shadow: 0 1px 1px rgba(0,0,0,.18); }
+  .chat-loader.sm { gap: 0; }
+  .chat-loader.sm .cl-stack { transform: scale(.7); }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+  @keyframes cl-pop { 0%, 10% { transform: translateY(10px) scale(.6); opacity: 0; } 25%, 80% { transform: none; opacity: 1; } 100% { opacity: 0; } }
+  .thread.entering > * { animation: msg-in .2s ease-out both; }
+  @keyframes msg-in { from { opacity: 0; transform: translateY(8px); } }
+  @media (prefers-reduced-motion: reduce) {
+    .cl-b { animation: none; opacity: 1; }
+    .chat-loader { transition: none; }
+    .thread.entering > * { animation: none; }
+  }
 
   /* chat */
-  .head { display: flex; align-items: center; gap: 10px; padding: 10px 14px 10px 18px; border-bottom: 1px solid var(--border); min-width: 0; }
-  .head .summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-  .head a.key { text-decoration: none; font-size: 13px; }
-  .head .who { color: var(--t2); font-size: 12px; white-space: nowrap; }
+  .head { cursor: pointer; display: flex; align-items: center; gap: 12px; padding: 8px 16px 8px 12px; background: var(--card); border-bottom: 1px solid var(--border); min-width: 0; }
+  .head:hover { background: var(--card2); }
+  .head .titles { flex: 1; min-width: 0; }
+  .head .summary { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .head .sub { font-size: 12px; color: var(--t3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .head a.key { text-decoration: none; font-size: 12px; }
+  .head a.key:hover { text-decoration: underline; }
   .iconbtn { width: 32px; height: 32px; display: grid; place-items: center; flex: none; }
   .iconbtn:hover { background: var(--card2); }
-  .thread { overflow: auto; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
-  .msg { display: flex; gap: 8px; align-items: flex-end; max-width: min(720px, 86%); }
+  /* The wallpaper: a seamless tile of faint line icons (build/chat-wallpaper.py), white on dark themes, black on light. */
+  .thread { overflow: auto; padding: 12px 6% 16px; display: flex; flex-direction: column; gap: 2px; background: url("bg-light.svg") repeat, var(--page); }
+  :root.dark .thread { background: url("bg-dark.svg") repeat, var(--page); }
+  /* Bubbles like WhatsApp: a run of messages from one person shares one name and one tail; the time sits inside. */
+  :root { --al: 36%; } :root.dark { --al: 68%; }
+  .msg { display: flex; gap: 8px; align-items: flex-start; max-width: min(680px, 80%); }
+  .msg.first { margin-top: 8px; }
   .msg.mine { align-self: flex-end; flex-direction: row-reverse; }
-  .bubble { background: var(--card); border: 1px solid var(--border); border-radius: 14px 14px 14px 4px; padding: 8px 12px; min-width: 0; overflow-wrap: anywhere; }
-  .mine .bubble { background: var(--accent); border-color: var(--accent); color: var(--on-accent); border-radius: 14px 14px 4px 14px; }
-  .meta { font-size: 11px; color: var(--t3); margin-bottom: 2px; }
-  .mine .meta { color: color-mix(in srgb, var(--on-accent) 75%, transparent); text-align: right; }
+  .msg .avatar.small, .avspace { width: 28px; height: 28px; flex: none; }
+  .bubble { position: relative; background: var(--card); border-radius: 10px; padding: 6px 10px 7px; min-width: 64px; overflow-wrap: anywhere; box-shadow: 0 1px 1px rgba(0,0,0,.18); }
+  .msg.first .bubble { border-top-left-radius: 2px; }
+  .mine .bubble { background: color-mix(in srgb, var(--accent) 30%, var(--card)); color: var(--t1); }
+  .mine.first .bubble { border-top-left-radius: 10px; border-top-right-radius: 2px; }
+  .author { font-size: 13px; font-weight: 600; color: hsl(var(--h) 60% var(--al)); margin-bottom: 2px; }
+  .time { float: right; margin: 6px -2px -4px 12px; font-size: 11px; color: var(--t3); white-space: nowrap; }
+  .mine .time { color: color-mix(in srgb, var(--t1) 60%, transparent); }
   .body p { margin: 0 0 6px; } .body p:last-child { margin-bottom: 0; }
   .body a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
   .body pre, .body code { font-family: Cascadia Mono, Consolas, monospace; font-size: 12px; background: color-mix(in srgb, var(--page) 60%, transparent); border-radius: 6px; }
@@ -69,18 +185,24 @@
   .body code { padding: 1px 4px; }
   .body table { border-collapse: collapse; } .body td, .body th { border: 1px solid var(--border); padding: 2px 6px; }
   .body img.att { display: block; max-width: 100%; max-height: 260px; border-radius: 8px; margin: 6px 0; cursor: zoom-in; background: var(--card2); min-width: 60px; min-height: 40px; }
+  /* Until the picture arrives: a quiet skeleton box, never the browser's broken-image icon. */
+  .body img.att.loading { width: 260px; max-width: 100%; height: 160px; color: transparent; animation: pulse 1.2s ease-in-out infinite; }
+  .file.missing { color: var(--t3); cursor: default; }
+  .body img.att.failed { width: auto; height: auto; min-height: 0; padding: 6px 10px; font-size: 12px; color: var(--t3); cursor: default; }
+  @keyframes pulse { 50% { opacity: .55; } }
   .body .user-hover, .body .mention { font-weight: 600; text-decoration: none; }
   .file { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; margin: 4px 4px 0 0; border-radius: 8px; background: var(--card2); color: var(--t1); font-size: 12px; text-decoration: none !important; }
-  .mine .file { background: color-mix(in srgb, var(--page) 25%, transparent); color: var(--on-accent); }
-  .day { align-self: center; font-size: 11px; color: var(--t3); padding: 2px 10px; border-radius: 999px; background: var(--card); }
+  .mine .file { background: color-mix(in srgb, var(--page) 25%, transparent); color: var(--t1); }
+  .day { align-self: center; margin: 10px 0 4px; font-size: 12px; color: var(--t2); padding: 4px 12px; border-radius: 8px; background: var(--card); box-shadow: 0 1px 1px rgba(0,0,0,.18); position: sticky; top: 0; z-index: 1; }
 
   /* composer */
-  .composer { border-top: 1px solid var(--border); padding: 10px 14px 12px; position: relative; background: var(--page); }
+  .composer { padding: 8px 12px 10px; position: relative; background: var(--card); }
   .pending { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
   .pending .file button { width: 18px; height: 18px; border-radius: 50%; color: var(--t3); }
   .pending .file img { width: 22px; height: 22px; object-fit: cover; border-radius: 4px; }
-  .box { display: flex; align-items: flex-end; gap: 6px; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 4px 4px 4px 6px; }
-  .box:focus-within { border-color: var(--accent); }
+  .box { display: flex; align-items: flex-end; gap: 6px; background: var(--card2); border: 1px solid transparent; border-radius: 10px; padding: 4px 4px 4px 6px; }
+  .box:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
+  .box .iconbtn { border-radius: 8px; }
   textarea { flex: 1; resize: none; background: none; border: 0; color: var(--t1); font: inherit; outline: none; padding: 7px 4px; max-height: 160px; line-height: 20px; }
   .send { background: var(--accent); color: var(--on-accent); }
   .send:hover { background: var(--accent); filter: brightness(1.1); }
@@ -100,6 +222,7 @@
 <body>
 <div id="app"></div>
 <input id="filepick" type="file" multiple hidden>
+<script src="delayed-loading.js"></script>
 <script>
 (() => {
   const crew = window.crew;
@@ -109,7 +232,7 @@
   const KEY_RE = /\b([A-Z][A-Z0-9_]+-\d+)\b/g;
   const S = {
     ctx: null, me: null, team: [],
-    tab: "assignee", assignee: null, status: null, issues: null, loadingIssues: false,
+    side: true, menu: false, menuQ: "", pins: ["*"], chipScroll: 0, assignee: null, status: null, issues: null, loadingIssues: false,
     query: "", results: null, active: -1,
     issue: null, comments: null, threadError: "",
     files: [], mentions: new Map(), sending: false, sendError: "",
@@ -154,47 +277,121 @@
     return r.body;
   }
   const save = () => crew.storage.set("state", {
-    assignee: S.assignee, status: S.status, tab: S.tab, key: S.issue?.key || null,
+    assignee: S.assignee, status: S.status, side: S.side, sideW: S.sideW, pins2: S.pins, key: S.issue?.key || null,
   }).catch(() => {});
 
   const simple = i => ({
     key: i.key, summary: i.fields?.summary || "",
     status: i.fields?.status ? { name: i.fields.status.name, category: i.fields.status.statusCategory?.key } : null,
     assignee: i.fields?.assignee?.displayName || null,
-    created: i.fields?.created,
+    created: i.fields?.created, updated: i.fields?.updated, type: i.fields?.issuetype?.name || "",
+    reporter: i.fields?.reporter?.displayName || "",
   });
+  const FIELDS = "summary,status,assignee,created,updated,issuetype,reporter";
 
   async function loadIssues() {
     if (!S.assignee) return;
-    S.loadingIssues = true; S.issues = null; S.pickError = ""; render();
+    S.loadingIssues = true; S.issues = null; S.pickError = ""; renderList();
     const who = S.assignee.id === "unassigned" ? "assignee is EMPTY" : "assignee = " + jql(S.assignee.id);
     const q = `${who} AND (statusCategory != Done OR updated >= -30d) ORDER BY created DESC`;
     try {
-      const b = await jira("GET", "/rest/api/3/search/jql?maxResults=100&fields=summary,status,assignee,created&jql=" + encodeURIComponent(q));
+      const b = await jira("GET", `/rest/api/3/search/jql?maxResults=100&fields=${FIELDS}&jql=` + encodeURIComponent(q));
       S.issues = (b.issues || []).map(simple);
     } catch (e) { S.issues = []; S.pickError = e.message; }
-    S.loadingIssues = false; render();
+    S.loadingIssues = false; renderList();
   }
 
+  // Search: the loaded tasks match at once (key or words, "1116" finds INSTRUCT-1116); then Jira adds the rest:
+  // keys ending in a typed number, its own quick search and a full-text search.
+  const localMatches = q => {
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    return (S.issues || []).filter(i => { const hay = (i.key + " " + i.summary).toLowerCase(); return words.every(w => hay.includes(w)); });
+  };
   const runSearch = debounce(async q => {
-    if (!q) { S.results = null; render(); return; }
-    try {
-      const b = await jira("GET", "/rest/api/3/issue/picker?showSubTasks=true&query=" + encodeURIComponent(q));
-      const seen = new Set(), out = [];
-      for (const sec of b.sections || []) for (const i of sec.issues || [])
-        if (!seen.has(i.key)) { seen.add(i.key); out.push({ key: i.key, summary: (i.summaryText || "").replace(/<[^>]+>/g, "") }); }
-      if (q === S.query) { S.results = out; S.active = out.length ? 0 : -1; render(); }
-    } catch (e) { if (q === S.query) { S.results = []; render(); } }
-  }, 220);
+    if (!q) { S.results = null; renderList(); return; }
+    const add = (list, items) => { for (const i of items) if (!list.some(x => x.key === i.key)) list.push(i); };
+    const prefixes = new Set([...(S.issues || []), S.issue].filter(Boolean).map(i => i.key.split("-")[0]));
+    const keys = /^\d+$/.test(q) ? [...prefixes].map(p => p + "-" + q) : /^[a-z][a-z0-9_]*-\d+$/i.test(q) ? [q.toUpperCase()] : [];
+    const one = k => jira("GET", `/rest/api/3/issue/${encodeURIComponent(k)}?fields=${FIELDS}`).then(i => [simple(i)]).catch(() => []);
+    const text = jira("GET", `/rest/api/3/search/jql?maxResults=30&fields=${FIELDS}&jql=` + encodeURIComponent(`text ~ ${jql(q.replace(/[*?~"\\]/g, " ").trim() + "*")} ORDER BY updated DESC`))
+      .then(b => (b.issues || []).map(simple)).catch(() => []);
+    const picker = jira("GET", "/rest/api/3/issue/picker?showSubTasks=true&query=" + encodeURIComponent(q))
+      .then(b => (b.sections || []).flatMap(sec => sec.issues || []).map(i => ({ key: i.key, summary: (i.summaryText || "").replace(/<[^>]+>/g, "") }))).catch(() => []);
+    const [exact, found, quick] = await Promise.all([Promise.all(keys.map(one)).then(r => r.flat()), text, picker]);
+    if (q !== S.query) return;
+    const out = [];
+    add(out, exact); add(out, localMatches(q)); add(out, found); add(out, quick);
+    S.results = out; S.searching = false; S.active = out.length ? 0 : -1; renderList();
+  }, 250);
+
+  // ---------- loading a chat ----------
+  // The "bubble pop" loader shows only when comments take over 300 ms, then stays at least 600 ms;
+  // after 8 s its label admits Jira is slow. Keyed by issue: a switch starts over and old answers are dropped.
+  const LOADING = "Loading messages", SLOW = "Still loading… Jira is slow";
+  const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const loader = delayedLoading({ delay: 300, minShow: 600, onChange: shown => { if (shown && S.loading) renderThread(); } });
+  let slowTimer = null;
+
+  function chatLoader({ label = LOADING, size = "md" } = {}) {
+    return el("div", { class: "chat-loader" + (size === "sm" ? " sm" : ""), role: "status", "aria-live": "polite" },
+      el("div", { class: "cl-stack", "aria-hidden": "true" },
+        el("span", { class: "cl-b cl-in" }), el("span", { class: "cl-b cl-out" }), el("span", { class: "cl-b cl-in cl-wide" })),
+      el("span", { class: "cl-label" + (size === "sm" ? " sr-only" : ""), id: size === "sm" ? null : "cl-label" }, label));
+  }
+
+  function beginLoad() {
+    S.loading = true; S.slow = false;
+    clearTimeout(slowTimer);
+    slowTimer = setTimeout(() => {
+      if (!S.loading) return;
+      S.slow = true;
+      const label = document.getElementById("cl-label");
+      if (label) label.textContent = SLOW;
+    }, 8000);
+    loader.start();
+  }
+
+  function endLoad(key) {
+    clearTimeout(slowTimer);
+    loader.finish(shown => {
+      if (S.issue?.key !== key) return;
+      const show = () => {
+        if (S.issue?.key !== key) return;
+        S.loading = false;
+        S.entering = shown && !reducedMotion();
+        renderThread(true);
+        focusComposer();
+      };
+      const box = document.querySelector(".thread .chat-loader");
+      if (shown && box && !reducedMotion()) { box.classList.add("leaving"); setTimeout(show, 150); }
+      else show();
+    });
+  }
+
+  // After a chat loads, typing goes to its message box, unless you're typing somewhere else in the widget.
+  function focusComposer() {
+    const ta = document.querySelector("#composer textarea");
+    const busy = document.activeElement && document.activeElement !== document.body && document.activeElement.matches("input, textarea") && document.activeElement !== ta;
+    if (ta && !busy) requestAnimationFrame(() => ta.focus());
+  }
+
+  function retry() {
+    S.threadError = "";
+    beginLoad();
+    renderThread();
+    loadComments();
+  }
 
   async function openIssue(key) {
-    S.issue = { key, summary: "", status: null, assignee: null };
-    S.comments = null; S.threadError = ""; S.query = ""; S.results = null;
+    S.issue = [...(S.issues || []), ...(S.results || [])].find(i => i.key === key) || { key, summary: "", status: null, assignee: null };
+    S.comments = null; S.threadError = ""; S.query = ""; S.results = null; S.active = -1; S.menu = false;
+    if (narrow()) S.side = false;
+    beginLoad();
     render(); save();
     try {
-      const i = await jira("GET", `/rest/api/3/issue/${encodeURIComponent(key)}?fields=summary,status,assignee,created`);
-      if (S.issue?.key === key) { S.issue = simple(i); render(); }
-    } catch (e) { if (S.issue?.key === key) { S.threadError = e.message; render(); } }
+      const i = await jira("GET", `/rest/api/3/issue/${encodeURIComponent(key)}?fields=${FIELDS}`);
+      if (S.issue?.key === key) { S.issue = simple(i); renderHead(); }
+    } catch { /* the header keeps what the list knew; the comments load on their own */ }
     await loadComments();
   }
 
@@ -210,114 +407,260 @@
       }));
       const changed = !S.comments || S.comments.length !== list.length || S.comments.some((c, n) => c.id !== list[n].id || c.html !== list[n].html);
       S.comments = list; S.threadError = "";
-      if (changed) renderThread(!quiet || nearBottom());
-    } catch (e) { if (!quiet) { S.threadError = e.message; renderThread(); } }
+      if (S.loading) endLoad(key);
+      else if (changed) renderThread(!quiet || nearBottom());
+    } catch (e) {
+      if (quiet || S.issue?.key !== key) return;
+      S.threadError = e.message;
+      if (S.loading) endLoad(key); else renderThread();
+    }
   }
 
   // ---------- rendering ----------
-  function render() {
-    app.innerHTML = "";
-    if (!S.ctx) { app.append(el("div", { class: "center", style: "grid-row: 1 / -1" }, el("div", { class: "spin" }))); return; }
-    if (S.issue) renderChat(); else renderPicker();
-  }
-
-  function renderPicker() {
-    const input = el("input", {
-      placeholder: "Search any task by key or words", value: S.query, "aria-label": "Search tasks",
-      oninput: e => { S.query = e.target.value.trim(); if (!S.query) S.results = null; runSearch(S.query); renderList(); },
-      onkeydown: e => {
-        const items = S.results || [];
-        if (e.key === "ArrowDown") { S.active = Math.min(items.length - 1, S.active + 1); renderList(); e.preventDefault(); }
-        else if (e.key === "ArrowUp") { S.active = Math.max(0, S.active - 1); renderList(); e.preventDefault(); }
-        else if (e.key === "Enter" && items[S.active]) openIssue(items[S.active].key);
-        else if (e.key === "Escape") { S.query = ""; S.results = null; e.target.value = ""; renderList(); }
-      },
-    });
-    const tab = (id, label, val, enabled) => el("button", {
-      class: "tab" + (S.tab === id && !S.query ? " sel" : ""), disabled: !enabled, "data-tab": id,
-      onclick: () => { S.tab = id; S.query = ""; S.results = null; input.value = ""; save(); render(); },
-    }, label, val ? el("span", { class: "val" }, "· " + val) : null);
-    const picker = el("div", { class: "picker", style: "grid-row: 1 / -1" },
-      el("div", { class: "bar" },
-        el("h1", {}, "Jira Chat"),
-        el("label", { class: "search" }, icon(""), input)),
-      el("div", { class: "tabs", role: "tablist" },
-        tab("assignee", "Assignee", S.assignee?.name, true),
-        tab("status", "Status", S.status, !!S.assignee),
-        tab("tasks", "Tasks", null, !!S.assignee)),
-      el("div", { class: "list", id: "list" }));
-    app.append(picker);
-    renderList();
-    if (S.query) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
-  }
-
+  const narrow = () => window.matchMedia("(max-width: 720px)").matches;
   const catColour = c => c === "done" ? "var(--success)" : c === "indeterminate" ? "var(--info)" : "var(--t3)";
 
-  function issueRow(i, n) {
-    return el("button", { class: "row" + (n === S.active && S.query ? " active" : ""), onclick: () => openIssue(i.key) },
-      el("span", { class: "dot", style: "background:" + catColour(i.status?.category) }),
-      el("span", {}, el("div", { class: "name" }, i.summary), el("div", { class: "sub" }, i.key + (i.assignee ? " · " + i.assignee : ""))),
-      i.status ? statusPill(i.status) : el("span"));
+  function render() {
+    app.innerHTML = "";
+    if (!S.ctx) { app.className = "no-side"; app.append(el("div", { class: "main" }, el("div", { class: "center", style: "grid-row: 1 / -1" }, el("div", { class: "spin" })))); return; }
+    app.className = S.side ? "" : "no-side";
+    app.append(el("aside", { id: "side" }), el("section", { class: "main", id: "main" }));
+    renderSide();
+    renderMain();
+  }
+
+  const setSide = open => {
+    S.side = open; S.menu = false; save();
+    app.className = S.side ? "" : "no-side";
+    if (open) { renderSide(); requestAnimationFrame(() => document.getElementById("q")?.focus()); }
+  };
+
+  function people() {
+    return [
+      S.me && { id: S.me.accountId, name: S.me.name, sub: "Me" },
+      ...S.team.filter(m => m.accountId !== S.me?.accountId).map(m => ({ id: m.accountId, name: m.name, sub: m.inProgress?.length ? m.inProgress.length + " in progress" : "Team" })),
+      { id: "unassigned", name: "Unassigned", sub: "Nobody yet" },
+    ].filter(Boolean);
+  }
+  const personAvatar = p => p.id === "unassigned" ? el("span", { class: "avatar", style: "background:var(--card2);color:var(--t2)" }, icon("")) : avatar(p.name);
+
+  function renderSide() {
+    const side = document.getElementById("side");
+    if (!side) return;
+    side.innerHTML = "";
+    const who = S.assignee ? (people().find(p => p.id === S.assignee.id) || { ...S.assignee, sub: "" }) : null;
+    const person = el("button", { class: "person" + (S.menu ? " open" : ""), "aria-label": "Whose tasks", onclick: () => { S.menu = !S.menu; S.menuQ = ""; renderSide(); if (S.menu) requestAnimationFrame(() => document.getElementById("mq")?.focus()); } },
+      who ? personAvatar(who) : avatar("?"),
+      el("span", { class: "who" }, el("div", { class: "name" }, who?.name || "Pick a person"), el("div", { class: "sub" }, who?.sub === "Me" ? "My tasks" : who ? "Their tasks" : "")),
+      el("span", { class: "i muted" }, ""));
+    const bar = el("div", { class: "bar" }, person,
+      S.issue && !narrow() ? null : (S.issue ? el("button", { class: "iconbtn", "aria-label": "Back to the chat", onclick: () => setSide(false) }, icon("")) : null));
+    const input = el("input", {
+      id: "q", placeholder: "Search any task", value: S.query, "aria-label": "Search tasks",
+      oninput: e => { S.query = e.target.value.trim(); S.results = S.query ? localMatches(S.query) : null; S.searching = !!S.query; S.active = S.results?.length ? 0 : -1; runSearch(S.query); renderList(); },
+      onkeydown: e => {
+        const items = visible();
+        if (e.key === "ArrowDown") { S.active = Math.min(items.length - 1, S.active + 1); renderList(); e.preventDefault(); }
+        else if (e.key === "ArrowUp") { S.active = Math.max(0, S.active - 1); renderList(); e.preventDefault(); }
+        else if (e.key === "Enter" && items[Math.max(0, S.active)]) openIssue(items[Math.max(0, S.active)].key);
+        else if (e.key === "Escape") { if (S.query) { S.query = ""; S.results = null; e.target.value = ""; renderList(); } else if (S.issue) setSide(false); }
+      },
+    });
+    side.append(bar, el("label", { class: "search" }, icon(""), input), el("div", { class: "chips", id: "chips" }), el("div", { class: "list", id: "list" }), grip());
+    if (S.menu) side.append(peopleMenu());
+    renderList();
+  }
+
+  const SIDE_MIN = 200, SIDE_DEFAULT = 252;
+  const sideMax = () => Math.max(SIDE_MIN, Math.min(640, window.innerWidth - 360));
+  const applySideW = () => app.style.setProperty("--side-w", Math.min(sideMax(), Math.max(SIDE_MIN, S.sideW || SIDE_DEFAULT)) + "px");
+
+  function grip() {
+    const g = el("div", { class: "grip", role: "separator", "aria-orientation": "vertical", "aria-label": "Resize the task list", tabindex: "0",
+      ondblclick: () => { S.sideW = SIDE_DEFAULT; applySideW(); save(); },
+      onkeydown: e => { const d = e.key === "ArrowLeft" ? -20 : e.key === "ArrowRight" ? 20 : 0; if (d) { e.preventDefault(); S.sideW = Math.min(sideMax(), Math.max(SIDE_MIN, (S.sideW || SIDE_DEFAULT) + d)); applySideW(); save(); } },
+      onpointerdown: e => {
+        e.preventDefault();
+        g.setPointerCapture(e.pointerId);
+        g.classList.add("drag"); document.body.classList.add("resizing");
+        const left = document.getElementById("side").getBoundingClientRect().left;
+        const move = ev => { S.sideW = Math.round(Math.min(sideMax(), Math.max(SIDE_MIN, ev.clientX - left))); applySideW(); };
+        const up = () => { g.classList.remove("drag"); document.body.classList.remove("resizing"); g.removeEventListener("pointermove", move); save(); };
+        g.addEventListener("pointermove", move);
+        g.addEventListener("pointerup", up, { once: true });
+        g.addEventListener("pointercancel", up, { once: true });
+      } });
+    return g;
+  }
+
+  function peopleMenu() {
+    const rows = el("div", { class: "rows" });
+    const fill = () => {
+      rows.innerHTML = "";
+      const q = handle(S.menuQ);
+      for (const p of people().filter(p => !q || handle(p.name).includes(q)))
+        rows.append(el("button", {
+          class: "row" + (S.assignee?.id === p.id ? " active" : ""),
+          onclick: () => { S.assignee = { id: p.id, name: p.name }; S.status = null; S.menu = false; S.query = ""; S.results = null; save(); renderSide(); loadIssues(); },
+        }, personAvatar(p), el("span", {}, el("div", { class: "name" }, p.name), el("div", { class: "sub" }, p.sub)), S.assignee?.id === p.id ? el("span", { class: "i", style: "color:var(--accent)" }, "") : el("span")));
+    };
+    const input = el("input", { id: "mq", placeholder: "Find a person", value: S.menuQ || "", "aria-label": "Find a person",
+      oninput: e => { S.menuQ = e.target.value; fill(); },
+      onkeydown: e => { if (e.key === "Escape") { S.menu = false; renderSide(); } else if (e.key === "Enter") rows.querySelector("button")?.click(); } });
+    fill();
+    return el("div", { class: "menu" }, el("label", { class: "search" }, icon(""), input), rows);
+  }
+
+  // What the list shows: search results while searching, else the person's tasks in the chosen status.
+  const CUSTOM = "custom:";
+  // Settings → Jira → Custom status filters, as Crew passes them; statuses compared case-blind.
+  const customFilters = () => (S.ctx?.statusFilters || []).filter(c => c?.name && c.statuses?.length)
+    .map(c => ({ name: c.name, set: new Set(c.statuses.map(x => String(x).toLowerCase())) }));
+  const inFilter = i => {
+    if (!S.status) return true;
+    const name = i.status?.name || "No status";
+    if (!S.status.startsWith(CUSTOM)) return name === S.status;
+    const c = customFilters().find(c => c.name === S.status.slice(CUSTOM.length));
+    return !c || c.set.has(name.toLowerCase());
+  };
+  const visible = () => S.query ? (S.results || []) : (S.issues || []).filter(inFilter);
+
+  const taskAv = (i, small) => { const who = i.reporter || i.assignee || i.key; return el("span", { class: "av" + (small ? " small" : ""), style: `background:hsl(${hue(who)} 45% 42%)`, "aria-hidden": "true" }, initials(who)); };
+  // WhatsApp's times: the clock today, "Yesterday", the weekday this week, else the date.
+  const when = iso => {
+    if (!iso) return "";
+    const d = new Date(iso), now = new Date(), days = Math.round((new Date(now.toDateString()) - new Date(d.toDateString())) / 864e5);
+    if (days === 0) return d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+    if (days === 1) return "Yesterday";
+    if (days < 7) return d.toLocaleDateString(undefined, { weekday: "long" });
+    return d.toLocaleDateString(undefined, { day: "numeric", month: "numeric", year: "2-digit" });
+  };
+  // Inline markdown in titles: `code`, **bold**, *italic* / _italic_, ~~strike~~ (escaped first, so nothing else gets in).
+  const mdInline = s => String(s || "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]))
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+    .replace(/(^|[\s(])[*_]([^*_\s][^*_]*)[*_](?=[\s).,!?:;]|$)/g, "$1<i>$2</i>")
+    .replace(/~~([^~]+)~~/g, "<s>$1</s>");
+  const clock = iso => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+
+  function taskRow(i, n) {
+    return el("button", { class: "task" + (i.key === S.issue?.key ? " open" : "") + (n === S.active ? " active" : ""), onclick: () => openIssue(i.key) },
+      taskAv(i),
+      el("span", { class: "line" }, el("span", { class: "sum", html: mdInline(i.summary || i.key) }), el("span", { class: "time" }, when(i.updated))),
+      el("span", { class: "sub" }, el("span", { class: "key" }, i.key), i.reporter ? " · " + i.reporter : "", S.query && i.status ? " · " + i.status.name : ""));
   }
 
   function renderList() {
-    const list = document.getElementById("list");
+    const list = document.getElementById("list"), chips = document.getElementById("chips");
     if (!list) return;
-    list.innerHTML = "";
-    document.querySelectorAll(".tab").forEach(t => t.classList.toggle("sel", !S.query && t.dataset.tab === S.tab));
+    list.innerHTML = ""; chips.innerHTML = "";
+    chips.style.display = S.query ? "none" : "";
     if (S.query) {
-      if (!S.results) list.append(el("div", { class: "center" }, el("div", { class: "spin" })));
-      else if (!S.results.length) list.append(el("div", { class: "center" }, "No task matches “" + S.query + "”."));
-      else S.results.forEach((i, n) => list.append(issueRow(i, n)));
+      (S.results || []).forEach((i, n) => list.append(taskRow(i, n)));
+      if (S.searching) for (let n = 0; n < (S.results?.length ? 1 : 4); n++) list.append(el("div", { class: "skel" }));
+      else if (!S.results?.length) list.append(el("div", { class: "center" }, "No task matches “" + S.query + "”."));
       return;
     }
-    if (S.tab === "assignee") {
-      const people = [
-        S.me && { id: S.me.accountId, name: S.me.name, sub: "Me" },
-        ...S.team.filter(m => m.accountId !== S.me?.accountId).map(m => ({ id: m.accountId, name: m.name, sub: m.inProgress?.length ? m.inProgress.length + " in progress" : "Team" })),
-        { id: "unassigned", name: "Unassigned", sub: "Nobody yet" },
-      ].filter(Boolean);
-      for (const p of people)
-        list.append(el("button", {
-          class: "row" + (S.assignee?.id === p.id ? " active" : ""),
-          onclick: () => { S.assignee = { id: p.id, name: p.name }; S.status = null; S.tab = "status"; save(); render(); loadIssues(); },
-        }, p.id === "unassigned" ? el("span", { class: "avatar", style: "background:var(--card2);color:var(--t2)" }, icon("")) : avatar(p.name),
-          el("span", {}, el("div", { class: "name" }, p.name), el("div", { class: "sub" }, p.sub)),
-          el("span", { class: "i muted" }, "")));
-      return;
-    }
-    if (S.loadingIssues || !S.issues) { list.append(el("div", { class: "center" }, el("div", { class: "spin" }))); return; }
+    if (!S.assignee) { list.append(el("div", { class: "center" }, "Pick whose tasks to see.")); return; }
+    if (S.loadingIssues || !S.issues) { for (let n = 0; n < 6; n++) list.append(el("div", { class: "skel" })); return; }
     if (S.pickError) list.append(el("div", { class: "err", style: "padding:8px" }, S.pickError));
-    if (S.tab === "status") {
-      const by = new Map();
-      for (const i of S.issues) { const k = i.status?.name || "No status"; const g = by.get(k) || { cat: i.status?.category, n: 0 }; g.n++; by.set(k, g); }
-      const order = { new: 0, indeterminate: 1, done: 2 };
-      const groups = [...by.entries()].sort((a, b) => (order[a[1].cat] ?? 1) - (order[b[1].cat] ?? 1) || a[0].localeCompare(b[0]));
-      const pick = s => { S.status = s; S.tab = "tasks"; save(); render(); };
-      list.append(el("button", { class: "row" + (!S.status ? " active" : ""), onclick: () => pick(null) },
-        el("span", { class: "dot", style: "background:var(--accent)" }), el("span", { class: "name" }, "All statuses"), el("span", { class: "count" }, S.issues.length)));
-      for (const [name, g] of groups)
-        list.append(el("button", { class: "row" + (S.status === name ? " active" : ""), onclick: () => pick(name) },
-          el("span", { class: "dot", style: "background:" + catColour(g.cat) }), el("span", { class: "name" }, name), el("span", { class: "count" }, g.n)));
-      if (!S.issues.length) list.append(el("div", { class: "center" }, "No open tasks for " + S.assignee.name + "."));
-      return;
-    }
-    const tasks = S.issues.filter(i => !S.status || (i.status?.name || "No status") === S.status);
-    if (!tasks.length) list.append(el("div", { class: "center" }, "No tasks here."));
-    tasks.forEach((i, n) => list.append(issueRow(i, n)));
+    const by = new Map();
+    for (const i of S.issues) { const k = i.status?.name || "No status"; const g = by.get(k) || { cat: i.status?.category, n: 0 }; g.n++; by.set(k, g); }
+    const order = { new: 0, indeterminate: 1, done: 2 };
+    const groups = [...by.entries()].sort((a, b) => (order[a[1].cat] ?? 1) - (order[b[1].cat] ?? 1) || a[0].localeCompare(b[0]));
+    // Options: All, the custom filters from Settings → Jira (a name for a set of statuses), then each status.
+    // Values: null for All, "custom:Name" for a custom filter, the status name otherwise.
+    const options = [{ key: null, label: "All", n: S.issues.length, colour: "var(--t3)" },
+      ...customFilters().map(c => ({ key: CUSTOM + c.name, label: c.name, n: S.issues.filter(i => c.set.has((i.status?.name || "").toLowerCase())).length, colour: "var(--accent)" })),
+      ...groups.map(([name, g]) => ({ key: name, label: name, n: g.n, colour: catColour(g.cat) }))];
+    const opt = k => options.find(o => o.key === k);
+    if (S.status && !opt(S.status)) S.status = null;
+    // The row: All first when pinned, then the other pins in the order you pinned them, then More (every option, each
+    // with a pin). All starts pinned and can be unpinned, except when it is the only pin: an empty row pins All again.
+    const ALL = "*", pk = k => k ?? ALL;
+    const pinned = k => S.pins.includes(pk(k));
+    const onlyAll = () => S.pins.length === 1 && S.pins[0] === ALL;
+    const togglePin = k => {
+      S.pins = pinned(k) ? S.pins.filter(p => p !== pk(k)) : [...S.pins, pk(k)];
+      if (!S.pins.length) S.pins = [ALL];
+      // Unpinning what you're looking at moves you to the first pin, so it really leaves the row.
+      if (!pinned(k) && S.status === k) { const first = S.pins.includes(ALL) ? ALL : S.pins.find(p => opt(p)); S.status = first === ALL || !first ? null : first; S.active = -1; }
+      save(); renderList();
+    };
+    const chip = o => el("button", { class: "chip" + (o.key === null ? " all" : "") + (S.status === o.key ? " sel" : ""), onclick: () => { S.status = o.key; S.active = -1; save(); renderList(); } },
+      el("span", { class: "label" }, o.label), el("span", { class: "n" }, o.n));
+    const scroller = el("div", { class: "cscroll" });
+    const row = [...(pinned(null) ? [opt(null)] : []), ...S.pins.filter(p => p !== ALL).map(opt).filter(Boolean)];
+    // An option picked from More that isn't pinned shows as its own chip, selected, until you pick something else.
+    if (!row.includes(opt(S.status))) row.push(opt(S.status));
+    row.forEach(o => scroller.append(chip(o)));
+    chips.append(scroller);
+    const fades = () => { const max = scroller.scrollWidth - scroller.clientWidth; scroller.classList.toggle("fade-l", scroller.scrollLeft > 1); scroller.classList.toggle("fade-r", scroller.scrollLeft < max - 1); };
+    scroller.addEventListener("scroll", () => { S.chipScroll = scroller.scrollLeft; fades(); });
+    // A mouse wheel scrolls the row sideways.
+    scroller.addEventListener("wheel", e => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && scroller.scrollWidth > scroller.clientWidth) { e.preventDefault(); scroller.scrollLeft += e.deltaY; } }, { passive: false });
+    requestAnimationFrame(() => { scroller.scrollLeft = S.chipScroll || 0; scroller.querySelector(".chip.sel")?.scrollIntoView({ block: "nearest", inline: "nearest" }); fades(); });
+    scroller.append(el("button", { class: "chip more", "aria-label": "All filters", "aria-expanded": S.moreChips ? "true" : "false",
+        onclick: e => { e.stopPropagation(); S.moreChips = !S.moreChips; renderList(); } },
+      el("span", { class: "label" }, "More"), el("span", { class: "i", style: "font-size:10px" }, S.moreChips ? "" : "")));
+    document.querySelector("#side .smenu")?.remove();
+    if (S.moreChips)
+      document.getElementById("side").append(el("div", { class: "smenu", style: `top:${chips.offsetTop + chips.offsetHeight - 4}px`, role: "menu", onclick: e => e.stopPropagation() },
+        options.map((o, n) => {
+          const locked = o.key === null && onlyAll();
+          const sep = n > 0 && (o.key?.startsWith(CUSTOM) ? false : options[n - 1].key?.startsWith(CUSTOM));
+          return el("div", { class: "srow" + (S.status === o.key ? " sel" : "") + (sep ? " sep" : "") },
+            el("button", { class: "pick", role: "menuitem", onclick: () => { S.status = o.key; S.moreChips = false; S.active = -1; save(); renderList(); } },
+              el("span", { class: "dot", style: "background:" + o.colour }), el("span", { class: "label" }, o.label), el("span", { class: "n" }, o.n)),
+            el("button", { class: "pin" + (pinned(o.key) ? " on" : ""), disabled: locked,
+                "aria-label": locked ? "All stays pinned while nothing else is" : (pinned(o.key) ? "Unpin " : "Pin ") + o.label, "aria-pressed": pinned(o.key) ? "true" : "false",
+                onclick: () => togglePin(o.key) },
+              el("span", { class: "i" }, pinned(o.key) ? "" : "")));
+        })));
+    const tasks = visible();
+    if (!tasks.length) list.append(el("div", { class: "center" }, S.issues.length ? "No tasks here." : "No open tasks for " + S.assignee.name + "."));
+    tasks.forEach((i, n) => list.append(taskRow(i, n)));
+    list.querySelector(".task.open")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    list.scrollLeft = 0;
   }
 
-  function renderChat() {
-    const i = S.issue;
-    const head = el("div", { class: "head" },
-      el("a", { class: "key", href: "#", title: "Open in Crew", onclick: e => { e.preventDefault(); crew.openIssue(i.key); } }, i.key),
-      el("span", { class: "summary", title: i.summary }, i.summary || "…"),
-      i.status ? statusPill(i.status) : null,
-      i.assignee ? el("span", { class: "who" }, i.assignee) : el("span", { class: "who muted" }, "Unassigned"),
-      el("button", { class: "iconbtn", title: "Pick another task", "aria-label": "Pick another task", onclick: () => { S.issue = null; S.comments = null; save(); render(); } }, icon("")));
+  function renderMain() {
+    const main = document.getElementById("main");
+    if (!main) return;
+    main.innerHTML = "";
+    if (!S.issue) {
+      main.append(el("div", { class: "center", style: "grid-row: 1 / -1" }, el("div", { class: "big i" }, ""), "Pick a task to chat in its comments.",
+        S.side ? null : el("button", { class: "chip", onclick: () => setSide(true) }, "Pick a task")));
+      return;
+    }
+    renderChat(main);
+  }
+
+  function renderChat(main) {
     const thread = el("div", { class: "thread", id: "thread" });
-    app.append(head, thread, composer());
+    main.append(chatHead(), thread, composer());
     renderThread(true);
+  }
+
+  // Only the header changes when an issue's details arrive: the thread and the message box (and its focus) stay.
+  function renderHead() {
+    const old = document.querySelector("#main .head");
+    if (old) old.replaceWith(chatHead()); else renderMain();
+  }
+
+  function chatHead() {
+    const i = S.issue;
+    // The whole header shows or hides the task list; only the key opens the issue in Crew.
+    return el("div", { class: "head", role: "button", tabindex: "0", "aria-label": "Pick another task",
+      onclick: () => setSide(!S.side),
+      onkeydown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.currentTarget.click(); } } },
+      el("span", { class: "i muted" }, S.side ? "\ue76b" : "\ue700"),
+      i.summary ? taskAv(i, true) : el("span", { class: "bone round", style: "width:34px;height:34px" }),
+      el("div", { class: "titles" },
+        i.summary ? el("div", { class: "summary", html: mdInline(i.summary) }) : el("span", { class: "bone line", style: "width:55%;height:12px;margin:4px 0 6px" }),
+        el("div", { class: "sub" },
+          el("a", { class: "key", href: "#", onclick: e => { e.preventDefault(); e.stopPropagation(); crew.openIssue(i.key); } }, i.key),
+          i.summary ? (i.status ? " · " + i.status.name : "") + " · " + (i.assignee || "Unassigned") : "")));
   }
 
   const nearBottom = () => { const t = document.getElementById("thread"); return !t || t.scrollHeight - t.scrollTop - t.clientHeight < 80; };
@@ -326,24 +669,40 @@
     const t = document.getElementById("thread");
     if (!t) return;
     t.innerHTML = "";
+    t.classList.toggle("entering", !!S.entering);
+    if (S.entering) { S.entering = false; setTimeout(() => t.classList.remove("entering"), 260); }
+    if (S.loading) { if (loader.shown) t.append(el("div", { class: "slot" }, chatLoader({ label: S.slow ? SLOW : LOADING }))); return; }
+    if (S.threadError && !S.comments) {
+      t.append(el("div", { class: "slot note", role: "alert" }, "Couldn't load messages", el("button", { class: "retry", onclick: retry }, "Retry")));
+      return;
+    }
+    if (!S.comments) return;
     if (S.threadError) t.append(el("div", { class: "err" }, S.threadError));
-    if (!S.comments) { if (!S.threadError) t.append(el("div", { class: "center" }, el("div", { class: "spin" }))); return; }
-    if (!S.comments.length) t.append(el("div", { class: "center" }, el("div", { class: "big i" }, ""), "No comments yet.", el("div", { class: "muted" }, "Say something to start the thread.")));
-    let lastDay = "";
+    if (!S.comments.length) { t.append(el("div", { class: "slot note" }, "No messages yet — start the conversation")); return; }
+    let lastDay = "", lastAuthor = null;
+    const dayLabel = iso => { const w = when(iso); return /\d:\d/.test(w) ? "Today" : w; };
     for (const c of S.comments) {
       const day = new Date(c.created).toDateString();
-      if (day !== lastDay) { lastDay = day; t.append(el("div", { class: "day" }, new Date(c.created).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }))); }
+      if (day !== lastDay) { lastDay = day; lastAuthor = null; t.append(el("div", { class: "day" }, dayLabel(c.created))); }
       const mine = c.accountId && c.accountId === S.me?.accountId;
-      t.append(el("div", { class: "msg" + (mine ? " mine" : "") },
-        mine ? null : avatar(c.author, true),
+      const first = (c.accountId || c.author) !== lastAuthor;
+      lastAuthor = c.accountId || c.author;
+      t.append(el("div", { class: "msg" + (mine ? " mine" : "") + (first ? " first" : "") },
+        mine ? null : first ? avatar(c.author, true) : el("span", { class: "avspace" }),
         el("div", { class: "bubble" },
-          el("div", { class: "meta" }, (mine ? "" : c.author + " · ") + ago(c.created) + (c.edited ? " · edited" : "")),
-          body(c.html))));
+          !mine && first ? el("div", { class: "author", style: "--h:" + hue(c.author) }, c.author) : null,
+          body(c.html),
+          el("span", { class: "time" }, (c.edited ? "edited " : "") + clock(c.created)))));
     }
     if (scroll) requestAnimationFrame(() => { t.scrollTop = t.scrollHeight; });
   }
 
-  function attId(url) { const m = /\/attachment\/(?:content\/|thumbnail\/)?(\d+)/.exec(url || ""); return m && m[1]; }
+  // Every shape Jira uses for an attachment: /secure/attachment/ID/…, /secure/thumbnail/ID/…,
+  // /rest/api/N/attachment/content/ID, /rest/api/N/attachment/thumbnail/ID.
+  function attId(url) { const m = /\/(?:attachment|thumbnail)\/(?:content\/|thumbnail\/)?(\d+)(?:[\/?#]|$)/.exec(url || ""); return m && m[1]; }
+  const imgName = (img, url) => img.getAttribute("alt") || img.getAttribute("title") || img.closest("a")?.getAttribute("file-preview-title")
+    || decodeURIComponent((url || "").split(/[?#]/)[0].split("/").pop() || "");
+  const jiraHosted = url => { if (!/^https?:/i.test(url || "")) return true; /* relative: Jira's */ try { const u = new URL(url); return u.host === new URL(S.ctx?.user?.siteUrl || "https://x.invalid").host || /atlassian\.(net|com)$/.test(u.host); } catch { return true; } };
 
   function body(html) {
     const doc = new DOMParser().parseFromString("<div>" + html + "</div>", "text/html");
@@ -351,10 +710,16 @@
     root.querySelectorAll("script,style,iframe,object,embed,form,link,meta").forEach(n => n.remove());
     root.querySelectorAll("*").forEach(n => { for (const a of [...n.attributes]) if (/^on/i.test(a.name) || a.name === "style") n.removeAttribute(a.name); });
     for (const img of root.querySelectorAll("img")) {
-      const id = attId(img.getAttribute("src")) || attId(img.closest("a")?.getAttribute("href"));
-      if (!id) { if (!/^https?:/i.test(img.getAttribute("src") || "")) img.remove(); continue; }
+      const src = img.getAttribute("src") || "";
+      if (/\/images\/icons\//.test(src)) { img.remove(); continue; }          // Jira's own little icons
+      const a = img.closest("a");
+      const id = img.getAttribute("data-attachment-id") || a?.getAttribute("file-preview-id") || attId(src) || attId(a?.getAttribute("href"));
+      // Jira's pictures need your sign-in, so they always go through Crew: by id, or by file name when the address has none.
+      // Only pictures from other sites load directly.
+      if (!id && !jiraHosted(src)) { img.className = "att"; img.removeAttribute("width"); img.removeAttribute("height"); continue; }
       const fresh = doc.createElement("img");
-      fresh.className = "att"; fresh.alt = img.alt || "image"; fresh.dataset.att = id;
+      fresh.className = "att loading"; fresh.alt = "";
+      if (id) fresh.dataset.att = id; else fresh.dataset.attName = imgName(img, src);
       const wrap = img.closest("a") || img;
       wrap.replaceWith(fresh);
     }
@@ -391,8 +756,31 @@
     }
     const out = el("div", { class: "body" });
     out.append(...root.childNodes);
-    out.querySelectorAll("img[data-att]").forEach(img => attachment(img.dataset.att).then(u => { img.src = u; }).catch(() => { img.alt = "image unavailable"; }));
+    // A picture that can't load becomes a small chip, never the browser's broken-image icon.
+    const missing = (img, name) => img.replaceWith(el("span", { class: "file missing" }, icon(""), name ? name + " — unavailable" : "Image unavailable"));
+    out.querySelectorAll("img[data-att], img[data-att-name]").forEach(img => {
+      const name = img.dataset.attName || "";
+      const fail = () => missing(img, name);
+      img.addEventListener("load", () => img.classList.remove("loading"), { once: true });
+      img.addEventListener("error", fail, { once: true });
+      (img.dataset.att ? Promise.resolve(img.dataset.att) : attachmentIdByName(name))
+        .then(id => { if (!id) throw new Error("no such attachment"); return attachment(id); })
+        .then(u => { img.src = u; }).catch(fail);
+    });
+    out.querySelectorAll("img.att:not([data-att]):not([data-att-name])").forEach(img => img.addEventListener("error", () => missing(img, ""), { once: true }));
     return out;
+  }
+
+  // The issue's attachments by file name, fetched once per issue, for pictures whose address carries no id.
+  const byName = new Map();
+  function attachmentIdByName(name) {
+    const key = S.issue?.key;
+    if (!key || !name) return Promise.resolve(null);
+    if (!byName.has(key))
+      byName.set(key, jira("GET", `/rest/api/3/issue/${encodeURIComponent(key)}?fields=attachment`)
+        .then(i => new Map((i.fields?.attachment || []).map(a => [a.filename, a.id])))
+        .catch(e => { byName.delete(key); throw e; }));
+    return byName.get(key).then(m => m.get(name) || null);
   }
 
   function attachment(id) {
@@ -587,26 +975,36 @@
   let timer = null;
   const tick = () => { clearInterval(timer); timer = S.shown ? setInterval(() => { if (S.issue && !S.sending) loadComments(true); }, 30000) : null; };
 
+  // The chat wallpaper follows the theme: the doodle on light or on dark.
+  const setDark = dark => document.documentElement.classList.toggle("dark", dark !== false);
+
+  window.addEventListener("resize", () => applySideW());
+  document.addEventListener("click", () => { if (S.moreChips) { S.moreChips = false; renderList(); } });
+
   async function start() {
-    if (!crew) { app.append(el("div", { class: "center", style: "grid-row: 1 / -1" }, "Open this widget inside Crew.")); return; }
+    if (!crew) { app.className = "no-side"; app.append(el("div", { class: "center" }, "Open this widget inside Crew.")); return; }
     render();
     try {
       S.ctx = await crew.context();
+      setDark(S.ctx.theme?.dark);
       S.me = S.ctx.user?.accountId ? { accountId: S.ctx.user.accountId, name: S.ctx.user.name || "Me" } : null;
       S.team = S.ctx.team || [];
       const saved = await crew.storage.get("state").catch(() => null);
-      if (saved) { S.assignee = saved.assignee || null; S.status = saved.status || null; S.tab = saved.tab || "assignee"; }
+      if (saved) { S.assignee = saved.assignee || null; S.status = saved.status || null; S.side = saved.side !== false || !saved.key; S.sideW = saved.sideW || null; S.pins = Array.isArray(saved.pins2) && saved.pins2.length ? saved.pins2 : ["*", ...(Array.isArray(saved.pins) ? saved.pins : [])]; }
+      applySideW();
       if (!S.assignee && S.me) S.assignee = { id: S.me.accountId, name: S.me.name };
-      if (S.tab !== "assignee" && !S.assignee) S.tab = "assignee";
       render();
       if (S.assignee) loadIssues();
       if (saved?.key) openIssue(saved.key);
     } catch (e) {
-      app.innerHTML = "";
-      app.append(el("div", { class: "center", style: "grid-row: 1 / -1" }, el("div", { class: "err" }, e.message)));
+      app.innerHTML = ""; app.className = "no-side";
+      app.append(el("div", { class: "center" }, el("div", { class: "err" }, e.message)));
     }
+    crew.on("themeChanged", t => setDark(t?.dark));
     crew.on("comment", p => { if (p && S.issue && p.key === S.issue.key) loadComments(true); });
-    crew.on("shown", () => { S.shown = true; tick(); if (S.issue) loadComments(true); });
+    // Coming back to the tab also picks up custom status filters changed in Settings meanwhile.
+    crew.on("shown", () => { S.shown = true; tick(); if (S.issue) loadComments(true);
+      crew.context().then(c => { const was = JSON.stringify(S.ctx?.statusFilters || []); S.ctx = c; if (JSON.stringify(c.statusFilters || []) !== was) renderList(); }).catch(() => {}); });
     crew.on("hidden", () => { S.shown = false; tick(); });
     tick();
     requestAnimationFrame(() => crew.ready());

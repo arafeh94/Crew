@@ -43,6 +43,7 @@ public static class WidgetPrompt
         | `clock` | `{state: "in" \| "out" \| "break", since, todayHours}` from the Teams time clock, or null if not set up |
         | `workHours` | `{month: "2026-12", hours}`: hours worked this month, or null until loaded |
         | `board` | `{filter: {member, group, status, type, mineOnly, unassigned, search}, issues: [issue]}`: the issues on Crew's Home board as currently filtered |
+        | `statusFilters` | `[{name, statuses: [string]}]`: the custom status filters from Settings → Jira (a name for a set of Jira statuses) |
         | `focusedIssue` | the issue open in Home's side panel (the user clicked it on the board), or null |
         | `team` | `[{accountId, name, inProgress: [issue]}]`: the people Crew watches |
         | `actions` | the AI action cards (what to follow up on), as Crew's /api/actions returns them, or null |
