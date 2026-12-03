@@ -81,9 +81,10 @@ Crew is a WinUI 3 / .NET 8 app: `src/Crew.App` is the UI, `src/Crew.Core` the lo
 
 ## UI rules
 
-- **Load a design skill before changing the UI**, however small the change: `frontend-design` (claude-plugins-official),
-  through the project skill [`.claude/skills/crew-ui/SKILL.md`](.claude/skills/crew-ui/SKILL.md). Crew's look and these
-  rules win wherever they differ.
+- **Load a design skill before changing the UI**, however small the change: `ui-ux-pro-max`
+  (`npx skills add nextlevelbuilder/ui-ux-pro-max-skill@ui-ux-pro-max`), through the project skill
+  [`.claude/skills/crew-ui/SKILL.md`](.claude/skills/crew-ui/SKILL.md). Crew's look and these rules win wherever they
+  differ.
 - **Messages are toasts** (`WindowHelpers.Toast`, `error: true` for failures), never a status line left on the page.
 - **One palette.** Every colour comes from the theme chosen in Settings: `Theme.Current.*`, `Theme.B(...)`,
   `Theme.Soft(...)`. No hard-coded hex, and no WinUI text-colour resources such as `TextFillColorPrimaryBrush` (in a

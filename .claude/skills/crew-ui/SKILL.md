@@ -5,10 +5,12 @@ description: Rules for changing anything people see in Crew - WinUI pages, contr
 
 # Changing Crew's UI
 
-1. **Load a design skill first.** Use `frontend-design` (from the `claude-plugins-official` marketplace). If it isn't
-   installed, read its `SKILL.md` from the marketplace folder
-   (`~/.claude/plugins/marketplaces/claude-plugins-official/plugins/frontend-design/skills/frontend-design/SKILL.md`)
-   and follow it. Crew's own look and the rules below win wherever they differ.
+1. **Load the design skill first: `ui-ux-pro-max`.** Install it once if it's missing:
+   `npx skills add nextlevelbuilder/ui-ux-pro-max-skill@ui-ux-pro-max -g -a claude-code -y`. Search it for the change
+   at hand, one concern per query: `--stack winui` for the app (`src/Crew.App`), `--domain ux` (or `icons`, `color`,
+   `typography`) for widget pages, which are plain HTML/CSS. Read its `references/pro-rules.md` checklist before
+   handing UI over. Its results are advice: Crew's own look, the user's words and the rules below win wherever they
+   differ.
 2. **Follow the UI rules and shared components in [`AGENTS.md`](../../../AGENTS.md)**: one palette from the theme,
    short buttons, skeletons while loading, the shared pickers and cards.
 3. **Messages are toasts** (`WindowHelpers.Toast`; errors with `error: true`). No status or "✓ done" line left on the
