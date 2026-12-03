@@ -1,8 +1,8 @@
 namespace Crew.Core.Settings;
 
 /// <summary>
-/// The setup steps, in order. On a first run Crew asks for every step that isn't set up before it shows the home page
-/// (<see cref="AtStart"/>); after that, only Settings → Run setup opens them.
+/// The setup steps, in order. On a first run Crew asks for every step that isn't set up before it shows the home page;
+/// after that only for missing required ones (<see cref="AtStart"/>). Settings → Run setup shows them all.
 /// </summary>
 public static class Onboarding
 {
@@ -14,12 +14,18 @@ public static class Onboarding
     public static IReadOnlyList<string> Missing(CrewSettings s, bool hasJiraToken, bool hasRelayKey) =>
         Order.Where(step => !Done(step, s, hasJiraToken, hasRelayKey)).ToList();
 
+    /// <summary>The steps Crew can't work without: setup opens at every start until they are done.</summary>
+    public static readonly IReadOnlySet<string> Required = new HashSet<string> { Jira, Team, Teams, Ai };
+
     /// <summary>
-    /// The steps Crew opens setup with on its own at start: the missing ones on a first run only. Never once setup has
-    /// been shown, and never for an install that was set up before (an update adding a step doesn't force it).
+    /// The steps Crew opens setup with on its own at start. A first run: every missing step, optional ones included.
+    /// After that (setup shown once, or an install set up before an update): only missing required steps.
     /// </summary>
-    public static IReadOnlyList<string> AtStart(CrewSettings s, bool hasJiraToken, bool hasRelayKey) =>
-        s.OnboardingShown || SetUpBefore(s, hasJiraToken) ? [] : Missing(s, hasJiraToken, hasRelayKey);
+    public static IReadOnlyList<string> AtStart(CrewSettings s, bool hasJiraToken, bool hasRelayKey)
+    {
+        var missing = Missing(s, hasJiraToken, hasRelayKey);
+        return s.OnboardingShown || SetUpBefore(s, hasJiraToken) ? missing.Where(Required.Contains).ToList() : missing;
+    }
 
     private static bool SetUpBefore(CrewSettings s, bool hasJiraToken) =>
         hasJiraToken || s.JiraEmail.Trim().Length > 0 || s.OnboardedSteps.Count > 0;

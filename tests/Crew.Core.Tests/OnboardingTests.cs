@@ -47,19 +47,35 @@ public class OnboardingTests
     }
 
     [Fact]
-    public void At_start_setup_already_shown_is_never_forced_again()
+    public void At_start_a_shown_setup_with_everything_required_is_not_opened()
     {
-        var s = new CrewSettings { OnboardingShown = true };
-        Assert.Empty(Onboarding.AtStart(s, false, false));
+        var s = Ready();
+        s.OnboardingShown = true;
+        s.OnboardedSteps = [];
+        s.ProjectPaths = [];
+        Assert.Empty(Onboarding.AtStart(s, true, true));
     }
 
     [Fact]
-    public void At_start_an_updated_install_is_not_forced_into_new_steps()
+    public void At_start_an_updated_install_is_not_forced_into_new_optional_steps()
     {
         var s = Ready();
         s.OnboardedSteps = [];
+        Assert.Empty(Onboarding.AtStart(s, true, true));
+    }
+
+    [Fact]
+    public void At_start_a_missing_required_step_is_forced_every_time_until_done()
+    {
+        var s = Ready();
+        s.OnboardingShown = true;
+        s.OnboardedSteps = [];
+        s.ProjectPaths = [];
         s.AiChain = [];
-        Assert.Empty(Onboarding.AtStart(s, true, false));
+        Assert.Equal([Onboarding.Ai], Onboarding.AtStart(s, true, true));
+        Assert.Equal([Onboarding.Jira, Onboarding.Ai], Onboarding.AtStart(s, false, true));
+        s.Team = [];
+        Assert.Equal([Onboarding.Jira, Onboarding.Team, Onboarding.Ai], Onboarding.AtStart(s, false, true));
     }
 
     [Fact]
