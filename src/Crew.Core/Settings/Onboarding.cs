@@ -1,8 +1,8 @@
 namespace Crew.Core.Settings;
 
 /// <summary>
-/// The first-run steps, in order. Crew asks for every step that isn't set up before it shows the home page, and asks
-/// only for those: a step done once (or skipped, where it can be) isn't asked again.
+/// The setup steps, in order. On a first run Crew asks for every step that isn't set up before it shows the home page
+/// (<see cref="AtStart"/>); after that, only Settings → Run setup opens them.
 /// </summary>
 public static class Onboarding
 {
@@ -13,6 +13,16 @@ public static class Onboarding
     /// <summary>The steps still to do, in order.</summary>
     public static IReadOnlyList<string> Missing(CrewSettings s, bool hasJiraToken, bool hasRelayKey) =>
         Order.Where(step => !Done(step, s, hasJiraToken, hasRelayKey)).ToList();
+
+    /// <summary>
+    /// The steps Crew opens setup with on its own at start: the missing ones on a first run only. Never once setup has
+    /// been shown, and never for an install that was set up before (an update adding a step doesn't force it).
+    /// </summary>
+    public static IReadOnlyList<string> AtStart(CrewSettings s, bool hasJiraToken, bool hasRelayKey) =>
+        s.OnboardingShown || SetUpBefore(s, hasJiraToken) ? [] : Missing(s, hasJiraToken, hasRelayKey);
+
+    private static bool SetUpBefore(CrewSettings s, bool hasJiraToken) =>
+        hasJiraToken || s.JiraEmail.Trim().Length > 0 || s.OnboardedSteps.Count > 0;
 
     public static bool Done(string step, CrewSettings s, bool hasJiraToken, bool hasRelayKey) => step switch
     {

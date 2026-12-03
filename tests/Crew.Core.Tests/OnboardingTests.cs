@@ -41,6 +41,28 @@ public class OnboardingTests
     }
 
     [Fact]
+    public void At_start_a_first_run_gets_every_missing_step()
+    {
+        Assert.Equal(Onboarding.Missing(new CrewSettings(), false, false), Onboarding.AtStart(new CrewSettings(), false, false));
+    }
+
+    [Fact]
+    public void At_start_setup_already_shown_is_never_forced_again()
+    {
+        var s = new CrewSettings { OnboardingShown = true };
+        Assert.Empty(Onboarding.AtStart(s, false, false));
+    }
+
+    [Fact]
+    public void At_start_an_updated_install_is_not_forced_into_new_steps()
+    {
+        var s = Ready();
+        s.OnboardedSteps = [];
+        s.AiChain = [];
+        Assert.Empty(Onboarding.AtStart(s, true, false));
+    }
+
+    [Fact]
     public void Widgets_is_the_last_step_and_asked_once()
     {
         Assert.Equal(Onboarding.Widgets, Onboarding.Order[^1]);

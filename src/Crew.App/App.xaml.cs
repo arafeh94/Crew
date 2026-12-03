@@ -57,10 +57,16 @@ public partial class App : Application
         BrowserExtension.Refresh(host.Settings.ApiPort);
         host.SettingsReloaded += () => BrowserExtension.Refresh(AppHost.Instance.Settings.ApiPort);
 
-        // Anything Crew needs that isn't set up yet (Jira, team, Teams, projects, branches, AI, widgets): asked for, one
-        // step per page, before the home page.
-        var missing = Crew.Core.Settings.Onboarding.Missing(host.Settings,
+        // First run only: what isn't set up yet (Jira, team, Teams, projects, branches, AI, widgets), one step per page,
+        // before the home page. Shown on its own once; after that only Settings → Run setup opens it.
+        var missing = Crew.Core.Settings.Onboarding.AtStart(host.Settings,
             host.Secrets.Get(Crew.Core.Settings.SecretNames.Jira) is not null, host.Secrets.Get(Crew.Core.Settings.SecretNames.Relay) is not null);
+        if (!host.Settings.OnboardingShown)
+        {
+            var onDisk = host.SettingsStore.Load();
+            onDisk.OnboardingShown = host.Settings.OnboardingShown = true;
+            host.SettingsStore.Save(onDisk);
+        }
         if (missing.Count > 0)
         {
             Log.Write("onboarding: " + string.Join(", ", missing));

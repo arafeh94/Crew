@@ -153,6 +153,8 @@ public class CrewSettings
 
     /// <summary>First-run steps the user finished or skipped (Onboarding): not asked again.</summary>
     public List<string> OnboardedSteps { get; set; } = [];
+    /// <summary>Setup opened on its own once (first run): from then on only Settings → Run setup opens it.</summary>
+    public bool OnboardingShown { get; set; }
     /// <summary>The team's presence: false = the strip under the title (maximized), true = only the top-bar chip.</summary>
     public bool TeamsStripMinimized { get; set; }
 
