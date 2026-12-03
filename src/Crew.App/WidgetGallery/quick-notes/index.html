@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Quick notes</title>
+<style>
+  :root {
+    --page: var(--crew-page, #1c1c1c); --card: var(--crew-card, #262626); --card2: var(--crew-card2, #2e2e2e);
+    --border: var(--crew-border, #3a3a3a); --t1: var(--crew-text1, #f2f2f2); --t2: var(--crew-text2, #bdbdbd);
+    --t3: var(--crew-text3, #8a8a8a); --accent: var(--crew-accent, #4a8cff); --on-accent: var(--crew-on-accent, #fff);
+    --success: var(--crew-success, #3fb950); --warning: var(--crew-warning, #d29922); --info: var(--crew-info, #58a6ff);
+    --review: var(--crew-review, #a371f7); --critical: var(--crew-critical, #e5484d);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--page); color: var(--t1); font: 14px "Segoe UI Variable Text", "Segoe UI", sans-serif; overflow: hidden; }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; border-radius: 8px; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .i { font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets"; font-size: 16px; line-height: 1; }
+  #app { display: grid; grid-template-rows: auto 1fr; height: 100%; }
+
+  header { display: flex; align-items: center; gap: 10px; padding: 14px 18px 10px; flex-wrap: wrap; }
+  header h1 { font-size: 18px; font-weight: 600; margin: 0 8px 0 0; }
+  .search { display: flex; align-items: center; gap: 8px; padding: 0 10px; height: 32px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--t3); flex: 0 1 260px; min-width: 140px; }
+  .search input { flex: 1; min-width: 0; border: 0; background: none; color: var(--t1); font: inherit; outline: none; }
+  .spacer { flex: 1; }
+  .btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid var(--border); background: var(--card); }
+  .btn:hover { background: var(--card2); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .btn.primary:hover { filter: brightness(1.1); }
+
+  main { overflow: auto; padding: 4px 18px 18px; }
+  .notes { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; align-items: start; }
+  .note { --c: var(--border); position: relative; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px 10px 14px;
+          background: var(--card); border: 1px solid var(--border); border-left: 4px solid var(--c); border-radius: 10px; }
+  .note[data-color]:not([data-color=""]) { background: color-mix(in srgb, var(--c) 12%, var(--card)); }
+  .note[data-color=accent] { --c: var(--accent); } .note[data-color=success] { --c: var(--success); }
+  .note[data-color=warning] { --c: var(--warning); } .note[data-color=info] { --c: var(--info); }
+  .note[data-color=review] { --c: var(--review); } .note[data-color=critical] { --c: var(--critical); }
+  .note:focus-within { border-color: var(--accent); border-left-color: var(--c); }
+  .note textarea { width: 100%; min-height: 60px; resize: none; overflow: hidden; border: 0; outline: none; background: none; color: var(--t1);
+                   font: inherit; line-height: 1.45; padding: 0; }
+  .note textarea::placeholder { color: var(--t3); }
+  .bar { display: flex; align-items: center; gap: 2px; color: var(--t3); font-size: 12px; }
+  .bar .when { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bar button { width: 28px; height: 28px; color: var(--t3); }
+  .bar button:hover { background: var(--card2); color: var(--t1); }
+  .bar button.on { color: var(--accent); }
+  .bar .pinmark { color: var(--accent); font-size: 12px; margin-right: 6px; }
+  .swatches { display: none; gap: 6px; padding: 2px 0; }
+  .note.picking .swatches { display: flex; }
+  .swatch { width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--border); background: var(--card); }
+  .swatch[data-set=accent] { background: var(--accent); } .swatch[data-set=success] { background: var(--success); }
+  .swatch[data-set=warning] { background: var(--warning); } .swatch[data-set=info] { background: var(--info); }
+  .swatch[data-set=review] { background: var(--review); } .swatch[data-set=critical] { background: var(--critical); }
+  .swatch.sel { border-color: var(--t1); }
+  .keys { display: flex; flex-wrap: wrap; gap: 6px; }
+  .keys:empty { display: none; }
+  .key { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 10px; border: 1px solid var(--border); border-radius: 999px;
+         background: var(--page); color: var(--t2); font-size: 12px; }
+  .key:hover { background: var(--card2); color: var(--t1); }
+  .key b { color: var(--accent); font-weight: 600; flex: none; }
+  .key span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .key.missing b { color: var(--t3); }
+  .bone { display: inline-block; width: 90px; height: 8px; border-radius: 4px; background: var(--card2); animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .5; } }
+
+  .empty { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--t2); text-align: center; padding: 20px; }
+  .empty .big { font-size: 42px; color: var(--accent); }
+  .err { color: var(--critical); font-size: 12px; margin-top: 10px; }
+
+  .toast { position: fixed; left: 50%; bottom: 18px; transform: translate(-50%, 20px); opacity: 0; pointer-events: none; transition: .15s;
+           display: flex; align-items: center; gap: 14px; padding: 8px 8px 8px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--card2); }
+  .toast.show { transform: translate(-50%, 0); opacity: 1; pointer-events: auto; }
+  .toast button { color: var(--accent); font-weight: 600; padding: 4px 10px; }
+  .toast button:hover { background: var(--card); }
+
+  @media (max-width: 420px) { header { padding: 10px 12px 8px; } main { padding: 4px 12px 12px; } header h1, .spacer { display: none; } .search { flex: 1; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>Notes</h1>
+    <label class="search"><span class="i">&#xE721;</span><input id="q" type="search" placeholder="Search notes" aria-label="Search notes"></label>
+    <span class="spacer"></span>
+    <button class="btn primary" id="add"><span class="i">&#xE710;</span>Note</button>
+  </header>
+  <main id="main"></main>
+</div>
+<div class="toast" id="toast" role="status"><span>Note deleted</span><button id="undo">Undo</button></div>
+<script src="notes.js"></script>
+<script>
+(() => {
+  const N = window.NotesLib;
+  const crew = window.crew;
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const glyph = { pin: "", unpin: "", color: "", del: "" };
+
+  let notes = [];
+  let query = "";
+  let error = "";
+  let undo = null;            // {removed, index, timer}
+  const issues = new Map();   // key → {summary} | null (not found) | "loading"
+
+  // Storage: crew.storage inside Crew, localStorage when the page is opened on its own.
+  const store = {
+    async get() {
+      if (crew) return crew.storage.get("notes");
+      try { return JSON.parse(localStorage.getItem("crew-quick-notes") || "null"); } catch { return null; }
+    },
+    async set(v) {
+      if (crew) return crew.storage.set("notes", v);
+      localStorage.setItem("crew-quick-notes", JSON.stringify(v));
+    },
+  };
+  let saveTimer = 0;
+  const saveNow = () => { clearTimeout(saveTimer); saveTimer = 0; store.set(notes).catch(e => { error = `Couldn't save: ${e.message}`; render(); }); };
+  const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 400); };
+
+  function keysHtml(text) {
+    return N.issueKeys(text).map(k => {
+      const info = issues.get(k);
+      const body = info === "loading" || info === undefined ? `<span class="bone"></span>` : info ? `<span>${esc(info.summary)}</span>` : "";
+      return `<button class="key${info === null ? " missing" : ""}" data-open="${esc(k)}"><b>${esc(k)}</b>${body}</button>`;
+    }).join("");
+  }
+
+  function noteHtml(n) {
+    return `<div class="note" data-id="${esc(n.id)}" data-color="${esc(n.color)}">
+      <textarea rows="3" placeholder="Write a note… issue keys like PROJ-12 link to the issue" aria-label="Note">${esc(n.text)}</textarea>
+      <div class="keys">${keysHtml(n.text)}</div>
+      <div class="swatches">${N.COLORS.map(c => `<button class="swatch${c === n.color ? " sel" : ""}" data-set="${c}" aria-label="${c || "plain"} colour"></button>`).join("")}</div>
+      <div class="bar">
+        ${n.pinned ? `<span class="i pinmark">${glyph.pin}</span>` : ""}
+        <span class="when">${esc(N.ago(n.updated, Date.now()))}</span>
+        <button data-act="pin" class="${n.pinned ? "on" : ""}" aria-label="${n.pinned ? "Unpin" : "Pin"}"><span class="i">${n.pinned ? glyph.unpin : glyph.pin}</span></button>
+        <button data-act="color" aria-label="Colour"><span class="i">${glyph.color}</span></button>
+        <button data-act="delete" aria-label="Delete"><span class="i">${glyph.del}</span></button>
+      </div>
+    </div>`;
+  }
+
+  function render() {
+    const main = $("main");
+    const errHtml = error ? `<div class="err">${esc(error)}</div>` : "";
+    if (notes.length === 0) {
+      main.innerHTML = `<div class="empty"><div class="i big">&#xE70B;</div>
+        <div>Jot down anything. Issue keys like PROJ-12 become links to the issue.</div>
+        <button class="btn primary" data-new><span class="i">&#xE710;</span>New note</button>${errHtml}</div>`;
+      return;
+    }
+    const shown = N.filter(N.sorted(notes), query);
+    main.innerHTML = shown.length
+      ? `<div class="notes">${shown.map(noteHtml).join("")}</div>${errHtml}`
+      : `<div class="empty"><div>No notes match “${esc(query)}”.</div>${errHtml}</div>`;
+    main.querySelectorAll("textarea").forEach(grow);
+    fetchKeys();
+  }
+
+  const grow = t => { t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; };
+  const card = id => document.querySelector(`.note[data-id="${CSS.escape(id)}"]`);
+
+  // Issue summaries for the chips, fetched once per key.
+  function fetchKeys() {
+    if (!crew) return;
+    const wanted = new Set(notes.flatMap(n => N.issueKeys(n.text)));
+    for (const k of wanted) {
+      if (issues.has(k)) continue;
+      issues.set(k, "loading");
+      crew.jira("GET", `/rest/api/3/issue/${encodeURIComponent(k)}?fields=summary`)
+        .then(r => issues.set(k, r.status === 200 && r.body?.fields ? { summary: r.body.fields.summary || "" } : null))
+        .catch(() => issues.delete(k))
+        .finally(refreshKeys);
+    }
+  }
+  function refreshKeys() {
+    for (const n of notes) { const c = card(n.id); if (c) c.querySelector(".keys").innerHTML = keysHtml(n.text); }
+  }
+
+  function addNote() {
+    if (query) { query = ""; $("q").value = ""; }
+    const n = N.create(Date.now());
+    notes = [n, ...notes];
+    saveNow();
+    render();
+    card(n.id)?.querySelector("textarea").focus();
+  }
+
+  function deleteNote(id, withUndo = true) {
+    const r = N.remove(notes, id);
+    if (!r.removed) return;
+    notes = r.notes;
+    saveNow();
+    render();
+    if (!withUndo) return;
+    if (undo) clearTimeout(undo.timer);
+    undo = { removed: r.removed, index: r.index, timer: setTimeout(hideToast, 6000) };
+    $("toast").classList.add("show");
+  }
+  function hideToast() { $("toast").classList.remove("show"); undo = null; }
+  $("undo").onclick = () => {
+    if (!undo) return;
+    notes = N.restore(notes, undo.removed, undo.index);
+    clearTimeout(undo.timer);
+    hideToast();
+    saveNow();
+    render();
+  };
+
+  $("add").onclick = addNote;
+  $("q").addEventListener("input", e => { query = e.target.value; render(); });
+
+  let keysTimer = 0;
+  document.addEventListener("input", e => {
+    const t = e.target.closest(".note textarea");
+    if (!t) return;
+    const id = t.closest(".note").dataset.id;
+    notes = N.update(notes, id, { text: t.value }, Date.now());
+    grow(t);
+    card(id).querySelector(".when").textContent = N.ago(Date.now(), Date.now());
+    saveSoon();
+    clearTimeout(keysTimer);
+    keysTimer = setTimeout(() => { const c = card(id); if (c) { c.querySelector(".keys").innerHTML = keysHtml(t.value); fetchKeys(); } }, 600);
+  });
+
+  // A new note left empty goes away when you leave it.
+  document.addEventListener("focusout", e => {
+    const t = e.target.closest?.(".note textarea");
+    if (!t || t.value.trim()) return;
+    const id = t.closest(".note").dataset.id;
+    setTimeout(() => { if (!card(id)?.contains(document.activeElement)) deleteNote(id, false); }, 0);
+  });
+
+  document.addEventListener("click", e => {
+    if (e.target.closest("[data-new]")) return addNote();
+    const open = e.target.closest("[data-open]");
+    if (open) { if (crew) crew.openIssue(open.dataset.open); return; }
+    const note = e.target.closest(".note");
+    if (!note) return;
+    const id = note.dataset.id;
+    const sw = e.target.closest("[data-set]");
+    if (sw) { notes = N.update(notes, id, { color: sw.dataset.set }, Date.now()); saveNow(); render(); return; }
+    const act = e.target.closest("[data-act]")?.dataset.act;
+    if (act === "pin") { const n = notes.find(x => x.id === id); notes = N.update(notes, id, { pinned: !n.pinned }, Date.now()); saveNow(); render(); }
+    else if (act === "color") note.classList.toggle("picking");
+    else if (act === "delete") deleteNote(id);
+  });
+
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && e.target.closest("textarea, #q")) e.target.blur();
+  });
+
+  // Keep "5 min ago" honest and get every last keystroke saved.
+  setInterval(() => document.querySelectorAll(".note").forEach(c => {
+    const n = notes.find(x => x.id === c.dataset.id);
+    if (n) c.querySelector(".when").textContent = N.ago(n.updated, Date.now());
+  }), 60000);
+  window.addEventListener("beforeunload", () => { if (saveTimer) saveNow(); });
+
+  async function start() {
+    try { notes = N.normalize(await store.get()); } catch (e) { error = e.message; }
+    if (crew) crew.on("hidden", () => { if (saveTimer) saveNow(); });
+    render();
+    if (crew) requestAnimationFrame(() => crew.ready());
+  }
+  start();
+})();
+</script>
+</body>
+</html>
