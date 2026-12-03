@@ -1,0 +1,90 @@
+using System.Text.Json;
+
+namespace Crew.Core.Widgets;
+
+/// <param name="Args">Always a JSON array (empty when the call had none).</param>
+public record BridgeCall(string Id, string Method, JsonElement Args);
+
+/// <summary>
+/// The messages between a widget page and Crew: calls {id, method, args} from the page, replies {type: "reply", id,
+/// result | error} and events {type: "event", name, payload} back. <see cref="Script"/> is the page side.
+/// </summary>
+public static class Bridge
+{
+    public static readonly IReadOnlySet<string> Methods =
+        new HashSet<string> { "context", "jira", "ask", "openIssue", "focusIssue", "clock", "notify", "ready" };
+
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly JsonElement NoArgs = JsonDocument.Parse("[]").RootElement.Clone();
+
+    public static BridgeCall? Parse(string json, out string? error)
+    {
+        error = null;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var r = doc.RootElement;
+            if (r.ValueKind != JsonValueKind.Object) { error = "a call is a JSON object"; return null; }
+            string? Str(string n) => r.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+            var (id, method) = (Str("id"), Str("method"));
+            if (id is null || method is null) { error = "a call needs id and method"; return null; }
+            var args = r.TryGetProperty("args", out var a) && a.ValueKind == JsonValueKind.Array ? a.Clone() : NoArgs;
+            return new BridgeCall(id, method, args);
+        }
+        catch (JsonException ex)
+        {
+            error = "not JSON: " + ex.Message;
+            return null;
+        }
+    }
+
+    public static string Reply(string id, object? result) => JsonSerializer.Serialize(new { type = "reply", id, result }, Json);
+
+    public static string Error(string id, string message) => JsonSerializer.Serialize(new { type = "reply", id, error = message }, Json);
+
+    public static string Event(string name, object? payload) => JsonSerializer.Serialize(new { type = "event", name, payload }, Json);
+
+    public const string Script = """
+        (() => {
+          if (window.crew) return;
+          const pending = new Map();
+          const handlers = new Map();
+          let next = 0;
+          const call = (method, ...args) => new Promise((resolve, reject) => {
+            const id = String(++next);
+            pending.set(id, { resolve, reject });
+            window.chrome.webview.postMessage(JSON.stringify({ id, method, args }));
+          });
+          window.chrome.webview.addEventListener('message', e => {
+            let m = e.data;
+            if (typeof m === 'string') { try { m = JSON.parse(m); } catch { return; } }
+            if (!m) return;
+            if (m.type === 'reply') {
+              const p = pending.get(m.id);
+              if (!p) return;
+              pending.delete(m.id);
+              if (m.error != null) p.reject(new Error(m.error)); else p.resolve(m.result);
+            } else if (m.type === 'event') {
+              if (m.name === 'themeChanged' && m.payload && m.payload.css) {
+                let s = document.getElementById('crew-theme');
+                if (!s) { s = document.createElement('style'); s.id = 'crew-theme'; (document.head || document.documentElement).appendChild(s); }
+                s.textContent = m.payload.css;
+              }
+              for (const fn of [...(handlers.get(m.name) || [])]) { try { fn(m.payload); } catch (err) { console.error(err); } }
+            }
+          });
+          window.crew = Object.freeze({
+            context: () => call('context'),
+            jira: (method, path, body) => call('jira', method, path, body === undefined ? null : body),
+            ask: (prompt, options) => call('ask', prompt, options || {}),
+            openIssue: key => call('openIssue', key),
+            focusIssue: key => call('focusIssue', key),
+            clock: state => call('clock', state),
+            notify: (title, text) => call('notify', title, text || ''),
+            ready: () => call('ready'),
+            on: (name, fn) => { if (!handlers.has(name)) handlers.set(name, new Set()); handlers.get(name).add(fn); },
+            off: (name, fn) => { const s = handlers.get(name); if (s) s.delete(fn); },
+          });
+        })();
+        """;
+}

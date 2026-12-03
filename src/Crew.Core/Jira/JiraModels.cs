@@ -40,6 +40,9 @@ public record ChangeHistory(string Id, JiraUser? Author, DateTimeOffset Created,
 public interface IJiraClient
 {
     Task<JiraUser> MyselfAsync(CancellationToken ct);
+
+    /// <summary>Any REST call on the site as the user (widgets' crew.jira). Never throws on an error status; path starts with /rest/.</summary>
+    Task<(int Status, string Body)> RawAsync(string method, string path, string? jsonBody, CancellationToken ct);
     Task<IReadOnlyList<JiraIssue>> SearchAsync(string jql, CancellationToken ct, int max = int.MaxValue);
     Task<IReadOnlyList<ChangeHistory>> ChangelogAsync(string issueKey, CancellationToken ct);
     Task<IReadOnlyList<JiraUser>> AssignableUsersAsync(string projectKey, CancellationToken ct);

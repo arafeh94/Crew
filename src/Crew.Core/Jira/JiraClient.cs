@@ -20,6 +20,17 @@ public partial class JiraClient : IJiraClient
         _auth = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{email}:{token}")));
     }
 
+    public async Task<(int Status, string Body)> RawAsync(string method, string path, string? jsonBody, CancellationToken ct)
+    {
+        if (!path.StartsWith("/rest/", StringComparison.Ordinal)) throw new ArgumentException("A Jira REST path starts with /rest/", nameof(path));
+        using var req = new HttpRequestMessage(new HttpMethod(method.ToUpperInvariant()), _baseUrl + path);
+        if (jsonBody is not null) req.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
+        req.Headers.Authorization = _auth;
+        req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        using var resp = await _http.SendAsync(req, ct);
+        return ((int)resp.StatusCode, await resp.Content.ReadAsStringAsync(ct));
+    }
+
     public async Task<JiraUser> MyselfAsync(CancellationToken ct)
     {
         using var doc = await GetAsync("/rest/api/3/myself", ct);

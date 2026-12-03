@@ -19,6 +19,15 @@ public class FakeJira : IJiraClient
 
     public Exception? ThrowOnMyself { get; set; }
 
+    public List<(string Method, string Path, string? Body)> RawCalls { get; } = [];
+    public (int Status, string Body) RawAnswer { get; set; } = (200, "{}");
+
+    public Task<(int Status, string Body)> RawAsync(string method, string path, string? jsonBody, CancellationToken ct)
+    {
+        RawCalls.Add((method, path, jsonBody));
+        return Task.FromResult(RawAnswer);
+    }
+
     public Task<JiraUser> MyselfAsync(CancellationToken ct)
     {
         if (ThrowOnMyself != null) throw ThrowOnMyself;

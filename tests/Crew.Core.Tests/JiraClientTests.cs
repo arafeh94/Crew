@@ -20,6 +20,21 @@ public class JiraClientTests
     }
 
     [Fact]
+    public async Task RawAsync_returns_status_and_body_without_throwing()
+    {
+        var (c, h) = Client();
+        h.Respond("""{"x":1}""", HttpStatusCode.NotFound);
+        var (status, body) = await c.RawAsync("POST", "/rest/api/3/issue", """{"a":1}""", CancellationToken.None);
+        Assert.Equal(404, status);
+        Assert.Equal("""{"x":1}""", body);
+        Assert.Equal("https://x.atlassian.net/rest/api/3/issue", h.Requests[0].RequestUri!.ToString());
+        Assert.Equal(HttpMethod.Post, h.Requests[0].Method);
+        Assert.Equal("Basic", h.Requests[0].Headers.Authorization!.Scheme);
+        Assert.Equal("""{"a":1}""", h.Bodies[0]);
+        await Assert.ThrowsAsync<ArgumentException>(() => c.RawAsync("GET", "/wiki/x", null, CancellationToken.None));
+    }
+
+    [Fact]
     public void Jql_Changes_UsesRelativeMinutes() =>
         Assert.Equal("project in (\"PROJ\") AND updated >= -12m ORDER BY updated ASC", Jql.Changes(new[] { "PROJ" }, 12));
 
