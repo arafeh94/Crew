@@ -392,11 +392,15 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
     public Task<PostedComment> PostCommentAsync(string issueKey, string text, CancellationToken ct) =>
         PostCommentAsync(issueKey, text, ct, null);
 
-    public async Task<PostedComment> PostCommentAsync(string issueKey, string text, CancellationToken ct, IReadOnlyList<UploadFile>? images)
+    public async Task<PostedComment> PostCommentAsync(string issueKey, string text, CancellationToken ct, IReadOnlyList<UploadFile>? images,
+        IReadOnlyList<TeamMember>? alsoMention = null)
     {
         text = Crew.Core.Issues.CommentService.ExpandDiscord(text, Settings.DiscordChannels);
         text = Crew.Core.Issues.CommentService.ExpandBranches(text, Settings.BaseBranches);
-        var posted = await Comments.PostAsync(issueKey, text, Settings.Team, ct, images);
+        var team = alsoMention is { Count: > 0 }
+            ? Settings.Team.Concat(alsoMention.Where(m => Settings.Team.All(t => t.AccountId != m.AccountId))).ToList()
+            : Settings.Team;
+        var posted = await Comments.PostAsync(issueKey, text, team, ct, images);
         State.RecordAction(posted.IssueKey, "comment", text.Trim(), posted.Url, DateTimeOffset.UtcNow);
         ActionTaken?.Invoke();
         Changed(posted.IssueKey);

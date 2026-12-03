@@ -163,6 +163,13 @@ public sealed class WidgetHost
         catch (Exception ex) { Log.Write("widgets: work hours: " + ex.Message); }
     }
 
+    private static string? Sniff(byte[] b) =>
+        b.Length >= 4 && b[0] == 0x89 && b[1] == 0x50 ? "image/png"
+        : b.Length >= 3 && b[0] == 0xFF && b[1] == 0xD8 ? "image/jpeg"
+        : b.Length >= 4 && b[0] == 0x47 && b[1] == 0x49 && b[2] == 0x46 ? "image/gif"
+        : b.Length >= 12 && b[8] == 0x57 && b[9] == 0x45 && b[10] == 0x42 && b[11] == 0x50 ? "image/webp"
+        : null;
+
     /// <summary>Answers one call from a widget page.</summary>
     public async Task<string> DispatchAsync(WidgetView view, string message)
     {
@@ -254,6 +261,13 @@ public sealed class WidgetHost
                     return Bridge.Reply(call.Id, Store.DataRemove(view.Id, Arg(0)));
                 case "storageKeys":
                     return Bridge.Reply(call.Id, Store.DataKeys(view.Id));
+                case "comment":
+                    var (attached, mentions) = WidgetComment.Read(a.GetArrayLength() > 2 ? a[2] : default);
+                    var posted = await AppHost.Instance.PostCommentAsync(Arg(0), Arg(1), CancellationToken.None, attached, mentions);
+                    return Bridge.Reply(call.Id, new { posted.IssueKey, posted.Url });
+                case "attachment":
+                    var bytes = await AppHost.Instance.Jira.DownloadAttachmentAsync(Arg(0), CancellationToken.None);
+                    return Bridge.Reply(call.Id, WidgetComment.DataUrl(bytes, a.GetArrayLength() > 1 && a[1].ValueKind == JsonValueKind.String ? a[1].GetString() : Sniff(bytes)));
                 default:
                     return Bridge.Error(call.Id, $"unknown method {call.Method}");
             }

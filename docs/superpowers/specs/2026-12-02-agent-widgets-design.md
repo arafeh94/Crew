@@ -288,7 +288,7 @@ Only picked folders are reachable, only from the widget that picked them.
   Install copies it in as a saved, pinned widget (round 1, no agent session). Installing twice gives two copies.
 - An installed gallery widget is an ordinary widget: edit by asking (a fresh agent session on its files, since it has
   none), uninstall with the trash. A newer Crew never changes widgets already installed.
-- First set: **Music** only (decided). Clock, Focus, Team pulse, Inbox stream and Web frame come later.
+- First set: **Music**, then **Jira Chat** (decided). Clock, Focus, Team pulse, Inbox stream and Web frame come later.
 
 ### Music (gallery widget)
 
@@ -299,6 +299,24 @@ Only picked folders are reachable, only from the widget that picked them.
   position and volume (`crew.storage`).
 - Auto-pause on clock out (on by default) and on break (off by default), both switchable in the widget.
 - Media session, so Windows media keys and the volume overlay work.
+
+### Jira Chat (gallery widget)
+
+A chat view of one Jira task's comments.
+
+- **Picker** with three tabs, in order: **Assignee** (Me, the watched team, Unassigned), **Status** (with counts),
+  **Tasks** (newest first). A search box above them searches every task by key or summary. Picking a task collapses
+  the picker into the header: `PROJ-24 · summary · status · assignee [⇄]`; ⇄ reopens it. Tabs stay clickable.
+- **Thread:** comments as chat bubbles, mine on the right; images inline, other files as chips; issue keys are links
+  (`crew.openIssue`). Updates on the `comment` event and every 30 s while the tab is shown.
+- **Input:** text; `@` suggests the team first, then Jira user search; `#` suggests tasks; any file by the paperclip,
+  drag-drop or paste. Enter sends, Shift+Enter is a new line. Posts to the real Jira, as the user.
+- Remembers the last task and picker tab (`crew.storage`).
+- Needs two bridge methods, documented for agents too:
+  - `crew.comment(key, text, { files: [{ name, type, data }], mentions: [{ accountId, displayName }] })`: posts
+    through Crew's own comment path (Discord and branch expansion, @mentions, images inline, other files as links).
+    `data` is base64. `mentions` adds people outside the team so their `@handle` becomes a real mention.
+  - `crew.attachment(id)`: the attachment's bytes as a `data:` URL (Jira's file links need the user's login).
 
 ## Separate item: Discord without the white flash
 

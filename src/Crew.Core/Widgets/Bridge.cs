@@ -16,6 +16,7 @@ public static class Bridge
         {
             "context", "jira", "ask", "openIssue", "focusIssue", "clock", "notify", "ready",
             "pickFolder", "folders", "listFiles", "forgetFolder", "storageGet", "storageSet", "storageRemove", "storageKeys",
+            "comment", "attachment",
         };
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -90,6 +91,8 @@ public static class Bridge
             folders: () => call('folders'),
             listFiles: (folderId, options) => call('listFiles', folderId, options || {}),
             forgetFolder: folderId => call('forgetFolder', folderId),
+            comment: (key, text, options) => call('comment', key, text || '', options || {}),
+            attachment: id => call('attachment', id),
             storage: Object.freeze({
               get: key => call('storageGet', key),
               set: (key, value) => call('storageSet', key, value === undefined ? null : value),

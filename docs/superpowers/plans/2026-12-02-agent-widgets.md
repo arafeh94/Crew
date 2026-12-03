@@ -382,3 +382,22 @@ Tests (write first, watch fail): AddFolder ids/dedupe/persist across Get; Forget
 Each: plain HTML/CSS/JS, `--crew-*` variables, fills the page, `crew.ready()` after first draw, works with no Teams/Jira data (shows a short "not set up" line). Clock: state, since, today, month hours, In/Break/Out. Focus: focused issue (or "Click an issue on Home"), description via `crew.jira`, comment box, open-for timer. Team pulse: team in-progress with time in status, stale highlighted, click → `crew.focusIssue`. Inbox: live list of issueAssigned/comment/issueChanged/notification events, newest first, kept in `crew.storage` (last 200). Web frame: URL bar + iframe, last URL stored. Music: per spec.
 
 Check: open each in a browser with a stub `crew` (no automated test); build; Task 10 covers them live.
+
+### Task 14: Jira Chat
+
+**Files:**
+- Create: `src/Crew.Core/Widgets/WidgetComment.cs`, `src/Crew.App/WidgetGallery/jira-chat/index.html`, `meta.json`
+- Modify: `src/Crew.Core/Widgets/Bridge.cs`, `WidgetPrompt.cs`, `src/Crew.App/Services/WidgetHost.cs`, `AppHost.cs`
+- Test: `tests/Crew.Core.Tests/BridgeTests.cs`
+
+**Interfaces:**
+- Produces: `WidgetComment.Read(JsonElement options) → (IReadOnlyList<UploadFile> Files, IReadOnlyList<TeamMember> Mentions)`
+  (throws `ArgumentException` on a file that isn't base64 or has no name; type defaults to `application/octet-stream`),
+  `WidgetComment.DataUrl(byte[] data, string? mime) → string`, bridge methods `comment`, `attachment`.
+- Consumes: `AppHost.PostCommentAsync(key, text, ct, files, extraTeam)`, `IJiraClient.DownloadAttachmentAsync`.
+
+- [ ] Step 1: tests `Comment_and_attachment_are_bridge_methods_and_documented`, `WidgetComment_reads_files_and_mentions`,
+  `WidgetComment_rejects_a_file_that_is_not_base64`, `WidgetComment_DataUrl`. Run: FAIL (types missing).
+- [ ] Step 2: implement; run `dotnet test tests/Crew.Core.Tests`. Expected: PASS.
+- [ ] Step 3: dispatch in `WidgetHost`; the widget; app build. Screenshots with a stub `crew` in headless Edge.
+- [ ] Step 4: commit.

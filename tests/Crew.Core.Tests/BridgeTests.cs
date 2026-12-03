@@ -138,6 +138,47 @@ public class BridgeTests
     }
 
     [Fact]
+    public void Comment_and_attachment_are_bridge_methods_and_documented()
+    {
+        Assert.Contains("comment", Bridge.Methods);
+        Assert.Contains("attachment", Bridge.Methods);
+        Assert.Contains("crew.comment(", WidgetPrompt.Reference());
+        Assert.Contains("crew.attachment(", WidgetPrompt.Reference());
+    }
+
+    [Fact]
+    public void WidgetComment_reads_files_and_mentions()
+    {
+        var options = JsonDocument.Parse("""
+            {"files":[{"name":"log.txt","type":"text/plain","data":"aGk="},{"name":"x.bin","data":""}],
+             "mentions":[{"accountId":"acc-9","displayName":"Nora Vale"},{"accountId":"","displayName":"skip"}]}
+            """).RootElement;
+        var (files, mentions) = WidgetComment.Read(options);
+        Assert.Equal(2, files.Count);
+        Assert.Equal("log.txt", files[0].FileName);
+        Assert.Equal("text/plain", files[0].ContentType);
+        Assert.Equal("hi"u8.ToArray(), files[0].Data);
+        Assert.Equal("application/octet-stream", files[1].ContentType);
+        Assert.Equal([new Crew.Core.Settings.TeamMember("acc-9", "Nora Vale")], mentions);
+        Assert.Empty(WidgetComment.Read(default).Files);
+    }
+
+    [Theory]
+    [InlineData("""{"files":[{"name":"a.png","data":"not base64!"}]}""")]
+    [InlineData("""{"files":[{"data":"aGk="}]}""")]
+    public void WidgetComment_rejects_a_bad_file(string json)
+    {
+        Assert.Throws<ArgumentException>(() => WidgetComment.Read(JsonDocument.Parse(json).RootElement));
+    }
+
+    [Fact]
+    public void WidgetComment_DataUrl()
+    {
+        Assert.Equal("data:image/png;base64,aGk=", WidgetComment.DataUrl("hi"u8.ToArray(), "image/png"));
+        Assert.Equal("data:application/octet-stream;base64,", WidgetComment.DataUrl([], null));
+    }
+
+    [Fact]
     public void Script_only_runs_in_the_top_frame()
     {
         Assert.Contains("window !== window.top", Bridge.Script);

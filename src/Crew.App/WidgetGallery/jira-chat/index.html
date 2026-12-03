@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Jira Chat</title>
+<style>
+  :root {
+    --page: var(--crew-page, #1c1c1c); --card: var(--crew-card, #262626); --card2: var(--crew-card2, #2e2e2e);
+    --border: var(--crew-border, #3a3a3a); --t1: var(--crew-text1, #f2f2f2); --t2: var(--crew-text2, #bdbdbd);
+    --t3: var(--crew-text3, #8a8a8a); --accent: var(--crew-accent, #4a8cff); --on-accent: var(--crew-on-accent, #fff);
+    --critical: var(--crew-critical, #e5484d); --success: var(--crew-success, #3fb950); --warning: var(--crew-warning, #d29922);
+    --info: var(--crew-info, #58a6ff);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--page); color: var(--t1); font: 14px "Segoe UI Variable Text", "Segoe UI", sans-serif; overflow: hidden; }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; border-radius: 8px; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .search input:focus-visible, textarea:focus-visible { outline: none; }
+  .search:focus-within { border-color: var(--accent); }
+  .i { font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets"; font-size: 16px; line-height: 1; }
+  #app { display: grid; grid-template-rows: auto 1fr auto; height: 100%; }
+  .muted { color: var(--t3); }
+  .err { color: var(--critical); font-size: 12px; }
+
+  /* picker */
+  .picker { display: grid; grid-template-rows: auto auto 1fr; min-height: 0; height: 100%; }
+  .bar { display: flex; gap: 10px; align-items: center; padding: 14px 18px 8px; }
+  .bar h1 { font-size: 18px; font-weight: 600; margin: 0 8px 0 0; white-space: nowrap; }
+  .search { flex: 1; display: flex; align-items: center; gap: 8px; padding: 0 10px; background: var(--card); border: 1px solid var(--border); border-radius: 8px; height: 34px; }
+  .search input { flex: 1; background: none; border: 0; color: var(--t1); font: inherit; outline: none; }
+  .tabs { display: flex; gap: 4px; padding: 0 18px; border-bottom: 1px solid var(--border); }
+  .tab { padding: 8px 12px; color: var(--t2); border-radius: 0; border-bottom: 2px solid transparent; display: flex; gap: 6px; align-items: center; }
+  .tab .val { color: var(--t3); font-size: 12px; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tab.sel { color: var(--t1); border-bottom-color: var(--accent); }
+  .tab:disabled { opacity: .45; cursor: default; }
+  .list { overflow: auto; padding: 8px 12px 16px; }
+  .row { display: grid; grid-template-columns: 32px 1fr auto; gap: 10px; align-items: center; width: 100%; text-align: left; padding: 8px 8px; border-radius: 8px; }
+  .row:hover, .row.active { background: var(--card); }
+  .row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .sub { color: var(--t3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .count { color: var(--t2); font-size: 12px; background: var(--card2); border-radius: 999px; padding: 2px 8px; }
+  .avatar { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 600; color: var(--on-accent); background: var(--accent); flex: none; }
+  .avatar.small { width: 26px; height: 26px; font-size: 11px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; justify-self: center; }
+  .key { color: var(--accent); font-weight: 600; font-size: 12px; }
+  .status { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--card2); color: var(--t2); white-space: nowrap; }
+  .status.done { color: var(--success); } .status.indeterminate { color: var(--info); }
+  .center { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--t2); text-align: center; padding: 20px; }
+  .center .big { font-size: 42px; color: var(--accent); }
+
+  /* chat */
+  .head { display: flex; align-items: center; gap: 10px; padding: 10px 14px 10px 18px; border-bottom: 1px solid var(--border); min-width: 0; }
+  .head .summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .head a.key { text-decoration: none; font-size: 13px; }
+  .head .who { color: var(--t2); font-size: 12px; white-space: nowrap; }
+  .iconbtn { width: 32px; height: 32px; display: grid; place-items: center; flex: none; }
+  .iconbtn:hover { background: var(--card2); }
+  .thread { overflow: auto; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+  .msg { display: flex; gap: 8px; align-items: flex-end; max-width: min(720px, 86%); }
+  .msg.mine { align-self: flex-end; flex-direction: row-reverse; }
+  .bubble { background: var(--card); border: 1px solid var(--border); border-radius: 14px 14px 14px 4px; padding: 8px 12px; min-width: 0; overflow-wrap: anywhere; }
+  .mine .bubble { background: var(--accent); border-color: var(--accent); color: var(--on-accent); border-radius: 14px 14px 4px 14px; }
+  .meta { font-size: 11px; color: var(--t3); margin-bottom: 2px; }
+  .mine .meta { color: color-mix(in srgb, var(--on-accent) 75%, transparent); text-align: right; }
+  .body p { margin: 0 0 6px; } .body p:last-child { margin-bottom: 0; }
+  .body a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+  .body pre, .body code { font-family: Cascadia Mono, Consolas, monospace; font-size: 12px; background: color-mix(in srgb, var(--page) 60%, transparent); border-radius: 6px; }
+  .body pre { padding: 8px; overflow: auto; white-space: pre-wrap; }
+  .body code { padding: 1px 4px; }
+  .body table { border-collapse: collapse; } .body td, .body th { border: 1px solid var(--border); padding: 2px 6px; }
+  .body img.att { display: block; max-width: 100%; max-height: 260px; border-radius: 8px; margin: 6px 0; cursor: zoom-in; background: var(--card2); min-width: 60px; min-height: 40px; }
+  .body .user-hover, .body .mention { font-weight: 600; text-decoration: none; }
+  .file { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; margin: 4px 4px 0 0; border-radius: 8px; background: var(--card2); color: var(--t1); font-size: 12px; text-decoration: none !important; }
+  .mine .file { background: color-mix(in srgb, var(--page) 25%, transparent); color: var(--on-accent); }
+  .day { align-self: center; font-size: 11px; color: var(--t3); padding: 2px 10px; border-radius: 999px; background: var(--card); }
+
+  /* composer */
+  .composer { border-top: 1px solid var(--border); padding: 10px 14px 12px; position: relative; background: var(--page); }
+  .pending { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .pending .file button { width: 18px; height: 18px; border-radius: 50%; color: var(--t3); }
+  .pending .file img { width: 22px; height: 22px; object-fit: cover; border-radius: 4px; }
+  .box { display: flex; align-items: flex-end; gap: 6px; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 4px 4px 4px 6px; }
+  .box:focus-within { border-color: var(--accent); }
+  textarea { flex: 1; resize: none; background: none; border: 0; color: var(--t1); font: inherit; outline: none; padding: 7px 4px; max-height: 160px; line-height: 20px; }
+  .send { background: var(--accent); color: var(--on-accent); }
+  .send:hover { background: var(--accent); filter: brightness(1.1); }
+  .send:disabled { opacity: .4; cursor: default; filter: none; }
+  .hint { font-size: 11px; color: var(--t3); margin-top: 6px; display: flex; gap: 12px; }
+  .suggest { position: absolute; left: 14px; right: 14px; bottom: calc(100% - 4px); max-height: 240px; overflow: auto; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 4px; box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+  .suggest .row { padding: 6px 8px; grid-template-columns: 26px 1fr auto; }
+  .suggest .tag { font-size: 11px; color: var(--t3); }
+  .drop { position: absolute; inset: 0; display: none; place-items: center; background: color-mix(in srgb, var(--accent) 18%, transparent); border: 2px dashed var(--accent); border-radius: 12px; font-weight: 600; pointer-events: none; z-index: 5; }
+  .dragging .drop { display: grid; }
+  .lightbox { position: fixed; inset: 0; background: rgba(0,0,0,.8); display: grid; place-items: center; z-index: 10; cursor: zoom-out; }
+  .lightbox img { max-width: 94vw; max-height: 92vh; border-radius: 8px; }
+  .spin { width: 22px; height: 22px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: s 0.8s linear infinite; }
+  @keyframes s { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<input id="filepick" type="file" multiple hidden>
+<script>
+(() => {
+  const crew = window.crew;
+  const app = document.getElementById("app");
+  const filePick = document.getElementById("filepick");
+  const MAX_FILE = 25 * 1024 * 1024;
+  const KEY_RE = /\b([A-Z][A-Z0-9_]+-\d+)\b/g;
+  const S = {
+    ctx: null, me: null, team: [],
+    tab: "assignee", assignee: null, status: null, issues: null, loadingIssues: false,
+    query: "", results: null, active: -1,
+    issue: null, comments: null, threadError: "",
+    files: [], mentions: new Map(), sending: false, sendError: "",
+    suggest: null, shown: true,
+  };
+  const atts = new Map();
+
+  const el = (tag, props, ...kids) => {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (v == null || v === false) continue;
+      if (k === "class") n.className = v;
+      else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+      else if (k === "html") n.innerHTML = v;
+      else n.setAttribute(k, v === true ? "" : v);
+    }
+    for (const k of kids.flat()) if (k != null && k !== false) n.append(k.nodeType ? k : String(k));
+    return n;
+  };
+  const icon = g => el("span", { class: "i", "aria-hidden": "true" }, g);
+  const handle = name => (name || "").normalize("NFD").replace(/\p{M}/gu, "").replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
+  const initials = name => (name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map(p => p[0].toUpperCase()).join("");
+  const hue = s => { let h = 0; for (const c of s || "") h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+  const avatar = (name, small) => el("span", { class: "avatar" + (small ? " small" : ""), style: `background:hsl(${hue(name)} 45% 42%)` }, initials(name));
+  const statusPill = st => el("span", { class: "status " + (st?.category || "") }, st?.name || "");
+  const jql = s => '"' + String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
+  const ago = iso => {
+    const d = new Date(iso), s = (Date.now() - d) / 1000;
+    if (s < 60) return "now";
+    if (s < 3600) return Math.floor(s / 60) + "m";
+    if (s < 86400) return Math.floor(s / 3600) + "h";
+    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) + " " + d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  };
+  const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+
+  async function jira(method, path, body) {
+    const r = await crew.jira(method, path, body);
+    if (r.status >= 400) {
+      const b = r.body || {};
+      throw new Error((b.errorMessages && b.errorMessages[0]) || (b.errors && Object.values(b.errors)[0]) || ("Jira answered " + r.status));
+    }
+    return r.body;
+  }
+  const save = () => crew.storage.set("state", {
+    assignee: S.assignee, status: S.status, tab: S.tab, key: S.issue?.key || null,
+  }).catch(() => {});
+
+  const simple = i => ({
+    key: i.key, summary: i.fields?.summary || "",
+    status: i.fields?.status ? { name: i.fields.status.name, category: i.fields.status.statusCategory?.key } : null,
+    assignee: i.fields?.assignee?.displayName || null,
+    created: i.fields?.created,
+  });
+
+  async function loadIssues() {
+    if (!S.assignee) return;
+    S.loadingIssues = true; S.issues = null; S.pickError = ""; render();
+    const who = S.assignee.id === "unassigned" ? "assignee is EMPTY" : "assignee = " + jql(S.assignee.id);
+    const q = `${who} AND (statusCategory != Done OR updated >= -30d) ORDER BY created DESC`;
+    try {
+      const b = await jira("GET", "/rest/api/3/search/jql?maxResults=100&fields=summary,status,assignee,created&jql=" + encodeURIComponent(q));
+      S.issues = (b.issues || []).map(simple);
+    } catch (e) { S.issues = []; S.pickError = e.message; }
+    S.loadingIssues = false; render();
+  }
+
+  const runSearch = debounce(async q => {
+    if (!q) { S.results = null; render(); return; }
+    try {
+      const b = await jira("GET", "/rest/api/3/issue/picker?showSubTasks=true&query=" + encodeURIComponent(q));
+      const seen = new Set(), out = [];
+      for (const sec of b.sections || []) for (const i of sec.issues || [])
+        if (!seen.has(i.key)) { seen.add(i.key); out.push({ key: i.key, summary: (i.summaryText || "").replace(/<[^>]+>/g, "") }); }
+      if (q === S.query) { S.results = out; S.active = out.length ? 0 : -1; render(); }
+    } catch (e) { if (q === S.query) { S.results = []; render(); } }
+  }, 220);
+
+  async function openIssue(key) {
+    S.issue = { key, summary: "", status: null, assignee: null };
+    S.comments = null; S.threadError = ""; S.query = ""; S.results = null;
+    render(); save();
+    try {
+      const i = await jira("GET", `/rest/api/3/issue/${encodeURIComponent(key)}?fields=summary,status,assignee,created`);
+      if (S.issue?.key === key) { S.issue = simple(i); render(); }
+    } catch (e) { if (S.issue?.key === key) { S.threadError = e.message; render(); } }
+    await loadComments();
+  }
+
+  async function loadComments(quiet) {
+    const key = S.issue?.key;
+    if (!key) return;
+    try {
+      const b = await jira("GET", `/rest/api/2/issue/${encodeURIComponent(key)}/comment?orderBy=created&maxResults=200&expand=renderedBody`);
+      if (S.issue?.key !== key) return;
+      const list = (b.comments || []).map(c => ({
+        id: c.id, author: c.author?.displayName || "Someone", accountId: c.author?.accountId,
+        created: c.created, edited: c.updated && c.updated !== c.created, html: c.renderedBody || "",
+      }));
+      const changed = !S.comments || S.comments.length !== list.length || S.comments.some((c, n) => c.id !== list[n].id || c.html !== list[n].html);
+      S.comments = list; S.threadError = "";
+      if (changed) renderThread(!quiet || nearBottom());
+    } catch (e) { if (!quiet) { S.threadError = e.message; renderThread(); } }
+  }
+
+  // ---------- rendering ----------
+  function render() {
+    app.innerHTML = "";
+    if (!S.ctx) { app.append(el("div", { class: "center", style: "grid-row: 1 / -1" }, el("div", { class: "spin" }))); return; }
+    if (S.issue) renderChat(); else renderPicker();
+  }
+
+  function renderPicker() {
+    const input = el("input", {
+      placeholder: "Search any task by key or words", value: S.query, "aria-label": "Search tasks",
+      oninput: e => { S.query = e.target.value.trim(); if (!S.query) S.results = null; runSearch(S.query); renderList(); },
+      onkeydown: e => {
+        const items = S.results || [];
+        if (e.key === "ArrowDown") { S.active = Math.min(items.length - 1, S.active + 1); renderList(); e.preventDefault(); }
+        else if (e.key === "ArrowUp") { S.active = Math.max(0, S.active - 1); renderList(); e.preventDefault(); }
+        else if (e.key === "Enter" && items[S.active]) openIssue(items[S.active].key);
+        else if (e.key === "Escape") { S.query = ""; S.results = null; e.target.value = ""; renderList(); }
+      },
+    });
+    const tab = (id, label, val, enabled) => el("button", {
+      class: "tab" + (S.tab === id && !S.query ? " sel" : ""), disabled: !enabled, "data-tab": id,
+      onclick: () => { S.tab = id; S.query = ""; S.results = null; input.value = ""; save(); render(); },
+    }, label, val ? el("span", { class: "val" }, "· " + val) : null);
+    const picker = el("div", { class: "picker", style: "grid-row: 1 / -1" },
+      el("div", { class: "bar" },
+        el("h1", {}, "Jira Chat"),
+        el("label", { class: "search" }, icon(""), input)),
+      el("div", { class: "tabs", role: "tablist" },
+        tab("assignee", "Assignee", S.assignee?.name, true),
+        tab("status", "Status", S.status, !!S.assignee),
+        tab("tasks", "Tasks", null, !!S.assignee)),
+      el("div", { class: "list", id: "list" }));
+    app.append(picker);
+    renderList();
+    if (S.query) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
+  }
+
+  const catColour = c => c === "done" ? "var(--success)" : c === "indeterminate" ? "var(--info)" : "var(--t3)";
+
+  function issueRow(i, n) {
+    return el("button", { class: "row" + (n === S.active && S.query ? " active" : ""), onclick: () => openIssue(i.key) },
+      el("span", { class: "dot", style: "background:" + catColour(i.status?.category) }),
+      el("span", {}, el("div", { class: "name" }, i.summary), el("div", { class: "sub" }, i.key + (i.assignee ? " · " + i.assignee : ""))),
+      i.status ? statusPill(i.status) : el("span"));
+  }
+
+  function renderList() {
+    const list = document.getElementById("list");
+    if (!list) return;
+    list.innerHTML = "";
+    document.querySelectorAll(".tab").forEach(t => t.classList.toggle("sel", !S.query && t.dataset.tab === S.tab));
+    if (S.query) {
+      if (!S.results) list.append(el("div", { class: "center" }, el("div", { class: "spin" })));
+      else if (!S.results.length) list.append(el("div", { class: "center" }, "No task matches “" + S.query + "”."));
+      else S.results.forEach((i, n) => list.append(issueRow(i, n)));
+      return;
+    }
+    if (S.tab === "assignee") {
+      const people = [
+        S.me && { id: S.me.accountId, name: S.me.name, sub: "Me" },
+        ...S.team.filter(m => m.accountId !== S.me?.accountId).map(m => ({ id: m.accountId, name: m.name, sub: m.inProgress?.length ? m.inProgress.length + " in progress" : "Team" })),
+        { id: "unassigned", name: "Unassigned", sub: "Nobody yet" },
+      ].filter(Boolean);
+      for (const p of people)
+        list.append(el("button", {
+          class: "row" + (S.assignee?.id === p.id ? " active" : ""),
+          onclick: () => { S.assignee = { id: p.id, name: p.name }; S.status = null; S.tab = "status"; save(); render(); loadIssues(); },
+        }, p.id === "unassigned" ? el("span", { class: "avatar", style: "background:var(--card2);color:var(--t2)" }, icon("")) : avatar(p.name),
+          el("span", {}, el("div", { class: "name" }, p.name), el("div", { class: "sub" }, p.sub)),
+          el("span", { class: "i muted" }, "")));
+      return;
+    }
+    if (S.loadingIssues || !S.issues) { list.append(el("div", { class: "center" }, el("div", { class: "spin" }))); return; }
+    if (S.pickError) list.append(el("div", { class: "err", style: "padding:8px" }, S.pickError));
+    if (S.tab === "status") {
+      const by = new Map();
+      for (const i of S.issues) { const k = i.status?.name || "No status"; const g = by.get(k) || { cat: i.status?.category, n: 0 }; g.n++; by.set(k, g); }
+      const order = { new: 0, indeterminate: 1, done: 2 };
+      const groups = [...by.entries()].sort((a, b) => (order[a[1].cat] ?? 1) - (order[b[1].cat] ?? 1) || a[0].localeCompare(b[0]));
+      const pick = s => { S.status = s; S.tab = "tasks"; save(); render(); };
+      list.append(el("button", { class: "row" + (!S.status ? " active" : ""), onclick: () => pick(null) },
+        el("span", { class: "dot", style: "background:var(--accent)" }), el("span", { class: "name" }, "All statuses"), el("span", { class: "count" }, S.issues.length)));
+      for (const [name, g] of groups)
+        list.append(el("button", { class: "row" + (S.status === name ? " active" : ""), onclick: () => pick(name) },
+          el("span", { class: "dot", style: "background:" + catColour(g.cat) }), el("span", { class: "name" }, name), el("span", { class: "count" }, g.n)));
+      if (!S.issues.length) list.append(el("div", { class: "center" }, "No open tasks for " + S.assignee.name + "."));
+      return;
+    }
+    const tasks = S.issues.filter(i => !S.status || (i.status?.name || "No status") === S.status);
+    if (!tasks.length) list.append(el("div", { class: "center" }, "No tasks here."));
+    tasks.forEach((i, n) => list.append(issueRow(i, n)));
+  }
+
+  function renderChat() {
+    const i = S.issue;
+    const head = el("div", { class: "head" },
+      el("a", { class: "key", href: "#", title: "Open in Crew", onclick: e => { e.preventDefault(); crew.openIssue(i.key); } }, i.key),
+      el("span", { class: "summary", title: i.summary }, i.summary || "…"),
+      i.status ? statusPill(i.status) : null,
+      i.assignee ? el("span", { class: "who" }, i.assignee) : el("span", { class: "who muted" }, "Unassigned"),
+      el("button", { class: "iconbtn", title: "Pick another task", "aria-label": "Pick another task", onclick: () => { S.issue = null; S.comments = null; save(); render(); } }, icon("")));
+    const thread = el("div", { class: "thread", id: "thread" });
+    app.append(head, thread, composer());
+    renderThread(true);
+  }
+
+  const nearBottom = () => { const t = document.getElementById("thread"); return !t || t.scrollHeight - t.scrollTop - t.clientHeight < 80; };
+
+  function renderThread(scroll) {
+    const t = document.getElementById("thread");
+    if (!t) return;
+    t.innerHTML = "";
+    if (S.threadError) t.append(el("div", { class: "err" }, S.threadError));
+    if (!S.comments) { if (!S.threadError) t.append(el("div", { class: "center" }, el("div", { class: "spin" }))); return; }
+    if (!S.comments.length) t.append(el("div", { class: "center" }, el("div", { class: "big i" }, ""), "No comments yet.", el("div", { class: "muted" }, "Say something to start the thread.")));
+    let lastDay = "";
+    for (const c of S.comments) {
+      const day = new Date(c.created).toDateString();
+      if (day !== lastDay) { lastDay = day; t.append(el("div", { class: "day" }, new Date(c.created).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }))); }
+      const mine = c.accountId && c.accountId === S.me?.accountId;
+      t.append(el("div", { class: "msg" + (mine ? " mine" : "") },
+        mine ? null : avatar(c.author, true),
+        el("div", { class: "bubble" },
+          el("div", { class: "meta" }, (mine ? "" : c.author + " · ") + ago(c.created) + (c.edited ? " · edited" : "")),
+          body(c.html))));
+    }
+    if (scroll) requestAnimationFrame(() => { t.scrollTop = t.scrollHeight; });
+  }
+
+  function attId(url) { const m = /\/attachment\/(?:content\/|thumbnail\/)?(\d+)/.exec(url || ""); return m && m[1]; }
+
+  function body(html) {
+    const doc = new DOMParser().parseFromString("<div>" + html + "</div>", "text/html");
+    const root = doc.body.firstChild;
+    root.querySelectorAll("script,style,iframe,object,embed,form,link,meta").forEach(n => n.remove());
+    root.querySelectorAll("*").forEach(n => { for (const a of [...n.attributes]) if (/^on/i.test(a.name) || a.name === "style") n.removeAttribute(a.name); });
+    for (const img of root.querySelectorAll("img")) {
+      const id = attId(img.getAttribute("src")) || attId(img.closest("a")?.getAttribute("href"));
+      if (!id) { if (!/^https?:/i.test(img.getAttribute("src") || "")) img.remove(); continue; }
+      const fresh = doc.createElement("img");
+      fresh.className = "att"; fresh.alt = img.alt || "image"; fresh.dataset.att = id;
+      const wrap = img.closest("a") || img;
+      wrap.replaceWith(fresh);
+    }
+    for (const a of root.querySelectorAll("a")) {
+      const href = a.getAttribute("href") || "";
+      const id = attId(href);
+      if (id) {
+        const name = a.textContent.trim() || decodeURIComponent(href.split("/").pop() || "file");
+        const chip = doc.createElement("a");
+        chip.className = "file"; chip.href = "#"; chip.dataset.file = id; chip.dataset.name = name;
+        chip.innerHTML = '<span class="i"></span>'; chip.append(name);
+        a.replaceWith(chip);
+      } else if (/\/browse\/([A-Z][A-Z0-9_]+-\d+)/.test(href)) {
+        a.dataset.issue = /\/browse\/([A-Z][A-Z0-9_]+-\d+)/.exec(href)[1];
+        a.href = "#";
+      } else if (/^https?:/i.test(href)) a.target = "_blank";
+      else if (!a.classList.contains("user-hover")) a.removeAttribute("href");
+    }
+    const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const texts = [];
+    while (walker.nextNode()) if (!walker.currentNode.parentElement.closest("a,code,pre")) texts.push(walker.currentNode);
+    for (const tn of texts) {
+      if (!KEY_RE.test(tn.data)) continue;
+      KEY_RE.lastIndex = 0;
+      const frag = doc.createDocumentFragment();
+      let last = 0, m;
+      while ((m = KEY_RE.exec(tn.data))) {
+        frag.append(tn.data.slice(last, m.index));
+        const a = doc.createElement("a"); a.href = "#"; a.dataset.issue = m[1]; a.textContent = m[1];
+        frag.append(a); last = m.index + m[0].length;
+      }
+      frag.append(tn.data.slice(last));
+      tn.replaceWith(frag);
+    }
+    const out = el("div", { class: "body" });
+    out.append(...root.childNodes);
+    out.querySelectorAll("img[data-att]").forEach(img => attachment(img.dataset.att).then(u => { img.src = u; }).catch(() => { img.alt = "image unavailable"; }));
+    return out;
+  }
+
+  function attachment(id) {
+    if (!atts.has(id)) atts.set(id, crew.attachment(id).catch(e => { atts.delete(id); throw e; }));
+    return atts.get(id);
+  }
+
+  document.addEventListener("click", e => {
+    const issue = e.target.closest("[data-issue]");
+    if (issue) { e.preventDefault(); crew.openIssue(issue.dataset.issue); return; }
+    const file = e.target.closest("[data-file]");
+    if (file) {
+      e.preventDefault();
+      attachment(file.dataset.file).then(u => { const a = el("a", { href: u, download: file.dataset.name }); document.body.append(a); a.click(); a.remove(); });
+      return;
+    }
+    const img = e.target.closest("img.att");
+    if (img && img.src) {
+      const box = el("div", { class: "lightbox", onclick: () => box.remove() }, el("img", { src: img.src, alt: img.alt }));
+      document.body.append(box);
+    }
+  });
+
+  // ---------- composer ----------
+  function composer() {
+    const ta = el("textarea", { rows: "1", placeholder: "Message " + S.issue.key + " — @ to tag people, # to tag tasks", "aria-label": "Comment" });
+    ta.value = S.draft || "";
+    const send = el("button", { class: "iconbtn send", title: "Send (Enter)", "aria-label": "Send", disabled: true, onclick: () => submit(ta) }, icon(""));
+    const pending = el("div", { class: "pending", id: "pending" });
+    const err = el("div", { class: "err", id: "senderr" }, S.sendError);
+    const wrap = el("div", { class: "composer", id: "composer" },
+      el("div", { class: "drop" }, "Drop files to attach"),
+      pending,
+      el("div", { class: "box" },
+        el("button", { class: "iconbtn", title: "Attach files", "aria-label": "Attach files", onclick: () => filePick.click() }, icon("")),
+        ta, send),
+      err,
+      el("div", { class: "hint" }, el("span", {}, "Enter to send · Shift+Enter for a new line"), el("span", {}, "Posts to Jira as you")));
+    const sync = () => {
+      ta.style.height = "auto"; ta.style.height = Math.min(160, ta.scrollHeight) + "px";
+      send.disabled = S.sending || (!ta.value.trim() && !S.files.length);
+      S.draft = ta.value;
+    };
+    ta.addEventListener("input", () => { sync(); suggestFor(ta); });
+    ta.addEventListener("click", () => suggestFor(ta));
+    ta.addEventListener("keydown", e => {
+      const sg = S.suggest;
+      if (sg && sg.items.length) {
+        if (e.key === "ArrowDown") { sg.active = (sg.active + 1) % sg.items.length; drawSuggest(ta); e.preventDefault(); return; }
+        if (e.key === "ArrowUp") { sg.active = (sg.active - 1 + sg.items.length) % sg.items.length; drawSuggest(ta); e.preventDefault(); return; }
+        if (e.key === "Enter" || e.key === "Tab") { choose(ta, sg.items[sg.active]); e.preventDefault(); return; }
+        if (e.key === "Escape") { closeSuggest(); e.preventDefault(); return; }
+      }
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(ta); }
+    });
+    ta.addEventListener("blur", () => setTimeout(closeSuggest, 150));
+    ta.addEventListener("paste", e => {
+      const files = [...(e.clipboardData?.files || [])];
+      if (files.length) { e.preventDefault(); addFiles(files); }
+    });
+    ta._sync = sync;
+    requestAnimationFrame(() => { sync(); drawPending(); ta.focus(); });
+    return wrap;
+  }
+
+  function addFiles(list) {
+    S.sendError = "";
+    for (const f of list) {
+      if (f.size > MAX_FILE) { S.sendError = `${f.name} is larger than 25 MB.`; continue; }
+      S.files.push({ file: f, url: f.type.startsWith("image/") ? URL.createObjectURL(f) : null });
+    }
+    drawPending();
+  }
+
+  function drawPending() {
+    const p = document.getElementById("pending");
+    const err = document.getElementById("senderr");
+    if (err) err.textContent = S.sendError;
+    if (!p) return;
+    p.innerHTML = "";
+    S.files.forEach((f, n) => p.append(el("span", { class: "file" },
+      f.url ? el("img", { src: f.url, alt: "" }) : icon(""),
+      f.file.name,
+      el("button", { title: "Remove", "aria-label": "Remove " + f.file.name, onclick: () => { if (f.url) URL.revokeObjectURL(f.url); S.files.splice(n, 1); drawPending(); } }, icon("")))));
+    p.style.display = S.files.length ? "" : "none";
+    document.querySelector("textarea")?._sync?.();
+  }
+
+  filePick.addEventListener("change", () => { addFiles([...filePick.files]); filePick.value = ""; });
+  let dragDepth = 0;
+  document.addEventListener("dragenter", e => { if (S.issue && e.dataTransfer?.types?.includes("Files")) { dragDepth++; document.getElementById("composer")?.classList.add("dragging"); e.preventDefault(); } });
+  document.addEventListener("dragover", e => { if (S.issue) e.preventDefault(); });
+  document.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; document.getElementById("composer")?.classList.remove("dragging"); } });
+  document.addEventListener("drop", e => {
+    e.preventDefault(); dragDepth = 0;
+    document.getElementById("composer")?.classList.remove("dragging");
+    if (S.issue && e.dataTransfer?.files?.length) addFiles([...e.dataTransfer.files]);
+  });
+
+  const b64 = f => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] || ""); r.onerror = () => rej(r.error); r.readAsDataURL(f); });
+
+  async function submit(ta) {
+    const text = ta.value.trim();
+    if (S.sending || (!text && !S.files.length)) return;
+    S.sending = true; S.sendError = ""; ta._sync(); drawPending();
+    try {
+      const files = await Promise.all(S.files.map(async f => ({ name: f.file.name, type: f.file.type || "application/octet-stream", data: await b64(f.file) })));
+      const mentions = [...S.mentions.entries()].filter(([h]) => text.toLowerCase().includes("@" + h)).map(([, m]) => m);
+      await crew.comment(S.issue.key, text, { files, mentions });
+      for (const f of S.files) if (f.url) URL.revokeObjectURL(f.url);
+      S.files = []; S.mentions.clear(); S.draft = ""; ta.value = "";
+      await loadComments();
+    } catch (e) { S.sendError = e.message || String(e); }
+    S.sending = false; ta._sync(); drawPending(); ta.focus();
+  }
+
+  // ---------- @ and # suggestions ----------
+  const userSearch = debounce(async (q, ta, token) => {
+    try {
+      const b = await jira("GET", "/rest/api/3/user/search?maxResults=8&query=" + encodeURIComponent(q));
+      if (!S.suggest || S.suggest.token !== token) return;
+      const have = new Set(S.suggest.items.map(i => i.id));
+      for (const u of b || []) if (u.accountType === "atlassian" && u.active !== false && !have.has(u.accountId))
+        S.suggest.items.push({ kind: "@", id: u.accountId, name: u.displayName, tag: "Jira" });
+      drawSuggest(ta);
+    } catch { }
+  }, 250);
+  const taskSearch = debounce(async (q, ta, token) => {
+    try {
+      const b = await jira("GET", "/rest/api/3/issue/picker?showSubTasks=true&query=" + encodeURIComponent(q));
+      if (!S.suggest || S.suggest.token !== token) return;
+      const have = new Set(S.suggest.items.map(i => i.id));
+      for (const sec of b.sections || []) for (const i of sec.issues || [])
+        if (!have.has(i.key) && S.suggest.items.length < 12) { have.add(i.key); S.suggest.items.push({ kind: "#", id: i.key, name: (i.summaryText || "").replace(/<[^>]+>/g, "") }); }
+      drawSuggest(ta);
+    } catch { }
+  }, 250);
+
+  function suggestFor(ta) {
+    const before = ta.value.slice(0, ta.selectionStart);
+    const m = /(^|[\s(])([@#])([\p{L}\p{N}._-]*)$/u.exec(before);
+    if (!m) { closeSuggest(); return; }
+    const [, , kind, q] = m;
+    const token = kind + q + "@" + (ta.selectionStart - q.length - 1);
+    if (S.suggest?.token === token) return;
+    const ql = handle(q);
+    let items;
+    if (kind === "@") {
+      const people = [S.me && { accountId: S.me.accountId, name: S.me.name }, ...S.team].filter(Boolean);
+      const seen = new Set();
+      items = people.filter(p => !seen.has(p.accountId) && seen.add(p.accountId))
+        .filter(p => !ql || handle(p.name).includes(ql) || p.name.toLowerCase().split(/\s+/).some(w => w.startsWith(q.toLowerCase())))
+        .slice(0, 8).map(p => ({ kind: "@", id: p.accountId, name: p.name, tag: p.accountId === S.me?.accountId ? "You" : "Team" }));
+      if (q.length >= 2) userSearch(q, ta, token);
+    } else {
+      const local = (S.issues || []).filter(i => !q || i.key.toLowerCase().includes(q.toLowerCase()) || i.summary.toLowerCase().includes(q.toLowerCase()));
+      items = local.slice(0, 6).map(i => ({ kind: "#", id: i.key, name: i.summary }));
+      if (q.length >= 1) taskSearch(q, ta, token);
+    }
+    S.suggest = { token, kind, start: before.length - q.length - 1, items, active: 0 };
+    drawSuggest(ta);
+  }
+
+  function drawSuggest(ta) {
+    document.getElementById("suggest")?.remove();
+    const sg = S.suggest;
+    if (!sg || !sg.items.length) return;
+    const box = el("div", { class: "suggest", id: "suggest", role: "listbox" });
+    sg.items.forEach((it, n) => box.append(el("button", {
+      class: "row" + (n === sg.active ? " active" : ""), role: "option",
+      onmousedown: e => { e.preventDefault(); choose(ta, it); },
+    }, it.kind === "@" ? avatar(it.name, true) : el("span", { class: "i muted", style: "justify-self:center" }, ""),
+      el("span", {}, el("div", { class: "name" }, it.kind === "@" ? it.name : it.id), el("div", { class: "sub" }, it.kind === "@" ? "@" + handle(it.name) : it.name)),
+      el("span", { class: "tag" }, it.tag || ""))));
+    document.getElementById("composer")?.append(box);
+    box.children[sg.active]?.scrollIntoView({ block: "nearest" });
+  }
+
+  function closeSuggest() { S.suggest = null; document.getElementById("suggest")?.remove(); }
+
+  function choose(ta, it) {
+    const sg = S.suggest;
+    const insert = it.kind === "@" ? "@" + handle(it.name) + " " : it.id + " ";
+    if (it.kind === "@" && !S.team.some(m => m.accountId === it.id)) S.mentions.set(handle(it.name), { accountId: it.id, displayName: it.name });
+    ta.value = ta.value.slice(0, sg.start) + insert + ta.value.slice(ta.selectionStart);
+    const at = sg.start + insert.length;
+    ta.setSelectionRange(at, at);
+    closeSuggest(); ta._sync(); ta.focus();
+  }
+
+  // ---------- start ----------
+  let timer = null;
+  const tick = () => { clearInterval(timer); timer = S.shown ? setInterval(() => { if (S.issue && !S.sending) loadComments(true); }, 30000) : null; };
+
+  async function start() {
+    if (!crew) { app.append(el("div", { class: "center", style: "grid-row: 1 / -1" }, "Open this widget inside Crew.")); return; }
+    render();
+    try {
+      S.ctx = await crew.context();
+      S.me = S.ctx.user?.accountId ? { accountId: S.ctx.user.accountId, name: S.ctx.user.name || "Me" } : null;
+      S.team = S.ctx.team || [];
+      const saved = await crew.storage.get("state").catch(() => null);
+      if (saved) { S.assignee = saved.assignee || null; S.status = saved.status || null; S.tab = saved.tab || "assignee"; }
+      if (!S.assignee && S.me) S.assignee = { id: S.me.accountId, name: S.me.name };
+      if (S.tab !== "assignee" && !S.assignee) S.tab = "assignee";
+      render();
+      if (S.assignee) loadIssues();
+      if (saved?.key) openIssue(saved.key);
+    } catch (e) {
+      app.innerHTML = "";
+      app.append(el("div", { class: "center", style: "grid-row: 1 / -1" }, el("div", { class: "err" }, e.message)));
+    }
+    crew.on("comment", p => { if (p && S.issue && p.key === S.issue.key) loadComments(true); });
+    crew.on("shown", () => { S.shown = true; tick(); if (S.issue) loadComments(true); });
+    crew.on("hidden", () => { S.shown = false; tick(); });
+    tick();
+    requestAnimationFrame(() => crew.ready());
+  }
+  start();
+})();
+</script>
+</body>
+</html>

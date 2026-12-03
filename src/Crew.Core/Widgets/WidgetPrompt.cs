@@ -87,6 +87,8 @@ public static class WidgetPrompt
         | `crew.clock("in" \| "out" \| "break")` | Clock in, out, or start/end a break on the Teams time clock. |
         | `crew.notify(title, text)` | Show a Windows notification from Crew. |
         | `crew.ready()` | The widget has drawn: hide Crew's loading animation. |
+        | `crew.comment(key, text, {files?, mentions?})` | Post a comment as the user, the way Crew does: `@handle` mentions, images shown inline, other files linked. `files`: `[{name, type, data}]`, data base64. `@handle` is the name lower-cased with only letters and digits ("Sam Astor" → `@samastor`); team members resolve on their own, add anyone else as `mentions: [{accountId, displayName}]`. Returns `{issueKey, url}`. |
+        | `crew.attachment(id)` | A Jira attachment's content as a `data:` URL, for `<img src>` or download links (Jira's own file URLs need the user's login). |
 
         ## Theme
 
