@@ -45,6 +45,11 @@ public sealed class DiffPage
     private readonly List<FrameworkElement> _changes = [];
     private int _change = -1;
     private TextBlock? _position;
+    /// <summary>The compared branches (repo, branch → base), for Review with Claude.</summary>
+    private IReadOnlyList<DiffRange> _ranges = [];
+    private const string ReviewIdle = "REVIEW WITH CLAUDE";
+    private readonly Button _review;
+    private readonly LiquidMorphText _reviewLabel = new(ReviewIdle, Theme.B(Theme.Current.OnAccent).Color);
 
     public UIElement Root { get; }
 
@@ -64,7 +69,14 @@ public sealed class DiffPage
         header.Children.Add(refresh);
 
         var files = SoftScroll(new ScrollViewer { Content = _fileList }, 0, 0, 0, 8);
-        var left = Card(files);
+        _review = ReviewButton();
+        var column = new Grid { RowSpacing = 10 };
+        column.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        column.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        Grid.SetRow(files, 1);
+        column.Children.Add(_review);
+        column.Children.Add(files);
+        var left = Card(column);
         left.Padding = new Thickness(8);
         left.Margin = new Thickness(24, 8, 8, 24);
 
@@ -126,6 +138,8 @@ public sealed class DiffPage
         _files.Clear();
         _fileRows.Clear();
         _fileList.Children.Clear();
+        _ranges = diffs.Where(d => d.Files.Count > 0).Select(d => d.Range).ToList();
+        _review.IsEnabled = _ranges.Count > 0;
         foreach (var (range, files) in diffs) RenderGroup(range, files);
         var added = _files.Where(f => !f.Binary).Sum(f => f.Added);
         var removed = _files.Where(f => !f.Binary).Sum(f => f.Removed);
@@ -141,6 +155,71 @@ public sealed class DiffPage
         }
         var keep = _current is { } c ? _files.FirstOrDefault(f => f.Range.RepoPath == c.Range.RepoPath && f.Path == c.Path) : null;
         await OpenAsync(keep ?? _files[0]);
+    }
+
+    /// <summary>
+    /// Review with Claude: like the issue page's Plan with Claude (the agent from Settings → Projects), but the repos
+    /// and branches are the ones compared here, so there's nothing to pick. Opens in the first repo with the others
+    /// added, and asks for a review of each branch against its base without switching branches.
+    /// </summary>
+    private Button ReviewButton()
+    {
+        var b = CrewButton("", ReviewIdle, primary: true);
+        var icon = (FrameworkElement)ClaudeIcon();
+        icon.Width = icon.Height = 14;
+        b.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, Children = { icon, _reviewLabel } };
+        b.HorizontalAlignment = HorizontalAlignment.Stretch;
+        b.HorizontalContentAlignment = HorizontalAlignment.Center;
+        b.Padding = new Thickness(14, 10, 16, 10);
+        b.IsEnabled = false; // until the branches are compared
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, "Review with Claude");
+        b.Click += async (_, _) => await ReviewAsync();
+        return b;
+    }
+
+    private async Task ReviewAsync()
+    {
+        var ranges = _ranges;
+        if (ranges.Count == 0) return;
+        _review.IsEnabled = false; // never two sessions from a double click
+        _reviewLabel.Text = $"READING {_key}";
+        try
+        {
+            var settings = _host.Settings;
+            var issue = await _host.Jira.GetIssueAsync(_key, CancellationToken.None);
+            var files = (issue.Attachments ?? []).Where(a => a.Size <= 20_000_000).DistinctBy(a => a.FileName).ToList();
+            var local = new Dictionary<string, string>();
+            if (files.Count > 0)
+            {
+                _reviewLabel.Text = "GETTING ATTACHMENTS";
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                foreach (var (name, path) in await Task.WhenAll(files.Select(async a =>
+                         {
+                             try { return (a.FileName, Path: await Images.DownloadAsync(a, timeout.Token)); }
+                             catch (Exception) { return (a.FileName, Path: (string?)null); }
+                         })))
+                    if (path is not null) local[name] = path;
+            }
+            var assignee = issue.Assignee is { } who && Crew.Core.Issues.Handles.For(settings.Team).FirstOrDefault(h => h.Value.AccountId == who.AccountId).Key is { } handle ? "@" + handle : null;
+            var extra = ranges.Skip(1).Select(r => r.RepoPath).Distinct(StringComparer.OrdinalIgnoreCase).Where(p => !string.Equals(p, ranges[0].RepoPath, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (local.Count > 0) extra.Add(Images.AttachmentsRoot);
+            var error = ClaudeLauncher.Open(settings.AgentProvider, settings.AgentRunner, ranges[0].RepoPath, $"{_key} review",
+                Crew.Core.Issues.ClaudeTask.BranchReviewSystemPrompt(_key, ranges, settings.ApiEnabled ? settings.ApiPort : null, assignee),
+                Crew.Core.Issues.ClaudeTask.BranchReviewPrompt(issue, settings.IssueUrl(_key), local, ranges),
+                extra.Count > 0 ? extra : null, plan: false);
+            if (error is not null) Toast(_review, error, error: true);
+            else Toast(_review, $"Claude is reviewing {_key} in {string.Join(", ", ranges.Select(r => r.Repo).Distinct())}.");
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"diff {_key}: review: {ex.Message}");
+            Toast(_review, $"Couldn't read {_key} for the review: {ex.Message}", error: true);
+        }
+        finally
+        {
+            _reviewLabel.Text = ReviewIdle;
+            _review.IsEnabled = _ranges.Count > 0;
+        }
     }
 
     /// <summary>One branch's files: the repo (in its colour) with "branch → base", then folders with their files.</summary>
