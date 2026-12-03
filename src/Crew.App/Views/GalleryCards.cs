@@ -28,6 +28,7 @@ internal static class GalleryCards
                 MinItemHeight = 132,
                 MinRowSpacing = 10,
                 MinColumnSpacing = 10,
+                MaximumRowsOrColumns = 3, // at most 3 across: five widgets read as 3 + 2, not 4 + 1
                 ItemsStretch = UniformGridLayoutItemsStretch.Fill,
             },
             ItemsSource = items.Cast<object>().ToList(),
