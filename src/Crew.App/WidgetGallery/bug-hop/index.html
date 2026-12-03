@@ -649,6 +649,8 @@
   const saveBest = () => { local.set(bestKey(), best); local.set("bughop.best", best); };
 
   // ---------- Jira: the leaderboard task, its comments, your sprint, real bug keys for the cards
+  // The team's leaderboard task, unless the player picked another one with "Change".
+  const DEFAULT_BOARD = "INSTRUCT-1127";
   const lb = { key: null, entries: null, loading: false, again: false, loadedAt: 0, error: "", setup: false, checking: false, setupError: "", pending: "", sprint: null, tab: "sprint" };
   const enc = encodeURIComponent;
   const jiraError = r => (r && r.body && ((r.body.errorMessages && r.body.errorMessages[0]) || (r.body.errors && Object.values(r.body.errors)[0]))) || `Jira answered ${r && r.status}.`;
@@ -684,15 +686,6 @@
       renderBoards(); renderRank();
       if (lb.again) { lb.again = false; loadBoard(true); }
     }
-  }
-
-  // A task already called "Bug Hop leaderboard" is used without asking.
-  async function discover() {
-    const jql = 'summary ~ "\\"Bug Hop leaderboard\\"" ORDER BY created ASC';
-    const r = await crew.jira("GET", `/rest/api/3/search/jql?jql=${enc(jql)}&fields=summary&maxResults=10`);
-    if (r.status !== 200) return;
-    const hit = ((r.body && r.body.issues) || []).find(i => String(i.fields && i.fields.summary || "").trim().toLowerCase() === "bug hop leaderboard");
-    if (hit && !lb.key) { lb.key = hit.key; crew.storage.set("board", hit.key).catch(() => { }); }
   }
 
   async function useTask(text) {
@@ -972,7 +965,7 @@
     try { me = (await crew.context()).user || null; } catch { }
     best = readBest(); updateHud();
     try { lb.key = L.issueKey(await crew.storage.get("board")); } catch { }
-    if (!lb.key) { try { await discover(); } catch { } }
+    if (!lb.key) lb.key = DEFAULT_BOARD;
     renderBoards();
     loadBoard();
     loadSprint().catch(() => { });
