@@ -15,24 +15,41 @@ public sealed class WidgetBuilder(WidgetStore store, IRelayTasks relay, Func<str
     public const string NoIndex = "the agent didn't write index.html";
     private const int WaitSeconds = 60;
 
-    public async Task<RoundResult> RunRoundAsync(string id, string request, CancellationToken ct)
+    /// <summary>How often the agent's live log is read for new steps while a round runs.</summary>
+    public TimeSpan PollEvery { get; init; } = TimeSpan.FromMilliseconds(700);
+
+    /// <param name="onStep">Gets each step the agent takes, as it happens (on a background thread); null to not watch.</param>
+    public async Task<RoundResult> RunRoundAsync(string id, string request, CancellationToken ct, Action<AgentStep>? onStep = null)
     {
         await File.WriteAllTextAsync(Path.Combine(store.Dir(id), "WIDGET.md"), WidgetPrompt.Reference(), ct);
         var info = store.Get(id);
         try
         {
             var taskId = info.TaskId;
+            long? since = 0;   // where this round's events start in the task's log
             if (taskId is null) taskId = await RunAsync(id, info.Round > 0 ? WidgetPrompt.Fresh(request) : WidgetPrompt.First(request), ct);
             else
             {
+                // A continued task's log holds the earlier rounds too: show only what this one does.
+                if (onStep is not null) since = await EndOfLogAsync(taskId, ct);
                 try { await relay.ContinueTaskAsync(taskId, WidgetPrompt.Edit(request), ct); }
-                catch (RelayTaskException) { taskId = await RunAsync(id, WidgetPrompt.Fresh(request), ct); }
+                catch (RelayTaskException) { taskId = await RunAsync(id, WidgetPrompt.Fresh(request), ct); since = 0; }
             }
             store.Put(store.Get(id) with { TaskId = taskId });
 
+            using var stopWatching = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var watching = onStep is not null && since is { } from ? WatchAsync(taskId, from, onStep, stopWatching.Token) : Task.CompletedTask;
             RelayTaskResult result;
-            do result = await relay.TaskResultAsync(taskId, WaitSeconds, ct);
-            while (result.State is not ("done" or "failed" or "cancelled"));
+            try
+            {
+                do result = await relay.TaskResultAsync(taskId, WaitSeconds, ct);
+                while (result.State is not ("done" or "failed" or "cancelled"));
+            }
+            finally
+            {
+                stopWatching.Cancel();
+                await watching;
+            }
 
             if (result.State != "done") return Fail(id, result.Error ?? "the agent stopped (" + result.State + ")");
             if (!File.Exists(Path.Combine(store.CurrentDir(id), "index.html"))) return Fail(id, NoIndex);
@@ -47,6 +64,37 @@ public sealed class WidgetBuilder(WidgetStore store, IRelayTasks relay, Func<str
         store.Put(now with { Name = name ?? now.Name, Icon = icon ?? now.Icon });
         store.Snapshot(id);
         return new RoundResult(true, null);
+    }
+
+    /// <summary>The end of the task's log, or null if Relay can't say (then the round isn't watched).</summary>
+    private async Task<long?> EndOfLogAsync(string taskId, CancellationToken ct)
+    {
+        try { return (await relay.TaskLogAsync(taskId, long.MaxValue, ct)).Next; }
+        catch (RelayTaskException) { return null; }
+    }
+
+    /// <summary>Reads the task's events as they come and reports each new step, until stopped. Never throws.</summary>
+    private async Task WatchAsync(string taskId, long since, Action<AgentStep> onStep, CancellationToken ct)
+    {
+        var steps = new AgentSteps();
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                var more = false;
+                try
+                {
+                    var log = await relay.TaskLogAsync(taskId, since, ct);
+                    since = log.Next;
+                    more = log.More;
+                    foreach (var step in steps.Feed(log.Text)) onStep(step);
+                }
+                catch (RelayTaskException) { }
+                if (!more) await Task.Delay(PollEvery, ct);
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception) { /* the timeline is a nicety: a fault here must not fail the round */ }
     }
 
     private Task<string> RunAsync(string id, string prompt, CancellationToken ct)

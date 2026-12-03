@@ -63,6 +63,55 @@ public sealed class WidgetBuilderTests : IDisposable
         Assert.True(File.Exists(Path.Combine(_store.Dir(id), "WIDGET.md")));
     }
 
+    private static string Line(string json) => json + "\n";
+    private static string Assistant(string blocks) => Line("{\"type\":\"assistant\",\"message\":{\"content\":[" + blocks + "]}}");
+
+    [Fact]
+    public async Task Round_reports_the_agents_steps_as_they_happen()
+    {
+        var id = _store.Create().Id;
+        Writes("v1");
+        var builder = new WidgetBuilder(_store, _relay, () => _setting) { PollEvery = TimeSpan.FromMilliseconds(5) };
+        _relay.EventLog = Assistant("""{"type":"tool_use","name":"Write","input":{"file_path":"C:\\w\\current\\index.html"}}""")
+            + Assistant("""{"type":"text","text":"Built it; checking the layout."}""");
+        var gate = new TaskCompletionSource();
+        _relay.ResultGate = gate.Task;
+        var steps = new List<AgentStep>();
+        var r = await builder.RunRoundAsync(id, "a clock", CancellationToken.None, s =>
+        {
+            lock (steps) { steps.Add(s); if (steps.Count == 2) gate.TrySetResult(); }
+        });
+        Assert.True(r.Ok, r.Error);
+        Assert.Equal([("Writing a file", "index.html"), ("Thinking", "Built it; checking the layout.")], steps.Select(x => (x.Title, x.Detail)));
+        Assert.Equal(0, _relay.Logs[0].Since);
+    }
+
+    [Fact]
+    public async Task A_continued_round_shows_only_its_own_steps()
+    {
+        var id = _store.Create().Id;
+        Writes("v1");
+        await _builder.RunRoundAsync(id, "a clock", CancellationToken.None);
+        _relay.EventLog = Assistant("""{"type":"tool_use","name":"Read","input":{"file_path":"old.html"}}""");
+        var builder = new WidgetBuilder(_store, _relay, () => _setting) { PollEvery = TimeSpan.FromMilliseconds(5) };
+        var steps = new List<AgentStep>();
+        _relay.ResultGate = Task.Delay(150);
+        var r = await builder.RunRoundAsync(id, "bigger", CancellationToken.None, s => { lock (steps) steps.Add(s); });
+        Assert.True(r.Ok, r.Error);
+        Assert.Empty(steps);
+        Assert.Equal(long.MaxValue, _relay.Logs[0].Since);
+        Assert.All(_relay.Logs.Skip(1), l => Assert.Equal(_relay.EventLog.Length, l.Since));
+    }
+
+    [Fact]
+    public async Task Without_a_step_callback_the_log_is_not_read()
+    {
+        var id = _store.Create().Id;
+        Writes("v1");
+        await _builder.RunRoundAsync(id, "a clock", CancellationToken.None);
+        Assert.Empty(_relay.Logs);
+    }
+
     [Fact]
     public async Task Round_takes_name_and_icon_from_meta_json()
     {

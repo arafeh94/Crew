@@ -75,6 +75,18 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
     public async Task<RelayTaskResult> TaskResultAsync(string taskId, int waitSeconds, CancellationToken ct) =>
         ParseTaskResult(await TaskCallAsync("task_result", new Dictionary<string, object?> { ["task_id"] = taskId, ["wait_s"] = waitSeconds }, ct));
 
+    public async Task<RelayTaskLog> TaskLogAsync(string taskId, long since, CancellationToken ct) =>
+        ParseTaskLog(await TaskCallAsync("task_log", new Dictionary<string, object?> { ["task_id"] = taskId, ["since"] = since, ["stream"] = "events" }, ct), since);
+
+    public static RelayTaskLog ParseTaskLog(string json, long since)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var r = doc.RootElement;
+        var next = r.TryGetProperty("next", out var n) && n.TryGetInt64(out var v) ? v : since;
+        var more = r.TryGetProperty("more", out var m) && m.ValueKind == JsonValueKind.True;
+        return new RelayTaskLog(Str(r, "text") ?? "", next, more, Str(r, "state") ?? "");
+    }
+
     private async Task<string> TaskCallAsync(string tool, Dictionary<string, object?> args, CancellationToken ct)
     {
         (string Text, bool IsError) result;

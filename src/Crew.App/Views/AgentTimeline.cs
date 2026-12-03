@@ -1,0 +1,375 @@
+using System.Diagnostics;
+using Crew.App.Services;
+using Crew.Core.Ai;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Xaml.Shapes;
+using Windows.Foundation;
+using Windows.UI;
+
+namespace Crew.App.Views;
+
+/// <summary>
+/// What a building agent is doing, as a short timeline: the step it is on at the bottom, the last few done above it,
+/// fading out toward the top. Each new step slides the list up one row. Steps that come faster than they can be read
+/// wait their turn; when too many wait, it jumps to the newest.
+/// </summary>
+public sealed class AgentTimeline : Grid
+{
+    private const double ColumnWidth = 460, RowHeight = 62, Visible = 4;
+    private static readonly double[] Fade = [0.3, 0.55, 0.8, 1];
+    private static readonly TimeSpan Slide = TimeSpan.FromMilliseconds(500), Hold = TimeSpan.FromMilliseconds(700);
+
+    private readonly StackPanel _rows = new() { VerticalAlignment = VerticalAlignment.Top };
+    private readonly TranslateTransform _shift = new();
+    private readonly TextBlock _request, _clock;
+    private readonly Border[] _rings = new Border[2];
+    private readonly Storyboard _ringStory = new();
+    private readonly DispatcherTimer _tick = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly Stopwatch _elapsed = new();
+    private readonly Queue<AgentStep> _waiting = new();
+    private Row? _active;
+    private bool _pumping, _running;
+    private int _generation;
+
+    public AgentTimeline()
+    {
+        HorizontalAlignment = HorizontalAlignment.Center;
+        VerticalAlignment = VerticalAlignment.Center;
+        IsHitTestVisible = false;
+        Width = ColumnWidth;
+
+        var header = new StackPanel { Spacing = 14, HorizontalAlignment = HorizontalAlignment.Center };
+        header.Children.Add(Logo());
+        header.Children.Add(new TextBlock
+        {
+            Text = "Agent Building",
+            FontSize = 20,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Theme.B(Theme.Current.Text1),
+            HorizontalAlignment = HorizontalAlignment.Center,
+        });
+        _request = new TextBlock { FontSize = 13, Foreground = Theme.B(Theme.Current.Text2), MaxWidth = 360, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap };
+        _clock = new TextBlock { FontSize = 13, Foreground = Theme.B(Theme.Current.Text2), Text = " · 0:00" };
+        var sub = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+        sub.Children.Add(_request);
+        sub.Children.Add(_clock);
+        header.Children.Add(sub);
+
+        _rows.RenderTransform = _shift;
+        var viewport = new Grid
+        {
+            Width = ColumnWidth,
+            Height = RowHeight * Visible,
+            Clip = new RectangleGeometry { Rect = new Rect(0, 0, ColumnWidth, RowHeight * Visible) },
+            Children = { _rows },
+        };
+
+        var stack = new StackPanel { Spacing = 36 };
+        stack.Children.Add(header);
+        stack.Children.Add(viewport);
+        Children.Add(stack);
+
+        _tick.Tick += (_, _) => ShowClock();
+        Loaded += (_, _) => { if (_running) Animate(); };
+        Unloaded += (_, _) => _ringStory.Stop();
+    }
+
+    private static bool Motion => new Windows.UI.ViewManagement.UISettings().AnimationsEnabled;
+
+    /// <summary>Starts a fresh timeline for a request, with one step until the agent reports its own.</summary>
+    public void Start(string request)
+    {
+        _generation++;
+        _running = true;
+        _waiting.Clear();
+        _pumping = false;
+        _rows.Children.Clear();
+        _shift.Y = 0;
+        _active = null;
+        _request.Text = OneLine(request);
+        _elapsed.Restart();
+        ShowClock();
+        _tick.Start();
+        Advance(new AgentStep(0, "Starting the agent", ""), animate: false);
+        if (XamlRoot is not null) Animate();
+    }
+
+    public void Stop()
+    {
+        _generation++;
+        _running = false;
+        _waiting.Clear();
+        _tick.Stop();
+        _elapsed.Stop();
+        _ringStory.Stop();
+    }
+
+    /// <summary>Adds the agent's latest step. Call on the UI thread.</summary>
+    public void Push(AgentStep step)
+    {
+        if (!_running) return;
+        _waiting.Enqueue(step);
+        if (!_pumping) _ = PumpAsync();
+    }
+
+    private async Task PumpAsync()
+    {
+        var generation = _generation;
+        _pumping = true;
+        try
+        {
+            while (_waiting.Count > 0 && generation == _generation)
+            {
+                // Too far behind to show each one: go straight to what it is doing now.
+                while (_waiting.Count > 3) _waiting.Dequeue();
+                Advance(_waiting.Dequeue(), animate: true);
+                await Task.Delay(Slide + Hold);
+            }
+        }
+        finally { if (generation == _generation) _pumping = false; }
+    }
+
+    private void Advance(AgentStep step, bool animate)
+    {
+        _active?.Done();
+        _active = new Row(step);
+        _rows.Children.Add(_active.Root);
+        var count = _rows.Children.Count;
+        if (count <= Visible)
+        {
+            SetFades(count);
+            if (animate) FadeIn(_active.Root);
+            return;
+        }
+        if (!animate || !Motion)
+        {
+            _rows.Children.RemoveAt(0);
+            SetFades(_rows.Children.Count);
+            if (animate) FadeIn(_active.Root);
+            return;
+        }
+
+        // Slide everything up one row, fading each to its new place; then drop the row that left the top.
+        var story = new Storyboard();
+        var move = new DoubleAnimationUsingKeyFrames();
+        move.KeyFrames.Add(new SplineDoubleKeyFrame { KeyTime = Slide, Value = -RowHeight, KeySpline = new KeySpline { ControlPoint1 = new Point(0.2, 0.7), ControlPoint2 = new Point(0.2, 1) } });
+        Storyboard.SetTarget(move, _shift);
+        Storyboard.SetTargetProperty(move, "Y");
+        story.Children.Add(move);
+        for (var i = 0; i < count; i++)
+        {
+            var fade = new DoubleAnimation { To = i == 0 ? 0 : Fade[i - 1], Duration = Slide };
+            Storyboard.SetTarget(fade, _rows.Children[i]);
+            Storyboard.SetTargetProperty(fade, "Opacity");
+            story.Children.Add(fade);
+        }
+        var generation = _generation;
+        story.Completed += (_, _) =>
+        {
+            if (generation != _generation) return;
+            story.Stop();
+            _rows.Children.RemoveAt(0);
+            _shift.Y = 0;
+            SetFades(_rows.Children.Count);
+        };
+        story.Begin();
+    }
+
+    /// <summary>A full column fades toward the top; a short one shows every row plainly.</summary>
+    private void SetFades(int count)
+    {
+        for (var i = 0; i < count; i++)
+            _rows.Children[i].Opacity = count < Visible ? 1 : Fade[i + (int)Visible - count];
+    }
+
+    private static void FadeIn(UIElement row)
+    {
+        if (!Motion) return;
+        var target = row.Opacity;
+        var story = new Storyboard();
+        var fade = new DoubleAnimation { From = 0, To = target, Duration = TimeSpan.FromMilliseconds(200) };
+        Storyboard.SetTarget(fade, row);
+        Storyboard.SetTargetProperty(fade, "Opacity");
+        story.Children.Add(fade);
+        story.Begin();
+    }
+
+    private void ShowClock()
+    {
+        var t = _elapsed.Elapsed;
+        _clock.Text = $" · {(int)t.TotalMinutes}:{t.Seconds:00}";
+    }
+
+    private static string OneLine(string s)
+    {
+        var line = s.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? "";
+        return line.Length > 0 ? line : "Your widget";
+    }
+
+    private void Animate()
+    {
+        if (!Motion) return;
+        _ringStory.Begin();
+        _active?.Pulse();
+    }
+
+    private Grid Logo()
+    {
+        const double size = 72;
+        var holder = new Grid { Width = size, Height = size, HorizontalAlignment = HorizontalAlignment.Center };
+        string[] ringColours = [Theme.Current.Accent, Theme.Current.AccentText];
+        for (var i = 0; i < 2; i++)
+        {
+            var scale = new ScaleTransform();
+            _rings[i] = new Border
+            {
+                CornerRadius = new CornerRadius(20),
+                BorderThickness = new Thickness(2),
+                BorderBrush = Theme.B(ringColours[i]),
+                Opacity = 0,
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = scale,
+            };
+            holder.Children.Add(_rings[i]);
+            var begin = TimeSpan.FromSeconds(i);
+            var loop = new Duration(TimeSpan.FromSeconds(2));
+            Add(new DoubleAnimation { From = 1, To = 1.55, Duration = loop, BeginTime = begin, RepeatBehavior = RepeatBehavior.Forever }, scale, "ScaleX");
+            Add(new DoubleAnimation { From = 1, To = 1.55, Duration = loop, BeginTime = begin, RepeatBehavior = RepeatBehavior.Forever }, scale, "ScaleY");
+            Add(new DoubleAnimation { From = 0.55, To = 0, Duration = loop, BeginTime = begin, RepeatBehavior = RepeatBehavior.Forever }, _rings[i], "Opacity");
+        }
+
+        // The logo's own colours: the one place besides Syntax.cs that doesn't come from the theme.
+        var tile = new Grid
+        {
+            Width = size,
+            Height = size,
+            CornerRadius = new CornerRadius(18),
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0.4),
+                EndPoint = new Point(1, 0.6),
+                GradientStops =
+                {
+                    new GradientStop { Color = Color.FromArgb(255, 0xFF, 0x4F, 0x6D), Offset = 0 },
+                    new GradientStop { Color = Color.FromArgb(255, 0xFF, 0x9A, 0x2E), Offset = 0.5 },
+                    new GradientStop { Color = Color.FromArgb(255, 0x4A, 0x8C, 0xFF), Offset = 1 },
+                },
+            },
+        };
+        var marks = new Canvas { Width = size, Height = size };
+        for (var i = 0; i < 3; i++)
+        {
+            var x = size * (0.22 + 0.13 * i);
+            var y = size * (0.48 - 0.13 * i);
+            var arm = size * 0.30;
+            marks.Children.Add(new Polyline
+            {
+                Points = { new Point(x, y), new Point(x + arm, y), new Point(x + arm, y + arm) },
+                Stroke = new SolidColorBrush(Color.FromArgb(255, 255, 255, 255)),
+                StrokeThickness = size * 0.075,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                StrokeLineJoin = PenLineJoin.Round,
+                Opacity = 0.35 + 0.325 * i,
+            });
+        }
+        tile.Children.Add(marks);
+        holder.Children.Add(tile);
+        return holder;
+    }
+
+    private void Add(Timeline animation, DependencyObject target, string property)
+    {
+        Storyboard.SetTarget(animation, target);
+        Storyboard.SetTargetProperty(animation, property);
+        _ringStory.Children.Add(animation);
+    }
+
+    /// <summary>One step: a node on the line, what the agent is doing, and on what.</summary>
+    private sealed class Row
+    {
+        private const double NodeTop = 10;
+        public readonly Grid Root;
+        private readonly Grid _node = new() { Width = 20, Height = 20, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, NodeTop - 10, 0, 0) };
+        private readonly Rectangle _line;
+        private readonly TextBlock _title;
+        private readonly string _text;
+        private readonly Storyboard _pulse = new() { RepeatBehavior = RepeatBehavior.Forever };
+
+        public Row(AgentStep step)
+        {
+            _text = step.Title;
+            Root = new Grid { Height = RowHeight, ColumnSpacing = 16 };
+            Root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
+            Root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            // The line runs through every row; on the step in progress it stops at the node.
+            _line = new Rectangle { Width = 2, Height = NodeTop, VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Center, Fill = Theme.B(Theme.Current.Border) };
+            Root.Children.Add(_line);
+            Root.Children.Add(_node);
+
+            _title = new TextBlock
+            {
+                Text = _text + "…",
+                FontSize = 15,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Theme.B(Theme.Current.Text1),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = TextWrapping.NoWrap,
+            };
+            var words = new StackPanel { Spacing = 3 };
+            words.Children.Add(_title);
+            if (step.Detail.Length > 0)
+                words.Children.Add(new TextBlock
+                {
+                    Text = step.Detail,
+                    FontSize = 12.5,
+                    Foreground = Theme.B(Theme.Current.Text3),
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    TextWrapping = TextWrapping.NoWrap,
+                });
+            SetColumn(words, 1);
+            Root.Children.Add(words);
+
+            var halo = new Ellipse { Width = 14, Height = 14, Fill = Theme.B(Theme.Current.Accent), Opacity = 0, RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new ScaleTransform() };
+            var dot = new Ellipse { Width = 14, Height = 14, Fill = Theme.B(Theme.Current.Accent), Stroke = Theme.B(Theme.Current.Accent, 0x55), StrokeThickness = 3 };
+            _node.Children.Add(halo);
+            _node.Children.Add(dot);
+            var loop = new Duration(TimeSpan.FromMilliseconds(1600));
+            foreach (var axis in new[] { "ScaleX", "ScaleY" })
+            {
+                var grow = new DoubleAnimation { From = 1, To = 2.2, Duration = loop };
+                Storyboard.SetTarget(grow, halo.RenderTransform);
+                Storyboard.SetTargetProperty(grow, axis);
+                _pulse.Children.Add(grow);
+            }
+            var fade = new DoubleAnimation { From = 0.5, To = 0, Duration = loop };
+            Storyboard.SetTarget(fade, halo);
+            Storyboard.SetTargetProperty(fade, "Opacity");
+            _pulse.Children.Add(fade);
+            Root.Loaded += (_, _) => Pulse();
+        }
+
+        public void Pulse()
+        {
+            if (_line.Height == RowHeight || !Motion) return;
+            _pulse.Begin();
+        }
+
+        public void Done()
+        {
+            _pulse.Stop();
+            _line.Height = RowHeight;
+            _title.Text = _text;
+            _title.FontWeight = FontWeights.Medium;
+            _title.Foreground = Theme.B(Theme.Current.Text2);
+            _node.Children.Clear();
+            _node.Children.Add(new Ellipse { Width = 20, Height = 20, Fill = Theme.B(Theme.Current.Card2) });
+            _node.Children.Add(new FontIcon { Glyph = "", FontSize = 10, FontWeight = FontWeights.Bold, Foreground = Theme.B(Theme.Current.Text2) });
+        }
+    }
+}

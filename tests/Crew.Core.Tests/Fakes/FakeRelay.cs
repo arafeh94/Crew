@@ -40,6 +40,23 @@ public class FakeRelay : IRelay, IRelayTasks
         if (OnRun is not null && LastCwd is not null) await OnRun(LastCwd);
     }
 
-    public Task<RelayTaskResult> TaskResultAsync(string taskId, int waitSeconds, CancellationToken ct) =>
-        Task.FromResult(TaskResults.Count > 0 ? TaskResults.Dequeue() with { TaskId = taskId } : new RelayTaskResult(taskId, "done", "ok", null, [], []));
+    /// <summary>When set, task_result waits for it: lets a test see the round's live steps first.</summary>
+    public Task? ResultGate { get; set; }
+
+    public async Task<RelayTaskResult> TaskResultAsync(string taskId, int waitSeconds, CancellationToken ct)
+    {
+        if (ResultGate is not null) await ResultGate.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        return TaskResults.Count > 0 ? TaskResults.Dequeue() with { TaskId = taskId } : new RelayTaskResult(taskId, "done", "ok", null, [], []);
+    }
+
+    /// <summary>The event stream task_log serves; Logs records each (task, since) asked.</summary>
+    public string EventLog { get; set; } = "";
+    public List<(string TaskId, long Since)> Logs { get; } = [];
+
+    public Task<RelayTaskLog> TaskLogAsync(string taskId, long since, CancellationToken ct)
+    {
+        lock (Logs) Logs.Add((taskId, since));
+        var from = (int)Math.Min(since, EventLog.Length);
+        return Task.FromResult(new RelayTaskLog(EventLog[from..], EventLog.Length, false, "running"));
+    }
 }

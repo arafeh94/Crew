@@ -18,6 +18,11 @@ public record RelayTaskRequest(string Prompt, string Cwd, string? Route, string?
 /// <param name="State">Relay's task state: queued, running, needs_input, done, failed, cancelled.</param>
 public record RelayTaskResult(string TaskId, string State, string? Answer, string? Error, IReadOnlyList<string> Added, IReadOnlyList<string> Modified);
 
+/// <summary>A piece of a task's live event stream (Relay's task_log with stream "events": the agent CLI's JSON lines).</summary>
+/// <param name="Next">The cursor (byte offset) to ask from next time.</param>
+/// <param name="More">More is already waiting: ask again at once.</param>
+public record RelayTaskLog(string Text, long Next, bool More, string State);
+
 public sealed class RelayTaskException(string message) : Exception(message);
 
 /// <summary>Agent tasks that edit files in a folder (Relay's run_task, continue_task, task_result).</summary>
@@ -26,6 +31,8 @@ public interface IRelayTasks
     Task<string> RunTaskAsync(RelayTaskRequest r, CancellationToken ct);
     Task ContinueTaskAsync(string taskId, string prompt, CancellationToken ct);
     Task<RelayTaskResult> TaskResultAsync(string taskId, int waitSeconds, CancellationToken ct);
+    /// <summary>The task's events from <paramref name="since"/> on; a cursor past the end gives the end.</summary>
+    Task<RelayTaskLog> TaskLogAsync(string taskId, long since, CancellationToken ct);
 }
 
 public interface IRelay

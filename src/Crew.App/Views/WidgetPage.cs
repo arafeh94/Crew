@@ -29,6 +29,7 @@ public sealed class WidgetPage
 
     private readonly Grid _overlay;
     private readonly BuildingAnimation _overlayAnimation = new();
+    private readonly AgentTimeline _timeline = new();
 
     // While editing: the widget faded behind, the edit input at the bottom centre.
     private readonly Grid _editBar = new() { Background = Theme.B(Theme.Current.Page, 0xB8) };
@@ -100,7 +101,7 @@ public sealed class WidgetPage
         Grid.SetRow(galleryScroll, 1);
         _builder.Children.Add(galleryScroll);
 
-        _overlay = new Grid { Background = Theme.B(Theme.Current.Page, 0xEE), Children = { _overlayAnimation } };
+        _overlay = new Grid { Background = Theme.B(Theme.Current.Page, 0xEE), Children = { _overlayAnimation, _timeline } };
 
         _editInput.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) { e.Handled = true; _ = SendAsync(_editInput); } };
         _undo.Click += (_, _) => Undo();
@@ -189,7 +190,11 @@ public sealed class WidgetPage
         if (mode == Mode.Builder) _builderAnimation.Start(); else _builderAnimation.Stop();
         var busy = mode is Mode.Working or Mode.Loading;
         _overlay.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
-        if (busy) _overlayAnimation.Start(); else _overlayAnimation.Stop();
+        // Loading a page shows the logo; an agent at work shows what it is doing.
+        _overlayAnimation.Visibility = mode == Mode.Loading ? Visibility.Visible : Visibility.Collapsed;
+        _timeline.Visibility = mode == Mode.Working ? Visibility.Visible : Visibility.Collapsed;
+        if (mode == Mode.Loading) _overlayAnimation.Start(); else _overlayAnimation.Stop();
+        if (mode != Mode.Working) _timeline.Stop();
         _editBar.Visibility = mode == Mode.Editing ? Visibility.Visible : Visibility.Collapsed;
         _actions.Visibility = mode is Mode.Editing or Mode.Saved ? Visibility.Visible : Visibility.Collapsed;
         _undo.Visibility = info.Round > Math.Max(1, info.SavedVersion ?? 1) ? Visibility.Visible : Visibility.Collapsed;
@@ -206,11 +211,14 @@ public sealed class WidgetPage
         _before = _mode;
         _builderError.Visibility = _editError.Visibility = Visibility.Collapsed;
         Show(Mode.Working);
+        _timeline.Start(request);
+        var timeline = _timeline;
+        var ui = _root.DispatcherQueue;
         RoundResult result;
         try
         {
             var builder = _host.Builder();
-            result = await Task.Run(() => builder.RunRoundAsync(Id, request, CancellationToken.None));
+            result = await Task.Run(() => builder.RunRoundAsync(Id, request, CancellationToken.None, step => ui.TryEnqueue(() => timeline.Push(step))));
         }
         catch (Exception ex) { result = new RoundResult(false, ex.Message); }
 
