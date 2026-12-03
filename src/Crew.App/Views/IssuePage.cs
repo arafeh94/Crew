@@ -158,13 +158,7 @@ public sealed class IssuePage
     private Button PlanButton()
     {
         var plan = CrewButton("", "Plan with Claude", primary: true);
-        var icon = ClaudeIcon();
-        var iconFe = (FrameworkElement)icon;
-        iconFe.Width = 14;
-        iconFe.Height = 14;
-        var rotate = new RotateTransform();
-        iconFe.RenderTransform = rotate;
-        iconFe.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
+        var (icon, Spin) = SpinningClaudeIcon(); // turns while busy, then eases back upright
 
         var label = new LiquidMorphText(PlanIdle, Theme.B(Theme.Current.OnAccent).Color);
         plan.Content = new StackPanel
@@ -180,37 +174,7 @@ public sealed class IssuePage
         // The blur never shows outside the button's rounded shape.
         plan.SizeChanged += (_, _) => plan.Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, plan.ActualWidth, plan.ActualHeight) };
 
-        // The icon turns once every 1.6 s while busy, then eases back upright.
-        var spinClock = new System.Diagnostics.Stopwatch();
-        var turn = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
-        {
-            From = 0, To = 360, Duration = TimeSpan.FromMilliseconds(1600),
-            RepeatBehavior = Microsoft.UI.Xaml.Media.Animation.RepeatBehavior.Forever,
-        };
-        Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(turn, rotate);
-        Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(turn, "Angle");
-        var spin = new Microsoft.UI.Xaml.Media.Animation.Storyboard { Children = { turn } };
-        void Spin(bool on)
-        {
-            if (!new Windows.UI.ViewManagement.UISettings().AnimationsEnabled) return;
-            if (on) { spinClock.Restart(); spin.Begin(); return; }
-            if (!spinClock.IsRunning) return;
-            var angle = spinClock.Elapsed.TotalMilliseconds % 1600 / 1600 * 360;
-            spinClock.Reset();
-            spin.Stop();
-            var back = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
-            {
-                From = angle, To = 360, Duration = TimeSpan.FromMilliseconds(250 + (360 - angle) / 360 * 350),
-                EasingFunction = new Microsoft.UI.Xaml.Media.Animation.CubicEase { EasingMode = Microsoft.UI.Xaml.Media.Animation.EasingMode.EaseOut },
-            };
-            Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(back, rotate);
-            Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(back, "Angle");
-            var settle = new Microsoft.UI.Xaml.Media.Animation.Storyboard { Children = { back } };
-            settle.Completed += (_, _) => { settle.Stop(); rotate.Angle = 0; };
-            settle.Begin();
-        }
-
-        var entry = (plan, label, (Action<bool>)Spin);
+        var entry = (plan, label, Spin);
         plan.Loaded += (_, _) => { if (!_planButtons.Contains(entry)) _planButtons.Add(entry); };
         plan.Unloaded += (_, _) => _planButtons.Remove(entry);
 

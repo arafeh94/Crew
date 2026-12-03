@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Crew.Core.Ai;
 using Crew.Core.Git;
 using Crew.Core.Settings;
@@ -9,7 +8,6 @@ namespace Crew.Core.Tests;
 public class DiffReviewTests
 {
     private static readonly DiffRange Backend = new("schools_backend", @"C:\code\backend", "feat/x", "origin/feat/x", "dev", "origin/dev");
-    private static readonly DiffRange Web = new("schools_web", @"C:\code\web", "feat/x", "origin/feat/x", "dev", "origin/dev");
 
     private static IReadOnlyList<DiffRow> Rows()
     {
@@ -21,64 +19,73 @@ public class DiffReviewTests
         return rows;
     }
 
-    private static IReadOnlyList<(DiffFile, IReadOnlyList<DiffRow>)> Files() =>
-    [
-        (new DiffFile(Backend, "app/models.py", null, 'M', 2, 1), Rows()),
-        (new DiffFile(Web, "src/api.ts", null, 'A', 22, 0), Rows()),
-    ];
+    private static DiffFile File(string path, char status = 'M') => new(Backend, path, null, status, 2, 1);
 
     [Fact]
-    public void Prompt_shows_each_change_with_context_and_new_line_numbers()
+    public void File_prompt_shows_each_change_with_a_little_context_and_asks_for_plain_words()
     {
-        var p = DiffReview.Prompt("INSTRUCT-836", "Jira task: INSTRUCT-836 — Sync copies", Files());
-        Assert.Contains("### repo: schools_backend · file: app/models.py", p);
-        Assert.Contains("### repo: schools_web · file: src/api.ts · new file", p);
+        var p = DiffReview.FilePrompt("INSTRUCT-836", "Jira task: INSTRUCT-836 — Sync copies", File("app/models.py"), Rows());
+        Assert.Contains("### app/models.py", p);
         Assert.Contains("      11 + added()", p);
         Assert.Contains("   21       - old tail", p);
         Assert.Contains("      22 + new tail", p);
-        Assert.Contains("    6     6   line 6", p);       // 5 lines of context before the addition
-        Assert.DoesNotContain("    4     4   line 4", p); // further away: folded
+        Assert.Contains("    8     8   line 8", p);       // 3 lines of context before the addition
+        Assert.DoesNotContain("    6     6   line 6", p); // further away: folded
         Assert.Contains("⋯", p);
         Assert.Contains("Jira task: INSTRUCT-836", p);
+        Assert.Contains("Plain everyday English", p);
+        Assert.Contains($"At most {DiffReview.MaxPerFile} comments", p);
     }
 
-    [Fact]
-    public void Prompt_leaves_out_files_past_the_size_limit_and_says_which()
-    {
-        var p = DiffReview.Prompt("K-1", null, Files(), maxChars: DiffReview.Prompt("K-1", null, [Files()[0]]).Length + 10);
-        Assert.Contains("app/models.py", p);
-        Assert.Contains("Left out for size (don't comment on them): schools_web: src/api.ts", p);
-    }
+    [Theory]
+    [InlineData("app/models.py", 'M', true)]
+    [InlineData("core/copying/updater.py", 'A', true)]
+    [InlineData("docs/content-bank-sync-plan.md", 'A', false)]
+    [InlineData("core/copying/README.md", 'M', false)]
+    [InlineData("migrations/versions/b4d81f6e2c93_add_item.py", 'A', false)]
+    [InlineData("web/package-lock.json", 'M', false)]
+    [InlineData("static/app.min.js", 'M', false)]
+    [InlineData("app/old.py", 'D', false)]
+    public void Reviews_code_only(string path, char status, bool expected) =>
+        Assert.Equal(expected, DiffReview.Reviewable(File(path, status)));
 
     [Fact]
-    public void Keeps_comments_on_real_lines_and_moves_stray_ones_to_the_closest()
+    public void Keeps_a_few_comments_on_real_lines_worst_first()
     {
         var kept = DiffReview.Keep(
         [
-            new ReviewComment("schools_backend", "app/models.py", 11, "BUG", "Breaks when empty."),
-            new ReviewComment("schools_web", "/src/API.ts", 99, "nit", "Name it better."),
-            new ReviewComment("", "models.py", 22, "risk", "Short path."),
-            new ReviewComment("x", "nope.py", 1, "bug", "Unknown file."),
-            new ReviewComment("schools_backend", "app/models.py", 3, "bug", "  "),
-        ], Files());
+            new DiffReview.Raw(11, "BUG", "Breaks when empty."),
+            new DiffReview.Raw(99, "nit", "Name it better."),
+            new DiffReview.Raw(3, "risk", "  "),
+            new DiffReview.Raw(5, "question", "Why?"),
+            new DiffReview.Raw(6, "risk", "Slow on big lists."),
+        ], File("app/models.py"), Rows());
         Assert.Equal(3, kept.Count);
-        Assert.Equal(new ReviewComment("schools_backend", "app/models.py", 11, "bug", "Breaks when empty."), kept[0]);
-        Assert.Equal(new ReviewComment("schools_backend", "app/models.py", 22, "risk", "Short path."), kept[1]);
-        Assert.Equal(new ReviewComment("schools_web", "src/api.ts", 22, "suggestion", "Name it better."), kept[2]);
+        Assert.Equal(new ReviewComment("schools_backend", "app/models.py", 6, "risk", "Slow on big lists."), kept[0]);
+        Assert.Equal(new ReviewComment("schools_backend", "app/models.py", 11, "bug", "Breaks when empty."), kept[1]);
+        Assert.Equal(new ReviewComment("schools_backend", "app/models.py", 22, "suggestion", "Name it better."), kept[2]); // moved to the last line
     }
 
     [Fact]
-    public async Task Runs_on_the_ai_chain_and_returns_the_kept_comments()
+    public async Task Reviews_a_file_on_the_ai_chain()
     {
         var relay = new FakeRelay();
-        relay.Results.Enqueue(new AskResult("```json\n" + """
-            {"summary":"Merge after one fix.","comments":[{"repo":"schools_backend","file":"app/models.py","line":11,"severity":"bug","text":"`added()` can throw."}]}
-            """ + "\n```", null, "claude", "opus", null, 10));
-        var (r, error) = await DiffReview.RunAsync(relay, "p", Files(), new CrewSettings { AiFallbackToAuto = false }, CancellationToken.None);
+        relay.Results.Enqueue(new AskResult("```json\n" + """{"comments":[{"line":11,"severity":"bug","text":"`added()` can throw."}]}""" + "\n```", null, "claude", "opus", null, 10));
+        var (comments, error) = await DiffReview.ReviewFileAsync(relay, "K-1", null, File("app/models.py"), Rows(), new CrewSettings { AiFallbackToAuto = false }, CancellationToken.None);
         Assert.Null(error);
-        Assert.Equal("Merge after one fix.", r!.Summary);
-        Assert.Single(r.Comments);
+        Assert.Equal(11, Assert.Single(comments).Line);
         Assert.Equal("readonly", relay.Requests[0].Mode);
         Assert.NotNull(relay.Requests[0].Schema);
+    }
+
+    [Fact]
+    public async Task The_verdict_falls_back_to_a_count()
+    {
+        var relay = new FakeRelay();
+        relay.Results.Enqueue(new AskResult("not json", null, "claude", "opus", null, 10));
+        var said = new[] { new ReviewComment("r", "a.py", 1, "bug", "x"), new ReviewComment("r", "a.py", 2, "risk", "y"), new ReviewComment("r", "b.py", 3, "risk", "z") };
+        var v = await DiffReview.VerdictAsync(relay, "K-1", said, 2, new CrewSettings { AiFallbackToAuto = false }, CancellationToken.None);
+        Assert.Equal("3 things to look at before merging: 1 bug, 2 risks.", v);
+        Assert.Equal("Looks good to merge: nothing worth raising.", await DiffReview.VerdictAsync(relay, "K-1", [], 2, new CrewSettings(), CancellationToken.None));
     }
 }

@@ -16,7 +16,18 @@ public static class MentionPopup
 {
     private static readonly char[] Space = [' ', '\t', '\n', '\r'];
 
-    public static void Attach(TextBox box, Func<IReadOnlyList<TeamMember>> team, Func<IReadOnlyList<DiscordChannel>> channels, Func<IReadOnlyList<string>>? branches = null)
+    public static void Attach(TextBox box, Func<IReadOnlyList<TeamMember>> team, Func<IReadOnlyList<DiscordChannel>> channels, Func<IReadOnlyList<string>>? branches = null) =>
+        Attach(box, partial =>
+        {
+            var shown = Handles.Suggest(partial, team()).Where(s => !s.IsType).Take(8).ToList();
+            shown.AddRange(channels().Where(c => c.Handle.StartsWith(partial, StringComparison.OrdinalIgnoreCase))
+                .Select(c => new MentionSuggestion(c.Handle, $"@{c.Handle} · Invite to the {c.Name}", true)));
+            shown.AddRange(BranchSuggestions(partial, branches?.Invoke() ?? []));
+            return shown;
+        });
+
+    /// <summary>The same popup over any suggestions: <paramref name="suggest"/> gets what follows the @.</summary>
+    public static void Attach(TextBox box, Func<string, IReadOnlyList<MentionSuggestion>> suggest)
     {
         var list = new ListView { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 260, MinWidth = 240 };
         var flyout = new Flyout
@@ -66,11 +77,7 @@ public static class MentionPopup
         void Update()
         {
             if (box.FocusState == FocusState.Unfocused || Token() is not { } at) { Close(); return; }
-            var partial = at.Token[1..];
-            shown = Handles.Suggest(partial, team()).Where(s => !s.IsType).Take(8).ToList();
-            shown.AddRange(channels().Where(c => c.Handle.StartsWith(partial, StringComparison.OrdinalIgnoreCase))
-                .Select(c => new MentionSuggestion(c.Handle, $"@{c.Handle} · Invite to the {c.Name}", true)));
-            shown.AddRange(BranchSuggestions(partial, branches?.Invoke() ?? []));
+            shown = suggest(at.Token[1..]).ToList();
             if (shown.Count == 0) { Close(); return; }
             list.Items.Clear();
             foreach (var s in shown)
@@ -122,8 +129,9 @@ public static class MentionPopup
 
     private static UIElement SuggestionView(MentionSuggestion s)
     {
-        // Label is "@handle · Display Name": show the name, with the handle quieter after it.
+        // Label is "@handle · Display Name": show the name, with the handle quieter after it. A bare handle shows once.
         var parts = s.Label.Split(" · ", 2);
+        if (parts.Length == 1) return new TextBlock { Text = "@" + s.Handle };
         return new StackPanel
         {
             Orientation = Orientation.Horizontal,

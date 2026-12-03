@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using Crew.App.Services;
 using Crew.Core.Git;
 using Microsoft.UI.Text;
@@ -13,16 +14,18 @@ namespace Crew.App.Views;
 /// (base on the left, branch on the right, line numbers in the middle), like IntelliJ's diff. Long unchanged
 /// stretches fold to a "N unchanged lines" row that opens on click. F7 / Shift+F7 jump between changes.
 /// </summary>
-public sealed class DiffPage
+public sealed partial class DiffPage
 {
+    private sealed record Pieces(List<(string Text, string? Color)>? Old, List<(string Text, string? Color)>? New);
+
     /// <summary>The ± file icon (tab and button).</summary>
     public const string Glyph = "";
 
     /// <summary>Unchanged lines kept around each change when the rest is folded.</summary>
     private const int Context = 3;
 
-    /// <summary>Rows drawn for one file at most (a huge new file would make the tab crawl).</summary>
-    private const int MaxDrawn = 4000;
+    /// <summary>Lines listed for one file at most (only those on screen are built, so this is just a guard).</summary>
+    private const int MaxDrawn = 20000;
 
     private readonly AppHost _host = AppHost.Instance;
     private readonly string _key;
@@ -37,27 +40,27 @@ public sealed class DiffPage
 
     // The open file's diff: its scroller, its rows' panel, and where each change starts (for F7).
     private ScrollViewer? _scroll;
-    private StackPanel? _rows;
+    /// <summary>The open file's lines, folds and review threads, built only where they are on screen.</summary>
+    private ObservableCollection<object>? _items;
+    private ItemsRepeater? _repeater;
     /// <summary>Whole file: every line drawn, no folds (kept while moving between files).</summary>
     private static bool _wholeFile;
     /// <summary>Each row's two sides cut into coloured pieces (PyCharm colours, see <see cref="Syntax"/>).</summary>
-    private Dictionary<DiffRow, (List<(string Text, string? Color)>? Old, List<(string Text, string? Color)>? New)> _pieces = new(ReferenceEqualityComparer.Instance);
-    private readonly List<FrameworkElement> _changes = [];
+    private Dictionary<DiffRow, Pieces> _pieces = new(ReferenceEqualityComparer.Instance);
+    /// <summary>Each file's coloured pieces, worked out once (off the UI thread).</summary>
+    private readonly Dictionary<DiffFile, Task<Dictionary<DiffRow, Pieces>>> _pieceCache = [];
+    /// <summary>The first line of each change, for F7.</summary>
+    private readonly List<DiffRow> _changes = [];
     private int _change = -1;
     private TextBlock? _position;
     /// <summary>The compared branches (repo, branch → base) and their files, for Review with Claude.</summary>
     private IReadOnlyList<DiffRange> _ranges = [];
     private IReadOnlyList<(DiffRange Range, IReadOnlyList<DiffFile> Files)> _diffs = [];
     /// <summary>Each file's rows, read once (opening a file, and the review, which needs them all).</summary>
-    private readonly Dictionary<DiffFile, IReadOnlyList<DiffRow>> _rowCache = [];
-    /// <summary>Claude's last review per issue, kept while Crew runs (closing and reopening the tab keeps it).</summary>
-    private static readonly Dictionary<string, (DiffReviewResult Result, DateTimeOffset At)> Reviews = new(StringComparer.OrdinalIgnoreCase);
-    /// <summary>The open file's comments by line of the branch's version.</summary>
-    private Dictionary<int, List<ReviewComment>> _marks = [];
+    private readonly Dictionary<DiffFile, Task<IReadOnlyList<DiffRow>>> _rowCache = [];
+    /// <summary>The open file's review threads by line of the branch's version.</summary>
+    private Dictionary<int, List<ReviewThread>> _marks = [];
     private readonly Border _verdict = new() { Visibility = Visibility.Collapsed };
-    private const string ReviewIdle = "REVIEW WITH CLAUDE";
-    private readonly Button _review;
-    private readonly LiquidMorphText _reviewLabel = new(ReviewIdle, Theme.B(Theme.Current.OnAccent).Color);
 
     public UIElement Root { get; }
 
@@ -82,11 +85,15 @@ public sealed class DiffPage
         column.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         column.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         column.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        column.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var footer = ReviewFooter();
         Grid.SetRow(_verdict, 1);
         Grid.SetRow(files, 2);
+        Grid.SetRow(footer, 3);
         column.Children.Add(_review);
         column.Children.Add(_verdict);
         column.Children.Add(files);
+        column.Children.Add(footer);
         var left = Card(column);
         left.Padding = new Thickness(8);
         left.Margin = new Thickness(24, 8, 8, 24);
@@ -148,10 +155,13 @@ public sealed class DiffPage
 
         _diffs = diffs;
         _rowCache.Clear();
+        _pieceCache.Clear();
         _ranges = diffs.Where(d => d.Files.Count > 0).Select(d => d.Range).ToList();
         _review.IsEnabled = _ranges.Count > 0;
         RenderFiles();
         ShowVerdict();
+        UpdateFooter();
+        _prsLoaded = LoadReviewAsync(); // the pull requests' threads, from GitHub
         var added = _files.Where(f => !f.Binary).Sum(f => f.Added);
         var removed = _files.Where(f => !f.Binary).Sum(f => f.Removed);
         _summary.Text = diffs.Count == 0
@@ -166,197 +176,47 @@ public sealed class DiffPage
         }
         var keep = _current is { } c ? _files.FirstOrDefault(f => f.Range.RepoPath == c.Range.RepoPath && f.Path == c.Path) : null;
         await OpenAsync(keep ?? _files[0]);
+        _ = WarmAsync(cts.Token);
     }
 
     /// <summary>
-    /// Review with Claude: the change as this tab shows it goes to the AI models from Settings → AI analysis
-    /// (through Relay, one ask, read-only), and Claude's comments come back pinned to lines of the branch's files:
-    /// a card under each line, a count by each file, and the verdict above the files.
+    /// Reads every file's diff and colours it in the background, one at a time, so switching files later is instant
+    /// (git and the colouring are what made a first open stall).
     /// </summary>
-    private Button ReviewButton()
+    private async Task WarmAsync(CancellationToken ct)
     {
-        var b = CrewButton("", ReviewIdle, primary: true);
-        var icon = (FrameworkElement)ClaudeIcon();
-        icon.Width = icon.Height = 14;
-        b.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, Children = { icon, _reviewLabel } };
-        b.HorizontalAlignment = HorizontalAlignment.Stretch;
-        b.HorizontalContentAlignment = HorizontalAlignment.Center;
-        b.Padding = new Thickness(14, 10, 16, 10);
-        b.IsEnabled = false; // until the branches are compared
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, "Review with Claude");
-        b.Click += async (_, _) => await ReviewAsync();
-        return b;
-    }
-
-    private async Task<IReadOnlyList<DiffRow>> RowsAsync(DiffFile f)
-    {
-        if (_rowCache.TryGetValue(f, out var rows)) return rows;
-        rows = await Task.Run(() => _host.Diff.RowsAsync(f, CancellationToken.None));
-        return _rowCache[f] = rows;
-    }
-
-    private async Task ReviewAsync()
-    {
-        if (_files.Count == 0) return;
-        _review.IsEnabled = false; // never two reviews from a double click
-        try
+        foreach (var f in _files.Where(f => !f.Binary).ToList())
         {
-            _reviewLabel.Text = "READING THE CHANGES";
-            var files = new List<(DiffFile, IReadOnlyList<DiffRow>)>();
-            foreach (var f in _files.Where(f => !f.Binary).ToList())
-            {
-                try { files.Add((f, await RowsAsync(f))); }
-                catch (Exception ex) { Log.Write($"diff {_key}: review: {f.Path}: {ex.Message}"); }
-            }
-            string? task = null;
-            try { task = Crew.Core.Issues.ClaudeTask.Prompt(await _host.Jira.GetIssueAsync(_key, CancellationToken.None), _host.Settings.IssueUrl(_key), ask: "Review the code change below against this task."); }
-            catch (Exception ex) { Log.Write($"diff {_key}: review: task: {ex.Message}"); } // review the code alone
-            _reviewLabel.Text = "CLAUDE IS REVIEWING";
-            var prompt = DiffReview.Prompt(_key, task, files);
-            var (result, error) = await Task.Run(() => DiffReview.RunAsync(_host.Relay, prompt, files, _host.Settings, CancellationToken.None, _host.Health));
-            if (result is null) { Toast(_review, "Claude couldn't review: " + error, error: true); return; }
-            Reviews[_key] = (result, DateTimeOffset.Now);
-            RenderFiles();
-            ShowVerdict();
-            var n = result.Comments.Count;
-            Toast(_review, n == 0 ? "Claude found nothing to comment on" : $"Claude left {n} comment{(n == 1 ? "" : "s")} on {result.Comments.Select(c => (c.Repo, c.Path)).Distinct().Count()} file{(result.Comments.Select(c => (c.Repo, c.Path)).Distinct().Count() == 1 ? "" : "s")}");
-            // Show them: the open file if Claude commented on it, else the first file it did.
-            var open = _current is { } cur && CommentsOn(cur).Any() ? cur
-                : _files.FirstOrDefault(f => CommentsOn(f).Any()) ?? _current;
-            if (open is not null) await OpenAsync(open);
-        }
-        catch (Exception ex)
-        {
-            Log.Write($"diff {_key}: review: {ex.Message}");
-            Toast(_review, "Claude couldn't review: " + ex.Message, error: true);
-        }
-        finally
-        {
-            _reviewLabel.Text = ReviewIdle;
-            _review.IsEnabled = _ranges.Count > 0;
+            if (ct.IsCancellationRequested) return;
+            try { await PiecesAsync(f, await RowsAsync(f)); }
+            catch (Exception) { } // shown when the file is opened
         }
     }
 
-    private IEnumerable<ReviewComment> CommentsOn(DiffFile f) =>
-        Reviews.TryGetValue(_key, out var r) ? r.Result.Comments.Where(c => c.Repo == f.Range.Repo && c.Path == f.Path) : [];
-
-    /// <summary>The files on the left (again after a review, for the comment counts), keeping the open one marked.</summary>
-    private void RenderFiles()
+    /// <summary>A file's rows, read from git once (also while another open or the warm-up is reading it).</summary>
+    private Task<IReadOnlyList<DiffRow>> RowsAsync(DiffFile f)
     {
-        _files.Clear();
-        _fileRows.Clear();
-        _fileList.Children.Clear();
-        foreach (var (range, files) in _diffs) RenderGroup(range, files);
-        if (_current is { } c && _files.FirstOrDefault(f => f.Range.RepoPath == c.Range.RepoPath && f.Path == c.Path) is { } same)
-        {
-            _current = same;
-            if (_fileRows.TryGetValue(same, out var row)) row.Background = Brush("CardBackgroundFillColorSecondaryBrush");
-        }
+        if (_rowCache.TryGetValue(f, out var cached) && !cached.IsFaulted && !cached.IsCanceled) return cached;
+        return _rowCache[f] = Task.Run(() => _host.Diff.RowsAsync(f, CancellationToken.None));
     }
 
-    /// <summary>Claude's verdict above the files: who, when, how many comments, and the summary.</summary>
-    private void ShowVerdict()
+    /// <summary>
+    /// Each row's two sides cut into coloured pieces, top to bottom so a docstring or block comment carries on over
+    /// its lines; worked out once per file, off the UI thread.
+    /// </summary>
+    private Task<Dictionary<DiffRow, Pieces>> PiecesAsync(DiffFile f, IReadOnlyList<DiffRow> rows)
     {
-        if (!Reviews.TryGetValue(_key, out var r)) { _verdict.Visibility = Visibility.Collapsed; return; }
-        var p = Theme.Current;
-        var n = r.Result.Comments.Count;
-        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        head.Children.Add(Avatar(20));
-        head.Children.Add(new TextBlock { Text = "Claude", FontWeight = FontWeights.SemiBold, FontSize = 13, Foreground = Theme.B(p.Text1), VerticalAlignment = VerticalAlignment.Center });
-        head.Children.Add(new TextBlock { Text = When(r.At), FontSize = 12, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center });
-        var count = new TextBlock
+        if (_pieceCache.TryGetValue(f, out var cached) && !cached.IsFaulted) return cached;
+        return _pieceCache[f] = Task.Run(() =>
         {
-            Text = n == 0 ? "No comments" : $"{n} comment{(n == 1 ? "" : "s")}",
-            FontSize = 12, Foreground = Theme.B(p.Text2), Margin = new Thickness(0, 6, 0, 0),
-        };
-        var summary = new TextBlock
-        {
-            Text = r.Result.Summary.Length > 0 ? r.Result.Summary : "Reviewed.",
-            FontSize = 13, LineHeight = 19, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
-            Foreground = Theme.B(p.Text1), Margin = new Thickness(0, 6, 0, 0),
-        };
-        _verdict.Background = Theme.B(p.Card2);
-        _verdict.BorderBrush = Theme.B(p.Border);
-        _verdict.BorderThickness = new Thickness(1);
-        _verdict.CornerRadius = new CornerRadius(8);
-        _verdict.Padding = new Thickness(12, 10, 12, 12);
-        _verdict.Child = new StackPanel { Children = { head, summary, count } };
-        _verdict.Visibility = Visibility.Visible;
-    }
-
-    private static Border Avatar(double size)
-    {
-        var icon = (FrameworkElement)ClaudeIcon();
-        icon.Width = icon.Height = size * 0.58;
-        if (icon is IconElement ie) ie.Foreground = Theme.B(Theme.Current.OnAccent);
-        return new Border
-        {
-            Width = size, Height = size, CornerRadius = new CornerRadius(size / 2),
-            Background = Theme.B(Theme.Current.Accent), VerticalAlignment = VerticalAlignment.Center,
-            Child = icon,
-        };
-    }
-
-    private static string When(DateTimeOffset at) =>
-        (at.Date == DateTime.Today ? "Today " : at.ToString("MMM d") + " ") + at.ToString("h:mm tt");
-
-    private static (string Label, string Color) Severity(string s) => s switch
-    {
-        "bug" => ("Bug", Theme.Current.Critical),
-        "risk" => ("Risk", Theme.Current.Warning),
-        "question" => ("Question", Theme.Current.Text2),
-        _ => ("Suggestion", Theme.Current.Info),
-    };
-
-    /// <summary>One of Claude's comments, under its line on the branch's side, as in IntelliJ's review threads.</summary>
-    private FrameworkElement CommentCard(ReviewComment c)
-    {
-        var p = Theme.Current;
-        var at = Reviews.TryGetValue(_key, out var r) ? r.At : DateTimeOffset.Now;
-        var (label, color) = Severity(c.Severity);
-        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        head.Children.Add(new TextBlock { Text = "Claude", FontWeight = FontWeights.SemiBold, FontSize = 13.5, Foreground = Theme.B(p.Text1), VerticalAlignment = VerticalAlignment.Center });
-        head.Children.Add(new TextBlock { Text = When(at), FontSize = 12.5, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center });
-        head.Children.Add(new Border
-        {
-            Background = Theme.Soft(color), CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 1, 6, 2), VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock { Text = label, FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(color) },
+            var lang = Syntax.For(f.Path);
+            string? openOld = null, openNew = null;
+            var pieces = new Dictionary<DiffRow, Pieces>(ReferenceEqualityComparer.Instance);
+            foreach (var r in rows)
+                pieces[r] = new(r.Old is null ? null : Syntax.Pieces(r.Old.Replace("\t", "    "), lang, ref openOld),
+                                r.New is null ? null : Syntax.Pieces(r.New.Replace("\t", "    "), lang, ref openNew));
+            return pieces;
         });
-        // `code` in the text reads as code.
-        var body = new TextBlock
-        {
-            FontSize = 13.5, LineHeight = 20, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
-            Foreground = Theme.B(p.Text1), Margin = new Thickness(0, 6, 0, 0),
-        };
-        var parts = c.Text.Split('`');
-        for (var i = 0; i < parts.Length; i++)
-        {
-            if (parts[i].Length == 0) continue;
-            var run = new Microsoft.UI.Xaml.Documents.Run { Text = parts[i] };
-            if (i % 2 == 1) { run.FontFamily = Mono; run.Foreground = Theme.B(p.AccentText); }
-            body.Inlines.Add(run);
-        }
-        var grid = new Grid { ColumnSpacing = 12 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var avatar = Avatar(26);
-        avatar.VerticalAlignment = VerticalAlignment.Top;
-        var text = new StackPanel { Children = { head, body } };
-        Grid.SetColumn(text, 1);
-        grid.Children.Add(avatar);
-        grid.Children.Add(text);
-        var card = new Border
-        {
-            Background = Theme.B(p.Page), BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 10, 16, 12), Margin = new Thickness(10, 6, 16, 10),
-            Child = grid,
-        };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(card, $"Claude, {label}, line {c.Line}: {c.Text}");
-        var row = RowGrid();
-        Grid.SetColumn(card, 2);
-        Grid.SetColumnSpan(card, 2);
-        row.Children.Add(card);
-        return row;
     }
 
     /// <summary>One branch's files: the repo (in its colour) with "branch → base", then folders with their files.</summary>
@@ -453,16 +313,10 @@ public sealed class DiffPage
         var name = new TextBlock { Text = f.Name, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         if (f.Status == 'D') name.TextDecorations = Windows.UI.Text.TextDecorations.Strikethrough;
         var counts = Counts(f, 11.5);
-        if (CommentsOn(f).Count() is > 0 and var said)
-            counts.Children.Insert(0, new StackPanel
-            {
-                Orientation = Orientation.Horizontal, Spacing = 3, VerticalAlignment = VerticalAlignment.Center,
-                Children =
-                {
-                    new FontIcon { Glyph = "\uE90A", FontSize = 11, Foreground = Theme.B(Theme.Current.Info) },
-                    new TextBlock { Text = said.ToString(), FontSize = 11.5, Foreground = Theme.B(Theme.Current.Info) },
-                },
-            });
+        var badge = new Border { VerticalAlignment = VerticalAlignment.Center };
+        _badges[f] = badge;
+        counts.Children.Insert(0, badge);
+        UpdateBadge(f);
         Grid.SetColumn(name, 1);
         Grid.SetColumn(counts, 2);
         grid.Children.Add(status);
@@ -527,7 +381,11 @@ public sealed class DiffPage
         if (f.Binary) problem = "Binary file: no line view.";
         else
         {
-            try { rows = await RowsAsync(f); }
+            try
+            {
+                rows = await RowsAsync(f);
+                _pieces = await PiecesAsync(f, rows);
+            }
             catch (Exception ex) { problem = "Couldn't read the diff: " + ex.Message; }
         }
         if (_current != f) return; // another file was picked meanwhile
@@ -551,19 +409,12 @@ public sealed class DiffPage
             _view.Children.Add(t);
             return;
         }
-        _rows = new StackPanel();
-        // Colour each side top to bottom, so a docstring or block comment carries on over its lines.
-        var lang = Syntax.For(f.Path);
-        string? openOld = null, openNew = null;
-        _pieces = new(ReferenceEqualityComparer.Instance);
-        foreach (var r in rows)
-            _pieces[r] = (r.Old is null ? null : Syntax.Pieces(r.Old.Replace("	", "    "), lang, ref openOld),
-                          r.New is null ? null : Syntax.Pieces(r.New.Replace("	", "    "), lang, ref openNew));
-        _changes.Clear();
         _change = -1;
-        _marks = CommentsOn(f).GroupBy(c => c.Line).ToDictionary(g => g.Key, g => g.ToList());
-        DrawRows(rows);
-        _scroll = new ScrollViewer { Content = _rows, Padding = new Thickness(0, 0, 0, 12) };
+        _marks = ThreadsOn(f).GroupBy(c => c.Line).ToDictionary(g => g.Key, g => g.ToList());
+        _items = new ObservableCollection<object>(Items(rows));
+        _cards.Clear();
+        _repeater = new ItemsRepeater { ItemsSource = _items, ItemTemplate = new RowFactory(Build, release: true) };
+        _scroll = new ScrollViewer { Content = _repeater, Padding = new Thickness(0, 0, 0, 12) };
         Grid.SetRow(_scroll, 2);
         _view.Children.Add(_scroll);
         UpdatePosition();
@@ -659,26 +510,36 @@ public sealed class DiffPage
         return g;
     }
 
-    /// <summary>
-    /// Draws the rows, folding long unchanged stretches (kept: <see cref="Context"/> lines by each change, and by
-    /// each line Claude commented on, so no comment hides in a fold).
-    /// </summary>
-    private void DrawRows(IReadOnlyList<DiffRow> rows)
+    /// <summary>"N more lines not shown" at the end of a huge file.</summary>
+    private sealed record MoreItem(int Count);
+
+    /// <summary>"⋯ 120 unchanged lines", which opens in place on click.</summary>
+    private sealed class FoldItem(IReadOnlyList<DiffRow> rows)
     {
-        var drawn = 0;
+        public IReadOnlyList<DiffRow> Rows { get; } = rows;
+    }
+
+    /// <summary>
+    /// The file's items in order: lines, folds for long unchanged stretches (kept: <see cref="Context"/> lines by each
+    /// change, and by each line with a review thread, so no comment hides in a fold), and each thread under its line.
+    /// Notes the first line of each change for F7.
+    /// </summary>
+    private List<object> Items(IReadOnlyList<DiffRow> rows)
+    {
+        var items = new List<object>();
+        _changes.Clear();
         var i = 0;
-        while (i < rows.Count && drawn < MaxDrawn)
+        while (i < rows.Count && items.Count < MaxDrawn)
         {
             if (rows[i].Kind != DiffKind.Same)
             {
-                _changes.Add(AddLine(rows[i], _rows!.Children.Count));
-                drawn++;
-                for (i++; i < rows.Count && rows[i].Kind != DiffKind.Same; i++, drawn++) AddLine(rows[i], _rows.Children.Count);
+                _changes.Add(rows[i]);
+                for (; i < rows.Count && rows[i].Kind != DiffKind.Same; i++) AddRow(items, rows[i]);
                 continue;
             }
             var end = i;
             while (end < rows.Count && rows[end].Kind == DiffKind.Same) end++;
-            // [i, end) unchanged: keep Context after the previous change and before the next one, and around comments.
+            // [i, end) unchanged: keep Context after the previous change and before the next one, and around threads.
             var len = end - i;
             var keep = new bool[len];
             var keepHead = i == 0 ? 0 : Context;
@@ -691,40 +552,55 @@ public sealed class DiffPage
             }
             for (var k = 0; k < len;)
             {
-                if (keep[k]) { AddLine(rows[i + k], _rows!.Children.Count); k++; drawn++; continue; }
+                if (keep[k]) { AddRow(items, rows[i + k]); k++; continue; }
                 var h = k;
                 while (h < len && !keep[h]) h++;
-                if (h - k <= 2) { for (; k < h; k++, drawn++) AddLine(rows[i + k], _rows!.Children.Count); }
-                else { _rows!.Children.Add(Fold(rows.Skip(i + k).Take(h - k).ToList())); k = h; }
+                if (h - k <= 2) { for (; k < h; k++) AddRow(items, rows[i + k]); }
+                else { items.Add(new FoldItem(rows.Skip(i + k).Take(h - k).ToList())); k = h; }
             }
             i = end;
         }
-        if (i < rows.Count)
-        {
-            var more = Text($"{rows.Count - i} more lines not shown.", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
-            more.Margin = new Thickness(62, 8, 0, 0);
-            _rows!.Children.Add(more);
-        }
+        if (i < rows.Count) items.Add(new MoreItem(rows.Count - i));
+        return items;
     }
 
-    /// <summary>Puts a line at <paramref name="at"/> in the rows, with Claude's comments on it under it; returns the line.</summary>
-    private FrameworkElement AddLine(DiffRow r, int at)
+    /// <summary>A line, and the review threads on it after it.</summary>
+    private void AddRow(IList<object> into, DiffRow r, int? at = null)
+    {
+        var i = at ?? into.Count;
+        into.Insert(i++, r);
+        if (r.NewNo is { } no && _marks.TryGetValue(no, out var said))
+            foreach (var t in said) into.Insert(i++, t);
+    }
+
+    /// <summary>Thread cards kept while the file is open, so a reply being typed survives scrolling away and back.</summary>
+    private readonly Dictionary<ReviewThread, UIElement> _cards = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>Builds an item's element when it scrolls into view.</summary>
+    private UIElement Build(object item) => item switch
+    {
+        DiffRow r => LineElement(r),
+        ReviewThread t => _cards.TryGetValue(t, out var card) ? card : _cards[t] = ThreadCard(t),
+        FoldItem fold => Fold(fold),
+        MoreItem more => new TextBlock
+        {
+            Text = $"{more.Count} more lines not shown.", FontSize = 12, Margin = new Thickness(62, 8, 0, 0),
+            Foreground = Brush("TextFillColorTertiaryBrush"),
+        },
+        _ => new Border(),
+    };
+
+    /// <summary>A line; one with a review thread is framed, as IntelliJ marks a line with a thread.</summary>
+    private FrameworkElement LineElement(DiffRow r)
     {
         FrameworkElement line = Line(r);
-        if (r.NewNo is { } no && _marks.TryGetValue(no, out var said))
-        {
-            // The commented line is framed, as IntelliJ marks a line with a thread.
-            line = new Border { BorderBrush = Theme.B(Theme.Current.Info), BorderThickness = new Thickness(0, 1, 0, 1), Child = line };
-            _rows!.Children.Insert(at, line);
-            foreach (var c in said) _rows.Children.Insert(++at, CommentCard(c));
-            return line;
-        }
-        _rows!.Children.Insert(at, line);
-        return line;
+        if (r.NewNo is not { } no || !_marks.TryGetValue(no, out var said)) return line;
+        var open = said.Any(x => !x.Resolved);
+        return new Border { BorderBrush = Theme.B(open ? Theme.Current.Info : Theme.Current.Border), BorderThickness = new Thickness(0, 1, 0, 1), Child = line };
     }
 
     /// <summary>"⋯ 120 unchanged lines": click to show them in place.</summary>
-    private Border Fold(IReadOnlyList<DiffRow> hidden)
+    private Border Fold(FoldItem item)
     {
         var fold = new Border
         {
@@ -738,17 +614,20 @@ public sealed class DiffPage
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Children =
                 {
-                    new FontIcon { Glyph = "", FontSize = 11, Foreground = Brush("TextFillColorSecondaryBrush") },
-                    new TextBlock { Text = $"{hidden.Count} unchanged lines", FontSize = 12, Foreground = Brush("TextFillColorSecondaryBrush") },
+                    new FontIcon { Glyph = "\uE70D", FontSize = 11, Foreground = Brush("TextFillColorSecondaryBrush") },
+                    new TextBlock { Text = $"{item.Rows.Count} unchanged lines", FontSize = 12, Foreground = Brush("TextFillColorSecondaryBrush") },
                 },
             },
         };
         fold.Tapped += (_, _) =>
         {
-            var at = _rows!.Children.IndexOf(fold);
+            if (_items is null) return;
+            var at = _items.IndexOf(item);
             if (at < 0) return;
-            _rows.Children.RemoveAt(at);
-            foreach (var r in hidden) { var before = _rows.Children.Count; AddLine(r, at); at += _rows.Children.Count - before; }
+            _items.RemoveAt(at);
+            var expanded = new List<object>();
+            foreach (var r in item.Rows) AddRow(expanded, r);
+            foreach (var x in expanded) _items.Insert(at++, x);
         };
         return fold;
     }
@@ -760,7 +639,7 @@ public sealed class DiffPage
         var leftTint = r.Kind is DiffKind.Removed or DiffKind.Changed ? Theme.Soft(Theme.Current.Critical) : null;
         var rightTint = r.Kind is DiffKind.Added or DiffKind.Changed ? Theme.Soft(Theme.Current.Success) : null;
         var empty = Theme.B(Theme.Current.Text3, 0x14); // the side with no line: a faint fill, as in IntelliJ
-        var pieces = _pieces.TryGetValue(r, out var p) ? p : default;
+        var pieces = _pieces.TryGetValue(r, out var p) ? p : new Pieces(null, null);
         void Side(int? no, string? text, List<(string Text, string? Color)>? colored, int col, Brush? tint)
         {
             var number = new TextBlock
@@ -813,11 +692,14 @@ public sealed class DiffPage
     /// <summary>Scrolls to the next (+1) or previous (−1) change and says which one it is.</summary>
     private void JumpChange(int by)
     {
-        if (_scroll is null || _rows is null || _changes.Count == 0) return;
+        if (_scroll is null || _repeater is null || _items is null || _changes.Count == 0) return;
         _change = Math.Clamp(_change + by, 0, _changes.Count - 1);
-        var target = _changes[_change];
-        var y = target.TransformToVisual(_rows).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
-        _scroll.ChangeView(null, Math.Max(0, y - 80), null);
+        var at = _items.IndexOf(_changes[_change]);
+        if (at < 0) return;
+        // Only lines on screen exist: make this one, then scroll it into view a little below the top.
+        var target = _repeater.GetOrCreateElement(at);
+        target.UpdateLayout();
+        target.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0.15, AnimationDesired = false });
         UpdatePosition();
     }
 

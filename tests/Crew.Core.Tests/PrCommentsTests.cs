@@ -1,0 +1,97 @@
+using Crew.Core.Git;
+
+namespace Crew.Core.Tests;
+
+public class PrCommentsTests
+{
+    private sealed class FakeGh : IGitRunner
+    {
+        public List<IReadOnlyList<string>> Calls { get; } = [];
+        public Queue<Func<string>> Answers { get; } = new();
+
+        public Task<string> RunAsync(string repo, IReadOnlyList<string> args, CancellationToken ct)
+        {
+            Calls.Add(args);
+            return Task.FromResult(Answers.Count > 0 ? Answers.Dequeue()() : "{}");
+        }
+    }
+
+    private static readonly ReviewComment Risk = new("schools_backend", "core/copying/updater.py", 165, "risk", "A key only in the source is dropped.");
+
+    [Fact]
+    public void Claudes_comments_are_marked_and_read_back_as_people_see_them()
+    {
+        var body = PrComments.Body(Risk);
+        Assert.StartsWith("**Claude** · Risk\n\nA key only in the source is dropped.", body);
+        Assert.Equal(("A key only in the source is dropped.", true, "risk", 165), PrComments.Read(body));
+        Assert.Equal(("A key only in the source is dropped.", true, "risk", 165), PrComments.Read(PrComments.Body(Risk, onFile: true)));
+        Assert.Equal(("Good catch, fixed.", false, null, null), PrComments.Read(" Good catch, fixed. "));
+    }
+
+    [Fact]
+    public async Task Posts_on_the_line_and_on_the_file_when_github_refuses_the_line()
+    {
+        var gh = new FakeGh();
+        gh.Answers.Enqueue(() => throw new InvalidOperationException("gh: Validation Failed (HTTP 422)"));
+        await new PrComments(gh).PostAsync("C:/repo", 12, "abc", Risk, CancellationToken.None);
+        Assert.Equal(2, gh.Calls.Count);
+        Assert.Contains("line=165", gh.Calls[0]);
+        Assert.Contains("side=RIGHT", gh.Calls[0]);
+        Assert.Contains("commit_id=abc", gh.Calls[0]);
+        Assert.Contains("repos/{owner}/{repo}/pulls/12/comments", gh.Calls[0]);
+        Assert.Contains("subject_type=file", gh.Calls[1]);
+        Assert.DoesNotContain("line=165", gh.Calls[1]);
+        Assert.Contains(gh.Calls[1], a => a.StartsWith("body=**Claude** · Risk · line 165"));
+    }
+
+    [Fact]
+    public void Reads_threads_from_github()
+    {
+        var threads = PrComments.ParseThreads("""
+            {"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[
+              {"id":"T1","isResolved":false,"resolvedBy":null,"path":"core/copying/updater.py","line":165,"originalLine":160,
+               "comments":{"nodes":[
+                 {"databaseId":11,"body":BODY,"createdAt":"2026-12-03T11:36:00Z","author":{"login":"arafeh94"}},
+                 {"databaseId":12,"body":"Fixed in the next commit.","createdAt":"2026-12-03T12:00:00Z","author":{"login":"mohamad"}}]}},
+              {"id":"T2","isResolved":true,"resolvedBy":{"login":"arafeh94"},"path":"app/models.py","line":null,"originalLine":40,
+               "comments":{"nodes":[{"databaseId":21,"body":"Why this default?","createdAt":"2026-12-03T10:00:00Z","author":{"login":"rana"}}]}}
+            ]}}}}}
+            """.Replace("BODY", System.Text.Json.JsonSerializer.Serialize(PrComments.Body(Risk))));
+        Assert.Equal(2, threads.Count);
+        var t = threads[0];
+        Assert.True(t.ByClaude);
+        Assert.Equal("risk", t.Severity);
+        Assert.Equal(165, t.Line);
+        Assert.False(t.Resolved);
+        Assert.Equal(11, t.Notes[0].Id);
+        Assert.Equal("A key only in the source is dropped.", t.Notes[0].Text);
+        Assert.Equal("mohamad", t.Notes[1].Author);
+        Assert.False(t.Notes[1].Claude);
+        Assert.False(threads[1].ByClaude);
+        Assert.Equal(40, threads[1].Line); // outdated: where it was
+        Assert.Equal("arafeh94", threads[1].ResolvedBy);
+    }
+
+    [Fact]
+    public void Reads_the_latest_verdict()
+    {
+        var v = PrComments.ParseVerdict("""
+            {"comments":[
+              {"body":"**Claude's review**\n\nNot ready.\n\n<!-- crew-review-summary -->","createdAt":"2026-12-02T10:00:00Z"},
+              {"body":"LGTM","createdAt":"2026-12-02T11:00:00Z"},
+              {"body":"**Claude's review**\n\nReady after one fix.\n\n<!-- crew-review-summary -->","createdAt":"2026-12-03T10:00:00Z"}]}
+            """);
+        Assert.Equal("Ready after one fix.", v!.Value.Text);
+        Assert.Null(PrComments.ParseVerdict("""{"comments":[]}"""));
+    }
+
+    [Fact]
+    public void Suggests_the_threads_people_first_then_the_repos()
+    {
+        var people = PrComments.ParsePeople("arafeh94\nmohamad-h\nrana-k\ndependabot[bot]\nMOHAMAD-H\n");
+        Assert.Equal(["arafeh94", "mohamad-h", "rana-k", "dependabot[bot]"], people);
+        Assert.Equal(["mohamad-h", "rana-k"], PrComments.Suggest("", ["mohamad-h"], ["rana-k"]).Select(s => s.Handle));
+        Assert.Equal(["rana-k", "arafeh94"], PrComments.Suggest("ra", [], people).Select(s => s.Handle)); // starts with, then contains
+        Assert.DoesNotContain(PrComments.Suggest("dep", [], people), s => s.Handle.EndsWith("[bot]"));
+    }
+}

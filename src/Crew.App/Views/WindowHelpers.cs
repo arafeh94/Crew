@@ -312,6 +312,48 @@ internal static partial class WindowHelpers
     }
 
     /// <summary>
+    /// Claude's spark for a busy button: Spin(true) turns it once every 1.6 s until Spin(false), which eases it back
+    /// upright from wherever it is. Nothing turns with Windows animations off.
+    /// </summary>
+    public static (IconElement Icon, Action<bool> Spin) SpinningClaudeIcon(double size = 14)
+    {
+        var icon = ClaudeIcon();
+        icon.Width = icon.Height = size;
+        var rotate = new RotateTransform();
+        icon.RenderTransform = rotate;
+        icon.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
+        var clock = new System.Diagnostics.Stopwatch();
+        var turn = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
+        {
+            From = 0, To = 360, Duration = TimeSpan.FromMilliseconds(1600),
+            RepeatBehavior = Microsoft.UI.Xaml.Media.Animation.RepeatBehavior.Forever,
+        };
+        Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(turn, rotate);
+        Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(turn, "Angle");
+        var spin = new Microsoft.UI.Xaml.Media.Animation.Storyboard { Children = { turn } };
+        void Spin(bool on)
+        {
+            if (!new Windows.UI.ViewManagement.UISettings().AnimationsEnabled) return;
+            if (on) { clock.Restart(); spin.Begin(); return; }
+            if (!clock.IsRunning) return;
+            var angle = clock.Elapsed.TotalMilliseconds % 1600 / 1600 * 360;
+            clock.Reset();
+            spin.Stop();
+            var back = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
+            {
+                From = angle, To = 360, Duration = TimeSpan.FromMilliseconds(250 + (360 - angle) / 360 * 350),
+                EasingFunction = new Microsoft.UI.Xaml.Media.Animation.CubicEase { EasingMode = Microsoft.UI.Xaml.Media.Animation.EasingMode.EaseOut },
+            };
+            Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(back, rotate);
+            Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(back, "Angle");
+            var settle = new Microsoft.UI.Xaml.Media.Animation.Storyboard { Children = { back } };
+            settle.Completed += (_, _) => { settle.Stop(); rotate.Angle = 0; };
+            settle.Begin();
+        }
+        return (icon, Spin);
+    }
+
+    /// <summary>
     /// Multi-line TextBoxes take the mouse wheel even when they have nothing to scroll, so the page under the pointer
     /// stops scrolling. Watching every wheel event in the window (handled ones too): over a text box that can't
     /// scroll further that way, the page it sits in scrolls instead.
