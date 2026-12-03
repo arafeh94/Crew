@@ -39,6 +39,14 @@ public sealed record Palette
     public required string Critical { get; init; }
     public required string Info { get; init; }
     public required string Review { get; init; }
+
+    // Text drawn on a status's Theme.Soft tint (pills), or on a card: the status colour lightened (dark themes) or
+    // darkened (light themes) just enough to reach 4.5:1 there. Use Theme.TextOn(hex) rather than these directly.
+    public required string SuccessText { get; init; }
+    public required string WarningText { get; init; }
+    public required string CriticalText { get; init; }
+    public required string InfoText { get; init; }
+    public required string ReviewText { get; init; }
 }
 
 public static class Theme
@@ -55,6 +63,7 @@ public static class Theme
             Text1 = "#EDEDED", Text2 = "#A3A3A3", Text3 = "#6E6E6E",
             Accent = "#C2410C", AccentHover = "#D14B13", AccentPressed = "#A8380A", AccentText = "#FF9A66", OnAccent = "#FFFFFF",
             Success = "#3CC47C", Warning = "#E8B931", Critical = "#F05252", Info = "#5EA2FF", Review = "#A78BFA",
+            SuccessText = "#4CC986", WarningText = "#E8B931", CriticalText = "#F58989", InfoText = "#7BB3FF", ReviewText = "#B9A2FB",
         },
         new()
         {
@@ -63,6 +72,7 @@ public static class Theme
             Text1 = "#E8ECF2", Text2 = "#A4ACB9", Text3 = "#6F7887",
             Accent = "#3B82F6", AccentHover = "#5B97F8", AccentPressed = "#2F6FD8", AccentText = "#7DB0FF", OnAccent = "#FFFFFF",
             Success = "#3CC47C", Warning = "#E8B931", Critical = "#F05252", Info = "#5EA2FF", Review = "#A78BFA",
+            SuccessText = "#50CA89", WarningText = "#E8B931", CriticalText = "#F58989", InfoText = "#7EB5FF", ReviewText = "#BAA5FB",
         },
         new()
         {
@@ -71,6 +81,7 @@ public static class Theme
             Text1 = "#E6EDF7", Text2 = "#9AA8BF", Text3 = "#62708A",
             Accent = "#8B5CF6", AccentHover = "#A07BF8", AccentPressed = "#7444E0", AccentText = "#B9A0FF", OnAccent = "#FFFFFF",
             Success = "#3DD68C", Warning = "#F5C451", Critical = "#FF6B6B", Info = "#6EA8FF", Review = "#C4B5FD",
+            SuccessText = "#3DD68C", WarningText = "#F5C451", CriticalText = "#FF7A7A", InfoText = "#74ABFF", ReviewText = "#C4B5FD",
         },
         new()
         {
@@ -79,6 +90,7 @@ public static class Theme
             Text1 = "#EDEDED", Text2 = "#A8A8A8", Text3 = "#707070",
             Accent = "#0D7F75", AccentHover = "#0F8F84", AccentPressed = "#0A6A62", AccentText = "#5EEAD4", OnAccent = "#FFFFFF",
             Success = "#4ADE80", Warning = "#E9B949", Critical = "#F26D6D", Info = "#60A5FA", Review = "#A78BFA",
+            SuccessText = "#4ADE80", WarningText = "#E9B949", CriticalText = "#F58D8D", InfoText = "#73B0FB", ReviewText = "#B59EFB",
         },
         new()
         {
@@ -87,6 +99,7 @@ public static class Theme
             Text1 = "#1B2230", Text2 = "#4C5566", Text3 = "#7B8494",
             Accent = "#E8622A", AccentHover = "#F0733E", AccentPressed = "#CF5520", AccentText = "#C2410C", OnAccent = "#FFFFFF",
             Success = "#1F8A52", Warning = "#A16207", Critical = "#D93A3A", Info = "#2563EB", Review = "#7C3AED",
+            SuccessText = "#197143", WarningText = "#8A5406", CriticalText = "#B23030", InfoText = "#2157CF", ReviewText = "#7537DF",
         },
         new()
         {
@@ -95,6 +108,7 @@ public static class Theme
             Text1 = "#2B2620", Text2 = "#5E564B", Text3 = "#8A8175",
             Accent = "#2F6E5B", AccentHover = "#3A8169", AccentPressed = "#265A4A", AccentText = "#2F6E5B", OnAccent = "#FFFFFF",
             Success = "#2F7D4B", Warning = "#8A5A00", Critical = "#C9362F", Info = "#2D5DA8", Review = "#6D4BB8",
+            SuccessText = "#296E42", WarningText = "#845600", CriticalText = "#B13029", InfoText = "#2D5DA8", ReviewText = "#6D4BB8",
         },
     ];
 
@@ -123,6 +137,31 @@ public static class Theme
 
     private static readonly string[] ProjectDark = ["#5EA2FF", "#A78BFA", "#2DD4BF", "#F472B6", "#FBBF24", "#A3E635", "#FB923C", "#38BDF8"];
     private static readonly string[] ProjectLight = ["#2563EB", "#7C3AED", "#0F766E", "#BE185D", "#A16207", "#4D7C0F", "#C2410C", "#0369A1"];
+    // Text on a project colour's tint (chips), index-matched to the lists above.
+    private static readonly string[] ProjectDarkText = ["#7EB5FF", "#BAA5FB", "#2DD4BF", "#F68EC5", "#FBBF24", "#A3E635", "#FB9B4C", "#44C1F8"];
+    private static readonly string[] ProjectLightText = ["#2157CF", "#7235DA", "#0E6D65", "#B31757", "#8A5406", "#426B0D", "#AB390B", "#03659B"];
+
+    /// <summary>The text colour for a project colour's chip, in the current theme (any other colour is returned unchanged).</summary>
+    public static string ProjectText(string projectHex)
+    {
+        var text = Current.Dark ? ProjectDarkText : ProjectLightText;
+        foreach (var set in new[] { ProjectDark, ProjectLight })
+            for (var i = 0; i < set.Length; i++)
+                if (string.Equals(set[i], projectHex, StringComparison.OrdinalIgnoreCase)) return text[i];
+        return projectHex;
+    }
+
+    /// <summary>
+    /// The colour for text drawn on <paramref name="hex"/>'s Theme.Soft tint: the palette's *Text token for a status
+    /// colour, the project text for a project colour, else the colour itself.
+    /// </summary>
+    public static string TextOn(string hex)
+    {
+        var p = Current;
+        foreach (var (status, text) in new[] { (p.Success, p.SuccessText), (p.Warning, p.WarningText), (p.Critical, p.CriticalText), (p.Info, p.InfoText), (p.Review, p.ReviewText) })
+            if (string.Equals(status, hex, StringComparison.OrdinalIgnoreCase)) return text;
+        return ProjectText(hex);
+    }
 
     /// <summary>Colours to choose from for a project (Settings → Projects): the theme's project colours.</summary>
     public static IReadOnlyList<string> ProjectChoices => Current.Dark ? ProjectDark : ProjectLight;
@@ -183,7 +222,7 @@ public static class Theme
     public static (SolidColorBrush Back, SolidColorBrush Fore) StatusPill(string? status)
     {
         var hex = Status(status);
-        return (Soft(hex), B(hex));
+        return (Soft(hex), B(TextOn(hex)));
     }
 
     public static ElementTheme ElementTheme => Current.Dark ? ElementTheme.Dark : ElementTheme.Light;

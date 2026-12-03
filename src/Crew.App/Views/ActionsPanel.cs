@@ -159,7 +159,7 @@ public sealed class ActionsPanel
         CornerRadius = new CornerRadius(4),
         Padding = new Thickness(7, 1, 7, 2),
         VerticalAlignment = VerticalAlignment.Center,
-        Child = new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeights.SemiBold, CharacterSpacing = 40, Foreground = Theme.B(hex) },
+        Child = new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeights.SemiBold, CharacterSpacing = 40, Foreground = Theme.B(Theme.TextOn(hex)) },
     };
 
     /// <summary>The AI's one-line summary of all cards: a quiet neutral block in the theme's surface colour.</summary>

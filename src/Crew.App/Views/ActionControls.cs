@@ -486,7 +486,7 @@ public static class ActionControls
             CornerRadius = new CornerRadius(4),
             Padding = new Thickness(7, 1, 7, 2),
             VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeights.SemiBold, CharacterSpacing = 40, Foreground = Theme.B(hex) },
+            Child = new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeights.SemiBold, CharacterSpacing = 40, Foreground = Theme.B(Theme.TextOn(hex)) },
         };
     }
 
