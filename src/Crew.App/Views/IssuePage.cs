@@ -1136,10 +1136,7 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
             Child = new TextBlock { Text = text, FontSize = 11.5, FontWeight = FontWeights.SemiBold, CharacterSpacing = 40, Foreground = Theme.B(hex) },
         };
     }
-    /// <summary>
-    /// The title with a pencil right after it. The pencil turns the title into a text box: Enter or ✓ saves the new
-    /// title to Jira, Esc or ✕ puts it back.
-    /// </summary>
+
     /// <summary>A round icon button smaller than <see cref="WindowHelpers.IconButton(string, string)"/>, for inline edits.</summary>
     private static Button SmallIconButton(string glyph, string name, double size, double glyphSize)
     {
@@ -1149,11 +1146,25 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         return b;
     }
 
+    private Button? _rename;
+
+    /// <summary>Rename, in the key row beside Copy and the same size: built once, shared by KeyLabel and TitleRow.</summary>
+    private Button RenameButton()
+    {
+        if (_rename is not null) return _rename;
+        _rename = SmallIconButton("\uE70F", "Rename", 28, 13);
+        _rename.VerticalAlignment = VerticalAlignment.Center;
+        return _rename;
+    }
+
+    /// <summary>
+    /// The title. The pencil in the key row (<see cref="RenameButton"/>) turns it into a text box: Enter or ✓ saves the
+    /// new title to Jira, Esc or ✕ puts it back.
+    /// </summary>
     private UIElement TitleRow()
     {
-        // Quiet and on the title's first line: a button exactly one title line tall (Subtitle style: 28 px), so the
-        // pencil's centre is the text's centre however the title wraps, with a small glyph and a small gap.
-        var edit = SmallIconButton("\uE70F", "Edit title", 28, 13);
+        // The pencil lives in the key row, beside Copy (KeyLabel): the title itself stays clean.
+        var edit = RenameButton();
         var box = new TextBox
         {
             MaxLength = 255, // Jira's limit on a summary
@@ -1164,27 +1175,20 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         };
         var save = SmallIconButton("\uE73E", "Save title", 30, 14);
         var cancel = SmallIconButton("\uE711", "Cancel", 30, 14);
-        var editing = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Visibility = Visibility.Collapsed, Children = { save, cancel } };
-        // The pencil sits right after the text: the title gets the row's width minus the pencil, and wraps in it.
-        var row = new Grid { ColumnSpacing = 2 };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var editing = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Center, Children = { save, cancel } };
+        // The title (or, while renaming, the text box) takes the width; Save and Cancel sit after the box.
+        var row = new Grid { ColumnSpacing = 4 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        edit.VerticalAlignment = VerticalAlignment.Top;
-        editing.VerticalAlignment = VerticalAlignment.Center; // beside the text box, which is taller than a line
-        edit.HorizontalAlignment = editing.HorizontalAlignment = HorizontalAlignment.Left;
-        Grid.SetColumn(edit, 1);
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(editing, 1);
         row.Children.Add(_title);
         row.Children.Add(box);
-        row.Children.Add(edit);
         row.Children.Add(editing);
-        row.SizeChanged += (_, e) => _title.MaxWidth = box.Width = Math.Max(80, e.NewSize.Width - 30 - (editing.Visibility == Visibility.Visible ? 36 : 0));
 
         void Editing(bool on)
         {
-            _title.Visibility = edit.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+            _title.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
             box.Visibility = editing.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-            if (row.ActualWidth > 0) box.Width = Math.Max(80, row.ActualWidth - 68);
         }
         edit.Click += (_, _) =>
         {
@@ -1775,7 +1779,9 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
             Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
             WindowHelpers.Toast(copy, "Key copied");
         };
-        return new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center, Children = { _typeIcon, key, copy } };
+        return new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center, Children = { _typeIcon, key,
+            // Copy and Rename: a pair of small actions on the key, close together.
+            new StackPanel { Orientation = Orientation.Horizontal, Spacing = 0, VerticalAlignment = VerticalAlignment.Center, Children = { copy, RenameButton() } } } };
     }
 
     private GridPicker? _statusPicker;
