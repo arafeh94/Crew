@@ -41,4 +41,62 @@ public class PullRequestsTests
         Assert.Equal("--squash", PullRequests.MethodFlag("""{"mergeCommitAllowed":false,"squashMergeAllowed":true,"rebaseMergeAllowed":true}"""));
         Assert.Equal("--rebase", PullRequests.MethodFlag("""{"mergeCommitAllowed":false,"squashMergeAllowed":false,"rebaseMergeAllowed":true}"""));
     }
+
+    [Fact] public void List_args_carry_the_filter()
+    {
+        var a = PullRequests.ListArgs(new PrFilter("open", Author: "ann", Label: "bug", Assignee: "bob", Review: "requested-me", Search: "login"));
+        Assert.Equal(["pr", "list", "--state", "open", "--limit", "100"], a.Take(6));
+        Assert.Contains("--json", a);
+        Assert.Equal("ann", a[a.ToList().IndexOf("--author") + 1]);
+        Assert.Equal("bug", a[a.ToList().IndexOf("--label") + 1]);
+        Assert.Equal("bob", a[a.ToList().IndexOf("--assignee") + 1]);
+        Assert.Equal("login review-requested:@me", a[a.ToList().IndexOf("--search") + 1]);
+    }
+
+    [Fact] public void Json_fields_include_review_and_merge_state()
+    {
+        var json = PullRequests.ListArgs(new PrFilter())[PullRequests.ListArgs(new PrFilter()).ToList().IndexOf("--json") + 1];
+        foreach (var f in new[] { "labels", "assignees", "reviewRequests", "latestReviews", "reviewDecision", "mergeable", "comments", "additions", "deletions", "updatedAt", "state" })
+            Assert.Contains(f, json.Split(','));
+    }
+
+    [Fact] public void Reviewer_states_latest_wins_and_rerequest_is_pending()
+    {
+        var d = PullRequests.ParseDetails("C:/r", """
+            [{"number":1,"title":"t","headRefName":"h","baseRefName":"dev","url":"u","author":{"login":"ann"},"isDraft":false,
+              "labels":[{"name":"bug"}],"assignees":[{"login":"bob"}],"comments":[{},{}],"additions":5,"deletions":2,"updatedAt":"2026-12-03T10:00:00Z","state":"OPEN",
+              "reviewDecision":"REVIEW_REQUIRED","mergeable":"MERGEABLE",
+              "latestReviews":[{"author":{"login":"sam"},"state":"APPROVED"},{"author":{"login":"moe"},"state":"CHANGES_REQUESTED"}],
+              "reviewRequests":[{"login":"moe"},{"login":"zed"}]}]
+            """)[0];
+        Assert.Equal([("sam", PrReviewState.Approved), ("moe", PrReviewState.Pending), ("zed", PrReviewState.Pending)],
+                     d.Reviewers.Select(r => (r.Login, r.State)));
+        Assert.Equal(["bug"], d.Labels); Assert.Equal(2, d.Comments); Assert.Equal(5, d.Additions);
+    }
+
+    [Fact] public void Cannot_merge_when_conflicting_or_unknown()
+    {
+        PrDetails D(string dec, string m, bool draft = false) => PullRequests.ParseDetails("r", $$"""[{"number":1,"title":"t","headRefName":"h","baseRefName":"dev","url":"u","author":{"login":"a"},"isDraft":{{(draft ? "true" : "false")}},"reviewDecision":"{{dec}}","mergeable":"{{m}}"}]""")[0];
+        Assert.True(D("APPROVED", "MERGEABLE").CanMerge);
+        Assert.False(D("APPROVED", "CONFLICTING").CanMerge);
+        Assert.False(D("APPROVED", "UNKNOWN").CanMerge);
+        Assert.False(D("REVIEW_REQUIRED", "MERGEABLE").CanMerge);
+        Assert.False(D("APPROVED", "MERGEABLE", draft: true).CanMerge);
+    }
+
+    [Fact] public void Merge_args_add_delete_branch_and_subject()
+    {
+        Assert.Equal(["pr", "merge", "843", "--squash", "--delete-branch", "--subject", "T (#843)"], PullRequests.MergeArgs(843, "squash", true, "T (#843)"));
+        Assert.Equal(["pr", "merge", "7", "--merge"], PullRequests.MergeArgs(7, "merge", false, null));
+        Assert.Equal(["pr", "merge", "7", "--merge"], PullRequests.MergeArgs(7, "bogus", false, null));
+    }
+
+    [Fact] public void Dialog_methods_respect_the_repo()
+    {
+        Assert.Equal(["merge", "squash"], PullRequests.DialogMethods(new HashSet<string> { "merge", "squash", "rebase" }));
+        Assert.Equal(["squash"], PullRequests.DialogMethods(new HashSet<string> { "squash" }));
+        Assert.Equal(["rebase"], PullRequests.DialogMethods(new HashSet<string> { "rebase" }));
+        Assert.Equal("squash", PullRequests.DefaultMethod("merge", ["squash"]));
+        Assert.Equal("merge", PullRequests.DefaultMethod("merge", ["merge", "squash"]));
+    }
 }

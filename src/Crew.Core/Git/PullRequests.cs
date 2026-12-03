@@ -5,12 +5,111 @@ namespace Crew.Core.Git;
 
 public record PullRequest(int Number, string Title, string Head, string Base, string Url, string Author, bool Draft);
 
+/// <summary>Where one reviewer stands on a pull request: their latest review, or Pending while a review is asked of them.</summary>
+public enum PrReviewState { Pending, Commented, ChangesRequested, Approved }
+
+public record PrReviewer(string Login, PrReviewState State);
+
+/// <summary>A pull request as the Pull Requests page lists it. Repo: the repo's folder on this PC.</summary>
+public record PrDetails(PullRequest Pr, string Repo, IReadOnlyList<string> Labels, IReadOnlyList<string> Assignees, IReadOnlyList<PrReviewer> Reviewers,
+    string ReviewDecision, string Mergeable, int Comments, int Additions, int Deletions, DateTimeOffset UpdatedAt, string State)
+{
+    /// <summary>Approved, not a draft, and GitHub says it merges cleanly (not CONFLICTING, not UNKNOWN yet).</summary>
+    public bool CanMerge => ReviewDecision == "APPROVED" && !Pr.Draft && Mergeable == "MERGEABLE";
+}
+
+/// <summary>
+/// What to list. State: open, closed, merged or all. Author, Label, Assignee: as gh takes them ("@me" works).
+/// Review: required, approved, changes_requested, requested-me or reviewed-me. Search: GitHub search text.
+/// </summary>
+public record PrFilter(string State = "open", string? Author = null, string? Label = null, string? Assignee = null, string? Review = null, string? Search = null);
+
 /// <summary>Open pull requests of a project's GitHub repo, and merging one, through the GitHub CLI (gh).</summary>
 public sealed class PullRequests(IGitRunner gh)
 {
     /// <summary>The repo's open pull requests, newest first.</summary>
     public async Task<IReadOnlyList<PullRequest>> OpenAsync(string repo, CancellationToken ct) =>
         Parse(await gh.RunAsync(repo, ["pr", "list", "--state", "open", "--limit", "50", "--json", "number,title,headRefName,baseRefName,url,author,isDraft"], ct));
+
+    /// <summary>The fields the Pull Requests page shows.</summary>
+    public const string DetailFields = "number,title,headRefName,baseRefName,url,author,isDraft,labels,assignees,reviewRequests,latestReviews,reviewDecision,comments,additions,deletions,updatedAt,mergeable,state";
+
+    /// <summary>gh's arguments for a filtered list (at most 100). The review filter rides in --search with the free text.</summary>
+    public static IReadOnlyList<string> ListArgs(PrFilter f)
+    {
+        var args = new List<string> { "pr", "list", "--state", string.IsNullOrWhiteSpace(f.State) ? "open" : f.State, "--limit", "100", "--json", DetailFields };
+        void Add(string flag, string? value) { if (!string.IsNullOrWhiteSpace(value)) args.AddRange([flag, value.Trim()]); }
+        Add("--author", f.Author);
+        Add("--label", f.Label);
+        Add("--assignee", f.Assignee);
+        var review = f.Review switch
+        {
+            "required" => "review:required",
+            "approved" => "review:approved",
+            "changes_requested" => "review:changes_requested",
+            "requested-me" => "review-requested:@me",
+            "reviewed-me" => "reviewed-by:@me",
+            _ => null,
+        };
+        Add("--search", string.Join(' ', new[] { f.Search?.Trim(), review }.Where(s => !string.IsNullOrEmpty(s))));
+        return args;
+    }
+
+    public async Task<IReadOnlyList<PrDetails>> ListAsync(string repo, PrFilter f, CancellationToken ct) =>
+        ParseDetails(repo, await gh.RunAsync(repo, ListArgs(f), ct));
+
+    /// <summary>
+    /// gh's list as PrDetails, tolerating missing fields. Reviewers: everyone who reviewed (latest state each), then
+    /// those asked who haven't; anyone asked again after reviewing is Pending.
+    /// </summary>
+    public static IReadOnlyList<PrDetails> ParseDetails(string repo, string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        static string Str(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+        static int Int(JsonElement e, string name) => e.TryGetProperty(name, out var v) ? v.ValueKind switch
+        {
+            JsonValueKind.Number => v.GetInt32(),
+            JsonValueKind.Array => v.GetArrayLength(),
+            _ => 0,
+        } : 0;
+        static IEnumerable<JsonElement> Items(JsonElement e, string name) =>
+            e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Array ? v.EnumerateArray().ToList() : [];
+        static string Login(JsonElement e) => Str(e, "login") is { Length: > 0 } l ? l : Str(e, "name") is { Length: > 0 } n ? n : Str(e, "slug");
+        var list = new List<PrDetails>();
+        foreach (var p in doc.RootElement.EnumerateArray())
+        {
+            var pr = new PullRequest(
+                p.TryGetProperty("number", out var num) && num.ValueKind == JsonValueKind.Number ? num.GetInt32() : 0,
+                Str(p, "title"), Str(p, "headRefName"), Str(p, "baseRefName"), Str(p, "url"),
+                p.TryGetProperty("author", out var a) && a.ValueKind == JsonValueKind.Object ? Login(a) : "",
+                p.TryGetProperty("isDraft", out var d) && d.ValueKind == JsonValueKind.True);
+            var asked = Items(p, "reviewRequests").Select(Login).Where(l => l.Length > 0).ToList();
+            var reviewers = new List<PrReviewer>();
+            foreach (var r in Items(p, "latestReviews"))
+            {
+                var login = r.TryGetProperty("author", out var ra) && ra.ValueKind == JsonValueKind.Object ? Login(ra) : "";
+                if (login.Length == 0) continue;
+                var state = asked.Contains(login, StringComparer.OrdinalIgnoreCase) ? PrReviewState.Pending : Str(r, "state") switch
+                {
+                    "APPROVED" => PrReviewState.Approved,
+                    "CHANGES_REQUESTED" => PrReviewState.ChangesRequested,
+                    "PENDING" => PrReviewState.Pending,
+                    _ => PrReviewState.Commented,
+                };
+                var at = reviewers.FindIndex(x => x.Login.Equals(login, StringComparison.OrdinalIgnoreCase));
+                if (at >= 0) reviewers[at] = new PrReviewer(login, state); else reviewers.Add(new PrReviewer(login, state));
+            }
+            foreach (var login in asked)
+                if (!reviewers.Any(x => x.Login.Equals(login, StringComparison.OrdinalIgnoreCase))) reviewers.Add(new PrReviewer(login, PrReviewState.Pending));
+            list.Add(new PrDetails(pr, repo,
+                Items(p, "labels").Select(l => Str(l, "name")).Where(n => n.Length > 0).ToList(),
+                Items(p, "assignees").Select(Login).Where(n => n.Length > 0).ToList(),
+                reviewers, Str(p, "reviewDecision"), Str(p, "mergeable"), Int(p, "comments"), Int(p, "additions"), Int(p, "deletions"),
+                DateTimeOffset.TryParse(Str(p, "updatedAt"), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var u) ? u : DateTimeOffset.MinValue,
+                Str(p, "state")));
+        }
+        return list;
+    }
 
     public static IReadOnlyList<PullRequest> Parse(string json)
     {
@@ -67,5 +166,28 @@ public sealed class PullRequests(IGitRunner gh)
 
     /// <summary>Merges the pull request on GitHub (method: merge, squash or rebase). The branch is kept.</summary>
     public Task MergeAsync(string repo, int number, string method, CancellationToken ct) =>
-        gh.RunAsync(repo, ["pr", "merge", number.ToString(), "--" + (Methods.Any(m => m.Id == method) ? method : "merge")], ct);
+        MergeAsync(repo, number, method, deleteBranch: false, subject: null, ct);
+
+    /// <summary>Merges it, deleting its branch afterwards when asked, with the given commit subject.</summary>
+    public Task MergeAsync(string repo, int number, string method, bool deleteBranch, string? subject, CancellationToken ct) =>
+        gh.RunAsync(repo, MergeArgs(number, method, deleteBranch, subject), ct);
+
+    public static IReadOnlyList<string> MergeArgs(int number, string method, bool deleteBranch, string? subject)
+    {
+        var args = new List<string> { "pr", "merge", number.ToString(), "--" + (Methods.Any(m => m.Id == method) ? method : "merge") };
+        if (deleteBranch) args.Add("--delete-branch");
+        if (!string.IsNullOrWhiteSpace(subject)) args.AddRange(["--subject", subject.Trim()]);
+        return args;
+    }
+
+    /// <summary>The merge dialog's buttons: merge and squash where allowed, in that order; rebase only when neither is.</summary>
+    public static IReadOnlyList<string> DialogMethods(IReadOnlySet<string> allowed)
+    {
+        var offered = new[] { "merge", "squash" }.Where(allowed.Contains).ToList();
+        return offered.Count > 0 ? offered : allowed.Contains("rebase") ? ["rebase"] : [];
+    }
+
+    /// <summary>The remembered method when it's offered, else the first offered.</summary>
+    public static string DefaultMethod(string remembered, IReadOnlyList<string> offered) =>
+        offered.Contains(remembered) ? remembered : offered.FirstOrDefault() ?? "merge";
 }
