@@ -106,18 +106,23 @@ internal static partial class WindowHelpers
     }
 
     /// <summary>Opens a web address in the browser.</summary>
-    /// <summary>A short message at the bottom of the window that fades out within a second.</summary>
-    public static async void Toast(FrameworkElement anyInWindow, string text)
+    /// <summary>
+    /// A short message at the bottom of the window that fades out: within a second for a few words, longer for a
+    /// sentence. An error (<paramref name="error"/>) is drawn in the theme's critical colour and stays 4 s to be read.
+    /// </summary>
+    public static async void Toast(FrameworkElement anyInWindow, string text, bool error = false)
     {
         if (anyInWindow.XamlRoot is not { } root) return;
+        var p = Crew.App.Services.Theme.Current;
         var card = new Border
         {
             Background = Brush("CardBackgroundFillColorDefaultBrush"),
-            BorderBrush = Brush("CardStrokeColorDefaultBrush"),
+            BorderBrush = error ? Hex(p.Critical, 0x80) : Brush("CardStrokeColorDefaultBrush"),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(16, 8, 16, 8),
-            Child = new TextBlock { Text = text },
+            MaxWidth = Math.Max(240, root.Size.Width - 64),
+            Child = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = error ? Hex(p.Critical) : Hex(p.Text1) },
             OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(150) },
         };
         var popup = new Microsoft.UI.Xaml.Controls.Primitives.Popup { XamlRoot = root, Child = card, IsHitTestVisible = false };
@@ -125,7 +130,7 @@ internal static partial class WindowHelpers
         popup.HorizontalOffset = (root.Size.Width - card.DesiredSize.Width) / 2;
         popup.VerticalOffset = root.Size.Height - card.DesiredSize.Height - 32;
         popup.IsOpen = true;
-        await Task.Delay(750);
+        await Task.Delay(error ? 4000 : Math.Clamp(text.Length * 35, 750, 3000));
         card.Opacity = 0;
         await Task.Delay(200);
         popup.IsOpen = false;

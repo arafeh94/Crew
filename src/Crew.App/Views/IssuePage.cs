@@ -28,7 +28,6 @@ public sealed class IssuePage
     /// <summary>Under the title: status, assignee and priority as chips (status and assignee jump to the Assign card).</summary>
     private readonly StackPanel _chips = new() { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 6, 0, 0) };
     private readonly FontIcon _typeIcon = new() { FontSize = 14, Glyph = Glyphs.Type("task") };
-    private readonly TextBlock _hint = Text("", "BodyTextBlockStyle", "SystemFillColorSuccessBrush");
     private readonly StackPanel _ai = new() { Spacing = 10 };
     private readonly StackPanel _suggested = new() { Spacing = 14 };
     private UIElement? _composer;
@@ -106,10 +105,6 @@ public sealed class IssuePage
         _openTab = openTab;
         _preview = preview;
         Root = panel ? PanelLayout() : Layout();
-        // The hint line ("✓ Comment posted…") takes no room while empty.
-        _hint.Visibility = Visibility.Collapsed;
-        _hint.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) =>
-            _hint.Visibility = string.IsNullOrEmpty(_hint.Text) ? Visibility.Collapsed : Visibility.Visible);
         if (preview is { } p)
         {
             _title.Text = p.Summary;
@@ -301,7 +296,7 @@ public sealed class IssuePage
         _title.TextWrapping = TextWrapping.Wrap;
         var plan = PlanButton();
         plan.Margin = new Thickness(0, 8, 0, 2);
-        var header = new StackPanel { Spacing = 4, Padding = new Thickness(12, 8, 24, 4), Children = { keyRow, TitleRow(), _chips, plan, _hint } };
+        var header = new StackPanel { Spacing = 4, Padding = new Thickness(12, 8, 24, 4), Children = { keyRow, TitleRow(), _chips, plan } };
         var viewer = new ScrollViewer { Content = _facts };
         var scroll = SoftScroll(viewer, 12, 8, 24, 24);
         // Same segmented tabs as the board's right column: jump to a section, follow the scroll.
@@ -376,7 +371,7 @@ public sealed class IssuePage
         back.Click += (_, _) => _back();
         var keyRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { back, KeyLabel() } };
         _title.TextWrapping = TextWrapping.Wrap;
-        var titles = new StackPanel { Spacing = 4, Children = { keyRow, TitleRow(), _chips, _hint } };
+        var titles = new StackPanel { Spacing = 4, Children = { keyRow, TitleRow(), _chips } };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Top, Children = { WidgetRow().Root, branch, claude, reanalyze, ShareButton(), open } };
         Grid.SetColumn(buttons, 1);
         header.Children.Add(titles);
@@ -437,7 +432,7 @@ public sealed class IssuePage
     /// </summary>
     private async Task OpenWithClaudeAsync(Button anchor)
     {
-        if (_ctx is null) { _hint.Text = "The issue is still loading. Try again in a moment."; return; }
+        if (_ctx is null) { WindowHelpers.Toast(_title, "The issue is still loading. Try again in a moment."); return; }
         var paths = _host.Settings.ProjectPaths.Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
         if (paths.Count == 0)
         {
@@ -554,7 +549,7 @@ public sealed class IssuePage
     /// </summary>
     private void OpenBranchPicker(FrameworkElement anchor, bool plan = false)
     {
-        if (_ctx is null) { _hint.Text = "The issue is still loading. Try again in a moment."; return; }
+        if (_ctx is null) { WindowHelpers.Toast(_title, "The issue is still loading. Try again in a moment."); return; }
         var flyout = PickerFlyout(Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight);
         var paths = _host.Settings.ProjectPaths.Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
         if (paths.Count == 0)
@@ -921,9 +916,9 @@ public sealed class IssuePage
             ClaudeTask.SystemPrompt(_key, _host.Settings.ApiEnabled ? _host.Settings.ApiPort : null), ClaudeTask.Prompt(issue, _host.Settings.IssueUrl(_key), local,
                 Branch() is { } b && string.Equals(b.Project, folder, StringComparison.OrdinalIgnoreCase) ? b : null),
             local.Count > 0 ? [Images.AttachmentsRoot] : null);
-        // Opened: a toast, not a line left under the title. A failure stays on the page to read.
-        _hint.Text = error ?? "";
-        if (error is null)
+        // Opened or not: a toast, not a line left under the title.
+        if (error is not null) Failed(error);
+        else
         {
             var agent = _host.Settings.AgentProvider;
             WindowHelpers.Toast(_title, $"{ClaudeLauncher.Label(agent)} {(ClaudeLauncher.IsCli(agent) ? "opened" : "opening")} on {_key} in {FolderName(folder)}"
@@ -940,7 +935,7 @@ public sealed class IssuePage
         var files = (issue.Attachments ?? []).Where(a => a.Size <= 20_000_000).DistinctBy(a => a.FileName).ToList();
         var local = new Dictionary<string, string>();
         if (files.Count == 0) return local;
-        _hint.Text = $"Getting {files.Count} attachment{(files.Count == 1 ? "" : "s")} for Claude…";
+WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1 ? "" : "s")} for Claude…");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var results = await Task.WhenAll(files.Select(async a =>
         {
@@ -1145,9 +1140,20 @@ public sealed class IssuePage
     /// The title with a pencil right after it. The pencil turns the title into a text box: Enter or ✓ saves the new
     /// title to Jira, Esc or ✕ puts it back.
     /// </summary>
+    /// <summary>A round icon button smaller than <see cref="WindowHelpers.IconButton(string, string)"/>, for inline edits.</summary>
+    private static Button SmallIconButton(string glyph, string name, double size, double glyphSize)
+    {
+        var b = IconButton(new FontIcon { Glyph = glyph, FontSize = glyphSize }, name);
+        b.Width = b.Height = size;
+        b.CornerRadius = new CornerRadius(size / 2);
+        return b;
+    }
+
     private UIElement TitleRow()
     {
-        var edit = IconButton("\uE70F", "Edit title");
+        // Quiet and on the title's first line: a button exactly one title line tall (Subtitle style: 28 px), so the
+        // pencil's centre is the text's centre however the title wraps, with a small glyph and a small gap.
+        var edit = SmallIconButton("\uE70F", "Edit title", 28, 13);
         var box = new TextBox
         {
             MaxLength = 255, // Jira's limit on a summary
@@ -1156,14 +1162,15 @@ public sealed class IssuePage
             FontWeight = FontWeights.SemiBold,
             Visibility = Visibility.Collapsed,
         };
-        var save = IconButton("\uE73E", "Save title");
-        var cancel = IconButton("\uE711", "Cancel");
+        var save = SmallIconButton("\uE73E", "Save title", 30, 14);
+        var cancel = SmallIconButton("\uE711", "Cancel", 30, 14);
         var editing = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Visibility = Visibility.Collapsed, Children = { save, cancel } };
         // The pencil sits right after the text: the title gets the row's width minus the pencil, and wraps in it.
-        var row = new Grid { ColumnSpacing = 4 };
+        var row = new Grid { ColumnSpacing = 2 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        edit.VerticalAlignment = editing.VerticalAlignment = VerticalAlignment.Top;
+        edit.VerticalAlignment = VerticalAlignment.Top;
+        editing.VerticalAlignment = VerticalAlignment.Center; // beside the text box, which is taller than a line
         edit.HorizontalAlignment = editing.HorizontalAlignment = HorizontalAlignment.Left;
         Grid.SetColumn(edit, 1);
         Grid.SetColumn(editing, 1);
@@ -1171,13 +1178,13 @@ public sealed class IssuePage
         row.Children.Add(box);
         row.Children.Add(edit);
         row.Children.Add(editing);
-        row.SizeChanged += (_, e) => _title.MaxWidth = box.Width = Math.Max(80, e.NewSize.Width - 44 - (editing.Visibility == Visibility.Visible ? 44 : 0));
+        row.SizeChanged += (_, e) => _title.MaxWidth = box.Width = Math.Max(80, e.NewSize.Width - 30 - (editing.Visibility == Visibility.Visible ? 36 : 0));
 
         void Editing(bool on)
         {
             _title.Visibility = edit.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
             box.Visibility = editing.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-            if (row.ActualWidth > 0) box.Width = Math.Max(80, row.ActualWidth - 92);
+            if (row.ActualWidth > 0) box.Width = Math.Max(80, row.ActualWidth - 68);
         }
         edit.Click += (_, _) =>
         {
@@ -1213,17 +1220,13 @@ public sealed class IssuePage
         return row;
     }
 
-    /// <summary>A failed change, also shown under the title (the header chips may have started it).</summary>
-    private void Failed(string message)
-    {
-        _hint.Foreground = Brush("SystemFillColorCriticalBrush");
-        _hint.Text = message;
-    }
+    /// <summary>A failed change (the header chips may have started it): an error toast.</summary>
+    private void Failed(string message) => WindowHelpers.Toast(_title, message, error: true);
 
+    /// <summary>A change that went through: a toast, then the page refreshes.</summary>
     private void Done(string message)
     {
-        _hint.Foreground = Brush("SystemFillColorSuccessBrush");
-        _hint.Text = "✓ " + message;
+        WindowHelpers.Toast(_title, message);
         if (_insight is { Unavailable: null } ins) RenderSuggested(ins); // the done suggestion shows its status
         _ = LoadAsync(analyze: false); // refresh facts and the manual pickers
     }
@@ -1261,10 +1264,10 @@ public sealed class IssuePage
         return result;
     }
 
-    /// <summary>Jira text rendered (see <see cref="RichText.Render"/>); attachment errors show in the hint line.</summary>
+    /// <summary>Jira text rendered (see <see cref="RichText.Render"/>); attachment errors show as toasts.</summary>
     private StackPanel FormattedText(string text, IReadOnlyList<Crew.Core.Jira.JiraAttachment> attachments, IReadOnlyList<Crew.Core.Jira.JiraAttachment> unnamed,
         IReadOnlyList<Crew.Core.Jira.JiraAttachment>? unnamedFiles = null) =>
-        RichText.Render(text, attachments, unnamed, message => _hint.Text = message, unnamedFiles, _key);
+        RichText.Render(text, attachments, unnamed, Failed, unnamedFiles, _key);
 
     /// <summary>History as a table: When | Who | Field | From → To.</summary>
     private static UIElement HistoryTable(IReadOnlyList<(Crew.Core.Jira.ChangeHistory h, Crew.Core.Jira.ChangeItem x)> items, DateTimeOffset now)
@@ -1505,7 +1508,7 @@ public sealed class IssuePage
                 var names = (i.Attachments ?? []).Select(a => a.FileName).ToList();
                 await _host.SaveDescriptionAsync(_key, box.Text, names, editing.Images, CancellationToken.None);
                 _editing = null;
-                _hint.Text = "✓ Description saved.";
+                WindowHelpers.Toast(_title, "Description saved");
                 await LoadAsync(analyze: false);
             }
             catch (Exception ex)
