@@ -1,0 +1,149 @@
+using Crew.Core.Widgets;
+
+namespace Crew.Core.Tests;
+
+public sealed class WidgetStoreTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "crew-widgets-" + Guid.NewGuid().ToString("N"));
+    private readonly WidgetStore _store;
+
+    public WidgetStoreTests() => _store = new WidgetStore(_root);
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_root)) Directory.Delete(_root, true);
+    }
+
+    private void Write(string id, string text, string file = "index.html") => File.WriteAllText(Path.Combine(_store.CurrentDir(id), file), text);
+    private string Read(string id) => File.ReadAllText(Path.Combine(_store.CurrentDir(id), "index.html"));
+
+    [Fact]
+    public void Create_makes_an_unsaved_widget_with_an_empty_current_folder()
+    {
+        var info = _store.Create();
+        Assert.Null(info.SavedVersion);
+        Assert.Equal(0, info.Round);
+        Assert.Matches("^[a-z0-9]{8}$", info.Id);
+        Assert.True(Directory.Exists(_store.CurrentDir(info.Id)));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(_store.CurrentDir(info.Id)));
+        Assert.Equal(info, _store.Get(info.Id));
+    }
+
+    [Fact]
+    public void Snapshot_then_undo_restores_the_previous_round()
+    {
+        var id = _store.Create().Id;
+        Write(id, "v1");
+        _store.Snapshot(id);
+        Assert.Equal(1, _store.Get(id).Round);
+        Write(id, "v2");
+        _store.Snapshot(id);
+        Assert.Equal(2, _store.Get(id).Round);
+
+        Assert.True(_store.Undo(id));
+        Assert.Equal("v1", Read(id));
+        Assert.Equal(1, _store.Get(id).Round);
+        Assert.False(_store.Undo(id));
+    }
+
+    [Fact]
+    public void Save_then_cancel_returns_to_the_saved_round()
+    {
+        var id = _store.Create().Id;
+        Write(id, "v1");
+        _store.Snapshot(id);
+        _store.Save(id);
+        Assert.Equal(1, _store.Get(id).SavedVersion);
+        Assert.Equal(["0001"], Directory.GetDirectories(Path.Combine(_store.Dir(id), "versions")).Select(Path.GetFileName));
+
+        Write(id, "v2");
+        _store.Snapshot(id);
+        _store.Cancel(id);
+        Assert.Equal("v1", Read(id));
+        Assert.Equal(1, _store.Get(id).Round);
+        Assert.False(Directory.Exists(Path.Combine(_store.Dir(id), "versions", "0002")));
+    }
+
+    [Fact]
+    public void Undo_does_not_go_below_the_saved_round()
+    {
+        var id = _store.Create().Id;
+        Write(id, "v1");
+        _store.Snapshot(id);
+        Write(id, "v2");
+        _store.Snapshot(id);
+        _store.Save(id);
+        Write(id, "v3");
+        _store.Snapshot(id);
+
+        Assert.True(_store.Undo(id));
+        Assert.Equal("v2", Read(id));
+        Assert.False(_store.Undo(id));
+    }
+
+    [Fact]
+    public void Cancel_on_a_never_saved_widget_deletes_it()
+    {
+        var id = _store.Create().Id;
+        Write(id, "v1");
+        _store.Snapshot(id);
+        _store.Cancel(id);
+        Assert.False(Directory.Exists(_store.Dir(id)));
+    }
+
+    [Fact]
+    public void Rollback_restores_the_last_good_round()
+    {
+        var id = _store.Create().Id;
+        Write(id, "v1");
+        _store.Snapshot(id);
+        Write(id, "broken");
+        Write(id, "x", "extra.js");
+
+        _store.Rollback(id);
+        Assert.Equal("v1", Read(id));
+        Assert.False(File.Exists(Path.Combine(_store.CurrentDir(id), "extra.js")));
+    }
+
+    [Fact]
+    public void Rollback_before_any_round_empties_current()
+    {
+        var id = _store.Create().Id;
+        Write(id, "broken");
+        _store.Rollback(id);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(_store.CurrentDir(id)));
+    }
+
+    [Fact]
+    public void LoadSaved_drops_unsaved_widgets_and_unsaved_rounds()
+    {
+        var a = _store.Create().Id;
+        Write(a, "a1");
+        _store.Snapshot(a);
+
+        var b = _store.Create().Id;
+        Write(b, "v1");
+        _store.Snapshot(b);
+        _store.Save(b);
+        Write(b, "v2");
+        _store.Snapshot(b);
+
+        var stray = Path.Combine(_root, "strayfol");
+        Directory.CreateDirectory(stray);
+
+        var saved = _store.LoadSaved();
+        Assert.Equal([b], saved.Select(w => w.Id));
+        Assert.Equal("v1", Read(b));
+        Assert.Equal(1, _store.Get(b).Round);
+        Assert.False(Directory.Exists(_store.Dir(a)));
+        Assert.False(Directory.Exists(stray));
+    }
+
+    [Fact]
+    public void Delete_removes_the_folder()
+    {
+        var id = _store.Create().Id;
+        _store.Delete(id);
+        Assert.False(Directory.Exists(_store.Dir(id)));
+    }
+}
