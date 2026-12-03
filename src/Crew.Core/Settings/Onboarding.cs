@@ -18,11 +18,13 @@ public static class Onboarding
     public static readonly IReadOnlySet<string> Required = new HashSet<string> { Jira, Team, Teams, Ai };
 
     /// <summary>
-    /// The steps Crew opens setup with on its own at start. A first run: every missing step, optional ones included.
-    /// After that (setup shown once, or an install set up before an update): only missing required steps.
+    /// The steps Crew opens setup with on its own at start. A new Crew version (<paramref name="version"/> isn't the
+    /// one that last opened setup): every step, like Settings → Run setup, so each update walks through what's new.
+    /// A first run: every missing step, optional ones included. After that: only missing required steps.
     /// </summary>
-    public static IReadOnlyList<string> AtStart(CrewSettings s, bool hasJiraToken, bool hasRelayKey)
+    public static IReadOnlyList<string> AtStart(CrewSettings s, bool hasJiraToken, bool hasRelayKey, string? version = null)
     {
+        if (!string.IsNullOrEmpty(version) && s.SetupAfterUpdates && s.OnboardedVersion != version) return Order;
         var missing = Missing(s, hasJiraToken, hasRelayKey);
         return s.OnboardingShown || SetUpBefore(s, hasJiraToken) ? missing.Where(Required.Contains).ToList() : missing;
     }

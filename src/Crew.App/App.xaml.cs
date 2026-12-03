@@ -57,14 +57,17 @@ public partial class App : Application
         BrowserExtension.Refresh(host.Settings.ApiPort);
         host.SettingsReloaded += () => BrowserExtension.Refresh(AppHost.Instance.Settings.ApiPort);
 
-        // What isn't set up yet, one step per page, before the home page: on a first run every step (optional ones
-        // too), after that only the required ones (Jira, team, Teams, AI), at every start until they are done.
+        // Setup, one step per page, before the home page: after each update (a new Crew version) every step; on a
+        // first run every missing step (optional ones too); after that only the required ones (Jira, team, Teams, AI),
+        // at every start until they are done.
+        var version = Version();
         var missing = Crew.Core.Settings.Onboarding.AtStart(host.Settings,
-            host.Secrets.Get(Crew.Core.Settings.SecretNames.Jira) is not null, host.Secrets.Get(Crew.Core.Settings.SecretNames.Relay) is not null);
-        if (!host.Settings.OnboardingShown)
+            host.Secrets.Get(Crew.Core.Settings.SecretNames.Jira) is not null, host.Secrets.Get(Crew.Core.Settings.SecretNames.Relay) is not null, version);
+        if (!host.Settings.OnboardingShown || (version is not null && host.Settings.OnboardedVersion != version))
         {
             var onDisk = host.SettingsStore.Load();
             onDisk.OnboardingShown = host.Settings.OnboardingShown = true;
+            if (version is not null) onDisk.OnboardedVersion = host.Settings.OnboardedVersion = version;
             host.SettingsStore.Save(onDisk);
         }
         if (missing.Count > 0)
@@ -78,6 +81,17 @@ public partial class App : Application
         // Widgets are always awake: their tabs live in the main window, so build it (hidden) even when starting to tray.
         if (_main is null && Directory.Exists(WidgetHost.Instance.Store.Root) && Directory.EnumerateDirectories(WidgetHost.Instance.Store.Root).Any())
             _main = new MainWindow();
+    }
+
+    /// <summary>The installed package's version (each build\package.ps1 install is a new one); null when run unpackaged.</summary>
+    private static string? Version()
+    {
+        try
+        {
+            var v = Windows.ApplicationModel.Package.Current.Id.Version;
+            return $"{v.Major}.{v.Minor}.{v.Build}.{v.Revision}";
+        }
+        catch (InvalidOperationException) { return null; }
     }
 
     /// <summary>Launch, toast click, or a second instance redirected to this one.</summary>

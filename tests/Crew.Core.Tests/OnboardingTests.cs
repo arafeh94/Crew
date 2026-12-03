@@ -79,6 +79,19 @@ public class OnboardingTests
     }
 
     [Fact]
+    public void At_start_a_new_version_walks_through_every_step_once()
+    {
+        var s = Ready();
+        s.OnboardingShown = true;
+        Assert.Equal(Onboarding.Order, Onboarding.AtStart(s, true, true, "1.0.337.0"));
+        s.OnboardedVersion = "1.0.337.0";
+        Assert.Empty(Onboarding.AtStart(s, true, true, "1.0.337.0"));
+        Assert.Empty(Onboarding.AtStart(s, true, true)); // run unpackaged: no version, no forced setup
+        s.SetupAfterUpdates = false;
+        Assert.Empty(Onboarding.AtStart(s, true, true, "1.0.338.0"));
+    }
+
+    [Fact]
     public void Widgets_is_the_last_step_and_asked_once()
     {
         Assert.Equal(Onboarding.Widgets, Onboarding.Order[^1]);

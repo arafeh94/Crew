@@ -158,6 +158,10 @@ public class CrewSettings
     public List<string> OnboardedSteps { get; set; } = [];
     /// <summary>Setup opened on its own once (first run): from then on only Settings → Run setup opens it.</summary>
     public bool OnboardingShown { get; set; }
+    /// <summary>The Crew version that last opened setup on its own: a new version opens it again with every step.</summary>
+    public string OnboardedVersion { get; set; } = "";
+    /// <summary>False on a PC whose owner installs new builds all the time: updates don't open setup there.</summary>
+    public bool SetupAfterUpdates { get; set; } = true;
     /// <summary>The team's presence: false = the strip under the title (maximized), true = only the top-bar chip.</summary>
     public bool TeamsStripMinimized { get; set; }
 
