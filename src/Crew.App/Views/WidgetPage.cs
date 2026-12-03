@@ -165,6 +165,28 @@ public sealed class WidgetPage
         }
     }
 
+    /// <summary>
+    /// Before its tab closes: while the agent is building, asks first, since closing throws its work away.
+    /// True when the tab may close.
+    /// </summary>
+    public async Task<bool> ConfirmCloseAsync()
+    {
+        if (_mode != Mode.Working || _root.XamlRoot is null) return true;
+        var dialog = new ContentDialog
+        {
+            XamlRoot = _root.XamlRoot,
+            RequestedTheme = Theme.ElementTheme,
+            Title = "Are you sure?",
+            Content = Saved
+                ? "The agent is still working on this widget. Closing stops waiting for it and its changes aren't shown."
+                : "The agent is still building this widget. Closing the tab throws it away.",
+            PrimaryButtonText = "Close",
+            CloseButtonText = "Keep building",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        return await dialog.ShowAsync() == ContentDialogResult.Primary;
+    }
+
     /// <summary>Stops the widget when its tab goes away without a save (or the window closes).</summary>
     public async Task CloseAsync(bool discard)
     {

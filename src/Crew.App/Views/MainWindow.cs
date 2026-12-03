@@ -107,10 +107,9 @@ public sealed partial class MainWindow : Window
             foreach (var t in _tabs.TabItems.OfType<TabViewItem>()) t.KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
         };
         _home.KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
-        _tabs.TabCloseRequested += (_, e) =>
+        _tabs.TabCloseRequested += async (_, e) =>
         {
-            CloseWidgetTab(e.Tab);
-            _tabs.TabItems.Remove(e.Tab);
+            if (await CloseWidgetTabAsync(e.Tab)) _tabs.TabItems.Remove(e.Tab);
         };
         _tabs.AddTabButtonClick += (_, _) => NewWidget();
         _tabs.SelectionChanged += (_, e) => WidgetSelectionChanged(e);

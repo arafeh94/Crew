@@ -107,11 +107,17 @@ public sealed partial class MainWindow
         _tabs.TabItems.Remove(item);
     }
 
-    /// <summary>A widget tab closed with its ✕: only never-saved widgets have one, and they are thrown away.</summary>
-    private void CloseWidgetTab(TabViewItem tab)
+    /// <summary>
+    /// A tab's ✕ (or Ctrl+F4). Widget tabs with one are never-saved widgets, thrown away on close; while the agent is
+    /// building one, it asks first. False keeps the tab open.
+    /// </summary>
+    private async Task<bool> CloseWidgetTabAsync(TabViewItem tab)
     {
-        if (!_widgetPages.Remove(tab, out var page)) return;
+        if (!_widgetPages.TryGetValue(tab, out var page)) return true;
+        if (!await page.ConfirmCloseAsync()) return false;
+        _widgetPages.Remove(tab);
         _ = page.CloseAsync(discard: !page.Saved);
+        return true;
     }
 
     private void WidgetSelectionChanged(SelectionChangedEventArgs e)
