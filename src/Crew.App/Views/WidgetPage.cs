@@ -10,7 +10,8 @@ namespace Crew.App.Views;
 /// <summary>
 /// A widget's tab. New: the builder (animation, input, hint). Each request is an agent round, with the animation
 /// over the page while it runs. Editing: the widget full page with the input, Undo, Cancel (asks first) and Save
-/// floating over it. Edit (Save while editing) and Uninstall sit on the tab itself, at its end (<see cref="Actions"/>).
+/// floating over it. The widget's own tab buttons, Refresh, Edit (Save while editing), Pin and Uninstall are one
+/// menu on the tab: its ⋯ (<see cref="Actions"/>) and its right-click (<see cref="Menu"/>).
 /// The widget runs from Crew's start.
 /// </summary>
 public sealed partial class WidgetPage
@@ -38,10 +39,8 @@ public sealed partial class WidgetPage
     private readonly Button _undo = CrewButton("", "Undo");
     private readonly Button _cancel = CrewButton("", "Cancel");
     private readonly Button _save = CrewButton("", "Save", primary: true);
-    private readonly Button _editOrSave =IconButton("", "Edit");
-    private readonly Button _uninstall = IconButton("", "Uninstall");
-    private readonly Button _refresh = IconButton("", "Refresh");
-    private readonly StackPanel _actions;
+    private readonly Button _actions = IconButton("", "More");
+    private readonly MenuFlyout _menu = new() { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
 
     private Mode _mode;
     private Mode _before;
@@ -49,8 +48,13 @@ public sealed partial class WidgetPage
     private bool _closed;
 
     public UIElement Root => _root;
-    /// <summary>The widget's own buttons (crew.tabButtons), then Refresh, Edit/Save and Uninstall, for the tab header.</summary>
+    /// <summary>The tab header's ⋯: opens <see cref="Menu"/>.</summary>
     public UIElement Actions => _actions;
+    /// <summary>The widget's own tab buttons (crew.tabButtons), then Refresh, Edit/Save, Pin/Unpin and Uninstall.</summary>
+    public MenuFlyout Menu => _menu;
+    /// <summary>Whether its tab is pinned, and how to change that (set by the main window).</summary>
+    public Func<bool>? IsPinned { get; set; }
+    public Action<bool>? SetPinned { get; set; }
     public string Id { get; }
     public string Name { get; private set; }
     public string Icon { get; private set; }
@@ -108,9 +112,8 @@ public sealed partial class WidgetPage
         _undo.Click += (_, _) => Undo();
         _cancel.Click += (_, _) => _ = ConfirmCancelAsync();
         _save.Click += (_, _) => Save();
-        _editOrSave.Click += (_, _) => { if (_mode == Mode.Editing) Save(); else Show(Mode.Editing); };
-        _uninstall.Click += (_, _) => _ = UninstallAsync();
-        _refresh.Click += (_, _) => _view.Reload();
+        _menu.Opening += (_, _) => FillMenu();
+        _actions.Flyout = _menu;
         var editPanel = new Border
         {
             Background = Theme.B(Theme.Current.Card),
@@ -132,8 +135,9 @@ public sealed partial class WidgetPage
                 },
             },
         };
-        foreach (var b in new[] { _refresh, _editOrSave, _uninstall }) { b.Width = b.Height = 22; if (b.Content is FontIcon f) f.FontSize = 10; b.VerticalAlignment = VerticalAlignment.Center; }
-        _actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { TabButtons().Root, _refresh, _editOrSave, _uninstall } };
+        _actions.Width = _actions.Height = 22;
+        if (_actions.Content is FontIcon more) more.FontSize = 10;
+        _actions.VerticalAlignment = VerticalAlignment.Center;
         _editBar.Children.Add(editPanel);
 
         _root.Children.Add(_view);
@@ -149,18 +153,30 @@ public sealed partial class WidgetPage
         }
     }
 
-    /// <summary>The widget's own buttons on its tab (place "tab"), as small as Crew's Refresh, Edit and Uninstall there.</summary>
-    private WidgetButtonRow TabButtons()
+    /// <summary>The tab's menu, built as it opens: the widget's own tab buttons (place "tab"), then Crew's actions.</summary>
+    private void FillMenu()
     {
-        var row = new WidgetButtonRow(ButtonPlaces.Tab, () => new { }, WidgetButtonRow.Icon(t =>
+        _menu.Items.Clear();
+        void Item(IconElement icon, string label, Action click)
         {
-            var b = IconButton(WidgetButtonRow.IconOf(t, 10), t.Label);
-            b.Width = b.Height = 22;
-            b.VerticalAlignment = VerticalAlignment.Center;
-            return b;
-        }), only: _view, spacing: 2);
-        row.Root.VerticalAlignment = VerticalAlignment.Center;
-        return row;
+            var item = new MenuFlyoutItem { Text = label, Icon = icon };
+            item.Click += (_, _) => click();
+            _menu.Items.Add(item);
+        }
+        if (_mode is not (Mode.Editing or Mode.Saved)) return;
+        var own = WidgetHost.Instance.Buttons(ButtonPlaces.Tab, _view).ToList();
+        foreach (var (view, button) in own) Item(WidgetButtonRow.MenuIconOf(button), button.Label, () => view.ClickButton(button, new { }));
+        if (own.Count > 0) _menu.Items.Add(new MenuFlyoutSeparator());
+        Item(new FontIcon { Glyph = "" }, "Refresh", _view.Reload);
+        if (_mode == Mode.Editing) Item(new FontIcon { Glyph = "" }, "Save", Save);
+        else Item(new FontIcon { Glyph = "" }, "Edit", () => Show(Mode.Editing));
+        if (Saved && IsPinned is { } pinned && SetPinned is { } set)
+        {
+            var on = pinned();
+            Item(new FontIcon { Glyph = on ? "" : "" }, on ? "Unpin" : "Pin", () => set(!on));
+        }
+        _menu.Items.Add(new MenuFlyoutSeparator());
+        Item(new FontIcon { Glyph = "" }, "Uninstall", () => _ = UninstallAsync());
     }
 
     /// <summary>
@@ -221,8 +237,6 @@ public sealed partial class WidgetPage
         _editBar.Visibility = mode == Mode.Editing ? Visibility.Visible : Visibility.Collapsed;
         _actions.Visibility = mode is Mode.Editing or Mode.Saved ? Visibility.Visible : Visibility.Collapsed;
         _undo.Visibility = info.Round > Math.Max(1, info.SavedVersion ?? 1) ? Visibility.Visible : Visibility.Collapsed;
-        _editOrSave.Content = new FontIcon { Glyph = mode == Mode.Editing ? "" : "", FontSize = 10 };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_editOrSave, mode == Mode.Editing ? "Save" : "Edit");
         if (mode == Mode.Editing) _editInput.Focus(FocusState.Programmatic);
         if (mode == Mode.Builder) _builderInput.Focus(FocusState.Programmatic);
     }

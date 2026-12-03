@@ -7,11 +7,16 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace Crew.App.Views;
 
-/// <summary>Widget tabs: the + button, pinned widgets after Home (loaded at start, always awake), and what they see.</summary>
+/// <summary>
+/// Widget tabs: the + button, the launcher, pinned widgets after Home, and what they see. A pinned widget's tab is only
+/// its icon, with no ✕; an unpinned (or not yet saved) one shows its icon, name, ⋯ and ✕. Every saved widget runs from Crew's start (always
+/// awake); an unpinned one has no tab until it is opened from the launcher, and closing its tab only hides it again.
+/// </summary>
 public sealed partial class MainWindow
 {
     private const string WidgetTag = "widget:";
     private readonly Dictionary<TabViewItem, WidgetPage> _widgetPages = [];
+    private readonly Dictionary<TabViewItem, UIElement> _widgetHeaders = [];
     private IReadOnlyList<Crew.Core.Jira.JiraIssue> _shownIssues = [];
     private IssuePreview? _panelPreview;
     private ContextWindow? _lastWindow;
@@ -34,6 +39,29 @@ public sealed partial class MainWindow
         host.ButtonsChanged += CardButtonsChanged;
         foreach (var info in host.Store.LoadSaved()) AddWidgetTab(new WidgetPage(info.Id, isNew: false, Pinned, Removed), select: false);
     }
+
+    /// <summary>
+    /// The launcher (title bar): a tile per saved widget, each with its pin, and New. A tile opens the widget's tab;
+    /// the pin keeps its tab in the strip or takes it out.
+    /// </summary>
+    private void OpenLauncher(FrameworkElement anchor)
+    {
+        const string New = "new:";
+        var store = WidgetHost.Instance.Store;
+        var saved = _widgetPages.Values.Where(p => p.Saved).ToList();
+        var picker = new GridPicker(columns: 4)
+        {
+            Header = "Widgets",
+            Command = true,
+            PinnedOf = id => id == New ? null : store.Get(id).Pinned,
+        };
+        picker.Set([.. saved.Select(p => (p.Id, p.Name, p.Icon)), (New, "New", "\uE710")], "");
+        picker.Changed += id => { if (id == New) NewWidget(); else OpenWidget(id); };
+        picker.PinChanged += SetPinned;
+        picker.OpenAt(anchor);
+    }
+
+    private bool IsPinned(WidgetPage page) => page.Saved && WidgetHost.Instance.Store.Get(page.Id).Pinned;
 
     private IReadOnlyList<WidgetButton> _cardButtons = [];
 
@@ -69,13 +97,43 @@ public sealed partial class MainWindow
         var (item, page) = _widgetPages.FirstOrDefault(e => e.Value.Id == id);
         if (page is null) { AddInstalledWidget(id, select); return; }
         page.Reinstalled();
-        if (select) _tabs.SelectedItem = item;
+        if (select) OpenWidget(id);
     }
 
-    public void SelectWidget(string id)
+    public void SelectWidget(string id) => OpenWidget(id);
+
+    /// <summary>Shows the widget's tab (an unpinned one comes back at the end of the strip) and selects it.</summary>
+    private void OpenWidget(string id)
     {
         var item = _widgetPages.FirstOrDefault(e => e.Value.Id == id).Key;
-        if (item is not null) _tabs.SelectedItem = item;
+        if (item is null) return;
+        if (!_tabs.TabItems.Contains(item)) _tabs.TabItems.Add(item);
+        _tabs.SelectedItem = item;
+    }
+
+    /// <summary>A launcher pin: pinned, the tab joins the pinned ones (opened if it was closed); unpinned, it moves after them.</summary>
+    private void SetPinned(string id, bool pinned)
+    {
+        WidgetHost.Instance.Store.SetPinned(id, pinned);
+        var item = _widgetPages.FirstOrDefault(e => e.Value.Id == id).Key;
+        if (item is null) return;
+        var selected = ReferenceEquals(_tabs.SelectedItem, item);
+        var open = _tabs.TabItems.Contains(item);
+        Restyle(item);
+        if (!pinned && !open) return;
+        if (open) _tabs.TabItems.Remove(item);
+        _tabs.TabItems.Insert(PinnedEnd(), item);
+        if (selected) _tabs.SelectedItem = item;
+    }
+
+    /// <summary>Pinned: just the icon, no ✕. Unpinned (or not saved yet): the icon, name, ⋯ and ✕.</summary>
+    private void Restyle(TabViewItem item)
+    {
+        var page = _widgetPages[item];
+        var pinned = IsPinned(page);
+        item.Header = pinned ? null : _widgetHeaders[item];
+        item.IsClosable = !pinned;
+        item.MinWidth = 0;
     }
 
     private void NewWidget()
@@ -86,49 +144,62 @@ public sealed partial class MainWindow
 
     private void AddWidgetTab(WidgetPage page, bool select)
     {
-        // The header: the name, then the widget's Edit and Uninstall at the tab's end.
+        // The header (unpinned only): the name, then the widget's ⋯.
         var title = TabTitle(page.Name);
-        var header = new Grid { HorizontalAlignment = HorizontalAlignment.Stretch, ColumnSpacing = 8 };
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         title.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn((FrameworkElement)page.Actions, 1);
-        header.Children.Add(title);
-        header.Children.Add(page.Actions);
+        var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { title, page.Actions } };
+        var pinned = IsPinned(page);
         var item = new TabViewItem
         {
-            Header = header,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             IconSource = new FontIconSource { Glyph = page.Icon },
             Tag = WidgetTag + page.Id,
-            IsClosable = !page.Saved,
             Content = page.Root,
+            ContextFlyout = page.Menu, // right-click: the same menu as ⋯, the only way to it on a pinned (icon-only) tab
         };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, page.Name);
         page.HeaderChanged += () =>
         {
             title.Text = page.Name;
             item.IconSource = new FontIconSource { Glyph = page.Icon };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, page.Name);
         };
+        page.IsPinned = () => IsPinned(page);
+        page.SetPinned = on => SetPinned(page.Id, on);
         _widgetPages[item] = page;
-        if (page.Saved) _tabs.TabItems.Insert(PinnedEnd(), item);
-        else _tabs.TabItems.Add(item);
+        _widgetHeaders[item] = header;
+        Restyle(item);
+        if (pinned) _tabs.TabItems.Insert(PinnedEnd(), item);
+        else if (select || !page.Saved) _tabs.TabItems.Add(item);
+        else Park(item);
         if (select) _tabs.SelectedItem = item;
+    }
+
+    /// <summary>An unpinned widget at Crew's start: no tab, but its page joins the others (hidden) so it runs.</summary>
+    private void Park(TabViewItem item)
+    {
+        if (item.Content is not UIElement page) return;
+        item.Content = null;
+        page.Visibility = Visibility.Collapsed;
+        _tabPages[item] = page;
+        _pages.Children.Add(page);
     }
 
     /// <summary>Where the next pinned widget goes: after Home and the pinned widgets before it.</summary>
     private int PinnedEnd()
     {
         var i = 1;
-        while (i < _tabs.TabItems.Count && _tabs.TabItems[i] is TabViewItem t && _widgetPages.TryGetValue(t, out var p) && !t.IsClosable && p.Saved) i++;
+        while (i < _tabs.TabItems.Count && _tabs.TabItems[i] is TabViewItem t && _widgetPages.TryGetValue(t, out var p) && IsPinned(p)) i++;
         return i;
     }
 
+    /// <summary>A widget was saved: pinned (a new one always is), its tab joins the pinned ones.</summary>
     private void Pinned(WidgetPage page)
     {
         var item = _widgetPages.First(e => ReferenceEquals(e.Value, page)).Key;
-        if (!item.IsClosable) return;
+        Restyle(item);
+        if (!IsPinned(page) || _tabs.TabItems.IndexOf(item) is var at && at >= 0 && at < PinnedEnd()) return;
         _tabs.TabItems.Remove(item);
-        item.IsClosable = false;
         _tabs.TabItems.Insert(PinnedEnd(), item);
         _tabs.SelectedItem = item;
     }
@@ -138,18 +209,22 @@ public sealed partial class MainWindow
         var item = _widgetPages.FirstOrDefault(e => ReferenceEquals(e.Value, page)).Key;
         if (item is null) return;
         _widgetPages.Remove(item);
+        _widgetHeaders.Remove(item);
         _tabs.TabItems.Remove(item);
     }
 
     /// <summary>
-    /// A tab's ✕ (or Ctrl+F4). Widget tabs with one are never-saved widgets, thrown away on close; while the agent is
-    /// building one, it asks first. False keeps the tab open.
+    /// A tab's ✕ (or Ctrl+F4). A pinned widget's tab doesn't close (unpin it first). An unpinned saved widget's tab
+    /// only hides: the widget keeps running and opens again from the launcher. A never-saved widget is thrown away on
+    /// close; while the agent is building one, it asks first. False keeps the tab open.
     /// </summary>
     private async Task<bool> CloseWidgetTabAsync(TabViewItem tab)
     {
         if (!_widgetPages.TryGetValue(tab, out var page)) return true;
+        if (page.Saved) return !IsPinned(page);
         if (!await page.ConfirmCloseAsync()) return false;
         _widgetPages.Remove(tab);
+        _widgetHeaders.Remove(tab);
         _ = page.CloseAsync(discard: !page.Saved);
         return true;
     }

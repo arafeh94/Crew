@@ -8,8 +8,9 @@ public record WidgetFolder(string Id, string Name, string Path);
 
 /// <summary>widget.json. Round: the latest round copy (versions\NNNN); SavedVersion null = never saved.</summary>
 /// <param name="Gallery">The ready-made widget (its gallery folder name) it was installed from, if any.</param>
+/// <param name="Pinned">Its tab stays in the strip from Crew's start. Unpinned, it still runs, and opens from the launcher.</param>
 public record WidgetInfo(string Id, string Name, string Icon, DateTimeOffset Created, int? SavedVersion, int Round, string? TaskId,
-    IReadOnlyList<WidgetFolder>? Folders = null, int NextFolder = 1, string? Gallery = null);
+    IReadOnlyList<WidgetFolder>? Folders = null, int NextFolder = 1, string? Gallery = null, bool Pinned = true);
 
 /// <summary>
 /// One folder per widget: current\ (what the tab shows), versions\NNNN\ (a copy after each good agent round) and
@@ -88,6 +89,8 @@ public sealed class WidgetStore(string root)
     }
 
     public void Delete(string id) => DeleteDir(Dir(id));
+
+    public void SetPinned(string id, bool pinned) => Put(Get(id) with { Pinned = pinned });
 
     /// <summary>A ready-made widget (a gallery folder) copied in as saved round 1, with no agent session yet.</summary>
     public WidgetInfo Install(string galleryDir)

@@ -1,3 +1,4 @@
+using Crew.App.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -57,6 +58,16 @@ public sealed class GridPicker : IPicker
     /// <summary>A menu of actions, not a setting: picking any tile raises <see cref="Changed"/>, the highlighted one too.</summary>
     public bool Command { get; init; }
 
+    /// <summary>
+    /// A pin in each tile's top-right corner (the widget launcher): whether a tag is pinned, or null for a tile without
+    /// one. Clicking the pin raises <see cref="PinChanged"/> and leaves the tiles open; clicking the rest of the tile
+    /// picks it as usual.
+    /// </summary>
+    public Func<string, bool?>? PinnedOf { get; init; }
+
+    /// <summary>A tile's pin was clicked: the tag and whether it is now pinned.</summary>
+    public event Action<string, bool>? PinChanged;
+
     /// <summary>The chosen tag.</summary>
     public string Selected { get; private set; } = "";
 
@@ -106,6 +117,25 @@ public sealed class GridPicker : IPicker
         _grid.Height = Math.Max(1, rows) * (TileHeight + 4);
         foreach (var c in _choices)
         {
+            var tile = new StackPanel
+            {
+                Spacing = 4,
+                VerticalAlignment = VerticalAlignment.Center,
+                Children =
+                {
+                    new FontIcon { Glyph = c.Glyph, FontSize = 16, HorizontalAlignment = HorizontalAlignment.Center },
+                    new TextBlock
+                    {
+                        Text = c.Label,
+                        FontSize = 12,
+                        TextAlignment = TextAlignment.Center,
+                        TextWrapping = TextWrapping.Wrap, // two lines before trimming, so "Under Refinement" fits
+                        MaxLines = 2,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        HorizontalAlignment = HorizontalAlignment.Stretch,
+                    },
+                },
+            };
             var item = new GridViewItem
             {
                 Tag = c.Tag,
@@ -116,29 +146,45 @@ public sealed class GridPicker : IPicker
                 Margin = new Thickness(2),
                 Padding = new Thickness(4),
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                VerticalContentAlignment = VerticalAlignment.Center,
-                Content = new StackPanel
-                {
-                    Spacing = 4,
-                    Children =
-                    {
-                        new FontIcon { Glyph = c.Glyph, FontSize = 16, HorizontalAlignment = HorizontalAlignment.Center },
-                        new TextBlock
-                        {
-                            Text = c.Label,
-                            FontSize = 12,
-                            TextAlignment = TextAlignment.Center,
-                            TextWrapping = TextWrapping.Wrap, // two lines before trimming, so "Under Refinement" fits
-                            MaxLines = 2,
-                            TextTrimming = TextTrimming.CharacterEllipsis,
-                            HorizontalAlignment = HorizontalAlignment.Stretch,
-                        },
-                    },
-                },
+                VerticalContentAlignment = VerticalAlignment.Stretch, // the tile centres itself; a pin sits in the corner
+                Content = PinnedOf?.Invoke(c.Tag) is { } pinned ? WithPin(tile, c.Tag, pinned) : tile,
             };
             item.Tapped += (_, _) => Pick(c.Tag);
             _grid.Items.Add(item);
             if (c.Tag == Selected) _grid.SelectedItem = item;
         }
+    }
+
+    /// <summary>The tile with its pin over the top-right corner: filled in the accent when pinned, an outline when not.</summary>
+    private Grid WithPin(UIElement tile, string tag, bool pinned)
+    {
+        var icon = new FontIcon { FontSize = 10 };
+        var pin = new Button
+        {
+            Content = icon,
+            Width = 20,
+            Height = 20,
+            Padding = new Thickness(0),
+            Margin = new Thickness(0, -2, -2, 0),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            Background = Theme.B(Theme.Current.Page, 0),
+            BorderThickness = new Thickness(0),
+        };
+        void Show()
+        {
+            icon.Glyph = pinned ? "" : "";
+            icon.Foreground = Theme.B(pinned ? Theme.Current.Accent : Theme.Current.Text3);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(pin, pinned ? "Unpin" : "Pin");
+        }
+        Show();
+        pin.Tapped += (_, e) => e.Handled = true; // not a pick of the tile
+        pin.Click += (_, _) =>
+        {
+            pinned = !pinned;
+            Show();
+            PinChanged?.Invoke(tag, pinned);
+        };
+        return new Grid { Children = { tile, pin } };
     }
 }

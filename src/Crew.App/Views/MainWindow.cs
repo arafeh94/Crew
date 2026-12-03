@@ -69,11 +69,11 @@ public sealed partial class MainWindow : Window
     {
         IsAddTabButtonVisible = true,
         CanReorderTabs = true,
-        TabWidthMode = TabViewWidthMode.Equal,
+        TabWidthMode = TabViewWidthMode.SizeToContent, // each tab as wide as its icon and title, no more
     };
 
     /// <summary>Tab title as an element: TabView auto-adds a hover hint for plain-string headers, which we don't want.</summary>
-    private static TextBlock TabTitle(string text) => new() { Text = text, TextTrimming = TextTrimming.CharacterEllipsis };
+    private static TextBlock TabTitle(string text) => new() { Text = text, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 220 };
 
     /// <summary>Tab pages sit on the solid page colour so the selected tab joins its page.</summary>
     private static UIElement Page(UIElement content) => new Grid
@@ -84,6 +84,7 @@ public sealed partial class MainWindow : Window
         Children = { content },
     };
     private TabViewItem _home = null!;
+    private const double HomeTabWidth = 200;
     private Grid _homeHolder = null!;
 
     /// <summary>Explorer-style tabs in the title bar: the board is the fixed first tab; issues open as tabs.</summary>
@@ -105,9 +106,14 @@ public sealed partial class MainWindow : Window
         _tabs.KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
         _tabs.TabItemsChanged += (_, _) =>
         {
-            foreach (var t in _tabs.TabItems.OfType<TabViewItem>()) t.KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
+            foreach (var t in _tabs.TabItems.OfType<TabViewItem>())
+            {
+                t.KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
+                t.MinWidth = ReferenceEquals(t, _home) ? HomeTabWidth : 0; // others tight to their content (the style's minimum is wider)
+            }
         };
         _home.KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
+        _home.MinWidth = HomeTabWidth; // the board's tab keeps a set width, a bit under the old equal tabs' 240
         _tabs.TabCloseRequested += async (_, e) =>
         {
             if (await CloseWidgetTabAsync(e.Tab)) _tabs.TabItems.Remove(e.Tab);
@@ -116,11 +122,14 @@ public sealed partial class MainWindow : Window
         _tabs.SelectionChanged += (_, e) => WidgetSelectionChanged(e);
 
         // Empty space right of the tabs drags the window; keep clear of the caption buttons. The minimum width is the
-        // three caption buttons, the Inbox bell, Settings, widget mode and one button's worth of room to drag.
+        // three caption buttons, the widget launcher, the Inbox bell, Settings, widget mode and one button's worth of
+        // room to drag.
         var drag = new Grid { Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent), MinWidth = TitleDragMin };
         drag.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         drag.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        // The Inbox bell (with its unread badge), Settings and widget mode sit in the title bar, left of minimize.
+        // The widget launcher, the Inbox bell (with its unread badge), Settings and widget mode sit in the title bar,
+        // left of minimize.
+        _launcherButton.Click += (_, _) => OpenLauncher(_launcherButton);
         _bellButton.Click += (_, _) => OpenInboxTab();
         _settingsButton.Click += (_, _) => OpenSettingsTab();
         _widgetButton.Click += (_, _) => App.EnterWidgetMode();
@@ -130,6 +139,7 @@ public sealed partial class MainWindow : Window
             WidgetButtonRow.Icon(b => CaptionButton(WidgetButtonRow.IconOf(b, 15), b.Label, _settingsButton.Height)), spacing: 0);
         _titleWidgets.Changed += () => drag.MinWidth = TitleDragMin + 46 * _titleWidgets.Root.Children.Count;
         _titleButtons.Children.Add(_titleWidgets.Root);
+        _titleButtons.Children.Add(_launcherButton);
         _titleButtons.Children.Add(new Grid { Children = { _bellButton, _inboxBadge } });
         _titleButtons.Children.Add(_settingsButton);
         _titleButtons.Children.Add(_widgetButton);
@@ -177,7 +187,8 @@ public sealed partial class MainWindow : Window
                 _tabPages[item] = page;
                 _pages.Children.Add(page);
             }
-        foreach (var gone in _tabPages.Keys.Where(k => !open.Contains(k)).ToList())
+        // A saved widget's page stays (hidden) when its tab goes: it keeps running, and its tab can come back.
+        foreach (var gone in _tabPages.Keys.Where(k => !open.Contains(k) && !_widgetPages.ContainsKey(k)).ToList())
         {
             _pages.Children.Remove(_tabPages[gone]);
             // A closed issue tab is kept, page and all, so opening the issue again within a while is instant.
@@ -240,7 +251,8 @@ public sealed partial class MainWindow : Window
         Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += Tick;
     }
 
-    private const double TitleDragMin = 322;
+    private const double TitleDragMin = 368;
+    private readonly Button _launcherButton = CaptionButton(new FontIcon { Glyph = "\uE71D", FontSize = 15 }, "Widgets");
     private readonly Button _bellButton = CaptionButton(new FontIcon { Glyph = "\uEA8F", FontSize = 15 }, "Inbox");
     private readonly Button _settingsButton = CaptionButton(new FontIcon { Glyph = "\uE713", FontSize = 15 }, "Settings");
     private readonly Button _widgetButton = CaptionButton(EnterCompactIcon, "Widget mode (keep on top)");
@@ -266,7 +278,7 @@ public sealed partial class MainWindow : Window
             row.Margin = new Thickness(0, 0, right, 0);
             if (height > 0)
             {
-                _bellButton.Height = _settingsButton.Height = _widgetButton.Height = height;
+                _launcherButton.Height = _bellButton.Height = _settingsButton.Height = _widgetButton.Height = height;
                 foreach (var w in _titleWidgets.Root.Children.OfType<Button>()) w.Height = height;
             }
             return; // layout runs again with the new size

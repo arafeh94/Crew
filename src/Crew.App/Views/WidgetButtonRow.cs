@@ -89,6 +89,17 @@ public sealed class WidgetButtonRow
         return new FontIcon { Glyph = b.Icon.Length > 0 ? b.Icon : "□", FontSize = size };
     }
 
+    /// <summary>A widget button's icon for a menu item: its path when it gave one that parses, else its glyph.</summary>
+    public static IconElement MenuIconOf(WidgetButton b)
+    {
+        if (b.Path is { } path)
+        {
+            try { return new PathIcon { Data = (Microsoft.UI.Xaml.Media.Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Microsoft.UI.Xaml.Media.Geometry), path) }; }
+            catch (Exception ex) { Log.Write($"widget button {b.Id}: path: {ex.Message}"); }
+        }
+        return new FontIcon { Glyph = b.Icon.Length > 0 ? b.Icon : "□" };
+    }
+
     /// <summary>A <c>make</c> from a plain button maker: the click goes on the button's Click.</summary>
     public static Func<WidgetButton, Action, FrameworkElement> Icon(Func<WidgetButton, Button> button) => (w, click) =>
     {

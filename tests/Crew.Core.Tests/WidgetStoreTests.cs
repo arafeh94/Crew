@@ -31,6 +31,24 @@ public sealed class WidgetStoreTests : IDisposable
     }
 
     [Fact]
+    public void Widgets_are_pinned_until_unpinned_and_older_files_read_as_pinned()
+    {
+        var id = _store.Create().Id;
+        Assert.True(_store.Get(id).Pinned);
+        _store.SetPinned(id, false);
+        Assert.False(_store.Get(id).Pinned);
+        Assert.False(new WidgetStore(_root).Get(id).Pinned);
+        _store.SetPinned(id, true);
+        Assert.True(_store.Get(id).Pinned);
+
+        var path = Path.Combine(_store.Dir(id), "widget.json");
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        json.Remove("pinned");
+        File.WriteAllText(path, json.ToJsonString());
+        Assert.True(_store.Get(id).Pinned);
+    }
+
+    [Fact]
     public void Snapshot_then_undo_restores_the_previous_round()
     {
         var id = _store.Create().Id;
