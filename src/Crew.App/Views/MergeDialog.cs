@@ -1,0 +1,223 @@
+using Crew.App.Services;
+using Crew.Core.Git;
+using Crew.Core.Settings;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media;
+using static Crew.App.Views.WindowHelpers;
+
+namespace Crew.App.Views;
+
+/// <summary>
+/// "Merge #n?": the one merge dialog, opened from the Pull Requests list's merge icon and the Diff tab's Merge button.
+/// It shows the repo, the branch and where it goes, the commit message and "Delete branch after merge", and one
+/// button per merge method the repo allows; the last method used is the primary one.
+/// </summary>
+public static class MergeDialog
+{
+    private static readonly PullRequests Prs = new(new ProcessGitRunner("gh"));
+
+    /// <summary>Each repo's allowed merge methods, asked once while Crew runs.</summary>
+    private static readonly Dictionary<string, Task<IReadOnlySet<string>>> Allowed = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The merge glyph (branches joining), used by every merge button.</summary>
+    public const string Glyph = "";
+
+    public static void Show(FrameworkElement anchor, PrDetails pr, Action<PrDetails> merged)
+    {
+        var p = Theme.Current;
+        var n = pr.Pr.Number;
+        var repoName = System.IO.Path.GetFileName(pr.Repo.TrimEnd('\\', '/'));
+
+        var message = new TextBox
+        {
+            Text = $"{pr.Pr.Title} (#{n})",
+            Header = "Commit message",
+            MinHeight = 0,
+            Height = double.NaN,
+        };
+        var delete = new CheckBox { Content = "Delete branch after merge", IsChecked = true };
+        var cancel = CrewButton("", "Cancel", text: true);
+        var methods = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
+        var buttons = new Grid
+        {
+            ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) } },
+            Children = { cancel, methods },
+        };
+        Grid.SetColumn(methods, 1);
+        methods.Children.Add(Bone(150, 32, 6)); // until the repo's methods are known
+
+        var content = new StackPanel
+        {
+            Spacing = 12,
+            Width = 420,
+            Children =
+            {
+                new TextBlock { Text = $"Merge #{n}?", FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1) },
+                Where(pr, repoName),
+                message,
+                delete,
+                buttons,
+            },
+        };
+        var flyout = new Flyout
+        {
+            Content = content,
+            Placement = FlyoutPlacementMode.BottomEdgeAlignedRight,
+            FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
+            {
+                BasedOn = FlyoutBase(),
+                Setters = { new Setter(FrameworkElement.MaxWidthProperty, 480), new Setter(Control.PaddingProperty, new Thickness(18, 16, 18, 16)) },
+            },
+        };
+        cancel.Click += (_, _) => flyout.Hide();
+        var busy = false;
+        flyout.Closing += (_, e) => { if (busy) e.Cancel = true; }; // stays while gh merges
+
+        async Task Merge(string method, Button clicked)
+        {
+            busy = true;
+            foreach (var b in methods.Children.OfType<Button>().Append(cancel)) b.IsEnabled = false;
+            message.IsEnabled = delete.IsEnabled = false;
+            var subject = message.Text;
+            var deleteBranch = delete.IsChecked == true;
+            try
+            {
+                await Task.Run(() => Prs.MergeAsync(pr.Repo, n, method, deleteBranch, subject, CancellationToken.None));
+            }
+            catch (Exception ex)
+            {
+                Log.Write($"merge {repoName}#{n}: {ex.Message}");
+                busy = false;
+                foreach (var b in methods.Children.OfType<Button>().Append(cancel)) b.IsEnabled = true;
+                message.IsEnabled = delete.IsEnabled = true;
+                Toast(anchor, $"Couldn't merge #{n}: {FirstLine(ex.Message)}", error: true);
+                clicked.Focus(FocusState.Programmatic);
+                return;
+            }
+            Remember(s => s.MergeMethod = method);
+            busy = false;
+            flyout.Hide();
+            Toast(anchor, method switch
+            {
+                "squash" => $"#{n} squashed and merged into {pr.Pr.Base}",
+                "rebase" => $"#{n} rebased and merged into {pr.Pr.Base}",
+                _ => $"#{n} merged into {pr.Pr.Base}",
+            });
+            try { await Task.Run(() => AppHost.Instance.Git.FetchNowAsync(pr.Repo, CancellationToken.None)); }
+            catch (Exception ex) { Log.Write($"merge {repoName}#{n}: fetch after merge: {ex.Message}"); }
+            merged(pr);
+        }
+
+        flyout.Opened += async (_, _) =>
+        {
+            IReadOnlySet<string> allowed;
+            try { allowed = await AllowedOf(pr.Repo); }
+            catch (Exception ex)
+            {
+                Log.Write($"merge {repoName}#{n}: allowed methods: {ex.Message}");
+                allowed = new HashSet<string> { "merge", "squash", "rebase" }; // gh will refuse a method the repo forbids
+            }
+            var offered = PullRequests.DialogMethods(allowed);
+            var primary = PullRequests.DefaultMethod(AppHost.Instance.Settings.MergeMethod, offered);
+            methods.Children.Clear();
+            Button? first = null;
+            foreach (var id in offered)
+            {
+                var label = PullRequests.Methods.First(m => m.Id == id).Label;
+                var b = CrewButton(id == primary ? Glyph : "", label, primary: id == primary);
+                b.Click += async (_, _) => await Merge(id, b);
+                methods.Children.Add(b);
+                if (id == primary) first = b;
+            }
+            first?.Focus(FocusState.Programmatic);
+        };
+        flyout.ShowAt(anchor);
+    }
+
+    /// <summary>repo chip · ⎇ head (trimmed) · → target pill.</summary>
+    private static StackPanel Where(PrDetails pr, string repoName)
+    {
+        var p = Theme.Current;
+        var head = new TextBlock
+        {
+            Text = "⎇ " + pr.Pr.Head,
+            FontFamily = new FontFamily("Cascadia Mono, Consolas"),
+            FontSize = 12,
+            Foreground = Theme.B(p.Text2),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxWidth = 190,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        return new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Children = { RepoChip(repoName), head, BranchPill(pr.Pr.Base) },
+        };
+    }
+
+    /// <summary>The repo's name on its project colour's tint.</summary>
+    public static Border RepoChip(string repoName)
+    {
+        var hex = Theme.Project(repoName);
+        return Pill(repoName, Theme.Soft(hex), Theme.B(Theme.ProjectText(hex)), caps: false);
+    }
+
+    /// <summary>"→ dev": red with ⚠ for main/master, amber for staging/uat, neutral otherwise.</summary>
+    public static Border BranchPill(string baseBranch, string? text = null)
+    {
+        var p = Theme.Current;
+        var s = AppHost.Instance.Settings;
+        var kind = PullRequestBoard.Kind(baseBranch, s.CriticalBranches, s.WarningBranches);
+        var label = text ?? "→ " + baseBranch + (kind == BranchKind.Critical ? " ⚠" : "");
+        var pill = kind switch
+        {
+            BranchKind.Critical => Pill(label, Theme.Soft(p.Critical), Theme.B(Theme.TextOn(p.Critical)), caps: false),
+            BranchKind.Warning => Pill(label, Theme.Soft(p.Warning), Theme.B(Theme.TextOn(p.Warning)), caps: false),
+            _ => Pill(label, Theme.B(p.Card2), Theme.B(p.Text2), caps: false),
+        };
+        ((TextBlock)pill.Child).FontFamily = new FontFamily("Cascadia Mono, Consolas");
+        return pill;
+    }
+
+    /// <summary>Crew's pill: soft tint, corner 4, 11 px SemiBold.</summary>
+    public static Border Pill(string text, Brush back, Brush fore, bool caps = true) => new()
+    {
+        Background = back,
+        CornerRadius = new CornerRadius(4),
+        Padding = new Thickness(7, 1, 7, 2),
+        VerticalAlignment = VerticalAlignment.Center,
+        HorizontalAlignment = HorizontalAlignment.Left,
+        Child = new TextBlock
+        {
+            Text = caps ? text.ToUpperInvariant() : text,
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            CharacterSpacing = 40,
+            Foreground = fore,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        },
+    };
+
+    private static Task<IReadOnlySet<string>> AllowedOf(string repo)
+    {
+        if (!Allowed.TryGetValue(repo, out var t) || t.IsFaulted)
+            Allowed[repo] = t = Task.Run(() => Prs.AllowedAsync(repo, CancellationToken.None));
+        return t;
+    }
+
+    private static string FirstLine(string s) => s.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? s;
+
+    /// <summary>Changes a setting in memory and on disk (the Pull Requests page's choices, the merge method).</summary>
+    internal static void Remember(Action<CrewSettings> change)
+    {
+        var host = AppHost.Instance;
+        change(host.Settings);
+        var onDisk = host.SettingsStore.Load();
+        change(onDisk);
+        host.SettingsStore.Save(onDisk);
+    }
+}
