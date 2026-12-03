@@ -228,6 +228,123 @@
   .fname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .fsize { font-size: 11px; color: var(--t3); }
 
+  .hint-tip { position: fixed; z-index: 60; max-width: min(420px, 90vw); padding: 6px 10px; border-radius: 8px; background: #242626; color: #E9EDEF;
+    font-size: 13px; line-height: 1.4; box-shadow: 0 4px 14px rgba(0,0,0,.45); pointer-events: none; animation: hint-in 120ms ease-out 250ms backwards; }
+  @keyframes hint-in { from { opacity: 0; } }
+
+  /* ---------- planning mode ---------- */
+  .main { position: relative; }
+  .box .planbtn { color: #E9EDEF; }
+  .box .planbtn:hover { background: rgba(255,255,255,0.08); }
+  .box .planbtn.open { background: #3A3C3C; color: #21C063; }
+  .box .planbtn svg { width: 22px; height: 22px; }
+  .planner { --mono: "JetBrains Mono", "Cascadia Mono", Consolas, monospace; position: absolute; inset: 0; z-index: 20; display: grid; grid-template-rows: 60px minmax(0, 1fr) 72px;
+    background: #161717; color: #E9EDEF; animation: pl-in 160ms ease-out; }
+  .planner.leaving { animation: pl-out 160ms ease-in forwards; pointer-events: none; }
+  @keyframes pl-in { from { opacity: 0; transform: translateY(8px); } }
+  @keyframes pl-out { to { opacity: 0; transform: translateY(8px); } }
+  .pl-head { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 0 10px 0 20px; background: #1D1F1F; border-bottom: 1px solid #2A2B2B; }
+  .pl-title { display: flex; align-items: baseline; min-width: 0; font-size: 16px; font-weight: 600; white-space: nowrap; }
+  .pl-title-in { field-sizing: content; min-width: 13ch; max-width: 40vw; padding: 0; border: 0; outline: 0; background: transparent; color: inherit; font: inherit; text-overflow: ellipsis; }
+  .pl-title-in::placeholder, .pl-st::placeholder { color: #6B7573; }
+  .pl-lead { margin-right: .3em; }
+  .pl-key { font-size: 13px; font-weight: 600; color: #53BDEB; white-space: nowrap; }
+  .pl-f2 .pl-key { font-weight: 400; font-size: inherit; }
+  .pl-sp { flex: 1; }
+  .pl-hint { font-size: 12.5px; color: #A2A2A2; white-space: nowrap; }
+  @media (max-width: 760px) { .pl-hint { display: none; } }
+  .pl-x { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border-radius: 50%; color: #A2A2A2; }
+  .pl-x:hover { background: rgba(255,255,255,0.08); color: #E9EDEF; }
+  .pl-x svg { width: 22px; height: 22px; }
+  .pl-body { overflow: auto; padding: 18px; }
+  .pl-col { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+  .pl-step { background: #1D1F1F; border: 1px solid #2A2B2B; border-radius: 12px; }
+  .pl-step:focus-within { border-color: #21C063; }
+  .pl-step.dragging { opacity: .45; }
+  .pl-shead { height: 38px; display: flex; align-items: center; gap: 10px; padding: 0 14px 0 6px; border-bottom: 1px solid #262828; min-width: 0; }
+  .pl-grip { width: 16px; height: 24px; flex: none; display: grid; place-items: center; color: #5A6260; cursor: grab; }
+  .pl-grip svg { width: 16px; height: 16px; }
+  .pl-num { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border-radius: 50%; background: #103529; color: #21C063; font-size: 12px; font-weight: 600; }
+  .pl-st { field-sizing: content; min-width: 10ch; max-width: 55%; flex: 0 1 auto; padding: 0; border: 0; outline: 0; background: transparent; color: #E9EDEF; font-family: inherit; font-size: 14px; font-weight: 600; text-overflow: ellipsis; }
+  .pl-lang { flex: none; padding: 2px 8px; border-radius: 6px; background: #262929; color: #A2A2A2; font: 11.5px/1.5 var(--mono, "JetBrains Mono", "Cascadia Mono", Consolas, monospace); }
+  button.pl-lang:hover { color: #E9EDEF; }
+  .pl-owner { flex: none; font-size: 12px; font-weight: 600; color: #FA99A4; white-space: nowrap; }
+  .pl-owner.none { color: #6B7573; font-weight: 500; }
+  button.pl-owner:hover { text-decoration: underline; }
+  .pl-ed { position: relative; }
+  .pl-hl, .pl-code { margin: 0; padding: 12px 20px; border: 0; font: 13px/1.65 var(--mono); tab-size: 4; white-space: pre-wrap; overflow-wrap: anywhere; letter-spacing: 0; }
+  .pl-hl { min-height: calc(13px * 1.65 + 24px); color: #E9EDEF; pointer-events: none; }
+  .pl-code { position: absolute; inset: 0; width: 100%; height: 100%; resize: none; overflow: hidden; outline: 0; background: transparent; color: transparent; caret-color: #E9EDEF; }
+  .pl-code::placeholder { color: #5A6260; }
+  .pl-code::selection { background: rgba(83,189,235,.3); color: transparent; }
+  .pl-add { height: 44px; display: flex; align-items: center; justify-content: center; gap: 8px; border: 1px dashed #3A3C3C; border-radius: 12px; color: #A2A2A2; font-size: 14.5px; }
+  .pl-add:hover { background: rgba(255,255,255,0.04); color: #E9EDEF; }
+  .pl-plus { display: grid; } .pl-plus svg { width: 18px; height: 18px; }
+  .pl-foot { display: flex; align-items: center; gap: 16px; padding: 0 20px; background: #1D1F1F; border-top: 1px solid #2A2B2B; min-width: 0; }
+  .pl-fl { min-width: 0; }
+  .pl-f1 { font-size: 13px; color: #A2A2A2; }
+  .pl-f2 { margin-top: 2px; font-size: 12.5px; color: #6B7573; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pl-count { font-size: 13px; color: #A2A2A2; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .pl-count.over { color: #F15C6D; }
+  .pl-submit { height: 44px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 22px; border-radius: 9999px; background: #21C063; color: #0A0A0A; font-size: 15px; font-weight: 600; }
+  .pl-submit:hover:not(:disabled) { filter: brightness(1.08); }
+  .pl-submit:disabled { opacity: .45; cursor: default; }
+  .pl-arrow { display: grid; } .pl-arrow svg { width: 18px; height: 18px; stroke-width: 2.2; }
+  .pl-spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid rgba(10,10,10,.3); border-top-color: #0A0A0A; animation: pl-spin .8s linear infinite; }
+  @keyframes pl-spin { to { transform: rotate(360deg); } }
+  .pl-menu .pitem { font-family: var(--mono, "JetBrains Mono", "Cascadia Mono", Consolas, monospace); font-size: 13px; }
+  .pl-menu .pitem.sep { font-family: inherit; font-size: var(--msg-text); }
+  .pl-people { width: 280px; max-width: 280px; padding: 8px 0 6px; }
+  .pl-q { margin: 0 10px 6px; height: 34px; padding: 0 12px; border: 0; border-radius: 8px; outline: 0; background: #242626; color: #E9EDEF; font: inherit; font-size: 14px; }
+  .pl-plist { max-height: 280px; overflow: auto; display: flex; flex-direction: column; }
+  .pl-people .pitem.active { background: #2E2F2F; }
+  .pl-pname { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+  .pl-on { color: #21C063; }
+  .pl-none { padding: 10px 16px; color: #A2A2A2; font-size: 13.5px; }
+  /* highlighting, shared by the editor and the plan bubble */
+  .hl-kw { color: #C4A1FF; font-weight: 600; }
+  .hl-fn { color: #53BDEB; }
+  .hl-var { color: #FFB938; }
+  .hl-cls { color: #5CD6C0; }
+  .hl-str { color: #21C063; }
+  .hl-num { color: #FF8A65; }
+  .hl-com { color: #7D8B87; font-style: italic; }
+  .hl-men { color: #FA99A4; font-weight: 600; }
+  .hl-task { color: #53BDEB; text-decoration: underline; }
+  .hl-punc { color: #8A9A95; }
+  /* the plan bubble */
+  .bubble.planb { width: min(540px, 100%); }
+  .plan { display: flex; flex-direction: column; gap: 2px; padding-bottom: 2px; }
+  .plan-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+  .plan-chip { padding: 2px 8px; border-radius: 6px; background: #0F3A2A; color: #21C063; font-size: 12px; font-weight: 600; letter-spacing: .04em; }
+  .plan-title { font-size: 14px; font-weight: 600; color: #E9EDEF; }
+  .plan-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px 6px; margin: 0 -6px; box-sizing: content-box; border-radius: 6px; text-align: left; color: #E9EDEF; }
+  .plan-row:hover { background: rgba(255,255,255,0.05); }
+  .plan-row .pl-num { width: 20px; height: 20px; font-size: 11px; }
+  .plan-st { font-size: var(--msg-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .plan-code { margin: 2px 0 6px; padding: 8px 10px; border-radius: 6px; background: #0E2F23; font: 12px/1.6 "JetBrains Mono", "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; color: #E9EDEF; }
+  .msg:not(.mine) .plan-code { background: rgba(0,0,0,.28); }
+  .plan-note { margin: 0 0 6px; font-size: 13px; font-style: italic; color: var(--meta, var(--t3)); }
+  .plan-text { font-size: var(--msg-text); color: #E9EDEF; white-space: pre-wrap; }
+  .plan-all { align-self: flex-start; margin-top: 2px; font-size: 13px; color: #53BDEB; }
+  .plan-all:hover { text-decoration: underline; }
+  .pl-head { position: relative; }
+  .pl-mode { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; padding: 3px; border-radius: 9999px; background: #242626; }
+  .pl-mopt { height: 28px; padding: 0 14px; border-radius: 9999px; font-size: 13px; font-weight: 600; color: #A2A2A2; }
+  .pl-mopt:hover { color: #E9EDEF; }
+  .pl-mopt[aria-checked=true] { background: #3A3C3C; color: #E9EDEF; }
+  @media (max-width: 900px) { .pl-mode { position: static; transform: none; flex: none; } }
+  .planner.viewing .pl-step:focus-within { border-color: #2A2B2B; }
+  .planner.viewing .pl-shead { padding-left: 14px; }
+  .planner.viewing .pl-owner.none { display: none; }
+  .planner.viewing .pl-st { cursor: default; }
+  .pl-hl.read { pointer-events: auto; user-select: text; }
+  .pl-note { padding: 0 20px 12px; margin-top: -4px; font-size: 13px; font-style: italic; color: #A2A2A2; }
+  @media (prefers-reduced-motion: reduce) {
+    @keyframes pl-in { from { opacity: 0; } }
+    @keyframes pl-out { to { opacity: 0; } }
+  }
+
   /* Attach menu: above the paperclip, dark, each kind in its own colour. */
   .box .attach.open { background: #3A3C3C; }
   @keyframes am-pop { from { opacity: 0; transform: scale(.95); } }
@@ -469,6 +586,7 @@
 <div id="app"></div>
 <input id="filepick" type="file" multiple hidden>
 <script src="delayed-loading.js"></script>
+<script src="plan.js"></script>
 <script>
 (() => {
   const crew = window.crew;
@@ -501,6 +619,28 @@
     for (const k of kids.flat()) if (k != null && k !== false) n.append(k.nodeType ? k : String(k));
     return n;
   };
+  // Hover hints: [data-hint] always shows its text; [data-hint-cut] shows its own text only when it's cut off.
+  // Styled like the app (the browser's tooltip has a hard white border that can't be changed).
+  let hintTip = null, hintFor = null;
+  const hideHint = () => { hintTip?.remove(); hintTip = null; hintFor = null; };
+  document.addEventListener("pointerover", e => {
+    const t = e.target.closest?.("[data-hint], [data-hint-cut]");
+    if (t === hintFor) return;
+    hideHint();
+    if (!t) return;
+    const text = t.dataset.hint || (t.scrollWidth > t.clientWidth ? t.textContent : "");
+    if (!text) return;
+    hintFor = t;
+    hintTip = el("div", { class: "hint-tip", role: "tooltip" }, text);
+    document.body.append(hintTip);
+    const r = t.getBoundingClientRect(), w = hintTip.offsetWidth, h = hintTip.offsetHeight;
+    const below = r.bottom + 6 + h <= innerHeight - 8;
+    hintTip.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left)) + "px";
+    hintTip.style.top = (below ? r.bottom + 6 : r.top - h - 6) + "px";
+  });
+  document.addEventListener("pointerdown", hideHint, true);
+  document.addEventListener("scroll", hideHint, true);
+  addEventListener("blur", hideHint);
   const icon = g => el("span", { class: "i", "aria-hidden": "true" }, g);
   const handle = name => (name || "").normalize("NFD").replace(/\p{M}/gu, "").replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
   const initials = name => (name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map(p => p[0].toUpperCase()).join("");
@@ -560,6 +700,8 @@
     S.seen[key] = at;
     crew.storage.set("seen", S.seen).catch(() => {});
   }
+  // What a message says in one line: a plan by its title, anything else by its text.
+  const msgText = c => c.plan ? "Plan: " + (c.plan.title || "Untitled plan") : htmlText(c.html);
   const htmlText = html => {
     const d = new DOMParser().parseFromString(html || "", "text/html");
     d.querySelectorAll("a").forEach(a => { const n = a.textContent || ""; if (AUDIO_RE.test(n)) a.replaceWith("🎤 Voice note"); });
@@ -685,18 +827,19 @@
     const key = S.issue?.key;
     if (!key) return;
     try {
-      const b = await jira("GET", `/rest/api/2/issue/${encodeURIComponent(key)}/comment?orderBy=created&maxResults=200&expand=renderedBody`);
+      const b = await jira("GET", `/rest/api/3/issue/${encodeURIComponent(key)}/comment?orderBy=created&maxResults=200&expand=renderedBody`);
       if (S.issue?.key !== key) return;
       const list = (b.comments || []).map(c => ({
         id: c.id, author: c.author?.displayName || "Someone", accountId: c.author?.accountId,
         created: c.created, updated: c.updated, edited: c.updated && c.updated !== c.created, html: c.renderedBody || "",
+        plan: c.body && typeof c.body === "object" ? Plan.parse(c.body) : null,
       }));
-      const changed = !S.comments || S.comments.length !== list.length || S.comments.some((c, n) => c.id !== list[n].id || c.html !== list[n].html);
+      const changed = !S.comments || S.comments.length !== list.length || S.comments.some((c, n) => c.id !== list[n].id || c.html !== list[n].html || c.updated !== list[n].updated);
       S.comments = list; S.threadError = ""; S.loadedAt = Date.now();
       const sent = S.outbox.filter(o => o.key === key && o.state === "sent").length;
       if (sent) S.outbox = S.outbox.filter(o => !(o.key === key && o.state === "sent"));
       const row = [...(S.issues || []), ...(S.results || [])].filter(i => i.key === key);
-      for (const i of row) i.talk = list.map(c => ({ at: c.created, who: c.accountId, name: c.author, text: htmlText(c.html) }));
+      for (const i of row) i.talk = list.map(c => ({ at: c.created, who: c.accountId, name: c.author, text: msgText(c) }));
       const was = JSON.stringify(S.seen[key]);
       markSeen(key, list.length ? list[list.length - 1].created : "");
       if (row.length && (changed || JSON.stringify(S.seen[key]) !== was)) renderList();
@@ -859,7 +1002,8 @@
       taskAv(i),
       // Like a WhatsApp chat row: title and time, then the key (coloured by status) with the last message, and
       // a badge for messages you haven't seen.
-      el("span", { class: "line" }, el("span", { class: "sum", html: mdInline(i.summary || i.key) }), el("span", { class: "time" }, when(lastAt(i) || i.updated))),
+      // A cut-off title shows in full on hover.
+      el("span", { class: "line" }, el("span", { class: "sum", "data-hint-cut": "", html: mdInline(i.summary || i.key) }), el("span", { class: "time" }, when(lastAt(i) || i.updated))),
       el("span", { class: "sub" },
         el("span", { class: "prev" }, el("span", { class: "key tone-" + statusTone(i), title: statusLabel(i) }, i.key), preview(i) ? " · " + preview(i) : ""),
         unread(i) ? el("span", { class: "badge", "aria-label": unread(i) + " unread" }, String(unread(i))) : null));
@@ -974,6 +1118,7 @@
     const thread = el("div", { class: "thread", id: "thread" });
     main.append(chatHead(), thread, composer());
     renderThread(true);
+    if (planner?.key === S.issue.key) drawPlanner(false);
   }
 
   // Only the header changes when an issue's details arrive: the thread and the message box (and its focus) stay.
@@ -1242,6 +1387,11 @@
     trash: sv('<path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>'),
     plus: sv('<path d="M12 5v14M5 12h14"/>'),
     x: sv('<path d="M18 6 6 18M6 6l12 12"/>'),
+    code: sv('<path d="M8 3.5c-2 0-3 1-3 3v2.5c0 1.5-.8 2.5-2 3 1.2.5 2 1.5 2 3v2.5c0 2 1 3 3 3"/><path d="M16 3.5c2 0 3 1 3 3v2.5c0 1.5.8 2.5 2 3-1.2.5-2 1.5-2 3v2.5c0 2-1 3-3 3"/>'),
+    grip: sv('<circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/>', true),
+    check: sv('<path d="M20 6 9 17l-5-5"/>'),
+    arrow: sv('<path d="M5 12h14M13 6l6 6-6 6"/>'),
+    expand: sv('<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>'),
   };
   const QUICK = ["\u{1F44D}", "\u2764\uFE0F", "\u{1F602}", "\u{1F62E}", "\u{1F622}", "\u{1F64F}"];
   const EMOJI = {
@@ -1266,12 +1416,12 @@
   const permalink = c => `${(S.ctx?.user?.siteUrl || "").replace(/\/$/, "")}/browse/${S.issue.key}?focusedCommentId=${c.id}`;
   // Navigating the widget away hands the address to Crew, which opens it in the browser.
   const openExternal = url => { const a = el("a", { href: url }); document.body.append(a); a.click(); a.remove(); };
-  function toast(text) {
+  function toast(text, ms = 1400) {
     document.querySelector(".toast")?.remove();
     const t = el("div", { class: "toast", role: "status" }, text);
     document.body.append(t);
-    setTimeout(() => t.classList.add("leaving"), 1400);
-    setTimeout(() => t.remove(), 1700);
+    setTimeout(() => t.classList.add("leaving"), ms);
+    setTimeout(() => t.remove(), ms + 300);
   }
   async function copyText(text) {
     try { await navigator.clipboard.writeText(text); }
@@ -1297,7 +1447,7 @@
       const p = pins[pinAt % pins.length];
       strip.append(el("button", { class: "pinbar", "aria-label": "Go to pinned message", onclick: () => { scrollToMsg(p.id); pinAt++; if (pins.length > 1) renderThread(); } },
         el("span", { class: "pico", html: ICONS.pin }),
-        el("span", { class: "ptext" }, el("strong", {}, p.author.split(" ")[0] + ": "), htmlText(p.html) || "Attachment"),
+        el("span", { class: "ptext" }, el("strong", {}, p.author.split(" ")[0] + ": "), msgText(p) || "Attachment"),
         pins.length > 1 ? el("span", { class: "pn" }, `${pinAt % pins.length + 1} of ${pins.length}`) : null));
     }
     if (stars) strip.append(el("button", { class: "starf" + (S.starOnly ? " sel" : ""), "aria-pressed": String(S.starOnly), onclick: () => { S.starOnly = !S.starOnly; renderThread(true); } },
@@ -1341,9 +1491,9 @@
   // A small centred dialog (message info, delete confirmation), on the description dialog's styles.
   // The one modal every dialog uses (message info, delete, camera): fits its content, title and close on top,
   // buttons on the modal itself. Esc or a click on the backdrop closes it.
-  function centerDialog(title, content, buttons, focus) {
+  function centerDialog(title, content, buttons, focus, onClose) {
     const prev = document.activeElement;
-    const close = () => { back.remove(); document.removeEventListener("keydown", onKey, true); prev?.focus?.(); };
+    const close = () => { back.remove(); document.removeEventListener("keydown", onKey, true); prev?.focus?.(); onClose?.(); };
     const back = el("div", { class: "modal-back", onclick: e => { if (e.target === back) close(); } },
       el("div", { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": title },
         el("div", { class: "modal-head" }, el("h2", { class: "modal-title" }, title), el("button", { class: "modal-x", "aria-label": "Close", onclick: close, html: ICONS.x })),
@@ -1405,13 +1555,14 @@
     // Action menu, beside the bubble.
     const items = [
       ["info", "Message info", () => messageInfo(c)],
-      ["reply", "Reply", () => { S.editing = null; S.reply = { id: c.id, author: c.author, text: htmlText(c.html).slice(0, 300) || "Attachment" }; drawCbar(); focusComposer(); }],
+      ["reply", "Reply", () => { S.editing = null; S.reply = { id: c.id, author: c.author, text: msgText(c).slice(0, 300) || "Attachment" }; drawCbar(); focusComposer(); }],
       ["copy", "Copy", () => copyText(htmlText(c.html))],
       ["smile", "React", () => openMsgMenu(c, bubble, { reactOnly: true })],
       ...(S.ctx?.user?.siteUrl ? [["open", "Open in Jira", () => openExternal(permalink(c))]] : []),
       ["pin", isMarked("pinned", c.id) ? "Unpin" : "Pin", () => toggleMark("pinned", c)],
       ["star", isMarked("starred", c.id) ? "Unstar" : "Star", () => toggleMark("starred", c)],
-      ...(mine ? [["edit", "Edit", () => startEdit(c)], ["trash", "Delete", () => confirmDelete(c)]] : []),
+      ...(!mine && c.plan ? [["code", "View plan", () => openPlanner(c, true)]] : []),
+      ...(mine ? [c.plan ? ["code", "Edit plan", () => openPlanner(c)] : ["edit", "Edit", () => startEdit(c)], ["trash", "Delete", () => confirmDelete(c)]] : []),
     ];
     const menu = opts.reactOnly ? null : popoverMenu("Message options", items.map(([ic, label, fn]) => ({ icon: ICONS[ic], label, onclick: done(fn), sep: ic === "trash" })), () => closeMsgMenu());
     const buttons = menu ? menu.buttons : [];
@@ -1531,9 +1682,9 @@
       const first = (c.accountId || c.author) !== lastAuthor;
       lastAuthor = c.accountId || c.author;
       const reaction = S.marks.reactions[c.id];
-      const bubble = el("div", { class: "bubble", oncontextmenu: e => { if (e.target.closest("a, img, video, .vnote")) return; e.preventDefault(); openMsgMenu(c, bubble); } },
+      const bubble = el("div", { class: "bubble" + (c.plan ? " planb" : ""), oncontextmenu: e => { if (e.target.closest("a, img, video, .vnote, .plan-code")) return; e.preventDefault(); openMsgMenu(c, bubble); } },
         !mine && first ? el("div", { class: "author", style: "--h:" + hue(c.author) }, c.author) : null,
-        body(c.html, c.author),
+        c.plan ? planView(c) : body(c.html, c.author),
         el("span", { class: "time msg-time" }, isMarked("starred", c.id) ? el("span", { class: "mstar", "aria-label": "Starred", html: ICONS.star }) : null, (c.edited ? "edited " : "") + clock(c.created)),
         el("button", { class: "mchev", "aria-label": "Message options", "aria-haspopup": "menu", onclick: e => { e.stopPropagation(); openMsgMenu(c, bubble); }, html: ICONS.chevron }),
         reaction ? el("button", { class: "rchip", "aria-label": "Your reaction " + reaction + ", remove", onclick: () => react(c, null) }, reaction, el("span", { class: "n" }, "1")) : null);
@@ -1694,6 +1845,396 @@
     }
   });
 
+
+  // ---------- planning mode ----------
+  // A plan is step blocks of pseudocode or code, posted as ONE Jira comment in the marker format (plan.js), so it reads
+  // fine in Jira and Crew shows it as a plan bubble. It opens over the chat (the task list stays). The comment body is
+  // the source of truth: Edit plan rebuilds the editor from it, so edits made in Jira are kept.
+  let planner = null, plannerPop = null, stepSeq = 0;
+  const newStep = (s = {}) => ({ id: ++stepSeq, title: s.title || "", lang: s.lang || "pseudocode", manual: !!s.manual, owner: s.owner || null, code: s.code || "", notes: s.notes || [] });
+  // What would be posted: steps with nothing in them are left out.
+  const planOf = p => ({ title: p.title.trim(), intro: p.intro, after: p.after,
+    steps: p.steps.filter(x => x.title.trim() || x.code.trim() || x.notes.length).map(x => ({ title: x.title.trim(), lang: x.lang, owner: x.owner, code: x.code.replace(/\s+$/, ""), notes: x.notes })) });
+  const planKey = p => JSON.stringify(planOf(p));
+  const firstName = n => (n || "").split(" ")[0];
+
+  // c: an existing plan comment, to edit (or with view, to read full screen).
+  function openPlanner(c, view) {
+    if (!S.issue) return;
+    const key = S.issue.key;
+    if (planner && planner.key === key && !c) { planner.steps[0]?.titleEl?.focus(); return; }
+    if (planner && planKey(planner) !== planner.original) { confirmDiscard(() => { planner = null; openPlanner(c, view); }); return; }
+    closeMsgMenu(); closeAttach(); closePlanPop();
+    const p = c?.plan;
+    planner = { key, editing: c ? { id: c.id, updated: c.updated || null } : null, view: !!view, of: c || null, title: p?.title || "", intro: p?.intro || [], after: p?.after || [],
+      steps: (p?.steps || []).map(x => newStep({ ...x, manual: true })), posting: false };
+    if (!planner.steps.length) planner.steps.push(newStep());
+    planner.original = planKey(planner);
+    drawPlanner(true);
+  }
+
+  function confirmDiscard(then) {
+    centerDialog("Discard this plan?", el("p", { class: "mconfirm" }, planner?.editing ? "Your changes to this plan won't be saved." : "What you wrote here won't be posted."),
+      close => [el("button", { class: "mbtn secondary", onclick: close }, "Cancel"),
+        el("button", { class: "mbtn danger", onclick: () => { close(); then(); } }, "Discard")], ".mbtn.secondary");
+  }
+
+  function closePlanner(force) {
+    const p = planner;
+    if (!p || (p.posting && !force)) return;
+    if (!force && planKey(p) !== p.original) { confirmDiscard(() => closePlanner(true)); return; }
+    planner = null; closePlanPop();
+    const box = p.el;
+    document.querySelector("#composer .planbtn")?.classList.remove("open");
+    if (box) { box.classList.add("leaving"); setTimeout(() => box.remove(), reducedMotion() ? 0 : 160); }
+    focusComposer();
+  }
+
+  function drawPlanner(animate) {
+    const p = planner, main = document.getElementById("main");
+    if (!p || !main || S.issue?.key !== p.key) return;
+    p.el?.remove();
+    const title = el("input", { class: "pl-title-in", placeholder: "Untitled plan", "aria-label": "Plan title", maxlength: "200", spellcheck: "false" });
+    title.value = p.title;
+    title.readOnly = p.view;
+    title.addEventListener("input", () => { p.title = title.value; drawPlanFoot(); });
+    title.addEventListener("keydown", e => { if (e.key === "Enter" && !e.ctrlKey) { e.preventDefault(); p.steps[0]?.titleEl.focus(); } });
+    const head = el("div", { class: "pl-head" },
+      el("div", { class: "pl-title" }, el("span", { class: "pl-lead" }, p.editing && !p.view ? "Editing plan ·" : "Plan ·"), title),
+      el("span", { class: "pl-key" }, p.key),
+      !p.of || p.of.accountId === S.me?.accountId ? planModeSwitch(p) : null,
+      el("span", { class: "pl-sp" }),
+      p.view ? null : el("span", { class: "pl-hint" }, "Assign steps to people with @"),
+      el("button", { class: "pl-x", "aria-label": "Close planning mode", onclick: () => closePlanner(), html: ICONS.x }));
+    const col = el("div", { class: "pl-col" });
+    const add = el("button", { class: "pl-add", onclick: () => addStep(p.steps.length) }, el("span", { class: "pl-plus", html: ICONS.plus }), "Add step");
+    const foot = el("div", { class: "pl-foot" });
+    const box = el("div", { class: "planner" + (p.view ? " viewing" : ""), role: "dialog", "aria-label": p.view ? "Plan" : p.editing ? "Edit plan" : "Planning mode" }, head, el("div", { class: "pl-body" }, col), foot);
+    if (!animate) box.style.animation = "none";
+    Object.assign(p, { el: box, col, foot, add });
+    p.steps.forEach(x => col.append(stepCard(x)));
+    if (!p.view) col.append(add);
+    // Drag a step by its handle; the numbers follow as it moves.
+    col.addEventListener("dragover", e => {
+      const d = p.drag;
+      if (!d) return;
+      e.preventDefault();
+      const after = [...col.querySelectorAll(".pl-step:not(.dragging)")].find(c => e.clientY < c.getBoundingClientRect().top + c.offsetHeight / 2);
+      if ((after || add) !== d.card.nextSibling) { col.insertBefore(d.card, after || add); [...col.querySelectorAll(".pl-step")].forEach((c, n) => c.querySelector(".pl-num").textContent = n + 1); }
+    });
+    col.addEventListener("drop", e => e.preventDefault());
+    main.append(box);
+    document.querySelector("#composer .planbtn")?.classList.add("open");
+    renumber(); drawPlanFoot();
+    if (p.view) box.querySelector(".pl-x").focus();
+    else if (animate) (p.editing ? title : p.steps[0].titleEl).focus();
+  }
+
+  // Edit | View, centred in the header, on any plan you can edit. Switching keeps what you've written so far.
+  function planModeSwitch(p) {
+    const set = view => { if (p.view === view) return; p.view = view; drawPlanner(false); p.el.querySelector(".pl-mode [aria-checked=true]")?.focus(); };
+    const opt = (label, view) => el("button", { class: "pl-mopt", role: "radio", "aria-checked": String(p.view === view), tabindex: p.view === view ? "0" : "-1", onclick: () => set(view) }, label);
+    const box = el("div", { class: "pl-mode", role: "radiogroup", "aria-label": "Mode" }, opt("Edit", false), opt("View", true));
+    box.addEventListener("keydown", e => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); set(!p.view); } });
+    return box;
+  }
+
+  function stepCard(x) {
+    const p = planner;
+    const num = el("span", { class: "pl-num" });
+    const title = el("input", { class: "pl-st", placeholder: "Step title", "aria-label": "Step title", maxlength: "200", spellcheck: "false" });
+    title.value = x.title;
+    const view = p.view;
+    title.readOnly = view;
+    const chip = el(view ? "span" : "button", { class: "pl-lang", "aria-haspopup": view ? null : "menu", onclick: view ? null : () => pickLang(x) }, x.lang);
+    const owner = el(view ? "span" : "button", { class: "pl-owner" + (x.owner ? "" : " none"), "aria-haspopup": view ? null : "dialog", onclick: view ? null : () => pickOwner(x, owner) });
+    const pre = el("pre", { class: "pl-hl" + (view ? " read" : ""), "aria-hidden": view ? null : "true" });
+    const ta = el("textarea", { class: "pl-code", spellcheck: "false", autocomplete: "off", autocapitalize: "off", rows: "1", "aria-label": "Step code", placeholder: "Pseudocode or code" });
+    ta.value = x.code;
+    const grip = el("span", { class: "pl-grip", "aria-hidden": "true", html: ICONS.grip });
+    const card = el("div", { class: "pl-step" },
+      el("div", { class: "pl-shead" }, view ? null : grip, num, title, chip, el("span", { class: "pl-sp" }), owner),
+      el("div", { class: "pl-ed" }, pre, view ? null : ta));
+    Object.assign(x, { card, num, titleEl: title, chip, ownerEl: owner, ta,
+      paint: () => { pre.innerHTML = Plan.highlight(ta.value, x.lang, view) + (!ta.value || ta.value.endsWith("\n") ? " " : ""); },
+      setLang: l => { x.lang = l; chip.textContent = l; chip.setAttribute("aria-label", "Language: " + l + (x.manual ? "" : ", detected")); x.paint(); },
+      setOwner: o => { x.owner = o; owner.textContent = o ? "@" + firstName(o.name) : "Assign"; owner.classList.toggle("none", !o); owner.setAttribute("aria-label", o ? "Owner: " + o.name : "Assign an owner"); } });
+    x.setLang(x.lang); x.setOwner(x.owner);
+    if (view) for (const t of x.notes) card.append(el("div", { class: "pl-note" }, t));
+    // The language follows what you write (on paste, and half a second after typing) until you pick one.
+    let detectT = 0;
+    const detect = soon => { clearTimeout(detectT); if (!x.manual) detectT = setTimeout(() => { const l = Plan.detect(ta.value); if (l !== x.lang) x.setLang(l); }, soon ? 0 : 500); };
+    ta.addEventListener("input", () => { x.code = ta.value; x.paint(); detect(); drawPlanFoot(); });
+    ta.addEventListener("paste", () => setTimeout(() => detect(true)));
+    ta.addEventListener("keydown", e => codeKeys(e, x));
+    title.addEventListener("input", () => {
+      // "@" in a step title picks who owns the step.
+      const at = title.value.indexOf("@");
+      if (at >= 0) { const pos = at; title.value = title.value.slice(0, at) + title.value.slice(at + 1); title.setSelectionRange(pos, pos); x.title = title.value; pickOwner(x, owner, title); return; }
+      x.title = title.value; drawPlanFoot();
+    });
+    title.addEventListener("keydown", e => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "Enter" || (e.key === "ArrowDown" && title.selectionStart === title.value.length)) { e.preventDefault(); ta.focus(); ta.setSelectionRange(0, 0); }
+      else if (e.key === "Backspace" && !title.value && !ta.value && p.steps.length > 1) { e.preventDefault(); removeStep(x); }
+    });
+    grip.addEventListener("pointerdown", () => { card.draggable = true; });
+    grip.addEventListener("pointerup", () => { card.draggable = false; });
+    card.addEventListener("dragstart", e => { if (!card.draggable) return; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", ""); p.drag = x; requestAnimationFrame(() => card.classList.add("dragging")); });
+    card.addEventListener("dragend", () => {
+      card.draggable = false; card.classList.remove("dragging"); p.drag = null;
+      const order = [...p.col.querySelectorAll(".pl-step")];
+      p.steps.sort((a, b) => order.indexOf(a.card) - order.indexOf(b.card));
+      renumber();
+    });
+    return card;
+  }
+
+  function renumber() { planner?.steps.forEach((x, n) => { x.num.textContent = n + 1; x.titleEl.setAttribute("aria-label", "Step " + (n + 1) + " title"); }); }
+  function addStep(at) {
+    const p = planner, x = newStep();
+    p.steps.splice(at, 0, x);
+    p.col.insertBefore(stepCard(x), p.steps[at + 1]?.card || p.add);
+    renumber(); drawPlanFoot();
+    x.titleEl.focus();
+    x.card.scrollIntoView({ block: "nearest" });
+  }
+  function removeStep(x) {
+    const p = planner, at = p.steps.indexOf(x);
+    p.steps.splice(at, 1); x.card.remove();
+    renumber(); drawPlanFoot();
+    const prev = p.steps[Math.max(0, at - 1)];
+    prev.ta.focus(); prev.ta.setSelectionRange(prev.ta.value.length, prev.ta.value.length);
+  }
+  function moveStep(x, by) {
+    const p = planner, at = p.steps.indexOf(x), to = at + by;
+    if (to < 0 || to >= p.steps.length) return;
+    p.steps.splice(at, 1); p.steps.splice(to, 0, x);
+    const focus = document.activeElement;
+    p.col.insertBefore(x.card, p.steps[to + 1]?.card || p.add);
+    focus?.focus(); renumber();
+  }
+  const focusedStep = () => planner?.steps.find(x => x.card.contains(document.activeElement));
+
+  function plannerKeys(e) {
+    const mod = e.ctrlKey || e.metaKey;
+    if (e.key === "Escape") { e.preventDefault(); closePlanner(); return; }
+    if (planner.view && !(e.key === "Enter" && mod && !e.shiftKey && !planner.of)) return;
+    if (e.key === "Enter" && mod && e.shiftKey) { e.preventDefault(); const x = focusedStep(); addStep(x ? planner.steps.indexOf(x) + 1 : planner.steps.length); return; }
+    if (e.key === "Enter" && mod) { e.preventDefault(); submitPlan(); return; }
+    if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) { const x = focusedStep(); if (x) { e.preventDefault(); moveStep(x, e.key === "ArrowUp" ? -1 : 1); } }
+  }
+
+  // The code box: Tab indents (4 spaces in Python, 2 otherwise), Shift+Tab outdents, Enter keeps the indent,
+  // brackets and quotes close themselves. Edits go through insertText so Ctrl+Z still works.
+  const PAIRS = { "(": ")", "[": "]", "{": "}", '"': '"', "'": "'", "`": "`" };
+  function codeKeys(e, x) {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    const ta = x.ta, v = ta.value, a = ta.selectionStart, b = ta.selectionEnd, unit = x.lang === "python" ? "    " : "  ";
+    const put = (text, from = a, to = b) => { ta.setSelectionRange(from, to); document.execCommand("insertText", false, text); };
+    const lineStart = i => v.lastIndexOf("\n", i - 1) + 1;
+    if (e.key === "Tab") {
+      e.preventDefault();
+      if (!e.shiftKey && a === b) { put(unit); return; }
+      const ls = lineStart(a), end = b > a && v[b - 1] === "\n" ? b - 1 : b, nl = v.indexOf("\n", end), le = nl < 0 ? v.length : nl;
+      const lines = v.slice(ls, le).split("\n");
+      const out = lines.map(l => e.shiftKey ? l.replace(new RegExp("^(\\t| {1," + unit.length + "})"), "") : unit + l).join("\n");
+      if (out !== lines.join("\n")) put(out, ls, le);
+      if (a === b) { const at = Math.max(ls, a + out.split("\n")[0].length - lines[0].length); ta.setSelectionRange(at, at); }
+      else ta.setSelectionRange(ls, ls + out.length);
+      return;
+    }
+    if (e.key === "Enter") {
+      e.preventDefault();
+      const indent = /^[ \t]*/.exec(v.slice(lineStart(a), a))[0], before = v[a - 1], after = v[a];
+      if (a === b && PAIRS[before] && PAIRS[before] === after && before !== after) {
+        put("\n" + indent + unit + "\n" + indent);
+        const at = a + 1 + indent.length + unit.length; ta.setSelectionRange(at, at); return;
+      }
+      put("\n" + indent + (x.lang === "python" && /:\s*$/.test(v.slice(lineStart(a), a)) ? unit : ""));
+      return;
+    }
+    if (PAIRS[e.key]) {
+      const close = PAIRS[e.key], quote = close === e.key;
+      if (quote && a === b && v[a] === e.key) { e.preventDefault(); ta.setSelectionRange(a + 1, a + 1); return; }
+      if (a !== b) { e.preventDefault(); put(e.key + v.slice(a, b) + close); ta.setSelectionRange(a + 1, b + 1); return; }
+      if (quote && /\w/.test(v[a - 1] || "")) return;              // an apostrophe in a word
+      if (v[a] && !/[\s)\]},;:]/.test(v[a])) return;               // only before a space, a closer or the end
+      e.preventDefault(); put(e.key + close); ta.setSelectionRange(a + 1, a + 1); return;
+    }
+    if (")]}".includes(e.key) && a === b && v[a] === e.key) { e.preventDefault(); ta.setSelectionRange(a + 1, a + 1); return; }
+    if (e.key === "Backspace" && a === b) {
+      if (!v && !x.title.trim() && planner.steps.length > 1) { e.preventDefault(); removeStep(x); return; }
+      if (a > 0 && PAIRS[v[a - 1]] && PAIRS[v[a - 1]] === v[a]) { e.preventDefault(); put("", a - 1, a + 1); }
+    }
+  }
+
+  // Small popovers in the planner: the language menu and the owner picker.
+  function closePlanPop() { plannerPop?.remove(); plannerPop = null; }
+  function showPlanPop(pop, anchor) {
+    closePlanPop();
+    document.body.append(pop);
+    const r = anchor.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight, below = r.bottom + 4 + h <= innerHeight - 8;
+    pop.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.right - w)) + "px";
+    pop.style.top = (below ? r.bottom + 4 : Math.max(8, r.top - h - 4)) + "px";
+    pop.style.transformOrigin = (below ? "top" : "bottom") + " right";
+    plannerPop = pop;
+  }
+  document.addEventListener("pointerdown", e => { if (plannerPop && !plannerPop.contains(e.target)) closePlanPop(); }, true);
+
+  function pickLang(x) {
+    const back = () => { closePlanPop(); x.chip.focus(); };
+    const choose = (l, manual) => { x.manual = manual; x.setLang(manual ? l : Plan.detect(x.ta.value)); back(); };
+    const menu = popoverMenu("Language", [
+      ...Plan.LANGS.map(l => ({ icon: l === x.lang && x.manual ? ICONS.check : "", label: l, onclick: () => choose(l, true) })),
+      { icon: x.manual ? "" : ICONS.check, label: "Detect automatically", onclick: () => choose(null, false), sep: true },
+    ], closePlanPop);
+    menu.classList.add("pl-menu");
+    menu.addEventListener("keydown", e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); back(); } });
+    showPlanPop(menu, x.chip);
+    (menu.buttons[Plan.LANGS.indexOf(x.lang)] || menu.buttons[0]).focus();
+  }
+
+  // Who owns a step: you and your team first; two letters or more also search Jira.
+  function pickOwner(x, anchor, returnTo) {
+    const q = el("input", { class: "pl-q", placeholder: "Search people", "aria-label": "Search people", spellcheck: "false" });
+    const list = el("div", { class: "pl-plist", role: "listbox", "aria-label": "People" });
+    const pop = el("div", { class: "pmenu pl-people", role: "dialog", "aria-label": "Step owner" }, q, list);
+    let items = [], active = 0, token = 0, timer = 0;
+    const back = () => { closePlanPop(); (returnTo || anchor).focus(); };
+    const choose = it => { x.setOwner(it.accountId ? { accountId: it.accountId, name: it.name } : null); back(); drawPlanFoot(); };
+    const draw = () => {
+      list.innerHTML = "";
+      items.forEach((it, n) => list.append(el("button", { class: "pitem" + (n === active ? " active" : ""), role: "option", "aria-selected": String(n === active), tabindex: "-1",
+        onmousedown: e => e.preventDefault(), onclick: () => choose(it) },
+        it.accountId ? avatar(it.name, true) : el("span", { class: "picon", html: ICONS.x }), el("span", { class: "pl-pname" }, it.name),
+        it.accountId === x.owner?.accountId ? el("span", { class: "picon pl-on", html: ICONS.check }) : null)));
+      if (!items.length) list.append(el("div", { class: "pl-none" }, "No one found"));
+      list.children[active]?.scrollIntoView?.({ block: "nearest" });
+    };
+    const filter = () => {
+      const t = q.value.trim().toLowerCase(), my = ++token, seen = new Set();
+      items = [S.me, ...S.team].filter(Boolean).filter(m => !seen.has(m.accountId) && seen.add(m.accountId))
+        .filter(m => !t || m.name.toLowerCase().includes(t) || handle(m.name).includes(handle(t))).slice(0, 8)
+        .map(m => ({ accountId: m.accountId, name: m.name }));
+      if (x.owner && !t) items.push({ accountId: null, name: "Unassigned" });
+      active = 0; draw();
+      clearTimeout(timer);
+      if (t.length >= 2) timer = setTimeout(() => jira("GET", "/rest/api/3/user/search?maxResults=8&query=" + encodeURIComponent(t)).then(b => {
+        if (my !== token) return;
+        const have = new Set(items.map(i => i.accountId));
+        for (const u of b || []) if (u.accountType === "atlassian" && u.active !== false && !have.has(u.accountId)) items.push({ accountId: u.accountId, name: u.displayName });
+        draw();
+      }).catch(() => {}), 250);
+    };
+    q.addEventListener("input", filter);
+    q.addEventListener("keydown", e => {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (items.length) { active = (active + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length; draw(); } }
+      else if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); if (items[active]) choose(items[active]); }
+      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); back(); }
+      else if (e.key === "Tab") closePlanPop();
+    });
+    filter();
+    showPlanPop(pop, anchor);
+    q.focus();
+  }
+
+  function drawPlanFoot() {
+    const p = planner;
+    if (!p?.foot) return;
+    if (p.view && p.of) {
+      const c = p.of, mine = c.accountId && c.accountId === S.me?.accountId, steps = p.steps.length;
+      p.foot.innerHTML = "";
+      p.foot.append(...[
+        el("div", { class: "pl-fl" },
+          el("div", { class: "pl-f1" }, `${steps} step${steps === 1 ? "" : "s"} · ${mine ? "You" : c.author} · ${fullTime(c.created)}${c.edited ? " · edited" : ""}`),
+          el("div", { class: "pl-f2" }, "A comment on ", el("span", { class: "pl-key" }, p.key), " in Jira")),
+      ].filter(Boolean));
+      return;
+    }
+    const n = Plan.length(planOf(p)), over = n > Plan.MAX, steps = p.steps.length;
+    const empty = !p.steps.some(x => x.title.trim() || x.code.trim());
+    p.foot.innerHTML = "";
+    p.foot.append(...[
+      el("div", { class: "pl-fl" },
+        el("div", { class: "pl-f1" }, `${steps} step${steps === 1 ? "" : "s"} · Ctrl+Enter to ${p.editing ? "update" : "submit"}`),
+        el("div", { class: "pl-f2" }, p.editing ? "Updates its comment on " : "Posts as one comment on ", el("span", { class: "pl-key" }, p.key), " in Jira")),
+      el("span", { class: "pl-sp" }),
+      n > 28000 ? el("span", { class: "pl-count" + (over ? " over" : ""), role: over ? "alert" : null }, `${n.toLocaleString("en-US")} / ${Plan.MAX.toLocaleString("en-US")}`) : null,
+      el("button", { class: "pl-submit", disabled: empty || over || p.posting, "aria-busy": p.posting ? "true" : null, onclick: () => submitPlan() },
+        p.posting ? el("span", { class: "pl-spin", "aria-hidden": "true" }) : null,
+        p.editing ? "Update plan" : "Submit plan",
+        p.editing || p.posting ? null : el("span", { class: "pl-arrow", html: ICONS.arrow }))].filter(Boolean));
+  }
+
+  const askOverwrite = () => new Promise(done => centerDialog("Changed in Jira", el("p", { class: "mconfirm" }, "This plan was changed in Jira. Overwrite?"),
+    close => [el("button", { class: "mbtn secondary", onclick: close }, "Cancel"),
+      el("button", { class: "mbtn danger", onclick: () => { done(true); close(); } }, "Overwrite")], ".mbtn.secondary", () => done(false)));
+
+  async function submitPlan() {
+    const p = planner;
+    if (!p || p.posting || (p.view && p.of)) return;
+    const plan = planOf(p);
+    if (!plan.steps.length || Plan.length(plan) > Plan.MAX) return;
+    p.posting = true; drawPlanFoot();
+    const key = p.key, path = `/rest/api/3/issue/${encodeURIComponent(key)}/comment`;
+    try {
+      let id;
+      if (p.editing) {
+        // Someone may have changed it in Jira since the editor opened: ask before writing over that.
+        const now = await jira("GET", `${path}/${p.editing.id}`);
+        if (now?.updated && p.editing.updated && now.updated !== p.editing.updated && !(await askOverwrite())) { p.posting = false; drawPlanFoot(); return; }
+        await jira("PUT", `${path}/${p.editing.id}`, { body: Plan.toAdf(plan) });
+        id = p.editing.id;
+      } else id = (await jira("POST", path, { body: Plan.toAdf(plan) }))?.id;
+      if (planner === p) closePlanner(true);
+      if (S.issue?.key === key) { await loadComments(true); if (id) requestAnimationFrame(() => scrollToMsg(String(id))); }
+    } catch (e) {
+      p.posting = false; drawPlanFoot();
+      toast(e.message || "Couldn't post the plan", 4000);
+    }
+  }
+  // The planner's keys work wherever the focus is while it's open (a dialog over it takes its own keys first).
+  document.addEventListener("keydown", e => { if (planner?.el?.isConnected && !document.querySelector(".modal-back") && !plannerPop) plannerKeys(e); });
+  document.addEventListener("keydown", e => {
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.code === "KeyP") {
+      if (!S.issue || document.querySelector(".modal-back")) return;
+      e.preventDefault();
+      openPlanner();
+    }
+  });
+
+  // A plan in the chat: its steps listed, each opening to its highlighted code. Text added in Jira shows too.
+  const planOpen = new Set();
+  function planView(c) {
+    const p = c.plan, k = n => c.id + ":" + n, box = el("div", { class: "plan" });
+    const draw = () => {
+      box.innerHTML = "";
+      box.append(el("div", { class: "plan-head" }, el("span", { class: "plan-chip" }, "PLAN"), el("span", { class: "plan-title" }, p.title || "Untitled plan")));
+      for (const t of p.intro) box.append(el("div", { class: "plan-text" }, t));
+      p.steps.forEach((x, n) => {
+        const open = planOpen.has(k(n));
+        box.append(el("button", { class: "plan-row", "aria-expanded": String(open), onclick: () => { open ? planOpen.delete(k(n)) : planOpen.add(k(n)); draw(); } },
+          el("span", { class: "pl-num" }, String(n + 1)),
+          el("span", { class: "plan-st" }, x.title || "Step " + (n + 1)),
+          el("span", { class: "pl-lang" }, x.lang),
+          el("span", { class: "pl-sp" }),
+          x.owner ? el("span", { class: "pl-owner" }, "@" + firstName(x.owner.name)) : null));
+        if (open) {
+          box.append(el("pre", { class: "plan-code", html: Plan.highlight(x.code, x.lang, true) || " " }));
+          for (const t of x.notes) box.append(el("div", { class: "plan-note" }, t));
+        }
+      });
+      if (p.steps.length > 1) {
+        const all = p.steps.every((_, n) => planOpen.has(k(n)));
+        box.append(el("button", { class: "plan-all", onclick: () => { p.steps.forEach((_, n) => all ? planOpen.delete(k(n)) : planOpen.add(k(n))); draw(); } }, all ? "Collapse all" : "Expand all"));
+      }
+      for (const t of p.after) box.append(el("div", { class: "plan-text" }, t));
+    };
+    draw();
+    return box;
+  }
+
   // ---------- composer ----------
   function composer() {
     const ta = el("textarea", { rows: "1", placeholder: "Message " + S.issue.key + " — @ to tag people, # to tag tasks", "aria-label": "Comment" });
@@ -1709,6 +2250,7 @@
       el("div", { class: "cbar", id: "cbar" }),
       el("div", { class: "box" },
         el("button", { class: "iconbtn attach", "aria-label": "Attach", "aria-haspopup": "menu", "aria-expanded": "false", onclick: e => toggleAttach(e.currentTarget) }, icon("")),
+        el("button", { class: "iconbtn planbtn" + (planner?.key === S.issue.key ? " open" : ""), "aria-label": "Planning mode", "data-hint": "Planning mode · Ctrl+Shift+P", onclick: () => openPlanner(), html: ICONS.code }),
         ta, send),
       err,
       el("div", { class: "hint" }, el("span", {}, "Enter to send · Shift+Enter for a new line"), el("span", {}, "Posts to Jira as you")));
