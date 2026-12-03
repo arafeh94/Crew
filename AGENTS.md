@@ -85,7 +85,9 @@ Crew is a WinUI 3 / .NET 8 app: `src/Crew.App` is the UI, `src/Crew.Core` the lo
   tab they came out grey, as if disabled). The diff view's code colours (`Syntax.cs`) are the one exception.
 - **Short buttons** through `CrewButton` (one or two words). No hover hint text. No status text left behind after a
   click.
-- **Skeletons** (`Bone`, `SkeletonLines`) while something loads, not spinners or "Loading…".
+- **Skeletons** (`Bone`, `SkeletonLines`) while something loads, not spinners or "Loading…". One exception: web
+  content (widgets, Discord) shows `BuildingAnimation` on the page colour while it loads, because the browser paints
+  white until the page draws and a skeleton doesn't hide that.
 - **Issues open in Crew**, in a tab (`App.OpenIssue`), never in the browser.
 
 ## Shared components

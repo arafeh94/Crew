@@ -22,10 +22,22 @@ public sealed class DiscordPage
     public DiscordPage(Uri start)
     {
         _start = start;
-        var loading = new Border { Padding = new Thickness(24), Child = SkeletonLines(10) };
+        // The browser paints white before Discord draws: cover it with the page colour and the animation until then.
+        var animation = new BuildingAnimation("Discord");
+        var loading = new Border { Padding = new Thickness(24), Background = Theme.B(Theme.Current.Page), Child = animation };
+        _web.DefaultBackgroundColor = Theme.Parse(Theme.Current.Page);
         _root.Children.Add(_web);
         _root.Children.Add(loading);
-        _web.NavigationCompleted += (_, _) => loading.Visibility = Visibility.Collapsed;
+        animation.Start();
+        var shown = false;
+        _web.NavigationCompleted += async (_, _) =>
+        {
+            if (shown) return;
+            shown = true;
+            await Task.Delay(400);
+            animation.Stop();
+            loading.Visibility = Visibility.Collapsed;
+        };
         _ = StartAsync(loading);
     }
 
