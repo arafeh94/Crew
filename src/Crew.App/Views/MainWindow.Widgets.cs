@@ -1,0 +1,176 @@
+using Crew.App.Services;
+using Crew.Core.Board;
+using Crew.Core.Widgets;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+
+namespace Crew.App.Views;
+
+/// <summary>Widget tabs: the + button, pinned widgets after Home (loaded at start, always awake), and what they see.</summary>
+public sealed partial class MainWindow
+{
+    private const string WidgetTag = "widget:";
+    private readonly Dictionary<TabViewItem, WidgetPage> _widgetPages = [];
+    private IReadOnlyList<Crew.Core.Jira.JiraIssue> _shownIssues = [];
+    private IssuePreview? _panelPreview;
+    private ContextWindow? _lastWindow;
+
+    private void StartWidgets()
+    {
+        var host = WidgetHost.Instance;
+        host.Snapshot = Snapshot;
+        host.FocusIssue = key =>
+        {
+            _tabs.SelectedItem = _home;
+            ShowTaskPanel(key);
+        };
+        AppWindow.Changed += (_, e) => { if (e.DidSizeChange || e.DidPresenterChange || e.DidVisibilityChange) RaiseWindowEvent(); };
+        _pages.SizeChanged += (_, _) => RaiseWindowEvent();
+        Closed += async (_, _) =>
+        {
+            foreach (var page in _widgetPages.Values.ToList()) await page.CloseAsync(discard: !page.Saved);
+        };
+        foreach (var info in host.Store.LoadSaved()) AddWidgetTab(new WidgetPage(info.Id, isNew: false, Pinned, Removed), select: false);
+    }
+
+    private void NewWidget()
+    {
+        var info = WidgetHost.Instance.Store.Create();
+        AddWidgetTab(new WidgetPage(info.Id, isNew: true, Pinned, Removed), select: true);
+    }
+
+    private void AddWidgetTab(WidgetPage page, bool select)
+    {
+        var item = new TabViewItem
+        {
+            Header = TabTitle(page.Name),
+            IconSource = new FontIconSource { Glyph = page.Icon },
+            Tag = WidgetTag + page.Id,
+            IsClosable = !page.Saved,
+            Content = page.Root,
+        };
+        page.HeaderChanged += () =>
+        {
+            item.Header = TabTitle(page.Name);
+            item.IconSource = new FontIconSource { Glyph = page.Icon };
+        };
+        _widgetPages[item] = page;
+        if (page.Saved) _tabs.TabItems.Insert(PinnedEnd(), item);
+        else _tabs.TabItems.Add(item);
+        if (select) _tabs.SelectedItem = item;
+    }
+
+    /// <summary>Where the next pinned widget goes: after Home and the pinned widgets before it.</summary>
+    private int PinnedEnd()
+    {
+        var i = 1;
+        while (i < _tabs.TabItems.Count && _tabs.TabItems[i] is TabViewItem t && _widgetPages.TryGetValue(t, out var p) && !t.IsClosable && p.Saved) i++;
+        return i;
+    }
+
+    private void Pinned(WidgetPage page)
+    {
+        var item = _widgetPages.First(e => ReferenceEquals(e.Value, page)).Key;
+        if (!item.IsClosable) return;
+        _tabs.TabItems.Remove(item);
+        item.IsClosable = false;
+        _tabs.TabItems.Insert(PinnedEnd(), item);
+        _tabs.SelectedItem = item;
+    }
+
+    private void Removed(WidgetPage page)
+    {
+        var item = _widgetPages.FirstOrDefault(e => ReferenceEquals(e.Value, page)).Key;
+        if (item is null) return;
+        _widgetPages.Remove(item);
+        _tabs.TabItems.Remove(item);
+    }
+
+    /// <summary>A widget tab closed with its ✕: only never-saved widgets have one, and they are thrown away.</summary>
+    private void CloseWidgetTab(TabViewItem tab)
+    {
+        if (!_widgetPages.Remove(tab, out var page)) return;
+        _ = page.CloseAsync(discard: !page.Saved);
+    }
+
+    private void WidgetSelectionChanged(SelectionChangedEventArgs e)
+    {
+        foreach (var item in e.RemovedItems.OfType<TabViewItem>())
+            if (_widgetPages.TryGetValue(item, out var page)) page.Post(Bridge.Event("hidden", null));
+        foreach (var item in e.AddedItems.OfType<TabViewItem>())
+            if (_widgetPages.TryGetValue(item, out var page)) page.Post(Bridge.Event("shown", null));
+    }
+
+    private void BoardShown(IReadOnlyList<Crew.Core.Jira.JiraIssue> issues)
+    {
+        _shownIssues = issues;
+        WidgetHost.Instance.Raise("boardChanged", Board());
+    }
+
+    private void RaiseFocusChanged() => WidgetHost.Instance.Raise("focusChanged", FocusedIssue());
+
+    public void RaiseWindowEvent()
+    {
+        var now = WindowNow();
+        if (now == _lastWindow) return;
+        _lastWindow = now;
+        WidgetHost.Instance.Raise("window", now);
+    }
+
+    private ContextWindow WindowNow()
+    {
+        var state = App.Compact ? "compact"
+            : !AppWindow.IsVisible ? "minimized"
+            : AppWindow.Presenter is OverlappedPresenter p ? p.State switch
+            {
+                OverlappedPresenterState.Maximized => "maximized",
+                OverlappedPresenterState.Minimized => "minimized",
+                _ => "normal",
+            }
+            : "normal";
+        return new ContextWindow(Math.Round(_pages.ActualWidth), Math.Round(_pages.ActualHeight), state);
+    }
+
+    private ContextBoard Board()
+    {
+        var s = _host.Settings;
+        var filter = new ContextFilter(s.BoardMember, s.BoardGroup, BoardFilter.Status(s), s.BoardType, s.BoardMineOnly, BoardFilter.Unassigned(s),
+            _search.Text.Length > 0 ? _search.Text : null);
+        return new ContextBoard(filter, _shownIssues.Select(WidgetHost.Issue).ToList());
+    }
+
+    private ContextIssue? FocusedIssue()
+    {
+        if (_panel is not { } open) return null;
+        if (_host.CachedIssue(open.Key) is { } ctx)
+        {
+            var d = ctx.Issue;
+            return WidgetHost.Issue(d.Key, d.Summary, d.Status, d.Assignee?.DisplayName, d.Priority, d.Type);
+        }
+        if (_shownIssues.FirstOrDefault(i => i.Key == open.Key) is { } shown) return WidgetHost.Issue(shown);
+        var p = _panelPreview;
+        return WidgetHost.Issue(open.Key, p?.Summary ?? "", p?.Status ?? "", p?.Assignee, p?.Priority, p?.Type);
+    }
+
+    private WidgetContext Snapshot()
+    {
+        var s = _host.Settings;
+        var board = _host.Last?.Board ?? [];
+        var team = s.Team.Select(m => new ContextMember(m.AccountId, m.DisplayName,
+            board.Where(i => i.Assignee?.AccountId == m.AccountId && s.InProgressStatuses.Contains(i.Status, StringComparer.OrdinalIgnoreCase))
+                .Select(WidgetHost.Issue).ToList())).ToList();
+        return new WidgetContext(
+            new ContextUser(s.MyAccountId, s.MyDisplayName, s.JiraBaseUrl),
+            WidgetHost.Clock(),
+            WidgetHost.Instance.WorkHours,
+            Board(),
+            FocusedIssue(),
+            team,
+            WidgetHost.Instance.Actions,
+            _host.Notifications().Select(WidgetHost.Notification).ToList(),
+            s.ProjectPaths,
+            WidgetHost.CurrentTheme(),
+            WindowNow());
+    }
+}

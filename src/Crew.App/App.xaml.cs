@@ -69,6 +69,9 @@ public partial class App : Application
             return;
         }
         HandleActivation(AppInstance.GetCurrent().GetActivatedEventArgs(), firstStart: true);
+        // Widgets are always awake: their tabs live in the main window, so build it (hidden) even when starting to tray.
+        if (_main is null && Directory.Exists(WidgetHost.Instance.Store.Root) && Directory.EnumerateDirectories(WidgetHost.Instance.Store.Root).Any())
+            _main = new MainWindow();
     }
 
     /// <summary>Launch, toast click, or a second instance redirected to this one.</summary>
@@ -122,7 +125,11 @@ public partial class App : Application
             _widget.Activate();
         }
         else _widget.AppWindow.Show();
+        _main?.RaiseWindowEvent();
     }
+
+    /// <summary>Compact widget mode: the small tile is up and the main window hidden.</summary>
+    public static bool Compact => _widget is not null;
 
     /// <summary>Applies the glance tile settings (opacity, corner) to an open tile.</summary>
     public static void ApplyWidgetSettings(int opacity, string corner)
@@ -136,6 +143,7 @@ public partial class App : Application
     {
         _widget?.Close();
         _widget = null;
+        _main?.RaiseWindowEvent();
     }
 
     /// <summary>Back from widget mode to the full window.</summary>
@@ -144,6 +152,7 @@ public partial class App : Application
         _widget?.Close();
         _widget = null;
         ShowMain();
+        _main?.RaiseWindowEvent();
     }
 
     public static void ShowMain()

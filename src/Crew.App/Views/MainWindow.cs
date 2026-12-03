@@ -13,7 +13,7 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>Board (left); new issue, action cards and activity feed (right).</summary>
-public sealed class MainWindow : Window
+public sealed partial class MainWindow : Window
 {
     private const string Everyone = "";
     private readonly AppHost _host = AppHost.Instance;
@@ -55,6 +55,7 @@ public sealed class MainWindow : Window
         _host.IssueChanged += OnIssueChanged;
         Closed += (_, _) => { _host.Polled -= OnPolled; _host.IssueChanged -= OnIssueChanged; };
         Render();
+        StartWidgets();
     }
 
     public void BringToFront()
@@ -65,7 +66,7 @@ public sealed class MainWindow : Window
 
     private readonly TabView _tabs = new()
     {
-        IsAddTabButtonVisible = false,
+        IsAddTabButtonVisible = true,
         CanReorderTabs = true,
         TabWidthMode = TabViewWidthMode.Equal,
     };
@@ -106,7 +107,13 @@ public sealed class MainWindow : Window
             foreach (var t in _tabs.TabItems.OfType<TabViewItem>()) t.KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
         };
         _home.KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
-        _tabs.TabCloseRequested += (_, e) => _tabs.TabItems.Remove(e.Tab);
+        _tabs.TabCloseRequested += (_, e) =>
+        {
+            CloseWidgetTab(e.Tab);
+            _tabs.TabItems.Remove(e.Tab);
+        };
+        _tabs.AddTabButtonClick += (_, _) => NewWidget();
+        _tabs.SelectionChanged += (_, e) => WidgetSelectionChanged(e);
 
         // Empty space right of the tabs drags the window; keep clear of the caption buttons.
         var drag = new Grid { Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent), MinWidth = 230 };
@@ -526,6 +533,8 @@ public sealed class MainWindow : Window
         foreach (var e in _rightNormal) e.Visibility = Visibility.Collapsed;
         _right.Children.Add(root);
         _panel = (key, root);
+        _panelPreview = preview;
+        RaiseFocusChanged();
     }
 
     private void CloseTaskPanel()
@@ -533,7 +542,9 @@ public sealed class MainWindow : Window
         if (_panel is not { } open) return;
         _right.Children.Remove(open.Root);
         _panel = null;
+        _panelPreview = null;
         foreach (var e in _rightNormal) e.Visibility = Visibility.Visible;
+        RaiseFocusChanged();
     }
 
     /// <summary>Opens the issue in a tab, or switches to it if it is already open.</summary>
@@ -1199,6 +1210,7 @@ public sealed class MainWindow : Window
         if (_foundError is not null && BoardFilter.NeedsSearch(s))
             _members.Children.Add(Text(_foundError, "CaptionTextBlockStyle", "SystemFillColorCriticalBrush"));
         var issues = BoardFilter.BySearch(BoardFilter.ByType(all, s.BoardType), _search.Text);
+        BoardShown(issues);
         if (s.BoardMineOnly || BoardFilter.Unassigned(s))
         {
             RenderList(s.BoardMineOnly ? "Assigned to me" : "Unassigned", issues);

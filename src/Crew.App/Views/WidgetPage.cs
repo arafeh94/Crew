@@ -1,0 +1,279 @@
+using Crew.App.Services;
+using Crew.Core.Widgets;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using static Crew.App.Views.WindowHelpers;
+
+namespace Crew.App.Views;
+
+/// <summary>
+/// A widget's tab. New: the builder (animation, input, hint). Each request is an agent round, with the animation
+/// over the page while it runs. Editing: the widget full page with the input, Undo, Cancel, Save and Uninstall
+/// floating over it. Saved: just Edit and Uninstall at the top right. The widget runs from Crew's start.
+/// </summary>
+public sealed class WidgetPage
+{
+    private enum Mode { Builder, Working, Editing, Saved, Loading }
+
+    private readonly WidgetHost _host = WidgetHost.Instance;
+    private readonly Grid _root = new() { Background = Theme.B(Theme.Current.Page) };
+    private readonly WidgetView _view;
+    private readonly Action<WidgetPage> _pinned, _removed;
+
+    private readonly Grid _builder = new();
+    private readonly BuildingAnimation _builderAnimation = new();
+    private readonly TextBox _builderInput = Input("Describe the widget you want");
+    private readonly TextBlock _builderError = ErrorText();
+
+    private readonly Grid _overlay;
+    private readonly BuildingAnimation _overlayAnimation = new();
+
+    private readonly Grid _editBar = new() { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(12) };
+    private readonly TextBox _editInput = Input("Ask for a change");
+    private readonly TextBlock _editError = ErrorText();
+    private readonly Button _undo = CrewButton("", "Undo");
+    private readonly Button _cancel = CrewButton("", "Cancel");
+    private readonly Button _editOrSave = IconButton("", "Edit");
+    private readonly Button _uninstall = IconButton("", "Uninstall");
+    private readonly Border _icons;
+
+    private Mode _mode;
+    private Mode _before;
+    private bool _loaded;
+
+    public UIElement Root => _root;
+    public string Id { get; }
+    public string Name { get; private set; }
+    public string Icon { get; private set; }
+    public bool Saved => _host.Store.Get(Id).SavedVersion is not null;
+    public event Action? HeaderChanged;
+
+    public WidgetPage(string id, bool isNew, Action<WidgetPage> pinned, Action<WidgetPage> removed)
+    {
+        Id = id;
+        _pinned = pinned;
+        _removed = removed;
+        var info = _host.Store.Get(id);
+        Name = info.Name;
+        Icon = info.Icon;
+        _view = new WidgetView(id);
+        _view.Ready += () => { if (_mode == Mode.Loading) Show(Mode.Saved); };
+
+        var hint = new TextBlock
+        {
+            Text = "Build any app widget with your agents",
+            Foreground = Theme.B(Theme.Current.Text3),
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        _builderInput.Width = 520;
+        _builderInput.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) { e.Handled = true; _ = SendAsync(_builderInput); } };
+        _builder.Children.Add(new StackPanel
+        {
+            Spacing = 14,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { _builderAnimation, Spaced(_builderInput, 28), hint, _builderError },
+        });
+
+        _overlay = new Grid { Background = Theme.B(Theme.Current.Page, 0xEE), Children = { _overlayAnimation } };
+
+        _editInput.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) { e.Handled = true; _ = SendAsync(_editInput); } };
+        _undo.Click += (_, _) => Undo();
+        _cancel.Click += (_, _) => _ = CancelAsync();
+        _editOrSave.Click += (_, _) => { if (_mode == Mode.Editing) Save(); else Show(Mode.Editing); };
+        _uninstall.Click += (_, _) => _ = UninstallAsync();
+        var editPanel = new Border
+        {
+            Background = Theme.B(Theme.Current.Card),
+            BorderBrush = Theme.B(Theme.Current.Border),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(8),
+            MaxWidth = 760,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Child = new StackPanel
+            {
+                Spacing = 6,
+                Children =
+                {
+                    new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { Sized(_editInput, 460), _undo, _cancel } },
+                    _editError,
+                },
+            },
+        };
+        _icons = new Border
+        {
+            Background = Theme.B(Theme.Current.Card),
+            BorderBrush = Theme.B(Theme.Current.Border),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(22),
+            Padding = new Thickness(2),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(12),
+            Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { _editOrSave, _uninstall } },
+        };
+        _editBar.Children.Add(editPanel);
+
+        _root.Children.Add(_view);
+        _root.Children.Add(_builder);
+        _root.Children.Add(_overlay);
+        _root.Children.Add(_editBar);
+        _root.Children.Add(_icons);
+
+        if (isNew) Show(Mode.Builder);
+        else
+        {
+            Show(Mode.Loading);
+            _ = LoadAsync();
+        }
+    }
+
+    /// <summary>Stops the widget when its tab goes away without a save (or the window closes).</summary>
+    public async Task CloseAsync(bool discard)
+    {
+        await _view.ShutdownAsync(clearData: discard);
+        if (discard) _host.Store.Delete(Id);
+    }
+
+    private async Task LoadAsync()
+    {
+        if (_loaded) return;
+        _loaded = true;
+        try { await _view.LoadAsync(); }
+        catch (Exception ex)
+        {
+            Log.Write($"widget {Id}: load: {ex.Message}");
+            _view.MarkReady();
+        }
+    }
+
+    private void Show(Mode mode)
+    {
+        _mode = mode;
+        var info = _host.Store.Get(Id);
+        _builder.Visibility = mode == Mode.Builder ? Visibility.Visible : Visibility.Collapsed;
+        if (mode == Mode.Builder) _builderAnimation.Start(); else _builderAnimation.Stop();
+        var busy = mode is Mode.Working or Mode.Loading;
+        _overlay.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        if (busy) _overlayAnimation.Start(); else _overlayAnimation.Stop();
+        _editBar.Visibility = mode == Mode.Editing ? Visibility.Visible : Visibility.Collapsed;
+        _icons.Visibility = mode is Mode.Editing or Mode.Saved ? Visibility.Visible : Visibility.Collapsed;
+        _undo.Visibility = info.Round > Math.Max(1, info.SavedVersion ?? 1) ? Visibility.Visible : Visibility.Collapsed;
+        _editOrSave.Content = new FontIcon { Glyph = mode == Mode.Editing ? "" : "", FontSize = 16 };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_editOrSave, mode == Mode.Editing ? "Save" : "Edit");
+        if (mode == Mode.Editing) _editInput.Focus(FocusState.Programmatic);
+        if (mode == Mode.Builder) _builderInput.Focus(FocusState.Programmatic);
+    }
+
+    private async Task SendAsync(TextBox input)
+    {
+        var request = input.Text.Trim();
+        if (request.Length == 0 || _mode == Mode.Working) return;
+        _before = _mode;
+        _builderError.Visibility = _editError.Visibility = Visibility.Collapsed;
+        Show(Mode.Working);
+        RoundResult result;
+        try
+        {
+            var builder = _host.Builder();
+            result = await Task.Run(() => builder.RunRoundAsync(Id, request, CancellationToken.None));
+        }
+        catch (Exception ex) { result = new RoundResult(false, ex.Message); }
+
+        if (!result.Ok)
+        {
+            Show(_before);
+            var error = _before == Mode.Builder ? _builderError : _editError;
+            error.Text = result.Error ?? "the agent couldn't build it";
+            error.Visibility = Visibility.Visible;
+            return;
+        }
+        input.Text = "";
+        UpdateHeader();
+        _view.ExpectReady();
+        if (_loaded) _view.Reload(); else await LoadAsync();
+        Show(Mode.Editing);
+    }
+
+    private void Undo()
+    {
+        if (!_host.Store.Undo(Id)) return;
+        UpdateHeader();
+        _view.Reload();
+        Show(Mode.Editing);
+    }
+
+    private async Task CancelAsync()
+    {
+        if (!Saved)
+        {
+            await CloseAsync(discard: true);
+            _removed(this);
+            return;
+        }
+        _host.Store.Cancel(Id);
+        UpdateHeader();
+        _view.Reload();
+        Show(Mode.Saved);
+    }
+
+    private void Save()
+    {
+        _host.Store.Save(Id);
+        Show(Mode.Saved);
+        _pinned(this);
+    }
+
+    private async Task UninstallAsync()
+    {
+        var dialog = new ContentDialog
+        {
+            XamlRoot = _root.XamlRoot,
+            RequestedTheme = Theme.ElementTheme,
+            Title = $"Uninstall {Name}?",
+            Content = "The widget and everything it saved are deleted.",
+            PrimaryButtonText = "Uninstall",
+            CloseButtonText = "Keep",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        await CloseAsync(discard: true);
+        _removed(this);
+    }
+
+    private void UpdateHeader()
+    {
+        var info = _host.Store.Get(Id);
+        if (info.Name == Name && info.Icon == Icon) return;
+        Name = info.Name;
+        Icon = info.Icon;
+        HeaderChanged?.Invoke();
+    }
+
+    private static TextBox Input(string placeholder) => new() { PlaceholderText = placeholder, AcceptsReturn = false };
+
+    private static TextBlock ErrorText() => new()
+    {
+        Foreground = Theme.B(Theme.Current.Critical),
+        TextWrapping = TextWrapping.Wrap,
+        MaxWidth = 520,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        Visibility = Visibility.Collapsed,
+    };
+
+    private static FrameworkElement Spaced(FrameworkElement e, double top)
+    {
+        e.Margin = new Thickness(0, top, 0, 0);
+        return e;
+    }
+
+    private static FrameworkElement Sized(FrameworkElement e, double width)
+    {
+        e.Width = width;
+        return e;
+    }
+
+    public void Post(string json) => _view.Post(json);
+}
