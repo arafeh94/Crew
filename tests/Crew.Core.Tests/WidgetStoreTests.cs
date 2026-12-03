@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Crew.Core.Widgets;
 
 namespace Crew.Core.Tests;
@@ -137,6 +138,71 @@ public sealed class WidgetStoreTests : IDisposable
         Assert.Equal(1, _store.Get(b).Round);
         Assert.False(Directory.Exists(_store.Dir(a)));
         Assert.False(Directory.Exists(stray));
+    }
+
+    [Fact]
+    public void AddFolder_gives_new_ids_reuses_a_known_path_and_persists()
+    {
+        var id = _store.Create().Id;
+        var music = _store.AddFolder(id, @"D:\Music");
+        var books = _store.AddFolder(id, @"D:\Books");
+        Assert.Equal(("f1", "Music"), (music.Id, music.Name));
+        Assert.Equal("f2", books.Id);
+        Assert.Equal(music, _store.AddFolder(id, @"d:\music\"));
+        Assert.Equal([music, books], _store.Get(id).Folders);
+    }
+
+    [Fact]
+    public void ForgetFolder_removes_it_and_its_id_is_not_reused()
+    {
+        var id = _store.Create().Id;
+        _store.AddFolder(id, @"D:\A");
+        Assert.True(_store.ForgetFolder(id, "f1"));
+        Assert.False(_store.ForgetFolder(id, "f1"));
+        Assert.Empty(_store.Get(id).Folders!);
+        Assert.Equal("f2", _store.AddFolder(id, @"D:\B").Id);
+    }
+
+    [Fact]
+    public void Data_round_trips_and_survives_rounds_undo_and_cancel()
+    {
+        var id = _store.Create().Id;
+        Write(id, "v1");
+        _store.Snapshot(id);
+        _store.Save(id);
+        _store.DataSet(id, "volume", JsonDocument.Parse("0.7").RootElement);
+        _store.DataSet(id, "last", JsonDocument.Parse("""{"track":"a.mp3"}""").RootElement);
+        Write(id, "v2");
+        _store.Snapshot(id);
+        _store.Cancel(id);
+
+        Assert.Equal(0.7, _store.DataGet(id, "volume")!.Value.GetDouble());
+        Assert.Equal("a.mp3", _store.DataGet(id, "last")!.Value.GetProperty("track").GetString());
+        Assert.Equal(["last", "volume"], _store.DataKeys(id).Order());
+        Assert.True(_store.DataRemove(id, "volume"));
+        Assert.Null(_store.DataGet(id, "volume"));
+        Assert.False(_store.DataRemove(id, "volume"));
+        Assert.False(File.Exists(Path.Combine(_store.CurrentDir(id), "data.json")));
+    }
+
+    [Fact]
+    public void Install_copies_a_gallery_widget_in_as_saved()
+    {
+        var gallery = Path.Combine(_root, "_gallery", "music");
+        Directory.CreateDirectory(Path.Combine(gallery, "lib"));
+        File.WriteAllText(Path.Combine(gallery, "index.html"), "music");
+        File.WriteAllText(Path.Combine(gallery, "lib", "x.js"), "js");
+        File.WriteAllText(Path.Combine(gallery, "meta.json"), """{"name":"Music","icon":"\uE8D6","description":"Play your folders"}""");
+
+        var info = _store.Install(gallery);
+        Assert.Equal("Music", info.Name);
+        Assert.Equal("\uE8D6", info.Icon);
+        Assert.Equal(1, info.SavedVersion);
+        Assert.Equal(1, info.Round);
+        Assert.Null(info.TaskId);
+        Assert.Equal("music", Read(info.Id));
+        Assert.True(File.Exists(Path.Combine(_store.CurrentDir(info.Id), "lib", "x.js")));
+        Assert.NotEqual(info.Id, _store.Install(gallery).Id);
     }
 
     [Fact]

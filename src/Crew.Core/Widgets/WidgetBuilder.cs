@@ -22,7 +22,7 @@ public sealed class WidgetBuilder(WidgetStore store, IRelayTasks relay, Func<str
         try
         {
             var taskId = info.TaskId;
-            if (taskId is null) taskId = await RunAsync(id, WidgetPrompt.First(request), ct);
+            if (taskId is null) taskId = await RunAsync(id, info.Round > 0 ? WidgetPrompt.Fresh(request) : WidgetPrompt.First(request), ct);
             else
             {
                 try { await relay.ContinueTaskAsync(taskId, WidgetPrompt.Edit(request), ct); }
@@ -42,7 +42,7 @@ public sealed class WidgetBuilder(WidgetStore store, IRelayTasks relay, Func<str
             return Fail(id, ex.Message);
         }
 
-        var (name, icon) = ReadMeta(store.CurrentDir(id));
+        var (name, icon, _) = Meta.Read(Path.Combine(store.CurrentDir(id), "meta.json"));
         var now = store.Get(id);
         store.Put(now with { Name = name ?? now.Name, Icon = icon ?? now.Icon });
         store.Snapshot(id);
@@ -68,17 +68,4 @@ public sealed class WidgetBuilder(WidgetStore store, IRelayTasks relay, Func<str
         return slash < 0 ? (setting, null, null) : (null, setting[..slash], setting[(slash + 1)..]);
     }
 
-    private static (string? Name, string? Icon) ReadMeta(string dir)
-    {
-        var path = Path.Combine(dir, "meta.json");
-        if (!File.Exists(path)) return (null, null);
-        try
-        {
-            using var doc = JsonDocument.Parse(File.ReadAllText(path));
-            string? Str(string n) => doc.RootElement.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 } s ? s : null;
-            var name = Str("name");
-            return (name is { Length: > 24 } ? name[..24] : name, Str("icon"));
-        }
-        catch (JsonException) { return (null, null); }
-    }
 }

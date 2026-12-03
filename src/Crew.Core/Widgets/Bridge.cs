@@ -12,7 +12,11 @@ public record BridgeCall(string Id, string Method, JsonElement Args);
 public static class Bridge
 {
     public static readonly IReadOnlySet<string> Methods =
-        new HashSet<string> { "context", "jira", "ask", "openIssue", "focusIssue", "clock", "notify", "ready" };
+        new HashSet<string>
+        {
+            "context", "jira", "ask", "openIssue", "focusIssue", "clock", "notify", "ready",
+            "pickFolder", "folders", "listFiles", "forgetFolder", "storageGet", "storageSet", "storageRemove", "storageKeys",
+        };
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly JsonElement NoArgs = JsonDocument.Parse("[]").RootElement.Clone();
@@ -82,6 +86,16 @@ public static class Bridge
             clock: state => call('clock', state),
             notify: (title, text) => call('notify', title, text || ''),
             ready: () => call('ready'),
+            pickFolder: () => call('pickFolder'),
+            folders: () => call('folders'),
+            listFiles: (folderId, options) => call('listFiles', folderId, options || {}),
+            forgetFolder: folderId => call('forgetFolder', folderId),
+            storage: Object.freeze({
+              get: key => call('storageGet', key),
+              set: (key, value) => call('storageSet', key, value === undefined ? null : value),
+              remove: key => call('storageRemove', key),
+              keys: () => call('storageKeys'),
+            }),
             on: (name, fn) => { if (!handlers.has(name)) handlers.set(name, new Set()); handlers.get(name).add(fn); },
             off: (name, fn) => { const s = handlers.get(name); if (s) s.delete(fn); },
           });

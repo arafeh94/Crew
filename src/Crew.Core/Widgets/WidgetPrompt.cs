@@ -95,8 +95,22 @@ public static class WidgetPrompt
         `--crew-accent-hover`, `--crew-accent-pressed`, `--crew-accent-text`, `--crew-on-accent`, `--crew-success`,
         `--crew-warning`, `--crew-critical`, `--crew-info`, `--crew-review`. Use the page colour as the background.
 
+        ## Folders on this PC
+
+        The widget asks for folders itself (e.g. its own "+ Folder" button); each belongs to this widget only and is
+        remembered across restarts, so the user is asked once.
+
+        | Call | What |
+        |---|---|
+        | `crew.pickFolder()` | Opens the Windows folder picker. Returns `{id, name, path}`, or null if the user cancelled. |
+        | `crew.folders()` | The folders this widget was given: `[{id, name, path}]`. |
+        | `crew.listFiles(folderId, {extensions?})` | Every file under the folder: `[{path, folder, name, size, url}]`. `path` is relative ("Lo-fi/01 Rain.mp3"), `folder` its first subfolder ("" for files at the top), `url` loads the file (e.g. `<audio src=url>`, `<img src=url>`, `fetch(url)`). `extensions` like `["mp3","flac"]`. |
+        | `crew.forgetFolder(folderId)` | Removes access. |
+
         ## Storage
 
-        `localStorage` and IndexedDB are the widget's own and survive restarts.
+        `crew.storage.get(key)`, `crew.storage.set(key, value)`, `crew.storage.remove(key)`, `crew.storage.keys()`: any
+        JSON value, kept in a file outside the widget's code, so it survives changes to the widget, Undo and restarts.
+        Use it for the widget's settings and state. `localStorage` and IndexedDB work too.
         """;
 }

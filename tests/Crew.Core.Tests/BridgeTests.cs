@@ -56,7 +56,7 @@ public class BridgeTests
     [Fact]
     public void Script_defines_every_method()
     {
-        foreach (var m in Bridge.Methods) Assert.Contains(m + ":", Bridge.Script);
+        foreach (var m in Bridge.Methods) Assert.Contains($"call('{m}'", Bridge.Script);
         Assert.Contains("chrome.webview.postMessage", Bridge.Script);
         Assert.Contains("on:", Bridge.Script);
         Assert.Contains("off:", Bridge.Script);
@@ -125,6 +125,16 @@ public class BridgeTests
         Assert.Equal(new DateTimeOffset(2027, 6, 9, 10, 18, 14, TimeSpan.Zero), c.Expires);
         Assert.False(c.Secure);
         Assert.Null(FrameHeaders.ParseSetCookie("novalue", new Uri("https://example.com"), DateTimeOffset.UnixEpoch));
+    }
+
+    [Fact]
+    public void Folders_and_storage_are_bridge_methods_and_documented()
+    {
+        foreach (var m in new[] { "pickFolder", "folders", "listFiles", "forgetFolder", "storageGet", "storageSet", "storageRemove", "storageKeys" })
+            Assert.Contains(m, Bridge.Methods);
+        foreach (var s in new[] { "crew.pickFolder()", "crew.folders()", "crew.listFiles(", "crew.forgetFolder(", "crew.storage.get(", "crew.storage.set(", "crew.storage.remove(", "crew.storage.keys()" })
+            Assert.Contains(s, WidgetPrompt.Reference());
+        Assert.Contains("storage: Object.freeze(", Bridge.Script);
     }
 
     [Fact]

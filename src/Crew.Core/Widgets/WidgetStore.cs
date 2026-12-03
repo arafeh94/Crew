@@ -3,8 +3,12 @@ using System.Text.Json;
 
 namespace Crew.Core.Widgets;
 
+/// <summary>A folder on this PC the widget asked for (crew.pickFolder). Id: f1, f2, … never reused.</summary>
+public record WidgetFolder(string Id, string Name, string Path);
+
 /// <summary>widget.json. Round: the latest round copy (versions\NNNN); SavedVersion null = never saved.</summary>
-public record WidgetInfo(string Id, string Name, string Icon, DateTimeOffset Created, int? SavedVersion, int Round, string? TaskId);
+public record WidgetInfo(string Id, string Name, string Icon, DateTimeOffset Created, int? SavedVersion, int Round, string? TaskId,
+    IReadOnlyList<WidgetFolder>? Folders = null, int NextFolder = 1);
 
 /// <summary>
 /// One folder per widget: current\ (what the tab shows), versions\NNNN\ (a copy after each good agent round) and
@@ -83,6 +87,63 @@ public sealed class WidgetStore(string root)
     }
 
     public void Delete(string id) => DeleteDir(Dir(id));
+
+    /// <summary>A ready-made widget (a gallery folder) copied in as saved round 1, with no agent session yet.</summary>
+    public WidgetInfo Install(string galleryDir)
+    {
+        var info = Create();
+        CopyDir(galleryDir, CurrentDir(info.Id));
+        var (name, icon, _) = Meta.Read(Path.Combine(galleryDir, "meta.json"));
+        Put(info with { Name = name ?? info.Name, Icon = icon ?? info.Icon });
+        Snapshot(info.Id);
+        Save(info.Id);
+        return Get(info.Id);
+    }
+
+    public WidgetFolder AddFolder(string id, string path)
+    {
+        var info = Get(id);
+        var full = Path.GetFullPath(path).TrimEnd('\\', '/');
+        var folders = info.Folders ?? [];
+        if (folders.FirstOrDefault(f => string.Equals(Path.GetFullPath(f.Path).TrimEnd('\\', '/'), full, StringComparison.OrdinalIgnoreCase)) is { } known)
+            return known;
+        var folder = new WidgetFolder("f" + info.NextFolder, Path.GetFileName(full) is { Length: > 0 } n ? n : full, full);
+        Put(info with { Folders = [.. folders, folder], NextFolder = info.NextFolder + 1 });
+        return folder;
+    }
+
+    public bool ForgetFolder(string id, string folderId)
+    {
+        var info = Get(id);
+        var folders = info.Folders ?? [];
+        if (folders.All(f => f.Id != folderId)) return false;
+        Put(info with { Folders = folders.Where(f => f.Id != folderId).ToList() });
+        return true;
+    }
+
+    private string DataPath(string id) => Path.Combine(Dir(id), "data.json");
+
+    private Dictionary<string, JsonElement> Data(string id) =>
+        File.Exists(DataPath(id)) ? JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(File.ReadAllText(DataPath(id))) ?? [] : [];
+
+    public JsonElement? DataGet(string id, string key) => Data(id).TryGetValue(key, out var v) ? v : null;
+
+    public void DataSet(string id, string key, JsonElement value)
+    {
+        var data = Data(id);
+        data[key] = value.Clone();
+        File.WriteAllText(DataPath(id), JsonSerializer.Serialize(data));
+    }
+
+    public bool DataRemove(string id, string key)
+    {
+        var data = Data(id);
+        if (!data.Remove(key)) return false;
+        File.WriteAllText(DataPath(id), JsonSerializer.Serialize(data));
+        return true;
+    }
+
+    public IReadOnlyList<string> DataKeys(string id) => Data(id).Keys.ToList();
 
     public IReadOnlyList<WidgetInfo> LoadSaved()
     {

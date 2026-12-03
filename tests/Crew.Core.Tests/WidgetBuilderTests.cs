@@ -107,6 +107,20 @@ public sealed class WidgetBuilderTests : IDisposable
     }
 
     [Fact]
+    public async Task Editing_an_installed_widget_starts_a_fresh_task()
+    {
+        var gallery = Path.Combine(_root, "_gallery");
+        Directory.CreateDirectory(gallery);
+        File.WriteAllText(Path.Combine(gallery, "index.html"), "music");
+        var id = _store.Install(gallery).Id;
+        Writes("music v2");
+        var r = await _builder.RunRoundAsync(id, "add a sleep timer", CancellationToken.None);
+        Assert.True(r.Ok, r.Error);
+        Assert.StartsWith("The widget in this folder was built earlier.", _relay.Runs.Single().Prompt);
+        Assert.Empty(_relay.Continues);
+    }
+
+    [Fact]
     public async Task Failed_round_rolls_back_to_the_last_good_round()
     {
         var id = _store.Create().Id;
