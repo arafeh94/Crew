@@ -195,6 +195,29 @@ public class CrewSettings
     /// <summary>Tabs pinned in the strip (before Crew), in order: "issue:KEY", "diff:KEY", "inbox", "reports", "notifications", "discord:URL". Reopened at start.</summary>
     public List<string> PinnedTabs { get; set; } = [];
 
+    /// <summary>Pull Requests page: the user's saved filters, shown under the built-in views.</summary>
+    public List<Crew.Core.Git.SavedView> PrSavedFilters { get; set; } = [];
+
+    private Dictionary<string, DateTimeOffset> _prSeen = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>When each PR ("repo#n") was last opened: newer updates show the unread dot.</summary>
+    public Dictionary<string, DateTimeOffset> PrSeen
+    {
+        get => _prSeen;
+        set => _prSeen = new(value ?? [], StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Pull Requests page: the repos to list; empty = every project's repo.</summary>
+    public List<string> PrRepoScope { get; set; } = [];
+
+    /// <summary>The Pull Requests page's current view name and filter.</summary>
+    public string? PrView { get; set; }
+    public Crew.Core.Git.PrFilter? PrFilter { get; set; }
+
+    /// <summary>Target branches shown red / amber on the Pull Requests page; null = main, master / staging, uat.</summary>
+    public List<string>? CriticalBranches { get; set; }
+    public List<string>? WarningBranches { get; set; }
+
     public Dictionary<string, IssueBranch> IssueBranches { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Old separate git repo list, read from older settings files and merged into <see cref="ProjectPaths"/> on load.</summary>

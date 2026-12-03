@@ -1,0 +1,53 @@
+namespace Crew.Core.Git;
+
+/// <summary>The board's pull requests, newest first, and the repos whose gh call failed (with gh's message).</summary>
+public record BoardResult(IReadOnlyList<PrDetails> Prs, IReadOnlyList<(string Repo, string Error)> Failed);
+
+/// <summary>How risky a PR's target branch is: main/master Critical, staging/uat Warning, anything else Neutral.</summary>
+public enum BranchKind { Neutral, Warning, Critical }
+
+/// <summary>A named filter: the built-in views on the Pull Requests page and the ones the user saves.</summary>
+public record SavedView(string Name, PrFilter Filter);
+
+/// <summary>Every project's pull requests in one list, for the Pull Requests page.</summary>
+public sealed class PullRequestBoard(PullRequests prs)
+{
+    /// <summary>Lists each repo in parallel. A repo that fails (not logged in, not on GitHub, offline) doesn't hide the others.</summary>
+    public async Task<BoardResult> LoadAsync(IReadOnlyList<string> repos, PrFilter f, CancellationToken ct)
+    {
+        var results = await Task.WhenAll(repos.Select(async repo =>
+        {
+            try { return (repo, prs: await prs.ListAsync(repo, f, ct), error: (string?)null); }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { return (repo, prs: (IReadOnlyList<PrDetails>)[], error: ex.Message); }
+        }));
+        return new BoardResult(
+            results.SelectMany(r => r.prs).OrderByDescending(p => p.UpdatedAt).ToList(),
+            results.Where(r => r.error is not null).Select(r => (r.repo, r.error!)).ToList());
+    }
+
+    public static readonly IReadOnlyList<string> DefaultCritical = ["main", "master"];
+    public static readonly IReadOnlyList<string> DefaultWarning = ["staging", "uat"];
+
+    public static BranchKind Kind(string baseBranch, IReadOnlyCollection<string>? critical = null, IReadOnlyCollection<string>? warning = null)
+    {
+        bool In(IEnumerable<string> set) => set.Any(b => b.Equals(baseBranch, StringComparison.OrdinalIgnoreCase));
+        return In(critical ?? DefaultCritical) ? BranchKind.Critical : In(warning ?? DefaultWarning) ? BranchKind.Warning : BranchKind.Neutral;
+    }
+
+    /// <summary>The key a PR is remembered by in <c>PrSeen</c>.</summary>
+    public static string SeenKey(PrDetails p) => $"{p.Repo}#{p.Pr.Number}";
+
+    /// <summary>Never opened, or changed since it was last opened.</summary>
+    public static bool IsUnread(PrDetails p, IReadOnlyDictionary<string, DateTimeOffset> seen) =>
+        !seen.TryGetValue(SeenKey(p), out var at) || p.UpdatedAt > at;
+
+    public static readonly IReadOnlyList<SavedView> BuiltInViews =
+    [
+        new("Needs my review", new PrFilter(Review: "requested-me")),
+        new("My PRs", new PrFilter(Author: "@me")),
+        new("All open", new PrFilter()),
+        new("Drafts", new PrFilter(Search: "draft:true")),
+        new("Recently merged", new PrFilter(State: "merged")),
+    ];
+}
