@@ -164,6 +164,8 @@ public class CrewSettings
     public bool SetupAfterUpdates { get; set; } = true;
     /// <summary>The team's presence: false = the strip under the title (maximized), true = only the top-bar chip.</summary>
     public bool TeamsStripMinimized { get; set; }
+    /// <summary>The Inbox shows only your notifications (Mine) instead of All.</summary>
+    public bool InboxMineOnly { get; set; }
 
     /// <summary>Saved commands per project, run from the home page's Run button (Settings → Projects → Commands).</summary>
     public List<ProjectCommand> ProjectCommands { get; set; } = [];

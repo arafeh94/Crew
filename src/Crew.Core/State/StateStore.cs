@@ -60,15 +60,17 @@ public sealed class StateStore : IDisposable
     }
 
     /// <summary>Keeps a Windows notification Crew showed, for the Inbox (the last 30 days are kept).</summary>
-    public void AddToast(string title, string body, string? issueKey, DateTimeOffset at)
+    /// <returns>The kept notification's id, so a click on its Windows toast can mark this one read.</returns>
+    public long AddToast(string title, string body, string? issueKey, DateTimeOffset at)
     {
         lock (_lock)
         {
-            using var cmd = Cmd("INSERT INTO toasts(title, body, issue_key, at) VALUES ($t, $b, $k, $at)",
+            using var cmd = Cmd("INSERT INTO toasts(title, body, issue_key, at) VALUES ($t, $b, $k, $at) RETURNING id",
                 ("$t", title), ("$b", body), ("$k", string.IsNullOrWhiteSpace(issueKey) ? DBNull.Value : issueKey), ("$at", Time(at)));
-            cmd.ExecuteNonQuery();
+            var id = Convert.ToInt64(cmd.ExecuteScalar());
             using var prune = Cmd("DELETE FROM toasts WHERE at < $cut", ("$cut", Time(at.AddDays(-30))));
             prune.ExecuteNonQuery();
+            return id;
         }
     }
 

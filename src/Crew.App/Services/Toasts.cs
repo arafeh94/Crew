@@ -12,6 +12,7 @@ public static class Toasts
     private const string OpenArg = "open"; // older toasts still in Action Center: the issue's Jira URL
     private const string ActionArg = "action";
     private const string WidgetArg = "widget";
+    private const string ReadArg = "read"; // the Inbox notifications the toast stands for (ids, comma-separated)
     private const string MainAction = "main";
     private const string SettingsAction = "settings";
 
@@ -27,43 +28,62 @@ public static class Toasts
         try { AppNotificationManager.Default.Unregister(); } catch (Exception) { /* shutting down */ }
     }
 
-    /// <summary>Raised after a notification is kept for the Inbox (the bell's badge and the Inbox tab refresh).</summary>
+    /// <summary>
+    /// Raised after a notification is kept for the Inbox, or marked read by a click on its Windows toast (the bell's
+    /// badge and the Inbox tab refresh).
+    /// </summary>
     public static event Action? Kept;
 
     /// <summary>Keeps a notification for the Inbox. A batch ("12 changes") keeps each change on its own.</summary>
-    public static void Keep(string title, string body, string? issueKey)
+    /// <returns>Its Inbox id, or null when it couldn't be kept.</returns>
+    public static long? Keep(string title, string body, string? issueKey)
     {
-        try { AppHost.Instance.State.AddToast(title, body, issueKey, DateTimeOffset.UtcNow); Kept?.Invoke(); }
-        catch (Exception ex) { Log.Write("inbox: " + ex.Message); }
+        try
+        {
+            var id = AppHost.Instance.State.AddToast(title, body, issueKey, DateTimeOffset.UtcNow);
+            Kept?.Invoke();
+            return id;
+        }
+        catch (Exception ex) { Log.Write("inbox: " + ex.Message); return null; }
     }
 
-    public static void Keep(CrewEvent e)
+    public static long? Keep(CrewEvent e)
     {
         var (title, body) = EventText.For(e);
-        Keep(title, body, e.IssueKey);
+        return Keep(title, body, e.IssueKey);
+    }
+
+    // A click on the Windows toast marks the Inbox notifications it stands for read, like a click in the Inbox.
+    private static AppNotificationBuilder Reads(this AppNotificationBuilder b, IEnumerable<long?> ids)
+    {
+        var list = string.Join(",", ids.OfType<long>());
+        return list.Length > 0 ? b.AddArgument(ReadArg, list) : b;
     }
 
     public static void Show(CrewEvent e, CrewSettings s)
     {
         var (title, body) = EventText.For(e);
-        Keep(title, body, e.IssueKey);
+        var id = Keep(title, body, e.IssueKey);
         Send(new AppNotificationBuilder()
             .AddArgument(IssueArg, e.IssueKey)
+            .Reads([id])
             .AddText(title)
             .AddText(body));
     }
 
-    public static void ShowBatch(int n)
+    /// <param name="ids">The Inbox ids of the changes the batch stands for (each kept on its own).</param>
+    public static void ShowBatch(IReadOnlyList<long?> ids)
     {
-        var (title, body) = EventText.Batch(n);
-        Send(new AppNotificationBuilder().AddArgument(ActionArg, MainAction).AddText(title).AddText(body));
+        var (title, body) = EventText.Batch(ids.Count);
+        Send(new AppNotificationBuilder().AddArgument(ActionArg, MainAction).Reads(ids).AddText(title).AddText(body));
     }
 
     public static void ShowText(string title, string body, bool opensSettings = false)
     {
-        Keep(title, body, null);
+        var id = Keep(title, body, null);
         Send(new AppNotificationBuilder()
             .AddArgument(ActionArg, opensSettings ? SettingsAction : MainAction)
+            .Reads([id])
             .AddText(title)
             .AddText(body));
     }
@@ -75,6 +95,16 @@ public static class Toasts
     /// <summary>Routes a toast click (live, or the one that launched the app).</summary>
     public static void Handle(IDictionary<string, string> args)
     {
+        if (args.TryGetValue(ReadArg, out var read))
+        {
+            try
+            {
+                foreach (var part in read.Split(','))
+                    if (long.TryParse(part, out var id)) AppHost.Instance.State.MarkToastRead(id);
+                Kept?.Invoke();
+            }
+            catch (Exception ex) { Log.Write("inbox: mark read: " + ex.Message); }
+        }
         if (args.TryGetValue(WidgetArg, out var widget) && widget.Length > 0)
         {
             App.RunOnUi(() => App.ShowWidget(widget));

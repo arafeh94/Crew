@@ -32,14 +32,22 @@ public sealed class InboxPage
     {
         var header = Text("Inbox", "TitleTextBlockStyle");
         var note = Text("The notifications Crew showed on Windows, newest first.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
-        _markAll.Click += (_, _) => { _host.State.MarkToastRead(null); QueueRender(); };
+        _markAll.Click += (_, _) =>
+        {
+            // With Mine on, only your notifications: the others stay new for when you look at All.
+            if (_host.Settings.InboxMineOnly) foreach (var t in _host.State.Toasts().Where(t => !t.Read && Mine(t))) _host.State.MarkToastRead(t.Id);
+            else _host.State.MarkToastRead(null);
+            QueueRender();
+        };
         var top = new Grid();
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _markAll.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(_markAll, 1);
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, VerticalAlignment = VerticalAlignment.Center, Children = { _scope, _markAll } };
+        Grid.SetColumn(tools, 1);
         top.Children.Add(new StackPanel { Spacing = 4, Children = { header, note } });
-        top.Children.Add(_markAll);
+        top.Children.Add(tools);
+        DrawScope();
         Root = new ScrollViewer
         {
             Content = new StackPanel { Spacing = 16, Padding = new Thickness(24, 16, 24, 24), Children = { top, _list } },
@@ -109,16 +117,61 @@ public sealed class InboxPage
         QueueRender();
     }
 
+    // ---- All | Mine ----
+    // A two-option switch: the picked one filled with the accent's soft colour, the other plain. Remembered in settings.
+    private readonly StackPanel _scope = new() { Orientation = Orientation.Horizontal, Spacing = 2, Padding = new Thickness(2), CornerRadius = new CornerRadius(8) };
+
+    /// <summary>Yours: about your own task, or a comment answering or @mentioning you (<see cref="Crew.Core.Changes.InboxMine"/>).</summary>
+    private bool Mine(Crew.Core.State.StateStore.SentToast t) =>
+        Crew.Core.Changes.InboxMine.IsMine(t.Title, _host.Settings.Me()?.DisplayName ?? _host.Settings.MyDisplayName);
+
+    private void DrawScope()
+    {
+        var p = Theme.Current;
+        _scope.Background = Theme.B(p.Card2);
+        _scope.Children.Clear();
+        foreach (var (label, mine) in new[] { ("All", false), ("Mine", true) })
+        {
+            var on = _host.Settings.InboxMineOnly == mine;
+            var b = new Button
+            {
+                Content = new TextBlock { Text = label, FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal },
+                Padding = new Thickness(14, 5, 14, 5),
+                MinWidth = 0,
+                CornerRadius = new CornerRadius(6),
+                BorderThickness = new Thickness(0),
+            };
+            var clear = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            Paint(b, on ? Theme.Soft(p.Accent) : clear, on ? Theme.Soft(p.Accent) : Theme.B(p.Border), Theme.B(p.Border), on ? Theme.B(p.AccentText) : Theme.B(p.Text2), Theme.B(p.Text1), clear, clear);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, label == "Mine" ? "Show only mine" : "Show all");
+            b.Click += (_, _) =>
+            {
+                if (_host.Settings.InboxMineOnly == mine) return;
+                _host.Settings.InboxMineOnly = mine;
+                var saved = _host.SettingsStore.Load();
+                saved.InboxMineOnly = mine;
+                _host.SettingsStore.Save(saved);
+                _shown = Page;
+                DrawScope();
+                Render();
+            };
+            _scope.Children.Add(b);
+        }
+    }
+
     private void Render()
     {
         _list.Children.Clear();
         var all = _host.State.Toasts();
+        if (_host.Settings.InboxMineOnly) all = all.Where(Mine).ToList();
         _drawnNewest = all.FirstOrDefault()?.Id ?? 0;
         _markAll.Visibility = all.Any(t => !t.Read) ? Visibility.Visible : Visibility.Collapsed;
         var items = all.Take(_shown).ToList();
         if (items.Count == 0)
         {
-            _list.Children.Add(Card(Text("No notifications yet. Changes to your team's issues show up here as Crew notifies you.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush")));
+            _list.Children.Add(Card(Text(_host.Settings.InboxMineOnly
+                ? "Nothing about you yet. Changes to your tasks and replies to you show up here; All has the rest of the team's."
+                : "No notifications yet. Changes to your team's issues show up here as Crew notifies you.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush")));
             return;
         }
         var now = DateTimeOffset.UtcNow;

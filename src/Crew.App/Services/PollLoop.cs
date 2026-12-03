@@ -59,8 +59,8 @@ public sealed class PollLoop
         _authToastShown = false;
         if (r.Batch)
         {
-            foreach (var e in r.ToToast) Toasts.Keep(e); // one Windows toast, but each change in the Inbox
-            Toasts.ShowBatch(r.ToToast.Count);
+            // One Windows toast, but each change in the Inbox; clicking the toast marks them all read.
+            Toasts.ShowBatch(r.ToToast.Select(Toasts.Keep).ToList());
         }
         else foreach (var e in r.ToToast) Toasts.Show(e, _host.Settings);
     }

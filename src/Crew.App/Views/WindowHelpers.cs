@@ -173,7 +173,7 @@ internal static partial class WindowHelpers
     /// <summary>Sets a button resource. Each key must be set only once per button: WinUI throws (0x800F0902) on overwrite.</summary>
     public static void SetResource(ResourceDictionary d, string key, object value) => d[key] = value;
 
-    private static void Paint(Button b, SolidColorBrush bg, SolidColorBrush bgHover, SolidColorBrush bgPressed,
+    internal static void Paint(Button b, SolidColorBrush bg, SolidColorBrush bgHover, SolidColorBrush bgPressed,
         SolidColorBrush fg, SolidColorBrush fgHover, SolidColorBrush border, SolidColorBrush borderHover,
         SolidColorBrush? bgDisabled = null, SolidColorBrush? fgDisabled = null)
     {
