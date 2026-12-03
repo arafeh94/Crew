@@ -98,12 +98,12 @@ public sealed class WidgetHost
     {
         var c = TeamsClock.Instance;
         if (!TeamsClock.Configured || !c.Known) return null;
-        var now = DateTimeOffset.Now;
+        var today = Math.Round(c.TodayWorked(DateTimeOffset.Now).TotalHours, 2);
         return c.Card switch
         {
-            null => new ContextClock("out", null, 0),
-            { OnBreak: true } card => new ContextClock("break", card.BreakSince, Math.Round((now - card.ClockedInAt).TotalHours, 2)),
-            var card => new ContextClock("in", card.ClockedInAt, Math.Round((now - card.ClockedInAt).TotalHours, 2)),
+            null => new ContextClock("out", null, today),
+            { OnBreak: true } card => new ContextClock("break", card.BreakSince, today),
+            var card => new ContextClock("in", card.ClockedInAt, today),
         };
     }
 

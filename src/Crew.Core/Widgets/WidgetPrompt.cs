@@ -40,7 +40,7 @@ public static class WidgetPrompt
         | Key | What |
         |---|---|
         | `user` | `{accountId, name, siteUrl}`: the signed-in Jira user and the Jira site |
-        | `clock` | `{state: "in" \| "out" \| "break", since, todayHours}` from the Teams time clock, or null if not set up |
+        | `clock` | `{state: "in" \| "out" \| "break", since, todayHours}` from the Teams time clock, or null if not set up. `todayHours`: hours worked today, every session of the day with breaks left out (still there after clocking out); it counts up while clocked in, so add the time since you read it |
         | `workHours` | `{month: "2026-12", hours}`: hours worked this month, or null until loaded |
         | `board` | `{filter: {member, group, status, type, mineOnly, unassigned, search}, issues: [issue]}`: the issues on Crew's Home board as currently filtered |
         | `statusFilters` | `[{name, statuses: [string]}]`: the custom status filters from Settings → Jira (a name for a set of Jira statuses) |

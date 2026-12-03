@@ -175,6 +175,30 @@ public class ShiftsClient(HttpClient http, Func<CancellationToken, Task<string>>
         return WorkHours.Tally(cards, from, to, now);
     }
 
+    /// <summary>
+    /// How long the user has worked today on these teams' time clocks: every card of the day (one clocked in the evening
+    /// before counts from midnight; one still open, up to <paramref name="now"/>), breaks left out. Null when no team
+    /// would show its cards.
+    /// </summary>
+    public async Task<TimeSpan?> MyDayAsync(IEnumerable<string> teamIds, string userId, DateTimeOffset dayStart, DateTimeOffset now, CancellationToken ct)
+    {
+        var cards = new List<JsonNode>();
+        var read = false;
+        var since = dayStart.AddDays(-1).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ");
+        foreach (var team in teamIds.Where(t => t.Length > 0).Distinct())
+        {
+            try
+            {
+                await foreach (var card in CardsAsync(team, $"clockInEvent/dateTime ge {since}", ct))
+                    if (Str(card["userId"]) == userId) cards.Add(card);
+                read = true;
+            }
+            catch (ShiftsException ex) when (ex.Status is 400 or 403 or 404) { }
+        }
+        if (!read) return null;
+        return WorkHours.Tally(cards, dayStart, dayStart.AddDays(1), now).FirstOrDefault()?.Worked ?? TimeSpan.Zero;
+    }
+
     /// <summary>A team's time cards matching an OData filter, page after page (at most 20 pages).</summary>
     private async IAsyncEnumerable<JsonNode> CardsAsync(string teamId, string filter, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct, int maxPages = 20)
     {

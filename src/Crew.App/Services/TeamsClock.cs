@@ -293,6 +293,11 @@ public sealed class TeamsClock
 
     /// <summary>Teammates on the clock today (in, on a break, out), without the user; empty when Teams won't show them.</summary>
     public IReadOnlyList<TeamClock> Team { get; private set; } = [];
+
+    /// <summary>Today's time worked: every session of the day, breaks left out, counting up while clocked in.</summary>
+    public TimeSpan TodayWorked(DateTimeOffset now) => _day.At(Card, now);
+    private readonly DayTotal _day = new();
+    private bool _dayWarned;
     /// <summary>The team <see cref="Team"/> is for: the one the user is clocked in on, else the picked one.</summary>
     public string TeamTitle => TeamName(Card is { } c ? TeamOf(c) : S.TeamsTeamId);
 
@@ -309,6 +314,7 @@ public sealed class TeamsClock
             Error = null;
             NeedsSignIn = false;
             await LoadTeamAsync(client);
+            await LoadDayAsync(client);
         }
         catch (Exception ex)
         {
@@ -359,6 +365,25 @@ public sealed class TeamsClock
         }
     }
 
+    /// <summary>Reads today's total from Teams (all of the user's cards today); on a refusal the local count carries on.</summary>
+    private async Task LoadDayAsync(ShiftsClient client)
+    {
+        try
+        {
+            _userId ??= await client.MeAsync(CancellationToken.None);
+            var now = DateTimeOffset.Now;
+            var teams = new[] { S.TeamsTeamId, Card is { } c ? TeamOf(c) : "" };
+            var worked = await client.MyDayAsync(teams, _userId, now - now.TimeOfDay, now, CancellationToken.None);
+            if (worked is { } w && !Pending) _day.Set(w, now);
+            _dayWarned = false;
+        }
+        catch (ShiftsException ex)
+        {
+            if (!_dayWarned) Log.Write("teams clock: today's hours: " + ex.Message);
+            _dayWarned = true;
+        }
+    }
+
     /// <summary>
     /// For the month report: each Jira person's time on the picked team's clock that month, matched by name to the
     /// team's members. A person missing from the result wasn't found on the team; null when Teams isn't connected.
@@ -402,6 +427,7 @@ public sealed class TeamsClock
     public Task ClockInAsync()
     {
         if (Card is not null) return Task.CompletedTask;
+        _day.Roll(Card, DateTimeOffset.Now);
         Card = new TimeCard("", DateTimeOffset.Now, false, null, S.TeamsTeamId);
         return Write(async c =>
         {
@@ -425,6 +451,7 @@ public sealed class TeamsClock
     public Task ClockOutAsync()
     {
         if (Card is null) return Task.CompletedTask;
+        _day.Roll(Card, DateTimeOffset.Now);
         Card = null;
         return Write(async c =>
         {
@@ -451,6 +478,7 @@ public sealed class TeamsClock
     {
         if (Card is not { } shown) return Task.CompletedTask;
         var start = !shown.OnBreak;
+        _day.Roll(Card, DateTimeOffset.Now);
         Card = shown with { OnBreak = start, BreakSince = start ? DateTimeOffset.Now : null };
         return Write(async c =>
         {
@@ -494,7 +522,7 @@ public sealed class TeamsClock
             Changed?.Invoke();
         }
         if (Pending) return;
-        try { await LoadTeamAsync(client); }
+        try { await LoadTeamAsync(client); await LoadDayAsync(client); }
         catch (Exception ex) { Log.Write("teams clock: team after write: " + ex.Message); }
         Changed?.Invoke();
     }
