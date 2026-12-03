@@ -114,19 +114,22 @@ public sealed partial class MainWindow : Window
         _tabs.AddTabButtonClick += (_, _) => NewWidget();
         _tabs.SelectionChanged += (_, e) => WidgetSelectionChanged(e);
 
-        // Empty space right of the tabs drags the window; keep clear of the caption buttons.
-        var drag = new Grid { Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent), MinWidth = 230 };
+        // Empty space right of the tabs drags the window; keep clear of the caption buttons. The minimum width is the
+        // three caption buttons, Settings, widget mode and one button's worth of room to drag.
+        var drag = new Grid { Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent), MinWidth = 276 };
         drag.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         drag.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        // Widget mode sits in the title bar, just left of the minimize button.
+        // Settings and widget mode sit in the title bar, just left of the minimize button.
+        _settingsButton.Click += (_, _) => OpenSettingsTab();
         _widgetButton.Click += (_, _) => App.EnterWidgetMode();
-        _widgetButton.VerticalAlignment = VerticalAlignment.Top;
-        Grid.SetColumn(_widgetButton, 1);
-        drag.Children.Add(_widgetButton);
-        _widgetButton.LayoutUpdated += (_, _) => UpdateTitleBarButton();
+        _titleButtons.Children.Add(_settingsButton);
+        _titleButtons.Children.Add(_widgetButton);
+        Grid.SetColumn(_titleButtons, 1);
+        drag.Children.Add(_titleButtons);
+        _titleButtons.LayoutUpdated += (_, _) => UpdateTitleBarButtons();
         // The caption buttons' size changes without a layout pass here: DPI or display change, maximize, restore.
-        AppWindow.Changed += (_, e) => { if (e.DidSizeChange || e.DidPresenterChange) UpdateTitleBarButton(); };
-        _widgetButton.Loaded += (_, _) => _widgetButton.XamlRoot.Changed += (_, _) => UpdateTitleBarButton();
+        AppWindow.Changed += (_, e) => { if (e.DidSizeChange || e.DidPresenterChange) UpdateTitleBarButtons(); };
+        _titleButtons.Loaded += (_, _) => _titleButtons.XamlRoot.Changed += (_, _) => UpdateTitleBarButtons();
         _tabs.TabStripFooter = drag;
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(drag);
@@ -228,28 +231,31 @@ public sealed partial class MainWindow : Window
         Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += Tick;
     }
 
+    private readonly Button _settingsButton = CaptionButton(new FontIcon { Glyph = "\uE713", FontSize = 15 }, "Settings");
     private readonly Button _widgetButton = CaptionButton(EnterCompactIcon, "Widget mode (keep on top)");
+    private readonly StackPanel _titleButtons = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
     private Windows.Graphics.RectInt32 _passthrough;
 
     /// <summary>
-    /// Keeps the widget button clear of the caption buttons and clickable: the title bar is a drag region,
-    /// so its area is registered as pass-through for pointer input.
+    /// Keeps the title-bar buttons (Settings, widget mode) clear of the caption buttons and clickable: the title bar
+    /// is a drag region, so their area is registered as pass-through for pointer input.
     /// </summary>
-    private void UpdateTitleBarButton()
+    private void UpdateTitleBarButtons()
     {
-        if (_widgetButton.XamlRoot is null || _widgetButton.ActualWidth == 0) return;
-        var scale = _widgetButton.XamlRoot.RasterizationScale;
+        var row = _titleButtons;
+        if (row.XamlRoot is null || row.ActualWidth == 0) return;
+        var scale = row.XamlRoot.RasterizationScale;
         // Flush against minimize, and exactly as tall as the caption buttons. On some PCs Windows reports no inset
         // until later (it then sat on top of the close button): assume the standard three 46 px buttons meanwhile.
         var right = AppWindow.TitleBar.RightInset > 0 ? AppWindow.TitleBar.RightInset / scale : 3 * 46;
         var height = AppWindow.TitleBar.Height / scale;
-        if (Math.Abs(_widgetButton.Margin.Right - right) > 0.5 || (height > 0 && Math.Abs(_widgetButton.Height - height) > 0.5))
+        if (Math.Abs(row.Margin.Right - right) > 0.5 || (height > 0 && Math.Abs(_widgetButton.Height - height) > 0.5))
         {
-            _widgetButton.Margin = new Thickness(0, 0, right, 0);
-            if (height > 0) _widgetButton.Height = height;
+            row.Margin = new Thickness(0, 0, right, 0);
+            if (height > 0) _settingsButton.Height = _widgetButton.Height = height;
             return; // layout runs again with the new size
         }
-        var b = _widgetButton.TransformToVisual(null).TransformBounds(new Windows.Foundation.Rect(0, 0, _widgetButton.ActualWidth, _widgetButton.ActualHeight));
+        var b = row.TransformToVisual(null).TransformBounds(new Windows.Foundation.Rect(0, 0, row.ActualWidth, row.ActualHeight));
         var rect = new Windows.Graphics.RectInt32((int)(b.X * scale), (int)(b.Y * scale), (int)(b.Width * scale), (int)(b.Height * scale));
         if (rect.Equals(_passthrough)) return;
         _passthrough = rect;

@@ -240,12 +240,15 @@ internal static partial class WindowHelpers
     /// <summary>
     /// A title-bar caption button (like minimize/maximize/close): 46 wide, square, flat, same hover colours.
     /// </summary>
-    public static Button CaptionButton(string iconPath, string name, double height = 32)
+    public static Button CaptionButton(string iconPath, string name, double height = 32) => CaptionButton(Vector(iconPath), name, height);
+
+    /// <summary>A caption button with an icon of its own, such as a Segoe Fluent glyph (coloured by the button).</summary>
+    public static Button CaptionButton(UIElement icon, string name, double height = 32)
     {
         var p = Crew.App.Services.Theme.Current;
         var b = new Button
         {
-            Content = Vector(iconPath),
+            Content = icon,
             Width = 46,
             Height = height,
             Padding = new Thickness(0),
