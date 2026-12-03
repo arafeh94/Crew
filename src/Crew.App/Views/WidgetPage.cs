@@ -9,7 +9,7 @@ namespace Crew.App.Views;
 
 /// <summary>
 /// A widget's tab. New: the builder (animation, input, hint). Each request is an agent round, with the animation
-/// over the page while it runs. Editing: the widget full page with the input, Undo, Cancel, Save and Uninstall
+/// over the page while it runs. Editing: the widget full page with the input, Undo, Cancel (asks first) and Save
 /// floating over it. Edit (Save while editing) and Uninstall sit on the tab itself, at its end (<see cref="Actions"/>).
 /// The widget runs from Crew's start.
 /// </summary>
@@ -37,7 +37,8 @@ public sealed class WidgetPage
     private readonly TextBlock _editError = ErrorText();
     private readonly Button _undo = CrewButton("", "Undo");
     private readonly Button _cancel = CrewButton("", "Cancel");
-    private readonly Button _editOrSave = IconButton("", "Edit");
+    private readonly Button _save = CrewButton("", "Save", primary: true);
+    private readonly Button _editOrSave =IconButton("", "Edit");
     private readonly Button _uninstall = IconButton("", "Uninstall");
     private readonly Button _refresh = IconButton("", "Refresh");
     private readonly StackPanel _actions;
@@ -105,7 +106,8 @@ public sealed class WidgetPage
 
         _editInput.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) { e.Handled = true; _ = SendAsync(_editInput); } };
         _undo.Click += (_, _) => Undo();
-        _cancel.Click += (_, _) => _ = CancelAsync();
+        _cancel.Click += (_, _) => _ = ConfirmCancelAsync();
+        _save.Click += (_, _) => Save();
         _editOrSave.Click += (_, _) => { if (_mode == Mode.Editing) Save(); else Show(Mode.Editing); };
         _uninstall.Click += (_, _) => _ = UninstallAsync();
         _refresh.Click += (_, _) => _view.Reload();
@@ -125,7 +127,7 @@ public sealed class WidgetPage
                 Spacing = 6,
                 Children =
                 {
-                    new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { Sized(_editInput, 460), _undo, _cancel } },
+                    new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { Sized(_editInput, 460), _undo, _cancel, _save } },
                     _editError,
                 },
             },
@@ -243,6 +245,25 @@ public sealed class WidgetPage
         UpdateHeader();
         _view.Reload();
         Show(Mode.Editing);
+    }
+
+    /// <summary>Cancel from the edit bar: asks first, since it throws the agent's work away.</summary>
+    private async Task ConfirmCancelAsync()
+    {
+        var dialog = new ContentDialog
+        {
+            XamlRoot = _root.XamlRoot,
+            RequestedTheme = Theme.ElementTheme,
+            Title = "Are you sure?",
+            Content = Saved
+                ? "Your changes are discarded and the widget goes back to how it was when you last saved it."
+                : "This widget isn't saved yet, so it is deleted.",
+            PrimaryButtonText = "Discard",
+            CloseButtonText = "Keep editing",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        await CancelAsync();
     }
 
     private async Task CancelAsync()
