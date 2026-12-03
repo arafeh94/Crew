@@ -258,6 +258,48 @@ token itself never reaches the page.
   `widget.json` parsing, bridge message routing, context snapshot shaping.
 - Testing against real Jira: use a test issue; `crew.jira` posts for real.
 
+## Addition: folders, storage and the widget gallery (decided 2026-12-02)
+
+### Folders the widget asks for
+
+The widget asks, not Crew's settings: a widget's own button calls `crew.pickFolder()`, which opens the Windows
+folder picker. The folder belongs to that widget only.
+
+| Call | What |
+|---|---|
+| `crew.pickFolder()` | Windows folder picker. Remembered for this widget (in `widget.json`), served at `https://<id>-f<n>.widget.crew/`. Returns `{id, name, path}`, or null if cancelled. |
+| `crew.folders()` | The folders this widget was given: `[{id, name, path}]`. Survive restarts; never asked again. |
+| `crew.listFiles(folderId, {extensions?})` | Every file under it: `[{path: "Lo-fi/01 Rain.mp3", folder: "Lo-fi", name, size, url}]` (`folder` "" for files at the top). |
+| `crew.forgetFolder(folderId)` | Removes access. |
+
+Only picked folders are reachable, only from the widget that picked them.
+
+### Storage
+
+`crew.storage.get(key)`, `.set(key, value)`, `.remove(key)`, `.keys()`: any JSON value, saved in
+`Widgets\<id>\data.json`, outside `current\`, so agent rounds, Undo and Cancel never touch it. Uninstall deletes it.
+`localStorage`/IndexedDB stay available too.
+
+### Widget gallery
+
+- Ready-made widgets live in the repo at `src/Crew.App/WidgetGallery/<slug>/` (`index.html`, `meta.json` with
+  `name`, `icon`, `description`), packaged with the app.
+- Settings gets a **Widget gallery** section: one card per gallery widget (icon, name, description, **Install**).
+  Install copies it in as a saved, pinned widget (round 1, no agent session). Installing twice gives two copies.
+- An installed gallery widget is an ordinary widget: edit by asking (a fresh agent session on its files, since it has
+  none), uninstall with the trash. A newer Crew never changes widgets already installed.
+- First set: **Clock**, **Focus**, **Team pulse**, **Inbox stream**, **Web frame**, **Music**.
+
+### Music (gallery widget)
+
+- **+ Folder** (the widget's own button) adds a music folder; several allowed. Each subfolder is a group; files
+  directly in a picked folder form the group "Loose". Formats: mp3, m4a, aac, flac, wav, ogg, opus.
+- Group cards with **Play**; clicking a card lists its tracks; clicking a track plays it.
+- Player bar: previous, play/pause, next, seek, shuffle, repeat (off / group / one), volume. Remembers last track,
+  position and volume (`crew.storage`).
+- Auto-pause on clock out (on by default) and on break (off by default), both switchable in the widget.
+- Media session, so Windows media keys and the volume overlay work.
+
 ## Separate item: Discord without the white flash
 
 Not part of widgets, but the same loading fix. Can ship on its own, before or after: see "Loading" above.

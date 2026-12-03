@@ -340,3 +340,45 @@ Dispatch: `context` → `Snapshot()`; `jira` → `RawAsync` → `{status, body: 
 - [ ] **Step 2:** `powershell -ExecutionPolicy Bypass -File build\package.ps1 -Install` → ends with `Installed.`
 - [ ] **Step 3 (with the user; agents don't drive the UI):** also build "show github.com in a frame" → GitHub renders inside the widget, not a blank box. + → "a clock showing my clock-in time and today's hours" → animation, then widget with the editor; "make it bigger" → changes; Undo; Save → pinned, edit/trash icons; restart Crew → widget loads with the animation, no white; clock in/out → widget updates while on another tab; trash → confirm → gone.
 - [ ] **Step 4:** Read `crew.log` for errors. Commit any fixes with their tests.
+
+---
+
+## Addition (2026-12-02): folders, storage, gallery
+
+Spec section: "Addition: folders, storage and the widget gallery". Task 10 (end-to-end with the user) runs after these.
+
+### Task 11: Folders, storage and gallery install in Core
+
+**Files:**
+- Modify: `src/Crew.Core/Widgets/WidgetStore.cs`, `src/Crew.Core/Widgets/WidgetBuilder.cs`, `src/Crew.Core/Widgets/Bridge.cs`, `src/Crew.Core/Widgets/WidgetPrompt.cs`
+- Create: `src/Crew.Core/Widgets/WidgetFiles.cs`, `src/Crew.Core/Widgets/Gallery.cs`
+- Test: `tests/Crew.Core.Tests/WidgetStoreTests.cs`, `WidgetBuilderTests.cs`, `BridgeTests.cs`, new `GalleryTests.cs`
+
+**Interfaces:**
+- Produces:
+  - `record WidgetFolder(string Id, string Name, string Path)`; `WidgetInfo` gains `IReadOnlyList<WidgetFolder>? Folders = null` (last parameter).
+  - `WidgetStore`: `WidgetFolder AddFolder(string id, string path)` (ids `f1`, `f2`, … never reused; same path twice returns the existing one), `bool ForgetFolder(string id, string folderId)`; `JsonElement? DataGet(string id, string key)`, `void DataSet(string id, string key, JsonElement value)`, `bool DataRemove(string id, string key)`, `IReadOnlyList<string> DataKeys(string id)` — all on `Dir(id)\data.json`; `WidgetInfo Install(string galleryDir)` — new widget, copies the folder into `current\`, name/icon from its `meta.json`, Snapshot + Save.
+  - `static class WidgetFiles { IReadOnlyList<WidgetFile> List(string root, IReadOnlyCollection<string>? extensions); }`, `record WidgetFile(string Path, string Folder, string Name, long Size)` — `Path` relative with `/`, `Folder` = first segment ("" at the top), extensions without dot, case-insensitive, sorted by Path.
+  - `static class Gallery { IReadOnlyList<GalleryItem> List(string root); }`, `record GalleryItem(string Slug, string Name, string Icon, string Description, string Dir)` — folders with `index.html`; sorted by Name.
+  - `WidgetBuilder`: TaskId null and Round > 0 → `RunTaskAsync(Fresh(request))`.
+  - `Bridge.Methods` adds `pickFolder, folders, listFiles, forgetFolder, storageGet, storageSet, storageRemove, storageKeys`; script exposes `crew.pickFolder()`, `crew.folders()`, `crew.listFiles(id, options)`, `crew.forgetFolder(id)`, `crew.storage.{get,set,remove,keys}`.
+  - `WidgetPrompt.Reference()` documents them.
+
+Tests (write first, watch fail): AddFolder ids/dedupe/persist across Get; ForgetFolder; Data round-trip survives Snapshot/Undo/Cancel and is gone after Delete; Install copies files and meta and is saved at round 1; WidgetFiles lists nested files with folder/extension filter; Gallery lists only folders with index.html and reads meta; Builder edit of an installed widget runs a fresh task; Script/Reference mention every new call.
+
+### Task 12: Folders, storage and gallery in the app
+
+**Files:** Modify `src/Crew.App/Services/WidgetHost.cs`, `src/Crew.App/Views/WidgetView.cs`, `src/Crew.App/Views/MainWindow.Widgets.cs`, `src/Crew.App/Views/SettingsPage.cs`, `src/Crew.App/Crew.App.csproj`.
+
+- Dispatch: `pickFolder` → `Windows.Storage.Pickers.FolderPicker` (initialized with the main window's HWND) → `Store.AddFolder` → `WidgetView.MapFolders()` → `{id, name, path}` or null; `folders`; `listFiles` → `WidgetFiles.List` + `url = https://<id>-<folderId>.widget.crew/<escaped path>`; `forgetFolder` → unmap + `ForgetFolder`; storage calls → `Store.Data*`.
+- `WidgetView.MapFolders()`: `SetVirtualHostNameToFolderMapping("<id>-<fid>.widget.crew", path, Allow)` for each folder, at load and after a pick; `NavigationStarting` and the frame filter treat every `*.widget.crew` host as the widget's own.
+- Settings → **Widget gallery** section: a card per `Gallery.List(<app folder>\WidgetGallery)` with icon, name, description, `CrewButton("", "Install")` → `Store.Install` → `App` main window `AddInstalledWidget(info)` (pinned, selected).
+- csproj: `WidgetGallery\**` as Content, copied to output.
+
+### Task 13: The gallery widgets
+
+**Files:** Create `src/Crew.App/WidgetGallery/{clock,focus,team-pulse,inbox,web-frame,music}/index.html` + `meta.json`.
+
+Each: plain HTML/CSS/JS, `--crew-*` variables, fills the page, `crew.ready()` after first draw, works with no Teams/Jira data (shows a short "not set up" line). Clock: state, since, today, month hours, In/Break/Out. Focus: focused issue (or "Click an issue on Home"), description via `crew.jira`, comment box, open-for timer. Team pulse: team in-progress with time in status, stale highlighted, click → `crew.focusIssue`. Inbox: live list of issueAssigned/comment/issueChanged/notification events, newest first, kept in `crew.storage` (last 200). Web frame: URL bar + iframe, last URL stored. Music: per spec.
+
+Check: open each in a browser with a stub `crew` (no automated test); build; Task 10 covers them live.
