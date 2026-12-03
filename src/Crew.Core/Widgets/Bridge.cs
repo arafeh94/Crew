@@ -46,7 +46,7 @@ public static class Bridge
 
     public const string Script = """
         (() => {
-          if (window.crew) return;
+          if (window.crew || window !== window.top || !window.chrome || !window.chrome.webview) return;
           const pending = new Map();
           const handlers = new Map();
           let next = 0;

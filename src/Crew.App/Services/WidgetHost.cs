@@ -1,0 +1,230 @@
+using System.IO;
+using System.Text.Json;
+using Crew.App.Views;
+using Crew.Core.Ai;
+using Crew.Core.State;
+using Crew.Core.Teams;
+using Crew.Core.Widgets;
+using Microsoft.Web.WebView2.Core;
+
+namespace Crew.App.Services;
+
+/// <summary>
+/// Everything widgets share: their folders, the one WebView2 environment, the round runner, and the bridge. Crew's
+/// events go to every live widget (always awake, also while their tab is hidden); calls from a widget are answered
+/// here with the user's Jira login and Relay key, which never reach the page.
+/// </summary>
+public sealed class WidgetHost
+{
+    public static WidgetHost Instance { get; } = new();
+
+    public WidgetStore Store { get; } = new(Path.Combine(Paths.LocalState, "Widgets"));
+
+    /// <summary>The context snapshot: set by the main window, which knows the board, the side panel and the window.</summary>
+    public Func<WidgetContext>? Snapshot { get; set; }
+
+    /// <summary>Shows an issue in Home's side panel: set by the main window.</summary>
+    public Action<string>? FocusIssue { get; set; }
+
+    private readonly List<WidgetView> _views = [];
+    private Task<CoreWebView2Environment>? _env;
+    private ClockState? _clock;
+    private long _lastNotification;
+    private ContextHours? _hours;
+    private DateTimeOffset _hoursAt;
+
+    public JsonElement? Actions { get; private set; }
+    public ContextHours? WorkHours => _hours;
+
+    private WidgetHost()
+    {
+        var host = AppHost.Instance;
+        _clock = ClockOf(TeamsClock.Instance);
+        _lastNotification = host.Notifications().Select(n => n.Id).DefaultIfEmpty().Max();
+        TeamsClock.Instance.Changed += () => App.RunOnUi(ClockChanged);
+        host.Polled += r => App.RunOnUi(() => Polled(r));
+        host.IssueChanged += (key, status) => App.RunOnUi(() => Raise("issueChanged", new { key, status, from = (string?)null, to = status, by = (string?)null }));
+        host.IssueCreated += c => App.RunOnUi(() => Raise("issueCreated", new { key = c.Key, url = c.Url }));
+        host.NotificationsChanged += () => App.RunOnUi(NotificationsChanged);
+        host.BriefChanged += o => App.RunOnUi(() =>
+        {
+            if (o.Brief is null) return;
+            Actions = JsonSerializer.SerializeToElement(o.Brief, WidgetContext.Json);
+            Raise("actionsChanged", Actions);
+        });
+    }
+
+    public WidgetBuilder Builder()
+    {
+        var tasks = AppHost.Instance.RelayTasks ?? throw new RelayTaskException("Relay key not set — open Settings → AI analysis");
+        return new WidgetBuilder(Store, tasks, () => AppHost.Instance.Settings.WidgetBuilder);
+    }
+
+    public Task<CoreWebView2Environment> EnvironmentAsync() =>
+        _env ??= CoreWebView2Environment.CreateWithOptionsAsync("", Path.Combine(Paths.LocalState, "WidgetsWebView"), new CoreWebView2EnvironmentOptions()).AsTask();
+
+    public void Register(WidgetView v) { if (!_views.Contains(v)) _views.Add(v); }
+
+    public void Unregister(WidgetView v) => _views.Remove(v);
+
+    public void Raise(string name, object? payload)
+    {
+        var json = Bridge.Event(name, payload);
+        foreach (var v in _views.ToList()) v.Post(json);
+    }
+
+    public static ContextTheme CurrentTheme()
+    {
+        var p = Theme.Current;
+        var colors = typeof(Palette).GetProperties()
+            .Where(x => x.PropertyType == typeof(string) && x.Name != nameof(Palette.Name))
+            .ToDictionary(x => x.Name, x => (string)x.GetValue(p)!);
+        return new ContextTheme(p.Name, p.Dark, colors);
+    }
+
+    public static ContextClock? Clock()
+    {
+        var c = TeamsClock.Instance;
+        if (!TeamsClock.Configured || !c.Known) return null;
+        var now = DateTimeOffset.Now;
+        return c.Card switch
+        {
+            null => new ContextClock("out", null, 0),
+            { OnBreak: true } card => new ContextClock("break", card.BreakSince, Math.Round((now - card.ClockedInAt).TotalHours, 2)),
+            var card => new ContextClock("in", card.ClockedInAt, Math.Round((now - card.ClockedInAt).TotalHours, 2)),
+        };
+    }
+
+    private static ClockState? ClockOf(TeamsClock c) =>
+        !c.Known ? null : c.Card is null ? ClockState.Out : c.Card.OnBreak ? ClockState.Break : ClockState.In;
+
+    private void ClockChanged()
+    {
+        var now = ClockOf(TeamsClock.Instance);
+        if (now is null || now == _clock) return;
+        _clock = now;
+        Raise(now switch { ClockState.In => "clockIn", ClockState.Out => "clockOut", _ => "break" }, Clock());
+    }
+
+    private void Polled(Crew.Core.Polling.PollResult r)
+    {
+        if (!r.Ok) return;
+        var s = AppHost.Instance.Settings;
+        foreach (var e in r.NewEvents)
+        {
+            switch (e.Kind)
+            {
+                case EventKind.Assigned when e.Member.AccountId == s.MyAccountId:
+                    var issue = r.Board.FirstOrDefault(i => i.Key == e.IssueKey);
+                    Raise("issueAssigned", new { issue = issue is null ? Issue(e.IssueKey, e.Summary, e.To ?? "", null, null, null) : Issue(issue) });
+                    Raise("issueChanged", Changed(e));
+                    break;
+                case EventKind.Assigned or EventKind.Unassigned or EventKind.StatusChanged or EventKind.Started:
+                    Raise("issueChanged", Changed(e));
+                    break;
+                case EventKind.Commented or EventKind.Replied:
+                    Raise("comment", new { key = e.IssueKey, author = e.Actor?.DisplayName, text = e.To, mentionsMe = e.Kind == EventKind.Replied });
+                    break;
+            }
+        }
+        Raise("polled", new { at = r.At });
+        _ = RefreshHoursAsync();
+    }
+
+    private static object Changed(CrewEvent e) => new { key = e.IssueKey, status = e.Kind == EventKind.StatusChanged ? e.To : null, from = e.From, to = e.To, by = e.Actor?.DisplayName };
+
+    public static ContextIssue Issue(Crew.Core.Jira.JiraIssue i) =>
+        Issue(i.Key, i.Summary, i.Status, i.Assignee?.DisplayName, i.Priority, i.Type);
+
+    public static ContextIssue Issue(string key, string summary, string status, string? assignee, string? priority, string? type) =>
+        new(key, summary, status, assignee, priority, type, AppHost.Instance.Settings.IssueUrl(key));
+
+    private void NotificationsChanged()
+    {
+        var newest = AppHost.Instance.Notifications().OrderByDescending(n => n.Id).FirstOrDefault();
+        if (newest is null || newest.Id <= _lastNotification) return;
+        _lastNotification = newest.Id;
+        Raise("notification", Notification(newest));
+    }
+
+    public static ContextNotification Notification(StateStore.Notification n) => new(n.Id, n.Title, n.Body, null, n.At);
+
+    private async Task RefreshHoursAsync()
+    {
+        var s = AppHost.Instance.Settings;
+        if (!TeamsClock.Configured || s.MyAccountId is null || DateTimeOffset.Now - _hoursAt < TimeSpan.FromMinutes(15)) return;
+        _hoursAt = DateTimeOffset.Now;
+        try
+        {
+            var now = DateTime.Now;
+            var work = await TeamsClock.Instance.MonthWorkAsync(now.Year, now.Month, [(s.MyAccountId, s.MyDisplayName ?? "")], CancellationToken.None);
+            if (work is not null && work.TryGetValue(s.MyAccountId, out var w)) _hours = new ContextHours(now.ToString("yyyy-MM"), w.Hours);
+        }
+        catch (Exception ex) { Log.Write("widgets: work hours: " + ex.Message); }
+    }
+
+    /// <summary>Answers one call from a widget page.</summary>
+    public async Task<string> DispatchAsync(WidgetView view, string message)
+    {
+        var call = Bridge.Parse(message, out var error);
+        if (call is null) return Bridge.Error("", error ?? "bad call");
+        try
+        {
+            var a = call.Args;
+            string Arg(int i) => a.GetArrayLength() > i && a[i].ValueKind == JsonValueKind.String ? a[i].GetString()! : "";
+            switch (call.Method)
+            {
+                case "context":
+                    var ctx = Snapshot?.Invoke() ?? throw new InvalidOperationException("Crew isn't ready yet");
+                    return Bridge.Reply(call.Id, JsonSerializer.SerializeToElement(ctx, WidgetContext.Json));
+                case "jira":
+                    string? body = a.GetArrayLength() > 2 ? a[2].ValueKind switch
+                    {
+                        JsonValueKind.Null or JsonValueKind.Undefined => null,
+                        JsonValueKind.String => a[2].GetString(),
+                        _ => a[2].GetRawText(),
+                    } : null;
+                    var (status, text) = await AppHost.Instance.Jira.RawAsync(Arg(0).Length > 0 ? Arg(0) : "GET", Arg(1), body, CancellationToken.None);
+                    object parsed = text;
+                    try { if (text.Length > 0) parsed = JsonDocument.Parse(text).RootElement.Clone(); } catch (JsonException) { }
+                    return Bridge.Reply(call.Id, new { status, body = parsed });
+                case "ask":
+                    var options = a.GetArrayLength() > 1 && a[1].ValueKind == JsonValueKind.Object ? a[1] : default;
+                    string? Opt(string n) => options.ValueKind == JsonValueKind.Object && options.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+                    JsonElement? schema = options.ValueKind == JsonValueKind.Object && options.TryGetProperty("schema", out var sc) && sc.ValueKind == JsonValueKind.Object ? sc.Clone() : null;
+                    var (provider, model) = (Opt("provider"), Opt("model"));
+                    var asked = await AppHost.Instance.Relay.AskAsync(new AskRequest(Arg(0), provider is null ? BriefService.Route : null, provider, model, BriefService.Mode, schema), CancellationToken.None);
+                    return Bridge.Reply(call.Id, new { answer = asked.Answer, json = asked.Json, error = asked.Error });
+                case "openIssue":
+                    App.OpenIssue(Arg(0));
+                    return Bridge.Reply(call.Id, null);
+                case "focusIssue":
+                    FocusIssue?.Invoke(Arg(0));
+                    return Bridge.Reply(call.Id, null);
+                case "clock":
+                    var clock = TeamsClock.Instance;
+                    await (Arg(0) switch
+                    {
+                        "in" => clock.ClockInAsync(),
+                        "out" => clock.ClockOutAsync(),
+                        "break" => clock.BreakAsync(),
+                        var other => throw new ArgumentException($"clock takes \"in\", \"out\" or \"break\", not \"{other}\""),
+                    });
+                    return Bridge.Reply(call.Id, null);
+                case "notify":
+                    Toasts.ShowText(Arg(0), Arg(1));
+                    return Bridge.Reply(call.Id, null);
+                case "ready":
+                    view.MarkReady();
+                    return Bridge.Reply(call.Id, null);
+                default:
+                    return Bridge.Error(call.Id, $"unknown method {call.Method}");
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"widget {view.Id}: {call.Method}: {ex.Message}");
+            return Bridge.Error(call.Id, ex.Message);
+        }
+    }
+}

@@ -101,6 +101,39 @@ public class BridgeTests
     }
 
     [Fact]
+    public void ParseSetCookie_reads_the_attributes()
+    {
+        var now = new DateTimeOffset(2026, 12, 2, 10, 0, 0, TimeSpan.Zero);
+        var c = FrameHeaders.ParseSetCookie("sid=abc=1; Domain=.github.com; Path=/x; Max-Age=60; Secure; HttpOnly; SameSite=None", new Uri("https://github.com/login"), now);
+        Assert.NotNull(c);
+        Assert.Equal("sid", c.Name);
+        Assert.Equal("abc=1", c.Value);
+        Assert.Equal(".github.com", c.Domain);
+        Assert.Equal("/x", c.Path);
+        Assert.Equal(now.AddSeconds(60), c.Expires);
+        Assert.True(c.Secure);
+        Assert.True(c.HttpOnly);
+        Assert.Equal("None", c.SameSite);
+    }
+
+    [Fact]
+    public void ParseSetCookie_defaults_to_the_request_host_and_root_path()
+    {
+        var c = FrameHeaders.ParseSetCookie("a=1; Expires=Wed, 09 Jun 2027 10:18:14 GMT", new Uri("https://example.com/p/q"), DateTimeOffset.UnixEpoch);
+        Assert.Equal("example.com", c!.Domain);
+        Assert.Equal("/", c.Path);
+        Assert.Equal(new DateTimeOffset(2027, 6, 9, 10, 18, 14, TimeSpan.Zero), c.Expires);
+        Assert.False(c.Secure);
+        Assert.Null(FrameHeaders.ParseSetCookie("novalue", new Uri("https://example.com"), DateTimeOffset.UnixEpoch));
+    }
+
+    [Fact]
+    public void Script_only_runs_in_the_top_frame()
+    {
+        Assert.Contains("window !== window.top", Bridge.Script);
+    }
+
+    [Fact]
     public void FrameHeaders_drop_a_csp_that_only_had_frame_ancestors()
     {
         Assert.Empty(FrameHeaders.Strip([("content-security-policy", "frame-ancestors 'self'")]));

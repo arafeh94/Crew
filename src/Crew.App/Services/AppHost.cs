@@ -45,6 +45,9 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
     public IJiraClient Jira { get; private set; } = null!;
     public Poller Poller { get; private set; } = null!;
     public IRelay Relay => _relay;
+
+    /// <summary>Agent tasks (widget building), or null while the Relay key isn't set.</summary>
+    public IRelayTasks? RelayTasks => _relay as IRelayTasks;
     public BriefService Briefs { get; private set; } = null!;
     public ModelHealth Health { get; private set; } = null!;
 
@@ -715,8 +718,11 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
     {
         var created = await QuickIssues.CreateAsync(draft, ct, plan, images);
         _ = RefreshAsync(CancellationToken.None); // show it on the board if it is already In Progress
+        IssueCreated?.Invoke(created);
         return created;
     }
+
+    public event Action<CreatedIssue>? IssueCreated;
     public PollResult? Last { get; private set; }
 
     /// <summary>Raised on a background thread after every poll.</summary>
