@@ -338,16 +338,32 @@ public sealed class IssuePage
         _panel ? "panel" : "tab"), spacing: place == ButtonPlaces.Issue && !_panel ? 8 : 4);
 
     /// <summary>Copies a crew:// link to this issue and says so in a quick toast.</summary>
+    /// <summary>
+    /// Share: a menu with the issue's Jira link (clickable anywhere) and its Crew link (opens straight in Crew). Each is
+    /// copied as a Markdown link, [url](url), and as an HTML link, so chat and mail apps paste it clickable.
+    /// </summary>
     private Button ShareButton()
     {
-        var share = IconButton("", "Copy Crew link");
-        share.Click += (_, _) =>
+        var share = IconButton("\uE72D", "Share");
+        var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
+        void Item(string glyph, string label, Func<string> url, string copied)
         {
-            var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
-            data.SetText(Crew.Core.Issues.IssueLinks.Crew(_key));
-            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
-            WindowHelpers.Toast(share, "Link copied");
-        };
+            var item = new MenuFlyoutItem { Text = label, Icon = new FontIcon { Glyph = glyph } };
+            item.Click += (_, _) =>
+            {
+                var link = url();
+                var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+                data.SetText($"[{link}]({link})");
+                var safe = System.Net.WebUtility.HtmlEncode(link);
+                data.SetHtmlFormat(Windows.ApplicationModel.DataTransfer.HtmlFormatHelper.CreateHtmlFormat($"<a href=\"{safe}\">{safe}</a>"));
+                Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+                WindowHelpers.Toast(share, copied);
+            };
+            menu.Items.Add(item);
+        }
+        Item("\uE774", "Copy Jira link", () => _host.Settings.IssueUrl(_key), "Jira link copied");
+        Item("\uE71B", "Copy Crew link", () => Crew.Core.Issues.IssueLinks.Crew(_key), "Crew link copied");
+        share.Flyout = menu;
         return share;
     }
 
