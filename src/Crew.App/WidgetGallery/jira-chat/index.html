@@ -170,8 +170,47 @@
   .head .titles { flex: 1; min-width: 0; }
   .head .summary { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .head .sub { font-size: 12px; color: var(--t3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .head a.key { text-decoration: none; font-size: 12px; }
-  .head a.key:hover { text-decoration: underline; }
+  .head .key { font-size: 12px; color: var(--accent); }
+  .side-tog { flex: none; width: 32px; height: 32px; margin: 0 -4px; display: grid; place-items: center; border: 0; border-radius: 50%; background: none; color: var(--t3); cursor: pointer; }
+  .side-tog:hover { background: var(--card); color: var(--t1); }
+  /* Task info: a third column on the right (WhatsApp's contact info), over the chat when the window is narrow. */
+  #app { --info-w: clamp(300px, 34vw, 420px); }
+  @media (min-width: 901px) {
+    #app.with-info { grid-template-columns: var(--side-w, 252px) minmax(0, 1fr) var(--info-w); }
+    #app.with-info.no-side { grid-template-columns: minmax(0, 1fr) var(--info-w); }
+  }
+  #info { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; background: var(--page); border-left: 1px solid var(--border);
+    animation: info-in .2s cubic-bezier(.2,.8,.2,1); }
+  #app > .leaving { animation: info-out .16s ease-in forwards; }
+  @media (max-width: 900px) { #info, #app > .leaving { position: fixed; top: 0; right: 0; bottom: 0; width: min(420px, 100%); z-index: 15; box-shadow: -12px 0 32px rgba(0,0,0,.35); } }
+  @keyframes info-in { from { transform: translateX(24px); opacity: 0; } }
+  @keyframes info-out { to { transform: translateX(24px); opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { #info, #app > .leaving { animation: none; } }
+  .info-top { flex: none; display: flex; align-items: center; gap: 14px; min-height: 59px; padding: 0 16px 0 10px; background: var(--card); border-bottom: 1px solid var(--border); font-size: 16px; font-weight: 600; }
+  .info-x { width: 40px; height: 40px; display: grid; place-items: center; border: 0; border-radius: 50%; background: none; color: var(--t2); cursor: pointer; }
+  .info-x:hover { background: var(--card2); color: var(--t1); }
+  .info-x svg { width: 22px; height: 22px; }
+  .info-body { flex: 1; min-height: 0; overflow: auto; }
+  .info-hero { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; padding: 28px 24px 22px; border-bottom: 1px solid var(--border); }
+  .av.huge { width: 112px; height: 112px; font-size: 38px; margin-bottom: 12px; }
+  .av.none { background: var(--card2); color: var(--t3); }
+  .info-title { font-size: 19px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+  .info-key { font-size: 14px; color: var(--t3); }
+  .info-acts { display: flex; gap: 12px; margin-top: 16px; }
+  .info-act { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 76px; padding: 12px 10px 10px; border: 1px solid var(--border); border-radius: 12px; background: none; color: var(--t1); font: inherit; font-size: 13px; cursor: pointer; }
+  .info-act:hover { background: var(--card2); }
+  .info-act .info-ico { color: var(--accent); display: grid; }
+  .info-act svg { width: 22px; height: 22px; }
+  .info-sec { padding: 16px 24px; border-bottom: 1px solid var(--border); }
+  .info-label { margin-bottom: 10px; font-size: 13px; color: var(--t3); }
+  .info-person { display: flex; align-items: center; gap: 12px; font-size: 15px; }
+  .info-rows { display: grid; grid-template-columns: auto 1fr; gap: 8px 18px; margin: 0; font-size: 14px; }
+  .info-rows dt { color: var(--t3); }
+  .info-rows dd { margin: 0; }
+  .info-desc { font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+  .info-desc img { max-width: 100%; }
+  .info-none { color: var(--t3); font-size: 14px; }
+  .info-bones { display: grid; gap: 8px; }
   .iconbtn { width: 32px; height: 32px; display: grid; place-items: center; flex: none; }
   .iconbtn:hover { background: var(--card2); }
   /* The wallpaper: a seamless tile of faint line icons (build/chat-wallpaper.py), white on dark themes, black on light. */
@@ -909,11 +948,13 @@
     app.append(el("aside", { id: "side" }), el("section", { class: "main", id: "main" }));
     renderSide();
     renderMain();
+    if (S.info && S.issue) drawInfo(S.issue);   // the info panel stays open and follows the task, as WhatsApp's does
+    else S.info = false;
   }
 
   const setSide = open => {
     S.side = open; S.menu = false; save();
-    app.className = S.side ? "" : "no-side";
+    app.classList.toggle("no-side", !S.side);
     if (open) { renderSide(); requestAnimationFrame(() => document.getElementById("q")?.focus()); }
   };
 
@@ -990,8 +1031,16 @@
       oninput: e => { S.menuQ = e.target.value; fill(); },
       onkeydown: e => { if (e.key === "Escape") { S.menu = false; renderSide(); } else if (e.key === "Enter") rows.querySelector("button")?.click(); } });
     fill();
-    return el("div", { class: "menu" }, el("label", { class: "search" }, icon(""), input), rows);
+    return el("div", { class: "menu people-menu" }, el("label", { class: "search" }, icon(""), input), rows);
   }
+  // A press anywhere outside the people menu (and its button, which toggles it) closes it. Only the menu goes:
+  // redrawing the side panel mid-press would swallow a click on a chat in the list.
+  document.addEventListener("pointerdown", e => {
+    if (!S.menu || e.target.closest(".people-menu, .person")) return;
+    S.menu = false;
+    document.querySelector(".people-menu")?.remove();
+    document.querySelector(".person.open")?.classList.remove("open");
+  }, true);
 
   // What the list shows: search results while searching, else the person's tasks in the chosen status.
   const CUSTOM = "custom:";
@@ -1229,17 +1278,18 @@
 
   function chatHead() {
     const i = S.issue;
-    // The whole header shows or hides the task list; only the key opens the issue in Crew.
-    const head = el("div", { class: "head", role: "button", tabindex: "0", "aria-label": "Pick another task",
-      onclick: () => setSide(!S.side), oncontextmenu: e => openChatMenu(i, head, e),
-      onkeydown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.currentTarget.click(); } } },
-      el("span", { class: "i muted" }, S.side ? "\ue76b" : "\ue700"),
+    // The arrow shows or hides the task list; the rest of the header opens the task's info, as WhatsApp's contact info.
+    const toggle = el("button", { class: "side-tog", "aria-label": S.side ? "Hide the task list" : "Show the task list",
+      onclick: e => { e.stopPropagation(); setSide(!S.side); renderHead(); } }, el("span", { class: "i" }, S.side ? "\ue76b" : "\ue700"));
+    const head = el("div", { class: "head", role: "button", tabindex: "0", "aria-label": "Task info", "aria-expanded": String(!!S.info),
+      onclick: () => S.info ? closeInfo() : openInfo(i), oncontextmenu: e => openChatMenu(i, head, e),
+      onkeydown: e => { if (e.target === head && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); head.click(); } } },
+      toggle,
       i.summary ? taskAv(i, true) : el("span", { class: "bone round", style: "width:34px;height:34px" }),
       el("div", { class: "titles" },
         i.summary ? el("div", { class: "summary", html: mdInline(i.summary) }) : el("span", { class: "bone line", style: "width:55%;height:12px;margin:4px 0 6px" }),
         el("div", { class: "sub" },
-          el("a", { class: "key", href: "#", onclick: e => { e.preventDefault(); e.stopPropagation(); describe(i, e.currentTarget); },
-            oncontextmenu: e => { e.preventDefault(); e.stopPropagation(); } }, i.key),
+          el("span", { class: "key" }, i.key),
           i.summary ? (i.status ? " · " + i.status.name : "") + " · " + (i.assignee || "Unassigned") : "")));
     return head;
   }
@@ -1706,52 +1756,85 @@
   document.addEventListener("scroll", e => { if (msgMenu && !msgMenu.nodes.some(n => n.contains(e.target))) closeMsgMenu(); }, true);
   addEventListener("resize", () => closeMsgMenu());
 
-  // ---------- task description dialog ----------
-  // The key in the chat header shows the task's description in a popover right under it (an arrow points at the
-  // key); Open shows the whole issue in a Crew tab. Esc, Close, ✕ or a click outside closes it.
-  function describe(i, anchor) {
-    document.querySelector(".dlg-back")?.remove();
-    const back = el("div", { class: "dlg-back" });
-    const close = () => { back.classList.add("leaving"); setTimeout(() => back.remove(), reducedMotion() ? 0 : 140); document.removeEventListener("keydown", onKey, true); removeEventListener("resize", place); };
-    const onKey = e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };
-    document.addEventListener("keydown", onKey, true);
-    back.addEventListener("mousedown", e => { if (e.target === back) close(); });
-    const content = el("div", { class: "dlg-body" },
-      el("span", { class: "bone line", style: "width:92%" }), el("span", { class: "bone line", style: "width:80%" }),
-      el("span", { class: "bone line", style: "width:86%" }), el("span", { class: "bone line", style: "width:45%" }));
-    const open = el("button", { class: "dlg-open", onclick: () => { close(); crew.openIssue(i.key); } }, el("span", { class: "i" }, ""), "Open");
-    const box = el("div", { class: "dlg", role: "dialog", "aria-modal": "true", "aria-label": i.key + " description" },
-      // The chat header right above already shows the title, key and status, so this one stays slim.
-      el("div", { class: "dlg-head slim" }, el("span", { class: "dlg-label" }, "Description"),
-        el("button", { class: "dlg-x", "aria-label": "Close", onclick: close }, el("span", { class: "i" }, ""))),
-      content,
-      el("div", { class: "dlg-foot" }, el("button", { class: "dlg-close", onclick: close }, "Close"), open));
-    back.append(box);
-    document.body.append(back);
-    // Under the key: left edge near the key, kept inside the window; the arrow sits over the key's middle.
-    const place = () => {
-      const a = anchor.getBoundingClientRect(), w = box.offsetWidth, pad = 12;
-      const left = Math.max(pad, Math.min(a.left - 24, innerWidth - w - pad));
-      box.style.left = left + "px";
-      box.style.top = (a.bottom + 10) + "px";
-      box.style.maxHeight = Math.max(200, innerHeight - a.bottom - 10 - pad) + "px";
-      box.style.setProperty("--arrow", Math.max(14, Math.min(w - 26, a.left + a.width / 2 - left - 6)) + "px");
-    };
-    place();
-    addEventListener("resize", place);
-    open.focus();
-    jira("GET", `/rest/api/2/issue/${encodeURIComponent(i.key)}?fields=description&expand=renderedFields`).then(b => {
-      if (!back.isConnected) return;
+  // ---------- task info (WhatsApp's contact info) ----------
+  // A click on the chat header opens the task's info in a panel on the right (over the chat when the window is
+  // narrow): the title, key and status with Open and Pin, then the description, who it's assigned to, who reported
+  // it, and its details. The ✕, Esc or another click on the header closes it.
+  let infoFor = null;
+  const fmtDate = iso => iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "";
+  const personAv = name => name
+    ? el("span", { class: "av", style: `background:hsl(${hue(name)} 45% 42%)`, "aria-hidden": "true" }, initials(name))
+    : el("span", { class: "av none", "aria-hidden": "true" }, "?");
+  const infoSec = (label, ...children) => el("section", { class: "info-sec" }, el("div", { class: "info-label" }, label), ...children);
+  const infoPerson = name => el("div", { class: "info-person" }, personAv(name), el("span", {}, name || "Unassigned"));
+  const infoBones = () => el("div", { class: "info-bones" },
+    el("span", { class: "bone line", style: "width:92%" }), el("span", { class: "bone line", style: "width:78%" }), el("span", { class: "bone line", style: "width:60%" }));
+
+  function openInfo(i) {
+    S.info = true;
+    drawInfo(i);
+    document.querySelector("#main .head")?.setAttribute("aria-expanded", "true");
+    document.querySelector("#info .info-x")?.focus();
+  }
+
+  function closeInfo(focusHead) {
+    if (!S.info) return;
+    S.info = false; infoFor = null;
+    app.classList.remove("with-info");
+    const p = document.getElementById("info");
+    if (p) { if (reducedMotion()) p.remove(); else { p.classList.add("leaving"); p.id = ""; setTimeout(() => p.remove(), 160); } }
+    const head = document.querySelector("#main .head");
+    head?.setAttribute("aria-expanded", "false");
+    if (focusHead) head?.focus();
+  }
+
+  function drawInfo(i) {
+    infoFor = i.key;
+    document.getElementById("info")?.remove();
+    const big = taskAv(i);
+    big.classList.add("huge");
+    const assignee = el("div", {}, infoPerson(i.assignee));
+    const reporter = el("div", {}, i.reporter ? infoPerson(i.reporter) : infoBones());
+    const details = el("dl", { class: "info-rows" });
+    const desc = el("div", { class: "info-desc" }, infoBones());
+    const pin = el("button", { class: "info-act", onclick: () => { togglePinChat(i); pin.lastChild.textContent = isPinned(i.key) ? "Unpin" : "Pin"; } },
+      el("span", { class: "info-ico", html: ICONS.pin }), el("span", {}, isPinned(i.key) ? "Unpin" : "Pin"));
+    const panel = el("aside", { id: "info", role: "complementary", "aria-label": "Task info" },
+      el("div", { class: "info-top" },
+        el("button", { class: "info-x", "aria-label": "Close task info", onclick: () => closeInfo(true), html: ICONS.x }),
+        el("span", {}, "Task info")),
+      el("div", { class: "info-body" },
+        el("div", { class: "info-hero" }, big,
+          el("div", { class: "info-title", html: mdInline(i.summary || i.key) }),
+          el("div", { class: "info-key" }, i.key + (i.status ? " · " + i.status.name : "")),
+          el("div", { class: "info-acts" },
+            el("button", { class: "info-act", onclick: () => crew.openIssue(i.key) }, el("span", { class: "info-ico", html: ICONS.open }), el("span", {}, "Open")),
+            pin)),
+        infoSec("Description", desc),
+        infoSec("Assignee", assignee),
+        infoSec("Reporter", reporter),
+        infoSec("Details", details)));
+    app.append(panel);
+    app.classList.add("with-info");
+    jira("GET", `/rest/api/2/issue/${encodeURIComponent(i.key)}?fields=summary,description,assignee,reporter,status,issuetype,priority,created,duedate&expand=renderedFields`).then(b => {
+      if (infoFor !== i.key || !panel.isConnected) return;
+      const f = b.fields || {};
+      assignee.replaceChildren(infoPerson(f.assignee?.displayName || ""));
+      reporter.replaceChildren(infoPerson(f.reporter?.displayName || ""));
+      details.replaceChildren(...[["Type", f.issuetype?.name], ["Status", f.status?.name], ["Priority", f.priority?.name],
+        ["Created", fmtDate(f.created)], ["Due", fmtDate(f.duedate)]].filter(([, v]) => v).flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]));
       const html = (b.renderedFields?.description || "").trim();
-      content.innerHTML = "";
-      if (!html) content.append(el("div", { class: "dlg-empty" }, el("span", { class: "pill" }, "No description")));
-      else content.append(body(html));
-    }).catch(e => {
-      if (!back.isConnected) return;
-      content.innerHTML = "";
-      content.append(el("div", { class: "dlg-empty" }, el("span", { class: "pill" }, "Couldn't load the description")));
+      desc.replaceChildren(html ? body(html) : el("span", { class: "info-none" }, "No description"));
+    }).catch(() => {
+      if (infoFor !== i.key || !panel.isConnected) return;
+      for (const box of [reporter, details, desc]) if (box.querySelector(".info-bones")) box.replaceChildren(el("span", { class: "info-none" }, "Couldn't load"));
     });
   }
+  document.addEventListener("keydown", e => {
+    if (e.key !== "Escape" || !S.info || e.defaultPrevented || msgMenu || document.querySelector(".dlg-back, .people-menu")) return;
+    e.preventDefault();
+    closeInfo(true);
+  });
 
   const nearBottom = () => { const t = document.getElementById("thread"); return !t || t.scrollHeight - t.scrollTop - t.clientHeight < 80; };
 
