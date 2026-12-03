@@ -780,7 +780,7 @@
       for (const p of people().filter(p => !q || handle(p.name).includes(q)))
         rows.append(el("button", {
           class: "row" + (S.assignee?.id === p.id ? " active" : ""),
-          onclick: () => { S.assignee = { id: p.id, name: p.name }; S.status = null; S.menu = false; S.query = ""; S.results = null; save(); renderSide(); loadIssues(); },
+          onclick: () => { S.assignee = { id: p.id, name: p.name }; S.menu = false; S.query = ""; S.results = null; save(); renderSide(); loadIssues(); },
         }, personAvatar(p), el("span", {}, el("div", { class: "name" }, p.name), el("div", { class: "sub" }, p.sub)), S.assignee?.id === p.id ? el("span", { class: "i", style: "color:var(--accent)" }, "") : el("span")));
     };
     const input = el("input", { id: "mq", placeholder: "Find a person", value: S.menuQ || "", "aria-label": "Find a person",
@@ -876,47 +876,62 @@
     const options = [{ key: null, label: "All", n: S.issues.length, colour: "var(--t3)" },
       ...customFilters().map(c => ({ key: CUSTOM + c.name, label: c.name, n: S.issues.filter(i => c.set.has((i.status?.name || "").toLowerCase())).length, colour: "var(--accent)" })),
       ...groups.map(([name, g]) => ({ key: name, label: name, n: g.n, colour: catColour(g.cat) }))];
+    // Your pins and the status you picked are yours, not tied to whose tasks you're looking at: a status this person
+    // has no tasks in stays, with 0, instead of dropping out of the row (or the selection falling back to All).
+    for (const k of [...S.pins.filter(p => p !== "*"), S.status])
+      if (k && !k.startsWith(CUSTOM) && !options.some(o => o.key === k)) options.push({ key: k, label: k, n: 0, colour: "var(--t3)" });
     const opt = k => options.find(o => o.key === k);
-    if (S.status && !opt(S.status)) S.status = null;
+    if (S.status && !opt(S.status)) S.status = null;   // only a custom filter since removed in Settings
     // The row: All first when pinned, then the other pins in the order you pinned them, then More (every option, each
-    // with a pin). All starts pinned and can be unpinned, except when it is the only pin: an empty row pins All again.
+    // with a pin). Anything can be unpinned, All too, and nothing is pinned back for you; All is only the selection
+    // when none was saved.
     const ALL = "*", pk = k => k ?? ALL;
     const pinned = k => S.pins.includes(pk(k));
-    const onlyAll = () => S.pins.length === 1 && S.pins[0] === ALL;
     const togglePin = k => {
       S.pins = pinned(k) ? S.pins.filter(p => p !== pk(k)) : [...S.pins, pk(k)];
-      if (!S.pins.length) S.pins = [ALL];
-      // Unpinning what you're looking at moves you to the first pin, so it really leaves the row.
-      if (!pinned(k) && S.status === k) { const first = S.pins.includes(ALL) ? ALL : S.pins.find(p => opt(p)); S.status = first === ALL || !first ? null : first; S.active = -1; }
       save(); renderList();
     };
     const chip = o => el("button", { class: "chip" + (o.key === null ? " all" : "") + (S.status === o.key ? " sel" : ""), onclick: () => { S.status = o.key; S.active = -1; save(); renderList(); } },
       el("span", { class: "label" }, o.label), el("span", { class: "n" }, o.n));
     const scroller = el("div", { class: "cscroll" });
     const row = [...(pinned(null) ? [opt(null)] : []), ...S.pins.filter(p => p !== ALL).map(opt).filter(Boolean)];
-    // An option picked from More that isn't pinned shows as its own chip, selected, until you pick something else.
-    if (!row.includes(opt(S.status))) row.push(opt(S.status));
+    // An option picked from More that isn't pinned gets no chip; More is highlighted instead, so you can tell a filter is on.
+    const offRow = !row.includes(opt(S.status));
     row.forEach(o => scroller.append(chip(o)));
     chips.append(scroller);
     const fades = () => { const max = scroller.scrollWidth - scroller.clientWidth; scroller.classList.toggle("fade-l", scroller.scrollLeft > 1); scroller.classList.toggle("fade-r", scroller.scrollLeft < max - 1); };
     scroller.addEventListener("scroll", () => { S.chipScroll = scroller.scrollLeft; fades(); });
     // A mouse wheel scrolls the row sideways.
-    scroller.addEventListener("wheel", e => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && scroller.scrollWidth > scroller.clientWidth) { e.preventDefault(); scroller.scrollLeft += e.deltaY; } }, { passive: false });
+    // It glides to where the wheel points (several notches add up) instead of jumping a step per notch.
+    let target = null, glide = 0;
+    const step = () => {
+      const d = target - scroller.scrollLeft;
+      if (Math.abs(d) < 0.5) { scroller.scrollLeft = target; target = null; glide = 0; return; }
+      scroller.scrollLeft += d * 0.22;
+      glide = requestAnimationFrame(step);
+    };
+    scroller.addEventListener("wheel", e => {
+      if (Math.abs(e.deltaY) <= Math.abs(e.deltaX) || scroller.scrollWidth <= scroller.clientWidth) return;
+      e.preventDefault();
+      const max = scroller.scrollWidth - scroller.clientWidth, delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? scroller.clientWidth : 1);
+      target = Math.max(0, Math.min(max, (target ?? scroller.scrollLeft) + delta));
+      if (reducedMotion()) { scroller.scrollLeft = target; target = null; return; }
+      if (!glide) glide = requestAnimationFrame(step);
+    }, { passive: false });
     requestAnimationFrame(() => { scroller.scrollLeft = S.chipScroll || 0; scroller.querySelector(".chip.sel")?.scrollIntoView({ block: "nearest", inline: "nearest" }); fades(); });
-    scroller.append(el("button", { class: "chip more", "aria-label": "All filters", "aria-expanded": S.moreChips ? "true" : "false",
+    scroller.append(el("button", { class: "chip more" + (offRow ? " sel" : ""), "aria-label": offRow ? "All filters, showing " + (opt(S.status)?.label || "") : "All filters", "aria-expanded": S.moreChips ? "true" : "false",
         onclick: e => { e.stopPropagation(); S.moreChips = !S.moreChips; renderList(); } },
       el("span", { class: "label" }, "More"), el("span", { class: "i", style: "font-size:10px" }, S.moreChips ? "" : "")));
     document.querySelector("#side .smenu")?.remove();
     if (S.moreChips)
       document.getElementById("side").append(el("div", { class: "smenu", style: `top:${chips.offsetTop + chips.offsetHeight - 4}px`, role: "menu", onclick: e => e.stopPropagation() },
         options.map((o, n) => {
-          const locked = o.key === null && onlyAll();
           const sep = n > 0 && (o.key?.startsWith(CUSTOM) ? false : options[n - 1].key?.startsWith(CUSTOM));
           return el("div", { class: "srow" + (S.status === o.key ? " sel" : "") + (sep ? " sep" : "") },
             el("button", { class: "pick", role: "menuitem", onclick: () => { S.status = o.key; S.moreChips = false; S.active = -1; save(); renderList(); } },
               el("span", { class: "dot", style: "background:" + o.colour }), el("span", { class: "label" }, o.label), el("span", { class: "n" }, o.n)),
-            el("button", { class: "pin" + (pinned(o.key) ? " on" : ""), disabled: locked,
-                "aria-label": locked ? "All stays pinned while nothing else is" : (pinned(o.key) ? "Unpin " : "Pin ") + o.label, "aria-pressed": pinned(o.key) ? "true" : "false",
+            el("button", { class: "pin" + (pinned(o.key) ? " on" : ""),
+                "aria-label": (pinned(o.key) ? "Unpin " : "Pin ") + o.label, "aria-pressed": pinned(o.key) ? "true" : "false",
                 onclick: () => togglePin(o.key) },
               el("span", { class: "i" }, pinned(o.key) ? "" : "")));
         })));
@@ -1992,7 +2007,7 @@
       S.seen = (await crew.storage.get("seen").catch(() => null)) || {};
       S.marks = Object.assign({ reactions: {}, pinned: {}, starred: {} }, (await crew.storage.get("marks").catch(() => null)) || {});
       const saved = await crew.storage.get("state").catch(() => null);
-      if (saved) { S.assignee = saved.assignee || null; S.status = saved.status || null; S.side = saved.side !== false || !saved.key; S.sideW = saved.sideW || null; S.pins = Array.isArray(saved.pins2) && saved.pins2.length ? saved.pins2 : ["*", ...(Array.isArray(saved.pins) ? saved.pins : [])]; }
+      if (saved) { S.assignee = saved.assignee || null; S.status = saved.status || null; S.side = saved.side !== false || !saved.key; S.sideW = saved.sideW || null; S.pins = Array.isArray(saved.pins2) ? saved.pins2 : ["*", ...(Array.isArray(saved.pins) ? saved.pins : [])]; }
       applySideW();
       if (!S.assignee && S.me) S.assignee = { id: S.me.accountId, name: S.me.name };
       render();
