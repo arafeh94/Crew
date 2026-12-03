@@ -7,7 +7,7 @@ using ModelContextProtocol.Protocol;
 namespace Crew.Core.Ai;
 
 /// <summary>Relay over MCP streamable HTTP. Connects lazily and reconnects once on a transport failure.</summary>
-public sealed class RelayClient(Uri endpoint, string key) : IRelay, IAsyncDisposable
+public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks, IAsyncDisposable
 {
     public static readonly Uri DefaultEndpoint = new("http://127.0.0.1:4791/mcp");
     public const string NotRunning = "Relay is not running";
@@ -56,6 +56,46 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IAsyncDispos
             };
             return new AskResult(null, null, r.Provider, r.Model, message, sw.ElapsedMilliseconds);
         }
+    }
+
+    public async Task<string> RunTaskAsync(RelayTaskRequest r, CancellationToken ct)
+    {
+        var args = new Dictionary<string, object?> { ["prompt"] = r.Prompt, ["cwd"] = r.Cwd, ["mode"] = "allow", ["notify"] = false };
+        if (r.Route != null) args["route"] = r.Route;
+        if (r.Provider != null) args["provider"] = r.Provider;
+        if (r.Model != null) args["model"] = r.Model;
+        var text = await TaskCallAsync("run_task", args, ct);
+        using var doc = JsonDocument.Parse(text);
+        return Str(doc.RootElement, "task_id") ?? throw new RelayTaskException("Relay didn't return a task id");
+    }
+
+    public Task ContinueTaskAsync(string taskId, string prompt, CancellationToken ct) =>
+        TaskCallAsync("continue_task", new Dictionary<string, object?> { ["task_id"] = taskId, ["prompt"] = prompt }, ct);
+
+    public async Task<RelayTaskResult> TaskResultAsync(string taskId, int waitSeconds, CancellationToken ct) =>
+        ParseTaskResult(await TaskCallAsync("task_result", new Dictionary<string, object?> { ["task_id"] = taskId, ["wait_s"] = waitSeconds }, ct));
+
+    private async Task<string> TaskCallAsync(string tool, Dictionary<string, object?> args, CancellationToken ct)
+    {
+        (string Text, bool IsError) result;
+        try { result = await CallAsync(tool, args, ct); }
+        catch (Exception ex) when (ex is HttpRequestException or McpException or IOException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
+        {
+            throw new RelayTaskException(ex is HttpRequestException ? NotRunning : ex is TaskCanceledException ? Interrupted : ex.Message);
+        }
+        if (result.IsError) throw new RelayTaskException(result.Text);
+        return result.Text;
+    }
+
+    public static RelayTaskResult ParseTaskResult(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var r = doc.RootElement;
+        IReadOnlyList<string> List(string name) =>
+            r.TryGetProperty("changes", out var c) && c.ValueKind == JsonValueKind.Object && c.TryGetProperty(name, out var a) && a.ValueKind == JsonValueKind.Array
+                ? a.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToList()
+                : [];
+        return new RelayTaskResult(Str(r, "task_id") ?? "", Str(r, "state") ?? "", Str(r, "answer"), Str(r, "error"), List("added"), List("modified"));
     }
 
     private async Task<(string Text, bool IsError)> CallAsync(string tool, Dictionary<string, object?> args, CancellationToken ct)

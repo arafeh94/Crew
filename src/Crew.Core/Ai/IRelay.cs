@@ -13,6 +13,21 @@ public record AskRequest(string Prompt, string? Route, string? Provider, string?
 
 public record AskResult(string? Answer, JsonElement? Json, string? Provider, string? Model, string? Error, long DurationMs);
 
+public record RelayTaskRequest(string Prompt, string Cwd, string? Route, string? Provider, string? Model);
+
+/// <param name="State">Relay's task state: queued, running, needs_input, done, failed, cancelled.</param>
+public record RelayTaskResult(string TaskId, string State, string? Answer, string? Error, IReadOnlyList<string> Added, IReadOnlyList<string> Modified);
+
+public sealed class RelayTaskException(string message) : Exception(message);
+
+/// <summary>Agent tasks that edit files in a folder (Relay's run_task, continue_task, task_result).</summary>
+public interface IRelayTasks
+{
+    Task<string> RunTaskAsync(RelayTaskRequest r, CancellationToken ct);
+    Task ContinueTaskAsync(string taskId, string prompt, CancellationToken ct);
+    Task<RelayTaskResult> TaskResultAsync(string taskId, int waitSeconds, CancellationToken ct);
+}
+
 public interface IRelay
 {
     Task<IReadOnlyList<RelayProviderModels>> ModelsAsync(CancellationToken ct);
