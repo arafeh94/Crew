@@ -54,6 +54,21 @@ public sealed class GitDiffService(IGitRunner git)
         return best is { } b0 ? new DiffRange(repo, repoPath, branch, head, b0.Name, b0.Ref) : null;
     }
 
+    /// <summary>
+    /// A pull request's changes, as GitHub shows them: its head (fetched from pull/&lt;n&gt;/head into refs/crew/pr/&lt;n&gt;,
+    /// so a deleted or forked branch still works) against where it left the base branch. Only fetches; never touches
+    /// the working tree or a branch.
+    /// </summary>
+    public async Task<DiffRange> PrRangeAsync(string repoPath, int number, string baseBranch, CancellationToken ct)
+    {
+        var repo = System.IO.Path.GetFileName(repoPath.TrimEnd('\\', '/'));
+        var head = $"refs/crew/pr/{number}";
+        await git.RunAsync(repoPath, ["fetch", "origin", $"+pull/{number}/head:{head}"], ct);
+        await git.RunAsync(repoPath, ["fetch", "origin", baseBranch], ct);
+        var mergeBase = (await git.RunAsync(repoPath, ["merge-base", $"refs/remotes/origin/{baseBranch}", head], ct)).Trim();
+        return new DiffRange(repo, repoPath, $"#{number}", head, baseBranch, mergeBase);
+    }
+
     private async Task<string?> FirstRefAsync(string repo, IEnumerable<string> refs, CancellationToken ct)
     {
         foreach (var r in refs)

@@ -97,3 +97,38 @@ public class GitDiffServiceTests : IDisposable
         Assert.Null(await service.RangeAsync(_repo, "no-such-branch", ["dev"], CancellationToken.None));
     }
 }
+
+public class GitDiffPrRangeTests
+{
+    /// <summary>Records each git call and answers merge-base with a sha.</summary>
+    private sealed class RecordingGit : IGitRunner
+    {
+        public List<string[]> Calls { get; } = [];
+
+        public Task<string> RunAsync(string repo, IReadOnlyList<string> args, CancellationToken ct)
+        {
+            Calls.Add([.. args]);
+            return Task.FromResult(args[0] == "merge-base" ? "3f9c2e1aaaa\n" : "");
+        }
+    }
+
+    [Fact]
+    public async Task Pr_range_uses_the_pull_ref_not_the_branch_name()
+    {
+        var git = new RecordingGit();
+        var r = await new GitDiffService(git).PrRangeAsync("C:/x/schools_backend", 843, "dev", default);
+        Assert.Equal(["fetch", "origin", "+pull/843/head:refs/crew/pr/843"], git.Calls[0]);
+        Assert.Equal(["fetch", "origin", "dev"], git.Calls[1]);
+        Assert.Equal(["merge-base", "refs/remotes/origin/dev", "refs/crew/pr/843"], git.Calls[2]);
+        Assert.Equal(("schools_backend", "refs/crew/pr/843", "dev", "3f9c2e1aaaa"), (r.Repo, r.Ref, r.BaseName, r.Base));
+        Assert.Equal("#843", r.Branch);
+    }
+
+    [Fact]
+    public async Task Pr_range_never_checks_out_or_resets()
+    {
+        var git = new RecordingGit();
+        await new GitDiffService(git).PrRangeAsync("C:/x/r", 7, "main", default);
+        Assert.DoesNotContain(git.Calls, c => c[0] is "checkout" or "reset" or "merge" or "pull" or "branch" or "switch");
+    }
+}
