@@ -558,7 +558,8 @@ public sealed partial class SettingsPage
         new() { Spacing = 6, Children = { new TextBlock { Text = header }, picker } };
 
     /// <summary>One card per ready-made widget shipped in WidgetGallery\, each with Install.</summary>
-    private static UIElement GalleryCards()
+    /// <param name="onboarding">Setup: install in place (stay on the step) and mark the card installed.</param>
+    private static UIElement GalleryCards(bool onboarding = false)
     {
         var list = new StackPanel { Spacing = 8 };
         var items = Crew.Core.Widgets.Gallery.List(Path.Combine(AppContext.BaseDirectory, "WidgetGallery"));
@@ -570,7 +571,10 @@ public sealed partial class SettingsPage
             install.Click += (_, _) =>
             {
                 var info = WidgetHost.Instance.Store.Install(item.Dir);
-                App.ShowInstalledWidget(info.Id);
+                App.ShowInstalledWidget(info.Id, select: !onboarding);
+                if (!onboarding) return;
+                SetLabel(install, "Installed");
+                install.IsEnabled = false;
             };
             var row = new Grid { ColumnSpacing = 12 };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });

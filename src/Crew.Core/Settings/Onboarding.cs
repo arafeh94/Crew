@@ -6,9 +6,9 @@ namespace Crew.Core.Settings;
 /// </summary>
 public static class Onboarding
 {
-    public const string Jira = "jira", Team = "team", Teams = "teams", Projects = "projects", Branches = "branches", Ai = "ai";
+    public const string Jira = "jira", Team = "team", Teams = "teams", Projects = "projects", Branches = "branches", Ai = "ai", Widgets = "widgets";
 
-    public static readonly IReadOnlyList<string> Order = [Jira, Team, Teams, Projects, Branches, Ai];
+    public static readonly IReadOnlyList<string> Order = [Jira, Team, Teams, Projects, Branches, Ai, Widgets];
 
     /// <summary>The steps still to do, in order.</summary>
     public static IReadOnlyList<string> Missing(CrewSettings s, bool hasJiraToken, bool hasRelayKey) =>
@@ -25,6 +25,8 @@ public static class Onboarding
         Branches => !s.ProjectPaths.Any(p => !string.IsNullOrWhiteSpace(p)) || s.OnboardedSteps.Contains(Branches)
                     || !(s.BaseBranches.Count == 1 && s.BaseBranches[0] == "main"),
         Ai => hasRelayKey && s.AiChain.Count > 0 && s.ImageModel is not null,
+        // Optional: done once finished or skipped.
+        Widgets => s.OnboardedSteps.Contains(Widgets),
         _ => true,
     };
 }

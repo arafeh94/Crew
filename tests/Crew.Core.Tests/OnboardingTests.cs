@@ -17,13 +17,14 @@ public class OnboardingTests
         BaseBranches = ["dev", "app"],
         AiChain = [new ModelRef("claude", "sonnet")],
         ImageModel = new ModelRef("gemini", "flash"),
+        OnboardedSteps = [Onboarding.Widgets],
     };
 
     [Fact]
     public void A_fresh_install_asks_every_step_but_branches()
     {
         // No project folders yet: branches are asked only once there are some.
-        Assert.Equal([Onboarding.Jira, Onboarding.Team, Onboarding.Teams, Onboarding.Projects, Onboarding.Ai],
+        Assert.Equal([Onboarding.Jira, Onboarding.Team, Onboarding.Teams, Onboarding.Projects, Onboarding.Ai, Onboarding.Widgets],
             Onboarding.Missing(new CrewSettings(), false, false));
     }
 
@@ -40,12 +41,23 @@ public class OnboardingTests
     }
 
     [Fact]
+    public void Widgets_is_the_last_step_and_asked_once()
+    {
+        Assert.Equal(Onboarding.Widgets, Onboarding.Order[^1]);
+        var s = Ready();
+        s.OnboardedSteps = [];
+        Assert.Equal([Onboarding.Widgets], Onboarding.Missing(s, true, true));
+        s.OnboardedSteps = [Onboarding.Widgets];
+        Assert.Empty(Onboarding.Missing(s, true, true));
+    }
+
+    [Fact]
     public void Skipped_projects_and_confirmed_branches_are_not_asked_again()
     {
         var s = Ready();
         s.ProjectPaths = [];
         Assert.Equal([Onboarding.Projects], Onboarding.Missing(s, true, true));
-        s.OnboardedSteps = [Onboarding.Projects];
+        s.OnboardedSteps = [Onboarding.Widgets, Onboarding.Projects];
         Assert.Empty(Onboarding.Missing(s, true, true));
 
         s.ProjectPaths = [@"C:\code\app"];

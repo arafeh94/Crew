@@ -8,7 +8,7 @@ namespace Crew.App.Views;
 
 /// <summary>
 /// First run: the settings Crew can't work without, one page per step (Jira, team, Microsoft Teams, project folders,
-/// base branches, AI), before the home page. The steps are the Settings page's own fields and checks, so the two
+/// base branches, AI, widgets), before the home page. The steps are the Settings page's own fields and checks, so the two
 /// never differ. Each step is checked and saved on Next; Finish closes it.
 /// </summary>
 public sealed partial class SettingsPage
@@ -337,5 +337,14 @@ public sealed partial class SettingsPage
                 : _chain.Count == 0 ? "Pick at least one helper model."
                 : _imagePick is null ? "Pick the vision model."
                 : null));
+
+        yield return new Step(Onboarding.Widgets, "", "Widgets", "Widgets",
+            "Widgets are small apps in their own pinned tabs, next to Home. Install a ready-made one now, and pick the agent that builds new ones when you ask from the + tab. You can do both later in Settings.",
+            () => Fields(
+                Labelled("Widget builder (the agent that builds widgets from the + tab)", Free((FrameworkElement)_widgetBuilder.Root)),
+                new TextBlock { Text = "Ready-made widgets", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold },
+                GalleryCards(onboarding: true)),
+            () => Task.FromResult<string?>(null),
+            Optional: true);
     }
 }

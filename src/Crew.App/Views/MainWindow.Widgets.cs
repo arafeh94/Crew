@@ -34,7 +34,7 @@ public sealed partial class MainWindow
         foreach (var info in host.Store.LoadSaved()) AddWidgetTab(new WidgetPage(info.Id, isNew: false, Pinned, Removed), select: false);
     }
 
-    public void AddInstalledWidget(string id) => AddWidgetTab(new WidgetPage(id, isNew: false, Pinned, Removed), select: true);
+    public void AddInstalledWidget(string id, bool select = true) => AddWidgetTab(new WidgetPage(id, isNew: false, Pinned, Removed), select);
 
     private void NewWidget()
     {

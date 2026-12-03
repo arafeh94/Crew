@@ -57,7 +57,7 @@ public partial class App : Application
         BrowserExtension.Refresh(host.Settings.ApiPort);
         host.SettingsReloaded += () => BrowserExtension.Refresh(AppHost.Instance.Settings.ApiPort);
 
-        // Anything Crew needs that isn't set up yet (Jira, team, Teams, projects, branches, AI): asked for, one
+        // Anything Crew needs that isn't set up yet (Jira, team, Teams, projects, branches, AI, widgets): asked for, one
         // step per page, before the home page.
         var missing = Crew.Core.Settings.Onboarding.Missing(host.Settings,
             host.Secrets.Get(Crew.Core.Settings.SecretNames.Jira) is not null, host.Secrets.Get(Crew.Core.Settings.SecretNames.Relay) is not null);
@@ -170,10 +170,10 @@ public partial class App : Application
     }
 
     /// <summary>A widget just installed from the gallery: its pinned tab, selected.</summary>
-    public static void ShowInstalledWidget(string widgetId)
+    public static void ShowInstalledWidget(string widgetId, bool select = true)
     {
         ShowMain();
-        _main!.AddInstalledWidget(widgetId);
+        _main!.AddInstalledWidget(widgetId, select);
     }
 
     /// <summary>Opens the Diff tab for the issue's branches (or switches to it).</summary>
