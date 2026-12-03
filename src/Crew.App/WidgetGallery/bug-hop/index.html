@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bug Hop</title>
+<style>
+  :root {
+    --page: var(--crew-page, #1c1c1c); --card: var(--crew-card, #262626); --card2: var(--crew-card2, #2e2e2e);
+    --border: var(--crew-border, #3a3a3a); --t1: var(--crew-text1, #f2f2f2); --t2: var(--crew-text2, #bdbdbd);
+    --t3: var(--crew-text3, #8a8a8a); --accent: var(--crew-accent, #4a8cff); --on-accent: var(--crew-on-accent, #fff);
+    --critical: var(--crew-critical, #e5484d);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--page); color: var(--t1); font: 14px "Segoe UI Variable Text", "Segoe UI", sans-serif; overflow: hidden; user-select: none; }
+  #stage { position: fixed; inset: 0; }
+  canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; outline: none; cursor: pointer; }
+  #msg { position: absolute; left: 0; right: 0; top: 38%; display: flex; flex-direction: column; align-items: center; gap: 10px; pointer-events: none; text-align: center; }
+  #msg .big { font-size: 20px; font-weight: 600; }
+  #msg .small { color: var(--t2); font-size: 13px; }
+  #msg kbd { font: 12px "Cascadia Mono", Consolas, monospace; border: 1px solid var(--border); background: var(--card); border-radius: 5px; padding: 1px 6px; color: var(--t1); }
+  #msg .btn { pointer-events: auto; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--accent);
+    background: var(--accent); color: var(--on-accent); font: inherit; cursor: pointer; }
+  #msg .btn:hover { filter: brightness(1.08); }
+  #msg .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .i { font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets"; font-style: normal; font-size: 14px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="c" tabindex="0" aria-label="Bug Hop game. Space or click to jump."></canvas>
+  <div id="msg">
+    <div class="big" id="title">Bug Hop</div>
+    <div class="small" id="hint"><kbd>Space</kbd> or click to jump · hold for higher</div>
+    <button class="btn" id="again" hidden><span class="i">&#xE72C;</span>Play again</button>
+  </div>
+</div>
+<script src="game.js"></script>
+<script>
+(() => {
+  const G = window.BugHop, crew = window.crew;
+  const canvas = document.getElementById("c"), ctx = canvas.getContext("2d");
+  const msg = document.getElementById("msg"), title = document.getElementById("title"), hint = document.getElementById("hint"), again = document.getElementById("again");
+
+  const H = 180, GROUND = 34;          // logical height; the ground sits GROUND above the bottom
+  let scale = 1, W = 600, spare = 0;
+  const s = G.create(null, W);
+  let best = 0, held = false, pressed = false, paused = false, canRestartAt = 0, flash = 0, last = 0, newBest = false;
+
+  // Colours follow the Crew theme; re-read now and then so a theme change shows up.
+  let col = {};
+  const readColours = () => {
+    const cs = getComputedStyle(document.documentElement), v = n => cs.getPropertyValue(n).trim();
+    col = { page: v("--page"), card: v("--card"), card2: v("--card2"), border: v("--border"), t1: v("--t1"), t2: v("--t2"), t3: v("--t3"), accent: v("--accent"), crit: v("--critical") };
+  };
+  readColours();
+  setInterval(readColours, 1000);
+
+  const fit = () => {
+    const dpr = window.devicePixelRatio || 1, r = canvas.getBoundingClientRect();
+    canvas.width = Math.round(r.width * dpr); canvas.height = Math.round(r.height * dpr);
+    // Fit the 180-high scene; a narrow widget scales by width instead and the scene sits at the bottom.
+    scale = Math.max(0.5, Math.min(r.height / H, r.width / 320));
+    W = r.width / scale; s.W = W;
+    const top = r.height / scale - H;
+    ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, top * scale * dpr);
+    spare = top;
+    draw();
+  };
+  new ResizeObserver(fit).observe(canvas);
+
+  // Screen y for a world height above the ground.
+  const gy = y => H - GROUND - y;
+
+  function rr(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
+
+  function drawBot(y, t, running) {
+    const x = G.C.PX, top = gy(y + G.C.PH);
+    // legs: alternate while running, tucked in the air
+    ctx.fillStyle = col.t2;
+    if (y > 0) { rr(x + 5, top + 21, 5, 4, 2); ctx.fill(); rr(x + 13, top + 21, 5, 4, 2); ctx.fill(); }
+    else {
+      const a = running ? Math.floor(t * 12) % 2 : 0;
+      rr(x + 4, top + 20, 5, a ? 6 : 4, 2); ctx.fill();
+      rr(x + 13, top + 20, 5, a ? 4 : 6, 2); ctx.fill();
+    }
+    // body
+    ctx.fillStyle = col.accent; rr(x, top + 2, G.C.PW, 20, 7); ctx.fill();
+    // antenna
+    ctx.strokeStyle = col.accent; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x + 7, top + 3); ctx.lineTo(x + 5, top - 3); ctx.stroke();
+    ctx.fillStyle = y > 0 ? col.t1 : col.accent; ctx.beginPath(); ctx.arc(x + 5, top - 4, 2.2, 0, 7); ctx.fill();
+    // visor and eye
+    ctx.fillStyle = col.page; rr(x + 9, top + 6, 11, 8, 4); ctx.fill();
+    const blink = Math.floor(t * 10) % 37 === 0;
+    ctx.fillStyle = s.mode === "over" ? col.crit : col.t1;
+    if (s.mode === "over") { ctx.font = "bold 8px Segoe UI"; ctx.fillText("×", x + 13, top + 13); }
+    else if (blink) ctx.fillRect(x + 13, top + 10, 5, 1.5);
+    else { ctx.beginPath(); ctx.arc(x + 16, top + 10, 2.2, 0, 7); ctx.fill(); }
+  }
+
+  function drawBug(x, w, t) {
+    const n = w > 24 ? 2 : 1, each = w / n;
+    for (let i = 0; i < n; i++) {
+      const cx = x + each * i + each / 2, base = gy(0);
+      const wig = Math.sin(t * 20 + i + x * 0.05) * 1.2;
+      ctx.strokeStyle = col.t2; ctx.lineWidth = 1.2;
+      for (const k of [-5, 0, 5]) { // legs
+        ctx.beginPath(); ctx.moveTo(cx + k, base - 5); ctx.lineTo(cx + k - 3 + wig, base); ctx.stroke();
+      }
+      ctx.fillStyle = col.crit;
+      ctx.beginPath(); ctx.ellipse(cx + 1, base - 7, 8, 6, 0, 0, 7); ctx.fill();
+      ctx.beginPath(); ctx.arc(cx - 8, base - 9, 3.5, 0, 7); ctx.fill(); // head, facing the runner
+      ctx.strokeStyle = col.page; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(cx + 1, base - 13); ctx.lineTo(cx + 1, base - 1); ctx.stroke();
+      ctx.strokeStyle = col.crit; ctx.beginPath(); ctx.moveTo(cx - 10, base - 11); ctx.lineTo(cx - 13, base - 15 + wig); ctx.moveTo(cx - 8, base - 12); ctx.lineTo(cx - 9, base - 16 - wig); ctx.stroke();
+    }
+  }
+
+  function drawStack(x, w, h) {
+    const rows = Math.max(3, Math.round(h / 9)), rh = h / rows;
+    for (let i = 0; i < rows; i++) {
+      const y = gy((i + 1) * rh), off = (i % 2 ? 1.5 : -1.5);
+      ctx.fillStyle = col.card2; rr(x + off, y + 0.5, w, rh - 1, 2); ctx.fill();
+      ctx.strokeStyle = col.border; ctx.lineWidth = 1; ctx.stroke();
+      ctx.fillStyle = i % 3 === 0 ? col.crit : col.accent; ctx.fillRect(x + off + 1, y + 1.5, 2, rh - 3);
+      ctx.fillStyle = col.t3; ctx.fillRect(x + off + 6, y + rh / 2 - 0.5, w - 10, 1);
+    }
+  }
+
+  function draw() {
+    if (!col.page) return;
+    const t = performance.now() / 1000;
+    ctx.fillStyle = col.page; ctx.fillRect(0, -spare, W, H + spare);
+
+    // far clouds, slow parallax
+    ctx.fillStyle = col.card;
+    for (let i = 0; i < 4; i++) {
+      const span = W + 120, x = ((i * 260 + 80) - s.dist * 0.15) % span, cx = (x + span) % span - 60, cy = 30 + (i * 37) % 50;
+      rr(cx, cy, 52, 14, 7); ctx.fill(); rr(cx + 12, cy - 8, 26, 14, 7); ctx.fill();
+    }
+
+    // ground line with dashes and pebbles sliding by
+    ctx.fillStyle = col.t3; ctx.fillRect(0, gy(0), W, 1.2);
+    ctx.fillStyle = col.border;
+    for (let i = 0; i < W / 18 + 2; i++) {
+      const x = ((i * 18 - s.dist) % (W + 36) + W + 36) % (W + 36) - 18;
+      const k = (i * 7919) % 5;
+      ctx.fillRect(x, gy(0) + 5 + k * 3, k > 2 ? 6 : 3, 1.2);
+    }
+
+    for (const o of s.obs) o.kind === "stack" ? drawStack(o.x, o.w, o.h) : drawBug(o.x, o.w, t);
+    drawBot(s.p.y, t, s.mode === "run" && !paused);
+
+    // score, top right
+    ctx.font = "600 12px 'Cascadia Mono', Consolas, monospace"; ctx.textAlign = "right"; ctx.textBaseline = "top";
+    const show = !(flash > 0 && Math.floor(flash * 8) % 2);
+    if (show) { ctx.fillStyle = col.t1; ctx.fillText(G.pad(s.score), W - 14, 12 - spare); }
+    if (best) { ctx.fillStyle = col.t3; ctx.fillText("HI " + G.pad(best), W - 14 - 54, 12 - spare); }
+    ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+  }
+
+  const overlay = () => {
+    msg.hidden = s.mode === "run" && !paused;
+    again.hidden = s.mode !== "over";
+    if (s.mode === "ready") { title.textContent = "Bug Hop"; hint.innerHTML = "<kbd>Space</kbd> or click to jump · hold for higher"; }
+    else if (s.mode === "over") { title.textContent = newBest ? `New best: ${s.score}` : "Squashed"; hint.innerHTML = "<kbd>Space</kbd> to play again"; }
+    else if (paused) { title.textContent = "Paused"; hint.innerHTML = "<kbd>Space</kbd> to carry on"; }
+  };
+
+  function loop(now) {
+    const dt = last ? (now - last) / 1000 : 0; last = now;
+    if (s.mode === "run" && !paused) {
+      const before = s.score;
+      const r = G.step(s, dt, held, pressed);
+      if (Math.floor(s.score / 100) > Math.floor(before / 100)) flash = 0.8;
+      if (r === "over") gameOver();
+    }
+    pressed = false;
+    flash = Math.max(0, flash - dt);
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  function gameOver() {
+    canRestartAt = performance.now() + 450;
+    newBest = s.score > best;
+    if (newBest) { best = s.score; crew && crew.storage.set("best", best).catch(() => {}); }
+    overlay();
+  }
+
+  function play() {
+    if (s.mode === "over" && performance.now() < canRestartAt) return;
+    G.start(s); s.W = W; newBest = false; paused = false;
+    pressed = true; // the key that started the run is also the first jump
+    overlay();
+  }
+
+  function down() {
+    canvas.focus();
+    if (paused) { paused = false; overlay(); return; }
+    if (s.mode !== "run") { held = true; play(); return; }
+    held = true; pressed = true;
+  }
+  const up = () => { held = false; };
+
+  const JUMP_KEYS = new Set([" ", "ArrowUp", "w", "W", "Enter"]);
+  window.addEventListener("keydown", e => {
+    if (!JUMP_KEYS.has(e.key)) { if (e.key === "Escape" && s.mode === "run") { paused = !paused; overlay(); } return; }
+    e.preventDefault();
+    if (!e.repeat) down();
+  });
+  window.addEventListener("keyup", e => { if (JUMP_KEYS.has(e.key)) up(); });
+  canvas.addEventListener("pointerdown", e => { e.preventDefault(); down(); });
+  window.addEventListener("pointerup", up);
+  again.addEventListener("click", () => { canRestartAt = 0; play(); held = false; });
+
+  // Stop when Crew hides the widget or another window takes the keys.
+  const pause = () => { held = false; if (s.mode === "run" && !paused) { paused = true; overlay(); } };
+  window.addEventListener("blur", pause);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) pause(); });
+
+  (async () => { try { best = Number(crew && await crew.storage.get("best")) || 0; } catch { } })();
+  overlay(); fit(); canvas.focus();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
