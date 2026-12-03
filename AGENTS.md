@@ -77,6 +77,7 @@ Crew is a WinUI 3 / .NET 8 app: `src/Crew.App` is the UI, `src/Crew.Core` the lo
 - **Open an issue without clicking:** `POST http://127.0.0.1:4792/api/open` with `{"key":"PROJ-123"}`.
 - **Log:** `crew.log` in `%LOCALAPPDATA%\Packages\Crew_<id>\LocalState`.
 - **Tests:** `dotnet test tests\Crew.Core.Tests` passes before every commit. A change to Crew.Core logic comes with a test.
+  Gallery widgets keep their logic in plain .js files tested with `node --test tests/widgets/*.test.js`.
 
 ## UI rules
 
