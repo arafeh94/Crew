@@ -145,14 +145,6 @@ public sealed class WidgetView : Grid
         Children.Add(_stopped);
     }
 
-    private const string TapMessage = "crew:tap";
-
-    /// <summary>Closes WebView2's Downloads popup if it's open (a click outside it, or the tab going away).</summary>
-    public void CloseDownloads()
-    {
-        if (_web.CoreWebView2 is { IsDefaultDownloadDialogOpen: true } core) core.CloseDefaultDownloadDialog();
-    }
-
     public async Task LoadAsync()
     {
         var env = await WidgetHost.Instance.EnvironmentAsync();
@@ -164,14 +156,23 @@ public sealed class WidgetView : Grid
         MapFolders();
         await core.AddScriptToExecuteOnDocumentCreatedAsync(Bridge.Script);
         await SetThemeScriptAsync();
-        // WebView2's own Downloads popup stays open until its ✕. While it's open, a click anywhere in the page tells
-        // Crew to close it (Crew's own controls and tab switches close it too: CloseDownloads).
-        await core.AddScriptToExecuteOnDocumentCreatedAsync(
-            "addEventListener('pointerdown', () => { if (window.__crewDownloadsOpen) chrome.webview.postMessage('" + TapMessage + "'); }, true);");
-        core.IsDefaultDownloadDialogOpenChanged += async (_, _) =>
+        // Downloads (a file card in Jira Chat, an export): Crew's own, never WebView2's Downloads popup, which is a
+        // separate window drawn over Crew with a black frame. The file goes to Downloads as usual, then opens in its
+        // app, with a toast; a failed one says why.
+        core.DownloadStarting += (_, e) =>
         {
-            try { await core.ExecuteScriptAsync("window.__crewDownloadsOpen = " + (core.IsDefaultDownloadDialogOpen ? "true" : "false")); }
-            catch (Exception ex) { Log.Write($"widget {Id}: downloads: {ex.Message}"); }
+            e.Handled = true;
+            var op = e.DownloadOperation;
+            op.StateChanged += async (_, _) =>
+            {
+                var name = Path.GetFileName(op.ResultFilePath);
+                if (op.State == CoreWebView2DownloadState.Interrupted)
+                    Toast(this, $"Couldn't download {name}: {op.InterruptReason}", error: true);
+                if (op.State != CoreWebView2DownloadState.Completed) return;
+                Toast(this, $"Downloaded {name} · saved in Downloads");
+                try { await Windows.System.Launcher.LaunchFileAsync(await Windows.Storage.StorageFile.GetFileFromPathAsync(op.ResultFilePath)); }
+                catch (Exception ex) { Log.Write($"widget {Id}: open {name}: {ex.Message}"); }
+            };
         };
 
         core.WebMessageReceived += async (_, e) =>
@@ -180,7 +181,6 @@ public sealed class WidgetView : Grid
             string message;
             try { message = e.TryGetWebMessageAsString(); }
             catch (ArgumentException) { return; }
-            if (message == TapMessage) { CloseDownloads(); return; }
             Post(await WidgetHost.Instance.DispatchAsync(this, message));
         };
         core.NavigationStarting += async (_, e) =>
