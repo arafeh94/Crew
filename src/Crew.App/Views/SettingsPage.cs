@@ -714,7 +714,7 @@ public sealed partial class SettingsPage
         _s.WidgetCorner = (_widgetCorner.SelectedItem as ComboBoxItem)?.Tag as string ?? "BottomRight";
         App.ApplyWidgetSettings(_s.WidgetOpacity, _s.WidgetCorner);
         var oldTheme = _s.Theme;
-        _s.Theme = (_theme.SelectedItem as ComboBoxItem)?.Tag as string ?? Theme.System;
+        _s.Theme = (_theme.SelectedItem as ComboBoxItem)?.Tag as string ?? new CrewSettings().Theme;
         _s.ProjectPaths = ProjectLines();
         _s.ProjectColors = _colors.Where(c => ProjectLines().Any(l => System.IO.Path.GetFileName(l.TrimEnd('\\', '/')).Equals(c.Key, StringComparison.OrdinalIgnoreCase)))
             .ToDictionary(c => c.Key, c => c.Value, StringComparer.OrdinalIgnoreCase);

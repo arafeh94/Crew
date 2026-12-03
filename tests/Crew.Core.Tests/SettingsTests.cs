@@ -24,6 +24,7 @@ public class SettingsTests
         Assert.Null(s.AiModel); Assert.True(s.AiFallbackToAuto);
         Assert.Equal(new[] { "claude-ollama-laptop" }, s.LocalProviders);
         Assert.True(s.StartWithWindows);
+        Assert.Equal("Glance", s.Theme); // a new install starts on Glance, not following Windows
     }
 
     [Fact]
