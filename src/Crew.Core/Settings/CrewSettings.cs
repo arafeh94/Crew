@@ -168,6 +168,9 @@ public class CrewSettings
     /// </summary>
     public string AgentRunner { get; set; } = "";
 
+    /// <summary>The Relay agent that builds widgets: "provider/model", a route name, or null for Relay's default route.</summary>
+    public string? WidgetBuilder { get; set; }
+
     /// <summary>
     /// The team's base branches, in order: new work branches start from one ("Create branch"), and work counts as
     /// merged once it reaches one (the Git card). "main" until the lead sets their own (e.g. app, uat, dev).
