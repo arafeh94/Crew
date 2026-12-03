@@ -47,6 +47,9 @@ public sealed partial class SettingsPage
     /// <summary>The image viewer's AI model: the same models, one pick.</summary>
     private readonly SearchPicker _imageModel = new("", "Search models: pick one that can edit images") { Placeholder = "Not chosen" };
     private ModelRef? _imagePick;
+    /// <summary>The Relay agent that builds widgets: "" = Relay's default route, else "provider/model".</summary>
+    private readonly SearchPicker _widgetBuilder = new("", "Search agents: provider or model") { Placeholder = "Relay default" };
+    private string _widgetBuilderPick = "";
     private readonly ToggleSwitch _fallback = new() { Header = "After the list, fall back to Auto (free → laptop Ollama)" };
     private readonly StackPanel _chainRows = new() { Spacing = 6 };
     private List<ModelRef> _chain = [];
@@ -106,6 +109,7 @@ public sealed partial class SettingsPage
             RenderChain();
         };
         _imageModel.Changed += tag => _imagePick = Ref(tag);
+        _widgetBuilder.Changed += tag => _widgetBuilderPick = tag;
         Root = onboarding is { Count: > 0 } ? Wizard(onboarding) : Layout();
         LoadValues();
         _ = LoadModelsAsync();
@@ -154,7 +158,8 @@ public sealed partial class SettingsPage
         panel.Children.Add(secAi = Section("AI analysis", _relayKey,
             Text("Models, tried in order. If one fails Crew uses the next: limits lock it until they reset, broken models are stopped until you re-enable them.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             _chainRows, Row(_model.Root, loadModels), _fallback,
-            Labelled("Image model (the image viewer's AI button)", _imageModel.Root), Row(testAi, clearAi, _aiResult), _daily, _dailyAt, _reportPrompt));
+            Labelled("Image model (the image viewer's AI button)", _imageModel.Root),
+            Labelled("Widget builder (the agent that builds widgets from the + tab)", _widgetBuilder.Root), Row(testAi, clearAi, _aiResult), _daily, _dailyAt, _reportPrompt));
         panel.Children.Add(secProjects = Section("Projects",
             Text("Where your project code is. \"Open with Claude\" on an issue starts Claude Code in one of these folders, ready to plan the task (it asks which when there are several). Folders that are git repos are also read for branches and commits that name an issue key (e.g. INSTRUCT-24) and whether they are merged into the base branches below, so the AI knows what really shipped. \"Create git branch\" on an issue makes a branch from one of the base branches below and pushes it; Crew never switches branches or changes your files.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             _projectPaths, Row(addProject, checkGit, _gitResult),
@@ -316,6 +321,7 @@ public sealed partial class SettingsPage
             : [new ModelRef(null, null)];
         RenderChain();
         _imagePick = _s.ImageModel;
+        _widgetBuilderPick = _s.WidgetBuilder ?? "";
         FillModelPickers();
         _daily.IsOn = _s.DailyBrief;
         _dailyAt.Time = _s.DailyBriefAt.ToTimeSpan();
@@ -500,6 +506,11 @@ public sealed partial class SettingsPage
         if (_imagePick is { IsAuto: false } pick && images.All(c => c.Tag != pick.Id))
             images.Insert(0, new SearchPicker.Choice(pick.Id, pick.Model ?? "", pick.Provider, null));
         _imageModel.Set(images, _imagePick?.Id ?? "");
+        var agents = new List<SearchPicker.Choice> { new("", "Relay default") };
+        agents.AddRange(images);
+        if (_widgetBuilderPick.Length > 0 && agents.All(c => c.Tag != _widgetBuilderPick))
+            agents.Insert(1, new SearchPicker.Choice(_widgetBuilderPick, _widgetBuilderPick));
+        _widgetBuilder.Set(agents, _widgetBuilderPick);
     }
 
     private static string Id(ModelChoice c) => new ModelRef(c.Provider, c.Model).Id;
@@ -690,6 +701,7 @@ public sealed partial class SettingsPage
         _s.AiModel = null;
         _s.AiFallbackToAuto = _fallback.IsOn;
         _s.ImageModel = _imagePick;
+        _s.WidgetBuilder = _widgetBuilderPick.Length > 0 ? _widgetBuilderPick : null;
         _s.DailyBrief = _daily.IsOn;
         _s.DailyBriefAt = TimeOnly.FromTimeSpan(_dailyAt.Time);
         _s.StartWithWindows = _startup.IsOn;
