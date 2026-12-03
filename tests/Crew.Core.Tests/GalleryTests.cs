@@ -36,6 +36,25 @@ public sealed class GalleryTests : IDisposable
     }
 
     [Fact]
+    public void Gallery_reads_a_theme_colour_for_the_card_and_ignores_anything_else()
+    {
+        File_("chat/index.html");
+        File_("chat/meta.json", """{"name":"Chat","color":" Info "}""");
+        File_("odd/index.html");
+        File_("odd/meta.json", """{"name":"Odd","color":"#ff0000"}""");
+        File_("plain/index.html");
+        File_("plain/meta.json", """{"name":"Plain"}""");
+        File_("bad/index.html");
+        File_("bad/meta.json", "{ not json");
+
+        var items = Gallery.List(_root).ToDictionary(i => i.Slug, i => i.Color);
+        Assert.Equal("info", items["chat"]);
+        Assert.Null(items["odd"]);
+        Assert.Null(items["plain"]);
+        Assert.Null(items["bad"]);
+    }
+
+    [Fact]
     public void Gallery_of_a_missing_folder_is_empty() => Assert.Empty(Gallery.List(Path.Combine(_root, "nope")));
 
     [Fact]

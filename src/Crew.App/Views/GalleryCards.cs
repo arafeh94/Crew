@@ -1,5 +1,6 @@
 using Crew.App.Services;
 using Crew.Core.Widgets;
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using static Crew.App.Views.WindowHelpers;
@@ -60,16 +61,19 @@ internal static class GalleryCards
             button.IsEnabled = false;
         };
 
+        // A featured widget (meta.json "color") gets its own theme colour: icon, tint, border and a badge.
+        var hex = Hex(item.Color);
         var title = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             Spacing = 10,
             Children =
             {
-                new FontIcon { Glyph = item.Icon, FontSize = 20, VerticalAlignment = VerticalAlignment.Center, Foreground = Theme.B(Theme.Current.Accent) },
+                new FontIcon { Glyph = item.Icon, FontSize = 20, VerticalAlignment = VerticalAlignment.Center, Foreground = Theme.B(hex ?? Theme.Current.Accent) },
                 Text(item.Name, "BodyStrongTextBlockStyle"),
             },
         };
+        if (hex is not null) title.Children.Add(Badge(hex));
         var description = Text(item.Description, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
         description.TextWrapping = TextWrapping.Wrap;
         description.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -86,8 +90,34 @@ internal static class GalleryCards
         grid.Children.Add(button);
         var card = WindowHelpers.Card(grid);
         card.Padding = new Thickness(14);
+        if (hex is not null)
+        {
+            card.Background = Theme.Soft(hex);
+            card.BorderBrush = Theme.B(hex, 0x8C);
+        }
         return card;
     }
+
+    /// <summary>The theme colour for a meta.json colour role, or null for a plain card.</summary>
+    private static string? Hex(string? role) => role switch
+    {
+        "accent" => Theme.Current.Accent,
+        "success" => Theme.Current.Success,
+        "warning" => Theme.Current.Warning,
+        "critical" => Theme.Current.Critical,
+        "info" => Theme.Current.Info,
+        "review" => Theme.Current.Review,
+        _ => null,
+    };
+
+    private static Border Badge(string hex) => new()
+    {
+        Background = Theme.B(hex, 0x33),
+        CornerRadius = new CornerRadius(4),
+        Padding = new Thickness(7, 1, 7, 2),
+        VerticalAlignment = VerticalAlignment.Center,
+        Child = new TextBlock { Text = "Featured", FontSize = 11, FontWeight = FontWeights.SemiBold, CharacterSpacing = 40, Foreground = Theme.B(hex) },
+    };
 
     private static void Relabel(Button b, string label)
     {
