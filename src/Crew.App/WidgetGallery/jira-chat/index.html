@@ -2601,6 +2601,19 @@
   }
 
   // ---------- @ and # suggestions ----------
+  // Everyone who can see the open task (who Jira itself lets you @), read once per task: "@" lists all of them, not
+  // only the team picked in Crew's settings. Until it arrives (or if Jira refuses), the team and the search below.
+  const mentionables = new Map();
+  function loadMentionables(key, ta) {
+    if (!key || mentionables.has(key)) return;
+    mentionables.set(key, null);
+    jira("GET", `/rest/api/3/user/viewissue/search?issueKey=${encodeURIComponent(key)}&query=&maxResults=500`)
+      .then(b => {
+        mentionables.set(key, (b || []).filter(u => u.accountType === "atlassian" && u.active !== false).map(u => ({ accountId: u.accountId, name: u.displayName })));
+        if (S.suggest?.kind === "@" && ta?.isConnected) { S.suggest = null; suggestFor(ta); }   // redraw the open list with everyone
+      })
+      .catch(() => mentionables.delete(key));
+  }
   const userSearch = debounce(async (q, ta, token) => {
     try {
       const b = await jira("GET", "/rest/api/3/user/search?maxResults=8&query=" + encodeURIComponent(q));
@@ -2632,11 +2645,15 @@
     const ql = handle(q);
     let items;
     if (kind === "@") {
-      const people = [S.me && { accountId: S.me.accountId, name: S.me.name }, ...S.team].filter(Boolean);
+      // You, then your team, then everyone else who can see the task, each group by name.
+      loadMentionables(S.issue?.key, ta);
+      const team = new Set(S.team.map(m => m.accountId));
+      const others = (mentionables.get(S.issue?.key) || []).filter(u => !team.has(u.accountId)).sort((a, b) => a.name.localeCompare(b.name));
+      const people = [S.me && { accountId: S.me.accountId, name: S.me.name }, ...S.team, ...others].filter(Boolean);
       const seen = new Set();
       items = people.filter(p => !seen.has(p.accountId) && seen.add(p.accountId))
         .filter(p => !ql || handle(p.name).includes(ql) || p.name.toLowerCase().split(/\s+/).some(w => w.startsWith(q.toLowerCase())))
-        .slice(0, 8).map(p => ({ kind: "@", id: p.accountId, name: p.name, tag: p.accountId === S.me?.accountId ? "You" : "Team" }));
+        .slice(0, 100).map(p => ({ kind: "@", id: p.accountId, name: p.name, tag: p.accountId === S.me?.accountId ? "You" : team.has(p.accountId) ? "Team" : "" }));
       if (q.length >= 2) userSearch(q, ta, token);
     } else {
       const local = (S.issues || []).filter(i => !q || i.key.toLowerCase().includes(q.toLowerCase()) || i.summary.toLowerCase().includes(q.toLowerCase()));
