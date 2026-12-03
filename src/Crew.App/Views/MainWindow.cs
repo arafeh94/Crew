@@ -49,6 +49,7 @@ public sealed partial class MainWindow : Window
         _actions.NewTaskFor = _quick.Prefill;
         _actions.RevealTask = RevealTask;
         Content = Tabs(Layout());
+        Content.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => CloseWidgetDownloads()), true);
         WheelPassThrough((UIElement)Content);
         if (Content is FrameworkElement root) root.RequestedTheme = Theme.ElementTheme;
         ThemeCaptionButtons(this);

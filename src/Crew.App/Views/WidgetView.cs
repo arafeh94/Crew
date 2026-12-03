@@ -145,6 +145,14 @@ public sealed class WidgetView : Grid
         Children.Add(_stopped);
     }
 
+    private const string TapMessage = "crew:tap";
+
+    /// <summary>Closes WebView2's Downloads popup if it's open (a click outside it, or the tab going away).</summary>
+    public void CloseDownloads()
+    {
+        if (_web.CoreWebView2 is { IsDefaultDownloadDialogOpen: true } core) core.CloseDefaultDownloadDialog();
+    }
+
     public async Task LoadAsync()
     {
         var env = await WidgetHost.Instance.EnvironmentAsync();
@@ -156,6 +164,15 @@ public sealed class WidgetView : Grid
         MapFolders();
         await core.AddScriptToExecuteOnDocumentCreatedAsync(Bridge.Script);
         await SetThemeScriptAsync();
+        // WebView2's own Downloads popup stays open until its ✕. While it's open, a click anywhere in the page tells
+        // Crew to close it (Crew's own controls and tab switches close it too: CloseDownloads).
+        await core.AddScriptToExecuteOnDocumentCreatedAsync(
+            "addEventListener('pointerdown', () => { if (window.__crewDownloadsOpen) chrome.webview.postMessage('" + TapMessage + "'); }, true);");
+        core.IsDefaultDownloadDialogOpenChanged += async (_, _) =>
+        {
+            try { await core.ExecuteScriptAsync("window.__crewDownloadsOpen = " + (core.IsDefaultDownloadDialogOpen ? "true" : "false")); }
+            catch (Exception ex) { Log.Write($"widget {Id}: downloads: {ex.Message}"); }
+        };
 
         core.WebMessageReceived += async (_, e) =>
         {
@@ -163,6 +180,7 @@ public sealed class WidgetView : Grid
             string message;
             try { message = e.TryGetWebMessageAsString(); }
             catch (ArgumentException) { return; }
+            if (message == TapMessage) { CloseDownloads(); return; }
             Post(await WidgetHost.Instance.DispatchAsync(this, message));
         };
         core.NavigationStarting += async (_, e) =>

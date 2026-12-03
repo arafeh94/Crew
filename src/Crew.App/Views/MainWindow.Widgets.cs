@@ -154,10 +154,16 @@ public sealed partial class MainWindow
         return true;
     }
 
+    /// <summary>A click on Crew's own controls (not inside a widget page) closes any widget's Downloads popup.</summary>
+    private void CloseWidgetDownloads()
+    {
+        foreach (var page in _widgetPages.Values) page.CloseDownloads();
+    }
+
     private void WidgetSelectionChanged(SelectionChangedEventArgs e)
     {
         foreach (var item in e.RemovedItems.OfType<TabViewItem>())
-            if (_widgetPages.TryGetValue(item, out var page)) page.Post(Bridge.Event("hidden", null));
+            if (_widgetPages.TryGetValue(item, out var page)) { page.CloseDownloads(); page.Post(Bridge.Event("hidden", null)); }
         foreach (var item in e.AddedItems.OfType<TabViewItem>())
             if (_widgetPages.TryGetValue(item, out var page)) page.Post(Bridge.Event("shown", null));
     }

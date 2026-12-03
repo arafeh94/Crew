@@ -393,4 +393,7 @@ public sealed partial class WidgetPage
     }
 
     public void Post(string json) => _view.Post(json);
+
+    /// <summary>Closes the page's Downloads popup if it's open.</summary>
+    public void CloseDownloads() => _view.CloseDownloads();
 }
