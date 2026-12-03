@@ -116,19 +116,21 @@ public sealed partial class MainWindow : Window
         _tabs.SelectionChanged += (_, e) => WidgetSelectionChanged(e);
 
         // Empty space right of the tabs drags the window; keep clear of the caption buttons. The minimum width is the
-        // three caption buttons, Settings, widget mode and one button's worth of room to drag.
-        var drag = new Grid { Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent), MinWidth = 276 };
+        // three caption buttons, the Inbox bell, Settings, widget mode and one button's worth of room to drag.
+        var drag = new Grid { Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent), MinWidth = TitleDragMin };
         drag.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         drag.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        // Settings and widget mode sit in the title bar, just left of the minimize button.
+        // The Inbox bell (with its unread badge), Settings and widget mode sit in the title bar, left of minimize.
+        _bellButton.Click += (_, _) => OpenInboxTab();
         _settingsButton.Click += (_, _) => OpenSettingsTab();
         _widgetButton.Click += (_, _) => App.EnterWidgetMode();
         // Widgets' own title-bar buttons (place "titlebar") come first, caption-sized like Settings; the drag room
         // stays the same however many there are.
         _titleWidgets = new WidgetButtonRow(ButtonPlaces.Titlebar, TitlebarPayload,
             WidgetButtonRow.Icon(b => CaptionButton(WidgetButtonRow.IconOf(b, 15), b.Label, _settingsButton.Height)), spacing: 0);
-        _titleWidgets.Changed += () => drag.MinWidth = 276 + 46 * _titleWidgets.Root.Children.Count;
+        _titleWidgets.Changed += () => drag.MinWidth = TitleDragMin + 46 * _titleWidgets.Root.Children.Count;
         _titleButtons.Children.Add(_titleWidgets.Root);
+        _titleButtons.Children.Add(new Grid { Children = { _bellButton, _inboxBadge } });
         _titleButtons.Children.Add(_settingsButton);
         _titleButtons.Children.Add(_widgetButton);
         Grid.SetColumn(_titleButtons, 1);
@@ -238,6 +240,8 @@ public sealed partial class MainWindow : Window
         Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += Tick;
     }
 
+    private const double TitleDragMin = 322;
+    private readonly Button _bellButton = CaptionButton(new FontIcon { Glyph = "\uEA8F", FontSize = 15 }, "Inbox");
     private readonly Button _settingsButton = CaptionButton(new FontIcon { Glyph = "\uE713", FontSize = 15 }, "Settings");
     private readonly Button _widgetButton = CaptionButton(EnterCompactIcon, "Widget mode (keep on top)");
     private readonly StackPanel _titleButtons = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
@@ -262,7 +266,7 @@ public sealed partial class MainWindow : Window
             row.Margin = new Thickness(0, 0, right, 0);
             if (height > 0)
             {
-                _settingsButton.Height = _widgetButton.Height = height;
+                _bellButton.Height = _settingsButton.Height = _widgetButton.Height = height;
                 foreach (var w in _titleWidgets.Root.Children.OfType<Button>()) w.Height = height;
             }
             return; // layout runs again with the new size
@@ -300,7 +304,7 @@ public sealed partial class MainWindow : Window
     {
         HorizontalAlignment = HorizontalAlignment.Right,
         VerticalAlignment = VerticalAlignment.Top,
-        Margin = new Thickness(0, 2, 2, 0),
+        Margin = new Thickness(0, 4, 6, 0),
         IsHitTestVisible = false,
         Background = Theme.B(Theme.Current.Accent),
     };
@@ -940,7 +944,6 @@ public sealed partial class MainWindow : Window
     private UIElement Layout()
     {
         var settings = IconButton("\uE713", "Settings");
-        var bell = IconButton("\uEA8F", "Inbox");
         var modelIssues = IconButton("\uE7BA", "AI model problems");
         var run = IconButton("\uE756", "Run a project command");
         run.Click += (_, _) => OpenRunCommand(run);
@@ -950,7 +953,6 @@ public sealed partial class MainWindow : Window
             if (Uri.TryCreate(_host.Settings.DiscordChannels.FirstOrDefault()?.Url, UriKind.Absolute, out var url))
                 OpenDiscordTab(url);
         };
-        bell.Click += (_, _) => OpenInboxTab();
         modelIssues.Click += (_, _) => OpenNotificationsTab();
         var reports = IconButton("\uE9D2", "Reports");
         reports.Click += (_, _) => OpenReportsTab();
@@ -964,7 +966,6 @@ public sealed partial class MainWindow : Window
         ShowReports();
         _host.SettingsReloaded += () => App.RunOnUi(ShowReports);
         var modelHolder = new Grid { Children = { modelIssues, _badge } };
-        var bellHolder = new Grid { Children = { bell, _inboxBadge } };
         _host.NotificationsChanged += () => App.RunOnUi(UpdateBadge);
         UpdateBadge();
         // Model problems: the warning only shows while there are some.
@@ -1012,7 +1013,7 @@ public sealed partial class MainWindow : Window
         var statusBox = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { _status } };
         var clock = new ClockButton(); // Teams time clock, once set up in Settings → Microsoft account
         clock.Root.SetValue(FrameworkElement.MarginProperty, new Thickness(0, 0, 8, 0));
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { clock.Root, run, discord, reports, modelHolder, bellHolder, _refresh, settings } };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { clock.Root, run, discord, reports, modelHolder, _refresh, settings } };
         Grid.SetColumn(statusBox, 1);
         Grid.SetColumn(buttons, 2);
         header.Children.Add(title);
