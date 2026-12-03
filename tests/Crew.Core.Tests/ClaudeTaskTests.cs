@@ -37,27 +37,6 @@ public class ClaudeTaskTests
     }
 
     [Fact]
-    public void Branch_review_covers_every_repo_and_offers_to_post()
-    {
-        IReadOnlyList<Crew.Core.Git.DiffRange> ranges =
-        [
-            new("schools_backend", @"C:\code\backend", "INSTRUCT-1107-lo", "origin/INSTRUCT-1107-lo", "dev", "origin/dev"),
-            new("schools_web", @"C:\code\web", "INSTRUCT-1107-lo", "origin/INSTRUCT-1107-lo", "dev", "origin/dev"),
-        ];
-        var p = ClaudeTask.BranchReviewPrompt(Issue(), "https://x/browse/INSTRUCT-1107", new Dictionary<string, string>(), ranges);
-        Assert.StartsWith("Jira task: INSTRUCT-1107", p);
-        Assert.Contains("schools_backend: INSTRUCT-1107-lo → dev; schools_web: INSTRUCT-1107-lo → dev", p);
-
-        var s = ClaudeTask.BranchReviewSystemPrompt("INSTRUCT-1107", ranges, 4792, "@fouad");
-        Assert.Contains("- **schools_backend** (`C:\\code\\backend`): `INSTRUCT-1107-lo` → `dev`. The change: `git -C \"C:\\code\\backend\" diff origin/dev...origin/INSTRUCT-1107-lo`\n- **schools_web**", s);
-        Assert.Contains("the others are added to this session", s);
-        Assert.Contains("never stash, reset or discard", s);
-        Assert.Contains("@fouad **Review of INSTRUCT-1107's branches**", s);
-        Assert.Contains("http://127.0.0.1:4792/api/issues/INSTRUCT-1107/comments", s);
-        Assert.DoesNotContain("127.0.0.1", ClaudeTask.BranchReviewSystemPrompt("INSTRUCT-1107", ranges));
-    }
-
-    [Fact]
     public void Prompt_has_the_task_comments_in_order_and_the_ask()
     {
         var p = ClaudeTask.Prompt(Issue(
