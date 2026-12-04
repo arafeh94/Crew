@@ -12,7 +12,8 @@ namespace Crew.App.Views;
 
 /// <summary>
 /// The diff side panel: a row's click opens its PR's diff over the right of the table (the Diff tab's PR mode, made
-/// compact), with Open in tab and close (or Esc). Another row's click swaps the panel to that PR.
+/// compact), with Open in tab and close (or Esc, or a click anywhere outside it). Another row's click swaps the panel
+/// to that PR.
 /// </summary>
 public sealed partial class PullRequestsPage
 {
@@ -29,6 +30,16 @@ public sealed partial class PullRequestsPage
         var esc = new KeyboardAccelerator { Key = Windows.System.VirtualKey.Escape };
         esc.Invoked += (_, e) => { e.Handled = true; ClosePanel(); };
         _panel.KeyboardAccelerators.Add(esc);
+
+        // A click outside the panel closes it, buttons included (handledEventsToo); a row's click switches it instead.
+        _root.Background = Clear; // the page's empty space takes clicks too
+        _root.AddHandler(UIElement.TappedEvent, new TappedEventHandler((_, e) =>
+        {
+            if (_panelPr is null) return;
+            for (var d = e.OriginalSource as DependencyObject; d is not null; d = VisualTreeHelper.GetParent(d))
+                if (d == _panel || d is Grid { Tag: PrDetails }) return;
+            ClosePanel();
+        }), handledEventsToo: true);
     }
 
     /// <summary>About 60% of the page, never under 640 px unless the page itself is narrower.</summary>
