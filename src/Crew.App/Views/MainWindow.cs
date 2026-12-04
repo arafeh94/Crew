@@ -72,7 +72,7 @@ public sealed partial class MainWindow : Window
     {
         IsAddTabButtonVisible = true,
         CanReorderTabs = true,
-        TabWidthMode = TabViewWidthMode.SizeToContent, // each tab as wide as its icon and title, no more
+        TabWidthMode = TabViewWidthMode.SizeToContent, // widths are Crew's own (SizeTabs): equal tabs, icon-only pinned ones
     };
 
     /// <summary>Tab title as an element: TabView auto-adds a hover hint for plain-string headers, which we don't want.</summary>
@@ -87,7 +87,30 @@ public sealed partial class MainWindow : Window
         Children = { content },
     };
     private TabViewItem _home = null!;
-    private const double HomeTabWidth = 200;
+    /// <summary>Every tab but the pinned ones is this wide, as in browsers, until they no longer fit; then they shrink together to <see cref="TabMinWidth"/>.</summary>
+    private const double TabWidth = 200, TabMinWidth = 110;
+
+    /// <summary>
+    /// All tabs the same width (Crew, issues, Inbox, widgets…), pinned tabs only their icon. Run when tabs come and
+    /// go, are pinned, or the window resizes.
+    /// </summary>
+    private void SizeTabs()
+    {
+        var items = _tabs.TabItems.OfType<TabViewItem>().Where(t => t.Visibility == Visibility.Visible).ToList();
+        var pinned = items.Where(IsPinnedTab).ToList();
+        var others = items.Where(t => !IsPinnedTab(t)).ToList();
+        var footer = (_tabs.TabStripFooter as FrameworkElement)?.MinWidth ?? TitleDragMin;
+        var room = _tabs.ActualWidth - footer - 48 /* the + button */ - pinned.Sum(t => t.ActualWidth > 0 ? t.ActualWidth : 44);
+        var width = others.Count == 0 || _tabs.ActualWidth <= 0 ? TabWidth : Math.Clamp(Math.Floor(room / others.Count), TabMinWidth, TabWidth);
+        // TabView (SizeToContent) sets each tab's Width itself; MinWidth and MaxWidth it leaves alone, so they pin it.
+        foreach (var t in others)
+            if (t.MinWidth != width || t.MaxWidth != width) { t.MaxWidth = width; t.MinWidth = width; }
+        foreach (var t in pinned)
+        {
+            t.MinWidth = 0;
+            t.ClearValue(FrameworkElement.MaxWidthProperty);
+        }
+    }
     private Grid _homeHolder = null!;
 
     /// <summary>Explorer-style tabs in the title bar: the board is the fixed first tab; issues open as tabs.</summary>
@@ -112,12 +135,12 @@ public sealed partial class MainWindow : Window
             foreach (var t in _tabs.TabItems.OfType<TabViewItem>())
             {
                 t.KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
-                t.MinWidth = ReferenceEquals(t, _home) ? HomeTabWidth : 0; // others tight to their content (the style's minimum is wider)
                 AddPinMenu(t);
             }
+            SizeTabs();
         };
+        _tabs.SizeChanged += (_, _) => SizeTabs();
         _home.KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
-        _home.MinWidth = HomeTabWidth; // the board's tab keeps a set width, a bit under the old equal tabs' 240
         _tabs.TabDragCompleted += (_, _) => KeepPinnedFirst();
         _tabs.TabCloseRequested += async (_, e) =>
         {
@@ -143,7 +166,7 @@ public sealed partial class MainWindow : Window
         // stays the same however many there are.
         _titleWidgets = new WidgetButtonRow(ButtonPlaces.Titlebar, TitlebarPayload,
             WidgetButtonRow.Icon(b => CaptionButton(WidgetButtonRow.IconOf(b, 15), b.Label, _settingsButton.Height)), spacing: 0);
-        _titleWidgets.Changed += () => drag.MinWidth = TitleDragMin + 46 * _titleWidgets.Root.Children.Count;
+        _titleWidgets.Changed += () => { drag.MinWidth = TitleDragMin + 46 * _titleWidgets.Root.Children.Count; SizeTabs(); };
         _titleButtons.Children.Add(_titleWidgets.Root);
         _titleButtons.Children.Add(_launcherButton);
         _titleButtons.Children.Add(new Grid { Children = { _bellButton, _inboxBadge } });
@@ -163,6 +186,7 @@ public sealed partial class MainWindow : Window
         _tabs.VerticalAlignment = VerticalAlignment.Top;
         _tabs.TabItemsChanged += (_, _) => SyncPages();
         _tabs.SelectionChanged += (_, _) => SyncPages();
+        _tabs.SelectionChanged += (_, _) => UpdateGuards();
         // Closing the open tab: TabView picks a neighbour, which after the last tab is a pinned one. Go Home instead.
         _tabs.SelectionChanged += (_, e) =>
         {
@@ -516,6 +540,7 @@ public sealed partial class MainWindow : Window
                 Header = TabTitle("Inbox"),
                 IconSource = new FontIconSource { Glyph = "" },
                 Content = Page(_inbox.Root),
+                Visibility = Visibility.Collapsed, // no tab: the bell shows it's open (UpdateGuards)
             };
             _tabs.TabItems.Add(_inboxTab);
         }
@@ -622,6 +647,7 @@ public sealed partial class MainWindow : Window
                 Header = TabTitle("Settings"),
                 IconSource = new SymbolIconSource { Symbol = Symbol.Setting },
                 Content = holder,
+                Visibility = Visibility.Collapsed, // no tab: the Settings button shows it's open (UpdateGuards)
             };
             _settingsTab = item;
             _tabs.TabItems.Add(item);
@@ -1039,7 +1065,6 @@ public sealed partial class MainWindow : Window
 
     private UIElement Layout()
     {
-        var settings = IconButton("\uE713", "Settings");
         var modelIssues = IconButton("\uE7BA", "AI model problems");
         var run = IconButton("\uE756", "Run a project command");
         run.Click += (_, _) => OpenRunCommand(run);
@@ -1083,7 +1108,6 @@ public sealed partial class MainWindow : Window
         });
         try { InboxPage.Backfill(_host); } catch (Exception ex) { Log.Write("inbox backfill: " + ex.Message); }
         UpdateInboxBadge();
-        settings.Click += (_, _) => App.ShowSettings();
         _members.SizeChanged += (_, _) => LayoutGrid(force: false);
         _view.Changed += SetView;
         _statusFilter.Changed += v =>
@@ -1115,7 +1139,7 @@ public sealed partial class MainWindow : Window
         var statusBox = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { _status } };
         var clock = new ClockButton(); // Teams time clock, once set up in Settings → Microsoft account
         clock.Root.SetValue(FrameworkElement.MarginProperty, new Thickness(0, 0, 8, 0));
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { clock.Root, run, discord, reports, modelHolder, _refresh, settings } };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { clock.Root, run, discord, reports, modelHolder, _refresh } }; // Settings is in the title bar
         Grid.SetColumn(statusBox, 1);
         Grid.SetColumn(buttons, 2);
         header.Children.Add(title);

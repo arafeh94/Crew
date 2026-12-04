@@ -164,7 +164,7 @@ internal static partial class WindowHelpers
 
     // Button styles follow the current theme (Services.Theme). Set on each button (lightweight styling).
 
-    private static SolidColorBrush Hex(string hex, byte alpha = 255)
+    internal static SolidColorBrush Hex(string hex, byte alpha = 255)
     {
         var c = Crew.App.Services.Theme.Parse(hex);
         return new SolidColorBrush(Windows.UI.Color.FromArgb(alpha, c.R, c.G, c.B));

@@ -19,11 +19,10 @@ public sealed partial class MainWindow
     /// <summary>The Discord tab's channel, to reopen it pinned.</summary>
     private Uri? _discordUrl;
 
-    /// <summary>How a pinned tab is saved: "issue:KEY", "diff:KEY", "inbox", "reports", "notifications", "discord:URL"; null if it can't be pinned.</summary>
+    /// <summary>How a pinned tab is saved: "issue:KEY", "diff:KEY", "reports", "notifications", "discord:URL"; null if it can't be pinned.</summary>
     private string? PinId(TabViewItem t)
     {
-        if (ReferenceEquals(t, _home) || ReferenceEquals(t, _settingsTab) || _widgetPages.ContainsKey(t)) return null;
-        if (ReferenceEquals(t, _inboxTab)) return "inbox";
+        if (ReferenceEquals(t, _home) || ReferenceEquals(t, _settingsTab) || ReferenceEquals(t, _inboxTab) || _widgetPages.ContainsKey(t)) return null;
         if (ReferenceEquals(t, _reportsTab)) return "reports";
         if (ReferenceEquals(t, _notificationsTab)) return "notifications";
         if (ReferenceEquals(t, _discordTab)) return _discordUrl is { } u ? "discord:" + u : null;
@@ -122,8 +121,7 @@ public sealed partial class MainWindow
             {
                 var was = _tabs.SelectedItem;
                 TabViewItem? t = null;
-                if (id == "inbox") { OpenInboxTab(select: false); t = _inboxTab; }
-                else if (id == "reports") { OpenReportsTab(select: false); t = _reportsTab; }
+                if (id == "reports") { OpenReportsTab(select: false); t = _reportsTab; }
                 else if (id == "notifications") { OpenNotificationsTab(select: false); t = _notificationsTab; }
                 else if (id.StartsWith("discord:", StringComparison.Ordinal)) { OpenDiscordTab(new Uri(id["discord:".Length..]), select: false); t = _discordTab; }
                 else if (id.StartsWith("issue:", StringComparison.Ordinal))
