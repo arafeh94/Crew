@@ -173,4 +173,49 @@ public class GitServiceTests : IDisposable
         git.Release.SetResult();
         await Task.WhenAll(board);
     }
+
+    /// <summary>Real git, counting each command it runs.</summary>
+    private sealed class CountingGit(IGitRunner inner) : IGitRunner
+    {
+        public readonly System.Collections.Concurrent.ConcurrentBag<string> Commands = [];
+        public Task<string> RunAsync(string repo, IReadOnlyList<string> args, CancellationToken ct)
+        {
+            Commands.Add(string.Join(' ', args));
+            return inner.RunAsync(repo, args, ct);
+        }
+    }
+
+    [Fact]
+    public async Task SquashVerdict_IsRememberedByCommit_AndBaseBranchesNeedNoRevParse()
+    {
+        await Git("init", "-q", "-b", "main");
+        await Commit("initial");
+        await Git("checkout", "-q", "-b", "dev");
+        await Git("checkout", "-q", "-b", "PROJ-7-y");
+        await Commit("PROJ-7: thing");
+        await Git("checkout", "-q", "dev");
+        await Git("merge", "-q", "--squash", "PROJ-7-y");
+        await Git("-c", "user.name=Sam", "-c", "user.email=s@e.com", "commit", "-q", "-m", "Merge pull request #846 from org/PROJ-7-y");
+
+        var git = new CountingGit(_git);
+        var service = new GitService(git);
+        var first = await service.FactsAsync([_repo], "PROJ-7", CancellationToken.None, ["dev"]);
+        Assert.Equal(["dev"], Assert.Single(first.Branches).Into);
+        Assert.Contains(git.Commands, c => c.StartsWith("cherry", StringComparison.Ordinal));
+        Assert.DoesNotContain(git.Commands, c => c.StartsWith("rev-parse --verify", StringComparison.Ordinal));
+
+        git.Commands.Clear();
+        var again = await service.FactsAsync([_repo], "PROJ-7", CancellationToken.None, ["dev"]);
+        Assert.Equal(["dev"], Assert.Single(again.Branches).Into);
+        Assert.DoesNotContain(git.Commands, c => c.StartsWith("cherry", StringComparison.Ordinal) || c.StartsWith("commit-tree", StringComparison.Ordinal)
+            || c.StartsWith("merge-tree", StringComparison.Ordinal) || c.StartsWith("merge-base", StringComparison.Ordinal));
+
+        // A new commit on the branch is a new pair: checked again.
+        await Git("checkout", "-q", "PROJ-7-y");
+        await Commit("PROJ-7: more");
+        git.Commands.Clear();
+        var moved = await service.FactsAsync([_repo], "PROJ-7", CancellationToken.None, ["dev"]);
+        Assert.Empty(Assert.Single(moved.Branches).Into);
+        Assert.Contains(git.Commands, c => c.StartsWith("cherry", StringComparison.Ordinal));
+    }
 }

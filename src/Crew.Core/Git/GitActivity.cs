@@ -206,7 +206,11 @@ public sealed class GitService(IGitRunner git)
 
             // Asked now, read below: the commits naming the key (any branch) and every branch.
             var logTask = Run(repo, ["log", "--all", "-i", "-E", "--grep=" + grep, "-n", "30", $"--format=%H{Sep}%an{Sep}%aI{Sep}%s"], ct);
-            var refsTask = Run(repo, ["for-each-ref", $"--format=%(refname){Sep}%(refname:short){Sep}%(committerdate:iso-strict)", "refs/heads", "refs/remotes"], ct);
+            var refsTask = Run(repo, ["for-each-ref", $"--format=%(refname){Sep}%(refname:short){Sep}%(committerdate:iso-strict){Sep}%(objectname)", "refs/heads", "refs/remotes"], ct);
+            // Every branch's commit, by full ref name: which base branches exist, and the cache key of "already merged?".
+            var refLines = (await refsTask).Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r').Split(Sep)).Where(f => f.Length >= 3).ToList();
+            var shaOf = refLines.Where(f => f.Length >= 4).GroupBy(f => f[0]).ToDictionary(g => g.Key, g => g.First()[3], StringComparer.Ordinal);
+            string Sha(string fullRef) => shaOf.TryGetValue(fullRef, out var sha) ? sha : "";
 
             // The targets: each base branch (the remote's copy, else local), or main when none are set; in order.
             async Task<(string Name, string Ref, HashSet<string> Branches, HashSet<string> Commits)> Target(string label, string target)
@@ -217,12 +221,9 @@ public sealed class GitService(IGitRunner git)
             }
             async Task<(string, string, HashSet<string>, HashSet<string>)?> Base(string b)
             {
+                // Read from the branch list above instead of a git rev-parse per candidate.
                 foreach (var candidate in new[] { $"refs/remotes/origin/{b}", $"refs/heads/{b}" })
-                {
-                    try { await Run(repo, ["rev-parse", "--verify", "--quiet", candidate], ct); }
-                    catch (Exception ex) when (ex is not OperationCanceledException) { continue; }
-                    return await Target(b, candidate);
-                }
+                    if (shaOf.ContainsKey(candidate)) return await Target(b, candidate);
                 return null;
             }
             var targets = new List<(string Name, string Ref, HashSet<string> Branches, HashSet<string> Commits)>();
@@ -256,9 +257,7 @@ public sealed class GitService(IGitRunner git)
             var keyRx = new Regex(@"(^|[^A-Za-z0-9])" + Regex.Escape(key) + @"([^0-9]|$)", RegexOptions.IgnoreCase);
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var found = new List<(string Full, string Bare, DateTimeOffset At)>();
-            foreach (var line in (await refsTask).Split('\n', StringSplitOptions.RemoveEmptyEntries)
-                         .Select(l => l.TrimEnd('\r').Split(Sep)).Where(f => f.Length >= 3)
-                         .OrderBy(f => f[0].StartsWith("refs/heads/") ? 0 : 1))
+            foreach (var line in refLines.OrderBy(f => f[0].StartsWith("refs/heads/") ? 0 : 1))
             {
                 var (full, shortName) = (line[0], line[1]);
                 if (full.EndsWith("/HEAD") || !keyRx.IsMatch(shortName)) continue;
@@ -272,7 +271,7 @@ public sealed class GitService(IGitRunner git)
             // target of it, is checked at the same time.
             async Task<GitBranch> Branch((string Full, string Bare, DateTimeOffset At) b)
             {
-                var into = Task.WhenAll(targets.Select(async target => target.Branches.Contains(b.Full) || await SameChangesAsync(repo, target.Ref, b.Full, ct)));
+                var into = Task.WhenAll(targets.Select(async target => target.Branches.Contains(b.Full) || await SameChangesCachedAsync(repo, target.Ref, Sha(target.Ref), b.Full, Sha(b.Full), ct)));
                 var tags = TagsContaining(b.Full);
                 var hit = await into;
                 return new GitBranch(name, b.Bare, b.At, targets.Where((_, i) => hit[i]).Select(t => t.Name).ToList(), (await tags).Concat(commitTags).Distinct().ToList());
@@ -287,15 +286,34 @@ public sealed class GitService(IGitRunner git)
     /// True when every commit the branch adds over <paramref name="target"/> already has an equivalent change there
     /// (same patch), i.e. it was squash- or rebase-merged. False for a branch with nothing of its own.
     /// </summary>
-    private async Task<bool> SameChangesAsync(string repo, string target, string branch, CancellationToken ct)
+    /// <summary>
+    /// <see cref="SameChangesAsync"/> remembered by the two commits: commits never change, so the answer for the same
+    /// pair never does either. It ran up to six git commands per branch and base on every read of the issue.
+    /// Only clean answers are kept (none where a git command failed).
+    /// </summary>
+    private async Task<bool> SameChangesCachedAsync(string repo, string target, string targetSha, string branch, string branchSha, CancellationToken ct)
     {
+        if (targetSha.Length == 0 || branchSha.Length == 0) return (await SameChangesAsync(repo, target, branch, ct)).Same;
+        var key = (repo.ToUpperInvariant(), targetSha, branchSha);
+        if (_sameChanges.TryGetValue(key, out var known)) return known;
+        var (same, sure) = await SameChangesAsync(repo, target, branch, ct);
+        if (sure) _sameChanges[key] = same;
+        return same;
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Repo, string Target, string Branch), bool> _sameChanges = new();
+
+    /// <returns>Same: the target has the branch's changes. Sure: no git command failed on the way.</returns>
+    private async Task<(bool Same, bool Sure)> SameChangesAsync(string repo, string target, string branch, CancellationToken ct)
+    {
+        var sure = true;
         try
         {
             var lines = (await Run(repo, ["cherry", target, branch], ct)).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            if (lines.Length == 0) return false;
-            if (lines.All(l => l.StartsWith('-'))) return true;
+            if (lines.Length == 0) return (false, true);
+            if (lines.All(l => l.StartsWith('-'))) return (true, true);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException) { return false; }
+        catch (Exception ex) when (ex is not OperationCanceledException) { return (false, false); }
         // A squash of several commits (often with merges from the target in between) matches none of them one by one.
         // So compare the branch as one squash: its whole change over the merge base, as a commit object that no ref
         // points at (git cleans it up), checked with git cherry against the target's commits since that base. This
@@ -307,18 +325,18 @@ public sealed class GitService(IGitRunner git)
             {
                 var squash = (await Run(repo, ["commit-tree", branch + "^{tree}", "-p", mergeBase, "-m", "crew squash check"], ct)).Trim();
                 var verdict = (await Run(repo, ["cherry", target, squash], ct)).Trim();
-                if (verdict.StartsWith('-')) return true;
+                if (verdict.StartsWith('-')) return (true, true);
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException) { }
+        catch (Exception ex) when (ex is not OperationCanceledException) { sure = false; }
         // Else: merging the branch into the target would change nothing, so the target already has its changes.
         try
         {
             var merged = (await Run(repo, ["merge-tree", "--write-tree", target, branch], ct)).Split('\n')[0].Trim();
             var tree = (await Run(repo, ["rev-parse", target + "^{tree}"], ct)).Trim();
-            return merged.Length > 0 && merged == tree;
+            return (merged.Length > 0 && merged == tree, sure);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException) { return false; } // conflicts, or an old git
+        catch (Exception ex) when (ex is not OperationCanceledException) { return (false, false); } // conflicts, or an old git
     }
 
     /// <summary>The main branch to compare against: origin's HEAD, else origin/main, origin/master, main, master.</summary>
