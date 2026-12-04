@@ -22,6 +22,8 @@ public partial class App : Application
         InitializeComponent();
         // Lives in the tray: closing every window must not end the process.
         DispatcherShutdownMode = DispatcherShutdownMode.OnExplicitShutdown;
+        // On "Layout cycle detected", WinUI writes which elements kept re-measuring to the debug output (silent otherwise).
+        DebugSettings.LayoutCycleTracingLevel = LayoutCycleTracingLevel.High;
         UnhandledException += (_, e) =>
         {
             Log.Error("unhandled (UI)", e.Exception);

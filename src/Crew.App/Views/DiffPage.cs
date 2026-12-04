@@ -109,7 +109,8 @@ public sealed partial class DiffPage
         refresh.VerticalAlignment = VerticalAlignment.Top;
         header.Children.Add(refresh);
 
-        var files = SoftScroll(new ScrollViewer { Content = _fileList }, 0, 0, 0, 8);
+        // No scroll anchoring, as in the line list: rows of different heights, built only on screen (see OpenAsync).
+        var files = SoftScroll(new ScrollViewer { Content = _fileList, VerticalAnchorRatio = double.NaN }, 0, 0, 0, 8);
         _review = ReviewButton();
         var column = new Grid { RowSpacing = 10 };
         column.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -523,9 +524,14 @@ public sealed partial class DiffPage
         if (_fileRepeater.IsLoaded && _fileRepeater.ItemsSource is List<object> listed
             && listed.FindIndex(x => x is FileItem fi && fi.File == f) is >= 0 and var at)
         {
-            var picked = _fileRepeater.GetOrCreateElement(at);
-            picked.UpdateLayout();
-            picked.StartBringIntoView();
+            // Already drawn (the usual case, a click in the list or Whole file): no extra layout pass needed.
+            if (_fileRepeater.TryGetElement(at) is { } drawn) drawn.StartBringIntoView();
+            else
+            {
+                var picked = _fileRepeater.GetOrCreateElement(at);
+                picked.UpdateLayout();
+                picked.StartBringIntoView();
+            }
         }
         ShowMessage(null);
 
@@ -574,12 +580,19 @@ public sealed partial class DiffPage
         _marks = Marks(ThreadsOn(f));
         _items = new ObservableCollection<object>(Items(rows));
         _cards.Clear();
+        Log.Write($"diff: open {f.Path} ({rows.Count} rows, {_items.Count} items, {_changes.Count} changes, whole file {_wholeFile})");
         _repeater = new ItemsRepeater { ItemsSource = _items, ItemTemplate = new RowFactory(Build, release: true) };
-        _scroll = new ScrollViewer { Content = _repeater, Padding = new Thickness(0, 0, 0, 12) };
+        // No scroll anchoring: lines off screen have an estimated height, and rows differ (a changed line facing seven
+        // wrapped ones). Each new estimate moved the anchored scroll position, which brought other lines on screen and a
+        // new estimate, until WinUI gave up with "Layout cycle detected" and closed the window (the whole file).
+        _scroll = new ScrollViewer { Content = _repeater, Padding = new Thickness(0, 0, 0, 12), VerticalAnchorRatio = double.NaN };
         Grid.SetRow(_scroll, 2);
         _view.Children.Add(_scroll);
         UpdatePosition();
-        if (_changes.Count > 0) _scroll.Loaded += (_, _) => JumpChange(+1); // open at the first change
+        // Open at the first change, once the first layout is done (not from inside it).
+        if (_changes.Count > 0)
+            _scroll.Loaded += (_, _) => Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().TryEnqueue(
+                Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => JumpChange(+1));
     }
 
     /// <summary>Top bar: path, status, counts, then differences with ↑ ↓, and files with ← n/N →.</summary>
@@ -885,13 +898,40 @@ public sealed partial class DiffPage
     {
         if (_scroll is null || _repeater is null || _items is null || _changes.Count == 0) return;
         _change = Math.Clamp(_change + by, 0, _changes.Count - 1);
-        var at = _items.IndexOf(_changes[_change]);
-        if (at < 0) return;
-        // Only lines on screen exist: make this one, then scroll it into view a little below the top.
-        var target = _repeater.GetOrCreateElement(at);
-        target.UpdateLayout();
-        target.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0.15, AnimationDesired = false });
         UpdatePosition();
+        var at = _items.IndexOf(_changes[_change]);
+        if (at >= 0) ScrollToItem(_scroll, _repeater, at, tries: 4);
+    }
+
+    /// <summary>
+    /// Scrolls the list's item at <paramref name="at"/> into view, a little below the top. Only lines near the screen
+    /// exist; the place of the others is an estimate. Making a far line and bringing it into view in one go (the
+    /// whole file, a change thousands of wrapped lines down) made WinUI give up with "Layout cycle detected" and close
+    /// the window. So a far line is reached in steps: scroll to where it should be, let the list draw the lines there,
+    /// then bring the real one into view.
+    /// </summary>
+    private void ScrollToItem(ScrollViewer scroll, ItemsRepeater repeater, int at, int tries)
+    {
+        if (scroll != _scroll || repeater != _repeater || _items is not { } items || at >= items.Count) return; // another file
+        var options = new BringIntoViewOptions { VerticalAlignmentRatio = 0.15, AnimationDesired = false };
+        if (repeater.TryGetElement(at) is { } drawn) { drawn.StartBringIntoView(options); return; }
+        var estimate = Math.Clamp(repeater.ActualHeight * at / items.Count - scroll.ViewportHeight * 0.15, 0, scroll.ScrollableHeight);        if (tries == 0 || Math.Abs(estimate - scroll.VerticalOffset) < 1)
+        {
+            // At its estimated place already: the line is close, so make it here.
+            var target = repeater.GetOrCreateElement(at);
+            target.UpdateLayout();
+            target.StartBringIntoView(options);
+            return;
+        }
+        void Moved(object? sender, ScrollViewerViewChangedEventArgs e)
+        {
+            if (e.IsIntermediate) return;
+            scroll.ViewChanged -= Moved;
+            Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().TryEnqueue(
+                Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => ScrollToItem(scroll, repeater, at, tries - 1));
+        }
+        scroll.ViewChanged += Moved;
+        scroll.ChangeView(null, estimate, null, disableAnimation: true);
     }
 
     private void UpdatePosition()
