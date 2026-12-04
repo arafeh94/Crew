@@ -163,6 +163,16 @@ public sealed partial class MainWindow : Window
         _tabs.VerticalAlignment = VerticalAlignment.Top;
         _tabs.TabItemsChanged += (_, _) => SyncPages();
         _tabs.SelectionChanged += (_, _) => SyncPages();
+        // Closing the open tab: TabView picks a neighbour, which after the last tab is a pinned one. Go Home instead.
+        _tabs.SelectionChanged += (_, e) =>
+        {
+            if (e.RemovedItems.Count == 0) return;
+            var closed = e.RemovedItems[0];
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!_tabs.TabItems.Contains(closed) && IsPinnedTab(_tabs.SelectedItem)) _tabs.SelectedItem = _home;
+            });
+        };
         SyncPages();
         var root = new Grid { Background = Brush("CrewPageBackground") }; // short pages don't show the backdrop
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
