@@ -28,6 +28,37 @@ public class GitDiffRowsTests
         Assert.Equal(new DiffRow(4, "y = 2", null, null, DiffKind.Removed), rows[4]);
         Assert.Equal(2, GitDiffService.Differences(rows));
     }
+
+    [Fact]
+    public void A_blank_unchanged_line_without_its_space_still_counts()
+    {
+        // git with diff.suppressBlankEmpty=true writes a blank unchanged line as "" instead of " ".
+        var diff = string.Join('\n',
+            "@@ -1,4 +1,4 @@",
+            " a",
+            "",
+            "-b",
+            "+B",
+            " c",
+            "");
+        var rows = GitDiffService.Rows(diff);
+        Assert.Equal(4, rows.Count);
+        Assert.Equal(new DiffRow(2, "", 2, "", DiffKind.Same), rows[1]);
+        Assert.Equal(new DiffRow(3, "b", 3, "B", DiffKind.Changed), rows[2]);
+        Assert.Equal(new DiffRow(4, "c", 4, "c", DiffKind.Same), rows[3]);
+        Assert.False(((DiffRows)rows).Truncated);
+    }
+
+    [Fact]
+    public void A_file_over_the_limit_is_cut_and_says_so()
+    {
+        static string Hunk(int n) => $"@@ -1,{n} +1,{n} @@\n" + string.Concat(Enumerable.Range(1, n).Select(i => $" line {i}\n"));
+        var cut = (DiffRows)GitDiffService.Rows(Hunk(GitDiffService.MaxRows + 50));
+        Assert.True(cut.Truncated);
+        Assert.True(cut.Count <= GitDiffService.MaxRows + 1);
+        Assert.False(((DiffRows)GitDiffService.Rows(Hunk(GitDiffService.MaxRows))).Truncated);
+        Assert.False(((DiffRows)GitDiffService.Rows(Hunk(GitDiffService.MaxRows + 1))).Truncated); // ends right at the cut
+    }
 }
 
 /// <summary>Real git on a throwaway repo: a branch off dev that edits, adds and renames files.</summary>
@@ -95,6 +126,28 @@ public class GitDiffServiceTests : IDisposable
         Assert.All((await service.RowsAsync(files[1], CancellationToken.None)), r => Assert.Equal(DiffKind.Added, r.Kind));
 
         Assert.Null(await service.RangeAsync(_repo, "no-such-branch", ["dev"], CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Blank_lines_keep_the_numbers_when_git_suppresses_their_space()
+    {
+        await Git("init", "-q", "-b", "main");
+        await Git("config", "diff.suppressBlankEmpty", "true");
+        await Write("a.py", "one\n\ntwo\n\nthree\n");
+        await Git("add", ".");
+        await Commit("initial");
+        await Git("checkout", "-q", "-b", "PROJ-4-thing");
+        await Write("a.py", "one\n\ntwo\n\n3\n");
+        await Git("add", ".");
+        await Commit("PROJ-4 work");
+
+        var service = new GitDiffService(_git);
+        var range = await service.RangeAsync(_repo, "PROJ-4-thing", ["main"], CancellationToken.None);
+        Assert.NotNull(range);
+        var rows = await service.RowsAsync((await service.FilesAsync(range, CancellationToken.None))[0], CancellationToken.None);
+        Assert.Equal(5, rows.Count);
+        Assert.Equal(new DiffRow(4, "", 4, "", DiffKind.Same), rows[3]);
+        Assert.Equal(new DiffRow(5, "three", 5, "3", DiffKind.Changed), rows[4]);
     }
 }
 

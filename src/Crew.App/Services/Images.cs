@@ -110,13 +110,33 @@ public static class Images
     {
         var dir = AttachmentFolder(a);
         var path = Path.Combine(dir, Path.GetFileName(a.FileName));
-        if (!File.Exists(path))
+        if (File.Exists(path)) return path;
+        // One download per file at a time, shared by everyone asking: a caller that gives up (its token) stops
+        // waiting, the download itself carries on for the others.
+        var run = InFlight.GetOrAdd(path, _ => new Lazy<Task<string>>(() => FetchAsync(a, dir, path)));
+        return await run.Value.WaitAsync(ct);
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<Task<string>>> InFlight = new();
+
+    /// <summary>Writes to a temp file next to the final one and moves it into place, so a cut-off write is never taken for the file.</summary>
+    private static async Task<string> FetchAsync(JiraAttachment a, string dir, string path)
+    {
+        try
         {
-            var data = await AppHost.Instance.Jira.DownloadAttachmentAsync(a.Id, ct);
+            if (File.Exists(path)) return path;
+            var data = await AppHost.Instance.Jira.DownloadAttachmentAsync(a.Id, CancellationToken.None);
             Directory.CreateDirectory(dir);
-            await File.WriteAllBytesAsync(path, data, ct);
+            var part = path + "." + Guid.NewGuid().ToString("N")[..8] + ".part";
+            try
+            {
+                await File.WriteAllBytesAsync(part, data);
+                File.Move(part, path, overwrite: true);
+            }
+            finally { try { File.Delete(part); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } } // gone after the move
+            return path;
         }
-        return path;
+        finally { InFlight.TryRemove(path, out _); }
     }
 
     /// <summary>Where <see cref="DownloadAsync"/> puts attachments: one folder per attachment under this root.</summary>

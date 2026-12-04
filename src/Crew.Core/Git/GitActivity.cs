@@ -89,8 +89,10 @@ public sealed class LimitedRunner(IGitRunner inner, int most) : IGitRunner
 }
 
 /// <summary>Runs git (or another repo tool such as the GitHub CLI "gh", run inside the repo folder).</summary>
-public sealed class ProcessGitRunner(string program = "git") : IGitRunner
+public sealed class ProcessGitRunner(string program = "git", TimeSpan? timeout = null) : IGitRunner
 {
+    private readonly TimeSpan _timeout = timeout ?? TimeSpan.FromSeconds(60);
+
     public Task<string> RunAsync(string repo, IReadOnlyList<string> args, CancellationToken ct) => RunAsync(repo, args, null, ct);
 
     public async Task<string> RunAsync(string repo, IReadOnlyList<string> args, IReadOnlyDictionary<string, string>? env, CancellationToken ct)
@@ -114,13 +116,28 @@ public sealed class ProcessGitRunner(string program = "git") : IGitRunner
         try { p.PriorityClass = ProcessPriorityClass.BelowNormal; }
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { } // already exited
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        timeout.CancelAfter(_timeout);
         var stdout = p.StandardOutput.ReadToEndAsync(timeout.Token);
         var stderr = p.StandardError.ReadToEndAsync(timeout.Token);
         try { await p.WaitForExitAsync(timeout.Token); }
-        catch (OperationCanceledException) { try { p.Kill(true); } catch { } throw; }
+        catch (OperationCanceledException)
+        {
+            try { p.Kill(true); } catch { }
+            // Our own time limit, not the caller cancelling: a failure callers report, not a silent cancel.
+            if (!ct.IsCancellationRequested) throw new TimeoutException(TimedOut(program, args, _timeout));
+            throw;
+        }
         if (p.ExitCode != 0) throw new InvalidOperationException((await stderr).Trim() is { Length: > 0 } e ? e : $"{program} exited with {p.ExitCode}");
         return await stdout;
+    }
+
+    /// <summary>"git timed out after 60 s: fetch origin --prune" (the first few arguments only).</summary>
+    public static string TimedOut(string program, IReadOnlyList<string> args, TimeSpan after)
+    {
+        var shown = string.Join(" ", args.Take(4));
+        if (shown.Length > 80) shown = shown[..80] + "…";
+        else if (args.Count > 4) shown += " …";
+        return $"{program} timed out after {Math.Round(after.TotalSeconds, 1).ToString(System.Globalization.CultureInfo.InvariantCulture)} s: {shown}";
     }
 }
 

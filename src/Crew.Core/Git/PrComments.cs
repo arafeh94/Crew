@@ -12,8 +12,9 @@ public sealed record ThreadNote(long Id, string Author, DateTimeOffset At, strin
 
 /// <summary>A conversation on a line of a file in a pull request, as GitHub keeps it.</summary>
 /// <param name="Id">GitHub's thread id (to resolve it), or "" for one kept only in Crew (no pull request).</param>
-/// <param name="Line">The line of the branch's version it is on.</param>
-public sealed record ReviewThread(string Id, string Path, int Line, bool Resolved, string? ResolvedBy, IReadOnlyList<ThreadNote> Notes)
+/// <param name="Line">The line of the branch's version it is on (of the base's version when <paramref name="Left"/>).</param>
+/// <param name="Left">On GitHub's left side: a line the branch deleted, numbered in the base's version.</param>
+public sealed record ReviewThread(string Id, string Path, int Line, bool Resolved, string? ResolvedBy, IReadOnlyList<ThreadNote> Notes, bool Left = false)
 {
     public bool ByClaude => Notes.Count > 0 && Notes[0].Claude;
     public string? Severity => Notes.Count > 0 ? Notes[0].Severity : null;
@@ -81,7 +82,7 @@ public sealed partial class PrComments(IGitRunner gh)
         gh.RunAsync(repo, ["api", "graphql", "-f", "query=mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}", "-f", "id=" + threadId], ct);
 
     private const string ThreadsQuery = "query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){pullRequest(number:$n){" +
-        "reviewThreads(first:100){nodes{id isResolved resolvedBy{login} path line originalLine " +
+        "reviewThreads(first:100){nodes{id isResolved resolvedBy{login} path line originalLine diffSide " +
         "comments(first:50){nodes{databaseId body createdAt author{login}}}}}}}}";
 
     /// <summary>The pull request's review threads, on lines of files.</summary>
@@ -113,7 +114,7 @@ public sealed partial class PrComments(IGitRunner gh)
             threads.Add(new ReviewThread(Str(t, "id"), Str(t, "path"), Int("line") ?? marked ?? Int("originalLine") ?? 0,
                 t.TryGetProperty("isResolved", out var r) && r.ValueKind == JsonValueKind.True,
                 t.TryGetProperty("resolvedBy", out var by) && by.ValueKind == JsonValueKind.Object ? Str(by, "login") : null,
-                notes));
+                notes, Str(t, "diffSide") == "LEFT"));
         }
         return threads;
     }

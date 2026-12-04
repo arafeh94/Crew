@@ -45,7 +45,7 @@ public static class TaskPlans
         if (!editable.ContainsKey(TaskPlan.DueField))
             throw new JiraException(400, $"{issueKey} has no Due date field you can edit. Add \"Due date\" to the project's edit screen in Jira.");
 
-        var fields = new Dictionary<string, object?> { [TaskPlan.DueField] = plan.Due.ToString("yyyy-MM-dd") };
+        var fields = new Dictionary<string, object?> { [TaskPlan.DueField] = plan.Due.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) };
         foreach (var id in pointsFields) fields[id] = plan.Points;
         await jira.UpdateFieldsAsync(issueKey, fields, ct);
     }

@@ -18,6 +18,12 @@ public enum DiffKind { Same, Changed, Added, Removed }
 /// <summary>One side-by-side line: old on the left, new on the right (null = nothing on that side).</summary>
 public record DiffRow(int? OldNo, string? Old, int? NewNo, string? New, DiffKind Kind);
 
+/// <summary>A file's rows; <see cref="Truncated"/> when the file had more than <see cref="GitDiffService.MaxRows"/> and the rest was left out.</summary>
+public sealed class DiffRows : List<DiffRow>
+{
+    public bool Truncated { get; set; }
+}
+
 /// <summary>
 /// What a branch changes, read from the lead's local repos (read-only): the files, and each file side by side.
 /// Compared like a pull request: the branch against where it left the base branch (git's "base...branch").
@@ -125,18 +131,22 @@ public sealed class GitDiffService(IGitRunner git)
         return Rows(await git.RunAsync(file.Range.RepoPath, args, ct));
     }
 
-    private static readonly Regex Hunk = new(@"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@");
+    private static readonly Regex Hunk = new(@"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@");
 
     /// <summary>
     /// A unified diff → side-by-side rows. Removed and added lines between two unchanged ones are paired row by
-    /// row (a changed line), the longer side's extra lines stand alone.
+    /// row (a changed line), the longer side's extra lines stand alone. A <see cref="DiffRows"/>, marked
+    /// <see cref="DiffRows.Truncated"/> when the file was cut at <see cref="MaxRows"/>.
     /// </summary>
     public static IReadOnlyList<DiffRow> Rows(string unified)
     {
-        var rows = new List<DiffRow>();
+        var rows = new DiffRows();
         var removed = new List<(int No, string Text)>();
         var added = new List<(int No, string Text)>();
         int oldNo = 0, newNo = 0;
+        // Lines the hunk still holds on each side (from its header): a blank unchanged line can come as an empty line
+        // (git's diff.suppressBlankEmpty), and the empty piece after the diff's last newline is not a line.
+        int oldLeft = 0, newLeft = 0;
         var inHunk = false;
 
         void Flush()
@@ -152,29 +162,45 @@ public sealed class GitDiffService(IGitRunner git)
             added.Clear();
         }
 
-        foreach (var raw in unified.Split('\n'))
+        var lines = unified.Split('\n');
+        for (var i = 0; i < lines.Length; i++)
         {
+            var raw = lines[i];
             var line = raw.EndsWith('\r') ? raw[..^1] : raw;
             if (Hunk.Match(line) is { Success: true } h)
             {
                 Flush();
                 oldNo = int.Parse(h.Groups[1].Value);
-                newNo = int.Parse(h.Groups[2].Value);
+                oldLeft = h.Groups[2].Success ? int.Parse(h.Groups[2].Value) : 1;
+                newNo = int.Parse(h.Groups[3].Value);
+                newLeft = h.Groups[4].Success ? int.Parse(h.Groups[4].Value) : 1;
                 inHunk = true;
                 continue;
             }
-            if (!inHunk || line.Length == 0) continue;
+            if (!inHunk) continue;
+            if (line.Length == 0)
+            {
+                if (oldLeft <= 0 || newLeft <= 0) continue; // not inside the hunk: the end of the output
+                line = " "; // a blank unchanged line, written without its leading space
+            }
             switch (line[0])
             {
                 case ' ':
                     Flush();
                     rows.Add(new DiffRow(oldNo++, line[1..], newNo++, line[1..], DiffKind.Same));
+                    oldLeft--;
+                    newLeft--;
                     break;
-                case '-': removed.Add((oldNo++, line[1..])); break;
-                case '+': added.Add((newNo++, line[1..])); break;
+                case '-': removed.Add((oldNo++, line[1..])); oldLeft--; break;
+                case '+': added.Add((newNo++, line[1..])); newLeft--; break;
                 // '\ No newline at end of file' and anything else: skipped
             }
-            if (rows.Count > MaxRows) break;
+            if (rows.Count > MaxRows)
+            {
+                // Cut: say so when anything is left (more of this hunk, or another one).
+                rows.Truncated = oldLeft > 0 || newLeft > 0 || lines.Skip(i + 1).Any(l => Hunk.IsMatch(l));
+                break;
+            }
         }
         Flush();
         return rows;

@@ -189,8 +189,9 @@ public sealed partial class ReportsPage
         panel.Children.Add(head);
 
         var people = report.Members.OrderByDescending(m => m.Sum).ThenByDescending(m => m.InReview).ThenBy(m => m.Name).ToList();
-        var maxPoints = Math.Max(1, people.Max(m => m.Sum));
-        var maxReview = Math.Max(1, people.Max(m => m.InReview));
+        if (people.Count == 0) panel.Children.Add(Text("No finished work this month.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+        var maxPoints = people.Count == 0 ? 1 : Math.Max(1, people.Max(m => m.Sum));
+        var maxReview = people.Count == 0 ? 1 : Math.Max(1, people.Max(m => m.InReview));
         // Both bars share one scale per kind: the longest is the most points (or the most waiting).
         foreach (var m in people)
         {

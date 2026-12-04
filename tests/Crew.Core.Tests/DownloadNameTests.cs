@@ -19,4 +19,23 @@ public class DownloadNameTests
         Assert.Equal(@"C:\d\a_b.txt", DownloadName.Free(@"C:\d", "a:b.txt", _ => false));
         Assert.Equal(@"C:\d\download", DownloadName.Free(@"C:\d", "  ", _ => false));
     }
+
+    [Theory]
+    [InlineData("CON", "_CON")]
+    [InlineData("con.txt", "_con.txt")]
+    [InlineData("NUL.tar.gz", "_NUL.tar.gz")]
+    [InlineData("aux", "_aux")]
+    [InlineData("PRN.log", "_PRN.log")]
+    [InlineData("COM1.csv", "_COM1.csv")]
+    [InlineData("lpt9", "_lpt9")]
+    [InlineData("CON .txt", "_CON .txt")]
+    [InlineData("console.txt", "console.txt")]
+    [InlineData("COM10.txt", "COM10.txt")]
+    [InlineData("my-con.txt", "my-con.txt")]
+    public void Prefixes_windows_device_names(string name, string expected) =>
+        Assert.Equal(@"C:\d\" + expected, DownloadName.Free(@"C:\d", name, _ => false));
+
+    [Fact]
+    public void A_prefixed_device_name_is_still_numbered_when_taken() =>
+        Assert.Equal(@"C:\d\_CON (1).txt", DownloadName.Free(@"C:\d", "CON.txt", p => p == @"C:\d\_CON.txt"));
 }

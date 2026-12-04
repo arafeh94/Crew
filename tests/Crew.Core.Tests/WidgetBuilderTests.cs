@@ -185,6 +185,24 @@ public sealed class WidgetBuilderTests : IDisposable
     }
 
     [Fact]
+    public async Task Cancelled_round_stops_the_relay_task_and_writes_nothing_more()
+    {
+        var id = _store.Create().Id;
+        Writes("v1");
+        _relay.ResultGate = new TaskCompletionSource().Task; // the agent never finishes on its own
+        using var cts = new CancellationTokenSource();
+        var round = _builder.RunRoundAsync(id, "a clock", cts.Token);
+        while (_relay.Runs.Count == 0) await Task.Delay(5);
+        await Task.Delay(20);
+        // The tab closes while the agent works.
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => round);
+        Assert.Equal(["t1"], _relay.Cancels);
+        Assert.Equal(0, _store.Get(id).Round); // not snapshotted
+        Assert.Equal("v1", Read(id));          // nor rolled back
+    }
+
+    [Fact]
     public async Task Round_waits_while_the_task_is_running()
     {
         var id = _store.Create().Id;

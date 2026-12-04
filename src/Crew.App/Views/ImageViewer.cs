@@ -329,6 +329,7 @@ public sealed class ImageViewer
         var bitmap = new BitmapImage();
         bitmap.ImageOpened += (_, _) =>
         {
+            if (!ReferenceEquals(pic.Image.Source, bitmap)) return; // another picture was put up meanwhile
             // The stage is the picture's own size, so marks are in picture pixels whatever the zoom.
             pic.Stage.Width = pic.Ink.Width = bitmap.PixelWidth;
             pic.Stage.Height = pic.Ink.Height = bitmap.PixelHeight;

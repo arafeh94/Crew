@@ -85,7 +85,7 @@ public sealed partial class CrewWidgetProvider : IWidgetProvider
                 Data = data,
             });
         }
-        catch (Exception ex) { System.Diagnostics.Debug.WriteLine("widget update failed: " + ex.Message); }
+        catch (Exception ex) { Log.Error("widget update", ex); }
     }
 
     private static string ReadTemplate(string name) =>

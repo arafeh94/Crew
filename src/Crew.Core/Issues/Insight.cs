@@ -99,7 +99,7 @@ public class InsightService(IJiraClient jira, IRelay relay, IModelHealth? health
     internal static IssueInsight Validate(RawInsight raw, IssueContext ctx, CrewSettings s)
     {
         var actions = new List<SuggestedAction>();
-        foreach (var a in raw.Actions ?? [])
+        foreach (var a in (raw.Actions ?? []).OfType<RawAction>()) // the AI may send null items
         {
             var type = a.Type?.Trim().ToLowerInvariant();
             var label = a.Label?.Trim() ?? "";
@@ -167,7 +167,7 @@ public class InsightService(IJiraClient jira, IRelay relay, IModelHealth? health
             }, ct, health);
         if (ok is not { } hit) return new ExtendedInsight("", "", "", [], [], null, $"AI unavailable: {error}");
         var x = hit.Parsed;
-        static IReadOnlyList<string> Clean(IReadOnlyList<string>? l) => (l ?? []).Select(t => t.Trim().TrimStart('-', '•', ' ')).Where(t => t.Length > 0).ToList();
+        static IReadOnlyList<string> Clean(IReadOnlyList<string>? l) => (l ?? []).OfType<string>().Select(t => t.Trim().TrimStart('-', '•', ' ')).Where(t => t.Length > 0).ToList();
         return new ExtendedInsight(x.About?.Trim() ?? "", x.State?.Trim() ?? "", x.History?.Trim() ?? "", Clean(x.OpenQuestions), Clean(x.NextSteps),
             $"{hit.Result.Provider}/{hit.Result.Model}", Signals: Clean(x.Signals));
     }

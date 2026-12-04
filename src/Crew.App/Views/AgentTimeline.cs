@@ -34,6 +34,7 @@ public sealed class AgentTimeline : Grid
     private readonly Stopwatch _elapsed = new();
     private readonly Queue<AgentStep> _waiting = new();
     private Row? _active;
+    private Storyboard? _slide; // the slide up still running: its row that left the top is still in _rows
     private bool _pumping, _running;
     private int _generation;
 
@@ -84,6 +85,8 @@ public sealed class AgentTimeline : Grid
         _running = true;
         _waiting.Clear();
         _pumping = false;
+        _slide?.Stop(); // else it holds the rows shifted up a row
+        _slide = null;
         _rows.Children.Clear();
         _shift.Y = 0;
         SetColumnWidth(MinColumn);
@@ -143,6 +146,14 @@ public sealed class AgentTimeline : Grid
 
     private void Advance(AgentStep step, bool animate)
     {
+        // The last slide hasn't finished (its Completed late or lost): finish it now, so at most Visible rows stay.
+        if (_slide is { } pending)
+        {
+            _slide = null;
+            pending.Stop();
+            _shift.Y = 0;
+        }
+        while (_rows.Children.Count > Visible) _rows.Children.RemoveAt(0);
         _active?.Done();
         _active = new Row(step);
         _rows.Children.Add(_active.Root);
@@ -171,7 +182,7 @@ public sealed class AgentTimeline : Grid
         story.Children.Add(move);
         for (var i = 0; i < count; i++)
         {
-            var fade = new DoubleAnimation { To = i == 0 ? 0 : Fade[i - 1], Duration = Slide };
+            var fade = new DoubleAnimation { To = i == 0 ? 0 : Fade[Math.Clamp(i - 1, 0, Fade.Length - 1)], Duration = Slide };
             Storyboard.SetTarget(fade, _rows.Children[i]);
             Storyboard.SetTargetProperty(fade, "Opacity");
             story.Children.Add(fade);
@@ -179,12 +190,14 @@ public sealed class AgentTimeline : Grid
         var generation = _generation;
         story.Completed += (_, _) =>
         {
-            if (generation != _generation) return;
+            if (generation != _generation || _slide != story) return; // a newer step already finished it
+            _slide = null;
             story.Stop();
-            _rows.Children.RemoveAt(0);
+            if (_rows.Children.Count > 0) _rows.Children.RemoveAt(0);
             _shift.Y = 0;
             SetFades(_rows.Children.Count);
         };
+        _slide = story;
         story.Begin();
     }
 
@@ -210,7 +223,7 @@ public sealed class AgentTimeline : Grid
     private void SetFades(int count)
     {
         for (var i = 0; i < count; i++)
-            _rows.Children[i].Opacity = count < Visible ? 1 : Fade[i + (int)Visible - count];
+            _rows.Children[i].Opacity = count < Visible ? 1 : Fade[Math.Clamp(i + (int)Visible - count, 0, Fade.Length - 1)];
     }
 
     private static void FadeIn(UIElement row)

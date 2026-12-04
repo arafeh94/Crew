@@ -34,6 +34,12 @@ public sealed class ModelHealthTests : IDisposable
     [InlineData("401 Unauthorized: invalid api key", FailureKind.Broken)]
     [InlineData("the model took more than 5 minutes; try again", FailureKind.Slow)]
     [InlineData("Relay is not running", FailureKind.Transient)]
+    // A dropped connection is a network blip, not a limit: no hour-long lock.
+    [InlineData("read: connection reset by peer", FailureKind.Transient)]
+    [InlineData("request failed: read ECONNRESET", FailureKind.Transient)]
+    [InlineData("The connection was reset", FailureKind.Transient)]
+    [InlineData("Your weekly limit resets Monday 9am", FailureKind.Limited)]
+    [InlineData("You're out of messages. It resets in 3 hours", FailureKind.Limited)]
     public void Classify(string error, FailureKind kind) => Assert.Equal(kind, Failures.Classify(error));
 
     [Fact]

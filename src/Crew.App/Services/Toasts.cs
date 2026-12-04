@@ -18,6 +18,11 @@ public static class Toasts
     private const string GeneralAction = "general"; // Settings, at General (where Update is)
     private const string UpdateAction = "update";
     private const string PrArg = "pr"; // a pull request to open in the Pull Requests page's side panel ("pr:repo#number")
+    private const string InboxAction = "inbox"; // the Inbox (the "while you were away" notification)
+    private const string AwayTag = "away"; // the one "while you were away" notification: each update replaces it
+
+    /// <summary>Notifications while nobody is at the PC: one summary instead of a queue Windows plays back later.</summary>
+    private static readonly AwayDigest Away = new();
 
     public static void Register()
     {
@@ -71,14 +76,14 @@ public static class Toasts
             .AddArgument(IssueArg, e.IssueKey)
             .Reads([id])
             .AddText(title)
-            .AddText(body));
+            .AddText(body), title);
     }
 
     /// <param name="ids">The Inbox ids of the changes the batch stands for (each kept on its own).</param>
     public static void ShowBatch(IReadOnlyList<long?> ids)
     {
         var (title, body) = EventText.Batch(ids.Count);
-        Send(new AppNotificationBuilder().AddArgument(ActionArg, MainAction).Reads(ids).AddText(title).AddText(body));
+        Send(new AppNotificationBuilder().AddArgument(ActionArg, MainAction).Reads(ids).AddText(title).AddText(body), title, ids.Count);
     }
 
     public static void ShowText(string title, string body, bool opensSettings = false)
@@ -88,7 +93,7 @@ public static class Toasts
             .AddArgument(ActionArg, opensSettings ? SettingsAction : MainAction)
             .Reads([id])
             .AddText(title)
-            .AddText(body));
+            .AddText(body), title);
     }
 
     /// <summary>New Crew commits on GitHub: a click opens Settings at General; the button updates now.</summary>
@@ -105,7 +110,7 @@ public static class Toasts
             .Reads([id])
             .AddText(title)
             .AddText(body)
-            .AddButton(update));
+            .AddButton(update), title);
     }
 
     /// <summary>A merge GitHub refused: a click opens the pull request's diff in the Pull Requests page's side panel.</summary>
@@ -123,16 +128,25 @@ public static class Toasts
         if (Crew.Core.Git.ReviewNotice.ParsePr(target) is not null) b.AddArgument(PrArg, target);
         else if (target is not null) b.AddArgument(IssueArg, target);
         else b.AddArgument(ActionArg, MainAction);
-        Send(b.Reads([id]).AddText(title).AddText(body));
+        Send(b.Reads([id]).AddText(title).AddText(body), title);
     }
 
-    /// <summary>A passing note (a teammate clocked in): not kept for the Inbox; a click opens Crew.</summary>
-    public static void ShowQuiet(string title, string body) =>
-        Send(new AppNotificationBuilder().AddArgument(ActionArg, MainAction).AddText(title).AddText(body));
+    /// <summary>
+    /// A passing note (a teammate clocked in): not kept for the Inbox; a click opens Crew. Dropped while you're away:
+    /// it's stale by the time you're back, and the away summary only counts what the Inbox has.
+    /// </summary>
+    public static void ShowQuiet(string title, string body)
+    {
+        if (UserIdle.For >= AwayDigest.AwayAfter) return;
+        Show(new AppNotificationBuilder().AddArgument(ActionArg, MainAction).AddText(title).AddText(body).BuildNotification());
+    }
 
-    /// <summary>A widget's agent finished (or stopped); a click brings up that widget's tab. Not kept for the Inbox.</summary>
+    /// <summary>
+    /// A widget's agent finished (or stopped); a click brings up that widget's tab. Not kept for the Inbox, and shown
+    /// on its own even while you're away: you started that build.
+    /// </summary>
     public static void ShowWidget(string title, string body, string widgetId) =>
-        Send(new AppNotificationBuilder().AddArgument(WidgetArg, widgetId).AddText(title).AddText(body));
+        Show(new AppNotificationBuilder().AddArgument(WidgetArg, widgetId).AddText(title).AddText(body).BuildNotification());
 
     /// <summary>Routes a toast click (live, or the one that launched the app).</summary>
     public static void Handle(IDictionary<string, string> args)
@@ -167,6 +181,8 @@ public static class Toasts
             App.RunOnUi(App.ShowSettings);
         else if (a == GeneralAction)
             App.RunOnUi(() => App.ShowSettings("General"));
+        else if (a == InboxAction)
+            App.RunOnUi(App.ShowInbox);
         else if (a == UpdateAction)
             App.RunOnUi(() =>
             {
@@ -176,9 +192,28 @@ public static class Toasts
             App.RunOnUi(App.ShowMain);
     }
 
-    private static void Send(AppNotificationBuilder b)
+    /// <summary>
+    /// Shows a notification kept in the Inbox; while nobody is at the PC it updates the one "while you were away"
+    /// notification instead (Windows would queue each and play them back one by one, for minutes, on your return).
+    /// </summary>
+    /// <param name="count">How many notifications it stands for (a batch counts each change).</param>
+    private static void Send(AppNotificationBuilder b, string title, int count = 1)
     {
-        try { AppNotificationManager.Default.Show(b.BuildNotification()); }
-        catch (Exception ex) { System.Diagnostics.Debug.WriteLine("toast failed: " + ex.Message); }
+        if (Away.Add(title, count, UserIdle.For, DateTimeOffset.Now) is not { } away)
+        {
+            Show(b.BuildNotification());
+            return;
+        }
+        // A click opens the Inbox, where each one is still marked new.
+        var summary = new AppNotificationBuilder().AddArgument(ActionArg, InboxAction).AddText(away.Title).AddText(away.Body).BuildNotification();
+        summary.Tag = AwayTag;
+        summary.Group = AwayTag;
+        Show(summary);
+    }
+
+    private static void Show(AppNotification n)
+    {
+        try { AppNotificationManager.Default.Show(n); }
+        catch (Exception ex) { Log.Write("toast failed: " + ex.Message); }
     }
 }

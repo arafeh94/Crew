@@ -164,7 +164,9 @@ public static class AgentApps
             StandardInputEncoding = new UTF8Encoding(false),
             WorkingDirectory = folder,
         };
-        foreach (var a in new[] { "/c", cli, "chat", "-r", "-m", "agent", "Here is the task:", "-" }) start.ArgumentList.Add(a);
+        // cmd's own form, /s /c ""prog" args": it strips just the outer pair of quotes, so the quoted path and the
+        // quoted prompt both survive (ArgumentList's quoting gave cmd more quotes than /c handles).
+        start.Arguments = "/s /c \"\"" + cli + "\" chat -r -m agent \"Here is the task:\" -\"";
         using var p = Process.Start(start) ?? throw new InvalidOperationException("VS Code's command line didn't start.");
         p.StandardInput.Write(text);
         p.StandardInput.Close();

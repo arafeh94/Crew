@@ -28,13 +28,25 @@ public sealed class NotificationsPage
         {
             Content = new StackPanel { Spacing = 16, Padding = new Thickness(24, 16, 24, 24), HorizontalAlignment = HorizontalAlignment.Stretch, Children = { header, _list } },
         };
-        // Redrawn only while on screen: a closed tab's page stays subscribed (never removed) but no longer rebuilds.
+        // Subscribed only while on screen (a closed tab's page is let go). A change made while off screen is caught
+        // on the way back by the shared change count.
         var root = (FrameworkElement)Root;
-        var stale = false;
-        _host.NotificationsChanged += () => App.RunOnUi(() => { if (root.IsLoaded) Render(); else stale = true; });
-        root.Loaded += (_, _) => { if (stale) { stale = false; Render(); } };
+        void OnChanged() => App.RunOnUi(() => { if (root.IsLoaded) Render(); });
+        int? seen = null;
+        root.Loaded += (_, _) =>
+        {
+            _host.NotificationsChanged -= OnChanged;
+            _host.NotificationsChanged += OnChanged;
+            if (seen is { } s && s != Volatile.Read(ref s_changes)) Render();
+            seen = null;
+        };
+        root.Unloaded += (_, _) => { _host.NotificationsChanged -= OnChanged; seen = Volatile.Read(ref s_changes); };
         Render();
     }
+
+    /// <summary>How many times notifications changed since start: one app-wide subscription, so pages off screen can tell.</summary>
+    private static int s_changes;
+    static NotificationsPage() => AppHost.Instance.NotificationsChanged += () => Interlocked.Increment(ref s_changes);
 
     public UIElement Root { get; }
 

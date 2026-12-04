@@ -30,7 +30,7 @@ public sealed class PollLoop
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine("poll failed: " + ex);
+            Log.Error("poll", ex);
         }
         finally { _one.Release(); }
     }

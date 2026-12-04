@@ -88,4 +88,16 @@ public class DayTotalTests
         http.Respond("""{"error":{"code":"NotFound","message":"No schedule."}}""", HttpStatusCode.NotFound);
         Assert.Null(await client.MyDayAsync(["t1"], "me", Day, T(14), CancellationToken.None));
     }
+
+    [Fact]
+    public void A_daylight_saving_day_starts_at_midnight_with_that_nights_offset()
+    {
+        // US Eastern springs forward on 8 March 2026: midnight is 00:00 -05:00, noon is 12:00 -04:00.
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
+        var day = new DayTotal(zone);
+        var card = new TimeCard("c", new DateTimeOffset(2026, 3, 7, 23, 30, 0, TimeSpan.FromHours(-5)), false, null);
+        var noon = new DateTimeOffset(2026, 3, 8, 12, 0, 0, TimeSpan.FromHours(-4));
+        // 00:00 EST to 12:00 EDT is 11 hours (the clock skipped 02:00-03:00); yesterday's half hour isn't today's.
+        Assert.Equal(TimeSpan.FromHours(11), day.At(card, noon));
+    }
 }

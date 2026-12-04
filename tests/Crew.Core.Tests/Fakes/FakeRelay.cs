@@ -49,6 +49,14 @@ public class FakeRelay : IRelay, IRelayTasks
         return TaskResults.Count > 0 ? TaskResults.Dequeue() with { TaskId = taskId } : new RelayTaskResult(taskId, "done", "ok", null, [], []);
     }
 
+    public List<string> Cancels { get; } = [];
+
+    public Task CancelTaskAsync(string taskId, CancellationToken ct)
+    {
+        lock (Cancels) Cancels.Add(taskId);
+        return Task.CompletedTask;
+    }
+
     /// <summary>The event stream task_log serves; Logs records each (task, since) asked.</summary>
     public string EventLog { get; set; } = "";
     public List<(string TaskId, long Since)> Logs { get; } = [];

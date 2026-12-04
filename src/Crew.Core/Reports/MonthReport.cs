@@ -65,7 +65,8 @@ public static class MonthReports
         var to = from.AddMonths(1);
         string List(IEnumerable<string> v) => string.Join(",", v.Select(x => "\"" + x.Replace("\"", "") + "\""));
         return $"project in ({List(projectKeys)}) AND assignee in ({List(accountIds)}) AND statusCategory = Done " +
-               $"AND statusCategoryChangedDate >= \"{from:yyyy-MM-dd}\" AND statusCategoryChangedDate < \"{to:yyyy-MM-dd}\" ORDER BY assignee, key";
+               $"AND statusCategoryChangedDate >= \"{from.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}\" " +
+               $"AND statusCategoryChangedDate < \"{to.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}\" ORDER BY assignee, key";
     }
 
     public record Scored(List<ScoredItem> Items, string? Note);
@@ -144,6 +145,7 @@ public static class MonthReports
             else return false;
             using (doc)
             {
+                if (root.ValueKind != JsonValueKind.Object) return false;
                 if (!root.TryGetProperty("items", out var list) || list.ValueKind != JsonValueKind.Array) return false;
                 var items = new List<ScoredItem>();
                 foreach (var x in list.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object))

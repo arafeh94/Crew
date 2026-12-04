@@ -54,7 +54,8 @@ public sealed class PeoplePicker : IPicker
         _search.TextChanged += (_, _) => Fill(_search.Text);
         _search.KeyDown += (_, e) =>
         {
-            if (e.Key == VirtualKey.Enter && _list.Items.OfType<ListViewItem>().FirstOrDefault(i => i.Tag is string) is { } first)
+            // Only after typing: Enter on an empty search would pick the first entry (on an issue, "Unassigned").
+            if (e.Key == VirtualKey.Enter && _search.Text.Trim().Length > 0 && _list.Items.OfType<ListViewItem>().FirstOrDefault(i => i.Tag is string) is { } first)
             {
                 Pick((string)first.Tag);
                 e.Handled = true;

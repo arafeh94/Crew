@@ -142,7 +142,7 @@ public sealed class ClockButton
         chip.PointerEntered += (_, _) => chip.Opacity = 0.85;
         chip.PointerExited += (_, _) => { chip.Opacity = 1; down = false; };
         chip.PointerPressed += (_, e) => { if (e.GetCurrentPoint(chip).Properties.IsLeftButtonPressed) { down = true; chip.Opacity = 0.7; } };
-        chip.PointerReleased += (_, _) => { chip.Opacity = 0.85; if (down) onClick(); down = false; };
+        chip.PointerReleased += (_, _) => { chip.Opacity = 0.85; if (down) AfterPointerEvent(onClick); down = false; };
     }
 
     private void Open()

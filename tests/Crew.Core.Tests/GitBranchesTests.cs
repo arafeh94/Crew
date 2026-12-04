@@ -108,4 +108,50 @@ public class GitBranchesTests : IDisposable
         Assert.Equal("main", (await Git(Clone, "branch", "--show-current")).Trim());
         await Assert.ThrowsAsync<InvalidOperationException>(() => new GitBranches(_git).CreateAsync(Clone, "origin", "PROJ-1-login", "dev", CancellationToken.None));
     }
+
+    /// <summary>Answers every command with "", except push, which throws the given exception.</summary>
+    private sealed class PushFailsRunner(Exception pushFails) : IGitRunner
+    {
+        public List<string> Ran { get; } = [];
+        public Task<string> RunAsync(string repo, IReadOnlyList<string> args, CancellationToken ct)
+        {
+            Ran.Add(string.Join(" ", args));
+            return args[0] == "push" ? Task.FromException<string>(pushFails) : Task.FromResult("");
+        }
+    }
+
+    [Fact]
+    public async Task Create_removes_the_local_branch_when_the_push_fails()
+    {
+        var runner = new PushFailsRunner(new InvalidOperationException("rejected"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => new GitBranches(runner).CreateAsync("repo", "origin", "PROJ-1-x", "dev", CancellationToken.None));
+        Assert.Contains("branch -D PROJ-1-x", runner.Ran);
+    }
+
+    [Fact]
+    public async Task Create_keeps_the_local_branch_when_the_push_timed_out()
+    {
+        // The push may have reached the remote: removing the local branch would leave the remote one orphaned.
+        var runner = new PushFailsRunner(new TimeoutException("git timed out after 60 s: push"));
+        await Assert.ThrowsAsync<TimeoutException>(() => new GitBranches(runner).CreateAsync("repo", "origin", "PROJ-1-x", "dev", CancellationToken.None));
+        Assert.DoesNotContain("branch -D PROJ-1-x", runner.Ran);
+    }
+
+    [Fact]
+    public async Task Runner_time_limit_is_a_timeout_not_a_cancel()
+    {
+        var slow = new ProcessGitRunner(timeout: TimeSpan.FromMilliseconds(500));
+        var ex = await Assert.ThrowsAsync<TimeoutException>(() => slow.RunAsync(_root, ["-c", "alias.slow=!sleep 20", "slow"], CancellationToken.None));
+        Assert.Equal("git timed out after 0.5 s: -c alias.slow=!sleep 20 slow", ex.Message);
+
+        // The caller cancelling is still a cancel.
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+        var patient = new ProcessGitRunner(timeout: TimeSpan.FromSeconds(30));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => patient.RunAsync(_root, ["-c", "alias.slow=!sleep 20", "slow"], cts.Token));
+    }
+
+    [Fact]
+    public void TimedOut_names_the_program_and_the_first_arguments() =>
+        Assert.Equal("gh timed out after 60 s: pr list --state open …",
+            ProcessGitRunner.TimedOut("gh", ["pr", "list", "--state", "open", "--json", "number"], TimeSpan.FromSeconds(60)));
 }

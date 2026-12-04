@@ -55,6 +55,19 @@ public class BriefServiceTests
     }
 
     [Fact]
+    public async Task Cards_NullItemsAreSkipped()
+    {
+        _relay.Results.Enqueue(new AskResult(null, Cards("""
+            [null,
+             {"issueKey":"PROJ-1","person":"Sara","issue":"x","action":"Ask Sara","comment":null,"priority":"high",
+              "actions":[null,{"type":"comment","label":"Ask","comment":"@Sara status?"}]}]
+            """), "p", "m", null, 1));
+        var card = Assert.Single((await Generate(TestSettings())).Brief!.Cards);
+        Assert.Equal("Ask Sara", card.Action);
+        Assert.Equal("@Sara status?", Assert.Single(card.Actions!).Comment);
+    }
+
+    [Fact]
     public async Task Cards_ActionsFilteredByCardKind()
     {
         _relay.Results.Enqueue(new AskResult(null, Cards("""

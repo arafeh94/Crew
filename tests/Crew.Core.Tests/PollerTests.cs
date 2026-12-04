@@ -197,6 +197,18 @@ public sealed class PollerTests : IDisposable
     }
 
     [Fact]
+    public async Task Poll_NoInProgressStatuses_SkipsTheBoardSearch()
+    {
+        // An empty list would make "status in ()", which Jira rejects: every poll failed.
+        var poller = new Poller(_jira, _state, () => { var s = TestSettings(); s.InProgressStatuses = []; return s; }, _clock);
+        _jira.Board.Add(Issue(Sara));
+        var r = await poller.PollAsync(_ct);
+        Assert.True(r.Ok);
+        Assert.Empty(r.Board);
+        Assert.DoesNotContain(_jira.Jqls, j => j.Contains("status in"));
+    }
+
+    [Fact]
     public async Task Poll_OldUnseenHistory_Ignored()
     {
         await BaselineAsync();

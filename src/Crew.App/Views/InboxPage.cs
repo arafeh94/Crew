@@ -268,7 +268,8 @@ public sealed class InboxPage
         b.PointerEntered += (_, _) => b.Background = Theme.B(Theme.Current.Border);
         b.PointerExited += (_, _) => b.Background = clear;
         b.PointerPressed += (_, e) => { e.Handled = true; b.Background = Theme.B(Theme.Current.Text3, 0x60); }; // not a card press
-        b.PointerReleased += (_, e) => { e.Handled = true; b.Background = clear; onClick(); };
+        // READ redraws the list this row is in: run it after the pointer event (see AfterPointerEvent).
+        b.PointerReleased += (_, e) => { e.Handled = true; b.Background = clear; AfterPointerEvent(onClick); };
         return b;
     }
 

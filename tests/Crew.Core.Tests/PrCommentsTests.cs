@@ -70,6 +70,22 @@ public class PrCommentsTests
         Assert.False(threads[1].ByClaude);
         Assert.Equal(40, threads[1].Line); // outdated: where it was
         Assert.Equal("arafeh94", threads[1].ResolvedBy);
+        Assert.False(t.Left); // no diffSide: the branch's side
+    }
+
+    [Fact]
+    public void A_thread_on_a_deleted_line_is_on_the_left()
+    {
+        var threads = PrComments.ParseThreads("""
+            {"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[
+              {"id":"T1","isResolved":false,"resolvedBy":null,"path":"a.py","line":12,"originalLine":12,"diffSide":"LEFT",
+               "comments":{"nodes":[{"databaseId":1,"body":"Why remove this?","createdAt":"2026-12-03T10:00:00Z","author":{"login":"rana"}}]}},
+              {"id":"T2","isResolved":false,"resolvedBy":null,"path":"a.py","line":12,"originalLine":12,"diffSide":"RIGHT",
+               "comments":{"nodes":[{"databaseId":2,"body":"Nice.","createdAt":"2026-12-03T10:00:00Z","author":{"login":"rana"}}]}}
+            ]}}}}}
+            """);
+        Assert.Equal((true, 12), (threads[0].Left, threads[0].Line));
+        Assert.Equal((false, 12), (threads[1].Left, threads[1].Line));
     }
 
     [Fact]

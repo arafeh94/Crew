@@ -63,6 +63,25 @@ public class InsightTests
     }
 
     [Fact]
+    public async Task NullItemsInTheAnswer_AreSkipped()
+    {
+        var relay = new FakeRelay();
+        relay.Results.Enqueue(Answer("""
+            {"summary":"Stalled.","health":"critical","actions":[null,{"type":"unassign","label":"","reason":"x","comment":null,"transition":null,"assignee":null}]}
+            """));
+        relay.Results.Enqueue(Answer("""
+            {"about":"Sync.","state":"Stalled.","history":"Old.","openQuestions":[null,"Which copies?"],"nextSteps":null,"signals":[null]}
+            """));
+        var svc = new InsightService(new FakeJira(), relay);
+        var r = await svc.AnalyzeAsync(Ctx(), Settings(), T0, CancellationToken.None);
+        Assert.Equal("unassign", Assert.Single(r.Actions).Type);
+        var x = await svc.ExplainAsync(Ctx(), Settings(), T0, CancellationToken.None);
+        Assert.Equal(["Which copies?"], x.OpenQuestions);
+        Assert.Empty(x.NextSteps);
+        Assert.Empty(x.Signals!);
+    }
+
+    [Fact]
     public void Highlights_TwoLevels()
     {
         var runs = Crew.Core.Ai.Highlights.Parse("Owner is **Amy**; !!asked three times!! to stop.");

@@ -46,6 +46,7 @@ public sealed partial class WidgetPage
     private Mode _before;
     private bool _loaded;
     private bool _closed;
+    private CancellationTokenSource? _round; // the agent round running, cancelled when the tab closes
 
     public UIElement Root => _root;
     /// <summary>The tab header's ⋯: opens <see cref="Menu"/>.</summary>
@@ -205,6 +206,14 @@ public sealed partial class WidgetPage
     public async Task CloseAsync(bool discard)
     {
         _closed = true;
+        // An agent still at work is stopped first, so it doesn't write into a folder about to go.
+        var round = _round;
+        _round = null;
+        if (round is not null)
+        {
+            round.Cancel();
+            round.Dispose();
+        }
         await _view.ShutdownAsync(clearData: discard);
         if (discard) _host.Store.Delete(Id);
     }
@@ -252,12 +261,20 @@ public sealed partial class WidgetPage
         var timeline = _timeline;
         var ui = _root.DispatcherQueue;
         RoundResult result;
+        var round = new CancellationTokenSource();
+        _round = round;
+        var token = round.Token;
         try
         {
             var builder = _host.Builder();
-            result = await Task.Run(() => builder.RunRoundAsync(Id, request, CancellationToken.None, step => ui.TryEnqueue(() => timeline.Push(step))));
+            result = await Task.Run(() => builder.RunRoundAsync(Id, request, token, step => ui.TryEnqueue(() => timeline.Push(step))));
         }
         catch (Exception ex) { result = new RoundResult(false, ex.Message); }
+        finally
+        {
+            // CloseAsync took (and disposed) it if the tab closed meanwhile.
+            if (ReferenceEquals(_round, round)) { _round = null; round.Dispose(); }
+        }
 
         if (_closed) return;
         if (!result.Ok)

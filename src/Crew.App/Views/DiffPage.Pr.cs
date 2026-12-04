@@ -158,7 +158,7 @@ public sealed partial class DiffPage
         });
 
         var refresh = IconButton("\uE72C", "Refresh");
-        refresh.Click += async (_, _) => await LoadAsync();
+        refresh.Click += async (_, _) => await Task.WhenAll(LoadAsync(), ReloadPrAsync());
         var github = IconButton("\uE8A7", "Open on GitHub");
         github.Click += async (_, _) => { if (Uri.TryCreate(pr.Pr.Url, UriKind.Absolute, out var url)) await OpenLinkAsync(url); };
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Top, Children = { refresh, github } };
@@ -231,10 +231,49 @@ public sealed partial class DiffPage
 
     private bool PrCanMerge() => _pr is { } pr && !_prMerged && pr.CanMerge && pr.State.Equals("OPEN", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>The footer's Merge: the shared dialog. After a merge the diff closes, side panel or tab: the work is done.</summary>
-    private void MergeFromDialog()
+    /// <summary>PR mode: the header, in a holder so a reload can draw it again.</summary>
+    private readonly Border _prHeader = new();
+
+    private UIElement PrHeaderHolder(PrDetails pr)
     {
-        if (_pr is not { } pr || !PrCanMerge()) return;
+        _prHeader.Child = PrHeader(pr);
+        return _prHeader;
+    }
+
+    /// <summary>
+    /// PR mode: reads the pull request again from GitHub (reviews, conflicts, closed or merged there) and draws the
+    /// header and Merge from it. Kept as it was when GitHub can't be read.
+    /// </summary>
+    private async Task ReloadPrAsync()
+    {
+        if (_pr is not { } pr) return;
+        PrDetails? fresh;
+        try { fresh = await Task.Run(() => Prs.DetailsAsync(pr.Repo, pr.Pr.Number, CancellationToken.None)); }
+        catch (Exception ex) { Log.Write($"diff {_key}: details of #{pr.Pr.Number}: {ex.Message}"); return; }
+        if (fresh is null) return;
+        _pr = fresh;
+        // The header's kept parts move into the new header.
+        foreach (var part in new FrameworkElement[] { _target, _prFiles, _openTalks })
+            if (part.Parent is Panel holder) holder.Children.Remove(part);
+        _prHeader.Child = PrHeader(fresh);
+        if (_prMerged) _target.Child = MergeDialog.BranchPill(fresh.Pr.Base, "merged into " + fresh.Pr.Base);
+        UpdateFooter();
+    }
+
+    /// <summary>The footer's Merge: the shared dialog. After a merge the diff closes, side panel or tab: the work is done.</summary>
+    private async void MergeFromDialog()
+    {
+        if (_pr is null || !PrCanMerge()) return;
+        _merge.IsEnabled = false; // until GitHub says how the pull request stands now
+        await ReloadPrAsync();
+        UpdateFooter();
+        if (_pr is not { } pr) return;
+        if (!PrCanMerge())
+        {
+            var why = pr.State.Equals("OPEN", StringComparison.OrdinalIgnoreCase) ? pr.MergeBlocker : pr.State.ToLowerInvariant();
+            Toast(_merge, $"Can't merge #{pr.Pr.Number}: {why}", error: true);
+            return;
+        }
         MergeDialog.Show(_merge, pr, _ =>
         {
             _prMerged = true;
@@ -243,25 +282,14 @@ public sealed partial class DiffPage
             UpdateFooter();
             App.RefreshPullRequests();
             if (_inPanel is { } panel) panel.Close();
-            else CloseOwnTab();
+            else CloseOwnTab(pr);
         });
     }
 
     /// <summary>Closes the Crew tab this page is in (the merge's toast stays up; the tab bar picks where to go).</summary>
-    private void CloseOwnTab()
-    {
-        // A TabView shows the selected tab's content in its own presenter, not inside the TabViewItem: find the
-        // TabView above this page, then the tab whose content holds it.
-        var above = new HashSet<DependencyObject>(ReferenceEqualityComparer.Instance);
-        for (DependencyObject? d = _zoom; d is not null; d = VisualTreeHelper.GetParent(d))
-        {
-            above.Add(d);
-            if (d is not TabView view) continue;
-            if (view.TabItems.OfType<TabViewItem>().FirstOrDefault(t => t.Content is DependencyObject c && above.Contains(c)) is { } tab)
-                _zoom.DispatcherQueue.TryEnqueue(() => view.TabItems.Remove(tab));
-            return;
-        }
-    }
+    private void CloseOwnTab(PrDetails pr) =>
+        // The tab's page lives in the main window's page grid, not under the TabView: close the tab by its tag.
+        _zoom.DispatcherQueue.TryEnqueue(() => App.ClosePrDiff(pr.Repo, pr.Pr.Number));
 
     /// <summary>PR mode: the number of conversations still open on the pull request.</summary>
     private void ShowOpenTalks()

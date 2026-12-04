@@ -33,6 +33,8 @@ public interface IRelayTasks
     Task<RelayTaskResult> TaskResultAsync(string taskId, int waitSeconds, CancellationToken ct);
     /// <summary>The task's events from <paramref name="since"/> on; a cursor past the end gives the end.</summary>
     Task<RelayTaskLog> TaskLogAsync(string taskId, long since, CancellationToken ct);
+    /// <summary>Stops a running task (Relay kills its processes).</summary>
+    Task CancelTaskAsync(string taskId, CancellationToken ct);
 }
 
 public interface IRelay

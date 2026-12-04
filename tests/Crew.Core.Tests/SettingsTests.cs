@@ -70,6 +70,44 @@ public class SettingsTests
         Assert.True(File.Exists(Path.Combine(dir, "settings.bad.json")));
     }
 
+    [Theory]
+    [InlineData("""{ "dailyBriefAt": "9:00" }""")] // not HH:mm: FormatException
+    [InlineData("""{ "dailyBriefAt": null }""")] // ArgumentNullException
+    [InlineData("""{ "pollSeconds": "often" }""")]
+    [InlineData("""[1, 2]""")]
+    [InlineData("""null""")]
+    public void Load_BadValue_ReturnsDefaults_AndKeepsBackup(string json)
+    {
+        var dir = TempDir();
+        var path = Path.Combine(dir, "settings.json");
+        File.WriteAllText(path, json);
+        var s = new SettingsStore(path).Load();
+        Assert.Equal(new TimeOnly(9, 0), s.DailyBriefAt);
+        Assert.Equal(60, s.PollSeconds);
+        Assert.False(File.Exists(path)); // onboarding shows again
+        Assert.Equal(json, File.ReadAllText(Path.Combine(dir, "settings.bad.json")));
+    }
+
+    [Fact]
+    public void Load_LockedFile_ReturnsDefaults_WithoutThrowing()
+    {
+        var dir = TempDir();
+        var path = Path.Combine(dir, "settings.json");
+        File.WriteAllText(path, "{}");
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            Assert.Equal(60, new SettingsStore(path).Load().PollSeconds);
+    }
+
+    [Fact]
+    public void Save_AtTheSameTime_NeitherFails()
+    {
+        var dir = TempDir();
+        var path = Path.Combine(dir, "settings.json");
+        Parallel.For(0, 40, i => new SettingsStore(path).Save(new CrewSettings { PollSeconds = 60 + i }));
+        Assert.InRange(new SettingsStore(path).Load().PollSeconds, 60, 99);
+        Assert.Equal(new[] { "settings.json" }, Directory.GetFiles(dir).Select(Path.GetFileName));
+    }
+
     [Fact]
     public void EffectivePollSeconds_ClampsTo30() =>
         Assert.Equal(30, new CrewSettings { PollSeconds = 5 }.EffectivePollSeconds);

@@ -812,6 +812,13 @@ internal static partial class WindowHelpers
         flyout.ShowAt(box, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { ShowMode = Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowMode.Transient });
     }
 
+    /// <summary>
+    /// Runs a click's work once the pointer event that made it has finished. Work that removes the clicked element
+    /// from the tree (a list redrawn) while WinUI is still routing that event crashes inside WinUI, past any handler.
+    /// </summary>
+    public static void AfterPointerEvent(Action work) =>
+        Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().TryEnqueue(() => work());
+
     public static Border Pressable(Border card, Action onClick, params FrameworkElement[] own)
     {
         var rest = card.Background;
@@ -858,7 +865,9 @@ internal static partial class WindowHelpers
             down = false;
             card.ReleasePointerCapture(e.Pointer);
             card.Background = over ? hover : rest;
-            if (click) onClick();
+            // After the pointer event ends: a click that redraws the list holding this card (the Inbox marking a row
+            // read) removed the card mid-event, and WinUI's input code failed natively (E_INVALIDARG): Crew closed.
+            if (click) AfterPointerEvent(onClick);
         };
         return card;
     }
