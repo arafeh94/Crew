@@ -141,4 +141,36 @@ public class GitServiceTests : IDisposable
         Assert.NotNull(await service.CheckAsync(Path.Combine(_repo, "missing"), CancellationToken.None));
         Assert.NotNull(await service.CheckAsync(_repo, CancellationToken.None)); // empty folder, not a repo
     }
+
+    /// <summary>Git in "slow" repos waits until released; in any other it answers at once with nothing.</summary>
+    private sealed class HeldGit : IGitRunner
+    {
+        public readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Held;
+        public async Task<string> RunAsync(string repo, IReadOnlyList<string> args, CancellationToken ct)
+        {
+            if (repo.StartsWith("slow", StringComparison.Ordinal)) { Interlocked.Increment(ref Held); await Release.Task.WaitAsync(ct); }
+            return "";
+        }
+    }
+
+    [Fact]
+    public async Task UrgentReads_DoNotWaitBehindTheBoardsReads()
+    {
+        var git = new HeldGit();
+        var service = new GitService(git);
+        // The board's poll: enough issues to fill every background slot, all stuck.
+        var board = Enumerable.Range(1, 6).Select(n => service.FactsAsync(["slow" + n], $"PROJ-{n}", CancellationToken.None)).ToList();
+        for (var i = 0; i < 100 && Volatile.Read(ref git.Held) < GitService.Parallel; i++) await Task.Delay(10);
+        Assert.Equal(GitService.Parallel, Volatile.Read(ref git.Held));
+
+        // An issue tab opening reads in its own lane and finishes while the board's reads are still stuck.
+        var tab = service.FactsAsync(["fast"], "PROJ-99", CancellationToken.None, urgent: true);
+        Assert.Same(tab, await Task.WhenAny(tab, Task.Delay(TimeSpan.FromSeconds(5))));
+        Assert.Equal("PROJ-99", (await tab).IssueKey);
+        Assert.All(board, t => Assert.False(t.IsCompleted));
+
+        git.Release.SetResult();
+        await Task.WhenAll(board);
+    }
 }

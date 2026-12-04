@@ -115,12 +115,21 @@ public sealed class GitService(IGitRunner git)
     public const int Parallel = 8;
     private readonly SemaphoreSlim _gate = new(Parallel, Parallel);
 
-    /// <summary>One read-only git command, at most <see cref="Parallel"/> at a time.</summary>
+    /// <summary>
+    /// Reads someone is waiting on (an issue tab opening) have their own lane, so they don't queue behind the
+    /// board's poll reading every issue (creating an issue starts one: the new issue's tab waited seconds for it).
+    /// </summary>
+    public const int UrgentParallel = 4;
+    private readonly SemaphoreSlim _urgentGate = new(UrgentParallel, UrgentParallel);
+    private static readonly AsyncLocal<bool> Urgent = new();
+
+    /// <summary>One read-only git command, at most <see cref="Parallel"/> at a time (or <see cref="UrgentParallel"/> urgent ones).</summary>
     private async Task<string> Run(string repo, IReadOnlyList<string> args, CancellationToken ct)
     {
-        await _gate.WaitAsync(ct);
+        var gate = Urgent.Value ? _urgentGate : _gate;
+        await gate.WaitAsync(ct);
         try { return await git.RunAsync(repo, args, ct); }
-        finally { _gate.Release(); }
+        finally { gate.Release(); }
     }
 
     /// <summary>Is the folder a git repo? Returns the error text when not.</summary>
@@ -168,8 +177,11 @@ public sealed class GitService(IGitRunner git)
     /// The branches work is merged into (Settings → Projects → base branches, e.g. app, uat, dev): "merged" means
     /// merged into one of these. Without any, the repo's main branch.
     /// </param>
-    public async Task<GitFacts> FactsAsync(IReadOnlyList<string> repos, string issueKey, CancellationToken ct, IReadOnlyList<string>? bases = null)
+    /// <param name="urgent">Someone is waiting on it (an issue tab opening): read in the urgent lane.</param>
+    public async Task<GitFacts> FactsAsync(IReadOnlyList<string> repos, string issueKey, CancellationToken ct, IReadOnlyList<string>? bases = null,
+        bool urgent = false)
     {
+        Urgent.Value = urgent; // flows to the reads started below (and only to them)
         // Each repo, and inside it each base branch and each branch, is read at the same time (Run caps how many git
         // commands run at once); the results keep the repos' order, as before.
         var key = issueKey.Trim().ToUpperInvariant();

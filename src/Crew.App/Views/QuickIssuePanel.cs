@@ -24,6 +24,20 @@ public sealed class QuickIssuePanel
     };
     private readonly StackPanel _skeleton = new() { Spacing = 10, Visibility = Visibility.Collapsed };
     private readonly TextBlock _message = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+    /// <summary>
+    /// The created issue's key after "Created task · ": a button, not a Hyperlink inside the text. A clicked Hyperlink
+    /// kept keyboard focus inside the hidden Crew page, and WinUI crashed ("The parameter is incorrect") on the way back.
+    /// </summary>
+    private readonly HyperlinkButton _created = new()
+    {
+        Padding = new Thickness(0),
+        MinHeight = 0,
+        FontSize = 12,
+        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+        VerticalAlignment = VerticalAlignment.Center,
+        Visibility = Visibility.Collapsed,
+    };
+    private string? _createdKey;
     private readonly StackPanel _preview = new() { Spacing = 10, Visibility = Visibility.Collapsed };
     private readonly GridPicker _type = new();
     private readonly PeoplePicker _assignee = new(pickGroups: false);
@@ -96,7 +110,10 @@ public sealed class QuickIssuePanel
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.Children.Add(Text("New issue", "SubtitleTextBlockStyle"));
 
-        var status = new StackPanel { Orientation = Orientation.Horizontal, Children = { _message } };
+        var status = new StackPanel { Orientation = Orientation.Horizontal, Children = { _message, _created } };
+        _created.Click += (_, _) => { if (_createdKey is { } k) App.OpenIssue(k); };
+        // Any other message (a new draft, an error, working…) replaces the "Created" line and its key.
+        _message.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => _created.Visibility = Visibility.Collapsed);
         var card = Card(new StackPanel { Spacing = 10, Children = { header, _box, status, _skeleton, _preview } });
         ActionControls.AcceptImageDrops(card, files => { if (_draft is not null) AddImages(files); }, Error);
         Root = card;
@@ -302,18 +319,12 @@ public sealed class QuickIssuePanel
         {
             var created = await _host.CreateIssueAsync(edited, CancellationToken.None, plan, _images.ToList());
             Reset(keepText: false);
-            // One line of caption text; the key is an inline link that opens the issue in a Crew tab.
+            // One line of caption text, then the key: a link that opens the issue in a Crew tab.
             _message.Foreground = Brush("TextFillColorSecondaryBrush");
-            _message.Inlines.Clear();
-            _message.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run
-            {
-                Text = $"Created {Cap(edited.Type).ToLowerInvariant()}{(edited.Assignee is null ? "" : " for " + edited.Assignee.DisplayName)} · ",
-            });
-            var link = new Microsoft.UI.Xaml.Documents.Hyperlink { UnderlineStyle = Microsoft.UI.Xaml.Documents.UnderlineStyle.None };
-            link.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = created.Key, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-            var key = created.Key;
-            link.Click += (_, _) => App.OpenIssue(key);
-            _message.Inlines.Add(link);
+            _message.Text = $"Created {Cap(edited.Type).ToLowerInvariant()}{(edited.Assignee is null ? "" : " for " + edited.Assignee.DisplayName)} · ";
+            _createdKey = created.Key;
+            _created.Content = created.Key;
+            _created.Visibility = Visibility.Visible;
         }
         catch (JiraException ex) { Error(ex.Message); }
         catch (HttpRequestException ex) { Error("Can't reach Jira: " + ex.Message); }

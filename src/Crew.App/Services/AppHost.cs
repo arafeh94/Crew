@@ -114,7 +114,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         var issue = Jira.GetIssueAsync(key, ct);
         var history = Jira.ChangelogAsync(key, ct);
         var transitions = Jira.TransitionsAsync(key, ct);
-        var git = GitFactsAsync([key], ct, fetch: false); // opening a tab never waits on the network
+        var git = GitFactsAsync([key], ct, fetch: false, urgent: true); // opening a tab never waits on the network, nor on the poll
         if (issueFirst is not null) issueFirst(await issue);
         await Task.WhenAll(issue, history, transitions, git);
         var ctx = new IssueContext(issue.Result, history.Result, transitions.Result);
@@ -206,7 +206,9 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
 
     /// <summary>Git facts per issue key, or null when no repos are set. Fetches first (at most every 15 minutes).</summary>
     /// <param name="fetch">Wait for the fetch; otherwise use what is local and fetch in the background for next time.</param>
-    public async Task<IReadOnlyDictionary<string, Crew.Core.Git.GitFacts>?> GitFactsAsync(IEnumerable<string> issueKeys, CancellationToken ct, bool fetch = true)
+    /// <param name="urgent">An issue tab is waiting: read in the urgent lane, not behind the board's poll.</param>
+    public async Task<IReadOnlyDictionary<string, Crew.Core.Git.GitFacts>?> GitFactsAsync(IEnumerable<string> issueKeys, CancellationToken ct, bool fetch = true,
+        bool urgent = false)
     {
         var repos = Settings.GitRepos();
         if (repos.Count == 0) return null;
@@ -217,7 +219,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
             else _ = Git.FetchAsync(repos, DateTimeOffset.UtcNow, CancellationToken.None);
             // Every issue at once (GitService caps how many git commands run together).
             var keys = issueKeys.Select(k => k.Trim().ToUpperInvariant()).Distinct().ToList();
-            var all = await Task.WhenAll(keys.Select(key => Git.FactsAsync(repos, key, ct, Settings.BaseBranches)));
+            var all = await Task.WhenAll(keys.Select(key => Git.FactsAsync(repos, key, ct, Settings.BaseBranches, urgent)));
             var result = new Dictionary<string, Crew.Core.Git.GitFacts>(StringComparer.OrdinalIgnoreCase);
             foreach (var facts in all)
             {
