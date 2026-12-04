@@ -54,7 +54,18 @@ public sealed partial class MainWindow : Window
         ThemeCaptionButtons(this);
         _host.Polled += OnPolled;
         _host.IssueChanged += OnIssueChanged;
-        Closed += (_, _) => { _host.Polled -= OnPolled; _host.IssueChanged -= OnIssueChanged; };
+        Closed += (_, _) =>
+        {
+            // A theme change makes a new window: this one must stop reacting to Crew's events (each kept copy redrew
+            // its board, inbox, actions and clock on every update, and its clock kept ticking).
+            _host.Polled -= OnPolled;
+            _host.IssueChanged -= OnIssueChanged;
+            foreach (var unhook in _unhook) unhook();
+            _unhook.Clear();
+            _actions.Unhook();
+            _inbox?.Unhook();
+            _clockButton?.Unhook();
+        };
         Render();
         StartWidgets();
         _tabs.SelectedItem = _home; // pinned widget tabs went in before Home, and the selection slid onto the first
@@ -355,6 +366,17 @@ public sealed partial class MainWindow : Window
     private TabViewItem? _reportsTab;
     private TabViewItem? _inboxTab;
     private InboxPage? _inbox;
+    private ClockButton? _clockButton;
+
+    /// <summary>Undoes this window's subscriptions to Crew-wide events when it closes.</summary>
+    private readonly List<Action> _unhook = [];
+
+    /// <summary>Subscribes now, and unsubscribes when the window closes.</summary>
+    private void Hook(Action subscribe, Action unsubscribe)
+    {
+        subscribe();
+        _unhook.Add(unsubscribe);
+    }
     private readonly InfoBadge _inboxBadge = new()
     {
         HorizontalAlignment = HorizontalAlignment.Right,
@@ -964,7 +986,13 @@ public sealed partial class MainWindow : Window
     {
         _searchDelay?.Stop();
         // Typing again leaves an AI search: the box filters the board as usual.
+        var wasAi = _aiSearch is not null;
         if (_aiSearch is { } ai && ai.Question != _search.Text.Trim()) _aiSearch = null;
+        if (!wasAi && _searchInPlace)
+        {
+            using (Crew.App.Services.UiWatch.Doing("home search")) ApplySearch();
+            return;
+        }
         RenderBoard();
     }
 
@@ -1086,7 +1114,8 @@ public sealed partial class MainWindow : Window
         // Pull requests come from the project folders that are git repos (Settings → Projects).
         void ShowPrs() => prs.Visibility = _host.Settings.GitRepos().Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         ShowPrs();
-        _host.SettingsReloaded += () => App.RunOnUi(ShowPrs);
+        Action showPrs = () => App.RunOnUi(ShowPrs);
+        Hook(() => _host.SettingsReloaded += showPrs, () => _host.SettingsReloaded -= showPrs);
         // Reports exist only once the lead has written the report prompt (Settings \u2192 AI analysis); none by default.
         void ShowReports()
         {
@@ -1095,21 +1124,25 @@ public sealed partial class MainWindow : Window
             if (!ready && _reportsTab is not null && _tabs.TabItems.Contains(_reportsTab)) _tabs.TabItems.Remove(_reportsTab);
         }
         ShowReports();
-        _host.SettingsReloaded += () => App.RunOnUi(ShowReports);
+        Action showReports = () => App.RunOnUi(ShowReports);
+        Hook(() => _host.SettingsReloaded += showReports, () => _host.SettingsReloaded -= showReports);
         var modelHolder = new Grid { Children = { modelIssues, _badge } };
-        _host.NotificationsChanged += () => App.RunOnUi(UpdateBadge);
+        Action updateBadge = () => App.RunOnUi(UpdateBadge);
+        Hook(() => _host.NotificationsChanged += updateBadge, () => _host.NotificationsChanged -= updateBadge);
         UpdateBadge();
         // Model problems: the warning only shows while there are some.
         void ShowModelIssues() => modelHolder.Visibility = _host.Notifications().Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        _host.NotificationsChanged += () => App.RunOnUi(ShowModelIssues);
+        Action showModelIssues = () => App.RunOnUi(ShowModelIssues);
+        Hook(() => _host.NotificationsChanged += showModelIssues, () => _host.NotificationsChanged -= showModelIssues);
         ShowModelIssues();
         var badgeQueued = false; // a poll can keep many notifications: count once for all of them
-        Services.Toasts.Kept += () => App.RunOnUi(() =>
+        Action kept = () => App.RunOnUi(() =>
         {
             if (badgeQueued) return;
             badgeQueued = true;
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => { badgeQueued = false; UpdateInboxBadge(); });
         });
+        Hook(() => Services.Toasts.Kept += kept, () => Services.Toasts.Kept -= kept);
         try { InboxPage.Backfill(_host); } catch (Exception ex) { Log.Write("inbox backfill: " + ex.Message); }
         UpdateInboxBadge();
         _members.SizeChanged += (_, _) => LayoutGrid(force: false);
@@ -1141,7 +1174,7 @@ public sealed partial class MainWindow : Window
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var title = Text("Crew", "TitleTextBlockStyle");
         var statusBox = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { _status } };
-        var clock = new ClockButton(); // Teams time clock, once set up in Settings → Microsoft account
+        var clock = _clockButton = new ClockButton(); // Teams time clock, once set up in Settings → Microsoft account
         clock.Root.SetValue(FrameworkElement.MarginProperty, new Thickness(0, 0, 8, 0));
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { clock.Root, run, discord, reports, modelHolder, _refresh } }; // Settings is in the title bar
         Grid.SetColumn(statusBox, 1);
@@ -1377,6 +1410,9 @@ public sealed partial class MainWindow : Window
         _members.Children.Clear();
         _taskViews.Clear();
         _flashLayers.Clear();
+        _searchCards.Clear();
+        _searchInPlace = false;
+        _noMatch = null;
         if (_aiSearch is { } aiSearch) { RenderAiSearch(aiSearch); CarryFlash(); return; }
         var s = _host.Settings;
         if (!s.BoardMineOnly && !BoardFilter.Unassigned(s) && s.Team.Count == 0)
@@ -1406,7 +1442,8 @@ public sealed partial class MainWindow : Window
         }
         if (_foundError is not null && BoardFilter.NeedsSearch(s))
             _members.Children.Add(Text(_foundError, "CaptionTextBlockStyle", "SystemFillColorCriticalBrush"));
-        var issues = BoardFilter.BySearch(BoardFilter.ByType(all, s.BoardType), _search.Text);
+        var typed = BoardFilter.ByType(all, s.BoardType);
+        var issues = BoardFilter.BySearch(typed, _search.Text);
         BoardShown(issues);
         if (s.BoardMineOnly || BoardFilter.Unassigned(s))
         {
@@ -1414,7 +1451,12 @@ public sealed partial class MainWindow : Window
             return;
         }
         var working = !BoardFilter.NeedsSearch(s); // the live snapshot of who is working
-        var rows = BoardView.Build(issues, s, DateTimeOffset.UtcNow);
+        // The list layout draws every row once and the search box only shows or hides them (ApplySearch): rebuilding
+        // up to 300 rows on each typing pause was the board's lag. The grid's columns are balanced by row count, so
+        // it is still drawn again.
+        var inPlace = !string.Equals(s.BoardLayout, "grid", StringComparison.OrdinalIgnoreCase);
+        var searching = _search.Text.Trim().Length > 0;
+        var rows = BoardView.Build(inPlace ? typed : issues, s, DateTimeOffset.UtcNow);
         var cards = new List<(UIElement Card, int Weight)>();
         if (s.BoardMember is not null || s.BoardGroup is not null)
         {
@@ -1422,9 +1464,17 @@ public sealed partial class MainWindow : Window
             var only = rows.Where(r => shown.Contains(r.Member.AccountId)).ToList();
             if (only.Count > 0) rows = only;
         }
-        if (_search.Text.Trim().Length > 0) rows = rows.Where(r => r.Tasks.Count > 0).ToList(); // searching: only people with matches
-        if (_search.Text.Trim().Length > 0 && rows.Count == 0)
-            _members.Children.Add(Card(Text("No issues match the search", "BodyTextBlockStyle", "TextFillColorTertiaryBrush")));
+        if (inPlace)
+        {
+            _noMatch = Card(Text("No issues match the search", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+            _noMatch.Visibility = Visibility.Collapsed;
+            _members.Children.Add(_noMatch);
+        }
+        else if (searching)
+        {
+            rows = rows.Where(r => r.Tasks.Count > 0).ToList(); // searching: only people with matches
+            if (rows.Count == 0) _members.Children.Add(Card(Text("No issues match the search", "BodyTextBlockStyle", "TextFillColorTertiaryBrush")));
+        }
         foreach (var row in rows)
         {
             var panel = new StackPanel { Spacing = 6 };
@@ -1466,11 +1516,59 @@ public sealed partial class MainWindow : Window
                 panel.Children.Add(give);
                 panel.Children.Add(picker);
             }
-            foreach (var t in row.Tasks) panel.Children.Add(TaskView(t));
-            cards.Add((Card(panel), row.Tasks.Count + 2));
+            var views = new List<(string Key, UIElement View)>();
+            foreach (var t in row.Tasks)
+            {
+                var view = TaskView(t);
+                panel.Children.Add(view);
+                views.Add((t.Key, view));
+            }
+            var card = Card(panel);
+            cards.Add((card, row.Tasks.Count + 2));
+            if (inPlace) _searchCards.Add(new SearchCard(card, count, views));
         }
         AddMemberCards(cards);
+        if (inPlace)
+        {
+            _searchBase = typed;
+            _searchInPlace = true;
+            ApplySearch(raise: false); // BoardShown above already has the matches
+        }
         CarryFlash();
+    }
+
+    /// <summary>A member's card as the search box filters it: its count, and its rows by issue key.</summary>
+    private sealed record SearchCard(UIElement Card, TextBlock Count, IReadOnlyList<(string Key, UIElement View)> Rows);
+    private readonly List<SearchCard> _searchCards = [];
+    private IReadOnlyList<Crew.Core.Jira.JiraIssue> _searchBase = [];
+    private bool _searchInPlace;
+    private UIElement? _noMatch;
+
+    /// <summary>
+    /// Shows the rows matching the search box and hides the rest (and the people without any), without drawing the
+    /// board again. Empty box: everyone and everything, as drawn.
+    /// </summary>
+    private void ApplySearch(bool raise = true)
+    {
+        var searching = _search.Text.Trim().Length > 0;
+        var hits = searching ? BoardFilter.BySearch(_searchBase, _search.Text).Select(i => i.Key).ToHashSet(StringComparer.OrdinalIgnoreCase) : null;
+        var cardsShown = 0;
+        foreach (var c in _searchCards)
+        {
+            var n = 0;
+            foreach (var (key, view) in c.Rows)
+            {
+                var on = hits is null || hits.Contains(key);
+                view.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+                if (on) n++;
+            }
+            c.Count.Text = n.ToString(System.Globalization.CultureInfo.CurrentCulture);
+            var cardOn = hits is null || n > 0;
+            c.Card.Visibility = cardOn ? Visibility.Visible : Visibility.Collapsed;
+            if (cardOn) cardsShown++;
+        }
+        if (_noMatch is not null) _noMatch.Visibility = searching && cardsShown == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (raise) BoardShown(hits is null ? _searchBase : _searchBase.Where(i => hits.Contains(i.Key)).ToList());
     }
 
     // Grid view: the member cards in masonry columns (each card goes to the shortest column).
