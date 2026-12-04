@@ -20,6 +20,10 @@ public sealed class WidgetHost
 
     public WidgetStore Store { get; } = new(Path.Combine(Paths.LocalState, "Widgets"));
 
+    /// <summary>crew.files: each widget's own folder of files.</summary>
+    public WidgetFileStore Files => _files ??= new WidgetFileStore(Store);
+    private WidgetFileStore? _files;
+
     /// <summary>The context snapshot: set by the main window, which knows the board, the side panel and the window.</summary>
     public Func<WidgetContext>? Snapshot { get; set; }
 
@@ -233,6 +237,44 @@ public sealed class WidgetHost
         return new { path, name = Path.GetFileName(path) };
     }
 
+    /// <summary>A stored file as the page sees it: its name, size, when it was written, and a URL that loads it.</summary>
+    private object FileReply(WidgetView view, StoredFile f) => new
+    {
+        f.Name, f.Size, modified = f.Modified,
+        url = $"https://{view.FilesHost}/" + string.Join("/", f.Name.Split('/').Select(Uri.EscapeDataString)) + "?v=" + f.Modified.ToUnixTimeMilliseconds(),
+    };
+
+    /// <summary>crew.files.save's data: text as it is, or a data URL ("data:…;base64,…") as its bytes.</summary>
+    private static byte[] FileBytes(JsonElement data)
+    {
+        var s = data.ValueKind == JsonValueKind.String ? data.GetString()! : data.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined ? "" : data.GetRawText();
+        if (s.StartsWith("data:", StringComparison.Ordinal) && s.IndexOf(',') is var comma and > 0)
+            return s[..comma].EndsWith(";base64", StringComparison.Ordinal)
+                ? Convert.FromBase64String(s[(comma + 1)..])
+                : System.Text.Encoding.UTF8.GetBytes(Uri.UnescapeDataString(s[(comma + 1)..]));
+        return System.Text.Encoding.UTF8.GetBytes(s);
+    }
+
+    /// <summary>
+    /// crew.files.download: streams a Jira attachment into the widget's own files (not Downloads), with the same
+    /// downloadProgress events {id, received, total} as crew.download. It doesn't open it: the page calls crew.files.open.
+    /// </summary>
+    private async Task<object> DownloadToFilesAsync(WidgetView view, string id, string name)
+    {
+        if (id.Length == 0) throw new ArgumentException("no attachment id");
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var sent = -1.0;
+        var progress = new Progress<(long Received, long? Total)>(p =>
+        {
+            var done = p.Total is { } t && p.Received >= t;
+            if (!done && clock.Elapsed.TotalMilliseconds - sent < 120) return;
+            sent = clock.Elapsed.TotalMilliseconds;
+            view.Post(Bridge.Event("downloadProgress", new { id, received = p.Received, total = p.Total }));
+        });
+        var file = await Files.SaveAsync(view.Id, name, s => AppHost.Instance.Jira.DownloadAttachmentToAsync(id, s, progress, CancellationToken.None));
+        return FileReply(view, file);
+    }
+
     /// <summary>Answers one call from a widget page.</summary>
     public async Task<string> DispatchAsync(WidgetView view, string message)
     {
@@ -336,6 +378,31 @@ public sealed class WidgetHost
                     return Bridge.Reply(call.Id, WidgetComment.DataUrl(bytes, a.GetArrayLength() > 1 && a[1].ValueKind == JsonValueKind.String ? a[1].GetString() : Sniff(bytes)));
                 case "download":
                     return Bridge.Reply(call.Id, await DownloadAsync(view, Arg(0), Arg(1)));
+                case "filesList":
+                    return Bridge.Reply(call.Id, Files.List(view.Id, Arg(0)).Select(f => FileReply(view, f)));
+                case "filesGet":
+                    return Bridge.Reply(call.Id, Files.Get(view.Id, Arg(0)) is { } got ? FileReply(view, got) : null);
+                case "filesSave":
+                    return Bridge.Reply(call.Id, FileReply(view, Files.Save(view.Id, Arg(0), FileBytes(a.GetArrayLength() > 1 ? a[1] : default))));
+                case "filesRemove":
+                    return Bridge.Reply(call.Id, Files.Remove(view.Id, Arg(0)));
+                case "filesDownload":
+                    return Bridge.Reply(call.Id, await DownloadToFilesAsync(view, Arg(0), Arg(1)));
+                case "filesOpen":
+                    await view.OpenFileAsync(Files.Get(view.Id, Arg(0)) is not null ? Files.PathOf(view.Id, Arg(0)) : throw new FileNotFoundException($"no file {Arg(0)}"));
+                    return Bridge.Reply(call.Id, null);
+                case "filesReveal":
+                    var shown = Files.Get(view.Id, Arg(0)) is not null ? Files.PathOf(view.Id, Arg(0)) : throw new FileNotFoundException($"no file {Arg(0)}");
+                    System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{shown}\"");
+                    return Bridge.Reply(call.Id, null);
+                case "filesExport":
+                    var from = Files.Get(view.Id, Arg(0)) is not null ? Files.PathOf(view.Id, Arg(0)) : throw new FileNotFoundException($"no file {Arg(0)}");
+                    var downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+                    Directory.CreateDirectory(downloads);
+                    var to = DownloadName.Free(downloads, Path.GetFileName(from));
+                    await Task.Run(() => File.Copy(from, to));
+                    view.Saved(to);
+                    return Bridge.Reply(call.Id, new { path = to, name = Path.GetFileName(to) });
                 case "buttons":
                     view.SetButtons(WidgetButtons.Read(a.GetArrayLength() > 0 ? a[0] : default));
                     return Bridge.Reply(call.Id, null);

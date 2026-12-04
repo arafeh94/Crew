@@ -141,6 +141,16 @@ public class BridgeTests
     }
 
     [Fact]
+    public void Files_are_bridge_methods_and_documented()
+    {
+        foreach (var m in new[] { "filesList", "filesGet", "filesSave", "filesRemove", "filesDownload", "filesOpen", "filesReveal", "filesExport" })
+            Assert.Contains(m, Bridge.Methods);
+        foreach (var s in new[] { "crew.files.save(", "crew.files.get(", "crew.files.list(", "crew.files.remove(", "crew.files.download(", "crew.files.open(", "crew.files.reveal(", "crew.files.export(" })
+            Assert.Contains(s, WidgetPrompt.Reference());
+        Assert.Contains("files: Object.freeze(", Bridge.Script);
+    }
+
+    [Fact]
     public void Comment_and_attachment_are_bridge_methods_and_documented()
     {
         Assert.Contains("comment", Bridge.Methods);

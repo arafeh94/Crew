@@ -40,6 +40,9 @@ public sealed class WidgetView : Grid
     /// <summary>Where a folder the widget picked is served: https://&lt;id&gt;-&lt;folderId&gt;.widget.crew/.</summary>
     public string FolderHost(string folderId) => $"{Id}-{folderId}.widget.crew";
 
+    /// <summary>Where the widget's own files (crew.files) are served: https://&lt;id&gt;-files.widget.crew/.</summary>
+    public string FilesHost => Id + "-files.widget.crew";
+
     private bool IsOwn(string host) => host == Host || (host.StartsWith(Id + "-", StringComparison.Ordinal) && host.EndsWith(".widget.crew", StringComparison.Ordinal));
 
     // Folders picked after the page loaded. WebView2 applies a folder mapping only from the page's next load, so
@@ -153,6 +156,9 @@ public sealed class WidgetView : Grid
         core.Settings.IsStatusBarEnabled = false;
         core.Settings.AreDevToolsEnabled = true;
         core.SetVirtualHostNameToFolderMapping(Host, WidgetHost.Instance.Store.CurrentDir(Id), CoreWebView2HostResourceAccessKind.Allow);
+        var files = WidgetHost.Instance.Files.Dir(Id);
+        Directory.CreateDirectory(files);   // mapped from the start, so files saved later load at once
+        core.SetVirtualHostNameToFolderMapping(FilesHost, files, CoreWebView2HostResourceAccessKind.Allow);
         MapFolders();
         await core.AddScriptToExecuteOnDocumentCreatedAsync(Bridge.Script);
         await SetThemeScriptAsync();
@@ -244,6 +250,16 @@ public sealed class WidgetView : Grid
         try { await Windows.System.Launcher.LaunchFileAsync(await Windows.Storage.StorageFile.GetFileFromPathAsync(path)); }
         catch (Exception ex) { Log.Write($"widget {Id}: open {name}: {ex.Message}"); }
     }
+
+    /// <summary>crew.files.open: a file in the widget's own storage, opened in its app.</summary>
+    public async Task OpenFileAsync(string path)
+    {
+        try { await Windows.System.Launcher.LaunchFileAsync(await Windows.Storage.StorageFile.GetFileFromPathAsync(path)); }
+        catch (Exception ex) { Log.Write($"widget {Id}: open {Path.GetFileName(path)}: {ex.Message}"); throw new InvalidOperationException("Windows couldn't open it"); }
+    }
+
+    /// <summary>crew.files.export: a copy is in Downloads.</summary>
+    public void Saved(string path) => Toast(this, $"Saved {Path.GetFileName(path)} in Downloads");
 
     /// <summary>
     /// Gives the page the keyboard (its tab was just picked): typing goes to the field it last focused, e.g. Jira

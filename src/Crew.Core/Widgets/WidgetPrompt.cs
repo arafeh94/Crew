@@ -147,5 +147,23 @@ public static class WidgetPrompt
         `crew.storage.get(key)`, `crew.storage.set(key, value)`, `crew.storage.remove(key)`, `crew.storage.keys()`: any
         JSON value, kept in a file outside the widget's code, so it survives changes to the widget, Undo and restarts.
         Use it for the widget's settings and state. `localStorage` and IndexedDB work too.
+
+        ## Files
+
+        The widget's own folder of files on this PC, which only it can see. Like storage, the files survive changes to the
+        widget and restarts, and are deleted with it. Names use "/" between folders ("exports/2026-12.csv").
+        Each file comes back as `{name, size, modified, url}`, where `url` loads it (`<img src=url>`, `<video src=url>`,
+        `fetch(url)`).
+
+        | Call | What |
+        |---|---|
+        | `crew.files.save(name, data)` | Writes text, or a data URL (`data:…;base64,…`) as its bytes. Replaces a file of that name. |
+        | `crew.files.get(name)` | The file, or null if there is none. |
+        | `crew.files.list(folder?)` | Every file (in a folder, if given). |
+        | `crew.files.remove(name)` | Deletes a file or a folder of them. |
+        | `crew.files.download(attachmentId, name)` | Saves a Jira attachment as `name`, sending `downloadProgress` events `{id, received, total}`. |
+        | `crew.files.open(name)` | Opens it in its app. |
+        | `crew.files.reveal(name)` | Shows it in File Explorer. |
+        | `crew.files.export(name)` | Saves a copy in Downloads. |
         """;
 }

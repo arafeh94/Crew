@@ -17,6 +17,7 @@ public static class Bridge
             "context", "jira", "ask", "openIssue", "focusIssue", "clock", "notify", "ready",
             "pickFolder", "folders", "listFiles", "forgetFolder", "storageGet", "storageSet", "storageRemove", "storageKeys",
             "comment", "attachment", "download", "buttons", "tabButtons", "show",
+            "filesList", "filesGet", "filesSave", "filesRemove", "filesDownload", "filesOpen", "filesReveal", "filesExport",
         };
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -102,6 +103,16 @@ public static class Bridge
               set: (key, value) => call('storageSet', key, value === undefined ? null : value),
               remove: key => call('storageRemove', key),
               keys: () => call('storageKeys'),
+            }),
+            files: Object.freeze({
+              list: folder => call('filesList', folder || ''),
+              get: name => call('filesGet', name),
+              save: (name, data) => call('filesSave', name, data === undefined ? '' : data),
+              remove: name => call('filesRemove', name),
+              download: (attachmentId, name) => call('filesDownload', attachmentId, name),
+              open: name => call('filesOpen', name),
+              reveal: name => call('filesReveal', name),
+              export: name => call('filesExport', name),
             }),
             on: (name, fn) => { if (!handlers.has(name)) handlers.set(name, new Set()); handlers.get(name).add(fn); },
             off: (name, fn) => { const s = handlers.get(name); if (s) s.delete(fn); },
