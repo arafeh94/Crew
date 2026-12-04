@@ -56,7 +56,37 @@ To build it from source instead, see the [Relay README](https://github.com/arafe
 
 Check it before going on: `& "$env:LOCALAPPDATA\Relay\bin\relay.exe" --version` prints a version, and `relay key list` works.
 
-### 2. Crew
+### 2. Crew from a release (no building)
+
+Every push to `main` publishes a [release](https://github.com/arafeh94/Crew/releases/latest): a signed MSIX, its
+SHA-256, the certificate it is signed with and `relay-route.ps1`.
+
+1. **Runtimes**, once: `winget install Microsoft.DotNet.DesktopRuntime.8` and `winget install Microsoft.WindowsAppRuntime.1.8`.
+2. **Download** the latest release and check it:
+   ```powershell
+   $dir = Join-Path $env:TEMP "crew-install"; New-Item -ItemType Directory -Force $dir | Out-Null
+   $rel = Invoke-RestMethod https://api.github.com/repos/arafeh94/Crew/releases/latest
+   foreach ($a in $rel.assets) { Invoke-WebRequest $a.browser_download_url -OutFile (Join-Path $dir $a.name) }
+   $msix = Get-ChildItem $dir -Filter *-x64.msix | Select-Object -First 1
+   $want = ((Get-Content "$($msix.FullName).sha256") -split '\s+')[0]
+   if ((Get-FileHash $msix.FullName -Algorithm SHA256).Hash -ne $want) { throw "checksum mismatch: stop" }
+   ```
+3. **Trust the release certificate**, once, from an **admin** PowerShell:
+   ```powershell
+   Import-Certificate -FilePath "$env:TEMP\crew-install\crew-release.cer" -CertStoreLocation Cert:\LocalMachine\TrustedPeople
+   ```
+4. **Install:** `Add-AppxPackage -Path $msix.FullName` (in the PowerShell from step 2).
+5. **Relay route and key** (needs Relay from step 1). Adds Crew's `team-watch` route, restarts Relay and prints Crew's
+   key once. Run it in your own terminal so the key isn't logged anywhere else:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File "$env:TEMP\crew-install\relay-route.ps1"
+   ```
+
+**Updating:** Crew looks for a newer release when it starts and every three hours. A Windows notification says when
+there is one; its **Update** button, or **Update** in Settings → General, closes Crew, downloads the new MSIX, checks
+its SHA-256, installs it and starts Crew again.
+
+### 2b. Crew from source (to work on Crew)
 
 ```powershell
 git clone https://github.com/arafeh94/Crew.git
@@ -69,7 +99,7 @@ cd Crew
    # admin PowerShell, once:
    Import-Certificate -FilePath build\crew.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople
    ```
-2. **Relay route and key** (needs Relay from step 1). Adds Crew's `team-watch` route (free models first, then the laptop's Ollama), restarts Relay and prints Crew's key once:
+2. **Relay route and key** (needs Relay from step 1). Adds Crew's `team-watch` route, restarts Relay and prints Crew's key once:
    ```powershell
    powershell -ExecutionPolicy Bypass -File build\relay-route.ps1
    ```
@@ -78,11 +108,10 @@ cd Crew
    ```powershell
    powershell -ExecutionPolicy Bypass -File build\package.ps1 -Install
    ```
-   Runs the tests, builds a signed MSIX with a new version number and installs it. It also notes which folder and commit Crew was built from, for updates.
+   Runs the tests, builds a signed MSIX with a new version number and installs it. It also notes which folder and
+   commit Crew was built from, for updates. The first build downloads about 450 MB of NuGet packages.
 
-### Updating
-
-Crew looks for new commits on GitHub's `main` when it starts and every three hours (`git fetch` only; your folder doesn't change). When there are some, a Windows notification says so. Its **Update** button, or **Update** in Settings → General, closes Crew and runs `build\update.ps1` in its own window: `git pull --ff-only` on `main`, then `build\package.ps1 -Install`, then Crew starts again and says how it went. A clone on another branch, with local changes or with unpushed commits is never pulled: Settings shows why, and you update by hand (`git pull`, then step 3).
+**Updating:** Crew looks for new commits on GitHub's `main` when it starts and every three hours (`git fetch` only; your folder doesn't change). When there are some, a Windows notification says so. Its **Update** button, or **Update** in Settings → General, closes Crew and runs `build\update.ps1` in its own window: `git pull --ff-only` on `main`, then `build\package.ps1 -Install`, then Crew starts again and says how it went. A clone on another branch, with local changes or with unpushed commits is never pulled: Settings shows why, and you update by hand (`git pull`, then step 3).
 
 ### 3. First run
 
@@ -100,14 +129,14 @@ Crew then lives in the tray (left-click opens it; right-click for Refresh now, S
 If you are an AI coding agent (Claude Code or similar) asked to install Crew, do it in this order and verify each step:
 
 1. **Relay first.** Check `& "$env:LOCALAPPDATA\Relay\bin\relay.exe" --version`. If it is missing, install the latest Relay **release** with the download commands in "1. Relay" above, then follow the [Relay README](https://github.com/arafeh94/relay#installing-with-a-coding-agent) section "Installing with a coding agent" from its "Check it works" step until `relay key list` works and at least one provider passes `relay test`. Don't clone or build Relay, or install Rust or the C++ build tools, unless the user asks for a build from source.
-2. **Prerequisites.** `dotnet --list-sdks` must show 8.x; `dotnet --list-runtimes` must show `Microsoft.WindowsDesktop.App 8.x`; `Get-AppxPackage Microsoft.WindowsAppRuntime.1.8` must return a package. Install anything missing with the `winget` commands in Prerequisites.
-3. **Clone** [arafeh94/Crew](https://github.com/arafeh94/Crew) and run `dotnet test tests\Crew.Core.Tests`. All tests must pass.
-4. **Certificate.** Run `build\make-cert.ps1`. Trusting the certificate needs an **admin** PowerShell: give the user the exact `Import-Certificate` command it prints and wait for them to confirm. Don't try to elevate yourself.
-5. **Relay route and key.** `build\relay-route.ps1` restarts Relay and prints Crew's key once. Ask the user to run it in their own terminal (the key is a secret: don't capture it in logs or files). They paste it into Crew's Settings later. The route lists providers some PCs don't have (such as `claude-ollama-laptop`): Relay skips those on its own. **Don't install Ollama or download any model for Crew**; it uses whatever providers already pass `relay test`.
-6. **Install.** `build\package.ps1 -Install`. Then start Crew (`Start-Process "shell:AppsFolder\$((Get-AppxPackage Crew).PackageFamilyName)!App"`) and check `Invoke-RestMethod http://127.0.0.1:4792/api/health` answers (status `not-configured` is expected before Settings).
-7. **Hand over** the first-run steps to the user: the Jira API token and the Relay key are theirs to enter in Settings. Never put them in files, the repo or chat.
-8. If something fails, read `crew.log` in `%LOCALAPPDATA%\Packages\Crew_<id>\LocalState` and report the error.
-9. **Expect the first build to take a while:** `package.ps1` downloads about 450 MB of NuGet packages (mostly the Windows App SDK) on a PC that never built Crew, then runs the tests. Tell the user; don't cancel and retry. If Windows reports that part of an app was blocked ("can't confirm who published"), that is Smart App Control: stop and tell the user.
+2. **Install Crew from the latest release** ("2. Crew from a release"), not from source, unless the user asks to build it or work on it. Check the runtimes (`dotnet --list-runtimes` shows `Microsoft.WindowsDesktop.App 8.x`; `Get-AppxPackage Microsoft.WindowsAppRuntime.1.8` returns a package) and install what's missing with `winget`. Download and check the release with the commands there; stop if the checksum doesn't match.
+3. **Certificate.** Trusting `crew-release.cer` needs an **admin** PowerShell: give the user the exact `Import-Certificate` command from step 3 there and wait for them to confirm. Don't try to elevate yourself.
+4. **Install** with `Add-AppxPackage`, then start Crew (`Start-Process "shell:AppsFolder\$((Get-AppxPackage Crew).PackageFamilyName)!App"`) and check `Invoke-RestMethod http://127.0.0.1:4792/api/health` answers (status `not-configured` is expected before Settings).
+5. **Relay route and key.** `relay-route.ps1` (from the release) restarts Relay and prints Crew's key once. Ask the user to run it in their own terminal (the key is a secret: don't capture it in logs or files). They paste it into Crew's Settings later. The route lists providers some PCs don't have (such as `claude-ollama-laptop`): Relay skips those on its own. **Don't install Ollama or download any model for Crew**; it uses whatever providers already pass `relay test`.
+6. **Hand over** the first-run steps to the user: the Jira API token and the Relay key are theirs to enter in Settings. Never put them in files, the repo or chat.
+7. If something fails, read `crew.log` in `%LOCALAPPDATA%\Packages\Crew_<id>\LocalState` and report the error. If Windows reports that part of an app was blocked ("can't confirm who published"), that is Smart App Control: stop and tell the user.
+8. **From source instead** (only when asked): follow "2b. Crew from source"; it also needs the .NET 8 SDK (`dotnet --list-sdks` shows 8.x). The first `package.ps1` downloads about 450 MB of NuGet packages and runs the tests: tell the user it takes a while; don't cancel and retry.
+
 ### Where things are stored
 
 - Settings: `settings.json`, and state (feed, AI cache, model health): `crew.db`, both in `%LOCALAPPDATA%\Packages\Crew_<id>\LocalState`.

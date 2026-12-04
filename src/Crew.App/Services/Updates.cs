@@ -5,9 +5,12 @@ using Crew.Core.Updates;
 namespace Crew.App.Services;
 
 /// <summary>
-/// Updates from git, on a click: looks for new commits on origin/main at start and every few hours (git fetch only),
-/// notifies once per new commit, and Update (the notification's button, or Settings → General) runs build\update.ps1:
-/// pull, build\package.ps1 -Install, start Crew again.
+/// Updates, on a click. Looks at start and every few hours, notifies once per new version, and Update (the
+/// notification's button, or Settings → General) installs it:
+/// - installed from a clone (build\package.ps1 -Install wrote source.json): new commits on origin/main (git fetch only);
+///   Update runs build\update.ps1: pull, package.ps1 -Install, start Crew again.
+/// - installed from a GitHub release (no source.json): the latest release; Update downloads its MSIX, checks it
+///   against its SHA-256 and installs it, then starts Crew again.
 /// </summary>
 public static class Updates
 {
@@ -25,6 +28,14 @@ public static class Updates
     /// <summary>The clone Crew was installed from; null when it wasn't installed with build\package.ps1 -Install.</summary>
     public static UpdateSource? Source => UpdateSource.Load(SourcePath);
 
+    /// <summary>Installed from a GitHub release: no clone to pull, so updates come from the releases.</summary>
+    public static bool FromRelease => Source is null && Installed is not null;
+
+    private static Version? Installed => App.Version() is { } v && Version.TryParse(v, out var x) ? x : null;
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(30) };
+    private static readonly ReleaseChecker Releases = new(Http);
+    private static Release? _release;
+
     /// <summary>The last check's answer (null before the first one).</summary>
     public static UpdateStatus? Status { get; private set; }
 
@@ -37,23 +48,28 @@ public static class Updates
     public static void Start()
     {
         ReportLastRun();
-        if (Source is null) { Log.Write("updates: no source.json, so no update checks (install with build\\package.ps1 -Install)"); return; }
+        if (Source is null && !FromRelease) { Log.Write("updates: not installed from a clone or a release, so no update checks"); return; }
         _timer = new Timer(_ => _ = CheckAsync(notify: true), null, TimeSpan.FromMinutes(1), Every);
     }
 
     /// <param name="notify">Show the Windows notification when there is a new commit to install.</param>
     public static async Task CheckAsync(bool notify = false)
     {
-        if (Source is not { } source) return;
+        if (Source is null && !FromRelease) return;
         await Gate.WaitAsync();
         try
         {
-            Status = await Checker.CheckAsync(source, CancellationToken.None);
+            if (Source is { } clone) Status = await Checker.CheckAsync(clone, CancellationToken.None);
+            else
+            {
+                _release = await Releases.LatestAsync(CancellationToken.None);
+                Status = ReleaseChecker.StatusOf(_release, Installed!);
+            }
             Error = null;
             if (notify && Status.Ready && Seen() != Status.Latest)
             {
                 File.WriteAllText(SeenPath, Status.Latest);
-                Toasts.ShowUpdate(Status.Behind, Status.Subject);
+                Toasts.ShowUpdate(Status);
             }
         }
         catch (Exception ex)
@@ -77,6 +93,7 @@ public static class Updates
     /// </summary>
     public static string? Run()
     {
+        if (FromRelease) return RunRelease();
         if (Source is not { } source) return "Crew wasn't installed with build\\package.ps1 -Install, so it can't update itself.";
         if (Status?.Blocker is { } why) return why;
         var script = Path.Combine(source.Repo, "build", "update.ps1");
@@ -92,6 +109,59 @@ public static class Updates
         App.Quit();
         return null;
     }
+
+    /// <summary>
+    /// A release install's Update: writes update-release.ps1 (download, check the SHA-256, Add-AppxPackage, start
+    /// Crew) into LocalState and runs it as a one-time task, as build\update.ps1 is run. Returns why it can't, or null.
+    /// </summary>
+    private static string? RunRelease()
+    {
+        if (_release is not { } r || Status is not { Ready: true }) return "There's no newer Crew release to install.";
+        var script = Path.Combine(Paths.LocalState, "update-release.ps1");
+        string Q(string v) => "'" + v.Replace("'", "''") + "'";
+        try
+        {
+            File.WriteAllText(script, ReleaseScript
+                .Replace("@MSIX", Q(r.MsixUrl)).Replace("@SHA", Q(r.ShaUrl)).Replace("@RESULT", Q(ResultPath))
+                .Replace("@PFN", Q(Windows.ApplicationModel.Package.Current.Id.FamilyName)).Replace("@TASK", Q(TaskName)));
+            Schtasks("/create", "/tn", TaskName, "/sc", "once", "/st", "00:00", "/f",
+                "/tr", $"powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{script}\"");
+            Schtasks("/run", "/tn", TaskName);
+        }
+        catch (Exception ex) { return "Couldn't start the update: " + ex.Message; }
+        Log.Write($"updates: installing release {r.Tag}");
+        App.Quit();
+        return null;
+    }
+
+    private const string ReleaseScript = """
+        # Written by Crew for its Update button (a release install): downloads the new MSIX, checks it, installs it.
+        $ErrorActionPreference = 'Stop'
+        $Host.UI.RawUI.WindowTitle = 'Updating Crew'
+        $dir = Join-Path $env:TEMP 'crew-update'
+        $ok = $false
+        try {
+            New-Item -ItemType Directory -Force $dir | Out-Null
+            Write-Host '== Downloading Crew'
+            $msix = Join-Path $dir 'Crew.msix'; $sha = "$msix.sha256"
+            Invoke-WebRequest @MSIX -OutFile $msix -UseBasicParsing
+            Invoke-WebRequest @SHA -OutFile $sha -UseBasicParsing
+            $want = ((Get-Content $sha -Raw).Trim() -split '\s+')[0]
+            if ((Get-FileHash $msix -Algorithm SHA256).Hash -ne $want) { throw 'The download is damaged (its checksum does not match).' }
+            Write-Host '== Installing'
+            Add-AppxPackage -Path $msix -ForceApplicationShutdown
+            $ok = $true
+            [System.IO.File]::WriteAllText(@RESULT, "ok`n")
+        } catch {
+            Write-Host $_ -ForegroundColor Red
+            [System.IO.File]::WriteAllText(@RESULT, "failed`n$($_.Exception.Message)")
+        } finally {
+            schtasks /delete /tn @TASK /f *> $null
+            Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        Start-Process ('shell:AppsFolder\' + @PFN + '!App')
+        if (-not $ok) { Read-Host 'Crew was not updated. Press Enter to close' }
+        """;
 
     private static void Schtasks(params string[] args)
     {

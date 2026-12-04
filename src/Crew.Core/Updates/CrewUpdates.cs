@@ -29,7 +29,8 @@ public sealed record UpdateSource(string Repo, string Commit)
 /// <param name="Latest">origin/main's commit: the notification is shown once per commit.</param>
 /// <param name="Subject">That commit's first line.</param>
 /// <param name="Blocker">Why Update can't run in this clone (another branch, local changes), or null.</param>
-public sealed record UpdateStatus(int Behind, string Latest, string Subject, string? Blocker)
+/// <param name="Version">For a release install: the latest release's version (Behind is then 1 when it is newer).</param>
+public sealed record UpdateStatus(int Behind, string Latest, string Subject, string? Blocker, string? Version = null)
 {
     /// <summary>There is something new and Update can install it.</summary>
     public bool Ready => Behind > 0 && Blocker is null;

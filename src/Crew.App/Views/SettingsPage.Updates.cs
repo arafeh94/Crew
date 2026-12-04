@@ -29,10 +29,11 @@ public sealed partial class SettingsPage
         {
             var v = "Crew " + (App.Version() ?? "(not installed)");
             var s = Updates.Status;
-            version.Text = Updates.Source is null ? v
+            version.Text = Updates.Source is null && !Updates.FromRelease ? v
                 : Updates.Error is not null ? v + " · couldn't look for updates"
                 : s is null ? v
                 : s.Behind == 0 ? v + " · up to date"
+                : s.Version is { } newer ? $"{v} · version {newer} is out"
                 : $"{v} · {s.Behind} new change{(s.Behind == 1 ? "" : "s")} on GitHub";
             var any = s is { Behind: > 0 } && Updates.Error is null;
             update.Visibility = any && s!.Blocker is null ? Visibility.Visible : Visibility.Collapsed;

@@ -2,13 +2,19 @@
 #   build\package.ps1            -> prints the .msix path
 #   build\package.ps1 -Install   -> also installs (or updates) it for the current user, and records the clone and
 #                                   commit for Crew's update check (build\update.ps1 runs this after a pull)
-param([switch]$Install)
+# Releases (.github/workflows/release.yml) sign with a certificate file instead of this PC's certificate:
+# CREW_PFX is its path and CREW_PFX_PASSWORD its password; -Version sets the version.
+param([switch]$Install, [string]$Version)
 $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..')
 $thumbFile = Join-Path $PSScriptRoot 'crew.thumbprint'
 
-if (-not (Test-Path $thumbFile)) { throw 'No signing certificate yet. Run build\make-cert.ps1 first.' }
-$thumb = (Get-Content $thumbFile -Raw).Trim()
+if ($env:CREW_PFX) {
+    $signing = @("-p:PackageCertificateKeyFile=$env:CREW_PFX", "-p:PackageCertificatePassword=$env:CREW_PFX_PASSWORD")
+} else {
+    if (-not (Test-Path $thumbFile)) { throw 'No signing certificate yet. Run build\make-cert.ps1 first.' }
+    $signing = @("-p:PackageCertificateThumbprint=$((Get-Content $thumbFile -Raw).Trim())")
+}
 
 Write-Host '== Tests'
 dotnet test (Join-Path $root 'tests\Crew.Core.Tests') --nologo
@@ -17,7 +23,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Tests failed; not packaging.' }
 Write-Host '== Package'
 # Each build gets a higher version (1.0.<day of 2026+>.<2-second tick of day>) so it installs over the last one.
 $now = Get-Date
-$version = '1.0.{0}.{1}' -f [int]($now.Date - [datetime]'2026-01-01').TotalDays, [int][Math]::Floor($now.TimeOfDay.TotalSeconds / 2)
+$version = if ($Version) { $Version } else { '1.0.{0}.{1}' -f [int]($now.Date - [datetime]'2026-01-01').TotalDays, [int][Math]::Floor($now.TimeOfDay.TotalSeconds / 2) }
 $manifest = Join-Path $root 'src\Crew.App\Package.appxmanifest'
 $original = [System.IO.File]::ReadAllText($manifest)
 [System.IO.File]::WriteAllText($manifest, ($original -replace '(<Identity [^>]*Version=")[^"]+', "`${1}$version"))
@@ -29,7 +35,7 @@ $commit = (git -C $root rev-parse HEAD).Trim()
 try {
     dotnet build (Join-Path $root 'src\Crew.App\Crew.App.csproj') --nologo -c Release -p:Platform=x64 `
         -p:GenerateAppxPackageOnBuild=true -p:AppxPackageSigningEnabled=true `
-        -p:PackageCertificateThumbprint=$thumb -p:AppxPackageDir="$out\" -p:UapAppxPackageBuildMode=SideloadOnly
+        @signing -p:AppxPackageDir="$out\" -p:UapAppxPackageBuildMode=SideloadOnly
     if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
 } finally {
     [System.IO.File]::WriteAllText($manifest, $original)
