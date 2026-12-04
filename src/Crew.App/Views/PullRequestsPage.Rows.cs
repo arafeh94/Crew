@@ -91,6 +91,7 @@ public sealed partial class PullRequestsPage
         link.PointerEntered += (_, _) => title.TextDecorations = Windows.UI.Text.TextDecorations.Underline;
         link.PointerExited += (_, _) => title.TextDecorations = Windows.UI.Text.TextDecorations.None;
         AutomationProperties.SetName(link, $"#{n} {pr.Pr.Title}");
+        link.Click += (_, _) => Open(pr);
 
         var labels = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
         if (pr.Pr.Draft) labels.Children.Add(MergeDialog.Pill("Draft", Theme.B(p.Card2), Theme.B(p.Text2)));
@@ -208,6 +209,18 @@ public sealed partial class PullRequestsPage
             : "GitHub is still checking it";
         AutomationProperties.SetName(b, "Can't merge: " + why);
         return b;
+    }
+
+    /// <summary>Opens the PR's diff in a Crew tab and marks it seen (its unread dot goes).</summary>
+    private void Open(PrDetails pr)
+    {
+        var key = PullRequestBoard.SeenKey(pr);
+        if (PullRequestBoard.IsUnread(pr, _host.Settings.PrSeen))
+        {
+            MergeDialog.Remember(s => s.PrSeen[key] = pr.UpdatedAt);
+            DrawRows();
+        }
+        App.OpenPrDiff(pr);
     }
 
     /// <summary>A merge from the row's dialog: the row leaves the list and the views are counted again.</summary>

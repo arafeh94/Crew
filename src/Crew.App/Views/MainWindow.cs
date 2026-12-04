@@ -726,6 +726,28 @@ public sealed partial class MainWindow : Window
         if (select) _tabs.SelectedItem = existing;
     }
 
+    /// <summary>Opens a pull request's Diff tab (PR mode: merge-base to head), or switches to it.</summary>
+    public void OpenPrDiffTab(Crew.Core.Git.PrDetails pr, bool select = true)
+    {
+        var tag = $"prdiff:{pr.Repo}#{pr.Pr.Number}";
+        var existing = _tabs.TabItems.OfType<TabViewItem>().FirstOrDefault(t => string.Equals(t.Tag as string, tag, StringComparison.OrdinalIgnoreCase));
+        if (existing is null)
+        {
+            existing = new TabViewItem
+            {
+                Header = TabTitle($"#{pr.Pr.Number} · Diff"),
+                Tag = tag,
+                IconSource = new FontIconSource { Glyph = DiffPage.Glyph },
+                Content = Opening(Page(new DiffPage(pr).Root)),
+            };
+            _tabs.TabItems.Add(existing);
+        }
+        if (select) _tabs.SelectedItem = existing;
+    }
+
+    /// <summary>Fetches the Pull Requests list again, if its page was opened.</summary>
+    public void RefreshPullRequests() => _prPage?.Refresh();
+
     /// <summary>A new tab's page slides up and fades in once, the first time it shows (not on every revisit).</summary>
     private static UIElement Opening(UIElement page)
     {

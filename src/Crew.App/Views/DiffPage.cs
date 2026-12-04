@@ -64,10 +64,20 @@ public sealed partial class DiffPage
 
     public UIElement Root { get; }
 
-    public DiffPage(string issueKey, IReadOnlyList<GitBranch> branches)
+    /// <summary>PR mode: the one pull request compared (from the Pull Requests page); null for an issue's branches.</summary>
+    private readonly PrDetails? _pr;
+
+    /// <summary>An issue's branches, each against its base.</summary>
+    public DiffPage(string issueKey, IReadOnlyList<GitBranch> branches) : this(issueKey.ToUpperInvariant(), branches, null) { }
+
+    /// <summary>PR mode: one pull request, from where it left its base (the merge-base) to its head, as GitHub shows it.</summary>
+    public DiffPage(PrDetails pr) : this($"{RepoNameOf(pr.Repo)}#{pr.Pr.Number}", [], pr) { }
+
+    private DiffPage(string key, IReadOnlyList<GitBranch> branches, PrDetails? pr)
     {
-        _key = issueKey.ToUpperInvariant();
+        _key = key;
         _branches = branches;
+        _pr = pr;
 
         var refresh = IconButton("", "Compare again");
         refresh.Click += async (_, _) => await LoadAsync();
@@ -119,7 +129,7 @@ public sealed partial class DiffPage
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         Grid.SetRow(body, 1);
-        root.Children.Add(header);
+        root.Children.Add(pr is null ? header : PrHeader(pr));
         root.Children.Add(body);
 
         // IntelliJ's keys: F7 / Shift+F7 next / previous change; Alt+Right / Alt+Left next / previous file.
@@ -148,9 +158,9 @@ public sealed partial class DiffPage
         ShowMessage(null);
         _summary.Text = "Comparing the branches with their base…";
         IReadOnlyList<(DiffRange Range, IReadOnlyList<DiffFile> Files)> diffs;
-        try { diffs = await _host.DiffAsync(_branches, cts.Token); }
+        try { diffs = _pr is { } prMode ? await PrDiffAsync(prMode, cts.Token) : await _host.DiffAsync(_branches, cts.Token); }
         catch (OperationCanceledException) { return; }
-        catch (Exception ex) { _fileList.Children.Clear(); _summary.Text = "Couldn't compare: " + ex.Message; return; }
+        catch (Exception ex) { _fileList.Children.Clear(); _summary.Text = "Couldn't compare: " + ex.Message; CompareFailed(ex); return; }
         if (cts.IsCancellationRequested) return;
 
         _diffs = diffs;
@@ -168,6 +178,7 @@ public sealed partial class DiffPage
             ? $"No branch for {_key} found in your repos."
             : $"{_files.Count} file{(_files.Count == 1 ? "" : "s")} changed · +{added} −{removed} · " +
               string.Join(", ", diffs.Select(d => $"{d.Range.Branch} → {d.Range.BaseName}"));
+        ShowPrFiles();
         if (_files.Count == 0)
         {
             _fileList.Children.Add(Text("No changes against the base branch (merged already, or nothing pushed yet).", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
@@ -226,7 +237,7 @@ public sealed partial class DiffPage
         head.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = range.Repo, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(Theme.Project(range.Repo)) });
         head.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = $"  {files.Count} file{(files.Count == 1 ? "" : "s")}", Foreground = Brush("TextFillColorTertiaryBrush"), FontSize = 12 });
         _fileList.Children.Add(head);
-        var branch = Text($"{range.Branch} → {range.BaseName}", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+        var branch = Text($"{_pr?.Pr.Head ?? range.Branch} → {range.BaseName}", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
         branch.Margin = new Thickness(6, 0, 6, 6);
         branch.TextTrimming = TextTrimming.CharacterEllipsis;
         _fileList.Children.Add(branch);
@@ -492,8 +503,8 @@ public sealed partial class DiffPage
             Grid.SetColumn(t, col);
             return t;
         }
-        g.Children.Add(Side(f.Range.BaseName, 1));
-        g.Children.Add(Side(f.Range.Branch, 3));
+        g.Children.Add(Side(SideName(f, left: true), 1));
+        g.Children.Add(Side(SideName(f, left: false), 3));
         return g;
     }
 

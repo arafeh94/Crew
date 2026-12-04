@@ -96,11 +96,11 @@ public sealed partial class DiffPage
         _resolveAll.HorizontalContentAlignment = HorizontalAlignment.Center;
         _resolveAll.Padding = new Thickness(14, 8, 16, 8);
         _resolveAll.Click += async (_, _) => await ResolveAllAsync();
-        _merge = CrewButton("\uE73E", "Squash and merge", primary: true);
+        _merge = _pr is null ? CrewButton("\uE73E", "Squash and merge", primary: true) : CrewButton(MergeDialog.Glyph, "Merge", primary: true);
         _merge.HorizontalAlignment = HorizontalAlignment.Stretch;
         _merge.HorizontalContentAlignment = HorizontalAlignment.Center;
         _merge.Padding = new Thickness(14, 10, 16, 10);
-        _merge.Click += (_, _) => ConfirmMerge();
+        _merge.Click += (_, _) => { if (_pr is null) ConfirmMerge(); else MergeFromDialog(); };
         var footer = new StackPanel { Spacing = 8, Margin = new Thickness(0, 4, 0, 0), Children = { _resolveAll, _merge } };
         UpdateFooter();
         return footer;
@@ -126,7 +126,8 @@ public sealed partial class DiffPage
     {
         if (_resolveAll is null) return;
         _resolveAll.IsEnabled = OpenClaude().Count > 0;
-        _merge.IsEnabled = OpenPrs().Count > 0;
+        _merge.IsEnabled = _pr is null ? OpenPrs().Count > 0 : PrCanMerge();
+        ShowOpenTalks();
     }
 
     /// <summary>The pull requests of the compared branches, and their threads and Claude's verdict, from GitHub.</summary>
@@ -137,8 +138,9 @@ public sealed partial class DiffPage
             var repo = Repo(range.RepoPath);
             try
             {
-                var prs = await Task.Run(() => Prs.OpenAsync(range.RepoPath, CancellationToken.None));
-                repo.Pr = PullRequests.ForIssue(prs, _key, range.Branch);
+                // PR mode compares one known pull request; an issue's is found by its key or branch.
+                repo.Pr = _pr is { } fixedPr ? fixedPr.Pr
+                    : PullRequests.ForIssue(await Task.Run(() => Prs.OpenAsync(range.RepoPath, CancellationToken.None)), _key, range.Branch);
                 if (repo.Pr is not { } pr) continue;
                 var threads = await Task.Run(() => Gh.ThreadsAsync(range.RepoPath, pr.Number, CancellationToken.None));
                 repo.Threads = [.. threads, .. repo.Threads.Where(t => t.Local)];
@@ -168,7 +170,8 @@ public sealed partial class DiffPage
             var files = _files.Where(DiffReview.Reviewable).ToList();
             if (files.Count == 0) { Toast(_review, "Nothing for Claude to review: only docs and generated files changed"); return; }
             string? task = null;
-            try { task = Crew.Core.Issues.ClaudeTask.Prompt(await _host.Jira.GetIssueAsync(_key, CancellationToken.None), _host.Settings.IssueUrl(_key), ask: "Review the code change below against this task."); }
+            if (_pr is not null) task = PrTask(); // no Jira task in PR mode
+            else try { task = Crew.Core.Issues.ClaudeTask.Prompt(await _host.Jira.GetIssueAsync(_key, CancellationToken.None), _host.Settings.IssueUrl(_key), ask: "Review the code change below against this task."); }
             catch (Exception ex) { Log.Write($"diff {_key}: review: task: {ex.Message}"); } // review the code alone
             await _prsLoaded;
             var heads = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

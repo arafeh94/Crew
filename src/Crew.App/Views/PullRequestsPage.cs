@@ -735,7 +735,7 @@ public sealed partial class PullRequestsPage
     // ---- Small layout panels (WinUI has neither) ----
 
     /// <summary>Lays its children left to right and wraps them onto new lines when the row is full.</summary>
-    private sealed partial class WrapRow : Panel
+    internal sealed partial class WrapRow : Panel
     {
         public double Spacing { get; set; }
         public double LineSpacing { get; set; }
@@ -783,7 +783,7 @@ public sealed partial class PullRequestsPage
     /// One line of children at their own widths, except <see cref="Shrink"/>, which gets what's left (and ends in "…"):
     /// a title with its chip and labels, or a branch name in the meta line.
     /// </summary>
-    private sealed partial class ShrinkRow : Panel
+    internal sealed partial class ShrinkRow : Panel
     {
         public int Shrink { get; set; }
         public double Spacing { get; set; } = 6;

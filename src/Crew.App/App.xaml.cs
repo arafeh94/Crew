@@ -255,6 +255,16 @@ public partial class App : Application
         ShowMain();
         _main!.OpenPullRequestsTab();
     }
+
+    /// <summary>Opens a pull request's Diff tab (PR mode).</summary>
+    public static void OpenPrDiff(Crew.Core.Git.PrDetails pr)
+    {
+        ShowMain();
+        _main!.OpenPrDiffTab(pr);
+    }
+
+    /// <summary>Fetches the Pull Requests list again if its page exists (a PR was merged from its Diff tab).</summary>
+    public static void RefreshPullRequests() => _main?.RefreshPullRequests();
     public static Task RefreshNowAsync() => _loop?.TickAsync() ?? Task.CompletedTask;
 
     public static void Quit()
