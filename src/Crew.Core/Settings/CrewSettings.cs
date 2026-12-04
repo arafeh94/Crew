@@ -26,6 +26,12 @@ public record IssueBranch(string Project, string Branch, string Base);
 
 public record DiscordChannel(string Handle, string Name, string Url);
 
+/// <summary>An Inbox rule: a notification whose title or text contains these words goes where Action says (Focused).</summary>
+public record InboxRule(string Contains, string Action = "focus")
+{
+    public const string Focus = "focus";
+}
+
 public class CrewSettings
 {
     public string JiraBaseUrl { get; set; } = "https://example.atlassian.net";
@@ -168,6 +174,10 @@ public class CrewSettings
     public bool TeamClockAlerts { get; set; }
     /// <summary>The Inbox shows only your notifications (Mine) instead of All.</summary>
     public bool InboxMineOnly { get; set; }
+    /// <summary>The Inbox's tab: "all", "mine" or "focused". Empty: from InboxMineOnly (saved before Focused existed).</summary>
+    public string InboxView { get; set; } = "";
+    /// <summary>Inbox rules, like an email client's (Settings → Rules): what they match goes to the Inbox's Focused tab.</summary>
+    public List<InboxRule> InboxRules { get; set; } = [];
 
     /// <summary>Saved commands per project, run from the home page's Run button (Settings → Projects → Commands).</summary>
     public List<ProjectCommand> ProjectCommands { get; set; } = [];

@@ -48,6 +48,17 @@ public class SettingsTests
     }
 
     [Fact]
+    public void SaveLoad_RoundTrips_InboxRules()
+    {
+        var store = new SettingsStore(Path.Combine(TempDir(), "settings.json"));
+        store.Save(new CrewSettings { InboxRules = [new("→ In Review")], InboxView = "focused" });
+        var loaded = store.Load();
+        Assert.Equal(new InboxRule("→ In Review", InboxRule.Focus), Assert.Single(loaded.InboxRules));
+        Assert.Equal("focused", loaded.InboxView);
+        Assert.Empty(new SettingsStore(Path.Combine(TempDir(), "settings.json")).Load().InboxRules);
+    }
+
+    [Fact]
     public void SaveLoad_RoundTrips_Team()
     {
         var store = new SettingsStore(Path.Combine(TempDir(), "settings.json"));

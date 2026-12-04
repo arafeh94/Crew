@@ -66,6 +66,14 @@ public sealed partial class SettingsPage
     private readonly TextBox _agentRunner = new() { Header = "Runner (optional)", PlaceholderText = "claude", MinWidth = 260 };
     private readonly StackPanel _commandRows = new() { Spacing = 8 };
     private readonly List<(ComboBox Program, ComboBox Project, TextBox Title, TextBox Command, UIElement Row)> _commands = [];
+    private readonly StackPanel _ruleRows = new() { Spacing = 8 };
+    private readonly List<(TextBox Contains, UIElement Row)> _rules = [];
+
+    /// <summary>
+    /// A rule started from a notification (the Inbox's right-click Create rule): added as a new row, filled in, when
+    /// Settings shows its Rules section. Saved with the rest on Save.
+    /// </summary>
+    public static Crew.Core.Settings.InboxRule? PendingRule { get; set; }
     private readonly TextBox _projectPaths = new() { Header = "Project folders (one per line)", AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, MinHeight = 64, PlaceholderText = @"C:\code\my-app" };
 
     // General
@@ -100,7 +108,15 @@ public sealed partial class SettingsPage
     private Action<string>? _jump;
 
     /// <summary>Scrolls to a section by its tab's label (e.g. "Projects").</summary>
-    public void ShowSection(string label) => _jump?.Invoke(label);
+    public void ShowSection(string label)
+    {
+        if (label == "Rules" && PendingRule is { } draft)
+        {
+            PendingRule = null;
+            AddRuleRow(draft, focus: true);
+        }
+        _jump?.Invoke(label);
+    }
 
     /// <param name="onboarding">First run: only these steps (Onboarding.*), one page each, instead of the whole page.</param>
     public SettingsPage(IReadOnlyList<string>? onboarding = null)
@@ -151,7 +167,7 @@ public sealed partial class SettingsPage
         cancel.Click += (_, _) => CloseRequested?.Invoke();
 
         var panel = new StackPanel { Spacing = 24, Padding = new Thickness(24, 16, 24, 24), HorizontalAlignment = HorizontalAlignment.Stretch };
-        FrameworkElement secJira, secTeam, secAlerts, secAi, secWidgets, secProjects, secTeams, secGeneral;
+        FrameworkElement secJira, secTeam, secAlerts, secRules, secAi, secWidgets, secProjects, secTeams, secGeneral;
         panel.Children.Add(Text("Settings", "TitleTextBlockStyle"));
         panel.Children.Add(secJira = Section("Jira", _baseUrl, _email, _token, _projects, Row(testJira, _jiraResult), CustomStatusesBox(),
             Text("Each line adds a tile to the board's status filter that shows issues in any of those statuses. Use the exact status names from Jira, or describe the filters you want in your own words and press the lightning button: the AI writes the lines from your projects' real statuses.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush")));
@@ -160,6 +176,9 @@ public sealed partial class SettingsPage
             Text("Tick the people to watch. You can shorten their names (toasts use them) and put people in groups to filter by.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             _teamRows, _staleDays));
         panel.Children.Add(secAlerts = Section("Alerts", _poll, _ownChanges));
+        panel.Children.Add(secRules = Section("Rules",
+            Text("Like email rules: a notification whose title or text contains these words goes to the Inbox's Focused tab. Right-click a notification and pick Create rule to start one from it.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
+            _ruleRows, AddRuleButton()));
         panel.Children.Add(secAi = Section("AI analysis", _relayKey,
             Text("Models, tried in order. If one fails Crew uses the next: limits lock it until they reset, broken models are stopped until you re-enable them.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             _chainRows, Row(_model.Root, loadModels), _fallback,
@@ -219,7 +238,7 @@ public sealed partial class SettingsPage
         {
             FrameworkElement? target = label switch
             {
-                "Jira" => secJira, "Team" => secTeam, "Alerts" => secAlerts, "AI" => secAi, "Widgets" => secWidgets,
+                "Jira" => secJira, "Team" => secTeam, "Alerts" => secAlerts, "Rules" => secRules, "AI" => secAi, "Widgets" => secWidgets,
                 "Projects" => secProjects, "Microsoft" => secTeams, "General" => secGeneral, _ => null,
             };
             if (target is null) return;
@@ -235,6 +254,7 @@ public sealed partial class SettingsPage
             ("", "Jira", () => secJira),
             ("", "Team", () => secTeam),
             ("", "Alerts", () => secAlerts),
+            ("\uE71C", "Rules", () => secRules),
             ("", "AI", () => secAi),
             ("", "Widgets", () => secWidgets),
             ("", "Projects", () => secProjects),
@@ -402,6 +422,7 @@ public sealed partial class SettingsPage
         _baseBranches.Text = string.Join(", ", _s.BaseBranches);
         _projectPaths.Text = string.Join("\r", _s.ProjectPaths);
         foreach (var c in _s.ProjectCommands) AddCommandRow(c);
+        foreach (var r in _s.InboxRules) AddRuleRow(r);
         // New or removed folders show up in the commands' project lists.
         _projectPaths.LostFocus += (_, _) => { foreach (var c in _commands) FillProjects(c.Project, c.Project.SelectedItem is ComboBoxItem { Tag: string sel } ? sel : null); RenderColors(); };
         _colors = new(_s.ProjectColors, StringComparer.OrdinalIgnoreCase);
@@ -750,6 +771,11 @@ public sealed partial class SettingsPage
             })
             .Where(c => c.Command.Length > 0)
             .ToList();
+        _s.InboxRules = _rules
+            .Select(r => new Crew.Core.Settings.InboxRule(r.Contains.Text.Trim()))
+            .Where(r => r.Contains.Length > 0)
+            .DistinctBy(r => r.Contains, StringComparer.OrdinalIgnoreCase)
+            .ToList();
         var bases = SplitList(_baseBranches.Text);
         _s.BaseBranches = bases.Count > 0 ? bases : ["main"];
         _s.ApiEnabled = _apiOn.IsOn;
@@ -782,6 +808,8 @@ public sealed partial class SettingsPage
         _s.IssueBranches = onDisk.IssueBranches;
         _s.MergeMethod = onDisk.MergeMethod;
         _s.PinnedTabs = onDisk.PinnedTabs;
+        _s.InboxMineOnly = onDisk.InboxMineOnly;
+        _s.InboxView = onDisk.InboxView;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         _host.SettingsStore.Save(_s);
         var saved = sw.ElapsedMilliseconds;
@@ -801,6 +829,73 @@ public sealed partial class SettingsPage
         add.HorizontalAlignment = HorizontalAlignment.Left;
         add.Click += (_, _) => AddCommandRow(null);
         return add;
+    }
+
+    private Button AddRuleButton()
+    {
+        var add = CrewButton("\uE710", "Add rule");
+        add.HorizontalAlignment = HorizontalAlignment.Left;
+        add.Click += (_, _) => AddRuleRow(null, focus: true);
+        return add;
+    }
+
+    /// <summary>The Inbox's notifications, read once, for the rules' live match counts.</summary>
+    private IReadOnlyList<Crew.Core.State.StateStore.SentToast>? _inboxForRules;
+
+    /// <summary>One rule: the words a notification contains, where it goes, how many it matches now, and remove.</summary>
+    private void AddRuleRow(Crew.Core.Settings.InboxRule? r, bool focus = false)
+    {
+        var contains = new TextBox { PlaceholderText = "→ In Review", Text = r?.Contains ?? "" };
+        var goes = Text("Focused", "BodyTextBlockStyle");
+        goes.VerticalAlignment = VerticalAlignment.Center;
+        // How many notifications in the Inbox it catches, as you type: shows the words are right before saving.
+        var count = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+        count.VerticalAlignment = VerticalAlignment.Center;
+        void Count()
+        {
+            var words = contains.Text.Trim();
+            if (words.Length == 0) { count.Text = ""; return; }
+            _inboxForRules ??= _host.State.Toasts();
+            var rule = new Crew.Core.Settings.InboxRule(words);
+            var n = _inboxForRules.Count(t => Crew.Core.Changes.InboxRules.Matches(rule, t.Title, t.Body));
+            count.Text = n == 0 ? "No matches yet" : n == 1 ? "1 notification" : $"{n} notifications";
+        }
+        contains.TextChanged += (_, _) => Count();
+        Count();
+        var remove = IconButton("\uE74D", "Remove rule");
+        remove.VerticalAlignment = VerticalAlignment.Center;
+
+        if (_ruleRows.Children.Count == 0)
+            _ruleRows.Children.Add(RuleGrid(
+                Text("A notification containing", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
+                Text("Goes to", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
+                Text("Matches now", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
+                new Border()));
+        var row = RuleGrid(contains, goes, count, remove);
+        var entry = (contains, (UIElement)row);
+        _rules.Add(entry);
+        _ruleRows.Children.Add(row);
+        remove.Click += (_, _) =>
+        {
+            _rules.Remove(entry);
+            _ruleRows.Children.Remove(row);
+            if (_rules.Count == 0) _ruleRows.Children.Clear(); // no rows: no header either
+        };
+        if (focus)
+            contains.Loaded += (_, _) => { contains.Focus(FocusState.Programmatic); contains.SelectionStart = contains.Text.Length; };
+    }
+
+    private static Grid RuleGrid(params FrameworkElement[] cells)
+    {
+        var row = new Grid { ColumnSpacing = 12 };
+        foreach (var w in new[] { new GridLength(1, GridUnitType.Star), new GridLength(110), new GridLength(150), new GridLength(40) })
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
+        for (var i = 0; i < cells.Length; i++)
+        {
+            Grid.SetColumn(cells[i], i);
+            row.Children.Add(cells[i]);
+        }
+        return row;
     }
 
     private void FillProjects(ComboBox box, string? selected)

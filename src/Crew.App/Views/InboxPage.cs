@@ -34,8 +34,8 @@ public sealed class InboxPage
         var note = Text("The notifications Crew showed on Windows, newest first.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
         _markAll.Click += (_, _) =>
         {
-            // With Mine on, only your notifications: the others stay new for when you look at All.
-            if (_host.Settings.InboxMineOnly) foreach (var t in _host.State.Toasts().Where(t => !t.Read && Mine(t))) _host.State.MarkToastRead(t.Id);
+            // With Mine or Focused on, only those: the others stay new for when you look at All.
+            if (View != "all") foreach (var t in _host.State.Toasts().Where(t => !t.Read && Shows(t))) _host.State.MarkToastRead(t.Id);
             else _host.State.MarkToastRead(null);
             QueueRender();
         };
@@ -62,9 +62,12 @@ public sealed class InboxPage
             _inboxButtons = now;
             QueueRender();
         };
+        // Rules saved in Settings change what Focused holds.
+        Action reloaded = () => App.RunOnUi(() => { DrawScope(); QueueRender(); });
         Toasts.Kept += kept;
         WidgetHost.Instance.ButtonsChanged += buttons;
-        _unhook = () => { Toasts.Kept -= kept; WidgetHost.Instance.ButtonsChanged -= buttons; };
+        _host.SettingsReloaded += reloaded;
+        _unhook = () => { Toasts.Kept -= kept; WidgetHost.Instance.ButtonsChanged -= buttons; _host.SettingsReloaded -= reloaded; };
         // The tab shows at once with a skeleton; the rows are drawn right after, not during the click.
         _list.Children.Add(Card(SkeletonLines(6)));
         QueueRender();
@@ -125,22 +128,31 @@ public sealed class InboxPage
         QueueRender();
     }
 
-    // ---- All | Mine ----
-    // A two-option switch: the picked one filled with the accent's soft colour, the other plain. Remembered in settings.
+    // ---- All | Mine | Focused ----
+    // A switch: the picked one filled with the accent's soft colour, the others plain. Remembered in settings.
     private readonly StackPanel _scope = new() { Orientation = Orientation.Horizontal, Spacing = 2, Padding = new Thickness(2), CornerRadius = new CornerRadius(8) };
 
     /// <summary>Yours: about your own task, or a comment answering or @mentioning you (<see cref="Crew.Core.Changes.InboxMine"/>).</summary>
     private bool Mine(Crew.Core.State.StateStore.SentToast t) =>
         Crew.Core.Changes.InboxMine.IsMine(t.Title, _host.Settings.Me()?.DisplayName ?? _host.Settings.MyDisplayName);
 
+    /// <summary>Sent to Focused by one of the Inbox rules (Settings → Rules).</summary>
+    private bool Focused(Crew.Core.State.StateStore.SentToast t) =>
+        Crew.Core.Changes.InboxRules.IsFocused(t.Title, t.Body, _host.Settings.InboxRules);
+
+    /// <summary>The tab picked: all, mine or focused (InboxMineOnly, from before Focused existed, when not set yet).</summary>
+    private string View => _host.Settings.InboxView is "all" or "mine" or "focused" ? _host.Settings.InboxView : _host.Settings.InboxMineOnly ? "mine" : "all";
+
+    private bool Shows(Crew.Core.State.StateStore.SentToast t) => View switch { "mine" => Mine(t), "focused" => Focused(t), _ => true };
+
     private void DrawScope()
     {
         var p = Theme.Current;
         _scope.Background = Theme.B(p.Card2);
         _scope.Children.Clear();
-        foreach (var (label, mine) in new[] { ("All", false), ("Mine", true) })
+        foreach (var (label, view) in new[] { ("All", "all"), ("Mine", "mine"), ("Focused", "focused") })
         {
-            var on = _host.Settings.InboxMineOnly == mine;
+            var on = View == view;
             var b = new Button
             {
                 Content = new TextBlock { Text = label, FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal },
@@ -151,13 +163,15 @@ public sealed class InboxPage
             };
             var clear = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
             Paint(b, on ? Theme.Soft(p.Accent) : clear, on ? Theme.Soft(p.Accent) : Theme.B(p.Border), Theme.B(p.Border), on ? Theme.B(p.AccentText) : Theme.B(p.Text2), Theme.B(p.Text1), clear, clear);
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, label == "Mine" ? "Show only mine" : "Show all");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, view switch { "mine" => "Show only mine", "focused" => "Show focused", _ => "Show all" });
             b.Click += (_, _) =>
             {
-                if (_host.Settings.InboxMineOnly == mine) return;
-                _host.Settings.InboxMineOnly = mine;
+                if (View == view) return;
+                _host.Settings.InboxView = view;
+                _host.Settings.InboxMineOnly = view == "mine";
                 var saved = _host.SettingsStore.Load();
-                saved.InboxMineOnly = mine;
+                saved.InboxView = view;
+                saved.InboxMineOnly = view == "mine";
                 _host.SettingsStore.Save(saved);
                 _shown = Page;
                 DrawScope();
@@ -171,15 +185,20 @@ public sealed class InboxPage
     {
         _list.Children.Clear();
         var all = _host.State.Toasts();
-        if (_host.Settings.InboxMineOnly) all = all.Where(Mine).ToList();
+        if (View != "all") all = all.Where(Shows).ToList();
         _drawnNewest = all.FirstOrDefault()?.Id ?? 0;
         _markAll.Visibility = all.Any(t => !t.Read) ? Visibility.Visible : Visibility.Collapsed;
         var items = all.Take(_shown).ToList();
         if (items.Count == 0)
         {
-            _list.Children.Add(Card(Text(_host.Settings.InboxMineOnly
-                ? "Nothing about you yet. Changes to your tasks and replies to you show up here; All has the rest of the team's."
-                : "No notifications yet. Changes to your team's issues show up here as Crew notifies you.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush")));
+            _list.Children.Add(Card(Text(View switch
+            {
+                "mine" => "Nothing about you yet. Changes to your tasks and replies to you show up here; All has the rest of the team's.",
+                "focused" => _host.Settings.InboxRules.Count == 0
+                    ? "No rules yet. Right-click a notification and pick Create rule to send ones like it here."
+                    : "Nothing your rules catch yet. Notifications they match show up here.",
+                _ => "No notifications yet. Changes to your team's issues show up here as Crew notifies you.",
+            }, "BodyTextBlockStyle", "TextFillColorSecondaryBrush")));
             return;
         }
         var now = DateTimeOffset.UtcNow;
@@ -346,6 +365,16 @@ public sealed class InboxPage
             else if (section is { } go) App.ShowSettings(go);
             else if (issueKey is { } open) App.OpenIssue(open);
         }, read, widgets);
+        // Right-click: a rule that sends notifications like this one to Focused (Settings → Rules, filled in from it).
+        var menu = new MenuFlyout();
+        var createRule = new MenuFlyoutItem { Text = "Create rule", Icon = new FontIcon { Glyph = "\uE71C" } };
+        createRule.Click += (_, _) =>
+        {
+            SettingsPage.PendingRule = new Crew.Core.Settings.InboxRule(Crew.Core.Changes.InboxRules.Suggest(t.Title));
+            App.ShowSettings("Rules");
+        };
+        menu.Items.Add(createRule);
+        card.ContextFlyout = menu;
         return card;
     }
 }
