@@ -64,7 +64,7 @@ public sealed partial class DiffPage
     private bool _opened; // the review opened a commented file already
 
     private const string ReviewIdle = "REVIEW WITH CLAUDE";
-    private const string ReviewAgain = "REVIEW AGAIN WITH CLAUDE";
+    private const string ReviewAgain = "REVIEW AGAIN";
 
     /// <summary>Claude reviewed this change already (a verdict, or comments of its own): the button says "again".</summary>
     private bool Reviewed => Review.Verdict is not null || AllThreads().Any(t => t.ByClaude);
@@ -75,7 +75,7 @@ public sealed partial class DiffPage
         if (_reviewing) return;
         var again = Reviewed;
         _reviewLabel.Text = again ? ReviewAgain : ReviewIdle;
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_review, again ? "Review again with Claude" : "Review with Claude");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_review, again ? "Review again" : "Review with Claude");
     }
     private readonly Button _review;
     private readonly LiquidMorphText _reviewLabel = new(ReviewIdle, Theme.B(Theme.Current.OnAccent).Color);
