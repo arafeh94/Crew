@@ -531,13 +531,12 @@ public sealed partial class MainWindow : Window
                 if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(_prPage.Root) is Panel old) old.Children.Remove(_prPage.Root);
                 _prPage.Reopened();
             }
-            var icon = (PathIcon)BranchIcon();
-            var data = icon.Data;
-            icon.Data = null; // the shape moves to the tab's icon
             _prTab = new TabViewItem
             {
                 Header = TabTitle("Pull Requests"),
-                IconSource = new PathIconSource { Data = data },
+                // A font icon like every other tab: a PathIconSource hands its one geometry to each icon the tab
+                // makes, and WinUI refuses a geometry used twice (the app crashed opening this tab).
+                IconSource = new FontIconSource { Glyph = "\uE8AB" },
                 Content = Opening(Page(_prPage.Root)),
             };
             _tabs.TabItems.Add(_prTab);
