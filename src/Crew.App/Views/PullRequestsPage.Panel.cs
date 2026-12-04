@@ -30,6 +30,7 @@ public sealed partial class PullRequestsPage
         var esc = new KeyboardAccelerator { Key = Windows.System.VirtualKey.Escape };
         esc.Invoked += (_, e) => { e.Handled = true; ClosePanel(); };
         _panel.KeyboardAccelerators.Add(esc);
+        _panel.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden; // no "Esc" hint over the list
 
         // A click outside the panel closes it, buttons included (handledEventsToo); a row's click switches it instead.
         _root.Background = Clear; // the page's empty space takes clicks too
@@ -42,8 +43,72 @@ public sealed partial class PullRequestsPage
         }), handledEventsToo: true);
     }
 
-    /// <summary>About 60% of the page, never under 640 px unless the page itself is narrower.</summary>
-    private static double PanelWidth(double page) => Math.Max(320, Math.Min(page - 48, Math.Max(640, page * 0.6)));
+    /// <summary>
+    /// The width dragged on the panel's left edge (kept in LocalState), or about 60% of the page, never under 640 px;
+    /// always leaving a strip of the list to click.
+    /// </summary>
+    private double PanelWidth(double page)
+    {
+        var most = Math.Max(320, page - 48);
+        return Math.Clamp(PanelChosen ?? Math.Max(640, page * 0.6), Math.Min(420, most), most);
+    }
+
+    private static string PanelWidthPath => System.IO.Path.Combine(Paths.LocalState, "pr-panel-width.txt");
+    private static double? _panelChosen;
+    private static bool _panelRead;
+
+    private static double? PanelChosen
+    {
+        get
+        {
+            if (_panelRead) return _panelChosen;
+            _panelRead = true;
+            try
+            {
+                if (System.IO.File.Exists(PanelWidthPath) && double.TryParse(System.IO.File.ReadAllText(PanelWidthPath).Trim(),
+                    System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var w)) _panelChosen = w;
+            }
+            catch (System.IO.IOException) { }
+            return _panelChosen;
+        }
+    }
+
+    /// <summary>The panel's left edge: drag to make the diff wider or narrower.</summary>
+    private ResizeGrip PanelGrip()
+    {
+        var grip = new ResizeGrip { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(-4, 0, 0, 0) };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(grip, "Resize the diff panel");
+        double startX = 0, startWidth = 0;
+        var dragging = false;
+        grip.PointerPressed += (_, e) =>
+        {
+            if (!e.GetCurrentPoint(grip).Properties.IsLeftButtonPressed) return;
+            dragging = grip.CapturePointer(e.Pointer);
+            startX = e.GetCurrentPoint(_root).Position.X;
+            startWidth = _panel.ActualWidth;
+            e.Handled = true;
+        };
+        grip.PointerMoved += (_, e) =>
+        {
+            if (!dragging) return;
+            _panelChosen = startWidth - (e.GetCurrentPoint(_root).Position.X - startX);
+            _panelRead = true;
+            _panel.Width = PanelWidth(_root.ActualWidth);
+            e.Handled = true;
+        };
+        void Done()
+        {
+            if (!dragging) return;
+            dragging = false;
+            _panelChosen = _panel.Width;
+            try { System.IO.File.WriteAllText(PanelWidthPath, Math.Round(_panel.Width).ToString(System.Globalization.CultureInfo.InvariantCulture)); }
+            catch (System.IO.IOException ex) { Log.Write("pr panel width: " + ex.Message); }
+        }
+        grip.PointerReleased += (_, e) => { Done(); grip.ReleasePointerCapture(e.Pointer); e.Handled = true; };
+        grip.PointerCaptureLost += (_, _) => Done();
+        grip.Tapped += (_, e) => e.Handled = true;
+        return grip;
+    }
 
     private static bool Same(PrDetails a, PrDetails b) => PullRequestBoard.SeenKey(a).Equals(PullRequestBoard.SeenKey(b), StringComparison.OrdinalIgnoreCase);
 
@@ -56,6 +121,7 @@ public sealed partial class PullRequestsPage
         _panelPr = pr;
         _panel.Children.Clear();
         _panel.Children.Add(new DiffPage(pr, openInTab: () => OpenTab(pr), close: ClosePanel).Root);
+        _panel.Children.Add(PanelGrip());
         if (!open) _root.Children.Add(_panel);
         MarkSeen(pr);
         HighlightRows();
