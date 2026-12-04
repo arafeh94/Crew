@@ -42,6 +42,10 @@ public sealed partial class DiffPage
         TextWrapping = TextWrapping.NoWrap,
     };
 
+    /// <summary>A Jira issue key in a pull request's title.</summary>
+    [System.Text.RegularExpressions.GeneratedRegex(@"(?<![A-Za-z0-9])[A-Z][A-Z0-9]+-[0-9]+(?![0-9])")]
+    private static partial System.Text.RegularExpressions.Regex TitleKey();
+
     /// <summary>Two lines: ‹ "#n · title" labels; repo · ⎇ head → target · by · files · +/− · updated · reviewers · conflicts · conversations.</summary>
     private UIElement PrHeader(PrDetails pr)
     {
@@ -75,7 +79,21 @@ public sealed partial class DiffPage
         title.FontSize = 20; // one compact line: the diff below is what this page is for
         title.VerticalAlignment = VerticalAlignment.Center;
         title.Inlines.Add(new Run { Text = $"#{n}", Foreground = Theme.B(p.Text2), FontWeight = FontWeights.Normal });
-        title.Inlines.Add(new Run { Text = " · " + pr.Pr.Title });
+        title.Inlines.Add(new Run { Text = " · " });
+        // Issue keys in the title ("INSTRUCT-1091: …") in the accent colour: a click opens the issue popup under the title.
+        var at = 0;
+        foreach (System.Text.RegularExpressions.Match m in TitleKey().Matches(pr.Pr.Title))
+        {
+            if (m.Index > at) title.Inlines.Add(new Run { Text = pr.Pr.Title[at..m.Index] });
+            var key = m.Value;
+            var link = new Hyperlink { Foreground = Theme.B(p.AccentText), UnderlineStyle = UnderlineStyle.None };
+            link.Inlines.Add(new Run { Text = key });
+            AutomationProperties.SetName(link, "Open " + key);
+            link.Click += (_, _) => IssueDialog.Show(title, key);
+            title.Inlines.Add(link);
+            at = m.Index + m.Length;
+        }
+        if (at < pr.Pr.Title.Length) title.Inlines.Add(new Run { Text = pr.Pr.Title[at..] });
         AutomationProperties.SetHeadingLevel(title, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level1);
 
         _target.Child = MergeDialog.BranchPill(pr.Pr.Base);
