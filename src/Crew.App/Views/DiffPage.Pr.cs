@@ -42,7 +42,7 @@ public sealed partial class DiffPage
         TextWrapping = TextWrapping.NoWrap,
     };
 
-    /// <summary>‹ Pull Requests; "#n · title"; repo · ⎇ head → target · by · files · +/− · updated; reviewers · conflicts · conversations.</summary>
+    /// <summary>Two lines: ‹ "#n · title" labels; repo · ⎇ head → target · by · files · +/− · updated · reviewers · conflicts · conversations.</summary>
     private UIElement PrHeader(PrDetails pr)
     {
         var p = Theme.Current;
@@ -51,15 +51,11 @@ public sealed partial class DiffPage
 
         var back = new Button
         {
-            Content = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 6,
-                Children = { new FontIcon { Glyph = "\uE76B", FontSize = 11 }, new TextBlock { Text = "Pull Requests", FontSize = 13 } },
-            },
-            Padding = new Thickness(6, 3, 8, 4),
-            Margin = new Thickness(-6, 0, 0, 0),
+            Content = new FontIcon { Glyph = "\uE76B", FontSize = 12 },
+            Padding = new Thickness(7, 6, 7, 6),
+            Margin = new Thickness(-8, 0, 4, 0),
             MinHeight = 0,
+            VerticalAlignment = VerticalAlignment.Center,
             CornerRadius = new CornerRadius(4),
         };
         Paint(back, clear, Theme.B(p.Card2), Theme.B(p.Border), Theme.B(p.Text2), Theme.B(p.Text1), clear, clear);
@@ -67,7 +63,7 @@ public sealed partial class DiffPage
         back.Click += (_, _) => App.OpenPullRequests();
 
         // Draft and the PR's labels, after its title.
-        var tags = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Margin = new Thickness(0, 2, 0, 0) };
+        var tags = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         if (pr.Pr.Draft) tags.Children.Add(MergeDialog.Pill("Draft", Theme.B(p.Card2), Theme.B(p.Text2)));
         foreach (var l in pr.Labels) tags.Children.Add(MergeDialog.Pill(l, Theme.B(p.Card2), Theme.B(p.Text2), caps: false));
         tags.Visibility = tags.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -76,6 +72,8 @@ public sealed partial class DiffPage
         title.Inlines.Clear(); // Text("") leaves an empty run
         title.TextWrapping = TextWrapping.NoWrap;
         title.TextTrimming = TextTrimming.CharacterEllipsis;
+        title.FontSize = 20; // one compact line: the diff below is what this page is for
+        title.VerticalAlignment = VerticalAlignment.Center;
         title.Inlines.Add(new Run { Text = $"#{n}", Foreground = Theme.B(p.Text2), FontWeight = FontWeights.Normal });
         title.Inlines.Add(new Run { Text = " · " + pr.Pr.Title });
         AutomationProperties.SetHeadingLevel(title, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level1);
@@ -95,7 +93,6 @@ public sealed partial class DiffPage
         {
             Shrink = 1,
             Spacing = 8,
-            Margin = new Thickness(0, 4, 0, 0),
             Children =
             {
                 MergeDialog.RepoChip(RepoNameOf(pr.Repo)), head, Dim("→"), _target, Dim("·"), Dim("by " + pr.Pr.Author), Dim("·"),
@@ -103,16 +100,10 @@ public sealed partial class DiffPage
             },
         };
 
-        var reviewers = new PullRequestsPage.WrapRow { Spacing = 14, LineSpacing = 8, Margin = new Thickness(0, 6, 0, 0) };
-        reviewers.Children.Add(new TextBlock
-        {
-            Text = "REVIEWERS",
-            FontSize = 12,
-            FontWeight = FontWeights.SemiBold,
-            CharacterSpacing = 50,
-            Foreground = Theme.B(p.Text2),
-            VerticalAlignment = VerticalAlignment.Center,
-        });
+        // Second line: the facts above, then reviewers, conflicts and conversations; it wraps only when the window is narrow.
+        var reviewers = new PullRequestsPage.WrapRow { Spacing = 10, LineSpacing = 4, Margin = new Thickness(0, 2, 0, 0) };
+        reviewers.Children.Add(meta);
+        reviewers.Children.Add(Dim("·"));
         if (pr.Reviewers.Count == 0) reviewers.Children.Add(Dim("No reviewer"));
         foreach (var r in pr.Reviewers)
         {
@@ -121,8 +112,8 @@ public sealed partial class DiffPage
             reviewers.Children.Add(new StackPanel
             {
                 Orientation = Orientation.Horizontal,
-                Spacing = 8,
-                Children = { WindowHelpers.Avatar(r.Login, 24), name, MergeDialog.ReviewPill(r.State) },
+                Spacing = 6,
+                Children = { WindowHelpers.Avatar(r.Login, 20), name, MergeDialog.ReviewPill(r.State) },
             });
         }
         reviewers.Children.Add(Dim("·"));
@@ -161,14 +152,16 @@ public sealed partial class DiffPage
             close.Click += (_, _) => panel.Close();
             tools.Children.Add(tab);
             tools.Children.Add(close);
-            title.FontSize = 18;
+            title.FontSize = 17;
         }
 
-        var header = new Grid { Padding = _inPanel is null ? new Thickness(24, 12, 24, 8) : new Thickness(16, 12, 12, 6), ColumnSpacing = 12 };
+        var header = new Grid { Padding = _inPanel is null ? new Thickness(24, 8, 24, 6) : new Thickness(16, 8, 12, 4), ColumnSpacing = 12 };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var lines = new StackPanel { Spacing = 2, Children = { back, title, tags, meta, reviewers } };
-        if (_inPanel is not null) lines.Children.Remove(back); // the list is right there
+        // First line: ‹ (back to the list), "#n · title" (trimmed when long), the PR's labels.
+        var top = new PullRequestsPage.ShrinkRow { Shrink = 1, Spacing = 0, Children = { back, title, tags } };
+        if (_inPanel is not null) { top.Children.Remove(back); top.Shrink = 0; } // the list is right there
+        var lines = new StackPanel { Spacing = 2, Children = { top, reviewers } };
         header.Children.Add(lines);
         Grid.SetColumn(tools, 1);
         header.Children.Add(tools);
