@@ -34,6 +34,25 @@ public static class Workflow
             && !Paused(t.ToStatus) && Stage(t.ToStatus, t.ToCategory) == 2);
     }
 
+    /// <summary>
+    /// After its pull request is merged: the move to QA ("Ready For QA", "QA", "Testing"), a QA status first.
+    /// Null when the task is in QA or later already, or Jira offers no such move.
+    /// </summary>
+    public static Transition? ToQa(string currentStatus, IReadOnlyList<Transition> transitions)
+    {
+        if (IsQa(currentStatus) || Stage(currentStatus, null) >= 4) return null;
+        return transitions
+            .Where(t => IsQa(t.ToStatus) && !Paused(t.ToStatus) && !t.ToStatus.Equals(currentStatus, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(t => t.ToStatus.Contains("qa", StringComparison.OrdinalIgnoreCase))
+            .FirstOrDefault();
+    }
+
+    private static bool IsQa(string status)
+    {
+        var s = status.ToLowerInvariant();
+        return System.Text.RegularExpressions.Regex.IsMatch(s, @"\bqa\b") || s.Contains("test") || s.Contains("verif");
+    }
+
     private static bool Paused(string status)
     {
         var s = status.ToLowerInvariant();

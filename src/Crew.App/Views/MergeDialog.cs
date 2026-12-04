@@ -40,6 +40,13 @@ public static class MergeDialog
             Height = double.NaN,
         };
         var delete = new CheckBox { Content = "Delete branch after merge", IsChecked = true };
+        // After the merge the task moves to QA in Jira, when its key is in the PR's title or branch and Jira allows
+        // the move: read when the dialog opens (a skeleton meanwhile), ticked by default, untick to leave it.
+        var issueKey = PullRequests.IssueKeyOf(pr.Pr);
+        var toQa = new CheckBox { IsChecked = true, Visibility = Visibility.Collapsed };
+        Crew.Core.Jira.Transition? qa = null;
+        var qaLoading = Bone(280, 18, 4);
+        qaLoading.Visibility = issueKey is null ? Visibility.Collapsed : Visibility.Visible;
         var cancel = CrewButton("", "Cancel", text: true);
         var methods = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
         var buttons = new Grid
@@ -60,6 +67,8 @@ public static class MergeDialog
                 Where(pr, repoName),
                 message,
                 delete,
+                qaLoading,
+                toQa,
                 buttons,
             },
         };
@@ -84,11 +93,32 @@ public static class MergeDialog
             Remember(s => s.MergeMethod = method);
             flyout.Hide();
             Toast(anchor, $"Merging #{n} in the background: a notification will say when it's done");
-            if (await MergeInBackgroundAsync(pr, method, deleteBranch, subject)) merged(pr);
+            var move = toQa.IsChecked == true && qa is { } next && issueKey is { } k ? (k, next) : ((string, Crew.Core.Jira.Transition)?)null;
+            if (await MergeInBackgroundAsync(pr, method, deleteBranch, subject, move)) merged(pr);
+        }
+
+        async Task ReadQaAsync()
+        {
+            if (issueKey is null || qa is not null) return;
+            try
+            {
+                var jira = AppHost.Instance.Jira;
+                var (status, moves) = await Task.Run(async () =>
+                    ((await jira.GetIssueAsync(issueKey, CancellationToken.None)).Status, await jira.TransitionsAsync(issueKey, CancellationToken.None)));
+                qa = Crew.Core.Issues.Workflow.ToQa(status, moves);
+                if (qa is not null)
+                {
+                    toQa.Content = $"Move {issueKey} from {status} to {qa.ToStatus}";
+                    toQa.Visibility = Visibility.Visible;
+                }
+            }
+            catch (Exception ex) { Log.Write($"merge {repoName}#{n}: {issueKey} moves: {ex.Message}"); } // merging still works
+            finally { qaLoading.Visibility = Visibility.Collapsed; }
         }
 
         flyout.Opened += async (_, _) =>
         {
+            _ = ReadQaAsync();
             IReadOnlySet<string> allowed;
             try { allowed = await AllowedOf(pr.Repo); }
             catch (Exception ex)
@@ -228,7 +258,9 @@ public static class MergeDialog
     }
 
     /// <summary>Merges with gh off the UI thread, then notifies. True when GitHub merged it. Never throws.</summary>
-    private static async Task<bool> MergeInBackgroundAsync(PrDetails pr, string method, bool deleteBranch, string subject)
+    /// <param name="toQa">The task and its move to QA, made once GitHub has merged.</param>
+    private static async Task<bool> MergeInBackgroundAsync(PrDetails pr, string method, bool deleteBranch, string subject,
+        (string Key, Crew.Core.Jira.Transition Move)? toQa)
     {
         var n = pr.Pr.Number;
         var repoName = System.IO.Path.GetFileName(pr.Repo.TrimEnd('/', System.IO.Path.DirectorySeparatorChar));
@@ -245,12 +277,26 @@ public static class MergeDialog
             return false;
         }
         finally { lock (Merging) Merging.Remove(key); }
+        var body = $"{repoName} · {pr.Pr.Title}";
+        if (toQa is { } qa)
+        {
+            try
+            {
+                var moved = await AppHost.Instance.TransitionAsync(qa.Key, qa.Move.ToStatus, CancellationToken.None, [qa.Move]);
+                body += $"\n{qa.Key} moved to {moved.ToStatus}";
+            }
+            catch (Exception ex)
+            {
+                Log.Write($"merge {repoName}#{n}: move {qa.Key} to QA: {ex.Message}");
+                body += $"\nCouldn't move {qa.Key} to {qa.Move.ToStatus}: {FirstLine(ex.Message)}";
+            }
+        }
         Toasts.ShowText(method switch
         {
             "squash" => $"#{n} squashed and merged into {pr.Pr.Base}",
             "rebase" => $"#{n} rebased and merged into {pr.Pr.Base}",
             _ => $"#{n} merged into {pr.Pr.Base}",
-        }, $"{repoName} · {pr.Pr.Title}");
+        }, body);
         _ = Task.Run(async () =>
         {
             try { await AppHost.Instance.Git.FetchNowAsync(pr.Repo, CancellationToken.None); }
