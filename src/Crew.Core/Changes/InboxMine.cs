@@ -11,6 +11,7 @@ public static class InboxMine
     {
         if (string.IsNullOrWhiteSpace(title)) return false;
         if (title.Contains(" replied on ", StringComparison.Ordinal)) return true;
+        if (Git.ReviewNotice.IsReview(title)) return true; // a review you started
         if (string.IsNullOrWhiteSpace(myName)) return false;
         var me = myName.Trim();
         return title.StartsWith(me + " started ", StringComparison.OrdinalIgnoreCase)

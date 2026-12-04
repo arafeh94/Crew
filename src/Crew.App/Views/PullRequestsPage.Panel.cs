@@ -135,6 +135,26 @@ public sealed partial class PullRequestsPage
         HighlightRows();
     }
 
+    /// <summary>
+    /// Opens a pull request's diff in the side panel (a notification's click): from the list when it's there, else
+    /// read from GitHub. A toast says why when it can't.
+    /// </summary>
+    public async void ShowPr(string repo, int number)
+    {
+        bool Is(PrDetails x) => x.Repo.Equals(repo, StringComparison.OrdinalIgnoreCase) && x.Pr.Number == number;
+        if (_prs.FirstOrDefault(Is) is { } listed) { ShowPanel(listed); return; }
+        try
+        {
+            if (await Task.Run(() => Board.DetailsAsync(repo, number, CancellationToken.None)) is { } pr) ShowPanel(pr);
+            else Toast(_root, $"Couldn't find #{number} on GitHub", error: true);
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"pull requests: open #{number}: {ex.Message}");
+            Toast(_root, $"Couldn't open #{number}: {FirstLine(ex.Message)}", error: true);
+        }
+    }
+
     private static readonly SavedView Hidden = PullRequestBoard.BuiltInViews.First(v => v.Filter.Hidden);
 
     /// <summary>The list holds every open PR (All open, or Hidden, which lists them all and shows the hidden ones).</summary>

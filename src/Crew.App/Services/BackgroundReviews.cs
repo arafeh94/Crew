@@ -108,9 +108,10 @@ public static class BackgroundReviews
                 bool followed;
                 lock (Followers) followed = Followers.ContainsKey(key);
                 // Always in the Inbox; on Windows too when no Diff tab shows the review (that tab says it itself).
-                var title = p.State == ReviewState.Done ? $"Claude reviewed {key}" : $"Claude couldn't review {key}";
-                if (followed) Toasts.Keep(title, Summary(p), null);
-                else Toasts.ShowText(title, Summary(p));
+                // Either opens what was reviewed: the pull request's diff in the side panel, or the issue.
+                var (title, body, target) = ReviewNotice.For(p);
+                if (followed) Toasts.Keep(title, body, target);
+                else Toasts.ShowTarget(title, body, target);
                 return;
             }
         }

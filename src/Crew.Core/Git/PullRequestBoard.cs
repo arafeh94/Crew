@@ -35,6 +35,9 @@ public sealed class PullRequestBoard(PullRequests prs)
             results.Where(r => r.error is not null).Select(r => (r.repo, r.error!)).ToList());
     }
 
+    /// <summary>One pull request (opened from a notification); null when gh doesn't find it.</summary>
+    public Task<PrDetails?> DetailsAsync(string repo, int number, CancellationToken ct) => prs.DetailsAsync(repo, number, ct);
+
     /// <summary>How many PRs the filter lists across the repos (numbers only, cheap); null when every repo failed.</summary>
     public async Task<int?> CountAsync(IReadOnlyList<string> repos, PrFilter f, CancellationToken ct)
     {

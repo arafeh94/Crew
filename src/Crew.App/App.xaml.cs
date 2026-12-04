@@ -259,6 +259,13 @@ public partial class App : Application
     }
 
     /// <summary>Opens a pull request's Diff tab (PR mode).</summary>
+    /// <summary>The Pull Requests page, with the pull request's diff in its side panel (a notification's click).</summary>
+    public static void OpenPrInPanel(string repo, int number)
+    {
+        ShowMain();
+        _main!.OpenPrInPanel(repo, number);
+    }
+
     public static void OpenPrDiff(Crew.Core.Git.PrDetails pr)
     {
         ShowMain();

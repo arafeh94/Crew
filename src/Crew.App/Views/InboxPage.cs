@@ -202,7 +202,7 @@ public sealed class InboxPage
     private static readonly System.Text.RegularExpressions.Regex Keys = new(@"\b[A-Z][A-Z0-9]+-\d+\b");
     private static readonly System.Text.RegularExpressions.Regex Move = new(@": (?<from>[^:→]+?) → (?<to>.+)$");
     private static readonly System.Text.RegularExpressions.Regex People = new(
-        @"^(?<p>.+?) (?=started |moved |replied on |commented on |unassigned from )|moved (?<p>.+?)'s |assigned to (?<p>.+)$");
+        @"^(?<p>.+?) (?=started |moved |replied on |commented on |unassigned from |finished reviewing |couldn't review )|moved (?<p>.+?)'s |assigned to (?<p>.+)$");
 
     /// <summary>
     /// The title with its main parts in the palette's colours: people in the accent colour, issue keys in the info
@@ -281,7 +281,10 @@ public sealed class InboxPage
         var body = Text(t.Body, "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
         body.TextWrapping = TextWrapping.Wrap;
         var meta = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-        if (t.IssueKey is { } key)
+        // What a click opens: an issue (its key), or a pull request ("pr:repo#n", a Claude review or a failed merge).
+        var pr = Crew.Core.Git.ReviewNotice.ParsePr(t.IssueKey);
+        var issueKey = pr is null ? t.IssueKey : null;
+        if ((pr is { } shown ? Crew.Core.Git.ReviewNotice.Label(shown) : issueKey) is { } key)
         {
             var k = Text(key, "CaptionTextBlockStyle");
             k.Foreground = Brush("AccentTextFillColorPrimaryBrush");
@@ -301,7 +304,7 @@ public sealed class InboxPage
         // Widgets' buttons for notifications (place "inbox"), next to READ: only those for this kind of notification.
         var kind = NotificationKinds.Of(t.Title);
         var widgets = new WidgetButtonRow(ButtonPlaces.Inbox, () => new InboxClick(
-                new InboxNotification(t.Id, t.Title, t.Body, t.IssueKey, t.At, kind), t.IssueKey is { } about ? WidgetHost.IssueOf(about) : null),
+                new InboxNotification(t.Id, t.Title, t.Body, issueKey, t.At, kind), issueKey is { } about ? WidgetHost.IssueOf(about) : null),
             (b, click) => RowAction(WidgetButtonRow.IconOf(b, 13), b.Label, () => { MarkRead(); click(); }), live: false, where: b => b.ShowsOn(kind)).Root;
         widgets.VerticalAlignment = VerticalAlignment.Center;
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center, Children = { widgets, read } };
@@ -329,7 +332,8 @@ public sealed class InboxPage
         Pressable(card, () =>
         {
             MarkRead();
-            if (t.IssueKey is { } open) App.OpenIssue(open);
+            if (pr is { } openPr) App.OpenPrInPanel(openPr.Repo, openPr.Number);
+            else if (issueKey is { } open) App.OpenIssue(open);
         }, read, widgets);
         return card;
     }

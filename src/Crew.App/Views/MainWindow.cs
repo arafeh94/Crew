@@ -755,6 +755,13 @@ public sealed partial class MainWindow : Window
         if (select) _tabs.SelectedItem = existing;
     }
 
+    /// <summary>The Pull Requests tab, with this pull request's diff in its side panel.</summary>
+    public void OpenPrInPanel(string repo, int number)
+    {
+        OpenPullRequestsTab();
+        _prPage?.ShowPr(repo, number);
+    }
+
     /// <summary>Fetches the Pull Requests list again, if its page was opened.</summary>
     public void RefreshPullRequests() => _prPage?.Refresh();
 

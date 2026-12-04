@@ -180,13 +180,19 @@ public sealed partial class DiffPage
         if (files.Count == 0) { Toast(_review, "Nothing for Claude to review: only docs and generated files changed"); return; }
         StartReviewing("READING THE TASK");
         string? task = null;
+        var title = _pr?.Pr.Title; // for the notification when it's done
         if (_pr is not null) task = PrTask(); // no Jira task in PR mode
-        else try { task = Crew.Core.Issues.ClaudeTask.Prompt(await _host.Jira.GetIssueAsync(_key, CancellationToken.None), _host.Settings.IssueUrl(_key), ask: "Review the code change below against this task."); }
+        else try
+        {
+            var issue = await _host.Jira.GetIssueAsync(_key, CancellationToken.None);
+            title = $"{_key}: {issue.Summary}";
+            task = Crew.Core.Issues.ClaudeTask.Prompt(issue, _host.Settings.IssueUrl(_key), ask: "Review the code change below against this task.");
+        }
         catch (Exception ex) { Log.Write($"diff {_key}: review: task: {ex.Message}"); } // review the code alone
         await _prsLoaded;
         if (OpenPrs().Count == 0) Toast(_review, "No open pull request for this branch: Claude's comments stay in Crew");
         var prs = OpenPrs().ToDictionary(x => x.RepoPath, x => x.Pr.Number, StringComparer.OrdinalIgnoreCase);
-        if (BackgroundReviews.Start(new ReviewJob(_key, task, files, prs)) is { } error)
+        if (BackgroundReviews.Start(new ReviewJob(_key, task, files, prs, title)) is { } error)
         {
             Toast(_review, error, error: true);
             await StopReviewingAsync();

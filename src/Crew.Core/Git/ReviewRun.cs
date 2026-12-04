@@ -11,7 +11,8 @@ namespace Crew.Core.Git;
 /// <param name="Key">The Diff tab's key: an issue key, or "repo#123" for a pull request.</param>
 /// <param name="Task">What the change is for (the Jira task or the pull request's text), or null.</param>
 /// <param name="Prs">Each repo folder's open pull request: comments there are posted on it, the rest stay in Crew.</param>
-public sealed record ReviewJob(string Key, string? Task, IReadOnlyList<DiffFile> Files, IReadOnlyDictionary<string, int> Prs);
+/// <param name="Title">The issue's or pull request's title, for the notification when it's done.</param>
+public sealed record ReviewJob(string Key, string? Task, IReadOnlyList<DiffFile> Files, IReadOnlyDictionary<string, int> Prs, string? Title = null);
 
 /// <summary>A comment kept in Crew (no pull request, or GitHub refused it), with the repo folder it belongs to.</summary>
 public sealed record LocalComment(string RepoPath, ReviewComment Comment);
@@ -22,6 +23,12 @@ public enum ReviewState { Running, Done, Failed }
 public sealed record ReviewProgress(string Key, int Pid, DateTimeOffset Started, ReviewState State, int Total, int Done, int Failed,
     int Comments, int CommentedFiles, IReadOnlyList<LocalComment> Local, string? Verdict, DateTimeOffset? VerdictAt, string? Error, int Refused)
 {
+    /// <summary>From the job: what was reviewed (an issue's or pull request's title).</summary>
+    public string? Title { get; init; }
+
+    /// <summary>From the job: the pull requests reviewed, repo folder → number (a notification's click opens the first).</summary>
+    public IReadOnlyDictionary<string, int>? Prs { get; init; }
+
     public bool Running => State == ReviewState.Running;
 }
 
@@ -106,7 +113,8 @@ public sealed class ReviewRunner(IRelay relay, Func<DiffFile, CancellationToken,
     public async Task<ReviewProgress> RunAsync(ReviewJob job, int pid, CancellationToken ct)
     {
         var gate = new object();
-        var p = new ReviewProgress(job.Key, pid, DateTimeOffset.Now, ReviewState.Running, job.Files.Count, 0, 0, 0, 0, [], null, null, null, 0);
+        var p = new ReviewProgress(job.Key, pid, DateTimeOffset.Now, ReviewState.Running, job.Files.Count, 0, 0, 0, 0, [], null, null, null, 0)
+            { Title = job.Title, Prs = job.Prs };
         void Update(Func<ReviewProgress, ReviewProgress> change)
         {
             lock (gate)

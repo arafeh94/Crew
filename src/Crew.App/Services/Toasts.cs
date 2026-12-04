@@ -17,10 +17,7 @@ public static class Toasts
     private const string SettingsAction = "settings";
     private const string GeneralAction = "general"; // Settings, at General (where Update is)
     private const string UpdateAction = "update";
-    private const string PrArg = "pr"; // a failed merge: the pull request to open (repo#number)
-
-    /// <summary>Pull requests whose merge failed, by their toast's argument, so a click opens the right one.</summary>
-    private static readonly Dictionary<string, Crew.Core.Git.PrDetails> FailedMerges = new(StringComparer.OrdinalIgnoreCase);
+    private const string PrArg = "pr"; // a pull request to open in the Pull Requests page's side panel ("pr:repo#number")
 
     public static void Register()
     {
@@ -110,13 +107,22 @@ public static class Toasts
             .AddButton(update));
     }
 
-    /// <summary>A merge GitHub refused: a click opens the pull request's diff (or the Pull Requests page after a restart).</summary>
-    public static void ShowMergeFailed(string title, string body, Crew.Core.Git.PrDetails pr)
+    /// <summary>A merge GitHub refused: a click opens the pull request's diff in the Pull Requests page's side panel.</summary>
+    public static void ShowMergeFailed(string title, string body, Crew.Core.Git.PrDetails pr) =>
+        ShowTarget(title, body, Crew.Core.Git.ReviewNotice.Pr(pr.Repo, pr.Pr.Number));
+
+    /// <summary>
+    /// Kept for the Inbox and shown on Windows; a click opens the target: a pull request ("pr:repo#n", in the Pull
+    /// Requests page's side panel), an issue key, or Crew when there is none.
+    /// </summary>
+    public static void ShowTarget(string title, string body, string? target)
     {
-        var key = $"{pr.Repo}#{pr.Pr.Number}";
-        lock (FailedMerges) FailedMerges[key] = pr;
-        var id = Keep(title, body, null);
-        Send(new AppNotificationBuilder().AddArgument(PrArg, key).Reads([id]).AddText(title).AddText(body));
+        var id = Keep(title, body, target);
+        var b = new AppNotificationBuilder();
+        if (Crew.Core.Git.ReviewNotice.ParsePr(target) is not null) b.AddArgument(PrArg, target);
+        else if (target is not null) b.AddArgument(IssueArg, target);
+        else b.AddArgument(ActionArg, MainAction);
+        Send(b.Reads([id]).AddText(title).AddText(body));
     }
 
     /// <summary>A passing note (a teammate clocked in): not kept for the Inbox; a click opens Crew.</summary>
@@ -145,11 +151,9 @@ public static class Toasts
             App.RunOnUi(() => App.ShowWidget(widget));
             return;
         }
-        if (args.TryGetValue(PrArg, out var prKey) && prKey.Length > 0)
+        if (args.TryGetValue(PrArg, out var prKey) && Crew.Core.Git.ReviewNotice.ParsePr(prKey) is { } pr)
         {
-            Crew.Core.Git.PrDetails? failed;
-            lock (FailedMerges) failed = FailedMerges.GetValueOrDefault(prKey);
-            App.RunOnUi(() => { if (failed is not null) App.OpenPrDiff(failed); else App.OpenPullRequests(); });
+            App.RunOnUi(() => App.OpenPrInPanel(pr.Repo, pr.Number));
             return;
         }
         // Issue toasts open the issue in a Crew tab, not Jira in the browser.

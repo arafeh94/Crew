@@ -79,6 +79,13 @@ public sealed class PullRequests(IGitRunner gh)
     public async Task<IReadOnlyList<PrDetails>> ListAsync(string repo, PrFilter f, CancellationToken ct) =>
         ParseDetails(repo, await RunListAsync(repo, ListArgs(f), ct));
 
+    /// <summary>One pull request, as the list shows it (opened from a notification); null when gh doesn't find it.</summary>
+    public async Task<PrDetails?> DetailsAsync(string repo, int number, CancellationToken ct)
+    {
+        var json = (await RunListAsync(repo, ["pr", "view", number.ToString(System.Globalization.CultureInfo.InvariantCulture), "--json", DetailFields], ct)).Trim();
+        return json.StartsWith('{') ? ParseDetails(repo, "[" + json + "]").FirstOrDefault() : null;
+    }
+
     /// <summary>How many PRs the filter lists (same limits as the list), asking GitHub only for their numbers.</summary>
     public async Task<int> CountAsync(string repo, PrFilter f, CancellationToken ct)
     {
