@@ -58,7 +58,7 @@
   .err { color: var(--critical); font-size: 12px; }
 
   /* side: the tasks, like a chat app's conversation list */
-  #side { position: relative; display: grid; grid-template-rows: auto auto auto 1fr; min-width: 0; min-height: 0; height: 100%; border-right: 1px solid var(--border); background: var(--page); }
+  #side { position: relative; display: grid; grid-template-rows: auto auto auto auto 1fr; min-width: 0; min-height: 0; height: 100%; border-right: 1px solid var(--border); background: var(--page); }
   .bar { display: flex; align-items: center; gap: 6px; padding: 14px 14px 8px; }
   .person { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 8px 0 6px; border-radius: 10px; }
   .person:hover, .person.open { background: var(--card2); }
@@ -103,6 +103,21 @@
   .chip .n { font-size: 13px; color: inherit; font-variant-numeric: tabular-nums; }
   .chip.more { padding: 0 10px; }
   .list { overflow-x: hidden; overflow-y: auto; padding: 2px 0 12px; min-height: 0; }
+  /* A chat open here that the list doesn't hold: its own outlined slot above the list, with why it's there. It folds
+     away (height to 0) once it goes. */
+  .visit { display: grid; grid-template-rows: 1fr; transition: grid-template-rows .22s ease, opacity .18s ease; }
+  .visit.fold { grid-template-rows: 0fr; opacity: 0; }
+  .visit > .in { min-height: 0; overflow: hidden; padding: 0 8px; }
+  .visit .cap { display: flex; align-items: center; gap: 8px; padding: 2px 4px 6px 8px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--t3); }
+  .visit .cap > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .visit .cap .x { width: 24px; height: 24px; display: grid; place-items: center; flex: none; border-radius: 50%; color: var(--t3); }
+  .visit .cap .x:hover { background: var(--card2); color: var(--t1); }
+  .visit .cap .x svg { width: 14px; height: 14px; }
+  .visit .task { border: 1px dashed color-mix(in srgb, var(--accent) 60%, transparent); border-radius: 10px; background: transparent; }
+  .visit .task.open { border-style: solid; background: color-mix(in srgb, var(--accent) 8%, transparent); }
+  .visit .task::before, .visit .task::after { display: none; }
+  .visit .rule { height: 1px; margin: 8px 8px 0; background: var(--border); }
+  @media (prefers-reduced-motion: reduce) { .visit { transition: none; } }
   /* Rows like WhatsApp's chat list: flat on the panel, a rounded highlight only when hovered or open. */
   .task { position: relative; display: grid; grid-template-columns: 48px minmax(0, 1fr); grid-template-rows: auto auto; column-gap: 14px; row-gap: 2px; align-content: center;
     width: 100%; height: 72px; padding: 0 12px; text-align: left; border-radius: 0; }
@@ -705,6 +720,9 @@
     issue: null, comments: null, threadError: "",
     files: [], mentions: new Map(), sending: false, sendError: "", outbox: [],
     suggest: null, shown: true, seen: {},
+    // The chat in the slot above the list (see renderVisit), where an outside chat came from, whether the pointer is
+    // on the side panel, and chats read in the Unread filter that stay listed until the pointer leaves it.
+    visitor: null, visitorFrom: null, overSide: false, keep: new Set(),
     // Message menu: your reactions, pinned and starred messages (kept in Crew only), reply and edit in progress.
     marks: { reactions: {}, pinned: {}, starred: {} }, starOnly: false, reply: null, editing: null,
   };
@@ -770,7 +788,8 @@
     return r.body;
   }
   const save = () => crew.storage.set("state", {
-    assignee: S.assignee, status: S.status, side: S.side, sideW: S.sideW, pins2: S.pins, key: S.issue?.key || null,
+    // A visiting chat isn't brought back on restart: you start on your own list.
+    assignee: S.assignee, status: S.status, side: S.side, sideW: S.sideW, pins2: S.pins, key: S.issue && S.visitor?.key !== S.issue.key ? S.issue.key : null,
   }).catch(() => {});
 
   const simple = i => ({
@@ -915,6 +934,8 @@
   async function openIssue(key) {
     if (rec) stopRecording(false);   // a recording in progress is thrown away when you switch tasks
     closeMsgMenu(); S.reply = null; S.editing = null; S.starOnly = false;
+    // Opened from the Unread list: it stays listed once read, until the pointer leaves the side panel (settle).
+    if (S.status === UNREAD && !S.query && visible().some(i => i.key === key)) S.keep.add(key);
     S.issue = [...(S.issues || []), ...(S.results || [])].find(i => i.key === key) || { key, summary: "", status: null, assignee: null };
     S.comments = null; S.threadError = ""; S.query = ""; S.results = null; S.active = -1; S.menu = false;
     if (narrow()) S.side = false;
@@ -1009,8 +1030,10 @@
         else if (e.key === "Escape") { if (S.query) { S.query = ""; S.results = null; e.target.value = ""; renderList(); } else if (S.issue) setSide(false); }
       },
     });
-    side.append(bar, el("label", { class: "search" }, icon(""), input), el("div", { class: "chips", id: "chips" }), el("div", { class: "list", id: "list", onscroll: e => { if (!S.query) S.listScroll = e.currentTarget.scrollTop; } }), grip());
+    side.append(bar, el("label", { class: "search" }, icon(""), input), el("div", { class: "chips", id: "chips" }), el("div", { class: "visit", id: "visit" }), el("div", { class: "list", id: "list", onscroll: e => { if (!S.query) S.listScroll = e.currentTarget.scrollTop; } }), grip());
     if (S.menu) side.append(peopleMenu());
+    side.onpointerenter = () => { S.overSide = true; };
+    side.onpointerleave = () => { S.overSide = false; settle(); };
     renderList();
   }
 
@@ -1103,24 +1126,100 @@
     msgMenu = { nodes: [menu], bubble: anchor };
     focusMenu(menu);
   }
-  const pickFilter = key => { S.status = key; S.active = -1; if (key === PINNED) loadPinned(); save(); renderList(); };
+  const pickFilter = key => { S.status = key; S.active = -1; S.keep.clear(); if (key === PINNED) loadPinned(); save(); renderList(); };
 
+  // "Unread" in the status filters: the chats with messages you haven't seen. One you open from it stays listed after
+  // it's read, and the ones read before it drop out only once the pointer leaves the side panel, so the list never
+  // moves under the mouse.
+  const UNREAD = "unread:";
   const inFilter = i => {
     if (S.status === PINNED) return isPinned(i.key);
+    if (S.status === UNREAD) return unread(i) > 0 || S.keep.has(i.key);
     if (!S.status) return true;
     const name = i.status?.name || "No status";
     if (!S.status.startsWith(CUSTOM)) return name === S.status;
     const c = customFilters().find(c => c.name === S.status.slice(CUSTOM.length));
     return !c || c.set.has(name.toLowerCase());
   };
-  // The list: search results, or this person's tasks in the picked filter. The chat you're on always shows, on top,
-  // when the filter or the person would hide it (opened from Crew, a link, or another status), so it stays highlighted.
+  // The list: search results, or this person's tasks in the picked filter. The chat you're on, when the filter or the
+  // person would hide it, isn't added here: it sits in its own slot above the list (renderVisit).
   const visible = () => {
     if (S.query) return S.results || [];
-    const tasks = S.status === PINNED ? (S.pinnedIssues || []).map(p => (S.issues || []).find(i => i.key === p.key) || p) : (S.issues || []).filter(inFilter);
-    const open = S.issue?.key && S.issues && !tasks.some(i => i.key === S.issue.key) ? S.issues.find(i => i.key === S.issue.key) || S.issue : null;
-    return open ? [open, ...tasks] : tasks;
+    return S.status === PINNED ? (S.pinnedIssues || []).map(p => (S.issues || []).find(i => i.key === p.key) || p) : (S.issues || []).filter(inFilter);
   };
+
+  // ---------- the visiting chat ----------
+  // A chat open here that this person's list, in this filter, doesn't hold: opened from Crew's Inbox or an issue's
+  // Comments card, or still open after switching person, filter or search. It gets an outlined slot above the list
+  // that says why it's there, never a row in the list, so the list stays what you picked. Picking another chat lets
+  // it go once the pointer leaves the side panel (nothing moves under the mouse); leaving the tab closes it, unless
+  // it holds a message you're writing; a restart doesn't bring it back.
+  const filterLabel = () => S.status === PINNED ? "Pinned" : S.status === UNREAD ? "Unread"
+    : S.status?.startsWith(CUSTOM) ? S.status.slice(CUSTOM.length) : S.status || "All";
+  function visitWhy(key) {
+    if (S.visitorFrom?.key === key) return S.visitorFrom.label;
+    if (S.issues?.some(i => i.key === key)) return "Not in " + filterLabel();
+    if (S.assignee?.id === S.me?.accountId) return "Not in your tasks";
+    return S.assignee?.id === "unassigned" ? "Not unassigned" : `Not in ${(S.assignee?.name || "their").split(" ")[0]}'s tasks`;
+  }
+  function renderVisit() {
+    const box = document.getElementById("visit");
+    if (!box) return;
+    box.style.display = S.query ? "none" : "";
+    const ready = !S.query && S.assignee && S.issues && !S.loadingIssues;
+    if (ready) {
+      const listed = key => visible().some(i => i.key === key);
+      if (S.issue && !listed(S.issue.key) && S.visitor?.key !== S.issue.key) { S.visitor = { key: S.issue.key }; save(); }
+      if (S.visitor && listed(S.visitor.key)) S.visitor = null;   // the list holds it now (another filter or person)
+      if (S.issue && listed(S.issue.key) && S.visitorFrom?.key === S.issue.key) S.visitorFrom = null;
+      // Another chat picked: the old one stays put while the pointer is on the side panel.
+      if (S.visitor && S.visitor.key !== S.issue?.key && !S.overSide) S.visitor = null;
+    }
+    if (!S.visitor) {
+      if (S.visitorFrom && S.visitorFrom.key !== S.issue?.key) S.visitorFrom = null;
+      if (!box.firstChild || box.classList.contains("fold")) return;
+      // Folds away; at once while the tab is hidden or motion is reduced.
+      const clear = () => { if (S.visitor) return; box.innerHTML = ""; box.dataset.sig = ""; box.classList.remove("fold"); };
+      if (!S.shown || reducedMotion()) { clear(); return; }
+      box.classList.add("fold");
+      setTimeout(clear, 240);
+      return;
+    }
+    const i = S.issues?.find(x => x.key === S.visitor.key) || (S.issue?.key === S.visitor.key ? S.issue : S.visitor.issue) || { key: S.visitor.key, summary: "" };
+    S.visitor.issue = i;
+    const why = visitWhy(i.key);
+    // Built again only when something it shows changed: renderList runs often.
+    const sig = [i.key, why, i.key === S.issue?.key, i.summary, unread(i), lastAt(i) || i.updated, i.status?.name, preview(i)].join("|");
+    box.classList.remove("fold");
+    if (box.dataset.sig === sig) return;
+    const fresh = !box.firstChild;
+    box.dataset.sig = sig;
+    box.innerHTML = "";
+    box.append(el("div", { class: "in" },
+      el("div", { class: "cap" }, el("span", {}, why),
+        el("button", { class: "x", "aria-label": "Close this chat", html: ICONS.x, onclick: dismissVisit })),
+      taskRow(i, -2),
+      el("div", { class: "rule" })));
+    if (fresh && S.shown && !reducedMotion()) { box.classList.add("fold"); requestAnimationFrame(() => requestAnimationFrame(() => box.classList.remove("fold"))); }
+  }
+  // The × on the slot, and leaving the tab: the visitor goes, and its chat closes when it's the open one.
+  function dismissVisit() {
+    const v = S.visitor;
+    if (!v) return;
+    S.visitor = null; S.visitorFrom = null;
+    if (S.issue?.key === v.key) {
+      if (rec) stopRecording(false);
+      S.issue = null; S.comments = null; S.info = false; S.side = true;
+      render();
+    } else renderList();
+    save();
+  }
+  // The pointer left the side panel: chats read in the Unread filter drop out, and a visitor you've moved on from goes.
+  function settle() {
+    const read = S.status === UNREAD && [...S.keep].some(k => k !== S.issue?.key);
+    S.keep = new Set(S.issue && S.keep.has(S.issue.key) ? [S.issue.key] : []);
+    if (read || (S.visitor && S.visitor.key !== S.issue?.key)) renderList();
+  }
 
   const taskAv = (i, small) => { const who = i.reporter || i.assignee || i.key; return el("span", { class: "av" + (small ? " small" : ""), style: `background:hsl(${hue(who)} 45% 42%)`, "aria-hidden": "true" }, initials(who)); };
   // WhatsApp's times: the clock today, "Yesterday", the weekday this week, else the date.
@@ -1181,6 +1280,7 @@
     const keepScroll = S.listScroll || 0;
     list.innerHTML = ""; chips.innerHTML = "";
     chips.style.display = S.query ? "none" : "";
+    renderVisit();
     if (S.query) {
       (S.results || []).forEach((i, n) => list.append(taskRow(i, n)));
       if (S.searching) for (let n = 0; n < (S.results?.length ? 1 : 4); n++) list.append(el("div", { class: "skel" }));
@@ -1198,6 +1298,7 @@
     // Values: null for All, "custom:Name" for a custom filter, the status name otherwise.
     const options = [{ key: null, label: "All", n: S.issues.length, colour: "var(--t3)" },
       { key: PINNED, label: "Pinned", n: S.pinned.length, colour: "var(--accent)" },
+      { key: UNREAD, label: "Unread", n: S.issues.filter(i => unread(i) > 0).length, colour: "#21C063" },
       ...customFilters().map(c => ({ key: CUSTOM + c.name, label: c.name, n: S.issues.filter(i => c.set.has((i.status?.name || "").toLowerCase())).length, colour: "var(--accent)" })),
       ...groups.map(([name, g]) => ({ key: name, label: name, n: g.n, colour: catColour(g.cat) }))];
     // Your pins and the status you picked are yours, not tied to whose tasks you're looking at: a status this person
@@ -1261,6 +1362,7 @@
         })));
     const tasks = visible();
     if (!tasks.length) list.append(el("div", { class: "center" }, S.status === PINNED ? (S.pinnedIssues ? "No pinned chats. Right-click a chat to pin it." : "Loading pinned chats…")
+      : S.status === UNREAD ? "No unread chats."
       : S.issues.length ? "No tasks here." : "No open tasks for " + S.assignee.name + "."));
     tasks.forEach((i, n) => list.append(taskRow(i, n)));
     if (!S.query) list.scrollTop = keepScroll;
@@ -3056,7 +3158,14 @@
     crew.on("shown", () => { S.shown = true; lastActive = Date.now(); focusComposer(); setTimeout(() => { if (!S.shown) return;
       live(0);
       crew.context().then(c => { const was = JSON.stringify(S.ctx?.statusFilters || []); S.ctx = c; if (JSON.stringify(c.statusFilters || []) !== was) renderList(); }).catch(() => {}); }, 400); });
-    crew.on("hidden", () => { S.shown = false; live(); });
+    // Leaving the tab: chats read in the Unread filter drop out, and a visiting chat closes, unless you're writing in it
+    // (the message box, files or a recording would go with it).
+    crew.on("hidden", () => {
+      S.shown = false; live();
+      const writing = S.visitor?.key === S.issue?.key && ((S.draft || "").trim() || S.files.length || rec || S.sending);
+      S.keep.clear();
+      if (S.visitor && !writing) dismissVisit(); else renderList();
+    });
     // "Jira Chat" on comment notifications in Crew's Inbox and in every issue's Comments card: brings this tab up
     // with that issue's comments open.
     if (crew.buttons) crew.buttons(chatButtons()).catch(() => {});
@@ -3064,14 +3173,10 @@
       const key = chatKey(b);
       if (!key) return;
       if (crew.show) crew.show().catch(() => {});
-      // From an Inbox notification: show the tasks of whoever it's from (Layla replied → Layla's tasks). The chat
-      // itself stays on top of their list even when it isn't theirs.
-      const from = chatPerson(b, people().filter(p => p.id !== "unassigned"));
-      if (from && S.assignee?.id !== from.id) {
-        S.assignee = { id: from.id, name: from.name }; S.menu = false; S.query = ""; S.results = null;
-        save(); renderSide(); loadIssues();
-      }
-      if (S.issue?.key !== key || S.threadError) openIssue(key);
+      // The person and filter you picked stay: when the list doesn't hold this chat it opens in the slot above it,
+      // saying where it came from.
+      S.visitorFrom = { key, label: b.payload?.notification ? "Opened from Inbox" : "Opened from Crew" };
+      if (S.issue?.key !== key || S.threadError) openIssue(key); else renderList();
     });
     live();
     requestAnimationFrame(() => crew.ready());

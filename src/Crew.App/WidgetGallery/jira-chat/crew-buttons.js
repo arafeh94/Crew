@@ -23,19 +23,6 @@
     return (p.issue && p.issue.key) || (p.notification && p.notification.issueKey) || null;
   }
 
-  // Who an Inbox notification is from, among people ({id, name}): its title starts with their name ("Layla Hammoud
-  // replied on INSTRUCT-1126"). The longest name wins, so "Mohamad Hammoud" beats "Mohamad". Null from a Comments
-  // card, or when nobody in the list matches.
-  function chatPerson(event, people) {
-    const title = ((event && event.payload && event.payload.notification && event.payload.notification.title) || "").toLowerCase();
-    if (!title) return null;
-    let best = null;
-    for (const p of people || []) {
-      const name = ((p && p.name) || "").trim().toLowerCase();
-      if (name && title.startsWith(name) && /^(\s|$)/.test(title.slice(name.length)) && (!best || name.length > best.name.trim().length)) best = p;
-    }
-    return best;
-  }
-  if (typeof module !== "undefined" && module.exports) module.exports = { chatButtons, chatKey, chatPerson };
-  else Object.assign(root, { chatButtons, chatKey, chatPerson });
+  if (typeof module !== "undefined" && module.exports) module.exports = { chatButtons, chatKey };
+  else Object.assign(root, { chatButtons, chatKey });
 })(typeof window !== "undefined" ? window : globalThis);
