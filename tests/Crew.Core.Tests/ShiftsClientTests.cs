@@ -13,6 +13,24 @@ public class ShiftsClientTests
     }
 
     [Fact]
+    public async Task Profile_reads_my_name_as_first_and_last()
+    {
+        var (client, http) = Make();
+        http.Respond("""{"id":"u1","givenName":"Mohamad","surname":"Arafeh","displayName":"Arafeh, Mohamad (IT)"}""");
+        Assert.Equal(new Profile("u1", "Mohamad Arafeh"), await client.ProfileAsync(CancellationToken.None));
+        Assert.Contains("$select=id,givenName,surname,displayName", Uri.UnescapeDataString(http.Requests[0].RequestUri!.AbsoluteUri));
+    }
+
+    [Theory]
+    [InlineData(" Rana ", "Khalil", "x", "Rana Khalil")]
+    [InlineData("Rana", null, "Rana K.", "Rana K.")]
+    [InlineData(null, null, "Service Desk", "Service Desk")]
+    [InlineData("Rana", "", null, "Rana")]
+    [InlineData(null, null, null, "")]
+    public void Full_name_falls_back_to_the_display_name(string? given, string? surname, string? display, string expected) =>
+        Assert.Equal(expected, ShiftsClient.FullName(given, surname, display));
+
+    [Fact]
     public async Task Clock_in_posts_to_the_team_schedule_with_the_token()
     {
         var (client, http) = Make();

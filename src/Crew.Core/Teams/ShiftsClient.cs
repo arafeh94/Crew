@@ -14,6 +14,9 @@ public record TimeCard(string Id, DateTimeOffset ClockedInAt, bool OnBreak, Date
 
 public enum ClockState { In, Break, Out }
 
+/// <summary>The signed-in user: Graph id and name as "First Last".</summary>
+public record Profile(string Id, string Name);
+
 /// <summary>A member of a team: user id and display name.</summary>
 public record Member(string UserId, string Name);
 
@@ -45,6 +48,21 @@ public class ShiftsClient(HttpClient http, Func<CancellationToken, Task<string>>
     public async Task<string> MeAsync(CancellationToken ct) =>
         (await SendAsync(HttpMethod.Get, Graph + "/me?$select=id", null, ct))?["id"]?.GetValue<string>()
         ?? throw new ShiftsException(0, "Graph didn't say who you are.");
+
+    /// <summary>Who is signed in (User.Read): id, and the name as First Last (Graph's display name when either is missing).</summary>
+    public async Task<Profile> ProfileAsync(CancellationToken ct)
+    {
+        var me = await SendAsync(HttpMethod.Get, Graph + "/me?$select=id,givenName,surname,displayName", null, ct);
+        var id = Str(me?["id"]) ?? throw new ShiftsException(0, "Graph didn't say who you are.");
+        return new Profile(id, FullName(Str(me?["givenName"]), Str(me?["surname"]), Str(me?["displayName"])));
+    }
+
+    /// <summary>"First Last" from Graph's parts, else its display name, else "".</summary>
+    public static string FullName(string? given, string? surname, string? display)
+    {
+        var parts = new[] { given?.Trim(), surname?.Trim() }.Where(p => !string.IsNullOrEmpty(p)).ToArray();
+        return parts.Length == 2 ? string.Join(' ', parts) : display?.Trim() is { Length: > 0 } d ? d : string.Join(' ', parts);
+    }
 
     public async Task<IReadOnlyList<TeamInfo>> TeamsAsync(CancellationToken ct)
     {

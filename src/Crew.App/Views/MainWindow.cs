@@ -139,6 +139,7 @@ public sealed partial class MainWindow : Window
             // board inside it instead of replacing the tab's content.
             Content = _homeHolder = new Grid { Children = { Page(board) } },
         };
+        CoverHomeUntilReady();
         _tabs.Background = Brush("CrewStripBackground");
         _tabs.TabItems.Add(_home);
         _tabs.SelectedItem = _home;
@@ -650,6 +651,45 @@ public sealed partial class MainWindow : Window
     /// then the board comes back.
     /// </summary>
     /// <param name="done">Runs once the steps are closed (e.g. the notification or link Crew was started from).</param>
+    /// <summary>
+    /// Home at start: the page colour and the Crew animation (as widgets and Discord show while they load) until your
+    /// name is known (Microsoft account, Settings) and the board has issues, at most 8 s. Not shown when Crew isn't
+    /// set up yet (onboarding comes instead) or when both are already there.
+    /// </summary>
+    private void CoverHomeUntilReady()
+    {
+        var hasBoard = _host.IsConfigured && _host.State.LoadBoard().Count > 0;
+        bool Ready() => !_host.IsConfigured
+            || ((TeamsClock.Instance.MyName is not null || !TeamsClock.Configured) && (hasBoard || _host.Last is not null));
+        if (Ready()) return;
+        var animation = new BuildingAnimation("Crew");
+        var cover = new Border { Padding = new Thickness(24), Background = Theme.B(Theme.Current.Page), Child = animation };
+        _homeHolder.Children.Add(cover);
+        animation.Start();
+        var started = Environment.TickCount64;
+        var done = false;
+        Action check = null!;
+        void Uncover(string why)
+        {
+            if (done) return;
+            done = true;
+            _host.Polled -= OnPoll;
+            TeamsClock.Instance.Changed -= check;
+            animation.Stop();
+            _homeHolder.Children.Remove(cover);
+            Log.Write($"timing: home ready in {(Environment.TickCount64 - started) / 1000.0:0.0} s ({why})");
+        }
+        void OnPoll(PollResult _) => check();
+        check = () => App.RunOnUi(() => { if (Ready()) Uncover("loaded"); });
+        _host.Polled += OnPoll;
+        TeamsClock.Instance.Changed += check;
+        var timer = DispatcherQueue.CreateTimer();
+        timer.Interval = TimeSpan.FromSeconds(8);
+        timer.IsRepeating = false;
+        timer.Tick += (_, _) => Uncover("8 s limit");
+        timer.Start();
+    }
+
     public void ShowOnboarding(IReadOnlyList<string> steps, Action? done = null)
     {
         var page = new SettingsPage(steps);
@@ -1206,7 +1246,18 @@ public sealed partial class MainWindow : Window
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var title = Text("Crew", "TitleTextBlockStyle");
+        // Your name: from your Microsoft account ("First Last", Settings → Microsoft account), else Jira's, else Crew.
+        var title = Text("", "TitleTextBlockStyle");
+        void ShowName()
+        {
+            var jira = _host.Settings.Me()?.DisplayName ?? _host.Settings.MyDisplayName;
+            var name = TeamsClock.Instance.MyName ?? (jira is { Length: > 0 } && jira != "You" ? jira : "Crew");
+            if (title.Text != name) title.Text = name;
+        }
+        ShowName();
+        Action showName = () => App.RunOnUi(ShowName);
+        Hook(() => _host.SettingsReloaded += showName, () => _host.SettingsReloaded -= showName);
+        Hook(() => TeamsClock.Instance.Changed += showName, () => TeamsClock.Instance.Changed -= showName);
         var statusBox = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { _status } };
         var clock = _clockButton = new ClockButton(); // Teams time clock, once set up in Settings → Microsoft account
         clock.Root.SetValue(FrameworkElement.MarginProperty, new Thickness(0, 0, 8, 0));

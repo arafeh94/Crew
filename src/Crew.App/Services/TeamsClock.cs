@@ -41,6 +41,26 @@ public sealed class TeamsClock
     public string? Error { get; private set; }
     public event Action? Changed;
 
+    /// <summary>
+    /// Your name from your Microsoft account ("First Last"), read once a session and remembered (teams-name.txt), so
+    /// it shows at once on the next start; null before the account is connected.
+    /// </summary>
+    public string? MyName { get; private set; } = ReadName();
+    private bool _nameRead;
+    private static string NamePath => Path.Combine(Paths.LocalState, "teams-name.txt");
+    private static string? ReadName()
+    {
+        try { return File.Exists(NamePath) && File.ReadAllText(NamePath).Trim() is { Length: > 0 } n ? n : null; }
+        catch (IOException) { return null; }
+    }
+    private void SetName(string? name)
+    {
+        if (name == MyName) return;
+        MyName = name;
+        try { if (name is null) File.Delete(NamePath); else File.WriteAllText(NamePath, name); }
+        catch (IOException ex) { Log.Write("teams clock: name: " + ex.Message); }
+    }
+
     private static Crew.Core.Settings.CrewSettings S => AppHost.Instance.Settings;
 
     // Crew's app registration in the company's Microsoft Entra ("Shifts Time Clock"): a public client with the
@@ -229,6 +249,8 @@ public sealed class TeamsClock
         }
         catch (Exception ex) { Log.Write("teams disconnect: " + ex.Message); }
         _userId = null;
+        _nameRead = false;
+        SetName(null);
         _teams = null;
         _members.Clear();
         Card = _server = null;
@@ -278,6 +300,13 @@ public sealed class TeamsClock
     /// <summary>The open card in any of the user's teams, the picked team first.</summary>
     private async Task<TimeCard?> FindOpenAsync(ShiftsClient client)
     {
+        if (!_nameRead)
+        {
+            var me = await client.ProfileAsync(CancellationToken.None);
+            _userId = me.Id;
+            _nameRead = true;
+            if (me.Name.Length > 0) SetName(me.Name);
+        }
         _userId ??= await client.MeAsync(CancellationToken.None);
         try { _teams ??= await client.TeamsAsync(CancellationToken.None); }
         catch (ShiftsException ex) { Log.Write("teams clock: teams list: " + ex.Message); }
