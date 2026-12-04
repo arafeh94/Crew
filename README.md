@@ -27,7 +27,7 @@ Install these once (all from an ordinary PowerShell unless noted):
 | .NET 8 SDK | Build and test Crew | `winget install Microsoft.DotNet.SDK.8` |
 | .NET 8 Desktop Runtime | Run Crew | `winget install Microsoft.DotNet.DesktopRuntime.8` |
 | Windows App Runtime 1.8 | WinUI 3 / Windows App SDK runtime Crew is built against | `winget install Microsoft.WindowsAppRuntime.1.8` |
-| Rust toolchain | Relay (required) is built from source | `winget install Rustlang.Rustup`, then `rustup default stable` |
+| Rust toolchain | Only to build Relay from source; the Relay release download needs nothing | `winget install Rustlang.Rustup`, then `rustup default stable` |
 | A Jira Cloud account + API token | Crew reads and updates Jira as you | id.atlassian.com → Security → **Create API token** (not "with scopes") |
 
 Visual Studio is optional: the MSIX packaging tools come from NuGet.
@@ -36,12 +36,21 @@ Visual Studio is optional: the MSIX packaging tools come from NuGet.
 
 ### 1. Relay (required, install it first)
 
+Download the latest [Relay release](https://github.com/arafeh94/relay/releases/latest), check it and install it
+(no Rust or build tools needed):
+
 ```powershell
-git clone https://github.com/arafeh94/relay.git
-cd relay
-cargo build --release
-.\target\release\relay.exe install
+$dir = Join-Path $env:TEMP "relay-install"; New-Item -ItemType Directory -Force $dir | Out-Null
+$rel = Invoke-RestMethod https://api.github.com/repos/arafeh94/relay/releases/latest
+foreach ($a in $rel.assets) { Invoke-WebRequest $a.browser_download_url -OutFile (Join-Path $dir $a.name) }
+$zip = Get-ChildItem $dir -Filter *.zip | Select-Object -First 1
+$want = ((Get-Content "$($zip.FullName).sha256") -split '\s+')[0]
+if ((Get-FileHash $zip.FullName -Algorithm SHA256).Hash -ne $want) { throw "checksum mismatch: stop" }
+Expand-Archive $zip.FullName (Join-Path $dir "relay") -Force
+& (Join-Path $dir "relay\relay.exe") install
 ```
+
+To build it from source instead, see the [Relay README](https://github.com/arafeh94/relay#install).
 
 `relay install` puts Relay in `%LOCALAPPDATA%\Relay`, starts it at login and serves it on `http://127.0.0.1:4791/mcp`. Then set up at least one provider (an LLM CLI or model server) as the Relay README describes.
 
@@ -90,14 +99,15 @@ Crew then lives in the tray (left-click opens it; right-click for Refresh now, S
 
 If you are an AI coding agent (Claude Code or similar) asked to install Crew, do it in this order and verify each step:
 
-1. **Relay first.** Check `& "$env:LOCALAPPDATA\Relay\bin\relay.exe" --version`. If it is missing, clone [arafeh94/relay](https://github.com/arafeh94/relay) and follow its README section "Installing with a coding agent" until `relay key list` works and at least one provider passes `relay test`.
+1. **Relay first.** Check `& "$env:LOCALAPPDATA\Relay\bin\relay.exe" --version`. If it is missing, install the latest Relay **release** with the download commands in "1. Relay" above, then follow the [Relay README](https://github.com/arafeh94/relay#installing-with-a-coding-agent) section "Installing with a coding agent" from its "Check it works" step until `relay key list` works and at least one provider passes `relay test`. Don't clone or build Relay, or install Rust or the C++ build tools, unless the user asks for a build from source.
 2. **Prerequisites.** `dotnet --list-sdks` must show 8.x; `dotnet --list-runtimes` must show `Microsoft.WindowsDesktop.App 8.x`; `Get-AppxPackage Microsoft.WindowsAppRuntime.1.8` must return a package. Install anything missing with the `winget` commands in Prerequisites.
 3. **Clone** [arafeh94/Crew](https://github.com/arafeh94/Crew) and run `dotnet test tests\Crew.Core.Tests`. All tests must pass.
 4. **Certificate.** Run `build\make-cert.ps1`. Trusting the certificate needs an **admin** PowerShell: give the user the exact `Import-Certificate` command it prints and wait for them to confirm. Don't try to elevate yourself.
-5. **Relay route and key.** `build\relay-route.ps1` restarts Relay and prints Crew's key once. Ask the user to run it in their own terminal (the key is a secret: don't capture it in logs or files). They paste it into Crew's Settings later.
+5. **Relay route and key.** `build\relay-route.ps1` restarts Relay and prints Crew's key once. Ask the user to run it in their own terminal (the key is a secret: don't capture it in logs or files). They paste it into Crew's Settings later. The route lists providers some PCs don't have (such as `claude-ollama-laptop`): Relay skips those on its own. **Don't install Ollama or download any model for Crew**; it uses whatever providers already pass `relay test`.
 6. **Install.** `build\package.ps1 -Install`. Then start Crew (`Start-Process "shell:AppsFolder\$((Get-AppxPackage Crew).PackageFamilyName)!App"`) and check `Invoke-RestMethod http://127.0.0.1:4792/api/health` answers (status `not-configured` is expected before Settings).
 7. **Hand over** the first-run steps to the user: the Jira API token and the Relay key are theirs to enter in Settings. Never put them in files, the repo or chat.
 8. If something fails, read `crew.log` in `%LOCALAPPDATA%\Packages\Crew_<id>\LocalState` and report the error.
+9. **Expect the first build to take a while:** `package.ps1` downloads about 450 MB of NuGet packages (mostly the Windows App SDK) on a PC that never built Crew, then runs the tests. Tell the user; don't cancel and retry. If Windows reports that part of an app was blocked ("can't confirm who published"), that is Smart App Control: stop and tell the user.
 ### Where things are stored
 
 - Settings: `settings.json`, and state (feed, AI cache, model health): `crew.db`, both in `%LOCALAPPDATA%\Packages\Crew_<id>\LocalState`.
