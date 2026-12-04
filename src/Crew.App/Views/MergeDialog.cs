@@ -202,6 +202,37 @@ public static class MergeDialog
         },
     };
 
+    /// <summary>A reviewer's state: Pending amber, Changes requested red, Approved green, Commented neutral.</summary>
+    public static Border ReviewPill(PrReviewState state)
+    {
+        var p = Theme.Current;
+        return state switch
+        {
+            PrReviewState.Pending => Pill("Pending", Theme.Soft(p.Warning), Theme.B(Theme.TextOn(p.Warning))),
+            PrReviewState.ChangesRequested => Pill("Changes requested", Theme.Soft(p.Critical), Theme.B(Theme.TextOn(p.Critical))),
+            PrReviewState.Approved => Pill("Approved", Theme.Soft(p.Success), Theme.B(Theme.TextOn(p.Success))),
+            _ => Pill("Commented", Theme.B(p.Card2), Theme.B(p.Text2)),
+        };
+    }
+
+    /// <summary>
+    /// git-merge, 16×16: three rings, the left two joined by a bar and the top one curving into the right one.
+    /// Nonzero fill: the rings' holes run the other way round.
+    /// </summary>
+    private const string MergePath =
+        "F1 M2,3.25 A2.25,2.25 0 1 1 6.5,3.25 A2.25,2.25 0 1 1 2,3.25 Z M3.5,3.25 A0.75,0.75 0 1 0 5,3.25 A0.75,0.75 0 1 0 3.5,3.25 Z " +
+        "M2,12.75 A2.25,2.25 0 1 1 6.5,12.75 A2.25,2.25 0 1 1 2,12.75 Z M3.5,12.75 A0.75,0.75 0 1 0 5,12.75 A0.75,0.75 0 1 0 3.5,12.75 Z " +
+        "M9.5,8.25 A2.25,2.25 0 1 1 14,8.25 A2.25,2.25 0 1 1 9.5,8.25 Z M11,8.25 A0.75,0.75 0 1 0 12.5,8.25 A0.75,0.75 0 1 0 11,8.25 Z " +
+        "M3.5,5.3 H5 V10.7 H3.5 Z " +
+        "M4.6,5.3 C5.6,6.8 7.2,7.5 9.25,7.5 H9.7 V9 H9.25 C7,9 5.6,8.4 4.6,7.4 Z";
+
+    /// <summary>The git-merge shape, for icons (a new geometry each time: an element can't share one).</summary>
+    public static Geometry MergeGeometry() =>
+        (Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Geometry), MergePath);
+
+    /// <summary>The git-merge icon (16×16) of the merge icon buttons and the Pull Requests tab.</summary>
+    public static IconElement Icon() => new PathIcon { Data = MergeGeometry(), Width = 16, Height = 16 };
+
     private static Task<IReadOnlySet<string>> AllowedOf(string repo)
     {
         if (!Allowed.TryGetValue(repo, out var t) || t.IsFaulted)

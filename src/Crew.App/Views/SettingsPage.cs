@@ -97,6 +97,11 @@ public sealed partial class SettingsPage
 
     public UIElement Root { get; }
 
+    private Action<string>? _jump;
+
+    /// <summary>Scrolls to a section by its tab's label (e.g. "Projects").</summary>
+    public void ShowSection(string label) => _jump?.Invoke(label);
+
     /// <param name="onboarding">First run: only these steps (Onboarding.*), one page each, instead of the whole page.</param>
     public SettingsPage(IReadOnlyList<string>? onboarding = null)
     {
@@ -208,6 +213,21 @@ public sealed partial class SettingsPage
             Content = panel,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             HorizontalScrollMode = ScrollMode.Disabled,
+        };
+        // Opened at a section (the Pull Requests page's Add repo opens Projects): scrolled there once it's laid out.
+        _jump = label =>
+        {
+            FrameworkElement? target = label switch
+            {
+                "Jira" => secJira, "Team" => secTeam, "Alerts" => secAlerts, "AI" => secAi, "Widgets" => secWidgets,
+                "Projects" => secProjects, "Microsoft" => secTeams, "General" => secGeneral, _ => null,
+            };
+            if (target is null) return;
+            void Go() => scroll.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                scroll.ChangeView(null, Math.Max(0, target.TransformToVisual(panel).TransformPoint(new Windows.Foundation.Point(0, 0)).Y - 8), null, disableAnimation: true));
+            if (scroll.IsLoaded) { Go(); return; }
+            void Once(object sender, RoutedEventArgs e) { scroll.Loaded -= Once; Go(); }
+            scroll.Loaded += Once;
         };
         // The same segmented tabs as the board and issue pages: jump to a section, follow the scroll.
         var tabs = SectionTabs(scroll, panel,

@@ -241,6 +241,20 @@ public partial class App : Application
         ShowMain();
         _main!.OpenSettingsTab();
     }
+
+    /// <summary>Shows Settings scrolled to a section, by its tab's label (e.g. "Projects").</summary>
+    public static void ShowSettings(string section)
+    {
+        ShowMain();
+        _main!.OpenSettingsTab(section);
+    }
+
+    /// <summary>Shows the main window with the Pull Requests tab.</summary>
+    public static void OpenPullRequests()
+    {
+        ShowMain();
+        _main!.OpenPullRequestsTab();
+    }
     public static Task RefreshNowAsync() => _loop?.TickAsync() ?? Task.CompletedTask;
 
     public static void Quit()

@@ -515,6 +515,37 @@ public sealed partial class MainWindow : Window
         UpdateInboxBadge();
     }
 
+    private TabViewItem? _prTab;
+    private PullRequestsPage? _prPage;
+
+    /// <summary>Opens the Pull Requests tab (every project repo's pull requests) or switches to it.</summary>
+    public void OpenPullRequestsTab(bool select = true)
+    {
+        if (_prTab is null || !_tabs.TabItems.Contains(_prTab))
+        {
+            // One page for the window's life: reopening the tab shows the last list at once and fetches it again.
+            var fresh = _prPage is null;
+            _prPage ??= new PullRequestsPage();
+            if (!fresh)
+            {
+                if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(_prPage.Root) is Panel old) old.Children.Remove(_prPage.Root);
+                _prPage.Reopened();
+            }
+            var icon = (PathIcon)BranchIcon();
+            var data = icon.Data;
+            icon.Data = null; // the shape moves to the tab's icon
+            _prTab = new TabViewItem
+            {
+                Header = TabTitle("Pull Requests"),
+                IconSource = new PathIconSource { Data = data },
+                Content = Opening(Page(_prPage.Root)),
+            };
+            _tabs.TabItems.Add(_prTab);
+        }
+        else _prPage?.Reopened();
+        if (select) _tabs.SelectedItem = _prTab;
+    }
+
     /// <summary>Opens the Reports tab (monthly performance) or switches to it.</summary>
     public void OpenReportsTab(bool select = true)
     {
@@ -566,7 +597,10 @@ public sealed partial class MainWindow : Window
         _tabs.SelectedItem = _home;
     }
 
-    public void OpenSettingsTab()
+    private SettingsPage? _settingsPage;
+
+    /// <summary>Opens Settings in a tab or switches to it; at <paramref name="section"/> (a section tab's label) if given.</summary>
+    public void OpenSettingsTab(string? section = null)
     {
         if (_settingsTab is null || !_tabs.TabItems.Contains(_settingsTab))
         {
@@ -594,11 +628,14 @@ public sealed partial class MainWindow : Window
                 };
                 holder.Children.Clear();
                 holder.Children.Add(page.Root);
+                _settingsPage = page;
+                if (section is not null) page.ShowSection(section);
                 Log.Write($"timing: settings form built in {sw.ElapsedMilliseconds} ms");
             });
             return;
         }
         _tabs.SelectedItem = _settingsTab;
+        if (section is not null) _settingsPage?.ShowSection(section);
     }
 
     // The right column: New issue / Actions / Activity, or a task's details when a board row is clicked.
@@ -976,6 +1013,12 @@ public sealed partial class MainWindow : Window
         modelIssues.Click += (_, _) => OpenNotificationsTab();
         var reports = IconButton("\uE9D2", "Reports");
         reports.Click += (_, _) => OpenReportsTab();
+        var prs = IconButton(BranchIcon(), "Pull Requests");
+        prs.Click += (_, _) => OpenPullRequestsTab();
+        // Pull requests come from the project folders that are git repos (Settings → Projects).
+        void ShowPrs() => prs.Visibility = _host.Settings.GitRepos().Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ShowPrs();
+        _host.SettingsReloaded += () => App.RunOnUi(ShowPrs);
         // Reports exist only once the lead has written the report prompt (Settings \u2192 AI analysis); none by default.
         void ShowReports()
         {
@@ -1039,6 +1082,7 @@ public sealed partial class MainWindow : Window
         header.Children.Add(title);
         header.Children.Add(statusBox);
         header.Children.Add(buttons);
+        buttons.Children.Insert(buttons.Children.IndexOf(reports) + 1, prs);
 
         var boardHeader = new Grid { ColumnSpacing = 8 };
         boardHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
