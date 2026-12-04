@@ -864,6 +864,7 @@ public sealed partial class SettingsPage
                 var have = _rules.Select(x => KeyOf(x.Words.Select(w => w.Text).Where(w => w.Trim().Length > 0))).ToHashSet();
                 var fresh = rules.Where(r => !have.Contains(KeyOf(r.Conditions))).ToList();
                 foreach (var r in fresh) AddRuleRow(r);
+                describe.Text = ""; // done: the box is ready for the next request (kept when the AI fails)
                 Toast(describe, fresh.Count == 0 ? "Those rules are already in the list."
                     : $"{fresh.Count} rule{(fresh.Count == 1 ? "" : "s")} added. Check them, then Save.");
             }
