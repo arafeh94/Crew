@@ -63,7 +63,7 @@
 
 - Build or test errors: report the first error line.
 - Crew won't start or misbehaves: read `crew.log` in `%LOCALAPPDATA%\Packages\Crew_<id>\LocalState` and report it.
-- Update later: `git pull`, then step 6 again.
+- Update later: Crew's **Update** button (its notification, or Settings → General) runs `build\update.ps1`. By hand: `git pull`, then step 6 again.
 
 # Working on Crew: instructions for collaborators and their agents
 

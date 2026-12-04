@@ -55,6 +55,7 @@ public partial class App : Application
         TeamsClock.Instance.Start(); // reads the Teams time clock now and every few minutes (once set up)
         host.SettingsReloaded += LocalApi.Apply;
         BrowserExtension.Refresh(host.Settings.ApiPort);
+        Updates.Start(); // says how the last update went; looks for new commits now and then
         host.SettingsReloaded += () => BrowserExtension.Refresh(AppHost.Instance.Settings.ApiPort);
 
         // Setup, one step per page, before the home page: after each update (a new Crew version) every step; on a
@@ -84,7 +85,7 @@ public partial class App : Application
     }
 
     /// <summary>The installed package's version (each build\package.ps1 install is a new one); null when run unpackaged.</summary>
-    private static string? Version()
+    public static string? Version()
     {
         try
         {

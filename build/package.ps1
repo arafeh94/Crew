@@ -1,6 +1,7 @@
 # Tests Crew.Core, builds the signed MSIX, and optionally installs it.
 #   build\package.ps1            -> prints the .msix path
-#   build\package.ps1 -Install   -> also installs (or updates) it for the current user
+#   build\package.ps1 -Install   -> also installs (or updates) it for the current user, and records the clone and
+#                                   commit for Crew's update check (build\update.ps1 runs this after a pull)
 param([switch]$Install)
 $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..')
@@ -23,6 +24,8 @@ $original = [System.IO.File]::ReadAllText($manifest)
 Write-Host "Version $version"
 
 $out = Join-Path $root 'AppPackages'
+# The commit being built, for Crew's update check (Settings -> General compares it with origin/main).
+$commit = (git -C $root rev-parse HEAD).Trim()
 try {
     dotnet build (Join-Path $root 'src\Crew.App\Crew.App.csproj') --nologo -c Release -p:Platform=x64 `
         -p:GenerateAppxPackageOnBuild=true -p:AppxPackageSigningEnabled=true `
@@ -40,5 +43,10 @@ if ($Install) {
     Write-Host '== Install'
     Get-Process Crew.App -ErrorAction SilentlyContinue | Stop-Process -Force
     Add-AppxPackage -Path $msix.FullName -ForceUpdateFromAnyVersion -ForceApplicationShutdown
+    # Tells Crew which clone and commit it came from, so it can look for updates and run build\update.ps1.
+    $pfn = (Get-AppxPackage Crew).PackageFamilyName
+    $state = Join-Path $env:LOCALAPPDATA "Packages\$pfn\LocalState"
+    New-Item -ItemType Directory -Force $state | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $state 'source.json'), (@{ repo = "$root"; commit = $commit } | ConvertTo-Json))
     Write-Host 'Installed. Start "Crew" from the Start menu.'
 }

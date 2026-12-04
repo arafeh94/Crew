@@ -197,7 +197,7 @@ public sealed partial class SettingsPage
         // The first-run steps again, filled with what's set now (unsaved changes on this page are dropped).
         var setup = CrewButton("", "Run setup");
         setup.Click += (_, _) => { CloseRequested?.Invoke(); App.RunSetup(); };
-        panel.Children.Add(secGeneral = Section("General", setup, _theme, _boardLayout, _widgetCorner, _widgetOpacity, _startup, _apiOn, _apiPort, _apiStatus,
+        panel.Children.Add(secGeneral = Section("General", UpdateRow(), setup, _theme, _boardLayout, _widgetCorner, _widgetOpacity, _startup, _apiOn, _apiPort, _apiStatus,
             Text("The Crew links extension for Edge and Chrome opens Jira issue links in Crew and adds a Crew button to Jira's issue view. It needs the Local API.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             extension, _extensionResult));
 

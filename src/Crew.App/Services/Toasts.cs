@@ -15,6 +15,8 @@ public static class Toasts
     private const string ReadArg = "read"; // the Inbox notifications the toast stands for (ids, comma-separated)
     private const string MainAction = "main";
     private const string SettingsAction = "settings";
+    private const string GeneralAction = "general"; // Settings, at General (where Update is)
+    private const string UpdateAction = "update";
 
     public static void Register()
     {
@@ -88,6 +90,22 @@ public static class Toasts
             .AddText(body));
     }
 
+    /// <summary>New Crew commits on GitHub: a click opens Settings at General; the button updates now.</summary>
+    public static void ShowUpdate(int behind, string subject)
+    {
+        const string title = "Crew update ready";
+        var body = $"{behind} new change{(behind == 1 ? "" : "s")}. Latest: {subject}";
+        var id = Keep(title, body, null);
+        var update = new AppNotificationButton("Update").AddArgument(ActionArg, UpdateAction);
+        if (id is { } read) update.AddArgument(ReadArg, read.ToString());
+        Send(new AppNotificationBuilder()
+            .AddArgument(ActionArg, GeneralAction)
+            .Reads([id])
+            .AddText(title)
+            .AddText(body)
+            .AddButton(update));
+    }
+
     /// <summary>A widget's agent finished (or stopped); a click brings up that widget's tab. Not kept for the Inbox.</summary>
     public static void ShowWidget(string title, string body, string widgetId) =>
         Send(new AppNotificationBuilder().AddArgument(WidgetArg, widgetId).AddText(title).AddText(body));
@@ -118,6 +136,13 @@ public static class Toasts
             App.RunOnUi(() => App.OpenIssue(key));
         else if (args.TryGetValue(ActionArg, out var a) && a == SettingsAction)
             App.RunOnUi(App.ShowSettings);
+        else if (a == GeneralAction)
+            App.RunOnUi(() => App.ShowSettings("General"));
+        else if (a == UpdateAction)
+            App.RunOnUi(() =>
+            {
+                if (Updates.Run() is { } why) ShowText("Couldn't update Crew", why, opensSettings: true);
+            });
         else
             App.RunOnUi(App.ShowMain);
     }

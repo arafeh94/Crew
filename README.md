@@ -69,7 +69,11 @@ cd Crew
    ```powershell
    powershell -ExecutionPolicy Bypass -File build\package.ps1 -Install
    ```
-   Runs the tests, builds a signed MSIX with a new version number and installs it. Run it again after pulling changes to update.
+   Runs the tests, builds a signed MSIX with a new version number and installs it. It also notes which folder and commit Crew was built from, for updates.
+
+### Updating
+
+Crew looks for new commits on GitHub's `main` when it starts and every three hours (`git fetch` only; your folder doesn't change). When there are some, a Windows notification says so. Its **Update** button, or **Update** in Settings → General, closes Crew and runs `build\update.ps1` in its own window: `git pull --ff-only` on `main`, then `build\package.ps1 -Install`, then Crew starts again and says how it went. A clone on another branch, with local changes or with unpushed commits is never pulled: Settings shows why, and you update by hand (`git pull`, then step 3).
 
 ### 3. First run
 
