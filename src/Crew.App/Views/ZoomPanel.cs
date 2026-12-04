@@ -11,11 +11,12 @@ namespace Crew.App.Views;
 /// </summary>
 public sealed class ZoomPanel : Panel
 {
+    private const double MinZoom = 0.25; // 0 or less would divide the layout by zero
     private double _scale;
 
     public ZoomPanel(UIElement child, double scale)
     {
-        _scale = scale;
+        _scale = Math.Max(MinZoom, scale);
         Children.Add(child);
     }
 
@@ -24,6 +25,7 @@ public sealed class ZoomPanel : Panel
         get => _scale;
         set
         {
+            value = Math.Max(MinZoom, value);
             if (Math.Abs(value - _scale) < 0.001) return;
             _scale = value;
             InvalidateMeasure();
