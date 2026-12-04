@@ -162,8 +162,12 @@ public class FakeJira : IJiraClient
         return Task.CompletedTask;
     }
 
+    /// <summary>Thrown by CreateIssueAsync for the issues it returns an exception for (the issue isn't created).</summary>
+    public Func<NewIssue, Exception?>? CreateFails { get; set; }
+
     public Task<CreatedIssue> CreateIssueAsync(NewIssue issue, CancellationToken ct)
     {
+        if (CreateFails?.Invoke(issue) is { } fail) throw fail;
         Created.Add(issue);
         var key = $"{issue.ProjectKey}-{2000 + Created.Count - 1}";
         return Task.FromResult(new CreatedIssue(key, $"https://x/browse/{key}"));

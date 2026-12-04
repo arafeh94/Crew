@@ -192,6 +192,65 @@ public class BridgeTests
     }
 
     [Fact]
+    public void JiraProjects_and_reportBug_are_bridge_methods_and_documented()
+    {
+        Assert.Contains("jiraProjects", Bridge.Methods);
+        Assert.Contains("reportBug", Bridge.Methods);
+        Assert.Contains("crew.jiraProjects()", WidgetPrompt.Reference());
+        Assert.Contains("crew.reportBug({project, summary, description, labels?, files?})", WidgetPrompt.Reference());
+    }
+
+    [Fact]
+    public void WidgetBugReport_reads_a_bug_as_written()
+    {
+        var report = JsonDocument.Parse("""
+            {"project":"conn","summary":"Upload fails","description":"Steps:\r\n- open\n\n```json\n{\"a\": 1}\n```\n",
+             "labels":["connect", " from-widget ", "", "connect"],
+             "files":[{"name":"log.txt","type":"text/plain","data":"aGk="}]}
+            """).RootElement;
+        var (draft, files) = WidgetBugReport.Read(report, ["PROJ", "CONN"]);
+        Assert.Equal("CONN", draft.ProjectKey);
+        Assert.Equal("bug", draft.Type);
+        Assert.Null(draft.Assignee);
+        Assert.Null(draft.DraftedBy);
+        Assert.Equal("Upload fails", draft.Summary);
+        Assert.Equal("Steps:\n- open\n\n```json\n{\"a\": 1}\n```", draft.Description);
+        Assert.Equal(["connect", "from-widget"], draft.Labels!);
+        Assert.Equal("log.txt", Assert.Single(files).FileName);
+    }
+
+    [Fact]
+    public void WidgetBugReport_without_labels_or_files()
+    {
+        var (draft, files) = WidgetBugReport.Read(JsonDocument.Parse("""{"project":"PROJ","summary":"x","labels":null}""").RootElement, ["PROJ"]);
+        Assert.Null(draft.Labels);
+        Assert.Equal("", draft.Description);
+        Assert.Empty(files);
+    }
+
+    [Fact]
+    public void WidgetBugReport_clips_a_long_summary_to_what_Jira_gets()
+    {
+        var summary = string.Join(' ', Enumerable.Repeat("word", 60));
+        var (draft, _) = WidgetBugReport.Read(JsonDocument.Parse($$"""{"project":"PROJ","summary":"{{summary}}"}""").RootElement, ["PROJ"]);
+        Assert.True(draft.Summary.Length <= Crew.Core.Issues.QuickIssueService.CreateMax);
+    }
+
+    [Theory]
+    [InlineData("""{"project":"OTHER","summary":"x"}""", "OTHER isn't one of Crew's Jira projects: PROJ")]
+    [InlineData("""{"summary":"x"}""", "needs a project")]
+    [InlineData("""{"project":"PROJ","summary":"  "}""", "needs a summary")]
+    [InlineData("""{"project":"PROJ","summary":"x","labels":["two words"]}""", "has a space")]
+    [InlineData("""{"project":"PROJ","summary":"x","labels":"one"}""", "array of strings")]
+    [InlineData("""{"project":"PROJ","summary":"x","files":[{"name":"a.png","data":"not base64!"}]}""", "isn't base64")]
+    [InlineData("""[]""", "reportBug takes")]
+    public void WidgetBugReport_rejects_a_bad_report(string json, string error)
+    {
+        var ex = Assert.Throws<ArgumentException>(() => WidgetBugReport.Read(JsonDocument.Parse(json).RootElement, ["PROJ"]));
+        Assert.Contains(error, ex.Message);
+    }
+
+    [Fact]
     public void Script_only_runs_in_the_top_frame()
     {
         Assert.Contains("window !== window.top", Bridge.Script);

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Connect</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="styles.css?v=5">
+</head>
+<body>
+<div id="app">
+  <header class="topbar" id="topbar">
+    <div class="brand">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h13"/></svg>
+      <h1>InstructWin Logs</h1>
+    </div>
+    <span id="env" class="env-badge" hidden></span>
+    <button id="filtersBtn" class="btn filters-btn" hidden>Filters</button>
+    <div id="search" class="search" hidden>
+      <label for="q" class="sr">Search logs</label>
+      <input id="q" autocomplete="off" spellcheck="false" placeholder="Search: tenant_id:46 OR tenant_id:9  status:5xx  -path:/health">
+      <button id="aiBtn" class="ai-btn" aria-pressed="false" hidden>&#10022; Ask AI</button>
+    </div>
+    <button id="rangeBtn" class="btn" aria-haspopup="menu" hidden></button>
+    <button id="tzBtn" class="btn" aria-haspopup="menu" hidden>UTC</button>
+    <button id="liveBtn" class="btn live-btn" aria-pressed="false" hidden>&#9679; Live tail</button>
+    <span id="setupStep" class="muted" hidden></span>
+    <button id="avatarBtn" class="avatar-btn" aria-haspopup="menu" aria-expanded="false" hidden><span class="avatar" id="avatar"></span></button>
+  </header>
+  <div id="onboard" class="onboard" hidden></div>
+  <div id="explorer" class="body" hidden>
+    <aside id="sidebar" class="sidebar" aria-label="Filters"></aside>
+    <section class="center">
+      <div id="histo" class="histo" aria-label="Events over time"></div>
+      <div class="results">
+        <span id="summary"></span>
+        <span class="r">
+          <button id="colsBtn" class="btn ghost sm" aria-haspopup="menu">Columns &#9662;</button>
+          <button id="csvBtn" class="btn ghost sm">Export CSV</button>
+        </span>
+      </div>
+      <div id="banner" class="banner" hidden><span></span><button class="btn sm" id="retryBtn">Retry</button></div>
+      <div id="note" class="note" hidden></div>
+      <div id="table" class="table" tabindex="0" aria-label="Log events">
+        <div id="thead" class="thead" role="row"></div>
+        <div class="newpill-wrap"><button id="newPill" class="newpill" hidden></button></div>
+        <div id="empty" class="empty" hidden></div>
+      </div>
+    </section>
+    <aside id="drawer" class="drawer" hidden aria-label="Event details"></aside>
+  </div>
+</div>
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<script src="dev-mock.js?v=5"></script>
+<script src="aws.js?v=5"></script>
+<script src="logs.js?v=5"></script>
+<script src="ai.js?v=5"></script>
+<script src="kinds.js?v=5"></script>
+<script src="source.js?v=5"></script>
+<script src="profiles.js?v=5"></script>
+<script src="app.js?v=5"></script>
+</body>
+</html>

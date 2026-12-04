@@ -63,6 +63,7 @@ public sealed partial class MainWindow : Window
             foreach (var unhook in _unhook) unhook();
             _unhook.Clear();
             _actions.Unhook();
+            _quick.Abandon(); // a widget's open bug report gets null, not a promise that never ends
             _inbox?.Unhook();
             _clockButton?.Unhook();
         };
@@ -731,6 +732,20 @@ public sealed partial class MainWindow : Window
         _panel = (key, root);
         _panelPreview = preview;
         RaiseFocusChanged();
+    }
+
+    /// <summary>
+    /// A widget's bug report (crew.reportBug): Home with its New issue panel filled in and scrolled into view. Ends
+    /// with the created issue, or null if the user drops it.
+    /// </summary>
+    public Task<Crew.Core.Jira.CreatedIssue?> ReportBug(Crew.Core.Issues.IssueDraft draft, IReadOnlyList<Crew.Core.Jira.UploadFile> files, string from)
+    {
+        _tabs.SelectedItem = _home;
+        CloseTaskPanel(); // the panel sits where the task's details are shown
+        var created = _quick.ShowReport(draft, files, from);
+        // After the Home tab is back in the tree (TabView drops an unselected tab's content).
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => _quick.Root.StartBringIntoView());
+        return created;
     }
 
     private void CloseTaskPanel()

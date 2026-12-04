@@ -146,9 +146,11 @@ public partial class JiraClient : IJiraClient
             ["project"] = new { key = issue.ProjectKey },
             ["issuetype"] = new { id = issue.IssueTypeId },
             ["summary"] = issue.Summary,
-            ["description"] = Adf.FromPlainText(issue.Description),
+            // The same formatting as with images (wiki markup) and as comments: a ``` block stays a code block.
+            ["description"] = Markup.ToAdf(issue.Description, _ => null),
         };
         if (issue.AssigneeAccountId is { } a) fields["assignee"] = new { accountId = a };
+        if (issue.Labels is { Count: > 0 } labels) fields["labels"] = labels;
         var body = JsonSerializer.Serialize(new { fields });
         using var doc = await SendAsync(HttpMethod.Post, "/rest/api/3/issue", body, ct);
         var key = Str(doc.RootElement, "key") ?? throw new JiraException(500, "Jira created the issue but returned no key");

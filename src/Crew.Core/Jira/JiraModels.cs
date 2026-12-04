@@ -24,8 +24,12 @@ public record DetailedIssue(JiraIssue Issue, string Description, string? Parent)
 /// <summary>A workflow status a project uses; Category is Jira's "new", "indeterminate" or "done".</summary>
 public record JiraStatus(string Name, string? Category);
 
-/// <summary>A new Jira issue. Description is plain text; paragraphs split on blank lines.</summary>
-public record NewIssue(string ProjectKey, string IssueTypeId, string Summary, string Description, string? AssigneeAccountId);
+/// <summary>
+/// A new Jira issue. Description is text in Crew's <see cref="Markup"/> (blank lines split paragraphs; ``` fences,
+/// "- " lists, `code` and **bold** become Jira formatting). Labels can't hold spaces.
+/// </summary>
+public record NewIssue(string ProjectKey, string IssueTypeId, string Summary, string Description, string? AssigneeAccountId,
+    IReadOnlyList<string>? Labels = null);
 
 public record CreatedIssue(string Key, string Url);
 

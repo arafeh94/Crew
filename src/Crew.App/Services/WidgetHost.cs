@@ -31,6 +31,12 @@ public sealed class WidgetHost
     public Action<string>? FocusIssue { get; set; }
 
     private readonly List<WidgetView> _views = [];
+
+    /// <summary>crew.jiraProjects' names: read from Jira once each while Crew runs.</summary>
+    private readonly Crew.Core.Jira.ProjectNames _projects = new(() => AppHost.Instance.Jira);
+
+    /// <summary>Widgets with a crew.reportBug open in the New issue panel: one each.</summary>
+    private readonly HashSet<string> _reporting = [];
     private Task<CoreWebView2Environment>? _env;
     private ClockState? _clock;
     private long _lastNotification;
@@ -283,6 +289,23 @@ public sealed class WidgetHost
         return FileReply(view, file);
     }
 
+    /// <summary>
+    /// crew.reportBug: the bug in Home's New issue panel, Crew in front. Nothing is created until the user presses
+    /// Create there; the reply is {key, url}, or null when they drop it.
+    /// </summary>
+    private async Task<object?> ReportBugAsync(WidgetView view, JsonElement report)
+    {
+        if (!AppHost.Instance.IsConfigured) throw new InvalidOperationException("Crew isn't connected to Jira yet");
+        var (draft, files) = WidgetBugReport.Read(report, AppHost.Instance.Settings.ProjectKeys);
+        if (!_reporting.Add(view.Id)) throw new InvalidOperationException("this widget's last bug report is still open in Crew");
+        try
+        {
+            var created = await App.ReportBug(draft, files, Store.Get(view.Id).Name);
+            return created is null ? null : new { key = created.Key, url = created.Url };
+        }
+        finally { _reporting.Remove(view.Id); }
+    }
+
     /// <summary>Answers one call from a widget page.</summary>
     public async Task<string> DispatchAsync(WidgetView view, string message)
     {
@@ -313,7 +336,18 @@ public sealed class WidgetHost
                     string? Opt(string n) => options.ValueKind == JsonValueKind.Object && options.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
                     JsonElement? schema = options.ValueKind == JsonValueKind.Object && options.TryGetProperty("schema", out var sc) && sc.ValueKind == JsonValueKind.Object ? sc.Clone() : null;
                     var (provider, model) = (Opt("provider"), Opt("model"));
-                    var asked = await AppHost.Instance.Relay.AskAsync(new AskRequest(Arg(0), provider is null ? BriefService.Route : null, provider, model, BriefService.Mode, schema), CancellationToken.None);
+                    AskResult asked;
+                    if (provider is null)
+                    {
+                        // Crew's own AI models (Settings → AI analysis), as its other AI features ask them: the same
+                        // order, and models that are rate-limited or failing are skipped.
+                        var host = AppHost.Instance;
+                        var (ok, failed) = await RelayTargets.AskFirstAsync(host.Relay, Arg(0), schema, host.Settings,
+                            (AskResult r, out AskResult? p) => { p = r; return true; }, CancellationToken.None, host.Health);
+                        asked = ok?.Result ?? new AskResult(null, null, null, null, failed, 0);
+                    }
+                    else asked = await AppHost.Instance.Relay.AskAsync(new AskRequest(Arg(0), null, provider, model, BriefService.Mode, schema), CancellationToken.None);
+                    Log.Write($"timing: widget {view.Id} ask in {asked.DurationMs / 1000.0:0.0} s by {asked.Provider}/{asked.Model}{(asked.Error is null ? "" : ": " + asked.Error)}");
                     return Bridge.Reply(call.Id, new { answer = asked.Answer, json = asked.Json, error = asked.Error });
                 case "openIssue":
                     App.OpenIssue(Arg(0));
@@ -386,6 +420,10 @@ public sealed class WidgetHost
                     return Bridge.Reply(call.Id, WidgetComment.DataUrl(bytes, a.GetArrayLength() > 1 && a[1].ValueKind == JsonValueKind.String ? a[1].GetString() : Sniff(bytes)));
                 case "download":
                     return Bridge.Reply(call.Id, await DownloadAsync(view, Arg(0), Arg(1)));
+                case "jiraProjects":
+                    return Bridge.Reply(call.Id, await _projects.ForAsync(AppHost.Instance.Settings.ProjectKeys, CancellationToken.None));
+                case "reportBug":
+                    return Bridge.Reply(call.Id, await ReportBugAsync(view, a.GetArrayLength() > 0 ? a[0] : default));
                 case "filesList":
                     return Bridge.Reply(call.Id, Files.List(view.Id, Arg(0)).Select(f => FileReply(view, f)));
                 case "filesGet":

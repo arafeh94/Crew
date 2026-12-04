@@ -228,6 +228,13 @@ public partial class App : Application
         _main!.SelectWidget(widgetId);
     }
 
+    /// <summary>A widget's bug report (crew.reportBug): Crew in front with Home's New issue panel filled in.</summary>
+    public static Task<Crew.Core.Jira.CreatedIssue?> ReportBug(Crew.Core.Issues.IssueDraft draft, IReadOnlyList<Crew.Core.Jira.UploadFile> files, string from)
+    {
+        ShowMain();
+        return _main!.ReportBug(draft, files, from);
+    }
+
     /// <summary>After a reinstall: the widget's tab loads the new files (or opens, if it has none).</summary>
     public static void ReloadWidget(string widgetId, bool select = true)
     {

@@ -172,6 +172,33 @@ public sealed class QuickIssuePanel
         MoveCaretToEnd();
     }
 
+    /// <summary>A widget's open bug report (crew.reportBug), waiting for Create or for the user to drop it.</summary>
+    private TaskCompletionSource<CreatedIssue?>? _report;
+
+    /// <summary>
+    /// A widget's bug (crew.reportBug) in the preview as written, no AI draft, with its files attached. Ends with the
+    /// created issue, or null when the user cancels, drafts another issue, or another report takes its place.
+    /// </summary>
+    /// <param name="from">The widget's name, shown under the preview.</param>
+    public Task<CreatedIssue?> ShowReport(IssueDraft draft, IReadOnlyList<UploadFile> files, string from)
+    {
+        Reset(keepText: false);
+        ShowPreview(draft, from);
+        AddImages(files);
+        _report = new TaskCompletionSource<CreatedIssue?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        return _report.Task;
+    }
+
+    /// <summary>Drops an open report (its widget gets null): the window is going away.</summary>
+    public void Abandon() => Settle(null);
+
+    private void Settle(CreatedIssue? created)
+    {
+        var report = _report;
+        _report = null;
+        report?.TrySetResult(created);
+    }
+
     private void OnTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs? e)
     {
         if (e is not null && e.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
@@ -264,9 +291,12 @@ public sealed class QuickIssuePanel
             .Concat(MentionPopup.BranchSuggestions(partial, _host.Settings.BaseBranches))
             .ToList();
 
-    private void ShowPreview(IssueDraft d)
+    /// <param name="from">A widget's bug report: its name. Its title may be as long as Jira's, not a drafted title's.</param>
+    private void ShowPreview(IssueDraft d, string? from = null)
     {
+        Settle(null); // a new draft replaces a widget's report
         _draft = d;
+        _summary.MaxLength = from is null ? QuickIssueService.SummaryMax : QuickIssueService.CreateMax;
         _type.Set(Handles.Types.Select(t => (t, Cap(t), Glyphs.Type(t))).ToList(), d.Type);
         // Unassigned, you ("@me") when you aren't in the team list, then the team.
         List<(string Tag, string Label)> fixedChoices = [("", "Unassigned")];
@@ -275,7 +305,9 @@ public sealed class QuickIssuePanel
         _assignee.Set(fixedChoices, _host.Settings.Team, d.Assignee?.AccountId ?? "");
         _summary.Text = d.Summary;
         _description.Text = d.Description;
-        _draftedBy.Text = d.DraftedBy is null
+        _draftedBy.Text = from is not null
+            ? $"From {from}. Edit anything, then create in {d.ProjectKey}{(d.Labels is { Count: > 0 } labels ? " with the labels " + string.Join(", ", labels) : "")}."
+            : d.DraftedBy is null
             ? $"AI unavailable: using your text as written. Will be created in {d.ProjectKey}."
             : $"Written by {d.DraftedBy} from your note. Edit anything, then create in {d.ProjectKey}.";
         _plan.Set(d.Points, d.Days is { } n ? DateOnly.FromDateTime(DateTime.Today).AddDays(n) : null);
@@ -318,6 +350,7 @@ public sealed class QuickIssuePanel
         try
         {
             var created = await _host.CreateIssueAsync(edited, CancellationToken.None, plan, _images.ToList());
+            Settle(created);
             Reset(keepText: false);
             // One line of caption text, then the key: a link that opens the issue in a Crew tab.
             _message.Foreground = Brush("TextFillColorSecondaryBrush");
@@ -337,6 +370,7 @@ public sealed class QuickIssuePanel
 
     private void Reset(bool keepText)
     {
+        Settle(null);
         _draft = null;
         _images.Clear();
         RenderImages();

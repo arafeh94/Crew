@@ -286,11 +286,26 @@ public sealed class WidgetView : Grid
         catch (Exception ex) { Log.Write($"widget {Id}: post: {ex.Message}"); }
     }
 
+    /// <summary>
+    /// Loads the page again with its files fresh from disk. A plain navigate reused the cached scripts and styles, so
+    /// a widget whose files changed (edited, reinstalled from the gallery) kept showing its old version.
+    /// </summary>
     public void Reload()
     {
         _stopped.Visibility = Visibility.Collapsed;
         SetButtons([]);
-        _web.CoreWebView2?.Navigate($"https://{Host}/index.html?r={Environment.TickCount64}");
+        _ = ReloadAsync();
+    }
+
+    private async Task ReloadAsync()
+    {
+        if (_web.CoreWebView2 is not { } core) return;
+        try { await core.CallDevToolsProtocolMethodAsync("Page.reload", "{\"ignoreCache\":true}"); }
+        catch (Exception ex)
+        {
+            Log.Write($"widget {Id}: reload: {ex.Message}");
+            core.Navigate($"https://{Host}/index.html?r={Environment.TickCount64}");
+        }
     }
 
     public void MarkReady()

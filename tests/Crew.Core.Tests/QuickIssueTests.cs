@@ -191,6 +191,87 @@ public class QuickIssueTests
     }
 
     [Fact]
+    public async Task JiraClient_CreateIssue_KeepsCodeBlocksAndSendsLabels()
+    {
+        var h = new FakeHttpHandler().Respond("""{"id":"1","key":"PROJ-78","self":"x"}""", HttpStatusCode.Created);
+        var c = new JiraClient(new HttpClient(h), "https://x.atlassian.net", "e", "t");
+        await c.CreateIssueAsync(new NewIssue("PROJ", "1", "Upload fails", "What failed:\n\n```json\n{\n  \"a\": 1\n}\n```", null, ["connect"]), CancellationToken.None);
+        var fields = JsonDocument.Parse(h.Bodies[0]!).RootElement.GetProperty("fields");
+        Assert.Equal("connect", Assert.Single(fields.GetProperty("labels").EnumerateArray()).GetString());
+        var code = fields.GetProperty("description").GetProperty("content")[1];
+        Assert.Equal("codeBlock", code.GetProperty("type").GetString());
+        Assert.Equal("json", code.GetProperty("attrs").GetProperty("language").GetString());
+        Assert.Equal("{\n  \"a\": 1\n}", code.GetProperty("content")[0].GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public async Task JiraClient_CreateIssue_WithoutLabels_SendsNone()
+    {
+        var h = new FakeHttpHandler().Respond("""{"id":"1","key":"PROJ-79","self":"x"}""", HttpStatusCode.Created);
+        var c = new JiraClient(new HttpClient(h), "https://x.atlassian.net", "e", "t");
+        await c.CreateIssueAsync(new NewIssue("PROJ", "1", "s", "d", null), CancellationToken.None);
+        Assert.False(JsonDocument.Parse(h.Bodies[0]!).RootElement.GetProperty("fields").TryGetProperty("labels", out _));
+    }
+
+    [Fact]
+    public async Task Create_PassesTheDraftsLabels()
+    {
+        var jira = new FakeJira();
+        jira.IssueTypes.Add(new IssueTypeInfo("10002", "Bug", false));
+        var d = new IssueDraft("PROJ", "bug", null, "Upload fails", "d", "d", null, Labels: ["connect"]);
+        await new QuickIssueService(jira, new FakeRelay()).CreateAsync(d, CancellationToken.None);
+        var created = Assert.Single(jira.Created);
+        Assert.Equal("10002", created.IssueTypeId);
+        Assert.Equal(["connect"], created.Labels!);
+    }
+
+    [Fact]
+    public async Task Create_WithoutALabelsField_CreatesWithoutLabels()
+    {
+        var jira = new FakeJira { CreateFails = i => i.Labels is null ? null : new JiraException(400, "Jira refused the request: labels: Field 'labels' cannot be set.") };
+        jira.IssueTypes.Add(new IssueTypeInfo("10002", "Bug", false));
+        var d = new IssueDraft("PROJ", "bug", null, "Upload fails", "d", "d", null, Labels: ["connect"]);
+        var created = await new QuickIssueService(jira, new FakeRelay()).CreateAsync(d, CancellationToken.None);
+        Assert.Null(Assert.Single(jira.Created).Labels);
+        Assert.Equal("PROJ-2000", created.Key);
+    }
+
+    [Fact]
+    public async Task Create_OtherErrors_AreNotRetried()
+    {
+        var jira = new FakeJira { CreateFails = _ => new JiraException(400, "Jira refused the request: summary: too long") };
+        jira.IssueTypes.Add(new IssueTypeInfo("10002", "Bug", false));
+        var d = new IssueDraft("PROJ", "bug", null, "Upload fails", "d", "d", null, Labels: ["connect"]);
+        await Assert.ThrowsAsync<JiraException>(() => new QuickIssueService(jira, new FakeRelay()).CreateAsync(d, CancellationToken.None));
+        Assert.Empty(jira.Created);
+    }
+
+    [Fact]
+    public async Task ProjectNames_ReadsEachNameOnceInSettingsOrder()
+    {
+        var jira = new FakeJira { RawAnswer = (200, """{"key":"X","name":"Connect"}""") };
+        var names = new ProjectNames(() => jira);
+        var first = await names.ForAsync(["PROJ", "CONN"], CancellationToken.None);
+        Assert.Equal([new JiraProject("PROJ", "Connect"), new JiraProject("CONN", "Connect")], first);
+        Assert.Equal(["/rest/api/3/project/PROJ", "/rest/api/3/project/CONN"], jira.RawCalls.Select(c => c.Path).ToList());
+        await names.ForAsync(["CONN", "PROJ"], CancellationToken.None);
+        Assert.Equal(2, jira.RawCalls.Count);
+    }
+
+    [Fact]
+    public async Task ProjectNames_AFailedLookupGivesTheKeyAndIsTriedAgain()
+    {
+        var jira = new FakeJira { RawAnswer = (404, """{"errorMessages":["No project"]}""") };
+        var names = new ProjectNames(() => jira);
+        Assert.Equal([new JiraProject("PROJ", "PROJ")], await names.ForAsync(["PROJ"], CancellationToken.None));
+        jira.RawAnswer = (200, "not json");
+        Assert.Equal("PROJ", (await names.ForAsync(["PROJ"], CancellationToken.None))[0].Name);
+        jira.RawAnswer = (200, """{"name":"Project"}""");
+        Assert.Equal("Project", (await names.ForAsync(["PROJ"], CancellationToken.None))[0].Name);
+        Assert.Equal(3, jira.RawCalls.Count);
+    }
+
+    [Fact]
     public async Task JiraClient_400_ShowsJiraFieldErrors()
     {
         var h = new FakeHttpHandler().Respond("""{"errorMessages":[],"errors":{"assignee":"User cannot be assigned issues."}}""", HttpStatusCode.BadRequest);

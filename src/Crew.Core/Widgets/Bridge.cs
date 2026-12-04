@@ -16,7 +16,7 @@ public static class Bridge
         {
             "context", "jira", "ask", "openIssue", "focusIssue", "clock", "notify", "ready",
             "pickFolder", "folders", "listFiles", "forgetFolder", "storageGet", "storageSet", "storageRemove", "storageKeys",
-            "comment", "attachment", "download", "buttons", "tabButtons", "show",
+            "comment", "attachment", "download", "buttons", "tabButtons", "show", "jiraProjects", "reportBug",
             "filesList", "filesGet", "filesSave", "filesRemove", "filesDownload", "filesOpen", "filesReveal", "filesExport",
         };
 
@@ -95,6 +95,8 @@ public static class Bridge
             comment: (key, text, options) => call('comment', key, text || '', options || {}),
             attachment: id => call('attachment', id),
             download: (id, name) => call('download', id, name || ''),
+            jiraProjects: () => call('jiraProjects'),
+            reportBug: report => call('reportBug', report || {}),
             buttons: list => call('buttons', list || []),
             show: () => call('show'),
             tabButtons: list => call('tabButtons', list || []),
