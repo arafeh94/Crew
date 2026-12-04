@@ -63,6 +63,12 @@ public sealed class PullRequestBoard(PullRequests prs)
     public static bool IsUnread(PrDetails p, IReadOnlyDictionary<string, DateTimeOffset> seen) =>
         !seen.TryGetValue(SeenKey(p), out var at) || p.UpdatedAt > at;
 
+    /// <summary>
+    /// Whether the filter's list shows the PR: the Hidden view shows only those hidden on this PC (by their
+    /// <see cref="SeenKey"/>), every other view only the rest.
+    /// </summary>
+    public static bool Shows(PrDetails p, PrFilter f, IReadOnlySet<string> hidden) => f.Hidden == hidden.Contains(SeenKey(p));
+
     public static readonly IReadOnlyList<SavedView> BuiltInViews =
     [
         new("Needs my review", new PrFilter(Review: "requested-me")),
@@ -70,5 +76,6 @@ public sealed class PullRequestBoard(PullRequests prs)
         new("All open", new PrFilter()),
         new("Drafts", new PrFilter(Search: "draft:true")),
         new("Recently merged", new PrFilter(State: "merged")),
+        new("Hidden", new PrFilter(Hidden: true)),
     ];
 }

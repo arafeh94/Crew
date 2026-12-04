@@ -37,7 +37,8 @@ public record PrDetails(PullRequest Pr, string Repo, IReadOnlyList<string> Label
 /// What to list. State: open, closed, merged or all. Author, Label, Assignee: as gh takes them ("@me" works).
 /// Review: required, approved, changes_requested, requested-me or reviewed-me. Search: GitHub search text.
 /// </summary>
-public record PrFilter(string State = "open", string? Author = null, string? Label = null, string? Assignee = null, string? Review = null, string? Search = null);
+/// <param name="Hidden">Crew's own: the pull requests hidden on this PC (Hide in a row's menu) instead of the others. gh never sees it.</param>
+public record PrFilter(string State = "open", string? Author = null, string? Label = null, string? Assignee = null, string? Review = null, string? Search = null, bool Hidden = false);
 
 /// <summary>Open pull requests of a project's GitHub repo, and merging one, through the GitHub CLI (gh).</summary>
 public sealed class PullRequests(IGitRunner gh)

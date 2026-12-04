@@ -250,11 +250,7 @@ public sealed partial class PullRequestsPage
     {
         _prs = prs;
         _fetchedAt = fetchedAt;
-        if (count && _viewName is not null && (!_counts.TryGetValue(_viewName, out var n) || n != prs.Count))
-        {
-            _counts[_viewName] = prs.Count;
-            DrawSide();
-        }
+        if (count && CountShown()) DrawSide();
         RefreshChoices();
         DrawRows();
     }
@@ -268,7 +264,9 @@ public sealed partial class PullRequestsPage
         _countLoad?.Cancel();
         var cts = _countLoad = new CancellationTokenSource();
         _countedAt = DateTimeOffset.Now;
-        var others = Views().Where(v => v.Filter != current).ToList();
+        // Hidden is counted here, from a list of open PRs Crew already has; gh can't count what only this PC knows.
+        if (!current.Hidden && HiddenCount(scope) is { } h && _counts.GetValueOrDefault(Hidden.Name) != h) { _counts[Hidden.Name] = h; DrawSide(); }
+        var others = Views().Where(v => v.Filter != current && !v.Filter.Hidden).ToList();
         foreach (var v in others)
             if (!_counts.TryGetValue(v.Name, out var known) || known is null)
                 _counts[v.Name] = Cache.Get(PrListCache.Key(scope, v.Filter))?.Prs.Count;
@@ -280,6 +278,9 @@ public sealed partial class PullRequestsPage
             try
             {
                 var n = await Task.Run(() => Board.CountAsync(scope, v.Filter, cts.Token), cts.Token);
+                // gh counts the hidden ones too: take off those a cached list of the view shows.
+                if (n is not null && Cache.Get(PrListCache.Key(scope, v.Filter)) is { } cached)
+                    n = Math.Max(0, n.Value - cached.Prs.Count(x => _host.Settings.PrHidden.Contains(PullRequestBoard.SeenKey(x))));
                 if (!cts.IsCancellationRequested && n is not null) _counts[v.Name] = n;
             }
             catch (Exception) { }
@@ -511,6 +512,7 @@ public sealed partial class PullRequestsPage
         "All open" => "\uE71D",
         "Drafts" => "\uE70F",
         "Recently merged" => "\uE73E",
+        "Hidden" => "\uED1A",
         _ => "\uE734",
     };
 
@@ -677,8 +679,9 @@ public sealed partial class PullRequestsPage
             || x.Pr.Title.Contains(q, StringComparison.CurrentCultureIgnoreCase)
             || x.Pr.Head.Contains(q, StringComparison.CurrentCultureIgnoreCase)
             || x.Pr.Number.ToString(System.Globalization.CultureInfo.InvariantCulture).StartsWith(q, StringComparison.Ordinal);
-        var list = _prs.Where(x => (_repoPick.Length == 0 || x.Repo.Equals(_repoPick, StringComparison.OrdinalIgnoreCase)) && Hit(x));
         var s = _host.Settings;
+        var list = _prs.Where(x => PullRequestBoard.Shows(x, _filter, s.PrHidden)
+            && (_repoPick.Length == 0 || x.Repo.Equals(_repoPick, StringComparison.OrdinalIgnoreCase)) && Hit(x));
         IOrderedEnumerable<PrDetails> sorted = _sort switch
         {
             SortBy.Into => list.OrderByDescending(x => PullRequestBoard.Kind(x.Pr.Base, s.CriticalBranches, s.WarningBranches))

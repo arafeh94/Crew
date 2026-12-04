@@ -69,9 +69,9 @@ public class PullRequestBoardTests
     }
 
     [Fact]
-    public void Built_in_views_are_the_five_from_the_spec()
+    public void Built_in_views_are_the_spec_five_and_Hidden()
     {
-        Assert.Equal(["Needs my review", "My PRs", "All open", "Drafts", "Recently merged"], PullRequestBoard.BuiltInViews.Select(v => v.Name));
+        Assert.Equal(["Needs my review", "My PRs", "All open", "Drafts", "Recently merged", "Hidden"], PullRequestBoard.BuiltInViews.Select(v => v.Name));
         Assert.Equal("requested-me", PullRequestBoard.BuiltInViews[0].Filter.Review);
         Assert.Equal("@me", PullRequestBoard.BuiltInViews[1].Filter.Author);
         Assert.Equal("merged", PullRequestBoard.BuiltInViews[4].Filter.State);
@@ -89,5 +89,22 @@ public class PullRequestBoardTests
         Assert.Equal(s.PrSeen["C:/r#9"], back.PrSeen["c:/R#9"]); // keys ignore case
         Assert.Equal(["C:/r"], back.PrRepoScope);
         Assert.Null(back.CriticalBranches);
+    }
+
+    [Fact]
+    public async Task Hidden_prs_show_only_in_the_Hidden_view()
+    {
+        var gh = new FakeGh();
+        gh.Lists["C:/a"] = Pr(1, "2026-12-03T10:00:00Z");
+        var pr = (await new PullRequestBoard(new PullRequests(gh)).LoadAsync(["C:/a"], new PrFilter(), default)).Prs[0];
+        var hidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "c:/A#1" };
+        var hiddenView = PullRequestBoard.BuiltInViews.Single(v => v.Name == "Hidden").Filter;
+        Assert.False(PullRequestBoard.Shows(pr, new PrFilter(), hidden));
+        Assert.True(PullRequestBoard.Shows(pr, hiddenView, hidden));
+        Assert.True(PullRequestBoard.Shows(pr, new PrFilter(), new HashSet<string>()));
+        Assert.Equal(PullRequests.ListArgs(new PrFilter()), PullRequests.ListArgs(hiddenView)); // gh never sees it
+        var s = new CrewSettings { PrHidden = ["C:/a#1"] };
+        var back = JsonSerializer.Deserialize<CrewSettings>(JsonSerializer.Serialize(s, SettingsStore.Json), SettingsStore.Json)!;
+        Assert.Contains("c:/A#1", back.PrHidden);
     }
 }

@@ -209,6 +209,15 @@ public class CrewSettings
         set => _prSeen = new(value ?? [], StringComparer.OrdinalIgnoreCase);
     }
 
+    private HashSet<string> _prHidden = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Pull requests ("repo#n") hidden on this PC: only the Hidden view lists them. Never sent anywhere.</summary>
+    public HashSet<string> PrHidden
+    {
+        get => _prHidden;
+        set => _prHidden = new(value ?? [], StringComparer.OrdinalIgnoreCase);
+    }
+
     /// <summary>Pull Requests page: the repos to list; empty = every project's repo.</summary>
     public List<string> PrRepoScope { get; set; } = [];
 
