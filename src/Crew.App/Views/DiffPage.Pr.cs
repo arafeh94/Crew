@@ -27,6 +27,8 @@ public sealed partial class DiffPage
     private readonly Border _target = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _prFiles = Dim("");
     private readonly TextBlock _openTalks = Dim("");
+    /// <summary>Shown in the Pull Requests page's side panel: Open in tab and close instead of the back link.</summary>
+    private readonly (Action OpenInTab, Action Close)? _inPanel;
 
     private static string RepoNameOf(string repoPath) => System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(repoPath));
 
@@ -151,11 +153,23 @@ public sealed partial class DiffPage
         var github = IconButton("\uE8A7", "Open on GitHub");
         github.Click += async (_, _) => { if (Uri.TryCreate(pr.Pr.Url, UriKind.Absolute, out var url)) await OpenLinkAsync(url); };
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Top, Children = { refresh, github } };
+        if (_inPanel is { } panel)
+        {
+            var tab = IconButton("\uE740", "Open in tab");
+            tab.Click += (_, _) => panel.OpenInTab();
+            var close = IconButton("\uE711", "Close");
+            close.Click += (_, _) => panel.Close();
+            tools.Children.Add(tab);
+            tools.Children.Add(close);
+            title.FontSize = 18;
+        }
 
-        var header = new Grid { Padding = new Thickness(24, 12, 24, 8), ColumnSpacing = 12 };
+        var header = new Grid { Padding = _inPanel is null ? new Thickness(24, 12, 24, 8) : new Thickness(16, 12, 12, 6), ColumnSpacing = 12 };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.Children.Add(new StackPanel { Spacing = 2, Children = { back, title, tags, meta, reviewers } });
+        var lines = new StackPanel { Spacing = 2, Children = { back, title, tags, meta, reviewers } };
+        if (_inPanel is not null) lines.Children.Remove(back); // the list is right there
+        header.Children.Add(lines);
         Grid.SetColumn(tools, 1);
         header.Children.Add(tools);
         ShowOpenTalks();

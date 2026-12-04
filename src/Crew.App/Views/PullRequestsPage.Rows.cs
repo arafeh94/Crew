@@ -44,9 +44,13 @@ public sealed partial class PullRequestsPage
         g.Padding = new Thickness(14, 11, 14, 11);
         g.BorderThickness = new Thickness(0, 0, 0, 1);
         g.BorderBrush = Brush("CrewDivider");
-        g.Background = Clear;
+        g.Tag = pr;
+        g.Background = RowBackground(pr);
         g.PointerEntered += (_, _) => g.Background = Theme.B(p.Card2);
-        g.PointerExited += (_, _) => g.Background = Clear;
+        g.PointerExited += (_, _) => g.Background = RowBackground(pr);
+        // A click anywhere but on a button opens the diff beside the list; right-click (or the menu key) has the rest.
+        g.Tapped += (_, e) => { if (!OnButton(e.OriginalSource as DependencyObject, g)) ShowPanel(pr); };
+        g.ContextFlyout = RowMenu(pr);
 
         if (PullRequestBoard.IsUnread(pr, _host.Settings.PrSeen))
         {
@@ -65,7 +69,10 @@ public sealed partial class PullRequestsPage
         return g;
     }
 
-    /// <summary>Line 1: repo chip, title (opens the diff), draft and label pills. Line 2: #n · by author · ⎇ head · updated · comments.</summary>
+    /// <summary>
+    /// Line 1: repo chip, title, draft and label pills. Line 2: #n · by author · ⎇ head · updated · comments. The title
+    /// opens the Jira issue it names (in its title or branch) in a dialog, else the diff panel.
+    /// </summary>
     private FrameworkElement TitleCell(PrDetails pr)
     {
         var p = Theme.Current;
@@ -91,8 +98,13 @@ public sealed partial class PullRequestsPage
         Paint(link, Clear, Clear, Clear, Theme.B(pr.Pr.Draft ? p.Text2 : p.Text1), Theme.B(p.AccentText), Clear, Clear);
         link.PointerEntered += (_, _) => title.TextDecorations = Windows.UI.Text.TextDecorations.Underline;
         link.PointerExited += (_, _) => title.TextDecorations = Windows.UI.Text.TextDecorations.None;
-        AutomationProperties.SetName(link, $"#{n} {pr.Pr.Title}");
-        link.Click += (_, _) => Open(pr);
+        var issue = PullRequests.IssueKeyOf(pr.Pr);
+        AutomationProperties.SetName(link, issue is null ? $"#{n} {pr.Pr.Title}" : $"#{n} {pr.Pr.Title}, opens {issue}");
+        link.Click += (_, _) =>
+        {
+            if (issue is null) ShowPanel(pr);
+            else IssueDialog.Show(link, issue);
+        };
 
         var labels = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
         if (pr.Pr.Draft) labels.Children.Add(MergeDialog.Pill("Draft", Theme.B(p.Card2), Theme.B(p.Text2)));
@@ -212,17 +224,6 @@ public sealed partial class PullRequestsPage
         return b;
     }
 
-    /// <summary>Opens the PR's diff in a Crew tab and marks it seen (its unread dot goes).</summary>
-    private void Open(PrDetails pr)
-    {
-        var key = PullRequestBoard.SeenKey(pr);
-        if (PullRequestBoard.IsUnread(pr, _host.Settings.PrSeen))
-        {
-            MergeDialog.Remember(s => s.PrSeen[key] = pr.UpdatedAt);
-            DrawRows();
-        }
-        App.OpenPrDiff(pr);
-    }
 
     /// <summary>A merge from the row's dialog: the row leaves the list and the views are counted again.</summary>
     private void Merged(PrDetails pr)
@@ -230,6 +231,9 @@ public sealed partial class PullRequestsPage
         _prs = _prs.Where(x => !(x.Repo.Equals(pr.Repo, StringComparison.OrdinalIgnoreCase) && x.Pr.Number == pr.Pr.Number)).ToList();
         if (_viewName is not null && _counts.TryGetValue(_viewName, out var c) && c > 0) _counts[_viewName] = c - 1;
         DrawRows();
-        if (_load is { } l) _ = CountViewsAsync(Scope(), _filter, l.Token);
+        var scope = Scope();
+        var (list, at, key) = (_prs, _fetchedAt ?? DateTimeOffset.Now, PrListCache.Key(scope, _filter));
+        _ = Task.Run(() => Cache.Put(key, list, at));
+        _ = CountViewsAsync(scope, _filter);
     }
 }

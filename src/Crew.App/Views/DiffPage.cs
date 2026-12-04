@@ -68,16 +68,20 @@ public sealed partial class DiffPage
     private readonly PrDetails? _pr;
 
     /// <summary>An issue's branches, each against its base.</summary>
-    public DiffPage(string issueKey, IReadOnlyList<GitBranch> branches) : this(issueKey.ToUpperInvariant(), branches, null) { }
+    public DiffPage(string issueKey, IReadOnlyList<GitBranch> branches) : this(issueKey.ToUpperInvariant(), branches, null, null) { }
 
     /// <summary>PR mode: one pull request, from where it left its base (the merge-base) to its head, as GitHub shows it.</summary>
-    public DiffPage(PrDetails pr) : this($"{RepoNameOf(pr.Repo)}#{pr.Pr.Number}", [], pr) { }
+    public DiffPage(PrDetails pr) : this($"{RepoNameOf(pr.Repo)}#{pr.Pr.Number}", [], pr, null) { }
 
-    private DiffPage(string key, IReadOnlyList<GitBranch> branches, PrDetails? pr)
+    /// <summary>PR mode in the Pull Requests page's side panel: compact, with Open in tab and close in place of the back link.</summary>
+    public DiffPage(PrDetails pr, Action openInTab, Action close) : this($"{RepoNameOf(pr.Repo)}#{pr.Pr.Number}", [], pr, (openInTab, close)) { }
+
+    private DiffPage(string key, IReadOnlyList<GitBranch> branches, PrDetails? pr, (Action OpenInTab, Action Close)? inPanel)
     {
         _key = key;
         _branches = branches;
         _pr = pr;
+        _inPanel = inPanel;
 
         var refresh = IconButton("", "Compare again");
         refresh.Click += async (_, _) => await LoadAsync();
@@ -106,7 +110,7 @@ public sealed partial class DiffPage
         column.Children.Add(footer);
         var left = Card(column);
         left.Padding = new Thickness(8);
-        left.Margin = new Thickness(24, 8, 8, 24);
+        left.Margin = inPanel is null ? new Thickness(24, 8, 8, 24) : new Thickness(16, 6, 6, 16);
 
         var right = new Border
         {
@@ -114,12 +118,12 @@ public sealed partial class DiffPage
             BorderBrush = Brush("CardStrokeColorDefaultBrush"),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
-            Margin = new Thickness(8, 8, 24, 24),
+            Margin = inPanel is null ? new Thickness(8, 8, 24, 24) : new Thickness(6, 6, 16, 16),
             Child = _view,
         };
 
         var body = new Grid();
-        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(320) });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(inPanel is null ? 320 : 240) });
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         Grid.SetColumn(right, 1);
         body.Children.Add(left);

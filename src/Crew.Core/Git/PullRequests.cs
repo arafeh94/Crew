@@ -19,9 +19,11 @@ public record PrDetails(PullRequest Pr, string Repo, IReadOnlyList<string> Label
     /// conflicts (MERGEABLE, not CONFLICTING or UNKNOWN yet). Repos that don't require reviews leave the review
     /// decision empty: an approval isn't needed there.
     /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
     public bool CanMerge => MergeBlocker is null;
 
     /// <summary>Why it can't merge, in a few words ("draft", "changes requested", "needs approval", "conflicts with dev"), or null.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
     public string? MergeBlocker =>
         Pr.Draft ? "draft"
         : ReviewDecision == "CHANGES_REQUESTED" || Reviewers.Any(r => r.State == PrReviewState.ChangesRequested) ? "changes requested"
@@ -47,10 +49,15 @@ public sealed class PullRequests(IGitRunner gh)
     /// <summary>The fields the Pull Requests page shows.</summary>
     public const string DetailFields = "number,title,headRefName,baseRefName,url,author,isDraft,labels,assignees,reviewRequests,latestReviews,reviewDecision,comments,additions,deletions,updatedAt,mergeable,state";
 
-    /// <summary>gh's arguments for a filtered list (at most 100). The review filter rides in --search with the free text.</summary>
-    public static IReadOnlyList<string> ListArgs(PrFilter f)
+    /// <summary>
+    /// gh's arguments for a filtered list: at most 100 open PRs, or the 40 most recent closed / merged ones (asking
+    /// GitHub for 100 merged PRs with reviews and comments is slow and sometimes times out). The review filter rides
+    /// in --search with the free text. <paramref name="fields"/>: the JSON fields (just "number" to count).
+    /// </summary>
+    public static IReadOnlyList<string> ListArgs(PrFilter f, string fields = DetailFields)
     {
-        var args = new List<string> { "pr", "list", "--state", string.IsNullOrWhiteSpace(f.State) ? "open" : f.State, "--limit", "100", "--json", DetailFields };
+        var state = string.IsNullOrWhiteSpace(f.State) ? "open" : f.State;
+        var args = new List<string> { "pr", "list", "--state", state, "--limit", state == "open" ? "100" : "40", "--json", fields };
         void Add(string flag, string? value) { if (!string.IsNullOrWhiteSpace(value)) args.AddRange([flag, value.Trim()]); }
         Add("--author", f.Author);
         Add("--label", f.Label);
@@ -69,7 +76,28 @@ public sealed class PullRequests(IGitRunner gh)
     }
 
     public async Task<IReadOnlyList<PrDetails>> ListAsync(string repo, PrFilter f, CancellationToken ct) =>
-        ParseDetails(repo, await gh.RunAsync(repo, ListArgs(f), ct));
+        ParseDetails(repo, await RunListAsync(repo, ListArgs(f), ct));
+
+    /// <summary>How many PRs the filter lists (same limits as the list), asking GitHub only for their numbers.</summary>
+    public async Task<int> CountAsync(string repo, PrFilter f, CancellationToken ct)
+    {
+        using var doc = JsonDocument.Parse(await RunListAsync(repo, ListArgs(f, "number"), ct));
+        return doc.RootElement.ValueKind == JsonValueKind.Array ? doc.RootElement.GetArrayLength() : 0;
+    }
+
+    /// <summary>GitHub answering 502 / 503 / 504: it times out now and then under load, and a second try usually works.</summary>
+    public static bool IsTransient(string message) =>
+        Regex.IsMatch(message, "HTTP 50[234]|Bad Gateway|Gateway Time-?out|Service Unavailable", RegexOptions.IgnoreCase);
+
+    private async Task<string> RunListAsync(string repo, IReadOnlyList<string> args, CancellationToken ct)
+    {
+        try { return await gh.RunAsync(repo, args, ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException && IsTransient(ex.Message))
+        {
+            await Task.Delay(800, ct);
+            return await gh.RunAsync(repo, args, ct);
+        }
+    }
 
     /// <summary>
     /// gh's list as PrDetails, tolerating missing fields. Reviewers: everyone who reviewed (latest state each), then
@@ -136,6 +164,14 @@ public sealed class PullRequests(IGitRunner gh)
             p.TryGetProperty("author", out var a) && a.ValueKind == JsonValueKind.Object && a.TryGetProperty("login", out var l) ? l.GetString() ?? "" : "",
             p.TryGetProperty("isDraft", out var d) && d.ValueKind == JsonValueKind.True)).ToList();
     }
+
+    private static readonly Regex IssueKey = new(@"(?<![A-Za-z0-9])[A-Z][A-Z0-9]+-\d+(?![0-9])");
+
+    /// <summary>The Jira issue a pull request is for: a key in its title ("PROJ-12: …"), else in its branch (any case).</summary>
+    public static string? IssueKeyOf(PullRequest pr) =>
+        IssueKey.Match(pr.Title) is { Success: true } t ? t.Value
+        : IssueKey.Match(pr.Head.ToUpperInvariant()) is { Success: true } b ? b.Value
+        : null;
 
     /// <summary>
     /// The pull request for the issue: the one from the branch Crew created for it, else one whose branch or title

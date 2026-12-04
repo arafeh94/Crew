@@ -53,6 +53,38 @@ public class PullRequestsTests
         Assert.Equal("login review-requested:@me", a[a.ToList().IndexOf("--search") + 1]);
     }
 
+    [Fact] public void Finds_the_issue_a_pull_request_is_for()
+    {
+        Assert.Equal("INSTRUCT-1091", PullRequests.IssueKeyOf(Pr(1, "x", "INSTRUCT-1091: Add help tickets")));
+        Assert.Equal("INSTRUCT-1091", PullRequests.IssueKeyOf(Pr(1, "feature/instruct-1091-help-tickets", "Add help tickets")));
+        Assert.Equal("PR-7", PullRequests.IssueKeyOf(Pr(1, "feature/PR-1-x", "Fix PR-7 typo"))); // the title wins
+        Assert.Null(PullRequests.IssueKeyOf(Pr(1, "dev", "Bump deps to 2.0")));
+    }
+
+    [Fact] public void Merged_and_closed_lists_ask_for_fewer_prs()
+    {
+        Assert.Equal("40", PullRequests.ListArgs(new PrFilter("merged"))[5]);
+        Assert.Equal("40", PullRequests.ListArgs(new PrFilter("all"))[5]);
+        Assert.Equal("number", PullRequests.ListArgs(new PrFilter(), "number")[7]);
+    }
+
+    private sealed class FlakyGh(int failures, string output) : IGitRunner
+    {
+        public int Calls;
+        public Task<string> RunAsync(string repo, IReadOnlyList<string> args, CancellationToken ct) =>
+            ++Calls <= failures ? throw new InvalidOperationException("HTTP 502: 502 Bad Gateway (https://api.github.com/graphql)") : Task.FromResult(output);
+    }
+
+    [Fact] public async Task A_bad_gateway_is_tried_once_more()
+    {
+        var once = new FlakyGh(1, "[{\"number\":1},{\"number\":2}]");
+        Assert.Equal(2, await new PullRequests(once).CountAsync("C:/r", new PrFilter(), CancellationToken.None));
+        Assert.Equal(2, once.Calls);
+        var twice = new FlakyGh(2, "[]");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => new PullRequests(twice).ListAsync("C:/r", new PrFilter(), CancellationToken.None));
+        Assert.False(PullRequests.IsTransient("gh: not logged in"));
+    }
+
     [Fact] public void Json_fields_include_review_and_merge_state()
     {
         var json = PullRequests.ListArgs(new PrFilter())[PullRequests.ListArgs(new PrFilter()).ToList().IndexOf("--json") + 1];

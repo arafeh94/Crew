@@ -12,18 +12,39 @@ public record SavedView(string Name, PrFilter Filter);
 /// <summary>Every project's pull requests in one list, for the Pull Requests page.</summary>
 public sealed class PullRequestBoard(PullRequests prs)
 {
-    /// <summary>Lists each repo in parallel. A repo that fails (not logged in, not on GitHub, offline) doesn't hide the others.</summary>
-    public async Task<BoardResult> LoadAsync(IReadOnlyList<string> repos, PrFilter f, CancellationToken ct)
+    /// <summary>
+    /// Lists each repo in parallel. A repo that fails (not logged in, not on GitHub, offline) doesn't hide the others.
+    /// <paramref name="arrived"/> hears each repo's list as soon as it comes (from a background thread).
+    /// </summary>
+    public async Task<BoardResult> LoadAsync(IReadOnlyList<string> repos, PrFilter f, CancellationToken ct,
+        Action<string, IReadOnlyList<PrDetails>>? arrived = null)
     {
         var results = await Task.WhenAll(repos.Select(async repo =>
         {
-            try { return (repo, prs: await prs.ListAsync(repo, f, ct), error: (string?)null); }
+            try
+            {
+                var list = await prs.ListAsync(repo, f, ct);
+                arrived?.Invoke(repo, list);
+                return (repo, prs: list, error: (string?)null);
+            }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex) { return (repo, prs: (IReadOnlyList<PrDetails>)[], error: ex.Message); }
         }));
         return new BoardResult(
             results.SelectMany(r => r.prs).OrderByDescending(p => p.UpdatedAt).ToList(),
             results.Where(r => r.error is not null).Select(r => (r.repo, r.error!)).ToList());
+    }
+
+    /// <summary>How many PRs the filter lists across the repos (numbers only, cheap); null when every repo failed.</summary>
+    public async Task<int?> CountAsync(IReadOnlyList<string> repos, PrFilter f, CancellationToken ct)
+    {
+        var counts = await Task.WhenAll(repos.Select(async repo =>
+        {
+            try { return (int?)await prs.CountAsync(repo, f, ct); }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception) { return null; }
+        }));
+        return counts.All(c => c is null) ? null : counts.Sum(c => c ?? 0);
     }
 
     public static readonly IReadOnlyList<string> DefaultCritical = ["main", "master"];

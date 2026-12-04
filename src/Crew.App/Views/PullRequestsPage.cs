@@ -15,12 +15,14 @@ namespace Crew.App.Views;
 
 /// <summary>
 /// Pull Requests: one table of every project repo's pull requests (through gh), with the built-in and saved views in a
-/// sidebar, filters above the table, each reviewer's state, the target branch and a quick merge. A title opens the
-/// PR's diff in a Crew tab. One page for the window's life: reopening the tab shows the last list at once.
+/// sidebar, filters above the table, each reviewer's state, the target branch and a quick merge. A row opens the PR's
+/// diff in a side panel (right-click: in a tab); a title naming a Jira issue opens the issue's dialog. Each view's last
+/// list is cached on disk: it shows at once, and gh's fresh one replaces it repo by repo as each answers.
 /// </summary>
 public sealed partial class PullRequestsPage
 {
     private static readonly PullRequestBoard Board = new(new PullRequests(new ProcessGitRunner("gh")));
+    private static readonly PrListCache Cache = new(System.IO.Path.Combine(Paths.LocalState, "pr-cache.json"));
 
     /// <summary>Below this page width the Diff column goes and the labels shorten; below <see cref="SideWidth"/> the sidebar goes.</summary>
     private const double WideWidth = 1180, SideWidth = 960;
@@ -46,6 +48,10 @@ public sealed partial class PullRequestsPage
     private readonly ItemsRepeater _rows = new();
     private readonly ScrollViewer _rowsScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalScrollMode = ScrollMode.Disabled };
     private readonly Button _refresh = IconButton("\uE72C", "Refresh");
+    private readonly Button _clearFilters = CrewButton("\uE894", "Clear filters", text: true);
+    /// <summary>The side panel with a PR's diff, over the table's right side; in the page only while it's open.</summary>
+    private readonly Grid _panel = new();
+    private PrDetails? _panelPr;
 
     private readonly GridPicker _view = new(columns: 2) { Placeholder = "View" };
     private readonly SearchPicker _repo = new("\uE8B7", "Search repos") { Placeholder = "Repo" };
@@ -67,6 +73,9 @@ public sealed partial class PullRequestsPage
     /// <summary>Each view's count (null while counting or when it couldn't be counted).</summary>
     private readonly Dictionary<string, int?> _counts = new(StringComparer.OrdinalIgnoreCase);
     private bool _counting;
+    private DateTimeOffset? _countedAt;
+    /// <summary>The view counts' own cancel: picking a view doesn't stop them (they're the same counts).</summary>
+    private CancellationTokenSource? _countLoad;
 
     private enum SortBy { Updated, Into, Reviewer }
     private SortBy _sort = SortBy.Updated;
@@ -129,6 +138,7 @@ public sealed partial class PullRequestsPage
         Grid.SetColumn(content, 1);
         _root.Children.Add(content);
 
+        SetUpPanel();
         _root.SizeChanged += (_, e) => Fit(e.NewSize.Width);
         _clock.Tick += (_, _) => DrawSubtitle();
         _root.Loaded += (_, _) => _clock.Start();
@@ -170,7 +180,12 @@ public sealed partial class PullRequestsPage
 
     // ---- Loading ----
 
-    private async Task LoadAsync(bool quiet)
+    /// <summary>
+    /// Shows the view's cached list at once (else a skeleton), then lists every repo through gh: each repo's rows
+    /// replace its old ones as soon as that repo answers. <paramref name="recount"/>: count the other views again
+    /// (picking a view doesn't, unless the counts are over 2 minutes old).
+    /// </summary>
+    private async Task LoadAsync(bool quiet, bool recount = true)
     {
         _load?.Cancel();
         var cts = _load = new CancellationTokenSource();
@@ -183,10 +198,26 @@ public sealed partial class PullRequestsPage
             DrawSubtitle();
             return;
         }
-        if (!quiet || _fetchedAt is null) DrawSkeleton();
         var filter = _filter;
+        var key = PrListCache.Key(scope, filter);
+        List<PrDetails> shown = [];
+        if (Cache.Get(key) is { } cached)
+        {
+            shown = [.. cached.Prs];
+            Show(shown, cached.FetchedAt, count: true);
+        }
+        else if (!quiet || _fetchedAt is null) DrawSkeleton();
+        else shown = [.. _prs];
+
+        var done = false;
+        void Arrived(string repo, IReadOnlyList<PrDetails> list) => _root.DispatcherQueue.TryEnqueue(() =>
+        {
+            if (done || cts.IsCancellationRequested) return;
+            shown = [.. shown.Where(x => !x.Repo.Equals(repo, StringComparison.OrdinalIgnoreCase)).Concat(list).OrderByDescending(x => x.UpdatedAt)];
+            Show(shown, DateTimeOffset.Now, count: false);
+        });
         BoardResult result;
-        try { result = await Task.Run(() => Board.LoadAsync(scope, filter, cts.Token)); }
+        try { result = await Task.Run(() => Board.LoadAsync(scope, filter, cts.Token, Arrived)); }
         catch (OperationCanceledException) { return; }
         catch (Exception ex)
         {
@@ -198,40 +229,64 @@ public sealed partial class PullRequestsPage
             return;
         }
         if (cts.IsCancellationRequested) return;
+        done = true;
         // One toast for every repo that failed: toasts shown together would sit on top of each other.
         if (result.Failed.Count > 0)
         {
             foreach (var (repo, error) in result.Failed) Log.Write($"pull requests: {RepoName(repo)}: {error}");
             Toast(_root, string.Join("\n", result.Failed.Select(f => $"{RepoName(f.Repo)}: {FirstLine(f.Error)}")), error: true);
         }
-        _prs = result.Prs;
-        _fetchedAt = DateTimeOffset.Now;
-        if (_viewName is not null) _counts[_viewName] = result.Prs.Count;
-        RefreshChoices();
-        DrawRows();
-        _ = CountViewsAsync(scope, filter, cts.Token);
+        // A repo that failed keeps its last rows (stale beats gone); the toast said why.
+        var failed = result.Failed.Select(f => f.Repo).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        List<PrDetails> list = [.. result.Prs.Concat(shown.Where(x => failed.Contains(x.Repo))).OrderByDescending(x => x.UpdatedAt)];
+        var now = DateTimeOffset.Now;
+        Show(list, now, count: true);
+        if (failed.Count < scope.Count) _ = Task.Run(() => Cache.Put(key, list, now));
+        if (recount || _countedAt is not { } counted || now - counted > TimeSpan.FromMinutes(2)) _ = CountViewsAsync(scope, filter);
     }
 
-    /// <summary>Each other view's count, listed in the background (counts only: their failures were toasted already or will be when opened).</summary>
-    private async Task CountViewsAsync(List<string> scope, PrFilter current, CancellationToken ct)
+    /// <summary>Puts a list on the table. <paramref name="count"/>: it's the whole list, so it's also the view's count.</summary>
+    private void Show(IReadOnlyList<PrDetails> prs, DateTimeOffset fetchedAt, bool count)
     {
+        _prs = prs;
+        _fetchedAt = fetchedAt;
+        if (count && _viewName is not null && (!_counts.TryGetValue(_viewName, out var n) || n != prs.Count))
+        {
+            _counts[_viewName] = prs.Count;
+            DrawSide();
+        }
+        RefreshChoices();
+        DrawRows();
+    }
+
+    /// <summary>
+    /// Each other view's count (gh lists only their numbers). Known counts stay up while they're counted again, and a
+    /// view with a cached list shows that list's count meanwhile: nothing blinks. Failures stay quiet here.
+    /// </summary>
+    private async Task CountViewsAsync(List<string> scope, PrFilter current)
+    {
+        _countLoad?.Cancel();
+        var cts = _countLoad = new CancellationTokenSource();
+        _countedAt = DateTimeOffset.Now;
         var others = Views().Where(v => v.Filter != current).ToList();
-        foreach (var v in others) _counts[v.Name] = null;
+        foreach (var v in others)
+            if (!_counts.TryGetValue(v.Name, out var known) || known is null)
+                _counts[v.Name] = Cache.Get(PrListCache.Key(scope, v.Filter))?.Prs.Count;
+        var before = others.ToDictionary(v => v.Name, v => _counts[v.Name]);
         _counting = true;
-        DrawSide();
+        if (before.Values.Any(c => c is null)) DrawSide(); // placeholders only where no count is known
         await Task.WhenAll(others.Select(async v =>
         {
             try
             {
-                var r = await Task.Run(() => Board.LoadAsync(scope, v.Filter, ct), ct);
-                if (ct.IsCancellationRequested) return;
-                _counts[v.Name] = r.Failed.Count == scope.Count ? null : r.Prs.Count;
+                var n = await Task.Run(() => Board.CountAsync(scope, v.Filter, cts.Token), cts.Token);
+                if (!cts.IsCancellationRequested && n is not null) _counts[v.Name] = n;
             }
             catch (Exception) { }
         }));
-        if (ct.IsCancellationRequested) return;
+        if (cts.IsCancellationRequested) return;
         _counting = false;
-        DrawSide();
+        if (others.Any(v => before[v.Name] != _counts[v.Name]) || before.Values.Any(c => c is null)) DrawSide();
     }
 
     // ---- Sidebar ----
@@ -356,7 +411,7 @@ public sealed partial class PullRequestsPage
         Persist();
         DrawSide();
         DrawFilters();
-        _ = LoadAsync(quiet: false);
+        _ = LoadAsync(quiet: false, recount: false);
     }
 
     /// <summary>Asks for a view's name in a small flyout under <paramref name="anchor"/>.</summary>
@@ -462,7 +517,8 @@ public sealed partial class PullRequestsPage
     private void SetUpFilters()
     {
         AutomationProperties.SetName(_search, "Search pull requests");
-        _search.TextChanged += (_, _) => DrawRows();
+        _search.TextChanged += (_, _) => { DrawRows(); ShowClear(); };
+        _clearFilters.Click += (_, _) => ClearFilters();
         _view.Changed += tag => { if (Views().FirstOrDefault(v => v.Name == tag) is { } v) PickView(v); };
         _repo.Changed += tag => { _repoPick = tag; DrawFilters(); DrawRows(); };
         _state.Changed += tag => SetFilter(_filter with { State = tag });
@@ -480,10 +536,22 @@ public sealed partial class PullRequestsPage
         Persist();
         DrawSide();
         DrawFilters();
-        _ = LoadAsync(quiet: false);
+        _ = LoadAsync(quiet: false, recount: false);
     }
 
-    /// <summary>The filter row: search, then each picker; a set one is outlined in the accent with a ✕ that removes it.</summary>
+    /// <summary>Back to every open PR of every listed repo, with no search.</summary>
+    private void ClearFilters()
+    {
+        _repoPick = "";
+        _search.Text = "";
+        if (_filter != AllOpen.Filter || _viewName != AllOpen.Name) PickView(AllOpen);
+        else { DrawFilters(); DrawRows(); }
+    }
+
+    private void ShowClear() => _clearFilters.Visibility =
+        _filter != AllOpen.Filter || _repoPick.Length > 0 || _search.Text.Trim().Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>The filter row: search, each picker, a view's own search text, Save view (a filter no view has) and Clear filters.</summary>
     private void DrawFilters()
     {
         // The pickers are kept between redraws: take them out of last time's wrappers first.
@@ -501,22 +569,42 @@ public sealed partial class PullRequestsPage
         if (repos.Count > 1)
         {
             _repo.Set(repos.Select(r => new SearchPicker.Choice(r, RepoName(r))).ToList(), _repoPick);
-            _filters.Children.Add(Removable(_repo.Root, "Repo", _repoPick.Length > 0, () => { _repoPick = ""; DrawFilters(); DrawRows(); }));
+            _filters.Children.Add(_repo.Root);
         }
         _state.Set(States, _filter.State);
-        _filters.Children.Add(Removable(_state.Root, "State", _filter.State != "open", () => SetFilter(_filter with { State = "open" })));
-        _filters.Children.Add(Removable(_author.Root, "Author", _filter.Author is not null, () => SetFilter(_filter with { Author = null })));
-        _filters.Children.Add(Removable(_label.Root, "Label", _filter.Label is not null, () => SetFilter(_filter with { Label = null })));
-        _filters.Children.Add(Removable(_assignee.Root, "Assignee", _filter.Assignee is not null, () => SetFilter(_filter with { Assignee = null })));
+        _filters.Children.Add(_state.Root);
+        _filters.Children.Add(_author.Root);
+        _filters.Children.Add(_label.Root);
+        _filters.Children.Add(_assignee.Root);
         _review.Set(Reviews, _filter.Review ?? "");
-        _filters.Children.Add(Removable(_review.Root, "Review", _filter.Review is not null, () => SetFilter(_filter with { Review = null })));
+        _filters.Children.Add(_review.Root);
         RefreshChoices();
 
-        // A view's search text (e.g. Drafts' "draft:true") has no picker: it shows as a filter of its own.
+        // A view's search text (e.g. Drafts' "draft:true") has no picker: it shows as a tag of its own.
         if (!string.IsNullOrWhiteSpace(_filter.Search))
         {
-            var text = PickerButton(new FontIcon { Glyph = "\uE721", FontSize = 13 }, new TextBlock { Text = _filter.Search });
-            _filters.Children.Add(Removable(text, "Search", true, () => SetFilter(_filter with { Search = null })));
+            var p = Theme.Current;
+            var tag = new Border
+            {
+                Height = PickerHeight,
+                Padding = new Thickness(10, 0, 12, 0),
+                CornerRadius = new CornerRadius(4),
+                BorderThickness = new Thickness(1),
+                BorderBrush = Theme.B(p.Border),
+                Background = Theme.B(p.Card),
+                Child = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 8,
+                    Children =
+                    {
+                        new FontIcon { Glyph = "\uE721", FontSize = 13, Foreground = Theme.B(p.Text2), VerticalAlignment = VerticalAlignment.Center },
+                        new TextBlock { Text = _filter.Search, Foreground = Theme.B(p.Text1), VerticalAlignment = VerticalAlignment.Center },
+                    },
+                },
+            };
+            AutomationProperties.SetName(tag, "Search: " + _filter.Search);
+            _filters.Children.Add(tag);
         }
         if (_viewName is null)
         {
@@ -524,25 +612,9 @@ public sealed partial class PullRequestsPage
             save.Click += (_, _) => SaveView(save);
             _filters.Children.Add(save);
         }
+        _filters.Children.Add(_clearFilters);
+        ShowClear();
         DrawSubtitle();
-    }
-
-    /// <summary>A picker; while it's set, an accent outline and a ✕ that clears it.</summary>
-    private static UIElement Removable(UIElement picker, string name, bool active, Action remove)
-    {
-        var p = Theme.Current;
-        if (picker is Control c)
-        {
-            if (active) c.BorderBrush = Theme.B(p.Accent);
-            else c.ClearValue(Control.BorderBrushProperty);
-        }
-        if (!active) return picker;
-        var x = IconButton(new FontIcon { Glyph = "\uE711", FontSize = 10 }, $"Remove filter {name}");
-        x.Width = x.Height = 24;
-        x.CornerRadius = new CornerRadius(12);
-        x.VerticalAlignment = VerticalAlignment.Center;
-        x.Click += (_, _) => remove();
-        return new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Children = { picker, x } };
     }
 
     /// <summary>Author, assignee and label choices: the people and labels on the PRs listed, plus the one chosen.</summary>
@@ -580,6 +652,7 @@ public sealed partial class PullRequestsPage
     /// <summary>Hides the Diff column (and shortens the labels) on a narrow page, and the sidebar on a narrower one (no sideways scroll).</summary>
     private void Fit(double width)
     {
+        _panel.Width = PanelWidth(width);
         var wide = width >= WideWidth;
         var withSide = width >= SideWidth;
         if (wide == _wide && withSide == _withSide) return;
