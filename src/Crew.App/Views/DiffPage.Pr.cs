@@ -231,7 +231,7 @@ public sealed partial class DiffPage
 
     private bool PrCanMerge() => _pr is { } pr && !_prMerged && pr.CanMerge && pr.State.Equals("OPEN", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>The footer's Merge: the shared dialog; after a merge the button goes and the target pill says so.</summary>
+    /// <summary>The footer's Merge: the shared dialog. After a merge the diff closes, side panel or tab: the work is done.</summary>
     private void MergeFromDialog()
     {
         if (_pr is not { } pr || !PrCanMerge()) return;
@@ -242,7 +242,25 @@ public sealed partial class DiffPage
             _target.Child = MergeDialog.BranchPill(pr.Pr.Base, "merged into " + pr.Pr.Base);
             UpdateFooter();
             App.RefreshPullRequests();
+            if (_inPanel is { } panel) panel.Close();
+            else CloseOwnTab();
         });
+    }
+
+    /// <summary>Closes the Crew tab this page is in (the merge's toast stays up; the tab bar picks where to go).</summary>
+    private void CloseOwnTab()
+    {
+        // A TabView shows the selected tab's content in its own presenter, not inside the TabViewItem: find the
+        // TabView above this page, then the tab whose content holds it.
+        var above = new HashSet<DependencyObject>(ReferenceEqualityComparer.Instance);
+        for (DependencyObject? d = _zoom; d is not null; d = VisualTreeHelper.GetParent(d))
+        {
+            above.Add(d);
+            if (d is not TabView view) continue;
+            if (view.TabItems.OfType<TabViewItem>().FirstOrDefault(t => t.Content is DependencyObject c && above.Contains(c)) is { } tab)
+                _zoom.DispatcherQueue.TryEnqueue(() => view.TabItems.Remove(tab));
+            return;
+        }
     }
 
     /// <summary>PR mode: the number of conversations still open on the pull request.</summary>
