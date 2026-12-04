@@ -57,6 +57,7 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) => { _host.Polled -= OnPolled; _host.IssueChanged -= OnIssueChanged; };
         Render();
         StartWidgets();
+        _tabs.SelectedItem = _home; // pinned widget tabs went in before Home, and the selection slid onto the first
         // The pinned tabs come back once the window is up (issue pages start loading in the background).
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => _ = RestorePinsAsync());
     }

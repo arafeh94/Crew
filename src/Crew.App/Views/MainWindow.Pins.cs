@@ -110,10 +110,17 @@ public sealed partial class MainWindow
     /// <summary>At start: reopens the pinned tabs, in order, without leaving Crew's tab.</summary>
     private async Task RestorePinsAsync()
     {
+        // A pinned tab goes in before the selected one, and TabView keeps the selected index rather than the tab, so
+        // the selection would slide onto a pinned tab: put it back (Home, at start).
+        void Keep(object? was)
+        {
+            if (was is not null && !ReferenceEquals(_tabs.SelectedItem, was) && _tabs.TabItems.Contains(was)) _tabs.SelectedItem = was;
+        }
         foreach (var id in _host.Settings.PinnedTabs.ToList())
         {
             try
             {
+                var was = _tabs.SelectedItem;
                 TabViewItem? t = null;
                 if (id == "inbox") { OpenInboxTab(select: false); t = _inboxTab; }
                 else if (id == "reports") { OpenReportsTab(select: false); t = _reportsTab; }
@@ -131,10 +138,12 @@ public sealed partial class MainWindow
                     var key = id["diff:".Length..];
                     var facts = await _host.GitFactsAsync([key], CancellationToken.None, fetch: false);
                     if (facts?.GetValueOrDefault(key) is not { Branches.Count: > 0 } f) continue;
+                    was = _tabs.SelectedItem; // picked meanwhile, maybe
                     OpenDiffTab(key, f.Branches, select: false);
                     t = _tabs.TabItems.OfType<TabViewItem>().FirstOrDefault(x => x.Tag as string == id);
                 }
                 if (t is not null) PinTab(t, true, save: false);
+                Keep(was);
             }
             catch (Exception ex) { Log.Write($"pins: couldn't reopen {id}: {ex.Message}"); }
         }
