@@ -512,6 +512,14 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         return await Task.Run(() => Crew.Core.Board.StatusFilterWriter.WriteAsync(Relay, description, statuses, Settings, ct, Health), ct);
     }
 
+    /// <summary>Settings → Rules' lightning button: the lead's words → Inbox rules, with the Inbox's notifications as examples.</summary>
+    public Task<(List<Crew.Core.Settings.InboxRule>? Rules, string? Error)> WriteInboxRulesAsync(string description, CancellationToken ct)
+    {
+        var samples = State.Toasts(200).Select(t => (t.Title, t.Body)).ToList();
+        var me = Settings.Me()?.DisplayName ?? Settings.MyDisplayName;
+        return Task.Run(() => Crew.Core.Changes.InboxRuleWriter.WriteAsync(Relay, description, samples, me, Settings, ct, Health), ct);
+    }
+
     /// <summary>The board's AI search: a question → a Jira search within the lead's projects → its issues (up to 100).</summary>
     public async Task<(string? Jql, string? Explanation, IReadOnlyList<JiraIssue>? Issues, string? Error)> AiSearchAsync(string question, CancellationToken ct)
     {

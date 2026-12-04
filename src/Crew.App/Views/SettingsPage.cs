@@ -177,8 +177,8 @@ public sealed partial class SettingsPage
             _teamRows, _staleDays));
         panel.Children.Add(secAlerts = Section("Alerts", _poll, _ownChanges));
         panel.Children.Add(secRules = Section("Rules",
-            Text("Like email rules: a notification whose title or text contains these words goes to the Inbox's Focused tab. Right-click a notification and pick Create rule to start one from it.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
-            _ruleRows, AddRuleButton()));
+            Text("Like email rules: a notification whose title or text contains these words goes to the Inbox's Focused tab. Right-click a notification and pick Create rule to start one from it, or describe what you want and press the lightning button: the AI writes the rules from your real notifications.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
+            RulesAiBox(), _ruleRows, AddRuleButton()));
         panel.Children.Add(secAi = Section("AI analysis", _relayKey,
             Text("Models, tried in order. If one fails Crew uses the next: limits lock it until they reset, broken models are stopped until you re-enable them.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             _chainRows, Row(_model.Root, loadModels), _fallback,
@@ -829,6 +829,52 @@ public sealed partial class SettingsPage
         add.HorizontalAlignment = HorizontalAlignment.Left;
         add.Click += (_, _) => AddCommandRow(null);
         return add;
+    }
+
+    /// <summary>
+    /// Rules in your own words: the lightning button inside the box asks the AI (through Relay) and adds what it writes
+    /// as rule rows below, to check before Save. Rules already in the list aren't added twice.
+    /// </summary>
+    private UIElement RulesAiBox()
+    {
+        var describe = new TextBox
+        {
+            PlaceholderText = "Describe the rules you want, e.g. replies to me, and my tasks moving to review",
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            MinHeight = 64,
+            Padding = new Thickness(10, 6, 48, 6), // room for the button
+        };
+        var write = IconButton("\uE945", "Write the rules with AI");
+        write.Width = write.Height = 32;
+        write.HorizontalAlignment = HorizontalAlignment.Right;
+        write.VerticalAlignment = VerticalAlignment.Top;
+        write.Margin = new Thickness(0, 4, 6, 0);
+        var busy = SkeletonLines(1); // while the AI writes
+        busy.Visibility = Visibility.Collapsed;
+        write.Click += async (_, _) =>
+        {
+            write.IsEnabled = describe.IsEnabled = false;
+            busy.Visibility = Visibility.Visible;
+            try
+            {
+                var (rules, error) = await _host.WriteInboxRulesAsync(describe.Text, CancellationToken.None);
+                if (rules is null) { Toast(describe, "AI couldn't write the rules: " + error, error: true); return; }
+                static string KeyOf(IEnumerable<string> words) => string.Join("\n", words.Select(w => w.Trim())).ToLowerInvariant();
+                var have = _rules.Select(x => KeyOf(x.Words.Select(w => w.Text).Where(w => w.Trim().Length > 0))).ToHashSet();
+                var fresh = rules.Where(r => !have.Contains(KeyOf(r.Conditions))).ToList();
+                foreach (var r in fresh) AddRuleRow(r);
+                Toast(describe, fresh.Count == 0 ? "Those rules are already in the list."
+                    : $"{fresh.Count} rule{(fresh.Count == 1 ? "" : "s")} added. Check them, then Save.");
+            }
+            catch (Exception ex) { Toast(describe, "AI couldn't write the rules: " + ex.Message, error: true); }
+            finally
+            {
+                write.IsEnabled = describe.IsEnabled = true;
+                busy.Visibility = Visibility.Collapsed;
+            }
+        };
+        return new StackPanel { Spacing = 8, Children = { new Grid { Children = { describe, write } }, busy } };
     }
 
     private Button AddRuleButton()
