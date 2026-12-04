@@ -106,6 +106,10 @@ public static class Toasts
             .AddButton(update));
     }
 
+    /// <summary>A passing note (a teammate clocked in): not kept for the Inbox; a click opens Crew.</summary>
+    public static void ShowQuiet(string title, string body) =>
+        Send(new AppNotificationBuilder().AddArgument(ActionArg, MainAction).AddText(title).AddText(body));
+
     /// <summary>A widget's agent finished (or stopped); a click brings up that widget's tab. Not kept for the Inbox.</summary>
     public static void ShowWidget(string title, string body, string widgetId) =>
         Send(new AppNotificationBuilder().AddArgument(WidgetArg, widgetId).AddText(title).AddText(body));

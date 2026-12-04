@@ -356,13 +356,30 @@ public sealed class TeamsClock
             var team = Card is { } c ? TeamOf(c) : S.TeamsTeamId;
             var today = new DateTimeOffset(DateTime.Today);
             var cards = await client.TeamTodayAsync(team, today, _userId, CancellationToken.None);
-            Team = ShiftsClient.WithRoster(cards, await MembersAsync(client, team), _userId);
+            var now = ShiftsClient.WithRoster(cards, await MembersAsync(client, team), _userId);
+            Alert(team, now);
+            Team = now;
         }
         catch (ShiftsException ex)
         {
             Team = [];
             Log.Write("teams clock: team list: " + ex.Message);
         }
+    }
+
+    // The attendance bell: each read of the team is compared with the last read of the same team on the same day (a
+    // new day, another team or a failed read starts over, so they never look like everyone clocking in or out).
+    private (string Team, DateTime Day)? _alertBase;
+
+    private void Alert(string team, IReadOnlyList<TeamClock> now)
+    {
+        var comparable = _alertBase == (team, DateTime.Today) && Team.Count > 0;
+        _alertBase = (team, DateTime.Today);
+        if (!comparable || !S.TeamClockAlerts) return;
+        var changes = ClockAlerts.Changes(Team, now);
+        if (changes.Count == 0) return;
+        var (title, body) = ClockAlerts.Notification(changes);
+        Toasts.ShowQuiet(title, body);
     }
 
     /// <summary>Reads today's total from Teams (all of the user's cards today); on a refusal the local count carries on.</summary>

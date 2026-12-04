@@ -164,6 +164,8 @@ public class CrewSettings
     public bool SetupAfterUpdates { get; set; } = true;
     /// <summary>The team's presence: false = the strip under the title (maximized), true = only the top-bar chip.</summary>
     public bool TeamsStripMinimized { get; set; }
+    /// <summary>The attendance bell: a notification when a teammate clocks in, takes a break or clocks out.</summary>
+    public bool TeamClockAlerts { get; set; }
     /// <summary>The Inbox shows only your notifications (Mine) instead of All.</summary>
     public bool InboxMineOnly { get; set; }
 

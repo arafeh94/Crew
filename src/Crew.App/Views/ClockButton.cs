@@ -54,6 +54,39 @@ public sealed class ClockButton
         Render();
     }
 
+    /// <summary>
+    /// The attendance bell, in the clock panel and on the team strip: on, a notification each time a teammate clocks
+    /// in, takes a break or clocks out (Crew reads the team every few minutes); off, a crossed-out bell.
+    /// </summary>
+    private Button Bell(double size)
+    {
+        var t = Theme.Current;
+        var on = AppHost.Instance.Settings.TeamClockAlerts;
+        var b = new Button
+        {
+            Content = new FontIcon { Glyph = on ? "\uEA8F" : "\uE7ED", FontSize = size, Foreground = Theme.B(on ? t.AccentText : t.Text3) },
+            Padding = new Thickness(8, 6, 8, 6),
+            Background = Theme.B(t.Card, 0),
+            BorderThickness = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, on ? "Team alerts on" : "Team alerts off");
+        b.Click += (_, _) => SetAlerts(!on);
+        return b;
+    }
+
+    private void SetAlerts(bool on)
+    {
+        AppHost.Instance.Settings.TeamClockAlerts = on;
+        var store = AppHost.Instance.SettingsStore;
+        var saved = store.Load();
+        saved.TeamClockAlerts = on;
+        store.Save(saved);
+        Toast(_root, on ? "Team alerts on: you'll hear when someone clocks in, takes a break or clocks out" : "Team alerts off");
+        Render();
+        if (_flyout.IsOpen) _flyout.Content = Panel();
+    }
+
     public ClockButton()
     {
         _teamChip.Child = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { _faces, _teamLabel } };
@@ -237,8 +270,12 @@ public sealed class ClockButton
         var top = new Grid();
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(minimize, 1);
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var bell = Bell(13);
+        Grid.SetColumn(bell, 1);
+        Grid.SetColumn(minimize, 2);
         top.Children.Add(chips);
+        top.Children.Add(bell);
         top.Children.Add(minimize);
 
         var faces = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 84, Margin = new Thickness(0, 12, 0, 0) };
@@ -427,12 +464,21 @@ public sealed class ClockButton
         foreach (var p in team.Where(p => p.State != ClockState.Out).Concat(outs.Take(shownOut)))
             rows.Children.Add(Row(p));
         panel.Children.Add(rows);
+        // Last line: "+ 16 more offline" on the left, the attendance bell on the right.
+        var foot = new Grid();
+        foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        foot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         if (shownOut < outs.Count)
         {
-            var more = new HyperlinkButton { Content = $"+ {outs.Count - shownOut} more offline", Padding = new Thickness(0), Foreground = Theme.B(t.AccentText) };
+            var more = new HyperlinkButton { Content = $"+ {outs.Count - shownOut} more offline", Padding = new Thickness(0), Foreground = Theme.B(t.AccentText), VerticalAlignment = VerticalAlignment.Center };
             more.Click += (_, _) => { _showAllOut = true; _flyout.Content = Panel(); };
-            panel.Children.Add(more);
+            foot.Children.Add(more);
         }
+        var bell = Bell(13);
+        bell.Margin = new Thickness(0, -6, -8, -6); // flush with the times above, without making the line taller
+        Grid.SetColumn(bell, 1);
+        foot.Children.Add(bell);
+        panel.Children.Add(foot);
         return panel;
     }
 
