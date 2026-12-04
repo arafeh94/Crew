@@ -26,10 +26,24 @@ public record IssueBranch(string Project, string Branch, string Base);
 
 public record DiscordChannel(string Handle, string Name, string Url);
 
-/// <summary>An Inbox rule: a notification whose title or text contains these words goes where Action says (Focused).</summary>
-public record InboxRule(string Contains, string Action = "focus")
+/// <summary>
+/// An Inbox rule: a notification whose title or text contains these words, and each of <paramref name="And"/> too,
+/// goes where Action says (Focused).
+/// </summary>
+public record InboxRule(string Contains, string Action = "focus", List<string>? And = null)
 {
     public const string Focus = "focus";
+
+    /// <summary>Every condition, all of which must match: Contains, then each And.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<string> Conditions => And is { Count: > 0 } more ? [Contains, .. more] : [Contains];
+
+    /// <summary>A rule from its conditions, blank ones left out; null when none has words.</summary>
+    public static InboxRule? Of(IEnumerable<string> conditions)
+    {
+        var words = conditions.Select(c => (c ?? "").Trim()).Where(c => c.Length > 0).ToList();
+        return words.Count == 0 ? null : new InboxRule(words[0], Focus, words.Count > 1 ? words.Skip(1).ToList() : null);
+    }
 }
 
 public class CrewSettings

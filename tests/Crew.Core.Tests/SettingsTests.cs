@@ -51,9 +51,10 @@ public class SettingsTests
     public void SaveLoad_RoundTrips_InboxRules()
     {
         var store = new SettingsStore(Path.Combine(TempDir(), "settings.json"));
-        store.Save(new CrewSettings { InboxRules = [new("→ In Review")], InboxView = "focused" });
+        store.Save(new CrewSettings { InboxRules = [new("→ In Review"), new("replied on", InboxRule.Focus, ["INSTRUCT-4"])], InboxView = "focused" });
         var loaded = store.Load();
-        Assert.Equal(new InboxRule("→ In Review", InboxRule.Focus), Assert.Single(loaded.InboxRules));
+        Assert.Equal([["→ In Review"], ["replied on", "INSTRUCT-4"]], loaded.InboxRules.Select(r => r.Conditions));
+        Assert.All(loaded.InboxRules, r => Assert.Equal(InboxRule.Focus, r.Action));
         Assert.Equal("focused", loaded.InboxView);
         Assert.Empty(new SettingsStore(Path.Combine(TempDir(), "settings.json")).Load().InboxRules);
     }

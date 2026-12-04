@@ -67,7 +67,7 @@ public sealed partial class SettingsPage
     private readonly StackPanel _commandRows = new() { Spacing = 8 };
     private readonly List<(ComboBox Program, ComboBox Project, TextBox Title, TextBox Command, UIElement Row)> _commands = [];
     private readonly StackPanel _ruleRows = new() { Spacing = 8 };
-    private readonly List<(TextBox Contains, UIElement Row)> _rules = [];
+    private readonly List<(List<TextBox> Words, UIElement Row)> _rules = [];
 
     /// <summary>
     /// A rule started from a notification (the Inbox's right-click Create rule): added as a new row, filled in, when
@@ -772,9 +772,9 @@ public sealed partial class SettingsPage
             .Where(c => c.Command.Length > 0)
             .ToList();
         _s.InboxRules = _rules
-            .Select(r => new Crew.Core.Settings.InboxRule(r.Contains.Text.Trim()))
-            .Where(r => r.Contains.Length > 0)
-            .DistinctBy(r => r.Contains, StringComparer.OrdinalIgnoreCase)
+            .Select(r => Crew.Core.Settings.InboxRule.Of(r.Words.Select(w => w.Text)))
+            .OfType<Crew.Core.Settings.InboxRule>()
+            .DistinctBy(r => string.Join("\n", r.Conditions).ToLowerInvariant())
             .ToList();
         var bases = SplitList(_baseBranches.Text);
         _s.BaseBranches = bases.Count > 0 ? bases : ["main"];
@@ -842,37 +842,81 @@ public sealed partial class SettingsPage
     /// <summary>The Inbox's notifications, read once, for the rules' live match counts.</summary>
     private IReadOnlyList<Crew.Core.State.StateStore.SentToast>? _inboxForRules;
 
-    /// <summary>One rule: the words a notification contains, where it goes, how many it matches now, and remove.</summary>
+    /// <summary>
+    /// One rule: the words a notification contains (one box per condition; all must match, And adds one), where it
+    /// goes, how many notifications it matches now, and remove.
+    /// </summary>
     private void AddRuleRow(Crew.Core.Settings.InboxRule? r, bool focus = false)
     {
-        var contains = new TextBox { PlaceholderText = "→ In Review", Text = r?.Contains ?? "" };
+        var words = new List<TextBox>();
+        var lines = new StackPanel { Spacing = 6 };
         var goes = Text("Focused", "BodyTextBlockStyle");
-        goes.VerticalAlignment = VerticalAlignment.Center;
         // How many notifications in the Inbox it catches, as you type: shows the words are right before saving.
         var count = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
-        count.VerticalAlignment = VerticalAlignment.Center;
         void Count()
         {
-            var words = contains.Text.Trim();
-            if (words.Length == 0) { count.Text = ""; return; }
+            if (Crew.Core.Settings.InboxRule.Of(words.Select(w => w.Text)) is not { } rule) { count.Text = ""; return; }
             _inboxForRules ??= _host.State.Toasts();
-            var rule = new Crew.Core.Settings.InboxRule(words);
             var n = _inboxForRules.Count(t => Crew.Core.Changes.InboxRules.Matches(rule, t.Title, t.Body));
             count.Text = n == 0 ? "No matches yet" : n == 1 ? "1 notification" : $"{n} notifications";
         }
-        contains.TextChanged += (_, _) => Count();
+
+        // A condition: its words box, with a remove button once there is more than one.
+        void AddLine(string text, bool focusIt)
+        {
+            var box = new TextBox { PlaceholderText = words.Count == 0 ? "→ In Review" : "INSTRUCT-12", Text = text };
+            var drop = IconButton("\uE711", "Remove condition");
+            drop.Width = drop.Height = 32;
+            ((FontIcon)drop.Content).FontSize = 11;
+            drop.VerticalAlignment = VerticalAlignment.Center;
+            var line = new Grid { ColumnSpacing = 6 };
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(drop, 1);
+            line.Children.Add(box);
+            line.Children.Add(drop);
+            words.Add(box);
+            lines.Children.Add(line);
+            box.TextChanged += (_, _) => Count();
+            drop.Click += (_, _) =>
+            {
+                words.Remove(box);
+                lines.Children.Remove(line);
+                Drops();
+                Count();
+            };
+            Drops();
+            if (focusIt)
+                box.Loaded += (_, _) => { box.Focus(FocusState.Programmatic); box.SelectionStart = box.Text.Length; };
+        }
+        // One condition can't be removed on its own (the rule's trash button does that).
+        void Drops()
+        {
+            foreach (var l in lines.Children.OfType<Grid>()) l.Children[1].Visibility = words.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        var conditions = r?.Conditions ?? [""];
+        for (var i = 0; i < conditions.Count; i++) AddLine(conditions[i], focus && i == conditions.Count - 1);
+        var and = CrewButton("\uE710", "And", text: true);
+        and.HorizontalAlignment = HorizontalAlignment.Left;
+        and.Click += (_, _) => AddLine("", focusIt: true);
         Count();
         var remove = IconButton("\uE74D", "Remove rule");
-        remove.VerticalAlignment = VerticalAlignment.Center;
 
         if (_ruleRows.Children.Count == 0)
             _ruleRows.Children.Add(RuleGrid(
-                Text("A notification containing", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
+                Text("A notification containing all of", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
                 Text("Goes to", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
                 Text("Matches now", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
                 new Border()));
-        var row = RuleGrid(contains, goes, count, remove);
-        var entry = (contains, (UIElement)row);
+        // Goes to, the count and remove sit on the first condition's line.
+        foreach (var cell in new FrameworkElement[] { goes, count, remove })
+        {
+            cell.VerticalAlignment = VerticalAlignment.Top;
+            cell.Margin = new Thickness(0, cell == remove ? 0 : 6, 0, 0);
+        }
+        var row = RuleGrid(new StackPanel { Spacing = 4, Children = { lines, and } }, goes, count, remove);
+        var entry = (words, (UIElement)row);
         _rules.Add(entry);
         _ruleRows.Children.Add(row);
         remove.Click += (_, _) =>
@@ -881,8 +925,6 @@ public sealed partial class SettingsPage
             _ruleRows.Children.Remove(row);
             if (_rules.Count == 0) _ruleRows.Children.Clear(); // no rows: no header either
         };
-        if (focus)
-            contains.Loaded += (_, _) => { contains.Focus(FocusState.Programmatic); contains.SelectionStart = contains.Text.Length; };
     }
 
     private static Grid RuleGrid(params FrameworkElement[] cells)

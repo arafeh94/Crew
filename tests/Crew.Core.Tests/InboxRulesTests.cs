@@ -33,6 +33,31 @@ public class InboxRulesTests
         Assert.False(InboxRules.IsFocused(Moved, "Report sync", []));
     }
 
+    [Fact]
+    public void Every_condition_must_match()
+    {
+        var rule = new InboxRule("→ In Review", InboxRule.Focus, ["INSTRUCT-12", "report"]);
+        Assert.True(InboxRules.Matches(rule, Moved, "Report sync")); // the last one is in the text
+        Assert.False(InboxRules.Matches(rule, "Sara moved INSTRUCT-9: In Progress → In Review", "Report sync"));
+        Assert.False(InboxRules.Matches(rule, Moved, "Login page"));
+    }
+
+    [Fact]
+    public void Blank_conditions_are_left_out()
+    {
+        Assert.True(InboxRules.Matches(new InboxRule("", InboxRule.Focus, ["  ", "In Review"]), Moved, ""));
+        Assert.False(InboxRules.Matches(new InboxRule(" ", InboxRule.Focus, [""]), Moved, ""));
+    }
+
+    [Fact]
+    public void Of_keeps_the_conditions_with_words()
+    {
+        var rule = InboxRule.Of([" replied on ", "", "INSTRUCT-4"])!;
+        Assert.Equal(["replied on", "INSTRUCT-4"], rule.Conditions);
+        Assert.Equal(["one"], InboxRule.Of(["", "one"])!.Conditions);
+        Assert.Null(InboxRule.Of(["", "  "]));
+    }
+
     [Theory]
     [InlineData(Moved, "→ In Review")]
     [InlineData("Fred moved Sara's INSTRUCT-9: To Do → In Progress", "→ In Progress")]

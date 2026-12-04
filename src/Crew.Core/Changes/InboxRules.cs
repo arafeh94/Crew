@@ -11,22 +11,22 @@ namespace Crew.Core.Changes;
 public static partial class InboxRules
 {
     /// <summary>
-    /// The rule's words appear in the title or the text, ignoring case and extra spaces. A move's arrow also reads
-    /// as "to" ("In Progress → In Review" matches "to In Review"), and "->" in a rule is the arrow.
+    /// Every condition of the rule is met: its words appear in the title or the text (each condition on its own),
+    /// ignoring case and extra spaces. A move's arrow also reads as "to" ("In Progress → In Review" matches
+    /// "to In Review"), and "->" in a rule is the arrow. Blank conditions are left out; a rule with none matches nothing.
     /// </summary>
     public static bool Matches(InboxRule rule, string title, string body)
     {
-        var words = Collapse((rule.Contains ?? "").Replace("->", "→"));
-        if (words.Length == 0) return false;
-        foreach (var text in new[] { title, body })
-        {
-            if (string.IsNullOrWhiteSpace(text)) continue;
-            var t = Collapse(text);
-            if (t.Contains(words, StringComparison.OrdinalIgnoreCase)
-                || t.Replace("→", "to").Contains(words, StringComparison.OrdinalIgnoreCase))
-                return true;
-        }
-        return false;
+        var conditions = rule.Conditions.Select(c => Collapse((c ?? "").Replace("->", "→"))).Where(c => c.Length > 0).ToList();
+        return conditions.Count > 0 && conditions.All(words => Has(title, words) || Has(body, words));
+    }
+
+    private static bool Has(string text, string words)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        var t = Collapse(text);
+        return t.Contains(words, StringComparison.OrdinalIgnoreCase)
+            || t.Replace("→", "to").Contains(words, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>A rule puts this notification in Focused.</summary>
