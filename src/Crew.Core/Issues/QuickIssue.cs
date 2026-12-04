@@ -219,21 +219,29 @@ public record IssueDraft(
 /// <summary>Turns a quick note into a Jira issue: AI writes the text, Crew decides type and assignee.</summary>
 public class QuickIssueService(IJiraClient jira, IRelay relay, IModelHealth? health = null)
 {
-    public const int SummaryMax = 120;
+    /// <summary>Drafted titles stay short: a few words that name the work (the New issue box's Title holds no more).</summary>
+    public const int SummaryMax = 20;
+
+    /// <summary>The longest title Crew sends to Jira, from anywhere (the Local API's titles aren't drafted here).</summary>
+    public const int CreateMax = 120;
 
     public static readonly JsonElement DraftSchema = JsonDocument.Parse("""
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["summary", "description"],
+          "required": ["summary", "description", "points", "days"],
           "properties": {
             "summary": { "type": "string" },
-            "description": { "type": "string" }
+            "description": { "type": "string" },
+            "points": { "type": "integer", "enum": [1, 2, 3, 5, 8, 13, 21] },
+            "days": { "type": "integer", "minimum": 1, "maximum": 30 }
           }
         }
         """).RootElement.Clone();
 
-    private record DraftText(string Summary, string Description);
+    /// <param name="Points">The AI's difficulty tier; used when the note has no @tier.</param>
+    /// <param name="Days">The AI's working days to done; used when the note has no @days.</param>
+    private record DraftText(string Summary, string Description, int? Points = null, int? Days = null);
 
     public async Task<(IssueDraft? Draft, string? Error)> DraftAsync(string input, CrewSettings s, CancellationToken ct)
     {
@@ -246,7 +254,22 @@ public class QuickIssueService(IJiraClient jira, IRelay relay, IModelHealth? hea
         var summary = ok is { } a ? a.Parsed.Summary : Fallback(cmd.Text);
         var description = ok is { } b ? b.Parsed.Description : cmd.Text;
         var by = ok is { } c ? $"{c.Result.Provider}/{c.Result.Model}" : null;
-        return (new IssueDraft(project, cmd.Type, cmd.Assignee, Clip(summary), description.Trim(), cmd.Text, by, cmd.Points, cmd.Days), null);
+        // The note's @tier and @days win; otherwise the AI's estimate (a tier, and working days turned into a date).
+        var points = cmd.Points ?? (ok?.Parsed.Points is { } p ? TaskPlan.RoundDown(p) : null);
+        var days = cmd.Days ?? (ok?.Parsed.Days is { } w and > 0 ? CalendarDays(DateOnly.FromDateTime(DateTime.Today), Math.Min(w, 30)) : null);
+        return (new IssueDraft(project, cmd.Type, cmd.Assignee, Clip(summary), description.Trim(), cmd.Text, by, points, days), null);
+    }
+
+    /// <summary>Calendar days from today to the date <paramref name="workdays"/> working days ahead (Saturday and Sunday off).</summary>
+    public static int CalendarDays(DateOnly today, int workdays)
+    {
+        var d = today;
+        for (var left = workdays; left > 0;)
+        {
+            d = d.AddDays(1);
+            if (d.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday)) left--;
+        }
+        return d.DayNumber - today.DayNumber;
     }
 
     /// <param name="plan">Tier and due date, set right after the issue is created.</param>
@@ -260,7 +283,7 @@ public class QuickIssueService(IJiraClient jira, IRelay relay, IModelHealth? hea
         var types = await jira.IssueTypesAsync(d.ProjectKey, ct);
         var type = types.FirstOrDefault(t => !t.Subtask && t.Name.Equals(d.Type, StringComparison.OrdinalIgnoreCase))
             ?? throw new JiraException(400, $"Project {d.ProjectKey} has no \"{d.Type}\" issue type. It has: {string.Join(", ", types.Where(t => !t.Subtask).Select(t => t.Name))}.");
-        var created = await jira.CreateIssueAsync(new NewIssue(d.ProjectKey, type.Id, Clip(d.Summary), d.Description, d.Assignee?.AccountId), ct);
+        var created = await jira.CreateIssueAsync(new NewIssue(d.ProjectKey, type.Id, Clip(d.Summary, CreateMax), d.Description, d.Assignee?.AccountId), ct);
         if (images.Count > 0)
         {
             try
@@ -283,14 +306,19 @@ public class QuickIssueService(IJiraClient jira, IRelay relay, IModelHealth? hea
     {
         var sb = new StringBuilder();
         sb.AppendLine($"Turn this quick note from a team lead into a Jira {c.Type} for the person doing the work.");
+        sb.AppendLine("Everyone on this team writes and reviews code with AI coding agents (Claude Code and the like), so the");
+        sb.AppendLine("description is read by a developer and by their agent, and the work goes at that pace.");
         sb.AppendLine("Return JSON with:");
-        sb.AppendLine($"- summary: a clear, specific title, at most {SummaryMax} characters, no issue key, no person's name, no trailing period.");
+        sb.AppendLine($"- summary: a short title of 2 to 4 words, at most {SummaryMax} characters, that names the work (e.g. \"Fix Safari login\", \"Export grades CSV\"). No issue key, no person's name, no trailing period.");
         sb.AppendLine(c.Type == "bug"
-            ? "- description: plain text (no markdown). One or two sentences on the problem. Then, only if the note gives the information, lines \"Steps to reproduce:\", \"Expected:\", \"Actual:\". Never invent steps, versions or details."
-            : "- description: plain text (no markdown). What needs doing and why, in a few sentences. Add \"Acceptance criteria:\" bullets only if the note states them. Never invent details.");
+            ? "- description: plain text (no markdown headings or bold; \"- \" bullets are fine). First the problem in one or two sentences: what goes wrong, where, for whom. Then \"Steps to reproduce:\", \"Expected:\" and \"Actual:\" lines, only with what the note gives. Then \"Done when:\" with 1 to 3 checkable bullets (the problem no longer happens; a test covers it when it's code)."
+            : "- description: plain text (no markdown headings or bold; \"- \" bullets are fine). First the goal and why it matters, in one to three sentences. Then \"Scope:\" bullets for the concrete changes the note implies. Then \"Done when:\" with 2 to 4 checkable bullets that follow from the note.");
+        sb.AppendLine("Never invent facts: no names, versions, numbers, screens, endpoints or steps the note doesn't give. Scope and Done when may only spell out what the note already means.");
         sb.AppendLine("Keep the author's facts and wording where it is clear. Fix spelling.");
         sb.AppendLine("Write about the work itself. Never mention the note, its author, or that information is missing, unclear or cut off.");
-        sb.AppendLine("A short note gets a short description: say what to do in one or two plain sentences. Don't pad or speculate.");
+        sb.AppendLine("A very short note gets a short description: no padding, no speculation.");
+        sb.AppendLine("- points: the difficulty tier, one of 1, 2, 3, 5, 8, 13, 21, judged for someone working with an agent: 1 a one-line or config change, 2 a small fix in one place, 3 a change across a few files with tests, 5 a feature touching several parts, 8 a large feature or a tricky migration, 13 and 21 only for work that should really be split.");
+        sb.AppendLine("- days: working days until it can be done, with an agent doing most of the typing and the first review: most tier 1 to 3 work is 1 day, tier 5 is 2 to 3, tier 8 is about a week. Count waiting on others only when the note says so.");
         sb.AppendLine();
         sb.AppendLine("NOTE:");
         sb.AppendLine(c.Text);
@@ -316,9 +344,12 @@ public class QuickIssueService(IJiraClient jira, IRelay relay, IModelHealth? hea
         return Clip(first.Length > 0 ? char.ToUpperInvariant(first[0]) + first[1..] : text);
     }
 
-    private static string Clip(string s)
+    /// <summary>At most <paramref name="max"/> characters (a drafted title's 20 by default), cut at a word when one ends close enough.</summary>
+    public static string Clip(string s, int max = SummaryMax)
     {
-        s = s.Replace('\n', ' ').Trim();
-        return s.Length <= SummaryMax ? s : s[..(SummaryMax - 1)].TrimEnd() + "…";
+        s = s.Replace('\n', ' ').Trim().TrimEnd('.');
+        if (s.Length <= max) return s;
+        var cut = s.LastIndexOf(' ', max);
+        return (cut >= max / 2 ? s[..cut] : s[..max]).TrimEnd(' ', ',', ';', ':', '-');
     }
 }

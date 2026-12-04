@@ -81,11 +81,13 @@ public class QuickIssueTests
     public async Task Draft_UsesAi_ReadonlyWithSchema()
     {
         var relay = new FakeRelay();
-        relay.Results.Enqueue(new AskResult(null, JsonDocument.Parse("""{"summary":"Login fails on Safari after update","description":"Users can't log in on Safari.\n\nActual: spinner forever."}""").RootElement.Clone(), "opencode", "beam-free", null, 1));
+        relay.Results.Enqueue(new AskResult(null, JsonDocument.Parse("""{"summary":"Fix Safari login","description":"Users can't log in on Safari.\n\nActual: spinner forever.","points":3,"days":2}""").RootElement.Clone(), "opencode", "beam-free", null, 1));
         var svc = new QuickIssueService(new FakeJira(), relay);
         var (d, error) = await svc.DraftAsync("@bug @sam \"login fails on safari\"", Settings(), CancellationToken.None);
         Assert.Null(error);
-        Assert.Equal(("PROJ", "bug", "s1", "Login fails on Safari after update", "opencode/beam-free"), (d!.ProjectKey, d.Type, d.Assignee!.AccountId, d.Summary, d.DraftedBy));
+        Assert.Equal(("PROJ", "bug", "s1", "Fix Safari login", "opencode/beam-free"), (d!.ProjectKey, d.Type, d.Assignee!.AccountId, d.Summary, d.DraftedBy));
+        Assert.Equal(3, d.Points); // the AI's tier, as the note gave none
+        Assert.Equal(QuickIssueService.CalendarDays(DateOnly.FromDateTime(DateTime.Today), 2), d.Days);
         var req = Assert.Single(relay.Requests);
         Assert.Equal("readonly", req.Mode);
         Assert.NotNull(req.Schema);
@@ -94,12 +96,39 @@ public class QuickIssueTests
     }
 
     [Fact]
+    public async Task Draft_NoteTierAndDaysWinOverTheAi()
+    {
+        var relay = new FakeRelay();
+        relay.Results.Enqueue(new AskResult(null, JsonDocument.Parse("""{"summary":"Fix Safari login","description":"d","points":8,"days":5}""").RootElement.Clone(), "opencode", "beam-free", null, 1));
+        var (d, _) = await new QuickIssueService(new FakeJira(), relay).DraftAsync("@bug @sam @2 @3days \"login fails on safari\"", Settings(), CancellationToken.None);
+        Assert.Equal((2, 3), (d!.Points, d.Days));
+        Assert.Contains("agents", relay.Requests[0].Prompt);
+    }
+
+    [Fact]
+    public void Titles_stay_short_and_cut_at_a_word()
+    {
+        Assert.Equal("Fix Safari login", QuickIssueService.Clip("Fix Safari login."));
+        Assert.Equal("Login fails on", QuickIssueService.Clip("Login fails on Safari after update"));
+        Assert.True(QuickIssueService.Clip("Supercalifragilisticexpialidocious").Length <= QuickIssueService.SummaryMax);
+    }
+
+    [Fact]
+    public void Working_days_skip_the_weekend()
+    {
+        var friday = new DateOnly(2026, 12, 4);
+        Assert.Equal(3, QuickIssueService.CalendarDays(friday, 1)); // Monday
+        Assert.Equal(1, QuickIssueService.CalendarDays(friday.AddDays(-1), 1)); // Thursday → Friday
+        Assert.Equal(7, QuickIssueService.CalendarDays(friday, 5));
+    }
+
+    [Fact]
     public async Task Draft_AiDown_FallsBackToTheNote()
     {
         var relay = new FakeRelay();
         relay.Results.Enqueue(new AskResult(null, null, null, null, "Relay is not running", 1));
         var (d, _) = await new QuickIssueService(new FakeJira(), relay).DraftAsync("@bug @sam \"checkout button does nothing. Happens on mobile only\"", Settings(), CancellationToken.None);
-        Assert.Equal("Checkout button does nothing", d!.Summary);
+        Assert.Equal("Checkout button does", d!.Summary); // the first sentence, cut at a word to 20 characters
         Assert.Equal("checkout button does nothing. Happens on mobile only", d.Description);
         Assert.Null(d.DraftedBy);
     }

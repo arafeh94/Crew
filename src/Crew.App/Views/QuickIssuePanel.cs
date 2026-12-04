@@ -27,7 +27,7 @@ public sealed class QuickIssuePanel
     private readonly StackPanel _preview = new() { Spacing = 10, Visibility = Visibility.Collapsed };
     private readonly GridPicker _type = new();
     private readonly PeoplePicker _assignee = new(pickGroups: false);
-    private readonly TextBox _summary = new() { Header = "Title" };
+    private readonly TextBox _summary = new() { Header = "Title", MaxLength = Crew.Core.Issues.QuickIssueService.SummaryMax };
     private readonly TextBox _description = new() { Header = "Description", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 110, MaxHeight = 260 };
     private readonly TextBlock _draftedBy = Text("", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
     private readonly Button _create = CrewButton("\uE710", "Create", primary: true);
