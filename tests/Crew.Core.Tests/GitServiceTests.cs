@@ -178,10 +178,12 @@ public class GitServiceTests : IDisposable
     private sealed class CountingGit(IGitRunner inner) : IGitRunner
     {
         public readonly System.Collections.Concurrent.ConcurrentBag<string> Commands = [];
-        public Task<string> RunAsync(string repo, IReadOnlyList<string> args, CancellationToken ct)
+        public Task<string> RunAsync(string repo, IReadOnlyList<string> args, CancellationToken ct) => RunAsync(repo, args, null, ct);
+
+        public Task<string> RunAsync(string repo, IReadOnlyList<string> args, IReadOnlyDictionary<string, string>? env, CancellationToken ct)
         {
             Commands.Add(string.Join(' ', args));
-            return inner.RunAsync(repo, args, ct);
+            return inner.RunAsync(repo, args, env, ct);
         }
     }
 
@@ -210,12 +212,16 @@ public class GitServiceTests : IDisposable
         Assert.DoesNotContain(git.Commands, c => c.StartsWith("cherry", StringComparison.Ordinal) || c.StartsWith("commit-tree", StringComparison.Ordinal)
             || c.StartsWith("merge-tree", StringComparison.Ordinal) || c.StartsWith("merge-base", StringComparison.Ordinal));
 
-        // A new commit on the branch is a new pair: checked again.
+        // A new commit on the branch is a new pair: checked again, with the squash and trial merge (which make
+        // objects) written to Crew's scratch folder, not the repo.
         await Git("checkout", "-q", "PROJ-7-y");
         await Commit("PROJ-7: more");
+        var objectsBefore = await _git.RunAsync(_repo, ["count-objects"], CancellationToken.None);
         git.Commands.Clear();
         var moved = await service.FactsAsync([_repo], "PROJ-7", CancellationToken.None, ["dev"]);
         Assert.Empty(Assert.Single(moved.Branches).Into);
-        Assert.Contains(git.Commands, c => c.StartsWith("cherry", StringComparison.Ordinal));
+        Assert.Contains(git.Commands, c => c.StartsWith("commit-tree", StringComparison.Ordinal));
+        Assert.Contains(git.Commands, c => c.StartsWith("merge-tree", StringComparison.Ordinal));
+        Assert.Equal(objectsBefore, await _git.RunAsync(_repo, ["count-objects"], CancellationToken.None));
     }
 }

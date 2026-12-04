@@ -41,6 +41,7 @@ public partial class App : Application
     {
         _ui = DispatcherQueue.GetForCurrentThread();
         UiWatch.Start(_ui); // logs UI freezes ("lag:" in crew.log)
+        _ = Task.Run(Crew.Core.Git.GitService.CleanScratch); // the git checks' throwaway objects from earlier runs
         Theme.Apply(AppHost.Instance.Settings.Theme);
         Toasts.Register();
         lock (_pending) { foreach (var p in _pending) _ui.TryEnqueue(() => p()); _pending.Clear(); }

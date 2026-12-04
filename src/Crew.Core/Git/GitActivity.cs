@@ -67,12 +67,33 @@ public interface IGitRunner
 {
     /// <summary>Runs git in <paramref name="repo"/>; returns stdout, or throws with stderr on failure.</summary>
     Task<string> RunAsync(string repo, IReadOnlyList<string> args, CancellationToken ct);
+
+    /// <summary>The same, with extra environment variables (fakes may ignore them).</summary>
+    Task<string> RunAsync(string repo, IReadOnlyList<string> args, IReadOnlyDictionary<string, string>? env, CancellationToken ct) =>
+        RunAsync(repo, args, ct);
+}
+
+/// <summary>Runs at most <paramref name="most"/> commands at once (each is a process; gh also calls GitHub).</summary>
+public sealed class LimitedRunner(IGitRunner inner, int most) : IGitRunner
+{
+    private readonly SemaphoreSlim _gate = new(most, most);
+
+    public Task<string> RunAsync(string repo, IReadOnlyList<string> args, CancellationToken ct) => RunAsync(repo, args, null, ct);
+
+    public async Task<string> RunAsync(string repo, IReadOnlyList<string> args, IReadOnlyDictionary<string, string>? env, CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct);
+        try { return await inner.RunAsync(repo, args, env, ct); }
+        finally { _gate.Release(); }
+    }
 }
 
 /// <summary>Runs git (or another repo tool such as the GitHub CLI "gh", run inside the repo folder).</summary>
 public sealed class ProcessGitRunner(string program = "git") : IGitRunner
 {
-    public async Task<string> RunAsync(string repo, IReadOnlyList<string> args, CancellationToken ct)
+    public Task<string> RunAsync(string repo, IReadOnlyList<string> args, CancellationToken ct) => RunAsync(repo, args, null, ct);
+
+    public async Task<string> RunAsync(string repo, IReadOnlyList<string> args, IReadOnlyDictionary<string, string>? env, CancellationToken ct)
     {
         var psi = new ProcessStartInfo(program)
         {
@@ -87,6 +108,7 @@ public sealed class ProcessGitRunner(string program = "git") : IGitRunner
         foreach (var a in args) psi.ArgumentList.Add(a);
         psi.Environment["GIT_TERMINAL_PROMPT"] = "0"; // never wait for a password
         psi.Environment["GH_PROMPT_DISABLED"] = "1";
+        foreach (var (name, value) in env ?? new Dictionary<string, string>()) psi.Environment[name] = value;
         using var p = Process.Start(psi) ?? throw new InvalidOperationException(program + " did not start");
         // Background helpers, often dozens in a row: below normal, so they never take the CPU from what's on screen.
         try { p.PriorityClass = ProcessPriorityClass.BelowNormal; }
@@ -127,12 +149,54 @@ public sealed class GitService(IGitRunner git)
     private static readonly AsyncLocal<bool> Urgent = new();
 
     /// <summary>One read-only git command, at most <see cref="Parallel"/> at a time (or <see cref="UrgentParallel"/> urgent ones).</summary>
-    private async Task<string> Run(string repo, IReadOnlyList<string> args, CancellationToken ct)
+    private async Task<string> Run(string repo, IReadOnlyList<string> args, CancellationToken ct, IReadOnlyDictionary<string, string>? env = null)
     {
         var gate = Urgent.Value ? _urgentGate : _gate;
         await gate.WaitAsync(ct);
-        try { return await git.RunAsync(repo, args, ct); }
+        try { return env is null ? await git.RunAsync(repo, args, ct) : await git.RunAsync(repo, args, env, ct); }
         finally { gate.Release(); }
+    }
+
+    /// <summary>
+    /// Where the "already merged?" check writes its throwaway objects (a squash commit, a trial merge's trees): a
+    /// folder of Crew's own in Temp, with the repo's objects read through it as an alternate. The lead's repos get
+    /// nothing written (Crew only ever fetches there). Null when git can't say where the repo keeps its objects.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<string, string>?> ScratchAsync(string repo, CancellationToken ct)
+    {
+        var objects = await _objectDirs.GetOrAdd(repo, async r =>
+        {
+            try
+            {
+                var common = (await Run(r, ["rev-parse", "--path-format=absolute", "--git-common-dir"], CancellationToken.None)).Trim();
+                return common.Length == 0 ? null : Path.GetFullPath(Path.Combine(common, "objects"));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { return null; }
+        }).WaitAsync(ct);
+        if (objects is null || !Directory.Exists(objects)) return null;
+        var dir = Path.Combine(ScratchRoot, _scratchId, Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(Encoding.UTF8.GetBytes(objects.ToUpperInvariant())))[..12]);
+        Directory.CreateDirectory(dir); // again each time: a cleanup may have taken it
+        return new Dictionary<string, string> { ["GIT_OBJECT_DIRECTORY"] = dir, ["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = objects };
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Task<string?>> _objectDirs = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Crew's scratch objects, one folder per run: %TEMP%\crew-git-scratch.</summary>
+    public static string ScratchRoot => Path.Combine(Path.GetTempPath(), "crew-git-scratch");
+    private readonly string _scratchId = $"{Environment.ProcessId}-{Guid.NewGuid():N}"[..20];
+
+    /// <summary>Deletes scratch folders left by earlier runs (untouched for a day). Best effort.</summary>
+    public static void CleanScratch()
+    {
+        try
+        {
+            if (!Directory.Exists(ScratchRoot)) return;
+            foreach (var d in Directory.EnumerateDirectories(ScratchRoot))
+                if (DateTime.UtcNow - Directory.GetLastWriteTimeUtc(d) > TimeSpan.FromDays(1))
+                    try { Directory.Delete(d, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     /// <summary>Is the folder a git repo? Returns the error text when not.</summary>
@@ -314,17 +378,20 @@ public sealed class GitService(IGitRunner git)
             if (lines.All(l => l.StartsWith('-'))) return (true, true);
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { return (false, false); }
+        // The checks below make objects (a squash commit, a trial merge's trees): they go to Crew's scratch folder,
+        // never into the repo. Without one, they're skipped, and the answer isn't kept.
+        if (await ScratchAsync(repo, ct) is not { } scratch) return (false, false);
         // A squash of several commits (often with merges from the target in between) matches none of them one by one.
         // So compare the branch as one squash: its whole change over the merge base, as a commit object that no ref
-        // points at (git cleans it up), checked with git cherry against the target's commits since that base. This
-        // still finds the squash after the target changed the same lines later, unlike the merge-tree check below.
+        // points at, checked with git cherry against the target's commits since that base. This still finds the squash
+        // after the target changed the same lines later, unlike the merge-tree check below.
         try
         {
             var mergeBase = (await Run(repo, ["merge-base", target, branch], ct)).Trim();
             if (mergeBase.Length > 0)
             {
-                var squash = (await Run(repo, ["commit-tree", branch + "^{tree}", "-p", mergeBase, "-m", "crew squash check"], ct)).Trim();
-                var verdict = (await Run(repo, ["cherry", target, squash], ct)).Trim();
+                var squash = (await Run(repo, ["commit-tree", branch + "^{tree}", "-p", mergeBase, "-m", "crew squash check"], ct, scratch)).Trim();
+                var verdict = (await Run(repo, ["cherry", target, squash], ct, scratch)).Trim();
                 if (verdict.StartsWith('-')) return (true, true);
             }
         }
@@ -332,7 +399,7 @@ public sealed class GitService(IGitRunner git)
         // Else: merging the branch into the target would change nothing, so the target already has its changes.
         try
         {
-            var merged = (await Run(repo, ["merge-tree", "--write-tree", target, branch], ct)).Split('\n')[0].Trim();
+            var merged = (await Run(repo, ["merge-tree", "--write-tree", target, branch], ct, scratch)).Split('\n')[0].Trim();
             var tree = (await Run(repo, ["rev-parse", target + "^{tree}"], ct)).Trim();
             return (merged.Length > 0 && merged == tree, sure);
         }
