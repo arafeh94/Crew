@@ -21,7 +21,8 @@ namespace Crew.App.Views;
 /// </summary>
 public sealed partial class PullRequestsPage
 {
-    private static readonly PullRequestBoard Board = new(new PullRequests(new ProcessGitRunner("gh")));
+    // At most 3 gh at once: a load lists each repo, then counts 4 other views per repo (10 gh at once before).
+    private static readonly PullRequestBoard Board = new(new PullRequests(new LimitedRunner(new ProcessGitRunner("gh"), 3)));
     private static readonly PrListCache Cache = new(System.IO.Path.Combine(Paths.LocalState, "pr-cache.json"));
 
     /// <summary>Below this page width the Diff column goes and the labels shorten; below <see cref="SideWidth"/> the sidebar goes.</summary>
@@ -103,7 +104,7 @@ public sealed partial class PullRequestsPage
         _title.TextTrimming = TextTrimming.CharacterEllipsis;
         _title.TextWrapping = TextWrapping.NoWrap;
         _subtitle.Foreground = Theme.B(Theme.Current.Text2);
-        _refresh.Click += async (_, _) => await LoadAsync(quiet: false);
+        _refresh.Click += async (_, _) => await LoadAsync(quiet: false, recount: true);
         var head = new Grid { ColumnDefinitions = { new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }, new ColumnDefinition { Width = GridLength.Auto } } };
         head.Children.Add(new StackPanel { Children = { _title, _subtitle } });
         _refresh.VerticalAlignment = VerticalAlignment.Top;
@@ -159,7 +160,7 @@ public sealed partial class PullRequestsPage
     }
 
     /// <summary>Fetches the list again without the skeleton (a PR was merged elsewhere, e.g. from its Diff tab).</summary>
-    public void Refresh() => _ = LoadAsync(quiet: true);
+    public void Refresh() => _ = LoadAsync(quiet: true, recount: true); // after a merge: the views' counts changed
 
     private static readonly SavedView AllOpen = PullRequestBoard.BuiltInViews.First(v => v.Name == "All open");
 
@@ -183,9 +184,9 @@ public sealed partial class PullRequestsPage
     /// <summary>
     /// Shows the view's cached list at once (else a skeleton), then lists every repo through gh: each repo's rows
     /// replace its old ones as soon as that repo answers. <paramref name="recount"/>: count the other views again
-    /// (picking a view doesn't, unless the counts are over 2 minutes old).
+    /// (otherwise they are counted again only when over <see cref="CountsLast"/> old: each count is a gh per view and repo).
     /// </summary>
-    private async Task LoadAsync(bool quiet, bool recount = true)
+    private async Task LoadAsync(bool quiet, bool recount = false)
     {
         _load?.Cancel();
         var cts = _load = new CancellationTokenSource();
@@ -242,8 +243,11 @@ public sealed partial class PullRequestsPage
         var now = DateTimeOffset.Now;
         Show(list, now, count: true);
         if (failed.Count < scope.Count) _ = Task.Run(() => Cache.Put(key, list, now));
-        if (recount || _countedAt is not { } counted || now - counted > TimeSpan.FromMinutes(2)) _ = CountViewsAsync(scope, filter);
+        if (recount || _countedAt is not { } counted || now - counted > CountsLast) _ = CountViewsAsync(scope, filter);
     }
+
+    /// <summary>How long the other views' counts are kept before a load counts them again (Refresh always does).</summary>
+    private static readonly TimeSpan CountsLast = TimeSpan.FromMinutes(5);
 
     /// <summary>Puts a list on the table. <paramref name="count"/>: it's the whole list, so it's also the view's count.</summary>
     private void Show(IReadOnlyList<PrDetails> prs, DateTimeOffset fetchedAt, bool count)
@@ -402,7 +406,7 @@ public sealed partial class PullRequestsPage
         if (!Scope().Contains(_repoPick, StringComparer.OrdinalIgnoreCase)) _repoPick = "";
         _counts.Clear();
         DrawFilters();
-        _ = LoadAsync(quiet: false);
+        _ = LoadAsync(quiet: false, recount: true);
     }
 
     private void PickView(SavedView v)
