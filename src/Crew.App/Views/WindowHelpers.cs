@@ -193,6 +193,18 @@ internal static partial class WindowHelpers
         b.Background = bg;
         b.Foreground = fg;
         b.BorderBrush = border;
+        // Hover lights a button at once and lets it go at once: WinUI's ~83 ms background fade left the row just
+        // left still lit beside the new one (two highlights) on a quick move down a list.
+        b.Loaded -= NoHoverFade;
+        b.Loaded += NoHoverFade;
+        if (b.IsLoaded) NoHoverFade(b, null!);
+    }
+
+    /// <summary>Drops the button template's background fade (its root ContentPresenter's BrushTransition).</summary>
+    private static void NoHoverFade(object sender, RoutedEventArgs e)
+    {
+        if (sender is Control c && VisualTreeHelper.GetChildrenCount(c) > 0 && VisualTreeHelper.GetChild(c, 0) is ContentPresenter cp)
+            cp.BackgroundTransition = null;
     }
 
     /// <summary>Material UI button variants.</summary>
