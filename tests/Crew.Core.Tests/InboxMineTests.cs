@@ -30,4 +30,19 @@ public class InboxMineTests
         Assert.True(InboxMine.IsMine("Layla Hammoud replied on X-1", null));
         Assert.False(InboxMine.IsMine("X-1 assigned to Someone", null));
     }
+
+    [Fact]
+    public void Crew_update_is_yours_even_without_a_name() =>
+        Assert.True(InboxMine.IsMine(InboxTarget.UpdateTitle, null));
+
+    [Fact]
+    public void Settings_targets_name_their_section_and_nothing_else()
+    {
+        Assert.Equal("settings:General", InboxTarget.Settings("General"));
+        Assert.Equal("General", InboxTarget.SettingsSection(InboxTarget.Settings("General")));
+        Assert.Null(InboxTarget.SettingsSection("INSTRUCT-12"));
+        Assert.Null(InboxTarget.SettingsSection("pr:C:/repos/web#12"));
+        Assert.Null(InboxTarget.SettingsSection("settings:"));
+        Assert.Null(InboxTarget.SettingsSection(null));
+    }
 }

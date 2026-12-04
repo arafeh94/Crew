@@ -289,10 +289,12 @@ public sealed class InboxPage
         var body = Text(t.Body, "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
         body.TextWrapping = TextWrapping.Wrap;
         var meta = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-        // What a click opens: an issue (its key), or a pull request ("pr:repo#n", a Claude review or a failed merge).
+        // What a click opens: an issue (its key), a pull request ("pr:repo#n", a Claude review or a failed merge), or a
+        // Settings section ("settings:General": a Crew update, by its Update button).
         var pr = Crew.Core.Git.ReviewNotice.ParsePr(t.IssueKey);
-        var issueKey = pr is null ? t.IssueKey : null;
-        if ((pr is { } shown ? Crew.Core.Git.ReviewNotice.Label(shown) : issueKey) is { } key)
+        var section = Crew.Core.Changes.InboxTarget.SettingsSection(t.IssueKey);
+        var issueKey = pr is null && section is null ? t.IssueKey : null;
+        if ((pr is { } shown ? Crew.Core.Git.ReviewNotice.Label(shown) : section is not null ? "Settings" : issueKey) is { } key)
         {
             var k = Text(key, "CaptionTextBlockStyle");
             k.Foreground = Brush("AccentTextFillColorPrimaryBrush");
@@ -341,6 +343,7 @@ public sealed class InboxPage
         {
             MarkRead();
             if (pr is { } openPr) App.OpenPrInPanel(openPr.Repo, openPr.Number);
+            else if (section is { } go) App.ShowSettings(go);
             else if (issueKey is { } open) App.OpenIssue(open);
         }, read, widgets);
         return card;

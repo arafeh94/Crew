@@ -94,9 +94,10 @@ public static class Toasts
     /// <summary>New Crew commits on GitHub: a click opens Settings at General; the button updates now.</summary>
     public static void ShowUpdate(int behind, string subject)
     {
-        const string title = "Crew update ready";
+        const string title = Crew.Core.Changes.InboxTarget.UpdateTitle;
         var body = $"{behind} new change{(behind == 1 ? "" : "s")}. Latest: {subject}";
-        var id = Keep(title, body, null);
+        // In the Inbox too (the bell), where a click opens Settings at General: the Update button is its first row.
+        var id = Keep(title, body, Crew.Core.Changes.InboxTarget.Settings("General"));
         var update = new AppNotificationButton("Update").AddArgument(ActionArg, UpdateAction);
         if (id is { } read) update.AddArgument(ReadArg, read.ToString());
         Send(new AppNotificationBuilder()
