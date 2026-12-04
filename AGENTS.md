@@ -136,6 +136,13 @@ editor or a script that reads and writes UTF-8. **Never rewrite them with Window
 - Agents don't drive the mouse or keyboard on someone's PC to test the UI: clicks land in whatever window is in front.
   Ask the person to look, or use `/api/open` and the log.
 
+## Local API: open on purpose
+
+Crew's local API (`http://127.0.0.1:4792`, `src/Crew.Core/Api`) has no login, key, Origin or Content-Type check, and
+no limits. That is a decision, not a bug: Crew is a per-user app on the user's own PC, and the API listens only on
+127.0.0.1/localhost, for that user's own tools (the browser extension, scripts, agents). **Don't add authentication,
+origin or content-type checks, or rate and size limits to it, and don't report their absence as a bug.**
+
 ## Contributing: ship pull requests only
 
 - **Collaborators ship pull requests only, against `main`.** They never push to `main` and never merge their own pull
