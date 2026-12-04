@@ -29,6 +29,19 @@
   .search:focus-within { border-color: var(--accent); }
   .i { font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets"; font-size: 16px; line-height: 1; }
   #app { display: grid; grid-template-columns: var(--side-w, 252px) minmax(0, 1fr); height: 100%; }
+  /* The task list slides open and shut (the back arrow): its column grows or shrinks while its contents keep their
+     width, clipped, and fade. Not while dragging its edge, and not with reduced motion. */
+  @media (min-width: 721px) {
+    #app { transition: grid-template-columns .24s cubic-bezier(.2,.8,.2,1); }
+    #app > #side { grid-column: 1; grid-row: 1; overflow: clip; overflow-clip-margin: 6px; grid-template-columns: calc(var(--side-w, 252px) - 1px); transition: opacity .2s ease-out; }
+    #app > .main { grid-column: 2; grid-row: 1; }
+    #app > .center { grid-column: 1 / -1; grid-row: 1; }
+    #app > #info, #app > .leaving { grid-column: 3; grid-row: 1; }
+    #app.no-side { grid-template-columns: 0px minmax(0, 1fr); }
+    #app.no-side > #side { opacity: 0; visibility: hidden; transition: opacity .16s ease-in, visibility 0s linear .24s; }
+  }
+  body.resizing #app { transition: none; }
+  @media (prefers-reduced-motion: reduce) { #app, #app > #side { transition: none !important; } }
   /* The sidebar's right edge: drag to resize, double-click to reset. */
   .grip { position: absolute; top: 0; right: -4px; width: 8px; height: 100%; cursor: col-resize; z-index: 7; }
   .grip::after { content: ""; position: absolute; left: 3px; top: 0; width: 2px; height: 100%; background: transparent; transition: background .15s; }
@@ -38,8 +51,7 @@
   body.resizing { cursor: col-resize; user-select: none; }
   body.resizing iframe, body.resizing .thread { pointer-events: none; }
   @media (max-width: 720px) { .grip { display: none; } }
-  #app.no-side { grid-template-columns: minmax(0, 1fr); }
-  #app.no-side #side { display: none; }
+  @media (max-width: 720px) { #app.no-side { grid-template-columns: minmax(0, 1fr); } #app.no-side #side { display: none; } }
   .main { display: grid; grid-template-rows: auto 1fr auto; min-width: 0; min-height: 0; height: 100%; }
   @media (max-width: 720px) { #app { grid-template-columns: minmax(0, 1fr); } #app:not(.no-side) .main { display: none; } #side { border-right: 0 !important; } }
   .muted { color: var(--t3); }
@@ -173,11 +185,14 @@
   .head .key { font-size: 12px; color: var(--accent); }
   .side-tog { flex: none; width: 32px; height: 32px; margin: 0 -4px; display: grid; place-items: center; border: 0; border-radius: 50%; background: none; color: var(--t3); cursor: pointer; }
   .side-tog:hover { background: var(--card); color: var(--t1); }
+  .head-more { flex: none; width: 40px; height: 40px; margin-right: -6px; display: grid; place-items: center; border: 0; border-radius: 50%; background: none; color: var(--t2); cursor: pointer; transition: background-color .12s ease-out; }
+  .head-more:hover, .head-more.menuopen { background: var(--card2); color: var(--t1); }
+  .head-more svg { width: 22px; height: 22px; }
   /* Task info: a third column on the right (WhatsApp's contact info), over the chat when the window is narrow. */
   #app { --info-w: clamp(300px, 34vw, 420px); }
   @media (min-width: 901px) {
     #app.with-info { grid-template-columns: var(--side-w, 252px) minmax(0, 1fr) var(--info-w); }
-    #app.with-info.no-side { grid-template-columns: minmax(0, 1fr) var(--info-w); }
+    #app.with-info.no-side { grid-template-columns: 0px minmax(0, 1fr) var(--info-w); }
   }
   #info { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; background: var(--page); border-left: 1px solid var(--border);
     animation: info-in .2s cubic-bezier(.2,.8,.2,1); }
@@ -431,13 +446,17 @@
   .box .attach.open { background: #3A3C3C; }
   @keyframes am-pop { from { opacity: 0; transform: scale(.95); } }
   /* The popover menu (attach, message options) */
-  .pmenu { position: fixed; z-index: 35; width: max-content; min-width: 220px; max-width: 260px; padding: 6px 0; display: flex; flex-direction: column;
+  /* WhatsApp's look: a rounded card, items inset from its edges, the item under the pointer (or keyboard focus) a
+     rounded grey pill; nothing is highlighted when it opens by mouse. */
+  .pmenu { position: fixed; z-index: 35; width: max-content; min-width: 184px; max-width: 280px; padding: 6px; display: flex; flex-direction: column; gap: 0;
     background: #161717; border: 1px solid #2E2F2F; border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.5); animation: am-pop 120ms ease-out; }
-  .pitem { height: 40px; flex: none; padding: 0 16px; display: flex; align-items: center; gap: 14px; border-radius: 0; font-size: var(--msg-text); font-weight: 400;
-    color: #E9EDEF; text-align: left; white-space: nowrap; outline: none; }
-  .pitem:hover, .pitem:focus-visible { background: #2E2F2F; }
+  .pmenu:focus { outline: none; }
+  .pitem { height: 36px; flex: none; padding: 0 10px; display: flex; align-items: center; gap: 12px; border-radius: 8px; font-size: var(--msg-text); font-weight: 400;
+    color: #E9EDEF; text-align: left; white-space: nowrap; outline: none; transition: background-color .12s ease-out; }
+  .pitem:hover, .pitem:focus-visible { background: #2E2F2F; outline: none; }
   .pitem.sep { position: relative; margin-top: 9px; }
-  .pitem.sep::before { content: ""; position: absolute; left: 0; right: 0; top: -5px; height: 1px; background: #2E2F2F; }
+  .pitem.sep::before { content: ""; position: absolute; left: 4px; right: 4px; top: -5px; height: 1px; background: #2E2F2F; }
+  @media (prefers-reduced-motion: reduce) { .pitem { transition: none; } }
   .picon { display: grid; place-items: center; width: 20px; height: 20px; flex: none; color: #D1D7DB; }
   .picon svg { width: 20px; height: 20px; stroke-width: 1.75; }
   /* Message menu */
@@ -467,6 +486,7 @@
   .remo { width: 36px; height: 36px; display: grid; place-items: center; font-size: 24px; line-height: 1; border-radius: 50%; transition: transform .12s; }
   .remo:hover, .remo:focus-visible { transform: scale(1.2); outline: none; }
   .remo.sel { background: #2E2F2F; }
+  .rbar:focus { outline: none; }
   .rplus { width: 32px; height: 32px; margin-left: 4px; display: grid; place-items: center; border-radius: 50%; color: #A2A2A2; background: #2E2F2F; }
   .rplus:hover { color: #FAFAFA; }
   .rplus svg { width: 18px; height: 18px; }
@@ -1081,7 +1101,7 @@
     menu.style.left = Math.round(Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, e.clientX))) + "px";
     menu.style.top = Math.round(Math.max(8, Math.min(innerHeight - menu.offsetHeight - 8, e.clientY))) + "px";
     msgMenu = { nodes: [menu], bubble: anchor };
-    menu.buttons[0].focus();
+    focusMenu(menu);
   }
   const pickFilter = key => { S.status = key; S.active = -1; if (key === PINNED) loadPinned(); save(); renderList(); };
 
@@ -1290,8 +1310,40 @@
         i.summary ? el("div", { class: "summary", html: mdInline(i.summary) }) : el("span", { class: "bone line", style: "width:55%;height:12px;margin:4px 0 6px" }),
         el("div", { class: "sub" },
           el("span", { class: "key" }, i.key),
-          i.summary ? (i.status ? " · " + i.status.name : "") + " · " + (i.assignee || "Unassigned") : "")));
+          i.summary ? (i.status ? " · " + i.status.name : "") + " · " + (i.assignee || "Unassigned") : "")),
+      el("button", { class: "head-more", "aria-label": "Menu", "aria-haspopup": "menu", title: "Menu",
+        onclick: e => { e.stopPropagation(); openHeadMenu(i, e.currentTarget); }, html: ICONS.dots }));
     return head;
+  }
+
+  // The header's ⋮ menu, as WhatsApp's: the task's info, its starred messages (shown on their own; again for all),
+  // pin or unpin the chat, open the task in Crew.
+  function openHeadMenu(i, btn) {
+    if (msgMenu?.bubble === btn) { closeMsgMenu(); return; }
+    closeMsgMenu();
+    const stars = (S.marks.starred[i.key] || []).length;
+    const done = fn => () => { closeMsgMenu(); fn(); };
+    const items = [
+      { icon: ICONS.info, label: "Task info", onclick: done(() => openInfo(i)) },
+      S.starOnly
+        ? { icon: ICONS.star, label: "Show all messages", onclick: done(() => { S.starOnly = false; renderThread(true); }) }
+        : { icon: ICONS.star, label: stars ? `Starred messages (${stars})` : "Starred messages", onclick: done(() => {
+            if (!stars) { toast("No starred messages in this chat yet. Star one from its menu.", 2800); return; }
+            S.starOnly = true; renderThread(true);
+          }) },
+      { icon: ICONS.pin, label: isPinned(i.key) ? "Unpin chat" : "Pin chat", onclick: done(() => togglePinChat(i)) },
+      { icon: ICONS.open, label: "Open in Crew", onclick: done(() => crew.openIssue(i.key)) },
+    ];
+    const menu = popoverMenu("Chat menu", items, () => closeMsgMenu());
+    menu.classList.add("mmenu");
+    document.body.append(menu);
+    const r = btn.getBoundingClientRect();
+    menu.style.left = Math.round(Math.max(8, r.right - menu.offsetWidth)) + "px";
+    menu.style.top = Math.round(r.bottom + 4) + "px";
+    menu.style.transformOrigin = "top right";
+    btn.classList.add("menuopen");
+    msgMenu = { nodes: [menu], bubble: btn };
+    focusMenu(menu);
   }
 
   // ---------- voice notes ----------
@@ -1538,6 +1590,9 @@
     trash: sv('<path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>'),
     plus: sv('<path d="M12 5v14M5 12h14"/>'),
     x: sv('<path d="M18 6 6 18M6 6l12 12"/>'),
+    dots: sv('<circle cx="12" cy="5" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="12" cy="19" r="1.9"/>', true),
+    download: sv('<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/>'),
+    folder: sv('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
     code: sv('<path d="M8 3.5c-2 0-3 1-3 3v2.5c0 1.5-.8 2.5-2 3 1.2.5 2 1.5 2 3v2.5c0 2 1 3 3 3"/><path d="M16 3.5c2 0 3 1 3 3v2.5c0 1.5.8 2.5 2 3-1.2.5-2 1.5-2 3v2.5c0 2-1 3-3 3"/>'),
     grip: sv('<circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/>', true),
     check: sv('<path d="M20 6 9 17l-5-5"/>'),
@@ -1592,7 +1647,7 @@
   function topStrip() {
     const key = S.issue?.key, pins = (S.marks.pinned[key] || []).map(id => S.comments.find(c => c.id === id)).filter(Boolean);
     const stars = (S.marks.starred[key] || []).length;
-    if (!pins.length && !stars) return null;
+    if (!pins.length && !(stars && S.starOnly)) return null;
     const strip = el("div", { class: "tstrip" });
     if (pins.length) {
       const p = pins[pinAt % pins.length];
@@ -1601,8 +1656,8 @@
         el("span", { class: "ptext" }, el("strong", {}, p.author.split(" ")[0] + ": "), msgText(p) || "Attachment"),
         pins.length > 1 ? el("span", { class: "pn" }, `${pinAt % pins.length + 1} of ${pins.length}`) : null));
     }
-    if (stars) strip.append(el("button", { class: "starf" + (S.starOnly ? " sel" : ""), "aria-pressed": String(S.starOnly), onclick: () => { S.starOnly = !S.starOnly; renderThread(true); } },
-      el("span", { class: "pico", html: ICONS.star }), `Starred ${stars}`));
+    if (stars && S.starOnly) strip.append(el("button", { class: "starf sel", "aria-label": "Show all messages", title: "Show all messages", onclick: () => { S.starOnly = false; renderThread(true); } },
+      el("span", { class: "pico", html: ICONS.star }), `Starred ${stars}`, el("span", { class: "pico", html: ICONS.x })));
     return strip;
   }
 
@@ -1689,7 +1744,7 @@
     const done = fn => () => { closeMsgMenu(); fn(); };
     const nodes = [];
     // Reaction bar, above the bubble.
-    const bar = el("div", { class: "rbar", role: "toolbar", "aria-label": "React" },
+    const bar = el("div", { class: "rbar", role: "toolbar", "aria-label": "React", tabindex: "-1" },
       ...QUICK.map(e => el("button", { class: "remo" + (S.marks.reactions[c.id] === e ? " sel" : ""), "aria-label": "React " + e, onclick: done(() => react(c, e)) }, e)),
       el("button", { class: "rplus", "aria-label": "More emoji", onclick: () => showPicker(), html: ICONS.plus }));
     nodes.push(bar);
@@ -1749,7 +1804,7 @@
     place(bar);
     bubble.classList.add("menuopen");
     msgMenu = { nodes, bubble };
-    (menu ? buttons[0] : bar.querySelector("button")).focus();
+    if (lastInput === "key") (menu ? buttons[0] : bar.querySelector("button")).focus(); else (menu || bar).focus();
   }
   document.addEventListener("pointerdown", e => { if (msgMenu && !msgMenu.nodes.some(n => n.contains(e.target))) closeMsgMenu(); }, true);
   document.addEventListener("keydown", e => { if (msgMenu && e.key === "Escape") { e.preventDefault(); const b = msgMenu.bubble; closeMsgMenu(); b.querySelector(".mchev")?.focus(); } });
@@ -2025,7 +2080,8 @@
     const colour = (FILE_TYPES.find(([re]) => re.test(ext)) || [null, "#64748B"])[1];
     const label = ext ? ext.toUpperCase().slice(0, 4) : "FILE";
     const sub = el("span", { class: "fsub" }, label);
-    const card = el("a", { class: "file fcard", href: "#", title: name, "aria-label": "Download " + name, "data-file": id, "data-name": name },
+    const card = el("a", { class: "file fcard", href: "#", title: name, "aria-label": "Download " + name, "data-file": id, "data-name": name,
+      oncontextmenu: e => openFileMenu(card, e) },
       el("span", { class: "fbadge", style: "--ft:" + colour, "aria-hidden": "true" }, label),
       el("span", { class: "fmeta2" }, el("span", { class: "fname" }, name), sub),
       el("span", { class: "fdl", "aria-hidden": "true" }, icon("\uE896")));
@@ -2036,7 +2092,7 @@
       card.dataset.size = size; sub.dataset.idle = label + " · " + fileSize(size);
       if (!DL.has(String(id))) sub.textContent = sub.dataset.idle;
     }).catch(() => {});
-    if (DL.has(String(id))) queueMicrotask(() => dlPaint(String(id)));   // a redraw mid-download keeps its ring
+    if (DL.has(String(id)) || HAVE.has(String(id))) queueMicrotask(() => dlPaint(String(id)));   // a redraw keeps its ring or its "open" look
     return card;
   }
 
@@ -2054,11 +2110,13 @@
       if (!f.classList.contains("fcard")) return;
       for (const st of ["wait", "run", "done"]) f.classList.toggle("dl-" + st, d?.state === st);
       const btn = f.querySelector(".fdl"), sub = f.querySelector(".fsub"), glyph = btn.querySelector(".i");
+      const have = HAVE.has(id);
+      f.classList.toggle("have", !d && have);
       if (!d) {
         btn.querySelector(".ring")?.remove();
-        glyph.textContent = "\uE896";
+        glyph.textContent = have ? "\uE8A7" : "\uE896";
         sub.textContent = sub.dataset.idle || sub.textContent;
-        f.setAttribute("aria-label", "Download " + f.dataset.name);
+        f.setAttribute("aria-label", (have ? "Open " : "Download ") + f.dataset.name);
         return;
       }
       let ring = btn.querySelector(".ring");
@@ -2072,18 +2130,43 @@
       ring.querySelector(".bar").style.strokeDashoffset = RING * (1 - part);
       glyph.textContent = d.state === "done" ? "\uE73E" : "\uE896";
       const pct = Math.round(part * 100);
-      sub.textContent = d.state === "done" ? "Downloaded · opening"
+      sub.textContent = d.state === "done" ? "Saved · opening"
         : d.state === "wait" ? "Starting download…"
         : total ? fileSize(d.received) + " of " + fileSize(total) + " · " + pct + "%" : fileSize(d.received);
       f.setAttribute("aria-label", d.state === "done" ? "Downloaded " + f.dataset.name : "Downloading " + f.dataset.name + (total ? ", " + pct + "%" : ""));
     });
   }
+  // Attachments are kept in Jira Chat's own storage (crew.files), as WhatsApp keeps media: downloaded once, then a
+  // click opens the saved copy at once. HAVE: attachment id → its name in storage ("attachments/10001/report.pdf").
+  const FILES = typeof crew.files?.download === "function";
+  const HAVE = new Map();
+  const storeName = (id, name) => {
+    let n = String(name || "file").replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/[. ]+$/, "") || "file";
+    if (/\.part$/i.test(n)) n += "_";
+    return `attachments/${String(id).replace(/[^\w-]/g, "_")}/${n}`;
+  };
+  function loadHave() {
+    if (!FILES) return;
+    crew.files.list("attachments").then(list => {
+      HAVE.clear();
+      for (const f of list || []) { const m = /^attachments\/([^/]+)\//.exec(f.name); if (m) HAVE.set(m[1], f.name); }
+      for (const id of HAVE.keys()) dlPaint(id);
+    }).catch(() => {});
+  }
+  function openSaved(f, saved) {
+    const id = String(f.dataset.file);
+    crew.files.open(saved).catch(err => {
+      if (/no file/i.test(err?.message || "")) { HAVE.delete(id); dlPaint(id); download(f); return; }   // deleted meanwhile: fetch it again
+      toast("Couldn't open " + (f.dataset.name || "the file") + (err?.message ? ": " + err.message : ""), 3500);
+    });
+  }
   function download(f) {
     const id = String(f.dataset.file), name = f.dataset.name || "";
     if (DL.has(id) && DL.get(id).state !== "done") return;   // already on its way
+    if (FILES && HAVE.has(id)) { openSaved(f, HAVE.get(id)); return; }
     DL.set(id, { state: "wait", received: 0, total: +f.dataset.size || 0 });
     dlPaint(id);
-    crew.download(id, name).then(() => {
+    (FILES ? crew.files.download(id, storeName(id, name)).then(saved => { HAVE.set(id, saved.name); openSaved(f, saved.name); }) : crew.download(id, name)).then(() => {
       DL.set(id, { ...DL.get(id), state: "done" });
       dlPaint(id);
       setTimeout(() => { if (DL.get(id)?.state === "done") { DL.delete(id); dlPaint(id); } }, 2600);
@@ -2092,6 +2175,26 @@
       dlPaint(id);
       toast("Couldn't download " + name + (err?.message ? ": " + err.message : ""), 3500);
     });
+  }
+  // Right-click a file card: open it, or (once it's saved) save a copy in Downloads, show it in File Explorer, or remove it.
+  function openFileMenu(card, e) {
+    e.preventDefault(); e.stopPropagation();
+    closeMsgMenu();
+    const id = String(card.dataset.file), saved = HAVE.get(id), done = fn => () => { closeMsgMenu(); fn(); };
+    const items = !FILES || !saved ? [{ icon: ICONS.download, label: "Download", onclick: done(() => download(card)) }] : [
+      { icon: ICONS.open, label: "Open", onclick: done(() => download(card)) },
+      { icon: ICONS.download, label: "Save a copy to Downloads", onclick: done(() => crew.files.export(saved).catch(err => toast("Couldn't save a copy: " + (err?.message || "unknown error"), 3500))) },
+      { icon: ICONS.folder, label: "Show in folder", onclick: done(() => crew.files.reveal(saved).catch(err => toast("Couldn't show it: " + (err?.message || "unknown error"), 3500))) },
+      { icon: ICONS.trash, label: "Remove download", color: "var(--critical)", onclick: done(() => crew.files.remove(saved).then(() => { HAVE.delete(id); dlPaint(id); toast("Removed " + (card.dataset.name || "the file") + " from Jira Chat", 2400); },
+          err => toast("Couldn't remove it: " + (err?.message || "unknown error"), 3500))) },
+    ];
+    const menu = popoverMenu("File options", items, () => closeMsgMenu());
+    menu.classList.add("mmenu");
+    document.body.append(menu);
+    menu.style.left = Math.round(Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, e.clientX))) + "px";
+    menu.style.top = Math.round(Math.max(8, Math.min(innerHeight - menu.offsetHeight - 8, e.clientY))) + "px";
+    msgMenu = { nodes: [menu], bubble: card };
+    focusMenu(menu);
   }
   function onDownloadProgress(p) {
     const id = p && String(p.id), d = id && DL.get(id);
@@ -2127,7 +2230,7 @@
     const file = e.target.closest("[data-file]");
     if (file) {
       e.preventDefault();
-      if (typeof crew.download === "function") { download(file); return; }   // older Crew: the whole file at once
+      if (FILES || typeof crew.download === "function") { download(file); return; }   // older Crew: the whole file at once
       attachment(file.dataset.file).then(u => { const a = el("a", { href: u, download: file.dataset.name }); document.body.append(a); a.click(); a.remove(); });
       return;
     }
@@ -2603,13 +2706,19 @@
   ];
   // One popover menu for the attach menu and the message menu: items of icon + label, arrow keys and Enter, Tab
   // leaves. The caller places it (setting the corner it grows from) and closes it.
+  // How the last menu was opened: from the keyboard its first item takes focus (and shows it); by mouse the menu
+  // itself does, so no item is highlighted until the pointer is on one, as in WhatsApp.
+  let lastInput = "pointer";
+  document.addEventListener("pointerdown", () => { lastInput = "pointer"; }, true);
+  document.addEventListener("keydown", () => { lastInput = "key"; }, true);
+  const focusMenu = menu => (lastInput === "key" ? menu.buttons[0] : menu).focus();
   function popoverMenu(label, items, onTab) {
     const buttons = items.map(it => el("button", { class: "pitem" + (it.sep ? " sep" : ""), role: "menuitem", onclick: it.onclick },
       el("span", { class: "picon" + (it.color ? " coloured" : ""), style: it.color ? "color:" + it.color : "", html: it.icon }), it.label));
-    const menu = el("div", { class: "pmenu", role: "menu", "aria-label": label }, ...buttons);
+    const menu = el("div", { class: "pmenu", role: "menu", "aria-label": label, tabindex: "-1" }, ...buttons);
     menu.addEventListener("keydown", e => {
       const at = buttons.indexOf(document.activeElement);
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); buttons[(at + (e.key === "ArrowDown" ? 1 : buttons.length - 1)) % buttons.length].focus(); }
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); buttons[at < 0 ? (e.key === "ArrowDown" ? 0 : buttons.length - 1) : (at + (e.key === "ArrowDown" ? 1 : buttons.length - 1)) % buttons.length].focus(); }
       if (e.key === "Tab") onTab?.();
     });
     menu.buttons = buttons;
@@ -2648,7 +2757,7 @@
     document.body.append(menu);
     btn.classList.add("open"); btn.setAttribute("aria-expanded", "true");
     attachMenu = { menu, btn };
-    menu.buttons[0].focus();
+    focusMenu(menu);
   }
   document.addEventListener("pointerdown", e => { if (attachMenu && !attachMenu.menu.contains(e.target) && !attachMenu.btn.contains(e.target)) closeAttach(); }, true);
   document.addEventListener("keydown", e => { if (attachMenu && e.key === "Escape") { e.preventDefault(); closeAttach(true); } });
@@ -2940,6 +3049,7 @@
     }
     crew.on("themeChanged", t => setDark(t?.dark));
     crew.on("downloadProgress", onDownloadProgress);
+    loadHave();
     crew.on("comment", p => { if (p && S.issue && p.key === S.issue.key) { lastActive = Date.now(); loadComments(true); } });
     // Coming back to the tab: let the switch draw first, then check the open chat at once and pick up custom status
     // filters changed in Settings meanwhile.
