@@ -17,6 +17,10 @@ public static class Toasts
     private const string SettingsAction = "settings";
     private const string GeneralAction = "general"; // Settings, at General (where Update is)
     private const string UpdateAction = "update";
+    private const string PrArg = "pr"; // a failed merge: the pull request to open (repo#number)
+
+    /// <summary>Pull requests whose merge failed, by their toast's argument, so a click opens the right one.</summary>
+    private static readonly Dictionary<string, Crew.Core.Git.PrDetails> FailedMerges = new(StringComparer.OrdinalIgnoreCase);
 
     public static void Register()
     {
@@ -106,6 +110,14 @@ public static class Toasts
             .AddButton(update));
     }
 
+    /// <summary>A merge GitHub refused: a click opens the pull request's diff (or the Pull Requests page after a restart).</summary>
+    public static void ShowMergeFailed(string title, string body, Crew.Core.Git.PrDetails pr)
+    {
+        var key = $"{pr.Repo}#{pr.Pr.Number}";
+        lock (FailedMerges) FailedMerges[key] = pr;
+        Send(new AppNotificationBuilder().AddArgument(PrArg, key).AddText(title).AddText(body));
+    }
+
     /// <summary>A passing note (a teammate clocked in): not kept for the Inbox; a click opens Crew.</summary>
     public static void ShowQuiet(string title, string body) =>
         Send(new AppNotificationBuilder().AddArgument(ActionArg, MainAction).AddText(title).AddText(body));
@@ -130,6 +142,13 @@ public static class Toasts
         if (args.TryGetValue(WidgetArg, out var widget) && widget.Length > 0)
         {
             App.RunOnUi(() => App.ShowWidget(widget));
+            return;
+        }
+        if (args.TryGetValue(PrArg, out var prKey) && prKey.Length > 0)
+        {
+            Crew.Core.Git.PrDetails? failed;
+            lock (FailedMerges) failed = FailedMerges.GetValueOrDefault(prKey);
+            App.RunOnUi(() => { if (failed is not null) App.OpenPrDiff(failed); else App.OpenPullRequests(); });
             return;
         }
         // Issue toasts open the issue in a Crew tab, not Jira in the browser.

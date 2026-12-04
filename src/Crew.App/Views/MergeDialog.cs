@@ -30,6 +30,7 @@ public static class MergeDialog
         var p = Theme.Current;
         var n = pr.Pr.Number;
         var repoName = System.IO.Path.GetFileName(pr.Repo.TrimEnd('\\', '/'));
+        if (IsMerging(pr)) { Toast(anchor, $"#{n} is merging: a notification will say when it's done"); return; }
 
         var message = new TextBox
         {
@@ -73,42 +74,17 @@ public static class MergeDialog
             },
         };
         cancel.Click += (_, _) => flyout.Hide();
-        var busy = false;
-        flyout.Closing += (_, e) => { if (busy) e.Cancel = true; }; // stays while gh merges
 
+        // The dialog closes at once and GitHub merges in the background; a Windows notification says how it went
+        // (a failed one opens the pull request when clicked).
         async Task Merge(string method, Button clicked)
         {
-            busy = true;
-            foreach (var b in methods.Children.OfType<Button>().Append(cancel)) b.IsEnabled = false;
-            message.IsEnabled = delete.IsEnabled = false;
             var subject = message.Text;
             var deleteBranch = delete.IsChecked == true;
-            try
-            {
-                await Task.Run(() => Prs.MergeAsync(pr.Repo, n, method, deleteBranch, subject, CancellationToken.None));
-            }
-            catch (Exception ex)
-            {
-                Log.Write($"merge {repoName}#{n}: {ex.Message}");
-                busy = false;
-                foreach (var b in methods.Children.OfType<Button>().Append(cancel)) b.IsEnabled = true;
-                message.IsEnabled = delete.IsEnabled = true;
-                Toast(anchor, $"Couldn't merge #{n}: {FirstLine(ex.Message)}", error: true);
-                clicked.Focus(FocusState.Programmatic);
-                return;
-            }
             Remember(s => s.MergeMethod = method);
-            busy = false;
             flyout.Hide();
-            Toast(anchor, method switch
-            {
-                "squash" => $"#{n} squashed and merged into {pr.Pr.Base}",
-                "rebase" => $"#{n} rebased and merged into {pr.Pr.Base}",
-                _ => $"#{n} merged into {pr.Pr.Base}",
-            });
-            try { await Task.Run(() => AppHost.Instance.Git.FetchNowAsync(pr.Repo, CancellationToken.None)); }
-            catch (Exception ex) { Log.Write($"merge {repoName}#{n}: fetch after merge: {ex.Message}"); }
-            merged(pr);
+            Toast(anchor, $"Merging #{n} in the background: a notification will say when it's done");
+            if (await MergeInBackgroundAsync(pr, method, deleteBranch, subject)) merged(pr);
         }
 
         flyout.Opened += async (_, _) =>
@@ -239,6 +215,48 @@ public static class MergeDialog
         if (!Allowed.TryGetValue(repo, out var t) || t.IsFaulted)
             Allowed[repo] = t = Task.Run(() => Prs.AllowedAsync(repo, CancellationToken.None));
         return t;
+    }
+
+    private static readonly HashSet<string> Merging = new(StringComparer.OrdinalIgnoreCase);
+
+    private static string MergeKey(PrDetails pr) => $"{pr.Repo}#{pr.Pr.Number}";
+
+    /// <summary>A merge of this pull request is running in the background.</summary>
+    public static bool IsMerging(PrDetails pr)
+    {
+        lock (Merging) return Merging.Contains(MergeKey(pr));
+    }
+
+    /// <summary>Merges with gh off the UI thread, then notifies. True when GitHub merged it. Never throws.</summary>
+    private static async Task<bool> MergeInBackgroundAsync(PrDetails pr, string method, bool deleteBranch, string subject)
+    {
+        var n = pr.Pr.Number;
+        var repoName = System.IO.Path.GetFileName(pr.Repo.TrimEnd('/', System.IO.Path.DirectorySeparatorChar));
+        var key = MergeKey(pr);
+        lock (Merging) if (!Merging.Add(key)) return false;
+        try
+        {
+            await Task.Run(() => Prs.MergeAsync(pr.Repo, n, method, deleteBranch, subject, CancellationToken.None));
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"merge {repoName}#{n}: {ex.Message}");
+            Toasts.ShowMergeFailed($"Couldn't merge #{n}", $"{repoName}: {FirstLine(ex.Message)}", pr);
+            return false;
+        }
+        finally { lock (Merging) Merging.Remove(key); }
+        Toasts.ShowText(method switch
+        {
+            "squash" => $"#{n} squashed and merged into {pr.Pr.Base}",
+            "rebase" => $"#{n} rebased and merged into {pr.Pr.Base}",
+            _ => $"#{n} merged into {pr.Pr.Base}",
+        }, $"{repoName} · {pr.Pr.Title}");
+        _ = Task.Run(async () =>
+        {
+            try { await AppHost.Instance.Git.FetchNowAsync(pr.Repo, CancellationToken.None); }
+            catch (Exception ex) { Log.Write($"merge {repoName}#{n}: fetch after merge: {ex.Message}"); }
+        });
+        return true;
     }
 
     private static string FirstLine(string s) => s.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? s;
