@@ -67,7 +67,12 @@ public sealed class WidgetHost
     public Task<CoreWebView2Environment> EnvironmentAsync() =>
         _env ??= CoreWebView2Environment.CreateWithOptionsAsync("", Path.Combine(Paths.LocalState, "WidgetsWebView"), new CoreWebView2EnvironmentOptions()).AsTask();
 
-    public void Register(WidgetView v) { if (!_views.Contains(v)) _views.Add(v); }
+    public void Register(WidgetView v)
+    {
+        if (_views.Contains(v)) return;
+        _views.Add(v);
+        _ = RefreshHoursAsync(); // hours are read only while a widget is open (at most every 15 minutes)
+    }
 
     public void Unregister(WidgetView v)
     {
@@ -185,6 +190,9 @@ public sealed class WidgetHost
     {
         var s = AppHost.Instance.Settings;
         if (!TeamsClock.Configured || s.MyAccountId is null || DateTimeOffset.Now - _hoursAt < TimeSpan.FromMinutes(15)) return;
+        // Only for widgets that are open, and not while nobody is at the PC: it read Teams every poll, all night.
+        // Coming back, the next poll (or the next widget opened) reads them again.
+        if (_views.Count == 0 || UserIdle.Away()) return;
         _hoursAt = DateTimeOffset.Now;
         try
         {
