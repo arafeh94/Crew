@@ -23,16 +23,22 @@ public static class BackgroundReviews
     public static ReviewProgress? Read(string key) => Live(Store.Read(key));
 
     private static ReviewProgress? Live(ReviewProgress? p) =>
-        p is { Running: true } && !Alive(p.Pid) ? p with { State = ReviewState.Failed, Error = "the review stopped before it finished" } : p;
+        p is { Running: true } && !Alive(p.Pid, p.Started) ? p with { State = ReviewState.Failed, Error = "the review stopped before it finished" } : p;
 
-    private static bool Alive(int pid)
+    /// <summary>
+    /// The reviewer with this PID is still running. After a restart Windows can give its PID to another process (even
+    /// this Crew), so it must be a Crew other than this one, started no later than the review it wrote (<paramref name="started"/>).
+    /// </summary>
+    private static bool Alive(int pid, DateTimeOffset? started = null)
     {
+        if (pid == Environment.ProcessId) return false;
         try
         {
             using var p = Process.GetProcessById(pid);
-            return !p.HasExited && p.ProcessName.StartsWith("Crew", StringComparison.OrdinalIgnoreCase);
+            if (p.HasExited || !p.ProcessName.StartsWith("Crew", StringComparison.OrdinalIgnoreCase)) return false;
+            return started is not { } s || new DateTimeOffset(p.StartTime) <= s + TimeSpan.FromSeconds(5);
         }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { return false; }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return false; }
     }
 
     /// <summary>Starts the reviewer for the job (or follows the one already running for its key). Returns an error, or null.</summary>

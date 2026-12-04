@@ -86,7 +86,7 @@ public sealed partial class GitBranches(IGitRunner git)
                      .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             var bar = line.LastIndexOf('|');
-            if (bar < 0 || !line.StartsWith(remote + "/") || !DateTimeOffset.TryParse(line[(bar + 1)..], out var at)) continue;
+            if (bar < 0 || !line.StartsWith(remote + "/") || !DateTimeOffset.TryParse(line[(bar + 1)..], CultureInfo.InvariantCulture, DateTimeStyles.None, out var at)) continue;
             branches.Add((line[(remote.Length + 1)..bar], at));
         }
         return PickBases(branches, defaultBranch, now ?? DateTimeOffset.Now);
@@ -148,7 +148,8 @@ public sealed partial class GitBranches(IGitRunner git)
         {
             await git.RunAsync(repo, ["push", "--set-upstream", remote, $"{name}:{name}"], ct);
         }
-        catch (Exception) when (!ct.IsCancellationRequested)
+        // A push that timed out may still have reached the remote: keep the local branch then (it can be pushed again).
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is not TimeoutException)
         {
             try { await git.RunAsync(repo, ["branch", "-D", name], CancellationToken.None); } catch (Exception) { }
             throw;

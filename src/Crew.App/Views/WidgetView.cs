@@ -49,6 +49,7 @@ public sealed class WidgetView : Grid
     // until then Crew answers their requests itself (FolderServe); otherwise the first play after a pick fails.
     private readonly HashSet<string> _liveFolders = [];
     private bool _navigated;
+    private bool _shutdown; // ShutdownAsync ran: a load still under way must not register or navigate
 
     /// <summary>Serves every folder the widget was given (at load and after a pick).</summary>
     public void MapFolders()
@@ -150,8 +151,17 @@ public sealed class WidgetView : Grid
 
     public async Task LoadAsync()
     {
+        // Shut down while loading (its tab closed): close the browser and never register or navigate.
+        bool Gone()
+        {
+            if (!_shutdown) return false;
+            _web.Close();
+            return true;
+        }
         var env = await WidgetHost.Instance.EnvironmentAsync();
+        if (Gone()) return;
         await _web.EnsureCoreWebView2Async(env);
+        if (Gone()) return;
         var core = _web.CoreWebView2;
         core.Settings.IsStatusBarEnabled = false;
         core.Settings.AreDevToolsEnabled = true;
@@ -161,7 +171,9 @@ public sealed class WidgetView : Grid
         core.SetVirtualHostNameToFolderMapping(FilesHost, files, CoreWebView2HostResourceAccessKind.Allow);
         MapFolders();
         await core.AddScriptToExecuteOnDocumentCreatedAsync(Bridge.Script);
+        if (Gone()) return;
         await SetThemeScriptAsync();
+        if (Gone()) return;
         // Downloads (a file card in Jira Chat, an export): Crew's own, never WebView2's Downloads popup, which is a
         // separate window drawn over Crew with a black frame. The file goes to Downloads as usual, then opens in its
         // app, with a toast; a failed one says why.
@@ -301,6 +313,7 @@ public sealed class WidgetView : Grid
     /// <summary>Stops the widget for good: unhooks it from Crew's events and clears its storage (uninstall).</summary>
     public async Task ShutdownAsync(bool clearData)
     {
+        _shutdown = true; // a load still under way stops at its next step
         WidgetHost.Instance.Unregister(this);
         if (_web.CoreWebView2 is not { } core) return;
         if (clearData)

@@ -83,6 +83,7 @@ public static class StatusFilterWriter
             else return false;
             using (doc)
             {
+                if (root.ValueKind != JsonValueKind.Object) return false;
                 if (!root.TryGetProperty("filters", out var list) || list.ValueKind != JsonValueKind.Array) return false;
                 filters = list.EnumerateArray()
                     .Where(f => f.ValueKind == JsonValueKind.Object)

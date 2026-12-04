@@ -269,7 +269,7 @@ public sealed class TeamsClock
             ct => TokenAsync(Tenant, ClientId, account ?? S.TeamsAccount, false, ct, MemberScopes));
 
     /// <summary>Each team's members (names and roster), read once an hour.</summary>
-    private readonly Dictionary<string, (IReadOnlyList<Member> List, DateTime At)> _members = [];
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (IReadOnlyList<Member> List, DateTime At)> _members = new(); // timer, clicks and reports all read it
     private bool _membersWarned;
 
     /// <summary>The user's teams (for finding an open card outside the picked team), read once per session.</summary>
@@ -296,7 +296,7 @@ public sealed class TeamsClock
 
     /// <summary>Today's time worked: every session of the day, breaks left out, counting up while clocked in.</summary>
     public TimeSpan TodayWorked(DateTimeOffset now) => _day.At(Card, now);
-    private readonly DayTotal _day = new();
+    private readonly DayTotal _day = new(TimeZoneInfo.Local);
     private bool _dayWarned;
     /// <summary>The team <see cref="Team"/> is for: the one the user is clocked in on, else the picked one.</summary>
     public string TeamTitle => TeamName(Card is { } c ? TeamOf(c) : S.TeamsTeamId);
@@ -304,11 +304,13 @@ public sealed class TeamsClock
     public async Task RefreshAsync()
     {
         if (!Configured || Busy || Pending) return;
+        var writes = Volatile.Read(ref _writes);
         try
         {
             var client = Client();
             var found = await FindOpenAsync(client);
-            if (Pending) return; // a click happened meanwhile: its write decides
+            // A click happened meanwhile (still writing, or already done): its write decides, this read may be older.
+            if (Pending || Volatile.Read(ref _writes) != writes) return;
             Card = _server = found;
             Known = true;
             Error = null;
@@ -390,7 +392,8 @@ public sealed class TeamsClock
             _userId ??= await client.MeAsync(CancellationToken.None);
             var now = DateTimeOffset.Now;
             var teams = new[] { S.TeamsTeamId, Card is { } c ? TeamOf(c) : "" };
-            var worked = await client.MyDayAsync(teams, _userId, now - now.TimeOfDay, now, CancellationToken.None);
+            // Local midnight with its own offset (now - now.TimeOfDay kept today's offset, an hour off on a DST change day).
+            var worked = await client.MyDayAsync(teams, _userId, new DateTimeOffset(DateTime.Today), now, CancellationToken.None);
             if (worked is { } w && !Pending) _day.Set(w, now);
             _dayWarned = false;
         }
@@ -409,8 +412,11 @@ public sealed class TeamsClock
     {
         if (!Configured) return null;
         var client = Client();
-        var from = new DateTimeOffset(new DateTime(year, month, 1));
-        var work = await client.WorkAsync(S.TeamsTeamId, from, from.AddMonths(1), DateTimeOffset.Now, ct);
+        // Both ends are local midnights with their own offsets (the month can cross a DST change).
+        var first = new DateTime(year, month, 1);
+        var from = new DateTimeOffset(first);
+        var to = new DateTimeOffset(first.AddMonths(1));
+        var work = await client.WorkAsync(S.TeamsTeamId, from, to, DateTimeOffset.Now, ct);
         var members = await MembersAsync(client, S.TeamsTeamId);
         var result = new Dictionary<string, WorkTime>();
         foreach (var (id, name) in people)
@@ -433,6 +439,7 @@ public sealed class TeamsClock
     private TimeCard? _server;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private int _pending;
+    private int _writes; // every write ever started: a refresh that saw it change throws its read away
 
     /// <summary>True while a clock write waits for Teams (the chip already shows the result).</summary>
     public bool Pending => _pending > 0;
@@ -514,6 +521,7 @@ public sealed class TeamsClock
     /// </summary>
     private async Task Write(Func<ShiftsClient, Task> action)
     {
+        Interlocked.Increment(ref _writes);
         Interlocked.Increment(ref _pending);
         Error = null;
         Changed?.Invoke();

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -127,7 +128,7 @@ public class ShiftsClient(HttpClient http, Func<CancellationToken, Task<string>>
                 if (OpenStates.Contains(Str(card["state"]))) Add(card);
         try
         {
-            var since = dayStart.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ");
+            var since = dayStart.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
             await foreach (var card in CardsAsync(teamId, $"state eq 'clockedOut' and clockInEvent/dateTime ge {since}", ct))
                 if (Str(card["state"]) == "clockedOut" && Entry(card, "") is { } e && e.Since >= dayStart) Add(card);
         }
@@ -145,7 +146,7 @@ public class ShiftsClient(HttpClient http, Func<CancellationToken, Task<string>>
         // Cards usually carry only ids: an empty name is filled from the directory afterwards.
         var name = Str(card["createdBy"]?["user"]?["displayName"]) ?? "";
         if (Str(card["state"]) == "clockedOut")
-            return DateTimeOffset.TryParse(Str(card["clockOutEvent"]?["dateTime"]), out var outAt)
+            return DateTimeOffset.TryParse(Str(card["clockOutEvent"]?["dateTime"]), CultureInfo.InvariantCulture, DateTimeStyles.None, out var outAt)
                 ? new TeamClock(user, name, ClockState.Out, outAt) : null;
         if (Parse(card) is not { } open) return null;
         return open.OnBreak
@@ -160,8 +161,8 @@ public class ShiftsClient(HttpClient http, Func<CancellationToken, Task<string>>
     public async Task<IReadOnlyList<WorkTime>> WorkAsync(string teamId, DateTimeOffset from, DateTimeOffset to, DateTimeOffset now, CancellationToken ct)
     {
         var cards = new List<JsonNode>();
-        var since = from.AddDays(-1).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ");
-        var until = to.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ");
+        var since = from.AddDays(-1).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+        var until = to.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
         try
         {
             await foreach (var card in CardsAsync(teamId, $"clockInEvent/dateTime ge {since} and clockInEvent/dateTime lt {until}", ct, 100))
@@ -184,7 +185,7 @@ public class ShiftsClient(HttpClient http, Func<CancellationToken, Task<string>>
     {
         var cards = new List<JsonNode>();
         var read = false;
-        var since = dayStart.AddDays(-1).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ");
+        var since = dayStart.AddDays(-1).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
         foreach (var team in teamIds.Where(t => t.Length > 0).Distinct())
         {
             try
@@ -246,10 +247,10 @@ public class ShiftsClient(HttpClient http, Func<CancellationToken, Task<string>>
     public static TimeCard? Parse(JsonNode? card, string teamId = "")
     {
         var id = card?["id"]?.GetValue<string>();
-        if (id is null || !DateTimeOffset.TryParse(card?["clockInEvent"]?["dateTime"]?.GetValue<string>(), out var since)) return null;
+        if (id is null || !DateTimeOffset.TryParse(card?["clockInEvent"]?["dateTime"]?.GetValue<string>(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var since)) return null;
         DateTimeOffset? breakSince = null;
         foreach (var b in card?["breaks"]?.AsArray() ?? [])
-            if (b?["end"] is null && DateTimeOffset.TryParse(b?["start"]?["dateTime"]?.GetValue<string>(), out var start)) breakSince = start;
+            if (b?["end"] is null && DateTimeOffset.TryParse(b?["start"]?["dateTime"]?.GetValue<string>(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var start)) breakSince = start;
         var onBreak = card?["state"]?.GetValue<string>() == "onBreak" || breakSince is not null;
         return new TimeCard(id, since, onBreak, onBreak ? breakSince : null, teamId);
     }

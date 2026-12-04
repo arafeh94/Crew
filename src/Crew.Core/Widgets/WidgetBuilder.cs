@@ -19,22 +19,28 @@ public sealed class WidgetBuilder(WidgetStore store, IRelayTasks relay, Func<str
     public TimeSpan PollEvery { get; init; } = TimeSpan.FromMilliseconds(700);
 
     /// <param name="onStep">Gets each step the agent takes, as it happens (on a background thread); null to not watch.</param>
+    /// <param name="ct">Cancelled (the widget's tab closed): the agent's task is stopped in Relay, nothing more is
+    /// written to the widget's folder, and this throws <see cref="OperationCanceledException"/>.</param>
     public async Task<RoundResult> RunRoundAsync(string id, string request, CancellationToken ct, Action<AgentStep>? onStep = null)
     {
         await File.WriteAllTextAsync(Path.Combine(store.Dir(id), "WIDGET.md"), WidgetPrompt.Reference(), ct);
         var info = store.Get(id);
+        string? started = null; // the task this round set going, to stop it if the round is cancelled
         try
         {
             var taskId = info.TaskId;
             long? since = 0;   // where this round's events start in the task's log
-            if (taskId is null) taskId = await RunAsync(id, info.Round > 0 ? WidgetPrompt.Fresh(request) : WidgetPrompt.First(request), ct);
+            // Starting (or continuing) the task isn't cut short: its id is needed to stop it on a cancel.
+            if (taskId is null) taskId = await RunAsync(id, info.Round > 0 ? WidgetPrompt.Fresh(request) : WidgetPrompt.First(request), CancellationToken.None);
             else
             {
                 // A continued task's log holds the earlier rounds too: show only what this one does.
                 if (onStep is not null) since = await EndOfLogAsync(taskId, ct);
-                try { await relay.ContinueTaskAsync(taskId, WidgetPrompt.Edit(request), ct); }
-                catch (RelayTaskException) { taskId = await RunAsync(id, WidgetPrompt.Fresh(request), ct); since = 0; }
+                try { await relay.ContinueTaskAsync(taskId, WidgetPrompt.Edit(request), CancellationToken.None); }
+                catch (RelayTaskException) { taskId = await RunAsync(id, WidgetPrompt.Fresh(request), CancellationToken.None); since = 0; }
             }
+            started = taskId;
+            ct.ThrowIfCancellationRequested();
             store.Put(store.Get(id) with { TaskId = taskId });
 
             using var stopWatching = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -51,12 +57,18 @@ public sealed class WidgetBuilder(WidgetStore store, IRelayTasks relay, Func<str
                 await watching;
             }
 
+            ct.ThrowIfCancellationRequested();
             if (result.State != "done") return Fail(id, result.Error ?? "the agent stopped (" + result.State + ")");
             if (!File.Exists(Path.Combine(store.CurrentDir(id), "index.html"))) return Fail(id, NoIndex);
         }
-        catch (RelayTaskException ex)
+        catch (RelayTaskException ex) when (!ct.IsCancellationRequested)
         {
             return Fail(id, ex.Message);
+        }
+        catch (Exception) when (ct.IsCancellationRequested)
+        {
+            if (started is not null) await StopAsync(started);
+            throw new OperationCanceledException(ct);
         }
 
         var (name, icon, _) = Meta.Read(Path.Combine(store.CurrentDir(id), "meta.json"));
@@ -64,6 +76,17 @@ public sealed class WidgetBuilder(WidgetStore store, IRelayTasks relay, Func<str
         store.Put(now with { Name = name ?? now.Name, Icon = icon ?? now.Icon });
         store.Snapshot(id);
         return new RoundResult(true, null);
+    }
+
+    /// <summary>Asks Relay to stop the task. Best effort: the round is over either way.</summary>
+    private async Task StopAsync(string taskId)
+    {
+        try
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            await relay.CancelTaskAsync(taskId, limit.Token);
+        }
+        catch (Exception) { /* Relay gone or the task already ended */ }
     }
 
     /// <summary>The end of the task's log, or null if Relay can't say (then the round isn't watched).</summary>

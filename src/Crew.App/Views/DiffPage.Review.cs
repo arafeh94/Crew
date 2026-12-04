@@ -352,7 +352,7 @@ public sealed partial class DiffPage
     private void Redraw()
     {
         if (_current is not { } f || _repeater is null || !_rowCache.TryGetValue(f, out var read) || !read.IsCompletedSuccessfully) return;
-        _marks = ThreadsOn(f).GroupBy(c => c.Line).ToDictionary(g => g.Key, g => g.ToList());
+        _marks = Marks(ThreadsOn(f));
         _cards.Clear();
         _items = new System.Collections.ObjectModel.ObservableCollection<object>(Items(read.Result));
         _repeater.ItemsSource = _items;
@@ -409,8 +409,10 @@ public sealed partial class DiffPage
         _files.Clear();
         _fileRows.Clear();
         _badges.Clear();
+        _groups.Clear();
         _fileList.Children.Clear();
         foreach (var (range, files) in _diffs) RenderGroup(range, files);
+        ShowFileItems();
         if (_current is { } c && _files.FirstOrDefault(f => f.Range.RepoPath == c.Range.RepoPath && f.Path == c.Path) is { } same)
         {
             _current = same;
@@ -733,7 +735,15 @@ public sealed partial class DiffPage
             Content = new StackPanel { Spacing = 12, Children = { text, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { go, keep } } } },
         };
         keep.Click += (_, _) => flyout.Hide();
-        go.Click += async (_, _) => { flyout.Hide(); await MergeAsync(prs); };
+        var started = false; // a double click merges once
+        go.Click += async (_, _) =>
+        {
+            if (started) return;
+            started = true;
+            go.IsEnabled = false;
+            flyout.Hide();
+            await MergeAsync(prs);
+        };
         flyout.ShowAt(_merge);
     }
 

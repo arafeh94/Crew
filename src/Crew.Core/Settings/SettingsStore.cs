@@ -24,21 +24,47 @@ public class SettingsStore(string path)
             s.MigrateGitRepos();
             return s;
         }
-        catch (JsonException)
+        catch (Exception)
         {
-            var bad = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Path)!, "settings.bad.json");
-            File.Copy(Path, bad, overwrite: true);
-            File.Delete(Path);
+            // Any bad value (malformed JSON, a time that isn't HH:mm, a null where a list belongs, an unreadable
+            // file ...) must not stop Crew from starting: move the file aside and start from the defaults.
+            MoveAside();
             return new CrewSettings();
         }
     }
 
+    // Best effort: a locked file can't be copied or deleted, and that must not throw out of Load either.
+    private void MoveAside()
+    {
+        try
+        {
+            var bad = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(Path))!, "settings.bad.json");
+            File.Copy(Path, bad, overwrite: true);
+        }
+        catch (Exception) { }
+        try { File.Delete(Path); } catch (Exception) { }
+    }
+
+    // Saves are serialized, and each one writes its own temp file, so two saves at once can't collide.
+    private static readonly object SaveLock = new();
+
     public void Save(CrewSettings s)
     {
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(Path))!);
-        var tmp = Path + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(s, Json));
-        File.Move(tmp, Path, overwrite: true);
+        var json = JsonSerializer.Serialize(s, Json);
+        lock (SaveLock)
+        {
+            var tmp = $"{Path}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                File.WriteAllText(tmp, json);
+                File.Move(tmp, Path, overwrite: true);
+            }
+            finally
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch (Exception) { }
+            }
+        }
     }
 
     private sealed class HhMmTimeOnlyConverter : JsonConverter<TimeOnly>

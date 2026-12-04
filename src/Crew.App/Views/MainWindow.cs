@@ -158,6 +158,7 @@ public sealed partial class MainWindow : Window
         _tabs.TabCloseRequested += async (_, e) =>
         {
             if (_pinnedTabs.Contains(e.Tab)) return; // a pinned tab stays (unpin it first), as in browsers
+            if (ReferenceEquals(e.Tab, _inboxTab) || ReferenceEquals(e.Tab, _settingsTab)) return; // hidden tabs never close here
             if (await CloseWidgetTabAsync(e.Tab)) _tabs.TabItems.Remove(e.Tab);
         };
         _tabs.AddTabButtonClick += (_, _) => NewWidget();
@@ -558,10 +559,15 @@ public sealed partial class MainWindow : Window
             // One page for the window's life: reopening the tab reuses it (redrawn only if something changed).
             var fresh = _inbox is null;
             _inbox ??= new InboxPage();
-            if (!fresh) _inbox.Reopened();
+            if (!fresh)
+            {
+                if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(_inbox.Root) is Panel old) old.Children.Remove(_inbox.Root);
+                _inbox.Reopened();
+            }
             _inboxTab = new TabViewItem
             {
                 Header = TabTitle("Inbox"),
+                IsClosable = false, // hidden: Ctrl+F4 mustn't close it (the bell is how it shows)
                 IconSource = new FontIconSource { Glyph = "" },
                 Content = Page(_inbox.Root),
                 Visibility = Visibility.Collapsed, // no tab: the bell shows it's open (UpdateGuards)
@@ -642,7 +648,8 @@ public sealed partial class MainWindow : Window
     /// First run (or a setting Crew needs went missing): the onboarding steps fill the home tab until they're done,
     /// then the board comes back.
     /// </summary>
-    public void ShowOnboarding(IReadOnlyList<string> steps)
+    /// <param name="done">Runs once the steps are closed (e.g. the notification or link Crew was started from).</param>
+    public void ShowOnboarding(IReadOnlyList<string> steps, Action? done = null)
     {
         var page = new SettingsPage(steps);
         var cover = new Grid { Background = Brush("CrewPageBackground"), Children = { page.Root } };
@@ -651,6 +658,9 @@ public sealed partial class MainWindow : Window
             _homeHolder.Children.Remove(cover);
             _tabs.SelectedItem = _home;
             Render();
+            var then = done;
+            done = null; // once
+            then?.Invoke();
         };
         _homeHolder.Children.Add(cover);
         _tabs.SelectedItem = _home;
@@ -669,6 +679,7 @@ public sealed partial class MainWindow : Window
             var item = new TabViewItem
             {
                 Header = TabTitle("Settings"),
+                IsClosable = false, // hidden: Save or Cancel closes it, not Ctrl+F4
                 IconSource = new SymbolIconSource { Symbol = Symbol.Setting },
                 Content = holder,
                 Visibility = Visibility.Collapsed, // no tab: the Settings button shows it's open (UpdateGuards)
@@ -803,6 +814,14 @@ public sealed partial class MainWindow : Window
             _tabs.TabItems.Add(existing);
         }
         if (select) _tabs.SelectedItem = existing;
+    }
+
+    /// <summary>Closes a pull request's Diff tab (it was merged from there), unless it's pinned.</summary>
+    public void ClosePrDiffTab(string repo, int number)
+    {
+        var tag = $"prdiff:{repo}#{number}";
+        var tab = _tabs.TabItems.OfType<TabViewItem>().FirstOrDefault(t => string.Equals(t.Tag as string, tag, StringComparison.OrdinalIgnoreCase));
+        if (tab is not null && !_pinnedTabs.Contains(tab)) _tabs.TabItems.Remove(tab);
     }
 
     /// <summary>The Pull Requests tab, with this pull request's diff in its side panel.</summary>
@@ -1275,6 +1294,7 @@ public sealed partial class MainWindow : Window
     /// <summary>Scrolls the board to the issue and flashes it; opens the issue tab if it isn't on the board.</summary>
     public void RevealTask(string issueKey)
     {
+        CancelReveal();
         if (!_taskViews.TryGetValue(issueKey, out var view))
         {
             Log.Write($"reveal {issueKey}: not on the board, opening its tab");
@@ -1282,6 +1302,14 @@ public sealed partial class MainWindow : Window
             return;
         }
         _tabs.SelectedItem = _home;
+        // Hidden by the search box: it never gets a height, so clear the search to show it.
+        if (_searchCards.Any(c => c.Rows.Any(r => string.Equals(r.Key, issueKey, StringComparison.OrdinalIgnoreCase)
+                && (r.View.Visibility == Visibility.Collapsed || c.Card.Visibility == Visibility.Collapsed))))
+        {
+            Log.Write($"reveal {issueKey}: hidden by the search, clearing it");
+            _search.Text = "";
+            ApplySearch();
+        }
         if (view.IsLoaded && view.ActualHeight > 0)
         {
             Log.Write($"reveal {issueKey}: flash");
@@ -1295,11 +1323,22 @@ public sealed partial class MainWindow : Window
         void Ready(object? _, object __)
         {
             if (view.ActualHeight == 0) return;
-            view.LayoutUpdated -= Ready;
+            CancelReveal();
             ScrollTo(view);
             Flash(issueKey, view);
         }
         view.LayoutUpdated += Ready;
+        _revealWait = (view, Ready);
+    }
+
+    /// <summary>A reveal waiting for its row to be laid out (see <see cref="RevealTask"/>).</summary>
+    private (FrameworkElement View, EventHandler<object> Ready)? _revealWait;
+
+    /// <summary>Drops a reveal still waiting: a newer reveal or a board redraw replaces it.</summary>
+    private void CancelReveal()
+    {
+        if (_revealWait is { } w) w.View.LayoutUpdated -= w.Ready;
+        _revealWait = null;
     }
 
     /// <summary>Scrolls so the row sits about a third of the way down the board.</summary>
@@ -1407,6 +1446,7 @@ public sealed partial class MainWindow : Window
 
     private void RenderBoard()
     {
+        CancelReveal(); // its row is about to go
         _members.Children.Clear();
         _taskViews.Clear();
         _flashLayers.Clear();

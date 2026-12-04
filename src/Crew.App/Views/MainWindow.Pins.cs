@@ -98,6 +98,8 @@ public sealed partial class MainWindow
     /// <summary>Saves the pinned tabs in strip order (Settings keeps them; Crew reopens them at start).</summary>
     private void SavePins()
     {
+        // Still reopening the pins at start: saving now would keep only those reopened so far. Saved once at the end.
+        if (_restoringPins) { _pinsChangedWhileRestoring = true; return; }
         var ids = _tabs.TabItems.OfType<TabViewItem>().Where(_pinnedTabs.Contains).Select(PinId).OfType<string>().ToList();
         void Remember(Crew.Core.Settings.CrewSettings s) => s.PinnedTabs = ids;
         Remember(_host.Settings);
@@ -106,8 +108,22 @@ public sealed partial class MainWindow
         _host.SettingsStore.Save(onDisk);
     }
 
+    private bool _restoringPins, _pinsChangedWhileRestoring;
+
     /// <summary>At start: reopens the pinned tabs, in order, without leaving Crew's tab.</summary>
     private async Task RestorePinsAsync()
+    {
+        _restoringPins = true;
+        try { await ReopenPinsAsync(); }
+        finally
+        {
+            _restoringPins = false;
+            // A pin or tab move made meanwhile is saved now, with every pin reopened.
+            if (_pinsChangedWhileRestoring) { _pinsChangedWhileRestoring = false; SavePins(); }
+        }
+    }
+
+    private async Task ReopenPinsAsync()
     {
         // A pinned tab goes in before the selected one, and TabView keeps the selected index rather than the tab, so
         // the selection would slide onto a pinned tab: put it back (Home, at start).

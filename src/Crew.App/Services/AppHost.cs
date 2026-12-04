@@ -669,7 +669,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
         }
     }
 
-    private readonly Dictionary<string, CancellationTokenSource> _reportRuns = [];
+    private readonly Dictionary<string, (CancellationTokenSource Cts, Task Done)> _reportRuns = [];
 
     /// <summary>
     /// Carries on the reports that were being made when Crew last closed (their run files say so). Called once
@@ -693,20 +693,31 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
     {
         var id = Crew.Core.Reports.MonthReport.Key(year, month);
         var cts = new CancellationTokenSource();
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task? stopping = null;
         lock (_reportRuns)
         {
-            if (_reportRuns.ContainsKey(id)) return;
-            _reportRuns[id] = cts;
+            if (_reportRuns.TryGetValue(id, out var run))
+            {
+                if (!run.Cts.IsCancellationRequested) return; // already being made
+                stopping = run.Done; // Make report right after Stop: start once the stopped run has unwound
+            }
+            _reportRuns[id] = (cts, done.Task);
         }
         _ = Task.Run(async () =>
         {
-            try { await GenerateReportAsync(year, month, cts.Token); }
+            try
+            {
+                if (stopping is not null) await stopping;
+                await GenerateReportAsync(year, month, cts.Token);
+            }
             catch (OperationCanceledException) { /* stopped */ }
             catch (Exception ex) { if (!cts.IsCancellationRequested) failed?.Invoke(ex); }
             finally
             {
-                lock (_reportRuns) _reportRuns.Remove(id);
+                lock (_reportRuns) if (_reportRuns.TryGetValue(id, out var r) && r.Cts == cts) _reportRuns.Remove(id);
                 cts.Dispose();
+                done.SetResult();
                 ReportChanged?.Invoke(id);
             }
         });
@@ -716,7 +727,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
     public void StopReport(int year, int month)
     {
         var id = Crew.Core.Reports.MonthReport.Key(year, month);
-        lock (_reportRuns) if (_reportRuns.TryGetValue(id, out var cts)) cts.Cancel();
+        lock (_reportRuns) if (_reportRuns.TryGetValue(id, out var run)) run.Cts.Cancel();
         try { Reports.DeleteRun(year, month); } catch (IOException) { /* in use: the run removes it as it stops */ }
         lock (ReportProgress) ReportProgress.Remove(id); // the page shows it stopped at once
         ReportChanged?.Invoke(id);
@@ -811,8 +822,8 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
     {
         Settings = SettingsStore.Load();
         Crew.Core.Issues.Handles.Me = Settings.Me();
-        if (Settings.MyAccountId is not null && Settings.MyDisplayName is null) _ = LearnMyNameAsync();
         Jira = new JiraClient(_http, Settings.JiraBaseUrl, Settings.JiraEmail, Secrets.Get(SecretNames.Jira) ?? "");
+        if (Settings.MyAccountId is not null && Settings.MyDisplayName is null) _ = LearnMyNameAsync(); // needs the Jira client above
         Poller = new Poller(Jira, State, () => Settings, TimeProvider.System);
 
         var old = _relay;

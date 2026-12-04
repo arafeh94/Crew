@@ -28,6 +28,9 @@ public sealed partial class DiffPage
     /// <summary>Lines listed for one file at most (only those on screen are built, so this is just a guard).</summary>
     private const int MaxDrawn = 20000;
 
+    /// <summary>Characters drawn of one line at most; the rest is left out with a "…" note.</summary>
+    private const int MaxLineChars = 4000;
+
     private readonly AppHost _host = AppHost.Instance;
     private readonly string _key;
     private readonly IReadOnlyList<GitBranch> _branches;
@@ -59,14 +62,26 @@ public sealed partial class DiffPage
     private IReadOnlyList<(DiffRange Range, IReadOnlyList<DiffFile> Files)> _diffs = [];
     /// <summary>Each file's rows, read once (opening a file, and the review, which needs them all).</summary>
     private readonly Dictionary<DiffFile, Task<IReadOnlyList<DiffRow>>> _rowCache = [];
-    /// <summary>The open file's review threads by line of the branch's version.</summary>
-    private Dictionary<int, List<ReviewThread>> _marks = [];
+    /// <summary>The open file's review threads by line: of the base's version (Left, a deleted line) or the branch's.</summary>
+    private Dictionary<(bool Left, int Line), List<ReviewThread>> _marks = [];
+
+    private static Dictionary<(bool Left, int Line), List<ReviewThread>> Marks(IEnumerable<ReviewThread> threads) =>
+        threads.GroupBy(t => (t.Left, t.Line)).ToDictionary(g => g.Key, g => g.ToList());
+
+    /// <summary>The review threads on a row: on its old line (GitHub's left side) and on its new line.</summary>
+    private List<ReviewThread>? MarksOn(DiffRow r)
+    {
+        List<ReviewThread>? said = null;
+        if (r.OldNo is { } old && _marks.TryGetValue((true, old), out var left)) said = left;
+        if (r.NewNo is { } now && _marks.TryGetValue((false, now), out var right)) said = said is null ? right : [.. said, .. right];
+        return said;
+    }
     private readonly Border _verdict = new() { Visibility = Visibility.Collapsed };
 
     public UIElement Root { get; }
 
-    /// <summary>PR mode: the one pull request compared (from the Pull Requests page); null for an issue's branches.</summary>
-    private readonly PrDetails? _pr;
+    /// <summary>PR mode: the one pull request compared (from the Pull Requests page, read again on Refresh); null for an issue's branches.</summary>
+    private PrDetails? _pr;
 
     /// <summary>An issue's branches, each against its base.</summary>
     public DiffPage(string issueKey, IReadOnlyList<GitBranch> branches) : this(issueKey.ToUpperInvariant(), branches, null, null) { }
@@ -134,7 +149,7 @@ public sealed partial class DiffPage
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         Grid.SetRow(body, 1);
-        root.Children.Add(pr is null ? header : PrHeader(pr));
+        root.Children.Add(pr is null ? header : PrHeaderHolder(pr));
         root.Children.Add(body);
 
         // IntelliJ's keys: F7 / Shift+F7 next / previous change; Alt+Right / Alt+Left next / previous file.
@@ -307,15 +322,6 @@ public sealed partial class DiffPage
     /// <summary>One branch's files: the repo (in its colour) with "branch → base", then folders with their files.</summary>
     private void RenderGroup(DiffRange range, IReadOnlyList<DiffFile> files)
     {
-        var head = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(6, _fileList.Children.Count == 0 ? 2 : 14, 6, 4) };
-        head.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = range.Repo, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(Theme.Project(range.Repo)) });
-        head.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = $"  {files.Count} file{(files.Count == 1 ? "" : "s")}", Foreground = Brush("TextFillColorTertiaryBrush"), FontSize = 12 });
-        _fileList.Children.Add(head);
-        var branch = Text($"{_pr?.Pr.Head ?? range.Branch} → {range.BaseName}", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
-        branch.Margin = new Thickness(6, 0, 6, 6);
-        branch.TextTrimming = TextTrimming.CharacterEllipsis;
-        _fileList.Children.Add(branch);
-
         // Folders as a tree, as in PyCharm's changes view: each level indented under its parent, and a chain of
         // folders with nothing else in them on one line ("app/modules"), so every line stays short.
         var root = new Folder("");
@@ -329,7 +335,54 @@ public sealed partial class DiffPage
             }
             node.Files.Add(f);
         }
-        AddFolder(root, _fileList, 0);
+        _groups.Add((range, files.Count, root));
+        Walk(root, 0, null, _files); // in the order shown, for previous / next file
+    }
+
+    /// <summary>
+    /// The file list's rows (each branch's head, folders, files), built only where they are on screen: a pull request
+    /// with thousands of files would freeze the page if every row were built at once.
+    /// </summary>
+    private readonly ItemsRepeater _fileRepeater = new() { Layout = new StackLayout { Spacing = 2 } };
+    /// <summary>Each compared branch's files as a folder tree.</summary>
+    private readonly List<(DiffRange Range, int Count, Folder Root)> _groups = [];
+
+    private sealed record GroupItem(DiffRange Range, int Count, bool First);
+    private sealed record FolderItem(Folder Node, string Name, int Depth);
+    private sealed record FileItem(DiffFile File, double Left);
+
+    /// <summary>The list's rows as they are now (a folded folder's insides left out), in place of the ones shown.</summary>
+    private void ShowFileItems()
+    {
+        var items = new List<object>();
+        foreach (var (range, count, root) in _groups)
+        {
+            items.Add(new GroupItem(range, count, items.Count == 0));
+            Walk(root, 0, items, null);
+        }
+        _fileRepeater.ItemTemplate ??= new RowFactory(FileListElement, release: true);
+        _fileRepeater.ItemsSource = items;
+        if (!_fileList.Children.Contains(_fileRepeater)) _fileList.Children.Insert(0, _fileRepeater);
+    }
+
+    private UIElement FileListElement(object item) => item switch
+    {
+        GroupItem g => GroupHead(g),
+        FolderItem d => FolderRow(d),
+        FileItem f => FileRow(f.File, f.Left),
+        _ => new Border(),
+    };
+
+    /// <summary>A branch's head in the list: the repo (in its colour) and its file count, then "branch → base".</summary>
+    private StackPanel GroupHead(GroupItem g)
+    {
+        var head = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(6, g.First ? 2 : 14, 6, 4) };
+        head.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = g.Range.Repo, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(Theme.Project(g.Range.Repo)) });
+        head.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = $"  {g.Count} file{(g.Count == 1 ? "" : "s")}", Foreground = Brush("TextFillColorTertiaryBrush"), FontSize = 12 });
+        var branch = Text($"{_pr?.Pr.Head ?? g.Range.Branch} → {g.Range.BaseName}", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+        branch.Margin = new Thickness(6, 0, 6, 6);
+        branch.TextTrimming = TextTrimming.CharacterEllipsis;
+        return new StackPanel { Spacing = 2, Children = { head, branch } };
     }
 
     private sealed class Folder(string name)
@@ -337,13 +390,19 @@ public sealed partial class DiffPage
         public string Name = name;
         public readonly SortedDictionary<string, Folder> Folders = new(StringComparer.OrdinalIgnoreCase);
         public readonly List<DiffFile> Files = [];
+        /// <summary>Folded in the list (its row's click).</summary>
+        public bool Closed;
     }
 
     private const double Indent = 16;
 
-    /// <summary>A folder's subfolders (each with a row that folds it on click), then its files.</summary>
-    private void AddFolder(Folder folder, Panel into, int depth)
+    /// <summary>
+    /// A folder's subfolders (each with a row that folds it on click), then its files: as rows into
+    /// <paramref name="shown"/> (a folded folder's insides left out), and every file into <paramref name="all"/>.
+    /// </summary>
+    private static void Walk(Folder folder, int depth, List<object>? shown, List<DiffFile>? all)
     {
+        if (shown is null && all is null) return;
         foreach (var sub in folder.Folders.Values)
         {
             var node = sub;
@@ -353,38 +412,39 @@ public sealed partial class DiffPage
                 node = node.Folders.Values.First();
                 name += "/" + node.Name;
             }
-            var inside = new StackPanel { Spacing = 2 };
-            var chevron = new FontIcon { Glyph = "\uE70D", FontSize = 10, Foreground = Brush("TextFillColorTertiaryBrush"), VerticalAlignment = VerticalAlignment.Center };
-            var label = new TextBlock { Text = name, FontSize = 12.5, Foreground = Brush("TextFillColorSecondaryBrush"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-            var head = new Border
-            {
-                Padding = new Thickness(6 + depth * Indent, 5, 8, 3),
-                CornerRadius = new CornerRadius(6),
-                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-                Child = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    Spacing = 6,
-                    Children = { chevron, new FontIcon { Glyph = "\uE8B7", FontSize = 12, Foreground = Brush("TextFillColorTertiaryBrush"), VerticalAlignment = VerticalAlignment.Center }, label },
-                },
-            };
-            head.Tapped += (_, _) =>
-            {
-                var open = inside.Visibility == Visibility.Collapsed;
-                inside.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-                chevron.Glyph = open ? "\uE70D" : "\uE76C";
-            };
-            into.Children.Add(head);
-            into.Children.Add(inside);
-            AddFolder(node, inside, depth + 1);
+            shown?.Add(new FolderItem(node, name, depth));
+            Walk(node, depth + 1, node.Closed ? null : shown, all);
         }
         foreach (var f in folder.Files.OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase))
         {
-            _files.Add(f); // in the order shown, for previous / next file
-            var row = FileRow(f, 6 + depth * Indent + (depth > 0 ? 4 : 0));
-            _fileRows[f] = row;
-            into.Children.Add(row);
+            all?.Add(f);
+            shown?.Add(new FileItem(f, 6 + depth * Indent + (depth > 0 ? 4 : 0)));
         }
+    }
+
+    /// <summary>A folder in the list: a click folds it (or opens it again).</summary>
+    private Border FolderRow(FolderItem d)
+    {
+        var chevron = new FontIcon { Glyph = d.Node.Closed ? "\uE76C" : "\uE70D", FontSize = 10, Foreground = Brush("TextFillColorTertiaryBrush"), VerticalAlignment = VerticalAlignment.Center };
+        var label = new TextBlock { Text = d.Name, FontSize = 12.5, Foreground = Brush("TextFillColorSecondaryBrush"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        var head = new Border
+        {
+            Padding = new Thickness(6 + d.Depth * Indent, 5, 8, 3),
+            CornerRadius = new CornerRadius(6),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            Child = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                Children = { chevron, new FontIcon { Glyph = "\uE8B7", FontSize = 12, Foreground = Brush("TextFillColorTertiaryBrush"), VerticalAlignment = VerticalAlignment.Center }, label },
+            },
+        };
+        head.Tapped += (_, _) =>
+        {
+            d.Node.Closed = !d.Node.Closed;
+            ShowFileItems(); // the list again, one swap
+        };
+        return head;
     }
 
     /// <summary>A file in the list: status letter, name, +added −removed; click opens it.</summary>
@@ -411,10 +471,11 @@ public sealed partial class DiffPage
         {
             Padding = new Thickness(left, 5, 8, 5),
             CornerRadius = new CornerRadius(6),
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            Background = f == _current ? Brush("CardBackgroundFillColorSecondaryBrush") : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
             Child = grid,
         };
         row.Tapped += async (_, _) => await OpenAsync(f);
+        _fileRows[f] = row;
         return row;
     }
 
@@ -458,10 +519,18 @@ public sealed partial class DiffPage
         _current = f;
         foreach (var (file, row) in _fileRows)
             row.Background = file == f ? Brush("CardBackgroundFillColorSecondaryBrush") : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        if (_fileRows.TryGetValue(f, out var picked)) picked.StartBringIntoView();
+        // Only rows on screen exist: make the file's, then scroll it into view (not in a folded folder).
+        if (_fileRepeater.IsLoaded && _fileRepeater.ItemsSource is List<object> listed
+            && listed.FindIndex(x => x is FileItem fi && fi.File == f) is >= 0 and var at)
+        {
+            var picked = _fileRepeater.GetOrCreateElement(at);
+            picked.UpdateLayout();
+            picked.StartBringIntoView();
+        }
         ShowMessage(null);
 
         IReadOnlyList<DiffRow> rows = [];
+        Dictionary<DiffRow, Pieces>? pieces = null;
         string? problem = null;
         if (f.Binary) problem = "Binary file: no line view.";
         else
@@ -469,11 +538,12 @@ public sealed partial class DiffPage
             try
             {
                 rows = await RowsAsync(f);
-                _pieces = await PiecesAsync(f, rows);
+                pieces = await PiecesAsync(f, rows);
             }
             catch (Exception ex) { problem = "Couldn't read the diff: " + ex.Message; }
         }
         if (_current != f) return; // another file was picked meanwhile
+        if (pieces is not null) _pieces = pieces;
 
         _view.Children.Clear();
         _view.RowDefinitions.Clear();
@@ -488,6 +558,12 @@ public sealed partial class DiffPage
 
         if (problem is not null || rows.Count == 0)
         {
+            // No lines: forget the previous file's, so F7 has nothing to move through.
+            _changes.Clear();
+            _change = -1;
+            _items = null;
+            _repeater = null;
+            _scroll = null;
             var t = Text(problem ?? (f.Status == 'R' ? "Renamed, content unchanged." : "No line changes."), "BodyTextBlockStyle", "TextFillColorTertiaryBrush");
             t.Margin = new Thickness(16);
             Grid.SetRow(t, 2);
@@ -495,7 +571,7 @@ public sealed partial class DiffPage
             return;
         }
         _change = -1;
-        _marks = ThreadsOn(f).GroupBy(c => c.Line).ToDictionary(g => g.Key, g => g.ToList());
+        _marks = Marks(ThreadsOn(f));
         _items = new ObservableCollection<object>(Items(rows));
         _cards.Clear();
         _repeater = new ItemsRepeater { ItemsSource = _items, ItemTemplate = new RowFactory(Build, release: true) };
@@ -605,6 +681,9 @@ public sealed partial class DiffPage
     /// <summary>"N more lines not shown" at the end of a huge file.</summary>
     private sealed record MoreItem(int Count);
 
+    /// <summary>"The rest of the file isn't shown": git's diff was cut at <see cref="GitDiffService.MaxRows"/> lines.</summary>
+    private sealed record CutItem;
+
     /// <summary>"⋯ 120 unchanged lines", which opens in place on click.</summary>
     private sealed class FoldItem(IReadOnlyList<DiffRow> rows)
     {
@@ -639,7 +718,7 @@ public sealed partial class DiffPage
             for (var k = 0; k < len; k++)
             {
                 if (_wholeFile || k < keepHead || k >= len - keepTail) keep[k] = true;
-                if (rows[i + k].NewNo is { } no && _marks.ContainsKey(no))
+                if (MarksOn(rows[i + k]) is not null)
                     for (var m = Math.Max(0, k - Context); m <= Math.Min(len - 1, k + Context); m++) keep[m] = true;
             }
             for (var k = 0; k < len;)
@@ -653,6 +732,7 @@ public sealed partial class DiffPage
             i = end;
         }
         if (i < rows.Count) items.Add(new MoreItem(rows.Count - i));
+        if (rows is DiffRows { Truncated: true }) items.Add(new CutItem());
         return items;
     }
 
@@ -661,7 +741,7 @@ public sealed partial class DiffPage
     {
         var i = at ?? into.Count;
         into.Insert(i++, r);
-        if (r.NewNo is { } no && _marks.TryGetValue(no, out var said))
+        if (MarksOn(r) is { } said)
             foreach (var t in said) into.Insert(i++, t);
     }
 
@@ -679,6 +759,11 @@ public sealed partial class DiffPage
             Text = $"{more.Count} more lines not shown.", FontSize = Sized(12), Margin = new Thickness(62, 8, 0, 0),
             Foreground = Brush("TextFillColorTertiaryBrush"),
         },
+        CutItem => new TextBlock
+        {
+            Text = $"File cut at {GitDiffService.MaxRows:N0} lines: the rest isn't shown.", FontSize = Sized(12), Margin = new Thickness(62, 8, 0, 0),
+            Foreground = Brush("TextFillColorTertiaryBrush"),
+        },
         _ => new Border(),
     };
 
@@ -686,7 +771,7 @@ public sealed partial class DiffPage
     private FrameworkElement LineElement(DiffRow r)
     {
         FrameworkElement line = Line(r);
-        if (r.NewNo is not { } no || !_marks.TryGetValue(no, out var said)) return line;
+        if (MarksOn(r) is not { } said) return line;
         var open = said.Any(x => !x.Resolved);
         return new Border { BorderBrush = Theme.B(open ? Theme.Current.Info : Theme.Current.Border), BorderThickness = new Thickness(0, 1, 0, 1), Child = line };
     }
@@ -713,13 +798,16 @@ public sealed partial class DiffPage
         };
         fold.Tapped += (_, _) =>
         {
-            if (_items is null) return;
+            if (_items is null || _repeater is null) return;
             var at = _items.IndexOf(item);
             if (at < 0) return;
-            _items.RemoveAt(at);
-            var expanded = new List<object>();
+            // One new list in place of thousands of inserts (each one a change the list redraws for).
+            var expanded = new List<object>(_items.Count + item.Rows.Count);
+            for (var k = 0; k < at; k++) expanded.Add(_items[k]);
             foreach (var r in item.Rows) AddRow(expanded, r);
-            foreach (var x in expanded) _items.Insert(at++, x);
+            for (var k = at + 1; k < _items.Count; k++) expanded.Add(_items[k]);
+            _items = new ObservableCollection<object>(expanded);
+            _repeater.ItemsSource = _items;
         };
         return fold;
     }
@@ -744,9 +832,13 @@ public sealed partial class DiffPage
                 Padding = new Thickness(0, 1, 10, 1),
             };
             var numberCell = new Border { Background = tint ?? (no is null ? empty : null), Child = number };
+            // A huge line (minified code) is cut: laying out megabytes of wrapped text freezes the page.
+            var shown = (text ?? "").Replace("\t", "    ");
+            var cut = shown.Length > MaxLineChars ? shown.Length - MaxLineChars : 0;
+            if (cut > 0) { shown = shown[..MaxLineChars]; colored = null; }
             var content = new TextBlock
             {
-                Text = (text ?? "").Replace("\t", "    "),
+                Text = shown,
                 FontFamily = Mono,
                 FontSize = Sized(12.5),
                 TextWrapping = TextWrapping.Wrap,
@@ -765,6 +857,13 @@ public sealed partial class DiffPage
                     if (color is not null) run.Foreground = Theme.B(color);
                     content.Inlines.Add(run);
                 }
+            }
+            if (cut > 0)
+            {
+                content.Text = "";
+                content.Inlines.Clear();
+                content.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = shown });
+                content.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = $" … {cut:N0} more characters", Foreground = Theme.B(Theme.Current.Text3) });
             }
             var cell = new Border { Background = tint ?? (no is null ? empty : null), Child = content };
             Grid.SetColumn(numberCell, col);

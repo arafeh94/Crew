@@ -75,6 +75,9 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
     public async Task<RelayTaskResult> TaskResultAsync(string taskId, int waitSeconds, CancellationToken ct) =>
         ParseTaskResult(await TaskCallAsync("task_result", new Dictionary<string, object?> { ["task_id"] = taskId, ["wait_s"] = waitSeconds }, ct));
 
+    public Task CancelTaskAsync(string taskId, CancellationToken ct) =>
+        TaskCallAsync("cancel", new Dictionary<string, object?> { ["task_id"] = taskId }, ct);
+
     public async Task<RelayTaskLog> TaskLogAsync(string taskId, long since, CancellationToken ct) =>
         ParseTaskLog(await TaskCallAsync("task_log", new Dictionary<string, object?> { ["task_id"] = taskId, ["since"] = since, ["stream"] = "events" }, ct), since);
 

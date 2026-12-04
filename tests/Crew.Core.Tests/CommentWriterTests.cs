@@ -70,4 +70,20 @@ public class CommentWriterTests
         Assert.True(ok);
         Assert.Equal("Done?", text);
     }
+
+    // Valid JSON that isn't an object is a bad answer (the next model is tried), not an exception that stops the chain.
+    [Theory]
+    [InlineData("\"just a string\"")]
+    [InlineData("[{\"comment\":\"x\"}]")]
+    [InlineData("42")]
+    [InlineData("null")]
+    public void TryParse_NonObjectAnswer_IsNotAnAnswer(string answer)
+    {
+        var r = new AskResult(answer, null, null, null, null, 0);
+        Assert.False(CommentWriter.TryParse(r, out _));
+        Assert.False(DescriptionWriter.TryParse(r, out _));
+        Assert.False(Crew.Core.Board.JqlWriter.TryParse(r, out _));
+        Assert.False(Crew.Core.Board.StatusFilterWriter.TryParse(r, out _));
+        Assert.False(Crew.Core.Reports.MonthReports.TryParse(r, out _));
+    }
 }

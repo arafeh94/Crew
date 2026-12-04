@@ -74,10 +74,19 @@ public static class RichText
             return (file, name);
         }
 
-        static IEnumerable<(System.Text.RegularExpressions.Match M, bool Image)> Tokens(string s) =>
-            Crew.Core.Jira.Adf.ImageTokens.Matches(s).Select(m => (m, true))
+        // In order, without tokens that overlap an earlier one (e.g. "[image: [file]" matches both patterns).
+        static IEnumerable<(System.Text.RegularExpressions.Match M, bool Image)> Tokens(string s)
+        {
+            var end = 0;
+            foreach (var t in Crew.Core.Jira.Adf.ImageTokens.Matches(s).Select(m => (m, true))
                 .Concat(Crew.Core.Jira.Adf.FileTokens.Matches(s).Select(m => (m, false)))
-                .OrderBy(x => x.Item1.Index);
+                .OrderBy(x => x.Item1.Index))
+            {
+                if (t.Item1.Index < end) continue;
+                end = t.Item1.Index + t.Item1.Length;
+                yield return t;
+            }
+        }
 
         // A line that is only attachments (how Jira places pasted images and files): shown as previews, like Jira.
         bool MediaLine(string line)

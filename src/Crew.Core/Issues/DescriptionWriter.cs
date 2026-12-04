@@ -80,7 +80,7 @@ public static class DescriptionWriter
             else if (r.Answer is { } a)
             {
                 using var doc = JsonDocument.Parse(RelayTargets.StripFence(a));
-                if (doc.RootElement.TryGetProperty("description", out var d2) && d2.ValueKind == JsonValueKind.String) text = d2.GetString();
+                if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("description", out var d2) && d2.ValueKind == JsonValueKind.String) text = d2.GetString();
             }
         }
         catch (JsonException) { return false; }

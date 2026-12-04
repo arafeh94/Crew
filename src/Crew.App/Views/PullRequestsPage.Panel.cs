@@ -120,7 +120,8 @@ public sealed partial class PullRequestsPage
         if (open && _panelPr is { } shown && Same(shown, pr)) return;
         _panelPr = pr;
         _panel.Children.Clear();
-        _panel.Children.Add(new DiffPage(pr, openInTab: () => OpenTab(pr), close: ClosePanel).Root);
+        // Closes only while the panel still shows this PR: a merge that finishes later leaves another PR's diff open.
+        _panel.Children.Add(new DiffPage(pr, openInTab: () => OpenTab(pr), close: () => { if (_panelPr is { } shown && Same(shown, pr)) ClosePanel(); }).Root);
         _panel.Children.Add(PanelGrip());
         if (!open) _root.Children.Add(_panel);
         MarkSeen(pr);

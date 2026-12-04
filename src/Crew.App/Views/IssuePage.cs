@@ -1553,28 +1553,34 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         var error = Text("", "CaptionTextBlockStyle", "SystemFillColorCriticalBrush");
         error.TextWrapping = TextWrapping.Wrap;
         error.Visibility = Visibility.Collapsed;
+        var assigned = assign.Selected; // what Jira has: a refused pick goes back to it, so picking it again retries
         assign.Changed += async id =>
         {
             error.Visibility = Visibility.Collapsed;
+            ((Control)assign.Root).IsEnabled = false; // one change at a time
             try
             {
                 if (id.Length == 0)
                 {
                     await _host.UnassignAsync(_key, CancellationToken.None);
+                    assigned = id;
                     Done($"{_key} unassigned.");
                 }
                 else if (team.FirstOrDefault(m => m.AccountId == id) is { } member)
                 {
                     await _host.AssignAsync(_key, member, CancellationToken.None);
+                    assigned = id;
                     Done($"{_key} assigned to {member.DisplayName}.");
                 }
             }
             catch (Exception ex)
             {
+                assign.Set(fixedChoices, team, assigned);
                 error.Text = "Couldn't change the assignee: " + ex.Message;
                 error.Visibility = Visibility.Visible;
                 Failed(error.Text);
             }
+            finally { ((Control)assign.Root).IsEnabled = true; }
         };
 
         // Status: the current one, then the moves Jira allows (tiles name where each move leads).
@@ -1584,21 +1590,26 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
             .Select(t => (t.Name, Shared(t) ? t.Name : t.ToStatus, Glyphs.Status(t.ToStatus, t.ToCategory))).ToList();
         statusChoices.Insert(0, ("", i.Status, Glyphs.Status(i.Status, i.StatusCategory)));
         status.Set(statusChoices, "");
+        var moved = ""; // the tile Jira took last ("" = the current status): a refused move goes back to it
         status.Changed += async name =>
         {
             if (name.Length == 0) return; // the current status
             error.Visibility = Visibility.Collapsed;
+            ((Control)status.Root).IsEnabled = false; // one change at a time
             try
             {
                 var t = await _host.TransitionAsync(_key, name, CancellationToken.None, moves);
+                moved = name;
                 Done($"{_key} moved to {t.ToStatus}.");
             }
             catch (Exception ex)
             {
+                status.Set(statusChoices, moved);
                 error.Text = "Couldn't change the status: " + ex.Message;
                 error.Visibility = Visibility.Visible;
                 Failed(error.Text);
             }
+            finally { ((Control)status.Root).IsEnabled = true; }
         };
 
         var grid = new Grid { ColumnSpacing = 16, RowSpacing = 10 };
@@ -1769,11 +1780,11 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         _currentPriority = priority;
         // The same picker button as the board's filters and the Assign card, sized to its content.
         var statusChip = PickerButton(new FontIcon { Glyph = Glyphs.Status(status), FontSize = 13 }, new TextBlock { Text = status });
-        statusChip.Click += (_, _) => { if (_statusPicker is { } p) p.OpenAt(statusChip); };
+        statusChip.Click += (_, _) => { if (_statusPicker is { } p && ((Control)p.Root).IsEnabled) p.OpenAt(statusChip); }; // not while a change runs
         _chips.Children.Add(statusChip);
 
         var personChip = PickerButton(Avatar(assignee), new TextBlock { Text = assignee ?? "Unassigned" });
-        personChip.Click += (_, _) => { if (_assignPicker is { } p) p.OpenAt(personChip); };
+        personChip.Click += (_, _) => { if (_assignPicker is { } p && ((Control)p.Root).IsEnabled) p.OpenAt(personChip); }; // not while a change runs
         _chips.Children.Add(personChip);
 
         // Priority: the same tile picker as status, with Jira's priorities.

@@ -79,6 +79,13 @@ public sealed partial class WidgetWindow : Window
         Closed += (_, _) => _host.Polled -= OnPolled;
         _ = RefreshAsync();
         StartClickThrough();
+
+        // The clock keeps time between polls.
+        var clock = DispatcherQueue.CreateTimer();
+        clock.Interval = TimeSpan.FromSeconds(15);
+        clock.Tick += (_, _) => _clock.Text = DateTime.Now.ToString("HH:mm");
+        clock.Start();
+        Closed += (_, _) => clock.Stop();
     }
 
     /// <summary>

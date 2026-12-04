@@ -31,8 +31,8 @@ public static partial class ClaudeTask
         if (!string.IsNullOrWhiteSpace(i.Priority)) facts.Add("Priority: " + i.Priority);
         facts.Add("Assignee: " + (i.Assignee?.DisplayName ?? "unassigned"));
         if (i.Reporter is { } r) facts.Add("Reporter: " + r.DisplayName);
-        facts.Add($"Created: {i.Created:yyyy-MM-dd}");
-        facts.Add($"Updated: {i.Updated:yyyy-MM-dd}");
+        facts.Add("Created: " + i.Created.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+        facts.Add("Updated: " + i.Updated.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
         head.AppendLine(string.Join(" · ", facts));
         head.AppendLine();
         head.AppendLine("## Description");
@@ -62,7 +62,7 @@ public static partial class ClaudeTask
 
         // Comments, oldest first; when the prompt would be too long, drop the oldest ones (the latest matter most).
         var comments = i.Comments.OrderBy(c => c.Created)
-            .Select(c => $"**{c.Author?.DisplayName ?? "Someone"}** · {c.Created:yyyy-MM-dd HH:mm}\n{Clean(c.Text)}\n")
+            .Select(c => $"**{c.Author?.DisplayName ?? "Someone"}** · {c.Created.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture)}\n{Clean(c.Text)}\n")
             .ToList();
         int room = MaxPromptLength - head.Length - ask.Length - 200;
         int dropped = 0;

@@ -134,8 +134,9 @@ public class Poller(IJiraClient jira, StateStore state, Func<CrewSettings> setti
         return new PollResult(true, null, false, events, [], false, board, now);
     }
 
+    // No team or no "in progress" statuses: no board (an empty "status in ()" is invalid JQL and failed every poll).
     private async Task<IReadOnlyList<JiraIssue>> BoardAsync(CrewSettings s, CancellationToken ct) =>
-        s.Team.Count == 0
+        s.Team.Count == 0 || !s.InProgressStatuses.Any(x => !string.IsNullOrWhiteSpace(x))
             ? []
             : await jira.SearchAsync(Jql.Board(s.ProjectKeys, s.Team.Select(m => m.AccountId), s.InProgressStatuses), ct);
 }

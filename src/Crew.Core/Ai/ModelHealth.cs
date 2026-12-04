@@ -76,7 +76,7 @@ public static partial class Failures
         return DefaultLimitLock;
     }
 
-    [GeneratedRegex(@"rate.?limit|\b429\b|quota|usage limit|limit reached|too many requests|exhausted|insufficient credit|credits|billing|resets?\b|try again (in|after|later)|overloaded")]
+    [GeneratedRegex(@"rate.?limit|\b429\b|quota|usage limit|limit reached|too many requests|exhausted|insufficient credit|credits|billing|(limit|quota|usage)[^.\n]{0,60}\bresets?\b|\bresets (at|in|on)\b|try again (in|after|later)|overloaded")]
     private static partial Regex Limit();
 
     [GeneratedRegex(@"not found|\b404\b|unknown model|no such model|model .*(does not exist|unavailable|not available|not supported)|unsupported|invalid model|unauthori[sz]ed|\b401\b|\b403\b|forbidden|invalid api key|not configured|provider .*not found|no provider|no_readonly_mode|read-?only mode")]

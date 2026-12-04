@@ -64,6 +64,7 @@ public class BriefService(IRelay relay, IModelHealth? health = null)
     {
         var keys = board.Select(i => i.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var cards = b.Cards
+            .OfType<ActionCard>() // the AI may send null items ("cards":[null])
             .Where(c => !string.IsNullOrWhiteSpace(c.Action))
             .Select(c => c with
             {
@@ -87,7 +88,7 @@ public class BriefService(IRelay relay, IModelHealth? health = null)
         var onIssue = c.IssueKey is not null;
         var assignee = onIssue ? board.FirstOrDefault(i => i.Key.Equals(c.IssueKey, StringComparison.OrdinalIgnoreCase))?.Assignee : null;
         var result = new List<CardAction>();
-        foreach (var a in c.Actions ?? [])
+        foreach (var a in (c.Actions ?? []).OfType<CardAction>())
         {
             var type = a.Type?.Trim().ToLowerInvariant() ?? "";
             if (!(onIssue ? Issues.SupportedActions.OnIssue : Issues.SupportedActions.OnPerson).Contains(type)) continue;

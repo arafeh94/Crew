@@ -725,6 +725,10 @@ public sealed partial class SettingsPage
         if (projects.Count == 0) { _saveResult.Text = "Add at least one project key."; return false; }
 
         var ai = AiSettingsFromForm();
+        // A different Jira login is a different "me": read it again below.
+        var loginChanged = !string.Equals(_s.JiraBaseUrl, _baseUrl.Text.Trim().TrimEnd('/'), StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(_s.JiraEmail, _email.Text.Trim(), StringComparison.OrdinalIgnoreCase)
+            || (!string.IsNullOrEmpty(_token.Password) && _token.Password != _host.Secrets.Get(SecretNames.Jira));
         _s.JiraBaseUrl = _baseUrl.Text.Trim().TrimEnd('/');
         _s.TeamsAccount = _teamsAccount;
         _s.TeamsTeamId = _teamsAccount.Length > 0 ? _teamsTeam.Selected : "";
@@ -753,7 +757,6 @@ public sealed partial class SettingsPage
         _s.StartWithWindows = _startup.IsOn;
         _s.WidgetOpacity = (int)_widgetOpacity.Value;
         _s.WidgetCorner = (_widgetCorner.SelectedItem as ComboBoxItem)?.Tag as string ?? "BottomRight";
-        App.ApplyWidgetSettings(_s.WidgetOpacity, _s.WidgetCorner);
         var oldTheme = _s.Theme;
         _s.Theme = (_theme.SelectedItem as ComboBoxItem)?.Tag as string ?? new CrewSettings().Theme;
         _s.ProjectPaths = ProjectLines();
@@ -781,9 +784,7 @@ public sealed partial class SettingsPage
         _s.ApiEnabled = _apiOn.IsOn;
         _s.ApiPort = double.IsNaN(_apiPort.Value) ? Crew.Core.Api.ApiServer.DefaultPort : (int)_apiPort.Value;
 
-        if (!string.IsNullOrEmpty(_token.Password)) _host.Secrets.Set(SecretNames.Jira, _token.Password);
-        if (!string.IsNullOrEmpty(_relayKey.Password)) _host.Secrets.Set(SecretNames.Relay, _relayKey.Password);
-
+        if (loginChanged) { _s.MyAccountId = null; _s.MyDisplayName = null; }
         if ((_s.MyAccountId is null || _s.MyDisplayName is null) && EnteredJira(_saveResult) is { } jira)
         {
             try
@@ -811,7 +812,20 @@ public sealed partial class SettingsPage
         _s.InboxMineOnly = onDisk.InboxMineOnly;
         _s.InboxView = onDisk.InboxView;
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        _host.SettingsStore.Save(_s);
+        // The settings file first, then the secrets: a failure stops here and the page stays open.
+        try
+        {
+            _host.SettingsStore.Save(_s);
+            if (!string.IsNullOrEmpty(_token.Password)) _host.Secrets.Set(SecretNames.Jira, _token.Password);
+            if (!string.IsNullOrEmpty(_relayKey.Password)) _host.Secrets.Set(SecretNames.Relay, _relayKey.Password);
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"settings: save failed: {ex.Message}");
+            Toast(_saveResult, "Couldn't save the settings: " + ex.Message, error: true);
+            return false;
+        }
+        App.ApplyWidgetSettings(_s.WidgetOpacity, _s.WidgetCorner);
         var saved = sw.ElapsedMilliseconds;
         _host.ReloadSettings();
         var reloaded = sw.ElapsedMilliseconds;

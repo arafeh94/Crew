@@ -39,12 +39,18 @@ public partial class App : Application
 
     private void Launch()
     {
-        _ui = DispatcherQueue.GetForCurrentThread();
-        UiWatch.Start(_ui); // logs UI freezes ("lag:" in crew.log)
+        var ui = DispatcherQueue.GetForCurrentThread();
+        // Set _ui and take what waited for it under the same lock RunOnUi adds under, so nothing lands after the drain.
+        lock (_pending)
+        {
+            _ui = ui;
+            foreach (var p in _pending) ui.TryEnqueue(() => p()); // queued only: they run after Launch, in order
+            _pending.Clear();
+        }
+        UiWatch.Start(ui); // logs UI freezes ("lag:" in crew.log)
         _ = Task.Run(Crew.Core.Git.GitService.CleanScratch); // the git checks' throwaway objects from earlier runs
         Theme.Apply(AppHost.Instance.Settings.Theme);
         Toasts.Register();
-        lock (_pending) { foreach (var p in _pending) _ui.TryEnqueue(() => p()); _pending.Clear(); }
 
         var host = AppHost.Instance;
         _tray = new Tray();
@@ -78,7 +84,9 @@ public partial class App : Application
         {
             Log.Write("onboarding: " + string.Join(", ", missing));
             ShowMain();
-            _main!.ShowOnboarding(missing);
+            // Started from a notification or a crew: link: handled once setup is closed, not dropped.
+            var activation = AppInstance.GetCurrent().GetActivatedEventArgs();
+            _main!.ShowOnboarding(missing, () => HandleActivation(activation, firstStart: true));
             return;
         }
         HandleActivation(AppInstance.GetCurrent().GetActivatedEventArgs(), firstStart: true);
@@ -127,13 +135,17 @@ public partial class App : Application
 
     public static void RunOnUi(Action a)
     {
-        if (_ui is null)
+        var ui = _ui;
+        if (ui is null)
         {
-            lock (_pending) _pending.Add(a); // e.g. a widget tap that started Crew; run after launch
-            return;
+            lock (_pending)
+            {
+                if (_ui is null) { _pending.Add(a); return; } // e.g. a widget tap that started Crew; run after launch
+                ui = _ui;
+            }
         }
-        if (_ui.HasThreadAccess) a();
-        else _ui.TryEnqueue(() => a());
+        if (ui.HasThreadAccess) a();
+        else ui.TryEnqueue(() => a());
     }
 
     private static WidgetWindow? _widget;
@@ -184,6 +196,13 @@ public partial class App : Application
         if (_widget is not null) { _widget.Close(); _widget = null; }
         _main ??= new MainWindow();
         _main.BringToFront();
+    }
+
+    /// <summary>Shows the main window at the Inbox (a click on the "while you were away" notification).</summary>
+    public static void ShowInbox()
+    {
+        ShowMain();
+        _main!.OpenInboxTab();
     }
 
     /// <summary>Shows the main window with the issue open in a tab.</summary>
@@ -273,6 +292,9 @@ public partial class App : Application
         ShowMain();
         _main!.OpenPrDiffTab(pr);
     }
+
+    /// <summary>Closes a pull request's Diff tab, if it's open (after a merge from it).</summary>
+    public static void ClosePrDiff(string repo, int number) => _main?.ClosePrDiffTab(repo, number);
 
     /// <summary>Fetches the Pull Requests list again if its page exists (a PR was merged from its Diff tab).</summary>
     public static void RefreshPullRequests() => _main?.RefreshPullRequests();

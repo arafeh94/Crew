@@ -48,7 +48,8 @@ public sealed class ApiServer : IAsyncDisposable
             HttpListenerContext ctx;
             try { ctx = await _listener.GetContextAsync(); }
             catch (Exception) when (_cts.IsCancellationRequested || !_listener.IsListening) { return; }
-            catch (HttpListenerException) { continue; }
+            // Any other failure while still listening: keep serving (an uncaught one ended the loop and the API went quiet).
+            catch (Exception) { await Task.Delay(50); continue; }
             _ = Task.Run(() => ServeAsync(ctx));
         }
     }

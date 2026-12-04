@@ -48,7 +48,7 @@ public static partial class JqlWriter
         b.AppendLine("- explanation: one short sentence saying what the query finds, in the question's language.");
         b.AppendLine("Answer as JSON: {\"jql\": \"...\", \"explanation\": \"...\"}");
         b.AppendLine();
-        b.AppendLine($"Today: {now:yyyy-MM-dd (dddd)}");
+        b.AppendLine("Today: " + now.ToString("yyyy-MM-dd (dddd)", System.Globalization.CultureInfo.InvariantCulture));
         b.AppendLine("People (name = account id; group in brackets):");
         foreach (var m in s.Team) b.AppendLine($"- {m.DisplayName} = {m.AccountId}{(string.IsNullOrWhiteSpace(m.Group) ? "" : $" [{m.Group}]")}");
         if (s.Me() is { } me && s.Team.All(t => t.AccountId != me.AccountId)) b.AppendLine($"- {me.DisplayName} (the lead) = {me.AccountId}");
@@ -90,6 +90,7 @@ public static partial class JqlWriter
             else return false;
             using (doc)
             {
+                if (root.ValueKind != JsonValueKind.Object) return false;
                 var jql = root.TryGetProperty("jql", out var q) && q.ValueKind == JsonValueKind.String ? q.GetString()!.Trim() : "";
                 var why = root.TryGetProperty("explanation", out var e) && e.ValueKind == JsonValueKind.String ? e.GetString()!.Trim() : "";
                 if (jql.Length == 0) return false;

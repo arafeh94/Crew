@@ -8,8 +8,22 @@ namespace Crew.Core.Teams;
 public sealed class DayTotal
 {
     private readonly object _lock = new();
+    private readonly TimeZoneInfo? _zone;
     private TimeSpan _worked;
     private DateTimeOffset _at = DateTimeOffset.MinValue;
+
+    /// <param name="zone">
+    /// Where the day starts: midnight in this zone, with the offset that held at midnight (on a daylight-saving change
+    /// day it differs from the current one). Null: midnight in the offset of the time passed in.
+    /// </param>
+    public DayTotal(TimeZoneInfo? zone = null) => _zone = zone;
+
+    private DateTimeOffset Midnight(DateTimeOffset now)
+    {
+        if (_zone is null) return now - now.TimeOfDay;
+        var date = TimeZoneInfo.ConvertTime(now, _zone).Date;
+        return new DateTimeOffset(date, _zone.GetUtcOffset(date));
+    }
 
     /// <summary>Teams' own total for today (every card, breaks left out), as of <paramref name="at"/>.</summary>
     public void Set(TimeSpan worked, DateTimeOffset at)
@@ -22,7 +36,7 @@ public sealed class DayTotal
     {
         lock (_lock)
         {
-            var midnight = now - now.TimeOfDay;
+            var midnight = Midnight(now);
             var worked = _at >= midnight ? _worked : TimeSpan.Zero;
             var from = _at > midnight ? _at : midnight;
             if (card is { OnBreak: false })

@@ -86,7 +86,7 @@ public static class CommentWriter
             else if (r.Answer is { } a)
             {
                 using var doc = JsonDocument.Parse(RelayTargets.StripFence(a));
-                if (doc.RootElement.TryGetProperty("comment", out var c2) && c2.ValueKind == JsonValueKind.String) text = c2.GetString();
+                if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("comment", out var c2) && c2.ValueKind == JsonValueKind.String) text = c2.GetString();
             }
         }
         catch (JsonException) { return false; }
