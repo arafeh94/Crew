@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crew Pull Requests — final design</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+:root{/* Crew · Glance theme tokens (Theme.cs) */--strip:#141414;--bg:#1A1A1A;--panel:#222222;--panel2:#2B2B2B;--line:#343434;--text:#EDEDED;--muted:#A3A3A3;--text3:#6E6E6E;--accent:#C2410C;--accentHover:#D14B13;--accentText:#FF9A66;--blue:#5EA2FF;--green:#3CC47C;--red:#F05252;--yellow:#E8B931;--review:#A78BFA}
+*{box-sizing:border-box}
+body{margin:0;background:var(--strip);color:var(--text);font-family:'Segoe UI Variable Text','Segoe UI',Inter,system-ui,sans-serif;font-size:14px}
+button,input{font-family:inherit}
+button{cursor:pointer}
+.mono{font-family:'Cascadia Mono','JetBrains Mono',Consolas,monospace;font-size:12px}
+.muted{color:var(--muted)}
+.wrap{max-width:1680px;margin:0 auto;padding:24px 28px 60px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+.tab{height:40px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--text);font-size:14px}
+.tab[aria-selected=true]{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.blurb{color:var(--muted);margin:10px 0 22px;font-size:13.5px}
+.opt{display:none}.opt.on{display:block}
+.head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.head h1{margin:0;font-size:22px}
+.count{font-size:12.5px;color:var(--muted);background:var(--panel2);border-radius:999px;padding:3px 10px}
+.grow{flex:1}
+.btn{height:32px;padding:0 12px;border-radius:4px;text-transform:uppercase;letter-spacing:.04em;font-weight:600;border:1px solid var(--line);background:var(--panel);color:var(--text);font-size:13px;display:inline-flex;align-items:center;gap:6px}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}.btn.primary:hover{background:var(--accentHover)}
+.btn.active{border-color:var(--accent);background:#C2410C2E;color:var(--accentText)}
+.filters .btn{height:30px;text-transform:none;letter-spacing:0;font-weight:500}.filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
+.search{display:flex;align-items:center;gap:8px;height:30px;padding:0 10px;border-radius:4px;border:1px solid var(--accent);background:var(--panel);flex:1 1 240px;min-width:180px}
+.search input{background:transparent;border:0;outline:0;color:var(--text);font-size:14px;width:100%}
+.card{border:1px solid var(--line);border-radius:8px;background:var(--panel);overflow:hidden}
+.chip{font-size:11px;font-weight:600;letter-spacing:.04em;border-radius:4px;padding:1px 7px 2px;white-space:nowrap}
+.label{font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--muted);background:var(--panel2);border-radius:4px;padding:1px 7px 2px}
+.rev{font-size:11px;font-weight:600;letter-spacing:.04em;border-radius:4px;padding:1px 7px 2px;white-space:nowrap}
+.av{width:24px;height:24px;border-radius:50%;display:inline-grid;place-items:center;font-size:10.5px;font-weight:600;color:var(--accentText) !important;background:#C2410C2E !important;flex:none}
+.dot{width:8px;height:8px;border-radius:50%;flex:none}
+.diff .a{color:#4CC986}.diff .d{color:#F58989}
+.row{display:flex;gap:14px;align-items:center;padding:13px 18px;border-bottom:1px solid var(--line);cursor:pointer}
+.row:hover{background:var(--panel2)}
+.row:last-child{border-bottom:0}
+.title{font-weight:600;font-size:14.5px}
+.meta{font-size:12.5px;color:var(--muted);display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.cm{display:inline-flex;gap:4px;align-items:center;color:var(--muted);font-size:12.5px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+.col{background:var(--strip);border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:10px;min-height:380px}
+.colh{display:flex;align-items:center;gap:8px;font-weight:600;padding:4px 4px 6px}
+.pc{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px;cursor:pointer}
+.pc:hover{border-color:#454545}
+.split{display:flex;gap:14px;flex-wrap:wrap}
+.split .list{flex:1 1 380px;max-width:440px;min-width:0}
+.split .pane{flex:999 1 520px;min-width:0}
+.sel{background:#262217 !important;box-shadow:inset 3px 0 0 var(--accent)}
+table{width:100%;border-collapse:collapse}
+th{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);text-align:left;font-weight:600;padding:10px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:11px 12px;border-bottom:1px solid var(--line);vertical-align:middle}
+tr:hover td{background:var(--panel2)}
+.side{flex:0 0 210px;display:flex;flex-direction:column;gap:4px}
+.nav{text-decoration:none;display:flex;justify-content:space-between;align-items:center;padding:9px 12px;border-radius:8px;color:var(--text);cursor:pointer}
+.nav:hover{background:var(--panel)}.nav:focus-visible,.btn:focus-visible,th button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}.nav.on{background:#C2410C2E;color:var(--accentText);font-weight:600}
+.sideh{font-size:11.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:16px 12px 6px}
+.scroll{overflow-x:auto}
+.dt{width:100%;border-collapse:collapse;table-layout:fixed;font-family:'Cascadia Mono','JetBrains Mono',Consolas,monospace;font-size:12.5px}
+.dt th{font-size:12px;padding:8px 12px;border-bottom:1px solid var(--line);color:var(--muted);text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dt td{padding:0 10px;border:0;line-height:21px;white-space:pre;vertical-align:top;overflow:hidden}
+.dt td.cmt{white-space:normal}
+.dt td.ln{text-align:right;color:var(--text3);padding-right:8px;user-select:none}
+.dt tr:hover td{background:inherit}
+.dt td.fold{text-align:center;color:var(--muted);background:var(--panel2);font-family:'Segoe UI Variable Text','Segoe UI',Inter,sans-serif;font-size:12.5px;line-height:30px;cursor:pointer}
+.frow{display:flex;gap:8px;align-items:center;padding:6px;border-radius:4px;color:var(--text);text-decoration:none}.frow:hover{background:var(--panel2)}.frow.on{background:var(--panel2);box-shadow:inset 2px 0 0 var(--accent)}
+.tbl{table-layout:fixed}.tbl th,.tbl td{padding:10px 8px}.tbl td:first-child,.tbl th:first-child{padding-left:14px}
+.tbl td>div{overflow:hidden}
+.iconbtn{width:30px;height:30px;border-radius:4px;border:1px solid var(--line);background:var(--panel);color:var(--green);display:inline-grid;place-items:center;cursor:pointer}.iconbtn:hover{background:#3CC47C2E;border-color:#3CC47C88}.iconbtn.open{background:#3CC47C2E;border-color:var(--green)}.iconbtn.off{color:var(--text3);cursor:not-allowed;background:transparent;border-color:transparent}.iconbtn:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.thb{all:unset;cursor:pointer;font:inherit;color:inherit;letter-spacing:inherit;text-transform:inherit}.thb:hover{color:var(--text)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.tl{color:inherit;text-decoration:none}.c-lbl{display:flex;gap:4px}.tl:hover .title{text-decoration:underline}
+.tl:focus-visible{outline:2px solid var(--blue);outline-offset:2px;border-radius:4px}
+@media (max-width:1180px){.tbl .c-diff{display:none}.tbl .c-lbl{display:none}}
+@media (max-width:960px){.side{display:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="tabs" role="tablist" id="tabs"></div>
+  <p class="blurb" id="blurb"></p>
+  <div id="views"></div>
+</div>
+<script>
+const R={backend:['schools_backend','#5EA2FF'],web:['schools_web','#F472B6']};
+const TX={'#E8B931':'#E8B931','#F05252':'#F58989','#3CC47C':'#4CC986','#5EA2FF':'#7EB5FF','#F472B6':'#F68EC5','#A3A3A3':'#A3A3A3'}; /* Theme *Text tokens (Glance) */
+const V={req:['Review required','#E8B931'],changes:['Changes requested','#F05252'],ok:['Approved','#3CC47C'],draft:['Draft','#A3A3A3']};
+const AV={saidasfour:'#7cc4ff','aya-shahal':'#f5a97f','fouad-abdeen':'#b4a7ff','mohamad':'#9be09b'};
+const PRS=[
+ {repo:'backend',num:852,title:'Fix/instruct 1120',author:'saidasfour',head:'fix/instruct-1120',base:'main',updated:'2h ago',comments:0,rev:'req',labels:['bug'],add:38,del:12,unread:true,reviewers:['mohamad'],rv:[['mohamad','req']],files:4},
+ {repo:'web',num:318,title:'INSTRUCT-1085: Teacher reset student password UI',author:'aya-shahal',head:'INSTRUCT-1085-teacher-reset-student-password',base:'dev',updated:'5h ago',comments:2,rev:'changes',labels:[],add:425,del:6,unread:true,reviewers:['mohamad'],rv:[['mohamad','changes']],files:5},
+ {repo:'backend',num:843,title:'INSTRUCT-1085: Allow teachers to reset student passwords',author:'aya-shahal',head:'INSTRUCT-1085-teacher-reset-student-password',base:'dev',updated:'1d ago',comments:1,rev:'ok',labels:[],add:228,del:22,reviewers:['mohamad'],rv:[['mohamad','ok']],files:8},
+ {repo:'backend',num:841,title:'INSTRUCT-1091: Add help tickets',author:'fouad-abdeen',head:'feature/INSTRUCT-1091',base:'dev',updated:'2d ago',comments:0,rev:'req',labels:['feature'],add:512,del:40,reviewers:['saidasfour','mohamad'],rv:[['saidasfour','ok'],['mohamad','req']],files:11},
+ {repo:'web',num:315,title:'INSTRUCT-1091: Help tickets page',author:'fouad-abdeen',head:'feature/INSTRUCT-1091',base:'dev',updated:'2d ago',comments:0,rev:'draft',labels:['feature'],add:290,del:3,draft:true,reviewers:[],rv:[],files:6}
+];
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const chip=p=>`<span class="chip" style="color:${TX[R[p.repo][1]]};background:${R[p.repo][1]}2E;border:0">${R[p.repo][0]}</span>`;
+const rev=p=>`<span class="rev" style="color:${TX[V[p.rev][1]]};background:${V[p.rev][1]}2E">${V[p.rev][0]}</span>`;
+const ini=a=>a.split(/[-_]/).map(s=>s[0]).join('').toUpperCase().slice(0,2);
+const av=a=>`<span class="av" title="${esc(a)}" style="background:${AV[a]}">${ini(a)}</span>`;
+const cm=n=>`<span class="cm"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>${n}</span>`;
+const diff=p=>`<span class="mono diff"><span class="a">+${p.add}</span> <span class="d">−${p.del}</span></span>`;
+const labels=p=>p.labels.map(l=>`<span class="label">${l}</span>`).join('');
+const dot=p=>`<span class="dot" style="background:${p.unread?'var(--blue)':'transparent'}"></span>`;
+const ttl=p=>`<span class="title" style="color:${p.draft?'var(--muted)':'var(--text)'}">${esc(p.title)}</span>`;
+const searchIco=`<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>`;
+const filters=(repo=true)=>`<div class="filters">
+ <label class="search">${searchIco}<input placeholder="Search title, branch or #number" aria-label="Search pull requests"></label>
+ ${repo?'<button class="btn" aria-haspopup="listbox" aria-expanded="false">Repo: All ▾</button>':''}
+ <button class="btn active" aria-label="Remove filter State: Open">State: Open ✕</button><button class="btn" aria-haspopup="listbox" aria-expanded="false">Author ▾</button><button class="btn" aria-haspopup="listbox" aria-expanded="false">Label ▾</button><button class="btn" aria-haspopup="listbox" aria-expanded="false">Assignee ▾</button><button class="btn" aria-haspopup="listbox" aria-expanded="false">Review ▾</button></div>`;
+const header=(t,extra='')=>`<div class="head"><h1>${t}</h1><span class="count">5 open · 2 repos</span>${extra}<span class="grow"></span><button class="btn">↻ Refresh · 1 min ago</button></div>`;
+
+/* E — Table + saved views */
+const E=()=>`<div style="display:flex;gap:18px;flex-wrap:wrap">
+ <div class="side"><div class="sideh" style="margin-top:4px">Views</div>
+  <nav aria-label="Saved views" style="display:flex;flex-direction:column;gap:2px"><a href="#" class="nav on" aria-current="page">Needs my review<span class="count">2</span></a><a href="#" class="nav">My PRs<span class="count">0</span></a><a href="#" class="nav">All open<span class="count">5</span></a><a href="#" class="nav">Drafts<span class="count">1</span></a><a href="#" class="nav">Recently merged<span class="count">12</span></a></nav>
+  <div class="sideh">Repos</div>
+  ${Object.keys(R).map(k=>`<label class="nav" style="justify-content:flex-start;gap:10px"><input type="checkbox" checked style="accent-color:${R[k][1]}">${R[k][0]}</label>`).join('')}
+  <button class="btn" style="margin:8px 12px 0">+ Add repo</button>
+  <div class="sideh">Saved filters</div><div style="display:flex;align-items:center"><a href="#" class="nav" style="flex:1">label:bug</a><button class="iconbtn" style="color:var(--muted);border-color:transparent;background:transparent;width:30px;height:30px" aria-label="Options for label:bug">⋯</button></div><div style="display:flex;align-items:center"><a href="#" class="nav" style="flex:1">author:aya-shahal</a><button class="iconbtn" style="color:var(--muted);border-color:transparent;background:transparent;width:30px;height:30px" aria-label="Options for author:aya-shahal">⋯</button></div>
+ </div>
+ <div style="flex:1 1 0;min-width:0">
+  <div class="head" style="align-items:flex-start"><div><h1 style="margin:0;font-size:28px;font-weight:600">Pull Requests · Needs my review</h1><div class="muted" style="margin-top:4px;font-size:14px">5 open · schools_backend, schools_web · fetched 1 min ago</div></div><span class="grow"></span><button class="iconbtn" style="color:var(--muted);border-color:transparent;background:transparent" aria-label="Refresh"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg></button></div>
+  ${filters()}
+  <div style="position:relative"><div class="card"><table class="tbl"><thead><tr><th style="width:24px"><span class="sr">Unread</span></th><th aria-sort="descending"><button class="thb">Title · updated ↓</button></th><th style="width:96px" aria-sort="none"><button class="thb">Into ▾</button></th><th style="width:190px" aria-sort="none"><button class="thb">Reviewer ▾</button></th><th class="c-diff" style="width:96px;text-align:right">Diff</th><th style="width:56px"><span class="sr">Actions</span></th></tr></thead><tbody>
+  ${PRS.map(p=>`<tr><td>${dotA(p)}</td>
+   <td style="min-width:0"><div style="display:flex;gap:6px;align-items:center;min-width:0">${chipS(p)}<a href="#" class="tl" data-open-pr="${p.num}" title="${esc(p.title)}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0">${ttl(p)}</a><span class="c-lbl">${labels(p)}</span></div>
+    <div class="meta" style="margin-top:4px;flex-wrap:nowrap;min-width:0"><span class="mono">#${p.num}</span>·<span style="white-space:nowrap">by ${p.author}</span>·<span class="mono" title="${esc(p.head)}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0">⎇ ${esc(p.head)}</span>·<span style="white-space:nowrap">${p.updated}</span>·${cm(p.comments)}</div></td>
+   <td>${base(p)}</td>
+   <td>${reviewers(p)}</td><td class="c-diff" style="text-align:right;white-space:nowrap">${diff(p)}</td>
+   <td style="text-align:right;white-space:nowrap">${mergeBtn(p)}</td></tr>`).join('')}
+  </tbody></table></div>
+  <div class="card mdlg" id="mdlg" hidden role="dialog" aria-modal="true" aria-label="Merge pull request #843" style="position:absolute;right:10px;top:196px;width:400px;padding:16px;border-color:#454545;box-shadow:0 18px 40px rgba(0,0,0,.55);z-index:2">
+   <div style="font-weight:600;margin-bottom:10px">Merge #843?</div>
+   <div class="meta" style="margin-bottom:12px">${chip(PRS[2])}<span class="mono">⎇ INSTRUCT-1085-…</span>${base(PRS[2])}</div>
+   <label class="muted" style="font-size:12px;display:block;margin-bottom:6px" for="cmsg">Commit message</label>
+   <input id="cmsg" value="INSTRUCT-1085: Allow teachers to reset student passwords (#843)" style="width:100%;height:34px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--text);padding:0 10px;font-size:13px">
+   <label class="meta" style="margin:10px 0 14px"><input type="checkbox" checked> Delete branch after merge</label>
+   <div style="display:flex;gap:8px;align-items:center"><button class="btn" data-close>Cancel</button><span class="grow"></span><button class="btn">Merge</button><button class="btn primary" data-primary>Squash and merge</button></div>
+  </div></div></div></div>`;
+const BASECOL={dev:['#A3A3A3','#2B2B2B'],staging:['#E8B931','#E8B9312E'],main:['#F58989','#F052522E']};
+function base(p){const c=BASECOL[p.base]||BASECOL.dev;return `<span class="mono" style="display:inline-flex;align-items:center;gap:5px;padding:1px 8px 2px;border-radius:4px;background:${c[1]};color:${c[0]};font-weight:500;white-space:nowrap">→ ${p.base}${p.base==='main'?' ⚠':''}</span>`}
+const MERGE_ICO=`<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="5" r="2.2"/><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="12" r="2.2"/><path d="M6 7.2v9.6M6 9c0 3 3 3 9.8 3"/></svg>`;
+function mergeBtn(p){return p.rev==='ok'
+ ?`<button class="iconbtn" data-merge="${p.num}" aria-label="Merge #${p.num} into ${p.base}">${MERGE_ICO}</button>`
+ :`<span class="iconbtn off" role="img" aria-label="Can't merge: ${p.draft?'draft':'needs approval'}">${MERGE_ICO}</span>`}
+const RVS={req:['Pending','#E8B931'],changes:['Changes requested','#F05252'],ok:['Approved','#3CC47C']};
+function reviewers(p){
+ if(!p.rv.length) return `<span class="muted" style="font-size:12.5px">${p.draft?'Draft · no reviewers':'No reviewer'}</span>`;
+ return `<div style="display:flex;flex-direction:column;gap:8px">${p.rv.map(([n,st])=>`<div style="display:flex;gap:8px;align-items:center;min-width:0">${av(n)}<div style="display:flex;flex-direction:column;gap:3px;min-width:0"><span style="font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${n}</span><span style="font-size:11px;font-weight:600;letter-spacing:.04em;border-radius:4px;padding:1px 7px 2px;align-self:flex-start;white-space:nowrap;color:${TX[RVS[st][1]]};background:${RVS[st][1]}2E">${RVS[st][0]}</span></div></div>`).join('')}</div>`}
+const chipS=p=>`<span class="chip" title="${R[p.repo][0]}" style="color:${TX[R[p.repo][1]]};background:${R[p.repo][1]}2E;border:0">${p.repo}</span>`;
+const dotA=p=>p.unread?`<span class="dot" role="img" aria-label="Updated since you last viewed" title="Updated since you last viewed" style="background:var(--blue)"></span>`:'';
+
+
+/* F — PR diff view (DiffPage, PR mode) */
+const mergeBody=(p)=>`<div style="font-weight:600;margin-bottom:10px">Merge #${p.num}?</div>
+   <div class="meta" style="margin-bottom:12px">${chip(p)}<span class="mono">⎇ ${esc(p.head.slice(0,18))}…</span>${base(p)}</div>
+   <label class="muted" style="font-size:12px;display:block;margin-bottom:6px" for="cmsg2">Commit message</label>
+   <input id="cmsg2" value="${esc(p.title)} (#${p.num})" style="width:100%;height:30px;border-radius:4px;border:1px solid var(--line);background:var(--bg);color:var(--text);padding:0 10px;font-size:13px">
+   <label class="meta" style="margin:10px 0 14px"><input type="checkbox" checked> Delete branch after merge</label>
+   <div style="display:flex;gap:8px;align-items:center"><button class="btn" data-close>Cancel</button><span class="grow"></span><button class="btn">Merge</button><button class="btn primary" data-primary>Squash and merge</button></div>`;
+const FILES=[['app/modules','course','router.py',9,3,true],['','','schema.py',3,0],['','','service.py',42,16],['','membership/institute_membership','models.py',19,0],['','membership','constants.py',3,0],['','','router.py',43,1],['','','schema.py',9,0],['','','service.py',100,2]];
+const DL=[ // [oldNo, oldText, newNo, newText, kind]
+ [735,'    db: Session = Depends(get_db),',735,'    db: Session = Depends(get_db),','ctx'],
+ [736,'    current_user: schemas_user.User = Depends(get_current_user),',736,'    current_user: schemas_user.User = Depends(get_current_user),','ctx'],
+ [737,'):',737,'):','ctx'],
+ [738,'    """Administrator / chair edit of a teacher\'s per-member permission flags','','','del'],
+ [739,'    (currently `can_manage_roster`). Chairs are limited to teachers enrolled','','','del'],
+ [740,'    under a department they run."""','','','del'],
+ [741,'    service = CourseService(db)',738,'    service = CourseService(db)','ctx'],
+ [742,'    tenant_id, institute_id, department_ids = resolve_scope(db, current_user)',739,'    tenant_id, institute_id, department_ids = resolve_scope(db, current_user)','ctx'],
+ [743,'    assert_membership_in_departments(db, institute_membership_id, department_ids)',740,'    assert_membership_in_departments(db, institute_membership_id, department_ids)','ctx'],
+ ['','',741,'    if (','add'],
+ ['','',742,'        payload.can_reset_students_password is not None','add'],
+ ['','',743,'        and current_user.role != Roles.ADMINISTRATOR.value','add'],
+ ['','',744,'    ):','add'],
+ ['','',745,'        raise HTTPException(','add'],
+ ['','',746,'            status_code=403,','add'],
+ ['','',747,'            detail="Only an administrator can change password reset access",','add'],
+ ['','',748,'        )','add'],
+ [744,'    return service.set_teacher_permissions(',749,'    return service.set_teacher_permissions(','ctx'],
+ [745,'        tenant_id,',750,'        tenant_id,','ctx'],
+ [746,'        institute_id,',751,'        institute_id,','ctx'],
+];
+const ICO={up:'<path d="M6 15l6-6 6 6"/>',down:'<path d="M6 9l6 6 6-6"/>',left:'<path d="M19 12H5M11 6l-6 6 6 6"/>',right:'<path d="M5 12h14M13 6l6 6-6 6"/>',expand:'<path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>',back:'<path d="M15 6l-6 6 6 6"/>',refresh:'<path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/>',gh:'<path d="M9 19c-4 1.3-4-2-6-2.5M15 21v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1-.3-3.4 1.3a11.6 11.6 0 0 0-6 0C6.8 2.8 5.7 3.1 5.7 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4.3 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/>',folder:'<path d="M3 7h6l2 2h10v10H3z"/>',sparkle:'<path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"/>',check:'<path d="M5 12l5 5 9-10"/>'};
+const ic=(k,sz=16)=>`<svg width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICO[k]}</svg>`;
+const ghost=(k,label)=>`<button class="iconbtn" style="color:var(--muted);border-color:transparent;background:transparent" aria-label="${label}">${ic(k)}</button>`;
+const F=()=>{const p=PRS[2];const BG={del:'#F052522E',add:'#3CC47C29',ctx:'transparent'};
+ const cell=(no,txt,kind,side)=>{const k=(kind==='del'&&side==='new')||(kind==='add'&&side==='old')?'pad':kind;
+  const bg=k==='pad'?'var(--bg)':BG[k];
+  return `<td class="ln" style="background:${bg}">${no}</td><td class="code" style="background:${bg}">${esc(txt)||'&nbsp;'}</td>`};
+ return `<a href="#" data-back class="nav" style="display:inline-flex;gap:6px;padding:4px 8px;margin:-4px 0 6px -8px;color:var(--muted)">${ic('back',14)} Pull Requests</a>
+ <div class="head" style="align-items:flex-start;margin-bottom:8px"><div style="min-width:0">
+  <h1 style="margin:0;font-size:26px;font-weight:600"><span class="muted" style="font-weight:500">#${p.num}</span> · ${esc(p.title)}</h1>
+  <div class="meta" style="margin-top:8px;font-size:13px">${chip(p)}<span class="mono" style="color:var(--text)">⎇ ${esc(p.head)}</span><span>→</span>${base(p)}<span>·</span><span>by ${p.author}</span><span>·</span><span>${p.files} files</span><span>·</span>${diff(p)}<span>·</span><span>updated ${p.updated}</span></div>
+ </div><span class="grow"></span>${ghost('refresh','Refresh')}${ghost('gh','Open on GitHub')}</div>
+ <div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin:0 0 16px;font-size:13px">
+  <span class="muted" style="font-size:12px;text-transform:uppercase;letter-spacing:.05em;font-weight:600">Reviewers</span>
+  <span style="display:inline-flex;gap:8px;align-items:center">${av('mohamad')}<span>mohamad</span><span class="rev" style="color:#3CC47C;background:#3CC47C2E">Approved</span></span>
+  <span class="muted">·</span><span style="display:inline-flex;gap:6px;align-items:center;color:#3CC47C">${ic('check',14)}No conflicts</span>
+  <span class="muted">·</span>${cm(p.comments)}<span class="muted">1 open conversation</span>
+ </div>
+ <div style="display:flex;gap:16px;align-items:stretch">
+  <aside class="card" style="flex:0 0 290px;padding:12px;display:flex;flex-direction:column;gap:10px;position:relative;overflow:visible">
+   <button class="btn primary" style="width:100%;justify-content:center;height:36px">${ic('sparkle',14)} Review with Claude</button>
+   <div style="padding:4px 4px 0"><div style="display:flex;gap:6px;align-items:baseline"><span style="font-weight:600;color:${TX['#5EA2FF']}">schools_backend</span><span class="muted" style="font-size:12px">8 files</span></div>
+    <div class="muted mono" style="font-size:11.5px;margin-top:2px">${esc(p.head)} → dev</div></div>
+   <div style="display:flex;flex-direction:column;gap:1px;font-size:13px">
+    ${(()=>{let out='',last='';FILES.forEach((f,i)=>{const dir=(f[1]||last);if(f[1]&&f[1]!==last){out+=`<div class="muted" style="display:flex;gap:6px;align-items:center;padding:6px 6px 2px;font-size:12.5px">${ic('folder',13)}${f[0]?f[0]+'/':''}${f[1]}</div>`;last=f[1]}
+      out+=`<a href="#" class="frow${f[5]?' on':''}" style="padding-left:24px"><span style="color:#7EB5FF;font-weight:700;font-size:11px">M</span><span style="flex:1">${f[2]}</span><span class="mono diff" style="font-size:11.5px"><span class="a">+${f[3]}</span>${f[4]?` <span class="d">−${f[4]}</span>`:''}</span></a>`});return out})()}
+   </div>
+   <span class="grow"></span>
+   <div style="display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line);padding-top:10px">
+    <button class="btn" style="width:100%;justify-content:center">Resolve all</button>
+    <button class="btn primary" data-merge="843" data-dlg="mdlg2" style="width:100%;justify-content:center;height:36px">${MERGE_ICO} Merge</button>
+   </div>
+   <div class="card mdlg" id="mdlg2" hidden role="dialog" aria-modal="true" aria-label="Merge pull request #843" style="position:absolute;left:12px;bottom:58px;width:400px;padding:16px;border-color:#454545;box-shadow:0 18px 40px rgba(0,0,0,.6);z-index:3">${mergeBody(p)}</div>
+  </aside>
+  <section class="card" style="flex:1;min-width:0;display:flex;flex-direction:column">
+   <div style="display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap">
+    <span class="rev" style="color:#7EB5FF;background:#5EA2FF2E">Modified</span><span class="mono" style="font-size:13px;color:var(--text)">app/modules/course/router.py</span><span class="mono diff"><span class="a">+9</span> <span class="d">−3</span></span>
+    <span class="grow"></span>
+    <button class="btn" style="border-color:transparent;background:transparent;color:var(--muted)">${ic('expand',14)} Whole file</button>
+    <span class="muted" style="font-size:12.5px">1 of 2 differences</span>${ghost('up','Previous difference')}${ghost('down','Next difference')}
+    <span style="width:1px;height:20px;background:var(--line)"></span>${ghost('left','Previous file')}<span class="muted" style="font-size:12.5px">1/8 files</span>${ghost('right','Next file')}
+   </div>
+   <div style="overflow-x:auto"><table class="dt"><colgroup><col style="width:52px"><col><col style="width:52px"><col></colgroup>
+    <thead><tr><th colspan="2" class="mono" style="text-transform:none;letter-spacing:0">dev <span style="color:var(--text3)">· merge-base 3f9c2e1</span></th><th colspan="2" class="mono" style="text-transform:none;letter-spacing:0">${esc(p.head)} <span style="color:var(--text3)">· a81d0f4</span></th></tr></thead>
+    <tbody><tr><td colspan="4" class="fold">⌄ 734 unchanged lines</td></tr>
+    ${DL.map((l,i)=>`<tr>${cell(l[0],l[1],l[4],'old')}${cell(l[2],l[3],l[4],'new')}</tr>`+(i===12?`<tr><td colspan="2" style="background:var(--bg)"></td><td colspan="2" class="cmt" style="padding:8px 14px 10px 60px;background:var(--panel)">
+      <div style="border:1px solid var(--line);border-left:3px solid var(--review);border-radius:6px;background:var(--panel2);padding:10px 12px;font-family:'Segoe UI Variable Text','Segoe UI',Inter,sans-serif">
+       <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><span class="av" style="background:#A78BFA2E !important;color:#B9A2FB !important">C</span><b style="font-size:13px">Claude</b><span class="muted" style="font-size:12px">on line 743 · posted to GitHub</span></div>
+       <div style="font-size:13px;line-height:1.5">Compare against <span class="mono">Roles.ADMINISTRATOR</span> itself, not <span class="mono">.value</span>: the rest of this module compares enums directly, so a role stored as the enum would slip past this check.</div>
+       <div style="display:flex;gap:6px;margin-top:8px"><button class="btn" style="height:28px">Reply</button><button class="btn" style="height:28px">Resolve</button></div></div></td></tr>`:'')).join('')}
+    <tr><td colspan="4" class="fold">⌄ 247 unchanged lines</td></tr></tbody></table></div>
+  </section></div>`};
+
+const OPTS=[
+ ['Pull Requests',E,'Pull Requests page: every open PR across the Crew projects. Click a PR title to open its diff; click the green merge icon on an approved PR for the merge dialog.'],
+ ['#843 · Diff',F,'Diff tab in PR mode: what opens when you click a PR. MERGE opens the same dialog as the list.']
+];
+const tabs=document.getElementById('tabs'),views=document.getElementById('views'),blurb=document.getElementById('blurb');
+OPTS.forEach((o,i)=>{const b=document.createElement('button');b.className='tab';b.role='tab';b.textContent=o[0];b.onclick=()=>show(i);tabs.appendChild(b);
+ const v=document.createElement('section');v.className='opt';v.innerHTML=o[1]();views.appendChild(v)});
+function show(i){[...tabs.children].forEach((b,j)=>b.setAttribute('aria-selected',j===i));[...views.children].forEach((v,j)=>v.classList.toggle('on',j===i));blurb.textContent=OPTS[i][2]}
+show(0);
+const openDlg=()=>[...document.querySelectorAll('.mdlg')].find(d=>!d.hidden);
+function closeDlg(d){d.hidden=true;d._from&&d._from.focus();document.querySelectorAll('.iconbtn.open').forEach(x=>x.classList.remove('open'))}
+document.addEventListener('click',e=>{
+ const o=e.target.closest('[data-open-pr]');if(o){e.preventDefault();show(1);window.scrollTo(0,0);return}
+ const back=e.target.closest('[data-back]');if(back){e.preventDefault();show(0);return}
+ const m=e.target.closest('[data-merge]');
+ if(m){const d=document.getElementById(m.dataset.dlg||'mdlg');const tr=m.closest('tr');
+  if(tr){const r=tr.getBoundingClientRect(),w=d.parentElement.getBoundingClientRect();d.style.top=(r.bottom-w.top+6)+'px'}
+  d.hidden=false;d._from=m;setTimeout(()=>d.querySelector('[data-primary]').focus());m.classList.add('open');return}
+ const d=openDlg();if(d&&(e.target.closest('[data-close]')||!e.target.closest('.mdlg')))closeDlg(d)});
+document.addEventListener('keydown',e=>{const d=openDlg();if(!d)return;
+ if(e.key==='Escape'){closeDlg(d);return}
+ if(e.key==='Tab'){const f=[...d.querySelectorAll('button,input')];const i=f.indexOf(document.activeElement);
+  if(e.shiftKey&&i<=0){e.preventDefault();f[f.length-1].focus()}else if(!e.shiftKey&&i===f.length-1){e.preventDefault();f[0].focus()}}});
+</script>
+</body>
+</html>
