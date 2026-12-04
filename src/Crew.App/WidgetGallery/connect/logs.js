@@ -140,9 +140,10 @@
   /** A Python traceback's frames (outermost first), and its last line (the exception). */
   function traceback(text) {
     const frames = [];
-    const re = /File "([^"]+)", line (\d+), in ([^\n]+)/g;
+    // Each frame, with the source line Python prints under it when it has one.
+    const re = /File "([^"]+)", line (\d+), in ([^\n]+)(?:\r?\n(?![ \t]*File ")[ \t]+([^\r\n]+))?/g;
     let m;
-    while ((m = re.exec(text))) frames.push({ file: shortPath(m[1]), line: +m[2], fn: m[3].trim(), app: !isLibrary(m[1]) });
+    while ((m = re.exec(text))) frames.push({ file: shortPath(m[1]), path: m[1], line: +m[2], fn: m[3].trim(), code: m[4] ? m[4].trim() : '', app: !isLibrary(m[1]) });
     const lines = text.trim().split('\n').map(s => s.trim()).filter(Boolean);
     const last = lines.length ? lines[lines.length - 1] : '';
     return { frames, error: /^[\w.]+(Error|Exception|Warning|Exit|Interrupt)\b|^[\w.]+: /.test(last) ? last : '' };

@@ -35,8 +35,6 @@ public sealed class WidgetHost
     /// <summary>crew.jiraProjects' names: read from Jira once each while Crew runs.</summary>
     private readonly Crew.Core.Jira.ProjectNames _projects = new(() => AppHost.Instance.Jira);
 
-    /// <summary>Widgets with a crew.reportBug open in the New issue panel: one each.</summary>
-    private readonly HashSet<string> _reporting = [];
     private Task<CoreWebView2Environment>? _env;
     private ClockState? _clock;
     private long _lastNotification;
@@ -297,13 +295,10 @@ public sealed class WidgetHost
     {
         if (!AppHost.Instance.IsConfigured) throw new InvalidOperationException("Crew isn't connected to Jira yet");
         var (draft, files) = WidgetBugReport.Read(report, AppHost.Instance.Settings.ProjectKeys);
-        if (!_reporting.Add(view.Id)) throw new InvalidOperationException("this widget's last bug report is still open in Crew");
-        try
-        {
-            var created = await App.ReportBug(draft, files, Store.Get(view.Id).Name);
-            return created is null ? null : new { key = created.Key, url = created.Url };
-        }
-        finally { _reporting.Remove(view.Id); }
+        // A report while another is still open replaces it (that one ends with null): clicking Report again brings the
+        // form back with the newest bug, instead of a refusal the user can't act on.
+        var created = await App.ReportBug(draft, files, Store.Get(view.Id).Name);
+        return created is null ? null : new { key = created.Key, url = created.Url };
     }
 
     /// <summary>Answers one call from a widget page.</summary>

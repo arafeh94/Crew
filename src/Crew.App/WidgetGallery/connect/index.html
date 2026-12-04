@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Connect</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="styles.css?v=5">
+<link rel="stylesheet" href="styles.css?v=7">
 </head>
 <body>
 <div id="app">
@@ -30,6 +30,7 @@
   <div id="onboard" class="onboard" hidden></div>
   <div id="explorer" class="body" hidden>
     <aside id="sidebar" class="sidebar" aria-label="Filters"></aside>
+    <div class="resizer side" role="separator" aria-orientation="vertical" aria-label="Resize filters" tabindex="0" data-pane="side"></div>
     <section class="center">
       <div id="histo" class="histo" aria-label="Events over time"></div>
       <div class="results">
@@ -47,17 +48,18 @@
         <div id="empty" class="empty" hidden></div>
       </div>
     </section>
+    <div class="resizer dr" role="separator" aria-orientation="vertical" aria-label="Resize details" tabindex="0" data-pane="drawer"></div>
     <aside id="drawer" class="drawer" hidden aria-label="Event details"></aside>
   </div>
 </div>
 <div id="toasts" class="toasts" aria-live="polite"></div>
-<script src="dev-mock.js?v=5"></script>
-<script src="aws.js?v=5"></script>
-<script src="logs.js?v=5"></script>
-<script src="ai.js?v=5"></script>
-<script src="kinds.js?v=5"></script>
-<script src="source.js?v=5"></script>
-<script src="profiles.js?v=5"></script>
-<script src="app.js?v=5"></script>
+<script src="dev-mock.js?v=7"></script>
+<script src="aws.js?v=7"></script>
+<script src="logs.js?v=7"></script>
+<script src="ai.js?v=7"></script>
+<script src="kinds.js?v=7"></script>
+<script src="source.js?v=7"></script>
+<script src="profiles.js?v=7"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>

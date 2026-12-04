@@ -180,3 +180,9 @@ test("CSV export quotes what needs it", () => {
   assert.equal(out[0], "time,level,message,Status,Latency,User,Tenant");
   assert.match(out[1], /^2026-12-04T15:02:40\.681Z,INFO,GET \/teacher_students\/gradebook\/3006\?term_id=567,200,84,207755,46$/);
 });
+
+test("stack frames keep the source line Python prints under them", () => {
+  const tb = L.traceback('Traceback (most recent call last):\n  File "/app/tenancy/guard.py", line 192, in _filter_statements\n    raise TenantLeak(stmt)\n  File "/usr/lib/python3.12/threading.py", line 1075, in _bootstrap_inner\n  File "/app/auth/auth.py", line 1191, in switch_member_scope\n    user = svc.get_user_by_id(uid)\nTenantLeak: user');
+  assert.deepEqual(tb.frames.map(f => f.code), ["raise TenantLeak(stmt)", "", "user = svc.get_user_by_id(uid)"]);
+  assert.equal(tb.frames[0].path, "/app/tenancy/guard.py");
+});

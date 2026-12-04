@@ -75,13 +75,13 @@
     window.addEventListener('keydown', onKey);
     document.addEventListener('mousedown', e => {
       const t = e.target;
-      if (t.closest('.menu, .modal-bg, .toasts')) return;
+      if (t.closest('.menu, .modal-bg, .toasts, .resizer')) return;
       if (cur && cur.selected && !$('#drawer').hidden && !t.closest('#drawer') && !(t.closest('.row .line') && !t.closest('.chev'))) closeDrawer(cur);
       const side = $('#sidebar');
       if (side.classList.contains('open') && !t.closest('#sidebar, #filtersBtn')) side.classList.remove('open');
     });
     document.addEventListener('click', e => {
-      if (!cur || !cur.expanded.size || e.target.closest('.menu, .modal-bg, .toasts')) return;
+      if (!cur || !cur.expanded.size || e.target.closest('.menu, .modal-bg, .toasts, .resizer')) return;
       const row = e.target.closest('.row');
       const away = [...cur.expanded].filter(id => !row || row.dataset.id !== id);
       if (!away.length) return;
@@ -90,6 +90,7 @@
       render(cur);
     }, true);
     window.addEventListener('resize', () => cur && render(cur));
+    wireResizers();
     if (crew.on) {
       crew.on('hidden', () => { hidden = true; for (const v of views.values()) v.source.setHidden(true); });
       crew.on('shown', () => { hidden = false; for (const v of views.values()) v.source.setHidden(false); });
@@ -125,6 +126,57 @@
     $('#retryBtn').addEventListener('click', () => cur && startView(cur));
     $('#newPill').addEventListener('click', () => { $('#table').scrollTop = 0; });
     $('#table').addEventListener('scroll', () => { if (!cur) return; if ($('#table').scrollTop < 4) { cur.newCount = 0; updatePill(cur); } scheduleRender(cur); }, { passive: true });
+  }
+
+  // ---------------------------------------------------------------- resizable panes
+
+  const PANES = {
+    side: { key: 'sideW', css: '--side-w', def: 232, min: 180, max: 480, el: () => $('#sidebar'), size: (r, x) => x - r.left },
+    drawer: { key: 'drawerW', css: '--drawer-w', def: 400, min: 320, max: 900, el: () => $('#drawer'), size: (r, x) => r.right - x },
+  };
+
+  function setPane(p, w, save) {
+    const room = $('#explorer').clientWidth - 360; // the table keeps at least this much
+    const width = Math.round(Math.max(p.min, Math.min(p.max, Math.max(p.min, room), w)));
+    $('#explorer').style.setProperty(p.css, width + 'px');
+    if (save) profiles.setSettings({ [p.key]: width });
+    if (cur) render(cur);
+    return width;
+  }
+
+  /** Drag the line between panes to resize; arrows nudge it; double-click puts it back. Widths are remembered. */
+  function wireResizers() {
+    for (const p of Object.values(PANES)) if (settings()[p.key]) $('#explorer').style.setProperty(p.css, settings()[p.key] + 'px');
+    document.querySelectorAll('.resizer').forEach(h => {
+      const p = PANES[h.dataset.pane];
+      h.addEventListener('pointerdown', e => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        h.setPointerCapture(e.pointerId);
+        h.classList.add('dragging');
+        document.body.classList.add('resizing');
+        const r = p.el().getBoundingClientRect();
+        let w = r.width;
+        const move = ev => { w = setPane(p, p.size(r, ev.clientX), false); };
+        const up = () => {
+          h.removeEventListener('pointermove', move);
+          h.classList.remove('dragging');
+          document.body.classList.remove('resizing');
+          setPane(p, w, true);
+        };
+        h.addEventListener('pointermove', move);
+        h.addEventListener('pointerup', up, { once: true });
+        h.addEventListener('pointercancel', up, { once: true });
+      });
+      h.addEventListener('dblclick', () => setPane(p, p.def, true));
+      h.addEventListener('keydown', e => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        e.preventDefault();
+        e.stopPropagation();
+        const grow = (e.key === 'ArrowRight') === (h.dataset.pane === 'side');
+        setPane(p, p.el().getBoundingClientRect().width + (grow ? 16 : -16), true);
+      });
+    });
   }
 
   function showChrome(explorer) {
@@ -882,11 +934,14 @@
       const frames = stack.slice().reverse(); // innermost first
       const app = frames.filter(f => f.app);
       const lib = frames.filter(f => !f.app);
-      (app.length ? app : frames.slice(0, 1)).forEach((f, i) => box.append(el('div', { class: i === 0 ? 'top' : null }, `${f.file.split('/').slice(-2).join('/')}:${f.line}`, el('span', { class: 'fn', text: f.fn }))));
+      // A frame: where (the full path on hover; a click copies file:line), the function, and the line of code.
+      const frame = (f, cls, where) => el('button', { class: ['frame', cls].filter(Boolean).join(' '), title: `${f.path || f.file}:${f.line}`, onclick: () => copy(`${f.file}:${f.line}`, `Copied ${f.file}:${f.line}`) },
+        el('span', { class: 'loc', text: `${where}:${f.line}` }), el('span', { class: 'fn', text: f.fn }), f.code ? el('code', { class: 'src', text: f.code }) : null);
+      (app.length ? app : frames.slice(0, 1)).forEach((f, i) => box.append(frame(f, i === 0 ? 'top' : null, f.file.split('/').slice(-2).join('/'))));
       if (lib.length && app.length) {
         const names = [...new Set(lib.map(f => f.file.split('/')[0]))].slice(0, 4).join(', ');
         const more = el('button', { class: 'more', text: `+ ${lib.length} library frame${lib.length === 1 ? '' : 's'} (${names})` });
-        more.onclick = () => { more.replaceWith(...lib.map(f => el('div', { class: 'lib' }, `${f.file}:${f.line}`, el('span', { class: 'fn', text: f.fn })))); };
+        more.onclick = () => { more.replaceWith(...lib.map(f => frame(f, 'lib', f.file))); };
         box.append(more);
       }
       scroll.append(box);
