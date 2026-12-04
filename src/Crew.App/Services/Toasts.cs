@@ -115,7 +115,8 @@ public static class Toasts
     {
         var key = $"{pr.Repo}#{pr.Pr.Number}";
         lock (FailedMerges) FailedMerges[key] = pr;
-        Send(new AppNotificationBuilder().AddArgument(PrArg, key).AddText(title).AddText(body));
+        var id = Keep(title, body, null);
+        Send(new AppNotificationBuilder().AddArgument(PrArg, key).Reads([id]).AddText(title).AddText(body));
     }
 
     /// <summary>A passing note (a teammate clocked in): not kept for the Inbox; a click opens Crew.</summary>

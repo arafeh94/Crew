@@ -181,16 +181,13 @@ public sealed class InboxPage
             head.Margin = new Thickness(2, _list.Children.Count == 0 ? 0 : 10, 0, 0);
             _list.Children.Add(head);
         }
-        // Unread first (all of them, newest first), then what was read, by day.
-        var unread = all.Where(t => !t.Read).ToList();
-        if (unread.Count > 0)
+        // One timeline, newest first, by day: read or not (unread rows keep their dot), so what just came is on top
+        // even when its Windows toast was clicked (which marks it read).
+        foreach (var day in items.GroupBy(t => t.At.ToLocalTime().Date))
         {
-            Head(unread.Count == 1 ? "New" : $"New · {unread.Count}");
-            foreach (var t in unread) _list.Children.Add(Row(t, now));
-        }
-        foreach (var day in items.Where(t => t.Read).GroupBy(t => t.At.ToLocalTime().Date))
-        {
-            Head(day.Key == DateTime.Today ? "Today" : day.Key == DateTime.Today.AddDays(-1) ? "Yesterday" : day.Key.ToString("dddd d MMMM"));
+            var label = day.Key == DateTime.Today ? "Today" : day.Key == DateTime.Today.AddDays(-1) ? "Yesterday" : day.Key.ToString("dddd d MMMM");
+            var fresh = day.Count(t => !t.Read);
+            Head(fresh > 0 ? $"{label} · {fresh} new" : label);
             foreach (var t in day) _list.Children.Add(Row(t, now));
         }
         if (all.Count > items.Count)

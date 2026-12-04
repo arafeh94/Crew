@@ -107,7 +107,10 @@ public static class BackgroundReviews
                 if (p.Running) continue;
                 bool followed;
                 lock (Followers) followed = Followers.ContainsKey(key);
-                if (!followed) Toasts.ShowText(p.State == ReviewState.Done ? $"Claude reviewed {key}" : $"Claude couldn't review {key}", Summary(p));
+                // Always in the Inbox; on Windows too when no Diff tab shows the review (that tab says it itself).
+                var title = p.State == ReviewState.Done ? $"Claude reviewed {key}" : $"Claude couldn't review {key}";
+                if (followed) Toasts.Keep(title, Summary(p), null);
+                else Toasts.ShowText(title, Summary(p));
                 return;
             }
         }
