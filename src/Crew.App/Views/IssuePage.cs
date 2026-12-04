@@ -1217,38 +1217,6 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
     }
 
 
-    /// <summary>
-    /// Images pasted in Jira's editor carry no file name ("[image]"), so they are matched by order: the
-    /// description, then comments oldest first, take the issue's image attachments in upload order, skipping
-    /// attachments that a named image already refers to. Keys: the description string, or the comment.
-    /// </summary>
-    private static Dictionary<object, List<Crew.Core.Jira.JiraAttachment>> UnnamedImages(Crew.Core.Jira.IssueDetail i) =>
-        Unnamed(i, Crew.Core.Jira.Adf.ImageTokens, image: true);
-
-    /// <summary>The same for attached files that aren't pictures ("[file]" cards), from the non-image attachments.</summary>
-    private static Dictionary<object, List<Crew.Core.Jira.JiraAttachment>> UnnamedFiles(Crew.Core.Jira.IssueDetail i) =>
-        Unnamed(i, Crew.Core.Jira.Adf.FileTokens, image: false);
-
-    private static Dictionary<object, List<Crew.Core.Jira.JiraAttachment>> Unnamed(Crew.Core.Jira.IssueDetail i, System.Text.RegularExpressions.Regex tokens, bool image)
-    {
-        var result = new Dictionary<object, List<Crew.Core.Jira.JiraAttachment>>();
-        var texts = new List<(object Key, string Text)> { (i.Description, i.Description) };
-        texts.AddRange(i.Comments.OrderBy(c => c.Created).Select(c => ((object)c, c.Text)));
-        var named = texts.SelectMany(t => tokens.Matches(t.Text).Select(m => m.Groups["name"].Value.Trim()))
-            .Where(n => n.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var pool = new Queue<Crew.Core.Jira.JiraAttachment>((i.Attachments ?? [])
-            .Where(a => Images.IsImage(a.FileName) == image && !named.Contains(a.FileName))
-            .OrderBy(a => long.TryParse(a.Id, out var n) ? n : long.MaxValue));
-        foreach (var (key, text) in texts)
-        {
-            var count = tokens.Matches(text).Count(m => m.Groups["name"].Value.Trim().Length == 0);
-            var list = new List<Crew.Core.Jira.JiraAttachment>();
-            while (count-- > 0 && pool.Count > 0) list.Add(pool.Dequeue());
-            result[key] = list;
-        }
-        return result;
-    }
-
     /// <summary>Jira text rendered (see <see cref="RichText.Render"/>); attachment errors show as toasts.</summary>
     private StackPanel FormattedText(string text, IReadOnlyList<Crew.Core.Jira.JiraAttachment> attachments, IReadOnlyList<Crew.Core.Jira.JiraAttachment> unnamed,
         IReadOnlyList<Crew.Core.Jira.JiraAttachment>? unnamedFiles = null) =>
@@ -1393,9 +1361,14 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
     /// <summary>The description being edited (kept across reloads of the facts), with the images pasted into it.</summary>
     private (string Text, List<UploadFile> Images)? _editing;
 
-    /// <summary>Description card: the formatted text with an Edit button, or the editor while editing.</summary>
-    private Border DescriptionCard(IssueDetail i, IReadOnlyList<JiraAttachment> unnamed)
+    /// <summary>
+    /// Description card: the formatted text with an Edit button, or the editor while editing. Attachments that no
+    /// text shows (added through Jira's attachment panel) sit under the text, as cards like the pasted ones.
+    /// </summary>
+    private Border DescriptionCard(IssueDetail i, AttachmentPlacement placed)
     {
+        var unnamed = placed.UnnamedImages.TryGetValue(i.Description, out var ui) ? ui : [];
+        var unnamedFiles = placed.UnnamedFiles.TryGetValue(i.Description, out var uf) ? uf : [];
         var body = new StackPanel { Spacing = 8 };
         var card = Card(body);
         var header = new Grid();
@@ -1413,25 +1386,24 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
             var n = 0;
             var text = Crew.Core.Jira.Adf.ImageTokens.Replace(i.Description, m =>
                 m.Groups["name"].Value.Trim().Length > 0 || n >= unnamed.Count ? m.Value : Crew.Core.Jira.Adf.ImageToken(unnamed[n++].FileName));
-            var files = UnnamedFiles(i).TryGetValue(i.Description, out var df0) ? df0 : [];
             var nf = 0;
             text = Crew.Core.Jira.Adf.FileTokens.Replace(text, m =>
-                m.Groups["name"].Value.Trim().Length > 0 || nf >= files.Count ? m.Value : Crew.Core.Jira.Adf.FileToken(files[nf++].FileName));
+                m.Groups["name"].Value.Trim().Length > 0 || nf >= unnamedFiles.Count ? m.Value : Crew.Core.Jira.Adf.FileToken(unnamedFiles[nf++].FileName));
             edit.Click += (_, _) =>
             {
                 // TextBox lines end in "\r"; "\n" (or "\r\n") from Jira would show doubled or broken lines.
                 _editing = (text.Replace("\r\n", "\n").Replace('\r', '\n').Replace('\n', '\r'), []);
-                ReplaceCard(card, DescriptionCard(i, unnamed));
+                ReplaceCard(card, DescriptionCard(i, placed));
             };
-            body.Children.Add(i.Description.Length == 0
-                ? Text("No description.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush")
-                : FormattedText(i.Description, i.Attachments ?? [], unnamed, UnnamedFiles(i).TryGetValue(i.Description, out var df) ? df : []));
+            if (i.Description.Length > 0) body.Children.Add(FormattedText(i.Description, i.Attachments ?? [], unnamed, unnamedFiles));
+            else if (placed.Loose.Count == 0) body.Children.Add(Text("No description.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+            if (placed.Loose.Count > 0) body.Children.Add(RichText.Strip(placed.Loose, Failed, _key));
             return card;
         }
 
         var box = new TextBox
         {
-            PlaceholderText = "Describe the work. Paste or drop screenshots to add them.",
+            PlaceholderText = "Describe the work. Paste, drop or attach screenshots and files to add them.",
             AcceptsReturn = true, // before Text: a single-line TextBox keeps only the first line of what it's given
             TextWrapping = TextWrapping.Wrap,
             MinHeight = 140,
@@ -1468,21 +1440,38 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
             e.Handled = true;
             try
             {
-                var (pasted, plain) = await Images.ReadPasteAsync(Windows.ApplicationModel.DataTransfer.Clipboard.GetContent());
+                var (pasted, plain) = await Images.ReadPasteAsync(Windows.ApplicationModel.DataTransfer.Clipboard.GetContent(), anyFile: true);
                 if (pasted.Count > 0) { InsertImages(pasted); return; }
                 if (string.IsNullOrEmpty(plain)) return;
                 PasteText(box, plain, InsertImages); // a long paste can become an attached file
             }
             catch (Exception ex) { ShowError("Couldn't paste: " + ex.Message); }
         };
-        ActionControls.AcceptImageDrops(card, InsertImages, ShowError);
+        ActionControls.AcceptImageDrops(card, InsertImages, ShowError, anyFile: true);
+        // Attach: pick files, in at the caret like a paste. Where the Edit button was, while editing.
+        var attach = IconButton("\uE723", "Attach files");
+        Grid.SetColumn(attach, 1);
+        header.Children.Add(attach);
+        attach.Click += async (_, _) =>
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, App.MainHwnd);
+            picker.FileTypeFilter.Add("*");
+            try
+            {
+                var picked = await picker.PickMultipleFilesAsync();
+                if (picked.Count > 0) InsertImages(await Images.FromItemsAsync(picked, anyFile: true));
+                box.Focus(FocusState.Programmatic);
+            }
+            catch (Exception ex) { ShowError("Couldn't attach: " + ex.Message); }
+        };
 
         var save = CrewButton("", "Save", primary: true);
         var cancel = CrewButton("", "Cancel", text: true);
         cancel.Click += (_, _) =>
         {
             _editing = null;
-            ReplaceCard(card, DescriptionCard(i, unnamed));
+            ReplaceCard(card, DescriptionCard(i, placed));
         };
         save.Click += async (_, _) =>
         {
@@ -1846,9 +1835,10 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
 
         _facts.Children.Clear();
         _secDetails = _secPeople = _secComments = _secGit = _secHistory = null;
-        var unnamed = UnnamedImages(i);
-        var unnamedFiles = UnnamedFiles(i);
-        _facts.Children.Add(_secDetails = DescriptionCard(i, unnamed.TryGetValue(i.Description, out var d0) ? d0 : []));
+        var placed = AttachmentPlacement.Of(i); // which attachment shows where (see AttachmentPlacement)
+        var unnamed = placed.UnnamedImages;
+        var unnamedFiles = placed.UnnamedFiles;
+        _facts.Children.Add(_secDetails = DescriptionCard(i, placed));
         _facts.Children.Add(_secPeople = (FrameworkElement)PeopleCard(i, ctx.Transitions));
         RenderMeta(i); // after the Assign card: the header chips open its pickers
         if (!_panel && ctx.Git is { } git) _facts.Children.Add(_secGit = (FrameworkElement)GitCard(git, i));

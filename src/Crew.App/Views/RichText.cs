@@ -278,6 +278,19 @@ public static class RichText
              or System.Globalization.UnicodeCategory.NonSpacingMark or System.Globalization.UnicodeCategory.EnclosingMark);
     }
 
+    /// <summary>
+    /// Attachments as one wrapping row of cards (pictures as thumbnails that open Crew's viewer, stepping through the
+    /// row; other files with their icon and size), like the rows inside the text.
+    /// </summary>
+    public static UIElement Strip(IReadOnlyList<Crew.Core.Jira.JiraAttachment> files, Action<string>? onError, string? issueKey)
+    {
+        var wrap = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = CardWidth + 10, ItemHeight = CardHeight + 10 };
+        List<Crew.Core.Jira.JiraAttachment> gallery = [];
+        foreach (var file in files)
+            wrap.Children.Add(Images.IsImage(file.FileName) ? ImageCard(file, onError, gallery, issueKey) : FileCard(file, onError));
+        return wrap;
+    }
+
     /// <summary>Largest image previewed; bigger ones show a file card (click opens them all the same).</summary>
     private const long PreviewMaxBytes = 15_000_000;
     private const double CardWidth = 180, CardHeight = 150, ThumbHeight = 110;
