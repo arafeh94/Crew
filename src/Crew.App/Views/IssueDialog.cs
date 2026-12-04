@@ -52,21 +52,27 @@ public static class IssueDialog
     }
 
     /// <summary>Hides the popup once its anchor, or anything holding it, is collapsed or leaves the window.</summary>
+    /// <remarks>
+    /// Hiding and unhooking wait for the dispatcher: done inside the Visibility callback (a tab switch), unregistering
+    /// the callback that is running made WinUI fail fast with E_INVALIDARG ("The parameter is incorrect").
+    /// </remarks>
     internal static void CloseWhenHidden(Flyout flyout, FrameworkElement anchor)
     {
+        var queue = anchor.DispatcherQueue;
+        void HideLater() => queue.TryEnqueue(flyout.Hide);
         var watched = new List<(UIElement Element, long Token)>();
         for (var e = anchor as DependencyObject; e is not null; e = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(e))
             if (e is UIElement u)
                 watched.Add((u, u.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) =>
                 {
-                    if (u.Visibility == Visibility.Collapsed) flyout.Hide();
+                    if (u.Visibility == Visibility.Collapsed) HideLater();
                 })));
-        void Unloaded(object s, RoutedEventArgs e) => flyout.Hide();
+        void Unloaded(object s, RoutedEventArgs e) => HideLater();
         anchor.Unloaded += Unloaded;
-        flyout.Closed += (_, _) =>
+        flyout.Closed += (_, _) => queue.TryEnqueue(() =>
         {
             foreach (var (u, token) in watched) u.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, token);
             anchor.Unloaded -= Unloaded;
-        };
+        });
     }
 }
