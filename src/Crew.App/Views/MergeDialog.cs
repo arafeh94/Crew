@@ -134,6 +134,7 @@ public static class MergeDialog
             }
             first?.Focus(FocusState.Programmatic);
         };
+        IssueDialog.CloseWhenHidden(flyout, anchor); // another tab shown: the page is hidden, not unloaded
         flyout.ShowAt(anchor);
     }
 

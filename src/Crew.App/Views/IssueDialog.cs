@@ -7,7 +7,9 @@ namespace Crew.App.Views;
 /// <summary>
 /// A Jira issue in a popup under what was clicked (a pull request's title that names it): the Home page's task panel
 /// (<see cref="IssuePage"/> in panel mode, the same cards, pickers and comment box as everywhere). Its ✕ or a click
-/// outside closes the popup; its open button opens the issue in a Crew tab.
+/// outside closes the popup, and so does its page going out of sight (another tab shown: Crew hides the page rather
+/// than unloading it, and a click on a widget's web page never reaches the popup); its open button opens the issue in
+/// a Crew tab.
 /// </summary>
 public static class IssueDialog
 {
@@ -39,6 +41,26 @@ public static class IssueDialog
         var page = new IssuePage(key, back: flyout.Hide, panel: true, openTab: () => { flyout.Hide(); App.OpenIssue(key); });
         holder.Children.Add(page.Root);
         flyout.Closed += (_, _) => holder.Children.Clear();
+        CloseWhenHidden(flyout, anchor);
         flyout.ShowAt(anchor);
+    }
+
+    /// <summary>Hides the popup once its anchor, or anything holding it, is collapsed or leaves the window.</summary>
+    internal static void CloseWhenHidden(Flyout flyout, FrameworkElement anchor)
+    {
+        var watched = new List<(UIElement Element, long Token)>();
+        for (var e = anchor as DependencyObject; e is not null; e = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(e))
+            if (e is UIElement u)
+                watched.Add((u, u.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) =>
+                {
+                    if (u.Visibility == Visibility.Collapsed) flyout.Hide();
+                })));
+        void Unloaded(object s, RoutedEventArgs e) => flyout.Hide();
+        anchor.Unloaded += Unloaded;
+        flyout.Closed += (_, _) =>
+        {
+            foreach (var (u, token) in watched) u.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, token);
+            anchor.Unloaded -= Unloaded;
+        };
     }
 }
