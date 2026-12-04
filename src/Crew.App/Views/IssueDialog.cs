@@ -16,15 +16,21 @@ public static class IssueDialog
     public static void Show(FrameworkElement anchor, string key)
     {
         var window = anchor.XamlRoot?.Size ?? new Windows.Foundation.Size(1200, 900);
+        // Opens on the roomier side of the title, as tall as fits there (it never runs off the window).
+        var top = anchor.TransformToVisual(null).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+        var below = window.Height - top - anchor.ActualHeight - 24;
+        var above = top - 24;
         var holder = new Grid
         {
             Width = Math.Min(440, Math.Max(340, window.Width - 80)),
-            Height = Math.Min(760, Math.Max(360, window.Height - 160)),
+            Height = Math.Clamp(Math.Max(below, above), 280, 760),
         };
         var flyout = new Flyout
         {
             Content = holder,
-            Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft,
+            Placement = below >= above
+                ? Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft
+                : Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.TopEdgeAlignedLeft,
             FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
             {
                 BasedOn = FlyoutBase(),
