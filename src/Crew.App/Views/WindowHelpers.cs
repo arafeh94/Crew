@@ -136,8 +136,21 @@ internal static partial class WindowHelpers
         popup.IsOpen = false;
     }
 
-    /// <summary>Opens a web link in the browser; Jira issue pages are marked so the browser extension keeps them there.</summary>
+    /// <summary>
+    /// Opens a link: an issue on this Jira site (or crew://open/KEY) in a Crew tab, anything else in the browser.
+    /// </summary>
     public static async Task OpenLinkAsync(Uri uri)
+    {
+        if (Crew.Core.Issues.IssueLinks.Key(uri.ToString(), Crew.App.Services.AppHost.Instance.Settings.JiraBaseUrl) is { } key)
+        {
+            App.OpenIssue(key);
+            return;
+        }
+        await Windows.System.Launcher.LaunchUriAsync(uri);
+    }
+
+    /// <summary>Opens a page in the browser, even a Jira issue (marked so the browser extension keeps it there).</summary>
+    public static async Task OpenInBrowserAsync(Uri uri)
     {
         if (Crew.Core.Issues.IssueLinks.Key(uri.ToString(), Crew.App.Services.AppHost.Instance.Settings.JiraBaseUrl) is not null && uri.Scheme != Crew.Core.Issues.IssueLinks.Scheme)
             uri = new Uri(Crew.Core.Issues.IssueLinks.ForBrowser(uri.ToString()));

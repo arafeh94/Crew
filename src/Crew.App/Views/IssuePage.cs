@@ -334,7 +334,7 @@ public sealed class IssuePage
     private UIElement Layout()
     {
         var open = IconButton("\uE8A7", "Open in Jira");
-        open.Click += async (_, _) => await WindowHelpers.OpenLinkAsync(new Uri(_host.Settings.IssueUrl(_key)));
+        open.Click += async (_, _) => await WindowHelpers.OpenInBrowserAsync(new Uri(_host.Settings.IssueUrl(_key)));
         var claude = IconButton(ClaudeIcon(), "Open with Claude");
         claude.Click += async (_, _) => await OpenWithClaudeAsync(claude);
         var branch = IconButton(BranchIcon(), "Create git branch");

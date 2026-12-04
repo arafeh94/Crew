@@ -2,7 +2,10 @@ using System.Text.RegularExpressions;
 
 namespace Crew.Core.Issues;
 
-/// <summary>Links Crew opens itself: crew://open/KEY and this Jira site's /browse/KEY pages.</summary>
+/// <summary>
+/// Links Crew opens itself: crew://open/KEY and this Jira site's issue pages (/browse/KEY, /jira/browse/KEY, and
+/// board or search pages with ?selectedIssue=KEY).
+/// </summary>
 public static partial class IssueLinks
 {
     public const string Scheme = "crew";
@@ -30,6 +33,10 @@ public static partial class IssueLinks
             var parts = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
             var browse = Array.FindIndex(parts, s => s.Equals("browse", StringComparison.OrdinalIgnoreCase));
             if (browse >= 0 && browse + 1 < parts.Length) key = parts[browse + 1];
+            // A board or search page with an issue open in its side panel.
+            key ??= uri.Query.TrimStart('?').Split('&')
+                .Select(p => p.Split('=', 2))
+                .FirstOrDefault(p => p.Length == 2 && p[0].Equals("selectedIssue", StringComparison.OrdinalIgnoreCase))?[1];
         }
         key = key is null ? null : Uri.UnescapeDataString(key);
         return key is not null && KeyPattern().IsMatch(key) ? key.ToUpperInvariant() : null;
