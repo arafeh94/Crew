@@ -314,6 +314,11 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .toast { animation: rise-in .2s cubic-bezier(.2, .8, .2, 1); }
 .sidebar.open { animation: slide-in-left .2s cubic-bezier(.2, .8, .2, 1); }
 
+.resets { display: inline-flex; gap: 8px; margin-left: 12px; vertical-align: middle; }
+.chip-btn { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border-strong); background: var(--bg-input); color: var(--text-2); font-size: 12px; transition: background .12s, color .12s, border-color .12s; }
+.chip-btn:hover { color: var(--text); border-color: var(--accent); }
+.chip-btn .ico { font-size: 10px; }
+
 /* ---------- pane resizers (drag the line between panes; double-click resets) ---------- */
 .resizer { flex: none; width: 9px; margin: 0 -4px; position: relative; z-index: 5; cursor: col-resize; touch-action: none; outline: none; }
 .resizer::after { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 3px; border-radius: 2px; background: transparent; transition: background .12s; }

@@ -382,7 +382,7 @@
       selected: null, focus: null,
       expanded: new Set(), rawTab: new Map(), heights: new Map(),
       hiddenCols: new Set(), seen: {}, rows: new Map(),
-      newCount: 0, scrollTop: 0, lastFacets: 0,
+      newCount: 0, scrollTop: 0, lastFacets: 0, zooms: [],
       tbody: el('div', { class: 'tbody', role: 'rowgroup' }),
       histoBars: [],
     };
@@ -407,7 +407,26 @@
     v.source.start({ from, to, live: v.live && !!v.range.preset });
   }
 
+  /** A chart click or drag: the range it covers, keeping where it came from so Zoom out goes back a step. */
+  function zoomTo(v, r) {
+    const back = { range: v.range, live: v.live };
+    setRange(v, r);
+    v.zooms.push(back);
+    renderSummary(v);
+  }
+
+  function zoomOut(v) {
+    const back = v.zooms.pop();
+    if (!back) return;
+    const rest = v.zooms;
+    v.live = back.live && !!back.range.preset;
+    setRange(v, back.range);
+    v.zooms = rest;
+    renderSummary(v);
+  }
+
   function setRange(v, r) {
+    v.zooms = []; // a range picked from the menu (or a zoom out) starts over
     v.range = r;
     if (r.preset) profiles.setSettings({ range: r.preset });
     else v.live = false;
@@ -656,7 +675,7 @@
       drag = null;
       v.histoBars.forEach(bar => bar.classList.remove('sel'));
       if (!v.buckets) return;
-      setRange(v, { from: Math.floor(v.buckets[a].t0), to: Math.ceil(v.buckets[b].t1) });
+      zoomTo(v, { from: Math.floor(v.buckets[a].t0), to: Math.ceil(v.buckets[b].t1) });
     });
   }
 
@@ -679,6 +698,11 @@
     const parts = [`<b>${s.total.toLocaleString()}</b> event${s.total === 1 ? '' : 's'}`, `${s.warn} warning${s.warn === 1 ? '' : 's'}`, `${s.error} error${s.error === 1 ? '' : 's'}`];
     if (v.kind.id === 'backend') parts.push(`${s.tenants} tenant${s.tenants === 1 ? '' : 's'}`);
     $('#summary').innerHTML = parts.join(' · ');
+    // Ways back, beside the count: only while there is something to undo.
+    const resets = [];
+    if (v.zooms.length) resets.push(el('button', { class: 'chip-btn', onclick: () => zoomOut(v) }, icon(0xE71F), 'Zoom out'));
+    if (v.query) resets.push(el('button', { class: 'chip-btn', onclick: () => applyQuery(v, '') }, icon(0xE711), 'Clear filters'));
+    $('#resets').replaceChildren(...resets);
   }
 
   function exportCsv(v) {

@@ -25,7 +25,7 @@ public sealed class ActionsPanel
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.Children.Add(Text("Actions", "SubtitleTextBlockStyle"));
+        header.Children.Add(Text("AI suggested actions", "SubtitleTextBlockStyle"));
         Grid.SetColumn(_generate, 2);
         header.Children.Add(_generate);
         Root = Card(new StackPanel { Spacing = 12, Children = { header, _hint, _cards } });
