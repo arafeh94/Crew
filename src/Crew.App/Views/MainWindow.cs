@@ -64,7 +64,9 @@ public sealed partial class MainWindow : Window
 
     public void BringToFront()
     {
-        Render();
+        // Only coming back from the tray needs a redraw (its "5m ago" times); polls keep a shown window current.
+        // Rebuilding the whole board here made every "open this issue" (toasts, the new-issue link, the tray) slow.
+        if (!AppWindow.IsVisible) Render();
         WindowHelpers.BringToFront(this);
     }
 
@@ -829,8 +831,10 @@ public sealed partial class MainWindow : Window
 
     private void OnPolled(PollResult result) => App.RunOnUi(() =>
     {
-        Render();
-        if (BoardFilter.NeedsSearch(_host.Settings)) _ = SearchBoardAsync(keepOld: true);
+        // A searched board (any status filter but In Progress) is drawn once, when the search answers, not twice.
+        var search = BoardFilter.NeedsSearch(_host.Settings);
+        Render(board: !search);
+        if (search) _ = SearchBoardAsync(keepOld: true);
     });
 
     /// <summary>The board view picked in the dropdown: "" everyone, "me", "group:Name", or a member's account id. Saved.</summary>
@@ -1211,13 +1215,14 @@ public sealed partial class MainWindow : Window
         return root;
     }
 
-    private void Render()
+    private void Render(bool board = true)
     {
+        using var _ = Crew.App.Services.UiWatch.Doing("home render");
         RenderStatus();
         RenderViewFilter();
-        RenderBoard();
+        if (board) using (Crew.App.Services.UiWatch.Doing("home board")) RenderBoard();
         RenderFilter();
-        RenderFeed();
+        using (Crew.App.Services.UiWatch.Doing("home feed")) RenderFeed();
     }
 
     private void RenderStatus()

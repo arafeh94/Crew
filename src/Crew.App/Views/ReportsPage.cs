@@ -27,7 +27,10 @@ public sealed partial class ReportsPage
     {
         _scroll = new ScrollViewer { Content = new StackPanel { Padding = new Thickness(24, 16, 24, 24), Children = { _body } } };
         Root = _scroll;
-        _host.ReportChanged += _ => App.RunOnUi(Render);
+        // Redrawn only while on screen: a closed tab's page stays subscribed (never removed) but no longer rebuilds.
+        var stale = false;
+        _host.ReportChanged += _ => App.RunOnUi(() => { if (_scroll.IsLoaded) Render(); else stale = true; });
+        _scroll.Loaded += (_, _) => { if (stale) { stale = false; Render(); } };
         Render();
     }
 

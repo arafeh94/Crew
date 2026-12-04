@@ -40,6 +40,7 @@ public partial class App : Application
     private void Launch()
     {
         _ui = DispatcherQueue.GetForCurrentThread();
+        UiWatch.Start(_ui); // logs UI freezes ("lag:" in crew.log)
         Theme.Apply(AppHost.Instance.Settings.Theme);
         Toasts.Register();
         lock (_pending) { foreach (var p in _pending) _ui.TryEnqueue(() => p()); _pending.Clear(); }

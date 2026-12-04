@@ -28,7 +28,11 @@ public sealed class NotificationsPage
         {
             Content = new StackPanel { Spacing = 16, Padding = new Thickness(24, 16, 24, 24), HorizontalAlignment = HorizontalAlignment.Stretch, Children = { header, _list } },
         };
-        _host.NotificationsChanged += () => App.RunOnUi(Render);
+        // Redrawn only while on screen: a closed tab's page stays subscribed (never removed) but no longer rebuilds.
+        var root = (FrameworkElement)Root;
+        var stale = false;
+        _host.NotificationsChanged += () => App.RunOnUi(() => { if (root.IsLoaded) Render(); else stale = true; });
+        root.Loaded += (_, _) => { if (stale) { stale = false; Render(); } };
         Render();
     }
 

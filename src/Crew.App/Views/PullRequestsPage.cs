@@ -519,7 +519,10 @@ public sealed partial class PullRequestsPage
     private void SetUpFilters()
     {
         AutomationProperties.SetName(_search, "Search pull requests");
-        _search.TextChanged += (_, _) => { DrawRows(); ShowClear(); };
+        // Filters once typing pauses, as the board's search does: each draw re-sorts and rebuilds the visible rows.
+        var typing = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+        typing.Tick += (_, _) => { typing.Stop(); DrawRows(); };
+        _search.TextChanged += (_, _) => { ShowClear(); typing.Stop(); typing.Start(); };
         _clearFilters.Click += (_, _) => ClearFilters();
         _view.Changed += tag => { if (Views().FirstOrDefault(v => v.Name == tag) is { } v) PickView(v); };
         _repo.Changed += tag => { _repoPick = tag; DrawFilters(); DrawRows(); };

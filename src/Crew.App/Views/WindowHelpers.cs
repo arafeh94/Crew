@@ -576,7 +576,11 @@ internal static partial class WindowHelpers
         Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(anim, e);
         Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(anim, "Opacity");
         var sb = new Microsoft.UI.Xaml.Media.Animation.Storyboard { Children = { anim } };
-        if (e is FrameworkElement fe) fe.Loaded += (_, _) => sb.Begin();
+        if (e is FrameworkElement fe)
+        {
+            fe.Loaded += (_, _) => sb.Begin();
+            fe.Unloaded += (_, _) => sb.Stop(); // a forever animation on a skeleton that's gone kept ticking every frame
+        }
     }
 
     /// <summary>Text-like lines: full widths with a shorter last line.</summary>

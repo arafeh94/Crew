@@ -88,6 +88,9 @@ public sealed class ProcessGitRunner(string program = "git") : IGitRunner
         psi.Environment["GIT_TERMINAL_PROMPT"] = "0"; // never wait for a password
         psi.Environment["GH_PROMPT_DISABLED"] = "1";
         using var p = Process.Start(psi) ?? throw new InvalidOperationException(program + " did not start");
+        // Background helpers, often dozens in a row: below normal, so they never take the CPU from what's on screen.
+        try { p.PriorityClass = ProcessPriorityClass.BelowNormal; }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { } // already exited
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(60));
         var stdout = p.StandardOutput.ReadToEndAsync(timeout.Token);

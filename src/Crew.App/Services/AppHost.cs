@@ -210,6 +210,32 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
     public async Task<IReadOnlyDictionary<string, Crew.Core.Git.GitFacts>?> GitFactsAsync(IEnumerable<string> issueKeys, CancellationToken ct, bool fetch = true,
         bool urgent = false)
     {
+        var keys = issueKeys.Select(k => k.Trim().ToUpperInvariant()).Distinct().ToList();
+        if (keys.Count != 1 || fetch) return await ReadGitFactsAsync(keys, ct, fetch, urgent);
+        // One issue, already being read (a page and its side panel, a pinned tab, a reload after an action, all within
+        // seconds): share that read instead of starting another few dozen git processes. Shared, so it ignores any one
+        // caller's cancel; each caller still stops waiting on its own.
+        var read = _gitReads.GetOrAdd(keys[0], key =>
+        {
+            var task = ReadGitFactsAsync([key], CancellationToken.None, fetch: false, urgent);
+            _ = task.ContinueWith(_ => _gitReads.TryRemove(new KeyValuePair<string, Task<IReadOnlyDictionary<string, Crew.Core.Git.GitFacts>?>>(key, task)),
+                TaskScheduler.Default);
+            return task;
+        });
+        try { return await read.WaitAsync(ct); }
+        finally
+        {
+            // A read that finished before it was stored (no repos: at once) mustn't stay and answer later calls.
+            if (read.IsCompleted) _gitReads.TryRemove(new KeyValuePair<string, Task<IReadOnlyDictionary<string, Crew.Core.Git.GitFacts>?>>(keys[0], read));
+        }
+    }
+
+    /// <summary>Single-issue git reads in progress, by issue key.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Task<IReadOnlyDictionary<string, Crew.Core.Git.GitFacts>?>> _gitReads =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    private async Task<IReadOnlyDictionary<string, Crew.Core.Git.GitFacts>?> ReadGitFactsAsync(IReadOnlyList<string> keys, CancellationToken ct, bool fetch, bool urgent)
+    {
         var repos = Settings.GitRepos();
         if (repos.Count == 0) return null;
         return await Task.Run(async () =>
@@ -218,7 +244,6 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
             if (fetch) await Git.FetchAsync(repos, DateTimeOffset.UtcNow, ct);
             else _ = Git.FetchAsync(repos, DateTimeOffset.UtcNow, CancellationToken.None);
             // Every issue at once (GitService caps how many git commands run together).
-            var keys = issueKeys.Select(k => k.Trim().ToUpperInvariant()).Distinct().ToList();
             var all = await Task.WhenAll(keys.Select(key => Git.FactsAsync(repos, key, ct, Settings.BaseBranches, urgent)));
             var result = new Dictionary<string, Crew.Core.Git.GitFacts>(StringComparer.OrdinalIgnoreCase);
             foreach (var facts in all)
