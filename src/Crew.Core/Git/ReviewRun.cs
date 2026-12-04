@@ -1,0 +1,192 @@
+using System.Text.Json;
+using Crew.Core.Ai;
+using Crew.Core.Settings;
+
+namespace Crew.Core.Git;
+
+/// <summary>
+/// What the background reviewer is asked to do: written by the Diff tab, read by Crew started as a reviewer
+/// (no window), which keeps going after Crew closes.
+/// </summary>
+/// <param name="Key">The Diff tab's key: an issue key, or "repo#123" for a pull request.</param>
+/// <param name="Task">What the change is for (the Jira task or the pull request's text), or null.</param>
+/// <param name="Prs">Each repo folder's open pull request: comments there are posted on it, the rest stay in Crew.</param>
+public sealed record ReviewJob(string Key, string? Task, IReadOnlyList<DiffFile> Files, IReadOnlyDictionary<string, int> Prs);
+
+/// <summary>A comment kept in Crew (no pull request, or GitHub refused it), with the repo folder it belongs to.</summary>
+public sealed record LocalComment(string RepoPath, ReviewComment Comment);
+
+public enum ReviewState { Running, Done, Failed }
+
+/// <summary>Where a review is, written by the reviewer after each file and read by the Diff tab.</summary>
+public sealed record ReviewProgress(string Key, int Pid, DateTimeOffset Started, ReviewState State, int Total, int Done, int Failed,
+    int Comments, int CommentedFiles, IReadOnlyList<LocalComment> Local, string? Verdict, DateTimeOffset? VerdictAt, string? Error, int Refused)
+{
+    public bool Running => State == ReviewState.Running;
+}
+
+/// <summary>The reviews folder: one job and one progress file per Diff key.</summary>
+public sealed class ReviewStore(string folder)
+{
+    private static readonly JsonSerializerOptions Json = new() { WriteIndented = false };
+
+    public string Folder => folder;
+
+    /// <summary>A file-name-safe form of the key ("repo#12" → "repo_12").</summary>
+    public static string Name(string key) =>
+        string.Concat(key.Select(c => char.IsLetterOrDigit(c) || c is '-' or '.' ? c : '_')).ToUpperInvariant();
+
+    public string JobPath(string key) => Path.Combine(folder, Name(key) + ".job.json");
+    private string ProgressPath(string key) => Path.Combine(folder, Name(key) + ".json");
+
+    public string WriteJob(ReviewJob job)
+    {
+        var path = JobPath(job.Key);
+        Write(path, JsonSerializer.Serialize(job, Json));
+        return path;
+    }
+
+    public static ReviewJob? ReadJob(string path)
+    {
+        try { return JsonSerializer.Deserialize<ReviewJob>(File.ReadAllText(path), Json); }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { return null; }
+    }
+
+    public void Save(ReviewProgress p) => Write(ProgressPath(p.Key), JsonSerializer.Serialize(p, Json));
+
+    /// <summary>The key's last review, or null (none, or unreadable).</summary>
+    public ReviewProgress? Read(string key)
+    {
+        try
+        {
+            var path = ProgressPath(key);
+            return File.Exists(path) ? JsonSerializer.Deserialize<ReviewProgress>(File.ReadAllText(path), Json) : null;
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { return null; }
+    }
+
+    public void Delete(string key)
+    {
+        var path = ProgressPath(key);
+        if (File.Exists(path)) File.Delete(path);
+    }
+
+    /// <summary>Every review on file (the last one of each key).</summary>
+    public IReadOnlyList<ReviewProgress> All()
+    {
+        if (!Directory.Exists(folder)) return [];
+        var all = new List<ReviewProgress>();
+        foreach (var path in Directory.EnumerateFiles(folder, "*.json").Where(p => !p.EndsWith(".job.json", StringComparison.OrdinalIgnoreCase)))
+            try { if (JsonSerializer.Deserialize<ReviewProgress>(File.ReadAllText(path), Json) is { } p) all.Add(p); }
+            catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { }
+        return all;
+    }
+
+    // Written whole, then moved over the old one: a reader never sees half a file.
+    private void Write(string path, string text)
+    {
+        Directory.CreateDirectory(folder);
+        var tmp = path + "." + Environment.ProcessId + ".tmp";
+        File.WriteAllText(tmp, text);
+        File.Move(tmp, path, overwrite: true);
+    }
+}
+
+/// <summary>
+/// Runs a review: each file to Claude through Relay (several at once), its comments posted on the repo's pull request
+/// (one thread each, skipping a line where Claude already has an open one), the rest kept in Crew, then the verdict
+/// posted on each pull request. Progress is saved after every file.
+/// </summary>
+public sealed class ReviewRunner(IRelay relay, Func<DiffFile, CancellationToken, Task<IReadOnlyList<DiffRow>>> rows, PrComments gh,
+    CrewSettings settings, ReviewStore store, IModelHealth? health = null, Action<string>? log = null)
+{
+    /// <summary>Files read by Claude at the same time.</summary>
+    public const int Parallel = 4;
+
+    public async Task<ReviewProgress> RunAsync(ReviewJob job, int pid, CancellationToken ct)
+    {
+        var gate = new object();
+        var p = new ReviewProgress(job.Key, pid, DateTimeOffset.Now, ReviewState.Running, job.Files.Count, 0, 0, 0, 0, [], null, null, null, 0);
+        void Update(Func<ReviewProgress, ReviewProgress> change)
+        {
+            lock (gate)
+            {
+                p = change(p);
+                try { store.Save(p); } catch (IOException ex) { Log("progress: " + ex.Message); }
+            }
+        }
+        Update(x => x);
+
+        // Each pull request's head commit (comments are pinned to it) and Claude's open threads (not posted twice).
+        var heads = new Dictionary<string, (int Number, string Head)>(StringComparer.OrdinalIgnoreCase);
+        var open = new HashSet<(string Repo, string Path, int Line)>();
+        foreach (var (repo, number) in job.Prs)
+            try
+            {
+                heads[repo] = (number, await gh.HeadAsync(repo, number, ct));
+                foreach (var t in await gh.ThreadsAsync(repo, number, ct))
+                    if (t.ByClaude && !t.Resolved) open.Add((repo.ToUpperInvariant(), t.Path, t.Line));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { Log($"#{number}: {ex.Message}"); } // its comments stay in Crew
+
+        var said = new List<ReviewComment>();
+        string? lastError = null;
+        using var slots = new SemaphoreSlim(Parallel);
+        await Task.WhenAll(job.Files.Select(async f =>
+        {
+            await slots.WaitAsync(ct);
+            var failed = false;
+            var local = new List<LocalComment>();
+            var refused = 0;
+            IReadOnlyList<ReviewComment> comments = [];
+            try
+            {
+                var (found, error) = await DiffReview.ReviewFileAsync(relay, job.Key, job.Task, f, await rows(f, ct), settings, ct, health);
+                if (error is not null) { failed = true; lastError = error; Log($"{f.Path}: {error}"); }
+                comments = found;
+                var repo = f.Range.RepoPath;
+                foreach (var c in found)
+                {
+                    if (open.Contains((repo.ToUpperInvariant(), c.Path, c.Line))) continue;
+                    if (!heads.TryGetValue(repo, out var pr)) { local.Add(new(repo, c)); continue; }
+                    try { await gh.PostAsync(repo, pr.Number, pr.Head, c, ct); }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        refused++;
+                        local.Add(new(repo, c));
+                        Log($"post on #{pr.Number} {c.Path}:{c.Line}: {ex.Message}");
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { failed = true; lastError = ex.Message; Log($"{f.Path}: {ex.Message}"); }
+            finally
+            {
+                slots.Release();
+                lock (gate) said.AddRange(comments);
+                Update(x => x with
+                {
+                    Done = x.Done + 1,
+                    Failed = x.Failed + (failed ? 1 : 0),
+                    Comments = x.Comments + comments.Count,
+                    CommentedFiles = x.CommentedFiles + (comments.Count > 0 ? 1 : 0),
+                    Local = [.. x.Local, .. local],
+                    Refused = x.Refused + refused,
+                });
+            }
+        }));
+
+        if (p.Failed == job.Files.Count && job.Files.Count > 0)
+        {
+            Update(x => x with { State = ReviewState.Failed, Error = lastError ?? "no file could be read" });
+            return p;
+        }
+        var verdict = await DiffReview.VerdictAsync(relay, job.Key, said, job.Files.Count - p.Failed, settings, ct, health);
+        foreach (var (repo, pr) in heads)
+            try { await gh.PostVerdictAsync(repo, pr.Number, verdict, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { Log($"verdict on #{pr.Number}: {ex.Message}"); }
+        Update(x => x with { State = ReviewState.Done, Verdict = verdict, VerdictAt = DateTimeOffset.Now });
+        return p;
+    }
+
+    private void Log(string message) => log?.Invoke($"review: {message}");
+}

@@ -149,122 +149,159 @@ public sealed partial class DiffPage
             }
             catch (Exception ex) { Log.Write($"diff {_key}: pull request of {range.Repo}: {ex.Message}"); } // no gh, or not GitHub
         }
+        PickUpBackgroundReview();
         foreach (var f in _files) UpdateBadge(f);
         ShowVerdict();
         UpdateFooter();
         Redraw();
     }
 
+    /// <summary>
+    /// Starts Claude's review in the background reviewer (Crew with no window, see <see cref="BackgroundReviews"/>),
+    /// which keeps going if this tab or Crew closes, then follows it: comments show as files are done.
+    /// </summary>
     private async Task ReviewAsync()
     {
         if (_files.Count == 0 || _reviewing) return; // never two reviews from a double click; the button keeps its look
+        var files = _files.Where(DiffReview.Reviewable).ToList();
+        if (files.Count == 0) { Toast(_review, "Nothing for Claude to review: only docs and generated files changed"); return; }
+        StartReviewing("READING THE TASK");
+        string? task = null;
+        if (_pr is not null) task = PrTask(); // no Jira task in PR mode
+        else try { task = Crew.Core.Issues.ClaudeTask.Prompt(await _host.Jira.GetIssueAsync(_key, CancellationToken.None), _host.Settings.IssueUrl(_key), ask: "Review the code change below against this task."); }
+        catch (Exception ex) { Log.Write($"diff {_key}: review: task: {ex.Message}"); } // review the code alone
+        await _prsLoaded;
+        if (OpenPrs().Count == 0) Toast(_review, "No open pull request for this branch: Claude's comments stay in Crew");
+        var prs = OpenPrs().ToDictionary(x => x.RepoPath, x => x.Pr.Number, StringComparer.OrdinalIgnoreCase);
+        if (BackgroundReviews.Start(new ReviewJob(_key, task, files, prs)) is { } error)
+        {
+            Toast(_review, error, error: true);
+            await StopReviewingAsync();
+            return;
+        }
+        Follow(files.Count);
+    }
+
+    private CancellationTokenSource? _cycleStop;
+    private Task _cycling = Task.CompletedTask;
+    private bool _following;
+    private ReviewProgress? _seen;
+    private ReviewProgress? _next;
+    private bool _applying;
+    private DateTime _reloadedAt;
+
+    private void StartReviewing(string step)
+    {
         _reviewing = true;
         _opened = false;
-        using var stop = new CancellationTokenSource();
-        Steps("READING THE TASK");
+        Steps(step);
         _reviewSpin(true);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_review, "Reviewing with Claude"); // not every word change
-        var cycling = CycleAsync(stop.Token);
+        _cycleStop = new CancellationTokenSource();
+        _cycling = CycleAsync(_cycleStop.Token);
+    }
+
+    private async Task StopReviewingAsync()
+    {
+        if (_following) { _following = false; BackgroundReviews.Progressed -= OnReviewProgress; BackgroundReviews.Unfollow(_key); }
+        _cycleStop?.Cancel();
+        await _cycling;
+        _reviewLabel.Text = ReviewIdle;
+        _reviewing = false;
+        await _reviewLabel.WhenSettled();
+        _reviewSpin(false);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_review, "Review with Claude");
+    }
+
+    /// <summary>Follows the key's running review: progress on the button, comments as they come, the verdict at the end.</summary>
+    private void Follow(int total)
+    {
+        Steps("CLAUDE IS REVIEWING", $"0 OF {total} FILES");
+        if (_following) return;
+        _following = true;
+        _seen = null;
+        BackgroundReviews.Progressed += OnReviewProgress;
+        BackgroundReviews.Follow(_key);
+        _zoom.Unloaded += Left; // the tab closed: the review goes on, and a notification says when it's done
+    }
+
+    private void Left(object sender, RoutedEventArgs e)
+    {
+        _zoom.Unloaded -= Left;
+        if (!_following) return;
+        _following = false;
+        BackgroundReviews.Progressed -= OnReviewProgress;
+        BackgroundReviews.Unfollow(_key);
+    }
+
+    private void OnReviewProgress(ReviewProgress p)
+    {
+        if (p.Key.Equals(_key, StringComparison.OrdinalIgnoreCase)) _view.DispatcherQueue.TryEnqueue(() => _ = ApplyAsync(p));
+    }
+
+    /// <summary>One step of the review on screen; steps that come while GitHub is being read wait for it.</summary>
+    private async Task ApplyAsync(ReviewProgress p)
+    {
+        if (_applying) { _next = p; return; }
+        _applying = true;
         try
         {
-            var files = _files.Where(DiffReview.Reviewable).ToList();
-            if (files.Count == 0) { Toast(_review, "Nothing for Claude to review: only docs and generated files changed"); return; }
-            string? task = null;
-            if (_pr is not null) task = PrTask(); // no Jira task in PR mode
-            else try { task = Crew.Core.Issues.ClaudeTask.Prompt(await _host.Jira.GetIssueAsync(_key, CancellationToken.None), _host.Settings.IssueUrl(_key), ask: "Review the code change below against this task."); }
-            catch (Exception ex) { Log.Write($"diff {_key}: review: task: {ex.Message}"); } // review the code alone
-            await _prsLoaded;
-            var heads = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var (path, pr) in OpenPrs())
-                try { heads[path] = await Task.Run(() => Gh.HeadAsync(path, pr.Number, CancellationToken.None)); }
-                catch (Exception ex) { Log.Write($"diff {_key}: review: head of #{pr.Number}: {ex.Message}"); }
-            if (OpenPrs().Count == 0) Toast(_review, "No open pull request for this branch: Claude's comments stay in Crew");
-
-            var done = 0;
-            var failed = 0;
-            string? lastError = null;
-            var said = new List<ReviewComment>();
-            void Progress()
+            while (true)
             {
-                _reviewSteps[1] = $"{done} OF {files.Count} FILES";
-                if (_reviewStep == 1) _reviewLabel.Text = _reviewSteps[1];
-            }
-            Steps("CLAUDE IS REVIEWING", "");
-            Progress();
-            using var gate = new SemaphoreSlim(Parallel);
-            await Task.WhenAll(files.Select(async f =>
-            {
-                await gate.WaitAsync();
-                try
+                if (_reviewSteps.Length > 1)
                 {
-                    var rows = await RowsAsync(f);
-                    var (comments, error) = await Task.Run(() => DiffReview.ReviewFileAsync(_host.Relay, _key, task, f, rows, _host.Settings, CancellationToken.None, _host.Health));
-                    if (error is not null) { failed++; lastError = error; Log.Write($"diff {_key}: review {f.Path}: {error}"); return; }
-                    said.AddRange(comments);
-                    await ShowAndPostAsync(f, comments, heads.GetValueOrDefault(f.Range.RepoPath));
+                    _reviewSteps[1] = $"{p.Done} OF {p.Total} FILES";
+                    if (_reviewStep == 1) _reviewLabel.Text = _reviewSteps[1];
                 }
-                catch (Exception ex) { failed++; lastError = ex.Message; Log.Write($"diff {_key}: review {f.Path}: {ex.Message}"); }
-                finally { gate.Release(); done++; Progress(); }
-            }));
-            if (failed == files.Count) { Toast(_review, "Claude couldn't review: " + lastError, error: true); return; }
+                // Posted comments are read back from GitHub, at most every few seconds and once at the end.
+                if (_seen is null || p.Done != _seen.Done || !p.Running)
+                {
+                    if (!p.Running || DateTime.UtcNow - _reloadedAt > TimeSpan.FromSeconds(4))
+                    {
+                        _reloadedAt = DateTime.UtcNow;
+                        foreach (var (path, _) in OpenPrs()) await ReloadAsync(path);
+                    }
+                    ApplyLocal(p);
+                    foreach (var f in _files) Changed(f);
+                }
+                _seen = p;
+                if (!p.Running)
+                {
+                    if (p.Verdict is { } v) (Review.Verdict, Review.At) = (v, p.VerdictAt ?? DateTimeOffset.Now);
+                    ShowVerdict();
+                    UpdateFooter();
+                    Toast(_review, BackgroundReviews.Summary(p), error: p.State == ReviewState.Failed);
+                    await StopReviewingAsync();
+                    return;
+                }
+                if (_next is not { } later) return;
+                (p, _next) = (later, null);
+            }
+        }
+        finally { _applying = false; }
+    }
 
-            Steps("WRITING THE VERDICT");
-            var verdict = await Task.Run(() => DiffReview.VerdictAsync(_host.Relay, _key, said, files.Count - failed, _host.Settings, CancellationToken.None, _host.Health));
-            (Review.Verdict, Review.At) = (verdict, DateTimeOffset.Now);
-            ShowVerdict();
-            foreach (var (path, pr) in OpenPrs())
-                try { await Task.Run(() => Gh.PostVerdictAsync(path, pr.Number, verdict, CancellationToken.None)); }
-                catch (Exception ex) { Log.Write($"diff {_key}: review: verdict on #{pr.Number}: {ex.Message}"); }
-            var n = said.Count;
-            var where = said.Select(c => c.Path).Distinct().Count();
-            Toast(_review, (n == 0 ? "Claude found nothing worth raising" : $"Claude left {n} comment{(n == 1 ? "" : "s")} on {where} file{(where == 1 ? "" : "s")}")
-                + (failed > 0 ? $"; {failed} file{(failed == 1 ? "" : "s")} couldn't be read" : ""));
-        }
-        catch (Exception ex)
+    /// <summary>Comments the review kept in Crew (no pull request, or GitHub refused them), as Crew-only threads.</summary>
+    private void ApplyLocal(ReviewProgress p)
+    {
+        foreach (var (repoPath, c) in p.Local)
         {
-            Log.Write($"diff {_key}: review: {ex.Message}");
-            Toast(_review, "Claude couldn't review: " + ex.Message, error: true);
-        }
-        finally
-        {
-            stop.Cancel();
-            await cycling;
-            _reviewLabel.Text = ReviewIdle;
-            _reviewing = false;
-            await _reviewLabel.WhenSettled();
-            _reviewSpin(false);
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_review, "Review with Claude");
+            var repo = Repo(repoPath);
+            if (repo.Threads.Any(t => t.Local && t.Path == c.Path && t.Line == c.Line && t.Notes[0].Text == c.Text)) continue;
+            repo.Threads.Add(new ReviewThread("", c.Path, c.Line, false, null, [new ThreadNote(0, "Claude", DateTimeOffset.Now, c.Text, true, c.Severity)]));
         }
     }
 
-    /// <summary>
-    /// A file's comments: shown at once, then posted on the pull request (one thread each) and replaced by GitHub's
-    /// threads. A comment on a line that already has an open one of Claude's isn't posted twice.
-    /// </summary>
-    private async Task ShowAndPostAsync(DiffFile f, IReadOnlyList<ReviewComment> comments, string? head)
+    /// <summary>On opening: the last review's Crew-only comments and verdict, and following it if it's still running.</summary>
+    private void PickUpBackgroundReview()
     {
-        var repo = Repo(f.Range.RepoPath);
-        var fresh = comments.Where(c => !repo.Threads.Any(t => t.ByClaude && !t.Resolved && t.Path == c.Path && t.Line == c.Line)).ToList();
-        if (fresh.Count == 0) return;
-        ReviewThread Shown(ReviewComment c) => new("", c.Path, c.Line, false, null, [new ThreadNote(0, "Claude", DateTimeOffset.Now, c.Text, true, c.Severity)]);
-        if (repo.Pr is not { } pr || head is null)
-        {
-            repo.Threads.AddRange(fresh.Select(Shown));
-            Changed(f);
-            return;
-        }
-        var pending = fresh.Select(c => (c, t: Shown(c))).ToList();
-        repo.Pending.AddRange(pending.Select(x => x.t));
-        Changed(f);
-        var refused = new List<ReviewThread>();
-        foreach (var (c, t) in pending)
-            try { await Task.Run(() => Gh.PostAsync(f.Range.RepoPath, pr.Number, head, c, CancellationToken.None)); }
-            catch (Exception ex) { refused.Add(t); Log.Write($"diff {_key}: post on #{pr.Number} {c.Path}:{c.Line}: {ex.Message}"); }
-        await ReloadAsync(f.Range.RepoPath);
-        foreach (var (_, t) in pending) repo.Pending.Remove(t);
-        repo.Threads.AddRange(refused); // kept in Crew
-        if (refused.Count > 0) Toast(_review, $"GitHub didn't take {refused.Count} comment{(refused.Count == 1 ? "" : "s")} on {f.Name}: kept in Crew", error: true);
-        Changed(f);
+        if (BackgroundReviews.Read(_key) is not { } last) return;
+        ApplyLocal(last);
+        if (last.Verdict is { } v && last.VerdictAt is { } at && (Review.Verdict is null || at > Review.At)) (Review.Verdict, Review.At) = (v, at);
+        if (!last.Running || _reviewing) return;
+        StartReviewing("CLAUDE IS REVIEWING");
+        Follow(last.Total);
+        _ = ApplyAsync(last);
     }
 
     /// <summary>Reads the repo's threads from GitHub again (after posting, replying or resolving), keeping Crew-only ones.</summary>

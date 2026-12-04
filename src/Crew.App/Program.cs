@@ -15,6 +15,9 @@ public static class Program
     {
         WinRT.ComWrappersSupport.InitializeComWrappers();
 
+        // The background reviewer: no window, not the single instance; runs a review and exits.
+        if (args.Length == 2 && args[0] == Services.BackgroundReviews.Arg) return Services.BackgroundReviews.Run(args[1]);
+
         var key = AppInstance.FindOrRegisterForKey(InstanceKey);
         if (!key.IsCurrent)
         {
