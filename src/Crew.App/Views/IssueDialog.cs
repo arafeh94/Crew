@@ -16,7 +16,7 @@ public static class IssueDialog
         var window = anchor.XamlRoot?.Size ?? new Windows.Foundation.Size(1200, 900);
         var holder = new Grid
         {
-            Width = Math.Min(680, Math.Max(420, window.Width - 80)),
+            Width = Math.Min(480, Math.Max(360, window.Width - 80)),
             Height = Math.Min(760, Math.Max(360, window.Height - 160)),
         };
         var flyout = new Flyout
@@ -28,7 +28,7 @@ public static class IssueDialog
                 BasedOn = FlyoutBase(),
                 Setters =
                 {
-                    new Setter(FrameworkElement.MaxWidthProperty, 760),
+                    new Setter(FrameworkElement.MaxWidthProperty, 520),
                     new Setter(FrameworkElement.MaxHeightProperty, 840),
                     new Setter(Control.PaddingProperty, new Thickness(0)),
                     new Setter(ScrollViewer.VerticalScrollModeProperty, ScrollMode.Disabled),
