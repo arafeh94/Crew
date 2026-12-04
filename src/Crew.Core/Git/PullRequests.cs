@@ -168,13 +168,27 @@ public sealed class PullRequests(IGitRunner gh)
     public Task MergeAsync(string repo, int number, string method, CancellationToken ct) =>
         MergeAsync(repo, number, method, deleteBranch: false, subject: null, ct);
 
-    /// <summary>Merges it, deleting its branch afterwards when asked, with the given commit subject.</summary>
-    public Task MergeAsync(string repo, int number, string method, bool deleteBranch, string? subject, CancellationToken ct) =>
-        gh.RunAsync(repo, MergeArgs(number, method, deleteBranch, subject), ct);
+    /// <summary>
+    /// Merges it, deleting its branch afterwards when asked, with the given commit subject. Deleting names the repo
+    /// (--repo owner/name): run inside the clone without it, gh also deletes the local branch, and switches the clone
+    /// to the base branch when that branch is checked out. Crew never changes someone's clone.
+    /// </summary>
+    public async Task MergeAsync(string repo, int number, string method, bool deleteBranch, string? subject, CancellationToken ct)
+    {
+        string? slug = null;
+        if (deleteBranch)
+        {
+            slug = (await gh.RunAsync(repo, ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], ct)).Trim();
+            if (slug.Length == 0) throw new InvalidOperationException("gh didn't name the GitHub repo, so the branch can't be deleted safely");
+        }
+        await gh.RunAsync(repo, MergeArgs(number, method, deleteBranch, subject, slug), ct);
+    }
 
-    public static IReadOnlyList<string> MergeArgs(int number, string method, bool deleteBranch, string? subject)
+    /// <summary>gh's merge arguments; <paramref name="repoSlug"/> (owner/name) keeps gh away from the local clone.</summary>
+    public static IReadOnlyList<string> MergeArgs(int number, string method, bool deleteBranch, string? subject, string? repoSlug = null)
     {
         var args = new List<string> { "pr", "merge", number.ToString(), "--" + (Methods.Any(m => m.Id == method) ? method : "merge") };
+        if (!string.IsNullOrWhiteSpace(repoSlug)) args.AddRange(["--repo", repoSlug.Trim()]);
         if (deleteBranch) args.Add("--delete-branch");
         if (!string.IsNullOrWhiteSpace(subject)) args.AddRange(["--subject", subject.Trim()]);
         return args;

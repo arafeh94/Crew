@@ -91,6 +91,34 @@ public class PullRequestsTests
         Assert.Equal(["pr", "merge", "7", "--merge"], PullRequests.MergeArgs(7, "bogus", false, null));
     }
 
+    private sealed class RecordingGh(string slug) : IGitRunner
+    {
+        public readonly List<IReadOnlyList<string>> Calls = [];
+        public Task<string> RunAsync(string repo, IReadOnlyList<string> args, CancellationToken ct)
+        {
+            Calls.Add(args);
+            return Task.FromResult(args[0] == "repo" ? slug + Environment.NewLine : "");
+        }
+    }
+
+    [Fact] public async Task Deleting_the_branch_names_the_repo_so_gh_leaves_the_local_clone_alone()
+    {
+        var gh = new RecordingGh("o/r");
+        await new PullRequests(gh).MergeAsync("C:/code/r", 843, "squash", deleteBranch: true, "T (#843)", CancellationToken.None);
+        Assert.Equal(["pr", "merge", "843", "--squash", "--repo", "o/r", "--delete-branch", "--subject", "T (#843)"], gh.Calls[^1]);
+
+        var keep = new RecordingGh("o/r");
+        await new PullRequests(keep).MergeAsync("C:/code/r", 7, "merge", deleteBranch: false, null, CancellationToken.None);
+        Assert.Equal([["pr", "merge", "7", "--merge"]], keep.Calls); // no lookup when the branch stays
+    }
+
+    [Fact] public async Task Deleting_the_branch_refuses_when_gh_names_no_repo()
+    {
+        var gh = new RecordingGh("");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => new PullRequests(gh).MergeAsync("C:/code/r", 843, "squash", true, null, CancellationToken.None));
+        Assert.DoesNotContain(gh.Calls, c => c[1] == "merge");
+    }
+
     [Fact] public void Dialog_methods_respect_the_repo()
     {
         Assert.Equal(["merge", "squash"], PullRequests.DialogMethods(new HashSet<string> { "merge", "squash", "rebase" }));
