@@ -68,8 +68,12 @@ public sealed class WidgetHost
         return new WidgetBuilder(Store, tasks, () => AppHost.Instance.Settings.WidgetBuilder);
     }
 
+    // Widgets that connect directly to a teammate's Crew (Bug Hop's race rooms, over WebRTC) offer their real local
+    // address too: Chromium hides it behind a .local name by default, which doesn't resolve across a VPN. (Players on
+    // different networks connect through their public address, which a STUN server tells them.)
     public Task<CoreWebView2Environment> EnvironmentAsync() =>
-        _env ??= CoreWebView2Environment.CreateWithOptionsAsync("", Path.Combine(Paths.LocalState, "WidgetsWebView"), new CoreWebView2EnvironmentOptions()).AsTask();
+        _env ??= CoreWebView2Environment.CreateWithOptionsAsync("", Path.Combine(Paths.LocalState, "WidgetsWebView"),
+            new CoreWebView2EnvironmentOptions { AdditionalBrowserArguments = "--disable-features=WebRtcHideLocalIpsWithMdns" }).AsTask();
 
     public void Register(WidgetView v)
     {

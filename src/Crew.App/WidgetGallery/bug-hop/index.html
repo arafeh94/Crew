@@ -152,6 +152,38 @@
   .lb-form button { height: 32px; padding: 0 12px; border-radius: 8px; border: 0; background: var(--green); color: #0A0A0A; font: 600 13px var(--sans); cursor: pointer; }
   .lb-form button:disabled { opacity: .6; cursor: default; }
 
+  /* Racing the team: the start screen's button, an invite, the lobby, the countdown and the results */
+  #raceBtn { all: unset; cursor: pointer; display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 9px 18px; border-radius: 9999px; border: 1px solid #3A3C3C; color: var(--text); font: 600 14px var(--sans); }
+  #raceBtn:hover { background: #242626; }
+  #raceBtn:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+  #inviteBar { position: absolute; left: 50%; top: 96px; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 16px; border-radius: 14px; background: var(--green-bg); border: 1px solid var(--green-line); font-size: 14px; white-space: nowrap; }
+  #inviteBar b { font-weight: 700; }
+  #inviteBar .pill { height: 34px; padding: 0 16px; font-size: 13.5px; }
+  #inviteJoin { border: 0; background: var(--green); color: #0A0A0A; }
+  #inviteNo { border: 1px solid #3A3C3C; background: transparent; color: var(--text); }
+  #lobby { position: absolute; right: 40px; top: 96px; width: 340px; max-height: 560px; padding: 18px; border-radius: 16px; background: rgba(29,31,31,.94); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 12px; }
+  #lobby .lb-list { overflow: auto; }
+  .chip { margin-left: auto; padding: 2px 8px; border-radius: 9999px; background: var(--chip); color: var(--muted); font: 600 11px var(--sans); white-space: nowrap; }
+  .chip.on { background: var(--green-bg); color: var(--green); }
+  .team { display: flex; flex-direction: column; gap: 2px; max-height: 190px; overflow: auto; }
+  .team .mate { height: 34px; display: flex; align-items: center; gap: 10px; padding: 0 8px; border-radius: 8px; }
+  .team .mate:hover { background: #242626; }
+  .mini-btn { margin-left: auto; height: 26px; padding: 0 10px; border-radius: 8px; border: 1px solid #3A3C3C; background: transparent; color: var(--text); font: 600 12px var(--sans); cursor: pointer; }
+  .mini-btn:hover:not(:disabled) { background: #2A2C2C; }
+  .mini-btn:disabled { color: var(--green); border-color: transparent; cursor: default; }
+  .lb-sec { font: 600 11px var(--sans); letter-spacing: .08em; color: var(--muted2); }
+  #startRace { height: 42px; border-radius: 9999px; border: 0; background: var(--green); color: #0A0A0A; font: 600 14.5px var(--sans); cursor: pointer; }
+  #startRace:disabled { opacity: .5; cursor: default; }
+  #count { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font: 800 140px var(--mono); color: #FFFFFF; text-shadow: 0 6px 30px rgba(0,0,0,.6); }
+  body.race #hudL, body.race #hudR, body.race #hints { display: none; }
+  #results { position: absolute; inset: 0; background: rgba(10,11,11,.72); }
+  #rCard { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 480px; padding: 28px 30px; display: flex; flex-direction: column; gap: 16px; background: var(--panel); border: 1px solid var(--line2); border-radius: 20px; box-shadow: 0 24px 60px rgba(0,0,0,.5); }
+  #rCard h2 { margin: 0; font-size: 24px; }
+  #rWait { font-size: 13px; color: var(--muted); }
+  #rAgain { border: 0; background: var(--green); color: #0A0A0A; }
+  #rPost { padding: 0 20px; border: 1px solid #3A3C3C; background: transparent; color: var(--text); }
+  #rPost.done { background: var(--green-bg); color: var(--green); border-color: var(--green-line); cursor: default; }
+  #rPost:disabled:not(.done) { opacity: .6; cursor: default; }
   @media (prefers-reduced-motion: reduce) {
     #go, .bone { animation: none; }
     .toast { animation-name: fadeonly; }
@@ -174,6 +206,22 @@
   <div id="intro" class="fade">
     <h1>Bug Hop</h1>
     <button id="go" type="button"><span class="kbd">Space</span>to start the sprint</button>
+    <button id="raceBtn" type="button" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg>Race your team</button>
+  </div>
+  <div id="inviteBar" class="live" hidden><span id="inviteText"></span><button id="inviteJoin" class="pill" type="button">Join</button><button id="inviteNo" class="pill" type="button">Not now</button></div>
+  <aside id="lobby" class="live" aria-label="Race room" hidden></aside>
+  <div id="count" hidden></div>
+  <div id="results" hidden>
+    <div id="rCard" class="live" role="dialog" aria-label="Race results">
+      <h2>Race results</h2>
+      <ol id="rList" class="lb-list"></ol>
+      <div class="actions">
+        <button id="rAgain" class="pill" type="button" hidden>Race again</button>
+        <button id="rPost" class="pill" type="button"></button>
+        <button id="rLeave" class="link" type="button">Leave room</button>
+      </div>
+      <div id="rWait"></div>
+    </div>
   </div>
   <div id="picker" class="fade">
     <button id="prev" type="button" aria-label="Previous hopper"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
@@ -229,9 +277,11 @@
 <script src="characters.js"></script>
 <script src="game.js"></script>
 <script src="scores.js"></script>
+<script src="room.js"></script>
+<script src="party.js"></script>
 <script>
 (() => {
-  const G = window.BugHop, L = window.BugHopScores, CH = window.BugHopCharacters, crew = window.crew || null;
+  const G = window.BugHop, L = window.BugHopScores, CH = window.BugHopCharacters, R = window.BugHopRoom, crew = window.crew || null;
   const C = G.C, $ = id => document.getElementById(id);
   const scene = $("scene"), fx = $("fx"), ctx = scene.getContext("2d"), fxc = fx.getContext("2d"), ui = $("ui");
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -310,27 +360,35 @@
   const dot = (c, x, y, r, fill) => { c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fillStyle = fill; c.fill(); };
   const wrap = (v, n) => ((v % n) + n) % n;
 
+  // The lane being drawn: yours (viewOf) or another racer's (remoteView). scroll, obs, p, invuln, shield,
+  // character, dizzy, mode ("start", "run" or "still"), me, and the part of the scene showing: W wide, y0 to y1.
+  let V = null;
+  const viewOf = () => ({
+    scroll: s.scroll, obs: s.obs, p: s.p, invuln: s.invuln, shield: s.shield, character, me: true, dizzy: screen === "over" || !!(race && race.myOut),
+    mode: screen === "start" || screen === "lobby" ? "start" : screen === "play" && !paused && !(race && race.myOut) ? "run" : "still", W: worldW, y0: -top, y1: C.H,
+  });
+
   function background() {
     ctx.fillStyle = "#161717";
-    ctx.fillRect(-20, -top - 20, worldW + 40, C.H + top + 40);
+    ctx.fillRect(-20, V.y0 - 20, V.W + 40, V.y1 - V.y0 + 40);
     // the Kanban board behind, at a fifth of the speed
-    const period = column * 3, off = -wrap(s.scroll * 0.2, period);
+    const period = column * 3, off = -wrap(V.scroll * 0.2, period);
     ctx.font = `800 92px ${SANS}`;
     if ("letterSpacing" in ctx) ctx.letterSpacing = "1.84px";
     ctx.textBaseline = "alphabetic";
-    for (let base = off; base < worldW; base += period) {
+    for (let base = off; base < V.W; base += period) {
       ctx.fillStyle = "#1C1E1E";
-      TITLES.forEach((t, i) => ctx.fillText(t, base + titleX[i], 150 + 79));
+      if (!V.lane) TITLES.forEach((t, i) => ctx.fillText(t, base + titleX[i], 150 + 79)); // a race lane would cut them in half
       ctx.fillStyle = "#1E2020";
       for (let i = 0; i < 3; i++) ctx.fillRect(Math.round(base + i * column), 120, 1, 460);
     }
     if ("letterSpacing" in ctx) ctx.letterSpacing = "0px";
     // the ground, its labels scrolling at full speed
-    ctx.fillStyle = "#131414"; ctx.fillRect(-20, 583, worldW + 40, C.H - 583 + 20);
-    ctx.fillStyle = "#3A3C3C"; ctx.fillRect(-20, 580, worldW + 40, 3);
+    ctx.fillStyle = "#131414"; ctx.fillRect(-20, 583, V.W + 40, C.H - 583 + 20);
+    ctx.fillStyle = "#3A3C3C"; ctx.fillRect(-20, 580, V.W + 40, 3);
     ctx.font = `500 12px ${MONO}`; ctx.fillStyle = "#3E4342"; ctx.textBaseline = "top";
-    const g = -wrap(s.scroll, 1280);
-    for (let base = g; base < worldW; base += 1280) GROUND.forEach((t, i) => ctx.fillText(t, base + groundX[i], 606));
+    const g = -wrap(V.scroll, 1280);
+    for (let base = g; base < V.W; base += 1280) GROUND.forEach((t, i) => ctx.fillText(t, base + groundX[i], 606));
   }
 
   function ticketCard(x, y, key, prio, border, avatar) {
@@ -367,7 +425,8 @@
   }
 
   function obstacles() {
-    for (const o of s.obs) {
+    for (const o of V.obs) {
+      if (o.x > V.W + 40) continue;
       const avatar = AVATARS[Math.floor(o.seed * AVATARS.length) % AVATARS.length];
       if (o.kind === "bug") ticketCard(o.x, C.GROUND - 68, o.key, o.prio, "#333A40", avatar);
       else if (o.kind === "blocker") {
@@ -381,32 +440,32 @@
   const anim = { land: 0, takeoff: 0, shake: 0 };
   const DRAW = 110 / 140; // the 160×140 drawing at 126×110
   function hopper(t) {
-    const c = CH.byId(character), p = s.p, foot = C.GROUND - p.y;
+    const c = CH.byId(V.character), p = V.p, foot = C.GROUND - p.y;
     let sx = 1, sy = 1, bob = 0, rot = 0, shadow = 1;
-    if (screen === "start" && !calm()) {
+    if (V.mode === "start" && !calm()) {
       const ph = (t % 0.42) / 0.42, a = Math.abs(Math.sin(ph * Math.PI * 2));
       bob = -7 * a; rot = (ph < 0.5 ? -2 : 2) * a * Math.PI / 180; shadow = 1 - 0.2 * a;
-    } else if (screen === "play" && p.ground && !paused && !calm()) {
+    } else if (V.mode === "run" && p.y <= 0 && !calm()) {
       bob = -3 * Math.abs(Math.sin(t * Math.PI / 0.18));
     }
-    if (screen !== "over") {
-      if (p.duck > 0) { sy *= 1 - (character === "python" ? 0.5 : 0.38) * p.duck; sx *= 1 + 0.12 * p.duck; }
-      if (anim.land > 0) { sy *= 0.9; sx *= 1.08; }
-      if (anim.takeoff > 0) { sy *= 1.06; sx *= 0.96; }
+    if (!V.dizzy) {
+      if (p.duck > 0) { sy *= 1 - (V.character === "python" ? 0.5 : 0.38) * p.duck; sx *= 1 + 0.12 * p.duck; }
+      if (V.me && anim.land > 0) { sy *= 0.9; sx *= 1.08; }
+      if (V.me && anim.takeoff > 0) { sy *= 1.06; sx *= 0.96; }
     }
     shadow *= Math.max(0.35, 1 - p.y / 300);
     ctx.save();
     ctx.globalAlpha = 0.35 * shadow;
     ctx.beginPath(); ctx.ellipse(C.PX + 63, C.GROUND + 1, 45 * shadow, 5, 0, 0, Math.PI * 2); ctx.fillStyle = "#000"; ctx.fill();
     ctx.restore();
-    const img = imgs[character + (screen === "over" ? ":x" : "")];
+    const img = imgs[V.character + (V.dizzy ? ":x" : "")];
     if (!img || !img.complete) return;
     ctx.save();
-    if (s.invuln > 0 && screen === "play" && Math.floor(s.invuln * 12) % 2) ctx.globalAlpha = 0.35;
+    if (V.invuln > 0 && V.mode === "run" && Math.floor((V.me ? V.invuln : t) * 12) % 2) ctx.globalAlpha = 0.35;
     ctx.translate(C.PX + 63, foot + bob); ctx.rotate(rot); ctx.scale(sx, sy);
     ctx.drawImage(img, -63, -c.foot * DRAW, 126, 110);
     ctx.restore();
-    if (s.shield > 0 && screen === "play") {
+    if (V.shield > 0 && V.mode === "run") {
       ctx.beginPath(); ctx.ellipse(C.PX + 63, foot - 50, 70, 64, 0, 0, Math.PI * 2);
       ctx.strokeStyle = "rgba(83,189,235,.35)"; ctx.lineWidth = 2; ctx.stroke();
     }
@@ -458,6 +517,8 @@
 
   function draw(t) {
     if (!titleX.length) return;
+    if (racing()) { drawRace(t); return; }
+    V = viewOf();
     ctx.setTransform(k * dpr, 0, 0, k * dpr, 0, top * k * dpr);
     if (anim.shake > 0 && !calm()) {
       const a = (anim.shake / 0.25) * 6;
@@ -468,6 +529,82 @@
     obstacles();
     hopper(t);
     drawParts("front");
+  }
+
+  // ---------- the race on screen: your lane across the top half, the others in rows below (R.lanes)
+  const BAND0 = 200, BAND1 = 650; // the part of the scene a lane shows: from above a jump down past the ground
+  const racing = () => !!race && race.phase !== "lobby" && (screen === "count" || screen === "play" || screen === "results");
+
+  /** Another racer's lane now: their last snapshot, moved on by their speed since it came (it comes ~20 times a second). */
+  function remoteView(pl, now) {
+    const a = pl.snap;
+    if (!a) return { scroll: 0, obs: [], p: { y: 0, duck: 0 }, invuln: 0, shield: 0, character: pl.character, me: false, dizzy: false, mode: "still" };
+    const moving = !pl.out && screen === "play";
+    const dt = moving ? Math.min(0.12, (now - pl.at) / 1000) : 0, move = a.speed * dt;
+    const f = pl.prevAt ? Math.min(1, (now - pl.at) / Math.max(16, pl.at - pl.prevAt)) : 1;
+    return {
+      scroll: a.scroll + move, obs: move ? a.obs.map(o => ({ ...o, x: o.x - move })) : a.obs, p: { y: pl.prevY + (a.p.y - pl.prevY) * f, duck: a.p.duck },
+      invuln: a.invuln, shield: a.shield, character: a.character, me: false, dizzy: pl.out, mode: moving ? "run" : "still",
+    };
+  }
+
+  function drawLane(t, r, view, label) {
+    const kl = r.h / (BAND1 - BAND0);
+    Object.assign(view, { W: r.w / kl, y0: BAND0, y1: BAND1, lane: true });
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.beginPath(); ctx.rect(r.x, r.y, r.w, r.h); ctx.clip();
+    ctx.setTransform(kl * dpr, 0, 0, kl * dpr, r.x * dpr, (r.y - BAND0 * kl) * dpr);
+    if (view.me && anim.shake > 0 && !calm()) { const a = (anim.shake / 0.25) * 6; ctx.translate((Math.random() - 0.5) * a * 2, (Math.random() - 0.5) * a * 2); }
+    V = view;
+    background();
+    if (view.me) drawParts("ground");
+    obstacles();
+    hopper(t);
+    if (view.me) drawParts("front");
+    if (label.out) { ctx.fillStyle = "rgba(10,11,11,.5)"; ctx.fillRect(-20, BAND0 - 20, view.W + 40, BAND1 - BAND0 + 40); }
+    ctx.restore();
+    // Who it is, their score and lives: in screen pixels, top left of the lane.
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const big = r.h > 200, fs = big ? 14 : 12, x = r.x + 14, y = r.y + (big ? 14 : 8), h = big ? 32 : 26;
+    ctx.font = `700 ${fs}px ${SANS}`;
+    const name = label.name, nw = ctx.measureText(name).width;
+    ctx.font = `700 ${fs}px ${MONO}`;
+    const score = G.pad(label.score), sw = ctx.measureText(score).width;
+    const lifeW = label.maxLives * 12, chip = label.out ? (label.left ? "LEFT" : "OUT") : "";
+    ctx.font = `700 ${fs - 2}px ${SANS}`;
+    const cw = chip ? ctx.measureText(chip).width + 14 : 0;
+    const w = 10 + h - 8 + 8 + nw + 12 + sw + 12 + lifeW + (chip ? cw + 10 : 0) + 6;
+    rr(ctx, x, y, w, h, h / 2); ctx.fillStyle = "rgba(22,23,23,.86)"; ctx.fill();
+    if (label.me) { ctx.strokeStyle = "#1E6B45"; ctx.lineWidth = 1; ctx.stroke(); }
+    let cx = x + 10;
+    const im = imgs[label.character];
+    if (im && im.complete) ctx.drawImage(im, cx, y + 4, (h - 8) * 126 / 110, h - 8);
+    cx += h - 8 + 8;
+    ctx.textBaseline = "middle";
+    ctx.font = `700 ${fs}px ${SANS}`; ctx.fillStyle = label.me ? "#21C063" : "#E9EDEF"; ctx.fillText(name, cx, y + h / 2 + 0.5); cx += nw + 12;
+    ctx.font = `700 ${fs}px ${MONO}`; ctx.fillStyle = "#FFFFFF"; ctx.fillText(score, cx, y + h / 2 + 0.5); cx += sw + 12;
+    const col = CH.byId(label.character).color;
+    for (let i = 0; i < label.maxLives; i++) { rr(ctx, cx + i * 12, y + h / 2 - 4, 9, 8, 2.5); ctx.fillStyle = i < label.lives ? col : "#2E3030"; ctx.fill(); }
+    cx += lifeW + 10;
+    if (chip) { rr(ctx, cx, y + h / 2 - 9, cw, 18, 9); ctx.fillStyle = "#3A2327"; ctx.fill(); ctx.font = `700 ${fs - 2}px ${SANS}`; ctx.fillStyle = "#FA99A4"; ctx.fillText(chip, cx + 7, y + h / 2 + 0.5); }
+  }
+
+  function drawRace(t) {
+    const W = Math.max(1, innerWidth), H = Math.max(1, innerHeight), now = performance.now();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = "#161717"; ctx.fillRect(0, 0, W, H);
+    const others = [...race.players.values()];
+    const rects = R.lanes(1 + others.length, W, H);
+    s.W = rects[0].w / (rects[0].h / (BAND1 - BAND0)); // new obstacles come in just off your lane's right edge
+    drawLane(t, rects[0], viewOf(), { me: true, name: "You", score: screen === "count" ? 0 : s.score, lives: s.lives, maxLives: s.maxLives, character, out: race.myOut });
+    others.forEach((pl, i) => {
+      const a = pl.snap;
+      drawLane(t, rects[i + 1], remoteView(pl, now), { name: pl.name, score: pl.result ? pl.result.score : a ? a.score : 0, lives: a ? a.lives : 3, maxLives: a ? a.maxLives : 3, character: a ? a.character : pl.character, out: pl.out, left: pl.left });
+    });
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = "#2E3030";
+    for (const r of rects.slice(1)) ctx.fillRect(0, r.y, W, r === rects[1] ? 2 : 1);
   }
 
   // ---------- confetti on a new best, in the hopper's colours (on its own canvas, above the game-over card)
@@ -522,6 +659,7 @@
   }
 
   function toast(text, x, y, blue) {
+    if (race) return;
     const t = document.createElement("div");
     t.className = "toast" + (blue ? " blue" : "");
     t.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>`;
@@ -553,18 +691,23 @@
     } else if (e.type === "hit") { anim.shake = 0.25; }
     else if (e.type === "shield") { anim.shake = 0.15; toast("Shield used", tx, ty, true); }
     else if (e.type === "life") toast("Hotfix · +1 life", tx, ty - 34);
-    else if (e.type === "over") gameOver();
+    else if (e.type === "over") { if (race && race.phase === "play") raceOut(); else gameOver(); }
   }
 
   // ---------- screens
   function setScreen(name) {
     screen = name;
-    document.body.classList.toggle("start", name === "start");
-    for (const id of ["intro", "picker", "startHint"]) $(id).classList.toggle("off", name !== "start");
-    $("side").classList.toggle("off", name !== "start");
-    for (const id of ["intro", "picker", "startHint", "side"]) $(id).inert = name !== "start";
-    $("hudL").classList.toggle("off", name === "start");
+    document.body.classList.toggle("start", name === "start" || name === "lobby");
+    document.body.classList.toggle("race", name === "count" || (name === "play" && !!race) || name === "results");
+    for (const id of ["intro", "side"]) { $(id).classList.toggle("off", name !== "start"); $(id).inert = name !== "start"; }
+    for (const id of ["picker", "startHint"]) { $(id).classList.toggle("off", name !== "start" && name !== "lobby"); $(id).inert = name !== "start" && name !== "lobby"; }
+    $("startHint").textContent = name === "lobby" ? "← → change hopper · everyone runs their own sprint · highest score wins" : "← → change hopper · Space jump · ↓ duck · your pick is remembered";
+    $("hudL").classList.toggle("off", name === "start" || name === "lobby");
+    $("lobby").hidden = name !== "lobby";
+    $("count").hidden = name !== "count";
+    $("results").hidden = name !== "results";
     $("over").hidden = name !== "over";
+    renderInvite();
     $("pause").hidden = !(name === "play" && paused);
     updateHud();
   }
@@ -580,6 +723,7 @@
     G.start(s, character); s.mode = "ready"; s.W = worldW;
     hud.lives = null;
     showPick(); updateHud();
+    if (net && !net.closed) { if (net.role === "host") net.refresh(); else net.broadcast({ t: "ready", name: me.name, character, ready: true }); renderLobby(); }
   }
 
   function startRun() {
@@ -604,20 +748,26 @@
   }
 
   function setPaused(on) {
-    if (screen !== "play" || paused === on) return;
+    if (screen !== "play" || paused === on || race) return; // a race doesn't wait
     paused = on;
     keysJump.clear(); keysDuck.clear(); pointerJump = false;
     $("pause").hidden = !on;
   }
 
-  function gameOver() {
-    canRestartAt = performance.now() + 450;
+  /** The run that just ended, for posting: also raises your best. */
+  function endOfRun() {
     const c = CH.byId(character), o = s.killer || {};
-    const prev = best;
-    newBest = s.score > prev && s.score > 0;
+    newBest = s.score > best && s.score > 0;
     if (newBest) { best = s.score; saveBest(); }
     const w = G.when(s.dist, lb.sprint ? lb.sprint.number : null);
     lastRun = { score: s.score, bugs: s.bugs, combo: Math.max(1, s.bestCombo), conflicts: s.conflicts, character: c.name, sprint: w.sprint, blockedBy: o.kind === "conflict" ? null : o.key || null };
+    postState = "idle";
+    return { c, o, w };
+  }
+
+  function gameOver() {
+    canRestartAt = performance.now() + 450;
+    const { c, o, w } = endOfRun();
     const by = $("goBy");
     by.replaceChildren();
     if (o.kind === "conflict") by.textContent = "Blocked by a merge conflict";
@@ -765,8 +915,8 @@
     }
   }
 
-  function renderPost() {
-    const b = $("post");
+  function renderPost() { renderPostButton($("post")); renderPostButton($("rPost")); }
+  function renderPostButton(b) {
     const check = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>`;
     const jira = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12l-9 9-9-9 9-9 9 9z"/><path d="M12 8l4 4-4 4-4-4 4-4z"/></svg>`;
     b.classList.toggle("done", postState === "posted");
@@ -889,11 +1039,269 @@
     if (screen === "over") renderBoard($("overBoard"), true);
   }
 
+  // ---------- racing the team (room.js has what is stored and sent; party.js the connections)
+  // race: {phase: "lobby" | "count" | "play" | "results", players (the others in this race, by account id: name,
+  // character, snap, out, result, left), roster, startAt (Date.now() time), myOut, ranking}. null when not in a room.
+  let net = null, race = null, team = [], invites = [], lobbyError = "", lastSnap = 0, lastCheck = 0;
+  const dismissed = new Set();
+
+  function newParty() {
+    return BugHopParty.create({
+      crew, issue: lb.key, me: { id: me.accountId, name: me.name || "Someone" }, character: () => character,
+      on: (e, d) => {
+        if (e === "change") renderLobby();
+        else if (e === "message") onRace(d);
+        else if (e === "error") { lobbyError = d; renderLobby(); if (screen !== "lobby") note(d); }
+        else if (e === "closed") endRace(d);
+      },
+    });
+  }
+
+  async function loadTeam() {
+    try { team = ((await crew.context()).team || []).filter(m => m.accountId && m.accountId !== me.accountId); } catch { team = []; }
+  }
+
+  async function enterRoom(hosting, start) {
+    race = { phase: "lobby", players: new Map(), myOut: false, hosting };
+    lobbyError = ""; net = newParty();
+    const mine = net;
+    setScreen("lobby"); renderLobby();
+    try { await start(mine); }
+    catch (e) { if (net === mine) { net = null; race = null; mine.leave(); setScreen("start"); } note(msg(e)); }
+    renderLobby();
+  }
+
+  function openRoom() {
+    if (!crew || !me || !lb.key || net) return;
+    loadTeam().then(renderLobby);
+    enterRoom(true, p => p.host());
+  }
+
+  function joinRoom(room) {
+    if (!crew || !me || net) return;
+    dismissed.add(room.id); invites = invites.filter(r => r.id !== room.id);
+    enterRoom(false, p => p.join(room));
+  }
+
+  async function leaveRoom() {
+    const p = net;
+    net = null; race = null;
+    if (p) await p.leave();
+    endRace(null);
+  }
+
+  /** The room is gone (closed, left, or the connection dropped): mid-run you finish on your own. */
+  function endRace(why) {
+    const running = screen === "play" && race && race.phase === "play" && !race.myOut;
+    net = null; race = null;
+    if (why) note(why);
+    if (running) { setScreen("play"); fit(); return; }
+    fit(); toStart();
+  }
+
+  function onRace(m) {
+    if (!race || !net) return;
+    if (m.t === "start" && net.role === "guest" && race.phase === "lobby") countdown(m.at - net.hostNow() + Date.now());
+    else if (m.t === "snap" && race.phase === "play") {
+      const p = race.players.get(m.from);
+      if (!p) return; // only players in this race have a lane
+      const now = performance.now(), a = R.readSnap(m.raw, G.KINDS);
+      p.prevY = p.snap ? p.snap.p.y : a.p.y; p.prevAt = p.at; p.snap = a; p.at = now;
+    } else if (m.t === "out" && race.phase === "play") {
+      const p = race.players.get(m.from);
+      if (p) { p.out = true; p.result = R.result(m); }
+      if (net.role === "host") checkDone();
+    } else if (m.t === "leave") {
+      const p = race.players.get(m.from);
+      if (p) { p.out = true; p.left = true; }
+      if (net.role === "host" && race.phase === "play") checkDone();
+    } else if (m.t === "results") showResults(m.ranking);
+    else if (m.t === "back" && race.phase === "results") backToLobby();
+  }
+
+  // ---------- the lobby panel
+  function renderLobby() {
+    if (!race || !net) return;
+    const box = $("lobby"), host = race.hosting, hostName = net.room ? net.room.host.name : "the host";
+    const keep = box.contains(document.activeElement) ? document.activeElement.dataset.id : null;
+    box.replaceChildren();
+    const head = el("div", "lb-head");
+    head.append(el("span", "lb-title", host ? "Your race room" : net.room ? `${hostName}'s race room` : "Race room"));
+    head.append(link(host ? "Close room" : "Leave", () => leaveRoom()));
+    box.append(head);
+    const players = net.players();
+    box.append(el("div", "lb-sec", `PLAYERS · ${Math.max(players.length, 1)} OF ${R.MAX}`));
+    const ol = el("ol", "lb-list");
+    if (!players.length) ol.append(el("div", "lb-msg", host ? "Opening the room…" : "Connecting to the host…"));
+    for (const p of players) {
+      const li = el("li", p.id === me.accountId ? "me" : "");
+      const av = el("span", "av pic"), im = el("img"); im.src = mini(p.character); im.alt = ""; av.append(im);
+      li.append(av, el("span", "nm", p.id === me.accountId ? `${p.name} (you)` : p.name));
+      li.append(el("span", "chip" + (p.state === "open" ? " on" : ""), p.host ? "Host" : p.state === "open" ? "Ready" : "Connecting…"));
+      ol.append(li);
+    }
+    box.append(ol);
+    if (host) {
+      const inRoom = new Set(players.map(p => p.id)), invited = new Set(net.room ? net.room.invited : []);
+      const mates = team.filter(m => !inRoom.has(m.accountId));
+      if (mates.length && players.length < R.MAX) {
+        box.append(el("div", "lb-sec", "INVITE TEAMMATES"));
+        const list = el("div", "team");
+        for (const m of mates) {
+          const row = el("div", "mate"), av = el("span", "av", L.initials(m.name));
+          av.style.background = AVATARS[hash(m.accountId) % AVATARS.length];
+          const b = el("button", "mini-btn", invited.has(m.accountId) ? "Invited" : "Invite");
+          b.type = "button"; b.disabled = invited.has(m.accountId) || !net.room; b.dataset.id = m.accountId;
+          b.onclick = async () => {
+            b.disabled = true; b.textContent = "Sending…";
+            try { await net.invite([{ accountId: m.accountId, name: m.name }]); lobbyError = ""; }
+            catch (e) { lobbyError = msg(e); }
+            renderLobby();
+          };
+          row.append(av, el("span", "nm", m.name), b);
+          list.append(row);
+        }
+        box.append(list);
+      } else if (!team.length) box.append(el("div", "lb-msg", "Your Crew team list is empty. Add teammates in Crew's Settings to invite them."));
+      const ready = players.filter(p => p.state === "open").length;
+      const go = el("button", null, ready > 1 ? `Start race · ${ready} players` : "Start race");
+      go.id = "startRace"; go.type = "button"; go.disabled = ready < 2 || net.connecting() > 0;
+      go.onclick = () => hostStart();
+      box.append(go);
+      box.append(el("div", "lb-msg", ready < 2 ? "Invite someone: Jira notifies them and they join from Bug Hop." : "Everyone runs their own sprint. Highest score wins."));
+    } else {
+      box.append(el("div", "lb-msg", players.length ? `Waiting for ${hostName} to start the race…` : "Asking the host to let you in…"));
+    }
+    if (lobbyError) box.append(el("div", "lb-msg bad", lobbyError));
+    if (keep) box.querySelector(`[data-id="${CSS.escape(keep)}"]`)?.focus();
+  }
+
+  // ---------- an invite on the start screen
+  function renderInvite() {
+    const bar = $("inviteBar"), room = invites.find(r => !dismissed.has(r.id));
+    bar.hidden = !(room && screen === "start" && !net);
+    if (bar.hidden) return;
+    $("inviteText").replaceChildren(el("b", null, room.host.name), document.createTextNode(" invited you to a Bug Hop race"));
+    $("inviteJoin").onclick = () => joinRoom(room);
+    $("inviteNo").onclick = () => { dismissed.add(room.id); renderInvite(); };
+  }
+
+  let checking = false;
+  async function checkInvites() {
+    if (checking || !crew || !me || !lb.key || net || screen !== "start" || document.hidden) return;
+    checking = true;
+    try { invites = await BugHopParty.invites(crew, lb.key, me.accountId); } catch { }
+    finally { checking = false; }
+    renderInvite();
+  }
+
+  // ---------- start, the run, results
+  function hostStart() {
+    if (!net || net.role !== "host" || !race || race.phase !== "lobby") return;
+    net.setState("playing");
+    const at = Date.now() + 3500;
+    net.broadcast({ t: "start", at });
+    countdown(at);
+  }
+
+  function countdown(at) {
+    race.roster = net.players().filter(p => p.state === "open");
+    race.players = new Map();
+    for (const p of race.roster) if (p.id !== me.accountId) race.players.set(p.id, { id: p.id, name: p.name, character: p.character, snap: null, prevY: 0, at: 0, prevAt: 0, out: false, result: null, left: false });
+    Object.assign(race, { phase: "count", startAt: at, myOut: false, ranking: null, playAt: 0 });
+    G.start(s, character); s.mode = "ready";
+    keysJump.clear(); keysDuck.clear(); pointerJump = false; pressed = false;
+    hud.lives = null; hud.livesN = null; parts.length = 0; confetti = [];
+    $("toasts").replaceChildren();
+    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+    setScreen("count");
+  }
+
+  function tickCountdown() {
+    const left = race.startAt - Date.now();
+    setText($("count"), left > 2000 ? "3" : left > 1000 ? "2" : "1");
+    if (left > 0) return;
+    race.phase = "play";
+    G.start(s, character);
+    paused = false; runTime = 0; lastSnap = 0;
+    setScreen("play");
+    $("count").hidden = false; setText($("count"), "GO");
+    setTimeout(() => { if (screen === "play") $("count").hidden = true; }, 600);
+  }
+
+  function raceOut() {
+    canRestartAt = performance.now() + 450;
+    endOfRun();
+    race.myOut = true;
+    if (newBest) party();
+    net.broadcast({ t: "out", score: s.score, bugs: s.bugs, dist: s.dist, character });
+    if (net.role === "host") checkDone();
+  }
+
+  /** Host: when every racer is out (or gone), the ranking goes to everyone. */
+  function checkDone() {
+    if (!race || race.phase !== "play" || !race.myOut) return;
+    const others = [...race.players.values()];
+    if (others.some(p => !p.out)) return;
+    const ranking = R.ranking([
+      { id: me.accountId, name: me.name || "You", score: s.score, bugs: s.bugs, dist: Math.round(s.dist), character },
+      ...others.map(p => ({ id: p.id, name: p.name, ...(p.result || { score: p.snap ? p.snap.score : 0, bugs: p.snap ? p.snap.bugs : 0, dist: p.snap ? Math.round(p.snap.dist) : 0, character: p.character }), left: p.left })),
+    ]);
+    net.broadcast({ t: "results", ranking });
+    showResults(ranking);
+  }
+
+  /** Host: a racer whose lane stopped coming for 10 s (Bug Hop closed, or the PC asleep) is out. */
+  function checkQuiet(now) {
+    if (!race || race.phase !== "play" || !net || net.role !== "host") return;
+    let changed = false;
+    for (const p of race.players.values()) {
+      if (!p.out && now - (p.at || race.playAt) > 10000) { p.out = true; p.left = true; changed = true; }
+    }
+    if (changed) checkDone();
+  }
+
+  function showResults(ranking) {
+    race.phase = "results"; race.ranking = ranking;
+    const ol = $("rList");
+    ol.replaceChildren();
+    ranking.forEach((r, i) => {
+      const li = row({ ...r, rank: i + 1, me: r.id === me.accountId, name: r.id === me.accountId ? "You" : r.name, character: CH.byId(r.character).name });
+      if (r.left) li.querySelector(".sc").textContent = "left";
+      ol.append(li);
+    });
+    const host = net && net.role === "host";
+    $("rAgain").hidden = !host;
+    $("rLeave").textContent = host ? "Close room" : "Leave room";
+    $("rWait").textContent = host ? "Race again takes everyone back to the room." : `Waiting for ${net && net.room ? net.room.host.name : "the host"} to start another race…`;
+    renderPost();
+    setScreen("results");
+  }
+
+  function backToLobby() {
+    if (!race) return;
+    Object.assign(race, { phase: "lobby", myOut: false, players: new Map(), ranking: null });
+    G.start(s, character); s.mode = "ready";
+    confetti = []; hud.lives = null;
+    setScreen("lobby"); fit(); renderLobby();
+  }
+
+  $("raceBtn").onclick = () => openRoom();
+  $("rAgain").onclick = () => { if (!net || net.role !== "host") return; net.setState("open"); net.broadcast({ t: "back" }); backToLobby(); };
+  $("rPost").onclick = () => post();
+  $("rLeave").onclick = () => leaveRoom();
+
   // ---------- input: keys only reach the game while its tab is focused
   const JUMP = new Set([" ", "ArrowUp", "w", "W"]), DUCK = new Set(["ArrowDown", "s", "S"]);
   addEventListener("keydown", e => {
     if (e.target instanceof HTMLInputElement) return;
     const key = e.key;
+    if (screen === "lobby") {
+      if (key === "ArrowLeft" || key === "ArrowRight") { e.preventDefault(); pickHopper(key === "ArrowLeft" ? -1 : 1); }
+      return;
+    }
+    if (screen === "count" || screen === "results") return;
+    if (screen === "play" && race && (key === "p" || key === "P" || key === "Escape")) return;
     if (screen === "start") {
       if (key === "ArrowLeft" || key === "ArrowRight") { e.preventDefault(); pickHopper(key === "ArrowLeft" ? -1 : 1); }
       else if (key === " " || (key === "Enter" && !(e.target instanceof HTMLButtonElement))) { e.preventDefault(); if (!e.repeat) startRun(); }
@@ -936,7 +1344,9 @@
     const dt = last ? Math.min(0.05, (now - last) / 1000) : 0;
     last = now;
     let moving = false;
-    if (screen === "start") G.idle(s, dt);
+    if (screen === "start" || screen === "lobby") G.idle(s, dt);
+    else if (screen === "count") tickCountdown();
+    else if (screen === "play" && race && race.myOut) { /* out: watching the others */ }
     else if (screen === "play" && !paused) {
       G.step(s, dt, { jump: keysJump.size > 0 || pointerJump, pressed, duck: keysDuck.size > 0 });
       pressed = false;
@@ -944,6 +1354,11 @@
       moving = true;
       for (const e of s.events.slice()) onEvent(e);
       updateHud();
+    }
+    if (race && race.phase === "play") {
+      if (!race.playAt) race.playAt = now;
+      if (!race.myOut && net && now - lastSnap >= 50) { lastSnap = now; net.broadcast(R.snap(s, character)); }
+      if (now - lastCheck > 1000) { lastCheck = now; checkQuiet(now); }
     }
     effects(dt, moving);
     draw(now / 1000);
@@ -968,10 +1383,15 @@
     if (!lb.key) lb.key = DEFAULT_BOARD;
     renderBoards();
     loadBoard();
+    if (me && me.accountId && typeof RTCPeerConnection === "function") {
+      $("raceBtn").hidden = false;
+      checkInvites();
+      setInterval(checkInvites, 15000);
+    }
     loadSprint().catch(() => { });
     loadTickets().catch(() => { });
     crew.on("hidden", away);
-    crew.on("shown", () => { if (screen !== "play") loadBoard(); });
+    crew.on("shown", () => { if (screen !== "play") loadBoard(); checkInvites(); });
   })();
 })();
 </script>
