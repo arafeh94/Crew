@@ -41,8 +41,9 @@ public static class LocalApi
 
     private static void StopLocked()
     {
-        if (_server is null) return;
-        _server.DisposeAsync().AsTask().GetAwaiter().GetResult();
-        _server = null;
+        if (_server is not { } server) return;
+        _server = null; // first, so a second Stop (quitting twice) finds nothing to stop
+        try { server.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
+        catch (Exception ex) { Log.Error("local API stop", ex); }
     }
 }

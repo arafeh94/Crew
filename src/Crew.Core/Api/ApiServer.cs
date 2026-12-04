@@ -82,11 +82,15 @@ public sealed class ApiServer : IAsyncDisposable
         catch (Exception) { /* client went away */ }
     }
 
+    private int _disposed;
+
+    /// <summary>Stops listening. Safe to call more than once, and from the UI thread (nothing waits on it).</summary>
     public async ValueTask DisposeAsync()
     {
-        _cts.Cancel();
+        if (Interlocked.Exchange(ref _disposed, 1) == 1) return;
+        try { _cts.Cancel(); } catch (ObjectDisposedException) { }
         try { _listener.Stop(); _listener.Close(); } catch (ObjectDisposedException) { }
-        try { await _loop; } catch (Exception) { }
+        try { await _loop.ConfigureAwait(false); } catch (Exception) { }
         _cts.Dispose();
     }
 }

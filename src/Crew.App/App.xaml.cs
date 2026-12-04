@@ -269,8 +269,12 @@ public partial class App : Application
     public static void RefreshPullRequests() => _main?.RefreshPullRequests();
     public static Task RefreshNowAsync() => _loop?.TickAsync() ?? Task.CompletedTask;
 
+    private static bool _quitting;
+
     public static void Quit()
     {
+        if (_quitting) return; // a second Quit (tray clicked again while closing) must not stop things twice
+        _quitting = true;
         _loop?.Stop();
         LocalApi.Stop();
         _tray?.Dispose();
