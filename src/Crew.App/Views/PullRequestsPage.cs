@@ -22,7 +22,7 @@ public sealed partial class PullRequestsPage
 {
     private static readonly PullRequestBoard Board = new(new PullRequests(new ProcessGitRunner("gh")));
 
-    /// <summary>Below this page width the Diff column and the labels go; below <see cref="SideWidth"/> the sidebar does.</summary>
+    /// <summary>Below this page width the Diff column goes and the labels shorten; below <see cref="SideWidth"/> the sidebar goes.</summary>
     private const double WideWidth = 1180, SideWidth = 960;
 
     private readonly AppHost _host = AppHost.Instance;
@@ -577,7 +577,7 @@ public sealed partial class PullRequestsPage
         _subtitle.Text = string.Join(" · ", parts);
     }
 
-    /// <summary>Hides the Diff column and labels on a narrow page, and the sidebar on a narrower one (no sideways scroll).</summary>
+    /// <summary>Hides the Diff column (and shortens the labels) on a narrow page, and the sidebar on a narrower one (no sideways scroll).</summary>
     private void Fit(double width)
     {
         var wide = width >= WideWidth;
@@ -656,7 +656,9 @@ public sealed partial class PullRequestsPage
             g.BorderThickness = new Thickness(0, 0, 0, 1);
             g.BorderBrush = Brush("CrewDivider");
             Place(g, new StackPanel { Spacing = 7, Children = { Bone(i % 2 == 0 ? 320 : 240, 14), Bone(200, 11) } }, 1);
-            Place(g, Bone(70, 18), 2);
+            var into = Bone(70, 18);
+            into.HorizontalAlignment = HorizontalAlignment.Center;
+            Place(g, into, 2);
             Place(g, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { Bone(24, 24, 12), Bone(80, 12) } }, 3);
             if (_wide) Place(g, Bone(56, 12), 4);
             Place(g, Bone(30, 30), 5);
@@ -691,7 +693,10 @@ public sealed partial class PullRequestsPage
         _tableHead.BorderThickness = new Thickness(0, 0, 0, 1);
         _tableHead.BorderBrush = Brush("CrewDivider");
         Place(_tableHead, SortButton(SortBy.Updated, "Title · updated"), 1);
-        Place(_tableHead, SortButton(SortBy.Into, "Into"), 2);
+        var into = SortButton(SortBy.Into, "Into");
+        into.HorizontalAlignment = HorizontalAlignment.Center; // over the centred branch pills
+        into.Margin = new Thickness(0);
+        Place(_tableHead, into, 2);
         Place(_tableHead, SortButton(SortBy.Reviewer, "Reviewer"), 3);
         if (_wide) Place(_tableHead, HeadText("Diff", HorizontalAlignment.Right), 4);
     }

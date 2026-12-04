@@ -84,6 +84,19 @@ public class PullRequestsTests
         Assert.False(D("APPROVED", "MERGEABLE", draft: true).CanMerge);
     }
 
+    [Fact] public void Merges_without_approval_when_the_repo_requires_none_unless_changes_are_requested()
+    {
+        PrDetails D(string dec, string m, bool draft = false) => PullRequests.ParseDetails("r", $$"""[{"number":1,"title":"t","headRefName":"h","baseRefName":"dev","url":"u","author":{"login":"a"},"isDraft":{{(draft ? "true" : "false")}},"reviewDecision":"{{dec}}","mergeable":"{{m}}"}]""")[0];
+        Assert.True(D("", "MERGEABLE").CanMerge); // no branch protection: GitHub leaves the decision empty
+        Assert.Null(D("APPROVED", "MERGEABLE").MergeBlocker);
+        Assert.Equal("changes requested", D("CHANGES_REQUESTED", "MERGEABLE").MergeBlocker);
+        Assert.Equal("changes requested", (D("", "MERGEABLE") with { Reviewers = [new PrReviewer("sam", PrReviewState.ChangesRequested)] }).MergeBlocker);
+        Assert.Equal("needs approval", D("REVIEW_REQUIRED", "MERGEABLE").MergeBlocker);
+        Assert.Equal("conflicts with dev", D("", "CONFLICTING").MergeBlocker);
+        Assert.Equal("GitHub is still checking it", D("", "UNKNOWN").MergeBlocker);
+        Assert.Equal("draft", D("", "MERGEABLE", draft: true).MergeBlocker);
+    }
+
     [Fact] public void Merge_args_add_delete_branch_and_subject()
     {
         Assert.Equal(["pr", "merge", "843", "--squash", "--delete-branch", "--subject", "T (#843)"], PullRequests.MergeArgs(843, "squash", true, "T (#843)"));

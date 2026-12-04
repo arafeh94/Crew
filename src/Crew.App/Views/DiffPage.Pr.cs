@@ -64,6 +64,12 @@ public sealed partial class DiffPage
         AutomationProperties.SetName(back, "Back to Pull Requests");
         back.Click += (_, _) => App.OpenPullRequests();
 
+        // Draft and the PR's labels, after its title.
+        var tags = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Margin = new Thickness(0, 2, 0, 0) };
+        if (pr.Pr.Draft) tags.Children.Add(MergeDialog.Pill("Draft", Theme.B(p.Card2), Theme.B(p.Text2)));
+        foreach (var l in pr.Labels) tags.Children.Add(MergeDialog.Pill(l, Theme.B(p.Card2), Theme.B(p.Text2), caps: false));
+        tags.Visibility = tags.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
         var title = Text("", "TitleTextBlockStyle");
         title.Inlines.Clear(); // Text("") leaves an empty run
         title.TextWrapping = TextWrapping.NoWrap;
@@ -105,7 +111,6 @@ public sealed partial class DiffPage
             Foreground = Theme.B(p.Text2),
             VerticalAlignment = VerticalAlignment.Center,
         });
-        if (pr.Pr.Draft) reviewers.Children.Add(MergeDialog.Pill("Draft", Theme.B(p.Card2), Theme.B(p.Text2)));
         if (pr.Reviewers.Count == 0) reviewers.Children.Add(Dim("No reviewer"));
         foreach (var r in pr.Reviewers)
         {
@@ -150,7 +155,7 @@ public sealed partial class DiffPage
         var header = new Grid { Padding = new Thickness(24, 12, 24, 8), ColumnSpacing = 12 };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.Children.Add(new StackPanel { Spacing = 2, Children = { back, title, meta, reviewers } });
+        header.Children.Add(new StackPanel { Spacing = 2, Children = { back, title, tags, meta, reviewers } });
         Grid.SetColumn(tools, 1);
         header.Children.Add(tools);
         ShowOpenTalks();

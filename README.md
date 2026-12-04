@@ -127,7 +127,7 @@ Get-AppxPackage Crew | Remove-AppxPackage
 
 **Activity.** Every change, newest first, filterable by person. These are the same events that raise toasts.
 
-**Pull Requests.** The git-branch button on the Crew page (shown once a project folder in Settings → Projects is a git repo) opens every project repo's pull requests in one table: built-in views (Needs my review, My PRs, All open, Drafts, Recently merged) and your saved filters, filters by repo, state, author, label, assignee and review, each reviewer's state, and the target branch (main/master red, staging/uat amber). The merge icon opens the merge dialog once a PR is approved and merges cleanly; a title opens the PR's diff in a Crew tab, compared from its merge-base as GitHub shows it. It reads GitHub through the GitHub CLI, so run `gh auth login` once.
+**Pull Requests.** The git-branch button on the Crew page (shown once a project folder in Settings → Projects is a git repo) opens every project repo's pull requests in one table: built-in views (Needs my review, My PRs, All open, Drafts, Recently merged) and your saved filters, filters by repo, state, author, label, assignee and review, draft and label tags, each reviewer's state, and the target branch (main/master red, staging/uat amber). The merge icon opens the merge dialog when GitHub would let the PR merge (not a draft, no changes requested, no conflicts; an approval only where the repo requires one), and a greyed one says why when clicked; a title opens the PR's diff in a Crew tab, compared from its merge-base as GitHub shows it. It reads GitHub through the GitHub CLI, so run `gh auth login` once.
 
 ## Local API
 

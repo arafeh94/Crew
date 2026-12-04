@@ -57,6 +57,7 @@ public sealed partial class PullRequestsPage
         Place(g, TitleCell(pr), 1);
         var into = MergeDialog.BranchPill(pr.Pr.Base);
         into.MaxWidth = 130;
+        into.HorizontalAlignment = HorizontalAlignment.Center;
         Place(g, into, 2);
         Place(g, ReviewerCell(pr), 3);
         if (_wide) Place(g, DiffCell(pr), 4);
@@ -95,8 +96,11 @@ public sealed partial class PullRequestsPage
 
         var labels = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
         if (pr.Pr.Draft) labels.Children.Add(MergeDialog.Pill("Draft", Theme.B(p.Card2), Theme.B(p.Text2)));
-        foreach (var l in pr.Labels) labels.Children.Add(MergeDialog.Pill(l, Theme.B(p.Card2), Theme.B(p.Text2), caps: false));
-        labels.Visibility = _wide && labels.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        // Every label on a wide page; on a narrow one the first and "+N" (the title gives way, ending in "…").
+        foreach (var l in _wide ? pr.Labels : pr.Labels.Take(1)) labels.Children.Add(MergeDialog.Pill(l, Theme.B(p.Card2), Theme.B(p.Text2), caps: false));
+        if (!_wide && pr.Labels.Count > 1) labels.Children.Add(MergeDialog.Pill($"+{pr.Labels.Count - 1}", Theme.B(p.Card2), Theme.B(p.Text2), caps: false));
+        AutomationProperties.SetName(labels, pr.Labels.Count == 0 ? "" : "Labels: " + string.Join(", ", pr.Labels));
+        labels.Visibility = labels.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         var line1 = new ShrinkRow { Shrink = 1, Spacing = 8, Children = { MergeDialog.RepoChip(RepoName(pr.Repo)), link, labels } };
 
         var comments = new StackPanel
@@ -176,7 +180,7 @@ public sealed partial class PullRequestsPage
         return cell;
     }
 
-    /// <summary>The merge icon: green when the PR can merge (opens the merge dialog), else greyed with the reason as its name.</summary>
+    /// <summary>The merge icon: green when the PR can merge (opens the merge dialog), else greyed; a click on it then says why.</summary>
     private FrameworkElement MergeCell(PrDetails pr)
     {
         var p = Theme.Current;
@@ -193,21 +197,18 @@ public sealed partial class PullRequestsPage
             BorderThickness = new Thickness(1),
             VerticalAlignment = VerticalAlignment.Center,
         };
-        var green = Theme.B(Theme.TextOn(p.Success));
-        Paint(b, Clear, Theme.Soft(p.Success), Theme.Soft(p.Success), green, green, Theme.B(p.Border), Theme.B(p.Success),
-            Clear, Theme.B(p.Text3));
-        if (pr.CanMerge)
+        if (pr.MergeBlocker is not { } why)
         {
+            var green = Theme.B(Theme.TextOn(p.Success));
+            Paint(b, Clear, Theme.Soft(p.Success), Theme.Soft(p.Success), green, green, Theme.B(p.Border), Theme.B(p.Success));
             AutomationProperties.SetName(b, $"Merge #{pr.Pr.Number} into {pr.Pr.Base}");
             b.Click += (_, _) => MergeDialog.Show(b, pr, Merged);
             return b;
         }
-        b.IsEnabled = false; // greyed and out of the Tab order; the name says why
-        var why = pr.Pr.Draft ? "draft"
-            : pr.ReviewDecision != "APPROVED" ? "needs approval"
-            : pr.Mergeable == "CONFLICTING" ? "conflicts"
-            : "GitHub is still checking it";
-        AutomationProperties.SetName(b, "Can't merge: " + why);
+        // Greyed, but a click says why (Crew has no hover hints).
+        Paint(b, Clear, Theme.B(p.Card2), Theme.B(p.Border), Theme.B(p.Text3), Theme.B(p.Text2), Theme.B(p.Border), Theme.B(p.Border));
+        AutomationProperties.SetName(b, $"Can't merge #{pr.Pr.Number}: {why}");
+        b.Click += (_, _) => Toast(b, $"Can't merge #{pr.Pr.Number}: {why}");
         return b;
     }
 

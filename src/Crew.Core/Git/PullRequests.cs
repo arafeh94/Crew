@@ -14,8 +14,21 @@ public record PrReviewer(string Login, PrReviewState State);
 public record PrDetails(PullRequest Pr, string Repo, IReadOnlyList<string> Labels, IReadOnlyList<string> Assignees, IReadOnlyList<PrReviewer> Reviewers,
     string ReviewDecision, string Mergeable, int Comments, int Additions, int Deletions, DateTimeOffset UpdatedAt, string State)
 {
-    /// <summary>Approved, not a draft, and GitHub says it merges cleanly (not CONFLICTING, not UNKNOWN yet).</summary>
-    public bool CanMerge => ReviewDecision == "APPROVED" && !Pr.Draft && Mergeable == "MERGEABLE";
+    /// <summary>
+    /// Merges when GitHub would let it: not a draft, nobody asking for changes, no review still required, and no
+    /// conflicts (MERGEABLE, not CONFLICTING or UNKNOWN yet). Repos that don't require reviews leave the review
+    /// decision empty: an approval isn't needed there.
+    /// </summary>
+    public bool CanMerge => MergeBlocker is null;
+
+    /// <summary>Why it can't merge, in a few words ("draft", "changes requested", "needs approval", "conflicts with dev"), or null.</summary>
+    public string? MergeBlocker =>
+        Pr.Draft ? "draft"
+        : ReviewDecision == "CHANGES_REQUESTED" || Reviewers.Any(r => r.State == PrReviewState.ChangesRequested) ? "changes requested"
+        : ReviewDecision == "REVIEW_REQUIRED" ? "needs approval"
+        : Mergeable == "CONFLICTING" ? "conflicts with " + Pr.Base
+        : Mergeable != "MERGEABLE" ? "GitHub is still checking it"
+        : null;
 }
 
 /// <summary>
