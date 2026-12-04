@@ -11,44 +11,44 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// A Jira issue in a dialog (from a pull request whose title or branch names it): type, status, title, assignee,
-/// reporter, description and comments, and a box to post a comment. Open issue opens it in a Crew tab.
+/// A Jira issue in a popup under what was clicked (a pull request's title that names it): type, status, title,
+/// assignee, reporter, description and comments, and a box to post a comment. The icon at the top opens the issue in a
+/// Crew tab; a click outside closes the popup.
 /// </summary>
 public static class IssueDialog
 {
-    private static bool _showing;
-
-    public static async void Show(FrameworkElement anyInWindow, string key)
+    public static void Show(FrameworkElement anchor, string key)
     {
-        if (_showing || anyInWindow.XamlRoot is null) return; // one dialog at a time (WinUI allows no more)
         var body = new StackPanel { Spacing = 16, Children = { Bone(160, 14), Bone(420, 22), SkeletonLines(6) } };
-        var dialog = new ContentDialog
+        var flyout = new Flyout
         {
-            XamlRoot = anyInWindow.XamlRoot,
-            RequestedTheme = Theme.ElementTheme,
             Content = new ScrollViewer
             {
                 Content = body,
-                MaxHeight = 600,
-                Padding = new Thickness(0, 0, 16, 0),
+                Width = 600,
+                MaxHeight = 560,
+                Padding = new Thickness(0, 0, 14, 0),
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             },
-            PrimaryButtonText = "Open issue",
-            CloseButtonText = "Close",
-            DefaultButton = ContentDialogButton.Close,
+            Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft,
+            FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
+            {
+                BasedOn = FlyoutBase(),
+                Setters =
+                {
+                    new Setter(FrameworkElement.MaxWidthProperty, 660),
+                    new Setter(FrameworkElement.MaxHeightProperty, 620),
+                    new Setter(Control.PaddingProperty, new Thickness(20, 16, 6, 16)),
+                },
+            },
         };
-        dialog.Resources["ContentDialogMaxWidth"] = 760.0;
-        dialog.PrimaryButtonClick += (_, _) => App.OpenIssue(key);
-        using var cts = new CancellationTokenSource();
-        dialog.Closed += (_, _) => cts.Cancel();
-        _ = FillAsync(dialog, body, key, anyInWindow, cts.Token);
-        _showing = true;
-        try { await dialog.ShowAsync(); }
-        catch (Exception ex) { Log.Write($"issue dialog {key}: {ex.Message}"); }
-        finally { _showing = false; }
+        var cts = new CancellationTokenSource();
+        flyout.Closed += (_, _) => cts.Cancel();
+        _ = FillAsync(flyout, body, key, anchor, cts.Token);
+        flyout.ShowAt(anchor);
     }
 
-    private static async Task FillAsync(ContentDialog dialog, StackPanel body, string key, FrameworkElement anyInWindow, CancellationToken ct)
+    private static async Task FillAsync(Flyout dialog, StackPanel body, string key, FrameworkElement anyInWindow, CancellationToken ct)
     {
         var host = AppHost.Instance;
         IssueDetail issue;
@@ -69,10 +69,17 @@ public static class IssueDialog
         chips.Children.Add(new TextBlock { Text = issue.Key, FontSize = 13, Foreground = Theme.B(p.Text2), VerticalAlignment = VerticalAlignment.Center });
         if (issue.Type is { Length: > 0 } type) chips.Children.Add(MergeDialog.Pill(type, Theme.B(p.Card2), Theme.B(p.Text2), caps: false));
         chips.Children.Add(MergeDialog.Pill(issue.Status, Theme.Soft(p.Accent), Theme.B(p.AccentText), caps: false));
-        var title = new TextBlock { Text = issue.Summary, FontSize = 20, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Foreground = Theme.B(p.Text1) };
+        var open = IconButton("\uE8A7", $"Open {key} in a tab");
+        open.Click += (_, _) => { dialog.Hide(); App.OpenIssue(key); };
+        var top = new Grid { ColumnDefinitions = { new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }, new ColumnDefinition { Width = GridLength.Auto } } };
+        top.Children.Add(chips);
+        chips.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(open, 1);
+        top.Children.Add(open);
+        var title = new TextBlock { Text = issue.Summary, FontSize = 18, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Foreground = Theme.B(p.Text1) };
         AutomationProperties.SetHeadingLevel(title, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level1);
         var people = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 32, Children = { Person("Assignee", issue.Assignee), Person("Reporter", issue.Reporter) } };
-        body.Children.Add(new StackPanel { Spacing = 8, Children = { chips, title, people } });
+        body.Children.Add(new StackPanel { Spacing = 8, Children = { top, title, people } });
 
         void Failed(string message) => Toast(anyInWindow, message, error: true);
         var attachments = issue.Attachments ?? [];
