@@ -19,6 +19,14 @@ public class DescriptionTests
     }
 
     [Fact]
+    public async Task Save_KeepsBold()
+    {
+        var jira = new FakeJira();
+        await new DescriptionService(jira).SaveAsync("PROJ-1", "we need someone **creative** !!soon!!", Team, [], [], CancellationToken.None);
+        Assert.Equal("we need someone *creative* soon", Assert.Single(jira.WikiDescriptions).Item2);
+    }
+
+    [Fact]
     public async Task Save_UploadsOnlyImagesStillInTheText()
     {
         var jira = new FakeJira();

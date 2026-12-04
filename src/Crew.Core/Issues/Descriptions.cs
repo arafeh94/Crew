@@ -16,7 +16,7 @@ public class DescriptionService(IJiraClient jira)
     public async Task SaveAsync(string issueKey, string text, IReadOnlyList<TeamMember> team, IReadOnlyCollection<string> attachments,
         IReadOnlyList<UploadFile> newImages, CancellationToken ct)
     {
-        text = Ai.Highlights.Strip(text).Trim();
+        text = Ai.Highlights.ForJira(text).Trim();
         if (text.Length > MaxLength) throw new JiraException(400, $"The description is longer than {MaxLength} characters.");
         // Pasted pictures ([image: name]) and files ([file: name], e.g. a long paste made a file) still in the text.
         var used = Adf.ImageTokens.Matches(text).Concat(Adf.FileTokens.Matches(text))

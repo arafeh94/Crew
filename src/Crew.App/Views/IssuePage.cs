@@ -928,7 +928,8 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
     }
 
     /// <param name="force">Ask the AI even if the issue is unchanged since the saved answer ("Ask AI again").</param>
-    private async Task LoadAsync(bool analyze, bool force = false)
+    /// <param name="redraw">Draw the issue again even if it looks unchanged (after a save, so the editor closes).</param>
+    private async Task LoadAsync(bool analyze, bool force = false, bool redraw = false)
     {
         if (analyze) ShowAiBusy("Reading the issue…");
         // Seen in the last few minutes: show that at once; the fresh copy below replaces it only if something changed.
@@ -957,7 +958,7 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         }
         _ctx = fresh;
         _ctxReady.TrySetResult();
-        if (Stamp(fresh) != shown)
+        if (redraw || Stamp(fresh) != shown)
         {
             RenderFacts(fresh);
         }
@@ -1493,7 +1494,7 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
                 await _host.SaveDescriptionAsync(_key, box.Text, names, editing.Images, CancellationToken.None);
                 _editing = null;
                 WindowHelpers.Toast(_title, "Description saved");
-                await LoadAsync(analyze: false);
+                await LoadAsync(analyze: false, redraw: true);
             }
             catch (Exception ex)
             {

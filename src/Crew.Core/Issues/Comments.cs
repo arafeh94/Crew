@@ -18,7 +18,7 @@ public partial class CommentService(IJiraClient jira)
     public async Task<PostedComment> PostAsync(string issueKey, string text, IReadOnlyList<TeamMember> team, CancellationToken ct,
         IReadOnlyList<UploadFile>? images = null)
     {
-        text = Ai.Highlights.Strip(text).Trim(); // highlight markers are for Crew's UI, never for Jira
+        text = Ai.Highlights.ForJira(text).Trim(); // urgent marks are for Crew's UI; **bold** becomes Jira bold
         images ??= [];
         if (text.Length == 0 && images.Count == 0) throw new JiraException(400, "The comment is empty.");
         if (text.Length > MaxLength) throw new JiraException(400, $"The comment is longer than {MaxLength} characters.");

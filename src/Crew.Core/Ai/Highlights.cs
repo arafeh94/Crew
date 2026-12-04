@@ -18,6 +18,12 @@ public static class Highlights
     /// <summary>Removes highlight markers (for text that leaves Crew, e.g. comments posted to Jira).</summary>
     public static string Strip(string text) => text.Replace("**", "").Replace("!!", "");
 
+    /// <summary>
+    /// For text Crew sends to Jira (comments, descriptions): drops the urgent marks only. **bold** stays, as the
+    /// editors say, and becomes Jira bold.
+    /// </summary>
+    public static string ForJira(string text) => text.Replace("!!", "");
+
     public enum Level { None, Important, Urgent }
 
     /// <summary>Splits text into runs with their highlight level.</summary>
