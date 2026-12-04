@@ -40,12 +40,15 @@ public static class Workflow
     /// </summary>
     public static Transition? ToQa(string currentStatus, IReadOnlyList<Transition> transitions)
     {
-        if (IsQa(currentStatus) || Stage(currentStatus, null) >= 4) return null;
+        if (InQaOrLater(currentStatus)) return null;
         return transitions
             .Where(t => IsQa(t.ToStatus) && !Paused(t.ToStatus) && !t.ToStatus.Equals(currentStatus, StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(t => t.ToStatus.Contains("qa", StringComparison.OrdinalIgnoreCase))
             .FirstOrDefault();
     }
+
+    /// <summary>The task is in QA, or past it (UAT, ready, done): a merge doesn't move it.</summary>
+    public static bool InQaOrLater(string status) => IsQa(status) || Stage(status, null) >= 4;
 
     private static bool IsQa(string status)
     {

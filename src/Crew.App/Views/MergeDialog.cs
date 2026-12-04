@@ -44,6 +44,8 @@ public static class MergeDialog
         // the move: read when the dialog opens (a skeleton meanwhile), ticked by default, untick to leave it.
         var issueKey = PullRequests.IssueKeyOf(pr.Pr);
         var toQa = new CheckBox { IsChecked = true, Visibility = Visibility.Collapsed };
+        // When the task won't move: why, in a quiet line (it's in QA already, or Jira has no move there).
+        var qaNote = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Theme.B(p.Text2), Visibility = Visibility.Collapsed };
         Crew.Core.Jira.Transition? qa = null;
         var qaLoading = Bone(280, 18, 4);
         qaLoading.Visibility = issueKey is null ? Visibility.Collapsed : Visibility.Visible;
@@ -69,6 +71,7 @@ public static class MergeDialog
                 delete,
                 qaLoading,
                 toQa,
+                qaNote,
                 buttons,
             },
         };
@@ -111,8 +114,20 @@ public static class MergeDialog
                     toQa.Content = $"Move {issueKey} from {status} to {qa.ToStatus}";
                     toQa.Visibility = Visibility.Visible;
                 }
+                else
+                {
+                    qaNote.Text = Crew.Core.Issues.Workflow.InQaOrLater(status)
+                        ? $"{issueKey} is in {status} already: it stays there"
+                        : $"{issueKey} stays in {status}: Jira has no move to QA from there";
+                    qaNote.Visibility = Visibility.Visible;
+                }
             }
-            catch (Exception ex) { Log.Write($"merge {repoName}#{n}: {issueKey} moves: {ex.Message}"); } // merging still works
+            catch (Exception ex)
+            {
+                Log.Write($"merge {repoName}#{n}: {issueKey} moves: {ex.Message}"); // merging still works
+                qaNote.Text = $"Couldn't read {issueKey} from Jira: it won't be moved";
+                qaNote.Visibility = Visibility.Visible;
+            }
             finally { qaLoading.Visibility = Visibility.Collapsed; }
         }
 
