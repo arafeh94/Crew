@@ -36,7 +36,7 @@ public sealed partial class MainWindow
         {
             foreach (var page in _widgetPages.Values.ToList()) await page.CloseAsync(discard: !page.Saved);
         };
-        host.ButtonsChanged += CardButtonsChanged;
+        Hook(() => host.ButtonsChanged += CardButtonsChanged, () => host.ButtonsChanged -= CardButtonsChanged);
         foreach (var info in host.Store.LoadSaved()) AddWidgetTab(new WidgetPage(info.Id, isNew: false, Pinned, Removed), select: false);
     }
 

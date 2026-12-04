@@ -100,18 +100,26 @@ public sealed class ClockButton
 
         _flyout.FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter)) { BasedOn = FlyoutBase() };
         _flyout.Closed += (_, _) => _showAllOut = false;
-        _clock.Changed += () => _root.DispatcherQueue.TryEnqueue(() =>
+        Action changed = () => _root.DispatcherQueue.TryEnqueue(() =>
         {
             Render();
             if (_flyout.IsOpen) _flyout.Content = Panel();
         });
-        AppHost.Instance.SettingsReloaded += () => _root.DispatcherQueue.TryEnqueue(() => { Render(); _ = _clock.RefreshAsync(); });
+        Action reloaded = () => _root.DispatcherQueue.TryEnqueue(() => { Render(); _ = _clock.RefreshAsync(); });
+        _clock.Changed += changed;
+        AppHost.Instance.SettingsReloaded += reloaded;
         // The minutes count on while the window is open.
         var tick = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
         tick.Tick += (_, _) => Render();
         tick.Start();
+        _unhook = () => { _clock.Changed -= changed; AppHost.Instance.SettingsReloaded -= reloaded; tick.Stop(); };
         Render();
     }
+
+    private readonly Action _unhook;
+
+    /// <summary>Stops listening and ticking: the window that owns the clock closed (a theme change makes a new one).</summary>
+    public void Unhook() => _unhook();
 
     public FrameworkElement Root => _root;
     /// <summary>The presence strip, placed directly under the Crew title (shown while maximized).</summary>

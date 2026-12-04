@@ -54,18 +54,26 @@ public sealed class InboxPage
         };
         _seenBefore = _host.State.InboxSeen();
         // Many notifications can arrive in one poll: redraw once for all of them.
-        Toasts.Kept += () => App.RunOnUi(QueueRender);
-        WidgetHost.Instance.ButtonsChanged += () =>
+        Action kept = () => App.RunOnUi(QueueRender);
+        Action buttons = () =>
         {
             var now = WidgetHost.Instance.Buttons(ButtonPlaces.Inbox).Select(x => x.Button).ToList();
             if (now.SequenceEqual(_inboxButtons)) return;
             _inboxButtons = now;
             QueueRender();
         };
+        Toasts.Kept += kept;
+        WidgetHost.Instance.ButtonsChanged += buttons;
+        _unhook = () => { Toasts.Kept -= kept; WidgetHost.Instance.ButtonsChanged -= buttons; };
         // The tab shows at once with a skeleton; the rows are drawn right after, not during the click.
         _list.Children.Add(Card(SkeletonLines(6)));
         QueueRender();
     }
+
+    private readonly Action _unhook;
+
+    /// <summary>Stops listening to Crew's events: the window that owns the page closed (a theme change makes a new one).</summary>
+    public void Unhook() => _unhook();
 
     private void QueueRender()
     {

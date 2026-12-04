@@ -30,12 +30,20 @@ public sealed class ActionsPanel
         header.Children.Add(_generate);
         Root = Card(new StackPanel { Spacing = 12, Children = { header, _hint, _cards } });
 
-        _host.BriefChanged += o => App.RunOnUi(() => Show(o));
-        _host.ActionTaken += () => App.RunOnUi(ShowStored);
-        _host.AiCacheCleared += () => App.RunOnUi(ShowStored);
+        Action<BriefOutcome> brief = o => App.RunOnUi(() => Show(o));
+        Action stored = () => App.RunOnUi(ShowStored);
+        _host.BriefChanged += brief;
+        _host.ActionTaken += stored;
+        _host.AiCacheCleared += stored;
+        _unhook = () => { _host.BriefChanged -= brief; _host.ActionTaken -= stored; _host.AiCacheCleared -= stored; };
         SetHint("");
         ShowStored();
     }
+
+    private readonly Action _unhook;
+
+    /// <summary>Stops listening to Crew's events: the window that owns the panel closed (a theme change makes a new one).</summary>
+    public void Unhook() => _unhook();
 
     public UIElement Root { get; }
 
