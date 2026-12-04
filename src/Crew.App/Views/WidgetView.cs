@@ -330,6 +330,12 @@ public sealed class WidgetView : Grid
     {
         _shutdown = true; // a load still under way stops at its next step
         WidgetHost.Instance.Unregister(this);
+        if (_web.CoreWebView2 is null && clearData && !_navigated)
+        {
+            // Never loaded (paused): its storage is still in the shared profile, so open a browser just to clear it.
+            try { await _web.EnsureCoreWebView2Async(await WidgetHost.Instance.EnvironmentAsync()); }
+            catch (Exception ex) { Log.Write($"widget {Id}: clear data: {ex.Message}"); }
+        }
         if (_web.CoreWebView2 is not { } core) return;
         if (clearData)
         {

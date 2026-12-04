@@ -12,15 +12,16 @@ namespace Crew.App.Views;
 /// over the page while it runs. Editing: the widget full page with the input, Undo, Cancel (asks first) and Save
 /// floating over it. The widget's own tab buttons, Refresh, Edit (Save while editing), Pin and Uninstall are one
 /// menu on the tab: its ⋯ (<see cref="Actions"/>) and its right-click (<see cref="Menu"/>).
-/// The widget runs from Crew's start.
+/// The widget runs from Crew's start, unless paused: Pause closes its page (no CPU or memory) and it stays closed,
+/// across restarts, until Resume.
 /// </summary>
 public sealed partial class WidgetPage
 {
-    private enum Mode { Builder, Working, Editing, Saved, Loading }
+    private enum Mode { Builder, Working, Editing, Saved, Loading, Paused }
 
     private readonly WidgetHost _host = WidgetHost.Instance;
     private readonly Grid _root = new() { Background = Theme.B(Theme.Current.Page) };
-    private readonly WidgetView _view;
+    private WidgetView _view;
     private readonly Action<WidgetPage> _pinned, _removed;
 
     private readonly Grid _builder = new();
@@ -41,6 +42,10 @@ public sealed partial class WidgetPage
     private readonly Button _save = CrewButton("\uE74E", "Save", primary: true);
     private readonly Button _actions = IconButton("\uE712", "More");
     private readonly MenuFlyout _menu = new() { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
+
+    // Paused: what it means, and the way back.
+    private readonly Grid _paused = new() { Background = Theme.B(Theme.Current.Page) };
+    private readonly TextBlock _pausedText = new() { Foreground = Theme.B(Theme.Current.Text2), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, MaxWidth = 420 };
 
     private Mode _mode;
     private Mode _before;
@@ -70,8 +75,7 @@ public sealed partial class WidgetPage
         var info = _host.Store.Get(id);
         Name = info.Name;
         Icon = info.Icon;
-        _view = new WidgetView(id);
-        _view.Ready += () => { if (_mode == Mode.Loading) Show(Mode.Saved); };
+        _view = NewView();
 
         var hint = new TextBlock
         {
@@ -141,17 +145,70 @@ public sealed partial class WidgetPage
         _actions.VerticalAlignment = VerticalAlignment.Center;
         _editBar.Children.Add(editPanel);
 
+        var resume = CrewButton("\uE768", "Resume", primary: true);
+        resume.HorizontalAlignment = HorizontalAlignment.Center;
+        resume.Click += (_, _) => Resume();
+        _paused.Children.Add(new StackPanel
+        {
+            Spacing = 12,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                new FontIcon { Glyph = "\uE769", FontSize = 28, Foreground = Theme.B(Theme.Current.Text3) },
+                new TextBlock { Text = "Paused", Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"], Foreground = Theme.B(Theme.Current.Text1), HorizontalAlignment = HorizontalAlignment.Center },
+                _pausedText,
+                Spaced(resume, 4),
+            },
+        });
+
         _root.Children.Add(_view);
         _root.Children.Add(_builder);
         _root.Children.Add(_overlay);
         _root.Children.Add(_editBar);
+        _root.Children.Add(_paused);
 
         if (isNew) Show(Mode.Builder);
+        else if (info.Paused) Show(Mode.Paused);
         else
         {
             Show(Mode.Loading);
             _ = LoadAsync();
         }
+    }
+
+    private WidgetView NewView()
+    {
+        var view = new WidgetView(Id);
+        view.Ready += () => { if (_mode == Mode.Loading && ReferenceEquals(view, _view)) Show(Mode.Saved); };
+        return view;
+    }
+
+    /// <summary>
+    /// Closes the page (its browser process ends: no CPU or memory) and remembers it, so it stays paused after Crew
+    /// restarts. What the widget saved is kept. A fresh, unloaded view waits behind the Paused screen for Resume.
+    /// </summary>
+    private async Task PauseAsync()
+    {
+        if (_mode != Mode.Saved) return;
+        _host.Store.SetPaused(Id, true);
+        Show(Mode.Paused);
+        var old = _view;
+        _view = NewView();
+        _root.Children[_root.Children.IndexOf(old)] = _view;
+        _loaded = false;
+        old.SetButtons([]); // its buttons on Crew's components go with it
+        await old.ShutdownAsync(clearData: false);
+        Log.Write($"widget {Id}: paused");
+    }
+
+    private void Resume()
+    {
+        if (_mode != Mode.Paused) return;
+        _host.Store.SetPaused(Id, false);
+        Show(Mode.Loading);
+        _ = LoadAsync();
+        Log.Write($"widget {Id}: resumed");
     }
 
     /// <summary>The tab's menu, built as it opens: the widget's own tab buttons (place "tab"), then Crew's actions.</summary>
@@ -164,11 +221,19 @@ public sealed partial class WidgetPage
             item.Click += (_, _) => click();
             _menu.Items.Add(item);
         }
+        if (_mode == Mode.Paused)
+        {
+            Item(new FontIcon { Glyph = "\uE768" }, "Resume", Resume);
+            _menu.Items.Add(new MenuFlyoutSeparator());
+            Item(new FontIcon { Glyph = "\uE74D" }, "Uninstall", () => _ = UninstallAsync());
+            return;
+        }
         if (_mode is not (Mode.Editing or Mode.Saved)) return;
         var own = WidgetHost.Instance.Buttons(ButtonPlaces.Tab, _view).ToList();
         foreach (var (view, button) in own) Item(WidgetButtonRow.MenuIconOf(button), button.Label, () => view.ClickButton(button, new { }));
         if (own.Count > 0) _menu.Items.Add(new MenuFlyoutSeparator());
         Item(new FontIcon { Glyph = "\uE72C" }, "Refresh", _view.Reload);
+        if (_mode == Mode.Saved) Item(new FontIcon { Glyph = "\uE769" }, "Pause", () => _ = PauseAsync());
         if (_mode == Mode.Editing) Item(new FontIcon { Glyph = "\uE74E" }, "Save", Save);
         else Item(new FontIcon { Glyph = "\uE70F" }, "Edit", () => Show(Mode.Editing));
         if (Saved && IsPinned is { } pinned && SetPinned is { } set)
@@ -244,7 +309,9 @@ public sealed partial class WidgetPage
         if (mode == Mode.Loading) _overlayAnimation.Start(); else _overlayAnimation.Stop();
         if (mode != Mode.Working) _timeline.Stop();
         _editBar.Visibility = mode == Mode.Editing ? Visibility.Visible : Visibility.Collapsed;
-        _actions.Visibility = mode is Mode.Editing or Mode.Saved ? Visibility.Visible : Visibility.Collapsed;
+        _actions.Visibility = mode is Mode.Editing or Mode.Saved or Mode.Paused ? Visibility.Visible : Visibility.Collapsed;
+        _paused.Visibility = mode == Mode.Paused ? Visibility.Visible : Visibility.Collapsed;
+        if (mode == Mode.Paused) _pausedText.Text = $"{info.Name} isn't running, so it uses no CPU or memory. What it saved is kept.";
         _undo.Visibility = info.Round > Math.Max(1, info.SavedVersion ?? 1) ? Visibility.Visible : Visibility.Collapsed;
         if (mode == Mode.Editing) _editInput.Focus(FocusState.Programmatic);
         if (mode == Mode.Builder) _builderInput.Focus(FocusState.Programmatic);

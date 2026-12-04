@@ -31,6 +31,24 @@ public sealed class WidgetStoreTests : IDisposable
     }
 
     [Fact]
+    public void Widgets_run_until_paused_and_stay_paused_until_resumed()
+    {
+        var id = _store.Create().Id;
+        Assert.False(_store.Get(id).Paused);
+        _store.SetPaused(id, true);
+        Assert.True(new WidgetStore(_root).Get(id).Paused); // still paused after a restart
+        _store.SetPaused(id, false);
+        Assert.False(_store.Get(id).Paused);
+
+        // widget.json files from before pausing existed read as running
+        var path = Path.Combine(_store.Dir(id), "widget.json");
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        json.Remove("paused");
+        File.WriteAllText(path, json.ToJsonString());
+        Assert.False(_store.Get(id).Paused);
+    }
+
+    [Fact]
     public void Widgets_are_pinned_until_unpinned_and_older_files_read_as_pinned()
     {
         var id = _store.Create().Id;
