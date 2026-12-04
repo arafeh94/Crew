@@ -17,15 +17,21 @@ public static class Onboarding
     /// <summary>The steps Crew can't work without: setup opens at every start until they are done.</summary>
     public static readonly IReadOnlySet<string> Required = new HashSet<string> { Jira, Team, Teams, Ai };
 
+    /// <summary>The required steps still to do, in order: setup can't finish while there is one.</summary>
+    public static IReadOnlyList<string> RequiredMissing(CrewSettings s, bool hasJiraToken, bool hasRelayKey) =>
+        Missing(s, hasJiraToken, hasRelayKey).Where(Required.Contains).ToList();
+
     /// <summary>
-    /// The steps Crew opens setup with on its own at start. A new Crew version (<paramref name="version"/> isn't the
-    /// one that last opened setup): every step, like Settings → Run setup, so each update walks through what's new.
-    /// A first run: every missing step, optional ones included. After that: only missing required steps.
+    /// The steps Crew opens setup with on its own at start. A first run: every missing step, optional ones included.
+    /// A new Crew version (<paramref name="version"/> isn't the one that last started): the missing steps, optional
+    /// ones included (a step an update added), once; nothing when setup is complete. Otherwise: only missing required
+    /// steps. Settings → Run setup still shows them all.
     /// </summary>
     public static IReadOnlyList<string> AtStart(CrewSettings s, bool hasJiraToken, bool hasRelayKey, string? version = null)
     {
-        if (!string.IsNullOrEmpty(version) && s.SetupAfterUpdates && s.OnboardedVersion != version) return Order;
         var missing = Missing(s, hasJiraToken, hasRelayKey);
+        // It walked through every step after each update, done or not: every install asked for setup again.
+        if (!string.IsNullOrEmpty(version) && s.SetupAfterUpdates && s.OnboardedVersion != version) return missing;
         return s.OnboardingShown || SetUpBefore(s, hasJiraToken) ? missing.Where(Required.Contains).ToList() : missing;
     }
 

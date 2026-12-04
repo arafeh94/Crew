@@ -9,7 +9,7 @@ namespace Crew.App.Views;
 /// <summary>
 /// First run: the settings Crew can't work without, one page per step (Jira, team, Microsoft Teams, project folders,
 /// base branches, AI, widgets), before the home page. The steps are the Settings page's own fields and checks, so the two
-/// never differ. Each step is checked and saved on Next; Finish closes it.
+/// never differ. Each step is checked and saved on Next; Finish closes it only once every required step is set up.
 /// </summary>
 public sealed partial class SettingsPage
 {
@@ -91,12 +91,9 @@ public sealed partial class SettingsPage
                 }
                 if (skipping || step.Optional || step.Id == Onboarding.Branches)
                     if (!_s.OnboardedSteps.Contains(step.Id)) _s.OnboardedSteps.Add(step.Id);
-                var last = index == steps.Count - 1;
-                if (last)
+                if (index == steps.Count - 1)
                 {
-                    // Finish: the board at once; the save carries on behind it (the checks above already passed).
-                    CloseRequested?.Invoke();
-                    if (!await SaveAsync(close: false)) Services.Toasts.Keep("Crew setup", "Setup not saved: " + _saveResult.Text, null);
+                    await FinishAsync();
                     return;
                 }
                 status.Text = "Saving…";
@@ -111,12 +108,37 @@ public sealed partial class SettingsPage
                 while (index < steps.Count && steps[index].Id == Onboarding.Branches && ProjectLines().Count == 0) index++;
                 if (index >= steps.Count)
                 {
-                    CloseRequested?.Invoke();
+                    await FinishAsync();
                     return;
                 }
                 Show();
             }
             finally { next.IsEnabled = back.IsEnabled = skip.IsEnabled = true; }
+        }
+
+        // Finish: saved, then closed only when every required step is set up in what was saved. A required step still
+        // missing (one this run didn't include, or a check the saved settings don't agree with) is shown instead.
+        async Task FinishAsync()
+        {
+            status.Foreground = Theme.B(t.Text2);
+            status.Text = "Saving…";
+            if (!await SaveAsync(close: false))
+            {
+                status.Foreground = Theme.B(t.Critical);
+                status.Text = _saveResult.Text;
+                return;
+            }
+            var missing = Onboarding.RequiredMissing(_s, _host.Secrets.Get(SecretNames.Jira) is not null, _host.Secrets.Get(SecretNames.Relay) is not null);
+            if (missing.Count == 0)
+            {
+                CloseRequested?.Invoke();
+                return;
+            }
+            steps = Steps().Where(s => wanted.Contains(s.Id) || missing.Contains(s.Id)).ToList();
+            index = Math.Max(0, steps.FindIndex(s => s.Id == missing[0]));
+            Show();
+            status.Foreground = Theme.B(t.Critical);
+            status.Text = $"{steps[index].Short} isn't set up yet: Crew can't work without it.";
         }
 
         next.Click += async (_, _) => await Advance(skipping: false);

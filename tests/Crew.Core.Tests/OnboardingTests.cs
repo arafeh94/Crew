@@ -79,16 +79,31 @@ public class OnboardingTests
     }
 
     [Fact]
-    public void At_start_a_new_version_walks_through_every_step_once()
+    public void At_start_a_new_version_asks_only_for_steps_not_done_once()
     {
         var s = Ready();
         s.OnboardingShown = true;
-        Assert.Equal(Onboarding.Order, Onboarding.AtStart(s, true, true, "1.0.337.0"));
+        Assert.Empty(Onboarding.AtStart(s, true, true, "1.0.336.0")); // all set up: an update asks nothing
+        s.OnboardedSteps = [.. s.OnboardedSteps.Where(x => x != Onboarding.Widgets)]; // a step an update added
+        Assert.Equal([Onboarding.Widgets], Onboarding.AtStart(s, true, true, "1.0.337.0"));
         s.OnboardedVersion = "1.0.337.0";
+        Assert.Empty(Onboarding.AtStart(s, true, true, "1.0.337.0")); // optional: asked once, not at every start
         Assert.Empty(Onboarding.AtStart(s, true, true, "1.0.337.0"));
         Assert.Empty(Onboarding.AtStart(s, true, true)); // run unpackaged: no version, no forced setup
         s.SetupAfterUpdates = false;
         Assert.Empty(Onboarding.AtStart(s, true, true, "1.0.338.0"));
+    }
+
+    [Fact]
+    public void Finishing_needs_every_required_step_and_no_optional_one()
+    {
+        var s = Ready();
+        s.OnboardedSteps = []; // widgets and project folders skipped: still finished
+        s.ProjectPaths = [];
+        Assert.Empty(Onboarding.RequiredMissing(s, true, true));
+        s.Team = [];
+        s.AiChain = [];
+        Assert.Equal([Onboarding.Jira, Onboarding.Team, Onboarding.Ai], Onboarding.RequiredMissing(s, false, true));
     }
 
     [Fact]
