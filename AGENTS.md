@@ -105,6 +105,7 @@ The same kind of choice uses the same component everywhere. Changing one changes
 - long lists (AI models, anything with many choices): `SearchPicker`, a dropdown with a search box. Never an
   AutoSuggestBox.
 - clickable cards: `Pressable`; panels: `Card`; jump-to-section tabs: `SectionTabs`
+- merging a pull request: `MergeDialog` (with its `RepoChip`, `BranchPill` and `ReviewPill`)
 - pasted text in a box that posts to Jira: `PasteText` (a paste over 200 characters can become a file)
 
 Before adding a control, look for the shared one. When changing a picker, find the other places that choose the same
