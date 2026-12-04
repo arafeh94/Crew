@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using Crew.App.Services;
 using Crew.Core.Git;
 using Microsoft.UI.Text;
@@ -19,7 +20,7 @@ public sealed partial class DiffPage
     private sealed record Pieces(List<(string Text, string? Color)>? Old, List<(string Text, string? Color)>? New);
 
     /// <summary>The ± file icon (tab and button).</summary>
-    public const string Glyph = "";
+    public const string Glyph = "\uE9F5";
 
     /// <summary>Unchanged lines kept around each change when the rest is folded.</summary>
     private const int Context = 3;
@@ -83,12 +84,12 @@ public sealed partial class DiffPage
         _pr = pr;
         _inPanel = inPanel;
 
-        var refresh = IconButton("", "Compare again");
+        var refresh = IconButton("\uE72C", "Compare again");
         refresh.Click += async (_, _) => await LoadAsync();
         var header = new Grid { Padding = new Thickness(24, 16, 24, 8), ColumnSpacing = 12 };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.Children.Add(new StackPanel { Spacing = 4, Children = { Text($"{_key} · Diff", "TitleTextBlockStyle"), _summary } });
+        header.Children.Add(new StackPanel { Spacing = 4, Children = { Title(), _summary } });
         Grid.SetColumn(refresh, 1);
         refresh.VerticalAlignment = VerticalAlignment.Top;
         header.Children.Add(refresh);
@@ -147,10 +148,73 @@ public sealed partial class DiffPage
         Key(Windows.System.VirtualKey.F7, Windows.System.VirtualKeyModifiers.Shift, () => JumpChange(-1));
         Key(Windows.System.VirtualKey.Right, Windows.System.VirtualKeyModifiers.Menu, () => StepFile(+1));
         Key(Windows.System.VirtualKey.Left, Windows.System.VirtualKeyModifiers.Menu, () => StepFile(-1));
+        // Ctrl + / Ctrl − (main keys or keypad) size the text, as in a browser.
+        foreach (var k in new[] { (Windows.System.VirtualKey)187, Windows.System.VirtualKey.Add })
+            Key(k, Windows.System.VirtualKeyModifiers.Control, () => ZoomBy(+1));
+        foreach (var k in new[] { (Windows.System.VirtualKey)189, Windows.System.VirtualKey.Subtract })
+            Key(k, Windows.System.VirtualKeyModifiers.Control, () => ZoomBy(-1));
         root.KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
 
-        Root = root;
+        Root = _zoom = new ZoomPanel(root, ZoomNow);
         _ = LoadAsync();
+    }
+
+    /// <summary>"KEY · Diff", the key in the accent colour: a click opens the issue in a popup under it.</summary>
+    private FrameworkElement Title()
+    {
+        var p = Theme.Current;
+        var key = Text(_key, "TitleTextBlockStyle");
+        var link = new Button { Content = key, Padding = new Thickness(0), MinHeight = 0, MinWidth = 0, BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(4) };
+        var clear = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        Paint(link, clear, clear, clear, Theme.B(p.AccentText), Theme.B(p.AccentText), clear, clear);
+        link.PointerEntered += (_, _) => key.TextDecorations = Windows.UI.Text.TextDecorations.Underline;
+        link.PointerExited += (_, _) => key.TextDecorations = Windows.UI.Text.TextDecorations.None;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(link, "Open " + _key);
+        link.Click += (_, _) => IssueDialog.Show(link, _key);
+        return new StackPanel { Orientation = Orientation.Horizontal, Children = { link, Text(" · Diff", "TitleTextBlockStyle") } };
+    }
+
+    // Text size: A− / A+ in the toolbar (or Ctrl − / Ctrl +) zoom the whole page. Kept per place, the tab and the side
+    // panel; the panel starts a step and a half bigger, about 2 points more text.
+    private const double ZoomStep = 0.1, ZoomMin = 0.8, ZoomMax = 1.6;
+    private static string ZoomPath => Path.Combine(Paths.LocalState, "diff-zoom.txt");
+    private static (double Tab, double Panel)? _zooms;
+    private readonly ZoomPanel _zoom;
+    private Button? _smaller, _larger;
+
+    private static (double Tab, double Panel) Zooms()
+    {
+        if (_zooms is { } known) return known;
+        (double Tab, double Panel) z = (1.0, 1.15);
+        try
+        {
+            var parts = File.Exists(ZoomPath) ? File.ReadAllText(ZoomPath).Split(' ') : [];
+            if (parts.Length == 2 && double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var tab)
+                && double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var panel))
+                z = (Math.Clamp(tab, ZoomMin, ZoomMax), Math.Clamp(panel, ZoomMin, ZoomMax));
+        }
+        catch (IOException) { }
+        _zooms = z;
+        return z;
+    }
+
+    private double ZoomNow => _inPanel is null ? Zooms().Tab : Zooms().Panel;
+
+    private void ZoomBy(int steps)
+    {
+        var z = Math.Round(Math.Clamp(ZoomNow + steps * ZoomStep, ZoomMin, ZoomMax), 2);
+        var all = _inPanel is null ? (z, Zooms().Panel) : (Zooms().Tab, z);
+        _zooms = all;
+        _zoom.Zoom = z;
+        ZoomButtons();
+        try { File.WriteAllText(ZoomPath, string.Create(CultureInfo.InvariantCulture, $"{all.Item1} {all.Item2}")); }
+        catch (IOException ex) { Log.Write("diff zoom: " + ex.Message); }
+    }
+
+    private void ZoomButtons()
+    {
+        if (_smaller is not null) _smaller.IsEnabled = ZoomNow > ZoomMin + 0.001;
+        if (_larger is not null) _larger.IsEnabled = ZoomNow < ZoomMax - 0.001;
     }
 
     private async Task LoadAsync()
@@ -284,7 +348,7 @@ public sealed partial class DiffPage
                 name += "/" + node.Name;
             }
             var inside = new StackPanel { Spacing = 2 };
-            var chevron = new FontIcon { Glyph = "", FontSize = 10, Foreground = Brush("TextFillColorTertiaryBrush"), VerticalAlignment = VerticalAlignment.Center };
+            var chevron = new FontIcon { Glyph = "\uE70D", FontSize = 10, Foreground = Brush("TextFillColorTertiaryBrush"), VerticalAlignment = VerticalAlignment.Center };
             var label = new TextBlock { Text = name, FontSize = 12.5, Foreground = Brush("TextFillColorSecondaryBrush"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
             var head = new Border
             {
@@ -295,14 +359,14 @@ public sealed partial class DiffPage
                 {
                     Orientation = Orientation.Horizontal,
                     Spacing = 6,
-                    Children = { chevron, new FontIcon { Glyph = "", FontSize = 12, Foreground = Brush("TextFillColorTertiaryBrush"), VerticalAlignment = VerticalAlignment.Center }, label },
+                    Children = { chevron, new FontIcon { Glyph = "\uE8B7", FontSize = 12, Foreground = Brush("TextFillColorTertiaryBrush"), VerticalAlignment = VerticalAlignment.Center }, label },
                 },
             };
             head.Tapped += (_, _) =>
             {
                 var open = inside.Visibility == Visibility.Collapsed;
                 inside.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-                chevron.Glyph = open ? "" : "";
+                chevron.Glyph = open ? "\uE70D" : "\uE76C";
             };
             into.Children.Add(head);
             into.Children.Add(inside);
@@ -451,14 +515,14 @@ public sealed partial class DiffPage
 
         var differences = GitDiffService.Differences(rows);
         _position = new TextBlock { FontSize = 12.5, Foreground = Brush("TextFillColorSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center };
-        var up = IconButton("", "Previous change (Shift+F7)");
-        var down = IconButton("", "Next change (F7)");
+        var up = IconButton("\uE70E", "Previous change (Shift+F7)");
+        var down = IconButton("\uE70D", "Next change (F7)");
         up.Click += (_, _) => JumpChange(-1);
         down.Click += (_, _) => JumpChange(+1);
         up.IsEnabled = down.IsEnabled = differences > 0;
         var index = _files.IndexOf(f);
-        var prev = IconButton("", "Previous file (Alt+Left)");
-        var next = IconButton("", "Next file (Alt+Right)");
+        var prev = IconButton("\uE72B", "Previous file (Alt+Left)");
+        var next = IconButton("\uE72A", "Next file (Alt+Right)");
         prev.IsEnabled = index > 0;
         next.IsEnabled = index < _files.Count - 1;
         prev.Click += (_, _) => StepFile(-1);
@@ -466,10 +530,16 @@ public sealed partial class DiffPage
         var fileCount = new TextBlock { Text = $"{index + 1}/{_files.Count} files", FontSize = 12.5, Foreground = Brush("TextFillColorSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center };
         var divider = new Border { Width = 1, Height = 18, Background = Brush("CardStrokeColorDefaultBrush"), Margin = new Thickness(4, 0, 4, 0) };
         // Whole file / changes only: draws every line, or folds unchanged stretches again.
-        var whole = CrewButton(_wholeFile ? "" : "", _wholeFile ? "Changes only" : "Whole file", text: true);
+        var whole = CrewButton(_wholeFile ? "\uE73F" : "\uE740", _wholeFile ? "Changes only" : "Whole file", text: true);
         whole.Click += async (_, _) => { _wholeFile = !_wholeFile; await OpenAsync(f); };
         var divider0 = new Border { Width = 1, Height = 18, Background = Brush("CardStrokeColorDefaultBrush"), Margin = new Thickness(4, 0, 4, 0) };
-        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Children = { whole, divider0, _position, up, down, divider, prev, fileCount, next } };
+        _smaller = IconButton("\uE8E7", "Smaller text (Ctrl -)");
+        _larger = IconButton("\uE8E8", "Larger text (Ctrl +)");
+        _smaller.Click += (_, _) => ZoomBy(-1);
+        _larger.Click += (_, _) => ZoomBy(+1);
+        ZoomButtons();
+        var dividerZ = new Border { Width = 1, Height = 18, Background = Brush("CardStrokeColorDefaultBrush"), Margin = new Thickness(4, 0, 4, 0) };
+        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Children = { _smaller, _larger, dividerZ, whole, divider0, _position, up, down, divider, prev, fileCount, next } };
         Grid.SetColumn(right, 1);
         bar.Children.Add(right);
         return bar;
