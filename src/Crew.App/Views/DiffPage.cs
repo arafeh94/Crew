@@ -155,7 +155,7 @@ public sealed partial class DiffPage
             Key(k, Windows.System.VirtualKeyModifiers.Control, () => ZoomBy(-1));
         root.KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
 
-        Root = _zoom = new ZoomPanel(root, ZoomNow);
+        Root = _zoom = new ZoomPanel(root, _inPanel is null ? 1.0 : PanelZoom);
         _ = LoadAsync();
     }
 
@@ -174,41 +174,47 @@ public sealed partial class DiffPage
         return new StackPanel { Orientation = Orientation.Horizontal, Children = { link, Text(" · Diff", "TitleTextBlockStyle") } };
     }
 
-    // Text size: A− / A+ in the toolbar (or Ctrl − / Ctrl +) zoom the whole page. Kept per place, the tab and the side
-    // panel; the panel starts a step and a half bigger, about 2 points more text.
-    private const double ZoomStep = 0.1, ZoomMin = 0.8, ZoomMax = 1.6;
-    private static string ZoomPath => Path.Combine(Paths.LocalState, "diff-zoom.txt");
-    private static (double Tab, double Panel)? _zooms;
+    // The side panel draws the whole page a step and a half bigger (about 2 points more text); the tab at 100%.
+    private const double PanelZoom = 1.15;
     private readonly ZoomPanel _zoom;
+
+    // Code text size: A− / A+ in the toolbar (or Ctrl − / Ctrl +) size the code and its line numbers only, not the
+    // rest of the page. One size for every diff, kept in LocalState.
+    private const double ZoomStep = 0.1, ZoomMin = 0.8, ZoomMax = 1.8;
+    private static string ZoomPath => Path.Combine(Paths.LocalState, "diff-text.txt");
+    private static double? _textScale;
     private Button? _smaller, _larger;
 
-    private static (double Tab, double Panel) Zooms()
+    private static double ZoomNow
     {
-        if (_zooms is { } known) return known;
-        (double Tab, double Panel) z = (1.0, 1.15);
-        try
+        get
         {
-            var parts = File.Exists(ZoomPath) ? File.ReadAllText(ZoomPath).Split(' ') : [];
-            if (parts.Length == 2 && double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var tab)
-                && double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var panel))
-                z = (Math.Clamp(tab, ZoomMin, ZoomMax), Math.Clamp(panel, ZoomMin, ZoomMax));
+            if (_textScale is { } known) return known;
+            var z = 1.0;
+            try
+            {
+                if (File.Exists(ZoomPath) && double.TryParse(File.ReadAllText(ZoomPath).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var saved))
+                    z = Math.Clamp(saved, ZoomMin, ZoomMax);
+            }
+            catch (IOException) { }
+            _textScale = z;
+            return z;
         }
-        catch (IOException) { }
-        _zooms = z;
-        return z;
     }
 
-    private double ZoomNow => _inPanel is null ? Zooms().Tab : Zooms().Panel;
+    /// <summary>A code size at the chosen text size.</summary>
+    private static double Sized(double points) => Math.Round(points * ZoomNow * 2) / 2;
 
     private void ZoomBy(int steps)
     {
         var z = Math.Round(Math.Clamp(ZoomNow + steps * ZoomStep, ZoomMin, ZoomMax), 2);
-        var all = _inPanel is null ? (z, Zooms().Panel) : (Zooms().Tab, z);
-        _zooms = all;
-        _zoom.Zoom = z;
+        if (Math.Abs(z - ZoomNow) < 0.001) return;
+        _textScale = z;
         ZoomButtons();
-        try { File.WriteAllText(ZoomPath, string.Create(CultureInfo.InvariantCulture, $"{all.Item1} {all.Item2}")); }
-        catch (IOException ex) { Log.Write("diff zoom: " + ex.Message); }
+        // Draw the lines on screen again at the new size; thread cards (and replies being typed) are kept.
+        if (_repeater is { } r) { var items = r.ItemsSource; r.ItemsSource = null; r.ItemsSource = items; }
+        try { File.WriteAllText(ZoomPath, z.ToString(CultureInfo.InvariantCulture)); }
+        catch (IOException ex) { Log.Write("diff text size: " + ex.Message); }
     }
 
     private void ZoomButtons()
@@ -588,9 +594,10 @@ public sealed partial class DiffPage
     private static Grid RowGrid()
     {
         var g = new Grid();
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(52) });
+        var numbers = Math.Round(52 * ZoomNow); // line numbers keep fitting as the text grows
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(numbers) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(52) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(numbers) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         return g;
     }
@@ -669,7 +676,7 @@ public sealed partial class DiffPage
         FoldItem fold => Fold(fold),
         MoreItem more => new TextBlock
         {
-            Text = $"{more.Count} more lines not shown.", FontSize = 12, Margin = new Thickness(62, 8, 0, 0),
+            Text = $"{more.Count} more lines not shown.", FontSize = Sized(12), Margin = new Thickness(62, 8, 0, 0),
             Foreground = Brush("TextFillColorTertiaryBrush"),
         },
         _ => new Border(),
@@ -700,7 +707,7 @@ public sealed partial class DiffPage
                 Children =
                 {
                     new FontIcon { Glyph = "\uE70D", FontSize = 11, Foreground = Brush("TextFillColorSecondaryBrush") },
-                    new TextBlock { Text = $"{item.Rows.Count} unchanged lines", FontSize = 12, Foreground = Brush("TextFillColorSecondaryBrush") },
+                    new TextBlock { Text = $"{item.Rows.Count} unchanged lines", FontSize = Sized(12), Foreground = Brush("TextFillColorSecondaryBrush") },
                 },
             },
         };
@@ -731,7 +738,7 @@ public sealed partial class DiffPage
             {
                 Text = no?.ToString() ?? "",
                 FontFamily = Mono,
-                FontSize = 12,
+                FontSize = Sized(12),
                 Foreground = Brush("TextFillColorTertiaryBrush"),
                 TextAlignment = TextAlignment.Right,
                 Padding = new Thickness(0, 1, 10, 1),
@@ -741,7 +748,7 @@ public sealed partial class DiffPage
             {
                 Text = (text ?? "").Replace("\t", "    "),
                 FontFamily = Mono,
-                FontSize = 12.5,
+                FontSize = Sized(12.5),
                 TextWrapping = TextWrapping.Wrap,
                 IsTextSelectionEnabled = true,
                 Padding = new Thickness(10, 1, 10, 1),
