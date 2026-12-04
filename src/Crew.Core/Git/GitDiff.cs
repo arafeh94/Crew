@@ -131,6 +131,34 @@ public sealed class GitDiffService(IGitRunner git)
         return Rows(await git.RunAsync(file.Range.RepoPath, args, ct));
     }
 
+    /// <summary>
+    /// The base's and the branch's text of a file, from its rows (which hold every line of both, see
+    /// <see cref="RowsAsync"/>): each side's lines in order, joined by "\n". A side with no lines (an added or deleted
+    /// file) is empty.
+    /// </summary>
+    public static (string Old, string New) Sides(IReadOnlyList<DiffRow> rows)
+    {
+        var old = new System.Text.StringBuilder();
+        var now = new System.Text.StringBuilder();
+        bool anyOld = false, anyNew = false;
+        foreach (var r in rows)
+        {
+            if (r.OldNo is not null)
+            {
+                if (anyOld) old.Append('\n');
+                old.Append(r.Old);
+                anyOld = true;
+            }
+            if (r.NewNo is not null)
+            {
+                if (anyNew) now.Append('\n');
+                now.Append(r.New);
+                anyNew = true;
+            }
+        }
+        return (old.ToString(), now.ToString());
+    }
+
     private static readonly Regex Hunk = new(@"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@");
 
     /// <summary>

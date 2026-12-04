@@ -24,3 +24,6 @@ TestResults/
 build/crew.cer
 .env
 build/crew.thumbprint
+
+## The diff view's build tools (its bundle in DiffView/dist is committed)
+src/Crew.App/DiffView/src/node_modules/

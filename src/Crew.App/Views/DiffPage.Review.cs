@@ -348,16 +348,10 @@ public sealed partial class DiffPage
         if (_current == f) Redraw();
     }
 
-    /// <summary>Draws the open file's rows again in place (new or changed threads), keeping where it is scrolled to.</summary>
+    /// <summary>The open file's threads changed: the diff draws new and changed cards, keeps the rest and where it's scrolled to.</summary>
     private void Redraw()
     {
-        if (_current is not { } f || _repeater is null || !_rowCache.TryGetValue(f, out var read) || !read.IsCompletedSuccessfully) return;
-        _marks = Marks(ThreadsOn(f));
-        _cards.Clear();
-        _items = new System.Collections.ObjectModel.ObservableCollection<object>(Items(read.Result));
-        _repeater.ItemsSource = _items;
-        _change = -1;
-        UpdatePosition();
+        if (_current is { } f && _shownFile == f) _monaco.SetThreads(WebThreads(f));
     }
 
     /// <summary>The comment count by a file: open threads, or a check when all are resolved.</summary>
@@ -464,18 +458,6 @@ public sealed partial class DiffPage
         };
     }
 
-    /// <summary>A person's round initial.</summary>
-    private static Border Person(string login, double size) => new()
-    {
-        Width = size, Height = size, CornerRadius = new CornerRadius(size / 2),
-        Background = Theme.B(Theme.Project(login)), VerticalAlignment = VerticalAlignment.Center,
-        Child = new TextBlock
-        {
-            Text = login.Length > 0 ? char.ToUpperInvariant(login[0]).ToString() : "?", FontSize = size * 0.48, FontWeight = FontWeights.SemiBold,
-            Foreground = Theme.B(Theme.Current.OnAccent), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-        },
-    };
-
     private static string When(DateTimeOffset at) =>
         (at.LocalDateTime.Date == DateTime.Today ? "Today " : at.LocalDateTime.ToString("MMM d") + " ") + at.LocalDateTime.ToString("h:mm tt");
 
@@ -492,153 +474,6 @@ public sealed partial class DiffPage
         Background = Theme.Soft(color), CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 1, 6, 2), VerticalAlignment = VerticalAlignment.Center,
         Child = new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(color) },
     };
-
-    /// <summary>One comment: who (Claude's spark or a person's initial), when, the text with `code` as code.</summary>
-    private static Grid Note(ThreadNote n, bool first)
-    {
-        var p = Theme.Current;
-        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        head.Children.Add(new TextBlock { Text = n.Claude ? "Claude" : n.Author, FontWeight = FontWeights.SemiBold, FontSize = 13.5, Foreground = Theme.B(p.Text1), VerticalAlignment = VerticalAlignment.Center });
-        head.Children.Add(new TextBlock { Text = When(n.At), FontSize = 12.5, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center });
-        if (first && n.Claude) { var (label, color) = Severity(n.Severity); head.Children.Add(Chip(label, color)); }
-        var body = new TextBlock
-        {
-            FontSize = 13.5, LineHeight = 20, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
-            Foreground = Theme.B(p.Text1), Margin = new Thickness(0, 4, 0, 0),
-        };
-        var parts = n.Text.Split('`');
-        for (var i = 0; i < parts.Length; i++)
-        {
-            if (parts[i].Length == 0) continue;
-            var run = new Microsoft.UI.Xaml.Documents.Run { Text = parts[i] };
-            if (i % 2 == 1) { run.FontFamily = Mono; run.Foreground = Theme.B(p.AccentText); }
-            body.Inlines.Add(run);
-        }
-        var grid = new Grid { ColumnSpacing = 12 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(26) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var avatar = n.Claude ? Avatar(26) : Person(n.Author, 26);
-        avatar.VerticalAlignment = VerticalAlignment.Top;
-        var text = new StackPanel { Children = { head, body } };
-        Grid.SetColumn(text, 1);
-        grid.Children.Add(avatar);
-        grid.Children.Add(text);
-        return grid;
-    }
-
-    /// <summary>
-    /// A thread under its line on the branch's side, as in IntelliJ: Claude's comment, the replies, then Reply and
-    /// Resolve. Resolved, it folds to one line ("Resolved by …") that opens on click.
-    /// </summary>
-    private FrameworkElement ThreadCard(ReviewThread t)
-    {
-        var p = Theme.Current;
-        var repoPath = _current?.Range.RepoPath ?? "";
-        var notes = new StackPanel { Spacing = 14 };
-        for (var i = 0; i < t.Notes.Count; i++) notes.Children.Add(Note(t.Notes[i], i == 0));
-        var content = new StackPanel { Spacing = 10, Children = { notes } };
-        var pending = Repo(repoPath).Pending.Contains(t);
-
-        if (t.Resolved)
-        {
-            var first = t.Notes[0];
-            var (label, color) = Severity(first.Severity);
-            var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            line.Children.Add(first.Claude ? Avatar(20) : Person(first.Author, 20));
-            line.Children.Add(new TextBlock { Text = first.Claude ? "Claude" : first.Author, FontWeight = FontWeights.SemiBold, FontSize = 13, Foreground = Theme.B(p.Text2), VerticalAlignment = VerticalAlignment.Center });
-            if (first.Claude) line.Children.Add(Chip(label, color));
-            line.Children.Add(Chip(t.ResolvedBy is { } by ? $"Resolved by {by}" : "Resolved", p.Success));
-            var chevron = new FontIcon { Glyph = "\uE70D", FontSize = 10, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
-            line.Children.Add(chevron);
-            notes.Visibility = Visibility.Collapsed;
-            var toggle = new Border { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), Child = line };
-            toggle.Tapped += (_, _) =>
-            {
-                var show = notes.Visibility == Visibility.Collapsed;
-                notes.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-                chevron.Glyph = show ? "\uE70E" : "\uE70D";
-            };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(toggle, "Resolved comment: show or hide");
-            content.Children.Insert(0, toggle);
-        }
-        else if (!pending)
-            content.Children.Add(Actions(t, repoPath, content));
-
-        var card = new Border
-        {
-            Background = Theme.B(t.Resolved ? p.Card : p.Page), BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 10, 16, 12), Margin = new Thickness(10, 6, 16, 10),
-            Opacity = pending ? 0.7 : 1,
-            Child = content,
-        };
-        var first0 = t.Notes[0];
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(card, $"{(first0.Claude ? "Claude" : first0.Author)}, line {t.Line}{(t.Resolved ? ", resolved" : "")}: {first0.Text}");
-        var row = RowGrid();
-        Grid.SetColumn(card, 2);
-        Grid.SetColumnSpan(card, 2);
-        row.Children.Add(card);
-        return row;
-    }
-
-    /// <summary>Reply and Resolve under an open thread; Reply opens a box with Comment and Cancel in its place.</summary>
-    private StackPanel Actions(ReviewThread t, string repoPath, StackPanel content)
-    {
-        var reply = CrewButton("\uE97A", "Reply", text: true);
-        var resolve = CrewButton("\uE73E", "Resolve", text: true);
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Margin = new Thickness(30, 0, 0, 0), Children = { reply, resolve } };
-
-        resolve.Click += async (_, _) =>
-        {
-            reply.IsEnabled = resolve.IsEnabled = false;
-            if (await ResolveAsync(repoPath, t)) Toast(resolve, "Comment resolved");
-            else reply.IsEnabled = resolve.IsEnabled = true;
-        };
-
-        reply.Click += (_, _) =>
-        {
-            var box = new TextBox
-            {
-                PlaceholderText = t.Local ? "Reply (kept in Crew: no pull request)" : "Reply on the pull request",
-                AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 64, MaxHeight = 220,
-            };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, "Reply");
-            // @ suggests the thread's people, then the repo's on GitHub.
-            var inThread = t.Notes.Where(n => !n.Claude && n.Author != "You").Select(n => n.Author).ToList();
-            MentionPopup.Attach(box, partial => PrComments.Suggest(partial, inThread, PeopleOf(repoPath)));
-            var send = CrewButton("\uE724", "Comment", primary: true);
-            var cancel = CrewButton("", "Cancel", text: true);
-            send.IsEnabled = false;
-            box.TextChanged += (_, _) => send.IsEnabled = box.Text.Trim().Length > 0;
-            var editor = new StackPanel
-            {
-                Spacing = 8, Margin = new Thickness(38, 0, 0, 0),
-                Children = { box, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { send, cancel } } },
-            };
-            void Close()
-            {
-                content.Children.Remove(editor);
-                if (!content.Children.Contains(actions)) content.Children.Add(actions);
-            }
-            cancel.Click += (_, _) => Close();
-            async Task Send()
-            {
-                var text = box.Text.Trim();
-                if (text.Length == 0) return;
-                send.IsEnabled = box.IsEnabled = false;
-                if (await ReplyAsync(repoPath, t, text)) return; // redrawn with the reply
-                send.IsEnabled = box.IsEnabled = true;
-            }
-            send.Click += async (_, _) => await Send();
-            // Ctrl+Enter sends, as in GitHub.
-            var enter = new Microsoft.UI.Xaml.Input.KeyboardAccelerator { Key = Windows.System.VirtualKey.Enter, Modifiers = Windows.System.VirtualKeyModifiers.Control };
-            enter.Invoked += async (_, e) => { e.Handled = true; await Send(); };
-            box.KeyboardAccelerators.Add(enter);
-            content.Children.Remove(actions);
-            content.Children.Add(editor);
-            box.Focus(FocusState.Programmatic);
-        };
-        return actions;
-    }
 
     /// <summary>Replies in the thread: on the pull request, or in Crew for a Crew-only thread.</summary>
     private async Task<bool> ReplyAsync(string repoPath, ReviewThread t, string text)

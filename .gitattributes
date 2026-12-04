@@ -1,0 +1,2 @@
+# The diff view's bundle (built from DiffView/src): generated, no line diffs.
+src/Crew.App/DiffView/dist/** -diff linguist-generated

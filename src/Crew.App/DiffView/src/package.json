@@ -1,0 +1,13 @@
+{
+  "name": "crew-diff-view",
+  "private": true,
+  "type": "module",
+  "description": "The Diff tab's line view: Monaco's diff editor, bundled into ../dist (which Crew ships). Run `npm ci && npm run build` after changing main.js.",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.10",
+    "monaco-editor": "0.58.0"
+  }
+}

@@ -30,6 +30,25 @@ public class GitDiffRowsTests
     }
 
     [Fact]
+    public void Sides_give_back_each_versions_whole_text()
+    {
+        var rows = GitDiffService.Rows(string.Join("\n",
+            "diff --git a/f.py b/f.py", "--- a/f.py", "+++ b/f.py", "@@ -1,5 +1,5 @@",
+            " def a():", "-    return 1", "+    return 2", "+", " ", " x = 1", "-y = 2", ""));
+        var (old, now) = GitDiffService.Sides(rows);
+        Assert.Equal("def a():\n    return 1\n\nx = 1\ny = 2", old);
+        Assert.Equal("def a():\n    return 2\n\n\nx = 1", now);
+    }
+
+    [Fact]
+    public void Sides_of_an_added_file_have_nothing_on_the_left()
+    {
+        var (old, now) = GitDiffService.Sides([new DiffRow(null, null, 1, "", DiffKind.Added), new DiffRow(null, null, 2, "b", DiffKind.Added)]);
+        Assert.Equal("", old);
+        Assert.Equal("\nb", now); // a first line that's blank is kept
+    }
+
+    [Fact]
     public void A_blank_unchanged_line_without_its_space_still_counts()
     {
         // git with diff.suppressBlankEmpty=true writes a blank unchanged line as "" instead of " ".
