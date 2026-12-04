@@ -252,7 +252,12 @@ public sealed partial class MainWindow
         foreach (var item in e.RemovedItems.OfType<TabViewItem>())
             if (_widgetPages.TryGetValue(item, out var page)) page.Post(Bridge.Event("hidden", null));
         foreach (var item in e.AddedItems.OfType<TabViewItem>())
-            if (_widgetPages.TryGetValue(item, out var page)) page.Post(Bridge.Event("shown", null));
+            if (_widgetPages.TryGetValue(item, out var page))
+            {
+                page.Post(Bridge.Event("shown", null));
+                // After the tab draws: picking the tab leaves the keyboard on the tab strip.
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, page.FocusPage);
+            }
     }
 
     private void BoardShown(IReadOnlyList<Crew.Core.Jira.JiraIssue> issues)

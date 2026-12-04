@@ -2943,7 +2943,7 @@
     crew.on("comment", p => { if (p && S.issue && p.key === S.issue.key) { lastActive = Date.now(); loadComments(true); } });
     // Coming back to the tab: let the switch draw first, then check the open chat at once and pick up custom status
     // filters changed in Settings meanwhile.
-    crew.on("shown", () => { S.shown = true; lastActive = Date.now(); setTimeout(() => { if (!S.shown) return;
+    crew.on("shown", () => { S.shown = true; lastActive = Date.now(); focusComposer(); setTimeout(() => { if (!S.shown) return;
       live(0);
       crew.context().then(c => { const was = JSON.stringify(S.ctx?.statusFilters || []); S.ctx = c; if (JSON.stringify(c.statusFilters || []) !== was) renderList(); }).catch(() => {}); }, 400); });
     crew.on("hidden", () => { S.shown = false; live(); });

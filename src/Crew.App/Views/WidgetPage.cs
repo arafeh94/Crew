@@ -36,10 +36,10 @@ public sealed partial class WidgetPage
     private readonly Grid _editBar = new() { Background = Theme.B(Theme.Current.Page, 0xB8) };
     private readonly TextBox _editInput = Input("Ask for a change");
     private readonly TextBlock _editError = ErrorText();
-    private readonly Button _undo = CrewButton("", "Undo");
-    private readonly Button _cancel = CrewButton("", "Cancel");
-    private readonly Button _save = CrewButton("", "Save", primary: true);
-    private readonly Button _actions = IconButton("", "More");
+    private readonly Button _undo = CrewButton("\uE7A7", "Undo");
+    private readonly Button _cancel = CrewButton("\uE711", "Cancel");
+    private readonly Button _save = CrewButton("\uE74E", "Save", primary: true);
+    private readonly Button _actions = IconButton("\uE712", "More");
     private readonly MenuFlyout _menu = new() { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
 
     private Mode _mode;
@@ -167,16 +167,16 @@ public sealed partial class WidgetPage
         var own = WidgetHost.Instance.Buttons(ButtonPlaces.Tab, _view).ToList();
         foreach (var (view, button) in own) Item(WidgetButtonRow.MenuIconOf(button), button.Label, () => view.ClickButton(button, new { }));
         if (own.Count > 0) _menu.Items.Add(new MenuFlyoutSeparator());
-        Item(new FontIcon { Glyph = "" }, "Refresh", _view.Reload);
-        if (_mode == Mode.Editing) Item(new FontIcon { Glyph = "" }, "Save", Save);
-        else Item(new FontIcon { Glyph = "" }, "Edit", () => Show(Mode.Editing));
+        Item(new FontIcon { Glyph = "\uE72C" }, "Refresh", _view.Reload);
+        if (_mode == Mode.Editing) Item(new FontIcon { Glyph = "\uE74E" }, "Save", Save);
+        else Item(new FontIcon { Glyph = "\uE70F" }, "Edit", () => Show(Mode.Editing));
         if (Saved && IsPinned is { } pinned && SetPinned is { } set)
         {
             var on = pinned();
-            Item(new FontIcon { Glyph = on ? "" : "" }, on ? "Unpin" : "Pin", () => set(!on));
+            Item(new FontIcon { Glyph = on ? "\uE77A" : "\uE718" }, on ? "Unpin" : "Pin", () => set(!on));
         }
         _menu.Items.Add(new MenuFlyoutSeparator());
-        Item(new FontIcon { Glyph = "" }, "Uninstall", () => _ = UninstallAsync());
+        Item(new FontIcon { Glyph = "\uE74D" }, "Uninstall", () => _ = UninstallAsync());
     }
 
     /// <summary>
@@ -407,4 +407,10 @@ public sealed partial class WidgetPage
     }
 
     public void Post(string json) => _view.Post(json);
+
+    /// <summary>Keyboard to the widget's page, unless the editor or builder is open.</summary>
+    public void FocusPage()
+    {
+        if (_mode == Mode.Saved) _view.FocusPage();
+    }
 }

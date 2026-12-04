@@ -245,6 +245,12 @@ public sealed class WidgetView : Grid
         catch (Exception ex) { Log.Write($"widget {Id}: open {name}: {ex.Message}"); }
     }
 
+    /// <summary>
+    /// Gives the page the keyboard (its tab was just picked): typing goes to the field it last focused, e.g. Jira
+    /// Chat's message box.
+    /// </summary>
+    public void FocusPage() => _web.Focus(FocusState.Programmatic);
+
     public void Post(string json)
     {
         if (_web.CoreWebView2 is not { } core) return;
