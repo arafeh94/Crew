@@ -25,6 +25,28 @@ public sealed class InboxPage
     private bool _renderQueued;
     private IReadOnlyList<WidgetButton> _inboxButtons = [];
 
+    /// <summary>
+    /// One card per notification, built the first time it is shown and kept (by its id). A tab switch only
+    /// re-arranges these cards, a read mark changes its card in place, and a new notification builds only its own
+    /// card: rebuilding every card on each click made switching tabs slow.
+    /// </summary>
+    private readonly Dictionary<long, RowView> _rows = [];
+
+    private sealed class RowView
+    {
+        public required Border Card { get; init; }
+        public required Border Dot { get; init; }
+        public required TextBlock Title { get; init; }
+        public required TextBlock Ago { get; init; }
+        public required UIElement Read { get; init; }
+        public required WidgetButtonRow Widgets { get; init; }
+        public bool IsNew { get; set; }
+    }
+
+    /// <summary>The Inbox's notifications, read once per change (null: read them again), not on every tab switch.</summary>
+    private IReadOnlyList<Crew.Core.State.StateStore.SentToast>? _toasts;
+    private Button? _older;
+
     /// <summary>Clears every "new" mark at once; shown only while some are left.</summary>
     private readonly Button _markAll = CrewButton("", "Mark all read", text: true);
 
@@ -35,8 +57,9 @@ public sealed class InboxPage
         _markAll.Click += (_, _) =>
         {
             // With Mine or Focused on, only those: the others stay new for when you look at All.
-            if (View != "all") foreach (var t in _host.State.Toasts().Where(t => !t.Read && Shows(t))) _host.State.MarkToastRead(t.Id);
+            if (View != "all") foreach (var t in _host.State.Toasts().Where(t => !t.Read && Shows(t, View))) _host.State.MarkToastRead(t.Id);
             else _host.State.MarkToastRead(null);
+            _toasts = null;
             QueueRender();
         };
         var top = new Grid();
@@ -53,16 +76,17 @@ public sealed class InboxPage
             Content = new StackPanel { Spacing = 16, Padding = new Thickness(24, 16, 24, 24), Children = { top, _list } },
         };
         _seenBefore = _host.State.InboxSeen();
-        // Many notifications can arrive in one poll: redraw once for all of them.
-        Action kept = () => App.RunOnUi(QueueRender);
+        // Many notifications can arrive in one poll: arranged once for all of them (only the new ones get cards built).
+        Action kept = () => App.RunOnUi(() => { _toasts = null; QueueRender(); });
+        // Widgets' buttons changed: refill them inside the kept cards (the cards stay).
         Action buttons = () =>
         {
             var now = WidgetHost.Instance.Buttons(ButtonPlaces.Inbox).Select(x => x.Button).ToList();
             if (now.SequenceEqual(_inboxButtons)) return;
             _inboxButtons = now;
-            QueueRender();
+            foreach (var row in _rows.Values) row.Widgets.Fill();
         };
-        // Rules saved in Settings change what Focused holds.
+        // Rules saved in Settings change what Focused holds: arranged again, no card rebuilt.
         Action reloaded = () => App.RunOnUi(() => { DrawScope(); QueueRender(); });
         Toasts.Kept += kept;
         WidgetHost.Instance.ButtonsChanged += buttons;
@@ -125,6 +149,7 @@ public sealed class InboxPage
         if (seen == _seenBefore && newest == _drawnNewest) return; // nothing changed: keep what is drawn
         _seenBefore = seen;
         _shown = Page;
+        _toasts = null;
         QueueRender();
     }
 
@@ -143,7 +168,7 @@ public sealed class InboxPage
     /// <summary>The tab picked: all, mine or focused (InboxMineOnly, from before Focused existed, when not set yet).</summary>
     private string View => _host.Settings.InboxView is "all" or "mine" or "focused" ? _host.Settings.InboxView : _host.Settings.InboxMineOnly ? "mine" : "all";
 
-    private bool Shows(Crew.Core.State.StateStore.SentToast t) => View switch { "mine" => Mine(t), "focused" => Focused(t), _ => true };
+    private bool Shows(Crew.Core.State.StateStore.SentToast t, string view) => view switch { "mine" => Mine(t), "focused" => Focused(t), _ => true };
 
     private void DrawScope()
     {
@@ -181,17 +206,24 @@ public sealed class InboxPage
         }
     }
 
+    /// <summary>
+    /// Puts the picked tab's notifications on the page: the kept card of each (built only for a notification never
+    /// shown before), under its day's heading. Nothing is rebuilt for a tab switch, a read mark or a rule change.
+    /// </summary>
     private void Render()
     {
-        _list.Children.Clear();
-        var all = _host.State.Toasts();
-        if (View != "all") all = all.Where(Shows).ToList();
-        _drawnNewest = all.FirstOrDefault()?.Id ?? 0;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var toasts = _toasts ??= _host.State.Toasts();
+        var view = View;
+        var all = view == "all" ? toasts : toasts.Where(t => Shows(t, view)).ToList();
+        _drawnNewest = toasts.FirstOrDefault()?.Id ?? 0;
         _markAll.Visibility = all.Any(t => !t.Read) ? Visibility.Visible : Visibility.Collapsed;
         var items = all.Take(_shown).ToList();
+        var now = DateTimeOffset.UtcNow;
+        var built = 0;
+        var next = new List<UIElement>();
         if (items.Count == 0)
-        {
-            _list.Children.Add(Card(Text(View switch
+            next.Add(Card(Text(view switch
             {
                 "mine" => "Nothing about you yet. Changes to your tasks and replies to you show up here; All has the rest of the team's.",
                 "focused" => _host.Settings.InboxRules.Count == 0
@@ -199,31 +231,54 @@ public sealed class InboxPage
                     : "Nothing your rules catch yet. Notifications they match show up here.",
                 _ => "No notifications yet. Changes to your team's issues show up here as Crew notifies you.",
             }, "BodyTextBlockStyle", "TextFillColorSecondaryBrush")));
-            return;
-        }
-        var now = DateTimeOffset.UtcNow;
-        void Head(string label)
-        {
-            var head = Text(label, "BodyStrongTextBlockStyle", "TextFillColorSecondaryBrush");
-            head.Margin = new Thickness(2, _list.Children.Count == 0 ? 0 : 10, 0, 0);
-            _list.Children.Add(head);
-        }
         // One timeline, newest first, by day: read or not (unread rows keep their dot), so what just came is on top
         // even when its Windows toast was clicked (which marks it read).
         foreach (var day in items.GroupBy(t => t.At.ToLocalTime().Date))
         {
             var label = day.Key == DateTime.Today ? "Today" : day.Key == DateTime.Today.AddDays(-1) ? "Yesterday" : day.Key.ToString("dddd d MMMM");
             var fresh = day.Count(t => !t.Read);
-            Head(fresh > 0 ? $"{label} · {fresh} new" : label);
-            foreach (var t in day) _list.Children.Add(Row(t, now));
+            var head = Text(fresh > 0 ? $"{label} · {fresh} new" : label, "BodyStrongTextBlockStyle", "TextFillColorSecondaryBrush");
+            head.Margin = new Thickness(2, next.Count == 0 ? 0 : 10, 0, 0);
+            next.Add(head);
+            foreach (var t in day)
+            {
+                if (!_rows.TryGetValue(t.Id, out var row)) { _rows[t.Id] = row = Row(t); built++; }
+                if (row.IsNew == t.Read) SetNew(row, !t.Read); // read elsewhere (its toast, Mark all read)
+                row.Ago.Text = BoardView.Ago(t.At, now);
+                next.Add(row.Card);
+            }
         }
         if (all.Count > items.Count)
         {
-            var older = CrewButton("", "Show older", text: true);
-            older.HorizontalAlignment = HorizontalAlignment.Center;
-            older.Click += (_, _) => { _shown += Page; Render(); };
-            _list.Children.Add(older);
+            if (_older is null)
+            {
+                _older = CrewButton("\uE70D", "Show older", text: true);
+                _older.HorizontalAlignment = HorizontalAlignment.Center;
+                _older.Click += (_, _) => { _shown += Page; Render(); };
+            }
+            next.Add(_older);
         }
+        // Notifications that left the Inbox (older than 30 days): their cards go too.
+        if (_rows.Count > toasts.Count)
+        {
+            var ids = toasts.Select(t => t.Id).ToHashSet();
+            foreach (var id in _rows.Keys.Where(id => !ids.Contains(id)).ToList()) _rows.Remove(id);
+        }
+        if (!_list.Children.SequenceEqual(next)) // same cards in the same order (e.g. one marked read): leave the page alone
+        {
+            _list.Children.Clear();
+            foreach (var e in next) _list.Children.Add(e);
+        }
+        Log.Write($"timing: inbox {view} arranged {items.Count} rows ({built} built) in {sw.ElapsedMilliseconds} ms");
+    }
+
+    /// <summary>A card's "new" look: the dot, the bold title and its READ button, changed in place.</summary>
+    private static void SetNew(RowView row, bool isNew)
+    {
+        row.IsNew = isNew;
+        row.Dot.Background = isNew ? Brush("AccentFillColorDefaultBrush") : new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        row.Title.FontWeight = isNew ? FontWeights.SemiBold : FontWeights.Normal;
+        row.Read.Visibility = isNew ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private static readonly System.Text.RegularExpressions.Regex Keys = new(@"\b[A-Z][A-Z0-9]+-\d+\b");
@@ -291,9 +346,10 @@ public sealed class InboxPage
         return b;
     }
 
-    private UIElement Row(Crew.Core.State.StateStore.SentToast t, DateTimeOffset now)
+    /// <summary>Builds a notification's card, once (see <see cref="_rows"/>); its "new" look is set by SetNew.</summary>
+    private RowView Row(Crew.Core.State.StateStore.SentToast t)
     {
-        var isNew = !t.Read; // new until opened here (or "Mark all read")
+        RowView row = null!; // set below, once its parts exist
         var dot = new Border
         {
             Width = 8,
@@ -301,9 +357,8 @@ public sealed class InboxPage
             CornerRadius = new CornerRadius(4),
             Margin = new Thickness(0, 7, 0, 0),
             VerticalAlignment = VerticalAlignment.Top,
-            Background = isNew ? Brush("AccentFillColorDefaultBrush") : new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
         };
-        var title = new TextBlock { FontWeight = isNew ? FontWeights.SemiBold : FontWeights.Normal, TextWrapping = TextWrapping.Wrap };
+        var title = new TextBlock { TextWrapping = TextWrapping.Wrap };
         ColorTitle(title, t.Title);
         var body = Text(t.Body, "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
         body.TextWrapping = TextWrapping.Wrap;
@@ -320,7 +375,8 @@ public sealed class InboxPage
             k.FontWeight = FontWeights.SemiBold;
             meta.Children.Add(k);
         }
-        meta.Children.Add(Text(BoardView.Ago(t.At, now), "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"));
+        var ago = Text("", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"); // set on each arrange
+        meta.Children.Add(ago);
         var text = new StackPanel { Spacing = 3, Children = { title } };
         if (t.Body.Trim().Length > 0) text.Children.Add(body);
         text.Children.Add(meta);
@@ -329,12 +385,12 @@ public sealed class InboxPage
         // Not a Button: a button inside a clickable card lit up together with the card (two highlights). This one
         // is drawn here, and while the mouse is over it only it is lit (Pressable's "own" keeps the card normal).
         var read = RowAction(new FontIcon { Glyph = ReadGlyph, FontSize = 13 }, "Read", () => MarkRead());
-        read.Visibility = isNew ? Visibility.Visible : Visibility.Collapsed;
         // Widgets' buttons for notifications (place "inbox"), next to READ: only those for this kind of notification.
         var kind = NotificationKinds.Of(t.Title);
-        var widgets = new WidgetButtonRow(ButtonPlaces.Inbox, () => new InboxClick(
+        var widgetRow = new WidgetButtonRow(ButtonPlaces.Inbox, () => new InboxClick(
                 new InboxNotification(t.Id, t.Title, t.Body, issueKey, t.At, kind), issueKey is { } about ? WidgetHost.IssueOf(about) : null),
-            (b, click) => RowAction(WidgetButtonRow.IconOf(b, 13), b.Label, () => { MarkRead(); click(); }), live: false, where: b => b.ShowsOn(kind)).Root;
+            (b, click) => RowAction(WidgetButtonRow.IconOf(b, 13), b.Label, () => { MarkRead(); click(); }), live: false, where: b => b.ShowsOn(kind));
+        var widgets = widgetRow.Root;
         widgets.VerticalAlignment = VerticalAlignment.Center;
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center, Children = { widgets, read } };
 
@@ -349,14 +405,15 @@ public sealed class InboxPage
         grid.Children.Add(actions);
         var card = Card(grid);
         card.Padding = new Thickness(14, 12, 16, 12);
-        // Opening a notification clears its mark; one about an issue also opens it in a Crew tab (not Jira).
-        // Read: it moves down among the read ones, and the next new one slides into its place (under the mouse).
+        // Opening a notification clears its mark (its card changes in place); one about an issue also opens it in a
+        // Crew tab (not Jira). The day's "new" count and Mark all read follow on the next turn, after the click.
         void MarkRead()
         {
-            if (!isNew) return;
+            if (!row.IsNew) return;
             _host.State.MarkToastRead(t.Id);
-            isNew = false;
-            Render();
+            SetNew(row, false);
+            _toasts = null;
+            QueueRender();
         }
         Pressable(card, () =>
         {
@@ -375,6 +432,8 @@ public sealed class InboxPage
         };
         menu.Items.Add(createRule);
         card.ContextFlyout = menu;
-        return card;
+        row = new RowView { Card = card, Dot = dot, Title = title, Ago = ago, Read = read, Widgets = widgetRow };
+        SetNew(row, !t.Read); // new until opened here (or "Mark all read")
+        return row;
     }
 }

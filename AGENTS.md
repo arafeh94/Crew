@@ -91,6 +91,11 @@ Crew is a WinUI 3 / .NET 8 app: `src/Crew.App` is the UI, `src/Crew.Core` the lo
   tab they came out grey, as if disabled). The diff view's code colours (`Syntax.cs`) are the one exception.
 - **Short buttons** through `CrewButton` (one or two words). No hover hint text. No status text left behind after a
   click.
+- **Never redraw a whole list for a small change.** Build one element per item, keyed by its id, the first time it
+  shows, and keep it. A filter or tab switch re-arranges the kept elements; a state change (read, status, count)
+  changes that one element in place; a new item builds only its own element. No `Render()` that clears a panel and
+  builds every card again: creating WinUI elements is the slow part, and it made the Inbox's tabs lag. Log a
+  `timing:` line for heavy draws so slowness shows in `crew.log`. See `InboxPage` (`_rows`, `SetNew`).
 - **Skeletons** (`Bone`, `SkeletonLines`) while something loads, not spinners or "Loading…". One exception: web
   content (widgets, Discord) shows `BuildingAnimation` on the page colour while it loads, because the browser paints
   white until the page draws and a skeleton doesn't hide that.
