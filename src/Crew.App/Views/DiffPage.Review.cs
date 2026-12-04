@@ -64,6 +64,19 @@ public sealed partial class DiffPage
     private bool _opened; // the review opened a commented file already
 
     private const string ReviewIdle = "REVIEW WITH CLAUDE";
+    private const string ReviewAgain = "REVIEW AGAIN WITH CLAUDE";
+
+    /// <summary>Claude reviewed this change already (a verdict, or comments of its own): the button says "again".</summary>
+    private bool Reviewed => Review.Verdict is not null || AllThreads().Any(t => t.ByClaude);
+
+    /// <summary>The button's resting label, once no review is running.</summary>
+    private void ShowReviewIdle()
+    {
+        if (_reviewing) return;
+        var again = Reviewed;
+        _reviewLabel.Text = again ? ReviewAgain : ReviewIdle;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_review, again ? "Review again with Claude" : "Review with Claude");
+    }
     private readonly Button _review;
     private readonly LiquidMorphText _reviewLabel = new(ReviewIdle, Theme.B(Theme.Current.OnAccent).Color);
     private Action<bool> _reviewSpin = _ => { };
@@ -206,11 +219,10 @@ public sealed partial class DiffPage
         if (_following) { _following = false; BackgroundReviews.Progressed -= OnReviewProgress; BackgroundReviews.Unfollow(_key); }
         _cycleStop?.Cancel();
         await _cycling;
-        _reviewLabel.Text = ReviewIdle;
         _reviewing = false;
+        ShowReviewIdle();
         await _reviewLabel.WhenSettled();
         _reviewSpin(false);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_review, "Review with Claude");
     }
 
     /// <summary>Follows the key's running review: progress on the button, comments as they come, the verdict at the end.</summary>
@@ -403,6 +415,7 @@ public sealed partial class DiffPage
     /// <summary>Claude's verdict above the files: who, when, the summary, and how many comments are still open.</summary>
     private void ShowVerdict()
     {
+        ShowReviewIdle();
         if (Review.Verdict is not { } verdict) { _verdict.Visibility = Visibility.Collapsed; return; }
         var p = Theme.Current;
         var claude = AllThreads().Where(t => t.ByClaude).ToList();
