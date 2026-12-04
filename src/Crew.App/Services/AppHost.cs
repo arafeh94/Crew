@@ -193,6 +193,17 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
             return _issueCache.TryGetValue(issueKey.Trim(), out var c) && DateTimeOffset.UtcNow - c.At < IssueCacheFor ? c.Ctx : null;
     }
 
+    /// <summary>
+    /// Each issue's last git facts (from opening it, or from the board's poll, which reads them for every board
+    /// issue): shown at once when the issue opens, while the fresh ones load.
+    /// </summary>
+    private readonly Dictionary<string, Crew.Core.Git.GitFacts> _knownGit = new(StringComparer.OrdinalIgnoreCase);
+
+    public Crew.Core.Git.GitFacts? KnownGit(string issueKey)
+    {
+        lock (_knownGit) return _knownGit.TryGetValue(issueKey.Trim(), out var g) ? g : null;
+    }
+
     /// <summary>Git facts per issue key, or null when no repos are set. Fetches first (at most every 15 minutes).</summary>
     /// <param name="fetch">Wait for the fetch; otherwise use what is local and fetch in the background for next time.</param>
     public async Task<IReadOnlyDictionary<string, Crew.Core.Git.GitFacts>?> GitFactsAsync(IEnumerable<string> issueKeys, CancellationToken ct, bool fetch = true)
@@ -204,12 +215,15 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
             var watch = System.Diagnostics.Stopwatch.StartNew();
             if (fetch) await Git.FetchAsync(repos, DateTimeOffset.UtcNow, ct);
             else _ = Git.FetchAsync(repos, DateTimeOffset.UtcNow, CancellationToken.None);
+            // Every issue at once (GitService caps how many git commands run together).
+            var keys = issueKeys.Select(k => k.Trim().ToUpperInvariant()).Distinct().ToList();
+            var all = await Task.WhenAll(keys.Select(key => Git.FactsAsync(repos, key, ct, Settings.BaseBranches)));
             var result = new Dictionary<string, Crew.Core.Git.GitFacts>(StringComparer.OrdinalIgnoreCase);
-            foreach (var key in issueKeys.Select(k => k.Trim().ToUpperInvariant()).Distinct())
+            foreach (var facts in all)
             {
-                var facts = await Git.FactsAsync(repos, key, ct, Settings.BaseBranches);
                 foreach (var e in facts.Errors) Log.Write("git: " + e);
-                result[key] = facts;
+                result[facts.IssueKey] = facts;
+                lock (_knownGit) _knownGit[facts.IssueKey] = facts;
             }
             Log.Write($"timing: git facts for {result.Count} issue(s) in {watch.ElapsedMilliseconds} ms");
             return (IReadOnlyDictionary<string, Crew.Core.Git.GitFacts>)result;

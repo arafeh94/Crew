@@ -108,8 +108,20 @@ public sealed class GitService(IGitRunner git)
     private const char Sep = '\u001f';
     public static readonly TimeSpan FetchEvery = TimeSpan.FromMinutes(15);
     private readonly Dictionary<string, DateTimeOffset> _fetched = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, string?> _main = new(StringComparer.OrdinalIgnoreCase);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string?> _main = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _fetchLock = new(1, 1);
+
+    /// <summary>The most git commands reading facts at once (each is a process; most of their time is starting up).</summary>
+    public const int Parallel = 8;
+    private readonly SemaphoreSlim _gate = new(Parallel, Parallel);
+
+    /// <summary>One read-only git command, at most <see cref="Parallel"/> at a time.</summary>
+    private async Task<string> Run(string repo, IReadOnlyList<string> args, CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct);
+        try { return await git.RunAsync(repo, args, ct); }
+        finally { _gate.Release(); }
+    }
 
     /// <summary>Is the folder a git repo? Returns the error text when not.</summary>
     public async Task<string?> CheckAsync(string repo, CancellationToken ct)
@@ -158,81 +170,102 @@ public sealed class GitService(IGitRunner git)
     /// </param>
     public async Task<GitFacts> FactsAsync(IReadOnlyList<string> repos, string issueKey, CancellationToken ct, IReadOnlyList<string>? bases = null)
     {
+        // Each repo, and inside it each base branch and each branch, is read at the same time (Run caps how many git
+        // commands run at once); the results keep the repos' order, as before.
         var key = issueKey.Trim().ToUpperInvariant();
+        var each = await Task.WhenAll(repos.Select(repo => RepoFactsAsync(repo, key, bases ?? [], ct)));
+        return new GitFacts(key, each.SelectMany(r => r.Branches).ToList(), each.SelectMany(r => r.Commits).ToList(), each.SelectMany(r => r.Errors).ToList());
+    }
+
+    private sealed record RepoFacts(List<GitBranch> Branches, List<GitCommit> Commits, List<string> Errors);
+
+    private async Task<RepoFacts> RepoFactsAsync(string repo, string key, IReadOnlyList<string> bases, CancellationToken ct)
+    {
         var branches = new List<GitBranch>();
         var commits = new List<GitCommit>();
-        var errors = new List<string>();
-        foreach (var repo in repos)
+        try
         {
-            try
+            var name = Path.GetFileName(repo.TrimEnd('\\', '/'));
+            var grep = Regex.Escape(key) + "([^0-9]|$)";
+            static HashSet<string> Lines(string s) => s.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet();
+
+            // Asked now, read below: the commits naming the key (any branch) and every branch.
+            var logTask = Run(repo, ["log", "--all", "-i", "-E", "--grep=" + grep, "-n", "30", $"--format=%H{Sep}%an{Sep}%aI{Sep}%s"], ct);
+            var refsTask = Run(repo, ["for-each-ref", $"--format=%(refname){Sep}%(refname:short){Sep}%(committerdate:iso-strict)", "refs/heads", "refs/remotes"], ct);
+
+            // The targets: each base branch (the remote's copy, else local), or main when none are set; in order.
+            async Task<(string Name, string Ref, HashSet<string> Branches, HashSet<string> Commits)> Target(string label, string target)
             {
-                var name = Path.GetFileName(repo.TrimEnd('\\', '/'));
-                var grep = Regex.Escape(key) + "([^0-9]|$)";
-                static HashSet<string> Lines(string s) => s.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet();
-
-                // The targets: each base branch (the remote's copy, else local), or main when none are set.
-                var targets = new List<(string Name, string Ref, HashSet<string> Branches, HashSet<string> Commits)>();
-                async Task AddTarget(string label, string target) => targets.Add((label, target,
-                    Lines(await git.RunAsync(repo, ["for-each-ref", "--merged", target, "--format=%(refname)", "refs/heads", "refs/remotes"], ct)),
-                    Lines(await git.RunAsync(repo, ["log", target, "-i", "-E", "--grep=" + grep, "-n", "200", "--format=%H"], ct))));
-                foreach (var b in bases ?? [])
-                    foreach (var candidate in new[] { $"refs/remotes/origin/{b}", $"refs/heads/{b}" })
-                    {
-                        try { await git.RunAsync(repo, ["rev-parse", "--verify", "--quiet", candidate], ct); }
-                        catch (Exception ex) when (ex is not OperationCanceledException) { continue; }
-                        await AddTarget(b, candidate);
-                        break;
-                    }
-                if ((bases ?? []).Count == 0 && await MainAsync(repo, ct) is { } main)
-                    await AddTarget(main.Split('/')[^1], main);
-
-                // Commits mentioning the key (any branch), and which targets have them.
-                var log = await git.RunAsync(repo, ["log", "--all", "-i", "-E", "--grep=" + grep, "-n", "30", $"--format=%H{Sep}%an{Sep}%aI{Sep}%s"], ct);
-                foreach (var line in log.Split('\n', StringSplitOptions.RemoveEmptyEntries))
-                {
-                    var f = line.TrimEnd('\r').Split(Sep);
-                    if (f.Length < 4) continue;
-                    commits.Add(new GitCommit(name, f[0], f[3], f[1], DateTimeOffset.Parse(f[2], CultureInfo.InvariantCulture),
-                        targets.Where(t => t.Commits.Contains(f[0])).Select(t => t.Name).ToList()));
-                }
-
-                // Tags holding the key's merged commits (a squash merge's commit names the key too), oldest first.
-                async Task<List<string>> TagsContaining(string rev)
-                {
-                    try { return (await git.RunAsync(repo, ["tag", "--contains", rev, "--sort=creatordate"], ct)).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList(); }
-                    catch (Exception ex) when (ex is not OperationCanceledException) { return []; }
-                }
-                var commitTags = new List<string>();
-                foreach (var c in commits.Where(c => c.Repo == name && c.Merged).Take(5))
-                    foreach (var tag in await TagsContaining(c.Hash))
-                        if (!commitTags.Contains(tag)) commitTags.Add(tag);
-
-                // Branches named after the key, local and remote (a remote copy of a local branch counts once).
-                var refs = await git.RunAsync(repo, ["for-each-ref", $"--format=%(refname){Sep}%(refname:short){Sep}%(committerdate:iso-strict)", "refs/heads", "refs/remotes"], ct);
-                var keyRx = new Regex(@"(^|[^A-Za-z0-9])" + Regex.Escape(key) + @"([^0-9]|$)", RegexOptions.IgnoreCase);
-                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var line in refs.Split('\n', StringSplitOptions.RemoveEmptyEntries)
-                             .Select(l => l.TrimEnd('\r').Split(Sep)).Where(f => f.Length >= 3)
-                             .OrderBy(f => f[0].StartsWith("refs/heads/") ? 0 : 1))
-                {
-                    var (full, shortName) = (line[0], line[1]);
-                    if (full.EndsWith("/HEAD") || !keyRx.IsMatch(shortName)) continue;
-                    var bare = full.StartsWith("refs/remotes/") ? string.Join('/', shortName.Split('/').Skip(1)) : shortName;
-                    if (!seen.Add(bare)) continue;
-                    if (targets.Any(t => t.Ref.EndsWith("/" + bare, StringComparison.OrdinalIgnoreCase))) continue; // dev itself
-                    var at = DateTimeOffset.TryParse(line[2], CultureInfo.InvariantCulture, DateTimeStyles.None, out var t0) ? t0 : DateTimeOffset.MinValue;
-                    // Squash and rebase merges (GitHub's "Squash and merge") leave the branch's commits out of the
-                    // target's history, so a target that already has the same changes counts too (git cherry).
-                    var into = new List<string>();
-                    foreach (var target in targets)
-                        if (target.Branches.Contains(full) || await SameChangesAsync(repo, target.Ref, full, ct)) into.Add(target.Name);
-                    var tags = (await TagsContaining(full)).Concat(commitTags).Distinct().ToList();
-                    branches.Add(new GitBranch(name, bare, at, into, tags));
-                }
+                var merged = Run(repo, ["for-each-ref", "--merged", target, "--format=%(refname)", "refs/heads", "refs/remotes"], ct);
+                var hits = Run(repo, ["log", target, "-i", "-E", "--grep=" + grep, "-n", "200", "--format=%H"], ct);
+                return (label, target, Lines(await merged), Lines(await hits));
             }
-            catch (Exception ex) when (ex is not OperationCanceledException) { errors.Add($"{repo}: {ex.Message}"); }
+            async Task<(string, string, HashSet<string>, HashSet<string>)?> Base(string b)
+            {
+                foreach (var candidate in new[] { $"refs/remotes/origin/{b}", $"refs/heads/{b}" })
+                {
+                    try { await Run(repo, ["rev-parse", "--verify", "--quiet", candidate], ct); }
+                    catch (Exception ex) when (ex is not OperationCanceledException) { continue; }
+                    return await Target(b, candidate);
+                }
+                return null;
+            }
+            var targets = new List<(string Name, string Ref, HashSet<string> Branches, HashSet<string> Commits)>();
+            if (bases.Count > 0)
+                foreach (var hit in await Task.WhenAll(bases.Select(Base)))
+                    if (hit is { } f) targets.Add(f);
+            if (bases.Count == 0 && await MainAsync(repo, ct) is { } main)
+                targets.Add(await Target(main.Split('/')[^1], main));
+
+            // Commits mentioning the key (any branch), and which targets have them.
+            foreach (var line in (await logTask).Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var f = line.TrimEnd('\r').Split(Sep);
+                if (f.Length < 4) continue;
+                commits.Add(new GitCommit(name, f[0], f[3], f[1], DateTimeOffset.Parse(f[2], CultureInfo.InvariantCulture),
+                    targets.Where(t => t.Commits.Contains(f[0])).Select(t => t.Name).ToList()));
+            }
+
+            // Tags holding the key's merged commits (a squash merge's commit names the key too), oldest first.
+            async Task<List<string>> TagsContaining(string rev)
+            {
+                try { return (await Run(repo, ["tag", "--contains", rev, "--sort=creatordate"], ct)).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList(); }
+                catch (Exception ex) when (ex is not OperationCanceledException) { return []; }
+            }
+            var commitTags = new List<string>();
+            foreach (var tags in await Task.WhenAll(commits.Where(c => c.Merged).Take(5).Select(c => TagsContaining(c.Hash))))
+                foreach (var tag in tags)
+                    if (!commitTags.Contains(tag)) commitTags.Add(tag);
+
+            // Branches named after the key, local and remote (a remote copy of a local branch counts once).
+            var keyRx = new Regex(@"(^|[^A-Za-z0-9])" + Regex.Escape(key) + @"([^0-9]|$)", RegexOptions.IgnoreCase);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var found = new List<(string Full, string Bare, DateTimeOffset At)>();
+            foreach (var line in (await refsTask).Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                         .Select(l => l.TrimEnd('\r').Split(Sep)).Where(f => f.Length >= 3)
+                         .OrderBy(f => f[0].StartsWith("refs/heads/") ? 0 : 1))
+            {
+                var (full, shortName) = (line[0], line[1]);
+                if (full.EndsWith("/HEAD") || !keyRx.IsMatch(shortName)) continue;
+                var bare = full.StartsWith("refs/remotes/") ? string.Join('/', shortName.Split('/').Skip(1)) : shortName;
+                if (!seen.Add(bare)) continue;
+                if (targets.Any(t => t.Ref.EndsWith("/" + bare, StringComparison.OrdinalIgnoreCase))) continue; // dev itself
+                found.Add((full, bare, DateTimeOffset.TryParse(line[2], CultureInfo.InvariantCulture, DateTimeStyles.None, out var t0) ? t0 : DateTimeOffset.MinValue));
+            }
+            // Squash and rebase merges (GitHub's "Squash and merge") leave the branch's commits out of the target's
+            // history, so a target that already has the same changes counts too (git cherry). Every branch, and every
+            // target of it, is checked at the same time.
+            async Task<GitBranch> Branch((string Full, string Bare, DateTimeOffset At) b)
+            {
+                var into = Task.WhenAll(targets.Select(async target => target.Branches.Contains(b.Full) || await SameChangesAsync(repo, target.Ref, b.Full, ct)));
+                var tags = TagsContaining(b.Full);
+                var hit = await into;
+                return new GitBranch(name, b.Bare, b.At, targets.Where((_, i) => hit[i]).Select(t => t.Name).ToList(), (await tags).Concat(commitTags).Distinct().ToList());
+            }
+            branches.AddRange(await Task.WhenAll(found.Select(Branch)));
+            return new RepoFacts(branches, commits, []);
         }
-        return new GitFacts(key, branches, commits, errors);
+        catch (Exception ex) when (ex is not OperationCanceledException) { return new RepoFacts([], [], [$"{repo}: {ex.Message}"]); }
     }
 
     /// <summary>
@@ -243,7 +276,7 @@ public sealed class GitService(IGitRunner git)
     {
         try
         {
-            var lines = (await git.RunAsync(repo, ["cherry", target, branch], ct)).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var lines = (await Run(repo, ["cherry", target, branch], ct)).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             if (lines.Length == 0) return false;
             if (lines.All(l => l.StartsWith('-'))) return true;
         }
@@ -254,11 +287,11 @@ public sealed class GitService(IGitRunner git)
         // still finds the squash after the target changed the same lines later, unlike the merge-tree check below.
         try
         {
-            var mergeBase = (await git.RunAsync(repo, ["merge-base", target, branch], ct)).Trim();
+            var mergeBase = (await Run(repo, ["merge-base", target, branch], ct)).Trim();
             if (mergeBase.Length > 0)
             {
-                var squash = (await git.RunAsync(repo, ["commit-tree", branch + "^{tree}", "-p", mergeBase, "-m", "crew squash check"], ct)).Trim();
-                var verdict = (await git.RunAsync(repo, ["cherry", target, squash], ct)).Trim();
+                var squash = (await Run(repo, ["commit-tree", branch + "^{tree}", "-p", mergeBase, "-m", "crew squash check"], ct)).Trim();
+                var verdict = (await Run(repo, ["cherry", target, squash], ct)).Trim();
                 if (verdict.StartsWith('-')) return true;
             }
         }
@@ -266,8 +299,8 @@ public sealed class GitService(IGitRunner git)
         // Else: merging the branch into the target would change nothing, so the target already has its changes.
         try
         {
-            var merged = (await git.RunAsync(repo, ["merge-tree", "--write-tree", target, branch], ct)).Split('\n')[0].Trim();
-            var tree = (await git.RunAsync(repo, ["rev-parse", target + "^{tree}"], ct)).Trim();
+            var merged = (await Run(repo, ["merge-tree", "--write-tree", target, branch], ct)).Split('\n')[0].Trim();
+            var tree = (await Run(repo, ["rev-parse", target + "^{tree}"], ct)).Trim();
             return merged.Length > 0 && merged == tree;
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { return false; } // conflicts, or an old git
@@ -280,14 +313,14 @@ public sealed class GitService(IGitRunner git)
         string? found = null;
         try
         {
-            var head = (await git.RunAsync(repo, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], ct)).Trim();
+            var head = (await Run(repo, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], ct)).Trim();
             if (head.Length > 0) found = head;
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { }
         foreach (var candidate in new[] { "refs/remotes/origin/main", "refs/remotes/origin/master", "refs/heads/main", "refs/heads/master" })
         {
             if (found is not null) break;
-            try { await git.RunAsync(repo, ["rev-parse", "--verify", "--quiet", candidate], ct); found = candidate; }
+            try { await Run(repo, ["rev-parse", "--verify", "--quiet", candidate], ct); found = candidate; }
             catch (Exception ex) when (ex is not OperationCanceledException) { }
         }
         _main[repo] = found;
