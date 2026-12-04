@@ -1030,7 +1030,7 @@
         else if (e.key === "Escape") { if (S.query) { S.query = ""; S.results = null; e.target.value = ""; renderList(); } else if (S.issue) setSide(false); }
       },
     });
-    side.append(bar, el("label", { class: "search" }, icon(""), input), el("div", { class: "chips", id: "chips" }), el("div", { class: "visit", id: "visit" }), el("div", { class: "list", id: "list", onscroll: e => { if (!S.query) S.listScroll = e.currentTarget.scrollTop; } }), grip());
+    side.append(bar, el("label", { class: "search" }, icon(""), input), el("div", { class: "chips", id: "chips" }), visitBox(), el("div", { class: "list", id: "list", onscroll: e => { if (!S.query) S.listScroll = e.currentTarget.scrollTop; } }), grip());
     if (S.menu) side.append(peopleMenu());
     side.onpointerenter = () => { S.overSide = true; };
     side.onpointerleave = () => { S.overSide = false; settle(); };
@@ -1162,6 +1162,10 @@
     if (S.assignee?.id === S.me?.accountId) return "Not in your tasks";
     return S.assignee?.id === "unassigned" ? "Not unassigned" : `Not in ${(S.assignee?.name || "their").split(" ")[0]}'s tasks`;
   }
+  // One slot for the widget's life, moved into each new side panel: opening a chat redraws the panel, and a new slot
+  // each time played its opening fold on every chat change (it looked like it tried to close and couldn't).
+  let visitEl = null;
+  const visitBox = () => visitEl || (visitEl = el("div", { class: "visit", id: "visit" }));
   function renderVisit() {
     const box = document.getElementById("visit");
     if (!box) return;
