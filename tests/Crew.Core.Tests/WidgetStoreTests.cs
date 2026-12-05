@@ -14,6 +14,110 @@ public sealed class WidgetStoreTests : IDisposable
     {
         if (Directory.Exists(_root)) Directory.Delete(_root, true);
         if (Directory.Exists(_root + "-gallery")) Directory.Delete(_root + "-gallery", true);
+        if (Directory.Exists(_root + "-zips")) Directory.Delete(_root + "-zips", true);
+    }
+
+    private string Zip(string name) => Path.Combine(Directory.CreateDirectory(_root + "-zips").FullName, name);
+
+    /// <summary>A saved widget named Clock with a page, a script in a subfolder and something it saved.</summary>
+    private string SavedClock()
+    {
+        var id = _store.Create().Id;
+        Write(id, "<h1>clock</h1>");
+        Directory.CreateDirectory(Path.Combine(_store.CurrentDir(id), "js"));
+        Write(id, "tick()", Path.Combine("js", "app.js"));
+        _store.Put(_store.Get(id) with { Name = "Clock", Icon = "" });
+        _store.Snapshot(id);
+        _store.Save(id);
+        _store.DataSet(id, "secret", JsonDocument.Parse("\"aws-key\"").RootElement);
+        _store.AddFolder(id, Path.GetTempPath());
+        return id;
+    }
+
+    [Fact]
+    public void Pack_then_unpack_makes_a_new_widget_without_its_saved_data_or_folders()
+    {
+        var id = SavedClock();
+        var zip = Zip("clock.zip");
+        _store.Pack(id, zip);
+
+        using (var archive = System.IO.Compression.ZipFile.OpenRead(zip))
+        {
+            var names = archive.Entries.Select(e => e.FullName).Order().ToList();
+            Assert.Equal(["index.html", "js/app.js", "meta.json"], names); // no data.json, no widget.json
+        }
+
+        var copy = _store.Unpack(zip);
+        Assert.NotEqual(id, copy.Id);
+        Assert.Equal("Clock 2", copy.Name); // Clock is taken
+        Assert.Equal("", copy.Icon);
+        Assert.Equal(1, copy.SavedVersion);
+        Assert.Equal(WidgetStore.Unpacked, copy.Gallery);
+        Assert.Equal("<h1>clock</h1>", Read(copy.Id));
+        Assert.Equal("tick()", File.ReadAllText(Path.Combine(_store.CurrentDir(copy.Id), "js", "app.js")));
+        Assert.Empty(_store.DataKeys(copy.Id));
+        Assert.Empty(copy.Folders ?? []);
+        Assert.Contains(_store.LoadSaved(), w => w.Id == copy.Id); // survives a restart
+    }
+
+    [Fact]
+    public void Pack_needs_a_saved_widget()
+    {
+        var id = _store.Create().Id;
+        Write(id, "draft");
+        Assert.Throws<InvalidOperationException>(() => _store.Pack(id, Zip("draft.zip")));
+    }
+
+    [Fact]
+    public void Unpack_takes_a_zip_with_one_top_folder_and_names_it_from_the_file()
+    {
+        var zip = Zip("Team timer.zip");
+        using (var archive = System.IO.Compression.ZipFile.Open(zip, System.IO.Compression.ZipArchiveMode.Create))
+        using (var w = new StreamWriter(archive.CreateEntry("timer/index.html").Open())) w.Write("timer");
+        var info = _store.Unpack(zip);
+        Assert.Equal("Team timer", info.Name);
+        Assert.Equal("timer", Read(info.Id));
+    }
+
+    [Fact]
+    public void Unpack_refuses_what_isnt_a_widget_and_leaves_nothing_behind()
+    {
+        var noPage = Zip("nopage.zip");
+        using (var archive = System.IO.Compression.ZipFile.Open(noPage, System.IO.Compression.ZipArchiveMode.Create))
+        using (var w = new StreamWriter(archive.CreateEntry("readme.txt").Open())) w.Write("hi");
+        var escape = Zip("escape.zip");
+        using (var archive = System.IO.Compression.ZipFile.Open(escape, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            using (var w = new StreamWriter(archive.CreateEntry("index.html").Open())) w.Write("x");
+            using (var w = new StreamWriter(archive.CreateEntry("../outside.txt").Open())) w.Write("x");
+        }
+        var notZip = Zip("not.zip");
+        File.WriteAllText(notZip, "plain text");
+
+        Assert.Throws<InvalidDataException>(() => _store.Unpack(noPage));
+        Assert.Throws<InvalidDataException>(() => _store.Unpack(escape));
+        Assert.Throws<InvalidDataException>(() => _store.Unpack(notZip));
+        Assert.False(File.Exists(Path.Combine(Path.GetTempPath(), "outside.txt")));
+        Assert.Empty(_store.LoadSaved());
+    }
+
+    [Fact]
+    public void An_unpacked_widget_named_like_a_gallery_one_is_not_that_gallery_widget()
+    {
+        var gallery = Path.Combine(_root + "-gallery", "clock");
+        Directory.CreateDirectory(gallery);
+        File.WriteAllText(Path.Combine(gallery, "index.html"), "gallery clock");
+        File.WriteAllText(Path.Combine(gallery, "meta.json"), "{\"name\":\"Clock\"}");
+        var id = SavedClock();
+        var zip = Zip("clock.zip");
+        _store.Pack(id, zip);
+        _store.Delete(id);
+        var copy = _store.Unpack(zip);
+
+        var item = Gallery.List(_root + "-gallery").Single();
+        Assert.Null(_store.Installed(item));
+        Assert.Empty(_store.UpdateFromGallery([item]));
+        Assert.Equal("<h1>clock</h1>", Read(copy.Id));
     }
 
     private void Write(string id, string text, string file = "index.html") => File.WriteAllText(Path.Combine(_store.CurrentDir(id), file), text);

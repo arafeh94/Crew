@@ -1,0 +1,187 @@
+using Crew.App.Services;
+using Crew.Core.Widgets;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using static Crew.App.Views.WindowHelpers;
+
+namespace Crew.App.Views;
+
+/// <summary>
+/// Pack: a saved widget into a .zip where you choose (its files, never what it saved or the folders it was given).
+/// Unpack: a .zip like that installed as a new widget, opened in its tab. The launcher's Unpack tile and Settings →
+/// Widgets ("Your widgets", with Pack on each and Unpack above) use these.
+/// </summary>
+internal static class WidgetPacks
+{
+    public const string PackGlyph = "";   // Export
+    public const string UnpackGlyph = ""; // Import
+
+    public static async Task PackAsync(FrameworkElement at, string id)
+    {
+        var store = WidgetHost.Instance.Store;
+        var info = store.Get(id);
+        var picker = new Windows.Storage.Pickers.FileSavePicker
+        {
+            SuggestedFileName = string.Concat(info.Name.Split(Path.GetInvalidFileNameChars())).Trim() is { Length: > 0 } n ? n : "widget",
+            SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.Downloads,
+        };
+        picker.FileTypeChoices.Add("Packed widget", new List<string> { ".zip" });
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, App.MainHwnd);
+        if (await picker.PickSaveFileAsync() is not { } file) return;
+        try
+        {
+            await Task.Run(() => store.Pack(id, file.Path));
+            Log.Write($"widgets: packed {id} into {file.Path}");
+            Toast(at, $"Packed {info.Name} into {file.Name}");
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            Log.Write($"widgets: pack {id}: {ex.Message}");
+            Toast(at, ex.Message, error: true);
+        }
+    }
+
+    /// <summary>Asks for a .zip and installs it as a new widget. <paramref name="select"/>: open its tab.</summary>
+    public static async Task<WidgetInfo?> UnpackAsync(FrameworkElement at, bool select)
+    {
+        var picker = new Windows.Storage.Pickers.FileOpenPicker();
+        picker.FileTypeFilter.Add(".zip");
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, App.MainHwnd);
+        if (await picker.PickSingleFileAsync() is not { } file) return null;
+        try
+        {
+            var info = await Task.Run(() => WidgetHost.Instance.Store.Unpack(file.Path));
+            Log.Write($"widgets: unpacked {info.Id} ({info.Name}) from {file.Path}");
+            App.ShowInstalledWidget(info.Id, select);
+            Toast(at, $"Unpacked {info.Name}");
+            return info;
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            Log.Write($"widgets: unpack {file.Path}: {ex.Message}");
+            Toast(at, ex.Message, error: true);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Settings → Widgets: "Your widgets" with Unpack, then a row per saved widget with Pack. Rows are kept by id and
+    /// brought up to date in place when the list shows again or after an unpack.
+    /// </summary>
+    public static UIElement List()
+    {
+        var p = Theme.Current;
+        var store = WidgetHost.Instance.Store;
+        var title = new TextBlock
+        {
+            Text = "YOUR WIDGETS",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            CharacterSpacing = 120,
+            Foreground = Theme.B(p.Text2),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var unpack = CrewButton(UnpackGlyph, "Unpack");
+        var head = new Grid
+        {
+            ColumnDefinitions = { new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }, new ColumnDefinition { Width = GridLength.Auto } },
+            Children = { title, unpack },
+        };
+        Grid.SetColumn(unpack, 1);
+
+        var list = new StackPanel();
+        var box = new Border
+        {
+            Background = Theme.B(p.Card),
+            BorderBrush = Theme.B(p.Border),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Child = list,
+        };
+        var none = new TextBlock
+        {
+            Text = "No widgets yet. Build one from the launcher, or unpack one.",
+            FontSize = 12.5,
+            Foreground = Theme.B(p.Text2),
+        };
+        var rows = new Dictionary<string, (Border Row, TextBlock Name, FontIcon Icon)>();
+
+        void Sync()
+        {
+            var saved = store.Saved();
+            foreach (var gone in rows.Keys.Except(saved.Select(w => w.Id)).ToList())
+            {
+                list.Children.Remove(rows[gone].Row);
+                rows.Remove(gone);
+            }
+            foreach (var w in saved)
+            {
+                if (rows.TryGetValue(w.Id, out var r))
+                {
+                    if (r.Name.Text != w.Name) r.Name.Text = w.Name;
+                    if (r.Icon.Glyph != w.Icon) r.Icon.Glyph = w.Icon;
+                    continue;
+                }
+                rows[w.Id] = Row(w);
+                list.Children.Add(rows[w.Id].Row);
+            }
+            for (var i = 0; i < list.Children.Count; i++)
+                ((Border)list.Children[i]).BorderThickness = new Thickness(0, i == 0 ? 0 : 1, 0, 0);
+            box.Visibility = rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            none.Visibility = rows.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        (Border, TextBlock, FontIcon) Row(WidgetInfo w)
+        {
+            var icon = new FontIcon { Glyph = w.Icon, FontSize = 16, Foreground = Theme.B(p.Text1) };
+            var tile = new Border
+            {
+                Width = 36,
+                Height = 36,
+                CornerRadius = new CornerRadius(8),
+                Background = Theme.B(p.Card2),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = icon,
+            };
+            var name = new TextBlock { Text = w.Name, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis };
+            var source = new TextBlock
+            {
+                Text = w.Gallery switch { null => "Built by you", WidgetStore.Unpacked => "Unpacked", _ => "Ready-made" },
+                FontSize = 12.5,
+                Foreground = Theme.B(p.Text2),
+            };
+            var words = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { name, source } };
+            var pack = CrewButton(PackGlyph, "Pack");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(pack, "Pack " + w.Name);
+            var id = w.Id;
+            pack.Click += async (_, _) =>
+            {
+                pack.IsEnabled = false;
+                try { await PackAsync(pack, id); }
+                finally { pack.IsEnabled = true; }
+            };
+            var grid = new Grid { ColumnSpacing = 14, Padding = new Thickness(16, 11, 14, 11) };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(words, 1);
+            Grid.SetColumn(pack, 2);
+            grid.Children.Add(tile);
+            grid.Children.Add(words);
+            grid.Children.Add(pack);
+            return (new Border { Child = grid, BorderBrush = Theme.B(p.Border) }, name, icon);
+        }
+
+        unpack.Click += async (_, _) =>
+        {
+            unpack.IsEnabled = false;
+            try { if (await UnpackAsync(unpack, select: false) is not null) Sync(); }
+            finally { unpack.IsEnabled = true; }
+        };
+        Sync();
+        var root = new StackPanel { Spacing = 10, Children = { head, box, none } };
+        root.Loaded += (_, _) => Sync(); // widgets built, renamed or removed while Settings was away
+        return root;
+    }
+}

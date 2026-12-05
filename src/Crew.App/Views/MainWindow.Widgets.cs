@@ -48,22 +48,27 @@ public sealed partial class MainWindow
     }
 
     /// <summary>
-    /// The launcher (title bar): a tile per saved widget, each with its pin, and New. A tile opens the widget's tab;
-    /// the pin keeps its tab in the strip or takes it out.
+    /// The launcher (title bar): a tile per saved widget, each with its pin, then New and Unpack (a packed widget's
+    /// .zip, installed and opened). A tile opens the widget's tab; the pin keeps its tab in the strip or takes it out.
     /// </summary>
     private void OpenLauncher(FrameworkElement anchor)
     {
-        const string New = "new:";
+        const string New = "new:", Unpack = "unpack:";
         var store = WidgetHost.Instance.Store;
         var saved = _widgetPages.Values.Where(p => p.Saved).ToList();
         var picker = new GridPicker(columns: 4)
         {
             Header = "Widgets",
             Command = true,
-            PinnedOf = id => id == New ? null : store.Get(id).Pinned,
+            PinnedOf = id => id is New or Unpack ? null : store.Get(id).Pinned,
         };
-        picker.Set([.. saved.Select(p => (p.Id, p.Name, p.Icon)), (New, "New", "\uE710")], "");
-        picker.Changed += id => { if (id == New) NewWidget(); else OpenWidget(id); };
+        picker.Set([.. saved.Select(p => (p.Id, p.Name, p.Icon)), (New, "New", "\uE710"), (Unpack, "Unpack", WidgetPacks.UnpackGlyph)], "");
+        picker.Changed += id =>
+        {
+            if (id == New) NewWidget();
+            else if (id == Unpack) _ = WidgetPacks.UnpackAsync(anchor, select: true);
+            else OpenWidget(id);
+        };
         picker.PinChanged += SetPinned;
         picker.OpenAt(anchor);
     }

@@ -7,7 +7,8 @@ namespace Crew.Core.Widgets;
 public record WidgetFolder(string Id, string Name, string Path);
 
 /// <summary>widget.json. Round: the latest round copy (versions\NNNN); SavedVersion null = never saved.</summary>
-/// <param name="Gallery">The ready-made widget (its gallery folder name) it was installed from, if any.</param>
+/// <param name="Gallery">The ready-made widget (its gallery folder name) it was installed from, if any; <see cref="WidgetStore.Unpacked"/>
+/// for one unpacked from a .zip (never a gallery widget, even with a gallery widget's name).</param>
 /// <param name="Pinned">Its tab stays in the strip from Crew's start. Unpinned, it still runs, and opens from the launcher.</param>
 /// <param name="Paused">Its page isn't running (no CPU or memory), also after Crew restarts, until Resume.</param>
 /// <param name="GalleryHash">The fingerprint (<see cref="WidgetStore.Fingerprint"/>) of the gallery files it was installed
@@ -20,7 +21,7 @@ public record WidgetInfo(string Id, string Name, string Icon, DateTimeOffset Cre
 /// One folder per widget: current\ (what the tab shows), versions\NNNN\ (a copy after each good agent round) and
 /// widget.json. Undo, Cancel and a failed round restore a copy into current\.
 /// </summary>
-public sealed class WidgetStore(string root)
+public sealed partial class WidgetStore(string root)
 {
     public const string DefaultName = "New widget";
     public const string DefaultIcon = "";
@@ -267,6 +268,20 @@ public sealed class WidgetStore(string root)
     }
 
     public IReadOnlyList<string> DataKeys(string id) => Data(id).Keys.ToList();
+
+    /// <summary>The saved widgets, oldest first, read only (<see cref="LoadSaved"/> also tidies them up, at start).</summary>
+    public IReadOnlyList<WidgetInfo> Saved()
+    {
+        if (!Directory.Exists(root)) return [];
+        var saved = new List<WidgetInfo>();
+        foreach (var dir in Directory.GetDirectories(root))
+        {
+            var id = Path.GetFileName(dir);
+            try { if (File.Exists(InfoPath(id)) && Get(id) is { SavedVersion: not null } info) saved.Add(info); }
+            catch (JsonException) { }
+        }
+        return saved.OrderBy(w => w.Created).ToList();
+    }
 
     public IReadOnlyList<WidgetInfo> LoadSaved()
     {
