@@ -1572,6 +1572,7 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         void Add(string label, UIElement value, int row)
         {
             var l = Text(label, "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
@@ -1587,7 +1588,18 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         var assignRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { assign.Root, plus } };
         Add("Status", status.Root, 0);
         Add("Assignee", assignRow, 1);
-        Add("Reporter", Text(i.Reporter?.DisplayName ?? "Unknown", "BodyTextBlockStyle"), 2);
+        // Parent: the issue this one belongs to. One picker per page, moved into each redraw of this card (an
+        // element can only be in one place), the same one the chip under the title opens.
+        WireParent();
+        var parentHolder = new Grid();
+        _parentHost?.Children.Remove(_parentPicker.Root);
+        parentHolder.Children.Add(_parentPicker.Root);
+        _parentHost = parentHolder;
+        _ = _parentPicker.LoadAsync();
+        Add("Parent", parentHolder, 2);
+        Add("Reporter", Text(i.Reporter?.DisplayName ?? "Unknown", "BodyTextBlockStyle"), 3);
+        // Parent and reporter stay under the phase people: their rows after the phases, in this order.
+        var tail = grid.Children.OfType<FrameworkElement>().Where(e => Grid.GetRow(e) > 1).Select(e => (El: e, Offset: Grid.GetRow(e) - 2)).ToList();
 
         // Phase people (Jira custom user fields such as QA): a row per filled field under the assignee.
         var phaseRows = new List<UIElement>();
@@ -1637,8 +1649,8 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
                 phaseRows.Add(chips);
                 row++;
             }
-            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            foreach (var r in grid.Children.OfType<FrameworkElement>().Where(e => !phaseRows.Contains(e) && Grid.GetRow(e) > 1)) Grid.SetRow(r, row); // reporter last
+            foreach (var _ in tail.Select(t => t.Offset).Distinct()) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            foreach (var (el, offset) in tail) Grid.SetRow(el, row + offset); // parent, then reporter last
         }
 
         // "+": pick a phase (a people field), then a team member.
@@ -1777,6 +1789,7 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
     }
 
     private readonly ParentPicker _parentPicker = new();
+    private Panel? _parentHost;
     private bool _parentWired;
     private string _currentParent = "";
 
