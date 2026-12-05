@@ -6,7 +6,7 @@ using Crew.Core.Settings;
 namespace Crew.Core.Changes;
 
 /// <summary>
-/// The lightning button in Settings → Rules: turns the lead's words ("replies to me, and my tasks moving to review")
+/// The lightning button in Settings → Notifications: turns the lead's words ("replies to me, and my tasks moving to review")
 /// into Inbox rules through Relay. The AI sees real notifications from the Inbox so its words match how Crew writes them.
 /// </summary>
 public static class InboxRuleWriter

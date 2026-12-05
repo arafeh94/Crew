@@ -5,7 +5,7 @@ namespace Crew.Core.Git;
 
 /// <summary>
 /// What the merge button offers for a pull request: GitHub's methods the repo allows, then the project's commands
-/// ticked "Merge" in Settings → Projects → Commands. A command runs with the pull request filled into its placeholders:
+/// ticked "Merge" in Settings → Repositories → Commands. A command runs with the pull request filled into its placeholders:
 /// {pr}, {title}, {head}, {base}, {url}, {repo} (owner/name) and {issue} (the Jira key, or empty), in any case. Other
 /// "{…}" are asked like any project command's (<see cref="CommandInputs"/>).
 /// </summary>

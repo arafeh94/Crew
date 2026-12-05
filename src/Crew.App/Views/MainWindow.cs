@@ -454,7 +454,7 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// The Run popup: projects on the left, that project's saved commands on the right (Settings → Projects →
+    /// The Run popup: projects on the left, that project's saved commands on the right (Settings → Repositories →
     /// Commands), and Run. An agent command opens the agent with it; a shell command runs in the project folder.
     /// </summary>
     private void OpenRunCommand(Button anchor)
@@ -470,7 +470,7 @@ public sealed partial class MainWindow : Window
             {
                 Spacing = 12,
                 MaxWidth = 360,
-                Children = { Text("No commands yet. Add them in Settings → Projects → Commands.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"), go },
+                Children = { Text("No commands yet. Add them in Settings → Repositories → Commands.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"), go },
             };
             flyout.ShowAt(anchor);
             return;
@@ -1221,7 +1221,7 @@ public sealed partial class MainWindow : Window
         reports.Click += (_, _) => OpenReportsTab();
         var prs = IconButton(BranchIcon(), "Pull Requests");
         prs.Click += (_, _) => OpenPullRequestsTab();
-        // Pull requests come from the project folders that are git repos (Settings → Projects).
+        // Pull requests come from the project folders that are git repos (Settings → Repositories).
         void ShowPrs() => prs.Visibility = _host.Settings.GitRepos().Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         ShowPrs();
         Action showPrs = () => App.RunOnUi(ShowPrs);
@@ -1257,6 +1257,7 @@ public sealed partial class MainWindow : Window
         UpdateInboxBadge();
         _members.SizeChanged += (_, _) => LayoutGrid(force: false);
         _view.Changed += SetView;
+        _statusFilter.Add = ("New filter", () => OpenSettingsTab("StatusFilters")); // Settings → Jira → Status filters, writing a new one
         _statusFilter.Changed += v =>
         {
             if (v != BoardFilter.Status(_host.Settings)) SaveBoardFilters(x => x.BoardStatus = v);
@@ -1564,7 +1565,7 @@ public sealed partial class MainWindow : Window
         if (!s.BoardMineOnly && !BoardFilter.Unassigned(s) && s.Team.Count == 0)
         {
             RenderTypeFilter([]);
-            _members.Children.Add(Card(Text("No team yet. Open Settings → Team → Load team from Jira.")));
+            _members.Children.Add(Card(Text("No team yet. Open Settings → Jira → Team → Load team.")));
             return;
         }
         IReadOnlyList<Crew.Core.Jira.JiraIssue>? all;

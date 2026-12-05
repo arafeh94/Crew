@@ -13,7 +13,7 @@ public record GitCommit(string Repo, string Hash, string Subject, string Author,
 }
 
 /// <summary>
-/// A branch whose name contains the issue key. MergedInto = the target branches (Settings → Projects → base
+/// A branch whose name contains the issue key. MergedInto = the target branches (Settings → Repositories → base
 /// branches, e.g. app, uat, dev) that already have its changes, by merge, squash or rebase.
 /// </summary>
 /// <param name="Tags">Tags (releases) that already contain the work, oldest first.</param>
@@ -258,7 +258,7 @@ public sealed class GitService(IGitRunner git)
     }
 
     /// <param name="bases">
-    /// The branches work is merged into (Settings → Projects → base branches, e.g. app, uat, dev): "merged" means
+    /// The branches work is merged into (Settings → Repositories → base branches, e.g. app, uat, dev): "merged" means
     /// merged into one of these. Without any, the repo's main branch.
     /// </param>
     /// <param name="urgent">Someone is waiting on it (an issue tab opening): read in the urgent lane.</param>

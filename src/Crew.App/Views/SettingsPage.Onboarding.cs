@@ -320,7 +320,7 @@ public sealed partial class SettingsPage
                 var check = CrewButton("", "Check");
                 check.Click += async (_, _) => await CheckGitAsync();
                 return Fields(
-                    Warning("Optional, but without project folders git won't work in Crew (branches, merges, what shipped) and neither will Create git branch or Plan with Claude. You can add them later in Settings → Projects."),
+                    Warning("Optional, but without project folders git won't work in Crew (branches, merges, what shipped) and neither will Create git branch or Plan with Claude. You can add them later in Settings → Repositories."),
                     _projectPaths, Row(add, check, Free(_gitResult)),
                     Note("The coding agent Plan with Claude opens, and the command that starts it when it isn't just the agent's name (e.g. claude-work)."),
                     Row(Free(_agentProvider), Free(_agentRunner)));

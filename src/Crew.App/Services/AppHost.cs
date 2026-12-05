@@ -319,7 +319,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     public async Task<string?> OpenDiffAsync(string issueKey, string? terminal, CancellationToken ct)
     {
         var repos = Settings.GitRepos();
-        if (repos.Count == 0) return "No projects are set in Crew (Settings → Projects).";
+        if (repos.Count == 0) return "No projects are set in Crew (Settings → Repositories).";
         var facts = await Task.Run(() => Git.FactsAsync(repos, issueKey, ct, Settings.BaseBranches, urgent: true), ct);
         if (facts.Branches.Count == 0) return $"{issueKey} has no branches in the projects Crew knows.";
         App.RunOnUi(() => App.OpenDiff(issueKey, facts.Branches, terminal));
@@ -597,7 +597,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         return await Task.Run(() => Crew.Core.Board.StatusFilterWriter.WriteAsync(Relay, description, statuses, Settings, ct, Health), ct);
     }
 
-    /// <summary>Settings → Rules' lightning button: the lead's words → Inbox rules, with the Inbox's notifications as examples.</summary>
+    /// <summary>Settings → Notifications' lightning button: the lead's words → Inbox rules, with the Inbox's notifications as examples.</summary>
     public Task<(List<Crew.Core.Settings.InboxRule>? Rules, string? Error)> WriteInboxRulesAsync(string description, CancellationToken ct)
     {
         var samples = State.Toasts(200).Select(t => (t.Title, t.Body)).ToList();
@@ -653,7 +653,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         {
             var s = Settings;
             if (Crew.Core.Reports.MonthReports.Problem(s.ReportPrompt) is { } missing) throw new InvalidOperationException(missing);
-            if (s.Team.Count == 0) throw new InvalidOperationException("No team yet: Settings → Team → Load team.");
+            if (s.Team.Count == 0) throw new InvalidOperationException("No team yet: Settings → Jira → Team → Load team.");
             Progress("Reading the month's finished work from Jira…");
             var tasks = await Jira.SearchDetailedAsync(Crew.Core.Reports.MonthReports.Jql(s.ProjectKeys, s.Team.Select(m => m.AccountId), year, month), ct);
 
@@ -677,7 +677,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
             Reports.SaveRun(run);
             string? model = run.Model;
             string? lastError = null;
-            // Hours on the Teams time clock (Settings → Teams), for {hours} and the report. Optional: without Teams
+            // Hours on the Teams time clock (Settings → Microsoft), for {hours} and the report. Optional: without Teams
             // the prompt says the hours are unknown.
             Dictionary<string, Crew.Core.Teams.WorkTime>? hours = null;
             try

@@ -31,7 +31,7 @@ public static class AgentApps
     /// <summary>Starts it in the background (VS Code needs a moment to open the folder). Returns an error found up front, or null.</summary>
     public static string? Open(string provider, string label, string folder, string sessionName, string text)
     {
-        if (!Directory.Exists(folder)) return $"The folder {folder} doesn't exist. Fix it in Settings → Projects.";
+        if (!Directory.Exists(folder)) return $"The folder {folder} doesn't exist. Fix it in Settings → Repositories.";
         string? code = null;
         if (provider is ClaudeVsCode or VsCode)
         {

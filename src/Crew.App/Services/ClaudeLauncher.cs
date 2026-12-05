@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 namespace Crew.App.Services;
 
 /// <summary>
-/// Starts a coding agent (Claude Code by default; the agent and runner set in Settings → Projects) in its own terminal
+/// Starts a coding agent (Claude Code by default; the agent and runner set in Settings → Repositories) in its own terminal
 /// window, in a project folder, with a first message already sent. Programs run directly (no shell in between) so
 /// the multi-line prompt reaches them intact; .cmd/.bat commands go through cmd.exe, which can't carry line breaks.
 /// </summary>
@@ -151,7 +151,7 @@ public static partial class ClaudeLauncher
     /// <summary>Starts the agent in a Terminal tab titled <paramref name="title"/>. Returns an error, or null.</summary>
     private static string? Start(string provider, string? runner, string folder, string title, List<string> providerArgs)
     {
-        if (!Directory.Exists(folder)) return $"The folder {folder} doesn't exist. Fix it in Settings → Projects.";
+        if (!Directory.Exists(folder)) return $"The folder {folder} doesn't exist. Fix it in Settings → Repositories.";
         var words = SplitCommand(string.IsNullOrWhiteSpace(runner) ? provider : runner.Trim());
         if (words.Count == 0) words = [provider];
         var args = words.Skip(1).Concat(providerArgs).ToList();
@@ -164,8 +164,8 @@ public static partial class ClaudeLauncher
         if (Resolve(words[0]) is not var (program, before))
         {
             if (string.IsNullOrWhiteSpace(runner))
-                return $"{Providers.First(p => p.Id == provider).Label} isn't installed ({provider} wasn't found). Install it, or set a runner in Settings → Projects.";
-            if (words[0].IndexOfAny(['\\', '/']) >= 0) return $"Couldn't find the runner \"{words[0]}\". Check Settings → Projects → Runner.";
+                return $"{Providers.First(p => p.Id == provider).Label} isn't installed ({provider} wasn't found). Install it, or set a runner in Settings → Repositories.";
+            if (words[0].IndexOfAny(['\\', '/']) >= 0) return $"Couldn't find the runner \"{words[0]}\". Check Settings → Repositories → Runner.";
             return ThroughPowerShell(words[0], args, folder, title, id);
         }
         args.InsertRange(0, before);

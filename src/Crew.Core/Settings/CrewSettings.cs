@@ -238,10 +238,10 @@ public class CrewSettings
     public bool InboxMineOnly { get; set; }
     /// <summary>The Inbox's tab: "all", "mine" or "focused". Empty: from InboxMineOnly (saved before Focused existed).</summary>
     public string InboxView { get; set; } = "";
-    /// <summary>Inbox rules, like an email client's (Settings → Rules): what they match goes to the Inbox's Focused tab.</summary>
+    /// <summary>Inbox rules, like an email client's (Settings → Notifications): what they match goes to the Inbox's Focused tab.</summary>
     public List<InboxRule> InboxRules { get; set; } = [];
 
-    /// <summary>Saved commands per project, run from the home page's Run button (Settings → Projects → Commands).</summary>
+    /// <summary>Saved commands per project, run from the home page's Run button (Settings → Repositories → Commands).</summary>
     public List<ProjectCommand> ProjectCommands { get; set; } = [];
 
     /// <summary>

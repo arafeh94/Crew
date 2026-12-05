@@ -9,6 +9,7 @@ namespace Crew.App.Views;
 
 /// <summary>
 /// A dropdown whose choices show as a grid of icon tiles. The button shows the chosen choice's icon and label.
+/// <see cref="Multiple"/>: tiles toggle and the button lists them. <see cref="Add"/>: a + tile last that runs an action.
 /// </summary>
 public sealed class GridPicker : IPicker
 {
@@ -22,6 +23,9 @@ public sealed class GridPicker : IPicker
     private readonly GridView _grid = new() { SelectionMode = ListViewSelectionMode.Single };
     private readonly int _columns;
     private IReadOnlyList<(string Tag, string Label, string Glyph)> _choices = [];
+    private readonly List<string> _picked = [];
+    private bool _filling;
+    private const string AddTag = "\u0001add";
 
     public GridPicker(int columns = 3)
     {
@@ -40,7 +44,19 @@ public sealed class GridPicker : IPicker
         _flyout.Opened += (_, _) => (_grid.SelectedItem as GridViewItem ?? _grid.Items.FirstOrDefault() as GridViewItem)?.Focus(FocusState.Programmatic);
         _grid.KeyDown += (_, e) =>
         {
-            if (e.Key is VirtualKey.Enter or VirtualKey.Space && (_grid.SelectedItem as GridViewItem)?.Tag is string tag) { Pick(tag); e.Handled = true; }
+            if (e.Key is not (VirtualKey.Enter or VirtualKey.Space) || (e.OriginalSource as GridViewItem ?? _grid.SelectedItem as GridViewItem)?.Tag is not string tag) return;
+            if (tag == AddTag) { RunAdd(); e.Handled = true; }
+            else if (!Multiple) { Pick(tag); e.Handled = true; }
+        };
+        _grid.SelectionChanged += (_, _) =>
+        {
+            if (_filling || !Multiple) return;
+            foreach (var item in _grid.SelectedItems.OfType<GridViewItem>().Where(i => i.Tag as string == AddTag).ToList()) _grid.SelectedItems.Remove(item);
+            var on = _grid.SelectedItems.OfType<GridViewItem>().Select(i => i.Tag as string).OfType<string>().ToHashSet();
+            _picked.Clear();
+            _picked.AddRange(_choices.Select(c => c.Tag).Where(on.Contains));
+            ShowMany();
+            PickedChanged?.Invoke(_picked);
         };
     }
 
@@ -88,6 +104,46 @@ public sealed class GridPicker : IPicker
     /// <summary>The chosen tag.</summary>
     public string Selected { get; private set; } = "";
 
+    /// <summary>Tiles toggle (the tiles stay open); the button lists the chosen ones. Fill with <see cref="SetMany"/>.</summary>
+    public bool Multiple { get; init; }
+
+    /// <summary>The chosen tags in <see cref="Multiple"/> mode, in the choices' order.</summary>
+    public IReadOnlyList<string> Picked => _picked;
+
+    /// <summary>A tile was toggled in <see cref="Multiple"/> mode: the chosen tags now.</summary>
+    public event Action<IReadOnlyList<string>>? PickedChanged;
+
+    /// <summary>A + tile after the choices (e.g. "New filter"): closes the tiles and runs the action; never chosen.</summary>
+    public (string Label, Action Run)? Add { get; set; }
+
+    /// <summary><see cref="Multiple"/> mode: fills the choices and chooses <paramref name="picked"/> (those that are there).</summary>
+    public void SetMany(IReadOnlyList<(string Tag, string Label, string Glyph)> choices, IEnumerable<string> picked)
+    {
+        _choices = choices;
+        var on = picked.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        _picked.Clear();
+        _picked.AddRange(choices.Select(c => c.Tag).Where(on.Contains));
+        ShowMany();
+    }
+
+    /// <summary>The button in <see cref="Multiple"/> mode: the first choice's icon and every chosen label.</summary>
+    private void ShowMany()
+    {
+        var chosen = _picked.Select(t => _choices.First(c => c.Tag == t)).ToList();
+        _label.Text = chosen.Count == 0 ? Placeholder ?? "" : string.Join(", ", chosen.Select(c => c.Label));
+        _label.Foreground = Brush(chosen.Count == 0 ? "TextFillColorSecondaryBrush" : "TextFillColorPrimaryBrush");
+        _iconHost.Children.Clear();
+        _iconHost.Children.Add(_icon);
+        _icon.Glyph = chosen.FirstOrDefault().Glyph ?? "";
+        _iconHost.Visibility = chosen.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void RunAdd()
+    {
+        _flyout.Hide();
+        Add?.Run();
+    }
+
     /// <summary>Raised when the user picks a tile (not when <see cref="Set"/> is called).</summary>
     public event Action<string>? Changed;
 
@@ -132,15 +188,19 @@ public sealed class GridPicker : IPicker
             title.Margin = new Thickness(6, 2, 6, 4);
             _flyout.Content = new StackPanel { Children = { title, _grid } };
         }
+        _filling = true;
+        _grid.SelectionMode = Multiple ? ListViewSelectionMode.Multiple : ListViewSelectionMode.Single;
         _grid.Items.Clear();
+        List<(string Tag, string Label, string Glyph)> tiles = [.. _choices];
+        if (Add is { } add) tiles.Add((AddTag, add.Label, "\uE710"));
         // Each tile takes its size plus a 2px margin all round; fix the grid's size so rows wrap at _columns
         // and nothing is left below the last row.
-        var cols = Math.Min(_columns, Math.Max(1, _choices.Count));
-        var rows = (_choices.Count + cols - 1) / cols;
+        var cols = Math.Min(_columns, Math.Max(1, tiles.Count));
+        var rows = (tiles.Count + cols - 1) / cols;
         _grid.Padding = new Thickness(0);
         _grid.Width = cols * (TileWidth + 4) + 1;
         _grid.Height = Math.Max(1, rows) * (TileHeight + 4);
-        foreach (var c in _choices)
+        foreach (var c in tiles)
         {
             var tile = new StackPanel
             {
@@ -174,10 +234,12 @@ public sealed class GridPicker : IPicker
                 VerticalContentAlignment = VerticalAlignment.Stretch, // the tile centres itself; a pin sits in the corner
                 Content = PinnedOf?.Invoke(c.Tag) is { } pinned ? WithPin(tile, c.Tag, pinned) : tile,
             };
-            item.Tapped += (_, _) => Pick(c.Tag);
+            if (c.Tag == AddTag) item.Tapped += (_, _) => RunAdd();
+            else if (!Multiple) item.Tapped += (_, _) => Pick(c.Tag); // several: the grid toggles the tile itself
             _grid.Items.Add(item);
-            if (c.Tag == Selected) _grid.SelectedItem = item;
+            if (Multiple ? _picked.Contains(c.Tag) : c.Tag == Selected) _grid.SelectedItems.Add(item);
         }
+        _filling = false;
     }
 
     /// <summary>The tile with its pin over the top-right corner: filled in the accent when pinned, an outline when not.</summary>

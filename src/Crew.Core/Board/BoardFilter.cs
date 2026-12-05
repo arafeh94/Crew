@@ -18,7 +18,7 @@ public static class BoardFilter
     /// <summary>The filter value for every status (no status condition).</summary>
     public const string All = "all:";
 
-    /// <summary>Prefix of a custom filter's value: "custom:" + its name (Settings → Jira → Custom status filters).</summary>
+    /// <summary>Prefix of a custom filter's value: "custom:" + its name (Settings → Jira → Status filters).</summary>
     public const string CustomTag = "custom:";
 
     /// <summary>
