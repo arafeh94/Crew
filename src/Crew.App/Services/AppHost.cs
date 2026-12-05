@@ -27,6 +27,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     public static AppHost Instance { get; } = new();
 
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(30) };
+    private readonly HttpClient _jeffHttp = new() { Timeout = Timeout.InfiniteTimeSpan }; // each Jeff call sets its own limit
     private IRelay _relay = new MissingKeyRelay();
 
     private AppHost()
@@ -43,6 +44,9 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
 
     /// <summary>The decision provider on the broadcast: decision rules and their log.</summary>
     public DecisionHub Decisions { get; }
+
+    /// <summary>Jeff, Crew's decision model, called directly (set up when its API key is saved in Settings).</summary>
+    public JeffClient Jeff { get; private set; } = new(new HttpClient(), null);
 
     /// <summary>Auto assign: the decision provider picks who should take an issue (every assignee picker's Auto).</summary>
     public AutoAssigner AutoAssigner { get; }
@@ -1042,6 +1046,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         if (Settings.MyAccountId is not null && Settings.MyDisplayName is null) _ = LearnMyNameAsync(); // needs the Jira client above
         Poller = new Poller(Jira, State, () => Settings, TimeProvider.System);
 
+        Jeff = new JeffClient(_jeffHttp, Secrets.Get(SecretNames.Jeff));
         var old = _relay;
         var key = Secrets.Get(SecretNames.Relay);
         _relay = key is null ? new MissingKeyRelay() : new RelayClient(RelayClient.DefaultEndpoint, key);

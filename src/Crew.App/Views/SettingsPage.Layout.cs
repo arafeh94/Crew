@@ -331,6 +331,25 @@ public sealed partial class SettingsPage
     /// <summary>Opens a tab by an old section name or a tab key, scrolled to the part asked for.</summary>
     private FrameworkElement? _decisionRow;
 
+    /// <summary>
+    /// Settings → Models → Decision model: Jeff, always; the row asks only for its API key (Test lists its models,
+    /// Guide opens how to get a key). Without a key Jeff isn't set up and nothing is decided.
+    /// </summary>
+    private UIElement JeffRow()
+    {
+        var test = CrewButton("\uE73E", "Test");
+        test.Click += async (_, _) => await LoadJeffAsync();
+        var guide = CrewButton("\uE897", "Guide");
+        guide.Click += (_, _) => App.OpenDecisionGuide();
+        var stored = _host.Secrets.Get(SecretNames.Jeff) is { Length: > 0 };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_jeffKey, "Jeff API key");
+        Track(() => _jeffKey.Password, v => _jeffKey.Password = v);
+        return _decisionRow = SRow("Decision model: Jeff",
+            stored ? "Hears everything Crew does; acts where a decision rule says · key stored, leave empty to keep"
+                   : "Paste your Jeff API key (from jeffhub.ai) to turn decisions on",
+            _jeffKey, test, guide).Root;
+    }
+
     private void Jump(string label)
     {
         var (key, target) = label.ToLowerInvariant() switch
@@ -639,7 +658,7 @@ public sealed partial class SettingsPage
         TrackDecisionSetup();
         return Page(Label("Models for one job"), Group(
             SRow("Image model", "Used by the image viewer's AI button", _imageModel.Root).Root,
-            _decisionRow = SRow("Decision model", "Hears everything Crew does; acts where a decision rule says", _decisionModel.Root).Root),
+            JeffRow()),
             DecisionSetupPanel());
     }
 

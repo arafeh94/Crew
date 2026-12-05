@@ -1,3 +1,4 @@
+using Crew.App.Views;
 using Crew.Core.Ai;
 using Crew.Core.Jira;
 using Crew.Core.Settings;
@@ -6,8 +7,9 @@ namespace Crew.App.Services;
 
 /// <summary>
 /// Auto assign, shared by every assignee picker: reads the devs' latest issues and the open issues from Jira, asks
-/// the decision provider (Jeff's <see cref="AutoAssign.Function"/>) who fits the issue best, and returns that person.
-/// Nothing is assigned here: the picker shows the pick for the lead to confirm.
+/// Jeff (<see cref="AutoAssign.Function"/>) who fits the issue best, and returns its first choice with how well they
+/// fit. Nothing is assigned here: the picker marks the pick for the lead to confirm, and its toast's More opens the
+/// run (what Jeff was given, each person's score).
 /// </summary>
 public sealed class AutoAssigner(AppHost host)
 {
@@ -15,30 +17,31 @@ public sealed class AutoAssigner(AppHost host)
     private (DateTimeOffset At, string Team, Dictionary<TeamMember, IReadOnlyList<JiraIssue>> Recent, IReadOnlyList<JiraIssue> Open)? _cache;
 
     /// <summary>
-    /// A picker's <see cref="Views.PeoplePicker.Auto"/>: <paramref name="issue"/> reads the issue as it is at the click
-    /// (a title typed so far, the sub-task chosen); the pick comes back with how sure Jeff is ("92%").
+    /// A picker's <see cref="PeoplePicker.Auto"/>: <paramref name="issue"/> reads the issue as it is at the click (a
+    /// title typed so far, the sub-task chosen). With Jeff not set up yet it opens Settings at its row.
     /// </summary>
-    public Func<CancellationToken, Task<(string? AccountId, string? Note, string? Problem)>> For(Func<AutoAssign.Issue?> issue) =>
+    public Func<CancellationToken, Task<PeoplePicker.AutoAnswer>> For(Func<AutoAssign.Issue?> issue) =>
         async ct =>
         {
-            if (host.Settings.DecisionProviderInUse() is not { Length: > 0 })
+            if (!host.Jeff.Configured)
             {
-                // No decision model yet: to Settings, at the Decision model row, to choose one.
+                // No Jeff key yet: to Settings, at the Decision model row, to add one.
                 App.ShowSettings("Decision");
-                return (null, null, null);
+                return new(null, null, null, null);
             }
-            if (issue() is not { } i) return (null, null, "Nothing to assign yet.");
-            var (pick, problem) = await PickAsync(i, ct);
-            return pick is null ? (null, null, problem) : (pick.Member.AccountId, $"{Math.Round(pick.Confidence * 100):0}%", null);
+            if (issue() is not { } i) return new(null, null, "Nothing to assign yet.", null);
+            var (run, problem) = await RunAsync(i, ct);
+            Action? more = run is null ? null : () => App.OpenAutoAssign(run);
+            return run?.Pick is { } pick
+                ? new(pick.Member.AccountId, pick.Fit, null, more)
+                : new(null, null, problem ?? "Jeff didn't name anyone.", more);
         };
 
-    /// <summary>The person Jeff picks, or the reason there's none (not set up, unsure, Relay or Jira failed).</summary>
-    public async Task<(AutoAssign.Pick? Pick, string? Problem)> PickAsync(AutoAssign.Issue issue, CancellationToken ct)
+    /// <summary>Asks Jeff; the run (what it was given and answered) or the reason there's none.</summary>
+    public async Task<(AutoAssign.Run? Run, string? Problem)> RunAsync(AutoAssign.Issue issue, CancellationToken ct)
     {
         if (issue.Title.Trim().Length == 0) return (null, "Add a title first.");
         var settings = host.Settings;
-        if (settings.DecisionProviderInUse() is not { Length: > 0 } provider)
-            return (null, "Choose a decision model first (Settings → Agentic → Models).");
         var devs = AutoAssign.Devs(settings.Team);
         if (devs.Count == 0) return (null, "Load the team first (Settings → Jira → Team).");
 
@@ -48,20 +51,16 @@ public sealed class AutoAssigner(AppHost host)
             var candidates = AutoAssign.Candidates(recent, DateTimeOffset.UtcNow, issue.Key);
             if (candidates.Count == 0) return (null, "No dev has any issue yet to judge by.");
             var keys = AutoAssign.Keys(candidates);
-            var prompt = AutoAssign.Prompt(issue, AutoAssign.Project(settings), open, candidates, keys);
-            // No mode: a decision provider runs no tools (Relay refuses readonly for one).
-            var r = await host.Relay.AskAsync(new AskRequest(prompt, null, provider, AutoAssign.Function, null, null), ct);
-            if (r.Error is { Length: > 0 } error) return (null, "Jeff couldn't pick: " + error);
-            if (AutoAssign.Read(r.Answer, keys, settings.DecisionMinConfidence) is { } pick)
-            {
-                Log.Write($"auto assign: {issue.Key ?? "new issue"} -> {pick.Member.DisplayName} ({pick.Confidence:0.00}) of {candidates.Count}");
-                return (pick, null);
-            }
-            Log.Write($"auto assign: {issue.Key ?? "new issue"} unsure: {r.Answer}");
-            return (null, "Jeff isn't sure who fits best.");
+            var project = AutoAssign.Project(settings);
+            var prompt = AutoAssign.Prompt(issue, project, open, candidates, keys);
+            var answer = await host.Jeff.DecideAsync(AutoAssign.Function, prompt, ct);
+            var run = new AutoAssign.Run(issue, project, AutoAssign.OpenLines(issue, open), candidates, keys, answer,
+                AutoAssign.Read(answer, keys), "jeff", DateTimeOffset.Now);
+            Log.Write($"auto assign: {issue.Key ?? "new issue"} -> {run.Pick?.Member.DisplayName ?? "nobody"} ({run.Pick?.Confidence:0.00}) of {candidates.Count}");
+            return (run, null);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception ex) { return (null, "Couldn't pick: " + ex.Message); }
+        catch (Exception ex) { return (null, "Jeff couldn't pick: " + ex.Message); }
     }
 
     /// <summary>Each dev's latest issues (one search each, side by side) and the open issues; kept 5 minutes.</summary>

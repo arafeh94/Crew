@@ -45,14 +45,34 @@ public static partial class DecisionEngine
             && (r.Events.Count == 0 || r.Events.Contains(s.Kind))
             && (InboxRule.Of(r.Words) is not { } words || InboxRules.Matches(words, s.Title, s.Body)));
 
-    /// <summary>A decision model's answer: the value it chose, how sure it is (0 to 1), and whether it held back.</summary>
-    public record Answer(string Value, double? Confidence, bool Abstained);
+    /// <summary>
+    /// A decision model's answer: the value it chose, how sure it is (0 to 1), whether it held back, and every
+    /// option's probability when the provider gives them (Jeff's "scores:" line), highest first.
+    /// </summary>
+    public record Answer(string Value, double? Confidence, bool Abstained, IReadOnlyList<KeyValuePair<string, double>>? Scores = null);
 
-    /// <summary>Relay's Jeff answer, "flag_perfect (confidence 0.92)", maybe ending "[abstained: low confidence]"; null when blank.</summary>
+    /// <summary>
+    /// Relay's Jeff answer, "flag_perfect (confidence 0.92)", maybe ending "[abstained: low confidence]", maybe with a
+    /// second line "scores: {"flag_perfect": 0.92, ...}"; null when blank.
+    /// </summary>
     public static Answer? ParseAnswer(string? text)
     {
-        var t = (text ?? "").Trim();
-        if (t.Length == 0) return null;
+        var lines = (text ?? "").Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        if (lines.Length == 0) return null;
+        var t = lines[0];
+        IReadOnlyList<KeyValuePair<string, double>>? scores = null;
+        if (lines.FirstOrDefault(l => l.StartsWith("scores:", StringComparison.OrdinalIgnoreCase)) is { } line)
+        {
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(line["scores:".Length..]);
+                scores = doc.RootElement.EnumerateObject()
+                    .Where(o => o.Value.ValueKind == System.Text.Json.JsonValueKind.Number)
+                    .Select(o => new KeyValuePair<string, double>(o.Name, o.Value.GetDouble()))
+                    .OrderByDescending(kv => kv.Value).ToList();
+            }
+            catch (System.Text.Json.JsonException) { }
+        }
         var abstained = t.Contains("[abstained", StringComparison.OrdinalIgnoreCase);
         if (abstained) t = t[..t.IndexOf("[abstained", StringComparison.OrdinalIgnoreCase)].Trim();
         double? confidence = null;
@@ -61,7 +81,7 @@ public static partial class DecisionEngine
             confidence = double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
             t = t[..m.Index].Trim();
         }
-        return t.Length == 0 ? null : new Answer(t.Trim('"'), confidence, abstained);
+        return t.Length == 0 ? null : new Answer(t.Trim('"'), confidence, abstained, scores);
     }
 
     /// <summary>

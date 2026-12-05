@@ -82,12 +82,18 @@ public sealed class PeoplePicker : IPicker
     public string? Placeholder { get; init; }
 
     /// <summary>
-    /// Assignee pickers only: the first row becomes "Auto" (lightning). A click asks this who fits best; their row is
-    /// then marked with how sure the answer is and selected, for the lead to confirm with a click or Enter. It
-    /// returns the account id and a short note ("92%"), a problem to show instead, or neither when it sent the lead
-    /// elsewhere (Settings, with no decision model chosen), which closes the list.
+    /// What <see cref="Auto"/> answers: the person (account id) with a short note ("Good fit"), or a problem to show
+    /// instead, or neither when it sent the lead elsewhere (Settings, to set up Jeff), which closes the list. More,
+    /// when given, is the toast's More button (what Jeff was given and how it scored everyone).
     /// </summary>
-    public Func<CancellationToken, Task<(string? AccountId, string? Note, string? Problem)>>? Auto { get; set; }
+    public sealed record AutoAnswer(string? AccountId, string? Note, string? Problem, Action? More);
+
+    /// <summary>
+    /// Assignee pickers only: the first row becomes "Auto" (lightning). A click asks this who fits best; their row is
+    /// then marked (lightning and the note) and selected, for the lead to confirm with a click or Enter, and a toast
+    /// names the pick with a More button.
+    /// </summary>
+    public Func<CancellationToken, Task<AutoAnswer>>? Auto { get; set; }
 
     public void Open() => _flyout.ShowAt(_button);
 
@@ -130,21 +136,23 @@ public sealed class PeoplePicker : IPicker
         if (_autoText is { } t) t.Text = "Picking…";
         try
         {
-            var (id, note, problem) = await ask(CancellationToken.None);
+            var (id, note, problem, more) = await ask(CancellationToken.None);
+            CrewToast.Button[] moreButton = more is null ? [] : [new("More", more)];
             if (id is null)
             {
-                if (problem is null) { _flyout.Hide(); return; } // Auto went elsewhere (Settings, to choose a decision model)
-                Toast(_button, problem, error: !problem.StartsWith("Jeff isn't sure"));
+                if (problem is null) { _flyout.Hide(); return; } // Auto went elsewhere (Settings, to set up Jeff)
+                CrewToast.Show(_button, problem, error: more is null, moreButton);
                 return;
             }
             var name = _team.FirstOrDefault(m => m.AccountId == id)?.DisplayName ?? _fixed.FirstOrDefault(f => f.Tag == id).Label ?? id;
             if (!_flyout.IsOpen)
             {
                 // Closed while Jeff was thinking: offer the pick instead.
-                Toast(_button, $"Jeff picks {name} ({note}).", action: ("Pick", () => Pick(id)));
+                CrewToast.Show(_button, $"Jeff picks {name} · {note}", false, [new("Pick", () => Pick(id)), .. moreButton]);
                 return;
             }
             Mark(id, note);
+            CrewToast.Show(_button, $"Jeff picks {name} · {note}", false, moreButton);
         }
         finally
         {
@@ -165,19 +173,18 @@ public sealed class PeoplePicker : IPicker
         _marked = item;
         _markedWas = item.Content as UIElement;
         var name = item.Content as TextBlock;
-        // The name, then at the row's end Jeff's confidence and the lightning (as the Auto row has it).
-        var end = new StackPanel
+        // The name, then the lightning and Jeff's note ("Good fit"), as the Auto row reads.
+        item.Content = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 6,
+            Spacing = 8,
             Children =
             {
+                new TextBlock { Text = name?.Text ?? "", VerticalAlignment = VerticalAlignment.Center },
+                new FontIcon { Glyph = "\uE945", FontSize = 12, Foreground = Crew.App.Services.Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center },
                 new TextBlock { Text = note ?? "", FontSize = 12, Foreground = Crew.App.Services.Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center },
-                new FontIcon { Glyph = "\uE945", FontSize = 13, Foreground = Crew.App.Services.Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center },
             },
         };
-        item.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-        item.Content = AtEnds(new TextBlock { Text = name?.Text ?? "", VerticalAlignment = VerticalAlignment.Center }, end);
         _list.SelectedItem = item;
         _list.ScrollIntoView(item);
         item.Focus(FocusState.Keyboard);
@@ -185,11 +192,7 @@ public sealed class PeoplePicker : IPicker
 
     private void Unmark()
     {
-        if (_marked is { } m && _markedWas is { } was)
-        {
-            m.Content = was;
-            m.ClearValue(Control.HorizontalContentAlignmentProperty);
-        }
+        if (_marked is { } m && _markedWas is { } was) m.Content = was;
         _marked = null;
         _markedWas = null;
     }
@@ -292,7 +295,6 @@ public sealed class PeoplePicker : IPicker
                 4 => AutoRow(),
                 _ => new TextBlock { Text = e.Text },
             };
-            if (e.Kind == 4) item.HorizontalContentAlignment = HorizontalAlignment.Stretch; // the lightning at the row's end
             if (e.Tag is null) item.IsEnabled = false;
             else item.Tapped += (_, _) => Choose(e.Tag);
             _rows[KeyOf(e)] = item;
@@ -303,23 +305,20 @@ public sealed class PeoplePicker : IPicker
         Crew.App.Services.Log.Write($"timing: people picker built {entries.Count} rows in {started.ElapsedMilliseconds} ms");
     }
 
-    /// <summary>The Auto row: "Auto" ("Picking…" while it asks), and the lightning in the accent at the row's end.</summary>
-    private Grid AutoRow()
+    /// <summary>The Auto row: a lightning in the accent, then "Auto" ("Picking…" while it asks).</summary>
+    private StackPanel AutoRow()
     {
         var p = Crew.App.Services.Theme.Current;
         _autoText = new TextBlock { Text = _asking ? "Picking…" : "Auto", VerticalAlignment = VerticalAlignment.Center };
-        return AtEnds(_autoText, new FontIcon { Glyph = "\uE945", FontSize = 13, Foreground = Crew.App.Services.Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center });
-    }
-
-    /// <summary>A row's content with <paramref name="start"/> on the left and <paramref name="end"/> at the right edge.</summary>
-    private static Grid AtEnds(UIElement start, UIElement end)
-    {
-        var grid = new Grid { ColumnSpacing = 8 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.Children.Add(start);
-        Grid.SetColumn((FrameworkElement)end, 1);
-        grid.Children.Add(end);
-        return grid;
+        return new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Children =
+            {
+                new FontIcon { Glyph = "\uE945", FontSize = 13, Foreground = Crew.App.Services.Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center },
+                _autoText,
+            },
+        };
     }
 }

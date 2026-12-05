@@ -8,8 +8,8 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// The Install Guide tab, opened from Settings → Models when no decision model is installed: what a decision model
-/// is, and the steps to install Jeff through Relay. Plain words; the commands to run have a Copy button.
+/// The Guide tab, opened from Settings → Models (Decision model: Jeff): what a decision model is, and how to get
+/// and add a Jeff API key. Plain words.
 /// </summary>
 internal static class DecisionGuidePage
 {
@@ -22,13 +22,12 @@ internal static class DecisionGuidePage
             "and says how sure it is. It doesn't write text or do agent work: your main model does that. " +
             "Crew asks it whenever it has to decide something, which is faster and cheaper than asking a chat model."));
 
-        page.Children.Add(SectionLabel("Install Jeff"));
+        page.Children.Add(SectionLabel("Set up Jeff"));
         page.Children.Add(Group(
-            Step(1, "Install uv, the small tool that runs Jeff on this PC.", "winget install astral-sh.uv"),
-            Step(2, "Get your Jeff key at jeffhub.ai, then save it for your Windows account (put your key between the quotes).", "setx JEFF_API_KEY \"your key\""),
-            Step(3, "Turn Jeff on in Relay.", "relay install"),
-            Step(4, "Restart Crew, then open Settings → Agentic → Models and pick one of Jeff's choices under Decision model.", null)));
-        page.Children.Add(Help("Run the commands in a terminal, one after the other."));
+            Step(1, "Get your Jeff API key at jeffhub.ai.", null),
+            Step(2, "Open Settings → Agentic → Models and paste it under Decision model: Jeff.", null),
+            Step(3, "Press Test: Crew asks Jeff for its decision models. Then Save.", null)));
+        page.Children.Add(Help("Crew calls Jeff directly with your key; nothing else to install. Without a key, Jeff is off and nothing is decided."));
 
         return new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     }

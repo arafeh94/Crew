@@ -117,10 +117,10 @@ public sealed partial class SettingsPage
     /// <summary>Shows the setup when a decision provider is chosen, and gives the rules its models.</summary>
     private void ShowDecisionSetup()
     {
-        var on = _decisionProvider.Length > 0 && _decisionProvider != DecisionGuideTag;
+        var on = _decisionProvider.Length > 0;
         _decisionWrap.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         if (!on) return;
-        _rulesHelp.Text = $"Everything Crew does or notices goes to {_decisionProvider}. A rule says which of it to act on, which model decides, " +
+        _rulesHelp.Text = "Everything Crew does or notices goes to Jeff. A rule says which of it to act on, which model decides, " +
             "and what each answer does. Its pick comes first: it replaces what your notification rules would do.";
         foreach (var (id, card) in _cards)
             if (_decisionRules.FirstOrDefault(r => r.Id == id) is { } rule) FillModels(card, rule);
@@ -138,13 +138,13 @@ public sealed partial class SettingsPage
         if (_decisionText.Length == 0 || _decisionProvider.Length == 0) return null;
         try
         {
-            var f = await _host.Decisions.FunctionAsync(_decisionProvider, model, CancellationToken.None);
+            var f = await _host.Decisions.FunctionAsync(model, CancellationToken.None, EnteredJeff());
             var (context, error) = await _host.WriteDecisionContextAsync(_decisionText, f, CancellationToken.None);
             if (context is null) return error;
             _decisionContexts[model] = context;
             return null;
         }
-        catch (Exception ex) { return ex is HttpRequestException ? RelayClient.NotRunning : ex.Message; }
+        catch (Exception ex) { return ex.Message; }
     }
 
     /// <summary>A rule's new model gets its context from the words already written (failures go to the log).</summary>
@@ -244,8 +244,7 @@ public sealed partial class SettingsPage
     /// <summary>The decision provider's models, in words; the rule's own stays listed when Relay no longer has it.</summary>
     private void FillModels(RuleCard card, DecisionRule rule)
     {
-        var models = _decisionChoices.Where(c => string.Equals(c.Provider, _decisionProvider, StringComparison.OrdinalIgnoreCase) && c.Model is not null)
-            .Select(c => new SearchPicker.Choice(c.Model!, DecisionEngine.ModelLabel(c.Provider, c.Model))).ToList();
+        var models = _jeffFunctions.Select(f => new SearchPicker.Choice(f, DecisionEngine.ModelLabel("jeff", f))).ToList();
         if (rule.Model.Length > 0 && models.All(m => m.Tag != rule.Model))
             models.Insert(0, new SearchPicker.Choice(rule.Model, DecisionEngine.ModelLabel(_decisionProvider, rule.Model)));
         card.Model.Set(models, rule.Model);
@@ -263,12 +262,12 @@ public sealed partial class SettingsPage
         if (rule.Model.Length == 0 || _decisionProvider.Length == 0) return;
         card.Answers.Children.Add(SkeletonLines(1));
         DecisionFunction f;
-        try { f = await _host.Decisions.FunctionAsync(_decisionProvider, rule.Model, CancellationToken.None); }
+        try { f = await _host.Decisions.FunctionAsync(rule.Model, CancellationToken.None, EnteredJeff()); }
         catch (Exception ex)
         {
             if (turn != card.Turn) return;
             card.Answers.Children.Clear();
-            card.Answers.Children.Add(Help("Couldn't read what it answers: " + (ex is HttpRequestException ? RelayClient.NotRunning : ex.Message)));
+            card.Answers.Children.Add(Help("Couldn't read what it answers: " + (ex.Message)));
             return;
         }
         if (turn != card.Turn) return;

@@ -9,7 +9,8 @@ namespace Crew.Core.Ai;
 /// Auto assign: the decision provider (Jeff) picks who should take an issue. The candidates are the active devs (the
 /// team's Dev group), the 12 most recently active, each described by the last 10 issues assigned to them; Jeff gets
 /// the issue (title, type, description; no comments), the project in words and its open issues, and answers with one
-/// candidate's key and how sure it is.
+/// candidate's key, how sure it is, and every candidate's probability. Its first choice is always taken, labelled with
+/// how well it fits (<see cref="Fit"/>); the lead confirms.
 /// </summary>
 public static class AutoAssign
 {
@@ -32,7 +33,34 @@ public static class AutoAssign
     public sealed record Candidate(TeamMember Member, IReadOnlyList<JiraIssue> Recent);
 
     /// <summary>Jeff's pick and how sure it is (0 to 1).</summary>
-    public sealed record Pick(TeamMember Member, double Confidence);
+    public sealed record Pick(TeamMember Member, double Confidence)
+    {
+        /// <summary>How well the pick fits, in words (<see cref="AutoAssign.Fit"/>).</summary>
+        public string Fit => AutoAssign.Fit(Confidence);
+    }
+
+    /// <summary>One auto assign: what Jeff was given and what it answered, for the More tab.</summary>
+    public sealed record Run(Issue Issue, string Project, IReadOnlyList<string> OpenIssues, IReadOnlyList<Candidate> Candidates,
+        IReadOnlyDictionary<string, TeamMember> Keys, DecisionEngine.Answer? Answer, Pick? Pick, string Provider, DateTimeOffset At)
+    {
+        /// <summary>Every candidate with Jeff's probability for them, highest first (0 for one it gave none).</summary>
+        public IReadOnlyList<(Candidate Candidate, string Key, double Probability)> Ranking =>
+            Keys.Select(kv => (Candidates.First(c => c.Member == kv.Value), kv.Key,
+                    Answer?.Scores?.FirstOrDefault(s => s.Key.Equals(kv.Key, StringComparison.OrdinalIgnoreCase)).Value ?? 0))
+                .OrderByDescending(x => x.Item3).ToList();
+    }
+
+    /// <summary>
+    /// How well a pick fits, from Jeff's confidence: Strong fit (70% and up), Good fit (45%), Possible fit (25%),
+    /// Weak fit below that.
+    /// </summary>
+    public static string Fit(double confidence) => confidence switch
+    {
+        >= 0.70 => "Strong fit",
+        >= 0.45 => "Good fit",
+        >= 0.25 => "Possible fit",
+        _ => "Weak fit",
+    };
 
     /// <summary>
     /// The devs: everyone in a group whose name starts with "dev" (Dev, Devs, Developers, Development), or the whole
@@ -106,17 +134,16 @@ public static class AutoAssign
                 title = issue.Title.Trim(),
                 body = Short(issue.Description.Trim(), 3000),
             },
-            context = new
-            {
-                project = project.Trim(),
-                open_issues = openIssues
-                    .Where(i => issue.Key is null || !i.Key.Equals(issue.Key, StringComparison.OrdinalIgnoreCase))
-                    .Select(i => $"#{i.Key} [{i.Type ?? "Issue"}] {Short(i.Summary, 120)}").ToList(),
-            },
+            context = new { project = project.Trim(), open_issues = OpenLines(issue, openIssues) },
             labels,
         };
         return JsonSerializer.Serialize(prompt);
     }
+
+    /// <summary>The open issues as Jeff reads them ("#KEY [Type] title"), without the one being assigned.</summary>
+    public static IReadOnlyList<string> OpenLines(Issue issue, IReadOnlyList<JiraIssue> openIssues) => openIssues
+        .Where(i => issue.Key is null || !i.Key.Equals(issue.Key, StringComparison.OrdinalIgnoreCase))
+        .Select(i => $"#{i.Key} [{i.Type ?? "Issue"}] {Short(i.Summary, 120)}").ToList();
 
     /// <summary>The project in words for Jeff: the lead's own words (the Decision context), else the projects' keys.</summary>
     public static string Project(CrewSettings s) =>
@@ -125,13 +152,17 @@ public static class AutoAssign
         : "Jira project" + (s.ProjectKeys.Count == 1 ? " " : "s ") + string.Join(", ", s.ProjectKeys) + ".";
 
     /// <summary>
-    /// Reads Jeff's answer: the member it names, when it named a candidate and is at least <paramref name="min"/>
-    /// sure; null otherwise (unsure, abstained, or an answer that isn't one of the keys).
+    /// Jeff's first choice, however sure (even when it held back: the fit says how sure): the candidate it names, or
+    /// when it named something else ("other"), the candidate it scored highest. Null when there's neither.
     /// </summary>
-    public static Pick? Read(string? answer, IReadOnlyDictionary<string, TeamMember> keys, double min)
+    public static Pick? Read(DecisionEngine.Answer? a, IReadOnlyDictionary<string, TeamMember> keys)
     {
-        if (DecisionEngine.ParseAnswer(answer) is not { } a || !DecisionEngine.Sure(a, min)) return null;
-        return keys.TryGetValue(a.Value.Trim(), out var member) ? new Pick(member, a.Confidence ?? 1) : null;
+        if (a is null) return null;
+        if (keys.TryGetValue(a.Value.Trim(), out var member))
+            return new Pick(member, a.Confidence ?? a.Scores?.FirstOrDefault(s => s.Key.Equals(a.Value, StringComparison.OrdinalIgnoreCase)).Value ?? 1);
+        foreach (var (key, p) in a.Scores ?? [])
+            if (keys.TryGetValue(key, out var best)) return new Pick(best, p);
+        return null;
     }
 
     private static string Short(string s, int max) => s.Length <= max ? s : s[..max].TrimEnd() + "…";

@@ -11,4 +11,5 @@ public static class SecretNames
 {
     public const string Jira = "Crew/Jira";
     public const string Relay = "Crew/Relay";
+    public const string Jeff = "Crew/Jeff";
 }

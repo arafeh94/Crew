@@ -334,6 +334,13 @@ public partial class App : Application
         _main!.OpenDecisionGuideTab();
     }
 
+    /// <summary>The Auto assign tab: what Jeff was given for one pick and how it scored each person.</summary>
+    public static void OpenAutoAssign(Crew.Core.Ai.AutoAssign.Run run)
+    {
+        ShowMain();
+        _main!.OpenAutoAssignTab(run);
+    }
+
     /// <summary>Shows the main window with the Pull Requests tab.</summary>
     public static void OpenPullRequests()
     {

@@ -78,15 +78,39 @@ public class AutoAssignTests
     }
 
     [Fact]
-    public void Read_takes_a_sure_answer_naming_a_candidate()
+    public void Read_always_takes_the_first_choice_however_sure()
     {
-        var aya = new TeamMember("a", "Aya");
-        var keys = new Dictionary<string, TeamMember>(StringComparer.OrdinalIgnoreCase) { ["aya"] = aya };
-        Assert.Equal(new AutoAssign.Pick(aya, 0.92), AutoAssign.Read("aya (confidence 0.92)", keys, 0.6));
-        Assert.Null(AutoAssign.Read("aya (confidence 0.40)", keys, 0.6));
-        Assert.Null(AutoAssign.Read("aya (confidence 0.90) [abstained: low confidence]", keys, 0.6));
-        Assert.Null(AutoAssign.Read("bob (confidence 0.99)", keys, 0.6));
-        Assert.Null(AutoAssign.Read("", keys, 0.6));
+        TeamMember aya = new("a", "Aya"), said = new("s", "Said");
+        var keys = new Dictionary<string, TeamMember>(StringComparer.OrdinalIgnoreCase) { ["aya"] = aya, ["said"] = said };
+        Assert.Equal(new AutoAssign.Pick(aya, 0.92), AutoAssign.Read(new DecisionEngine.Answer("aya", 0.92, false), keys));
+        // Held back (low confidence) still names the person; the fit says how sure.
+        var unsure = AutoAssign.Read(new DecisionEngine.Answer("aya", 0.33, true), keys);
+        Assert.Equal(aya, unsure!.Member);
+        Assert.Equal("Possible fit", unsure.Fit);
+        // An answer that isn't a candidate: the highest-scored candidate.
+        var other = new DecisionEngine.Answer("other", 0.5, false, [new("other", 0.5), new("said", 0.3), new("aya", 0.2)]);
+        Assert.Equal(new AutoAssign.Pick(said, 0.3), AutoAssign.Read(other, keys));
+        Assert.Null(AutoAssign.Read(new DecisionEngine.Answer("bob", 0.9, false), keys));
+        Assert.Null(AutoAssign.Read(null, keys));
+    }
+
+    [Theory]
+    [InlineData(0.95, "Strong fit")]
+    [InlineData(0.70, "Strong fit")]
+    [InlineData(0.50, "Good fit")]
+    [InlineData(0.33, "Possible fit")]
+    [InlineData(0.10, "Weak fit")]
+    public void Fit_names_how_well_a_pick_fits(double confidence, string fit) => Assert.Equal(fit, AutoAssign.Fit(confidence));
+
+    [Fact]
+    public void Run_ranks_everyone_by_jeffs_probability()
+    {
+        TeamMember aya = new("a", "Aya"), said = new("s", "Said");
+        var cs = new[] { new AutoAssign.Candidate(aya, []), new AutoAssign.Candidate(said, []) };
+        var keys = AutoAssign.Keys(cs);
+        var answer = new DecisionEngine.Answer("said", 0.7, false, [new("said", 0.7), new("aya", 0.3)]);
+        var run = new AutoAssign.Run(new AutoAssign.Issue(null, "t", "", null), "p", [], cs, keys, answer, AutoAssign.Read(answer, keys), "jeff", DateTimeOffset.Now);
+        Assert.Equal([("Said", 0.7), ("Aya", 0.3)], run.Ranking.Select(r => (r.Candidate.Member.DisplayName, r.Probability)));
     }
 
     [Fact]

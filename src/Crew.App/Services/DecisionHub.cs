@@ -75,9 +75,8 @@ public sealed class DecisionHub
 
     private (DecisionRule Rule, string Provider)? Covering(CrewSignal s)
     {
-        var settings = _host.Settings;
-        if (settings.DecisionProviderInUse() is not { Length: > 0 } provider) return null;
-        return DecisionEngine.RuleFor(s, settings.DecisionRules) is { } rule ? (rule, provider) : null;
+        if (!_host.Jeff.Configured) return null; // Jeff isn't set up: no decisions, the Inbox rules as usual
+        return DecisionEngine.RuleFor(s, _host.Settings.DecisionRules) is { } rule ? (rule, "jeff") : null;
     }
 
     private void Logged(StateStore.Decision d)
@@ -94,29 +93,29 @@ public sealed class DecisionHub
         using var cts = new CancellationTokenSource(Limit);
         try
         {
-            var f = await FunctionAsync(provider, rule.Model, cts.Token);
+            var f = await FunctionAsync(rule.Model, cts.Token);
             var context = new Dictionary<string, string>(_host.Settings.DecisionContexts.GetValueOrDefault(rule.Model) ?? []);
             Fill(f, context);
             var prompt = DecisionSetup.Prompt(f, s.Text, context, DecisionSetup.Actions);
-            // No mode: a decision provider runs no tools, and Relay refuses readonly for one (no_readonly_mode).
-            var r = await _host.Relay.AskAsync(new AskRequest(prompt, null, provider, rule.Model, null, null), cts.Token);
-            if (r.Error is { Length: > 0 } error) return d with { Error = error };
-            if (DecisionEngine.ParseAnswer(r.Answer) is not { } answer) return d with { Error = "no answer" };
+            var answer = await _host.Jeff.DecideAsync(rule.Model, prompt, cts.Token);
+            if (answer.Value.Length == 0) return d with { Error = "no answer" };
             d = d with { Answer = answer.Value, Confidence = answer.Confidence };
             return DecisionEngine.Sure(answer, _host.Settings.DecisionMinConfidence) ? d with { Action = DecisionEngine.ActionFor(rule, answer.Value) } : d;
         }
         catch (OperationCanceledException) { return d with { Error = $"no answer within {Limit.TotalSeconds:0} seconds" }; }
-        catch (Exception ex) { return d with { Error = ex is HttpRequestException ? RelayClient.NotRunning : ex.Message }; }
+        catch (Exception ex) { return d with { Error = ex.Message }; }
     }
 
-    /// <summary>What a model needs (Relay's describe), read once per model.</summary>
-    public async Task<DecisionFunction> FunctionAsync(string provider, string model, CancellationToken ct)
+    /// <summary>What a Jeff function needs (its input, context fields, labels), read once per function.</summary>
+    /// <param name="jeff">Jeff with another key (Settings, before Save); the app's own by default.</param>
+    public async Task<DecisionFunction> FunctionAsync(string model, CancellationToken ct, JeffClient? jeff = null)
     {
-        if (_functions.TryGetValue(provider + "/" + model, out var known)) return known;
-        if (_host.Relay is not RelayClient relay) throw new InvalidOperationException("Relay isn't set up (Settings → Relay).");
-        var described = await relay.DescribeAsync(provider, model, ct);
-        var f = DecisionSetup.Parse(described) ?? throw new InvalidOperationException($"Relay doesn't describe {model} as a decision model.");
-        return _functions[provider + "/" + model] = f;
+        if (_functions.TryGetValue(model, out var known)) return known;
+        jeff ??= _host.Jeff;
+        if (!jeff.Configured) throw new InvalidOperationException(JeffClient.NotConfigured);
+        var described = await jeff.DescribeAsync(model, ct) ?? throw new InvalidOperationException($"Jeff has no function {model}.");
+        var f = DecisionSetup.Parse(described) ?? throw new InvalidOperationException($"Jeff doesn't describe {model}.");
+        return _functions[model] = f;
     }
 
     /// <summary>Fields Crew knows at the moment of deciding: today's date.</summary>

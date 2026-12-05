@@ -47,12 +47,10 @@ public sealed partial class SettingsPage
     private readonly SearchPicker _imageModel = new("\uEB9F", "Search models: pick one that can edit images") { Placeholder = "Not chosen" };
     private ModelRef? _imagePick;
     /// <summary>The model for decisions: the same models, one pick.</summary>
-    private readonly SearchPicker _decisionModel = new("\uE8FB", "Search decision models") { Placeholder = "Not chosen" };
+    private readonly PasswordBox _jeffKey = new() { Width = 260, PlaceholderText = "Jeff API key" };
+    private List<string> _jeffFunctions = []; // Jeff's functions (the rules' models), once it has listed them
     private string _decisionProvider = ""; // the decision provider (e.g. jeff); its models are picked per decision rule
     /// <summary>Decision functions (Relay's decision providers, e.g. Jeff): only the decision picker offers them.</summary>
-    private List<ModelChoice> _decisionChoices = [];
-    private bool _decisionsLoaded; // Relay has said which decision models there are
-    private const string DecisionGuideTag = "decision-guide";
     /// <summary>The Relay agent that builds widgets: "" = Relay's default route, else "provider/model".</summary>
     private readonly SearchPicker _widgetBuilder = new("\uE943", "Search agents: provider or model") { Placeholder = "Relay default" };
     private string _widgetBuilderPick = "";
@@ -139,10 +137,9 @@ public sealed partial class SettingsPage
             RenderChain();
         };
         _imageModel.Changed += tag => _imagePick = Ref(tag);
-        _decisionModel.Changed += tag =>
+        _jeffKey.PasswordChanged += (_, _) =>
         {
-            if (tag == DecisionGuideTag) { FillModelPickers(); App.OpenDecisionGuide(); return; } // a link, not a pick
-            _decisionProvider = tag;
+            _decisionProvider = EnteredJeffKey() is { Length: > 0 } ? "jeff" : "";
             ShowDecisionSetup();
         };
         _widgetBuilder.Changed += tag => _widgetBuilderPick = tag;
@@ -195,8 +192,12 @@ public sealed partial class SettingsPage
             : [new ModelRef(null, null)];
         RenderChain();
         _imagePick = _s.ImageModel;
-        _decisionProvider = _s.DecisionProviderInUse() ?? "";
+        // Jeff is the decision model; it is set up when it has a key.
+        var jeffStored = _host.Secrets.Get(SecretNames.Jeff) is { Length: > 0 };
+        if (jeffStored) _jeffKey.PlaceholderText = StoredSecret;
+        _decisionProvider = jeffStored ? "jeff" : "";
         LoadDecisionSetup();
+        if (jeffStored) _ = LoadJeffAsync(quiet: true);
         _widgetBuilderPick = _s.WidgetBuilder ?? "";
         FillModelPickers();
         _daily.IsOn = _s.DailyBrief;
@@ -311,6 +312,40 @@ public sealed partial class SettingsPage
         TableRow([new GridLength(52), new GridLength(40), new GridLength(1, GridUnitType.Star), GridLength.Auto, new GridLength(170)], cells);
 
     private string? EnteredToken() => string.IsNullOrEmpty(_token.Password) ? _host.Secrets.Get(SecretNames.Jira) : _token.Password;
+    /// <summary>The Jeff key typed here, else the stored one.</summary>
+    private string? EnteredJeffKey() => string.IsNullOrWhiteSpace(_jeffKey.Password) ? _host.Secrets.Get(SecretNames.Jeff) : _jeffKey.Password.Trim();
+
+    private static readonly HttpClient JeffHttp = new() { Timeout = Timeout.InfiniteTimeSpan };
+    private JeffClient? _enteredJeff;
+    private string? _enteredJeffFor;
+
+    /// <summary>Jeff with the key as entered (so a new key works before Save); the app's own when it's the stored one.</summary>
+    private JeffClient EnteredJeff()
+    {
+        var key = EnteredJeffKey();
+        if (key == _host.Secrets.Get(SecretNames.Jeff) && _host.Jeff.Configured) return _host.Jeff;
+        if (_enteredJeff is null || _enteredJeffFor != key) { _enteredJeff = new JeffClient(JeffHttp, key); _enteredJeffFor = key; }
+        return _enteredJeff;
+    }
+
+    /// <summary>Lists Jeff's functions (the rules' models); Test says how it went.</summary>
+    private async Task LoadJeffAsync(bool quiet = false)
+    {
+        var jeff = EnteredJeff();
+        if (!jeff.Configured) { if (!quiet) Toast(_jeffKey, "Paste your Jeff API key first.", error: true); return; }
+        try
+        {
+            _jeffFunctions = (await jeff.FunctionIdsAsync(CancellationToken.None)).ToList();
+            if (!quiet) Toast(_jeffKey, $"Jeff works: {_jeffFunctions.Count} decision models.");
+            ShowDecisionSetup();
+        }
+        catch (Exception ex)
+        {
+            Log.Write("jeff: listing functions: " + ex.Message);
+            if (!quiet) Toast(_jeffKey, ex.Message, error: true);
+        }
+    }
+
     private string? EnteredRelayKey() => string.IsNullOrEmpty(_relayKey.Password) ? _host.Secrets.Get(SecretNames.Relay) : _relayKey.Password;
     private static List<string> SplitList(string s) => s.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
@@ -367,21 +402,14 @@ public sealed partial class SettingsPage
         {
             // Off the UI thread: the first MCP connection does slow one-time setup.
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            var (list, decisions) = await Task.Run(async () =>
+            var list = await Task.Run(async () =>
             {
                 await using var relay = new RelayClient(RelayClient.DefaultEndpoint, key);
-                var models = await relay.ModelsAsync(CancellationToken.None);
-                IReadOnlyList<RelayProviderModels> functions;
-                try { functions = await relay.DecisionModelsAsync(CancellationToken.None); }
-                catch (Exception ex) { Log.Write("decision models: " + ex.Message); functions = []; } // the chat models still load
-                return (models, functions);
+                return await relay.ModelsAsync(CancellationToken.None);
             });
             Log.Write($"timing: relay models loaded in {sw.ElapsedMilliseconds} ms");
-            _decisionChoices = ModelCatalog.Build(decisions, _s.LocalProviders).Where(c => !c.IsAuto && c.Decision).ToList();
-            _decisionsLoaded = true;
             FillModels(ModelCatalog.Build(list, _s.LocalProviders), null);
             _aiResult.Text = "";
-            ShowDecisionSetup(); // the rules' model pickers list the provider's models once Relay has said them
         }
         catch (Exception ex) { _aiResult.Text = ex is HttpRequestException ? RelayClient.NotRunning : ex.Message; }
     }
@@ -409,15 +437,6 @@ public sealed partial class SettingsPage
         }
         var images = With(_imagePick);
         _imageModel.Set(images, _imagePick?.Id ?? "");
-        // Decisions: the decision providers only (Relay's kind=decision, e.g. jeff); each decision rule picks one of
-        // its models. Once Relay has answered without any, the one choice is the Install Guide; before it answers,
-        // the saved one shows.
-        var providers = _decisionChoices.Select(c => c.Provider!).Distinct(StringComparer.OrdinalIgnoreCase)
-            .Select(p => new SearchPicker.Choice(p, p)).ToList();
-        if (!_decisionsLoaded && _decisionProvider.Length > 0 && providers.All(c => c.Tag != _decisionProvider))
-            providers.Insert(0, new SearchPicker.Choice(_decisionProvider, _decisionProvider));
-        if (_decisionsLoaded && providers.Count == 0) providers.Add(new SearchPicker.Choice(DecisionGuideTag, "Install Guide"));
-        _decisionModel.Set(providers, _decisionProvider);
         var agents = new List<SearchPicker.Choice> { new("", "Relay default") };
         agents.AddRange(images);
         if (_widgetBuilderPick.Length > 0 && agents.All(c => c.Tag != _widgetBuilderPick))
@@ -621,7 +640,7 @@ public sealed partial class SettingsPage
         _s.AiModel = null;
         _s.AiFallbackToAuto = _fallback.IsOn;
         _s.ImageModel = _imagePick;
-        _s.DecisionProvider = _decisionProvider.Length > 0 ? _decisionProvider : null;
+        _s.DecisionProvider = _decisionProvider.Length > 0 ? "jeff" : null;
         _s.DecisionModel = null; // older settings: the provider is kept above
         SaveDecisionSetup();
         _s.WidgetBuilder = _widgetBuilderPick.Length > 0 ? _widgetBuilderPick : null;
@@ -683,6 +702,7 @@ public sealed partial class SettingsPage
             _host.SettingsStore.Save(_s);
             if (!string.IsNullOrEmpty(_token.Password)) _host.Secrets.Set(SecretNames.Jira, _token.Password);
             if (!string.IsNullOrEmpty(_relayKey.Password)) _host.Secrets.Set(SecretNames.Relay, _relayKey.Password);
+            if (!string.IsNullOrWhiteSpace(_jeffKey.Password)) _host.Secrets.Set(SecretNames.Jeff, _jeffKey.Password.Trim());
         }
         catch (Exception ex)
         {
