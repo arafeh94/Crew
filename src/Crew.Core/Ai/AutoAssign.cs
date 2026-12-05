@@ -63,14 +63,11 @@ public static class AutoAssign
     };
 
     /// <summary>
-    /// The devs: everyone in a group whose name starts with "dev" (Dev, Devs, Developers, Development), or the whole
-    /// team when there's no such group.
+    /// The devs: everyone in a group whose name starts with "dev" (Dev, Devs, Developers, Development). Only devs are
+    /// sent to Jeff: with no such group there's no one (Auto asks for one).
     /// </summary>
-    public static IReadOnlyList<TeamMember> Devs(IReadOnlyList<TeamMember> team)
-    {
-        var devs = team.Where(m => m.Group?.Trim().StartsWith("dev", StringComparison.OrdinalIgnoreCase) == true).ToList();
-        return devs.Count > 0 ? devs : team;
-    }
+    public static IReadOnlyList<TeamMember> Devs(IReadOnlyList<TeamMember> team) =>
+        team.Where(m => m.Group?.Trim().StartsWith("dev", StringComparison.OrdinalIgnoreCase) == true).ToList();
 
     /// <summary>
     /// The candidates: the devs with an issue changed in the last 30 days, most recently active first, at most 12.

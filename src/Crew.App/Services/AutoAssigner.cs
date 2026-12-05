@@ -102,7 +102,7 @@ public sealed class AutoAssigner(AppHost host)
         if (issue.Title.Trim().Length == 0) return (null, "Add a title first.");
         var settings = host.Settings;
         var devs = AutoAssign.Devs(settings.Team);
-        if (devs.Count == 0) return (null, "Load the team first (Settings → Jira → Team).");
+        if (devs.Count == 0) return (null, "Auto picks from your devs: put them in a group named Dev (Settings → Jira → Team).");
 
         try
         {
