@@ -11,10 +11,10 @@ Crew needs **both** of these. **Relay must exist on the PC, be installed and be 
 
 | Repository | What it is | Why Crew needs it |
 |---|---|---|
-| [arafeh94/Crew](https://github.com/arafeh94/Crew) (private) | This app | — |
-| [arafeh94/relay](https://github.com/arafeh94/relay) (private) | Local MCP server that runs LLM CLIs and models on this PC, at `http://127.0.0.1:4791/mcp` | Action cards, issue summaries and "More detail", issue drafting, model list and fallback. `build\relay-route.ps1` (install step 2) fails without it. |
+| [arafeh94/Crew](https://github.com/arafeh94/Crew) | This app | — |
+| [arafeh94/relay](https://github.com/arafeh94/relay) | Local MCP server that runs LLM CLIs and models on this PC, at `http://127.0.0.1:4791/mcp` | Action cards, issue summaries and "More detail", issue drafting, model list and fallback. `build\relay-route.ps1` (install step 2) fails without it. |
 
-Both are private: you need read access on GitHub (`gh auth login` or a token) to clone them.
+Both are public on GitHub.
 
 ## Prerequisites
 
