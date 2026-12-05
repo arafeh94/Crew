@@ -113,25 +113,20 @@ public sealed class GridPicker : IPicker
         var p = Crew.App.Services.Theme.Current;
         var host = new Grid { Width = size + 7, Height = size + 5 };
         host.Children.Add(new FontIcon { Glyph = glyph, FontSize = size, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top });
-        // In the picked-item look (a soft accent tint, an accent ring, the glyph in the accent text colour), over a
-        // solid card circle so the icon's lines don't show through the tint.
+        // In the palette's neutrals, like the icon it sits on: a raised-card circle with a muted ring, the glyph in the
+        // text colour. No accent: Glance's orange read as red at this size, a colour the palette doesn't have.
         var d = Math.Round(size * 0.85);
         host.Children.Add(new Border
         {
             Width = d,
             Height = d,
             CornerRadius = new CornerRadius(d),
-            Background = Crew.App.Services.Theme.B(p.Card),
+            Background = Crew.App.Services.Theme.B(p.Card2),
+            BorderBrush = Crew.App.Services.Theme.B(p.Text3),
+            BorderThickness = new Thickness(1),
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Bottom,
-            Child = new Border
-            {
-                CornerRadius = new CornerRadius(d),
-                Background = Crew.App.Services.Theme.Soft(p.Accent),
-                BorderBrush = Crew.App.Services.Theme.B(p.Accent),
-                BorderThickness = new Thickness(1),
-                Child = new FontIcon { Glyph = badge, FontSize = Math.Round(size * 0.5), Foreground = Crew.App.Services.Theme.B(p.AccentText), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
-            },
+            Child = new FontIcon { Glyph = badge, FontSize = Math.Round(size * 0.5), Foreground = Crew.App.Services.Theme.B(p.Text1), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
         });
         return host;
     }
