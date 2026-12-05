@@ -189,6 +189,7 @@ public sealed partial class SettingsPage
             Text("Gallery", "BodyStrongTextBlockStyle"),
             Text("Ready-made widgets. Install adds one as a pinned tab; then it's yours: change it by asking, or remove it with its trash button.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             GalleryCards.Build()));
+        MentionPopup.AttachPlaceholders(_reportPrompt, () => ReportPlaceholders);
         panel.Children.Add(secProjects = Section("Projects",
             Text("Where your project code is. \"Open with Claude\" on an issue starts Claude Code in one of these folders, ready to plan the task (it asks which when there are several). Folders that are git repos are also read for branches and commits that name an issue key (e.g. INSTRUCT-24) and whether they are merged into the base branches below, so the AI knows what really shipped. \"Create git branch\" on an issue makes a branch from one of the base branches below and pushes it; Crew never switches branches or changes your files.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             _projectPaths, Row(addProject, checkGit, _gitResult),
@@ -1032,6 +1033,7 @@ public sealed partial class SettingsPage
         var command = new TextBox { PlaceholderText = "pytest -q", Text = c?.Command ?? "" };
         var merge = new CheckBox { IsChecked = c?.Merge == true, MinWidth = 0, Padding = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Center };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(merge, "Use as merge method");
+        MentionPopup.AttachPlaceholders(command, () => CommandPlaceholders(merge.IsChecked == true));
         var remove = IconButton("", "Remove command");
         remove.VerticalAlignment = VerticalAlignment.Center;
 
@@ -1055,6 +1057,35 @@ public sealed partial class SettingsPage
             if (_commands.Count == 0) _commandRows.Children.Clear(); // no rows: no header either
         };
     }
+
+    /// <summary>What "{" offers in a command: the branch picker, and the pull request's values when it's a merge method.</summary>
+    private static IReadOnlyList<(string, string)> CommandPlaceholders(bool merge) =>
+    [
+        ("branch", "a base branch, picked when it runs"),
+        ("branch:Target", "the same, asked as Target (rename after the colon)"),
+        .. merge
+            ?
+            [
+                ("pr", "the pull request's number"),
+                ("title", "its title"),
+                ("head", "its branch"),
+                ("base", "the branch it merges into"),
+                ("repo", "owner/name on GitHub"),
+                ("url", "its GitHub link"),
+                ("issue", "the Jira key in its title or branch"),
+            ]
+            : Array.Empty<(string, string)>(),
+    ];
+
+    /// <summary>What "{" offers in the report prompt (MonthReports fills them).</summary>
+    private static readonly IReadOnlyList<(string, string)> ReportPlaceholders =
+    [
+        ("month", "the month, e.g. November 2026"),
+        ("member", "the person the report is about"),
+        ("tasks", "their tasks finished that month, one per line"),
+        ("anchors", "your own past scores, to keep scoring consistent"),
+        ("hours", "their hours on the Teams time clock"),
+    ];
 
     private static Grid CommandGrid(params FrameworkElement[] cells)
     {

@@ -9,8 +9,9 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// People, Discord channel and branch suggestions under a multi-line TextBox while an @word is being typed. Up/Down move, Enter or Tab
-/// inserts the @handle, Esc closes. The popup never takes focus, so typing carries on in the box.
+/// Crew's one "suggest while typing" popup under a TextBox: people, Discord channels and branches while an @word is
+/// typed (comments, quick issues), and placeholders while a {word is typed (Settings: commands, the report prompt).
+/// Up/Down move, Enter or Tab inserts, Esc closes. The popup never takes focus, so typing carries on in the box.
 /// </summary>
 public static class MentionPopup
 {
@@ -26,8 +27,17 @@ public static class MentionPopup
             return shown;
         });
 
-    /// <summary>The same popup over any suggestions: <paramref name="suggest"/> gets what follows the @.</summary>
-    public static void Attach(TextBox box, Func<string, IReadOnlyList<MentionSuggestion>> suggest)
+    /// <summary>
+    /// Placeholders: typing "{" lists them (narrowed by what follows), with a one-line description each; a pick
+    /// inserts "{name}".
+    /// </summary>
+    public static void AttachPlaceholders(TextBox box, Func<IReadOnlyList<(string Name, string Description)>> placeholders) =>
+        Attach(box, partial => placeholders()
+            .Where(p => p.Name.StartsWith(partial, StringComparison.OrdinalIgnoreCase))
+            .Select(p => new MentionSuggestion(p.Name, p.Description, false)).ToList(), '{');
+
+    /// <summary>The same popup over any suggestions: <paramref name="suggest"/> gets what follows the trigger (@ or {).</summary>
+    public static void Attach(TextBox box, Func<string, IReadOnlyList<MentionSuggestion>> suggest, char trigger = '@')
     {
         var list = new ListView { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 260, MinWidth = 240 };
         var flyout = new Flyout
@@ -48,6 +58,13 @@ public static class MentionPopup
         {
             var text = box.Text;
             var caret = Math.Clamp(box.SelectionStart, 0, text.Length);
+            if (trigger == '{')
+            {
+                // From the last "{" before the caret, while no "}" or space closes it.
+                var open = caret == 0 ? -1 : text.LastIndexOf('{', caret - 1);
+                if (open < 0 || text[open..caret].IndexOfAny(['}', ' ', '\t', '\n', '\r']) >= 0) return null;
+                return (open, caret, text[open..caret]);
+            }
             if (caret == 0 || char.IsWhiteSpace(text[caret - 1])) return null;
             var start = text.LastIndexOfAny(Space, caret - 1) + 1;
             var end = text.IndexOfAny(Space, caret);
@@ -66,6 +83,17 @@ public static class MentionPopup
         {
             if (Token() is not { } at) { Close(); return; }
             var text = box.Text;
+            if (trigger == '{')
+            {
+                var rest = text[at.End..];
+                if (rest.StartsWith('}')) rest = rest[1..]; // typed inside "{}": no second brace
+                var placeholder = "{" + s.Handle + "}";
+                box.Text = text[..at.Start] + placeholder + rest;
+                box.SelectionStart = at.Start + placeholder.Length;
+                Close();
+                box.Focus(FocusState.Programmatic);
+                return;
+            }
             var after = text[at.End..];
             var insert = "@" + s.Handle + (after.StartsWith(' ') ? "" : " ");
             box.Text = text[..at.Start] + insert + after;
@@ -82,7 +110,7 @@ public static class MentionPopup
             list.Items.Clear();
             foreach (var s in shown)
             {
-                var item = new ListViewItem { Padding = new Thickness(10, 6, 10, 6), MinHeight = 0, Content = SuggestionView(s) };
+                var item = new ListViewItem { Padding = new Thickness(10, 6, 10, 6), MinHeight = 0, Content = trigger == '{' ? PlaceholderView(s) : SuggestionView(s) };
                 item.Tapped += (_, e) => { Insert(s); e.Handled = true; };
                 list.Items.Add(item);
             }
@@ -126,6 +154,18 @@ public static class MentionPopup
     public static IEnumerable<MentionSuggestion> BranchSuggestions(string partial, IReadOnlyList<string> branches) =>
         branches.Where(b => b.StartsWith(partial, StringComparison.OrdinalIgnoreCase))
             .Select(b => new MentionSuggestion(b, $"@{b} · {b} branch", true));
+
+    /// <summary>"{base}" with what it puts in, quieter, after it.</summary>
+    private static UIElement PlaceholderView(MentionSuggestion s) => new StackPanel
+    {
+        Orientation = Orientation.Horizontal,
+        Spacing = 10,
+        Children =
+        {
+            new TextBlock { Text = "{" + s.Handle + "}", FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono, Consolas") },
+            new TextBlock { Text = s.Label, Foreground = Brush("TextFillColorTertiaryBrush") },
+        },
+    };
 
     private static UIElement SuggestionView(MentionSuggestion s)
     {
