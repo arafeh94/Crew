@@ -190,6 +190,20 @@ public sealed class WidgetView : Grid
             };
         };
 
+        // Reload on every right-click menu: a page drawn on a canvas (Bug Hop) only got the image menu (Save image as,
+        // Copy image, Inspect), which has no Refresh. Crew's Reload replaces WebView2's own, which kept cached files.
+        core.ContextMenuRequested += (_, e) =>
+        {
+            var items = e.MenuItems;
+            for (var i = items.Count - 1; i >= 0; i--)
+                if (items[i].Name == "reload") items.RemoveAt(i);
+            var reload = core.Environment.CreateContextMenuItem("Reload", null, CoreWebView2ContextMenuItemKind.Command);
+            reload.CustomItemSelected += (_, _) => Reload();
+            if (items.Count > 0 && items[0].Kind != CoreWebView2ContextMenuItemKind.Separator)
+                items.Insert(0, core.Environment.CreateContextMenuItem("", null, CoreWebView2ContextMenuItemKind.Separator));
+            items.Insert(0, reload);
+        };
+
         core.WebMessageReceived += async (_, e) =>
         {
             if (!Uri.TryCreate(e.Source, UriKind.Absolute, out var from) || from.Host != Host) return;
