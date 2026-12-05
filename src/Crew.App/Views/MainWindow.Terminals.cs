@@ -41,19 +41,16 @@ public sealed partial class MainWindow
         Glyph = s.Running ? TerminalView.Glyph : s.ExitCode == 0 ? "" : "",
     };
 
-    /// <summary>Before a tab closes: a running terminal asks first, since closing ends its program. True when it may close.</summary>
-    private async Task<bool> CloseTerminalTabAsync(TabViewItem tab)
+    /// <summary>Before a tab closes: a terminal's program ends with it, without asking. True when it may close.</summary>
+    private Task<bool> CloseTerminalTabAsync(TabViewItem tab)
     {
-        if (!_terminals.TryGetValue(tab, out var t)) return true;
-        if (t.Session.Running && _tabs.XamlRoot is { } root
-            && !await ConfirmAsync(root, $"End {t.Session.Title}?", "It is still running. Closing the tab ends it.", "End it", "Keep running"))
-            return false;
+        if (!_terminals.TryGetValue(tab, out var t)) return Task.FromResult(true);
         _terminals.Remove(tab);
         t.Session.Changed -= t.Changed;
         t.View.Shut();
         Terminals.Remove(t.Session);
         DockedTerminals.Remove(t.Session.Id);
-        return true;
+        return Task.FromResult(true);
     }
 
     /// <summary>The window goes (a theme change makes a new one): the views stop, the sessions keep running for the next window.</summary>
