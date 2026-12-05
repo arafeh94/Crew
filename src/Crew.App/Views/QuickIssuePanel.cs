@@ -727,6 +727,8 @@ public sealed class QuickIssuePanel
         // Pills, one wrapping row: type, assignee, difficulty, expected by, parent (with its suggestion).
         var pills = new PullRequestsPage.WrapRow { Spacing = 6, LineSpacing = 6 };
         pills.Children.Add(_type.Root);
+        // Auto: Jeff picks the dev who fits the issue as typed so far.
+        _assignee.Auto = _host.AutoAssigner.For(() => new Crew.Core.Ai.AutoAssign.Issue(null, _title.Text, _description.Text, _type.Selected));
         pills.Children.Add(_assignee.Root);
         pills.Children.Add(_plan.Root);
         pills.Children.Add(_parent.Root);

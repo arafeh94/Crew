@@ -487,6 +487,8 @@ public sealed partial class IssuePage
         if (_subPicker is null)
         {
             _subPicker = new PeoplePicker(pickGroups: false);
+            _subPicker.Auto = _host.AutoAssigner.For(() => _subPicking is { } picking
+                ? new Crew.Core.Ai.AutoAssign.Issue(picking.Key, picking.Summary, $"A sub-task of {_key}.", picking.Type) : null);
             _subPicker.Changed += async id =>
             {
                 if (_subPicking is not { } sub) return;
@@ -742,6 +744,7 @@ public sealed partial class IssuePage
     private PeoplePicker AssignPicker(IssueDetail i)
     {
         var picker = _assignPicker = new PeoplePicker(pickGroups: false);
+        picker.Auto = _host.AutoAssigner.For(() => new Crew.Core.Ai.AutoAssign.Issue(i.Key, i.Summary, i.Description, i.Type));
         var choices = AssigneeChoices(i);
         picker.Set(choices, _host.Settings.Team, i.Assignee?.AccountId ?? "");
         picker.Changed += id => _ = AssignToAsync(id, () => picker.Set(choices, _host.Settings.Team, i.Assignee?.AccountId ?? ""));

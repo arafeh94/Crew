@@ -38,10 +38,14 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         RelayTargets.Attempt = m => Log.Write("ai: " + m);
         ReloadSettings();
         Decisions = new DecisionHub(this);
+        AutoAssigner = new AutoAssigner(this);
     }
 
     /// <summary>The decision provider on the broadcast: decision rules and their log.</summary>
     public DecisionHub Decisions { get; }
+
+    /// <summary>Auto assign: the decision provider picks who should take an issue (every assignee picker's Auto).</summary>
+    public AutoAssigner AutoAssigner { get; }
 
     public SettingsStore SettingsStore { get; }
     public CrewSettings Settings { get; private set; }

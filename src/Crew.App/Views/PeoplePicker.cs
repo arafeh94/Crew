@@ -17,7 +17,10 @@ public sealed class PeoplePicker : IPicker
 {
     public const string GroupTag = "group:";
 
-    private sealed record Entry(string? Tag, string Text, int Kind, int Count = 0); // Kind: 0 fixed, 1 group, 2 member, 3 label
+    /// <summary>The Auto row's tag (never a choice: it asks <see cref="Auto"/> who to pick).</summary>
+    public const string AutoTag = "auto:";
+
+    private sealed record Entry(string? Tag, string Text, int Kind, int Count = 0); // Kind: 0 fixed, 1 group, 2 member, 3 label, 4 Auto
 
     private readonly Button _button;
     private readonly TextBlock _label = new() { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
@@ -47,6 +50,7 @@ public sealed class PeoplePicker : IPicker
         _flyout.Opening += (_, _) =>
         {
             _search.Text = "";
+            Unmark();
             Fill("");
             ((StackPanel)_flyout.Content).MinWidth = Math.Max(_button.ActualWidth, 248);
         };
@@ -57,7 +61,7 @@ public sealed class PeoplePicker : IPicker
             // Only after typing: Enter on an empty search would pick the first entry (on an issue, "Unassigned").
             if (e.Key == VirtualKey.Enter && _search.Text.Trim().Length > 0 && _list.Items.OfType<ListViewItem>().FirstOrDefault(i => i.Tag is string && i.Visibility == Visibility.Visible) is { } first)
             {
-                Pick((string)first.Tag);
+                Choose((string)first.Tag);
                 e.Handled = true;
             }
             else if (e.Key == VirtualKey.Down && _list.Items.Count > 0)
@@ -68,7 +72,7 @@ public sealed class PeoplePicker : IPicker
         };
         _list.KeyDown += (_, e) =>
         {
-            if (e.Key == VirtualKey.Enter && (_list.SelectedItem as ListViewItem)?.Tag is string tag) { Pick(tag); e.Handled = true; }
+            if (e.Key == VirtualKey.Enter && (_list.SelectedItem as ListViewItem)?.Tag is string tag) { Choose(tag); e.Handled = true; }
         };
     }
 
@@ -76,6 +80,13 @@ public sealed class PeoplePicker : IPicker
 
     /// <summary>Shown while nothing is chosen. With it, <see cref="Set"/> leaves the picker empty instead of taking the first choice.</summary>
     public string? Placeholder { get; init; }
+
+    /// <summary>
+    /// Assignee pickers only: the first row becomes "Auto" (lightning). A click asks this who fits best; their row is
+    /// then marked with how sure the answer is and selected, for the lead to confirm with a click or Enter. It
+    /// returns the account id and a short note ("92%"), or a problem to show instead.
+    /// </summary>
+    public Func<CancellationToken, Task<(string? AccountId, string? Note, string? Problem)>>? Auto { get; set; }
 
     public void Open() => _flyout.ShowAt(_button);
 
@@ -96,6 +107,79 @@ public sealed class PeoplePicker : IPicker
         var all = Entries("");
         Selected = all.Any(e => e.Tag == selected) ? selected : Placeholder is null && fixedChoices.Count > 0 ? fixedChoices[0].Tag : "";
         ShowLabel();
+    }
+
+    /// <summary>A row's click or Enter: Auto asks; anything else is picked.</summary>
+    private void Choose(string tag)
+    {
+        if (tag == AutoTag) _ = RunAutoAsync();
+        else Pick(tag);
+    }
+
+    private TextBlock? _autoText;
+    private ListViewItem? _marked;
+    private UIElement? _markedWas;
+    private bool _asking;
+
+    /// <summary>Asks <see cref="Auto"/>, then marks and selects the person it names (or shows why there's none).</summary>
+    private async Task RunAutoAsync()
+    {
+        if (Auto is not { } ask || _asking) return;
+        _asking = true;
+        if (_autoText is { } t) t.Text = "Picking…";
+        try
+        {
+            var (id, note, problem) = await ask(CancellationToken.None);
+            if (id is null) { Toast(_button, problem ?? "No pick.", error: problem is not null && !problem.StartsWith("Jeff isn't sure")); return; }
+            var name = _team.FirstOrDefault(m => m.AccountId == id)?.DisplayName ?? _fixed.FirstOrDefault(f => f.Tag == id).Label ?? id;
+            if (!_flyout.IsOpen)
+            {
+                // Closed while Jeff was thinking: offer the pick instead.
+                Toast(_button, $"Jeff picks {name} ({note}).", action: ("Pick", () => Pick(id)));
+                return;
+            }
+            Mark(id, note);
+        }
+        finally
+        {
+            _asking = false;
+            if (_autoText is { } t2) t2.Text = "Auto";
+        }
+    }
+
+    /// <summary>Shows the pick on its row (lightning and note), selects it and scrolls to it: Enter or a click confirms.</summary>
+    private void Mark(string id, string? note)
+    {
+        Unmark();
+        var item = _rows.Values.Where(i => i.Tag as string == id && i.Visibility == Visibility.Visible)
+            .OrderBy(i => i.Content is TextBlock ? 0 : 1).FirstOrDefault();
+        if (item is null) { _search.Text = ""; Fill(""); item = _rows.Values.FirstOrDefault(i => i.Tag as string == id); }
+        if (item is null) return;
+        var p = Crew.App.Services.Theme.Current;
+        _marked = item;
+        _markedWas = item.Content as UIElement;
+        var name = item.Content as TextBlock;
+        item.Content = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Children =
+            {
+                new TextBlock { Text = name?.Text ?? "", VerticalAlignment = VerticalAlignment.Center },
+                new FontIcon { Glyph = "\uE945", FontSize = 12, Foreground = Crew.App.Services.Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center },
+                new TextBlock { Text = note ?? "", FontSize = 12, Foreground = Crew.App.Services.Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center },
+            },
+        };
+        _list.SelectedItem = item;
+        _list.ScrollIntoView(item);
+        item.Focus(FocusState.Keyboard);
+    }
+
+    private void Unmark()
+    {
+        if (_marked is { } m && _markedWas is { } was) m.Content = was;
+        _marked = null;
+        _markedWas = null;
     }
 
     private void Pick(string tag)
@@ -126,6 +210,7 @@ public sealed class PeoplePicker : IPicker
         var q = query.Trim();
         bool Hit(string s) => q.Length == 0 || s.Contains(q, StringComparison.CurrentCultureIgnoreCase);
         var result = _fixed.Where(f => Hit(f.Label)).Select(f => new Entry(f.Tag, f.Label, 0)).ToList();
+        if (Auto is not null && Hit("Auto")) result.Insert(0, new Entry(AutoTag, "Auto", 4));
         var groups = TeamGroups.Names(_team);
         if (groups.Count == 0)
         {
@@ -158,7 +243,7 @@ public sealed class PeoplePicker : IPicker
 
     private void Fill(string query)
     {
-        var signature = string.Join("\n", _fixed.Select(f => f.Tag + "=" + f.Label)) + "\n#" + string.Join("\n", _team.Select(m => m.AccountId + "=" + m.DisplayName + "=" + m.Group));
+        var signature = (Auto is null ? "" : "auto\n") + string.Join("\n", _fixed.Select(f => f.Tag + "=" + f.Label)) + "\n#" + string.Join("\n", _team.Select(m => m.AccountId + "=" + m.DisplayName + "=" + m.Group));
         if (_builtFor != signature) Build(signature);
         var shown = Entries(query).Select(KeyOf).ToHashSet();
         foreach (var (key, item) in _rows) item.Visibility = shown.Contains(key) ? Visibility.Visible : Visibility.Collapsed;
@@ -192,15 +277,33 @@ public sealed class PeoplePicker : IPicker
                     },
                 },
                 3 => new TextBlock { Text = e.Text, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("TextFillColorTertiaryBrush") },
+                4 => AutoRow(),
                 _ => new TextBlock { Text = e.Text },
             };
             if (e.Tag is null) item.IsEnabled = false;
-            else item.Tapped += (_, _) => Pick(e.Tag);
+            else item.Tapped += (_, _) => Choose(e.Tag);
             _rows[KeyOf(e)] = item;
             _list.Items.Add(item);
         }
         _noMatch = new ListViewItem { IsEnabled = false, Content = Text("No one matches.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush") };
         _list.Items.Add(_noMatch);
         Crew.App.Services.Log.Write($"timing: people picker built {entries.Count} rows in {started.ElapsedMilliseconds} ms");
+    }
+
+    /// <summary>The Auto row: a lightning in the accent, then "Auto" ("Picking…" while it asks).</summary>
+    private StackPanel AutoRow()
+    {
+        var p = Crew.App.Services.Theme.Current;
+        _autoText = new TextBlock { Text = _asking ? "Picking…" : "Auto", VerticalAlignment = VerticalAlignment.Center };
+        return new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Children =
+            {
+                new FontIcon { Glyph = "\uE945", FontSize = 13, Foreground = Crew.App.Services.Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center },
+                _autoText,
+            },
+        };
     }
 }
