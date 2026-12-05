@@ -49,6 +49,7 @@ public sealed class QuickIssuePanel
     private readonly Dictionary<string, (Border Row, TextBlock? Hint)> _sugRows = [];
     private readonly Dictionary<string, IssueRow> _issueRows = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, StackPanel> _heads = [];
+    private StackPanel? _matchingIn;
     private readonly TextBlock _matching = new() { FontSize = 11, Margin = new Thickness(6, 0, 0, 0) };
     private UIElement _similarHead = null!;
     private Border _divider = null!;
@@ -469,11 +470,15 @@ public sealed class QuickIssuePanel
             row.Children.Add(new TextBlock { Text = head, FontSize = 11, FontWeight = FontWeights.SemiBold, CharacterSpacing = 80, Foreground = Theme.B(p.Text2) });
             _heads[head] = row;
         }
-        if (_matching.Parent is Panel old) old.Children.Remove(_matching);
+        // The one "matching" note moves to the first head. Its holder is kept here: Parent comes back null once the
+        // list was cleared, and adding it again while still held threw (and the dropdown never showed).
+        _matchingIn?.Children.Remove(_matching);
+        _matchingIn = null;
         if (partial is not null)
         {
             _matching.Text = $"· matching “@{partial}”";
             row.Children.Add(_matching);
+            _matchingIn = row;
         }
         return row;
     }
