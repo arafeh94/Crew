@@ -73,7 +73,12 @@ public sealed partial class MainWindow : Window
         RestoreTerminals();
         _tabs.SelectedItem = _home; // pinned widget tabs went in before Home, and the selection slid onto the first
         // The pinned tabs come back once the window is up (issue pages start loading in the background).
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => _ = RestorePinsAsync());
+        // Then the other tabs that were open (and those in the bottom panel).
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, async () =>
+        {
+            await RestorePinsAsync();
+            await RestoreTabsAsync();
+        });
     }
 
     public void BringToFront()
@@ -208,6 +213,8 @@ public sealed partial class MainWindow : Window
         _tabs.VerticalAlignment = VerticalAlignment.Top;
         _tabs.TabItemsChanged += (_, _) => SyncPages();
         _tabs.TabItemsChanged += (_, _) => SyncDock();
+        _tabs.TabItemsChanged += (_, _) => SaveTabsSoon();
+        _tabs.SelectionChanged += (_, _) => SaveTabsSoon();
         _tabs.SelectionChanged += (_, _) => SyncPages();
         _tabs.SelectionChanged += (_, _) => UpdateGuards();
         // Closing the open tab: TabView picks a neighbour, which after the last tab is a pinned one. Go Home instead.

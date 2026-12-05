@@ -45,7 +45,12 @@ public sealed partial class MainWindow
     /// <summary>The tab area's main tabs, most recently shown last (where a tab goes back to; current_tab's "before").</summary>
     private readonly List<TabViewItem> _tabHistory = [];
 
-    private const string DragFromTabs = "crew.tab", DragFromDock = "crew.dock";
+    /// <summary>
+    /// The tab being dragged, from the tab area or from the panel (set as the drag starts, cleared when it ends). Kept
+    /// here, not in the drag's data: in a desktop app the drag goes through Windows (OLE), and an object put in its
+    /// properties doesn't come out the other side, so the drop was refused.
+    /// </summary>
+    private TabViewItem? _dragFromTabs, _dragFromDock;
     private const double DockMin = 120, PagesMin = 160;
 
     /// <summary>The pages, the handle and the bottom panel, one above the other (in the window's second row).</summary>
@@ -107,6 +112,7 @@ public sealed partial class MainWindow
         content.Children.Add(_dockPanel);
 
         _dock.SelectionChanged += (_, _) => ShowDockPage();
+        _dock.TabItemsChanged += (_, _) => SaveTabsSoon();
         _dock.AddTabButtonClick += (_, _) => OpenTerminalProfile(Terminals.DefaultProfile(_host.Settings), _dockTerminalMenu, dock: true);
         _dock.TabCloseRequested += async (_, e) =>
         {
@@ -124,28 +130,36 @@ public sealed partial class MainWindow
         _tabs.TabDragStarting += (_, e) =>
         {
             if (!CanDock(e.Tab)) return;
-            e.Data.Properties[DragFromTabs] = e.Tab;
+            _dragFromTabs = e.Tab;
             e.Data.RequestedOperation = DataPackageOperation.Move;
             _dropZone.Visibility = Visibility.Visible;
+            Log.Write($"dock: dragging {TabText(e.Tab)}");
         };
-        _tabs.TabDragCompleted += (_, _) => _dropZone.Visibility = Visibility.Collapsed;
-        _tabs.TabStripDragOver += (_, e) => Accept(e, DragFromDock);
+        _tabs.TabDragCompleted += (_, _) =>
+        {
+            _dragFromTabs = null;
+            _dropZone.Visibility = Visibility.Collapsed;
+        };
+        _tabs.TabStripDragOver += (_, e) => Accept(e, _dragFromDock);
         _tabs.TabStripDrop += (_, e) =>
         {
-            if (Dragged(e, DragFromDock) is { } t) UndockTab(t, DropIndex(_tabs, e));
+            if (Take(ref _dragFromDock) is { } t) UndockTab(t, DropIndex(_tabs, e));
         };
         _dock.TabDragStarting += (_, e) =>
         {
             if (e.Tab.Tag is not TabViewItem t) return;
-            e.Data.Properties[DragFromDock] = t;
+            _dragFromDock = t;
             e.Data.RequestedOperation = DataPackageOperation.Move;
         };
+        _dock.TabDragCompleted += (_, _) => _dragFromDock = null;
         _dock.TabDroppedOutside += (_, e) => { if (e.Tab.Tag is TabViewItem t) UndockTab(t); }; // dragged off the panel
-        _dock.TabStripDragOver += (_, e) => Accept(e, DragFromTabs);
-        _dock.TabStripDrop += (_, e) =>
+        // The whole strip takes a tab from the tab area (its tab list handles drags itself, so these hear them anyway).
+        strip.AllowDrop = true;
+        strip.AddHandler(UIElement.DragOverEvent, new DragEventHandler((_, e) => Accept(e, _dragFromTabs)), true);
+        strip.AddHandler(UIElement.DropEvent, new DragEventHandler((_, e) =>
         {
-            if (Dragged(e, DragFromTabs) is { } t) DockTab(t, DropIndex(_dock, e));
-        };
+            if (Take(ref _dragFromTabs) is { } t) DockTab(t, DropIndex(_dock, e));
+        }), true);
 
         _dropZone.Height = 72;
         _dropZone.Margin = new Thickness(16, 0, 16, 16);
@@ -167,11 +181,11 @@ public sealed partial class MainWindow
                 new TextBlock { Text = "Bottom panel", Foreground = Theme.B(p.AccentText) },
             },
         };
-        _dropZone.DragOver += (_, e) => Accept(e, DragFromTabs);
+        _dropZone.DragOver += (_, e) => Accept(e, _dragFromTabs);
         _dropZone.Drop += (_, e) =>
         {
             _dropZone.Visibility = Visibility.Collapsed;
-            if (Dragged(e, DragFromTabs) is { } t) DockTab(t);
+            if (Take(ref _dragFromTabs) is { } t) DockTab(t);
         };
         Grid.SetRowSpan(_dropZone, 3);
         Canvas.SetZIndex(_dropZone, 20);
@@ -179,16 +193,24 @@ public sealed partial class MainWindow
         return content;
     }
 
-    private static void Accept(DragEventArgs e, string from)
+    /// <summary>Takes a drag over this target when <paramref name="dragged"/> is the kind it takes.</summary>
+    private static void Accept(DragEventArgs e, TabViewItem? dragged)
     {
-        if (!e.DataView.Properties.ContainsKey(from)) return;
+        if (dragged is null) return;
         e.AcceptedOperation = DataPackageOperation.Move;
+        e.Handled = true;
         e.DragUIOverride.IsCaptionVisible = false;
         e.DragUIOverride.IsGlyphVisible = false;
     }
 
-    private static TabViewItem? Dragged(DragEventArgs e, string from) =>
-        e.DataView.Properties.TryGetValue(from, out var o) ? o as TabViewItem : null;
+    /// <summary>The dragged tab, once (the drop ends the drag), and logged.</summary>
+    private static TabViewItem? Take(ref TabViewItem? dragged)
+    {
+        var t = dragged;
+        dragged = null;
+        if (t is not null) Log.Write($"dock: dropped {TabText(t)}");
+        return t;
+    }
 
     /// <summary>Where a dropped tab goes in a strip: before the first shown tab whose middle is right of the pointer.</summary>
     private static int DropIndex(TabView strip, DragEventArgs e)
@@ -238,11 +260,8 @@ public sealed partial class MainWindow
         if (TerminalId(t) is { } id) DockedTerminals.Add(id);
         _dock.TabItems.Insert(Math.Clamp(at ?? _dock.TabItems.Count, 0, _dock.TabItems.Count), proxy);
         UpdateDock();
-        if (show)
-        {
-            _dock.SelectedItem = proxy;
-            FoldDock(false);
-        }
+        if (show || _dock.SelectedItem is null) _dock.SelectedItem = proxy; // the panel never shows no page
+        if (show) FoldDock(false);
         SizeTabs();
         ShowDockPage();
     }

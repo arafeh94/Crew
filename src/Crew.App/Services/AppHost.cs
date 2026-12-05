@@ -326,6 +326,10 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         return null;
     }
 
+    /// <summary>One pull request of a project folder, from GitHub (a Diff tab reopened at start); null when there's none.</summary>
+    public Task<Crew.Core.Git.PrDetails?> PullRequestAsync(string repoPath, int number, CancellationToken ct) =>
+        Task.Run(() => Prs.DetailsAsync(repoPath, number, ct), ct);
+
     public async Task<string?> OpenPrDiffAsync(string repo, int number, string? terminal, CancellationToken ct)
     {
         if (RepoPath(repo) is not { } path) return NoProject(repo);

@@ -275,6 +275,15 @@ public class CrewSettings
     /// <summary>Tabs pinned in the strip (before Crew), in order: "issue:KEY", "diff:KEY", "inbox", "reports", "notifications", "discord:URL". Reopened at start.</summary>
     public List<string> PinnedTabs { get; set; } = [];
 
+    /// <summary>
+    /// The tabs open when Crew last ran, besides the pinned ones, in order: the tab area's (OpenTabs), the bottom
+    /// panel's (DockedTabs), and the one selected. Ids as in PinnedTabs, plus "compare:…", "prdiff:…", "pull_requests"
+    /// and "widget:ID". Reopened at start. Terminals aren't kept: their programs end with Crew.
+    /// </summary>
+    public List<string> OpenTabs { get; set; } = [];
+    public List<string> DockedTabs { get; set; } = [];
+    public string? SelectedTab { get; set; }
+
     /// <summary>The bottom panel's height (tabs moved under the page), as last dragged.</summary>
     public double BottomPanelHeight { get; set; } = 300;
 
