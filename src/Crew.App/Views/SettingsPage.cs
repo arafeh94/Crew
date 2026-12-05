@@ -65,7 +65,7 @@ public sealed partial class SettingsPage
     private readonly ComboBox _agentProvider = new() { Header = "Agent", MinWidth = 220 };
     private readonly TextBox _agentRunner = new() { Header = "Runner (optional)", PlaceholderText = "claude", MinWidth = 260 };
     private readonly StackPanel _commandRows = new() { Spacing = 8 };
-    private readonly List<(ComboBox Program, ComboBox Project, TextBox Title, TextBox Command, UIElement Row)> _commands = [];
+    private readonly List<(ComboBox Program, ComboBox Project, TextBox Title, TextBox Command, CheckBox Merge, UIElement Row)> _commands = [];
     private readonly StackPanel _ruleRows = new() { Spacing = 8 };
     private readonly List<(List<TextBox> Words, UIElement Row)> _rules = [];
 
@@ -197,7 +197,7 @@ public sealed partial class SettingsPage
             Row(DetectBranchesButton(), _branchResult),
             Row(_agentProvider, _agentRunner),
             Text("Commands", "BodyStrongTextBlockStyle"),
-            Text("Saved commands per project, run from the Run button on the home page. With an agent, the command is its first message; with Terminal or PowerShell it runs in the project folder, in a window that stays open.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
+            Text("Saved commands per project, run from the Run button on the home page. With an agent, the command is its first message; with Terminal or PowerShell it runs in the project folder, in a window that stays open. Tick Merge to also offer a command on the merge button of that project's pull requests; it can use {pr}, {title}, {head}, {base}, {repo}, {url} and {issue}.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             _commandRows, AddCommandButton(),
             Text("\"Open with Claude\" starts the agent in a new terminal with the task. The agent decides which options Crew passes. The runner is what you type to start it, when that isn't just the agent's name: a program, a PowerShell profile command or a launcher (e.g. claude-work, ori claude).", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush")));
         var teamsConnect = CrewButton("\uE77B", "Connect", primary: true);
@@ -771,6 +771,7 @@ public sealed partial class SettingsPage
                 Project = (c.Project.SelectedItem as ComboBoxItem)?.Tag as string ?? "",
                 Title = c.Title.Text.Trim(),
                 Command = c.Command.Text.Trim(),
+                Merge = c.Merge.IsChecked == true,
             })
             .Where(c => c.Command.Length > 0)
             .ToList();
@@ -1029,6 +1030,8 @@ public sealed partial class SettingsPage
         FillProjects(project, c?.Project);
         var title = new TextBox { PlaceholderText = "Run tests", Text = c?.Title ?? "" };
         var command = new TextBox { PlaceholderText = "pytest -q", Text = c?.Command ?? "" };
+        var merge = new CheckBox { IsChecked = c?.Merge == true, MinWidth = 0, Padding = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Center };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(merge, "Use as merge method");
         var remove = IconButton("", "Remove command");
         remove.VerticalAlignment = VerticalAlignment.Center;
 
@@ -1039,9 +1042,10 @@ public sealed partial class SettingsPage
                 Text("Project", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
                 Text("Title", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
                 Text("Command", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
+                Text("Merge", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
                 new Border()));
-        var row = CommandGrid(program, project, title, command, remove);
-        var entry = (program, project, title, command, (UIElement)row);
+        var row = CommandGrid(program, project, title, command, merge, remove);
+        var entry = (program, project, title, command, merge, (UIElement)row);
         _commands.Add(entry);
         _commandRows.Children.Add(row);
         remove.Click += (_, _) =>
@@ -1055,7 +1059,7 @@ public sealed partial class SettingsPage
     private static Grid CommandGrid(params FrameworkElement[] cells)
     {
         var row = new Grid { ColumnSpacing = 12 };
-        foreach (var w in new[] { new GridLength(170), new GridLength(170), new GridLength(200), new GridLength(1, GridUnitType.Star), new GridLength(40) })
+        foreach (var w in new[] { new GridLength(170), new GridLength(170), new GridLength(200), new GridLength(1, GridUnitType.Star), new GridLength(60), new GridLength(40) })
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
         for (var i = 0; i < cells.Length; i++)
         {
