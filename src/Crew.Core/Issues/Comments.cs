@@ -105,7 +105,7 @@ public partial class CommentService(IJiraClient jira)
     private static partial Regex Word();
 
     /// <summary>
-    /// "@dev", "@uat" (any branch in <paramref name="branches"/>, Settings → Repositories → Base branches) become the
+    /// "@dev", "@uat" (any branch in <paramref name="branches"/>, Settings → Projects → Base branches) become the
     /// branch name as code ("merged into `dev`"), so Jira shows a branch, not a person.
     /// </summary>
     public static string ExpandBranches(string text, IReadOnlyList<string> branches) =>

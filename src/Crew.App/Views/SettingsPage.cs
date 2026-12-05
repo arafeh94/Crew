@@ -41,13 +41,13 @@ public sealed partial class SettingsPage
     // AI
     private readonly PasswordBox _relayKey = new() { Header = "Relay key (from: relay key add crew)" };
     /// <summary>Adds a model to the list: the same dropdown with search as the assignee picker.</summary>
-    private readonly SearchPicker _model = new("", "Search models: name, provider, free, paid, local") { Placeholder = "Add a model", Command = true };
+    private readonly SearchPicker _model = new("\uE710", "Search models: name, provider, free, paid, local") { Placeholder = "Add a model", Command = true };
     private List<ModelChoice> _choices = [];
     /// <summary>The image viewer's AI model: the same models, one pick.</summary>
-    private readonly SearchPicker _imageModel = new("", "Search models: pick one that can edit images") { Placeholder = "Not chosen" };
+    private readonly SearchPicker _imageModel = new("\uEB9F", "Search models: pick one that can edit images") { Placeholder = "Not chosen" };
     private ModelRef? _imagePick;
     /// <summary>The Relay agent that builds widgets: "" = Relay's default route, else "provider/model".</summary>
-    private readonly SearchPicker _widgetBuilder = new("", "Search agents: provider or model") { Placeholder = "Relay default" };
+    private readonly SearchPicker _widgetBuilder = new("\uE943", "Search agents: provider or model") { Placeholder = "Relay default" };
     private string _widgetBuilderPick = "";
     private readonly ToggleSwitch _fallback = new() { Header = "After the list, fall back to Auto (free → laptop Ollama)" };
     private readonly StackPanel _chainRows = new() { Spacing = 6 };
@@ -65,10 +65,12 @@ public sealed partial class SettingsPage
     private readonly TextBox _agentRunner = new() { Header = "Runner (optional)", PlaceholderText = "claude", MinWidth = 260 };
     private readonly StackPanel _commandRows = new() { Spacing = 8 };
     private readonly List<(ComboBox Program, ComboBox Project, TextBox Title, TextBox Command, CheckBox Merge, UIElement Row)> _commands = [];
-    private readonly StackPanel _terminalRows = new() { Spacing = 8 };
+    private readonly ListView _terminalList = SettingsKit.ReorderList(6);
+    private readonly Grid _terminalHead = TerminalGrid(new Border(),
+        ColumnHead("Name"), ColumnHead("Command"), ColumnHead("Folder"), ColumnHead("Crew tools"), ColumnHead("Default"), new Border());
     private readonly List<(TextBox Name, TextBox Command, ComboBox Folder, CheckBox CrewTools, RadioButton Default, UIElement Row)> _terminalProfiles = [];
-    private readonly StackPanel _ruleRows = new() { Spacing = 8 };
-    private readonly List<(List<TextBox> Words, Func<List<string>> Actions, UIElement Row)> _rules = [];
+    /// <summary>Settings → Notifications: the Inbox rules as sentence cards (saved as they change).</summary>
+    private RulesEditor? _rulesEditor;
 
     /// <summary>
     /// A rule started from a notification (the Inbox's right-click Create rule): added as a new row, filled in, when
@@ -98,7 +100,7 @@ public sealed partial class SettingsPage
 
     private readonly TextBlock _saveResult = Text("", "CaptionTextBlockStyle", "SystemFillColorCriticalBrush");
 
-    private sealed record TeamRow(string AccountId, string JiraName, CheckBox Check, TextBox Name, ComboBox Group);
+    private sealed record TeamRow(string AccountId, string JiraName, CheckBox Check, TextBox Name, ComboBox Group, UIElement Root);
     private readonly List<TeamRow> _team = [];
 
     /// <summary>Raised on Save or Cancel; the window closes the tab.</summary>
@@ -106,18 +108,16 @@ public sealed partial class SettingsPage
 
     public UIElement Root { get; }
 
-    private Action<string>? _jump;
-
     /// <summary>Scrolls to a section by its tab's label (e.g. "Projects").</summary>
     public void ShowSection(string label)
     {
         if (label == "Rules" && PendingRule is { } draft)
         {
             PendingRule = null;
-            AddRuleRow(draft, focus: true);
+            _rulesEditor?.NewRule(draft.Contains); // from a notification's Create rule: its words, the action to pick
         }
         if (label == "StatusFilters") OpenFilterBox(); // the board's + tile: straight to writing a new one
-        _jump?.Invoke(label);
+        if (_tabList.Count > 0) Jump(label);
     }
 
     /// <param name="onboarding">First run: only these steps (Onboarding.*), one page each, instead of the whole page.</param>
@@ -135,151 +135,16 @@ public sealed partial class SettingsPage
         _widgetBuilder.Changed += tag => _widgetBuilderPick = tag;
         Root = onboarding is { Count: > 0 } ? Wizard(onboarding) : Layout();
         LoadValues();
+        if (_tabList.Count > 0)
+        {
+            foreach (var then in _afterLoad) then();
+            Snapshot();
+        }
         _ = LoadModelsAsync();
         _ = LoadStartupAsync();
     }
 
 
-
-    private UIElement Layout()
-    {
-        var testJira = CrewButton("\uE703", "Test");
-        testJira.Click += async (_, _) => await TestJiraAsync();
-        var loadTeam = CrewButton("\uE716", "Load team");
-        loadTeam.Click += async (_, _) => await LoadTeamAsync();
-        var loadModels = CrewButton("\uE72C", "Reload");
-        loadModels.Click += async (_, _) => await LoadModelsAsync();
-        var testAi = CrewButton("\uE73E", "Test");
-        var clearAi = CrewButton("\uE74D", "Clear saved AI answers");
-        clearAi.Click += (_, _) =>
-        {
-            AppHost.Instance.ClearAiCache();
-            _aiResult.Text = "Saved AI answers cleared. The next request asks the AI again.";
-        };
-        testAi.Click += async (_, _) => await TestAiAsync();
-        var addProject = CrewButton("\uE8B7", "Add");
-        addProject.Click += async (_, _) => await AddProjectAsync();
-        var checkGit = CrewButton("\uE73E", "Check");
-        checkGit.Click += async (_, _) => await CheckGitAsync();
-        var extension = CrewButton("\uE896", "Install browser extension");
-        extension.Click += (_, _) => InstallExtension();
-        var save = CrewButton("\uE74E", "Save", primary: true);
-        save.Click += async (_, _) => await SaveAsync();
-        var cancel = CrewButton("\uE711", "Cancel", text: true);
-        cancel.Click += (_, _) => CloseRequested?.Invoke();
-
-        var panel = new StackPanel { Spacing = 24, Padding = new Thickness(24, 16, 24, 24), HorizontalAlignment = HorizontalAlignment.Stretch };
-        FrameworkElement secJira, secTeam, secRules, secAi, secWidgets, secProjects, secTerminals, secTeams, secGeneral;
-        panel.Children.Add(Text("Settings", "TitleTextBlockStyle"));
-        var teamsConnect = CrewButton("\uE77B", "Connect", primary: true);
-        teamsConnect.Click += async (_, _) => await TeamsConnectAsync();
-        var teamsOut = CrewButton("\uE711", "Disconnect", text: true);
-        teamsOut.Click += async (_, _) =>
-        {
-            await Services.TeamsClock.Instance.SignOutAsync();
-            _teamsAccount = ""; _teamsList = []; _teamsTeam.Set([], "");
-            _teamsResult.Text = "Disconnected. Save to turn the clock off.";
-        };
-        panel.Children.Add(secTeams = Section("Microsoft account",
-            Text("Connect your work Microsoft account to clock in and out of the Teams Shifts time clock from Crew's top bar. Windows keeps the sign-in; Crew never sees your password.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
-            Row(teamsConnect, teamsOut, _teamsResult),
-            Labelled("Team (its Shifts schedule holds your time card)", _teamsTeam.Root)));
-        secTeam = SubSection("Team",
-            Row(loadTeam, _teamResult),
-            Text("Tick the people to watch. You can shorten their names (toasts use them) and put people in groups to filter by.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
-            _teamRows, _staleDays);
-        panel.Children.Add(secJira = Section("Jira", _baseUrl, _email, _token, _projects, Row(testJira, _jiraResult), secTeam, StatusFiltersBlock()));
-        panel.Children.Add(secRules = Section("Notification rules",
-            Text("Like email rules: a notification whose title or text contains these words gets the rule's actions. It can go to an Inbox tab (Focused, Favorites or one you name), be marked read or important, arrive without sound, not notify you, or be deleted. Right-click a notification and pick Create rule to start one from it, or describe what you want and press the lightning button: the AI writes the rules from your real notifications.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
-            RulesAiBox(), _ruleRows, AddRuleButton()));
-        panel.Children.Add(secAi = Section("AI analysis", _relayKey,
-            Text("Models, tried in order. If one fails Crew uses the next: limits lock it until they reset, broken models are stopped until you re-enable them.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
-            _chainRows, Row(_model.Root, loadModels), _fallback,
-            Labelled("Image model (the image viewer's AI button)", _imageModel.Root),
-            Row(testAi, clearAi, _aiResult), _daily, _dailyAt, _reportPrompt));
-        panel.Children.Add(secWidgets = Section("Widgets",
-            Labelled("Widget builder (the agent that builds widgets from the widget launcher)", _widgetBuilder.Root),
-            Text("Pack saves a widget's files as a .zip to share or keep (not what it saved, such as keys). Unpack installs one as a new widget.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
-            WidgetPacks.List(),
-            Text("Install adds a widget as a pinned tab; then it's yours: change it by asking. ✓ Installed shows Reinstall and Remove.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
-            GalleryCards.Build()));
-        MentionPopup.AttachPlaceholders(_reportPrompt, () => ReportPlaceholders);
-        panel.Children.Add(secProjects = Section("Projects and Repositories",
-            Text("Where your project code is. \"Open with Claude\" on an issue starts Claude Code in one of these folders, ready to plan the task (it asks which when there are several). Folders that are git repos are also read for branches and commits that name an issue key (e.g. INSTRUCT-24) and whether they are merged into the base branches below, so the AI knows what really shipped. \"Create git branch\" on an issue makes a branch from one of the base branches below and pushes it; Crew never switches branches or changes your files.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
-            _projectPaths, Row(addProject, checkGit, _gitResult),
-            _colorRows,
-            _baseBranches,
-            Row(DetectBranchesButton(), _branchResult),
-            Row(_agentProvider, _agentRunner),
-            Text("Commands", "BodyStrongTextBlockStyle"),
-            Text("Saved commands per project, run from the Run button on the home page. With an agent, the command is its first message; with Terminal or PowerShell it runs in the project folder. Either way it opens in a Terminal tab, which stays when it ends. Tick Merge to also offer a command on the merge button of that project's pull requests; it can use {pr}, {title}, {head}, {base}, {repo}, {url} and {issue}.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
-            _commandRows, AddCommandButton(),
-            Text("\"Open with Claude\" starts the agent in a new terminal with the task. The agent decides which options Crew passes. The runner is what you type to start it, when that isn't just the agent's name: a program, a PowerShell profile command or a launcher (e.g. claude-work, ori claude).", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush")));
-        panel.Children.Add(secTerminals = Section("Terminals",
-            Text("The terminals the tab bar offers: + opens the default one, the arrow beside it lists them all. A command is a program and its arguments (pwsh -NoLogo, cmd, wsl, claude); a PowerShell profile command works too. Inputs like {branch} are asked when it opens. Crew tools gives a Claude Code terminal Crew's own tools (open issues and diffs in Crew, Jira, pull requests).", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
-            _terminalRows, AddTerminalButton()));
-        // The first-run steps again, filled with what's set now (unsaved changes on this page are dropped).
-        var setup = CrewButton("", "Run setup");
-        setup.Click += (_, _) => { CloseRequested?.Invoke(); App.RunSetup(); };
-        panel.Children.Add(secGeneral = Section("General", UpdateRow(), setup, _theme, _boardLayout, _poll, _ownChanges, _widgetCorner, _widgetOpacity, _startup, _apiOn, _apiPort, _apiStatus,
-            Text("The Crew links extension for Edge and Chrome opens Jira issue links in Crew and adds a Crew button to Jira's issue view. It needs the Local API.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
-            extension, _extensionResult));
-
-        var footer = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Padding = new Thickness(24, 12, 24, 16), Children = { _saveResult, save, cancel } };
-        _saveResult.VerticalAlignment = VerticalAlignment.Center;
-
-        var root = new Grid();
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        var scroll = new ScrollViewer
-        {
-            Content = panel,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            HorizontalScrollMode = ScrollMode.Disabled,
-        };
-        // Opened at a section (the Pull Requests page's Add repo opens Projects): scrolled there once it's laid out.
-        _jump = label =>
-        {
-            FrameworkElement? target = label switch
-            {
-                "Jira" => secJira, "Team" => secTeam, "Rules" => secRules, "StatusFilters" => _filtersBlock, "AI" => secAi, "Widgets" => secWidgets,
-                "Projects" => secProjects, "Terminals" => secTerminals, "Microsoft" => secTeams, "General" or "Alerts" => secGeneral, _ => null,
-            };
-            if (target is null) return;
-            void Go() => scroll.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
-                scroll.ChangeView(null, Math.Max(0, target.TransformToVisual(panel).TransformPoint(new Windows.Foundation.Point(0, 0)).Y - 8), null, disableAnimation: true));
-            if (scroll.IsLoaded) { Go(); return; }
-            void Once(object sender, RoutedEventArgs e) { scroll.Loaded -= Once; Go(); }
-            scroll.Loaded += Once;
-        };
-        // The same segmented tabs as the board and issue pages: jump to a section, follow the scroll.
-        var tabs = SectionTabs(scroll, panel,
-        [
-            ("", "Microsoft", () => secTeams),
-            ("", "Jira", () => secJira),
-            ("\uE71C", "Notifications", () => secRules),
-            ("", "AI", () => secAi),
-            ("", "Widgets", () => secWidgets),
-            ("", "Repositories", () => secProjects),
-            ("\uE756", "Terminals", () => secTerminals),
-            ("", "General", () => secGeneral),
-        ], new Thickness(24, 12, 24, 0));
-        Grid.SetRow(scroll, 1);
-        Grid.SetRow(footer, 2);
-        root.Children.Add(tabs);
-        root.Children.Add(scroll);
-        root.Children.Add(footer);
-        return root;
-    }
-
-    private static FrameworkElement Section(string title, params UIElement[] children)
-    {
-        var p = new StackPanel { Spacing = 12 };
-        p.Children.Add(Text(title, "SubtitleTextBlockStyle"));
-        foreach (var c in children) p.Children.Add(c);
-        return Card(p);
-    }
 
     private static StackPanel Row(params UIElement[] children)
     {
@@ -373,14 +238,9 @@ public sealed partial class SettingsPage
         _projectPaths.Text = string.Join("\r", _s.ProjectPaths);
         foreach (var c in _s.ProjectCommands) AddCommandRow(c);
         foreach (var p in Terminals.Profiles(_s)) AddTerminalRow(p);
-        foreach (var r in _s.InboxRules) AddRuleRow(r);
+        _rulesEditor?.Load(_s.InboxRules);
         // New or removed folders show up in the commands' project lists.
-        _projectPaths.LostFocus += (_, _) =>
-        {
-            foreach (var c in _commands) FillProjects(c.Project, c.Project.SelectedItem is ComboBoxItem { Tag: string sel } ? sel : null);
-            foreach (var t in _terminalProfiles) FillProjects(t.Folder, t.Folder.SelectedItem is ComboBoxItem { Tag: string sel } ? sel : null, UserFolder);
-            RenderColors();
-        };
+        _projectPaths.LostFocus += (_, _) => ProjectsChanged();
         _colors = new(_s.ProjectColors, StringComparer.OrdinalIgnoreCase);
         RenderColors();
         _apiOn.IsOn = _s.ApiEnabled;
@@ -417,11 +277,23 @@ public sealed partial class SettingsPage
                 groupBox.Items.Add(g);
             groupBox.Text = typed;
         };
-        var jira = Text(jiraName == displayName ? "" : jiraName, "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
-        jira.VerticalAlignment = VerticalAlignment.Center;
-        _teamRows.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { check, name, groupBox, jira } });
-        _team.Add(new TeamRow(accountId, jiraName, check, name, groupBox));
+        var jira = new TextBlock { Text = jiraName == displayName ? "" : jiraName, FontSize = 12, Foreground = Theme.B(Theme.Current.Text3), VerticalAlignment = VerticalAlignment.Center };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(check, "Watch " + displayName);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(name, "Short name for " + jiraName);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(groupBox, "Group of " + jiraName);
+        name.Width = double.NaN;
+        name.MaxWidth = 300;
+        name.HorizontalAlignment = HorizontalAlignment.Stretch;
+        var grid = TeamGrid(check, Avatar(displayName, 28), name, jira, groupBox);
+        grid.Padding = new Thickness(18, 7, 18, 7);
+        var root = SettingsKit.Divided(grid);
+        _teamRows.Children.Add(root);
+        _team.Add(new TeamRow(accountId, jiraName, check, name, groupBox, root));
     }
+
+    /// <summary>The people table's columns: watch, avatar, short name, Jira name, group.</summary>
+    private static Grid TeamGrid(params FrameworkElement[] cells) =>
+        TableRow([new GridLength(52), new GridLength(40), new GridLength(1, GridUnitType.Star), GridLength.Auto, new GridLength(170)], cells);
 
     private string? EnteredToken() => string.IsNullOrEmpty(_token.Password) ? _host.Secrets.Get(SecretNames.Jira) : _token.Password;
     private string? EnteredRelayKey() => string.IsNullOrEmpty(_relayKey.Password) ? _host.Secrets.Get(SecretNames.Relay) : _relayKey.Password;
@@ -556,13 +428,16 @@ public sealed partial class SettingsPage
     private static StackPanel Labelled(string header, UIElement picker) =>
         new() { Spacing = 6, Children = { new TextBlock { Text = header }, picker } };
 
-    /// <summary>The ordered model list with health, move up/down, remove and re-enable.</summary>
+    /// <summary>The ordered model list: number, provider / model, its state, move up/down, remove and re-enable.</summary>
     private void RenderChain()
     {
+        var p = Theme.Current;
         _chainRows.Children.Clear();
         if (_chain.Count == 0)
         {
-            _chainRows.Children.Add(Text("No models: Crew uses Auto.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+            var none = SettingsKit.Help("No models: Crew uses Auto.");
+            none.Margin = new Thickness(18, 14, 18, 14);
+            _chainRows.Children.Add(none);
             return;
         }
         var now = DateTimeOffset.UtcNow;
@@ -571,21 +446,22 @@ public sealed partial class SettingsPage
             var index = i;
             var m = _chain[i];
             var state = AppHost.Instance.State.GetModelState(m.Id);
-            var (status, brush) = state switch
+            var (word, detail, hex, textHex) = state switch
             {
-                { Disabled: true } => ($"stopped: {state.Reason}", "SystemFillColorCriticalBrush"),
-                { Until: { } u } when u > now => ($"locked until {u.ToLocalTime():ddd HH:mm}", "SystemFillColorCautionBrush"),
-                _ => ("ok", "SystemFillColorSuccessBrush"),
+                { Disabled: true } => ("stopped", $"Stopped: {state.Reason}", p.Critical, p.CriticalText),
+                { Until: { } u } when u > now => ("locked", $"Locked until {u.ToLocalTime():ddd HH:mm}", p.Warning, p.WarningText),
+                _ => ("ok", "If a model fails Crew uses the next; limits lock it until they reset", p.Success, p.SuccessText),
             };
 
-            var label = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
-            label.Children.Add(new TextBlock { Text = $"{i + 1}.  {m}", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-            var st = Text(status, "CaptionTextBlockStyle", brush);
-            st.MaxLines = 2;
-            label.Children.Add(st);
+            var number = new TextBlock { Text = $"{i + 1}", FontSize = 13, Foreground = Theme.B(p.Text2), VerticalAlignment = VerticalAlignment.Center, MinWidth = 14 };
+            var name = new TextBlock { Text = m.ToString(), FontFamily = SettingsKit.Mono, FontSize = 13.5, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis };
+            var help = SettingsKit.Help(detail);
+            help.MaxLines = 2;
+            var label = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { name, help } };
 
             var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-            if (state is not null && status != "ok")
+            tools.Children.Add(SettingsKit.Pill(word, hex, textHex));
+            if (state is not null && word != "ok")
             {
                 var enable = CrewButton("\uE72C", "Re-enable", text: true);
                 enable.Click += (_, _) => { AppHost.Instance.ReEnableModel(m.Id); RenderChain(); };
@@ -603,13 +479,16 @@ public sealed partial class SettingsPage
             tools.Children.Add(down);
             tools.Children.Add(remove);
 
-            var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(12, 6, 6, 6), Background = Brush("CrewPageBackground"), CornerRadius = new CornerRadius(6) };
+            var row = new Grid { ColumnSpacing = 14, Padding = new Thickness(18, 8, 10, 8) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.Children.Add(number);
+            Grid.SetColumn(label, 1);
             row.Children.Add(label);
-            Grid.SetColumn(tools, 1);
+            Grid.SetColumn(tools, 2);
             row.Children.Add(tools);
-            _chainRows.Children.Add(row);
+            _chainRows.Children.Add(i == 0 ? row : SettingsKit.Divided(row));
         }
     }
 
@@ -642,9 +521,10 @@ public sealed partial class SettingsPage
             var task = await StartupTask.GetAsync("CrewStartup");
             _startup.IsOn = task.State is StartupTaskState.Enabled or StartupTaskState.EnabledByPolicy;
             if (task.State is StartupTaskState.DisabledByUser or StartupTaskState.DisabledByPolicy)
-                _startup.Header = "Start with Windows (turned off in Task Manager → Startup apps)";
+                if (_startupRow is not null) _startupRow.Help.Text = "Turned off in Task Manager → Startup apps";
         }
         catch (Exception) { _startup.IsEnabled = false; } // not packaged
+        if (_snapshotted && Changed().Count() <= 1) Snapshot(); // the switch read late is the saved state
     }
 
     /// <summary>Copies the extension to a folder the browser can load, puts the folder on the clipboard and opens the extensions page.</summary>
@@ -695,10 +575,7 @@ public sealed partial class SettingsPage
         _s.ReportPrompt = _reportPrompt.Text.Replace("\r", "\n").Trim();
         _s.ReportAnchors = _host.SettingsStore.Load().ReportAnchors; // set from reports, not this page
         _s.BoardLayout = (_boardLayout.SelectedItem as ComboBoxItem)?.Tag as string ?? "list";
-        _s.Team = _team.Where(t => t.Check.IsChecked == true)
-            .Select(t => new TeamMember(t.AccountId, string.IsNullOrWhiteSpace(t.Name.Text) ? t.JiraName : t.Name.Text.Trim(),
-                GroupOf(t.Group)))
-            .ToList();
+        _s.Team = TeamNow();
         _s.StaleDays = double.IsNaN(_staleDays.Value) ? 3 : (int)_staleDays.Value;
         _s.PollSeconds = double.IsNaN(_poll.Value) ? 60 : Math.Max(30, (int)_poll.Value);
         _s.AlertOnMyChanges = _ownChanges.IsOn;
@@ -720,35 +597,9 @@ public sealed partial class SettingsPage
             .ToDictionary(c => c.Key, c => c.Value, StringComparer.OrdinalIgnoreCase);
         _s.AgentProvider = (_agentProvider.SelectedItem as ComboBoxItem)?.Tag as string ?? "claude";
         _s.AgentRunner = _agentRunner.Text.Trim();
-        _s.ProjectCommands = _commands
-            .Select(c => new ProjectCommand
-            {
-                Program = (c.Program.SelectedItem as ComboBoxItem)?.Tag as string ?? "terminal",
-                Project = (c.Project.SelectedItem as ComboBoxItem)?.Tag as string ?? "",
-                Title = c.Title.Text.Trim(),
-                Command = c.Command.Text.Trim(),
-                Merge = c.Merge.IsChecked == true,
-            })
-            .Where(c => c.Command.Length > 0)
-            .ToList();
-        var terminals = _terminalProfiles
-            .Select(t => new TerminalProfile
-            {
-                Name = t.Name.Text.Trim(),
-                Command = t.Command.Text.Trim(),
-                Folder = (t.Folder.SelectedItem as ComboBoxItem)?.Tag as string ?? "",
-                Default = t.Default.IsChecked == true,
-                CrewTools = t.CrewTools.IsChecked == true,
-            })
-            .Where(t => t.Command.Length > 0)
-            .ToList();
-        if (terminals.Count > 0 && !terminals.Any(t => t.Default)) terminals[0].Default = true; // + always has one to open
-        _s.TerminalProfiles = terminals;
-        _s.InboxRules = _rules
-            .Select(r => Crew.Core.Settings.InboxRule.Of(r.Words.Select(w => w.Text), r.Actions()))
-            .OfType<Crew.Core.Settings.InboxRule>()
-            .DistinctBy(r => string.Join("\n", r.Conditions.Concat(r.Actions)).ToLowerInvariant())
-            .ToList();
+        _s.ProjectCommands = CommandsNow();
+        _s.TerminalProfiles = TerminalsNow();
+        if (_rulesEditor is not null) _s.InboxRules = _rulesEditor.Rules(); // saved as they changed; the same here
         var bases = SplitList(_baseBranches.Text);
         _s.BaseBranches = bases.Count > 0 ? bases : ["main"];
         _s.ApiEnabled = _apiOn.IsOn;
@@ -779,6 +630,10 @@ public sealed partial class SettingsPage
         _s.IssueBranches = onDisk.IssueBranches;
         _s.MergeMethod = onDisk.MergeMethod;
         _s.PinnedTabs = onDisk.PinnedTabs;
+        _s.OpenTabs = onDisk.OpenTabs; // the window keeps these as tabs open and close
+        _s.DockedTabs = onDisk.DockedTabs;
+        _s.SelectedTab = onDisk.SelectedTab;
+        _s.BottomPanelHeight = onDisk.BottomPanelHeight;
         _s.InboxMineOnly = onDisk.InboxMineOnly;
         _s.InboxView = onDisk.InboxView;
         var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -807,6 +662,37 @@ public sealed partial class SettingsPage
         return true;
     }
 
+    private List<ProjectCommand> CommandsNow() => _commands
+        .Select(c => new ProjectCommand
+        {
+            Program = (c.Program.SelectedItem as ComboBoxItem)?.Tag as string ?? "terminal",
+            Project = (c.Project.SelectedItem as ComboBoxItem)?.Tag as string ?? "",
+            Title = c.Title.Text.Trim(),
+            Command = c.Command.Text.Trim(),
+            Merge = c.Merge.IsChecked == true,
+        })
+        .Where(c => c.Command.Length > 0)
+        .ToList();
+
+    /// <summary>The terminals as saved, in the list's order (rows can be dragged).</summary>
+    private List<TerminalProfile> TerminalsNow()
+    {
+        var terminals = _terminalProfiles
+            .OrderBy(t => _terminalList.Items.IndexOf(t.Row))
+            .Select(t => new TerminalProfile
+            {
+                Name = t.Name.Text.Trim(),
+                Command = t.Command.Text.Trim(),
+                Folder = (t.Folder.SelectedItem as ComboBoxItem)?.Tag as string ?? "",
+                Default = t.Default.IsChecked == true,
+                CrewTools = t.CrewTools.IsChecked == true,
+            })
+            .Where(t => t.Command.Length > 0)
+            .ToList();
+        if (terminals.Count > 0 && !terminals.Any(t => t.Default)) terminals[0].Default = true; // + always has one to open
+        return terminals;
+    }
+
     private Button AddTerminalButton()
     {
         var add = CrewButton("\uE710", "Add terminal");
@@ -819,7 +705,9 @@ public sealed partial class SettingsPage
     private void AddTerminalRow(TerminalProfile? p)
     {
         var name = new TextBox { PlaceholderText = "PowerShell", Text = p?.Name ?? "" };
-        var command = new TextBox { PlaceholderText = "pwsh -NoLogo", Text = p?.Command ?? "" };
+        var command = new TextBox { PlaceholderText = "pwsh -NoLogo", Text = p?.Command ?? "", FontFamily = SettingsKit.Mono };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(name, "Terminal name");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(command, "Command");
         MentionPopup.AttachPlaceholders(command, () => CommandPlaceholders(false));
         var folder = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
         FillProjects(folder, p?.Folder ?? "", UserFolder);
@@ -830,79 +718,86 @@ public sealed partial class SettingsPage
         ToolTipService.SetToolTip(tools, "Adds --mcp-config with Crew's tools: open issues and diffs in Crew, Jira, pull requests. For Claude Code and its launchers.");
         var remove = IconButton("\uE74D", "Remove terminal");
         remove.VerticalAlignment = VerticalAlignment.Center;
-        if (_terminalRows.Children.Count == 0)
-            _terminalRows.Children.Add(TerminalGrid(
-                Text("Name", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
-                Text("Command", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
-                Text("Folder", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
-                Text("Crew tools", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
-                Text("Default", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
-                new Border()));
-        var row = TerminalGrid(name, command, folder, tools, isDefault, remove);
+        var grip = new FontIcon { Glyph = "\uE76F", FontSize = 12, Foreground = Theme.B(Theme.Current.Text3) };
+        var row = TerminalGrid(grip, name, command, folder, tools, isDefault, remove);
         var entry = (name, command, folder, tools, isDefault, (UIElement)row);
         _terminalProfiles.Add(entry);
-        _terminalRows.Children.Add(row);
+        _terminalList.Items.Add(row);
+        _terminalHead.Visibility = Visibility.Visible;
         remove.Click += (_, _) =>
         {
             _terminalProfiles.Remove(entry);
-            _terminalRows.Children.Remove(row);
-            if (_terminalProfiles.Count == 0) _terminalRows.Children.Clear();
+            _terminalList.Items.Remove(row);
+            if (_terminalProfiles.Count == 0) _terminalHead.Visibility = Visibility.Collapsed;
             else if (isDefault.IsChecked == true) _terminalProfiles[0].Default.IsChecked = true;
         };
     }
 
     private static Grid TerminalGrid(params FrameworkElement[] cells) =>
-        TableRow([new GridLength(170), new GridLength(1, GridUnitType.Star), new GridLength(200), new GridLength(80), new GridLength(60), new GridLength(40)], cells);
+        TableRow([new GridLength(20), new GridLength(150), new GridLength(1, GridUnitType.Star), new GridLength(180), new GridLength(80), new GridLength(60), new GridLength(40)], cells);
 
     private Button AddCommandButton()
     {
-        var add = CrewButton("", "Add command");
+        var add = CrewButton("\uE710", "Add command");
         add.HorizontalAlignment = HorizontalAlignment.Left;
         add.Click += (_, _) => AddCommandRow(null);
         return add;
     }
 
     /// <summary>
-    /// Rules in your own words: the lightning button inside the box asks the AI (through Relay) and adds what it writes
-    /// as rule rows below, to check before Save. Rules already in the list aren't added twice.
+    /// Rules in your own words: Write rules asks the AI (through Relay), with the Inbox's notifications as examples;
+    /// what it writes arrives as draft cards to accept. Rules already there aren't added twice.
     /// </summary>
-    private UIElement RulesAiBox() => AiBox(
-        "Describe the rules you want, e.g. replies to me, and my tasks moving to review", "Write the rules with AI", "AI couldn't write the rules: ",
+    private FrameworkElement RulesAiBox() => AiBox(
+        "Describe a rule, e.g. replies to me go to Focused, mute build bots", "Write rules", "AI couldn't write the rules: ",
         async text =>
         {
             var (rules, error) = await _host.WriteInboxRulesAsync(text, CancellationToken.None);
             if (rules is null) return (null, error);
-            static string KeyOf(IEnumerable<string> words) => string.Join("\n", words.Select(w => w.Trim())).ToLowerInvariant();
-            var have = _rules.Select(x => KeyOf(x.Words.Select(w => w.Text).Where(w => w.Trim().Length > 0))).ToHashSet();
-            var fresh = rules.Where(r => !have.Contains(KeyOf(r.Conditions))).ToList();
-            foreach (var r in fresh) AddRuleRow(r);
-            return (fresh.Count == 0 ? "Those rules are already in the list."
-                : $"{fresh.Count} rule{(fresh.Count == 1 ? "" : "s")} added. Check them, then Save.", null);
+            if (rules.Count == 0) return (null, "nothing matched. Try words from the notification.");
+            return (_rulesEditor!.AddAiDrafts(rules), null);
         }).Root;
 
     /// <summary>
-    /// A box to describe what you want in your own words, with the lightning button inside it, top right: the AI writes
-    /// it (<paramref name="write"/> adds the rows and says what it did, or gives the error) as rows below to check
-    /// before Save. Shared by Notification rules and the status filters. The box empties once it worked.
+    /// The AI bar: say what you want in your own words and press the button (or Enter); <paramref name="write"/> asks
+    /// the AI, adds what it wrote below, and says what it did or gives the error. Shared by Notification rules and the
+    /// status filters. The input empties once it worked and is kept when it didn't.
     /// </summary>
-    private static (FrameworkElement Root, TextBox Describe) AiBox(string placeholder, string buttonName, string failure,
+    private static (FrameworkElement Root, TextBox Describe) AiBox(string placeholder, string button, string failure,
         Func<string, Task<(string? Done, string? Error)>> write)
     {
-        var describe = new TextBox
+        var p = Theme.Current;
+        var describe = new TextBox { PlaceholderText = placeholder, VerticalAlignment = VerticalAlignment.Center };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(describe, placeholder);
+        var run = CrewButton("\uE945", button);
+        run.VerticalAlignment = VerticalAlignment.Center;
+        var spark = new FontIcon { Glyph = "\uE945", FontSize = 16, Foreground = Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center };
+        var bar = new Grid { ColumnSpacing = 12 };
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        bar.Children.Add(spark);
+        Grid.SetColumn(describe, 1);
+        bar.Children.Add(describe);
+        Grid.SetColumn(run, 2);
+        bar.Children.Add(run);
+        var shell = new Border
         {
-            PlaceholderText = placeholder,
-            AcceptsReturn = true,
-            TextWrapping = TextWrapping.Wrap,
-            MinHeight = 64,
-            Padding = new Thickness(10, 6, 48, 6), // room for the button
+            Background = Theme.B(p.Page),
+            BorderBrush = Theme.B(p.Border),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(14, 8, 8, 8),
+            Child = bar,
         };
-        var run = IconButton("\uE945", buttonName);
-        run.Width = run.Height = 32;
-        run.HorizontalAlignment = HorizontalAlignment.Right;
-        run.VerticalAlignment = VerticalAlignment.Top;
-        run.Margin = new Thickness(0, 4, 6, 0);
         var busy = SkeletonLines(1); // while the AI writes
         busy.Visibility = Visibility.Collapsed;
+        describe.KeyDown += (_, e) =>
+        {
+            if (e.Key != Windows.System.VirtualKey.Enter) return;
+            e.Handled = true;
+            if (run.IsEnabled) new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(run).Invoke(); // as a click
+        };
         run.Click += async (_, _) =>
         {
             if (describe.Text.Trim().Length == 0) { describe.Focus(FocusState.Programmatic); return; }
@@ -922,229 +817,7 @@ public sealed partial class SettingsPage
                 busy.Visibility = Visibility.Collapsed;
             }
         };
-        return (new StackPanel { Spacing = 8, Children = { new Grid { Children = { describe, run } }, busy } }, describe);
-    }
-
-    private Button AddRuleButton()
-    {
-        var add = CrewButton("\uE710", "Add rule");
-        add.HorizontalAlignment = HorizontalAlignment.Left;
-        add.Click += (_, _) => AddRuleRow(null, focus: true);
-        return add;
-    }
-
-    /// <summary>The Inbox's notifications, read once, for the rules' live match counts.</summary>
-    private IReadOnlyList<Crew.Core.State.StateStore.SentToast>? _inboxForRules;
-
-    /// <summary>
-    /// One rule: the words a notification contains (one box per condition; all must match, And adds one), what it does
-    /// (one line per action, Action adds one), how many notifications it matches now, and remove.
-    /// </summary>
-    private void AddRuleRow(Crew.Core.Settings.InboxRule? r, bool focus = false)
-    {
-        var words = new List<TextBox>();
-        var lines = new StackPanel { Spacing = 6 };
-        var (does, actionsOf) = RuleActions(r?.Actions ?? [Crew.Core.Settings.InboxRule.Focus]);
-        // How many notifications in the Inbox it catches, as you type: shows the words are right before saving.
-        var count = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
-        void Count()
-        {
-            if (Crew.Core.Settings.InboxRule.Of(words.Select(w => w.Text)) is not { } rule) { count.Text = ""; return; }
-            _inboxForRules ??= _host.State.Toasts();
-            var n = _inboxForRules.Count(t => Crew.Core.Changes.InboxRules.Matches(rule, t.Title, t.Body));
-            count.Text = n == 0 ? "No matches yet" : n == 1 ? "1 notification" : $"{n} notifications";
-        }
-
-        // A condition: its words box, with a remove button once there is more than one.
-        void AddLine(string text, bool focusIt)
-        {
-            var box = new TextBox { PlaceholderText = words.Count == 0 ? "→ In Review" : "INSTRUCT-12", Text = text };
-            var drop = IconButton("\uE711", "Remove condition");
-            drop.Width = drop.Height = 32;
-            ((FontIcon)drop.Content).FontSize = 11;
-            drop.VerticalAlignment = VerticalAlignment.Center;
-            var line = new Grid { ColumnSpacing = 6 };
-            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            Grid.SetColumn(drop, 1);
-            line.Children.Add(box);
-            line.Children.Add(drop);
-            words.Add(box);
-            lines.Children.Add(line);
-            box.TextChanged += (_, _) => Count();
-            drop.Click += (_, _) =>
-            {
-                words.Remove(box);
-                lines.Children.Remove(line);
-                Drops();
-                Count();
-            };
-            Drops();
-            if (focusIt)
-                box.Loaded += (_, _) => { box.Focus(FocusState.Programmatic); box.SelectionStart = box.Text.Length; };
-        }
-        // One condition can't be removed on its own (the rule's trash button does that).
-        void Drops()
-        {
-            foreach (var l in lines.Children.OfType<Grid>()) l.Children[1].Visibility = words.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
-        }
-
-        var conditions = r?.Conditions ?? [""];
-        for (var i = 0; i < conditions.Count; i++) AddLine(conditions[i], focus && i == conditions.Count - 1);
-        var and = CrewButton("\uE710", "And", text: true);
-        and.HorizontalAlignment = HorizontalAlignment.Left;
-        and.Click += (_, _) => AddLine("", focusIt: true);
-        Count();
-        var remove = IconButton("\uE74D", "Remove rule");
-
-        if (_ruleRows.Children.Count == 0)
-            _ruleRows.Children.Add(RuleGrid(
-                Text("A notification containing all of", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
-                Text("Then", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
-                Text("Matches now", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
-                new Border()));
-        // The actions, the count and remove start on the first condition's line.
-        foreach (var cell in new FrameworkElement[] { does, count, remove })
-        {
-            cell.VerticalAlignment = VerticalAlignment.Top;
-            cell.Margin = new Thickness(0, cell == count ? 6 : 0, 0, 0);
-        }
-        var row = RuleGrid(new StackPanel { Spacing = 4, Children = { lines, and } }, does, count, remove);
-        var entry = (words, actionsOf, (UIElement)row);
-        _rules.Add(entry);
-        _ruleRows.Children.Add(row);
-        remove.Click += (_, _) =>
-        {
-            _rules.Remove(entry);
-            _ruleRows.Children.Remove(row);
-            if (_rules.Count == 0) _ruleRows.Children.Clear(); // no rows: no header either
-        };
-    }
-
-    /// <summary>What a rule does, as its action names (Goes to → Focused, Favorites or Custom…).</summary>
-    private static readonly (string Tag, string Label)[] RuleActionKinds =
-    [
-        ("goto", "Goes to"),
-        (Crew.Core.Settings.InboxRule.Read, "Mark as read"),
-        (Crew.Core.Settings.InboxRule.Important, "Mark as important"),
-        (Crew.Core.Settings.InboxRule.Quiet, "Notify without sound"),
-        (Crew.Core.Settings.InboxRule.Ignore, "Ignore (don't notify)"),
-        (Crew.Core.Settings.InboxRule.Delete, "Delete"),
-        (Crew.Core.Settings.InboxRule.Stop, "Stop processing more rules"),
-    ];
-
-    private const string CustomTab = "custom";
-
-    /// <summary>
-    /// A rule's Then column: one line per action (what it does; for Goes to, which tab, Custom… asking for a name),
-    /// a remove button once there is more than one, and Action to add one. Returns the column and a reader of its
-    /// actions as stored ("focus", "tab:Favorites", "tab:Releases", "read" …).
-    /// </summary>
-    private static (FrameworkElement Column, Func<List<string>> Actions) RuleActions(IReadOnlyList<string> actions)
-    {
-        var lines = new StackPanel { Spacing = 6 };
-        var readers = new List<(Grid Line, Func<string?> Read)>();
-
-        void Drops()
-        {
-            foreach (var (line, _) in readers) line.Children[line.Children.Count - 1].Visibility = readers.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
-        }
-
-        void AddLine(string action)
-        {
-            var kind = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(kind, "Action");
-            foreach (var (tag, label) in RuleActionKinds) kind.Items.Add(new ComboBoxItem { Content = label, Tag = tag });
-            var target = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(target, "Goes to tab");
-            foreach (var (tag, label) in new[] { (Crew.Core.Settings.InboxRule.Focus, "Focused"), (Crew.Core.Settings.InboxRule.Favorites, "Favorites"), (CustomTab, "Custom…") })
-                target.Items.Add(new ComboBoxItem { Content = label, Tag = tag });
-            var name = new TextBox { PlaceholderText = "Tab name, e.g. Releases" };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(name, "Tab name");
-            var drop = IconButton("\uE711", "Remove action");
-            drop.Width = drop.Height = 32;
-            ((FontIcon)drop.Content).FontSize = 11;
-            drop.VerticalAlignment = VerticalAlignment.Top;
-
-            // Where it is now: a tab ("focus", "tab:…") picks Goes to and that tab; a name of its own is Custom….
-            var tab = Crew.Core.Settings.InboxRule.TabOf(action);
-            var kindTag = tab is not null ? "goto" : action;
-            kind.SelectedItem = kind.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == kindTag) ?? kind.Items[0];
-            var targetTag = tab is null || action == Crew.Core.Settings.InboxRule.Focus ? Crew.Core.Settings.InboxRule.Focus
-                : action == Crew.Core.Settings.InboxRule.Favorites ? Crew.Core.Settings.InboxRule.Favorites : CustomTab;
-            target.SelectedItem = target.Items.OfType<ComboBoxItem>().First(i => (string)i.Tag == targetTag);
-            if (targetTag == CustomTab) name.Text = tab!;
-
-            var line = new Grid { ColumnSpacing = 6, RowSpacing = 6 };
-            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(130) });
-            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            line.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            line.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            Grid.SetColumn(target, 1);
-            Grid.SetRow(name, 1);
-            Grid.SetColumnSpan(name, 2);
-            Grid.SetColumn(drop, 2);
-            line.Children.Add(kind);
-            line.Children.Add(target);
-            line.Children.Add(name);
-            line.Children.Add(drop); // last: Drops() shows or hides it
-
-            // The tab picker only for Goes to; the name box only for Custom….
-            void Shape()
-            {
-                var goes = (kind.SelectedItem as ComboBoxItem)?.Tag as string == "goto";
-                var custom = goes && (target.SelectedItem as ComboBoxItem)?.Tag as string == CustomTab;
-                target.Visibility = goes ? Visibility.Visible : Visibility.Collapsed;
-                Grid.SetColumnSpan(kind, goes ? 1 : 2);
-                name.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
-            }
-            kind.SelectionChanged += (_, _) => Shape();
-            target.SelectionChanged += (_, _) =>
-            {
-                Shape();
-                if (name.Visibility == Visibility.Visible && name.Text.Length == 0) name.Focus(FocusState.Programmatic);
-            };
-            Shape();
-
-            string? Read()
-            {
-                var k = (kind.SelectedItem as ComboBoxItem)?.Tag as string;
-                if (k != "goto") return k;
-                var t = (target.SelectedItem as ComboBoxItem)?.Tag as string;
-                return t == CustomTab ? Crew.Core.Settings.InboxRule.TabPrefix + name.Text : t;
-            }
-            var entry = (line, (Func<string?>)Read);
-            readers.Add(entry);
-            lines.Children.Add(line);
-            drop.Click += (_, _) =>
-            {
-                readers.Remove(entry);
-                lines.Children.Remove(line);
-                Drops();
-            };
-            Drops();
-        }
-
-        foreach (var a in actions) AddLine(a);
-        var add = CrewButton("\uE710", "Action", text: true);
-        add.HorizontalAlignment = HorizontalAlignment.Left;
-        add.Click += (_, _) => AddLine(Crew.Core.Settings.InboxRule.Read);
-        return (new StackPanel { Spacing = 4, Children = { lines, add } },
-            () => readers.Select(x => Crew.Core.Settings.InboxRule.Normal(x.Read())).OfType<string>().ToList());
-    }
-
-    private static Grid RuleGrid(params FrameworkElement[] cells)
-    {
-        var row = new Grid { ColumnSpacing = 12 };
-        foreach (var w in new[] { new GridLength(1, GridUnitType.Star), new GridLength(340), new GridLength(130), new GridLength(40) })
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
-        for (var i = 0; i < cells.Length; i++)
-        {
-            Grid.SetColumn(cells[i], i);
-            row.Children.Add(cells[i]);
-        }
-        return row;
+        return (new StackPanel { Spacing = 8, Children = { shell, busy } }, describe);
     }
 
     /// <summary>A terminal's first folder choice: no project, the user's own folder.</summary>
@@ -1190,18 +863,13 @@ public sealed partial class SettingsPage
         var merge = new CheckBox { IsChecked = c?.Merge == true, MinWidth = 0, Padding = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Center };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(merge, "Use as merge method");
         MentionPopup.AttachPlaceholders(command, () => CommandPlaceholders(merge.IsChecked == true));
-        var remove = IconButton("", "Remove command");
+        var remove = IconButton("\uE74D", "Remove command");
         remove.VerticalAlignment = VerticalAlignment.Center;
 
         // A table: the column names once above the rows, every row on the same columns.
         if (_commandRows.Children.Count == 0)
             _commandRows.Children.Add(CommandGrid(
-                Text("Program", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
-                Text("Project", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
-                Text("Title", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
-                Text("Command", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
-                Text("Merge", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
-                new Border()));
+                ColumnHead("Program"), ColumnHead("Project"), ColumnHead("Title"), ColumnHead("Command"), ColumnHead("Merge"), new Border()));
         var row = CommandGrid(program, project, title, command, merge, remove);
         var entry = (program, project, title, command, merge, (UIElement)row);
         _commands.Add(entry);
@@ -1263,38 +931,79 @@ public sealed partial class SettingsPage
 
     private readonly StackPanel _colorRows = new() { Spacing = 6 };
     private Dictionary<string, string> _colors = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (Border Root, Border Dot)> _folderRows = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Each project's colour (as names show it on issues and the board): a swatch that opens the colours to pick
-    /// from, with Auto (the colour it gets by itself). Saved with Save.
+    /// The project folders, a row each: its colour (as names show it on issues and the board), name and path, whether
+    /// it's a git repo, Colour (the colours to pick from, with Auto) and remove. Rows are kept by folder; a change
+    /// re-arranges them and repaints the dots.
     /// </summary>
     private void RenderColors()
     {
+        var lines = ProjectLines();
         _colorRows.Children.Clear();
-        var names = ProjectLines().Select(l => System.IO.Path.GetFileName(l.TrimEnd('\\', '/'))).Where(n => n.Length > 0)
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        if (names.Count == 0) return;
-        _colorRows.Children.Add(Text("Colours", "BodyStrongTextBlockStyle"));
-        var wrap = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 220, ItemHeight = 40 };
-        foreach (var name in names)
+        foreach (var gone in _folderRows.Keys.Where(k => !lines.Contains(k, StringComparer.OrdinalIgnoreCase)).ToList()) _folderRows.Remove(gone);
+        if (lines.Count == 0)
         {
-            var hex = _colors.TryGetValue(name, out var c) ? c : Theme.Auto(name);
-            var dot = new Border { Width = 16, Height = 16, CornerRadius = new CornerRadius(8), Background = Theme.B(hex), VerticalAlignment = VerticalAlignment.Center };
-            var label = new TextBlock { Text = name, Foreground = Theme.B(hex), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 150 };
-            var button = new Button
-            {
-                Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { dot, label } },
-                Padding = new Thickness(10, 5, 12, 6),
-                Margin = new Thickness(0, 0, 8, 0),
-                Background = Brush("CrewChipBackground"),
-                BorderThickness = new Thickness(1),
-                BorderBrush = Brush("CardStrokeColorDefaultBrush"),
-                CornerRadius = new CornerRadius(6),
-            };
-            button.Click += (_, _) => PickColor(button, name);
-            wrap.Children.Add(button);
+            var none = SettingsKit.Help("No folders yet: Add folder picks one.");
+            none.Margin = new Thickness(18, 14, 18, 14);
+            _colorRows.Children.Add(none);
+            return;
         }
-        _colorRows.Children.Add(wrap);
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var path = lines[i];
+            if (!_folderRows.TryGetValue(path, out var row)) _folderRows[path] = row = FolderRow(path);
+            var name = System.IO.Path.GetFileName(path.TrimEnd('\\', '/'));
+            row.Dot.Background = Theme.B(_colors.TryGetValue(name, out var c) ? c : Theme.Auto(name));
+            row.Root.BorderThickness = new Thickness(0, i == 0 ? 0 : 1, 0, 0);
+            _colorRows.Children.Add(row.Root);
+        }
+    }
+
+    private (Border Root, Border Dot) FolderRow(string path)
+    {
+        var p = Theme.Current;
+        var name = System.IO.Path.GetFileName(path.TrimEnd('\\', '/'));
+        var shown = name.Length > 0 ? name : path;
+        var dot = new Border { Width = 12, Height = 12, CornerRadius = new CornerRadius(6), VerticalAlignment = VerticalAlignment.Center };
+        var text = new StackPanel
+        {
+            Spacing = 2,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                new TextBlock { Text = shown, FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Theme.B(p.Text1) },
+                new TextBlock { Text = path, FontFamily = SettingsKit.Mono, FontSize = 12, Foreground = Theme.B(p.Text2), TextTrimming = TextTrimming.CharacterEllipsis },
+            },
+        };
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        if (!System.IO.Directory.Exists(path)) tools.Children.Add(SettingsKit.Pill("not found", p.Critical, p.CriticalText));
+        else if (System.IO.Directory.Exists(System.IO.Path.Combine(path, ".git")) || System.IO.File.Exists(System.IO.Path.Combine(path, ".git")))
+            tools.Children.Add(SettingsKit.Pill("git repo", p.Info, p.InfoText));
+        var colour = CrewButton("\uE790", "Colour");
+        colour.Click += (_, _) => PickColor(colour, name);
+        colour.IsEnabled = name.Length > 0;
+        var remove = IconButton("\uE711", "Remove " + shown);
+        remove.Click += (_, _) =>
+        {
+            var lines = ProjectLines();
+            lines.RemoveAll(l => l.Equals(path, StringComparison.OrdinalIgnoreCase));
+            _projectPaths.Text = string.Join("\r", lines);
+            ProjectsChanged();
+        };
+        tools.Children.Add(colour);
+        tools.Children.Add(remove);
+        var grid = new Grid { ColumnSpacing = 14, Padding = new Thickness(18, 10, 10, 10) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.Children.Add(dot);
+        Grid.SetColumn(text, 1);
+        grid.Children.Add(text);
+        Grid.SetColumn(tools, 2);
+        grid.Children.Add(tools);
+        return (new Border { BorderBrush = Theme.B(p.Border), Child = grid }, dot);
     }
 
     private void PickColor(FrameworkElement anchor, string name)
@@ -1360,7 +1069,7 @@ public sealed partial class SettingsPage
 
     private Button DetectBranchesButton()
     {
-        var detect = CrewButton("", "Detect");
+        var detect = CrewButton("\uE721", "Detect");
         detect.Click += async (_, _) => await DetectBranchesAsync(detect);
         return detect;
     }

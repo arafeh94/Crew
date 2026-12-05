@@ -64,7 +64,7 @@ public sealed class WidgetHost
 
     public WidgetBuilder Builder()
     {
-        var tasks = AppHost.Instance.RelayTasks ?? throw new RelayTaskException("Relay key not set — open Settings → AI analysis");
+        var tasks = AppHost.Instance.RelayTasks ?? throw new RelayTaskException("Relay key not set — open Settings → Relay");
         return new WidgetBuilder(Store, tasks, () => AppHost.Instance.Settings.WidgetBuilder);
     }
 
@@ -338,7 +338,7 @@ public sealed class WidgetHost
                     AskResult asked;
                     if (provider is null)
                     {
-                        // Crew's own AI models (Settings → AI analysis), as its other AI features ask them: the same
+                        // Crew's own AI models (Settings → Relay), as its other AI features ask them: the same
                         // order, and models that are rate-limited or failing are skipped.
                         var host = AppHost.Instance;
                         var (ok, failed) = await RelayTargets.AskFirstAsync(host.Relay, Arg(0), schema, host.Settings,

@@ -174,9 +174,9 @@ public static class RelayTargets
         }
         return (null, reasons.Count switch
         {
-            0 => "no model available; check Settings → AI analysis",
+            0 => "no model available; check Settings → Relay",
             1 => only!,
-            _ => "no model answered. " + string.Join(" · ", reasons) + ". Check Settings → AI analysis.",
+            _ => "no model answered. " + string.Join(" · ", reasons) + ". Check Settings → Relay.",
         });
     }
     public static string StripFence(string s)
