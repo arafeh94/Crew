@@ -168,6 +168,9 @@ public sealed partial class SettingsPage
         _title.Margin = new Thickness(0, 6, 0, 2);
         _pageHolder.Margin = new Thickness(0, 10, 0, 0);
         _content.Content = column;
+        // A set width (940, or the window when narrower), not the widest content's: typing a long line in a box
+        // or opening another tab doesn't resize the page.
+        _content.SizeChanged += (_, e) => column.Width = Math.Min(column.MaxWidth, e.NewSize.Width);
         // N (not while typing) on Notifications: a new rule, as its New rule button.
         _content.KeyDown += (_, e) =>
         {
