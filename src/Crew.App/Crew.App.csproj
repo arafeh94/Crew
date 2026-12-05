@@ -32,6 +32,8 @@
     <Content Include="WidgetGallery\**\*" CopyToOutputDirectory="PreserveNewest" />
     <!-- The Diff tab's line view (Monaco), served at https://diff.crew/: the page and its bundle, not its sources. -->
     <Content Include="DiffView\index.html;DiffView\diff.css;DiffView\dist\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The Terminal tab's page: xterm.js (MIT, lib\LICENSE-xterm.txt), served at https://terminal.crew/. -->
+    <Content Include="TerminalView\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Remove="DiffView\src\**" />
     <Compile Remove="DiffView\src\**" />
     <Content Include="..\..\extension\**\*" Link="Extension\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

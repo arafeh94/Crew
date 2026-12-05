@@ -1,0 +1,199 @@
+using System.Text.Json;
+using Crew.App.Services;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.Web.WebView2.Core;
+using Windows.ApplicationModel.DataTransfer;
+using static Crew.App.Views.WindowHelpers;
+
+namespace Crew.App.Views;
+
+/// <summary>
+/// A Terminal tab's page: xterm.js (TerminalView folder, served at https://terminal.crew/) drawing a
+/// <see cref="TerminalSession"/>, in Crew's palette. Typing, pasting and resizing go to the program; Ctrl+C copies a
+/// selection; links open in the browser. When the program has ended, Run again starts it once more in the same tab.
+/// </summary>
+internal sealed class TerminalView
+{
+    public const string Glyph = ""; // CommandPrompt
+    private const string Host = "terminal.crew";
+
+    private readonly TerminalSession _session;
+    private readonly Grid _root = new();
+    private readonly Button _again = CrewButton("", "Run again");
+    private WebView2? _web;
+    private bool _ready;
+    private readonly Action<string> _viewer;
+    private readonly Action _changed;
+
+    public UIElement Root => _root;
+
+    public TerminalView(TerminalSession session)
+    {
+        _session = session;
+        _root.Background = Theme.B(Theme.Current.Card);
+        _again.HorizontalAlignment = HorizontalAlignment.Right;
+        _again.VerticalAlignment = VerticalAlignment.Top;
+        _again.Margin = new Thickness(0, 10, 22, 0);
+        _again.Click += (_, _) =>
+        {
+            if (_session.Start() is { } why) Toast(_again, why, error: true);
+        };
+        _root.Children.Add(_again);
+        _viewer = text => App.RunOnUi(() => Post(new { type = "output", data = text }));
+        _changed = () => App.RunOnUi(ShowAgain);
+        ShowAgain();
+        _root.Loaded += (_, _) =>
+        {
+            _session.Changed += _changed;
+            ShowAgain();
+            if (_web is null) Start();
+            else Post(new { type = "focus" });
+        };
+        _root.Unloaded += (_, _) => _session.Changed -= _changed;
+    }
+
+    private void ShowAgain() => _again.Visibility = _session.Running ? Visibility.Collapsed : Visibility.Visible;
+
+    /// <summary>The tab closed: stop drawing (the session itself is closed by its owner).</summary>
+    public void Shut()
+    {
+        _session.Detach(_viewer);
+        _session.Changed -= _changed;
+        var web = _web;
+        _web = null;
+        _ready = false;
+        if (web is null) return;
+        _root.Children.Remove(web);
+        web.Close();
+    }
+
+    private void Post(object message)
+    {
+        if (!_ready || _web?.CoreWebView2 is not { } core) return;
+        try { core.PostWebMessageAsJson(JsonSerializer.Serialize(message)); }
+        catch (Exception ex) { Log.Write("terminal view: post: " + ex.Message); }
+    }
+
+    private async void Start()
+    {
+        var web = _web = new WebView2 { DefaultBackgroundColor = Theme.Parse(Theme.Current.Card) };
+        _ready = false;
+        _root.Children.Insert(0, web);
+        try
+        {
+            await web.EnsureCoreWebView2Async(await WidgetHost.Instance.EnvironmentAsync());
+            if (_web != web) { web.Close(); return; }
+            var core = web.CoreWebView2;
+            var s = core.Settings;
+            s.AreDevToolsEnabled = false;
+            s.AreDefaultContextMenusEnabled = false; // right-click copies or pastes, as in Windows Terminal
+            s.IsZoomControlEnabled = false;
+            s.AreBrowserAcceleratorKeysEnabled = false; // F5, Ctrl+P, Ctrl+F… reach the program, not the browser
+            s.IsStatusBarEnabled = false;
+            core.SetVirtualHostNameToFolderMapping(Host, Path.Combine(AppContext.BaseDirectory, "TerminalView"), CoreWebView2HostResourceAccessKind.Allow);
+            core.NavigationStarting += (_, e) => { if (!e.Uri.StartsWith($"https://{Host}/", StringComparison.OrdinalIgnoreCase)) e.Cancel = true; };
+            core.NewWindowRequested += (_, e) => e.Handled = true;
+            core.WebMessageReceived += (_, e) => Received(web, e.WebMessageAsJson);
+            core.ProcessFailed += (_, e) =>
+            {
+                Log.Write($"terminal view: browser {e.ProcessFailedKind}");
+                if (_web != web || e.ProcessFailedKind is not (CoreWebView2ProcessFailedKind.RenderProcessExited or CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)) return;
+                Shut();
+                if (_root.IsLoaded) Start(); // drawn again from the kept output
+            };
+            core.Navigate($"https://{Host}/index.html");
+        }
+        catch (Exception ex)
+        {
+            Log.Write("terminal view: couldn't start: " + ex.Message);
+            Toast(_root, $"Couldn't show the terminal: {ex.Message}. The Microsoft Edge WebView2 Runtime may be missing.", error: true);
+        }
+    }
+
+    private void Received(WebView2 web, string json)
+    {
+        if (_web != web) return;
+        JsonElement m;
+        try { m = JsonDocument.Parse(json).RootElement; }
+        catch (JsonException) { return; }
+        string? Str(string name) => m.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        int Int(string name) => m.TryGetProperty(name, out var v) && v.TryGetInt32(out var n) ? n : 0;
+        switch (Str("type"))
+        {
+            case "ready":
+                _ready = true;
+                Post(new { type = "theme", theme = XtermTheme() });
+                Post(new { type = "reset" });
+                if (Int("cols") > 1) _session.Resize(Int("cols"), Int("rows"));
+                var kept = _session.Attach(_viewer);
+                if (kept.Length > 0) Post(new { type = "output", data = kept });
+                Post(new { type = "focus" });
+                web.Focus(FocusState.Programmatic);
+                break;
+            case "input":
+                if (Str("data") is { } data) _session.Write(data);
+                break;
+            case "resize":
+                if (Int("cols") > 1 && Int("rows") > 1) _session.Resize(Int("cols"), Int("rows"));
+                break;
+            case "copy":
+                if (Str("text") is { Length: > 0 } text)
+                {
+                    var package = new DataPackage();
+                    package.SetText(text);
+                    Clipboard.SetContent(package);
+                }
+                break;
+            case "paste":
+                _ = PasteAsync();
+                break;
+            case "open":
+                if (Uri.TryCreate(Str("url"), UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
+                    _ = Windows.System.Launcher.LaunchUriAsync(uri);
+                break;
+        }
+    }
+
+    private async Task PasteAsync()
+    {
+        try
+        {
+            var content = Clipboard.GetContent();
+            if (!content.Contains(StandardDataFormats.Text)) return;
+            Post(new { type = "paste", text = await content.GetTextAsync() });
+        }
+        catch (Exception ex) { Log.Write("terminal view: paste: " + ex.Message); }
+    }
+
+    /// <summary>xterm.js's colours from Crew's palette: the page, its text, the accent, and the status colours as ANSI.</summary>
+    private static object XtermTheme()
+    {
+        var p = Theme.Current;
+        return new
+        {
+            background = p.Card,
+            foreground = p.Text1,
+            cursor = p.Accent,
+            cursorAccent = p.Card,
+            selectionBackground = p.Accent + "55",
+            scrollbar = p.Border,
+            black = p.Card2, brightBlack = p.Text3,
+            red = p.Critical, brightRed = p.CriticalText,
+            green = p.Success, brightGreen = p.SuccessText,
+            yellow = p.Warning, brightYellow = p.WarningText,
+            blue = p.Info, brightBlue = p.InfoText,
+            magenta = p.Review, brightMagenta = p.ReviewText,
+            cyan = Mix(p.Info, p.Success), brightCyan = Mix(p.InfoText, p.SuccessText),
+            white = p.Text2, brightWhite = p.Text1,
+        };
+    }
+
+    /// <summary>Halfway between two "#RRGGBB" colours (cyan from blue and green).</summary>
+    private static string Mix(string a, string b)
+    {
+        var x = Theme.Parse(a);
+        var y = Theme.Parse(b);
+        return $"#{(x.R + y.R) / 2:X2}{(x.G + y.G) / 2:X2}{(x.B + y.B) / 2:X2}";
+    }
+}

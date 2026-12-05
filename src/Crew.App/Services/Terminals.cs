@@ -1,0 +1,172 @@
+using System.Diagnostics;
+using System.Text;
+using Crew.Core.Terminal;
+
+namespace Crew.App.Services;
+
+/// <summary>
+/// One run in a Terminal tab: a program in a pseudo-console, and what it printed (kept, capped, so a new view (the
+/// window rebuilt for a theme) shows it again). It never closes on its own: when the program ends the session stays,
+/// says so, and can run again.
+/// </summary>
+public sealed class TerminalSession
+{
+    private const int Keep = 2 * 1024 * 1024; // characters of output kept for a new view
+
+    private readonly object _gate = new();
+    private readonly StringBuilder _output = new();
+    private readonly Func<ProcessStartInfo> _make;
+    private PseudoConsole? _pty;
+    private Action<string>? _viewer;
+    private (int Cols, int Rows) _size = (120, 30);
+
+    public string Id { get; } = Guid.NewGuid().ToString("N")[..8];
+    public string Title { get; }
+    public bool Running { get; private set; }
+    /// <summary>The last run's exit code, null while running (or when it couldn't start).</summary>
+    public int? ExitCode { get; private set; }
+
+    /// <summary>Running changed (started, ended). On a background thread.</summary>
+    public event Action? Changed;
+
+    internal TerminalSession(string title, Func<ProcessStartInfo> make)
+    {
+        Title = title;
+        _make = make;
+    }
+
+    /// <summary>Starts (again). Returns why it couldn't, or null.</summary>
+    public string? Start()
+    {
+        ProcessStartInfo psi;
+        string line;
+        try
+        {
+            psi = _make();
+            line = psi.ArgumentList.Count > 0 ? CommandLine.Join(psi.FileName, psi.ArgumentList)
+                : CommandLine.Quote(psi.FileName) + (string.IsNullOrEmpty(psi.Arguments) ? "" : " " + psi.Arguments);
+        }
+        catch (Exception ex) { return ex.Message; }
+        PseudoConsole pty;
+        try { pty = PseudoConsole.Start(line, string.IsNullOrEmpty(psi.WorkingDirectory) ? Environment.CurrentDirectory : psi.WorkingDirectory, _size.Cols, _size.Rows); }
+        catch (Exception ex)
+        {
+            Log.Write($"terminal {Title}: {ex.Message}");
+            return $"Couldn't start {Path.GetFileName(psi.FileName)}: {ex.Message}";
+        }
+        lock (_gate)
+        {
+            _pty?.Dispose();
+            _pty = pty;
+            Running = true;
+            ExitCode = null;
+        }
+        pty.Output += Emit;
+        pty.Exited += code =>
+        {
+            lock (_gate)
+            {
+                if (_pty != pty) return; // an older run
+                Running = false;
+                ExitCode = code;
+            }
+            Emit($"\r\n\x1b[0m\x1b[90m[exited with code {code}]\x1b[0m\r\n");
+            Changed?.Invoke();
+        };
+        Changed?.Invoke();
+        return null;
+    }
+
+    /// <summary>A view starts showing this session: everything kept so far, then each new piece (until <see cref="Detach"/>).</summary>
+    public string Attach(Action<string> viewer)
+    {
+        lock (_gate)
+        {
+            _viewer = viewer;
+            return _output.ToString();
+        }
+    }
+
+    public void Detach(Action<string> viewer)
+    {
+        lock (_gate) if (_viewer == viewer) _viewer = null;
+    }
+
+    private void Emit(string text)
+    {
+        Action<string>? viewer;
+        lock (_gate)
+        {
+            _output.Append(text);
+            if (_output.Length > Keep) _output.Remove(0, _output.Length - Keep * 3 / 4);
+            viewer = _viewer;
+        }
+        viewer?.Invoke(text);
+    }
+
+    public void Write(string text) => _pty?.Write(text);
+
+    public void Resize(int cols, int rows)
+    {
+        _size = (cols, rows);
+        _pty?.Resize(cols, rows);
+    }
+
+    /// <summary>Ends the program and lets go of it (its tab closed).</summary>
+    public void Close()
+    {
+        PseudoConsole? pty;
+        lock (_gate) { pty = _pty; _pty = null; Running = false; _viewer = null; }
+        pty?.Dispose();
+        Changed?.Invoke();
+    }
+}
+
+/// <summary>
+/// Every Terminal tab's session. They belong to Crew, not to a window: a theme change rebuilds the window and the
+/// tabs come back. Quitting with sessions running asks first; an update waits for them (<see cref="AllDone"/>).
+/// </summary>
+public static class Terminals
+{
+    private static readonly List<TerminalSession> Sessions = [];
+
+    public static IReadOnlyList<TerminalSession> All
+    {
+        get { lock (Sessions) return [.. Sessions]; }
+    }
+
+    public static int RunningCount
+    {
+        get { lock (Sessions) return Sessions.Count(s => s.Running); }
+    }
+
+    /// <summary>A session ended (or closed) and none is running now. On a background thread.</summary>
+    public static event Action? AllDone;
+
+    /// <summary>
+    /// Runs it in a new Terminal tab (Crew comes to the front). <paramref name="make"/> is called for each run (Run
+    /// again too), so one-shot files it writes are written again. Returns why it couldn't start, or null.
+    /// </summary>
+    public static string? Open(string title, Func<ProcessStartInfo> make)
+    {
+        var session = new TerminalSession(title, make);
+        if (session.Start() is { } error) return error;
+        lock (Sessions) Sessions.Add(session);
+        session.Changed += () => { if (!session.Running && RunningCount == 0) AllDone?.Invoke(); };
+        App.RunOnUi(() => App.OpenTerminal(session));
+        return null;
+    }
+
+    /// <summary>Its tab closed: the program ends and the session goes.</summary>
+    public static void Remove(TerminalSession session)
+    {
+        lock (Sessions) Sessions.Remove(session);
+        session.Close();
+    }
+
+    /// <summary>Crew quits: every program ends.</summary>
+    public static void CloseAll()
+    {
+        foreach (var s in All) Remove(s);
+    }
+}

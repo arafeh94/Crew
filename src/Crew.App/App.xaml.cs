@@ -255,6 +255,13 @@ public partial class App : Application
         }
     }
 
+    /// <summary>Shows a terminal session in its tab (or switches to it).</summary>
+    public static void OpenTerminal(TerminalSession session)
+    {
+        ShowMain();
+        _main!.OpenTerminalTab(session);
+    }
+
     /// <summary>Opens the Diff tab for the issue's branches (or switches to it).</summary>
     public static void OpenDiff(string issueKey, IReadOnlyList<Crew.Core.Git.GitBranch> branches)
     {
@@ -323,11 +330,35 @@ public partial class App : Application
     public static Task RefreshNowAsync() => _loop?.TickAsync() ?? Task.CompletedTask;
 
     private static bool _quitting;
+    private static bool _askingToQuit;
 
+    /// <summary>Quits; with terminals running, shows Crew and asks first (quitting ends them).</summary>
     public static void Quit()
     {
-        if (_quitting) return; // a second Quit (tray clicked again while closing) must not stop things twice
+        if (_quitting || _askingToQuit) return; // a second Quit (tray clicked again while closing) must not stop things twice
+        if (Terminals.RunningCount is var n and > 0) { _ = AskToQuitAsync(n); return; }
+        QuitNow();
+    }
+
+    private static async Task AskToQuitAsync(int running)
+    {
+        _askingToQuit = true;
+        try
+        {
+            ShowMain();
+            if ((_main?.Content as FrameworkElement)?.XamlRoot is not { } root) return;
+            var them = running == 1 ? "1 terminal is" : $"{running} terminals are";
+            if (await Views.WindowHelpers.ConfirmAsync(root, "Quit Crew?", $"{them} still running. Quitting ends {(running == 1 ? "it" : "them")}.", "Quit", "Keep running"))
+                QuitNow();
+        }
+        finally { _askingToQuit = false; }
+    }
+
+    private static void QuitNow()
+    {
+        if (_quitting) return;
         _quitting = true;
+        Terminals.CloseAll();
         _loop?.Stop();
         LocalApi.Stop();
         _tray?.Dispose();

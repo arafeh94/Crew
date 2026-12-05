@@ -36,10 +36,9 @@ public static class CommandRunner
             start.UseShellExecute = false; // a console program started from a window app gets its own window
             start.CreateNoWindow = false;
             if (c.Program == "powershell")
-                foreach (var a in new[] { "-NoExit", "-NoLogo", "-Command", c.Command }) start.ArgumentList.Add(a);
-            else start.Arguments = "/k " + c.Command; // cmd reads the rest of the line as the command
-            Process.Start(start);
-            return null;
+                foreach (var a in new[] { "-NoLogo", "-Command", c.Command }) start.ArgumentList.Add(a);
+            else start.Arguments = "/c " + c.Command; // cmd reads the rest of the line; the tab stays when it ends
+            return Terminals.Open(title, () => start) is { } error ? $"Couldn't run {title}: {error}" : null;
         }
         catch (Exception ex) { return $"Couldn't run {title}: {ex.Message}"; }
     }

@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<!-- Crew's Terminal tab: xterm.js drawing a pseudo-console Crew runs (see Views/TerminalView.cs). -->
+<link rel="stylesheet" href="lib/xterm.css">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg, #1e1e1e); }
+  #term { position: absolute; inset: 8px 4px 4px 10px; }
+  .xterm-viewport::-webkit-scrollbar { width: 10px; }
+  .xterm-viewport::-webkit-scrollbar-thumb { background: var(--thumb, #555); border-radius: 5px; border: 2px solid var(--bg, #1e1e1e); }
+  .xterm-viewport::-webkit-scrollbar-track { background: transparent; }
+</style>
+</head>
+<body>
+<div id="term"></div>
+<script src="lib/xterm.js"></script>
+<script src="lib/addon-fit.js"></script>
+<script src="lib/addon-web-links.js"></script>
+<script src="term.js"></script>
+</body>
+</html>

@@ -128,7 +128,7 @@ public static partial class ClaudeLauncher
     {
         if (Providers.All(p => p.Id != provider)) provider = DefaultCli;
         if (AgentApps.Handles(provider)) return AgentApps.Open(provider, Label(provider), folder, sessionName, AppMessage(task, guidance, plan));
-        return Start(provider, runner, folder, ProviderArgs(provider, sessionName, guidance, task, extraFolders, plan));
+        return Start(provider, runner, folder, sessionName, ProviderArgs(provider, sessionName, guidance, task, extraFolders, plan));
     }
 
     /// <summary>
@@ -145,10 +145,11 @@ public static partial class ClaudeLauncher
             "codex" => [command],
             _ => ["--name", title, "--", command],
         };
-        return Start(provider, runner, folder, args);
+        return Start(provider, runner, folder, title, args);
     }
 
-    private static string? Start(string provider, string? runner, string folder, List<string> providerArgs)
+    /// <summary>Starts the agent in a Terminal tab titled <paramref name="title"/>. Returns an error, or null.</summary>
+    private static string? Start(string provider, string? runner, string folder, string title, List<string> providerArgs)
     {
         if (!Directory.Exists(folder)) return $"The folder {folder} doesn't exist. Fix it in Settings → Projects.";
         var words = SplitCommand(string.IsNullOrWhiteSpace(runner) ? provider : runner.Trim());
@@ -163,7 +164,7 @@ public static partial class ClaudeLauncher
             if (string.IsNullOrWhiteSpace(runner))
                 return $"{Providers.First(p => p.Id == provider).Label} isn't installed ({provider} wasn't found). Install it, or set a runner in Settings → Projects.";
             if (words[0].IndexOfAny(['\\', '/']) >= 0) return $"Couldn't find the runner \"{words[0]}\". Check Settings → Projects → Runner.";
-            return ThroughPowerShell(words[0], args, folder);
+            return ThroughPowerShell(words[0], args, folder, title);
         }
         args.InsertRange(0, before);
 
@@ -180,15 +181,7 @@ public static partial class ClaudeLauncher
             start.Arguments = "/c \"\"" + program + "\" " + string.Join(" ", args.Select(a => "\"" + a.Replace("\r", "").Replace("\n", " ").Replace("\"", "'") + "\"")) + "\"";
         }
         else foreach (var a in args) start.ArgumentList.Add(a);
-        try
-        {
-            Process.Start(start);
-            return null;
-        }
-        catch (Exception ex)
-        {
-            return $"Couldn't start {Path.GetFileName(program)}: {ex.Message}";
-        }
+        return Terminals.Open(title, () => start);
     }
 
     /// <summary>
@@ -197,9 +190,10 @@ public static partial class ClaudeLauncher
     /// loaded. The arguments go through a JSON file, not the command line. Inside, "claude" is pointed at claude.exe:
     /// npm's claude.cmd runs through cmd.exe, which would cut the prompt at its first line break.
     /// </summary>
-    private static string? ThroughPowerShell(string command, List<string> args, string folder)
+    private static string? ThroughPowerShell(string command, List<string> args, string folder, string title)
     {
-        try
+        // Written again for each run (Run again): the script deletes itself and its arguments once read.
+        ProcessStartInfo Make()
         {
             var dir = Path.Combine(Path.GetTempPath(), "Crew", "agent");
             Directory.CreateDirectory(dir);
@@ -228,13 +222,9 @@ public static partial class ClaudeLauncher
                 CreateNoWindow = false,
             };
             foreach (var a in new[] { "-NoLogo", "-ExecutionPolicy", "Bypass", "-File", script }) start.ArgumentList.Add(a);
-            Process.Start(start);
-            return null;
+            return start;
         }
-        catch (Exception ex)
-        {
-            return $"Couldn't start {command}: {ex.Message}";
-        }
+        return Terminals.Open(title, Make) is { } error ? $"Couldn't start {command}: {error}" : null;
     }
 
     /// <summary>

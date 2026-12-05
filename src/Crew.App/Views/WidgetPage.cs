@@ -252,19 +252,7 @@ public sealed partial class WidgetPage
     public async Task<bool> ConfirmCloseAsync()
     {
         if (_mode != Mode.Working || _root.XamlRoot is null) return true;
-        var dialog = new ContentDialog
-        {
-            XamlRoot = _root.XamlRoot,
-            RequestedTheme = Theme.ElementTheme,
-            Title = "Are you sure?",
-            Content = Saved
-                ? "The agent is still working on this widget. Closing stops waiting for it and its changes aren't shown."
-                : "The agent is still building this widget. Closing the tab throws it away.",
-            PrimaryButtonText = "Close",
-            CloseButtonText = "Keep building",
-            DefaultButton = ContentDialogButton.Close,
-        };
-        return await dialog.ShowAsync() == ContentDialogResult.Primary;
+        return await ConfirmAsync(_root.XamlRoot, "Are you sure?", Saved ? "The agent is still working on this widget. Closing stops waiting for it and its changes aren't shown." : "The agent is still building this widget. Closing the tab throws it away.", "Close", "Keep building");
     }
 
     /// <summary>Stops the widget when its tab goes away without a save (or the window closes).</summary>
@@ -372,19 +360,7 @@ public sealed partial class WidgetPage
     /// <summary>Cancel from the edit bar: asks first, since it throws the agent's work away.</summary>
     private async Task ConfirmCancelAsync()
     {
-        var dialog = new ContentDialog
-        {
-            XamlRoot = _root.XamlRoot,
-            RequestedTheme = Theme.ElementTheme,
-            Title = "Are you sure?",
-            Content = Saved
-                ? "Your changes are discarded and the widget goes back to how it was when you last saved it."
-                : "This widget isn't saved yet, so it is deleted.",
-            PrimaryButtonText = "Discard",
-            CloseButtonText = "Keep editing",
-            DefaultButton = ContentDialogButton.Close,
-        };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        if (!await ConfirmAsync(_root.XamlRoot, "Are you sure?", Saved ? "Your changes are discarded and the widget goes back to how it was when you last saved it." : "This widget isn't saved yet, so it is deleted.", "Discard", "Keep editing")) return;
         await CancelAsync();
     }
 
@@ -411,17 +387,7 @@ public sealed partial class WidgetPage
 
     private async Task UninstallAsync()
     {
-        var dialog = new ContentDialog
-        {
-            XamlRoot = _root.XamlRoot,
-            RequestedTheme = Theme.ElementTheme,
-            Title = $"Uninstall {Name}?",
-            Content = "The widget and everything it saved are deleted.",
-            PrimaryButtonText = "Uninstall",
-            CloseButtonText = "Keep",
-            DefaultButton = ContentDialogButton.Close,
-        };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        if (!await ConfirmAsync(_root.XamlRoot, $"Uninstall {Name}?", "The widget and everything it saved are deleted.", "Uninstall", "Keep")) return;
         await CloseAsync(discard: true);
         _removed(this);
     }

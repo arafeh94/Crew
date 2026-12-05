@@ -45,9 +45,18 @@ public static class Updates
     /// <summary>Raised after each check, on a background thread.</summary>
     public static event Action? Changed;
 
+    /// <summary>Update was asked for while terminals ran: it starts by itself when the last one finishes.</summary>
+    public static bool WaitingForTerminals { get; private set; }
+
     public static void Start()
     {
         ReportLastRun();
+        Terminals.AllDone += () =>
+        {
+            if (!WaitingForTerminals) return;
+            WaitingForTerminals = false;
+            App.RunOnUi(() => { if (Run() is { } why) Toasts.ShowText("Couldn't update Crew", why); });
+        };
         if (Source is null && !FromRelease) { Log.Write("updates: not installed from a clone or a release, so no update checks"); return; }
         _timer = new Timer(_ => _ = CheckAsync(notify: true), null, TimeSpan.FromMinutes(1), Every);
     }
@@ -93,6 +102,14 @@ public static class Updates
     /// </summary>
     public static string? Run()
     {
+        // Updating restarts Crew, which would end what runs in its terminals: wait for them.
+        if (Terminals.RunningCount is var running and > 0)
+        {
+            WaitingForTerminals = true;
+            Changed?.Invoke();
+            return running == 1 ? "Crew updates when the running terminal finishes." : $"Crew updates when the {running} running terminals finish.";
+        }
+        WaitingForTerminals = false;
         if (FromRelease) return RunRelease();
         if (Source is not { } source) return "Crew wasn't installed with build\\package.ps1 -Install, so it can't update itself.";
         if (Status?.Blocker is { } why) return why;

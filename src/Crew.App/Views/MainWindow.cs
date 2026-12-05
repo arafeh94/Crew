@@ -66,9 +66,11 @@ public sealed partial class MainWindow : Window
             _quick.Abandon(); // a widget's open bug report gets null, not a promise that never ends
             _inbox?.Unhook();
             _clockButton?.Unhook();
+            DetachTerminals();
         };
         Render();
         StartWidgets();
+        RestoreTerminals();
         _tabs.SelectedItem = _home; // pinned widget tabs went in before Home, and the selection slid onto the first
         // The pinned tabs come back once the window is up (issue pages start loading in the background).
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => _ = RestorePinsAsync());
@@ -161,7 +163,7 @@ public sealed partial class MainWindow : Window
         {
             if (_pinnedTabs.Contains(e.Tab)) return; // a pinned tab stays (unpin it first), as in browsers
             if (ReferenceEquals(e.Tab, _inboxTab) || ReferenceEquals(e.Tab, _settingsTab)) return; // hidden tabs never close here
-            if (await CloseWidgetTabAsync(e.Tab)) _tabs.TabItems.Remove(e.Tab);
+            if (await CloseWidgetTabAsync(e.Tab) && await CloseTerminalTabAsync(e.Tab)) _tabs.TabItems.Remove(e.Tab);
         };
         _tabs.AddTabButtonClick += (_, _) => NewWidget();
         _tabs.SelectionChanged += (_, e) => WidgetSelectionChanged(e);
@@ -377,10 +379,13 @@ public sealed partial class MainWindow : Window
         var holder = new Grid { Children = { button, dot } };
         button.Click += (_, _) =>
         {
-            if (Updates.Run() is { } why) Toast(button, why, error: true);
+            if (Updates.Run() is { } why) Toast(button, why, error: !Updates.WaitingForTerminals);
         };
-        void Show() => holder.Visibility = Updates.Status is { Ready: true } && Updates.Error is null
-            ? Visibility.Visible : Visibility.Collapsed;
+        void Show()
+        {
+            holder.Visibility = Updates.Status is { Ready: true } && Updates.Error is null ? Visibility.Visible : Visibility.Collapsed;
+            ToolTipService.SetToolTip(button, Updates.WaitingForTerminals ? "Crew updates when the running terminals finish" : "Update Crew");
+        }
         Show();
         Action show = () => App.RunOnUi(Show);
         Hook(() => Updates.Changed += show, () => Updates.Changed -= show);
