@@ -1038,6 +1038,9 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         catch (Exception ex) { Log.Write("couldn't read your Jira name: " + ex.Message); }
     }
 
+    /// <summary>Jeff again from the stored key (Settings' Test saves a key that works, before Save).</summary>
+    public void ReloadJeff() => Jeff = new JeffClient(_jeffHttp, Secrets.Get(SecretNames.Jeff));
+
     public void ReloadSettings()
     {
         Settings = SettingsStore.Load();

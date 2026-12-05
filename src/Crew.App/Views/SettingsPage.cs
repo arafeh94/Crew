@@ -328,7 +328,10 @@ public sealed partial class SettingsPage
         return _enteredJeff;
     }
 
-    /// <summary>Lists Jeff's functions (the rules' models); Test says how it went.</summary>
+    /// <summary>
+    /// Lists Jeff's functions (the rules' models); Test says how it went. A typed key that works is stored there and
+    /// then, so Jeff is on at once (no Save needed for it).
+    /// </summary>
     private async Task LoadJeffAsync(bool quiet = false)
     {
         var jeff = EnteredJeff();
@@ -336,7 +339,17 @@ public sealed partial class SettingsPage
         try
         {
             _jeffFunctions = (await jeff.FunctionIdsAsync(CancellationToken.None)).ToList();
-            if (!quiet) Toast(_jeffKey, $"Jeff works: {_jeffFunctions.Count} decision models.");
+            var typed = _jeffKey.Password.Trim();
+            if (typed.Length > 0 && typed != _host.Secrets.Get(SecretNames.Jeff))
+            {
+                _host.Secrets.Set(SecretNames.Jeff, typed);
+                _host.ReloadJeff();
+                _jeffKey.Password = "";
+                _jeffKey.PlaceholderText = StoredSecret;
+                _decisionProvider = "jeff";
+                Log.Write("jeff: key tested and stored");
+            }
+            if (!quiet) Toast(_jeffKey, $"Jeff is on: {_jeffFunctions.Count} decision models.");
             ShowDecisionSetup();
         }
         catch (Exception ex)

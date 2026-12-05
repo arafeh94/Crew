@@ -182,28 +182,21 @@ public sealed partial class SettingsPage
             _rulesEditor.NewRule();
         };
 
-        // ---- Footer: unsaved count on the left, the four actions on the right.
-        var reset = CrewButton("\uE7A7", "Reset", text: true);
-        reset.Click += (_, _) => ResetTab();
-        var cancel = CrewButton("\uE711", "Cancel");
-        cancel.Click += async (_, _) => await CancelAsync();
-        var apply = CrewButton("\uE73E", "Apply");
-        apply.Click += async (_, _) => await ApplyAsync(close: false);
-        var save = CrewButton("\uE74E", "Save", primary: true);
-        save.Click += async (_, _) => await ApplyAsync(close: true);
-        _unsavedText.Foreground = Theme.B(p.AccentText);
-        _unsaved.Children.Add(new Ellipse { Width = 7, Height = 7, Fill = Theme.B(p.Accent), VerticalAlignment = VerticalAlignment.Center });
+        // ---- Footer: changes save by themselves (a moment after the last one); Close saves what's left and closes.
+        var close = CrewButton("\uE711", "Close");
+        close.Click += async (_, _) => { await AutoSaveAsync(); CloseRequested?.Invoke(); };
+        _unsavedText.Foreground = Theme.B(p.Text3);
+        _unsavedText.Text = "Changes save automatically";
+        _unsaved.Visibility = Visibility.Visible;
+        _unsaved.Children.Add(new FontIcon { Glyph = "\uE73E", FontSize = 12, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center });
         _unsaved.Children.Add(_unsavedText);
         _saveResult.VerticalAlignment = VerticalAlignment.Center;
         var footer = new Grid { ColumnSpacing = 10, Padding = new Thickness(24, 10, 24, 12), BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(0, 1, 0, 0), Background = Theme.B(p.Page) };
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        foreach (var _ in Enumerable.Range(0, 4)) footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         footer.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Children = { _unsaved, _saveResult } });
-        foreach (var (b, i) in new[] { (reset, 1), (cancel, 2), (apply, 3), (save, 4) })
-        {
-            Grid.SetColumn(b, i);
-            footer.Children.Add(b);
-        }
+        Grid.SetColumn(close, 1);
+        footer.Children.Add(close);
 
         // ---- Two panes side by side; on a narrow window the sidebar sits above the tab.
         var body = new Grid();
@@ -249,10 +242,10 @@ public sealed partial class SettingsPage
         Grid.SetRow(footer, 1);
         root.Children.Add(footer);
 
-        // Ctrl+S applies, Ctrl+F searches.
+        // Ctrl+S saves now (changes also save by themselves), Ctrl+F searches.
         root.KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
         var ctrlS = new Microsoft.UI.Xaml.Input.KeyboardAccelerator { Key = Windows.System.VirtualKey.S, Modifiers = Windows.System.VirtualKeyModifiers.Control };
-        ctrlS.Invoked += async (_, e) => { e.Handled = true; await ApplyAsync(close: false); };
+        ctrlS.Invoked += async (_, e) => { e.Handled = true; await AutoSaveAsync(); };
         var ctrlF = new Microsoft.UI.Xaml.Input.KeyboardAccelerator { Key = Windows.System.VirtualKey.F, Modifiers = Windows.System.VirtualKeyModifiers.Control };
         ctrlF.Invoked += (_, e) => { e.Handled = true; _search.Focus(FocusState.Keyboard); _search.SelectAll(); };
         root.KeyboardAccelerators.Add(ctrlS);
@@ -263,7 +256,7 @@ public sealed partial class SettingsPage
         tick.Interval = TimeSpan.FromMilliseconds(500);
         tick.Tick += (_, _) => Refresh();
         root.Loaded += (_, _) => { Refresh(); tick.Start(); };
-        root.Unloaded += (_, _) => tick.Stop();
+        root.Unloaded += async (_, _) => { tick.Stop(); await AutoSaveAsync(); }; // leaving Settings keeps what was changed
 
         Select(_tabList.FirstOrDefault(t => t.Key == _lastTab) ?? _tabList[0]);
         return root;
@@ -912,6 +905,27 @@ public sealed partial class SettingsPage
 
     // ---------------------------------------------------------------- unsaved changes, checks, footer
 
+    private static readonly TimeSpan AutoSaveAfter = TimeSpan.FromMilliseconds(1200);
+    private string _pendingChanges = "";
+    private DateTimeOffset _pendingSince;
+    private bool _autoSaving;
+
+    /// <summary>
+    /// Saves what changed, quietly (Settings has no Save button): only when the checks pass — a marked setting is
+    /// left until it's fixed — and one save at a time. Failures say so in a toast.
+    /// </summary>
+    private async Task AutoSaveAsync()
+    {
+        if (_autoSaving || !_snapshotted || !Changed().Any()) return;
+        if (!Check()) return; // the marked rows say what to fix; saved once they're right
+        _autoSaving = true;
+        try
+        {
+            if (await SaveAsync(close: false)) Snapshot();
+        }
+        finally { _autoSaving = false; }
+    }
+
     /// <summary>Takes what's on the page now as the saved state.</summary>
     private void Snapshot()
     {
@@ -926,10 +940,12 @@ public sealed partial class SettingsPage
     private void Refresh()
     {
         if (_current is null) return;
-        var changed = Changed().Select(i => _tracked[i].Tab).ToList();
-        _unsaved.Visibility = changed.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        _unsavedText.Text = changed.Count == 1 ? "1 unsaved change" : $"{changed.Count} unsaved changes";
-        foreach (var t in _tabList) t.Unsaved.Visibility = changed.Contains(t.Key) ? Visibility.Visible : Visibility.Collapsed;
+        var changed = Changed().ToList();
+        foreach (var t in _tabList) t.Unsaved.Visibility = Visibility.Collapsed;
+        // Auto save: once the changed values have stayed the same for a moment (not mid-typing), save them.
+        var pending = string.Join("\u0001", changed.Select(i => i + "=" + _tracked[i].Get()));
+        if (pending != _pendingChanges) { _pendingChanges = pending; _pendingSince = DateTimeOffset.UtcNow; }
+        else if (changed.Count > 0 && DateTimeOffset.UtcNow - _pendingSince >= AutoSaveAfter) _ = AutoSaveAsync();
         if (_rows.Any(r => r.HasError)) Check();
         RefreshGroupChips();
         ShowApiStatus();
@@ -980,59 +996,5 @@ public sealed partial class SettingsPage
         _projectsRow.SetError(SplitList(_projects.Text).Count > 0 ? null : "Add at least one project key.");
         RefreshMeta();
         return !_rows.Any(r => r.HasError);
-    }
-
-    /// <summary>Apply (stay) or Save (close): checks first, then the same save as always.</summary>
-    private async Task ApplyAsync(bool close)
-    {
-        if (!Check())
-        {
-            var bad = _rows.First(r => r.HasError);
-            if (_current?.Key != bad.Tab) Select(_tabList.First(t => t.Key == bad.Tab));
-            BringIntoView(bad.Root);
-            Toast(_saveResult, "Fix the marked settings first.", error: true);
-            return;
-        }
-        if (!await SaveAsync(close)) return;
-        if (close) return;
-        Snapshot();
-        Refresh();
-        Toast(_saveResult, "Settings saved.");
-    }
-
-    /// <summary>Reset: the open tab back to how it was saved.</summary>
-    private void ResetTab()
-    {
-        if (_current is null) return;
-        foreach (var i in Changed().Where(i => _tracked[i].Tab == _current.Key).ToList()) _restore[i]();
-        foreach (var r in _rows.Where(r => r.Tab == _current.Key)) r.SetError(null);
-        // What was put back is the saved state again: take fresh copies for the next Reset.
-        if (_snapshotted)
-            for (var i = 0; i < _tracked.Count; i++)
-                if (_tracked[i].Tab == _current.Key) _restore[i] = _tracked[i].Keep();
-        Refresh();
-    }
-
-    /// <summary>Cancel: closes; with unsaved changes it asks first (Save, Discard or keep editing).</summary>
-    private async Task CancelAsync()
-    {
-        var count = Changed().Count();
-        if (count == 0 || _content.XamlRoot is not { } root) { CloseRequested?.Invoke(); return; }
-        var dialog = new ContentDialog
-        {
-            XamlRoot = root,
-            RequestedTheme = Theme.ElementTheme,
-            Title = count == 1 ? "Save your change?" : $"Save your {count} changes?",
-            Content = "Settings has changes that aren't saved.",
-            PrimaryButtonText = "Save",
-            SecondaryButtonText = "Discard",
-            CloseButtonText = "Keep editing",
-            DefaultButton = ContentDialogButton.Close,
-        };
-        switch (await dialog.ShowAsync())
-        {
-            case ContentDialogResult.Primary: await ApplyAsync(close: true); break;
-            case ContentDialogResult.Secondary: CloseRequested?.Invoke(); break;
-        }
     }
 }
