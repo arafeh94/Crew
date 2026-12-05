@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Crew.Core.Ai;
+using Crew.Core.Signals;
 using Crew.Core.Issues;
 using Crew.Core.Jira;
 using Crew.Core.Polling;
@@ -36,7 +37,11 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         Secrets = new VaultSecretStore();
         RelayTargets.Attempt = m => Log.Write("ai: " + m);
         ReloadSettings();
+        Decisions = new DecisionHub(this);
     }
+
+    /// <summary>The decision provider on the broadcast: decision rules and their log.</summary>
+    public DecisionHub Decisions { get; }
 
     public SettingsStore SettingsStore { get; }
     public CrewSettings Settings { get; private set; }
@@ -418,7 +423,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         }
         State.RecordAction(key, "moved", t.ToStatus, Settings.IssueUrl(key), DateTimeOffset.UtcNow);
         ActionTaken?.Invoke();
-        Changed(key, t.ToStatus);
+        Changed(key, t.ToStatus, $"moved to {t.ToStatus}");
         _ = RefreshAsync(CancellationToken.None);
         return t;
     }
@@ -429,7 +434,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         await Jira.AssignAsync(key, null, ct);
         State.RecordAction(key, "unassigned", "", Settings.IssueUrl(key), DateTimeOffset.UtcNow);
         ActionTaken?.Invoke();
-        Changed(key);
+        Changed(key, what: "unassigned");
         _ = RefreshAsync(CancellationToken.None);
     }
 
@@ -485,7 +490,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         State.RecordAction(Crew.Core.State.ActionTaken.TargetOf(null, member.DisplayName), "assigned", key, Settings.IssueUrl(key), now);
         State.RecordAction(key, "assigned", member.DisplayName, Settings.IssueUrl(key), now);
         ActionTaken?.Invoke();
-        Changed(key);
+        Changed(key, what: $"assigned to {member.DisplayName}");
         _ = RefreshAsync(CancellationToken.None);
     }
 
@@ -501,7 +506,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         await Jira.UpdateFieldsAsync(issueKey, new Dictionary<string, object?> { ["priority"] = new { name = priority } }, ct);
         var key = issueKey.ToUpperInvariant();
         State.RecordAction(key, "priority", priority, Settings.IssueUrl(key), DateTimeOffset.UtcNow);
-        Changed(issueKey);
+        Changed(issueKey, what: $"priority set to {priority}");
         _ = RefreshAsync(CancellationToken.None);
     }
 
@@ -602,7 +607,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     public async Task SetParentAsync(string issueKey, string? parentKey, CancellationToken ct)
     {
         await Jira.UpdateFieldsAsync(issueKey, new Dictionary<string, object?> { ["parent"] = parentKey is null ? null : new { key = parentKey } }, ct);
-        Changed(issueKey);
+        Changed(issueKey, what: parentKey is null ? "parent removed" : $"parent set to {parentKey}");
         _ = RefreshAsync(CancellationToken.None);
     }
 
@@ -610,7 +615,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     public async Task SetSummaryAsync(string issueKey, string summary, CancellationToken ct)
     {
         await Jira.UpdateFieldsAsync(issueKey, new Dictionary<string, object?> { ["summary"] = summary }, ct);
-        Changed(issueKey);
+        Changed(issueKey, what: $"title changed to \"{summary}\"");
         _ = RefreshAsync(CancellationToken.None);
     }
 
@@ -629,6 +634,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         State.RecordAction(posted.IssueKey, "comment", text.Trim(), posted.Url, DateTimeOffset.UtcNow);
         ActionTaken?.Invoke();
         Changed(posted.IssueKey);
+        CrewBus.Publish(new CrewSignal(SignalKinds.CommentPosted, $"I commented on {posted.IssueKey}", text.Trim(), posted.IssueKey, ByMe: true, DateTimeOffset.UtcNow));
         return posted;
     }
 
@@ -971,11 +977,14 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     /// </summary>
     public event Action<string, string?>? IssueChanged;
 
-    private void Changed(string issueKey, string? status = null)
+    /// <param name="what">What the lead changed, in words ("moved to In Review"): broadcast as an issue I changed.</param>
+    private void Changed(string issueKey, string? status = null, string? what = null)
     {
         var key = issueKey.Trim().ToUpperInvariant();
         lock (_issueCache) _issueCache.Remove(key);
         IssueChanged?.Invoke(key, status);
+        if (what is not null)
+            CrewBus.Publish(new CrewSignal(SignalKinds.IssueEdited, $"{key} {what}", "", key, ByMe: true, DateTimeOffset.UtcNow));
     }
 
     public Task<(IssueDraft? Draft, string? Error)> DraftIssueAsync(string text, CancellationToken ct) =>
@@ -991,6 +1000,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
                 null, DateTimeOffset.UtcNow, null, 0, 0, StatusCategory: "new", Type: CapType(draft.Type))).ToList());
         _ = RefreshAsync(CancellationToken.None); // show it on the board if it is already In Progress
         IssueCreated?.Invoke(created);
+        CrewBus.Publish(new CrewSignal(SignalKinds.IssueCreated, $"I created {created.Key}: {draft.Summary}", draft.Description, created.Key, ByMe: true, DateTimeOffset.UtcNow));
         return created;
     }
 

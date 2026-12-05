@@ -48,7 +48,7 @@ public sealed partial class SettingsPage
     private ModelRef? _imagePick;
     /// <summary>The model for decisions: the same models, one pick.</summary>
     private readonly SearchPicker _decisionModel = new("\uE8FB", "Search decision models") { Placeholder = "Not chosen" };
-    private ModelRef? _decisionPick;
+    private string _decisionProvider = ""; // the decision provider (e.g. jeff); its models are picked per decision rule
     /// <summary>Decision functions (Relay's decision providers, e.g. Jeff): only the decision picker offers them.</summary>
     private List<ModelChoice> _decisionChoices = [];
     private bool _decisionsLoaded; // Relay has said which decision models there are
@@ -142,8 +142,8 @@ public sealed partial class SettingsPage
         _decisionModel.Changed += tag =>
         {
             if (tag == DecisionGuideTag) { FillModelPickers(); App.OpenDecisionGuide(); return; } // a link, not a pick
-            _decisionPick = Ref(tag);
-            _ = ShowDecisionSetupAsync();
+            _decisionProvider = tag;
+            ShowDecisionSetup();
         };
         _widgetBuilder.Changed += tag => _widgetBuilderPick = tag;
         Root = onboarding is { Count: > 0 } ? Wizard(onboarding) : Layout();
@@ -195,7 +195,7 @@ public sealed partial class SettingsPage
             : [new ModelRef(null, null)];
         RenderChain();
         _imagePick = _s.ImageModel;
-        _decisionPick = _s.DecisionModel;
+        _decisionProvider = _s.DecisionProviderInUse() ?? "";
         LoadDecisionSetup();
         _widgetBuilderPick = _s.WidgetBuilder ?? "";
         FillModelPickers();
@@ -381,7 +381,7 @@ public sealed partial class SettingsPage
             _decisionsLoaded = true;
             FillModels(ModelCatalog.Build(list, _s.LocalProviders), null);
             _aiResult.Text = "";
-            _ = ShowDecisionSetupAsync(); // a saved decision function shows its setup once Relay says it is one
+            ShowDecisionSetup(); // the rules' model pickers list the provider's models once Relay has said them
         }
         catch (Exception ex) { _aiResult.Text = ex is HttpRequestException ? RelayClient.NotRunning : ex.Message; }
     }
@@ -409,13 +409,15 @@ public sealed partial class SettingsPage
         }
         var images = With(_imagePick);
         _imageModel.Set(images, _imagePick?.Id ?? "");
-        // Decisions: only decision models (Relay's kind=decision providers, Jeff's functions). Once Relay has
-        // answered without any, the one choice is the Install Guide; before it answers, the saved pick shows.
-        var decisions = _decisionChoices.Select(c => new SearchPicker.Choice(Id(c), FunctionLabel(c.Provider, c.Model), c.Provider)).ToList();
-        if (!_decisionsLoaded && _decisionPick is { IsAuto: false } saved && decisions.All(c => c.Tag != saved.Id))
-            decisions.Insert(0, new SearchPicker.Choice(saved.Id, FunctionLabel(saved.Provider, saved.Model), saved.Provider));
-        if (_decisionsLoaded && decisions.Count == 0) decisions.Add(new SearchPicker.Choice(DecisionGuideTag, "Install Guide"));
-        _decisionModel.Set(decisions, _decisionPick?.Id ?? "");
+        // Decisions: the decision providers only (Relay's kind=decision, e.g. jeff); each decision rule picks one of
+        // its models. Once Relay has answered without any, the one choice is the Install Guide; before it answers,
+        // the saved one shows.
+        var providers = _decisionChoices.Select(c => c.Provider!).Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(p => new SearchPicker.Choice(p, p)).ToList();
+        if (!_decisionsLoaded && _decisionProvider.Length > 0 && providers.All(c => c.Tag != _decisionProvider))
+            providers.Insert(0, new SearchPicker.Choice(_decisionProvider, _decisionProvider));
+        if (_decisionsLoaded && providers.Count == 0) providers.Add(new SearchPicker.Choice(DecisionGuideTag, "Install Guide"));
+        _decisionModel.Set(providers, _decisionProvider);
         var agents = new List<SearchPicker.Choice> { new("", "Relay default") };
         agents.AddRange(images);
         if (_widgetBuilderPick.Length > 0 && agents.All(c => c.Tag != _widgetBuilderPick))
@@ -425,19 +427,10 @@ public sealed partial class SettingsPage
 
     private static string Id(ModelChoice c) => new ModelRef(c.Provider, c.Model).Id;
 
-    /// <summary>A decision function in words: "jeff.agents.after-result.next" under jeff reads "agents · after result · next".</summary>
-    private static string FunctionLabel(string? provider, string? model)
-    {
-        var name = model ?? "";
-        if (provider is { Length: > 0 } && name.StartsWith(provider + ".", StringComparison.OrdinalIgnoreCase)) name = name[(provider.Length + 1)..];
-        return string.Join(" · ", name.Split('.', StringSplitOptions.RemoveEmptyEntries).Select(s => s.Replace('-', ' ').Replace('_', ' ')));
-    }
-
     private ModelRef? Ref(string tag) =>
         tag == "auto" ? new ModelRef(null, null)
-        : _choices.Concat(_decisionChoices).FirstOrDefault(c => Id(c) == tag) is { } m ? new ModelRef(m.Provider, m.Model)
-        : _imagePick is { } p && p.Id == tag ? p
-        : _decisionPick is { } d && d.Id == tag ? d : null;
+        : _choices.FirstOrDefault(c => Id(c) == tag) is { } m ? new ModelRef(m.Provider, m.Model)
+        : _imagePick is { } p && p.Id == tag ? p : null;
 
     private string Kind(ModelChoice c)
     {
@@ -628,7 +621,8 @@ public sealed partial class SettingsPage
         _s.AiModel = null;
         _s.AiFallbackToAuto = _fallback.IsOn;
         _s.ImageModel = _imagePick;
-        _s.DecisionModel = _decisionPick;
+        _s.DecisionProvider = _decisionProvider.Length > 0 ? _decisionProvider : null;
+        _s.DecisionModel = null; // older settings: the provider is kept above
         SaveDecisionSetup();
         _s.WidgetBuilder = _widgetBuilderPick.Length > 0 ? _widgetBuilderPick : null;
         _s.DailyBrief = _daily.IsOn;

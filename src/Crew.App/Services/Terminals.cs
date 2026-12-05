@@ -74,6 +74,8 @@ public sealed class TerminalSession
             }
             Emit($"\r\n\x1b[0m\x1b[90m[exited with code {code}]\x1b[0m\r\n");
             Changed?.Invoke();
+            Crew.Core.Signals.CrewBus.Publish(new Crew.Core.Signals.CrewSignal(Crew.Core.Signals.SignalKinds.TerminalDone,
+                $"{Title} finished", code == 0 ? "It finished without errors." : $"It stopped with exit code {code}.", null, ByMe: true, DateTimeOffset.UtcNow));
         };
         Changed?.Invoke();
         return null;

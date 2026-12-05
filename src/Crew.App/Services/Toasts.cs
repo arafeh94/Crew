@@ -64,6 +64,21 @@ public static class Toasts
         catch (Exception ex) { Log.Write("inbox: " + ex.Message); return null; }
     }
 
+    /// <summary>
+    /// Keeps a notification as <paramref name="o"/> says and shows it on Windows unless it's silent; <paramref name="args"/>
+    /// says what a click on it opens. Its Inbox id, or null when it wasn't kept.
+    /// </summary>
+    private static long? Deliver(string title, string body, string? keep, InboxRules.Outcome o, Func<AppNotificationBuilder, AppNotificationBuilder> args)
+    {
+        var id = Keep(title, body, keep, o);
+        if (!o.Silent) Send(args(new AppNotificationBuilder()).Reads([id]).AddText(title).AddText(body), title, quiet: o.Quiet);
+        return id;
+    }
+
+    /// <summary>A signal without a notification of its own that the decision model wants seen (notify, perfect, report).</summary>
+    public static long? ShowDecided(Crew.Core.Signals.CrewSignal s, InboxRules.Outcome o) =>
+        Deliver(s.Title, s.Body, s.IssueKey, o, b => s.IssueKey is { Length: > 0 } key ? b.AddArgument(IssueArg, key) : b.AddArgument(ActionArg, MainAction));
+
     /// <summary>What the Inbox rules do to a notification arriving now.</summary>
     private static InboxRules.Outcome Ruled(string title, string body) =>
         InboxRules.Apply(title, body, AppHost.Instance.Settings.InboxRules);
@@ -85,6 +100,11 @@ public static class Toasts
         foreach (var e in events)
         {
             var (title, body) = EventText.For(e);
+            // On the broadcast; a decision rule for it: the decision model decides first, then it's delivered.
+            var signal = new Crew.Core.Signals.CrewSignal(Crew.Core.Signals.SignalKinds.Of(e.Kind), title, body, e.IssueKey, e.ByMe, e.At);
+            Crew.Core.Signals.CrewBus.Publish(signal);
+            var key = e.IssueKey;
+            if (AppHost.Instance.Decisions.Claim(signal, o => Deliver(title, body, key, o ?? Ruled(title, body), b => b.AddArgument(IssueArg, key)))) continue;
             var rules = Ruled(title, body);
             var id = Keep(title, body, e.IssueKey, rules);
             if (!rules.Silent) shown.Add((e, title, body, id, rules.Quiet));
@@ -108,6 +128,10 @@ public static class Toasts
     /// <param name="target">What its Inbox row opens (<see cref="Crew.Core.Changes.InboxTarget"/>); only Home's Actions so far.</param>
     public static void ShowText(string title, string body, bool opensSettings = false, string? target = null)
     {
+        var signal = new Crew.Core.Signals.CrewSignal(Crew.Core.Signals.SignalKinds.Notice, title, body, null, false, DateTimeOffset.UtcNow);
+        Crew.Core.Signals.CrewBus.Publish(signal);
+        var action = opensSettings ? SettingsAction : target == Crew.Core.Changes.InboxTarget.Actions ? ActionsAction : MainAction;
+        if (AppHost.Instance.Decisions.Claim(signal, o => Deliver(title, body, target, o ?? Ruled(title, body), b => b.AddArgument(ActionArg, action)))) return;
         var rules = Ruled(title, body);
         var id = Keep(title, body, target, rules);
         if (rules.Silent) return;

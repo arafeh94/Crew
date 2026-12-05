@@ -36,6 +36,9 @@ public sealed class StateStore : IDisposable
                 model TEXT, at TEXT NOT NULL, dismissed INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS toasts(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL,
                 issue_key TEXT, at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS decisions(id INTEGER PRIMARY KEY AUTOINCREMENT, toast_id INTEGER, kind TEXT NOT NULL,
+                title TEXT NOT NULL, issue_key TEXT, model TEXT NOT NULL, answer TEXT, confidence REAL, action TEXT, error TEXT, at TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS decisions_toast ON decisions(toast_id);
             """);
         // Inbox read marks (added later): what was already seen before this column existed counts as read.
         try
@@ -84,6 +87,63 @@ public sealed class StateStore : IDisposable
             var list = new List<SentToast>();
             while (r.Read()) list.Add(new SentToast(r.GetInt64(0), r.GetString(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3), ParseTime(r.GetString(4)), r.GetInt64(5) != 0));
             return list;
+        }
+    }
+
+    /// <summary>
+    /// One decision the decision model made about a broadcast signal (or tried to: <see cref="Error"/>). Action is
+    /// what Crew did (null: nothing, e.g. not sure enough); ToastId the Inbox notification it applied to.
+    /// </summary>
+    public record Decision(long Id, long? ToastId, string Kind, string Title, string? IssueKey, string Model, string? Answer,
+        double? Confidence, string? Action, string? Error, DateTimeOffset At);
+
+    /// <summary>Logs a decision (the last 30 days are kept).</summary>
+    public long AddDecision(Decision d)
+    {
+        lock (_lock)
+        {
+            using var cmd = Cmd("""
+                INSERT INTO decisions(toast_id, kind, title, issue_key, model, answer, confidence, action, error, at)
+                VALUES ($toast, $kind, $title, $key, $model, $answer, $conf, $action, $error, $at) RETURNING id
+                """,
+                ("$toast", (object?)d.ToastId ?? DBNull.Value), ("$kind", d.Kind), ("$title", d.Title),
+                ("$key", string.IsNullOrWhiteSpace(d.IssueKey) ? DBNull.Value : d.IssueKey), ("$model", d.Model),
+                ("$answer", (object?)d.Answer ?? DBNull.Value), ("$conf", (object?)d.Confidence ?? DBNull.Value),
+                ("$action", (object?)d.Action ?? DBNull.Value), ("$error", (object?)d.Error ?? DBNull.Value), ("$at", Time(d.At)));
+            var id = Convert.ToInt64(cmd.ExecuteScalar());
+            using var prune = Cmd("DELETE FROM decisions WHERE at < $cut", ("$cut", Time(d.At.AddDays(-30))));
+            prune.ExecuteNonQuery();
+            return id;
+        }
+    }
+
+    /// <summary>The decisions logged, newest first.</summary>
+    public IReadOnlyList<Decision> Decisions(int limit = 100)
+    {
+        lock (_lock)
+        {
+            using var cmd = Cmd("SELECT id, toast_id, kind, title, issue_key, model, answer, confidence, action, error, at FROM decisions ORDER BY id DESC LIMIT $n", ("$n", limit));
+            using var r = cmd.ExecuteReader();
+            var list = new List<Decision>();
+            while (r.Read())
+                list.Add(new Decision(r.GetInt64(0), r.IsDBNull(1) ? null : r.GetInt64(1), r.GetString(2), r.GetString(3),
+                    r.IsDBNull(4) ? null : r.GetString(4), r.GetString(5), r.IsDBNull(6) ? null : r.GetString(6),
+                    r.IsDBNull(7) ? null : r.GetDouble(7), r.IsDBNull(8) ? null : r.GetString(8), r.IsDBNull(9) ? null : r.GetString(9),
+                    ParseTime(r.GetString(10))));
+            return list;
+        }
+    }
+
+    /// <summary>The action decided for each Inbox notification a decision applied to (notification id → action key).</summary>
+    public IReadOnlyDictionary<long, string> DecidedToasts()
+    {
+        lock (_lock)
+        {
+            using var cmd = Cmd("SELECT toast_id, action FROM decisions WHERE toast_id IS NOT NULL AND action IS NOT NULL ORDER BY id");
+            using var r = cmd.ExecuteReader();
+            var map = new Dictionary<long, string>();
+            while (r.Read()) map[r.GetInt64(0)] = r.GetString(1);
+            return map;
         }
     }
 

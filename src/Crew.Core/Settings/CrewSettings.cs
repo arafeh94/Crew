@@ -129,17 +129,29 @@ public class CrewSettings
     /// <summary>The Relay model that edits pictures (the image viewer's AI button). Null = not chosen yet.</summary>
     public Ai.ModelRef? ImageModel { get; set; }
 
-    /// <summary>The Relay model Crew asks when it has to decide something (Settings → Decision). Null = not chosen yet.</summary>
+    /// <summary>Older settings: the decision model as one model. Only its provider is read now (<see cref="DecisionProvider"/>).</summary>
     public Ai.ModelRef? DecisionModel { get; set; }
 
-    /// <summary>When the decision model is a decision function (Jeff): the lead's plain words about the situation.</summary>
+    /// <summary>
+    /// The decision provider (Relay's kind=decision, e.g. jeff) that hears every broadcast signal; each decision rule
+    /// says which of its models decides. Null = not chosen yet.
+    /// </summary>
+    public string? DecisionProvider { get; set; }
+
+    /// <summary>The decision provider in effect: the chosen one, or the one an older decision model was on.</summary>
+    public string? DecisionProviderInUse() => DecisionProvider ?? DecisionModel?.Provider;
+
+    /// <summary>Decision rules: which signals the decision provider acts on, with which model, doing what (in order; first match).</summary>
+    public List<Ai.DecisionRule> DecisionRules { get; set; } = [];
+
+    /// <summary>An answer less sure than this (0 to 1) is logged but not acted on.</summary>
+    public double DecisionMinConfidence { get; set; } = 0.6;
+
+    /// <summary>The lead's plain words about the team and the work: every decision model's context is written from them.</summary>
     public string? DecisionContextText { get; set; }
 
-    /// <summary>Those words as the function's context fields (written by the AI, then editable).</summary>
-    public Dictionary<string, string> DecisionContext { get; set; } = [];
-
-    /// <summary>The decision model <see cref="DecisionContext"/> was written for (its Id); fields differ per function.</summary>
-    public string? DecisionContextFor { get; set; }
+    /// <summary>Those words as each model's context fields (model id → field → value), written by the AI per model.</summary>
+    public Dictionary<string, Dictionary<string, string>> DecisionContexts { get; set; } = [];
 
     /// <summary>
     /// Models to try in order (any model, paid included). Empty = the single pinned model above, or Auto.

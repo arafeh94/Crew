@@ -640,11 +640,11 @@ public sealed partial class SettingsPage
     private FrameworkElement ModelsTab()
     {
         Track(() => _imagePick?.Id ?? "", () => { var was = _imagePick; return () => { _imagePick = was; FillModelPickers(); }; });
-        Track(() => _decisionPick?.Id ?? "", () => { var was = _decisionPick; return () => { _decisionPick = was; FillModelPickers(); _ = ShowDecisionSetupAsync(); }; });
+        Track(() => _decisionProvider, () => { var was = _decisionProvider; return () => { _decisionProvider = was; FillModelPickers(); ShowDecisionSetup(); }; });
         TrackDecisionSetup();
         return Page(Label("Models for one job"), Group(
             SRow("Image model", "Used by the image viewer's AI button", _imageModel.Root).Root,
-            SRow("Decision model", "Asked when Crew has to decide something", _decisionModel.Root).Root),
+            SRow("Decision model", "Hears everything Crew does; acts where a decision rule says", _decisionModel.Root).Root),
             DecisionSetupPanel());
     }
 

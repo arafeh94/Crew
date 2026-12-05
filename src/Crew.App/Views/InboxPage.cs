@@ -88,12 +88,13 @@ public sealed class InboxPage
             foreach (var row in _rows.Values) row.Widgets.Fill();
         };
         // Rules saved in Settings change what the tabs hold and what's important: arranged again, no card rebuilt.
-        Action reloaded = () => App.RunOnUi(() => { _ruled.Clear(); DrawScope(); QueueRender(); });
+        Action reloaded = () => App.RunOnUi(() => { _ruled.Clear(); _decided = null; DrawScope(); QueueRender(); });
         Toasts.Kept += kept;
         WidgetHost.Instance.ButtonsChanged += buttons;
         _host.SettingsReloaded += reloaded;
         _host.RulesChanged += reloaded;
-        _unhook = () => { Toasts.Kept -= kept; WidgetHost.Instance.ButtonsChanged -= buttons; _host.SettingsReloaded -= reloaded; _host.RulesChanged -= reloaded; };
+        _host.Decisions.Decided += reloaded; // the decision model's pick for a notification: arranged again
+        _unhook = () => { Toasts.Kept -= kept; WidgetHost.Instance.ButtonsChanged -= buttons; _host.SettingsReloaded -= reloaded; _host.RulesChanged -= reloaded; _host.Decisions.Decided -= reloaded; };
         // The tab shows at once with a skeleton; the rows are drawn right after, not during the click.
         _list.Children.Add(Card(SkeletonLines(6)));
         QueueRender();
@@ -167,9 +168,17 @@ public sealed class InboxPage
     /// <summary>What the Inbox rules (Settings → Notifications) do to each notification, by id: worked out once, again after a rule change.</summary>
     private readonly Dictionary<long, Crew.Core.Changes.InboxRules.Outcome> _ruled = [];
 
+    /// <summary>The decision model's pick for each notification it decided (id → action): read once, again after a decision.</summary>
+    private IReadOnlyDictionary<long, string>? _decided;
+
+    private IReadOnlyDictionary<long, string> Decided => _decided ??= _host.State.DecidedToasts();
+
+    /// <summary>What happens to a notification: the decision model's pick first (Jeff first), else the Inbox rules'.</summary>
     private Crew.Core.Changes.InboxRules.Outcome Ruled(Crew.Core.State.StateStore.SentToast t)
     {
-        if (!_ruled.TryGetValue(t.Id, out var o)) _ruled[t.Id] = o = Crew.Core.Changes.InboxRules.Apply(t.Title, t.Body, _host.Settings.InboxRules);
+        if (!_ruled.TryGetValue(t.Id, out var o))
+            _ruled[t.Id] = o = Decided.TryGetValue(t.Id, out var action) ? Crew.Core.Ai.DecisionEngine.Outcome(action)
+                : Crew.Core.Changes.InboxRules.Apply(t.Title, t.Body, _host.Settings.InboxRules);
         return o;
     }
 
@@ -177,7 +186,10 @@ public sealed class InboxPage
     private bool InTab(Crew.Core.State.StateStore.SentToast t, string tab) => Ruled(t).Tabs.Contains(tab, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The rules' own tabs besides Focused ("Favorites", or ones the lead named), as "tab:Name" views.</summary>
-    private IEnumerable<string> RuleTabs => Crew.Core.Changes.InboxRules.Tabs(_host.Settings.InboxRules).Select(t => Crew.Core.Settings.InboxRule.TabPrefix + t);
+    private IEnumerable<string> RuleTabs => Crew.Core.Changes.InboxRules.Tabs(_host.Settings.InboxRules)
+        .Concat(Decided.Values.Contains("flag_report") ? [Crew.Core.Ai.DecisionEngine.ReportedTab] : [])
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .Select(t => Crew.Core.Settings.InboxRule.TabPrefix + t);
 
     /// <summary>
     /// The tab picked: all, mine, focused, or a rule's tab ("tab:Favorites") while a rule still sends there
