@@ -83,10 +83,9 @@ public sealed class PeoplePicker : IPicker
 
     /// <summary>
     /// What <see cref="Auto"/> answers: the person (account id) with a short note ("Good fit"), or a problem to show
-    /// instead, or neither when it sent the lead elsewhere (Settings, to set up Jeff), which closes the list. More,
-    /// when given, is the toast's More button (what Jeff was given and how it scored everyone).
+    /// instead; <paramref name="Buttons"/> go on its toast (More: what Jeff was given; Settings: set Jeff up).
     /// </summary>
-    public sealed record AutoAnswer(string? AccountId, string? Note, string? Problem, Action? More);
+    public sealed record AutoAnswer(string? AccountId, string? Note, string? Problem, IReadOnlyList<CrewToast.Button> Buttons);
 
     /// <summary>
     /// Assignee pickers only: the first row becomes "Auto" (lightning). A click asks this who fits best; their row is
@@ -136,12 +135,13 @@ public sealed class PeoplePicker : IPicker
         if (_autoText is { } t) t.Text = "Picking…";
         try
         {
-            var (id, note, problem, more) = await ask(CancellationToken.None);
-            CrewToast.Button[] moreButton = more is null ? [] : [new("More", more)];
+            var (id, note, problem, buttons) = await ask(CancellationToken.None);
+            CrewToast.Button[] moreButton = [.. buttons];
             if (id is null)
             {
-                if (problem is null) { _flyout.Hide(); return; } // Auto went elsewhere (Settings, to set up Jeff)
-                CrewToast.Show(_button, problem, error: more is null, moreButton);
+                // A problem, with what to do about it (Settings to set Jeff up, More to see what it was given).
+                if (buttons.Any(b => b.Label == "Settings")) _flyout.Hide();
+                CrewToast.Show(_button, problem ?? "No pick.", buttons.Count == 0, moreButton);
                 return;
             }
             var name = _team.FirstOrDefault(m => m.AccountId == id)?.DisplayName ?? _fixed.FirstOrDefault(f => f.Tag == id).Label ?? id;

@@ -18,20 +18,16 @@ public sealed class AutoAssigner(AppHost host)
 
     /// <summary>
     /// A picker's <see cref="PeoplePicker.Auto"/>: <paramref name="issue"/> reads the issue as it is at the click (a
-    /// title typed so far, the sub-task chosen). With Jeff not set up yet it opens Settings at its row.
+    /// title typed so far, the sub-task chosen). With Jeff not set up yet, its toast says so with a Settings button.
     /// </summary>
     public Func<CancellationToken, Task<PeoplePicker.AutoAnswer>> For(Func<AutoAssign.Issue?> issue) =>
         async ct =>
         {
             if (!host.Jeff.Configured)
-            {
-                // No Jeff key yet: to Settings, at the Decision model row, to add one.
-                App.ShowSettings("Decision");
-                return new(null, null, null, null);
-            }
-            if (issue() is not { } i) return new(null, null, "Nothing to assign yet.", null);
+                return new(null, null, "Jeff needs setting up: add its API key.", [new("Settings", () => App.ShowSettings("Decision"))]);
+            if (issue() is not { } i) return new(null, null, "Nothing to assign yet.", []);
             var (run, problem) = await RunAsync(i, ct);
-            Action? more = run is null ? null : () => App.OpenAutoAssign(run);
+            CrewToast.Button[] more = run is null ? [] : [new("More", () => App.OpenAutoAssign(run))];
             return run?.Pick is { } pick
                 ? new(pick.Member.AccountId, pick.Fit, null, more)
                 : new(null, null, problem ?? "Jeff didn't name anyone.", more);
