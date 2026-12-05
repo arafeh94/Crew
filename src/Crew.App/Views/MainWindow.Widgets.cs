@@ -250,10 +250,11 @@ public sealed partial class MainWindow
     private void WidgetSelectionChanged(SelectionChangedEventArgs e)
     {
         foreach (var item in e.RemovedItems.OfType<TabViewItem>())
-            if (_widgetPages.TryGetValue(item, out var page)) page.Post(Bridge.Event("hidden", null));
+            if (_widgetPages.TryGetValue(item, out var page)) { page.Post(Bridge.Event("hidden", null)); page.Hidden(); }
         foreach (var item in e.AddedItems.OfType<TabViewItem>())
             if (_widgetPages.TryGetValue(item, out var page))
             {
+                page.Shown(); // wakes it if it slept
                 page.Post(Bridge.Event("shown", null));
                 // After the tab draws: picking the tab leaves the keyboard on the tab strip.
                 DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, page.FocusPage);

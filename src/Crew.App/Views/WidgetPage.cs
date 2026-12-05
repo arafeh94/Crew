@@ -13,11 +13,16 @@ namespace Crew.App.Views;
 /// floating over it. The widget's own tab buttons, Refresh, Edit (Save while editing), Pin and Uninstall are one
 /// menu on the tab: its ⋯ (<see cref="Actions"/>) and its right-click (<see cref="Menu"/>).
 /// The widget runs from Crew's start, unless paused: Pause closes its page (no CPU or memory) and it stays closed,
-/// across restarts, until Resume.
+/// across restarts, until Resume. A widget nobody has looked at for 10 minutes (its tab not picked) sleeps the same
+/// way and wakes by itself when its tab is picked again; one paused by hand stays paused.
 /// </summary>
 public sealed partial class WidgetPage
 {
-    private enum Mode { Builder, Working, Editing, Saved, Loading, Paused }
+    private enum Mode { Builder, Working, Editing, Saved, Loading, Paused, Asleep }
+
+    private static readonly TimeSpan SleepAfter = TimeSpan.FromMinutes(10);
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _idle;
+    private bool _shown;
 
     private readonly WidgetHost _host = WidgetHost.Instance;
     private readonly Grid _root = new() { Background = Theme.B(Theme.Current.Page) };
@@ -174,7 +179,51 @@ public sealed partial class WidgetPage
         {
             Show(Mode.Loading);
             _ = LoadAsync();
+            StartIdle(); // a restored tab nobody picks sleeps after a while
         }
+    }
+
+    /// <summary>Its tab was picked: a sleeping widget wakes (a paused one stays paused).</summary>
+    public void Shown()
+    {
+        _shown = true;
+        _idle?.Stop();
+        if (_mode == Mode.Asleep) Wake();
+    }
+
+    /// <summary>Its tab was left: unseen for <see cref="SleepAfter"/>, it sleeps.</summary>
+    public void Hidden()
+    {
+        _shown = false;
+        StartIdle();
+    }
+
+    private void StartIdle()
+    {
+        if (_idle is null)
+        {
+            _idle = _root.DispatcherQueue.CreateTimer();
+            _idle.Interval = SleepAfter;
+            _idle.IsRepeating = false;
+            _idle.Tick += (_, _) => { if (!_shown && _mode == Mode.Saved) _ = SleepAsync(); };
+        }
+        _idle.Stop();
+        _idle.Start();
+    }
+
+    /// <summary>Unseen for a while: its page closes like a pause, but not remembered; picking its tab wakes it.</summary>
+    private async Task SleepAsync()
+    {
+        Show(Mode.Asleep);
+        await StopViewAsync();
+        Log.Write($"widget {Id}: asleep (unseen for {SleepAfter.TotalMinutes:0} minutes)");
+    }
+
+    private void Wake()
+    {
+        Show(Mode.Loading);
+        _ = LoadAsync();
+        Log.Write($"widget {Id}: awake");
     }
 
     private WidgetView NewView()
@@ -190,16 +239,23 @@ public sealed partial class WidgetPage
     /// </summary>
     private async Task PauseAsync()
     {
-        if (_mode != Mode.Saved) return;
+        if (_mode is not (Mode.Saved or Mode.Asleep)) return;
+        var running = _mode == Mode.Saved; // asleep: its page is closed already
         _host.Store.SetPaused(Id, true);
         Show(Mode.Paused);
+        if (running) await StopViewAsync();
+        Log.Write($"widget {Id}: paused");
+    }
+
+    /// <summary>Closes the page (its browser process ends); a fresh, unloaded view waits for the next load.</summary>
+    private async Task StopViewAsync()
+    {
         var old = _view;
         _view = NewView();
         _root.Children[_root.Children.IndexOf(old)] = _view;
         _loaded = false;
         old.SetButtons([]); // its buttons on Crew's components go with it
         await old.ShutdownAsync(clearData: false);
-        Log.Write($"widget {Id}: paused");
     }
 
     private void Resume()
@@ -208,6 +264,7 @@ public sealed partial class WidgetPage
         _host.Store.SetPaused(Id, false);
         Show(Mode.Loading);
         _ = LoadAsync();
+        if (!_shown) StartIdle();
         Log.Write($"widget {Id}: resumed");
     }
 
@@ -224,6 +281,13 @@ public sealed partial class WidgetPage
         if (_mode == Mode.Paused)
         {
             Item(new FontIcon { Glyph = "\uE768" }, "Resume", Resume);
+            _menu.Items.Add(new MenuFlyoutSeparator());
+            Item(new FontIcon { Glyph = "\uE74D" }, "Uninstall", () => _ = UninstallAsync());
+            return;
+        }
+        if (_mode == Mode.Asleep)
+        {
+            Item(new FontIcon { Glyph = "\uE769" }, "Pause", () => _ = PauseAsync());
             _menu.Items.Add(new MenuFlyoutSeparator());
             Item(new FontIcon { Glyph = "\uE74D" }, "Uninstall", () => _ = UninstallAsync());
             return;
