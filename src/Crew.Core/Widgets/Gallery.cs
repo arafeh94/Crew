@@ -4,7 +4,8 @@ namespace Crew.Core.Widgets;
 
 /// <param name="Color">A theme colour role (accent, success, warning, critical, info, review) that sets the widget's card
 /// apart in the gallery, or null for a plain card.</param>
-public record GalleryItem(string Slug, string Name, string Icon, string Description, string Dir, string? Color = null);
+/// <param name="Version">meta.json's "version" (1.2, 2.0.1), shown on its card and in the widget.</param>
+public record GalleryItem(string Slug, string Name, string Icon, string Description, string Dir, string? Color = null, string? Version = null);
 
 /// <summary>The ready-made widgets shipped with Crew (WidgetGallery\&lt;slug&gt;\ with index.html and meta.json).</summary>
 public static class Gallery
@@ -19,7 +20,7 @@ public static class Gallery
                 var slug = Path.GetFileName(d);
                 var meta = Path.Combine(d, "meta.json");
                 var (name, icon, description) = Meta.Read(meta);
-                return new GalleryItem(slug, name ?? slug, icon ?? WidgetStore.DefaultIcon, description ?? "", d, Meta.Color(meta));
+                return new GalleryItem(slug, name ?? slug, icon ?? WidgetStore.DefaultIcon, description ?? "", d, Meta.Color(meta), Meta.Version(meta));
             })
             .OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -41,6 +42,20 @@ internal static class Meta
             using var doc = JsonDocument.Parse(File.ReadAllText(path));
             return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("color", out var v)
                 && v.ValueKind == JsonValueKind.String && v.GetString()?.Trim().ToLowerInvariant() is { } c && Colors.Contains(c) ? c : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    /// <summary>The meta's "version": digits with up to three dots (1.2, 2.0.1), else null.</summary>
+    public static string? Version(string path)
+    {
+        if (!File.Exists(path)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(path));
+            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("version", out var v)
+                && v.ValueKind == JsonValueKind.String && v.GetString()?.Trim() is { } s
+                && System.Text.RegularExpressions.Regex.IsMatch(s, @"^\d{1,4}(\.\d{1,4}){0,3}$") ? s : null;
         }
         catch (JsonException) { return null; }
     }

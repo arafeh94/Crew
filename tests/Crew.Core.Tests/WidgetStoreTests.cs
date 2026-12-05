@@ -13,6 +13,7 @@ public sealed class WidgetStoreTests : IDisposable
     public void Dispose()
     {
         if (Directory.Exists(_root)) Directory.Delete(_root, true);
+        if (Directory.Exists(_root + "-gallery")) Directory.Delete(_root + "-gallery", true);
     }
 
     private void Write(string id, string text, string file = "index.html") => File.WriteAllText(Path.Combine(_store.CurrentDir(id), file), text);
@@ -239,6 +240,55 @@ public sealed class WidgetStoreTests : IDisposable
         Assert.Equal("music", Read(info.Id));
         Assert.True(File.Exists(Path.Combine(_store.CurrentDir(info.Id), "lib", "x.js")));
         Assert.NotEqual(info.Id, _store.Install(gallery).Id);
+    }
+
+    [Fact]
+    public void A_new_gallery_copy_updates_installed_widgets_nobody_changed()
+    {
+        var gallery = Path.Combine(_root + "-gallery", "music"); // outside the store: start-up clears strays
+        Directory.CreateDirectory(gallery);
+        File.WriteAllText(Path.Combine(gallery, "index.html"), "v1");
+        File.WriteAllText(Path.Combine(gallery, "meta.json"), """{"name":"Music","icon":"x"}""");
+        var item = new GalleryItem("music", "Music", "x", "", gallery);
+        var plain = _store.Install(gallery).Id;
+        var edited = _store.Install(gallery).Id;
+        _store.Put(_store.Get(plain) with { Name = "My music" });
+        _store.DataSet(plain, "k", JsonDocument.Parse("1").RootElement);
+        Write(edited, "mine"); // an agent round, saved
+        _store.Snapshot(edited);
+        _store.Save(edited);
+        // Installed before Crew kept the fingerprint: its install round counts as unchanged.
+        var legacy = _store.Install(gallery).Id;
+        _store.Put(_store.Get(legacy) with { GalleryHash = null });
+
+        Assert.Empty(_store.UpdateFromGallery([item])); // same files: nothing to do
+        File.WriteAllText(Path.Combine(gallery, "index.html"), "v2"); // a new release
+        Assert.Equal(new[] { plain, legacy }.Order(), _store.UpdateFromGallery([item]).Order());
+
+        Assert.Equal("v2", Read(plain));
+        Assert.Equal("My music", _store.Get(plain).Name);
+        Assert.Equal(1, _store.DataGet(plain, "k")?.GetInt32());
+        Assert.Equal("mine", Read(edited));
+        _store.LoadSaved();
+        Assert.Equal("v2", Read(plain));
+        Assert.Equal("v2", Read(legacy));
+        Assert.Equal("mine", Read(edited));
+
+        // The next release updates it again: the fingerprint followed the update.
+        File.WriteAllText(Path.Combine(gallery, "index.html"), "v3");
+        Assert.Equal(new[] { plain, legacy }.Order(), _store.UpdateFromGallery([item]).Order());
+        Assert.Equal("v3", Read(plain));
+
+        // Versions: meta.json's "version", on the gallery item and on what's installed.
+        Assert.Null(_store.InstalledVersion(_store.Get(plain)));
+        File.WriteAllText(Path.Combine(gallery, "meta.json"), """{"name":"Music","icon":"x","version":"1.2"}""");
+        Assert.True(_store.UpdateAvailable(_store.Get(edited), item));
+        Assert.Equal("1.2", Gallery.List(_root + "-gallery").Single().Version);
+        _store.UpdateFromGallery([item]);
+        Assert.Equal("1.2", _store.InstalledVersion(_store.Get(plain)));
+        Assert.False(_store.UpdateAvailable(_store.Get(plain), item));
+        File.WriteAllText(Path.Combine(gallery, "meta.json"), """{"name":"Music","version":"one"}""");
+        Assert.Null(Gallery.List(_root + "-gallery").Single().Version);
     }
 
     [Fact]

@@ -78,6 +78,9 @@ Crew is a WinUI 3 / .NET 8 app: `src/Crew.App` is the UI, `src/Crew.Core` the lo
 - **Log:** `crew.log` in `%LOCALAPPDATA%\Packages\Crew_<id>\LocalState`.
 - **Tests:** `dotnet test tests\Crew.Core.Tests` passes before every commit. A change to Crew.Core logic comes with a test.
   Gallery widgets keep their logic in plain .js files tested with `node --test tests/widgets/*.test.js`.
+- **Widget versions:** a change to a gallery widget's files bumps the `version` in its `meta.json` (1.0 → 1.1; 2.0
+  for a big change). Each widget shows it beside its name, and the gallery card shows it. When Crew starts, an
+  installed widget nobody changed takes the new gallery files by itself; one with edits shows **Update** on its card.
 - **Diff view:** the Diff tab's lines are a web page, Monaco's diff editor in a WebView2 (`src/Crew.App/DiffView`,
   driven by `MonacoDiffView`). After changing `DiffView/src/main.js`, run `npm ci` then `npm run build` in
   `DiffView/src` and commit `DiffView/dist` (Crew ships the bundle, not `node_modules`).

@@ -181,12 +181,14 @@ main{flex:1;min-height:0;overflow:auto;padding:0 32px 32px}
 .hidden{display:none!important}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 @media (max-width:760px){header{padding:16px}main{padding:0 16px 16px}.split{flex-direction:column}.side{width:100%;max-height:40%}}
+  /* The widget's version (meta.json), beside its name. */
+  .ver { font-size: 11px; font-weight: 500; letter-spacing: .02em; opacity: .6; margin-left: 8px; vertical-align: middle; white-space: nowrap; }
 </style>
 </head>
 <body>
 <div class="app">
   <header>
-    <span class="h" style="font-size:26px">Notes</span>
+    <span class="h" style="font-size:26px">Notes<span class="ver" id="crewVer" hidden></span></span>
     <span id="count" class="count">0</span>
     <label class="search">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
@@ -810,6 +812,10 @@ async function start() {
 }
 start();
 })();
+</script>
+<script>
+// The widget's version, from its meta.json, beside its name.
+fetch("meta.json").then(r => r.json()).then(m => { const v = document.getElementById("crewVer"); if (v && /^\d+(\.\d+)*$/.test(m.version || "")) { v.textContent = "v" + m.version; v.hidden = false; } }).catch(() => {});
 </script>
 </body>
 </html>

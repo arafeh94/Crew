@@ -37,6 +37,13 @@ public sealed partial class MainWindow
             foreach (var page in _widgetPages.Values.ToList()) await page.CloseAsync(discard: !page.Saved);
         };
         Hook(() => host.ButtonsChanged += CardButtonsChanged, () => host.ButtonsChanged -= CardButtonsChanged);
+        // A new Crew carries new gallery files: widgets installed from the gallery that nobody changed take them now.
+        try
+        {
+            var updated = host.Store.UpdateFromGallery(Crew.Core.Widgets.Gallery.List(Path.Combine(AppContext.BaseDirectory, "WidgetGallery")));
+            if (updated.Count > 0) Log.Write($"widgets: updated from the gallery: {string.Join(", ", updated)}");
+        }
+        catch (Exception ex) { Log.Write($"widgets: update from the gallery: {ex.Message}"); }
         foreach (var info in host.Store.LoadSaved()) AddWidgetTab(new WidgetPage(info.Id, isNew: false, Pinned, Removed), select: false);
     }
 

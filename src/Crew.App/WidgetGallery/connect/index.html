@@ -12,7 +12,7 @@
   <header class="topbar" id="topbar">
     <div class="brand">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h13"/></svg>
-      <h1>InstructWin Logs</h1>
+      <h1>InstructWin Logs<span class="ver" id="crewVer" hidden></span></h1>
     </div>
     <span id="env" class="env-badge" hidden></span>
     <button id="filtersBtn" class="btn filters-btn" hidden>Filters</button>
@@ -62,5 +62,9 @@
 <script src="source.js?v=8"></script>
 <script src="profiles.js?v=8"></script>
 <script src="app.js?v=8"></script>
+<script>
+// The widget's version, from its meta.json, beside its name.
+fetch("meta.json").then(r => r.json()).then(m => { const v = document.getElementById("crewVer"); if (v && /^\d+(\.\d+)*$/.test(m.version || "")) { v.textContent = "v" + m.version; v.hidden = false; } }).catch(() => {});
+</script>
 </body>
 </html>

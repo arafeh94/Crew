@@ -184,6 +184,8 @@
     .pbody { grid-template-columns: minmax(0, 1fr); } .panel { display: none; } .hero > .cover { width: 88px; } .hero h2 { font-size: 22px; }
   }
   @media (max-height: 300px) { #lib { display: none; } #app { grid-template-rows: 1fr; } #bar { border-top: 0; height: 100%; } }
+  /* The widget's version (meta.json), beside its name. */
+  .ver { font-size: 11px; font-weight: 500; letter-spacing: .02em; opacity: .6; margin-left: 8px; vertical-align: middle; white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -191,7 +193,7 @@
   <div id="lib">
     <aside>
       <div class="head">
-        <h1>Music</h1>
+        <h1>Music<span class="ver" id="crewVer" hidden></span></h1>
         <button class="ib" id="refresh" aria-label="Refresh"><span class="i">&#xE72C;</span></button>
         <button class="ib" id="add" aria-label="Add folder"><span class="i">&#xE710;</span></button>
       </div>
@@ -809,6 +811,10 @@
   }
   start();
 })();
+</script>
+<script>
+// The widget's version, from its meta.json, beside its name.
+fetch("meta.json").then(r => r.json()).then(m => { const v = document.getElementById("crewVer"); if (v && /^\d+(\.\d+)*$/.test(m.version || "")) { v.textContent = "v" + m.version; v.hidden = false; } }).catch(() => {});
 </script>
 </body>
 </html>

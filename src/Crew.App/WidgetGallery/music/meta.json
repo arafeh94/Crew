@@ -1,5 +1,6 @@
 {
   "name": "Music",
+  "version": "1.0",
   "icon": "",
   "description": "Plays music from folders on this PC. Folders inside folders become groups, each with Play folder and Shuffle; a full player, and auto-pause on clock out or break."
 }

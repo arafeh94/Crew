@@ -191,6 +191,8 @@
     .toast { animation-name: fadeonly; }
     @keyframes fadeonly { 0% { opacity: 0; } 15%, 70% { opacity: 1; } 100% { opacity: 0; } }
   }
+  /* The widget's version (meta.json), beside its name. */
+  .ver { font-size: 11px; font-weight: 500; letter-spacing: .02em; opacity: .6; margin-left: 8px; vertical-align: middle; white-space: nowrap; }
 </style>
 </head>
 <body class="start">
@@ -206,7 +208,7 @@
   </div>
 
   <div id="intro" class="fade">
-    <h1>Bug Hop</h1>
+    <h1>Bug Hop<span class="ver" id="crewVer" hidden></span></h1>
     <button id="go" type="button"><span class="kbd">Space</span>to start the sprint</button>
     <div id="raceRow" hidden>
     <button id="raceBtn" type="button"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg>Race your team</button>
@@ -1529,6 +1531,10 @@
     crew.on("shown", () => { if (screen !== "play") loadBoard(); });
   })();
 })();
+</script>
+<script>
+// The widget's version, from its meta.json, beside its name.
+fetch("meta.json").then(r => r.json()).then(m => { const v = document.getElementById("crewVer"); if (v && /^\d+(\.\d+)*$/.test(m.version || "")) { v.textContent = "v" + m.version; v.hidden = false; } }).catch(() => {});
 </script>
 </body>
 </html>

@@ -89,13 +89,15 @@
   .note.info { border-color: var(--accent); color: var(--accent); }
   @keyframes note { 0% { opacity: 0; transform: translateY(-6px); } 10% { opacity: 1; transform: none; } 80% { opacity: 1; } 100% { opacity: 0; } }
   @media (prefers-reduced-motion: reduce) { .note { animation-duration: 3s; } }
+  /* The widget's version (meta.json), beside its name. */
+  .ver { font-size: 11px; font-weight: 500; letter-spacing: .02em; opacity: .6; margin-left: 8px; vertical-align: middle; white-space: nowrap; }
 </style>
 </head>
 <body>
 <canvas id="scene" aria-label="Sprint board"></canvas>
 
 <section id="start" class="card" aria-label="Backlog">
-  <h1>Backlog</h1>
+  <h1>Backlog<span class="ver" id="crewVer" hidden></span></h1>
   <p>Tickets fall into the sprint. Fill a row to ship it, and don't let the backlog reach the top.</p>
   <div class="best" id="bestLine"></div>
   <div class="row"><button id="play" class="btn primary" type="button">Play</button><button id="raceBtn" class="btn" type="button" hidden>Race</button><button id="joinBtn" class="btn" type="button" aria-pressed="false" hidden>Join room</button></div>
@@ -1009,6 +1011,10 @@
     crew.on("theme", () => setTimeout(readTheme, 50));
   })();
 })();
+</script>
+<script>
+// The widget's version, from its meta.json, beside its name.
+fetch("meta.json").then(r => r.json()).then(m => { const v = document.getElementById("crewVer"); if (v && /^\d+(\.\d+)*$/.test(m.version || "")) { v.textContent = "v" + m.version; v.hidden = false; } }).catch(() => {});
 </script>
 </body>
 </html>

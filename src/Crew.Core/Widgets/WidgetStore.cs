@@ -10,8 +10,11 @@ public record WidgetFolder(string Id, string Name, string Path);
 /// <param name="Gallery">The ready-made widget (its gallery folder name) it was installed from, if any.</param>
 /// <param name="Pinned">Its tab stays in the strip from Crew's start. Unpinned, it still runs, and opens from the launcher.</param>
 /// <param name="Paused">Its page isn't running (no CPU or memory), also after Crew restarts, until Resume.</param>
+/// <param name="GalleryHash">The fingerprint (<see cref="WidgetStore.Fingerprint"/>) of the gallery files it was installed
+/// from: while its saved files still match it, nobody has changed the widget and a newer gallery copy can replace it.</param>
 public record WidgetInfo(string Id, string Name, string Icon, DateTimeOffset Created, int? SavedVersion, int Round, string? TaskId,
-    IReadOnlyList<WidgetFolder>? Folders = null, int NextFolder = 1, string? Gallery = null, bool Pinned = true, bool Paused = false);
+    IReadOnlyList<WidgetFolder>? Folders = null, int NextFolder = 1, string? Gallery = null, bool Pinned = true, bool Paused = false,
+    string? GalleryHash = null);
 
 /// <summary>
 /// One folder per widget: current\ (what the tab shows), versions\NNNN\ (a copy after each good agent round) and
@@ -101,7 +104,7 @@ public sealed class WidgetStore(string root)
         var info = Create();
         CopyDir(galleryDir, CurrentDir(info.Id));
         var (name, icon, _) = Meta.Read(Path.Combine(galleryDir, "meta.json"));
-        Put(info with { Name = name ?? info.Name, Icon = icon ?? info.Icon, Gallery = Slug(galleryDir) });
+        Put(info with { Name = name ?? info.Name, Icon = icon ?? info.Icon, Gallery = Slug(galleryDir), GalleryHash = Fingerprint(galleryDir) });
         Snapshot(info.Id);
         Save(info.Id);
         return Get(info.Id);
@@ -144,10 +147,80 @@ public sealed class WidgetStore(string root)
         CopyDir(galleryDir, CurrentDir(id));
         var info = Get(id);
         var (name, icon, _) = Meta.Read(Path.Combine(galleryDir, "meta.json"));
-        Put(info with { Name = name ?? info.Name, Icon = icon ?? info.Icon, Gallery = Slug(galleryDir) });
+        Put(info with { Name = name ?? info.Name, Icon = icon ?? info.Icon, Gallery = Slug(galleryDir), GalleryHash = Fingerprint(galleryDir) });
         Snapshot(id);
         Save(id);
         return Get(id);
+    }
+
+    /// <summary>
+    /// Brings installed gallery widgets up to the gallery shipped with this Crew (a new release carries new widget
+    /// files, but an installed widget is its own copy). Only widgets nobody changed: their saved files still match the
+    /// gallery copy they were installed from. One installed before Crew kept that fingerprint counts as unchanged while
+    /// it is still its install round (saved version 1); edits by an agent or by hand stay. Run before the widgets load.
+    /// The ids updated.
+    /// </summary>
+    public IReadOnlyList<string> UpdateFromGallery(IReadOnlyList<GalleryItem> items)
+    {
+        var updated = new List<string>();
+        if (!Directory.Exists(root)) return updated;
+        var bySlug = items.ToDictionary(i => i.Slug, StringComparer.OrdinalIgnoreCase);
+        foreach (var dir in Directory.GetDirectories(root))
+        {
+            var id = Path.GetFileName(dir);
+            WidgetInfo info;
+            try
+            {
+                if (!File.Exists(InfoPath(id))) continue;
+                info = Get(id);
+            }
+            catch (JsonException) { continue; }
+            if (info.Gallery is null || info.SavedVersion is not { } saved || !bySlug.TryGetValue(info.Gallery, out var item)) continue;
+            var savedDir = VersionDir(id, saved);
+            if (!Directory.Exists(savedDir)) continue;
+            var shipped = Fingerprint(item.Dir);
+            var mine = Fingerprint(savedDir);
+            if (mine == shipped) { if (info.GalleryHash != shipped) Put(info with { GalleryHash = shipped }); continue; }
+            var untouched = info.GalleryHash is { } h ? h == mine : saved == 1;
+            if (!untouched) continue;
+            DropAbove(id, saved); // an unsaved round left over is dropped at start anyway
+            Put(info with { Round = saved });
+            var done = Reinstall(id, item.Dir);
+            Put(done with { Name = info.Name, Icon = info.Icon }); // a renamed widget keeps its name
+            updated.Add(id);
+        }
+        return updated;
+    }
+
+    /// <summary>
+    /// The gallery has a newer copy than the one this widget was installed from (one installed before Crew kept the
+    /// fingerprint: its saved files differ from the gallery's). The gallery card's Update.
+    /// </summary>
+    public bool UpdateAvailable(WidgetInfo info, GalleryItem item)
+    {
+        var shipped = Fingerprint(item.Dir);
+        if (info.GalleryHash is { } h) return h != shipped;
+        return info.SavedVersion is { } saved && Directory.Exists(VersionDir(info.Id, saved)) && Fingerprint(VersionDir(info.Id, saved)) != shipped;
+    }
+
+    /// <summary>The version (meta.json "version") of the widget's saved files, or null.</summary>
+    public string? InstalledVersion(WidgetInfo info) =>
+        info.SavedVersion is { } saved ? Meta.Version(Path.Combine(VersionDir(info.Id, saved), "meta.json")) : null;
+
+    /// <summary>A folder's files and their bytes, as one SHA-256 (hex): equal folders, equal fingerprints.</summary>
+    public static string Fingerprint(string dir)
+    {
+        using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        foreach (var file in Directory.GetFiles(dir, "*", SearchOption.AllDirectories)
+                     .Select(f => (Full: f, Rel: Path.GetRelativePath(dir, f).Replace(Path.DirectorySeparatorChar, '/')))
+                     .OrderBy(f => f.Rel, StringComparer.Ordinal))
+        {
+            sha.AppendData(System.Text.Encoding.UTF8.GetBytes(file.Rel + "\n"));
+            var bytes = File.ReadAllBytes(file.Full);
+            sha.AppendData(BitConverter.GetBytes(bytes.LongLength));
+            sha.AppendData(bytes);
+        }
+        return Convert.ToHexString(sha.GetHashAndReset());
     }
 
     public WidgetFolder AddFolder(string id, string path)

@@ -39,16 +39,30 @@ internal static class GalleryCards
     private static UIElement Card(GalleryItem item, bool onboarding, Action<string>? installed)
     {
         var store = WidgetHost.Instance.Store;
-        var already = store.Installed(item) is not null;
-        var button = already ? CrewButton("", "Reinstall") : CrewButton("", "Install", primary: true);
+        // Installed: Update when this Crew ships a newer copy than the one installed (a widget nobody changed is
+        // updated at start; one with edits waits for this click, which replaces them), else Reinstall.
+        var existing = store.Installed(item);
+        var update = existing is not null && store.UpdateAvailable(existing, item);
+        var button = existing is null ? CrewButton("", "Install", primary: true)
+            : update ? CrewButton("", "Update", primary: true)
+            : CrewButton("", "Reinstall");
+        // Its version (meta.json "version"); with an update waiting, the installed one → the new one.
+        var version = new TextBlock
+        {
+            Text = Version(item.Version, update ? store.InstalledVersion(existing!) : null),
+            FontSize = 12,
+            Foreground = Theme.B(Theme.Current.Text2),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
         button.HorizontalAlignment = HorizontalAlignment.Right;
         button.VerticalAlignment = VerticalAlignment.Bottom;
         button.Click += (_, _) =>
         {
             string id;
-            if (store.Installed(item) is { } existing)
+            if (store.Installed(item) is { } had)
             {
-                id = store.Reinstall(existing.Id, item.Dir).Id;
+                id = store.Reinstall(had.Id, item.Dir).Id;
                 App.ReloadWidget(id, select: !onboarding);
             }
             else
@@ -57,6 +71,7 @@ internal static class GalleryCards
                 App.ShowInstalledWidget(id, select: !onboarding);
             }
             installed?.Invoke(id);
+            version.Text = Version(item.Version, null);
             if (!onboarding) { Relabel(button, "Reinstall"); return; }
             Relabel(button, "Installed");
             button.IsEnabled = false;
@@ -72,6 +87,7 @@ internal static class GalleryCards
             {
                 new FontIcon { Glyph = item.Icon, FontSize = 20, VerticalAlignment = VerticalAlignment.Center, Foreground = Theme.B(hex ?? Theme.Current.Accent) },
                 Text(item.Name, "BodyStrongTextBlockStyle"),
+                version,
             },
         };
         if (hex is not null) title.Children.Add(Badge(hex));
@@ -119,6 +135,10 @@ internal static class GalleryCards
         VerticalAlignment = VerticalAlignment.Center,
         Child = new TextBlock { Text = "Featured", FontSize = 11, FontWeight = FontWeights.SemiBold, CharacterSpacing = 40, Foreground = Theme.B(hex) },
     };
+
+    /// <summary>"v1.2", or "v1.1 → v1.2" when an installed older version is given; empty without a version.</summary>
+    private static string Version(string? shipped, string? installed) =>
+        shipped is null ? "" : installed is not null && installed != shipped ? $"v{installed} → v{shipped}" : "v" + shipped;
 
     private static void Relabel(Button b, string label)
     {

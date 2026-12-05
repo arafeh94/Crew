@@ -205,7 +205,9 @@
      */
     async function fetchRange(from, to, cap, my, onWindow) {
       const got = [];
-      let end = to, size = Math.min(to - from, 10000);
+      // A short range (15 minutes or less) is one call; a longer one starts with its newest 10 seconds, so rows show
+      // at once, and the windows grow from there.
+      let end = to, size = to - from <= 15 * 60e3 ? to - from : 10000;
       while (end > from && got.length < cap) {
         const start = Math.max(from, end - size);
         const window = [];

@@ -697,6 +697,7 @@
   .lightbox img { max-width: 94vw; max-height: 92vh; border-radius: 8px; }
   .spin { width: 22px; height: 22px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: s 0.8s linear infinite; }
   @keyframes s { to { transform: rotate(360deg); } }
+  .center .ver { font-size: 11px; opacity: .6; margin-top: 6px; }
 </style>
 </head>
 <body>
@@ -1377,13 +1378,23 @@
     list.scrollLeft = 0;
   }
 
+  // The widget's version (meta.json), on the welcome screen.
+  var VERSION = ""; // var: a render before this line still sees it
+  fetch("meta.json").then(r => r.json()).then(m => {
+    if (!/^\d+(\.\d+)*$/.test(m.version || "")) return;
+    VERSION = m.version;
+    const v = document.getElementById("crewVer");
+    if (v) { v.textContent = "Jira Chat v" + VERSION; v.hidden = false; }
+  }).catch(() => {});
+
   function renderMain() {
     const main = document.getElementById("main");
     if (!main) return;
     main.innerHTML = "";
     if (!S.issue) {
       main.append(el("div", { class: "center", style: "grid-row: 1 / -1" }, el("div", { class: "big i" }, ""), "Pick a task to chat in its comments.",
-        S.side ? null : el("button", { class: "chip", onclick: () => setSide(true) }, "Pick a task")));
+        S.side ? null : el("button", { class: "chip", onclick: () => setSide(true) }, "Pick a task"),
+        el("div", { class: "ver", id: "crewVer", hidden: VERSION ? null : "" }, VERSION ? "Jira Chat v" + VERSION : "")));
       return;
     }
     renderChat(main);
