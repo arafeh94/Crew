@@ -13,7 +13,8 @@ namespace Crew.App.Views;
 /// <summary>
 /// "Squash and merge #n?": the confirm step of the shared merge button (<see cref="MergeButton"/>) for GitHub's methods.
 /// It shows each pull request's repo, branch and target, the commit message (one pull request only), "Delete branch
-/// after merge" and the task's move to QA, then Cancel and one button for the method picked on the merge button.
+/// after merge" and the task's move to QA, then Cancel and one button for the method picked on the merge button. For
+/// one pull request, Request changes turns it into a box for what needs to change, sent as a GitHub review.
 /// </summary>
 public static class MergeDialog
 {
@@ -56,31 +57,40 @@ public static class MergeDialog
         qaLoading.Visibility = issueKey is null ? Visibility.Collapsed : Visibility.Visible;
         var cancel = CrewButton("", "Cancel", text: true);
         var confirm = CrewButton(Glyph, label, primary: true);
-        confirm.HorizontalAlignment = HorizontalAlignment.Right;
+        // Request changes (one pull request): the dialog becomes a box for what needs to change, sent as a GitHub
+        // review; Back returns to the merge. The same dialog with its parts swapped, nothing rebuilt.
+        var request = CrewButton("", "Request changes");
+        var send = CrewButton("", "Request changes", primary: true);
+        var back = CrewButton("", "Back", text: true);
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
+        if (prs.Count == 1) actions.Children.Add(request);
+        actions.Children.Add(confirm);
         var buttons = new Grid
         {
             ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) } },
-            Children = { cancel, confirm },
+            Children = { cancel, actions },
         };
-        Grid.SetColumn(confirm, 1);
+        Grid.SetColumn(actions, 1);
+        var feedback = new TextBox
+        {
+            Header = "What needs to change",
+            PlaceholderText = "GitHub shows this to the author with the review",
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            MinHeight = 110,
+            MaxHeight = 260,
+            Visibility = Visibility.Collapsed,
+        };
         var where = new StackPanel { Spacing = 6 };
         foreach (var x in prs) where.Children.Add(Where(x, System.IO.Path.GetFileName(x.Repo.TrimEnd('\\', '/'))));
 
+        var title = new TextBlock { Text = $"{label} {numbers}?", FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), TextWrapping = TextWrapping.Wrap };
+        var mergeParts = new StackPanel { Spacing = 12, Children = { message, delete, qaLoading, toQa, qaNote } };
         var content = new StackPanel
         {
             Spacing = 12,
             Width = 420,
-            Children =
-            {
-                new TextBlock { Text = $"{label} {numbers}?", FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), TextWrapping = TextWrapping.Wrap },
-                where,
-                message,
-                delete,
-                qaLoading,
-                toQa,
-                qaNote,
-                buttons,
-            },
+            Children = { title, where, mergeParts, feedback, buttons },
         };
         var flyout = new Flyout
         {
@@ -93,6 +103,36 @@ public static class MergeDialog
             },
         };
         cancel.Click += (_, _) => flyout.Hide();
+
+        void Requesting(bool on)
+        {
+            title.Text = on ? $"Request changes on #{n}?" : $"{label} {numbers}?";
+            mergeParts.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+            feedback.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            actions.Children.Clear();
+            if (on) { actions.Children.Add(back); actions.Children.Add(send); feedback.Focus(FocusState.Programmatic); }
+            else { actions.Children.Add(request); actions.Children.Add(confirm); confirm.Focus(FocusState.Programmatic); }
+        }
+        request.Click += (_, _) => Requesting(true);
+        back.Click += (_, _) => Requesting(false);
+        // Sent in the background like a merge: the dialog closes, a Windows notification says how it went.
+        send.Click += async (_, _) =>
+        {
+            var reason = feedback.Text.Trim();
+            if (reason.Length == 0) { Toast(feedback, "Say what needs to change first", error: true); feedback.Focus(FocusState.Programmatic); return; }
+            flyout.Hide();
+            Toast(anchor, $"Requesting changes on #{n}…");
+            try
+            {
+                await Task.Run(() => Prs.RequestChangesAsync(pr.Repo, n, reason, CancellationToken.None));
+                Toasts.ShowText($"Changes requested on #{n}", $"{repoName} · {pr.Pr.Title}");
+            }
+            catch (Exception ex)
+            {
+                Log.Write($"request changes {repoName}#{n}: {ex.Message}");
+                Toasts.ShowMergeFailed($"Couldn't request changes on #{n}", $"{repoName}: {FirstLine(ex.Message)}", pr);
+            }
+        };
 
         // The dialog closes at once and GitHub merges in the background; a Windows notification says how it went
         // (a failed one opens the pull request when clicked).

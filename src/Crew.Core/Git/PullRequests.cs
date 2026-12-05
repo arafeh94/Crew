@@ -250,4 +250,17 @@ public sealed class PullRequests(IGitRunner gh)
         if (!string.IsNullOrWhiteSpace(subject)) args.AddRange(["--subject", subject.Trim()]);
         return args;
     }
+
+    /// <summary>
+    /// Asks for changes on the pull request: a review with "request changes" and the reason (GitHub requires one).
+    /// GitHub refuses it on your own pull request; gh's error says so.
+    /// </summary>
+    public async Task RequestChangesAsync(string repo, int number, string body, CancellationToken ct) =>
+        await gh.RunAsync(repo, RequestChangesArgs(number, body), ct);
+
+    /// <summary>gh's arguments for a "request changes" review; the reason can't be blank.</summary>
+    public static IReadOnlyList<string> RequestChangesArgs(int number, string body) =>
+        string.IsNullOrWhiteSpace(body)
+            ? throw new ArgumentException("Say what needs to change: GitHub needs a reason to request changes.")
+            : ["pr", "review", number.ToString(), "--request-changes", "--body", body.Trim()];
 }

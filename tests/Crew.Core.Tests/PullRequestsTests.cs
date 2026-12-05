@@ -42,6 +42,13 @@ public class PullRequestsTests
         Assert.Equal("--rebase", PullRequests.MethodFlag("""{"mergeCommitAllowed":false,"squashMergeAllowed":false,"rebaseMergeAllowed":true}"""));
     }
 
+    [Fact]
+    public void Request_changes_needs_a_reason()
+    {
+        Assert.Equal(["pr", "review", "866", "--request-changes", "--body", "Rename the flag"], PullRequests.RequestChangesArgs(866, "  Rename the flag "));
+        Assert.Throws<ArgumentException>(() => PullRequests.RequestChangesArgs(866, "  "));
+    }
+
     [Fact] public void List_args_carry_the_filter()
     {
         var a = PullRequests.ListArgs(new PrFilter("open", Author: "ann", Label: "bug", Assignee: "bob", Review: "requested-me", Search: "login"));
