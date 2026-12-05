@@ -250,6 +250,9 @@ public static class MergeDialog
     /// <summary>The git-merge icon (16×16) of the merge icon buttons and the Pull Requests tab.</summary>
     public static IconElement Icon() => new PathIcon { Data = MergeGeometry(), Width = 16, Height = 16 };
 
+    /// <summary>Asks GitHub again next time (a merge button's right-click).</summary>
+    internal static void ForgetAllowed(string repo) => Allowed.Remove(repo);
+
     /// <summary>The methods GitHub allows in the repo, asked once while Crew runs.</summary>
     internal static Task<IReadOnlySet<string>> AllowedOf(string repo)
     {

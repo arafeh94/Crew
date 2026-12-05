@@ -19,6 +19,7 @@ public static class Toasts
     private const string UpdateAction = "update";
     private const string PrArg = "pr"; // a pull request to open in the Pull Requests page's side panel ("pr:repo#number")
     private const string InboxAction = "inbox"; // the Inbox (the "while you were away" notification)
+    private const string GhAction = "install-gh"; // GitHub's CLI is missing: install it in a Terminal tab
     private const string AwayTag = "away"; // the one "while you were away" notification: each update replaces it
 
     /// <summary>Notifications while nobody is at the PC: one summary instead of a queue Windows plays back later.</summary>
@@ -114,6 +115,22 @@ public static class Toasts
             .AddButton(update), title);
     }
 
+    /// <summary>GitHub's CLI isn't installed: the button installs it in a Terminal tab, then Crew restarts.</summary>
+    public static void ShowGhMissing()
+    {
+        const string title = "GitHub CLI isn't installed";
+        const string body = "Pull requests, merging and reviews need it (gh). Install it now? Crew restarts when it's done.";
+        var id = Keep(title, body, null);
+        var install = new AppNotificationButton("Install").AddArgument(ActionArg, GhAction);
+        if (id is { } read) install.AddArgument(ReadArg, read.ToString());
+        Send(new AppNotificationBuilder()
+            .AddArgument(ActionArg, GhAction)
+            .Reads([id])
+            .AddText(title)
+            .AddText(body)
+            .AddButton(install), title);
+    }
+
     /// <summary>A merge GitHub refused: a click opens the pull request's diff in the Pull Requests page's side panel.</summary>
     public static void ShowMergeFailed(string title, string body, Crew.Core.Git.PrDetails pr) =>
         ShowTarget(title, body, Crew.Core.Git.ReviewNotice.Pr(pr.Repo, pr.Pr.Number));
@@ -184,6 +201,12 @@ public static class Toasts
             App.RunOnUi(() => App.ShowSettings("General"));
         else if (a == InboxAction)
             App.RunOnUi(App.ShowInbox);
+        else if (a == GhAction)
+            App.RunOnUi(() =>
+            {
+                App.ShowMain();
+                if (GhSetup.Install() is { } why) ShowText("Couldn't install GitHub CLI", why);
+            });
         else if (a == UpdateAction)
             App.RunOnUi(() =>
             {

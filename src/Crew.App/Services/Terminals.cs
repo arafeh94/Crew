@@ -147,9 +147,11 @@ public static class Terminals
     /// Runs it in a new Terminal tab (Crew comes to the front). <paramref name="make"/> is called for each run (Run
     /// again too), so one-shot files it writes are written again. Returns why it couldn't start, or null.
     /// </summary>
-    public static string? Open(string title, Func<ProcessStartInfo> make)
+    /// <param name="ended">Called with the exit code each time its program ends (on a background thread).</param>
+    public static string? Open(string title, Func<ProcessStartInfo> make, Action<int?>? ended = null)
     {
         var session = new TerminalSession(title, make);
+        if (ended is not null) session.Changed += () => { if (!session.Running) ended(session.ExitCode); };
         if (session.Start() is { } error) return error;
         lock (Sessions) Sessions.Add(session);
         session.Changed += () => { if (!session.Running && RunningCount == 0) AllDone?.Invoke(); };

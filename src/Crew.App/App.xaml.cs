@@ -66,6 +66,7 @@ public partial class App : Application
         host.SettingsReloaded += LocalApi.Apply;
         BrowserExtension.Refresh(host.Settings.ApiPort);
         Updates.Start(); // says how the last update went; looks for new commits now and then
+        GhSetup.CheckAtStart(); // GitHub's CLI missing: a notification offers to install it
         BackgroundReviews.Resume(); // reviews that kept going while Crew was closed: notified when they finish
         host.SettingsReloaded += () => BrowserExtension.Refresh(AppHost.Instance.Settings.ApiPort);
 
@@ -352,6 +353,44 @@ public partial class App : Application
                 QuitNow();
         }
         finally { _askingToQuit = false; }
+    }
+
+    /// <summary>
+    /// Quits and starts again (after GitHub's CLI was installed, so Crew sees the new PATH). Asks first while terminals
+    /// run, since restarting ends them.
+    /// </summary>
+    public static async void Restart()
+    {
+        if (_quitting || _askingToQuit) return;
+        if (Terminals.RunningCount is var n and > 0)
+        {
+            _askingToQuit = true;
+            try
+            {
+                ShowMain();
+                if ((_main?.Content as FrameworkElement)?.XamlRoot is not { } root) return;
+                var them = n == 1 ? "1 terminal is" : $"{n} terminals are";
+                if (!await Views.WindowHelpers.ConfirmAsync(root, "Restart Crew?", $"{them} still running. Restarting ends {(n == 1 ? "it" : "them")}.", "Restart", "Later"))
+                    return;
+            }
+            finally { _askingToQuit = false; }
+        }
+        try
+        {
+            // A hidden PowerShell waits for this Crew to exit, then starts it again from its package.
+            var app = $"shell:AppsFolder\\{Windows.ApplicationModel.Package.Current.Id.FamilyName}!App";
+            var psi = new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"))
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            foreach (var a in new[] { "-NoProfile", "-WindowStyle", "Hidden", "-Command",
+                $"Wait-Process -Id {Environment.ProcessId} -ErrorAction SilentlyContinue; Start-Process '{app}'" })
+                psi.ArgumentList.Add(a);
+            System.Diagnostics.Process.Start(psi);
+        }
+        catch (Exception ex) { Log.Error("restart", ex); return; }
+        QuitNow();
     }
 
     private static void QuitNow()
