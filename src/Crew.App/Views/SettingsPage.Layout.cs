@@ -329,6 +329,8 @@ public sealed partial class SettingsPage
     }
 
     /// <summary>Opens a tab by an old section name or a tab key, scrolled to the part asked for.</summary>
+    private FrameworkElement? _decisionRow;
+
     private void Jump(string label)
     {
         var (key, target) = label.ToLowerInvariant() switch
@@ -338,7 +340,8 @@ public sealed partial class SettingsPage
             "statusfilters" => ("jira", _filtersRow.Root),
             "rules" or "notifications" => ("notifications", null),
             "ai" or "relay" => ("relay", null),
-            "vision" or "decision" => ("models", null),
+            "vision" => ("models", null),
+            "decision" => ("models", _decisionRow), // Auto assign with no decision model: straight to choosing one
             "projects" or "repositories" => ("projects", null),
             "general" or "alerts" => ("general", null),
             var k => (k, null),
@@ -636,7 +639,7 @@ public sealed partial class SettingsPage
         TrackDecisionSetup();
         return Page(Label("Models for one job"), Group(
             SRow("Image model", "Used by the image viewer's AI button", _imageModel.Root).Root,
-            SRow("Decision model", "Hears everything Crew does; acts where a decision rule says", _decisionModel.Root).Root),
+            _decisionRow = SRow("Decision model", "Hears everything Crew does; acts where a decision rule says", _decisionModel.Root).Root),
             DecisionSetupPanel());
     }
 

@@ -21,6 +21,12 @@ public sealed class AutoAssigner(AppHost host)
     public Func<CancellationToken, Task<(string? AccountId, string? Note, string? Problem)>> For(Func<AutoAssign.Issue?> issue) =>
         async ct =>
         {
+            if (host.Settings.DecisionProviderInUse() is not { Length: > 0 })
+            {
+                // No decision model yet: to Settings, at the Decision model row, to choose one.
+                App.ShowSettings("Decision");
+                return (null, null, null);
+            }
             if (issue() is not { } i) return (null, null, "Nothing to assign yet.");
             var (pick, problem) = await PickAsync(i, ct);
             return pick is null ? (null, null, problem) : (pick.Member.AccountId, $"{Math.Round(pick.Confidence * 100):0}%", null);

@@ -84,7 +84,8 @@ public sealed class PeoplePicker : IPicker
     /// <summary>
     /// Assignee pickers only: the first row becomes "Auto" (lightning). A click asks this who fits best; their row is
     /// then marked with how sure the answer is and selected, for the lead to confirm with a click or Enter. It
-    /// returns the account id and a short note ("92%"), or a problem to show instead.
+    /// returns the account id and a short note ("92%"), a problem to show instead, or neither when it sent the lead
+    /// elsewhere (Settings, with no decision model chosen), which closes the list.
     /// </summary>
     public Func<CancellationToken, Task<(string? AccountId, string? Note, string? Problem)>>? Auto { get; set; }
 
@@ -130,7 +131,12 @@ public sealed class PeoplePicker : IPicker
         try
         {
             var (id, note, problem) = await ask(CancellationToken.None);
-            if (id is null) { Toast(_button, problem ?? "No pick.", error: problem is not null && !problem.StartsWith("Jeff isn't sure")); return; }
+            if (id is null)
+            {
+                if (problem is null) { _flyout.Hide(); return; } // Auto went elsewhere (Settings, to choose a decision model)
+                Toast(_button, problem, error: !problem.StartsWith("Jeff isn't sure"));
+                return;
+            }
             var name = _team.FirstOrDefault(m => m.AccountId == id)?.DisplayName ?? _fixed.FirstOrDefault(f => f.Tag == id).Label ?? id;
             if (!_flyout.IsOpen)
             {
