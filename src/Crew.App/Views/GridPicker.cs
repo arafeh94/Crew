@@ -113,15 +113,25 @@ public sealed class GridPicker : IPicker
         var p = Crew.App.Services.Theme.Current;
         var host = new Grid { Width = size + 7, Height = size + 5 };
         host.Children.Add(new FontIcon { Glyph = glyph, FontSize = size, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top });
+        // In the picked-item look (a soft accent tint, an accent ring, the glyph in the accent text colour), over a
+        // solid card circle so the icon's lines don't show through the tint.
+        var d = Math.Round(size * 0.85);
         host.Children.Add(new Border
         {
-            Width = Math.Round(size * 0.8),
-            Height = Math.Round(size * 0.8),
-            CornerRadius = new CornerRadius(size),
-            Background = Crew.App.Services.Theme.B(p.Accent),
+            Width = d,
+            Height = d,
+            CornerRadius = new CornerRadius(d),
+            Background = Crew.App.Services.Theme.B(p.Card),
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Bottom,
-            Child = new FontIcon { Glyph = badge, FontSize = Math.Round(size * 0.5), Foreground = Crew.App.Services.Theme.B(p.OnAccent), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+            Child = new Border
+            {
+                CornerRadius = new CornerRadius(d),
+                Background = Crew.App.Services.Theme.Soft(p.Accent),
+                BorderBrush = Crew.App.Services.Theme.B(p.Accent),
+                BorderThickness = new Thickness(1),
+                Child = new FontIcon { Glyph = badge, FontSize = Math.Round(size * 0.5), Foreground = Crew.App.Services.Theme.B(p.AccentText), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+            },
         });
         return host;
     }
