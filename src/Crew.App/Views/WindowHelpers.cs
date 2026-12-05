@@ -208,8 +208,13 @@ internal static partial class WindowHelpers
         b.BorderBrush = border;
         // Hover lights a button at once and lets it go at once: WinUI's ~83 ms background fade left the row just
         // left still lit beside the new one (two highlights) on a quick move down a list.
+        // A button loaded while hidden (Reinstall and Remove, shown on hover) has no template yet at Loaded, so the
+        // fade stayed: it runs from Transparent, which is white at alpha 0, and flashed a pale grey on every hover.
+        // Its first layout (SizeChanged) comes after the template.
         b.Loaded -= NoHoverFade;
         b.Loaded += NoHoverFade;
+        b.SizeChanged -= NoHoverFade;
+        b.SizeChanged += NoHoverFade;
         if (b.IsLoaded) NoHoverFade(b, null!);
     }
 
