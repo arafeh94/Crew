@@ -113,6 +113,7 @@ internal sealed class ParentPicker
             Pick(_best.Key);
             Changed?.Invoke(_selected);
         };
+        _picker.Opening += () => { if (_all) { _all = false; Fill(); } }; // epics first each time
         _picker.Changed += tag =>
         {
             Pick(tag);
@@ -175,7 +176,15 @@ internal sealed class ParentPicker
         Fill();
     }
 
-    /// <summary>The choices: No parent, the suggestion, then every open issue under its type.</summary>
+    /// <summary>Every open issue shown (Show more), not just the epics; back to epics each time the list opens.</summary>
+    private bool _all;
+
+    private static bool IsEpic(string? type) => string.Equals(type, "Epic", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The choices: No epic, the suggestion, the current one, then the epics. Show more adds every other open issue,
+    /// grouped by type (Story, then Bug, Task… by name).
+    /// </summary>
     private void Fill()
     {
         _best = ParentSuggest.Best(_text, _issues, _self);
@@ -183,10 +192,12 @@ internal sealed class ParentPicker
         if (_best is { } best) choices.Add(new(best.Key, Label(best.Key, best.Summary), "Suggested", best.Type));
         if (_current is { } cur && _issues.All(i => i.Key != cur.Key) && cur.Key != _best?.Key)
             choices.Add(new(cur.Key, Label(cur.Key, cur.Summary), "Now", cur.Type));
-        foreach (var i in _issues.Where(i => i.Key != _best?.Key && !i.Key.Equals(_self, StringComparison.OrdinalIgnoreCase))
-                     .OrderBy(i => TypeOrder(i.Type)))
+        var rest = _issues.Where(i => i.Key != _best?.Key && !i.Key.Equals(_self, StringComparison.OrdinalIgnoreCase)).ToList();
+        foreach (var i in rest.Where(i => _all || IsEpic(i.Type))
+                     .OrderBy(i => TypeOrder(i.Type)).ThenBy(i => i.Type ?? "~", StringComparer.OrdinalIgnoreCase))
             choices.Add(new(i.Key, Label(i.Key, i.Summary), i.Type ?? "Issues", i.Status));
         _picker.Set(choices, _selected);
+        _picker.More = !_all && rest.Any(i => !IsEpic(i.Type)) ? ("Show more", () => { _all = true; Fill(); }) : null;
         ShowSuggestion();
     }
 

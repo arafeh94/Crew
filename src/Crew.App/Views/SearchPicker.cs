@@ -25,6 +25,8 @@ public sealed class SearchPicker : IPicker
     private readonly TextBox _search = new();
     private readonly ListView _list = new() { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 420 };
     private IReadOnlyList<Choice> _choices = [];
+    private readonly Button _more;
+    private (string Label, Action Run)? _moreAction;
 
     /// <summary>The popup's widest: long labels are cut with "…" beyond it.</summary>
     private const double MaxPopupWidth = 560;
@@ -35,10 +37,19 @@ public sealed class SearchPicker : IPicker
         _search.PlaceholderText = searchHint;
         _button = PickerButton(_icon, _label);
         _button.Flyout = _flyout;
+        _more = CrewButton("\uE70D", "Show more", text: true);
+        _more.HorizontalAlignment = HorizontalAlignment.Left;
+        _more.Visibility = Visibility.Collapsed;
+        _more.Click += (_, _) =>
+        {
+            if (_moreAction is not { } more) return;
+            more.Run(); // sets the fuller choices (and usually clears More)
+            Fill(_search.Text);
+        };
 
         // A hard width: long labels are cut with "…" instead of widening the popup past the window (the presenter's
         // own scroll area would otherwise let the list grow sideways).
-        _flyout.Content = new StackPanel { Spacing = 6, MaxWidth = MaxPopupWidth, Children = { _search, _list } };
+        _flyout.Content = new StackPanel { Spacing = 6, MaxWidth = MaxPopupWidth, Children = { _search, _list, _more } };
         _flyout.FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
         {
             BasedOn = WindowHelpers.FlyoutBase(),
@@ -53,6 +64,7 @@ public sealed class SearchPicker : IPicker
         _flyout.Opening += (_, _) =>
         {
             _mark = null; // Jeff's last answer shows until the list opens again
+            Opening?.Invoke(); // the owner may set other choices first (the epic picker goes back to epics only)
             _search.Text = "";
             Fill("");
             ((StackPanel)_flyout.Content).MinWidth = Math.Min(Math.Max(_button.ActualWidth, 360), MaxPopupWidth);
@@ -100,6 +112,24 @@ public sealed class SearchPicker : IPicker
 
     /// <summary>Raised when the user picks a choice (not when <see cref="Set"/> is called).</summary>
     public event Action<string>? Changed;
+
+    /// <summary>Raised as the list opens, before it is filled.</summary>
+    public event Action? Opening;
+
+    /// <summary>
+    /// A "Show more" button under the list (the epic picker's other issue types): its action sets the fuller choices,
+    /// then the list shows them without closing. Null hides it.
+    /// </summary>
+    public (string Label, Action Run)? More
+    {
+        get => _moreAction;
+        set
+        {
+            _moreAction = value;
+            _more.Visibility = value is null ? Visibility.Collapsed : Visibility.Visible;
+            if (value is { } m) ((TextBlock)((StackPanel)_more.Content).Children[1]).Text = m.Label.ToUpperInvariant();
+        }
+    }
 
     /// <summary>Fills the choices and shows <paramref name="selected"/> (none if it isn't there).</summary>
     public void Set(IReadOnlyList<Choice> choices, string selected)
