@@ -79,7 +79,18 @@ public sealed partial class DiffPage
     public DiffPage(string issueKey, IReadOnlyList<GitBranch> branches, Action openInTab, Action close)
         : this(issueKey.ToUpperInvariant(), branches, null, (openInTab, close)) { }
 
-    private DiffPage(string key, IReadOnlyList<GitBranch> branches, PrDetails? pr, (Action OpenInTab, Action Close)? inPanel, string? compareBase = null)
+    // Over a terminal (a diff its agent asked for): the side panel's look, with Open in tab and close, at the tab's size.
+
+    public static DiffPage OverTerminal(string issueKey, IReadOnlyList<GitBranch> branches, Action openInTab, Action close) =>
+        new(issueKey.ToUpperInvariant(), branches, null, (openInTab, close), layer: true);
+
+    public static DiffPage OverTerminal(PrDetails pr, Action openInTab, Action close) =>
+        new($"{RepoNameOf(pr.Repo)}#{pr.Pr.Number}", [], pr, (openInTab, close), layer: true);
+
+    public static DiffPage OverTerminal(string repoName, string branch, string baseBranch, Action openInTab, Action close) =>
+        new($"{repoName}: {baseBranch} ← {branch}", [new GitBranch(repoName, branch, default)], null, (openInTab, close), baseBranch, layer: true);
+
+    private DiffPage(string key, IReadOnlyList<GitBranch> branches, PrDetails? pr, (Action OpenInTab, Action Close)? inPanel, string? compareBase = null, bool layer = false)
     {
         _key = key;
         _branches = branches;
@@ -92,21 +103,11 @@ public sealed partial class DiffPage
         var header = new Grid { Padding = inPanel is null ? new Thickness(24, 16, 24, 8) : new Thickness(16, 8, 12, 4), ColumnSpacing = 12 };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var heading = Title();
-        header.Children.Add(new StackPanel { Spacing = 4, Children = { heading, _summary } });
-        // In the side panel, as a pull request's: Open in tab and close beside Compare again.
-        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Top, Children = { refresh } };
-        if (inPanel is { } panel)
-        {
-            var tab = IconButton("", "Open in tab");
-            tab.Click += (_, _) => panel.OpenInTab();
-            var close = IconButton("", "Close");
-            close.Click += (_, _) => panel.Close();
-            tools.Children.Add(tab);
-            tools.Children.Add(close);
-        }
-        Grid.SetColumn(tools, 1);
-        header.Children.Add(tools);
+        header.Children.Add(new StackPanel { Spacing = 4, Children = { Title(), _summary } });
+        var headerTools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Top, Children = { refresh } };
+        PanelButtons(headerTools);
+        Grid.SetColumn(headerTools, 1);
+        header.Children.Add(headerTools);
 
         // No scroll anchoring, as in the line list: rows of different heights, built only on screen (see OpenAsync).
         var files = SoftScroll(new ScrollViewer { Content = _fileList, VerticalAnchorRatio = double.NaN }, 0, 0, 0, 8);
@@ -194,7 +195,7 @@ public sealed partial class DiffPage
         };
         _monaco.Broken += reason => ShowMessage($"Couldn't start the diff view: {reason}. The Microsoft Edge WebView2 Runtime may be missing.");
 
-        Root = _zoom = new ZoomPanel(root, _inPanel is null ? 1.0 : PanelZoom);
+        Root = _zoom = new ZoomPanel(root, _inPanel is null || layer ? 1.0 : PanelZoom);
         _ = LoadAsync();
     }
 
@@ -212,6 +213,41 @@ public sealed partial class DiffPage
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(link, "Open " + _key);
         link.Click += (_, _) => IssueDialog.Show(link, _key);
         return new StackPanel { Orientation = Orientation.Horizontal, Children = { link, Text(" · Diff", "TitleTextBlockStyle") } };
+    }
+
+    /// <summary>In the side panel or over a terminal: Open in tab, then close (the header's last buttons).</summary>
+    private void PanelButtons(Panel tools)
+    {
+        if (_inPanel is not { } panel) return;
+        var tab = IconButton("\uE740", "Open in tab");
+        tab.Click += (_, _) => panel.OpenInTab();
+        var close = IconButton("\uE711", "Close");
+        close.Click += (_, _) => panel.Close();
+        tools.Children.Add(tab);
+        tools.Children.Add(close);
+    }
+
+    /// <summary>
+    /// What the diff shows, for an agent asking about the open tab (current_tab): each compared branch's changed
+    /// lines, as Review with Claude reads them, up to <paramref name="max"/> characters (Cut when it stopped early).
+    /// </summary>
+    public async Task<(string Text, bool Cut, object Details)> ContentAsync(int max)
+    {
+        var details = _diffs.Select(d => new { repo = d.Range.Repo, branch = d.Range.Branch, @base = d.Range.BaseName, files = d.Files.Count }).ToList();
+        if (_diffs.Count == 0) return ("The diff is still loading, or there is nothing to compare.", false, details);
+        var b = new System.Text.StringBuilder();
+        foreach (var (range, files) in _diffs)
+        {
+            b.AppendLine($"## {range.Repo}: {range.BaseName} ← {range.Branch}");
+            foreach (var f in files)
+            {
+                if (b.Length >= max) return (b.ToString(0, max), true, details);
+                if (f.Binary) { b.AppendLine($"### {f.Path} · binary"); continue; }
+                try { b.Append(DiffReview.File(f, await RowsAsync(f))); }
+                catch (Exception ex) { b.AppendLine($"### {f.Path} · couldn't read it: {ex.Message}"); }
+            }
+        }
+        return b.Length > max ? (b.ToString(0, max), true, details) : (b.ToString(), false, details);
     }
 
     // The side panel draws the whole page a step and a half bigger (about 2 points more text); the tab at 100%.

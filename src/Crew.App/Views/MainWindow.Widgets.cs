@@ -139,6 +139,7 @@ public sealed partial class MainWindow
         WidgetHost.Instance.Store.SetPinned(id, pinned);
         var item = _widgetPages.FirstOrDefault(e => e.Value.Id == id).Key;
         if (item is null) return;
+        if (pinned && _docked.ContainsKey(item)) UndockTab(item, select: false); // pinned tabs live in the tab area
         var selected = ReferenceEquals(_tabs.SelectedItem, item);
         var open = _tabs.TabItems.Contains(item);
         Restyle(item);
@@ -179,6 +180,7 @@ public sealed partial class MainWindow
             Content = page.Root,
             ContextFlyout = page.Menu, // right-click: the same menu as ⋯, the only way to it on a pinned (icon-only) tab
         };
+        page.Menu.Opening += (_, _) => AddDockItem(page.Menu, item); // after the widget's own items
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, page.Name);
         page.HeaderChanged += () =>
         {
@@ -271,16 +273,29 @@ public sealed partial class MainWindow
 
     private void WidgetSelectionChanged(SelectionChangedEventArgs e)
     {
+        // A docked tab was picked: the tab area went straight back to its own tab (TrackMainSelection), which that
+        // inner change already told the widgets about. Docked widgets hear it from the bottom panel (ShowDockPage).
+        if (e.AddedItems.Count > 0 && !ReferenceEquals(e.AddedItems[0], _tabs.SelectedItem)) return;
         foreach (var item in e.RemovedItems.OfType<TabViewItem>())
-            if (_widgetPages.TryGetValue(item, out var page)) { page.Post(Bridge.Event("hidden", null)); page.Hidden(); }
+            if (!_docked.ContainsKey(item)) WidgetShown(item, false);
         foreach (var item in e.AddedItems.OfType<TabViewItem>())
-            if (_widgetPages.TryGetValue(item, out var page))
-            {
-                page.Shown(); // wakes it if it slept
-                page.Post(Bridge.Event("shown", null));
-                // After the tab draws: picking the tab leaves the keyboard on the tab strip.
-                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, page.FocusPage);
-            }
+            if (!_docked.ContainsKey(item)) WidgetShown(item, true);
+    }
+
+    /// <summary>Tells a widget's page it shows (waking it if it slept, then the keyboard goes to it) or hides.</summary>
+    private void WidgetShown(TabViewItem item, bool shown)
+    {
+        if (!_widgetPages.TryGetValue(item, out var page)) return;
+        if (!shown)
+        {
+            page.Post(Bridge.Event("hidden", null));
+            page.Hidden();
+            return;
+        }
+        page.Shown(); // wakes it if it slept
+        page.Post(Bridge.Event("shown", null));
+        // After the tab draws: picking the tab leaves the keyboard on the tab strip.
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, page.FocusPage);
     }
 
     private void BoardShown(IReadOnlyList<Crew.Core.Jira.JiraIssue> issues)

@@ -30,6 +30,8 @@ public sealed partial class MainWindow
             session.Changed += changed;
             _terminals[tab] = (session, view, changed);
             _tabs.TabItems.Add(tab);
+            // Opened from the bottom panel, or there before the window was made again (theme change).
+            if (DockedTerminals.Contains(session.Id)) DockTab(tab, show: select);
         }
         if (select) _tabs.SelectedItem = item;
     }
@@ -39,18 +41,16 @@ public sealed partial class MainWindow
         Glyph = s.Running ? TerminalView.Glyph : s.ExitCode == 0 ? "" : "",
     };
 
-    /// <summary>Before a tab closes: a running terminal asks first, since closing ends its program. True when it may close.</summary>
-    private async Task<bool> CloseTerminalTabAsync(TabViewItem tab)
+    /// <summary>Before a tab closes: a terminal's program ends with it, without asking. True when it may close.</summary>
+    private Task<bool> CloseTerminalTabAsync(TabViewItem tab)
     {
-        if (!_terminals.TryGetValue(tab, out var t)) return true;
-        if (t.Session.Running && _tabs.XamlRoot is { } root
-            && !await ConfirmAsync(root, $"End {t.Session.Title}?", "It is still running. Closing the tab ends it.", "End it", "Keep running"))
-            return false;
+        if (!_terminals.TryGetValue(tab, out var t)) return Task.FromResult(true);
         _terminals.Remove(tab);
         t.Session.Changed -= t.Changed;
         t.View.Shut();
         Terminals.Remove(t.Session);
-        return true;
+        DockedTerminals.Remove(t.Session.Id);
+        return Task.FromResult(true);
     }
 
     /// <summary>The window goes (a theme change makes a new one): the views stop, the sessions keep running for the next window.</summary>
@@ -65,13 +65,17 @@ public sealed partial class MainWindow
     }
 
     /// <summary>The ⌄ beside the tab bar's +: every terminal from Settings → Terminals (+ opens the default one).</summary>
-    private readonly Button _terminalMenu = IconButton(new FontIcon { Glyph = "", FontSize = 12 }, "Terminals");
+    private Button _terminalMenu = null!;
 
-    private void SetupTerminalMenu()
+    private void SetupTerminalMenu() => _terminalMenu = TerminalMenuButton(dock: false);
+
+    /// <summary>A ⌄ listing every terminal (the tab bar's, and the bottom panel's, which opens them there).</summary>
+    private Button TerminalMenuButton(bool dock)
     {
-        _terminalMenu.HorizontalAlignment = HorizontalAlignment.Left;
-        _terminalMenu.VerticalAlignment = VerticalAlignment.Center;
-        _terminalMenu.Width = _terminalMenu.Height = 32;
+        var button = IconButton(new FontIcon { Glyph = "\uE70D", FontSize = 12 }, "Terminals");
+        button.HorizontalAlignment = HorizontalAlignment.Left;
+        button.VerticalAlignment = VerticalAlignment.Center;
+        button.Width = button.Height = 32;
         var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft };
         menu.Opening += (_, _) =>
         {
@@ -85,7 +89,7 @@ public sealed partial class MainWindow
                     KeyboardAcceleratorTextOverride = p.Default ? "Default" : "",
                 };
                 var profile = p;
-                item.Click += (_, _) => OpenTerminalProfile(profile);
+                item.Click += (_, _) => OpenTerminalProfile(profile, button, dock);
                 menu.Items.Add(item);
             }
             menu.Items.Add(new MenuFlyoutSeparator());
@@ -93,22 +97,35 @@ public sealed partial class MainWindow
             settings.Click += (_, _) => OpenSettingsTab("Terminals");
             menu.Items.Add(settings);
         };
-        _terminalMenu.Flyout = menu;
+        button.Flyout = menu;
+        return button;
     }
 
-    /// <summary>Opens a terminal from Settings → Terminals; its "{…}" inputs are asked first (the shared prompt).</summary>
-    private void OpenTerminalProfile(Crew.Core.Settings.TerminalProfile p)
+    /// <summary>
+    /// Opens a terminal from Settings → Terminals; its "{…}" inputs are asked first (the shared prompt). In the
+    /// bottom panel when <paramref name="dock"/> (its own + and ⌄).
+    /// </summary>
+    private void OpenTerminalProfile(Crew.Core.Settings.TerminalProfile p, Button? anchor = null, bool dock = false)
     {
+        anchor ??= _terminalMenu;
+        string? Open(string? command)
+        {
+            var id = Terminals.NewId();
+            if (dock) DockedTerminals.Add(id);
+            var why = Terminals.OpenProfile(p, command, id);
+            if (why is not null) DockedTerminals.Remove(id);
+            return why;
+        }
         var inputs = Crew.Core.Settings.CommandInputs.Parse(p.Command);
         if (inputs.Count == 0)
         {
-            if (Terminals.OpenProfile(p) is { } why) Toast(_terminalMenu, why, error: true);
+            if (Open(null) is { } why) Toast(anchor, why, error: true);
             return;
         }
         var flyout = IssuePage.PickerFlyout(Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft);
         CommandPrompt.Show(flyout, string.IsNullOrWhiteSpace(p.Name) ? "Terminal" : p.Name, "Terminal · " + p.Command, inputs, _host.Settings,
-            values => Terminals.OpenProfile(p, Crew.Core.Settings.CommandInputs.Fill(p.Command, values)));
-        flyout.ShowAt(_terminalMenu);
+            values => Open(Crew.Core.Settings.CommandInputs.Fill(p.Command, values)));
+        flyout.ShowAt(anchor);
     }
 
     /// <summary>A new window (theme change) shows the terminals that were open.</summary>

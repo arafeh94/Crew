@@ -8,6 +8,7 @@ public static class LocalApi
     private static readonly object Gate = new();
     private static ApiServer? _server;
     private static int _port;
+    private static string? _key;
 
     private const string McpKeyName = "Crew/Mcp";
 
@@ -34,7 +35,9 @@ public static class LocalApi
                 var key = McpKey();
                 _server = ApiServer.Start(api, s.ApiPort, new CrewMcp(AppHost.Instance, api), key);
                 _port = s.ApiPort;
+                _key = key;
                 McpConfigFile = WriteMcpConfig(s.ApiPort, key);
+                ForgetGoneTerminals();
                 Status = $"Running on http://127.0.0.1:{s.ApiPort}";
             }
             catch (Exception ex)
@@ -60,12 +63,44 @@ public static class LocalApi
         return key;
     }
 
-    private static string? WriteMcpConfig(int port, string key)
+    /// <summary>
+    /// The --mcp-config for one Crew terminal: Crew's tools, and the terminal's id in every request
+    /// (X-Crew-Terminal), so a diff its agent opens shows over that terminal. Null while the API is off. Deleted when
+    /// the terminal goes (<see cref="ForgetTerminal"/>).
+    /// </summary>
+    public static string? McpConfigFor(string terminal)
+    {
+        lock (Gate) return _server is null || _key is null ? null : WriteMcpConfig(_port, _key, terminal);
+    }
+
+    public static void ForgetTerminal(string terminal)
+    {
+        try { File.Delete(TerminalConfig(terminal)); }
+        catch (Exception ex) { Log.Write($"agent tools config {terminal}: {ex.Message}"); }
+    }
+
+    private static string TerminalConfig(string terminal) => Path.Combine(Paths.LocalState, $"crew-mcp-{terminal}.json");
+
+    /// <summary>Terminals' configs left from an earlier run (Crew quit while they were open): their terminals are gone.</summary>
+    private static void ForgetGoneTerminals()
     {
         try
         {
-            var file = Path.Combine(Paths.LocalState, "crew-mcp.json");
-            var config = new { mcpServers = new { crew = new { type = "http", url = $"http://127.0.0.1:{port}/mcp", headers = new { Authorization = "Bearer " + key } } } };
+            var live = Terminals.All.Select(t => t.Id).ToHashSet();
+            foreach (var file in Directory.EnumerateFiles(Paths.LocalState, "crew-mcp-*.json"))
+                if (!live.Contains(Path.GetFileNameWithoutExtension(file)["crew-mcp-".Length..])) File.Delete(file);
+        }
+        catch (Exception ex) { Log.Write("agent tools configs: " + ex.Message); }
+    }
+
+    private static string? WriteMcpConfig(int port, string key, string? terminal = null)
+    {
+        try
+        {
+            var file = terminal is null ? Path.Combine(Paths.LocalState, "crew-mcp.json") : TerminalConfig(terminal);
+            var headers = new Dictionary<string, string> { ["Authorization"] = "Bearer " + key };
+            if (terminal is not null) headers[ApiServer.TerminalHeader] = terminal;
+            var config = new { mcpServers = new { crew = new { type = "http", url = $"http://127.0.0.1:{port}/mcp", headers } } };
             File.WriteAllText(file, System.Text.Json.JsonSerializer.Serialize(config));
             return file;
         }
@@ -79,6 +114,7 @@ public static class LocalApi
     private static void StopLocked()
     {
         McpConfigFile = null;
+        _key = null;
         if (_server is not { } server) return;
         _server = null; // first, so a second Stop (quitting twice) finds nothing to stop
         try { server.DisposeAsync().AsTask().GetAwaiter().GetResult(); }

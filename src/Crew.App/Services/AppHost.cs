@@ -316,32 +316,38 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
 
     private string NoProject(string repo) => $"No project {repo}. Projects: {string.Join(", ", Settings.GitRepos().Select(Folder))}.";
 
-    public async Task<string?> OpenDiffAsync(string issueKey, CancellationToken ct)
+    public async Task<string?> OpenDiffAsync(string issueKey, string? terminal, CancellationToken ct)
     {
         var repos = Settings.GitRepos();
-        if (repos.Count == 0) return "No projects are set in Crew (Settings → Projects).";
+        if (repos.Count == 0) return "No projects are set in Crew (Settings → Repositories).";
         var facts = await Task.Run(() => Git.FactsAsync(repos, issueKey, ct, Settings.BaseBranches, urgent: true), ct);
         if (facts.Branches.Count == 0) return $"{issueKey} has no branches in the projects Crew knows.";
-        App.RunOnUi(() => App.OpenDiffInPanel(issueKey, facts.Branches)); // the side panel, as a pull request's
+        App.RunOnUi(() => { if (terminal is null) App.OpenDiffInPanel(issueKey, facts.Branches); else App.OpenDiff(issueKey, facts.Branches, terminal); });
         return null;
     }
 
-    public async Task<string?> OpenPrDiffAsync(string repo, int number, CancellationToken ct)
+    /// <summary>One pull request of a project folder, from GitHub (a Diff tab reopened at start); null when there's none.</summary>
+    public Task<Crew.Core.Git.PrDetails?> PullRequestAsync(string repoPath, int number, CancellationToken ct) =>
+        Task.Run(() => Prs.DetailsAsync(repoPath, number, ct), ct);
+
+    public async Task<string?> OpenPrDiffAsync(string repo, int number, string? terminal, CancellationToken ct)
     {
         if (RepoPath(repo) is not { } path) return NoProject(repo);
         if (await Task.Run(() => Prs.DetailsAsync(path, number, ct), ct) is not { } pr) return $"{Folder(path)} has no pull request #{number}.";
-        App.RunOnUi(() => App.OpenPrInPanel(pr.Repo, pr.Pr.Number)); // the Pull Requests tab's side panel
+        App.RunOnUi(() => { if (terminal is null) App.OpenPrInPanel(pr.Repo, pr.Pr.Number); else App.OpenPrDiff(pr, terminal); });
         return null;
     }
 
-    public async Task<string?> OpenCompareAsync(string repo, string branch, string? baseBranch, CancellationToken ct)
+    public async Task<string?> OpenCompareAsync(string repo, string branch, string? baseBranch, string? terminal, CancellationToken ct)
     {
         if (RepoPath(repo) is not { } path) return NoProject(repo);
         var range = await Task.Run(() => Diff.RangeAsync(path, branch, baseBranch is null ? Settings.BaseBranches : [baseBranch], ct), ct);
         if (range is null) return baseBranch is null ? $"{Folder(path)} has no branch {branch}." : $"{Folder(path)} has no branch {branch}, or no {baseBranch} to compare it with.";
-        App.RunOnUi(() => App.OpenCompareInPanel(Folder(path), branch, range.BaseName));
+        App.RunOnUi(() => { if (terminal is null) App.OpenCompareInPanel(Folder(path), branch, range.BaseName); else App.OpenCompare(Folder(path), branch, range.BaseName, terminal); });
         return null;
     }
+
+    public Task<Crew.Core.Api.CrewTab> CurrentTabAsync(CancellationToken ct) => App.CurrentTabAsync(ct);
 
     public bool OpenTab(string name)
     {
@@ -591,7 +597,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         return await Task.Run(() => Crew.Core.Board.StatusFilterWriter.WriteAsync(Relay, description, statuses, Settings, ct, Health), ct);
     }
 
-    /// <summary>Settings → Rules' lightning button: the lead's words → Inbox rules, with the Inbox's notifications as examples.</summary>
+    /// <summary>Settings → Notifications' lightning button: the lead's words → Inbox rules, with the Inbox's notifications as examples.</summary>
     public Task<(List<Crew.Core.Settings.InboxRule>? Rules, string? Error)> WriteInboxRulesAsync(string description, CancellationToken ct)
     {
         var samples = State.Toasts(200).Select(t => (t.Title, t.Body)).ToList();
@@ -647,7 +653,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         {
             var s = Settings;
             if (Crew.Core.Reports.MonthReports.Problem(s.ReportPrompt) is { } missing) throw new InvalidOperationException(missing);
-            if (s.Team.Count == 0) throw new InvalidOperationException("No team yet: Settings → Team → Load team.");
+            if (s.Team.Count == 0) throw new InvalidOperationException("No team yet: Settings → Jira → Team → Load team.");
             Progress("Reading the month's finished work from Jira…");
             var tasks = await Jira.SearchDetailedAsync(Crew.Core.Reports.MonthReports.Jql(s.ProjectKeys, s.Team.Select(m => m.AccountId), year, month), ct);
 
@@ -671,7 +677,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
             Reports.SaveRun(run);
             string? model = run.Model;
             string? lastError = null;
-            // Hours on the Teams time clock (Settings → Teams), for {hours} and the report. Optional: without Teams
+            // Hours on the Teams time clock (Settings → Microsoft), for {hours} and the report. Optional: without Teams
             // the prompt says the hours are unknown.
             Dictionary<string, Crew.Core.Teams.WorkTime>? hours = null;
             try

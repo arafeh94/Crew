@@ -63,6 +63,22 @@
     }
   });
 
+  // Crew asks what the terminal shows (an agent's current_tab): the last n lines of scrollback and screen as text,
+  // wrapped lines joined back, trailing blank lines left out.
+  window.crewScreen = (n) => {
+    const b = term.buffer.active;
+    const lines = [];
+    for (let i = Math.max(0, b.length - n); i < b.length; i++) {
+      const line = b.getLine(i);
+      if (!line) continue;
+      const text = line.translateToString(true);
+      if (line.isWrapped && lines.length) lines[lines.length - 1] += text;
+      else lines.push(text);
+    }
+    while (lines.length && lines[lines.length - 1] === "") lines.pop();
+    return lines.join("\n");
+  };
+
   resize();
   post({ type: "ready", cols: term.cols, rows: term.rows });
   term.focus();

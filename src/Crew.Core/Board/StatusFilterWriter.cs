@@ -7,7 +7,7 @@ using Crew.Core.Settings;
 namespace Crew.Core.Board;
 
 /// <summary>
-/// The AI button under Settings → Jira → Custom status filters: turns the lead's description ("one for everything
+/// The AI button under Settings → Jira → Status filters: turns the lead's description ("one for everything
 /// waiting on testing, one for planning") into filters that use only the projects' real status names.
 /// </summary>
 public static class StatusFilterWriter

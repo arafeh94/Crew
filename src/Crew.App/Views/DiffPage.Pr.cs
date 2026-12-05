@@ -162,16 +162,8 @@ public sealed partial class DiffPage
         var github = IconButton("\uE8A7", "Open on GitHub");
         github.Click += async (_, _) => { if (Uri.TryCreate(pr.Pr.Url, UriKind.Absolute, out var url)) await OpenLinkAsync(url); };
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Top, Children = { refresh, github } };
-        if (_inPanel is { } panel)
-        {
-            var tab = IconButton("\uE740", "Open in tab");
-            tab.Click += (_, _) => panel.OpenInTab();
-            var close = IconButton("\uE711", "Close");
-            close.Click += (_, _) => panel.Close();
-            tools.Children.Add(tab);
-            tools.Children.Add(close);
-            title.FontSize = 17;
-        }
+        PanelButtons(tools);
+        if (_inPanel is not null) title.FontSize = 17;
 
         var header = new Grid { Padding = _inPanel is null ? new Thickness(24, 8, 24, 6) : new Thickness(16, 8, 12, 4), ColumnSpacing = 12 };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });

@@ -163,7 +163,7 @@ public sealed class InboxPage
     private bool Mine(Crew.Core.State.StateStore.SentToast t) =>
         Crew.Core.Changes.InboxMine.IsMine(t.Title, _host.Settings.Me()?.DisplayName ?? _host.Settings.MyDisplayName);
 
-    /// <summary>What the Inbox rules (Settings → Rules) do to each notification, by id: worked out once, again after a rule change.</summary>
+    /// <summary>What the Inbox rules (Settings → Notifications) do to each notification, by id: worked out once, again after a rule change.</summary>
     private readonly Dictionary<long, Crew.Core.Changes.InboxRules.Outcome> _ruled = [];
 
     private Crew.Core.Changes.InboxRules.Outcome Ruled(Crew.Core.State.StateStore.SentToast t)
@@ -465,7 +465,7 @@ public sealed class InboxPage
             else if (section is { } go) App.ShowSettings(go);
             else if (issueKey is { } open) App.OpenIssue(open);
         }, read, widgets);
-        // Right-click: a rule for notifications like this one (Settings → Rules, filled in from it; it goes to Focused
+        // Right-click: a rule for notifications like this one (Settings → Notifications, filled in from it; it goes to Focused
         // until its actions are changed there).
         var menu = new MenuFlyout();
         var createRule = new MenuFlyoutItem { Text = "Create rule", Icon = new FontIcon { Glyph = "\uE71C" } };

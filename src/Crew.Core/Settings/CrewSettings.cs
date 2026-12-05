@@ -238,10 +238,10 @@ public class CrewSettings
     public bool InboxMineOnly { get; set; }
     /// <summary>The Inbox's tab: "all", "mine" or "focused". Empty: from InboxMineOnly (saved before Focused existed).</summary>
     public string InboxView { get; set; } = "";
-    /// <summary>Inbox rules, like an email client's (Settings → Rules): what they match goes to the Inbox's Focused tab.</summary>
+    /// <summary>Inbox rules, like an email client's (Settings → Notifications): what they match goes to the Inbox's Focused tab.</summary>
     public List<InboxRule> InboxRules { get; set; } = [];
 
-    /// <summary>Saved commands per project, run from the home page's Run button (Settings → Projects → Commands).</summary>
+    /// <summary>Saved commands per project, run from the home page's Run button (Settings → Repositories → Commands).</summary>
     public List<ProjectCommand> ProjectCommands { get; set; } = [];
 
     /// <summary>
@@ -274,6 +274,18 @@ public class CrewSettings
 
     /// <summary>Tabs pinned in the strip (before Crew), in order: "issue:KEY", "diff:KEY", "inbox", "reports", "notifications", "discord:URL". Reopened at start.</summary>
     public List<string> PinnedTabs { get; set; } = [];
+
+    /// <summary>
+    /// The tabs open when Crew last ran, besides the pinned ones, in order: the tab area's (OpenTabs), the bottom
+    /// panel's (DockedTabs), and the one selected. Ids as in PinnedTabs, plus "compare:…", "prdiff:…", "pull_requests"
+    /// and "widget:ID". Reopened at start. Terminals aren't kept: their programs end with Crew.
+    /// </summary>
+    public List<string> OpenTabs { get; set; } = [];
+    public List<string> DockedTabs { get; set; } = [];
+    public string? SelectedTab { get; set; }
+
+    /// <summary>The bottom panel's height (tabs moved under the page), as last dragged.</summary>
+    public double BottomPanelHeight { get; set; } = 300;
 
     /// <summary>Pull Requests page: the user's saved filters, shown under the built-in views.</summary>
     public List<Crew.Core.Git.SavedView> PrSavedFilters { get; set; } = [];

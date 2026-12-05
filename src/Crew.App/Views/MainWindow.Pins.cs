@@ -31,19 +31,26 @@ public sealed partial class MainWindow
         return tag.Contains(':') ? null : "issue:" + tag;
     }
 
-    /// <summary>Right-click a tab: Pin tab / Unpin tab (tabs that can be pinned; widget tabs have their own menu).</summary>
-    private void AddPinMenu(TabViewItem t)
+    /// <summary>
+    /// Right-click a tab: Pin tab / Unpin tab (tabs that can be pinned), Move to bottom panel (any but Crew, Inbox and
+    /// Settings). Widget tabs have their own menu, which gets Move to bottom panel where they're made.
+    /// </summary>
+    private void AddTabMenu(TabViewItem t)
     {
-        if (t.ContextFlyout is not null || PinId(t) is null) return;
-        var item = new MenuFlyoutItem();
-        var menu = new MenuFlyout { Items = { item } };
+        if (t.ContextFlyout is not null || ReferenceEquals(t, _home) || ReferenceEquals(t, _inboxTab) || ReferenceEquals(t, _settingsTab)) return;
+        var menu = new MenuFlyout();
         menu.Opening += (_, _) =>
         {
-            var pinned = _pinnedTabs.Contains(t);
-            item.Text = pinned ? "Unpin tab" : "Pin tab";
-            item.Icon = new FontIcon { Glyph = pinned ? "\uE77A" : "\uE718" };
+            menu.Items.Clear();
+            if (PinId(t) is not null)
+            {
+                var pinned = _pinnedTabs.Contains(t);
+                var pin = new MenuFlyoutItem { Text = pinned ? "Unpin tab" : "Pin tab", Icon = new FontIcon { Glyph = pinned ? "\uE77A" : "\uE718" } };
+                pin.Click += (_, _) => PinTab(t, !pinned);
+                menu.Items.Add(pin);
+            }
+            AddDockItem(menu, t);
         };
-        item.Click += (_, _) => PinTab(t, !_pinnedTabs.Contains(t));
         t.ContextFlyout = menu;
     }
 
@@ -125,41 +132,76 @@ public sealed partial class MainWindow
 
     private async Task ReopenPinsAsync()
     {
-        // A pinned tab goes in before the selected one, and TabView keeps the selected index rather than the tab, so
-        // the selection would slide onto a pinned tab: put it back (Home, at start).
-        void Keep(object? was)
-        {
-            if (was is not null && !ReferenceEquals(_tabs.SelectedItem, was) && _tabs.TabItems.Contains(was)) _tabs.SelectedItem = was;
-        }
         foreach (var id in _host.Settings.PinnedTabs.ToList())
+            if (await ReopenAsync(id, "pins") is { } t) PinTab(t, true, save: false);
+    }
+
+    /// <summary>
+    /// Opens a tab again from how it was saved (<see cref="TabId"/>), in the background: the selection stays where it
+    /// was. Null when it can't come back (the issue's branches are gone, the pull request can't be read…).
+    /// </summary>
+    private async Task<TabViewItem?> ReopenAsync(string id, string why)
+    {
+        // A tab can go in before the selected one, and TabView keeps the selected index rather than the tab, so the
+        // selection would slide onto it: put it back (Home, at start).
+        var was = _tabs.SelectedItem;
+        TabViewItem? Find(string tag) => _tabs.TabItems.OfType<TabViewItem>().FirstOrDefault(x => string.Equals(x.Tag as string, tag, StringComparison.OrdinalIgnoreCase));
+        try
         {
-            try
+            TabViewItem? t = null;
+            if (id == "reports") { OpenReportsTab(select: false); t = _reportsTab; }
+            else if (id == "notifications") { OpenNotificationsTab(select: false); t = _notificationsTab; }
+            else if (id == "pull_requests") { OpenPullRequestsTab(select: false); t = _prTab; }
+            else if (id.StartsWith("discord:", StringComparison.Ordinal)) { OpenDiscordTab(new Uri(id["discord:".Length..]), select: false); t = _discordTab; }
+            else if (id.StartsWith("issue:", StringComparison.Ordinal))
             {
-                var was = _tabs.SelectedItem;
-                TabViewItem? t = null;
-                if (id == "reports") { OpenReportsTab(select: false); t = _reportsTab; }
-                else if (id == "notifications") { OpenNotificationsTab(select: false); t = _notificationsTab; }
-                else if (id.StartsWith("discord:", StringComparison.Ordinal)) { OpenDiscordTab(new Uri(id["discord:".Length..]), select: false); t = _discordTab; }
-                else if (id.StartsWith("issue:", StringComparison.Ordinal))
-                {
-                    var key = id["issue:".Length..];
-                    OpenIssueTab(key, select: false);
-                    t = _tabs.TabItems.OfType<TabViewItem>().FirstOrDefault(x => x.Tag as string == key);
-                }
-                else if (id.StartsWith("diff:", StringComparison.Ordinal))
-                {
-                    // The Diff tab compares the issue's branches: found again (no fetch, so start never waits on the network).
-                    var key = id["diff:".Length..];
-                    var facts = await _host.GitFactsAsync([key], CancellationToken.None, fetch: false);
-                    if (facts?.GetValueOrDefault(key) is not { Branches.Count: > 0 } f) continue;
-                    was = _tabs.SelectedItem; // picked meanwhile, maybe
-                    OpenDiffTab(key, f.Branches, select: false);
-                    t = _tabs.TabItems.OfType<TabViewItem>().FirstOrDefault(x => x.Tag as string == id);
-                }
-                if (t is not null) PinTab(t, true, save: false);
-                Keep(was);
+                var key = id["issue:".Length..];
+                OpenIssueTab(key, select: false);
+                t = Find(key);
             }
-            catch (Exception ex) { Log.Write($"pins: couldn't reopen {id}: {ex.Message}"); }
+            else if (id.StartsWith("diff:", StringComparison.Ordinal))
+            {
+                // The Diff tab compares the issue's branches: found again (no fetch, so start never waits on the network).
+                var key = id["diff:".Length..];
+                var facts = await _host.GitFactsAsync([key], CancellationToken.None, fetch: false);
+                if (facts?.GetValueOrDefault(key) is not { Branches.Count: > 0 } f) return null;
+                was = _tabs.SelectedItem; // picked meanwhile, maybe
+                OpenDiffTab(key, f.Branches, select: false);
+                t = Find(id);
+            }
+            else if (id.StartsWith("compare:", StringComparison.Ordinal))
+            {
+                // "compare:<repo>:<base>...<branch>"
+                var rest = id["compare:".Length..];
+                var colon = rest.IndexOf(':');
+                var dots = rest.IndexOf("...", StringComparison.Ordinal);
+                if (colon < 0 || dots < colon) return null;
+                OpenCompareTab(rest[..colon], rest[(dots + 3)..], rest[(colon + 1)..dots], select: false);
+                t = Find(id);
+            }
+            else if (id.StartsWith("prdiff:", StringComparison.Ordinal))
+            {
+                // "prdiff:<repo folder>#<number>": read from GitHub again.
+                var rest = id["prdiff:".Length..];
+                var hash = rest.LastIndexOf('#');
+                if (hash < 0 || !int.TryParse(rest[(hash + 1)..], out var number)) return null;
+                if (await _host.PullRequestAsync(rest[..hash], number, CancellationToken.None) is not { } pr) return null;
+                was = _tabs.SelectedItem;
+                OpenPrDiffTab(pr, select: false);
+                t = Find(id);
+            }
+            else if (id.StartsWith(WidgetTag, StringComparison.Ordinal))
+            {
+                t = _widgetPages.FirstOrDefault(e => e.Value.Id == id[WidgetTag.Length..]).Key;
+                if (t is not null && !_tabs.TabItems.Contains(t)) _tabs.TabItems.Add(t);
+            }
+            if (was is not null && !ReferenceEquals(_tabs.SelectedItem, was) && _tabs.TabItems.Contains(was)) _tabs.SelectedItem = was;
+            return t;
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"{why}: couldn't reopen {id}: {ex.Message}");
+            return null;
         }
     }
 }

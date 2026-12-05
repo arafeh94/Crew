@@ -73,7 +73,12 @@ public sealed partial class MainWindow : Window
         RestoreTerminals();
         _tabs.SelectedItem = _home; // pinned widget tabs went in before Home, and the selection slid onto the first
         // The pinned tabs come back once the window is up (issue pages start loading in the background).
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => _ = RestorePinsAsync());
+        // Then the other tabs that were open (and those in the bottom panel).
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, async () =>
+        {
+            await RestorePinsAsync();
+            await RestoreTabsAsync();
+        });
     }
 
     public void BringToFront()
@@ -152,7 +157,7 @@ public sealed partial class MainWindow : Window
             foreach (var t in _tabs.TabItems.OfType<TabViewItem>())
             {
                 t.KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
-                AddPinMenu(t);
+                AddTabMenu(t);
             }
             SizeTabs();
         };
@@ -167,6 +172,7 @@ public sealed partial class MainWindow : Window
         };
         // + opens the default terminal, the ⌄ beside it lists them all (a new widget is in the widget launcher).
         _tabs.AddTabButtonClick += (_, _) => OpenTerminalProfile(Terminals.DefaultProfile(_host.Settings));
+        _tabs.SelectionChanged += (_, e) => TrackMainSelection(e); // first: a docked tab picked goes to the bottom panel
         _tabs.SelectionChanged += (_, e) => WidgetSelectionChanged(e);
 
         // Empty space right of the tabs drags the window; keep clear of the caption buttons. The minimum width is the
@@ -206,6 +212,9 @@ public sealed partial class MainWindow : Window
         // pages live in one grid below the strip, built once, and switching tabs only shows one and hides the rest.
         _tabs.VerticalAlignment = VerticalAlignment.Top;
         _tabs.TabItemsChanged += (_, _) => SyncPages();
+        _tabs.TabItemsChanged += (_, _) => SyncDock();
+        _tabs.TabItemsChanged += (_, _) => SaveTabsSoon();
+        _tabs.SelectionChanged += (_, _) => SaveTabsSoon();
         _tabs.SelectionChanged += (_, _) => SyncPages();
         _tabs.SelectionChanged += (_, _) => UpdateGuards();
         // Closing the open tab: TabView picks a neighbour, which after the last tab is a pinned one. Go Home instead.
@@ -222,9 +231,11 @@ public sealed partial class MainWindow : Window
         var root = new Grid { Background = Brush("CrewPageBackground") }; // short pages don't show the backdrop
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        Grid.SetRow(_pages, 1);
+        var content = DockLayout(_pages);
+        Grid.SetRow(content, 1);
         root.Children.Add(_tabs);
-        root.Children.Add(_pages);
+        root.Children.Add(content);
+        if (_dockFolded) FoldDock(true);
         return root;
     }
 
@@ -245,14 +256,15 @@ public sealed partial class MainWindow : Window
             if (item.Content is UIElement page)
             {
                 item.Content = null;
-                if (_tabPages.Remove(item, out var old)) _pages.Children.Remove(old);
+                if (_tabPages.Remove(item, out var old) && Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(old) is Panel was) was.Children.Remove(old);
                 _tabPages[item] = page;
-                _pages.Children.Add(page);
+                (_docked.ContainsKey(item) ? _dockPages : _pages).Children.Add(page);
             }
         // A saved widget's page stays (hidden) when its tab goes: it keeps running, and its tab can come back.
         foreach (var gone in _tabPages.Keys.Where(k => !open.Contains(k) && !_widgetPages.ContainsKey(k)).ToList())
         {
-            _pages.Children.Remove(_tabPages[gone]);
+            if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(_tabPages[gone]) is Panel parent) parent.Children.Remove(_tabPages[gone]); // up top or in the bottom panel
+            _diffPages.Remove(gone);
             // A closed issue tab is kept, page and all, so opening the issue again within a while is instant.
             if (gone.Tag is string key && !key.Contains(':')) _closedIssueTabs[key] = (gone, _tabPages[gone], DateTimeOffset.UtcNow);
             _tabPages.Remove(gone);
@@ -264,6 +276,7 @@ public sealed partial class MainWindow : Window
         }
         foreach (var (item, page) in _tabPages)
         {
+            if (_docked.ContainsKey(item)) continue; // the bottom panel shows its own (ShowDockPage)
             var shown = ReferenceEquals(item, _tabs.SelectedItem);
             if (ReferenceEquals(item, _home)) KeepLaidOut(page, shown);
             else page.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
@@ -441,7 +454,7 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// The Run popup: projects on the left, that project's saved commands on the right (Settings → Projects →
+    /// The Run popup: projects on the left, that project's saved commands on the right (Settings → Repositories →
     /// Commands), and Run. An agent command opens the agent with it; a shell command runs in the project folder.
     /// </summary>
     private void OpenRunCommand(Button anchor)
@@ -457,7 +470,7 @@ public sealed partial class MainWindow : Window
             {
                 Spacing = 12,
                 MaxWidth = 360,
-                Children = { Text("No commands yet. Add them in Settings → Projects → Commands.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"), go },
+                Children = { Text("No commands yet. Add them in Settings → Repositories → Commands.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"), go },
             };
             flyout.ShowAt(anchor);
             return;
@@ -838,13 +851,15 @@ public sealed partial class MainWindow : Window
         var existing = _tabs.TabItems.OfType<TabViewItem>().FirstOrDefault(t => t.Tag as string == tag);
         if (existing is null)
         {
+            DiffPage diff;
             existing = new TabViewItem
             {
                 Header = TabTitle($"{issueKey} · Diff"),
                 Tag = tag,
                 IconSource = new FontIconSource { Glyph = DiffPage.Glyph },
-                Content = Opening(Page(new DiffPage(issueKey, branches).Root)),
+                Content = Opening(Page((diff = new DiffPage(issueKey, branches)).Root)),
             };
+            _diffPages[existing] = diff; // current_tab reads what it shows
             _tabs.TabItems.Add(existing);
         }
         if (select) _tabs.SelectedItem = existing;
@@ -857,13 +872,15 @@ public sealed partial class MainWindow : Window
         var existing = _tabs.TabItems.OfType<TabViewItem>().FirstOrDefault(t => string.Equals(t.Tag as string, tag, StringComparison.OrdinalIgnoreCase));
         if (existing is null)
         {
+            DiffPage diff;
             existing = new TabViewItem
             {
                 Header = TabTitle($"{baseBranch} ← {branch} · Diff"),
                 Tag = tag,
                 IconSource = new FontIconSource { Glyph = DiffPage.Glyph },
-                Content = Opening(Page(new DiffPage(repoName, branch, baseBranch).Root)),
+                Content = Opening(Page((diff = new DiffPage(repoName, branch, baseBranch)).Root)),
             };
+            _diffPages[existing] = diff; // current_tab reads what it shows
             _tabs.TabItems.Add(existing);
         }
         if (select) _tabs.SelectedItem = existing;
@@ -876,13 +893,15 @@ public sealed partial class MainWindow : Window
         var existing = _tabs.TabItems.OfType<TabViewItem>().FirstOrDefault(t => string.Equals(t.Tag as string, tag, StringComparison.OrdinalIgnoreCase));
         if (existing is null)
         {
+            DiffPage diff;
             existing = new TabViewItem
             {
                 Header = TabTitle($"#{pr.Pr.Number} · Diff"),
                 Tag = tag,
                 IconSource = new FontIconSource { Glyph = DiffPage.Glyph },
-                Content = Opening(Page(new DiffPage(pr).Root)),
+                Content = Opening(Page((diff = new DiffPage(pr)).Root)),
             };
+            _diffPages[existing] = diff; // current_tab reads what it shows
             _tabs.TabItems.Add(existing);
         }
         if (select) _tabs.SelectedItem = existing;
@@ -1209,7 +1228,7 @@ public sealed partial class MainWindow : Window
         reports.Click += (_, _) => OpenReportsTab();
         var prs = IconButton(BranchIcon(), "Pull Requests");
         prs.Click += (_, _) => OpenPullRequestsTab();
-        // Pull requests come from the project folders that are git repos (Settings → Projects).
+        // Pull requests come from the project folders that are git repos (Settings → Repositories).
         void ShowPrs() => prs.Visibility = _host.Settings.GitRepos().Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         ShowPrs();
         Action showPrs = () => App.RunOnUi(ShowPrs);
@@ -1245,6 +1264,7 @@ public sealed partial class MainWindow : Window
         UpdateInboxBadge();
         _members.SizeChanged += (_, _) => LayoutGrid(force: false);
         _view.Changed += SetView;
+        _statusFilter.Add = ("New filter", () => OpenSettingsTab("StatusFilters")); // Settings → Jira → Status filters, writing a new one
         _statusFilter.Changed += v =>
         {
             if (v != BoardFilter.Status(_host.Settings)) SaveBoardFilters(x => x.BoardStatus = v);
@@ -1317,10 +1337,12 @@ public sealed partial class MainWindow : Window
         var filters = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _defaults, _typeFilter.Root, _statusFilter.Root, _view.Root } };
         Grid.SetColumn(filters, 1);
         boardHeader.Children.Add(filters);
+        // The space under each column is inside what scrolls: as padding it stayed below the scrolling area, so cards
+        // were cut off above a blank band (plain to see over the bottom panel).
         var left = _boardScroll = new ScrollViewer
         {
-            Content = new StackPanel { Spacing = 16, Children = { boardHeader, BoardSearch(), _members } },
-            Padding = new Thickness(24, 8, 12, 24),
+            Content = new StackPanel { Spacing = 16, Margin = new Thickness(0, 0, 0, 24), Children = { boardHeader, BoardSearch(), _members } },
+            Padding = new Thickness(24, 8, 12, 0),
         };
 
 
@@ -1331,8 +1353,8 @@ public sealed partial class MainWindow : Window
         Grid.SetColumn((FrameworkElement)_filter.Root, 1);
         feedHeader.Children.Add(_filter.Root);
 
-        var rightStack = new StackPanel { Spacing = 16, Children = { _quick.Root, _actions.Root, feedHeader, _feed } };
-        var rightScroll = new ScrollViewer { Padding = new Thickness(12, 8, 24, 24), Content = rightStack };
+        var rightStack = new StackPanel { Spacing = 16, Margin = new Thickness(0, 0, 0, 24), Children = { _quick.Root, _actions.Root, feedHeader, _feed } };
+        var rightScroll = new ScrollViewer { Padding = new Thickness(12, 8, 24, 0), Content = rightStack };
         var right = _right;
         right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         right.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -1550,7 +1572,7 @@ public sealed partial class MainWindow : Window
         if (!s.BoardMineOnly && !BoardFilter.Unassigned(s) && s.Team.Count == 0)
         {
             RenderTypeFilter([]);
-            _members.Children.Add(Card(Text("No team yet. Open Settings → Team → Load team from Jira.")));
+            _members.Children.Add(Card(Text("No team yet. Open Settings → Jira → Team → Load team.")));
             return;
         }
         IReadOnlyList<Crew.Core.Jira.JiraIssue>? all;

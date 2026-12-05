@@ -269,7 +269,7 @@ public sealed class CrewApiTests : IDisposable
 
     private static readonly string[] McpTools =
     [
-        "open_issue", "open_diff", "open_tab",
+        "open_issue", "open_diff", "open_tab", "current_tab",
         "search_issues", "get_issue", "get_transitions", "get_editable_fields",
         "create_issue", "update_issue", "add_comment", "edit_comment", "delete_comment", "transition", "assign", "delete_issue",
         "team", "board", "activity", "projects",
@@ -288,9 +288,10 @@ public sealed class CrewApiTests : IDisposable
         var port = FreePort();
         await using var server = ApiServer.Start(_api, port, new CrewMcp(_host, _api), "secret-key");
         using var http = new HttpClient();
-        async Task<(HttpStatusCode Status, string Body)> Post(string? key, string json)
+        async Task<(HttpStatusCode Status, string Body)> Post(string? key, string json, string? terminal = null)
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{port}/mcp") { Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json") };
+            if (terminal is not null) req.Headers.Add(ApiServer.TerminalHeader, terminal);
             req.Headers.Accept.ParseAdd("application/json");
             req.Headers.Accept.ParseAdd("text/event-stream");
             if (key is not null) req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", key);
@@ -316,6 +317,24 @@ public sealed class CrewApiTests : IDisposable
         await Post("secret-key", """{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"open_diff","arguments":{"repo":"web","branch":"uat","base":"app"}}}""");
         Assert.Contains("compare:web:app...uat", _host.Opened);
 
+        // From a Crew terminal (its own config adds the header): the diff goes over that terminal.
+        var over = await Post("secret-key", """{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"open_diff","arguments":{"issue_key":"proj-9"}}}""", "ab12cd34");
+        Assert.Contains("over this terminal", over.Body);
+        Assert.Contains("diff:PROJ-9@ab12cd34", _host.Opened);
+
+        // The tab the user has open: an issue tab comes with the issue, read from Jira.
+        ((Fakes.FakeJira)_host.Jira).Details["PROJ-1"] = new IssueDetail("PROJ-1", "Login fails", "In Progress", null, "Task", null, null, null, T0, T0, null, "", [], 0);
+        _host.Tab = new CrewTab("issue", "PROJ-1 · Login fails", "main", IssueKey: "PROJ-1");
+        var tab = await Post("secret-key", """{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"current_tab","arguments":{}}}""");
+        Assert.Contains("PROJ-1", tab.Body);
+        Assert.Contains("In Progress", tab.Body);
+
+        // Settings: named, never read out.
+        _host.Tab = new CrewTab("settings", "Settings", "main", Text: "token-like text");
+        var settings = await Post("secret-key", """{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"current_tab","arguments":{}}}""");
+        Assert.DoesNotContain("token-like text", settings.Body);
+        Assert.Contains("shared with agents", settings.Body);
+
         var projects = await Post("secret-key", """{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"projects","arguments":{}}}""");
         Assert.Contains("PROJ", projects.Body); // the Jira projects Crew watches (the fake Jira gives the key as the name)
     }
@@ -334,9 +353,12 @@ public sealed class CrewApiTests : IDisposable
     private sealed class FakeHost(StateStore state) : ICrewMcpHost
     {
         public IJiraClient Jira { get; } = new Fakes.FakeJira();
-        public Task<string?> OpenDiffAsync(string issueKey, CancellationToken ct) { Opened.Add("diff:" + issueKey); return Task.FromResult<string?>(null); }
-        public Task<string?> OpenPrDiffAsync(string repo, int number, CancellationToken ct) { Opened.Add($"pr:{repo}#{number}"); return Task.FromResult<string?>(null); }
-        public Task<string?> OpenCompareAsync(string repo, string branch, string? baseBranch, CancellationToken ct) { Opened.Add($"compare:{repo}:{baseBranch}...{branch}"); return Task.FromResult<string?>(null); }
+        public Task<string?> OpenDiffAsync(string issueKey, string? terminal, CancellationToken ct) { Opened.Add("diff:" + issueKey + At(terminal)); return Task.FromResult<string?>(null); }
+        public Task<string?> OpenPrDiffAsync(string repo, int number, string? terminal, CancellationToken ct) { Opened.Add($"pr:{repo}#{number}" + At(terminal)); return Task.FromResult<string?>(null); }
+        public Task<string?> OpenCompareAsync(string repo, string branch, string? baseBranch, string? terminal, CancellationToken ct) { Opened.Add($"compare:{repo}:{baseBranch}...{branch}" + At(terminal)); return Task.FromResult<string?>(null); }
+        private static string At(string? terminal) => terminal is null ? "" : "@" + terminal;
+        public CrewTab Tab { get; set; } = new("board", "Crew", "main");
+        public Task<CrewTab> CurrentTabAsync(CancellationToken ct) => Task.FromResult(Tab);
         public bool OpenTab(string name) => name == "inbox";
         public Task<object> PullRequestsAsync(string? repo, string state, CancellationToken ct) => Task.FromResult<object>(Array.Empty<object>());
         public Task<string> MergePrAsync(string repo, int number, string method, CancellationToken ct) => Task.FromResult("merged");

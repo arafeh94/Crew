@@ -267,10 +267,25 @@ public partial class App : Application
     }
 
     /// <summary>Opens the Diff tab for the issue's branches (or switches to it).</summary>
-    public static void OpenDiff(string issueKey, IReadOnlyList<Crew.Core.Git.GitBranch> branches)
+    /// <param name="terminal">The Crew terminal whose agent asked: the diff shows over it (else, or when it's gone, in a tab).</param>
+    public static void OpenDiff(string issueKey, IReadOnlyList<Crew.Core.Git.GitBranch> branches, string? terminal = null)
     {
         ShowMain();
-        _main!.OpenDiffTab(issueKey, branches);
+        var main = _main!;
+        if (!main.ShowOverTerminal(terminal, (tab, close) => Views.DiffPage.OverTerminal(issueKey, branches, tab, close).Root, () => main.OpenDiffTab(issueKey, branches)))
+            main.OpenDiffTab(issueKey, branches);
+    }
+
+    /// <summary>The tab the user has open (current_tab), read on the UI thread.</summary>
+    public static Task<Crew.Core.Api.CrewTab> CurrentTabAsync(CancellationToken ct)
+    {
+        var done = new TaskCompletionSource<Crew.Core.Api.CrewTab>(TaskCreationOptions.RunContinuationsAsynchronously);
+        RunOnUi(async () =>
+        {
+            try { done.TrySetResult(_main is null ? new Crew.Core.Api.CrewTab("none", "", "main") : await _main.CurrentTabAsync(ct)); }
+            catch (Exception ex) { done.TrySetException(ex); }
+        });
+        return done.Task;
     }
 
     /// <summary>Applies a new theme by rebuilding the main window (colours are read when views are built).</summary>
@@ -335,16 +350,21 @@ public partial class App : Application
     }
 
     /// <summary>The Diff tab comparing two branches of a repo (no pull request needed).</summary>
-    public static void OpenCompare(string repoName, string branch, string baseBranch)
+    public static void OpenCompare(string repoName, string branch, string baseBranch, string? terminal = null)
     {
         ShowMain();
-        _main!.OpenCompareTab(repoName, branch, baseBranch);
+        var main = _main!;
+        if (!main.ShowOverTerminal(terminal, (tab, close) => Views.DiffPage.OverTerminal(repoName, branch, baseBranch, tab, close).Root,
+                () => main.OpenCompareTab(repoName, branch, baseBranch)))
+            main.OpenCompareTab(repoName, branch, baseBranch);
     }
 
-    public static void OpenPrDiff(Crew.Core.Git.PrDetails pr)
+    public static void OpenPrDiff(Crew.Core.Git.PrDetails pr, string? terminal = null)
     {
         ShowMain();
-        _main!.OpenPrDiffTab(pr);
+        var main = _main!;
+        if (!main.ShowOverTerminal(terminal, (tab, close) => Views.DiffPage.OverTerminal(pr, tab, close).Root, () => main.OpenPrDiffTab(pr)))
+            main.OpenPrDiffTab(pr);
     }
 
     /// <summary>Closes a pull request's Diff tab, if it's open (after a merge from it).</summary>

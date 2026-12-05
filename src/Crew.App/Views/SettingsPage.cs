@@ -27,7 +27,6 @@ public sealed partial class SettingsPage
     private readonly TextBox _email = new() { Header = "Jira email" };
     private readonly PasswordBox _token = new() { Header = "Jira API token" };
     private readonly TextBox _projects = new() { Header = "Project keys (comma separated)" };
-    private readonly TextBox _customStatuses = new() { AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, MinHeight = 64, PlaceholderText = "Review & QA: In Review, In QA, Ready For QA   (or describe them, e.g. \"one for testing, one for planning\")" };
     private readonly TextBlock _jiraResult = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
 
     // Team
@@ -117,6 +116,7 @@ public sealed partial class SettingsPage
             PendingRule = null;
             AddRuleRow(draft, focus: true);
         }
+        if (label == "StatusFilters") OpenFilterBox(); // the board's + tile: straight to writing a new one
         _jump?.Invoke(label);
     }
 
@@ -169,16 +169,27 @@ public sealed partial class SettingsPage
         cancel.Click += (_, _) => CloseRequested?.Invoke();
 
         var panel = new StackPanel { Spacing = 24, Padding = new Thickness(24, 16, 24, 24), HorizontalAlignment = HorizontalAlignment.Stretch };
-        FrameworkElement secJira, secTeam, secAlerts, secRules, secAi, secWidgets, secProjects, secTerminals, secTeams, secGeneral;
+        FrameworkElement secJira, secTeam, secRules, secAi, secWidgets, secProjects, secTerminals, secTeams, secGeneral;
         panel.Children.Add(Text("Settings", "TitleTextBlockStyle"));
-        panel.Children.Add(secJira = Section("Jira", _baseUrl, _email, _token, _projects, Row(testJira, _jiraResult), CustomStatusesBox(),
-            Text("Each line adds a tile to the board's status filter that shows issues in any of those statuses. Use the exact status names from Jira, or describe the filters you want in your own words and press the lightning button: the AI writes the lines from your projects' real statuses.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush")));
-        panel.Children.Add(secTeam = Section("Team",
+        var teamsConnect = CrewButton("\uE77B", "Connect", primary: true);
+        teamsConnect.Click += async (_, _) => await TeamsConnectAsync();
+        var teamsOut = CrewButton("\uE711", "Disconnect", text: true);
+        teamsOut.Click += async (_, _) =>
+        {
+            await Services.TeamsClock.Instance.SignOutAsync();
+            _teamsAccount = ""; _teamsList = []; _teamsTeam.Set([], "");
+            _teamsResult.Text = "Disconnected. Save to turn the clock off.";
+        };
+        panel.Children.Add(secTeams = Section("Microsoft account",
+            Text("Connect your work Microsoft account to clock in and out of the Teams Shifts time clock from Crew's top bar. Windows keeps the sign-in; Crew never sees your password.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
+            Row(teamsConnect, teamsOut, _teamsResult),
+            Labelled("Team (its Shifts schedule holds your time card)", _teamsTeam.Root)));
+        secTeam = SubSection("Team",
             Row(loadTeam, _teamResult),
             Text("Tick the people to watch. You can shorten their names (toasts use them) and put people in groups to filter by.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
-            _teamRows, _staleDays));
-        panel.Children.Add(secAlerts = Section("Alerts", _poll, _ownChanges));
-        panel.Children.Add(secRules = Section("Rules",
+            _teamRows, _staleDays);
+        panel.Children.Add(secJira = Section("Jira", _baseUrl, _email, _token, _projects, Row(testJira, _jiraResult), secTeam, StatusFiltersBlock()));
+        panel.Children.Add(secRules = Section("Notification rules",
             Text("Like email rules: a notification whose title or text contains these words gets the rule's actions. It can go to an Inbox tab (Focused, Favorites or one you name), be marked read or important, arrive without sound, not notify you, or be deleted. Right-click a notification and pick Create rule to start one from it, or describe what you want and press the lightning button: the AI writes the rules from your real notifications.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             RulesAiBox(), _ruleRows, AddRuleButton()));
         panel.Children.Add(secAi = Section("AI analysis", _relayKey,
@@ -193,7 +204,7 @@ public sealed partial class SettingsPage
             Text("Install adds a widget as a pinned tab; then it's yours: change it by asking. ✓ Installed shows Reinstall and Remove.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             GalleryCards.Build()));
         MentionPopup.AttachPlaceholders(_reportPrompt, () => ReportPlaceholders);
-        panel.Children.Add(secProjects = Section("Projects",
+        panel.Children.Add(secProjects = Section("Projects and Repositories",
             Text("Where your project code is. \"Open with Claude\" on an issue starts Claude Code in one of these folders, ready to plan the task (it asks which when there are several). Folders that are git repos are also read for branches and commits that name an issue key (e.g. INSTRUCT-24) and whether they are merged into the base branches below, so the AI knows what really shipped. \"Create git branch\" on an issue makes a branch from one of the base branches below and pushes it; Crew never switches branches or changes your files.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             _projectPaths, Row(addProject, checkGit, _gitResult),
             _colorRows,
@@ -207,23 +218,10 @@ public sealed partial class SettingsPage
         panel.Children.Add(secTerminals = Section("Terminals",
             Text("The terminals the tab bar offers: + opens the default one, the arrow beside it lists them all. A command is a program and its arguments (pwsh -NoLogo, cmd, wsl, claude); a PowerShell profile command works too. Inputs like {branch} are asked when it opens. Crew tools gives a Claude Code terminal Crew's own tools (open issues and diffs in Crew, Jira, pull requests).", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             _terminalRows, AddTerminalButton()));
-        var teamsConnect = CrewButton("\uE77B", "Connect", primary: true);
-        teamsConnect.Click += async (_, _) => await TeamsConnectAsync();
-        var teamsOut = CrewButton("\uE711", "Disconnect", text: true);
-        teamsOut.Click += async (_, _) =>
-        {
-            await Services.TeamsClock.Instance.SignOutAsync();
-            _teamsAccount = ""; _teamsList = []; _teamsTeam.Set([], "");
-            _teamsResult.Text = "Disconnected. Save to turn the clock off.";
-        };
-        panel.Children.Add(secTeams = Section("Microsoft account",
-            Text("Connect your work Microsoft account to clock in and out of the Teams Shifts time clock from Crew's top bar. Windows keeps the sign-in; Crew never sees your password.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
-            Row(teamsConnect, teamsOut, _teamsResult),
-            Labelled("Team (its Shifts schedule holds your time card)", _teamsTeam.Root)));
         // The first-run steps again, filled with what's set now (unsaved changes on this page are dropped).
         var setup = CrewButton("", "Run setup");
         setup.Click += (_, _) => { CloseRequested?.Invoke(); App.RunSetup(); };
-        panel.Children.Add(secGeneral = Section("General", UpdateRow(), setup, _theme, _boardLayout, _widgetCorner, _widgetOpacity, _startup, _apiOn, _apiPort, _apiStatus,
+        panel.Children.Add(secGeneral = Section("General", UpdateRow(), setup, _theme, _boardLayout, _poll, _ownChanges, _widgetCorner, _widgetOpacity, _startup, _apiOn, _apiPort, _apiStatus,
             Text("The Crew links extension for Edge and Chrome opens Jira issue links in Crew and adds a Crew button to Jira's issue view. It needs the Local API.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             extension, _extensionResult));
 
@@ -245,8 +243,8 @@ public sealed partial class SettingsPage
         {
             FrameworkElement? target = label switch
             {
-                "Jira" => secJira, "Team" => secTeam, "Alerts" => secAlerts, "Rules" => secRules, "AI" => secAi, "Widgets" => secWidgets,
-                "Projects" => secProjects, "Terminals" => secTerminals, "Microsoft" => secTeams, "General" => secGeneral, _ => null,
+                "Jira" => secJira, "Team" => secTeam, "Rules" => secRules, "StatusFilters" => _filtersBlock, "AI" => secAi, "Widgets" => secWidgets,
+                "Projects" => secProjects, "Terminals" => secTerminals, "Microsoft" => secTeams, "General" or "Alerts" => secGeneral, _ => null,
             };
             if (target is null) return;
             void Go() => scroll.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
@@ -258,15 +256,13 @@ public sealed partial class SettingsPage
         // The same segmented tabs as the board and issue pages: jump to a section, follow the scroll.
         var tabs = SectionTabs(scroll, panel,
         [
+            ("", "Microsoft", () => secTeams),
             ("", "Jira", () => secJira),
-            ("", "Team", () => secTeam),
-            ("", "Alerts", () => secAlerts),
-            ("\uE71C", "Rules", () => secRules),
+            ("\uE71C", "Notifications", () => secRules),
             ("", "AI", () => secAi),
             ("", "Widgets", () => secWidgets),
-            ("", "Projects", () => secProjects),
+            ("", "Repositories", () => secProjects),
             ("\uE756", "Terminals", () => secTerminals),
-            ("", "Microsoft", () => secTeams),
             ("", "General", () => secGeneral),
         ], new Thickness(24, 12, 24, 0));
         Grid.SetRow(scroll, 1);
@@ -275,60 +271,6 @@ public sealed partial class SettingsPage
         root.Children.Add(scroll);
         root.Children.Add(footer);
         return root;
-    }
-
-    /// <summary>
-    /// The custom status filters box with the AI button inside it, top right: it turns what is written (a description
-    /// or rough lines) into "Name: Status, Status" lines using the projects' real statuses. Nothing is saved until Save.
-    /// </summary>
-    private UIElement CustomStatusesBox()
-    {
-        _customStatuses.Padding = new Thickness(10, 6, 48, 6); // room for the button
-        var write = IconButton("", "Write the filters with AI");
-        write.Width = write.Height = 32;
-        write.HorizontalAlignment = HorizontalAlignment.Right;
-        write.VerticalAlignment = VerticalAlignment.Top;
-        write.Margin = new Thickness(0, 4, 6, 0);
-        var result = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
-        result.TextWrapping = TextWrapping.Wrap;
-        result.Visibility = Visibility.Collapsed;
-        write.Click += async (_, _) =>
-        {
-            write.IsEnabled = _customStatuses.IsEnabled = false;
-            result.Visibility = Visibility.Visible;
-            result.Foreground = Brush("TextFillColorSecondaryBrush");
-            result.Text = "Writing the filters with AI…";
-            try
-            {
-                var (filters, error) = await _host.WriteStatusFiltersAsync(_customStatuses.Text, CancellationToken.None);
-                if (filters is not null)
-                {
-                    _customStatuses.Text = Crew.Core.Board.BoardFilter.FormatCustom(filters);
-                    result.Text = $"✓ {filters.Count} filter{(filters.Count == 1 ? "" : "s")} written. Check them, then Save.";
-                }
-                else
-                {
-                    result.Foreground = Brush("SystemFillColorCriticalBrush");
-                    result.Text = "AI couldn't write the filters: " + error;
-                }
-            }
-            catch (Exception ex)
-            {
-                result.Foreground = Brush("SystemFillColorCriticalBrush");
-                result.Text = "AI couldn't write the filters: " + ex.Message;
-            }
-            finally { write.IsEnabled = _customStatuses.IsEnabled = true; }
-        };
-        return new StackPanel
-        {
-            Spacing = 8,
-            Children =
-            {
-                new TextBlock { Text = "Custom status filters (one per line: Name: Status, Status)" },
-                new Grid { Children = { _customStatuses, write } },
-                result,
-            },
-        };
     }
 
     private static FrameworkElement Section(string title, params UIElement[] children)
@@ -408,7 +350,7 @@ public sealed partial class SettingsPage
             if (string.Equals(key, _s.BoardLayout, StringComparison.OrdinalIgnoreCase)) _boardLayout.SelectedItem = item;
         }
         _boardLayout.SelectedItem ??= _boardLayout.Items[0];
-        _customStatuses.Text = Crew.Core.Board.BoardFilter.FormatCustom(_s.CustomStatusFilters);
+        foreach (var sf in _s.CustomStatusFilters) AddFilterRow(sf);
         _reportPrompt.Text = _s.ReportPrompt.Replace("\r\n", "\r").Replace("\n", "\r");
         foreach (var (id, label) in ClaudeLauncher.Providers)
         {
@@ -749,7 +691,7 @@ public sealed partial class SettingsPage
         _s.TeamsTeamName = _teamsList.FirstOrDefault(t => t.Id == _s.TeamsTeamId)?.Name ?? "";
         _s.JiraEmail = _email.Text.Trim();
         _s.ProjectKeys = projects.Select(p => p.ToUpperInvariant()).ToList();
-        _s.CustomStatusFilters = Crew.Core.Board.BoardFilter.ParseCustom(_customStatuses.Text);
+        _s.CustomStatusFilters = FiltersNow();
         _s.ReportPrompt = _reportPrompt.Text.Replace("\r", "\n").Trim();
         _s.ReportAnchors = _host.SettingsStore.Load().ReportAnchors; // set from reports, not this page
         _s.BoardLayout = (_boardLayout.SelectedItem as ComboBoxItem)?.Tag as string ?? "list";
@@ -924,47 +866,63 @@ public sealed partial class SettingsPage
     /// Rules in your own words: the lightning button inside the box asks the AI (through Relay) and adds what it writes
     /// as rule rows below, to check before Save. Rules already in the list aren't added twice.
     /// </summary>
-    private UIElement RulesAiBox()
+    private UIElement RulesAiBox() => AiBox(
+        "Describe the rules you want, e.g. replies to me, and my tasks moving to review", "Write the rules with AI", "AI couldn't write the rules: ",
+        async text =>
+        {
+            var (rules, error) = await _host.WriteInboxRulesAsync(text, CancellationToken.None);
+            if (rules is null) return (null, error);
+            static string KeyOf(IEnumerable<string> words) => string.Join("\n", words.Select(w => w.Trim())).ToLowerInvariant();
+            var have = _rules.Select(x => KeyOf(x.Words.Select(w => w.Text).Where(w => w.Trim().Length > 0))).ToHashSet();
+            var fresh = rules.Where(r => !have.Contains(KeyOf(r.Conditions))).ToList();
+            foreach (var r in fresh) AddRuleRow(r);
+            return (fresh.Count == 0 ? "Those rules are already in the list."
+                : $"{fresh.Count} rule{(fresh.Count == 1 ? "" : "s")} added. Check them, then Save.", null);
+        }).Root;
+
+    /// <summary>
+    /// A box to describe what you want in your own words, with the lightning button inside it, top right: the AI writes
+    /// it (<paramref name="write"/> adds the rows and says what it did, or gives the error) as rows below to check
+    /// before Save. Shared by Notification rules and the status filters. The box empties once it worked.
+    /// </summary>
+    private static (FrameworkElement Root, TextBox Describe) AiBox(string placeholder, string buttonName, string failure,
+        Func<string, Task<(string? Done, string? Error)>> write)
     {
         var describe = new TextBox
         {
-            PlaceholderText = "Describe the rules you want, e.g. replies to me, and my tasks moving to review",
+            PlaceholderText = placeholder,
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
             MinHeight = 64,
             Padding = new Thickness(10, 6, 48, 6), // room for the button
         };
-        var write = IconButton("\uE945", "Write the rules with AI");
-        write.Width = write.Height = 32;
-        write.HorizontalAlignment = HorizontalAlignment.Right;
-        write.VerticalAlignment = VerticalAlignment.Top;
-        write.Margin = new Thickness(0, 4, 6, 0);
+        var run = IconButton("\uE945", buttonName);
+        run.Width = run.Height = 32;
+        run.HorizontalAlignment = HorizontalAlignment.Right;
+        run.VerticalAlignment = VerticalAlignment.Top;
+        run.Margin = new Thickness(0, 4, 6, 0);
         var busy = SkeletonLines(1); // while the AI writes
         busy.Visibility = Visibility.Collapsed;
-        write.Click += async (_, _) =>
+        run.Click += async (_, _) =>
         {
-            write.IsEnabled = describe.IsEnabled = false;
+            if (describe.Text.Trim().Length == 0) { describe.Focus(FocusState.Programmatic); return; }
+            run.IsEnabled = describe.IsEnabled = false;
             busy.Visibility = Visibility.Visible;
             try
             {
-                var (rules, error) = await _host.WriteInboxRulesAsync(describe.Text, CancellationToken.None);
-                if (rules is null) { Toast(describe, "AI couldn't write the rules: " + error, error: true); return; }
-                static string KeyOf(IEnumerable<string> words) => string.Join("\n", words.Select(w => w.Trim())).ToLowerInvariant();
-                var have = _rules.Select(x => KeyOf(x.Words.Select(w => w.Text).Where(w => w.Trim().Length > 0))).ToHashSet();
-                var fresh = rules.Where(r => !have.Contains(KeyOf(r.Conditions))).ToList();
-                foreach (var r in fresh) AddRuleRow(r);
+                var (done, error) = await write(describe.Text);
+                if (done is null) { Toast(describe, failure + error, error: true); return; }
                 describe.Text = ""; // done: the box is ready for the next request (kept when the AI fails)
-                Toast(describe, fresh.Count == 0 ? "Those rules are already in the list."
-                    : $"{fresh.Count} rule{(fresh.Count == 1 ? "" : "s")} added. Check them, then Save.");
+                Toast(describe, done);
             }
-            catch (Exception ex) { Toast(describe, "AI couldn't write the rules: " + ex.Message, error: true); }
+            catch (Exception ex) { Toast(describe, failure + ex.Message, error: true); }
             finally
             {
-                write.IsEnabled = describe.IsEnabled = true;
+                run.IsEnabled = describe.IsEnabled = true;
                 busy.Visibility = Visibility.Collapsed;
             }
         };
-        return new StackPanel { Spacing = 8, Children = { new Grid { Children = { describe, write } }, busy } };
+        return (new StackPanel { Spacing = 8, Children = { new Grid { Children = { describe, run } }, busy } }, describe);
     }
 
     private Button AddRuleButton()

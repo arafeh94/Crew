@@ -44,7 +44,7 @@ public static class Toasts
     public static event Action? Kept;
 
     /// <summary>
-    /// Keeps a notification for the Inbox, as the Inbox rules say (Settings → Rules): a rule can delete it (not kept)
+    /// Keeps a notification for the Inbox, as the Inbox rules say (Settings → Notifications): a rule can delete it (not kept)
     /// or mark it read. A batch ("12 changes") keeps each change on its own.
     /// </summary>
     /// <returns>Its Inbox id, or null when it wasn't kept.</returns>

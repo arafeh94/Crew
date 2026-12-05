@@ -150,7 +150,7 @@ public static class MentionPopup
         };
     }
 
-    /// <summary>The base branches (Settings → Projects) starting with what was typed: "@dev · dev branch".</summary>
+    /// <summary>The base branches (Settings → Repositories) starting with what was typed: "@dev · dev branch".</summary>
     public static IEnumerable<MentionSuggestion> BranchSuggestions(string partial, IReadOnlyList<string> branches) =>
         branches.Where(b => b.StartsWith(partial, StringComparison.OrdinalIgnoreCase))
             .Select(b => new MentionSuggestion(b, $"@{b} · {b} branch", true));
