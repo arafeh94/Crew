@@ -28,6 +28,9 @@ public sealed class MergeButton
 
     public FrameworkElement Root { get; }
 
+    /// <summary>The label part's width, the same on every merge button (the PR table's column fits it and the ⌄).</summary>
+    private const double MainWidth = 190;
+
     /// <param name="repos">The project folders of the pull requests it merges, known before they are read: what it
     /// offers (and so its label) comes from these projects only.</param>
     /// <param name="prs">The pull requests it merges (one, or an issue's open ones), read when it's clicked.</param>
@@ -39,11 +42,28 @@ public sealed class MergeButton
         _merged = merged;
         _main = CrewButton(MergeDialog.Glyph, "Merge", primary: true);
         _main.CornerRadius = new CornerRadius(4, 0, 0, 4);
-        // One size everywhere: a long command title ends in "…" instead of growing the button (the PR table's column fits it).
+        // One fixed size everywhere: the label shrinks to fit it (a long command title), it never grows the button.
+        _main.Width = MainWidth;
+        _main.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         if (_main.Content is StackPanel look && look.Children.OfType<TextBlock>().FirstOrDefault() is { } text)
         {
-            text.MaxWidth = 150;
-            text.TextTrimming = TextTrimming.CharacterEllipsis;
+            var icon = look.Children.OfType<FrameworkElement>().FirstOrDefault(c => c != text);
+            look.Children.Clear();
+            var fit = new Viewbox
+            {
+                Child = text,
+                Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform,
+                StretchDirection = StretchDirection.DownOnly,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            var content = new Grid { ColumnSpacing = 8 };
+            content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            if (icon is not null) { icon.VerticalAlignment = VerticalAlignment.Center; content.Children.Add(icon); }
+            Grid.SetColumn(fit, 1);
+            content.Children.Add(fit);
+            _main.Content = content;
         }
         _arrow = CrewButton("", "", primary: true);
         _arrow.CornerRadius = new CornerRadius(0, 4, 4, 0);
@@ -95,7 +115,7 @@ public sealed class MergeButton
 
     private void SetLabel(string label)
     {
-        if (_main.Content is StackPanel look && look.Children.OfType<TextBlock>().FirstOrDefault() is { } text)
+        if (_main.Content is Grid { Children: var cells } && cells.OfType<Viewbox>().FirstOrDefault()?.Child is TextBlock text)
             text.Text = label.ToUpperInvariant();
     }
 
