@@ -31,6 +31,9 @@ public sealed class MergeButton
     /// <summary>The label part's width, the same on every merge button (the PR table's column fits it and the ⌄).</summary>
     private const double MainWidth = 190;
 
+    /// <summary>The tallest the label grows (a short one like "Merge"), so the button's height stays the same.</summary>
+    private const double LabelHeight = 18;
+
     /// <param name="repos">The project folders of the pull requests it merges, known before they are read: what it
     /// offers (and so its label) comes from these projects only.</param>
     /// <param name="prs">The pull requests it merges (one, or an issue's open ones), read when it's clicked.</param>
@@ -42,7 +45,8 @@ public sealed class MergeButton
         _merged = merged;
         _main = CrewButton(MergeDialog.Glyph, "Merge", primary: true);
         _main.CornerRadius = new CornerRadius(4, 0, 0, 4);
-        // One fixed size everywhere: the label shrinks to fit it (a long command title), it never grows the button.
+        // One fixed size everywhere: the label scales to fill it, smaller for a long command title, bigger for a short
+        // one (up to LabelHeight), and never changes the button's size.
         _main.Width = MainWidth;
         _main.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         if (_main.Content is StackPanel look && look.Children.OfType<TextBlock>().FirstOrDefault() is { } text)
@@ -53,7 +57,8 @@ public sealed class MergeButton
             {
                 Child = text,
                 Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform,
-                StretchDirection = StretchDirection.DownOnly,
+                StretchDirection = StretchDirection.Both,
+                Height = LabelHeight,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
             };

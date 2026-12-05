@@ -584,25 +584,26 @@ public sealed partial class MainWindow : Window
     private PullRequestsPage? _prPage;
 
     /// <summary>Opens the Pull Requests tab (every project repo's pull requests) or switches to it.</summary>
+    private UIElement? _prHolder;
+
     public void OpenPullRequestsTab(bool select = true)
     {
         if (_prTab is null || !_tabs.TabItems.Contains(_prTab))
         {
             // One page for the window's life: reopening the tab shows the last list at once and fetches it again.
+            // Its holder is kept too: once the tab closed, the visual tree no longer finds the page's old parent, and
+            // adding the page to a new one threw ("already has a parent"), so the git button did nothing.
             var fresh = _prPage is null;
             _prPage ??= new PullRequestsPage();
-            if (!fresh)
-            {
-                if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(_prPage.Root) is Panel old) old.Children.Remove(_prPage.Root);
-                _prPage.Reopened();
-            }
+            _prHolder ??= Page(_prPage.Root);
+            if (!fresh) _prPage.Reopened();
             _prTab = new TabViewItem
             {
                 Header = TabTitle("Pull Requests"),
                 // A font icon like every other tab: a PathIconSource hands its one geometry to each icon the tab
                 // makes, and WinUI refuses a geometry used twice (the app crashed opening this tab).
                 IconSource = new FontIconSource { Glyph = "\uE8AB" },
-                Content = Opening(Page(_prPage.Root)),
+                Content = Opening(_prHolder),
             };
             _tabs.TabItems.Add(_prTab);
         }
