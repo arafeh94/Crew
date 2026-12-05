@@ -1,7 +1,7 @@
 // Preview helper: only runs when the page is opened outside Crew (no window.crew). Crew ignores it. It fakes Crew
 // (storage, theme, Jira) and AWS (STS and CloudWatch Logs, answered from made-up API logs and kinds.js's samples),
 // with a clock starting at 2026-12-04 15:05 UTC. ?light: light theme · ?reset: forget saved profiles · ?one: one Jira project ·
-// ?slow=ms: every AWS call takes this long.
+// ?slow=ms: every AWS call takes this long. ?quiet: nothing is logged.
 (() => {
   if (window.crew) return;
   const q = new URLSearchParams(location.search);
@@ -131,7 +131,8 @@
     if (target === 'FilterLogEvents') {
       if (DENIED.has(p.logGroupName)) return json(400, { __type: 'AccessDeniedException', message: 'User is not authorized to perform: logs:FilterLogEvents' });
       const to = Math.min(p.endTime ?? Infinity, Date.now());
-      const all = eventsFor(p.logGroupName, p.startTime || 0, to).sort((a, b) => a.timestamp - b.timestamp);
+      // ?quiet: a log group with nothing logged (the empty state)
+      const all = q.has('quiet') ? [] : eventsFor(p.logGroupName, p.startTime || 0, to).sort((a, b) => a.timestamp - b.timestamp);
       const at = p.nextToken ? +p.nextToken : 0;
       const lim = Math.min(p.limit || 10000, 2000);
       const page = all.slice(at, at + lim);

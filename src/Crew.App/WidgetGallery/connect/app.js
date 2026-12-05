@@ -486,8 +486,10 @@
       $('#retryBtn').onclick = s.fatal ? () => openOnboarding(2, { manage: true, edit: v.profile.id }) : () => startView(v);
       if (s.fatal) logins.delete(v.profile.key);
     } else if (s.state !== 'reconnecting') banner.hidden = true;
-    if (s.state === 'loading') { $('#histo').classList.add('loading'); renderEmpty(v); }
-    else $('#histo').classList.remove('loading');
+    $('#histo').classList.toggle('loading', s.state === 'loading');
+    // Every state, not only loading: a load that ends with no events changes no row, so nothing else swaps the
+    // skeleton for "No activity" (it stayed up as if still loading).
+    renderEmpty(v);
     const note = $('#note');
     note.hidden = !v.source.truncated;
     if (v.source.truncated) note.textContent = `Showing the newest ${v.source.events.length.toLocaleString()} events of this range. Narrow the range or the search to see older ones.`;
