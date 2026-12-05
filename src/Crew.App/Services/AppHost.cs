@@ -615,7 +615,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     public async Task SetParentAsync(string issueKey, string? parentKey, CancellationToken ct)
     {
         await Jira.UpdateFieldsAsync(issueKey, new Dictionary<string, object?> { ["parent"] = parentKey is null ? null : new { key = parentKey } }, ct);
-        Changed(issueKey, what: parentKey is null ? "parent removed" : $"parent set to {parentKey}");
+        Changed(issueKey, what: parentKey is null ? "epic removed" : $"epic set to {parentKey}");
         _ = RefreshAsync(CancellationToken.None);
     }
 

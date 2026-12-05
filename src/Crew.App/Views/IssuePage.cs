@@ -1474,9 +1474,9 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
             {
                 await _host.SetParentAsync(_key, key.Length > 0 ? key : null, CancellationToken.None);
                 _currentParent = key;
-                Done(key.Length > 0 ? $"{_key} now belongs to {key}." : $"{_key} has no parent now.");
+                Done(key.Length > 0 ? $"{_key} now belongs to {key}." : $"{_key} has no epic now.");
             }
-            catch (Exception ex) { Failed("Couldn't change the parent: " + ex.Message); }
+            catch (Exception ex) { Failed("Couldn't change the epic: " + ex.Message); }
         };
     }
 

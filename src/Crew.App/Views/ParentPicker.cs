@@ -9,14 +9,14 @@ namespace Crew.App.Views;
 
 /// <summary>
 /// Picks the issue a task belongs to (Jira's parent): a dropdown with search of the projects' open issues, grouped by
-/// type, with "No parent" first. The most alike issue (ParentSuggest, from the task's title and description) sits on
+/// type, with "No epic" first (Crew calls the parent the epic). The most alike issue (ParentSuggest, from the task's title and description) sits on
 /// top under Suggested, and a Suggested button beside the picker sets it in one click. The New issue panel and the
 /// issue page both use this one picker.
 /// </summary>
 internal sealed class ParentPicker
 {
     private readonly AppHost _host = AppHost.Instance;
-    private readonly SearchPicker _picker = new("\uE8B9", "Search issues: key or words of the title") { Placeholder = "No parent" };
+    private readonly SearchPicker _picker = new("\uE8B9", "Search issues: key or words of the title") { Placeholder = "No epic" };
     private readonly Button _suggest;
     private readonly Button _clear;
     private readonly TextBlock _suggestKey = new() { FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
@@ -97,7 +97,7 @@ internal sealed class ParentPicker
             VerticalAlignment = VerticalAlignment.Center,
         };
         Style(_suggest, ButtonKind.Text);
-        _clear = IconButton("\uE711", "Remove the parent");
+        _clear = IconButton("\uE711", "Remove the epic");
         _clear.Width = _clear.Height = 28;
         ((FontIcon)_clear.Content).FontSize = 10;
         _clear.VerticalAlignment = VerticalAlignment.Center;
@@ -179,7 +179,7 @@ internal sealed class ParentPicker
     private void Fill()
     {
         _best = ParentSuggest.Best(_text, _issues, _self);
-        var choices = new List<SearchPicker.Choice> { new("", "No parent") };
+        var choices = new List<SearchPicker.Choice> { new("", "No epic") };
         if (_best is { } best) choices.Add(new(best.Key, Label(best.Key, best.Summary), "Suggested", best.Type));
         if (_current is { } cur && _issues.All(i => i.Key != cur.Key) && cur.Key != _best?.Key)
             choices.Add(new(cur.Key, Label(cur.Key, cur.Summary), "Now", cur.Type));
@@ -198,7 +198,7 @@ internal sealed class ParentPicker
         if (_best is null) return;
         _suggestKey.Text = _best.Key;
         _suggestText.Text = _best.Summary;
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_suggest, $"Set the parent to the suggested {_best.Key}, {_best.Summary}");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_suggest, $"Set the epic to the suggested {_best.Key}, {_best.Summary}");
     }
 
     private static string Label(string key, string summary) => $"{key}  {summary}";

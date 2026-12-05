@@ -541,7 +541,7 @@ public sealed partial class IssuePage
         };
     }
 
-    /// <param name="hex">The value's colour (muted for "Unassigned", "No parent").</param>
+    /// <param name="hex">The value's colour (muted for "Unassigned", "No epic").</param>
     private static StackPanel Value(UIElement lead, TextBlock text, string? hex = null)
     {
         text.FontWeight = FontWeights.SemiBold;
@@ -657,7 +657,7 @@ public sealed partial class IssuePage
             _parentPicker.Picker.OpenAt(anchor);
         }
         var value = parent is null
-            ? Value(new FontIcon { Glyph = "\uE81E", FontSize = 14, Foreground = Theme.B(P.Text3) }, new TextBlock { Text = "No parent" }, P.Text3)
+            ? Value(new FontIcon { Glyph = "\uE81E", FontSize = 14, Foreground = Theme.B(P.Text3) }, new TextBlock { Text = "No epic" }, P.Text3)
             : Value(new FontIcon { Glyph = Glyphs.Type(parent.Type ?? "epic"), FontSize = 14, Foreground = Theme.B(Theme.TextOn(P.Success)) },
                 new TextBlock { Inlines = { new Run { Text = parent.Key + "  ", FontFamily = new FontFamily("Cascadia Mono, Consolas") }, new Run { Text = parent.Summary } } });
         var change = CrewButton(parent is null ? "\uE710" : "\uE70F", parent is null ? "Set" : "Change", text: true);
@@ -665,7 +665,7 @@ public sealed partial class IssuePage
         Button? remove = null;
         if (parent is not null)
         {
-            remove = IconButton(new FontIcon { Glyph = "\uE711", FontSize = 12 }, "Remove the parent");
+            remove = IconButton(new FontIcon { Glyph = "\uE711", FontSize = 12 }, "Remove the epic");
             remove.Width = remove.Height = 30;
             remove.Click += async (_, _) =>
             {
@@ -673,16 +673,16 @@ public sealed partial class IssuePage
                 {
                     await _host.SetParentAsync(_key, null, CancellationToken.None);
                     _currentParent = "";
-                    Done($"{_key} has no parent now.");
+                    Done($"{_key} has no epic now.");
                 }
-                catch (Exception ex) { Failed("Couldn't remove the parent: " + ex.Message); }
+                catch (Exception ex) { Failed("Couldn't remove the epic: " + ex.Message); }
             };
             buttons.Children.Add(remove);
         }
         var inner = new Grid { ColumnSpacing = 8 };
         inner.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         inner.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var left = new StackPanel { Spacing = 4, Children = { DescriptionView.Caps("Parent", parent is null ? P.Text3 : Theme.TextOn(P.Success)), value } };
+        var left = new StackPanel { Spacing = 4, Children = { DescriptionView.Caps("Epic", parent is null ? P.Text3 : Theme.TextOn(P.Success)), value } };
         // With no parent: the Suggested chip (the most alike open issue), one click sets it. It hides itself when
         // there is no suggestion.
         Border? suggestion = null;
@@ -698,7 +698,7 @@ public sealed partial class IssuePage
         var tile = Tile("", inner, tint: parent is null ? null : P.Success);
         ((StackPanel)tile.Child).Children.RemoveAt(0); // the label is in the inner grid, beside the buttons
         change.Click += (_, _) => Open(tile);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tile, parent is null ? "Parent: none. Set" : $"Parent: {parent.Key} {parent.Summary}. Change");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tile, parent is null ? "Epic: none. Set" : $"Epic: {parent.Key} {parent.Summary}. Change");
         FrameworkElement[] own = new FrameworkElement?[] { change, remove, suggestion }.OfType<FrameworkElement>().ToArray();
         return Pressable(tile, () => Open(tile), own);
     }
