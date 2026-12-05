@@ -178,14 +178,14 @@ public sealed class SearchPicker : IPicker
             if (tag is null)
             {
                 if (buttons.Any(b => b.Label == "Settings")) _flyout.Hide();
-                CrewToast.Show(_button, problem ?? "No pick.", buttons.Count == 0, more);
+                CrewToast.ShowInCorner(_button, problem ?? "No pick.", buttons.Count == 0, more);
                 return;
             }
             var name = _choices.FirstOrDefault(c => c.Tag == tag)?.Label ?? tag;
             if (!_flyout.IsOpen)
             {
                 // Closed while Jeff was thinking: offer the pick instead.
-                CrewToast.Show(_button, $"Jeff picks {name} · {note}", false, [new("Pick", () => Pick(tag)), .. more]);
+                CrewToast.ShowInCorner(_button, $"Jeff picks {name} · {note}", false, [new("Pick", () => Pick(tag)), .. more]);
                 return;
             }
             // The list shows the answer; More sits on the Auto row instead of a toast over the list.

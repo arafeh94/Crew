@@ -21,7 +21,14 @@ public static class CrewToast
 
     private static Popup? _current;
 
-    public static void Show(FrameworkElement anyInWindow, string text, bool error = false, params Button[] buttons)
+    public static void Show(FrameworkElement anyInWindow, string text, bool error = false, params Button[] buttons) =>
+        Open(anyInWindow, text, error, corner: false, buttons);
+
+    /// <summary>The same toast in the window's bottom-right corner (Auto's answers, beside the work rather than over it).</summary>
+    public static void ShowInCorner(FrameworkElement anyInWindow, string text, bool error = false, params Button[] buttons) =>
+        Open(anyInWindow, text, error, corner: true, buttons);
+
+    private static void Open(FrameworkElement anyInWindow, string text, bool error, bool corner, Button[] buttons)
     {
         if (anyInWindow.XamlRoot is not { } root) return;
         if (_current is { } old) old.IsOpen = false;
@@ -101,8 +108,8 @@ public static class CrewToast
         }
 
         card.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-        popup.HorizontalOffset = (root.Size.Width - card.DesiredSize.Width) / 2;
-        popup.VerticalOffset = root.Size.Height - card.DesiredSize.Height - 32;
+        popup.HorizontalOffset = corner ? Math.Max(16, root.Size.Width - card.DesiredSize.Width - 24) : (root.Size.Width - card.DesiredSize.Width) / 2;
+        popup.VerticalOffset = root.Size.Height - card.DesiredSize.Height - (corner ? 24 : 32);
         popup.IsOpen = true;
         _current = popup;
 

@@ -17,7 +17,7 @@ internal static class AutoAssignPage
     public static UIElement Build(AutoAssign.Run run)
     {
         var p = Theme.Current;
-        var page = new StackPanel { Spacing = 6, MaxWidth = 860, HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(32, 24, 32, 40) };
+        var page = new StackPanel { Spacing = 6, MaxWidth = 900, Padding = new Thickness(32, 24, 32, 40) }; // stretched to 900 at most: centred in a wide tab
         page.Children.Add(new TextBlock { Text = "Auto assign", FontSize = 24, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1) });
         page.Children.Add(new TextBlock
         {
@@ -53,7 +53,7 @@ internal static class AutoAssignPage
     public static UIElement Build(AutoParent.Run run)
     {
         var p = Theme.Current;
-        var page = new StackPanel { Spacing = 6, MaxWidth = 860, HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(32, 24, 32, 40) };
+        var page = new StackPanel { Spacing = 6, MaxWidth = 900, Padding = new Thickness(32, 24, 32, 40) }; // stretched to 900 at most: centred in a wide tab
         page.Children.Add(new TextBlock { Text = "Auto epic", FontSize = 24, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1) });
         page.Children.Add(new TextBlock
         {
@@ -96,38 +96,81 @@ internal static class AutoAssignPage
         return grid;
     }
 
-    /// <summary>One person: name, a bar for their score (the pick's in the accent), the score, and their latest issues.</summary>
+    /// <summary>One person: their score row, and the issue titles Jeff was told about them behind a toggle.</summary>
     private static UIElement Person(AutoAssign.Candidate c, double probability, double top, bool picked) =>
-        Bar(c.Member.DisplayName, probability, top, picked,
-            c.Recent.Count == 0 ? "No issues." : string.Join("\n", c.Recent.Select(i => $"{i.Key} · {i.Status} · {i.Summary}")));
+        Bar(c.Member.DisplayName, probability, top, picked, c.Recent.Select(i => (i.Key, i.Summary.Trim())).ToList());
 
-    /// <summary>A scored row: the name, a bar for the score (the pick's in the accent), the score, and details under it.</summary>
-    private static UIElement Bar(string title, double probability, double top, bool picked, string? details)
+    /// <summary>
+    /// A scored row: the name (the pick's with the lightning), a bar for the score (the pick's in the accent), the score;
+    /// with <paramref name="issues"/>, a "Show N issues" toggle under it opens them as key and title. The pick's row is
+    /// tinted with the accent.
+    /// </summary>
+    private static UIElement Bar(string title, double probability, double top, bool picked, IReadOnlyList<(string Key, string Title)>? issues)
     {
         var p = Theme.Current;
-        var head = new Grid { ColumnSpacing = 12 };
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(200) });
+        var head = new Grid { ColumnSpacing = 16 };
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(220) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
         var name = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         name.Children.Add(new TextBlock { Text = title, FontSize = 14, FontWeight = picked ? FontWeights.SemiBold : FontWeights.Normal, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis });
-        if (picked) name.Children.Add(new FontIcon { Glyph = "", FontSize = 12, Foreground = Theme.B(p.AccentText) });
+        if (picked) name.Children.Add(new FontIcon { Glyph = "\uE945", FontSize = 12, Foreground = Theme.B(p.AccentText) });
         head.Children.Add(name);
 
-        var track = new Grid { Height = 8, VerticalAlignment = VerticalAlignment.Center, CornerRadius = new CornerRadius(4), Background = Theme.B(p.Card2) };
+        var track = new Grid { Height = 6, VerticalAlignment = VerticalAlignment.Center, CornerRadius = new CornerRadius(3), Background = Theme.B(p.Card2) };
         track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(probability / top, 0.0001), GridUnitType.Star) });
         track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(1 - probability / top, 0.0001), GridUnitType.Star) });
-        track.Children.Add(new Border { CornerRadius = new CornerRadius(4), Background = Theme.B(picked ? p.Accent : p.Text3) });
+        track.Children.Add(new Border { CornerRadius = new CornerRadius(3), Background = Theme.B(picked ? p.Accent : p.Text3) });
         Grid.SetColumn(track, 1);
         head.Children.Add(track);
 
-        var score = new TextBlock { Text = Percent(probability), FontSize = 13, TextAlignment = TextAlignment.Right, Foreground = Theme.B(picked ? p.AccentText : p.Text2), VerticalAlignment = VerticalAlignment.Center };
+        var score = new TextBlock { Text = Percent(probability), FontSize = 13, FontWeight = picked ? FontWeights.SemiBold : FontWeights.Normal, TextAlignment = TextAlignment.Right, Foreground = Theme.B(picked ? p.AccentText : p.Text2), VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(score, 2);
         head.Children.Add(score);
 
-        var row = new StackPanel { Spacing = 6, Padding = new Thickness(18, 12, 18, 12), Children = { head } };
-        if (details is not null)
-            row.Children.Add(new TextBlock { Text = details, FontSize = 12, LineHeight = 18, TextWrapping = TextWrapping.Wrap, Foreground = Theme.B(p.Text3) });
+        var row = new StackPanel { Spacing = 4, Padding = new Thickness(18, 12, 18, 10), Children = { head } };
+        if (picked) row.Background = Theme.Soft(p.Accent);
+        if (issues is null) return row;
+        if (issues.Count == 0)
+        {
+            row.Children.Add(new TextBlock { Text = "No issues yet.", FontSize = 12, Foreground = Theme.B(p.Text3) });
+            return row;
+        }
+
+        // The issues, folded: a key column and the title, as Jeff read them (titles only).
+        var list = new Grid { ColumnSpacing = 14, RowSpacing = 5, Margin = new Thickness(0, 6, 0, 4), Visibility = Visibility.Collapsed };
+        list.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        list.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (var n = 0; n < issues.Count; n++)
+        {
+            list.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var key = new TextBlock { Text = issues[n].Key, FontSize = 12, Foreground = Theme.B(p.Text3), FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono, Consolas") };
+            var text = new TextBlock { Text = issues[n].Title, FontSize = 13, Foreground = Theme.B(p.Text2), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+            Grid.SetRow(key, n);
+            Grid.SetRow(text, n);
+            Grid.SetColumn(text, 1);
+            list.Children.Add(key);
+            list.Children.Add(text);
+        }
+        var label = new TextBlock { Text = $"Show {issues.Count} issues", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        var chevron = new FontIcon { Glyph = "\uE70D", FontSize = 10, VerticalAlignment = VerticalAlignment.Center };
+        var toggle = new Button
+        {
+            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { label, chevron } },
+            Padding = new Thickness(6, 2, 6, 3),
+            Margin = new Thickness(-6, 0, 0, 0),
+            MinHeight = 0,
+        };
+        WindowHelpers.Style(toggle, WindowHelpers.ButtonKind.Text);
+        toggle.Click += (_, _) =>
+        {
+            var open = list.Visibility == Visibility.Collapsed;
+            list.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            label.Text = open ? "Hide issues" : $"Show {issues.Count} issues";
+            chevron.Glyph = open ? "\uE70E" : "\uE70D";
+        };
+        row.Children.Add(toggle);
+        row.Children.Add(list);
         return row;
     }
 
