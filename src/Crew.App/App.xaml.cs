@@ -327,6 +327,13 @@ public partial class App : Application
         _main!.OpenSettingsTab(section);
     }
 
+    /// <summary>The Install Guide tab: what a decision model is and how to install one.</summary>
+    public static void OpenDecisionGuide()
+    {
+        ShowMain();
+        _main!.OpenDecisionGuideTab();
+    }
+
     /// <summary>Shows the main window with the Pull Requests tab.</summary>
     public static void OpenPullRequests()
     {

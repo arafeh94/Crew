@@ -431,6 +431,7 @@ public sealed partial class MainWindow : Window
     }
 
     private TabViewItem? _reportsTab;
+    private TabViewItem? _decisionGuideTab;
     private TabViewItem? _inboxTab;
     private InboxPage? _inbox;
     private ClockButton? _clockButton;
@@ -648,6 +649,22 @@ public sealed partial class MainWindow : Window
             _tabs.TabItems.Add(_reportsTab);
         }
         if (select) _tabs.SelectedItem = _reportsTab;
+    }
+
+    /// <summary>Opens the decision model Install Guide or switches to it.</summary>
+    public void OpenDecisionGuideTab()
+    {
+        if (_decisionGuideTab is null || !_tabs.TabItems.Contains(_decisionGuideTab))
+        {
+            _decisionGuideTab = new TabViewItem
+            {
+                Header = TabTitle("Install Guide"),
+                IconSource = new FontIconSource { Glyph = "\uE8FB" },
+                Content = Opening(Page(DecisionGuidePage.Build())),
+            };
+            _tabs.TabItems.Add(_decisionGuideTab);
+        }
+        _tabs.SelectedItem = _decisionGuideTab;
     }
 
     /// <summary>Opens the Notifications tab (model errors) or switches to it.</summary>
