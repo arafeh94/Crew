@@ -532,10 +532,31 @@ public sealed partial class SettingsPage
             };
         });
 
+        // Check Jira every: friendly steps, saved as seconds; anything else shows as Custom.
+        var poll = new ComboBox { MinWidth = 170 };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(poll, "Check Jira every");
+        poll.SelectionChanged += (_, _) => { if (poll.SelectedItem is ComboBoxItem { Tag: int s }) _poll.Value = s; };
+        void FillPoll()
+        {
+            poll.Items.Clear();
+            var now = double.IsNaN(_poll.Value) ? 60 : (int)_poll.Value;
+            var steps = new (int Seconds, string Label)[] { (30, "30 seconds"), (60, "1 minute"), (120, "2 minutes"), (300, "5 minutes"), (600, "10 minutes"), (900, "15 minutes"), (1800, "30 minutes"), (3600, "1 hour") };
+            if (steps.All(s => s.Seconds != now)) poll.Items.Add(new ComboBoxItem { Content = $"Custom ({now} s)", Tag = now });
+            foreach (var (s, label) in steps) poll.Items.Add(new ComboBoxItem { Content = label, Tag = s });
+            poll.SelectedItem = poll.Items.OfType<ComboBoxItem>().First(i => (int)i.Tag == now);
+        }
+        _afterLoad.Add(FillPoll);
+        var checking = Group(
+            SRow("Check Jira every", "Minimum 30 seconds", poll).Root,
+            SRow("Alert me about my own changes", "Show toasts for edits you made yourself", Switch(_ownChanges, "Alert me about my own changes")).Root);
+        Track(() => _poll.Value, v => { _poll.Value = v; FillPoll(); });
+        Track(() => _ownChanges.IsOn, v => _ownChanges.IsOn = v);
+
         return Page(
             SectionTitle("Jira configuration", "The site, sign-in and projects Crew reads."),
             Label("Connection"), connection,
             Label("Board"), board,
+            Label("Checking"), checking,
             peopleTitle, toolbar, Result(_teamResult), table);
     }
 
@@ -805,25 +826,7 @@ public sealed partial class SettingsPage
             SRow("Theme", "Colours used across the app and the Glance tile", _theme).Root,
             SRow("Board view", "How each person's tickets are laid out", boardView).Root);
 
-        // Check Jira every: friendly steps, saved as seconds; anything else shows as Custom.
-        var poll = new ComboBox { MinWidth = 170 };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(poll, "Check Jira every");
-        poll.SelectionChanged += (_, _) => { if (poll.SelectedItem is ComboBoxItem { Tag: int s }) _poll.Value = s; };
-        void FillPoll()
-        {
-            poll.Items.Clear();
-            var now = double.IsNaN(_poll.Value) ? 60 : (int)_poll.Value;
-            var steps = new (int Seconds, string Label)[] { (30, "30 seconds"), (60, "1 minute"), (120, "2 minutes"), (300, "5 minutes"), (600, "10 minutes"), (900, "15 minutes"), (1800, "30 minutes"), (3600, "1 hour") };
-            if (steps.All(s => s.Seconds != now)) poll.Items.Add(new ComboBoxItem { Content = $"Custom ({now} s)", Tag = now });
-            foreach (var (s, label) in steps) poll.Items.Add(new ComboBoxItem { Content = label, Tag = s });
-            poll.SelectedItem = poll.Items.OfType<ComboBoxItem>().First(i => (int)i.Tag == now);
-        }
-        _afterLoad.Add(FillPoll);
         _startupRow = SRow("Start with Windows", "Opens Crew when you sign in to Windows", Switch(_startup, "Start with Windows"));
-        var behaviour = Group(
-            SRow("Check Jira every", "Minimum 30 seconds", poll).Root,
-            SRow("Alert me about my own changes", "Show toasts for edits you made yourself", Switch(_ownChanges, "Alert me about my own changes")).Root,
-            _startupRow.Root);
 
         _widgetCorner.Header = null;
         _widgetOpacity.Header = null;
@@ -854,8 +857,6 @@ public sealed partial class SettingsPage
 
         Track(() => _theme.SelectedIndex, v => _theme.SelectedIndex = v);
         Track(() => _boardLayout.SelectedIndex, v => { _boardLayout.SelectedIndex = v; selectBoard((_boardLayout.SelectedItem as ComboBoxItem)?.Tag as string ?? "list"); });
-        Track(() => _poll.Value, v => { _poll.Value = v; FillPoll(); });
-        Track(() => _ownChanges.IsOn, v => _ownChanges.IsOn = v);
         Track(() => _startup.IsOn, v => _startup.IsOn = v);
         Track(() => _widgetCorner.SelectedIndex, v => _widgetCorner.SelectedIndex = v);
         Track(() => _widgetOpacity.Value, v => _widgetOpacity.Value = v);
@@ -863,9 +864,8 @@ public sealed partial class SettingsPage
         Track(() => _apiPort.Value, v => _apiPort.Value = v);
 
         return Page(
-            Label("About"), Group(about.Root),
+            Label("About"), Group(about.Root, _startupRow.Root),
             Label("Appearance"), appearance,
-            Label("Behaviour"), behaviour,
             Label("Glance tile"), glance,
             Label("Local API"), Group(_apiRow.Root, extRow.Root));
     }
