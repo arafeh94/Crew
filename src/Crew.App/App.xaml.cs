@@ -341,6 +341,13 @@ public partial class App : Application
         _main!.OpenAutoAssignTab(run);
     }
 
+    /// <summary>Shows the main window with the Auto epic tab for <paramref name="run"/>.</summary>
+    public static void OpenAutoParent(Crew.Core.Ai.AutoParent.Run run)
+    {
+        ShowMain();
+        _main!.OpenAutoParentTab(run);
+    }
+
     /// <summary>Shows the main window with the Pull Requests tab.</summary>
     public static void OpenPullRequests()
     {

@@ -52,6 +52,7 @@ public sealed class SearchPicker : IPicker
         };
         _flyout.Opening += (_, _) =>
         {
+            _mark = null; // Jeff's last answer shows until the list opens again
             _search.Text = "";
             Fill("");
             ((StackPanel)_flyout.Content).MinWidth = Math.Min(Math.Max(_button.ActualWidth, 360), MaxPopupWidth);
@@ -60,9 +61,11 @@ public sealed class SearchPicker : IPicker
         _search.TextChanged += (_, _) => Fill(_search.Text);
         _search.KeyDown += (_, e) =>
         {
-            if (e.Key == VirtualKey.Enter && _list.Items.OfType<ListViewItem>().FirstOrDefault(i => i.Tag is string) is { } first)
+            // Enter: the first match (Auto only when nothing is typed).
+            var typed = _search.Text.Trim().Length > 0;
+            if (e.Key == VirtualKey.Enter && _list.Items.OfType<ListViewItem>().FirstOrDefault(i => i.Tag is string tg && (!typed || tg != AutoUi.Tag)) is { } first)
             {
-                Pick((string)first.Tag);
+                Choose((string)first.Tag);
                 e.Handled = true;
             }
             else if (e.Key == VirtualKey.Down && _list.Items.Count > 0)
@@ -73,7 +76,7 @@ public sealed class SearchPicker : IPicker
         };
         _list.KeyDown += (_, e) =>
         {
-            if (e.Key == VirtualKey.Enter && (_list.SelectedItem as ListViewItem)?.Tag is string tag) { Pick(tag); e.Handled = true; }
+            if (e.Key == VirtualKey.Enter && (_list.SelectedItem as ListViewItem)?.Tag is string tag) { Choose(tag); e.Handled = true; }
         };
     }
 
@@ -113,6 +116,59 @@ public sealed class SearchPicker : IPicker
         _label.Foreground = Brush(c is null ? "TextFillColorSecondaryBrush" : "TextFillColorPrimaryBrush");
     }
 
+    /// <summary>
+    /// The first row becomes "Auto" (lightning), as in the assignee picker. A click asks this which choice fits; it is
+    /// then marked (lightning, note, score) and selected for a click or Enter to confirm, every scored choice shows its
+    /// score, and a toast names the pick with its buttons (More).
+    /// </summary>
+    public Func<CancellationToken, Task<AutoAnswer>>? Auto { get; set; }
+
+    private TextBlock? _autoText;
+    private bool _asking;
+    private (string Tag, string? Note, IReadOnlyDictionary<string, double>? Scores)? _mark;
+
+    /// <summary>A row's click or Enter: Auto asks; anything else is picked.</summary>
+    private void Choose(string tag)
+    {
+        if (tag == AutoUi.Tag) _ = RunAutoAsync();
+        else Pick(tag);
+    }
+
+    /// <summary>Asks <see cref="Auto"/>, then marks and selects the choice it names (or shows why there's none).</summary>
+    private async Task RunAutoAsync()
+    {
+        if (Auto is not { } ask || _asking) return;
+        _asking = true;
+        if (_autoText is { } t) t.Text = "Picking…";
+        try
+        {
+            var (tag, note, problem, buttons, scores) = await ask(CancellationToken.None);
+            CrewToast.Button[] more = [.. buttons];
+            if (tag is null)
+            {
+                if (buttons.Any(b => b.Label == "Settings")) _flyout.Hide();
+                CrewToast.Show(_button, problem ?? "No pick.", buttons.Count == 0, more);
+                return;
+            }
+            var name = _choices.FirstOrDefault(c => c.Tag == tag)?.Label ?? tag;
+            if (!_flyout.IsOpen)
+            {
+                // Closed while Jeff was thinking: offer the pick instead.
+                CrewToast.Show(_button, $"Jeff picks {name} · {note}", false, [new("Pick", () => Pick(tag)), .. more]);
+                return;
+            }
+            _mark = (tag, note, scores);
+            _search.Text = "";
+            Fill("");
+            CrewToast.Show(_button, $"Jeff picks {name} · {note}", false, more);
+        }
+        finally
+        {
+            _asking = false;
+            if (_autoText is { } t2) t2.Text = "Auto";
+        }
+    }
+
     private void Pick(string tag)
     {
         _flyout.Hide();
@@ -131,6 +187,19 @@ public sealed class SearchPicker : IPicker
             var text = $"{c.Group} {c.Label} {c.Note}";
             return words.All(w => text.Contains(w, StringComparison.CurrentCultureIgnoreCase));
         }).ToList();
+        if (Auto is not null && (words.Length == 0 || (words.Length == 1 && "auto".StartsWith(words[0], StringComparison.CurrentCultureIgnoreCase))))
+        {
+            var auto = new ListViewItem
+            {
+                Tag = AutoUi.Tag,
+                Content = AutoUi.Row(_autoText = new TextBlock { Text = _asking ? "Picking…" : "Auto" }),
+                MinHeight = 0,
+                Padding = new Thickness(12, 6, 12, 6),
+            };
+            auto.Tapped += (_, _) => Choose(AutoUi.Tag);
+            _list.Items.Add(auto);
+        }
+        ListViewItem? marked = null;
         string? group = null;
         foreach (var c in matches.Take(MaxShown))
         {
@@ -145,16 +214,13 @@ public sealed class SearchPicker : IPicker
                     Content = new TextBlock { Text = group, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("TextFillColorTertiaryBrush") },
                 });
             }
-            var row = new Grid { ColumnSpacing = 12 };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.Children.Add(new TextBlock { Text = c.Label, TextTrimming = TextTrimming.CharacterEllipsis });
-            if (c.Note is { Length: > 0 } note)
-            {
-                var n = new TextBlock { Text = note, Foreground = Brush("TextFillColorTertiaryBrush") };
-                Grid.SetColumn(n, 1);
-                row.Children.Add(n);
-            }
+            // The right edge: Jeff's pick or score after an Auto, else the choice's note.
+            var isPick = _mark?.Tag == c.Tag;
+            FrameworkElement? right = isPick ? AutoUi.Picked(_mark!.Value.Note, _mark.Value.Scores?.TryGetValue(c.Tag, out var own) == true ? own : null)
+                : _mark?.Scores?.TryGetValue(c.Tag, out var score) == true ? AutoUi.Score(score)
+                : c.Note is { Length: > 0 } note ? new TextBlock { Text = note, Foreground = Brush("TextFillColorTertiaryBrush"), VerticalAlignment = VerticalAlignment.Center }
+                : null;
+            var row = AutoUi.Line(c.Label, right, bold: isPick);
             var item = new ListViewItem
             {
                 Tag = c.Tag,
@@ -166,6 +232,13 @@ public sealed class SearchPicker : IPicker
             item.Tapped += (_, _) => Pick(c.Tag);
             _list.Items.Add(item);
             if (c.Tag == Selected) _list.SelectedItem = item;
+            if (isPick) marked = item;
+        }
+        if (marked is not null)
+        {
+            _list.SelectedItem = marked;
+            _list.ScrollIntoView(marked);
+            marked.Focus(FocusState.Programmatic); // Enter confirms
         }
         if (matches.Count > MaxShown)
             _list.Items.Add(new ListViewItem { IsEnabled = false, Content = Text($"{matches.Count - MaxShown} more: type to narrow down", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush") });

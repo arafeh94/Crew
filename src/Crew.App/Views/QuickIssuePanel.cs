@@ -731,6 +731,8 @@ public sealed class QuickIssuePanel
         _assignee.Auto = _host.AutoAssigner.For(() => new Crew.Core.Ai.AutoAssign.Issue(null, _title.Text, _description.Text, _type.Selected));
         pills.Children.Add(_assignee.Root);
         pills.Children.Add(_plan.Root);
+        // Auto: Jeff picks the epic the issue belongs under, from the active sprint's epics.
+        _parent.Picker.Auto = _host.AutoAssigner.ForParent(() => new Crew.Core.Ai.AutoAssign.Issue(null, _title.Text, _description.Text, _type.Selected));
         pills.Children.Add(_parent.Root);
 
         _error.Foreground = Theme.B(p.CriticalText);

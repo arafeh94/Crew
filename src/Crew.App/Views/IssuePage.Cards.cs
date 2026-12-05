@@ -86,6 +86,8 @@ public sealed partial class IssuePage
         _currentPriority = i.Priority;
         _currentParent = i.Parent?.Key ?? "";
         _parentPicker.For(i.Summary + "\n" + i.Description, i.Key, i.Parent);
+        // Auto: Jeff picks the epic this issue belongs under.
+        _parentPicker.Picker.Auto = _host.AutoAssigner.ForParent(() => new Crew.Core.Ai.AutoAssign.Issue(i.Key, i.Summary, i.Description, i.Type));
         if (!partial) _ = _parentPicker.LoadAsync(); // for the Suggested parent, ready before a click
         _typeIcon.Glyph = Glyphs.Type(i.Type ?? "task");
 

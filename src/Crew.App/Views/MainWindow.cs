@@ -672,22 +672,32 @@ public sealed partial class MainWindow : Window
     private readonly Grid _autoAssignHolder = new();
 
     /// <summary>The Auto assign tab (a toast's More): one tab, showing the latest run asked for.</summary>
-    public void OpenAutoAssignTab(Crew.Core.Ai.AutoAssign.Run run)
+    public void OpenAutoAssignTab(Crew.Core.Ai.AutoAssign.Run run) =>
+        OpenAutoTab(ref _autoAssignTab, _autoAssignHolder, "Auto assign", AutoAssignPage.Build(run));
+
+    private TabViewItem? _autoParentTab;
+    private readonly Grid _autoParentHolder = new();
+
+    /// <summary>Opens (or refreshes) the Auto epic tab: an auto epic toast's More.</summary>
+    public void OpenAutoParentTab(Crew.Core.Ai.AutoParent.Run run) =>
+        OpenAutoTab(ref _autoParentTab, _autoParentHolder, "Auto epic", AutoAssignPage.Build(run));
+
+    private void OpenAutoTab(ref TabViewItem? tab, Grid holder, string title, UIElement page)
     {
         // A tab keeps the content it was opened with: the run goes into a fixed holder.
-        _autoAssignHolder.Children.Clear();
-        _autoAssignHolder.Children.Add(AutoAssignPage.Build(run));
-        if (_autoAssignTab is null || !_tabs.TabItems.Contains(_autoAssignTab))
+        holder.Children.Clear();
+        holder.Children.Add(page);
+        if (tab is null || !_tabs.TabItems.Contains(tab))
         {
-            _autoAssignTab = new TabViewItem
+            tab = new TabViewItem
             {
-                Header = TabTitle("Auto assign"),
+                Header = TabTitle(title),
                 IconSource = new FontIconSource { Glyph = "\uE945" },
-                Content = Opening(Page(_autoAssignHolder)),
+                Content = Opening(Page(holder)),
             };
-            _tabs.TabItems.Add(_autoAssignTab);
+            _tabs.TabItems.Add(tab);
         }
-        _tabs.SelectedItem = _autoAssignTab;
+        _tabs.SelectedItem = tab;
     }
 
     /// <summary>Opens the Notifications tab (model errors) or switches to it.</summary>

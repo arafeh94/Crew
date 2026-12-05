@@ -18,7 +18,7 @@ public sealed class PeoplePicker : IPicker
     public const string GroupTag = "group:";
 
     /// <summary>The Auto row's tag (never a choice: it asks <see cref="Auto"/> who to pick).</summary>
-    public const string AutoTag = "auto:";
+    public const string AutoTag = AutoUi.Tag;
 
     private sealed record Entry(string? Tag, string Text, int Kind, int Count = 0); // Kind: 0 fixed, 1 group, 2 member, 3 label, 4 Auto
 
@@ -80,14 +80,6 @@ public sealed class PeoplePicker : IPicker
 
     /// <summary>Shown while nothing is chosen. With it, <see cref="Set"/> leaves the picker empty instead of taking the first choice.</summary>
     public string? Placeholder { get; init; }
-
-    /// <summary>
-    /// What <see cref="Auto"/> answers: the person (account id) with a short note ("Good fit"), or a problem to show
-    /// instead; <paramref name="Buttons"/> go on its toast (More: what Jeff was given; Settings: set Jeff up), and
-    /// <paramref name="Scores"/> (account id → 0 to 1) shows on every scored person's row.
-    /// </summary>
-    public sealed record AutoAnswer(string? AccountId, string? Note, string? Problem, IReadOnlyList<CrewToast.Button> Buttons,
-        IReadOnlyDictionary<string, double>? Scores = null);
 
     /// <summary>
     /// Assignee pickers only: the first row becomes "Auto" (lightning). A click asks this who fits best; their row is
@@ -175,57 +167,15 @@ public sealed class PeoplePicker : IPicker
         var item = Row(id);
         if (item is null) { _search.Text = ""; Fill(""); item = Row(id); }
         if (item is null) return;
-        var p = Crew.App.Services.Theme.Current;
-        static string Percent(double v) => v < 0.005 ? "<1%" : $"{Math.Round(v * 100):0}%";
-
-        // A row: the name on the left (trimmed when long), Jeff's part on the right.
-        UIElement Scored(string name, UIElement right, bool picked)
-        {
-            var grid = new Grid { ColumnSpacing = 12 };
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            grid.Children.Add(new TextBlock
-            {
-                Text = name,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                FontWeight = picked ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
-                VerticalAlignment = VerticalAlignment.Center,
-            });
-            Grid.SetColumn((FrameworkElement)right, 1);
-            grid.Children.Add(right);
-            return grid;
-        }
-
         foreach (var (who, score) in scores ?? new Dictionary<string, double>())
         {
             if (who == id || Row(who) is not { Content: TextBlock name } row) continue;
             Remember(row);
-            row.Content = Scored(name.Text, new TextBlock
-            {
-                Text = Percent(score),
-                FontSize = 12,
-                MinWidth = 32,
-                TextAlignment = TextAlignment.Right,
-                Foreground = Crew.App.Services.Theme.B(p.Text3),
-                VerticalAlignment = VerticalAlignment.Center,
-            }, picked: false);
+            row.Content = AutoUi.Line(name.Text, AutoUi.Score(score), bold: false);
         }
-
         var picked = item.Content as TextBlock;
         Remember(item);
-        var label = note ?? "";
-        if (scores?.TryGetValue(id, out var own) == true) label += (label.Length > 0 ? " · " : "") + Percent(own);
-        item.Content = Scored(picked?.Text ?? "", new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 6,
-            VerticalAlignment = VerticalAlignment.Center,
-            Children =
-            {
-                new FontIcon { Glyph = "\uE945", FontSize = 12, Foreground = Crew.App.Services.Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center },
-                new TextBlock { Text = label, FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Crew.App.Services.Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center },
-            },
-        }, picked: true);
+        item.Content = AutoUi.Line(picked?.Text ?? "", AutoUi.Picked(note, scores?.TryGetValue(id, out var own) == true ? own : null), bold: true);
         _list.SelectedItem = item;
         _list.ScrollIntoView(item);
         item.Focus(FocusState.Programmatic); // Enter confirms; no keyboard focus ring drawn over the selection
@@ -358,19 +308,5 @@ public sealed class PeoplePicker : IPicker
     }
 
     /// <summary>The Auto row: a lightning in the accent, then "Auto" ("Picking…" while it asks).</summary>
-    private StackPanel AutoRow()
-    {
-        var p = Crew.App.Services.Theme.Current;
-        _autoText = new TextBlock { Text = _asking ? "Picking…" : "Auto", VerticalAlignment = VerticalAlignment.Center };
-        return new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            Children =
-            {
-                new FontIcon { Glyph = "\uE945", FontSize = 13, Foreground = Crew.App.Services.Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center },
-                _autoText,
-            },
-        };
-    }
+    private StackPanel AutoRow() => AutoUi.Row(_autoText = new TextBlock { Text = _asking ? "Picking…" : "Auto" });
 }

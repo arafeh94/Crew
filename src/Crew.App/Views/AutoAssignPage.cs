@@ -49,7 +49,38 @@ internal static class AutoAssignPage
         return new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     }
 
-    private static string Percent(double v) => $"{Math.Round(v * 100):0}%";
+    /// <summary>The Auto epic tab: the epic Jeff picked, how it scored every epic, and what it was given.</summary>
+    public static UIElement Build(AutoParent.Run run)
+    {
+        var p = Theme.Current;
+        var page = new StackPanel { Spacing = 6, MaxWidth = 860, HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(32, 24, 32, 40) };
+        page.Children.Add(new TextBlock { Text = "Auto epic", FontSize = 24, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1) });
+        page.Children.Add(new TextBlock
+        {
+            Text = (run.Issue.Key is { } key ? key + " · " : "New issue · ") + run.Issue.Title.Trim(),
+            FontSize = 14, TextWrapping = TextWrapping.Wrap, Foreground = Theme.B(p.Text2),
+        });
+
+        page.Children.Add(SectionLabel("Jeff's pick"));
+        page.Children.Add(Group(run.Pick is { } pick
+            ? Line($"{pick.Epic.Key}  {pick.Epic.Title}", $"{pick.Fit} · {Percent(pick.Confidence)}", accent: true)
+            : Line("No epic", "Jeff didn't name one", accent: false)));
+
+        page.Children.Add(SectionLabel("How Jeff scored each epic"));
+        var ranking = run.Ranking;
+        var top = ranking.Count > 0 ? Math.Max(ranking[0].Probability, 0.0001) : 1;
+        page.Children.Add(Group([.. ranking.Select(r => Bar($"{r.Epic.Key}  {r.Epic.Title}", r.Probability, top, r.Epic == run.Pick?.Epic, null))]));
+        page.Children.Add(Help($"{ranking.Count} epics from {run.From}, given to Jeff by title only. The scores add up to 100%."));
+
+        page.Children.Add(SectionLabel("What Jeff was given"));
+        page.Children.Add(Group(
+            Block("Issue", $"{run.Issue.Title.Trim()}{(run.Issue.Type is { Length: > 0 } t ? $" ({t})" : "")}\n\n{(run.Issue.Description.Trim() is { Length: > 0 } d ? d : "No description.")}"),
+            Block($"Epics ({run.Epics.Count})", string.Join("\n", run.Keys.Select(k => $"{k.Key}: {k.Value.Title}")))));
+        page.Children.Add(Help($"Asked {run.At:ddd d MMM, HH:mm} · {AutoParent.Function}"));
+        return new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+    }
+
+    private static string Percent(double v) => AutoUi.Percent(v);
 
     /// <summary>A row with a title on the left and a value on the right.</summary>
     private static UIElement Line(string title, string value, bool accent)
@@ -66,7 +97,12 @@ internal static class AutoAssignPage
     }
 
     /// <summary>One person: name, a bar for their score (the pick's in the accent), the score, and their latest issues.</summary>
-    private static UIElement Person(AutoAssign.Candidate c, double probability, double top, bool picked)
+    private static UIElement Person(AutoAssign.Candidate c, double probability, double top, bool picked) =>
+        Bar(c.Member.DisplayName, probability, top, picked,
+            c.Recent.Count == 0 ? "No issues." : string.Join("\n", c.Recent.Select(i => $"{i.Key} · {i.Status} · {i.Summary}")));
+
+    /// <summary>A scored row: the name, a bar for the score (the pick's in the accent), the score, and details under it.</summary>
+    private static UIElement Bar(string title, double probability, double top, bool picked, string? details)
     {
         var p = Theme.Current;
         var head = new Grid { ColumnSpacing = 12 };
@@ -74,7 +110,7 @@ internal static class AutoAssignPage
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
         var name = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        name.Children.Add(new TextBlock { Text = c.Member.DisplayName, FontSize = 14, FontWeight = picked ? FontWeights.SemiBold : FontWeights.Normal, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis });
+        name.Children.Add(new TextBlock { Text = title, FontSize = 14, FontWeight = picked ? FontWeights.SemiBold : FontWeights.Normal, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis });
         if (picked) name.Children.Add(new FontIcon { Glyph = "", FontSize = 12, Foreground = Theme.B(p.AccentText) });
         head.Children.Add(name);
 
@@ -89,12 +125,10 @@ internal static class AutoAssignPage
         Grid.SetColumn(score, 2);
         head.Children.Add(score);
 
-        var issues = new TextBlock
-        {
-            Text = c.Recent.Count == 0 ? "No issues." : string.Join("\n", c.Recent.Select(i => $"{i.Key} · {i.Status} · {i.Summary}")),
-            FontSize = 12, LineHeight = 18, TextWrapping = TextWrapping.Wrap, Foreground = Theme.B(p.Text3),
-        };
-        return new StackPanel { Spacing = 6, Padding = new Thickness(18, 12, 18, 12), Children = { head, issues } };
+        var row = new StackPanel { Spacing = 6, Padding = new Thickness(18, 12, 18, 12), Children = { head } };
+        if (details is not null)
+            row.Children.Add(new TextBlock { Text = details, FontSize = 12, LineHeight = 18, TextWrapping = TextWrapping.Wrap, Foreground = Theme.B(p.Text3) });
+        return row;
     }
 
     /// <summary>A titled block of plain text (selectable, so it can be copied).</summary>
