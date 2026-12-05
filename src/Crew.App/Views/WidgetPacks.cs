@@ -66,8 +66,9 @@ internal static class WidgetPacks
     }
 
     /// <summary>
-    /// Settings → Widgets: "Your widgets" with Unpack, then a row per saved widget with Pack. Rows are kept by id and
-    /// brought up to date in place when the list shows again or after an unpack.
+    /// Settings → Widgets: "Your widgets" with Unpack, then a row with Pack per widget built here or unpacked (the
+    /// ready-made ones are in the list below it). Rows are kept by id and brought up to date in place when the list
+    /// shows again or after an unpack.
     /// </summary>
     public static UIElement List()
     {
@@ -101,7 +102,7 @@ internal static class WidgetPacks
         };
         var none = new TextBlock
         {
-            Text = "No widgets yet. Build one from the launcher, or unpack one.",
+            Text = "No widgets of your own yet. Build one from the launcher, or unpack one.",
             FontSize = 12.5,
             Foreground = Theme.B(p.Text2),
         };
@@ -109,7 +110,7 @@ internal static class WidgetPacks
 
         void Sync()
         {
-            var saved = store.Saved();
+            var saved = store.Saved().Where(w => w.Gallery is null or WidgetStore.Unpacked).ToList();
             foreach (var gone in rows.Keys.Except(saved.Select(w => w.Id)).ToList())
             {
                 list.Children.Remove(rows[gone].Row);
@@ -147,7 +148,7 @@ internal static class WidgetPacks
             var name = new TextBlock { Text = w.Name, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis };
             var source = new TextBlock
             {
-                Text = w.Gallery switch { null => "Built by you", WidgetStore.Unpacked => "Unpacked", _ => "Ready-made" },
+                Text = w.Gallery is null ? "Built by you" : "Unpacked",
                 FontSize = 12.5,
                 Foreground = Theme.B(p.Text2),
             };
