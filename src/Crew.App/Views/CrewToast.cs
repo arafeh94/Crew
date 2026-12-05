@@ -24,7 +24,7 @@ public static class CrewToast
     public static void Show(FrameworkElement anyInWindow, string text, bool error = false, params Button[] buttons) =>
         Open(anyInWindow, text, error, corner: false, buttons);
 
-    /// <summary>The same toast in the window's bottom-right corner (Auto's answers, beside the work rather than over it).</summary>
+    /// <summary>The same toast in the window's bottom-left corner (Auto's answers, beside the work rather than over it).</summary>
     public static void ShowInCorner(FrameworkElement anyInWindow, string text, bool error = false, params Button[] buttons) =>
         Open(anyInWindow, text, error, corner: true, buttons);
 
@@ -108,7 +108,7 @@ public static class CrewToast
         }
 
         card.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-        popup.HorizontalOffset = corner ? Math.Max(16, root.Size.Width - card.DesiredSize.Width - 24) : (root.Size.Width - card.DesiredSize.Width) / 2;
+        popup.HorizontalOffset = corner ? 24 : (root.Size.Width - card.DesiredSize.Width) / 2;
         popup.VerticalOffset = root.Size.Height - card.DesiredSize.Height - (corner ? 24 : 32);
         popup.IsOpen = true;
         _current = popup;

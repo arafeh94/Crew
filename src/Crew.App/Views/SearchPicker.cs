@@ -188,7 +188,7 @@ public sealed class SearchPicker : IPicker
                 CrewToast.ShowInCorner(_button, $"Jeff picks {name} · {note}", false, [new("Pick", () => Pick(tag)), .. more]);
                 return;
             }
-            // The toast (bottom-right, clear of the list) names the pick with More; More also sits on the Auto row.
+            // The toast (bottom-left, clear of the list) names the pick with More; More also sits on the Auto row.
             var moreRun = buttons.FirstOrDefault(b => b.Label == "More")?.Run;
             _mark = (tag, note, scores, moreRun is null ? null : () => { _flyout.Hide(); moreRun(); });
             _search.Text = "";
