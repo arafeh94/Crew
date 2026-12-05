@@ -785,6 +785,10 @@ public sealed partial class SettingsPage
         _s.IssueBranches = onDisk.IssueBranches;
         _s.MergeMethod = onDisk.MergeMethod;
         _s.PinnedTabs = onDisk.PinnedTabs;
+        _s.OpenTabs = onDisk.OpenTabs; // the window keeps these as tabs open and close
+        _s.DockedTabs = onDisk.DockedTabs;
+        _s.SelectedTab = onDisk.SelectedTab;
+        _s.BottomPanelHeight = onDisk.BottomPanelHeight;
         _s.InboxMineOnly = onDisk.InboxMineOnly;
         _s.InboxView = onDisk.InboxView;
         var sw = System.Diagnostics.Stopwatch.StartNew();
