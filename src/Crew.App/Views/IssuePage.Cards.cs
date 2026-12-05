@@ -148,14 +148,15 @@ public sealed partial class IssuePage
             return column;
         }
 
+        // The AI's cards are made once and moved into each draw (an element has one place): its suggested actions right
+        // under the description, its summary at the top of the right column.
         var left = new StackPanel { Spacing = 16, VerticalAlignment = VerticalAlignment.Top };
-        foreach (var e in new UIElement?[] { desc, subtasks, comments })
+        left.Children.Add(desc);
+        Put(_suggestedCard ??= Card(new StackPanel { Spacing = 10, Children = { DescriptionView.Caps("Suggested actions", P.Text2), _suggested } }), left);
+        foreach (var e in new UIElement?[] { subtasks, comments })
             if (e is not null) left.Children.Add(e);
         var right = new StackPanel { Spacing = 16, VerticalAlignment = VerticalAlignment.Top };
-        // The AI's read of the issue and its suggested actions first, then the facts: made once, moved into each draw
-        // (an element has one place).
         Put(_aiCard ??= Card(new StackPanel { Spacing = 10, Children = { DescriptionView.Caps("AI summary", P.Text2), _ai } }), right);
-        Put(_suggestedCard ??= Card(new StackPanel { Spacing = 10, Children = { DescriptionView.Caps("Suggested actions", P.Text2), _suggested } }), right);
         foreach (var e in new UIElement?[] { details, git, history })
             if (e is not null) right.Children.Add(e);
         return new StackPanel { Spacing = 16, Children = { PlanCard(), Columns(left, right) } };
