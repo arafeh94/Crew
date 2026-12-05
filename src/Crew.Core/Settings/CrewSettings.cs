@@ -313,4 +313,6 @@ public class ProjectCommand
     public string Project { get; set; } = "";
     public string Title { get; set; } = "";
     public string Command { get; set; } = "";
+    /// <summary>Also offered on the merge button for this project's pull requests (Git.MergeMethods).</summary>
+    public bool Merge { get; set; }
 }
