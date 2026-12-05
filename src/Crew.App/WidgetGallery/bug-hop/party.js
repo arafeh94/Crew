@@ -13,11 +13,18 @@
   const UNREACHABLE = name => `Couldn't reach ${name}'s PC. A company firewall on one side may be blocking direct connections.`;
   const wait = ms => new Promise(r => setTimeout(r, ms));
 
-  /** Waits for the connection details to be complete (the local and public addresses), at most 3 s. */
-  const gathered = pc => new Promise(done => {
-    if (pc.iceGatheringState === "complete") return done();
+  /**
+   * Waits for the connection details: the local addresses and the public one from STUN. That is enough soon after
+   * the public address arrives; waiting for "complete" often sat out the whole 3 s on a PC with VPN or virtual
+   * network adapters that never answer. At most 3 s either way.
+   */
+  const gathered = pc => new Promise(resolve => {
+    if (pc.iceGatheringState === "complete") return resolve();
+    let soon = null;
+    const done = () => { clearTimeout(t); clearTimeout(soon); resolve(); };
     const t = setTimeout(done, 3000);
-    pc.addEventListener("icegatheringstatechange", () => { if (pc.iceGatheringState === "complete") { clearTimeout(t); done(); } });
+    pc.addEventListener("icegatheringstatechange", () => { if (pc.iceGatheringState === "complete") done(); });
+    pc.addEventListener("icecandidate", e => { if (!soon && e.candidate && / typ (srflx|relay)/.test(e.candidate.candidate)) soon = setTimeout(done, 250); });
   });
 
   function create(o) {
@@ -150,7 +157,7 @@
       P.room = { id: R.newId(), host: { id: me.id, name: me.name }, invited: [], state: "open", at: Date.now(), answers: {} };
       await put(R.roomKey(P.room.id), R.roomDoc(P.room));
       P.handled = new Set();
-      every(2000, () => poll().catch(e => emit("error", e.message)));
+      every(1000, () => poll().catch(e => emit("error", e.message)));
       every(45000, () => saveRoom()); // still here: a room nobody refreshes for 2 minutes is gone
       emit("change");
     }
@@ -228,7 +235,7 @@
       emit("change");
       // The host answers in the room property within a few seconds.
       for (let i = 0; i < 20 && !P.closed && peer.state === "connecting"; i++) {
-        await wait(1500);
+        await wait(1000);
         const r = R.readRoom(await get(R.roomKey(room.id)), Date.now());
         if (!r) return finish(`${room.host.name} closed the room.`);
         const a = r.answers[me.id];
@@ -280,7 +287,11 @@
     };
   }
 
-  /** The open rooms on the task that invite `meId`: [room], newest first. Reads only rooms not checked lately. */
+  /**
+   * The open rooms on the task that invite `meId`: [room], newest first. A broken or stale room isn't read again
+   * for a while; a live one is read every time, because the host adds people to it (a cached copy from before
+   * the invite hid the invite for up to 20 s).
+   */
   const seen = new Map();
   async function invites(crew, issue, meId) {
     const r = await crew.jira("GET", `/rest/api/3/issue/${enc(issue)}/properties`);
@@ -289,7 +300,7 @@
     for (const { key } of (r.body && r.body.keys) || []) {
       if (!R.roomOf(key)) continue;
       const had = seen.get(key);
-      if (had && now - had.checked < 20000) { if (had.room) rooms.push(had.room); continue; }
+      if (had && !had.room && now - had.checked < 20000) continue;
       const v = await crew.jira("GET", `/rest/api/3/issue/${enc(issue)}/properties/${enc(key)}`);
       const room = v.status === 200 ? R.readRoom(v.body && v.body.value, now) : null;
       seen.set(key, { checked: now, room });

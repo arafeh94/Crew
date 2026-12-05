@@ -153,9 +153,11 @@
   .lb-form button:disabled { opacity: .6; cursor: default; }
 
   /* Racing the team: the start screen's button, an invite, the lobby, the countdown and the results */
-  #raceBtn { all: unset; cursor: pointer; display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 9px 18px; border-radius: 9999px; border: 1px solid #3A3C3C; color: var(--text); font: 600 14px var(--sans); }
-  #raceBtn:hover { background: #242626; }
-  #raceBtn:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+  #raceRow { display: flex; gap: 10px; margin-top: 10px; }
+  #raceBtn, #joinBtn { all: unset; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 9px 18px; border-radius: 9999px; border: 1px solid #3A3C3C; color: var(--text); font: 600 14px var(--sans); }
+  #raceBtn:hover, #joinBtn:hover { background: #242626; }
+  #joinBtn.on { border-color: var(--green-line); background: var(--green-bg); }
+  #raceBtn:focus-visible, #joinBtn:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
   #inviteBar { position: absolute; left: 50%; top: 96px; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 16px; border-radius: 14px; background: var(--green-bg); border: 1px solid var(--green-line); font-size: 14px; white-space: nowrap; }
   #inviteBar b { font-weight: 700; }
   #inviteBar .pill { height: 34px; padding: 0 16px; font-size: 13.5px; }
@@ -206,7 +208,10 @@
   <div id="intro" class="fade">
     <h1>Bug Hop</h1>
     <button id="go" type="button"><span class="kbd">Space</span>to start the sprint</button>
-    <button id="raceBtn" type="button" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg>Race your team</button>
+    <div id="raceRow" hidden>
+    <button id="raceBtn" type="button"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg>Race your team</button>
+    <button id="joinBtn" type="button" aria-pressed="false">Join room</button>
+    </div>
   </div>
   <div id="inviteBar" class="live" hidden><span id="inviteText"></span><button id="inviteJoin" class="pill" type="button">Join</button><button id="inviteNo" class="pill" type="button">Not now</button></div>
   <aside id="lobby" class="live" aria-label="Race room" hidden></aside>
@@ -805,6 +810,7 @@
     $("count").hidden = name !== "count";
     $("results").hidden = name !== "results";
     $("over").hidden = name !== "over";
+    if (name !== "start") stopLooking();
     renderInvite();
     $("pause").hidden = !(name === "play" && paused);
     updateHud();
@@ -1268,7 +1274,7 @@
       go.id = "startRace"; go.type = "button"; go.disabled = ready < 2 || net.connecting() > 0;
       go.onclick = () => hostStart();
       box.append(go);
-      box.append(el("div", "lb-msg", ready < 2 ? "Invite someone: Jira notifies them and they join from Bug Hop." : "Everyone runs their own sprint. Highest score wins."));
+      box.append(el("div", "lb-msg", ready < 2 ? "Invite someone: Jira notifies them, and they press Join room in Bug Hop." : "Everyone runs their own sprint. Highest score wins."));
     } else {
       box.append(el("div", "lb-msg", players.length ? `Waiting for ${hostName} to start the race…` : "Asking the host to let you in…"));
     }
@@ -1286,12 +1292,42 @@
     $("inviteNo").onclick = () => { dismissed.add(room.id); renderInvite(); };
   }
 
-  let checking = false;
+  // Rooms are looked up on Jira only after Join room is pressed: every 2 s, until a room that invites you turns up,
+  // you press it again, you leave the start screen or 2 minutes pass. Nothing calls Jira for rooms before that.
+  const LOOK_EVERY = 2000, LOOK_FOR = 120000;
+  let looking = null, checking = false;
+
+  function startLooking() {
+    if (!crew || !me || !lb.key || net) return;
+    stopLooking();
+    dismissed.clear(); invites = [];
+    looking = { until: Date.now() + LOOK_FOR, timer: setInterval(checkInvites, LOOK_EVERY) };
+    renderJoin(); renderInvite();
+    checkInvites();
+  }
+
+  function stopLooking() {
+    if (!looking) return;
+    clearInterval(looking.timer);
+    looking = null;
+    renderJoin();
+  }
+
+  function renderJoin() {
+    const b = $("joinBtn");
+    b.classList.toggle("on", !!looking);
+    b.setAttribute("aria-pressed", looking ? "true" : "false");
+    b.textContent = looking ? "Looking for rooms… Stop" : "Join room";
+  }
+
   async function checkInvites() {
-    if (checking || !crew || !me || !lb.key || net || screen !== "start" || document.hidden) return;
+    if (!looking || checking || net || screen !== "start" || document.hidden) return;
+    if (Date.now() > looking.until) { stopLooking(); note("No room invites you yet. Ask the host to invite you, then press Join room."); return; }
     checking = true;
     try { invites = await BugHopParty.invites(crew, lb.key, me.accountId); } catch { }
     finally { checking = false; }
+    if (!looking) return;
+    if (invites.some(r => !dismissed.has(r.id))) stopLooking();
     renderInvite();
   }
 
@@ -1386,7 +1422,8 @@
     setScreen("lobby"); fit(); renderLobby();
   }
 
-  $("raceBtn").onclick = () => openRoom();
+  $("raceBtn").onclick = () => { stopLooking(); openRoom(); };
+  $("joinBtn").onclick = () => looking ? stopLooking() : startLooking();
   $("rAgain").onclick = () => { if (!net || net.role !== "host") return; net.setState("open"); net.broadcast({ t: "back" }); backToLobby(); };
   $("rPost").onclick = () => post();
   $("rLeave").onclick = () => leaveRoom();
@@ -1484,14 +1521,12 @@
     renderBoards();
     loadBoard();
     if (me && me.accountId && typeof RTCPeerConnection === "function") {
-      $("raceBtn").hidden = false;
-      checkInvites();
-      setInterval(checkInvites, 15000);
+      $("raceRow").hidden = false;
     }
     loadSprint().catch(() => { });
     loadTickets().catch(() => { });
     crew.on("hidden", away);
-    crew.on("shown", () => { if (screen !== "play") loadBoard(); checkInvites(); });
+    crew.on("shown", () => { if (screen !== "play") loadBoard(); });
   })();
 })();
 </script>

@@ -59,7 +59,7 @@ test("the invite comment @mentions everyone invited", () => {
   const c = R.inviteComment("Mohamad", [{ accountId: "a1", name: "Rana" }, { accountId: "a2", name: "Ali" }, { accountId: "a3", name: "Sara" }]);
   const parts = c.body.content[0].content;
   assert.deepEqual(parts.filter(p => p.type === "mention").map(p => p.attrs), [{ id: "a1", text: "@Rana" }, { id: "a2", text: "@Ali" }, { id: "a3", text: "@Sara" }]);
-  assert.equal(parts.filter(p => p.type === "text").map(p => p.text).join("|"), "\u{1F41B} Mohamad invited |, | and | to a Bug Hop race. Open Bug Hop in Crew to join.");
+  assert.equal(parts.filter(p => p.type === "text").map(p => p.text).join("|"), "\u{1F41B} Mohamad invited |, | and | to a Bug Hop race. Open Bug Hop in Crew and press Join room.");
 });
 
 test("a lane goes over the network and comes back drawable", () => {

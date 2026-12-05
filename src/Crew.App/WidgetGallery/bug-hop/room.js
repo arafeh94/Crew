@@ -95,7 +95,7 @@
       if (i) content.push({ type: "text", text: i === people.length - 1 ? " and " : ", " });
       content.push({ type: "mention", attrs: { id: p.accountId, text: "@" + str(p.name, 80) } });
     });
-    content.push({ type: "text", text: " to a Bug Hop race. Open Bug Hop in Crew to join." });
+    content.push({ type: "text", text: " to a Bug Hop race. Open Bug Hop in Crew and press Join room." });
     return { body: { type: "doc", version: 1, content: [{ type: "paragraph", content }] } };
   }
 
