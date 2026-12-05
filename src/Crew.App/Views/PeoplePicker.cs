@@ -129,7 +129,8 @@ public sealed class PeoplePicker : IPicker
         try
         {
             var (id, note, problem, buttons, scores) = await ask(CancellationToken.None);
-            CrewToast.Button[] moreButton = [.. buttons];
+            // A toast's buttons close the list first: what they open (a tab, Settings) isn't hidden behind it.
+            CrewToast.Button[] moreButton = [.. buttons.Select(b => new CrewToast.Button(b.Label, () => { _flyout.Hide(); b.Run(); }))];
             if (id is null)
             {
                 // A problem, with what to do about it (Settings to set Jeff up, More to see what it was given).
@@ -145,7 +146,12 @@ public sealed class PeoplePicker : IPicker
                 return;
             }
             Mark(id, note, scores);
-            CrewToast.Show(_button, $"Jeff picks {name} · {note}", false, moreButton);
+            // The list shows the answer; More sits on the Auto row instead of a toast over the list.
+            if (_rows.Values.FirstOrDefault(i => i.Tag as string == AutoTag) is { } autoItem && buttons.FirstOrDefault(b => b.Label == "More") is { } more)
+            {
+                Remember(autoItem);
+                autoItem.Content = AutoUi.Row(_autoText = new TextBlock { Text = "Auto" }, () => { _flyout.Hide(); more.Run(); });
+            }
         }
         finally
         {
@@ -189,7 +195,7 @@ public sealed class PeoplePicker : IPicker
 
     private void Unmark()
     {
-        foreach (var (row, was) in _markedWas) row.Content = was;
+        foreach (var (row, was) in _markedWas) row.Content = row.Tag as string == AutoTag ? AutoRow() : was; // Auto anew: its text says "Picking…" next time
         _markedWas.Clear();
     }
 
@@ -308,5 +314,5 @@ public sealed class PeoplePicker : IPicker
     }
 
     /// <summary>The Auto row: a lightning in the accent, then "Auto" ("Picking…" while it asks).</summary>
-    private StackPanel AutoRow() => AutoUi.Row(_autoText = new TextBlock { Text = _asking ? "Picking…" : "Auto" });
+    private FrameworkElement AutoRow() => AutoUi.Row(_autoText = new TextBlock { Text = _asking ? "Picking…" : "Auto" });
 }

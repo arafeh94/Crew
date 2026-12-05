@@ -155,7 +155,7 @@ public sealed class SearchPicker : IPicker
 
     private TextBlock? _autoText;
     private bool _asking;
-    private (string Tag, string? Note, IReadOnlyDictionary<string, double>? Scores)? _mark;
+    private (string Tag, string? Note, IReadOnlyDictionary<string, double>? Scores, Action? More)? _mark;
 
     /// <summary>A row's click or Enter: Auto asks; anything else is picked.</summary>
     private void Choose(string tag)
@@ -173,7 +173,8 @@ public sealed class SearchPicker : IPicker
         try
         {
             var (tag, note, problem, buttons, scores) = await ask(CancellationToken.None);
-            CrewToast.Button[] more = [.. buttons];
+            // A toast's buttons close the list first: what they open (a tab, Settings) isn't hidden behind it.
+            CrewToast.Button[] more = [.. buttons.Select(b => new CrewToast.Button(b.Label, () => { _flyout.Hide(); b.Run(); }))];
             if (tag is null)
             {
                 if (buttons.Any(b => b.Label == "Settings")) _flyout.Hide();
@@ -187,10 +188,11 @@ public sealed class SearchPicker : IPicker
                 CrewToast.Show(_button, $"Jeff picks {name} · {note}", false, [new("Pick", () => Pick(tag)), .. more]);
                 return;
             }
-            _mark = (tag, note, scores);
+            // The list shows the answer; More sits on the Auto row instead of a toast over the list.
+            var moreRun = buttons.FirstOrDefault(b => b.Label == "More")?.Run;
+            _mark = (tag, note, scores, moreRun is null ? null : () => { _flyout.Hide(); moreRun(); });
             _search.Text = "";
             Fill("");
-            CrewToast.Show(_button, $"Jeff picks {name} · {note}", false, more);
         }
         finally
         {
@@ -222,9 +224,10 @@ public sealed class SearchPicker : IPicker
             var auto = new ListViewItem
             {
                 Tag = AutoUi.Tag,
-                Content = AutoUi.Row(_autoText = new TextBlock { Text = _asking ? "Picking…" : "Auto" }),
+                Content = AutoUi.Row(_autoText = new TextBlock { Text = _asking ? "Picking…" : "Auto" }, _mark?.More),
                 MinHeight = 0,
                 Padding = new Thickness(12, 6, 12, 6),
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
             };
             auto.Tapped += (_, _) => Choose(AutoUi.Tag);
             _list.Items.Add(auto);

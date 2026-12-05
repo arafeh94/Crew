@@ -22,12 +22,16 @@ internal static class AutoUi
 
     public static string Percent(double v) => v < 0.005 ? "<1%" : $"{Math.Round(v * 100):0}%";
 
-    /// <summary>The Auto row: a lightning in the accent, then <paramref name="text"/> ("Auto", "Picking…").</summary>
-    public static StackPanel Row(TextBlock text)
+    /// <summary>
+    /// The Auto row: a lightning in the accent, then <paramref name="text"/> ("Auto", "Picking…"); once Jeff has
+    /// answered, a small accent "More" at the right edge (what Jeff was given and how it scored each choice), so no
+    /// toast covers the open list.
+    /// </summary>
+    public static FrameworkElement Row(TextBlock text, Action? more = null)
     {
         var p = Crew.App.Services.Theme.Current;
         text.VerticalAlignment = VerticalAlignment.Center;
-        return new StackPanel
+        var left = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             Spacing = 8,
@@ -37,6 +41,34 @@ internal static class AutoUi
                 text,
             },
         };
+        if (more is null) return left;
+        var button = new Button
+        {
+            Content = "More",
+            FontSize = 12,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Padding = new Thickness(8, 1, 8, 2),
+            MinHeight = 0,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        WindowHelpers.Paint(button, WindowHelpers.Hex(p.Page, 0), WindowHelpers.Hex(p.Accent, 0x26), WindowHelpers.Hex(p.Accent, 0x40),
+            WindowHelpers.Hex(p.AccentText), WindowHelpers.Hex(p.AccentText), WindowHelpers.Hex(p.Page, 0), WindowHelpers.Hex(p.Page, 0));
+        button.CornerRadius = new CornerRadius(4);
+        button.Tapped += (_, e) => e.Handled = true; // not the row's own tap (that would ask again)
+        button.Click += (_, _) => more();
+        return Line(left, button);
+    }
+
+    /// <summary>A row: <paramref name="left"/> taking the room, <paramref name="right"/> at the right edge.</summary>
+    private static Grid Line(FrameworkElement left, FrameworkElement right)
+    {
+        var grid = new Grid { ColumnSpacing = 12 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.Children.Add(left);
+        Grid.SetColumn(right, 1);
+        grid.Children.Add(right);
+        return grid;
     }
 
     /// <summary>A scored row's right edge: its score, muted, right-aligned in one column.</summary>

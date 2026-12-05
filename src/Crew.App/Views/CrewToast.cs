@@ -62,8 +62,10 @@ public static class CrewToast
             var button = new Microsoft.UI.Xaml.Controls.Button
             {
                 Content = b.Label,
-                Padding = new Thickness(12, 4, 12, 5),
+                Padding = new Thickness(10, 0, 10, 1),
+                Height = 28, // as tall as the close (×): a compact action, not a big block
                 MinHeight = 0,
+                FontSize = 13,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 VerticalAlignment = VerticalAlignment.Center,
             };
