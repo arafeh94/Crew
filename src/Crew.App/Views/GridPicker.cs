@@ -16,6 +16,7 @@ public sealed class GridPicker : IPicker
 
     private readonly Button _button;
     private readonly FontIcon _icon = new() { FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Grid _iconHost = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _label = new() { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     private readonly Flyout _flyout = new() { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
     private readonly GridView _grid = new() { SelectionMode = ListViewSelectionMode.Single };
@@ -25,7 +26,8 @@ public sealed class GridPicker : IPicker
     public GridPicker(int columns = 3)
     {
         _columns = columns;
-        _button = PickerButton(_icon, _label);
+        _iconHost.Children.Add(_icon);
+        _button = PickerButton(_iconHost, _label);
         _button.Flyout = _flyout;
 
         _flyout.Content = _grid;
@@ -68,6 +70,21 @@ public sealed class GridPicker : IPicker
     /// <summary>A tile's pin was clicked: the tag and whether it is now pinned.</summary>
     public event Action<string, bool>? PinChanged;
 
+    /// <summary>
+    /// The icon of choices that have no glyph (a path icon such as <see cref="WindowHelpers.BranchIcon"/>), on each
+    /// tile and on the button once one is chosen.
+    /// </summary>
+    public Func<IconElement>? Icon { get; init; }
+
+    /// <summary>A choice's icon at <paramref name="size"/>: its glyph, else <see cref="Icon"/>.</summary>
+    private IconElement IconOf(string glyph, double size)
+    {
+        if (glyph.Length > 0 || Icon is null) return new FontIcon { Glyph = glyph, FontSize = size };
+        var icon = Icon();
+        if (icon is PathIcon) { icon.Width = size; icon.Height = size; }
+        return icon;
+    }
+
     /// <summary>The chosen tag.</summary>
     public string Selected { get; private set; } = "";
 
@@ -87,8 +104,16 @@ public sealed class GridPicker : IPicker
         Selected = c?.Tag ?? "";
         _label.Text = c?.Label ?? Placeholder ?? "";
         _label.Foreground = Brush(c is null ? "TextFillColorSecondaryBrush" : "TextFillColorPrimaryBrush");
+        _iconHost.Children.Clear();
+        _iconHost.Children.Add(c is { Glyph: "" } && Icon is not null ? IconOf("", 13) : _icon);
         _icon.Glyph = c?.Glyph ?? "";
-        _icon.Visibility = c is null ? Visibility.Collapsed : Visibility.Visible;
+        _iconHost.Visibility = c is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private static IconElement WithCentre(IconElement icon)
+    {
+        icon.HorizontalAlignment = HorizontalAlignment.Center;
+        return icon;
     }
 
     private void Pick(string tag)
@@ -123,7 +148,7 @@ public sealed class GridPicker : IPicker
                 VerticalAlignment = VerticalAlignment.Center,
                 Children =
                 {
-                    new FontIcon { Glyph = c.Glyph, FontSize = 16, HorizontalAlignment = HorizontalAlignment.Center },
+                    WithCentre(IconOf(c.Glyph, 16)),
                     new TextBlock
                     {
                         Text = c.Label,

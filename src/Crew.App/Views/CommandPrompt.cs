@@ -22,7 +22,7 @@ public static class CommandPrompt
         {
             if (input.Kind == CommandInputs.Kind.Branch)
             {
-                var pick = new GridPicker { Placeholder = "Pick a branch" };
+                var pick = new GridPicker { Placeholder = "Pick a branch", Icon = BranchIcon };
                 pick.Set(s.BaseBranches.Select(b => (b, b, "")).ToList(), "");
                 fields.Children.Add(new StackPanel { Spacing = 6, Children = { Text(input.Label, "BodyTextBlockStyle", "TextFillColorSecondaryBrush"), pick.Root } });
                 values.Add((input, () => pick.Selected));
