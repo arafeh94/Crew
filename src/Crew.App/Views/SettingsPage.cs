@@ -188,8 +188,7 @@ public sealed partial class SettingsPage
             Row(testAi, clearAi, _aiResult), _daily, _dailyAt, _reportPrompt));
         panel.Children.Add(secWidgets = Section("Widgets",
             Labelled("Widget builder (the agent that builds widgets from the widget launcher)", _widgetBuilder.Root),
-            Text("Gallery", "BodyStrongTextBlockStyle"),
-            Text("Ready-made widgets. Install adds one as a pinned tab; then it's yours: change it by asking, or remove it with its trash button.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
+            Text("Install adds a widget as a pinned tab; then it's yours: change it by asking. ✓ Installed shows Reinstall and Remove.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             GalleryCards.Build()));
         MentionPopup.AttachPlaceholders(_reportPrompt, () => ReportPlaceholders);
         panel.Children.Add(secProjects = Section("Projects",

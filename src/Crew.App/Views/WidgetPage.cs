@@ -29,10 +29,8 @@ public sealed partial class WidgetPage
     private WidgetView _view;
     private readonly Action<WidgetPage> _pinned, _removed;
 
-    private readonly Grid _builder = new();
-    private readonly BuildingAnimation _builderAnimation = new();
-    private readonly TextBox _builderInput = Input("Describe the widget you want");
-    private readonly TextBlock _builderError = ErrorText();
+    private readonly ScrollViewer _builder = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+    private readonly WidgetComposer _composer;
 
     private readonly Grid _overlay;
     private readonly BuildingAnimation _overlayAnimation = new();
@@ -82,39 +80,13 @@ public sealed partial class WidgetPage
         Icon = info.Icon;
         _view = NewView();
 
-        var hint = new TextBlock
-        {
-            Text = "Build any app widget with your agents",
-            Foreground = Theme.B(Theme.Current.Text3),
-            HorizontalAlignment = HorizontalAlignment.Center,
-        };
-        _builderInput.Width = 520;
-        _builderInput.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) { e.Handled = true; _ = SendAsync(_builderInput); } };
-        // The builder: describe a widget in the middle, or start from a ready-made one at the bottom.
-        // Installing one from this still-empty tab closes it, since the widget opens in its own tab.
-        _builder.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        _builder.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        _builder.Children.Add(new StackPanel
-        {
-            Spacing = 14,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            Children = { _builderAnimation, Spaced(_builderInput, 28), hint, _builderError },
-        });
-        var gallery = new StackPanel
-        {
-            Spacing = 10,
-            MaxWidth = 980,
-            Margin = new Thickness(24, 0, 24, 24),
-            Children =
-            {
-                Text("Or start from a ready-made widget", "BodyStrongTextBlockStyle"),
-                GalleryCards.Build(installed: id => { if (id != Id && _mode == Mode.Builder && !Saved) _ = CancelAsync(); }),
-            },
-        };
-        var galleryScroll = new ScrollViewer { Content = gallery, MaxHeight = 360, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-        Grid.SetRow(galleryScroll, 1);
-        _builder.Children.Add(galleryScroll);
+        // The builder: "What should your next widget do?" and its prompt, then the ready-made widgets. Installing one
+        // from this still-empty tab closes it, since the widget opens in its own tab.
+        _composer = new WidgetComposer(GalleryCards.Build(
+            installed: id => { if (id != Id && _mode == Mode.Builder && !Saved) _ = CancelAsync(); },
+            heading: "Or pick a ready-made one"));
+        _composer.Submit += () => _ = BuildAsync();
+        _builder.Content = _composer.Root;
 
         _overlay = new Grid { Background = Theme.B(Theme.Current.Page, 0xEE), Children = { _overlayAnimation, _timeline } };
 
@@ -352,7 +324,6 @@ public sealed partial class WidgetPage
         _mode = mode;
         var info = _host.Store.Get(Id);
         _builder.Visibility = mode == Mode.Builder ? Visibility.Visible : Visibility.Collapsed;
-        if (mode == Mode.Builder) _builderAnimation.Start(); else _builderAnimation.Stop();
         var busy = mode is Mode.Working or Mode.Loading;
         _overlay.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         // Loading a page shows the logo; an agent at work shows what it is doing.
@@ -366,15 +337,24 @@ public sealed partial class WidgetPage
         if (mode == Mode.Paused) _pausedText.Text = $"{info.Name} isn't running, so it uses no CPU or memory. What it saved is kept.";
         _undo.Visibility = info.Round > Math.Max(1, info.SavedVersion ?? 1) ? Visibility.Visible : Visibility.Collapsed;
         if (mode == Mode.Editing) _editInput.Focus(FocusState.Programmatic);
-        if (mode == Mode.Builder) _builderInput.Focus(FocusState.Programmatic);
+        if (mode == Mode.Builder) _composer.Focus();
     }
 
-    private async Task SendAsync(TextBox input)
+    /// <summary>The builder's Build it: the box's request with its chips' context (a folder is given to the widget now).</summary>
+    private Task BuildAsync()
     {
-        var request = input.Text.Trim();
+        if (_mode == Mode.Working || _composer.Input.Text.Trim().Length == 0) return Task.CompletedTask;
+        var request = _composer.Request(path => { var f = _host.Store.AddFolder(Id, path); _view.MapFolders(); return f; });
+        return SendAsync(request, _composer.Clear);
+    }
+
+    private Task SendAsync(TextBox input) => SendAsync(input.Text.Trim(), () => input.Text = "");
+
+    private async Task SendAsync(string request, Action sent)
+    {
         if (request.Length == 0 || _mode == Mode.Working) return;
         _before = _mode;
-        _builderError.Visibility = _editError.Visibility = Visibility.Collapsed;
+        _composer.Error.Visibility = _editError.Visibility = Visibility.Collapsed;
         Show(Mode.Working);
         _timeline.Start(request);
         var timeline = _timeline;
@@ -400,12 +380,12 @@ public sealed partial class WidgetPage
         {
             Notify($"{Name}: the agent stopped", result.Error ?? "It couldn't build the widget.");
             Show(_before);
-            var error = _before == Mode.Builder ? _builderError : _editError;
+            var error = _before == Mode.Builder ? _composer.Error : _editError;
             error.Text = result.Error ?? "the agent couldn't build it";
             error.Visibility = Visibility.Visible;
             return;
         }
-        input.Text = "";
+        sent();
         UpdateHeader();
         Notify($"{Name} is ready", _before == Mode.Builder ? "The agent finished building your widget." : "The agent finished your change.");
         _view.ExpectReady();
@@ -449,11 +429,13 @@ public sealed partial class WidgetPage
         _pinned(this);
     }
 
-    private async Task UninstallAsync()
+    /// <summary>Asks first, then deletes the widget and what it saved, and closes its tab. True when it went.</summary>
+    public async Task<bool> UninstallAsync(XamlRoot? ask = null)
     {
-        if (!await ConfirmAsync(_root.XamlRoot, $"Uninstall {Name}?", "The widget and everything it saved are deleted.", "Uninstall", "Keep")) return;
+        if (!await ConfirmAsync(ask ?? _root.XamlRoot, $"Uninstall {Name}?", "The widget and everything it saved are deleted.", "Uninstall", "Keep")) return false;
         await CloseAsync(discard: true);
         _removed(this);
+        return true;
     }
 
     /// <summary>Its files were replaced from the gallery: show the new name and load the new page.</summary>

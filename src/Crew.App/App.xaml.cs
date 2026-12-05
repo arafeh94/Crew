@@ -216,6 +216,9 @@ public partial class App : Application
     }
 
     /// <summary>A widget just installed from the gallery: its pinned tab, selected.</summary>
+    /// <summary>The gallery list's Remove: uninstalls the widget (asks first). True when it went.</summary>
+    public static Task<bool> UninstallWidgetAsync(string widgetId) => _main is null ? Task.FromResult(false) : _main.UninstallWidgetAsync(widgetId);
+
     public static void ShowInstalledWidget(string widgetId, bool select = true)
     {
         ShowMain();

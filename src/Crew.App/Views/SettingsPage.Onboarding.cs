@@ -364,7 +364,6 @@ public sealed partial class SettingsPage
             "Widgets are small apps in their own pinned tabs, next to Home. Install a ready-made one now, and pick the agent that builds new ones when you ask from the + tab. You can do both later in Settings.",
             () => Fields(
                 Labelled("Widget builder (the agent that builds widgets from the + tab)", Free((FrameworkElement)_widgetBuilder.Root)),
-                new TextBlock { Text = "Ready-made widgets", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold },
                 GalleryCards.Build(onboarding: true)),
             () => Task.FromResult<string?>(null),
             Optional: true);
