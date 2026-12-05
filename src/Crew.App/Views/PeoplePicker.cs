@@ -83,9 +83,11 @@ public sealed class PeoplePicker : IPicker
 
     /// <summary>
     /// What <see cref="Auto"/> answers: the person (account id) with a short note ("Good fit"), or a problem to show
-    /// instead; <paramref name="Buttons"/> go on its toast (More: what Jeff was given; Settings: set Jeff up).
+    /// instead; <paramref name="Buttons"/> go on its toast (More: what Jeff was given; Settings: set Jeff up), and
+    /// <paramref name="Scores"/> (account id → 0 to 1) shows on every scored person's row.
     /// </summary>
-    public sealed record AutoAnswer(string? AccountId, string? Note, string? Problem, IReadOnlyList<CrewToast.Button> Buttons);
+    public sealed record AutoAnswer(string? AccountId, string? Note, string? Problem, IReadOnlyList<CrewToast.Button> Buttons,
+        IReadOnlyDictionary<string, double>? Scores = null);
 
     /// <summary>
     /// Assignee pickers only: the first row becomes "Auto" (lightning). A click asks this who fits best; their row is
@@ -123,8 +125,7 @@ public sealed class PeoplePicker : IPicker
     }
 
     private TextBlock? _autoText;
-    private ListViewItem? _marked;
-    private UIElement? _markedWas;
+    private readonly Dictionary<ListViewItem, UIElement> _markedWas = []; // rows showing Jeff's answer → their own content
     private bool _asking;
 
     /// <summary>Asks <see cref="Auto"/>, then marks and selects the person it names (or shows why there's none).</summary>
@@ -135,7 +136,7 @@ public sealed class PeoplePicker : IPicker
         if (_autoText is { } t) t.Text = "Picking…";
         try
         {
-            var (id, note, problem, buttons) = await ask(CancellationToken.None);
+            var (id, note, problem, buttons, scores) = await ask(CancellationToken.None);
             CrewToast.Button[] moreButton = [.. buttons];
             if (id is null)
             {
@@ -151,7 +152,7 @@ public sealed class PeoplePicker : IPicker
                 CrewToast.Show(_button, $"Jeff picks {name} · {note}", false, [new("Pick", () => Pick(id)), .. moreButton]);
                 return;
             }
-            Mark(id, note);
+            Mark(id, note, scores);
             CrewToast.Show(_button, $"Jeff picks {name} · {note}", false, moreButton);
         }
         finally
@@ -161,28 +162,52 @@ public sealed class PeoplePicker : IPicker
         }
     }
 
-    /// <summary>Shows the pick on its row (lightning and note), selects it and scrolls to it: Enter or a click confirms.</summary>
-    private void Mark(string id, string? note)
+    /// <summary>
+    /// Shows Jeff's answer on the rows: the pick with the lightning, its note and score ("⚡ Good fit · 61%"), every
+    /// other scored person with theirs ("12%"). The pick is selected and scrolled to: Enter or a click confirms.
+    /// </summary>
+    private void Mark(string id, string? note, IReadOnlyDictionary<string, double>? scores)
     {
         Unmark();
-        var item = _rows.Values.Where(i => i.Tag as string == id && i.Visibility == Visibility.Visible)
+        ListViewItem? Row(string tag) => _rows.Values.Where(i => i.Tag as string == tag && i.Visibility == Visibility.Visible)
             .OrderBy(i => i.Content is TextBlock ? 0 : 1).FirstOrDefault();
-        if (item is null) { _search.Text = ""; Fill(""); item = _rows.Values.FirstOrDefault(i => i.Tag as string == id); }
+        var item = Row(id);
+        if (item is null) { _search.Text = ""; Fill(""); item = Row(id); }
         if (item is null) return;
         var p = Crew.App.Services.Theme.Current;
-        _marked = item;
-        _markedWas = item.Content as UIElement;
-        var name = item.Content as TextBlock;
-        // The name, then the lightning and Jeff's note ("Good fit"), as the Auto row reads.
+        static string Percent(double v) => $"{Math.Round(v * 100):0}%";
+
+        // Everyone Jeff scored: their score after the name, muted.
+        foreach (var (who, score) in scores ?? new Dictionary<string, double>())
+        {
+            if (who == id || Row(who) is not { Content: TextBlock name } row) continue;
+            Remember(row);
+            row.Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                Children =
+                {
+                    new TextBlock { Text = name.Text, VerticalAlignment = VerticalAlignment.Center },
+                    new TextBlock { Text = Percent(score), FontSize = 12, Foreground = Crew.App.Services.Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center },
+                },
+            };
+        }
+
+        // The pick: the lightning, Jeff's note ("Good fit") and its score, as the Auto row reads.
+        var picked = item.Content as TextBlock;
+        Remember(item);
+        var label = note ?? "";
+        if (scores?.TryGetValue(id, out var own) == true) label += (label.Length > 0 ? " · " : "") + Percent(own);
         item.Content = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             Spacing = 8,
             Children =
             {
-                new TextBlock { Text = name?.Text ?? "", VerticalAlignment = VerticalAlignment.Center },
+                new TextBlock { Text = picked?.Text ?? "", VerticalAlignment = VerticalAlignment.Center },
                 new FontIcon { Glyph = "\uE945", FontSize = 12, Foreground = Crew.App.Services.Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center },
-                new TextBlock { Text = note ?? "", FontSize = 12, Foreground = Crew.App.Services.Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center },
+                new TextBlock { Text = label, FontSize = 12, Foreground = Crew.App.Services.Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center },
             },
         };
         _list.SelectedItem = item;
@@ -190,11 +215,16 @@ public sealed class PeoplePicker : IPicker
         item.Focus(FocusState.Keyboard);
     }
 
+    /// <summary>Keeps a row's own content, to put back when the list opens again.</summary>
+    private void Remember(ListViewItem row)
+    {
+        if (!_markedWas.ContainsKey(row) && row.Content is UIElement was) _markedWas[row] = was;
+    }
+
     private void Unmark()
     {
-        if (_marked is { } m && _markedWas is { } was) m.Content = was;
-        _marked = null;
-        _markedWas = null;
+        foreach (var (row, was) in _markedWas) row.Content = was;
+        _markedWas.Clear();
     }
 
     private void Pick(string tag)

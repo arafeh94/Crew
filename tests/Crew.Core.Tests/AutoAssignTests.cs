@@ -74,7 +74,7 @@ public class AutoAssignTests
         Assert.Equal("Pay button dead on iOS", root.GetProperty("input").GetProperty("title").GetString());
         Assert.Equal("A bakery shop app.", root.GetProperty("context").GetProperty("project").GetString());
         Assert.Equal(["#P-4 [Task] Cart badge"], root.GetProperty("context").GetProperty("open_issues").EnumerateArray().Select(e => e.GetString()));
-        Assert.Equal("Aya. Latest issues: P-3 [Bug, In Progress] Fix Safari checkout", root.GetProperty("labels").GetProperty("aya").GetString());
+        Assert.Equal("Aya. Latest issues: Fix Safari checkout", root.GetProperty("labels").GetProperty("aya").GetString());
     }
 
     [Fact]

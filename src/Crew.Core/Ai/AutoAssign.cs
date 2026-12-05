@@ -7,7 +7,7 @@ namespace Crew.Core.Ai;
 
 /// <summary>
 /// Auto assign: the decision provider (Jeff) picks who should take an issue. The candidates are the active devs (the
-/// team's Dev group), the 12 most recently active, each described by the last 10 issues assigned to them; Jeff gets
+/// team's Dev group), the 12 most recently active, each described by the titles of the last 20 issues assigned to them; Jeff gets
 /// the issue (title, type, description; no comments), the project in words and its open issues, and answers with one
 /// candidate's key, how sure it is, and every candidate's probability. Its first choice is always taken, labelled with
 /// how well it fits (<see cref="Fit"/>); the lead confirms.
@@ -20,8 +20,8 @@ public static class AutoAssign
     /// <summary>The most people one question can name (the function takes up to 12 options).</summary>
     public const int MaxPeople = 12;
 
-    /// <summary>How many of a person's latest issues describe them.</summary>
-    public const int RecentPerPerson = 10;
+    /// <summary>How many of a person's latest issues describe them (by title).</summary>
+    public const int RecentPerPerson = 20;
 
     /// <summary>Someone is active when one of their issues changed within this long.</summary>
     public static readonly TimeSpan ActiveWithin = TimeSpan.FromDays(30);
@@ -107,11 +107,11 @@ public static class AutoAssign
         return keys;
     }
 
-    /// <summary>What a candidate's option says: their name and their latest issues ("KEY [Type, Status] title").</summary>
+    /// <summary>What a candidate's option says: their name and the titles of their latest issues, newest first.</summary>
     public static string Describe(Candidate c)
     {
         var sb = new StringBuilder(c.Member.DisplayName).Append(". Latest issues: ");
-        sb.AppendJoin("; ", c.Recent.Select(i => $"{i.Key} [{(i.Type is { Length: > 0 } t ? t + ", " : "")}{i.Status}] {Short(i.Summary, 90)}"));
+        sb.AppendJoin("; ", c.Recent.Select(i => Short(i.Summary.Trim(), 80)));
         return sb.ToString();
     }
 

@@ -28,8 +28,9 @@ public sealed class AutoAssigner(AppHost host)
             if (issue() is not { } i) return new(null, null, "Nothing to assign yet.", []);
             var (run, problem) = await RunAsync(i, ct);
             CrewToast.Button[] more = run is null ? [] : [new("More", () => App.OpenAutoAssign(run))];
+            var scores = run?.Ranking.ToDictionary(r => r.Candidate.Member.AccountId, r => r.Probability);
             return run?.Pick is { } pick
-                ? new(pick.Member.AccountId, pick.Fit, null, more)
+                ? new(pick.Member.AccountId, pick.Fit, null, more, scores)
                 : new(null, null, problem ?? "Jeff didn't name anyone.", more);
         };
 
