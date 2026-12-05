@@ -14,10 +14,9 @@ public static class BoardView
         s.Team.Select(m => new MemberRow(m, Rows(board.Where(i => i.Assignee?.AccountId == m.AccountId), s, now)))
             .ToList();
 
-    /// <summary>Board rows for any set of issues, newest update first.</summary>
+    /// <summary>Board rows for any set of issues, in the board's sort order (newest update first by default).</summary>
     public static IReadOnlyList<TaskRow> Rows(IEnumerable<JiraIssue> issues, CrewSettings s, DateTimeOffset now) =>
-        issues
-            .OrderByDescending(i => i.Updated)
+        BoardSort.Apply(issues, s.BoardSort)
             .Select(i => new TaskRow(
                 i.Key, i.Summary, i.Status, i.Priority,
                 now - (i.StatusCategoryChanged ?? i.Updated),

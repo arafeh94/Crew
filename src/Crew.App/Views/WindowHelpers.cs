@@ -4,6 +4,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Crew.App.Services;
 using WinRT.Interop;
 
 namespace Crew.App.Views;
@@ -875,6 +876,79 @@ internal static partial class WindowHelpers
     /// </summary>
     public static void AfterPointerEvent(Action work) =>
         Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().TryEnqueue(() => work());
+
+    /// <summary>
+    /// A row that scrolls sideways when it doesn't fit, with a very lean bar: a 3px thumb under it (WinUI's own bar
+    /// is hidden: its size is fixed in its template), shown only while the row overflows, and draggable. The mouse
+    /// wheel scrolls the row while the pointer is on it and it overflows; otherwise the page scrolls as usual.
+    /// </summary>
+    public static FrameworkElement LeanScroll(FrameworkElement content)
+    {
+        var scroll = new ScrollViewer
+        {
+            Content = content,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            HorizontalScrollMode = ScrollMode.Enabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollMode = ScrollMode.Disabled,
+            ZoomMode = ZoomMode.Disabled,
+        };
+        var thumb = new Microsoft.UI.Xaml.Shapes.Rectangle
+        {
+            Height = 3,
+            RadiusX = 1.5,
+            RadiusY = 1.5,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Fill = Theme.B(Theme.Current.Text3),
+            Opacity = 0.55,
+        };
+        var track = new Grid { Height = 3, Margin = new Thickness(0, 4, 0, 0), Visibility = Visibility.Collapsed, Background = Theme.B(Theme.Current.Page, 0), Children = { thumb } };
+        void Place()
+        {
+            var over = scroll.ExtentWidth - scroll.ViewportWidth;
+            track.Visibility = over > 1 ? Visibility.Visible : Visibility.Collapsed;
+            if (over <= 1 || scroll.ViewportWidth <= 0) return;
+            var w = Math.Max(24, scroll.ViewportWidth * scroll.ViewportWidth / scroll.ExtentWidth);
+            thumb.Width = w;
+            thumb.Margin = new Thickness((scroll.ViewportWidth - w) * (scroll.HorizontalOffset / over), 0, 0, 0);
+        }
+        scroll.ViewChanged += (_, _) => Place();
+        scroll.SizeChanged += (_, _) => Place();
+        content.SizeChanged += (_, _) => Place();
+        scroll.PointerWheelChanged += (_, e) =>
+        {
+            var over = scroll.ExtentWidth - scroll.ViewportWidth;
+            if (over <= 1) return; // fits: the page scrolls
+            var delta = e.GetCurrentPoint(scroll).Properties.MouseWheelDelta;
+            scroll.ChangeView(Math.Clamp(scroll.HorizontalOffset - delta, 0, over), null, null, disableAnimation: true);
+            e.Handled = true;
+        };
+        // Drag the thumb (or click the track) to move along the row.
+        double? grab = null;
+        void ScrollTo(double x)
+        {
+            var over = scroll.ExtentWidth - scroll.ViewportWidth;
+            var room = scroll.ViewportWidth - thumb.Width;
+            if (over <= 1 || room <= 0) return;
+            scroll.ChangeView(Math.Clamp((x - (grab ?? thumb.Width / 2)) / room, 0, 1) * over, null, null, disableAnimation: true);
+        }
+        track.PointerPressed += (_, e) =>
+        {
+            var x = e.GetCurrentPoint(track).Position.X;
+            var left = thumb.Margin.Left;
+            grab = x >= left && x <= left + thumb.Width ? x - left : thumb.Width / 2;
+            track.CapturePointer(e.Pointer);
+            ScrollTo(x);
+            e.Handled = true;
+        };
+        track.PointerMoved += (_, e) => { if (grab is not null) ScrollTo(e.GetCurrentPoint(track).Position.X); };
+        track.PointerReleased += (_, e) => { grab = null; track.ReleasePointerCapture(e.Pointer); };
+        track.PointerCaptureLost += (_, _) => grab = null;
+        // A taller hit area than the 3px it draws, so the thumb is easy to catch.
+        track.Padding = new Thickness(0);
+        var hit = new Grid { Padding = new Thickness(0, 0, 0, 3), Background = Theme.B(Theme.Current.Page, 0), Children = { track } };
+        return new StackPanel { Children = { scroll, hit } };
+    }
 
     /// <summary>
     /// Hover for a row or card with controls inside. Enter and exit bubble up from those controls, so a plain

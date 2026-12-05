@@ -31,6 +31,8 @@ public sealed partial class MainWindow : Window
     private readonly PeoplePicker _view = new();
     private readonly GridPicker _statusFilter = new();
     private readonly GridPicker _typeFilter = new();
+    /// <summary>The board's sort order, last after the filters.</summary>
+    private readonly GridPicker _sortPicker = new();
     private IReadOnlyList<Crew.Core.Jira.JiraIssue>? _found; // board search result (BoardFilter.NeedsSearch); null while loading
     private string? _foundJql; // the search _found answers
     private string? _foundError;
@@ -789,6 +791,14 @@ public sealed partial class MainWindow : Window
     /// A widget's bug report (crew.reportBug): Home with its New issue panel filled in and scrolled into view. Ends
     /// with the created issue, or null if the user drops it.
     /// </summary>
+    public void ShowActions()
+    {
+        _tabs.SelectedItem = _home;
+        CloseTaskPanel();
+        // After the Home tab is back in the tree (TabView drops an unselected tab's content).
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => _actions.Root.StartBringIntoView());
+    }
+
     public Task<Crew.Core.Jira.CreatedIssue?> ReportBug(Crew.Core.Issues.IssueDraft draft, IReadOnlyList<Crew.Core.Jira.UploadFile> files, string from)
     {
         _tabs.SelectedItem = _home;
@@ -1116,6 +1126,15 @@ public sealed partial class MainWindow : Window
     /// <summary>Resets the board filters to All types, In Progress, Everyone; shown only when they differ.</summary>
     private readonly Button _defaults = PickerIconButton(ResetIcon(), "Reset filters to default");
 
+    private static string SortGlyph(string sort) => sort switch
+    {
+        BoardSort.Priority => "\uE7C1",  // flag
+        BoardSort.Status => "\uE8FD",    // list
+        BoardSort.InStatus => "\uE916",  // stopwatch
+        BoardSort.Newest => "\uE787",    // calendar
+        _ => "\uE81C",                   // history: last update
+    };
+
     private void ShowDefaults()
     {
         var s = _host.Settings;
@@ -1269,6 +1288,12 @@ public sealed partial class MainWindow : Window
         {
             if (v != BoardFilter.Status(_host.Settings)) SaveBoardFilters(x => x.BoardStatus = v);
         };
+        _sortPicker.Set(BoardSort.All.Select(a => (a.Tag, a.Label, SortGlyph(a.Tag))).ToList(), BoardSort.Of(_host.Settings.BoardSort));
+        _sortPicker.Changed += v =>
+        {
+            var sort = v == BoardSort.Updated ? null : v; // the default is kept as none
+            if (sort != _host.Settings.BoardSort) SaveBoardFilters(x => x.BoardSort = sort);
+        };
         _typeFilter.Changed += v =>
         {
             var type = v.Length == 0 ? null : v;
@@ -1337,7 +1362,7 @@ public sealed partial class MainWindow : Window
             });
             RenderViewFilter();
         };
-        var filters = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _defaults, _typeFilter.Root, _statusFilter.Root, _view.Root } };
+        var filters = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _defaults, _typeFilter.Root, _statusFilter.Root, _view.Root, _sortPicker.Root } };
         Grid.SetColumn(filters, 1);
         boardHeader.Children.Add(filters);
         // The space under each column is inside what scrolls: as padding it stayed below the scrolling area, so cards

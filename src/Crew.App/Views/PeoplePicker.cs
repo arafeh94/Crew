@@ -55,7 +55,7 @@ public sealed class PeoplePicker : IPicker
         _search.KeyDown += (_, e) =>
         {
             // Only after typing: Enter on an empty search would pick the first entry (on an issue, "Unassigned").
-            if (e.Key == VirtualKey.Enter && _search.Text.Trim().Length > 0 && _list.Items.OfType<ListViewItem>().FirstOrDefault(i => i.Tag is string) is { } first)
+            if (e.Key == VirtualKey.Enter && _search.Text.Trim().Length > 0 && _list.Items.OfType<ListViewItem>().FirstOrDefault(i => i.Tag is string && i.Visibility == Visibility.Visible) is { } first)
             {
                 Pick((string)first.Tag);
                 e.Handled = true;
@@ -149,10 +149,31 @@ public sealed class PeoplePicker : IPicker
         return result;
     }
 
+    /// <summary>The rows, built once per set of choices and kept: opening and searching only show or hide them.</summary>
+    private readonly Dictionary<string, ListViewItem> _rows = [];
+    private string? _builtFor;
+    private ListViewItem? _noMatch;
+
+    private static string KeyOf(Entry e) => $"{e.Kind}|{e.Tag}|{e.Text}";
+
     private void Fill(string query)
     {
+        var signature = string.Join("\n", _fixed.Select(f => f.Tag + "=" + f.Label)) + "\n#" + string.Join("\n", _team.Select(m => m.AccountId + "=" + m.DisplayName + "=" + m.Group));
+        if (_builtFor != signature) Build(signature);
+        var shown = Entries(query).Select(KeyOf).ToHashSet();
+        foreach (var (key, item) in _rows) item.Visibility = shown.Contains(key) ? Visibility.Visible : Visibility.Collapsed;
+        _noMatch!.Visibility = shown.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        _list.SelectedItem = _rows.Values.FirstOrDefault(i => i.Tag is string t && t == Selected && i.Visibility == Visibility.Visible);
+    }
+
+    /// <summary>Builds every row (all entries, no search) once; <see cref="Fill"/> shows the ones that match.</summary>
+    private void Build(string signature)
+    {
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        _builtFor = signature;
+        _rows.Clear();
         _list.Items.Clear();
-        var entries = Entries(query);
+        var entries = Entries("");
         var indent = TeamGroups.Names(_team).Count > 0;
         foreach (var e in entries)
         {
@@ -175,10 +196,11 @@ public sealed class PeoplePicker : IPicker
             };
             if (e.Tag is null) item.IsEnabled = false;
             else item.Tapped += (_, _) => Pick(e.Tag);
+            _rows[KeyOf(e)] = item;
             _list.Items.Add(item);
-            if (e.Tag == Selected) _list.SelectedItem = item;
         }
-        if (entries.Count == 0)
-            _list.Items.Add(new ListViewItem { IsEnabled = false, Content = Text("No one matches.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush") });
+        _noMatch = new ListViewItem { IsEnabled = false, Content = Text("No one matches.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush") };
+        _list.Items.Add(_noMatch);
+        Crew.App.Services.Log.Write($"timing: people picker built {entries.Count} rows in {started.ElapsedMilliseconds} ms");
     }
 }

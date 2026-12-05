@@ -397,8 +397,9 @@ public sealed class InboxPage
         // Settings section ("settings:General": a Crew update, by its Update button).
         var pr = Crew.Core.Git.ReviewNotice.ParsePr(t.IssueKey);
         var section = Crew.Core.Changes.InboxTarget.SettingsSection(t.IssueKey);
-        var issueKey = pr is null && section is null ? t.IssueKey : null;
-        if ((pr is { } shown ? Crew.Core.Git.ReviewNotice.Label(shown) : section is not null ? "Settings" : issueKey) is { } key)
+        var brief = t.IssueKey == Crew.Core.Changes.InboxTarget.Actions; // the daily brief: Home's Actions panel
+        var issueKey = pr is null && section is null && !brief ? t.IssueKey : null;
+        if ((pr is { } shown ? Crew.Core.Git.ReviewNotice.Label(shown) : section is not null ? "Settings" : brief ? "Actions" : issueKey) is { } key)
         {
             var k = Text(key, "CaptionTextBlockStyle");
             k.Foreground = Brush("AccentTextFillColorPrimaryBrush");
@@ -464,6 +465,7 @@ public sealed class InboxPage
             MarkRead();
             if (pr is { } openPr) App.OpenPrInPanel(openPr.Repo, openPr.Number);
             else if (section is { } go) App.ShowSettings(go);
+            else if (brief) App.ShowActions();
             else if (issueKey is { } open) App.OpenIssue(open);
         }, read, widgets);
         // Right-click: a rule for notifications like this one: a new rule in Settings → Notifications with its words

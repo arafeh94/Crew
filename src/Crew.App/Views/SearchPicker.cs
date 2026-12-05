@@ -26,6 +26,9 @@ public sealed class SearchPicker : IPicker
     private readonly ListView _list = new() { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 420 };
     private IReadOnlyList<Choice> _choices = [];
 
+    /// <summary>The popup's widest: long labels are cut with "…" beyond it.</summary>
+    private const double MaxPopupWidth = 560;
+
     public SearchPicker(string glyph, string searchHint)
     {
         _icon.Glyph = glyph;
@@ -33,17 +36,25 @@ public sealed class SearchPicker : IPicker
         _button = PickerButton(_icon, _label);
         _button.Flyout = _flyout;
 
-        _flyout.Content = new StackPanel { Spacing = 6, Children = { _search, _list } };
+        // A hard width: long labels are cut with "…" instead of widening the popup past the window (the presenter's
+        // own scroll area would otherwise let the list grow sideways).
+        _flyout.Content = new StackPanel { Spacing = 6, MaxWidth = MaxPopupWidth, Children = { _search, _list } };
         _flyout.FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
         {
             BasedOn = WindowHelpers.FlyoutBase(),
-            Setters = { new Setter(FrameworkElement.MaxWidthProperty, 640), new Setter(Control.PaddingProperty, new Thickness(6)) },
+            Setters =
+            {
+                new Setter(FrameworkElement.MaxWidthProperty, MaxPopupWidth + 12),
+                new Setter(Control.PaddingProperty, new Thickness(6)),
+                new Setter(ScrollViewer.HorizontalScrollModeProperty, ScrollMode.Disabled),
+                new Setter(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled),
+            },
         };
         _flyout.Opening += (_, _) =>
         {
             _search.Text = "";
             Fill("");
-            ((StackPanel)_flyout.Content).MinWidth = Math.Max(_button.ActualWidth, 360);
+            ((StackPanel)_flyout.Content).MinWidth = Math.Min(Math.Max(_button.ActualWidth, 360), MaxPopupWidth);
         };
         _flyout.Opened += (_, _) => _search.Focus(FocusState.Programmatic);
         _search.TextChanged += (_, _) => Fill(_search.Text);

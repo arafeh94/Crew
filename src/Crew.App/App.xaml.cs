@@ -208,6 +208,13 @@ public partial class App : Application
         _main!.OpenInboxTab();
     }
 
+    /// <summary>Shows Home at its Actions panel (the daily brief's cards).</summary>
+    public static void ShowActions()
+    {
+        ShowMain();
+        _main!.ShowActions();
+    }
+
     /// <summary>Shows the main window with the issue open in a tab.</summary>
     public static void OpenIssue(string issueKey)
     {

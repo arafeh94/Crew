@@ -18,6 +18,7 @@ public static class Toasts
     private const string GeneralAction = "general"; // Settings, at General (where Update is)
     private const string UpdateAction = "update";
     private const string PrArg = "pr"; // a pull request to open in the Pull Requests page's side panel ("pr:repo#number")
+    private const string ActionsAction = "actions"; // Home's Actions panel (the daily brief's cards)
     private const string InboxAction = "inbox"; // the Inbox (the "while you were away" notification)
     private const string GhAction = "install-gh"; // GitHub's CLI is missing: install it in a Terminal tab
     private const string AwayTag = "away"; // the one "while you were away" notification: each update replaces it
@@ -104,13 +105,14 @@ public static class Toasts
                 .AddText(x.Body), x.Title, quiet: x.Quiet);
     }
 
-    public static void ShowText(string title, string body, bool opensSettings = false)
+    /// <param name="target">What its Inbox row opens (<see cref="Crew.Core.Changes.InboxTarget"/>); only Home's Actions so far.</param>
+    public static void ShowText(string title, string body, bool opensSettings = false, string? target = null)
     {
         var rules = Ruled(title, body);
-        var id = Keep(title, body, null, rules);
+        var id = Keep(title, body, target, rules);
         if (rules.Silent) return;
         Send(new AppNotificationBuilder()
-            .AddArgument(ActionArg, opensSettings ? SettingsAction : MainAction)
+            .AddArgument(ActionArg, opensSettings ? SettingsAction : target == Crew.Core.Changes.InboxTarget.Actions ? ActionsAction : MainAction)
             .Reads([id])
             .AddText(title)
             .AddText(body), title, quiet: rules.Quiet);
@@ -224,6 +226,8 @@ public static class Toasts
             App.RunOnUi(() => App.ShowSettings("General"));
         else if (a == InboxAction)
             App.RunOnUi(App.ShowInbox);
+        else if (a == ActionsAction)
+            App.RunOnUi(App.ShowActions);
         else if (a == GhAction)
             App.RunOnUi(() =>
             {

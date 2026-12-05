@@ -71,6 +71,8 @@ public sealed class PollLoop
         _host.State.SetLastDailyBrief(today); // once per day even if the AI is down
         var outcome = await _host.GenerateBriefAsync(_cts.Token);
         if (outcome.Brief is { Cards.Count: > 0 } b)
-            Toasts.ShowText(b.Cards.Count == 1 ? "1 thing needs you" : $"{b.Cards.Count} things need you", b.Headline);
+            // The headline's marks (**bold**, !!urgent!!) are for the Actions panel; a notification shows plain text.
+            Toasts.ShowText(b.Cards.Count == 1 ? "1 thing needs you" : $"{b.Cards.Count} things need you",
+                b.Headline.Replace("**", "").Replace("!!", ""), target: Crew.Core.Changes.InboxTarget.Actions);
     }
 }

@@ -13,6 +13,9 @@ public static class InboxTarget
 
     public static string Settings(string section) => SettingsPrefix + section;
 
+    /// <summary>Home's Actions panel: where the daily brief's cards are (its "N things need you" notification).</summary>
+    public const string Actions = "home:actions";
+
     /// <summary>The Settings section a target opens ("General"); null for anything else (an issue key, a PR).</summary>
     public static string? SettingsSection(string? target) =>
         target is not null && target.StartsWith(SettingsPrefix, StringComparison.Ordinal) && target.Length > SettingsPrefix.Length

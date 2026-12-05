@@ -195,6 +195,9 @@ public class CrewSettings
     /// <summary>Board issue-type filter (type name). Null = all types.</summary>
     public string? BoardType { get; set; }
 
+    /// <summary>Board sort order (Board.BoardSort tags). Null = last update, newest first.</summary>
+    public string? BoardSort { get; set; }
+
     /// <summary>How the main page shows the team: "list" (one card per person, stacked) or "grid" (cards in columns).</summary>
     public string BoardLayout { get; set; } = "list";
 

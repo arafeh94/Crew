@@ -26,7 +26,15 @@ public sealed class IssuePage
     private readonly string _key;
     private readonly TextBlock _title = Text("", "SubtitleTextBlockStyle");
     /// <summary>Under the title: status, assignee and priority as chips (status and assignee jump to the Assign card).</summary>
-    private readonly StackPanel _chips = new() { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 6, 0, 0) };
+    private readonly StackPanel _chips = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
+
+    /// <summary>The chips under the title, scrolling sideways (with a lean bar) when the panel is too narrow for them.</summary>
+    private FrameworkElement ChipRow()
+    {
+        var row = LeanScroll(_chips);
+        row.Margin = new Thickness(0, 6, 0, 0);
+        return row;
+    }
     private readonly FontIcon _typeIcon = new() { FontSize = 14, Glyph = Glyphs.Type("task") };
     private readonly StackPanel _ai = new() { Spacing = 10 };
     private readonly StackPanel _suggested = new() { Spacing = 14 };
@@ -260,7 +268,7 @@ public sealed class IssuePage
         _title.TextWrapping = TextWrapping.Wrap;
         var plan = PlanButton();
         plan.Margin = new Thickness(0, 8, 0, 2);
-        var header = new StackPanel { Spacing = 4, Padding = new Thickness(12, 8, 24, 4), Children = { keyRow, TitleRow(), _chips, plan } };
+        var header = new StackPanel { Spacing = 4, Padding = new Thickness(12, 8, 24, 4), Children = { keyRow, TitleRow(), ChipRow(), plan } };
         var viewer = new ScrollViewer { Content = _facts };
         var scroll = SoftScroll(viewer, 12, 8, 24, 24);
         // Same segmented tabs as the board's right column: jump to a section, follow the scroll.
@@ -351,7 +359,7 @@ public sealed class IssuePage
         back.Click += (_, _) => _back();
         var keyRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { back, KeyLabel() } };
         _title.TextWrapping = TextWrapping.Wrap;
-        var titles = new StackPanel { Spacing = 4, Children = { keyRow, TitleRow(), _chips } };
+        var titles = new StackPanel { Spacing = 4, Children = { keyRow, TitleRow(), ChipRow() } };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Top, Children = { WidgetRow().Root, branch, claude, reanalyze, ShareButton(), open } };
         Grid.SetColumn(buttons, 1);
         header.Children.Add(titles);
