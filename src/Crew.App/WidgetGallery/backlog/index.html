@@ -1,0 +1,1014 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Backlog</title>
+<style>
+  /* Backlog. Colours come from Crew's theme (--crew-*), with dark fallbacks when opened outside Crew. The tickets'
+     colours are fixed (one per ticket, like issue types) so they read the same in both themes. */
+  :root {
+    --bg: var(--crew-page, #202020); --panel: var(--crew-card, #2b2b2b); --panel2: var(--crew-card2, #323232);
+    --line: var(--crew-border, #3d3d3d); --text: var(--crew-text1, #f3f3f3); --muted: var(--crew-text2, #c5c5c5);
+    --faint: var(--crew-text3, #8f8f8f); --accent: var(--crew-accent, #4cc2ff); --accent-hover: var(--crew-accent-hover, #47b1e8);
+    --on-accent: var(--crew-on-accent, #000000); --ok: var(--crew-success, #6ccb5f); --bad: var(--crew-critical, #ff99a4);
+    --warn: var(--crew-warning, #fce100);
+    --sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    --mono: "Cascadia Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: var(--sans); overflow: hidden; user-select: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  [hidden] { display: none !important; }
+  button { font: 600 13px var(--sans); }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .card { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(420px, calc(100% - 32px)); max-height: calc(100% - 32px); overflow: auto;
+    padding: 22px 24px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 12px 40px rgba(0,0,0,.35);
+    display: flex; flex-direction: column; gap: 12px; }
+  .card h1 { margin: 0; font-size: 34px; font-weight: 700; letter-spacing: -.01em; }
+  .card h2 { margin: 0; font-size: 22px; font-weight: 700; }
+  .card p { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.45; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .btn { height: 34px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); cursor: pointer; }
+  .btn:hover { border-color: var(--faint); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .btn.primary:hover { background: var(--accent-hover); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .link { all: unset; color: var(--accent); cursor: pointer; font-size: 12.5px; }
+  .link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+  .muted { color: var(--faint); font-size: 12.5px; }
+  .bad { color: var(--bad); }
+  .lb { display: flex; flex-direction: column; gap: 6px; }
+  .lb-head { display: flex; align-items: baseline; gap: 8px; }
+  .lb-head .sec { flex: 1; }
+  .lb .list li { padding: 5px 10px; gap: 8px; }
+  .lb .list .av { width: 22px; height: 22px; font-size: 10px; }
+  .lb .gap { background: none; justify-content: center; color: var(--faint); padding: 0; }
+  .bone { height: 12px; border-radius: 4px; background: var(--line); animation: bone 1.2s ease-in-out infinite; }
+  @keyframes bone { 50% { opacity: .45; } }
+  .rank { font-size: 12.5px; color: var(--ok); font-weight: 600; }
+  .btn.done { color: var(--ok); border-color: var(--ok); }
+  #joinBtn.on { border-color: var(--accent); color: var(--accent); }
+  .best { font: 600 13px var(--mono); color: var(--muted); }
+  .rules { display: grid; gap: 6px; font-size: 12.5px; color: var(--muted); line-height: 1.4; }
+  .rules b { color: var(--text); font-weight: 600; }
+  .keys { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 6px 10px; font-size: 12px; color: var(--muted); align-items: center; }
+  kbd { font: 600 11px var(--mono); padding: 2px 7px; border-radius: 5px; background: var(--panel2); border: 1px solid var(--line); color: var(--text); justify-self: start; white-space: nowrap; }
+  .score { font: 700 40px var(--mono); line-height: 1; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .stat { padding: 8px 10px; border-radius: 8px; background: var(--panel2); display: flex; flex-direction: column; gap: 2px; }
+  .stat b { font: 700 16px var(--mono); }
+  .stat span { font-size: 11.5px; color: var(--faint); }
+  .chip { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--panel2); color: var(--muted); white-space: nowrap; }
+  .chip.on { color: var(--ok); }
+  .chip.win { background: var(--accent); color: var(--on-accent); }
+  input.field { height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); font: 500 13px var(--mono); width: 150px; }
+
+  /* Lobby and results lists */
+  .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .list li { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 8px; background: var(--panel2); font-size: 13px; }
+  .list li.me { outline: 1px solid var(--accent); }
+  .list .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .list .pl { font: 700 13px var(--mono); width: 18px; color: var(--muted); }
+  .list .sc { font: 600 13px var(--mono); color: var(--muted); }
+  .av { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #fff; flex: none; }
+  .sec { font-size: 11px; font-weight: 600; letter-spacing: .08em; color: var(--faint); }
+  .team { display: flex; flex-direction: column; gap: 4px; max-height: 190px; overflow: auto; }
+  .mate { display: flex; align-items: center; gap: 10px; padding: 4px 2px; font-size: 13px; }
+  .mate .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mate .btn { height: 28px; padding: 0 12px; }
+
+  #inviteBar { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); display: flex; gap: 10px; align-items: center; padding: 8px 10px 8px 14px;
+    border-radius: 10px; background: var(--panel); border: 1px solid var(--accent); font-size: 13px; z-index: 5; max-width: calc(100% - 24px); }
+  #inviteBar .btn { height: 28px; padding: 0 12px; }
+  #count { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); font: 800 96px var(--mono); color: var(--text); text-shadow: 0 4px 24px rgba(0,0,0,.4); pointer-events: none; }
+  #notes { position: fixed; left: 0; right: 0; top: 12px; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; z-index: 4; }
+  .note { padding: 6px 14px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); font-size: 13px; font-weight: 600; box-shadow: 0 4px 16px rgba(0,0,0,.25); animation: note 2.4s ease forwards; white-space: nowrap; }
+  .note.good { border-color: var(--ok); color: var(--ok); }
+  .note.warn { border-color: var(--bad); color: var(--bad); }
+  .note.info { border-color: var(--accent); color: var(--accent); }
+  @keyframes note { 0% { opacity: 0; transform: translateY(-6px); } 10% { opacity: 1; transform: none; } 80% { opacity: 1; } 100% { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .note { animation-duration: 3s; } }
+</style>
+</head>
+<body>
+<canvas id="scene" aria-label="Sprint board"></canvas>
+
+<section id="start" class="card" aria-label="Backlog">
+  <h1>Backlog</h1>
+  <p>Tickets fall into the sprint. Fill a row to ship it, and don't let the backlog reach the top.</p>
+  <div class="best" id="bestLine"></div>
+  <div class="row"><button id="play" class="btn primary" type="button">Play</button><button id="raceBtn" class="btn" type="button" hidden>Race</button><button id="joinBtn" class="btn" type="button" aria-pressed="false" hidden>Join room</button></div>
+  <div class="rules">
+    <div><b>Bugs.</b> A full row with a bug in it won't ship until a row next to it ships.</div>
+    <div><b>Releases.</b> Ship 2 or more rows at once. In a race they send tech debt to the leader.</div>
+    <div><b>Hotfix.</b> Once a game, removes the bottom row.</div>
+  </div>
+  <div class="keys">
+    <kbd>← →</kbd><span>Move</span><kbd>↑ X</kbd><span>Turn</span>
+    <kbd>Z</kbd><span>Turn back</span><kbd>↓</kbd><span>Soft drop</span>
+    <kbd>Space</kbd><span>Drop</span><kbd>C</kbd><span>Hold</span>
+    <kbd>H</kbd><span>Hotfix</span><kbd>P</kbd><span>Pause</span>
+  </div>
+  <div class="lb" id="startBoard" hidden></div>
+  <div class="row muted" id="taskLine" hidden></div>
+</section>
+
+<div id="inviteBar" hidden><span id="inviteText"></span><button id="inviteJoin" class="btn primary" type="button">Join</button><button id="inviteNo" class="btn" type="button">Not now</button></div>
+
+<section id="pause" class="card" hidden aria-label="Paused">
+  <h2>Paused</h2>
+  <div class="row"><button id="resume" class="btn primary" type="button">Resume</button><button id="quit" class="btn" type="button">Quit</button></div>
+</section>
+
+<section id="over" class="card" hidden aria-label="Game over">
+  <h2 id="overTitle">The backlog reached the top</h2>
+  <div class="score" id="overScore">0</div>
+  <div class="best" id="overBest"></div>
+  <div class="stats">
+    <div class="stat"><b id="oLines">0</b><span>Rows shipped</span></div>
+    <div class="stat"><b id="oLevel">1</b><span>Sprint</span></div>
+    <div class="stat"><b id="oBugs">0</b><span>Bugs squashed</span></div>
+  </div>
+  <div class="rank" id="overRank" hidden></div>
+  <div class="row"><button id="again" class="btn primary" type="button">Again</button><button id="post" class="btn" type="button" hidden>Post to Jira</button><button id="menu" class="btn" type="button">Menu</button></div>
+  <div class="lb" id="overBoard" hidden></div>
+</section>
+
+<section id="lobby" class="card" hidden aria-label="Race room"></section>
+<div id="count" hidden></div>
+
+<section id="results" class="card" hidden aria-label="Race results">
+  <h2 id="rTitle">Race over</h2>
+  <ol class="list" id="rList"></ol>
+  <p id="rWait"></p>
+  <div class="row"><button id="rAgain" class="btn primary" type="button">Race again</button><button id="rPost" class="btn" type="button" hidden>Post to Jira</button><button id="rLeave" class="btn" type="button">Leave</button></div>
+</section>
+
+<div id="notes" aria-live="polite"></div>
+
+<script src="game.js"></script>
+<script src="room.js"></script>
+<script src="party.js"></script>
+<script src="scores.js"></script>
+<script>
+(() => {
+  const G = window.Backlog, R = window.BacklogRoom, SC = window.BacklogScores;
+  const crew = window.crew || null;
+  const $ = id => document.getElementById(id);
+  const DEFAULT_TASK = "INSTRUCT-1127"; // the team's game task (Bug Hop's leaderboard); races are kept on it
+  const KEY = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
+  const debug = new URLSearchParams(location.search).has("debug");
+
+  // One colour per ticket, like issue types: Epic, Story, Task, Improvement, Spike, Sub-task, Change.
+  const COLORS = { I: "#8B5CF6", O: "#22A06B", T: "#3B82F6", S: "#14B8A6", Z: "#F97316", J: "#38BDF8", L: "#EAB308", "#": "#7A808A" };
+  const BUG = "#E5484D";
+  const AVATARS = ["#8B5CF6", "#22A06B", "#3B82F6", "#F97316", "#14B8A6", "#E5484D"];
+
+  // ---------- state
+  let s = G.create({ seed: 1 });
+  let screen = "start", paused = false, best = 0, newBest = false, overAt = 0, shownAt = 0;
+  let me = null, task = DEFAULT_TASK, editingTask = false;
+  let flashes = [];   // rows that just shipped: {y (visible row), t}
+  let shake = 0;
+
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const initials = n => String(n || "?").trim().split(/\s+/).slice(0, 2).map(w => w[0]).join("").toUpperCase();
+  const hash = t => { let h = 0; for (const ch of String(t)) h = (h * 31 + ch.charCodeAt(0)) | 0; return Math.abs(h); };
+  const fmt = n => Math.round(n).toLocaleString();
+  const msg = e => (e && e.message) || String(e);
+
+  // ---------- storage: Crew's when in Crew, else the browser's
+  const store = {
+    async get(k) { try { return crew ? await crew.storage.get(k) : JSON.parse(localStorage.getItem("backlog." + k) || "null"); } catch { return null; } },
+    async set(k, v) { try { if (crew) await crew.storage.set(k, v); else localStorage.setItem("backlog." + k, JSON.stringify(v)); } catch { } },
+  };
+
+  // ---------- notes
+  function note(text, kind) {
+    const box = $("notes");
+    while (box.children.length >= 3) box.firstElementChild.remove();
+    const n = el("div", "note " + (kind || ""), text);
+    box.append(n);
+    setTimeout(() => n.remove(), 2400);
+  }
+
+  // ---------- screens
+  function setScreen(name) {
+    screen = name; shownAt = performance.now();
+    $("start").hidden = name !== "start";
+    $("pause").hidden = !(name === "play" && paused);
+    $("over").hidden = name !== "over";
+    $("lobby").hidden = name !== "lobby";
+    $("count").hidden = name !== "count";
+    $("results").hidden = name !== "results";
+    if (name !== "start") stopLooking();
+    renderInvite();
+    if (name === "start") { renderStart(); setTimeout(() => $("play").focus(), 0); }
+    if (name === "over") { renderBoards(); setTimeout(() => $("again").focus(), 0); }
+  }
+
+  function renderStart() {
+    $("bestLine").textContent = best ? `Best ${fmt(best)}` : "";
+    const canRace = !!(crew && me && me.accountId && typeof RTCPeerConnection === "function");
+    $("raceBtn").hidden = !canRace; $("joinBtn").hidden = !canRace;
+    const line = $("taskLine");
+    line.hidden = !crew;
+    if (!crew) return;
+    line.replaceChildren();
+    if (editingTask) {
+      const input = el("input", "field"); input.value = task; input.setAttribute("aria-label", "Task key");
+      const save = el("button", "btn", "Save"); save.type = "button";
+      const done = async () => {
+        const k = input.value.trim().toUpperCase();
+        if (!KEY.test(k)) { input.classList.add("bad"); input.focus(); return; }
+        task = k; editingTask = false; await store.set("task", k); lb.entries = null; lb.error = ""; stopLooking(); renderStart(); loadBoard(true);
+      };
+      save.onclick = done;
+      input.onkeydown = e => { if (e.key === "Enter") done(); if (e.key === "Escape") { editingTask = false; renderStart(); } };
+      line.append(el("span", null, "Scores and races on"), input, save);
+      setTimeout(() => input.focus(), 0);
+    } else {
+      const open = el("button", "link", task); open.type = "button"; open.onclick = () => crew.openIssue(task);
+      const change = el("button", "link", "Change"); change.type = "button"; change.onclick = () => { editingTask = true; renderStart(); };
+      line.append(el("span", null, "Scores and races on"), open, el("span", null, "·"), change);
+    }
+    renderBoard($("startBoard"), 5);
+  }
+
+  // ---------- a solo game
+  function startGame() {
+    if (net) return;
+    G.start(s, (Math.random() * 4294967295) >>> 0);
+    paused = false; newBest = false; flashes = [];
+    $("notes").replaceChildren();
+    setScreen("play");
+    layout();
+  }
+
+  function setPaused(on) {
+    if (screen !== "play" || race) return;
+    paused = on;
+    $("pause").hidden = !on;
+    if (on) setTimeout(() => $("resume").focus(), 0);
+  }
+
+  async function gameOver() {
+    if (s.score > best) { best = s.score; newBest = true; await store.set("best", best); }
+    if (race) return raceOut();
+    $("overScore").textContent = fmt(s.score);
+    $("overBest").textContent = newBest ? "New best" : `Best ${fmt(best)}`;
+    $("oLines").textContent = s.lines; $("oLevel").textContent = s.level; $("oBugs").textContent = s.squashed;
+    newGame({ score: s.score, lines: s.lines, level: s.level, bugs: s.squashed });
+    overAt = performance.now(); // a drop still held when the board filled doesn't start the next game
+    setScreen("over");
+  }
+
+  function toStart() {
+    s = G.create({ seed: 1 });
+    paused = false;
+    setScreen("start");
+    layout();
+  }
+
+  // ---------- what the game reports
+  function onEvent(e) {
+    if (e.type === "clear") {
+      for (const r of e.rows) flashes.push({ y: r - G.HIDDEN, t: 0.3 });
+      if (e.squashed) note(`${e.squashed === 1 ? "Bug" : e.squashed + " bugs"} squashed`, "good");
+      if (e.release) note(`Release · ${e.lines} rows shipped`, "good");
+      if (e.combo >= 2) note(`${e.combo + 1} in a row`, "info");
+    } else if (e.type === "level") note(`Sprint ${e.level}`, "info");
+    else if (e.type === "blocked") note("A bug is holding that row. Ship a row next to it.", "warn");
+    else if (e.type === "hotfix") { note("Hotfix deployed", "info"); flashes.push({ y: 19, t: 0.3 }); }
+    else if (e.type === "debtIn") { shake = 0.25; note(`${e.n} row${e.n === 1 ? "" : "s"} of tech debt landed`, "warn"); }
+    else if (e.type === "debt") sendDebt(e.n);
+    else if (e.type === "over") gameOver();
+  }
+
+  // ---------- input: the arrows repeat while held (a short wait, then quick steps)
+  const DAS = 0.16, ARR = 0.045;
+  const held = [];   // move keys held, the last pressed last
+  let das = 0, arr = 0, soft = false;
+  const LEFT = new Set(["ArrowLeft", "a", "A"]), RIGHT = new Set(["ArrowRight", "d", "D"]);
+  const dirOf = k => LEFT.has(k) ? -1 : RIGHT.has(k) ? 1 : 0;
+  const playing = () => screen === "play" && !paused && s.mode === "run" && !(race && race.myOut);
+
+  addEventListener("keydown", e => {
+    if (e.target instanceof HTMLInputElement) return;
+    const k = e.key;
+    if (screen === "start") {
+      if ((k === " " || k === "Enter") && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); startGame(); }
+      return;
+    }
+    if (screen === "over") {
+      if (k === " ") { e.preventDefault(); if (!e.repeat && performance.now() - overAt > 600) startGame(); }
+      else if (k === "Escape") { e.preventDefault(); toStart(); }
+      return;
+    }
+    // A drop still being pressed when a screen comes up doesn't press its focused button.
+    if ((screen === "results" || screen === "lobby") && (k === " " || k === "Enter") && performance.now() - shownAt < 800) { e.preventDefault(); return; }
+    if (screen !== "play") return;
+    if ((k === "p" || k === "P" || k === "Escape") && !race) { e.preventDefault(); setPaused(!paused); return; }
+    if (!playing()) return;
+    const d = dirOf(k);
+    if (d) {
+      e.preventDefault();
+      if (e.repeat) return;
+      held.push(k); das = 0; arr = 0;
+      G.move(s, d);
+      return;
+    }
+    if (k === "ArrowDown" || k === "s" || k === "S") { e.preventDefault(); soft = true; return; }
+    if (e.repeat) { if (k === " " || k.startsWith("Arrow")) e.preventDefault(); return; }
+    if (k === "ArrowUp" || k === "x" || k === "X" || k === "w" || k === "W") { e.preventDefault(); G.rotate(s, 1); }
+    else if (k === "z" || k === "Z" || k === "Control") { e.preventDefault(); G.rotate(s, -1); }
+    else if (k === " ") { e.preventDefault(); G.hardDrop(s); }
+    else if (k === "c" || k === "C" || k === "Shift") { e.preventDefault(); G.hold(s); }
+    else if (k === "h" || k === "H") { e.preventDefault(); if (!G.hotfix(s)) note(s.hotfix ? "No hotfix now" : "The hotfix is used up", "warn"); }
+  });
+  addEventListener("keyup", e => {
+    const i = held.findIndex(k => k.toLowerCase() === e.key.toLowerCase());
+    if (i >= 0) { held.splice(i, 1); das = 0; arr = 0; }
+    if (e.key === "ArrowDown" || e.key === "s" || e.key === "S") soft = false;
+  });
+  const letGo = () => { held.length = 0; soft = false; };
+
+  function repeatMoves(dt) {
+    if (!held.length || !playing()) return;
+    const d = dirOf(held[held.length - 1]);
+    das += dt;
+    if (das < DAS) return;
+    arr += dt;
+    while (arr >= ARR) { arr -= ARR; if (!G.move(s, d)) { arr = 0; break; } }
+  }
+
+  // ---------- drawing
+  const cv = $("scene"), ctx = cv.getContext("2d");
+  let L = null, th = {};
+  function readTheme() {
+    const cs = getComputedStyle(document.documentElement);
+    for (const v of ["bg", "panel", "panel2", "line", "text", "muted", "faint", "accent", "bad", "ok"]) th[v] = cs.getPropertyValue("--" + v).trim();
+  }
+
+  /** Where everything goes: your board in the middle (hold left, next right), the other racers' boards beside it. */
+  function layout() {
+    const dpr = window.devicePixelRatio || 1, W = innerWidth, H = innerHeight;
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const others = race && race.roster ? race.roster.length - 1 : 0;
+    const units = 21 + others * 6.4;
+    const c = Math.max(8, Math.floor(Math.min((H - 40) / 21, (W - 32) / units)));
+    const total = units * c, x0 = Math.round((W - total) / 2), y0 = Math.round((H - 20 * c) / 2);
+    L = { W, H, c, x0, y0, hold: { x: x0, y: y0 }, board: { x: x0 + 5 * c, y: y0 }, next: { x: x0 + 15.6 * c, y: y0 }, opp: { x: x0 + 21 * c, y: y0, m: c * 0.5 } };
+  }
+
+  function rr(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+  }
+
+  /** One cell as a little ticket card: its colour, a header strip and two lines of "text"; a bug on top if it has one. */
+  function cell(x, y, c, ch, alpha = 1) {
+    if (ch === ".") return;
+    const bug = G.isBug(ch), t = bug ? ch.toUpperCase() : ch;
+    const p = Math.max(1, c * 0.06), w = c - 2 * p;
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = COLORS[t];
+    rr(x + p, y + p, w, w, Math.max(1.5, c * 0.16)); ctx.fill();
+    if (t === "#") {
+      ctx.save(); ctx.clip();
+      ctx.strokeStyle = "rgba(0,0,0,.22)"; ctx.lineWidth = Math.max(1, c * 0.08);
+      for (let i = -w; i < w * 2; i += c * 0.3) { ctx.beginPath(); ctx.moveTo(x + p + i, y + p); ctx.lineTo(x + p + i - w, y + p + w); ctx.stroke(); }
+      ctx.restore();
+    } else if (c >= 14) {
+      ctx.fillStyle = "rgba(255,255,255,.22)";
+      ctx.fillRect(x + p + w * 0.14, y + p + w * 0.16, w * 0.3, Math.max(1, w * 0.1));
+      ctx.fillStyle = "rgba(255,255,255,.5)";
+      ctx.fillRect(x + p + w * 0.14, y + p + w * 0.48, w * 0.62, Math.max(1, w * 0.08));
+      ctx.fillRect(x + p + w * 0.14, y + p + w * 0.66, w * 0.42, Math.max(1, w * 0.08));
+    }
+    if (bug) bugMark(x + c / 2, y + c / 2, c);
+    ctx.globalAlpha = 1;
+  }
+
+  /** A small bug: a red body with legs and a white rim, so it reads on any ticket colour. */
+  function bugMark(cx, cy, c) {
+    const r = c * 0.2;
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = Math.max(1, c * 0.06); ctx.lineCap = "round";
+    for (const dy of [-0.5, 0.15, 0.8]) for (const sx of [-1, 1]) {
+      ctx.beginPath(); ctx.moveTo(cx + sx * r * 0.6, cy + dy * r * 0.6); ctx.lineTo(cx + sx * r * 1.55, cy + dy * r * 0.6 + (dy - 0.15) * r * 0.5); ctx.stroke();
+    }
+    ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.ellipse(cx, cy + r * 0.1, r * 0.95, r * 1.15, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = BUG; ctx.beginPath(); ctx.ellipse(cx, cy + r * 0.1, r * 0.72, r * 0.92, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fillRect(cx - c * 0.01, cy - r * 0.6, Math.max(1, c * 0.03), r * 1.5);
+  }
+
+  /** A ticket on its own (hold and next), centred in a w×h box. */
+  function piece(type, bug, x, y, c, alpha = 1) {
+    const cells = G.CELLS[type][0];
+    const xs = cells.map(a => a[0]), ys = cells.map(a => a[1]);
+    const bw = (Math.max(...xs) - Math.min(...xs) + 1) * c, bh = (Math.max(...ys) - Math.min(...ys) + 1) * c;
+    cells.forEach(([cx, cy], i) => cell(x - bw / 2 + (cx - Math.min(...xs)) * c, y - bh / 2 + (cy - Math.min(...ys)) * c, c, i === bug ? type.toLowerCase() : type, alpha));
+  }
+
+  function label(text, x, y, size, color, align = "left", weight = 600, font = "sans") {
+    ctx.fillStyle = color; ctx.textAlign = align; ctx.textBaseline = "alphabetic";
+    ctx.font = `${weight} ${size}px ${font === "mono" ? '"Cascadia Mono", Consolas, monospace' : '"Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif'}`;
+    ctx.fillText(text, x, y);
+  }
+
+  /** A label on a dark pill, readable over a full board. */
+  function tag(text, x, y, size) {
+    ctx.font = `700 ${size}px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`;
+    const w = ctx.measureText(text).width + size * 1.4, h = size * 2;
+    ctx.fillStyle = "rgba(0,0,0,.72)"; rr(x - w / 2, y - h / 2, w, h, h / 2); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(text, x, y);
+    ctx.textBaseline = "alphabetic";
+  }
+
+  function panel(x, y, w, h) { ctx.fillStyle = th.panel; rr(x, y, w, h, 10); ctx.fill(); ctx.strokeStyle = th.line; ctx.lineWidth = 1; ctx.stroke(); }
+
+  /** A board from its rows of cells (top visible row first). */
+  function boardAt(x, y, c, rowAt, opts = {}) {
+    panel(x - 4, y - 4, 10 * c + 8, 20 * c + 8);
+    ctx.strokeStyle = th.line; ctx.globalAlpha = 0.45; ctx.lineWidth = 1;
+    if (c >= 12) {
+      ctx.beginPath();
+      for (let i = 1; i < 10; i++) { ctx.moveTo(x + i * c + 0.5, y); ctx.lineTo(x + i * c + 0.5, y + 20 * c); }
+      for (let j = 1; j < 20; j++) { ctx.moveTo(x, y + j * c + 0.5); ctx.lineTo(x + 10 * c, y + j * c + 0.5); }
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    for (let r = 0; r < 20; r++) {
+      const row = rowAt(r);
+      for (let q = 0; q < 10; q++) cell(x + q * c, y + r * c, c, row[q], opts.alpha || 1);
+      // A full row a bug is holding back: outlined in red, so it's clear why it didn't ship.
+      if (opts.blocked && row.every(ch => ch !== ".") && row.some(G.isBug)) {
+        ctx.strokeStyle = BUG; ctx.lineWidth = 2; rr(x - 1, y + r * c, 10 * c + 2, c, c * 0.2); ctx.stroke();
+      }
+    }
+  }
+
+  function draw(dt) {
+    if (!L) layout();
+    const { c } = L;
+    ctx.fillStyle = th.bg || "#202020"; ctx.fillRect(0, 0, L.W, L.H);
+    const sx = shake > 0 ? (Math.random() - 0.5) * c * 0.25 : 0;
+    const bx = L.board.x + sx, by = L.board.y;
+    const out = race && race.myOut;
+
+    // your board
+    boardAt(bx, by, c, r => s.board[r + G.HIDDEN], { blocked: true, alpha: out ? 0.45 : 1 });
+    if (s.piece && s.mode === "run" && screen === "play") {
+      const gy = G.ghostY(s);
+      ctx.globalAlpha = 0.28;
+      for (const k of G.cellsOf({ ...s.piece, y: gy })) if (k.y >= G.HIDDEN) { ctx.strokeStyle = COLORS[s.piece.type]; ctx.lineWidth = 2; rr(bx + k.x * c + 2, by + (k.y - G.HIDDEN) * c + 2, c - 4, c - 4, c * 0.16); ctx.stroke(); }
+      ctx.globalAlpha = 1;
+      for (const k of G.cellsOf(s.piece)) if (k.y >= G.HIDDEN) cell(bx + k.x * c, by + (k.y - G.HIDDEN) * c, c, k.i === s.piece.bug ? s.piece.type.toLowerCase() : s.piece.type);
+    }
+    for (const f of flashes) { ctx.fillStyle = `rgba(255,255,255,${Math.max(0, f.t / 0.3) * 0.7})`; ctx.fillRect(bx, by + f.y * c, 10 * c, c); f.t -= dt; }
+    flashes = flashes.filter(f => f.t > 0);
+    // tech debt waiting: a red bar beside the board, a row's height per row
+    const debt = G.pending(s);
+    if (debt) { ctx.fillStyle = BUG; rr(bx - 10, by + (20 - Math.min(20, debt)) * c, 5, Math.min(20, debt) * c, 2.5); ctx.fill(); }
+    if (out) tag("Out · watching the race", bx + 5 * c, by + 10 * c, Math.max(13, c * 0.55));
+
+    // hold and the stats under it
+    const hx = L.hold.x, hy = L.hold.y, pw = 4.4 * c;
+    label("HOLD", hx + 2, hy - 8, Math.max(10, c * 0.42), th.faint, "left", 600);
+    panel(hx, hy, pw, 3.4 * c);
+    label("C", hx + pw - 2, hy - 8, Math.max(10, c * 0.42), th.faint, "right", 700, "mono");
+    if (s.held) piece(s.held.type, s.held.bug, hx + pw / 2, hy + 1.7 * c, c * 0.8, s.canHold ? 1 : 0.35);
+    else label("Press C to store a ticket", hx + pw / 2, hy + 1.7 * c + 4, Math.max(10, c * 0.36), th.faint, "center", 500);
+    let ty = hy + 3.4 * c + c * 1.3;
+    const stat = (name, value) => {
+      label(name, hx + 2, ty, Math.max(10, c * 0.42), th.faint, "left", 600);
+      label(value, hx + 2, ty + c * 0.95, Math.max(14, c * 0.8), th.text, "left", 700, "mono");
+      ty += c * 2.1;
+    };
+    stat("SCORE", fmt(s.score));
+    stat("SPRINT", String(s.level));
+    stat("SHIPPED", String(s.lines));
+    stat("HOTFIX", s.hotfix ? "Ready" : "Used");
+    if (best && !race) stat("BEST", fmt(Math.max(best, s.score)));
+
+    // next five
+    const nx = L.next.x;
+    label("NEXT", nx + 2, hy - 8, Math.max(10, c * 0.42), th.faint, "left", 600);
+    panel(nx, hy, pw, 14.2 * c);
+    s.queue.slice(0, 5).forEach((t, i) => piece(t.type, t.bug, nx + pw / 2, hy + 1.6 * c + i * 2.75 * c, i ? c * 0.62 : c * 0.8));
+
+    // the other racers
+    if (race && race.roster && race.roster.length > 1) {
+      const m = L.opp.m;
+      let ox = L.opp.x;
+      for (const pl of race.roster) {
+        if (pl.id === me.accountId) continue;
+        const p = race.players.get(pl.id);
+        const snap = p && p.snap;
+        const pic = snap ? snap.board : ".".repeat(200);
+        const dead = p && (p.out || p.left);
+        boardAt(ox, by + 1.2 * c, m, r => pic.slice(r * 10, r * 10 + 10).split(""), { alpha: dead ? 0.35 : 1 });
+        const name = (pl.name || "Someone").split(" ")[0];
+        label(name, ox, by + 0.7 * c, Math.max(11, c * 0.5), th.text, "left", 700);
+        label(snap ? fmt(snap.score) : "0", ox + 10 * m, by + 0.7 * c, Math.max(11, c * 0.46), th.muted, "right", 600, "mono");
+        if (snap && snap.incoming) { ctx.fillStyle = BUG; ctx.fillRect(ox - 6, by + 1.2 * c + (20 - Math.min(20, snap.incoming)) * m, 3, Math.min(20, snap.incoming) * m); }
+        if (dead) tag(p.left ? "Left" : "Out", ox + 5 * m, by + 1.2 * c + 10 * m, Math.max(12, c * 0.5));
+        ox += 6.4 * c;
+      }
+    }
+    shake = Math.max(0, shake - dt);
+  }
+
+  // ---------- the loop
+  let last = 0, readyTold = false;
+  function frame(now) {
+    const dt = last ? Math.min(0.05, (now - last) / 1000) : 0;
+    last = now;
+    if (screen === "count") tickCountdown();
+    if (screen === "play" && !paused && s.mode === "run" && !(race && race.myOut)) {
+      repeatMoves(dt);
+      G.step(s, dt, { soft });
+    }
+    for (const e of s.events.splice(0)) onEvent(e);
+    if (race && race.phase === "play" && net) {
+      if (!race.myOut && now - lastSnap >= 100) { lastSnap = now; net.broadcast(R.snap(s, G.picture(s), G.pending(s))); }
+      if (now - lastCheck > 1000) { lastCheck = now; checkQuiet(now); }
+    }
+    draw(dt);
+    if (!readyTold) { readyTold = true; if (crew) crew.ready().catch(() => { }); }
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- racing the team (room.js has what is stored and sent; party.js the connections)
+  // race: {phase: "lobby" | "count" | "play" | "results", hosting, roster (everyone, you included), players (the
+  // others, by account id: {id, name, snap, out (the order they went out in, 0 still playing), result, left, at}),
+  // startAt, seed, myOut, outs (how many went out so far), myOrder}. null when not in a room.
+  let net = null, race = null, team = [], invites = [], lobbyError = "", lastSnap = 0, lastCheck = 0;
+  const dismissed = new Set();
+
+  function newParty() {
+    return BacklogParty.create({
+      crew, issue: task, me: { id: me.accountId, name: me.name || "Someone" },
+      on: (e, d) => {
+        if (e === "change") renderLobby();
+        else if (e === "message") onRace(d);
+        else if (e === "error") { lobbyError = d; renderLobby(); if (screen !== "lobby") note(d, "warn"); }
+        else if (e === "closed") endRace(d);
+      },
+    });
+  }
+
+  async function loadTeam() {
+    try { team = ((await crew.context()).team || []).filter(m => m.accountId && m.accountId !== me.accountId); } catch { team = []; }
+  }
+
+  async function enterRoom(hosting, begin) {
+    race = { phase: "lobby", players: new Map(), myOut: false, hosting, roster: null };
+    lobbyError = ""; net = newParty();
+    const mine = net;
+    setScreen("lobby"); renderLobby();
+    try { await begin(mine); }
+    catch (e) { if (net === mine) { net = null; race = null; mine.leave(); setScreen("start"); } note(msg(e), "warn"); }
+    renderLobby();
+  }
+
+  function openRoom() {
+    if (!crew || !me || net) return;
+    loadTeam().then(renderLobby);
+    enterRoom(true, p => p.host());
+  }
+
+  function joinRoom(room) {
+    if (!crew || !me || net) return;
+    dismissed.add(room.id); invites = invites.filter(r => r.id !== room.id);
+    enterRoom(false, p => p.join(room));
+  }
+
+  async function leaveRoom() {
+    const p = net;
+    net = null; race = null;
+    if (p) await p.leave();
+    endRace(null);
+  }
+
+  /** The room is gone (closed, left, or the connection dropped): mid-game you finish on your own. */
+  function endRace(why) {
+    const running = screen === "play" && race && race.phase === "play" && !race.myOut && s.mode === "run";
+    net = null; race = null;
+    if (why) note(why, "warn");
+    layout();
+    if (running) return;
+    toStart();
+  }
+
+  function onRace(m) {
+    if (!race || !net) return;
+    const p = m.from ? race.players.get(m.from) : null;
+    if (m.t === "start" && net.role === "guest" && race.phase === "lobby") countdown(m.at - net.hostNow() + Date.now(), m.seed);
+    else if (m.t === "snap" && (race.phase === "play" || race.phase === "count")) {
+      if (!p) return; // only players in this race have a board
+      const v = R.readSnap(m.raw);
+      if (v && (!p.snap || v.tm >= p.snap.tm)) p.snap = v;
+      p.at = performance.now();
+    } else if (m.t === "debt" && m.to === me.accountId && race.phase === "play" && !race.myOut && s.mode === "run") {
+      const name = p ? p.name.split(" ")[0] : "Someone";
+      if (G.receive(s, m.n, name)) note(`${name} sent you ${m.n} row${m.n === 1 ? "" : "s"} of tech debt`, "warn");
+    } else if (m.t === "out" && race.phase === "play") {
+      if (p && !p.out) { p.out = ++race.outs; p.result = R.result(m); }
+      if (net.role === "host") checkDone();
+    } else if (m.t === "leave") {
+      if (p) { p.left = true; if (!p.out) p.out = ++race.outs; }
+      if (net.role === "host" && race.phase === "play") checkDone();
+    } else if (m.t === "results") showResults(m.ranking);
+    else if (m.t === "back" && race.phase === "results") backToLobby();
+  }
+
+  /** A release: the rows go to the other racer still playing with the most points. */
+  function sendDebt(n) {
+    if (!race || !net || race.phase !== "play") return;
+    const others = [...race.players.values()].map(p => ({ id: p.id, score: p.snap ? p.snap.score : 0, out: p.out || p.left }));
+    const to = R.target(others);
+    if (!to) return;
+    net.broadcast({ t: "debt", to, n });
+    note(`${n} row${n === 1 ? "" : "s"} of tech debt sent to ${race.players.get(to).name.split(" ")[0]}`, "info");
+  }
+
+  // ---------- the lobby
+  function renderLobby() {
+    if (!race || !net) return;
+    const box = $("lobby"), host = race.hosting, hostName = net.room ? net.room.host.name : "the host";
+    const keep = box.contains(document.activeElement) ? document.activeElement.dataset.id : null;
+    box.replaceChildren();
+    const head = el("div", "row");
+    const h = el("h2", null, host ? "Your race room" : `${hostName.split(" ")[0]}'s race room`); h.style.flex = "1";
+    const close = el("button", "link", host ? "Close room" : "Leave"); close.type = "button"; close.onclick = () => leaveRoom();
+    head.append(h, close);
+    box.append(head);
+    const players = net.players();
+    box.append(el("div", "sec", `PLAYERS · ${Math.max(players.length, 1)} OF ${R.MAX}`));
+    const ol = el("ol", "list");
+    if (!players.length) ol.append(el("li", null, host ? "Opening the room…" : "Connecting to the host…"));
+    for (const p of players) {
+      const li = el("li", p.id === me.accountId ? "me" : "");
+      const av = el("span", "av", initials(p.name)); av.style.background = AVATARS[hash(p.id) % AVATARS.length];
+      li.append(av, el("span", "nm", p.id === me.accountId ? `${p.name} (you)` : p.name));
+      li.append(el("span", "chip" + (p.state === "open" ? " on" : ""), p.host ? "Host" : p.state === "open" ? "Ready" : "Connecting…"));
+      ol.append(li);
+    }
+    box.append(ol);
+    if (host) {
+      const inRoom = new Set(players.map(p => p.id)), invited = new Set(net.room ? net.room.invited : []);
+      const mates = team.filter(m => !inRoom.has(m.accountId));
+      if (mates.length && players.length < R.MAX) {
+        box.append(el("div", "sec", "INVITE TEAMMATES"));
+        const list = el("div", "team");
+        for (const m of mates) {
+          const row = el("div", "mate"), av = el("span", "av", initials(m.name));
+          av.style.background = AVATARS[hash(m.accountId) % AVATARS.length];
+          const b = el("button", "btn", invited.has(m.accountId) ? "Invited" : "Invite");
+          b.type = "button"; b.disabled = invited.has(m.accountId) || !net.room; b.dataset.id = m.accountId;
+          b.onclick = async () => {
+            b.disabled = true; b.textContent = "Sending…";
+            try { await net.invite([{ accountId: m.accountId, name: m.name }]); lobbyError = ""; }
+            catch (e) { lobbyError = msg(e); }
+            renderLobby();
+          };
+          row.append(av, el("span", "nm", m.name), b);
+          list.append(row);
+        }
+        box.append(list);
+      } else if (!team.length) box.append(el("p", null, "Your Crew team list is empty. Add teammates in Crew's Settings to invite them."));
+      const ready = players.filter(p => p.state === "open").length;
+      const go = el("button", "btn primary", ready > 1 ? `Start · ${ready} players` : "Start");
+      go.id = "startRace"; go.type = "button"; go.disabled = ready < 2 || net.connecting() > 0;
+      go.onclick = () => hostStart();
+      box.append(go);
+      box.append(el("p", null, ready < 2 ? "Invite someone: Jira tells them, and they press Join room in Backlog." : "Everyone gets the same tickets. Last board standing wins."));
+    } else {
+      box.append(el("p", null, players.length ? `Waiting for ${hostName.split(" ")[0]} to start…` : "Asking the host to let you in…"));
+    }
+    if (lobbyError) box.append(el("p", "bad", lobbyError));
+    if (keep) box.querySelector(`[data-id="${CSS.escape(keep)}"]`)?.focus();
+  }
+
+  // ---------- an invite on the start screen
+  function renderInvite() {
+    const bar = $("inviteBar"), room = invites.find(r => !dismissed.has(r.id));
+    bar.hidden = !(room && screen === "start" && !net);
+    if (bar.hidden) return;
+    $("inviteText").replaceChildren(el("b", null, room.host.name), document.createTextNode(" invited you to a Backlog race"));
+    $("inviteJoin").onclick = () => joinRoom(room);
+    $("inviteNo").onclick = () => { dismissed.add(room.id); renderInvite(); };
+  }
+
+  // Rooms are looked up on Jira only after Join room is pressed: every 2 s, until a room that invites you turns up,
+  // you press it again, you leave the start screen or 2 minutes pass. Nothing calls Jira for rooms before that.
+  // (The same as Bug Hop.)
+  const LOOK_EVERY = 2000, LOOK_FOR = 120000;
+  let looking = null, checking = false;
+
+  function startLooking() {
+    if (!crew || !me || !task || net) return;
+    stopLooking();
+    dismissed.clear(); invites = [];
+    looking = { until: Date.now() + LOOK_FOR, timer: setInterval(checkInvites, LOOK_EVERY) };
+    renderJoin(); renderInvite();
+    checkInvites();
+  }
+
+  function stopLooking() {
+    if (!looking) return;
+    clearInterval(looking.timer);
+    looking = null;
+    renderJoin();
+  }
+
+  function renderJoin() {
+    const b = $("joinBtn");
+    b.classList.toggle("on", !!looking);
+    b.setAttribute("aria-pressed", looking ? "true" : "false");
+    b.textContent = looking ? "Looking for rooms… Stop" : "Join room";
+  }
+
+  async function checkInvites() {
+    if (!looking || checking || net || screen !== "start" || document.hidden) return;
+    if (Date.now() > looking.until) { stopLooking(); note("No room invites you yet. Ask the host to invite you, then press Join room.", "warn"); return; }
+    checking = true;
+    try { invites = await BacklogParty.invites(crew, task, me.accountId); } catch { }
+    finally { checking = false; }
+    if (!looking) return;
+    if (invites.some(r => !dismissed.has(r.id))) stopLooking();
+    renderInvite();
+  }
+
+  // ---------- start, the game, results
+  function hostStart() {
+    if (!net || net.role !== "host" || !race || race.phase !== "lobby") return;
+    net.setState("playing");
+    const at = Date.now() + 3500, seed = ((Math.random() * 4294967294) >>> 0) + 1;
+    net.broadcast({ t: "start", at, seed });
+    countdown(at, seed);
+  }
+
+  function countdown(at, seed) {
+    race.roster = net.players().filter(p => p.state === "open");
+    race.players = new Map();
+    for (const p of race.roster) if (p.id !== me.accountId) race.players.set(p.id, { id: p.id, name: p.name, snap: null, out: 0, result: null, left: false, at: 0 });
+    Object.assign(race, { phase: "count", startAt: at, seed, myOut: false, outs: 0, myOrder: 0, playAt: 0 });
+    s = G.create({ seed }); // the tickets show while counting down; they start falling at go
+    letGo(); flashes = []; paused = false;
+    $("notes").replaceChildren();
+    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+    setScreen("count");
+    layout();
+  }
+
+  function tickCountdown() {
+    const left = race.startAt - Date.now();
+    $("count").textContent = left > 2000 ? "3" : left > 1000 ? "2" : "1";
+    if (left > 0) return;
+    race.phase = "play"; race.playAt = performance.now();
+    G.start(s, race.seed);
+    lastSnap = 0;
+    setScreen("play");
+    $("count").hidden = false; $("count").textContent = "GO";
+    setTimeout(() => { if (screen === "play") $("count").hidden = true; }, 600);
+  }
+
+  function raceOut() {
+    race.myOut = true;
+    if (net.role === "host") race.myOrder = ++race.outs;
+    net.broadcast(R.snap(s, G.picture(s), 0));
+    net.broadcast({ t: "out", score: s.score, lines: s.lines, level: s.level });
+    note("Your board filled up. Watching the others.", "warn");
+    if (net.role === "host") checkDone();
+  }
+
+  /** Host: when one board is left standing (or none), the ranking goes to everyone. */
+  function checkDone() {
+    if (!race || race.phase !== "play") return;
+    const others = [...race.players.values()];
+    const standing = (race.myOut ? 0 : 1) + others.filter(p => !p.out).length;
+    if (standing > (others.length ? 1 : 0)) return;
+    const ranking = R.ranking([
+      { id: me.accountId, name: me.name || "You", score: s.score, lines: s.lines, level: s.level, out: race.myOut ? race.myOrder : 0 },
+      ...others.map(p => ({ id: p.id, name: p.name, ...(p.result || { score: p.snap ? p.snap.score : 0, lines: p.snap ? p.snap.lines : 0, level: p.snap ? p.snap.level : 1 }), out: p.out, left: p.left })),
+    ]);
+    net.broadcast({ t: "results", ranking });
+    showResults(ranking);
+  }
+
+  /** Host: a racer whose board stopped coming for 10 s (Backlog closed, or the PC asleep) is out. */
+  function checkQuiet(now) {
+    if (!race || race.phase !== "play" || !net || net.role !== "host") return;
+    let changed = false;
+    for (const p of race.players.values()) {
+      if (!p.out && now - (p.at || race.playAt) > 10000) { p.out = ++race.outs; p.left = true; changed = true; }
+    }
+    if (changed) checkDone();
+  }
+
+  function showResults(ranking) {
+    race.phase = "results"; race.ranking = ranking;
+    if (s.mode === "run") s.mode = "done";
+    if (s.score > best) { best = s.score; store.set("best", best); }
+    const mine = ranking.find(r => r.id === me.accountId);
+    $("rTitle").textContent = mine && mine.won ? "You won the race" : `${(ranking[0] && ranking[0].name || "Someone").split(" ")[0]} won the race`;
+    const ol = $("rList");
+    ol.replaceChildren();
+    ranking.forEach((r, i) => {
+      const li = el("li", r.id === me.accountId ? "me" : "");
+      li.append(el("span", "pl", String(i + 1)), el("span", "nm", r.id === me.accountId ? "You" : r.name));
+      if (r.won) li.append(el("span", "chip win", "Winner"));
+      li.append(el("span", "sc", r.left ? "left" : `${fmt(r.score)} · ${r.lines} rows`));
+      ol.append(li);
+    });
+    const host = net && net.role === "host";
+    $("rAgain").hidden = !host;
+    $("rLeave").textContent = host ? "Close room" : "Leave";
+    $("rWait").textContent = host ? "Race again takes everyone back to the room." : `Waiting for ${net && net.room ? net.room.host.name.split(" ")[0] : "the host"} to race again…`;
+    newGame({ score: s.score, lines: s.lines, level: s.level, bugs: s.squashed });
+    setScreen("results");
+    setTimeout(() => (host ? $("rAgain") : $("rLeave")).focus(), 0);
+  }
+
+  function backToLobby() {
+    if (!race) return;
+    Object.assign(race, { phase: "lobby", myOut: false, players: new Map(), roster: null, ranking: null });
+    s = G.create({ seed: 1 });
+    setScreen("lobby"); layout(); renderLobby();
+  }
+
+  // ---------- the team's leaderboard (scores.js): posted games are comments on the task
+  // lb: {entries (every posted game, null until read), loading, error, loadedAt}. lastGame: the game just over and
+  // postState (idle, posting, posted) whether it went to Jira; placed: where it put you, once posted.
+  const lb = { entries: null, loading: false, error: "", loadedAt: 0, again: false };
+  let lastGame = null, postState = "idle", placed = null;
+  const enc = encodeURIComponent;
+  const jiraError = r => { const b = r && r.body, m = b && ((b.errorMessages && b.errorMessages[0]) || (b.errors && Object.values(b.errors)[0])); return r && (r.status === 401 || r.status === 403) ? `You can't comment on ${task}.` : m || `Jira answered ${r && r.status}`; };
+
+  async function loadBoard(force) {
+    if (!crew || !task) return;
+    if (!force && lb.loadedAt && Date.now() - lb.loadedAt < 60000) return;
+    if (lb.loading) { lb.again = true; return; }
+    lb.loading = true;
+    const key = task;
+    try {
+      const all = [];
+      let at = 0;
+      for (let page = 0; page < 30; page++) {
+        const r = await crew.jira("GET", `/rest/api/3/issue/${enc(key)}/comment?startAt=${at}&maxResults=100&orderBy=created`);
+        if (r.status === 404) throw new Error(`${key} isn't there, or you can't see it.`);
+        if (r.status !== 200) throw new Error(jiraError(r));
+        const list = (r.body && r.body.comments) || [];
+        all.push(...list);
+        at += list.length;
+        if (!list.length || at >= ((r.body && r.body.total) || 0)) break;
+      }
+      if (key !== task) return;
+      lb.entries = SC.entries(all); lb.error = ""; lb.loadedAt = Date.now();
+      const mine = me ? Math.max(0, ...lb.entries.filter(e => e.id === me.accountId).map(e => e.score)) : 0;
+      if (mine > best) { best = mine; store.set("best", best); }
+    } catch (e) {
+      if (key === task) lb.error = msg(e);
+    } finally {
+      lb.loading = false;
+      renderBoards();
+      if (lb.again) { lb.again = false; loadBoard(true); }
+    }
+  }
+
+  /** The leaderboard in a card: the top n (yours marked), skeleton rows while it loads. */
+  function renderBoard(box, n) {
+    box.hidden = !crew;
+    if (!crew) return;
+    box.replaceChildren();
+    const head = el("div", "lb-head");
+    head.append(el("span", "sec", "LEADERBOARD"));
+    if (lb.error) { const again = el("button", "link", "Try again"); again.type = "button"; again.onclick = () => loadBoard(true); head.append(again); }
+    box.append(head);
+    if (lb.error) { box.append(el("div", "muted bad", lb.error)); return; }
+    const ol = el("ol", "list");
+    if (!lb.entries) {
+      for (let i = 0; i < Math.min(n, 3); i++) {
+        const li = el("li"); const a = el("span", "bone"); a.style.width = "22px"; const b = el("span", "bone"); b.style.flex = "1"; const c = el("span", "bone"); c.style.width = "54px";
+        li.append(a, b, c); ol.append(li);
+      }
+      box.append(ol);
+      return;
+    }
+    const list = SC.board(lb.entries);
+    if (!list.length) { box.append(el("div", "muted", "No scores yet. Post a game to be the first.")); return; }
+    for (const r of SC.view(list, me && me.accountId, n)) {
+      if (r.gap) { ol.append(el("li", "gap", "\u22EF")); continue; }
+      const li = el("li", r.me ? "me" : "");
+      const av = el("span", "av", initials(r.name)); av.style.background = AVATARS[hash(r.id) % AVATARS.length];
+      li.append(el("span", "pl", String(r.rank)), av, el("span", "nm", r.me ? "You" : r.name), el("span", "sc", fmt(r.score)));
+      ol.append(li);
+    }
+    box.append(ol);
+  }
+
+  function renderBoards() {
+    if (screen === "start") renderBoard($("startBoard"), 5);
+    if (screen === "over") { renderBoard($("overBoard"), 5); renderRank(); }
+  }
+
+  /** A game just ended: it can be posted (when it scored), and the board is read again. */
+  function newGame(g) {
+    lastGame = g; postState = "idle"; placed = null;
+    renderPost(); renderRank();
+    loadBoard(true);
+  }
+
+  function renderPost() {
+    for (const b of [$("post"), $("rPost")]) {
+      b.hidden = !crew || !lastGame || lastGame.score <= 0;
+      b.disabled = postState !== "idle";
+      b.classList.toggle("done", postState === "posted");
+      b.textContent = postState === "posted" ? "\u2713 Posted" : postState === "posting" ? "Posting\u2026" : "Post to Jira";
+    }
+  }
+
+  /** Where the game puts you: what posting would do, then where it did. */
+  function renderRank() {
+    const r = $("overRank");
+    r.hidden = true;
+    if (!lastGame || !me || !lb.entries || lastGame.score <= 0) return;
+    if (postState === "posted" && placed) {
+      r.textContent = placed.before == null ? `On the leaderboard at #${placed.after}` : placed.after < placed.before ? `Up ${placed.before - placed.after} to #${placed.after} on the leaderboard` : `#${placed.after} on the leaderboard`;
+    } else {
+      const p = SC.places(lb.entries, { id: me.accountId, name: me.name, score: lastGame.score, at: new Date().toISOString() });
+      if (p.before != null && p.after >= p.before) return; // not a new best of yours on the board
+      r.textContent = `Posting puts you #${p.after} on the leaderboard`;
+    }
+    r.hidden = false;
+  }
+
+  async function post() {
+    if (!crew || !lastGame || lastGame.score <= 0 || postState !== "idle") return;
+    postState = "posting"; renderPost();
+    try {
+      const r = await crew.jira("POST", `/rest/api/3/issue/${enc(task)}/comment`, SC.comment(lastGame));
+      if (r.status !== 201 && r.status !== 200) throw new Error(jiraError(r));
+      postState = "posted";
+      const game = { id: me ? me.accountId : "me", name: me ? me.name : "You", ...lastGame, at: new Date().toISOString() };
+      if (lb.entries) { placed = SC.places(lb.entries, game); lb.entries.push(game); }
+      note(`Posted to ${task}`, "good");
+      renderPost(); renderBoards();
+    } catch (e) {
+      postState = "idle"; renderPost();
+      note(`Couldn't post to Jira: ${msg(e)}`, "warn");
+    }
+  }
+
+  // ---------- buttons
+  $("post").onclick = () => post();
+  $("rPost").onclick = () => post();
+  $("play").onclick = () => startGame();
+  $("raceBtn").onclick = () => { stopLooking(); openRoom(); };
+  $("joinBtn").onclick = () => looking ? stopLooking() : startLooking();
+  $("resume").onclick = () => setPaused(false);
+  $("quit").onclick = () => toStart();
+  $("again").onclick = () => startGame();
+  $("menu").onclick = () => toStart();
+  $("rAgain").onclick = () => { if (!net || net.role !== "host") return; net.setState("open"); net.broadcast({ t: "back" }); backToLobby(); };
+  $("rLeave").onclick = () => leaveRoom();
+
+  // Pause a solo game when the tab loses focus or Crew hides it (a race keeps going: the others are playing).
+  const away = () => { letGo(); setPaused(true); };
+  addEventListener("blur", away);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) away(); });
+  addEventListener("resize", () => layout());
+  // Clicking the hold box holds, like C.
+  cv.addEventListener("pointerdown", e => {
+    if (!L || !playing()) return;
+    const { x, y } = L.hold, w = 4.4 * L.c, h = 3.4 * L.c;
+    if (e.clientX >= x && e.clientX <= x + w && e.clientY >= y && e.clientY <= y + h) { e.preventDefault(); G.hold(s); }
+  });
+  if (debug) window.__backlog = { s: () => s, race: () => race, net: () => net };
+
+  // ---------- start
+  readTheme();
+  layout();
+  setScreen("start");
+  requestAnimationFrame(frame);
+  (async () => {
+    best = Number(await store.get("best")) || 0;
+    renderStart();
+    if (!crew) return;
+    try { const k = await store.get("task"); if (typeof k === "string" && KEY.test(k)) task = k.toUpperCase(); } catch { }
+    try { me = (await crew.context()).user || null; } catch { }
+    renderStart();
+    loadBoard();
+    crew.on("hidden", away);
+    crew.on("shown", () => { if (screen === "start") loadBoard(); });
+    crew.on("theme", () => setTimeout(readTheme, 50));
+  })();
+})();
+</script>
+</body>
+</html>
