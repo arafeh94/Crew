@@ -92,7 +92,9 @@ public sealed class QuickIssuePanel
     private IssueDraft? _base;
     private string _freeText = "";
     private string? _draftedBy;
-    private bool _drafting, _titleTyped, _descTyped, _settingText;
+    private bool _drafting, _titleTyped, _descTyped;
+    /// <summary>What Crew last put in the title and description: different text there was typed by hand.</summary>
+    private string _titleSet = "", _descSet = "";
     private int _run;
     private (int Points, DateOnly Due) _defaults;
 
@@ -697,8 +699,10 @@ public sealed class QuickIssuePanel
         ((FrameworkElement)_descBone).Margin = new Thickness(12, 12, 40, 0);
         ((FrameworkElement)_descBone).IsHitTestVisible = false;
         ((FrameworkElement)_descBone).VerticalAlignment = VerticalAlignment.Top;
-        _title.TextChanged += (_, _) => { if (!_settingText) { _titleTyped = true; HideError(); } ShowBones(); DraftSoon(); };
-        _description.TextChanged += (_, _) => { if (!_settingText) { _descTyped = true; HideError(); } ShowBones(); DraftSoon(); };
+        // TextChanged comes after the change has returned, so a flag set around Crew's own edit can't tell them apart:
+        // the text is compared with what Crew put there instead.
+        _title.TextChanged += (_, _) => { if (_title.Text != _titleSet) { _titleTyped = true; HideError(); } ShowBones(); DraftSoon(); };
+        _description.TextChanged += (_, _) => { if (_description.Text != _descSet) { _descTyped = true; HideError(); } ShowBones(); DraftSoon(); };
         _title.KeyDown += async (_, e) => { if (e.Key == VirtualKey.Enter) { e.Handled = true; await CreateAsync(); } };
         _step2.PreviewKeyDown += async (_, e) =>
         {
@@ -808,7 +812,8 @@ public sealed class QuickIssuePanel
         _draftSoon.Start();
     }
 
-    private void SuggestParent() => _parent.For(_title.Text + "\n" + _description.Text);
+    /// <summary>From the title, the description and the note's words (all the AI hasn't written yet is the note).</summary>
+    private void SuggestParent() => _parent.For(_freeText + " " + _title.Text + "\n" + _description.Text);
 
     private void ShowSimilarStrip()
     {
@@ -906,9 +911,10 @@ public sealed class QuickIssuePanel
 
     private void SetText(TextBox box, string text)
     {
-        _settingText = true;
         box.Text = text;
-        _settingText = false;
+        // Read back: the box keeps line breaks its own way (as carriage returns), and TextChanged compares with that.
+        if (box == _title) _titleSet = box.Text;
+        else _descSet = box.Text;
     }
 
     /// <summary>Shows the draft view with its pills set; title and description empty (the AI or the caller fills them).</summary>
