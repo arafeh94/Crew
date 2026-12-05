@@ -136,6 +136,14 @@ thing and change them too.
 - A popup that shouldn't take focus (so typing carries on): show it with `FlyoutShowMode.Transient`.
 - `PointerEntered` / `PointerExited` bubble up from the controls inside an element: moving between a row's buttons
   "leaves" the row, so anything it shows or tints on hover flashes. Use `WindowHelpers.Hover` (or `Pressable`).
+- Hover flashing pale grey: that's WinUI's background fade (a `BrushTransition`). It runs from `Transparent`, which is
+  white at alpha 0, so a fade from a transparent button to its hover colour passes through a light grey. Crew drops
+  the fade in `WindowHelpers.Paint` (`NoHoverFade`, at Loaded and at first layout, since a button loaded while hidden
+  has no template at Loaded). So style every button through `Paint` / `Style` / `CrewButton`, never by setting
+  `Button*` resources or `Background` by hand, and if a new control fades on hover, drop its transition the same way.
+- To see a flicker you can't reproduce, record the window (`CopyFromScreen` in a loop, ~5 frames a second), diff
+  consecutive frames to find the area that changes, and read its pixel colours: guessing at the cause from the code
+  missed this one twice.
 
 ## File encoding
 
