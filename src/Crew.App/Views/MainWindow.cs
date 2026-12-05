@@ -1322,10 +1322,12 @@ public sealed partial class MainWindow : Window
         var filters = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _defaults, _typeFilter.Root, _statusFilter.Root, _view.Root } };
         Grid.SetColumn(filters, 1);
         boardHeader.Children.Add(filters);
+        // The space under each column is inside what scrolls: as padding it stayed below the scrolling area, so cards
+        // were cut off above a blank band (plain to see over the bottom panel).
         var left = _boardScroll = new ScrollViewer
         {
-            Content = new StackPanel { Spacing = 16, Children = { boardHeader, BoardSearch(), _members } },
-            Padding = new Thickness(24, 8, 12, 24),
+            Content = new StackPanel { Spacing = 16, Margin = new Thickness(0, 0, 0, 24), Children = { boardHeader, BoardSearch(), _members } },
+            Padding = new Thickness(24, 8, 12, 0),
         };
 
 
@@ -1336,8 +1338,8 @@ public sealed partial class MainWindow : Window
         Grid.SetColumn((FrameworkElement)_filter.Root, 1);
         feedHeader.Children.Add(_filter.Root);
 
-        var rightStack = new StackPanel { Spacing = 16, Children = { _quick.Root, _actions.Root, feedHeader, _feed } };
-        var rightScroll = new ScrollViewer { Padding = new Thickness(12, 8, 24, 24), Content = rightStack };
+        var rightStack = new StackPanel { Spacing = 16, Margin = new Thickness(0, 0, 0, 24), Children = { _quick.Root, _actions.Root, feedHeader, _feed } };
+        var rightScroll = new ScrollViewer { Padding = new Thickness(12, 8, 24, 0), Content = rightStack };
         var right = _right;
         right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         right.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
