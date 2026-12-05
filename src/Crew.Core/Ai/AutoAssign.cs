@@ -6,8 +6,8 @@ using Crew.Core.Settings;
 namespace Crew.Core.Ai;
 
 /// <summary>
-/// Auto assign: the decision provider (Jeff) picks who should take an issue. The candidates are the active devs (the
-/// team's Dev group), the 12 most recently active, each described by the titles of the last 20 issues assigned to them; Jeff gets
+/// Auto assign: the decision provider (Jeff) picks who should take an issue. The candidates are the people of the group
+/// set for it (Settings → Models; the whole team when none), the 12 most recently active, each described by the titles of the last 20 issues assigned to them; Jeff gets
 /// the issue (title, type, description; no comments), the project in words and its open issues, and answers with one
 /// candidate's key, how sure it is, and every candidate's probability. Its first choice is always taken, labelled with
 /// how well it fits (<see cref="Fit"/>); the lead confirms.
@@ -63,14 +63,17 @@ public static class AutoAssign
     };
 
     /// <summary>
-    /// The devs: everyone in a group whose name starts with "dev" (Dev, Devs, Developers, Development). Only devs are
-    /// sent to Jeff: with no such group there's no one (Auto asks for one).
+    /// Who Auto assign picks from: the members of <paramref name="group"/> (the group set for it), or the whole team
+    /// when none is set or the group has no one (renamed, emptied).
     /// </summary>
-    public static IReadOnlyList<TeamMember> Devs(IReadOnlyList<TeamMember> team) =>
-        team.Where(m => m.Group?.Trim().StartsWith("dev", StringComparison.OrdinalIgnoreCase) == true).ToList();
+    public static IReadOnlyList<TeamMember> People(IReadOnlyList<TeamMember> team, string? group)
+    {
+        var members = string.IsNullOrWhiteSpace(group) ? [] : TeamGroups.Members(team, group);
+        return members.Count > 0 ? members : team;
+    }
 
     /// <summary>
-    /// The candidates: the devs with an issue changed in the last 30 days, most recently active first, at most 12.
+    /// The candidates: the people with an issue changed in the last 30 days, most recently active first, at most 12.
     /// When none is active, the ones with any issue at all are used the same way. <paramref name="skip"/> leaves the
     /// issue being assigned out of everyone's history.
     /// </summary>

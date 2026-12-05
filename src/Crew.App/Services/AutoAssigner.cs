@@ -6,7 +6,7 @@ using Crew.Core.Settings;
 namespace Crew.App.Services;
 
 /// <summary>
-/// Auto assign, shared by every assignee picker: reads the devs' latest issues and the open issues from Jira, asks
+/// Auto assign, shared by every assignee picker: reads the people's latest issues and the open issues from Jira, asks
 /// Jeff (<see cref="AutoAssign.Function"/>) who fits the issue best, and returns its first choice with how well they
 /// fit. Nothing is assigned here: the picker marks the pick for the lead to confirm, and its toast's More opens the
 /// run (what Jeff was given, each person's score).
@@ -101,14 +101,14 @@ public sealed class AutoAssigner(AppHost host)
     {
         if (issue.Title.Trim().Length == 0) return (null, "Add a title first.");
         var settings = host.Settings;
-        var devs = AutoAssign.Devs(settings.Team);
-        if (devs.Count == 0) return (null, "Auto picks from your devs: put them in a group named Dev (Settings → Jira → Team).");
+        var devs = AutoAssign.People(settings.Team, settings.AutoAssignGroup);
+        if (devs.Count == 0) return (null, "Load the team first (Settings → Jira → Team).");
 
         try
         {
             var (recent, open) = await HistoryAsync(devs, ct);
             var candidates = AutoAssign.Candidates(recent, DateTimeOffset.UtcNow, issue.Key);
-            if (candidates.Count == 0) return (null, "No dev has any issue yet to judge by.");
+            if (candidates.Count == 0) return (null, "No one has any issue yet to judge by.");
             var keys = AutoAssign.Keys(candidates);
             var project = AutoAssign.Project(settings);
             var prompt = AutoAssign.Prompt(issue, project, open, candidates, keys);

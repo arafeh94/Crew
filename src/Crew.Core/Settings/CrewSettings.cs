@@ -210,6 +210,12 @@ public class CrewSettings
     /// <summary>Board view for one group of the team. Ignored while <see cref="BoardMineOnly"/> or <see cref="BoardMember"/> is set.</summary>
     public string? BoardGroup { get; set; }
 
+    /// <summary>
+    /// The team group Auto assign picks from (Settings → Models, under Jeff). Null = the whole team. Either way Jeff
+    /// gets its 12 most recently active people.
+    /// </summary>
+    public string? AutoAssignGroup { get; set; }
+
     /// <summary>Board status filter (Board.BoardFilter keys). Null = the default for the view.</summary>
     public string? BoardStatus { get; set; }
 

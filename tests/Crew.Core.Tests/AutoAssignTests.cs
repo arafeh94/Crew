@@ -14,11 +14,12 @@ public class AutoAssignTests
         new(key, summary, "In Progress", null, null, Now.AddDays(-daysAgo), null, 0, 0, Type: type);
 
     [Fact]
-    public void Devs_are_the_dev_group_only()
+    public void People_are_the_chosen_group_else_everyone()
     {
         TeamMember a = new("1", "Aya", "Dev"), b = new("2", "Bob", "QA"), c = new("3", "Cy", "Developers");
-        Assert.Equal([a, c], AutoAssign.Devs([a, b, c]));
-        Assert.Empty(AutoAssign.Devs([b, new TeamMember("4", "Dee")]));
+        Assert.Equal([b], AutoAssign.People([a, b, c], " qa "));
+        Assert.Equal([a, b, c], AutoAssign.People([a, b, c], null));
+        Assert.Equal([a, b, c], AutoAssign.People([a, b, c], "Gone"));
     }
 
     [Fact]

@@ -649,10 +649,27 @@ public sealed partial class SettingsPage
         Track(() => _imagePick?.Id ?? "", () => { var was = _imagePick; return () => { _imagePick = was; FillModelPickers(); }; });
         Track(() => _decisionProvider, () => { var was = _decisionProvider; return () => { _decisionProvider = was; FillModelPickers(); ShowDecisionSetup(); }; });
         TrackDecisionSetup();
+        FillAutoGroups(_s.AutoAssignGroup ?? "");
+        _autoGroup.Opening += () => FillAutoGroups(_autoGroup.Selected); // the groups as the team is now, edits included
+        Track(() => _autoGroup.Selected, v => FillAutoGroups(v));
         return Page(Label("Models for one job"), Group(
             SRow("Image model", "Used by the image viewer's AI button", _imageModel.Root).Root,
-            JeffRow()),
+            JeffRow(),
+            SRow("Auto assign picks from", "Jeff weighs this group's 12 most recently active people; with none chosen, the whole team's", _autoGroup.Root).Root),
             DecisionSetupPanel());
+    }
+
+    /// <summary>Auto assign's group picker: Everyone, then each team group with its size; <paramref name="selected"/> chosen.</summary>
+    private void FillAutoGroups(string selected)
+    {
+        var team = TeamNow();
+        var choices = new List<SearchPicker.Choice> { new("", "Everyone", null, $"{team.Count} people") };
+        foreach (var g in TeamGroups.Names(team))
+            choices.Add(new(g, g, null, TeamGroups.Members(team, g).Count is var n && n == 1 ? "1 person" : $"{n} people"));
+        // The saved group stays a choice while the team isn't read yet (or it was renamed), so it's never dropped.
+        if (selected.Length > 0 && choices.All(c => !c.Tag.Equals(selected, StringComparison.OrdinalIgnoreCase)))
+            choices.Add(new(selected, selected, null, "no one in it now: everyone is used"));
+        _autoGroup.Set(choices, choices.FirstOrDefault(c => c.Tag.Equals(selected, StringComparison.OrdinalIgnoreCase))?.Tag ?? "");
     }
 
     private FrameworkElement BriefTab()

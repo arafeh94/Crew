@@ -36,7 +36,7 @@ internal static class AutoAssignPage
         var ranking = run.Ranking;
         var top = ranking.Count > 0 ? Math.Max(ranking[0].Probability, 0.0001) : 1;
         page.Children.Add(Group([.. ranking.Select(r => Person(r.Candidate, r.Probability, top, r.Candidate.Member == run.Pick?.Member))]));
-        page.Children.Add(Help($"The {ranking.Count} most recently active devs, each described by their latest issues. The scores add up to 100%."));
+        page.Children.Add(Help($"The {ranking.Count} most recently active people, each described by their latest issues. The scores add up to 100%."));
 
         // What Jeff was given.
         page.Children.Add(SectionLabel("What Jeff was given"));

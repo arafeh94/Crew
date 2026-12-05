@@ -44,6 +44,7 @@ public sealed partial class SettingsPage
     private readonly SearchPicker _model = new("\uE710", "Search models: name, provider, free, paid, local") { Placeholder = "Add a model", Command = true };
     private List<ModelChoice> _choices = [];
     /// <summary>The image viewer's AI model: the same models, one pick.</summary>
+    private readonly SearchPicker _autoGroup = new("\uE716", "Search groups") { Placeholder = "Everyone" };
     private readonly SearchPicker _imageModel = new("\uEB9F", "Search models: pick one that can edit images") { Placeholder = "Not chosen" };
     private ModelRef? _imagePick;
     /// <summary>The model for decisions: the same models, one pick.</summary>
@@ -657,6 +658,7 @@ public sealed partial class SettingsPage
         _s.DecisionModel = null; // older settings: the provider is kept above
         SaveDecisionSetup();
         _s.WidgetBuilder = _widgetBuilderPick.Length > 0 ? _widgetBuilderPick : null;
+        _s.AutoAssignGroup = _autoGroup.Selected.Length > 0 ? _autoGroup.Selected : null;
         _s.DailyBrief = _daily.IsOn;
         _s.DailyBriefAt = TimeOnly.FromTimeSpan(_dailyAt.Time);
         _s.StartWithWindows = _startup.IsOn;
