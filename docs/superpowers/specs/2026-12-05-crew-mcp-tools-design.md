@@ -62,11 +62,13 @@ exists).
 Left out (the agent can do without them, or `/api/*` still has them): changelog, issue types, statuses, priorities,
 assignable users, attachments, AI issue drafting, action cards, unassigned, refresh, health, projects.
 
-New in the Jira client (Core): `EditCommentAsync`, `DeleteCommentAsync`, `DeleteIssueAsync`.
+Edit comment, delete comment, delete issue and create issue go through the Jira client's `RawAsync` (no new client
+methods).
 
-**Where the code goes.** Crew.Core: the tool set and its handlers (`Api/McpTools.cs`), using `CrewHost`/Jira/Git
-as `/api/*` does; app-only actions (tabs, diff) go through the host like `OpenIssue` does today (`host.OpenIssue`,
-plus new `OpenDiff`, `OpenPrDiff`, `OpenTab` callbacks the App wires). The `/mcp` route in `ApiServer`.
+**Where the code is (as built).** `Crew.Core/Api/CrewMcp.cs`: the 20 tools, the instructions, and `ICrewMcpHost`
+(Jira, open diff / PR diff / page, list and merge pull requests), which `AppHost` implements. `ApiServer` serves `/mcp`
+(stateless streamable HTTP: POST only, answered as server-sent events; key compared in constant time). `LocalApi`
+makes the key and writes `LocalState\crew-mcp.json`; `ClaudeLauncher` adds `--mcp-config` for Claude Code.
 
 ## Left to the builder
 

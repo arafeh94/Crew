@@ -45,7 +45,7 @@ public static class MergeWatch
     }
 
     /// <summary>The task's move to QA, when the pull request names one and Jira allows the move. Never throws.</summary>
-    private static async Task<(string Key, Crew.Core.Jira.Transition Move)?> ToQaAsync(PrDetails pr)
+    internal static async Task<(string Key, Crew.Core.Jira.Transition Move)?> ToQaAsync(PrDetails pr)
     {
         if (PullRequests.IssueKeyOf(pr.Pr) is not { } key) return null;
         try

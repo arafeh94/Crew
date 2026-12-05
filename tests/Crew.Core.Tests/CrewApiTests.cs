@@ -267,6 +267,55 @@ public sealed class CrewApiTests : IDisposable
         Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync($"http://localhost:{port}/nope")).StatusCode);
     }
 
+    private static readonly string[] McpTools =
+    [
+        "open_issue", "open_diff", "open_tab",
+        "search_issues", "get_issue", "get_transitions", "get_editable_fields",
+        "create_issue", "update_issue", "add_comment", "edit_comment", "delete_comment", "transition", "assign", "delete_issue",
+        "team", "board", "activity",
+        "list_prs", "merge_pr",
+    ];
+
+    [Fact]
+    public void Mcp_OffersTheTwentyTools()
+    {
+        Assert.Equal(McpTools, new CrewMcp(_host, _api).ToolNames);
+    }
+
+    [Fact]
+    public async Task Mcp_NeedsTheKey_ThenListsAndRunsTools()
+    {
+        var port = FreePort();
+        await using var server = ApiServer.Start(_api, port, new CrewMcp(_host, _api), "secret-key");
+        using var http = new HttpClient();
+        async Task<(HttpStatusCode Status, string Body)> Post(string? key, string json)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{port}/mcp") { Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json") };
+            req.Headers.Accept.ParseAdd("application/json");
+            req.Headers.Accept.ParseAdd("text/event-stream");
+            if (key is not null) req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", key);
+            using var resp = await http.SendAsync(req);
+            return (resp.StatusCode, await resp.Content.ReadAsStringAsync());
+        }
+        const string init = """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}""";
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Post(null, init)).Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Post("wrong", init)).Status);
+        Assert.Equal(HttpStatusCode.OK, (await Http(http, $"http://127.0.0.1:{port}/api/board")).StatusCode); // /api stays open
+
+        var hello = await Post("secret-key", init);
+        Assert.Equal(HttpStatusCode.OK, hello.Status);
+        Assert.Contains("Diff viewer", hello.Body); // the instructions travel with the handshake
+
+        var list = await Post("secret-key", """{"jsonrpc":"2.0","id":2,"method":"tools/list"}""");
+        Assert.All(McpTools, t => Assert.Contains($"\"{t}\"", list.Body));
+
+        var call = await Post("secret-key", """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"open_issue","arguments":{"key":"proj-7"}}}""");
+        Assert.Contains("opened PROJ-7", call.Body);
+        Assert.Contains("PROJ-7", _host.Opened);
+    }
+
+    private static Task<HttpResponseMessage> Http(HttpClient http, string url) => http.GetAsync(url);
+
     private static int FreePort()
     {
         var l = new TcpListener(IPAddress.Loopback, 0);
@@ -276,8 +325,15 @@ public sealed class CrewApiTests : IDisposable
         return port;
     }
 
-    private sealed class FakeHost(StateStore state) : ICrewApiHost
+    private sealed class FakeHost(StateStore state) : ICrewMcpHost
     {
+        public IJiraClient Jira { get; } = new Fakes.FakeJira();
+        public Task<string?> OpenDiffAsync(string issueKey, CancellationToken ct) { Opened.Add("diff:" + issueKey); return Task.FromResult<string?>(null); }
+        public Task<string?> OpenPrDiffAsync(string repo, int number, CancellationToken ct) { Opened.Add($"pr:{repo}#{number}"); return Task.FromResult<string?>(null); }
+        public bool OpenTab(string name) => name == "inbox";
+        public Task<object> PullRequestsAsync(string? repo, string state, CancellationToken ct) => Task.FromResult<object>(Array.Empty<object>());
+        public Task<string> MergePrAsync(string repo, int number, string method, CancellationToken ct) => Task.FromResult("merged");
+
         public CrewSettings Settings { get; } = TestSettings();
         public StateStore State { get; } = state;
         public PollResult? Last { get; private set; }

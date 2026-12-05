@@ -9,7 +9,7 @@ using Crew.Core.State;
 namespace Crew.App.Services;
 
 /// <summary>Owns Crew's services. One per process.</summary>
-public sealed class AppHost : Crew.Core.Api.ICrewApiHost
+public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
 {
     /// <summary>Set by the app to its poll loop, so API refreshes toast like the tray's Refresh now.</summary>
     public Func<Task>? RefreshHook { get; set; }
@@ -303,6 +303,76 @@ public sealed class AppHost : Crew.Core.Api.ICrewApiHost
     }
 
     public void OpenIssue(string issueKey) => App.RunOnUi(() => App.OpenIssue(issueKey));
+
+    // Crew's agent tools (CrewMcp): what only the app can do.
+    private static readonly Crew.Core.Git.PullRequests Prs = new(new Crew.Core.Git.ProcessGitRunner("gh"));
+
+    private static string Folder(string path) => Path.GetFileName(path.TrimEnd('\\', '/'));
+
+    /// <summary>A project's folder from its path or its folder name, or null.</summary>
+    private string? RepoPath(string repo) => Settings.GitRepos().FirstOrDefault(r =>
+        string.Equals(r.TrimEnd('\\', '/'), repo.Trim().TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase)
+        || string.Equals(Folder(r), repo.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    private string NoProject(string repo) => $"No project {repo}. Projects: {string.Join(", ", Settings.GitRepos().Select(Folder))}.";
+
+    public async Task<string?> OpenDiffAsync(string issueKey, CancellationToken ct)
+    {
+        var repos = Settings.GitRepos();
+        if (repos.Count == 0) return "No projects are set in Crew (Settings → Projects).";
+        var facts = await Task.Run(() => Git.FactsAsync(repos, issueKey, ct, Settings.BaseBranches, urgent: true), ct);
+        if (facts.Branches.Count == 0) return $"{issueKey} has no branches in the projects Crew knows.";
+        App.RunOnUi(() => App.OpenDiff(issueKey, facts.Branches));
+        return null;
+    }
+
+    public async Task<string?> OpenPrDiffAsync(string repo, int number, CancellationToken ct)
+    {
+        if (RepoPath(repo) is not { } path) return NoProject(repo);
+        if (await Task.Run(() => Prs.DetailsAsync(path, number, ct), ct) is not { } pr) return $"{Folder(path)} has no pull request #{number}.";
+        App.RunOnUi(() => App.OpenPrDiff(pr));
+        return null;
+    }
+
+    public bool OpenTab(string name)
+    {
+        var page = name.Trim().ToLowerInvariant().Replace(' ', '_').Replace('-', '_');
+        if (page is not ("inbox" or "pull_requests" or "reports" or "settings")) return false;
+        App.RunOnUi(() => App.OpenPage(page));
+        return true;
+    }
+
+    public async Task<object> PullRequestsAsync(string? repo, string state, CancellationToken ct)
+    {
+        IReadOnlyList<string> repos = string.IsNullOrWhiteSpace(repo) ? Settings.GitRepos()
+            : RepoPath(repo) is { } one ? [one] : throw new InvalidOperationException(NoProject(repo));
+        var filter = new Crew.Core.Git.PrFilter(State: string.IsNullOrWhiteSpace(state) ? "open" : state.Trim().ToLowerInvariant());
+        var each = await Task.WhenAll(repos.Select(async r =>
+        {
+            try { return (r, Prs: await Prs.ListAsync(r, filter, ct), Error: (string?)null); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { return (r, Prs: (IReadOnlyList<Crew.Core.Git.PrDetails>)[], Error: ex.Message); }
+        }));
+        return each.Select(e => new
+        {
+            project = Folder(e.r),
+            error = e.Error,
+            pullRequests = e.Prs.Select(p => new
+            {
+                number = p.Pr.Number, title = p.Pr.Title, head = p.Pr.Head, @base = p.Pr.Base, url = p.Pr.Url, author = p.Pr.Author,
+                draft = p.Pr.Draft, state = p.State, issue = Crew.Core.Git.PullRequests.IssueKeyOf(p.Pr), reviewDecision = p.ReviewDecision,
+                mergeable = p.Mergeable, reviewers = p.Reviewers.Select(v => new { v.Login, state = v.State.ToString() }), p.UpdatedAt,
+            }),
+        }).ToList();
+    }
+
+    public async Task<string> MergePrAsync(string repo, int number, string method, CancellationToken ct)
+    {
+        method = method.Trim().ToLowerInvariant();
+        if (Crew.Core.Git.PullRequests.Methods.All(m => m.Id != method)) return "method must be merge, squash or rebase.";
+        if (RepoPath(repo) is not { } path) return NoProject(repo);
+        if (await Task.Run(() => Prs.DetailsAsync(path, number, ct), ct) is not { } pr) return $"{Folder(path)} has no pull request #{number}.";
+        return await Views.MergeDialog.MergeForAgentAsync(pr, method);
+    }
 
     public async Task<(IssueContext Context, IssueInsight Insight)> InsightAsync(string issueKey, CancellationToken ct, bool force = false)
     {

@@ -109,7 +109,7 @@ public static class MergeDialog
             var move = toQa.IsChecked == true && qa is { } next && issueKey is { } k ? (k, next) : ((string, Crew.Core.Jira.Transition)?)null;
             var done = new List<PrDetails>();
             foreach (var x in prs)
-                if (await MergeInBackgroundAsync(x, method, deleteBranch, subject, move)) { done.Add(x); move = null; } // the task moves once
+                if (await MergeInBackgroundAsync(x, method, deleteBranch, subject, move) is null) { done.Add(x); move = null; } // the task moves once
             if (done.Count > 0) merged(done);
         }
         confirm.Click += async (_, _) => await Merge();
@@ -268,15 +268,21 @@ public static class MergeDialog
         lock (Merging) return Merging.Contains(MergeKey(pr));
     }
 
-    /// <summary>Merges with gh off the UI thread, then notifies. True when GitHub merged it. Never throws.</summary>
+    /// <summary>An agent's merge (Crew's merge_pr tool): like the dialog's, keeping the branch. What happened, for the agent.</summary>
+    internal static async Task<string> MergeForAgentAsync(PrDetails pr, string method) =>
+        await MergeInBackgroundAsync(pr, method, false, null, await MergeWatch.ToQaAsync(pr)) is { } error
+            ? $"Not merged: {error}"
+            : $"Merged #{pr.Pr.Number} into {pr.Pr.Base}" + (PullRequests.IssueKeyOf(pr.Pr) is { } k ? $"; Crew moves {k} to QA when Jira allows it." : ".");
+
+    /// <summary>Merges with gh off the UI thread, then notifies. Null when GitHub merged it, else why not. Never throws.</summary>
     /// <param name="toQa">The task and its move to QA, made once GitHub has merged.</param>
-    private static async Task<bool> MergeInBackgroundAsync(PrDetails pr, string method, bool deleteBranch, string? subject,
+    private static async Task<string?> MergeInBackgroundAsync(PrDetails pr, string method, bool deleteBranch, string? subject,
         (string Key, Crew.Core.Jira.Transition Move)? toQa)
     {
         var n = pr.Pr.Number;
         var repoName = System.IO.Path.GetFileName(pr.Repo.TrimEnd('/', System.IO.Path.DirectorySeparatorChar));
         var key = MergeKey(pr);
-        lock (Merging) if (!Merging.Add(key)) return false;
+        lock (Merging) if (!Merging.Add(key)) return $"a merge of #{n} is already running";
         try
         {
             await Task.Run(() => Prs.MergeAsync(pr.Repo, n, method, deleteBranch, subject, CancellationToken.None));
@@ -285,7 +291,7 @@ public static class MergeDialog
         {
             Log.Write($"merge {repoName}#{n}: {ex.Message}");
             Toasts.ShowMergeFailed($"Couldn't merge #{n}", $"{repoName}: {FirstLine(ex.Message)}", pr);
-            return false;
+            return FirstLine(ex.Message);
         }
         finally { lock (Merging) Merging.Remove(key); }
         await AfterMergeAsync(pr, method switch
@@ -294,7 +300,7 @@ public static class MergeDialog
             "rebase" => $"#{n} rebased and merged into {pr.Pr.Base}",
             _ => $"#{n} merged into {pr.Pr.Base}",
         }, null, toQa);
-        return true;
+        return null;
     }
 
     /// <summary>

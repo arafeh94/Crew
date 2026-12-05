@@ -1,0 +1,196 @@
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.Text.Json;
+using Microsoft.Extensions.Logging.Abstractions;
+using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
+
+namespace Crew.Core.Api;
+
+/// <summary>What Crew's agent tools need from the running app, beyond the local API's.</summary>
+public interface ICrewMcpHost : ICrewApiHost
+{
+    Jira.IJiraClient Jira { get; }
+
+    /// <summary>Opens the Diff tab for the issue's branches. An error to show the agent, or null.</summary>
+    Task<string?> OpenDiffAsync(string issueKey, CancellationToken ct);
+
+    /// <summary>Opens the Diff tab for one pull request. An error, or null.</summary>
+    Task<string?> OpenPrDiffAsync(string repo, int number, CancellationToken ct);
+
+    /// <summary>Opens inbox, pull_requests, reports or settings. False: no such page.</summary>
+    bool OpenTab(string name);
+
+    /// <summary>Pull requests of one project (folder or name) or all of them, in a state (open, closed, merged, all).</summary>
+    Task<object> PullRequestsAsync(string? repo, string state, CancellationToken ct);
+
+    /// <summary>Merges on GitHub (merge, squash, rebase), then Crew's usual follow-up. What happened, for the agent.</summary>
+    Task<string> MergePrAsync(string repo, int number, string method, CancellationToken ct);
+}
+
+/// <summary>
+/// Crew's tools for agents, served as MCP at /mcp on the local API (ApiServer), for the agents Crew starts. 20 tools,
+/// kept few on purpose (each one's schema costs context in every session): show in Crew, Jira read and write (full
+/// rights, as the user Crew signs in as), what Crew knows, pull requests. Stateless: each POST gets its own server.
+/// </summary>
+public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
+{
+    public const string Instructions =
+        "Crew is the user's Jira and git companion app, running on this PC. Use these tools instead of printing or " +
+        "describing things the user would rather see in Crew: open_issue to show an issue, open_diff to show code changes " +
+        "(an issue's branches or a pull request) in Crew's Diff viewer instead of printing a diff, open_tab for Crew's pages. " +
+        "Jira tools act as the user, with their full rights (they can edit and delete): use the Jira tools here rather than " +
+        "a browser or curl. board, activity and team are what Crew already knows about the team, without a Jira search.";
+
+    private McpServerOptions? _options;
+
+    private McpServerOptions Options => _options ??= new McpServerOptions
+    {
+        ServerInfo = new Implementation { Name = "crew", Version = "1" },
+        ServerInstructions = Instructions,
+        ToolCollection = [.. Tools()],
+    };
+
+    /// <summary>Answers one POSTed JSON-RPC message into <paramref name="response"/> (SSE). False: nothing to answer (202).</summary>
+    public async Task<bool> HandlePostAsync(JsonRpcMessage message, Stream response, CancellationToken ct)
+    {
+        var transport = new StreamableHttpServerTransport(NullLoggerFactory.Instance) { Stateless = true };
+        await using var server = McpServer.Create(transport, Options, NullLoggerFactory.Instance);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var run = server.RunAsync(stop.Token);
+        try { return await transport.HandlePostRequestAsync(message, response, ct); }
+        finally
+        {
+            stop.Cancel();
+            try { await run; } catch (OperationCanceledException) { }
+            await transport.DisposeAsync();
+        }
+    }
+
+    /// <summary>The tool names, in order (for tests and docs).</summary>
+    public IReadOnlyList<string> ToolNames => [.. Tools().Select(t => t.ProtocolTool.Name)];
+
+    private static McpServerTool Tool(string name, string description, Delegate run) =>
+        McpServerTool.Create(run, new McpServerToolCreateOptions { Name = name, Description = description });
+
+    private IEnumerable<McpServerTool> Tools()
+    {
+        var jira = () => host.Jira;
+        string Key(string key) => key.Trim().ToUpperInvariant();
+
+        // Show in Crew
+        yield return Tool("open_issue", "Open a Jira issue in a Crew tab (Crew comes to the front).",
+            ([Description("Issue key, e.g. PROJ-12")] string key) => { host.OpenIssue(Key(key)); return "opened " + Key(key); });
+        yield return Tool("open_diff", "Show code changes in Crew's Diff viewer: an issue's branches (issue_key), or one pull request (repo and pr).",
+            async ([Description("Issue key: shows its branches")] string? issue_key = null,
+                   [Description("Project folder or repo name, with pr")] string? repo = null,
+                   [Description("Pull request number, with repo")] int? pr = null, CancellationToken ct = default) =>
+            {
+                if (pr is { } n && repo is { Length: > 0 } r) return await host.OpenPrDiffAsync(r, n, ct) ?? $"opened #{n}";
+                if (issue_key is { Length: > 0 } k) return await host.OpenDiffAsync(Key(k), ct) ?? "opened the diff of " + Key(k);
+                return "Give issue_key, or repo and pr.";
+            });
+        yield return Tool("open_tab", "Open one of Crew's pages: inbox, pull_requests, reports or settings.",
+            ([Description("inbox, pull_requests, reports or settings")] string name) => host.OpenTab(name) ? "opened " + name : $"No page {name}: inbox, pull_requests, reports or settings.");
+
+        // Jira read
+        yield return Tool("search_issues", "Search Jira with JQL. Returns key, summary, status, assignee, type.",
+            async ([Description("JQL, e.g. project = PROJ AND status = \"In Progress\"")] string jql, [Description("At most this many (default 50)")] int max = 50, CancellationToken ct = default) =>
+                (object)await jira().SearchAsync(jql, ct, Math.Clamp(max, 1, 500)));
+        yield return Tool("get_issue", "An issue: its fields, description, status, assignee, and its comments with their ids.",
+            async ([Description("Issue key")] string key, CancellationToken ct = default) =>
+                (object)new { issue = await jira().GetIssueAsync(Key(key), ct), comments = await jira().CommentsAsync(Key(key), ct) });
+        yield return Tool("get_transitions", "The moves the issue allows now: each transition's name and the status it leads to.",
+            async ([Description("Issue key")] string key, CancellationToken ct = default) => (object)await jira().TransitionsAsync(Key(key), ct));
+        yield return Tool("get_editable_fields", "The fields update_issue may change on this issue: field id to name.",
+            async ([Description("Issue key")] string key, CancellationToken ct = default) => (object)await jira().EditableFieldsAsync(Key(key), ct));
+
+        // Jira write
+        yield return Tool("create_issue", "Create a Jira issue. Returns its key.",
+            async ([Description("Project key, e.g. PROJ")] string project, [Description("Issue type name, e.g. Task, Bug")] string type,
+                   string summary, [Description("Jira wiki markup")] string? description = null,
+                   [Description("Assignee's account id (see team)")] string? assignee = null,
+                   [Description("Other fields, by field id, as Jira's REST API takes them")] JsonElement? fields = null, CancellationToken ct = default) =>
+            {
+                var f = Fields(fields);
+                f["project"] = new { key = project.Trim().ToUpperInvariant() };
+                f["issuetype"] = new { name = type };
+                f["summary"] = summary;
+                if (description is not null) f["description"] = description;
+                if (assignee is not null) f["assignee"] = new { accountId = assignee };
+                return await RawAsync("POST", "/rest/api/2/issue", new { fields = f }, ct);
+            });
+        yield return Tool("update_issue", "Edit an issue's fields (by field id, as Jira's REST API takes them) and/or its description (wiki markup).",
+            async ([Description("Issue key")] string key, [Description("Fields to set, e.g. {\"summary\": \"…\", \"priority\": {\"name\": \"High\"}}")] JsonElement? fields = null,
+                   [Description("New description, Jira wiki markup")] string? description = null, CancellationToken ct = default) =>
+            {
+                var f = Fields(fields);
+                if (f.Count > 0) await jira().UpdateFieldsAsync(Key(key), f, ct);
+                if (description is not null) await jira().SetWikiDescriptionAsync(Key(key), description, ct);
+                return f.Count == 0 && description is null ? "Nothing to change: give fields or description." : "updated " + Key(key);
+            });
+        yield return Tool("add_comment", "Comment on an issue as the user. @handle of a team member becomes a real mention.",
+            async ([Description("Issue key")] string key, string text, CancellationToken ct = default) => (object)await host.PostCommentAsync(Key(key), text, ct));
+        yield return Tool("edit_comment", "Replace a comment's text (wiki markup). Ids come from get_issue.",
+            async ([Description("Issue key")] string key, [Description("Comment id")] string id, string text, CancellationToken ct = default) =>
+                await RawAsync("PUT", $"/rest/api/2/issue/{Uri.EscapeDataString(Key(key))}/comment/{Uri.EscapeDataString(id)}", new { body = text }, ct));
+        yield return Tool("delete_comment", "Delete a comment. Ids come from get_issue.",
+            async ([Description("Issue key")] string key, [Description("Comment id")] string id, CancellationToken ct = default) =>
+                await RawAsync("DELETE", $"/rest/api/3/issue/{Uri.EscapeDataString(Key(key))}/comment/{Uri.EscapeDataString(id)}", null, ct));
+        yield return Tool("transition", "Move an issue: a transition name or the status to reach (see get_transitions).",
+            async ([Description("Issue key")] string key, [Description("Transition or target status, e.g. In Review")] string status, CancellationToken ct = default) =>
+                (object)await host.TransitionAsync(Key(key), status, ct));
+        yield return Tool("assign", "Assign an issue to an account id (see team); null unassigns.",
+            async ([Description("Issue key")] string key, [Description("Account id, or null to unassign")] string? account_id, CancellationToken ct = default) =>
+            {
+                await jira().AssignAsync(Key(key), string.IsNullOrWhiteSpace(account_id) ? null : account_id, ct);
+                return account_id is null ? "unassigned " + Key(key) : "assigned " + Key(key);
+            });
+        yield return Tool("delete_issue", "Delete an issue. With subtasks, set delete_subtasks or Jira refuses.",
+            async ([Description("Issue key")] string key, bool delete_subtasks = false, CancellationToken ct = default) =>
+                await RawAsync("DELETE", $"/rest/api/3/issue/{Uri.EscapeDataString(Key(key))}?deleteSubtasks={(delete_subtasks ? "true" : "false")}", null, ct));
+
+        // What Crew knows (the same answers as /api/*)
+        yield return Tool("team", "The people Crew watches, with their account ids.",
+            async (CancellationToken ct) => await ApiAsync("/api/team", new NameValueCollection(), ct));
+        yield return Tool("board", "The board Crew shows: each person's issues, with what is in progress.",
+            async ([Description("Only this person (name or account id)")] string? member = null, CancellationToken ct = default) =>
+                await ApiAsync("/api/board", new NameValueCollection { ["member"] = member }, ct));
+        yield return Tool("activity", "Crew's activity feed: changes on the team's issues, newest first.",
+            async ([Description("ISO date-time: only after this")] string? since = null, [Description("Only this person")] string? member = null, CancellationToken ct = default) =>
+            {
+                var q = new NameValueCollection();
+                if (since is not null) q["since"] = since;
+                if (member is not null) q["member"] = member;
+                return await ApiAsync("/api/events", q, ct);
+            });
+
+        // Git
+        yield return Tool("list_prs", "Pull requests across the user's projects (or one): number, title, branches, author, reviews, whether it can merge.",
+            async ([Description("Project folder or repo name; all when empty")] string? repo = null, [Description("open (default), closed, merged or all")] string state = "open", CancellationToken ct = default) =>
+                (object)await host.PullRequestsAsync(repo, state, ct));
+        yield return Tool("merge_pr", "Merge a pull request on GitHub with merge, squash or rebase; Crew then does its usual follow-up (task to QA, notification).",
+            async ([Description("Project folder or repo name")] string repo, int number, [Description("merge, squash or rebase")] string method = "merge", CancellationToken ct = default) =>
+                await host.MergePrAsync(repo, number, method, ct));
+    }
+
+    private static Dictionary<string, object?> Fields(JsonElement? fields) =>
+        fields is { ValueKind: JsonValueKind.Object } f
+            ? f.EnumerateObject().ToDictionary(p => p.Name, p => (object?)p.Value.Clone())
+            : [];
+
+    private async Task<object> RawAsync(string method, string path, object? body, CancellationToken ct)
+    {
+        var (status, text) = await host.Jira.RawAsync(method, path, body is null ? null : JsonSerializer.Serialize(body), ct);
+        if (status is < 200 or >= 300) throw new InvalidOperationException($"Jira answered {status}: {text}");
+        return string.IsNullOrWhiteSpace(text) ? new { ok = true, status } : JsonDocument.Parse(text).RootElement.Clone();
+    }
+
+    private async Task<object> ApiAsync(string path, NameValueCollection query, CancellationToken ct)
+    {
+        foreach (var k in query.AllKeys.Where(k => k is not null && query[k] is null).ToList()) query.Remove(k);
+        var r = await api.HandleAsync("GET", path, query, ct);
+        if (r.Status is < 200 or >= 300) throw new InvalidOperationException(JsonSerializer.Serialize(r.Body, ApiServer.Json));
+        return r.Body;
+    }
+}

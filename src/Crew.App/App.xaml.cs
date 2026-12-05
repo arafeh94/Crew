@@ -242,6 +242,19 @@ public partial class App : Application
         _main!.ReloadWidget(widgetId, select);
     }
 
+    /// <summary>One of Crew's pages: inbox, pull_requests, reports or settings.</summary>
+    public static void OpenPage(string page)
+    {
+        ShowMain();
+        switch (page)
+        {
+            case "inbox": _main!.OpenInboxTab(); break;
+            case "pull_requests": _main!.OpenPullRequestsTab(); break;
+            case "reports": _main!.OpenReportsTab(); break;
+            case "settings": _main!.OpenSettingsTab(); break;
+        }
+    }
+
     /// <summary>Opens the Diff tab for the issue's branches (or switches to it).</summary>
     public static void OpenDiff(string issueKey, IReadOnlyList<Crew.Core.Git.GitBranch> branches)
     {

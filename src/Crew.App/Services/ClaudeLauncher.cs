@@ -154,6 +154,9 @@ public static partial class ClaudeLauncher
         var words = SplitCommand(string.IsNullOrWhiteSpace(runner) ? provider : runner.Trim());
         if (words.Count == 0) words = [provider];
         var args = words.Skip(1).Concat(providerArgs).ToList();
+        // Claude Code gets Crew's tools (open issues and diffs in Crew, Jira, pull requests): CrewMcp, while the API runs.
+        if (provider == DefaultCli && LocalApi.McpConfigFile is { } mcp && File.Exists(mcp))
+            args.InsertRange(words.Count - 1, ["--mcp-config", mcp]);
 
         if (Resolve(words[0]) is not var (program, before))
         {

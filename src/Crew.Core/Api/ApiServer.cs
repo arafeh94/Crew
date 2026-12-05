@@ -23,12 +23,16 @@ public sealed class ApiServer : IAsyncDisposable
 
     private readonly HttpListener _listener = new();
     private readonly CrewApi _api;
+    private readonly CrewMcp? _mcp;
+    private readonly string? _mcpKey;
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _loop;
 
-    private ApiServer(CrewApi api, int port)
+    private ApiServer(CrewApi api, int port, CrewMcp? mcp, string? mcpKey)
     {
         _api = api;
+        _mcp = mcp;
+        _mcpKey = mcpKey;
         Port = port;
         _listener.Prefixes.Add($"http://127.0.0.1:{port}/");
         _listener.Prefixes.Add($"http://localhost:{port}/");
@@ -39,7 +43,8 @@ public sealed class ApiServer : IAsyncDisposable
     public int Port { get; }
 
     /// <summary>Starts listening. Throws HttpListenerException if the port is taken.</summary>
-    public static ApiServer Start(CrewApi api, int port = DefaultPort) => new(api, port);
+    /// <param name="mcp">Crew's agent tools, served at /mcp to requests carrying "Authorization: Bearer <paramref name="mcpKey"/>".</param>
+    public static ApiServer Start(CrewApi api, int port = DefaultPort, CrewMcp? mcp = null, string? mcpKey = null) => new(api, port, mcp, mcpKey);
 
     private async Task AcceptLoopAsync()
     {
@@ -56,6 +61,11 @@ public sealed class ApiServer : IAsyncDisposable
 
     private async Task ServeAsync(HttpListenerContext ctx)
     {
+        if (string.Equals(ctx.Request.Url?.AbsolutePath.TrimEnd('/'), "/mcp", StringComparison.OrdinalIgnoreCase))
+        {
+            await ServeMcpAsync(ctx);
+            return;
+        }
         ApiResponse r;
         try
         {
@@ -81,6 +91,38 @@ public sealed class ApiServer : IAsyncDisposable
             ctx.Response.Close();
         }
         catch (Exception) { /* client went away */ }
+    }
+
+    /// <summary>
+    /// /mcp: the key, or 401 and nothing runs (unlike /api/*, these tools can delete in Jira). Stateless streamable
+    /// HTTP: POST answers in the response (server-sent events); GET and DELETE (sessions) aren't offered.
+    /// </summary>
+    private async Task ServeMcpAsync(HttpListenerContext ctx)
+    {
+        var res = ctx.Response;
+        try
+        {
+            var auth = ctx.Request.Headers["Authorization"];
+            if (_mcp is null || string.IsNullOrEmpty(_mcpKey) || !KeyMatches(auth, _mcpKey)) { res.StatusCode = 401; res.Close(); return; }
+            if (ctx.Request.HttpMethod != "POST") { res.StatusCode = 405; res.Headers["Allow"] = "POST"; res.Close(); return; }
+            var message = await JsonSerializer.DeserializeAsync<ModelContextProtocol.Protocol.JsonRpcMessage>(ctx.Request.InputStream,
+                ModelContextProtocol.McpJsonUtilities.DefaultOptions, _cts.Token);
+            if (message is null) { res.StatusCode = 400; res.Close(); return; }
+            res.ContentType = "text/event-stream";
+            res.Headers["Cache-Control"] = "no-cache";
+            res.SendChunked = true;
+            if (!await _mcp.HandlePostAsync(message, res.OutputStream, _cts.Token)) res.StatusCode = 202;
+            res.Close();
+        }
+        catch (JsonException) { try { res.StatusCode = 400; res.Close(); } catch (Exception) { } }
+        catch (Exception) { try { res.Abort(); } catch (Exception) { } }
+    }
+
+    private static bool KeyMatches(string? header, string key)
+    {
+        if (header is null || !header.StartsWith("Bearer ", StringComparison.Ordinal)) return false;
+        var given = Encoding.UTF8.GetBytes(header[7..].Trim());
+        return System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(given, Encoding.UTF8.GetBytes(key));
     }
 
     private int _disposed;
