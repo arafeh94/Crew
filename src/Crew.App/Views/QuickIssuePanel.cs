@@ -692,7 +692,7 @@ public sealed class QuickIssuePanel
         // Title and description: boxed, editable, with a skeleton while the AI writes them.
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_title, "Title");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_description, "Description");
-        _description.PlaceholderText = "Paste or drop screenshots here to attach them.";
+        _description.PlaceholderText = DescriptionHint;
         ((FrameworkElement)_titleBone).Margin = new Thickness(12, 0, 140, 0);
         ((FrameworkElement)_titleBone).VerticalAlignment = VerticalAlignment.Center;
         ((FrameworkElement)_titleBone).IsHitTestVisible = false;
@@ -801,10 +801,14 @@ public sealed class QuickIssuePanel
         return new StackPanel { Children = { head, box } };
     }
 
+    private const string DescriptionHint = "Paste or drop screenshots here to attach them.";
+
     private void ShowBones()
     {
         _titleBone.Visibility = _drafting && _title.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         _descBone.Visibility = _drafting && _description.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        // The hint stays out while the skeleton shows: it was drawn over the skeleton's lines.
+        _description.PlaceholderText = _descBone.Visibility == Visibility.Visible ? "" : DescriptionHint;
     }
 
     /// <summary>The suggested parent and the similar strip follow the title and description, a moment after typing stops.</summary>
@@ -1030,6 +1034,7 @@ public sealed class QuickIssuePanel
     {
         _run++;
         _drafting = false;
+        ShowBones(); // no skeleton now: the description's hint is back
         _base = null;
         _note = null;
         _draftedBy = null;
