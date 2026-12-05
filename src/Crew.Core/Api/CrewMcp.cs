@@ -17,6 +17,8 @@ public interface ICrewMcpHost : ICrewApiHost
 
     /// <summary>Opens the Diff tab for one pull request. An error, or null.</summary>
     Task<string?> OpenPrDiffAsync(string repo, int number, CancellationToken ct);
+    /// <summary>Two branches of a repo in the Diff viewer, no pull request needed (base: the branch it left, when null).</summary>
+    Task<string?> OpenCompareAsync(string repo, string branch, string? baseBranch, CancellationToken ct);
 
     /// <summary>Opens inbox, pull_requests, reports or settings. False: no such page.</summary>
     bool OpenTab(string name);
@@ -83,14 +85,20 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
         // Show in Crew
         yield return Tool("open_issue", "Open a Jira issue in a Crew tab (Crew comes to the front).",
             ([Description("Issue key, e.g. PROJ-12")] string key) => { host.OpenIssue(Key(key)); return "opened " + Key(key); });
-        yield return Tool("open_diff", "Show code changes in Crew's Diff viewer: an issue's branches (issue_key), or one pull request (repo and pr).",
+        yield return Tool("open_diff", "Show code changes in Crew's Diff viewer: an issue's branches (issue_key), one pull request (repo and pr), " +
+            "or any two branches, no pull request needed (repo, branch and base: what branch adds since it left base, as a PR from branch into base would show).",
             async ([Description("Issue key: shows its branches")] string? issue_key = null,
-                   [Description("Project folder or repo name, with pr")] string? repo = null,
-                   [Description("Pull request number, with repo")] int? pr = null, CancellationToken ct = default) =>
+                   [Description("Project folder or repo name, with pr or branch")] string? repo = null,
+                   [Description("Pull request number, with repo")] int? pr = null,
+                   [Description("Branch to show, with repo (e.g. uat)")] string? branch = null,
+                   [Description("Branch it's compared with (e.g. app); default: the base branch it left")] string? @base = null,
+                   CancellationToken ct = default) =>
             {
                 if (pr is { } n && repo is { Length: > 0 } r) return await host.OpenPrDiffAsync(r, n, ct) ?? $"opened #{n}";
+                if (branch is { Length: > 0 } br && repo is { Length: > 0 } rb)
+                    return await host.OpenCompareAsync(rb, br, string.IsNullOrWhiteSpace(@base) ? null : @base.Trim(), ct) ?? $"opened {@base ?? "its base"} ← {br}";
                 if (issue_key is { Length: > 0 } k) return await host.OpenDiffAsync(Key(k), ct) ?? "opened the diff of " + Key(k);
-                return "Give issue_key, or repo and pr.";
+                return "Give issue_key, repo and pr, or repo and branch (and base).";
             });
         yield return Tool("open_tab", "Open one of Crew's pages: inbox, pull_requests, reports or settings.",
             ([Description("inbox, pull_requests, reports or settings")] string name) => host.OpenTab(name) ? "opened " + name : $"No page {name}: inbox, pull_requests, reports or settings.");

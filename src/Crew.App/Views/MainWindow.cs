@@ -850,6 +850,25 @@ public sealed partial class MainWindow : Window
         if (select) _tabs.SelectedItem = existing;
     }
 
+    /// <summary>Opens the Diff tab comparing two branches of a repo, or switches to it.</summary>
+    public void OpenCompareTab(string repoName, string branch, string baseBranch, bool select = true)
+    {
+        var tag = $"compare:{repoName}:{baseBranch}...{branch}";
+        var existing = _tabs.TabItems.OfType<TabViewItem>().FirstOrDefault(t => string.Equals(t.Tag as string, tag, StringComparison.OrdinalIgnoreCase));
+        if (existing is null)
+        {
+            existing = new TabViewItem
+            {
+                Header = TabTitle($"{baseBranch} ← {branch} · Diff"),
+                Tag = tag,
+                IconSource = new FontIconSource { Glyph = DiffPage.Glyph },
+                Content = Opening(Page(new DiffPage(repoName, branch, baseBranch).Root)),
+            };
+            _tabs.TabItems.Add(existing);
+        }
+        if (select) _tabs.SelectedItem = existing;
+    }
+
     /// <summary>Opens a pull request's Diff tab (PR mode: merge-base to head), or switches to it.</summary>
     public void OpenPrDiffTab(Crew.Core.Git.PrDetails pr, bool select = true)
     {

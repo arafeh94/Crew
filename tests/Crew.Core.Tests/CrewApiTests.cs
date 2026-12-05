@@ -313,6 +313,9 @@ public sealed class CrewApiTests : IDisposable
         Assert.Contains("opened PROJ-7", call.Body);
         Assert.Contains("PROJ-7", _host.Opened);
 
+        await Post("secret-key", """{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"open_diff","arguments":{"repo":"web","branch":"uat","base":"app"}}}""");
+        Assert.Contains("compare:web:app...uat", _host.Opened);
+
         var projects = await Post("secret-key", """{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"projects","arguments":{}}}""");
         Assert.Contains("PROJ", projects.Body); // the Jira projects Crew watches (the fake Jira gives the key as the name)
     }
@@ -333,6 +336,7 @@ public sealed class CrewApiTests : IDisposable
         public IJiraClient Jira { get; } = new Fakes.FakeJira();
         public Task<string?> OpenDiffAsync(string issueKey, CancellationToken ct) { Opened.Add("diff:" + issueKey); return Task.FromResult<string?>(null); }
         public Task<string?> OpenPrDiffAsync(string repo, int number, CancellationToken ct) { Opened.Add($"pr:{repo}#{number}"); return Task.FromResult<string?>(null); }
+        public Task<string?> OpenCompareAsync(string repo, string branch, string? baseBranch, CancellationToken ct) { Opened.Add($"compare:{repo}:{baseBranch}...{branch}"); return Task.FromResult<string?>(null); }
         public bool OpenTab(string name) => name == "inbox";
         public Task<object> PullRequestsAsync(string? repo, string state, CancellationToken ct) => Task.FromResult<object>(Array.Empty<object>());
         public Task<string> MergePrAsync(string repo, int number, string method, CancellationToken ct) => Task.FromResult("merged");

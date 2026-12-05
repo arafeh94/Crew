@@ -23,6 +23,8 @@ public sealed partial class DiffPage
     private readonly AppHost _host = AppHost.Instance;
     private readonly string _key;
     private readonly IReadOnlyList<GitBranch> _branches;
+    /// <summary>Compare mode: the one base the branch is compared with (else each branch's nearest base branch).</summary>
+    private readonly string? _compareBase;
     private readonly StackPanel _fileList = new() { Spacing = 2 };
     private readonly TextBlock _summary = Text("", "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
     private readonly Grid _view = new();
@@ -64,10 +66,16 @@ public sealed partial class DiffPage
     /// <summary>PR mode in the Pull Requests page's side panel: compact, with Open in tab and close in place of the back link.</summary>
     public DiffPage(PrDetails pr, Action openInTab, Action close) : this($"{RepoNameOf(pr.Repo)}#{pr.Pr.Number}", [], pr, (openInTab, close)) { }
 
-    private DiffPage(string key, IReadOnlyList<GitBranch> branches, PrDetails? pr, (Action OpenInTab, Action Close)? inPanel)
+    /// <summary>Two branches of one repo, no pull request needed: <paramref name="branch"/> against where it left
+    /// <paramref name="baseBranch"/> (as a pull request between them would show it).</summary>
+    public DiffPage(string repoName, string branch, string baseBranch)
+        : this($"{repoName}: {baseBranch} ← {branch}", [new GitBranch(repoName, branch, default)], null, null, baseBranch) { }
+
+    private DiffPage(string key, IReadOnlyList<GitBranch> branches, PrDetails? pr, (Action OpenInTab, Action Close)? inPanel, string? compareBase = null)
     {
         _key = key;
         _branches = branches;
+        _compareBase = compareBase;
         _pr = pr;
         _inPanel = inPanel;
 
@@ -243,7 +251,7 @@ public sealed partial class DiffPage
         ShowMessage(null);
         _summary.Text = "Comparing the branches with their base…";
         IReadOnlyList<(DiffRange Range, IReadOnlyList<DiffFile> Files)> diffs;
-        try { diffs = _pr is { } prMode ? await PrDiffAsync(prMode, cts.Token) : await _host.DiffAsync(_branches, cts.Token); }
+        try { diffs = _pr is { } prMode ? await PrDiffAsync(prMode, cts.Token) : await _host.DiffAsync(_branches, cts.Token, _compareBase); }
         catch (OperationCanceledException) { return; }
         catch (Exception ex) { _fileList.Children.Clear(); _summary.Text = "Couldn't compare: " + ex.Message; CompareFailed(ex); return; }
         if (cts.IsCancellationRequested) return;

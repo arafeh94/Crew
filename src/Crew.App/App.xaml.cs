@@ -317,6 +317,13 @@ public partial class App : Application
         _main!.OpenPrInPanel(repo, number);
     }
 
+    /// <summary>The Diff tab comparing two branches of a repo (no pull request needed).</summary>
+    public static void OpenCompare(string repoName, string branch, string baseBranch)
+    {
+        ShowMain();
+        _main!.OpenCompareTab(repoName, branch, baseBranch);
+    }
+
     public static void OpenPrDiff(Crew.Core.Git.PrDetails pr)
     {
         ShowMain();

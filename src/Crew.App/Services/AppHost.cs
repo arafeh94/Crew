@@ -85,7 +85,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     /// repo. Off the UI thread. Branches that are gone or can't be compared are left out.
     /// </summary>
     public Task<IReadOnlyList<(Crew.Core.Git.DiffRange Range, IReadOnlyList<Crew.Core.Git.DiffFile> Files)>> DiffAsync(
-        IEnumerable<Crew.Core.Git.GitBranch> branches, CancellationToken ct) => Task.Run(async () =>
+        IEnumerable<Crew.Core.Git.GitBranch> branches, CancellationToken ct, string? baseBranch = null) => Task.Run(async () =>
     {
         var repos = Settings.GitRepos();
         var result = new List<(Crew.Core.Git.DiffRange, IReadOnlyList<Crew.Core.Git.DiffFile>)>();
@@ -95,7 +95,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
             if (path is null) continue;
             try
             {
-                if (await Diff.RangeAsync(path, b.Name, Settings.BaseBranches, ct) is not { } range) continue;
+                if (await Diff.RangeAsync(path, b.Name, baseBranch is null ? Settings.BaseBranches : [baseBranch], ct) is not { } range) continue;
                 result.Add((range, await Diff.FilesAsync(range, ct)));
             }
             catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write($"diff: {b.Repo}/{b.Name}: {ex.Message}"); }
@@ -331,6 +331,15 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         if (RepoPath(repo) is not { } path) return NoProject(repo);
         if (await Task.Run(() => Prs.DetailsAsync(path, number, ct), ct) is not { } pr) return $"{Folder(path)} has no pull request #{number}.";
         App.RunOnUi(() => App.OpenPrDiff(pr));
+        return null;
+    }
+
+    public async Task<string?> OpenCompareAsync(string repo, string branch, string? baseBranch, CancellationToken ct)
+    {
+        if (RepoPath(repo) is not { } path) return NoProject(repo);
+        var range = await Task.Run(() => Diff.RangeAsync(path, branch, baseBranch is null ? Settings.BaseBranches : [baseBranch], ct), ct);
+        if (range is null) return baseBranch is null ? $"{Folder(path)} has no branch {branch}." : $"{Folder(path)} has no branch {branch}, or no {baseBranch} to compare it with.";
+        App.RunOnUi(() => App.OpenCompare(Folder(path), branch, range.BaseName));
         return null;
     }
 
