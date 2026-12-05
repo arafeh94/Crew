@@ -56,7 +56,7 @@ exists).
 | Show in Crew (3) | `open_issue(key)`; `open_diff(issue_key?, repo?, pr?)` (an issue's branches, or one pull request); `open_tab(name)` (inbox, pull_requests, reports, settings) |
 | Jira read (4) | `search_issues(jql, max?)`; `get_issue(key)` (fields, description, status, assignee, and its comments with their ids); `get_transitions(key)`; `get_editable_fields(key)` |
 | Jira write (8) | `create_issue(project, type, summary, description?, assignee?, fields?)`; `update_issue(key, fields?, description?)`; `add_comment(key, text)`; `edit_comment(key, id, text)`; `delete_comment(key, id)`; `transition(key, status)`; `assign(key, account_id)` (null unassigns); `delete_issue(key, delete_subtasks?)` |
-| Crew knows (3) | `team()` (names and account ids); `board(member?)` (with what's in progress); `activity(since?, member?)` |
+| Crew knows (4) | `team()` (names and account ids); `board(member?)` (with what's in progress); `activity(since?, member?)`; `projects()` (added later: code folders and the Jira projects Crew watches, since agents couldn't tell which projects are the user's) |
 | Git (2) | `list_prs(repo?, state?)`; `merge_pr(repo, number, method)` (GitHub's methods; then the usual follow-up) |
 
 Left out (the agent can do without them, or `/api/*` still has them): changelog, issue types, statuses, priorities,

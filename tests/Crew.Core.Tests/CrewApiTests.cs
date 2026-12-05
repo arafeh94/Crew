@@ -272,12 +272,12 @@ public sealed class CrewApiTests : IDisposable
         "open_issue", "open_diff", "open_tab",
         "search_issues", "get_issue", "get_transitions", "get_editable_fields",
         "create_issue", "update_issue", "add_comment", "edit_comment", "delete_comment", "transition", "assign", "delete_issue",
-        "team", "board", "activity",
+        "team", "board", "activity", "projects",
         "list_prs", "merge_pr",
     ];
 
     [Fact]
-    public void Mcp_OffersTheTwentyTools()
+    public void Mcp_OffersItsTools()
     {
         Assert.Equal(McpTools, new CrewMcp(_host, _api).ToolNames);
     }
@@ -312,6 +312,9 @@ public sealed class CrewApiTests : IDisposable
         var call = await Post("secret-key", """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"open_issue","arguments":{"key":"proj-7"}}}""");
         Assert.Contains("opened PROJ-7", call.Body);
         Assert.Contains("PROJ-7", _host.Opened);
+
+        var projects = await Post("secret-key", """{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"projects","arguments":{}}}""");
+        Assert.Contains("PROJ", projects.Body); // the Jira projects Crew watches (the fake Jira gives the key as the name)
     }
 
     private static Task<HttpResponseMessage> Http(HttpClient http, string url) => http.GetAsync(url);

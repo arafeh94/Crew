@@ -40,9 +40,11 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
         "describing things the user would rather see in Crew: open_issue to show an issue, open_diff to show code changes " +
         "(an issue's branches or a pull request) in Crew's Diff viewer instead of printing a diff, open_tab for Crew's pages. " +
         "Jira tools act as the user, with their full rights (they can edit and delete): use the Jira tools here rather than " +
-        "a browser or curl. board, activity and team are what Crew already knows about the team, without a Jira search.";
+        "a browser or curl. projects lists the user's projects (their code folders, where the work happens, and the Jira " +
+        "projects Crew watches); board, activity and team are what Crew already knows about the team, without a Jira search.";
 
     private McpServerOptions? _options;
+    private readonly Jira.ProjectNames _jiraNames = new(() => host.Jira);
 
     private McpServerOptions Options => _options ??= new McpServerOptions
     {
@@ -163,6 +165,23 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
                 if (since is not null) q["since"] = since;
                 if (member is not null) q["member"] = member;
                 return await ApiAsync("/api/events", q, ct);
+            });
+
+        yield return Tool("projects", "The user's projects: their code projects (name, folder, whether it's a git repo) with the base branches, and the Jira projects Crew watches (key, name).",
+            async (CancellationToken ct) =>
+            {
+                var s = host.Settings;
+                return (object)new
+                {
+                    code = s.ProjectPaths.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => new
+                    {
+                        name = Path.GetFileName(p.TrimEnd('\\', '/')),
+                        folder = p,
+                        git = Directory.Exists(Path.Combine(p, ".git")) || File.Exists(Path.Combine(p, ".git")),
+                    }),
+                    baseBranches = s.BaseBranches,
+                    jira = await _jiraNames.ForAsync(s.ProjectKeys, ct),
+                };
             });
 
         // Git
