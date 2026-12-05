@@ -165,17 +165,19 @@ public sealed class PeoplePicker : IPicker
         _marked = item;
         _markedWas = item.Content as UIElement;
         var name = item.Content as TextBlock;
-        item.Content = new StackPanel
+        // The name, then at the row's end Jeff's confidence and the lightning (as the Auto row has it).
+        var end = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 8,
+            Spacing = 6,
             Children =
             {
-                new TextBlock { Text = name?.Text ?? "", VerticalAlignment = VerticalAlignment.Center },
-                new FontIcon { Glyph = "\uE945", FontSize = 12, Foreground = Crew.App.Services.Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center },
                 new TextBlock { Text = note ?? "", FontSize = 12, Foreground = Crew.App.Services.Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center },
+                new FontIcon { Glyph = "\uE945", FontSize = 13, Foreground = Crew.App.Services.Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center },
             },
         };
+        item.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        item.Content = AtEnds(new TextBlock { Text = name?.Text ?? "", VerticalAlignment = VerticalAlignment.Center }, end);
         _list.SelectedItem = item;
         _list.ScrollIntoView(item);
         item.Focus(FocusState.Keyboard);
@@ -183,7 +185,11 @@ public sealed class PeoplePicker : IPicker
 
     private void Unmark()
     {
-        if (_marked is { } m && _markedWas is { } was) m.Content = was;
+        if (_marked is { } m && _markedWas is { } was)
+        {
+            m.Content = was;
+            m.ClearValue(Control.HorizontalContentAlignmentProperty);
+        }
         _marked = null;
         _markedWas = null;
     }
@@ -286,6 +292,7 @@ public sealed class PeoplePicker : IPicker
                 4 => AutoRow(),
                 _ => new TextBlock { Text = e.Text },
             };
+            if (e.Kind == 4) item.HorizontalContentAlignment = HorizontalAlignment.Stretch; // the lightning at the row's end
             if (e.Tag is null) item.IsEnabled = false;
             else item.Tapped += (_, _) => Choose(e.Tag);
             _rows[KeyOf(e)] = item;
@@ -296,20 +303,23 @@ public sealed class PeoplePicker : IPicker
         Crew.App.Services.Log.Write($"timing: people picker built {entries.Count} rows in {started.ElapsedMilliseconds} ms");
     }
 
-    /// <summary>The Auto row: a lightning in the accent, then "Auto" ("Picking…" while it asks).</summary>
-    private StackPanel AutoRow()
+    /// <summary>The Auto row: "Auto" ("Picking…" while it asks), and the lightning in the accent at the row's end.</summary>
+    private Grid AutoRow()
     {
         var p = Crew.App.Services.Theme.Current;
         _autoText = new TextBlock { Text = _asking ? "Picking…" : "Auto", VerticalAlignment = VerticalAlignment.Center };
-        return new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            Children =
-            {
-                new FontIcon { Glyph = "\uE945", FontSize = 13, Foreground = Crew.App.Services.Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center },
-                _autoText,
-            },
-        };
+        return AtEnds(_autoText, new FontIcon { Glyph = "\uE945", FontSize = 13, Foreground = Crew.App.Services.Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center });
+    }
+
+    /// <summary>A row's content with <paramref name="start"/> on the left and <paramref name="end"/> at the right edge.</summary>
+    private static Grid AtEnds(UIElement start, UIElement end)
+    {
+        var grid = new Grid { ColumnSpacing = 8 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.Children.Add(start);
+        Grid.SetColumn((FrameworkElement)end, 1);
+        grid.Children.Add(end);
+        return grid;
     }
 }
