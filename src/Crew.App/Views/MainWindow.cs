@@ -488,60 +488,11 @@ public sealed partial class MainWindow : Window
             AskInputs(c, inputs);
         }
 
-        // The command has "{…}" inputs: ask for them in the same popup, then run it with them filled in.
-        void AskInputs(ProjectCommand c, IReadOnlyList<CommandInputs.Input> inputs)
-        {
-            var fields = new StackPanel { Spacing = 12 };
-            var values = new List<(CommandInputs.Input Input, Func<string> Value)>();
-            foreach (var input in inputs)
-            {
-                if (input.Kind == CommandInputs.Kind.Branch)
-                {
-                    // The base branches from Settings, in the shared tile picker.
-                    var pick = new GridPicker { Placeholder = "Pick a branch" };
-                    pick.Set(s.BaseBranches.Select(b => (b, b, "")).ToList(), "");
-                    fields.Children.Add(new StackPanel { Spacing = 6, Children = { Text(input.Label, "BodyTextBlockStyle", "TextFillColorSecondaryBrush"), pick.Root } });
-                    values.Add((input, () => pick.Selected));
-                }
-                else
-                {
-                    var box = new TextBox { Header = input.Label, PlaceholderText = input.Label };
-                    fields.Children.Add(box);
-                    values.Add((input, () => box.Text.Trim()));
-                }
-            }
-            var error = Text("", "CaptionTextBlockStyle", "SystemFillColorCriticalBrush");
-            error.TextWrapping = TextWrapping.Wrap;
-            var back = CrewButton("", "Back", text: true);
-            back.Click += (_, _) => flyout.Content = main;
-            var go = CrewButton("", "Run", primary: true);
-            void Go()
-            {
-                var missing = values.FirstOrDefault(v => v.Value().Length == 0);
-                if (missing.Input is not null) { error.Text = $"Fill in {missing.Input.Label}."; return; }
-                var filled = CommandInputs.Fill(c.Command, values.ToDictionary(v => v.Input.Token, v => v.Value()));
-                var result = CommandRunner.Run(new ProjectCommand { Program = c.Program, Project = c.Project, Title = c.Title, Command = filled }, s);
-                if (result is null) flyout.Hide();
-                else error.Text = result;
-            }
-            go.Click += (_, _) => Go();
-            foreach (var box in fields.Children.OfType<TextBox>())
-                box.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) { e.Handled = true; Go(); } };
-            var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { back, go } };
-            flyout.Content = new StackPanel
-            {
-                Spacing = 12,
-                Width = 560,
-                Children =
-                {
-                    Text(string.IsNullOrWhiteSpace(c.Title) ? "Run" : c.Title, "SubtitleTextBlockStyle"),
-                    Text(CommandRunner.Label(c.Program) + " · " + c.Command, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
-                    fields,
-                    IssuePage.PickerFooter(error, buttons),
-                },
-            };
-            fields.Children.OfType<TextBox>().FirstOrDefault()?.Focus(FocusState.Programmatic);
-        }
+        // The command has "{…}" inputs: ask for them in the same popup (the shared prompt), then run it with them filled in.
+        void AskInputs(ProjectCommand c, IReadOnlyList<CommandInputs.Input> inputs) =>
+            CommandPrompt.Show(flyout, string.IsNullOrWhiteSpace(c.Title) ? "Run" : c.Title, CommandRunner.Label(c.Program) + " · " + c.Command, inputs, s,
+                values => CommandRunner.Run(new ProjectCommand { Program = c.Program, Project = c.Project, Title = c.Title, Command = CommandInputs.Fill(c.Command, values) }, s),
+                back: () => flyout.Content = main);
         runButton.Click += (_, _) => RunSelected();
         commandList.DoubleTapped += (_, _) => RunSelected(); // a double-click runs it too
         projectList.SelectedIndex = 0;
