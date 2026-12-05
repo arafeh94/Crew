@@ -25,9 +25,10 @@ public static partial class MergeMethods
     /// <summary>The id the button remembers for a command (Settings' MergeMethod).</summary>
     public static string Id(ProjectCommand c) => "cmd:" + c.Project + "|" + c.Title;
 
-    /// <summary>The commands ticked as merge methods for the project in <paramref name="repo"/>, in Settings order.</summary>
+    /// <summary>The commands ticked as merge methods for the project in <paramref name="repo"/> (its own, and the
+    /// "Current project" ones), in Settings order.</summary>
     public static IReadOnlyList<ProjectCommand> For(CrewSettings s, string repo) =>
-        s.ProjectCommands.Where(c => c.Merge && !string.IsNullOrWhiteSpace(c.Command) && SameFolder(c.Project, repo)).ToList();
+        s.ProjectCommands.Where(c => c.Merge && !string.IsNullOrWhiteSpace(c.Command) && (c.ForCurrentProject || SameFolder(c.Project, repo))).ToList();
 
     public static IReadOnlyList<Option> Options(IReadOnlySet<string> allowed, IReadOnlyList<ProjectCommand> commands) =>
     [

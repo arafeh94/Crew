@@ -27,6 +27,22 @@ public class MergeMethodsTests
     }
 
     [Fact]
+    public void For_IncludesCurrentProjectCommands_ForEveryRepo()
+    {
+        var s = new CrewSettings
+        {
+            ProjectCommands =
+            [
+                new ProjectCommand { Project = ProjectCommand.CurrentProject, Title = "Merge", Command = "/merge {pr}", Merge = true },
+                new ProjectCommand { Project = @"C:\Other", Title = "Other", Command = "x", Merge = true },
+            ],
+        };
+        Assert.Equal(["Merge"], MergeMethods.For(s, @"C:\Repo").Select(c => c.Title));
+        var run = s.ProjectCommands[0].In(@"C:\Repo", "/merge 7");
+        Assert.Equal((@"C:\Repo", "/merge 7", "Merge", true), (run.Project, run.Command, run.Title, run.Merge));
+    }
+
+    [Fact]
     public void Options_ListAllowedGitHubMethods_ThenCommands()
     {
         var command = new ProjectCommand { Project = @"C:\Repo", Title = "Skill", Command = "/merge", Merge = true };

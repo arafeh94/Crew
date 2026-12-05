@@ -164,7 +164,7 @@ public sealed class MergeButton
         {
             foreach (var pr in prs)
             {
-                var filled = new ProjectCommand { Program = command.Program, Project = command.Project, Title = command.Title, Command = MergeMethods.Fill(command.Command, pr.Pr, typed) };
+                var filled = command.In(pr.Repo, MergeMethods.Fill(command.Command, pr.Pr, typed)); // runs in the pull request's project
                 if (CommandRunner.Run(filled, Settings) is { } error) return error;
                 MergeWatch.Start(pr, label, _merged);
             }

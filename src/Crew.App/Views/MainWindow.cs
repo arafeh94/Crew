@@ -450,11 +450,16 @@ public sealed partial class MainWindow : Window
             return;
         }
         static string Folder(string p) => System.IO.Path.GetFileName(p.TrimEnd('\\', '/')) is { Length: > 0 } n ? n : p;
-        var projects = commands.Select(c => c.Project).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        // "Current project" commands show under every project; the project picked on the left is where they run.
+        var anyCurrent = commands.Any(c => c.ForCurrentProject);
+        var projects = commands.Where(c => !c.ForCurrentProject).Select(c => c.Project)
+            .Concat(anyCurrent ? s.ProjectPaths : [])
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        bool For(ProjectCommand c, string? project) => c.ForCurrentProject || string.Equals(c.Project, project, StringComparison.OrdinalIgnoreCase);
         var projectList = new ListView { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 320 };
         foreach (var p in projects)
         {
-            var n = commands.Count(c => string.Equals(c.Project, p, StringComparison.OrdinalIgnoreCase));
+            var n = commands.Count(c => For(c, p));
             projectList.Items.Add(IssuePage.PickerItem(Folder(p), p, n == 1 ? "1 command" : $"{n} commands"));
         }
         var commandList = new ListView { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 320 };
@@ -467,7 +472,7 @@ public sealed partial class MainWindow : Window
         {
             commandList.Items.Clear();
             var project = (projectList.SelectedItem as ListViewItem)?.Tag as string;
-            shown = commands.Where(c => string.Equals(c.Project, project, StringComparison.OrdinalIgnoreCase)).ToList();
+            shown = commands.Where(c => For(c, project)).Select(c => c.ForCurrentProject && project is not null ? c.In(project) : c).ToList();
             for (var i = 0; i < shown.Count; i++)
             {
                 var c = shown[i];

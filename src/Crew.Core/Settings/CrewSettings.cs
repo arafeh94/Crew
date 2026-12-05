@@ -309,10 +309,21 @@ public class CrewSettings
 /// </summary>
 public class ProjectCommand
 {
+    /// <summary>Project for a command that runs in whichever project is at hand ("Current project").</summary>
+    public const string CurrentProject = "*";
+
     public string Program { get; set; } = "terminal";
+    /// <summary>The project folder, or <see cref="CurrentProject"/>.</summary>
     public string Project { get; set; } = "";
     public string Title { get; set; } = "";
     public string Command { get; set; } = "";
     /// <summary>Also offered on the merge button for this project's pull requests (Git.MergeMethods).</summary>
     public bool Merge { get; set; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ForCurrentProject => Project == CurrentProject;
+
+    /// <summary>This command run in <paramref name="folder"/>, with <paramref name="command"/> as its text when given.</summary>
+    public ProjectCommand In(string folder, string? command = null) =>
+        new() { Program = Program, Project = folder, Title = Title, Command = command ?? Command, Merge = Merge };
 }

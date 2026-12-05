@@ -1006,6 +1006,10 @@ public sealed partial class SettingsPage
     private void FillProjects(ComboBox box, string? selected)
     {
         box.Items.Clear();
+        // First: the project at hand when it runs (a merge's pull request, the project picked in Run a command).
+        var current = new ComboBoxItem { Content = "Current project", Tag = ProjectCommand.CurrentProject };
+        box.Items.Add(current);
+        if (selected == ProjectCommand.CurrentProject) box.SelectedItem = current;
         foreach (var path in ProjectLines())
         {
             var name = Path.GetFileName(path.TrimEnd('\\', '/'));
@@ -1013,7 +1017,8 @@ public sealed partial class SettingsPage
             box.Items.Add(item);
             if (string.Equals(path, selected, StringComparison.OrdinalIgnoreCase)) box.SelectedItem = item;
         }
-        if (box.SelectedItem is null && box.Items.Count > 0) box.SelectedIndex = 0;
+        if (box.SelectedItem is null && box.Items.Count > 1) box.SelectedIndex = 1; // a new command: the first real project
+        box.SelectedItem ??= current;
     }
 
     /// <summary>One command: program, project, title and the command, with a remove button.</summary>
