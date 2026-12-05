@@ -359,6 +359,34 @@ public sealed partial class MainWindow : Window
         Background = Theme.B(Theme.Current.Critical),
     };
 
+    /// <summary>
+    /// Header: Update, like the buttons next to it with a yellow dot, shown only while an update is ready (a newer
+    /// commit or release that nothing blocks). A click runs it at once, as Settings → General's Update does.
+    /// </summary>
+    private FrameworkElement UpdateButton()
+    {
+        var button = IconButton("", "Update Crew");
+        var dot = new InfoBadge
+        {
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 6, 6, 0),
+            IsHitTestVisible = false,
+            Background = Theme.B(Theme.Current.Warning),
+        };
+        var holder = new Grid { Children = { button, dot } };
+        button.Click += (_, _) =>
+        {
+            if (Updates.Run() is { } why) Toast(button, why, error: true);
+        };
+        void Show() => holder.Visibility = Updates.Status is { Ready: true } && Updates.Error is null
+            ? Visibility.Visible : Visibility.Collapsed;
+        Show();
+        Action show = () => App.RunOnUi(Show);
+        Hook(() => Updates.Changed += show, () => Updates.Changed -= show);
+        return holder;
+    }
+
     private void UpdateBadge()
     {
         var n = _host.Notifications().Count;
@@ -1268,6 +1296,7 @@ public sealed partial class MainWindow : Window
         header.Children.Add(statusBox);
         header.Children.Add(buttons);
         buttons.Children.Insert(buttons.Children.IndexOf(reports) + 1, prs);
+        buttons.Children.Insert(buttons.Children.IndexOf(_refresh), UpdateButton());
 
         var boardHeader = new Grid { ColumnSpacing = 8 };
         boardHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
