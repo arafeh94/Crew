@@ -18,7 +18,9 @@ internal sealed class ParentPicker
     private readonly AppHost _host = AppHost.Instance;
     private readonly SearchPicker _picker = new("\uE8B9", "Search issues: key or words of the title") { Placeholder = "No parent" };
     private readonly Button _suggest;
-    private readonly TextBlock _suggestText = new() { FontSize = 12.5, MaxWidth = 280, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button _clear;
+    private readonly TextBlock _suggestKey = new() { FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _suggestText = new() { FontSize = 13, MaxWidth = 240, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     private IReadOnlyList<JiraIssue> _issues = [];
     private Task? _loading;
     private string _text = "";
@@ -42,20 +44,53 @@ internal sealed class ParentPicker
     public ParentPicker()
     {
         var p = Theme.Current;
+        // The suggestion: a dashed chip in the accent ("SUGGESTED KEY title +"); a click sets it and it goes away.
+        var accent = Theme.B(p.AccentText);
+        _suggestKey.Foreground = accent;
+        _suggestText.Foreground = accent;
+        var chip = new Grid { Height = PickerHeight };
+        chip.Children.Add(new Microsoft.UI.Xaml.Shapes.Rectangle
+        {
+            RadiusX = 7,
+            RadiusY = 7,
+            Stroke = Theme.B(p.Accent, 0x99),
+            StrokeThickness = 1,
+            StrokeDashArray = [4, 3],
+            Fill = Theme.Soft(p.Accent),
+        });
+        chip.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 7,
+            Padding = new Thickness(11, 0, 11, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                new TextBlock { Text = "SUGGESTED", FontSize = 10.5, FontWeight = Microsoft.UI.Text.FontWeights.Bold, CharacterSpacing = 40, Foreground = accent, VerticalAlignment = VerticalAlignment.Center },
+                _suggestKey,
+                _suggestText,
+                new FontIcon { Glyph = "\uE710", FontSize = 11, Foreground = accent, VerticalAlignment = VerticalAlignment.Center },
+            },
+        });
         _suggest = new Button
         {
-            Content = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 6,
-                Children = { new FontIcon { Glyph = "\uE945", FontSize = 12, Foreground = Theme.B(p.AccentText) }, _suggestText },
-            },
-            Padding = new Thickness(10, 5, 10, 6),
+            Content = chip,
+            Padding = new Thickness(0),
             MinHeight = 0,
             Visibility = Visibility.Collapsed,
             VerticalAlignment = VerticalAlignment.Center,
         };
         Style(_suggest, ButtonKind.Text);
+        _clear = IconButton("\uE711", "Remove the parent");
+        _clear.Width = _clear.Height = 28;
+        ((FontIcon)_clear.Content).FontSize = 10;
+        _clear.VerticalAlignment = VerticalAlignment.Center;
+        _clear.Visibility = Visibility.Collapsed;
+        _clear.Click += (_, _) =>
+        {
+            Pick("");
+            Changed?.Invoke(_selected);
+        };
         _suggest.Click += (_, _) =>
         {
             if (_best is null) return;
@@ -67,7 +102,7 @@ internal sealed class ParentPicker
             Pick(tag);
             Changed?.Invoke(_selected);
         };
-        Root = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _picker.Root, _suggest } };
+        Root = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Children = { _picker.Root, _clear } }, _suggest } };
         Fill();
     }
 
@@ -139,9 +174,12 @@ internal sealed class ParentPicker
 
     private void ShowSuggestion()
     {
-        _suggest.Visibility = _best is not null && _best.Key != _selected ? Visibility.Visible : Visibility.Collapsed;
+        _clear.Visibility = _selected.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        // Once a parent is chosen the suggestion has done its job.
+        _suggest.Visibility = _best is not null && _selected.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (_best is null) return;
-        _suggestText.Text = $"Suggested: {_best.Key} {_best.Summary}";
+        _suggestKey.Text = _best.Key;
+        _suggestText.Text = _best.Summary;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_suggest, $"Set the parent to the suggested {_best.Key}, {_best.Summary}");
     }
 

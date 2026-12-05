@@ -508,6 +508,30 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         _ = RefreshAsync(CancellationToken.None);
     }
 
+    /// <summary>The AI's title, description and estimate for a New issue note (its @tokens already taken out).</summary>
+    public Task<DraftedText> DraftTextAsync(string note, string type, CancellationToken ct) =>
+        QuickIssues.DraftTextAsync(note, type, Settings, ct);
+
+    private IReadOnlyList<string>? _types;
+
+    /// <summary>The first project's issue types that aren't subtasks (Task, Bug, Story, Epic…); read once, again after Home's refresh.</summary>
+    public async Task<IReadOnlyList<string>> IssueTypeNamesAsync(CancellationToken ct)
+    {
+        if (_types is { } kept) return kept;
+        var project = Settings.ProjectKeys.FirstOrDefault();
+        if (project is null) return ["Task", "Bug"];
+        var types = await Jira.IssueTypesAsync(project, ct);
+        return _types = types.Where(t => !t.Subtask).Select(t => t.Name).ToList();
+    }
+
+    /// <summary>Jira's own text search (summary, description, comments) in the projects, newest first; for New issue's similar issues.</summary>
+    public Task<IReadOnlyList<JiraIssue>> TextSearchAsync(string text, CancellationToken ct, int max = 10)
+    {
+        var keys = string.Join(", ", Settings.ProjectKeys.Select(k => '"' + k + '"'));
+        var q = text.Replace("\\", " ").Replace("\"", " ").Trim();
+        return Jira.SearchAsync($"project in ({keys}) AND text ~ \"{q}\" ORDER BY updated DESC", ct, max);
+    }
+
     private (string Projects, IReadOnlyList<JiraIssue> Issues)? _parents;
     private Task<IReadOnlyList<JiraIssue>>? _parentsLoading;
 
@@ -543,6 +567,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         _statuses = null;
         _priorities = null;
         _parents = null;
+        _types = null;
     }
 
     /// <summary>Sets the issue another one belongs to (Jira's parent), or removes it with null.</summary>

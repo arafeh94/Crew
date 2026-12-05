@@ -2,95 +2,710 @@ using Crew.App.Services;
 using Crew.Core.Issues;
 using Crew.Core.Jira;
 using Crew.Core.Settings;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Documents;
+using Microsoft.UI.Xaml.Input;
+using VirtualKey = Windows.System.VirtualKey;
+using VirtualKeyModifiers = Windows.System.VirtualKeyModifiers;
 using static Crew.App.Views.WindowHelpers;
 
 namespace Crew.App.Views;
 
 /// <summary>
-/// "@bug @sam \"what's broken\"" → AI drafts the issue → editable preview → Create in Jira.
-/// Typing @ suggests issue types and team members.
+/// New issue, in two steps.
+/// <para><b>Typing:</b> one command line. @tokens (people, types, difficulty, dates, parent) become chips; a dropdown
+/// inside the card (never over the Actions below) lists the @ suggestions and the existing issues that look like the
+/// note, so a duplicate is caught first. ↑↓ moves, Enter on an issue opens it, Enter with nothing picked drafts.</para>
+/// <para><b>Draft:</b> the AI writes the title and description (both editable) while the pills already hold what the
+/// tokens set; tokens always win over the AI. Parent picker with the suggested parent, a "Looks similar to" strip,
+/// Ctrl+Enter creates.</para>
 /// </summary>
 public sealed class QuickIssuePanel
 {
     private readonly AppHost _host = AppHost.Instance;
-    private readonly AutoSuggestBox _box = new()
+    private readonly TextBlock _projectKey = new() { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
+
+    // ---- Step 1: the command line and its dropdown.
+    private readonly StackPanel _step1 = new() { Spacing = 8 };
+    private readonly TextBox _input = new()
     {
-        PlaceholderText = "@task @sam @3days what to do · Enter to draft",
-        UpdateTextOnSelect = false,
-        QueryIcon = new SymbolIcon(Symbol.Send),
+        PlaceholderText = "@task @sam what to do · Enter to draft",
+        FontSize = 15,
+        MinHeight = 42,
+        VerticalContentAlignment = VerticalAlignment.Center,
     };
-    private readonly StackPanel _skeleton = new() { Spacing = 10, Visibility = Visibility.Collapsed };
-    private readonly TextBlock _message = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
-    /// <summary>
-    /// The created issue's key after "Created task · ": a button, not a Hyperlink inside the text. A clicked Hyperlink
-    /// kept keyboard focus inside the hidden Crew page, and WinUI crashed ("The parameter is incorrect") on the way back.
-    /// </summary>
-    private readonly HyperlinkButton _created = new()
-    {
-        Padding = new Thickness(0),
-        MinHeight = 0,
-        FontSize = 12,
-        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-        VerticalAlignment = VerticalAlignment.Center,
-        Visibility = Visibility.Collapsed,
-    };
-    private string? _createdKey;
-    private readonly StackPanel _preview = new() { Spacing = 10, Visibility = Visibility.Collapsed };
+    private readonly StackPanel _chips = new() { Orientation = Orientation.Horizontal, Spacing = 4, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+    private readonly List<NoteToken> _tokens = [];
+    private readonly Border _drop = new() { Visibility = Visibility.Collapsed, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Padding = new Thickness(4) };
+    private readonly StackPanel _dropList = new();
+    private readonly List<(Border Row, Action Run, bool Issue, TextBlock? Hint)> _options = [];
+    private int _hi = -1;
+    private ActiveToken? _lastActive;
+    private bool _dismissed;
+    private bool _settingInput;
+    private readonly Dictionary<string, (Border Row, TextBlock? Hint)> _sugRows = [];
+    private readonly Dictionary<string, IssueRow> _issueRows = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, StackPanel> _heads = [];
+    private readonly TextBlock _matching = new() { FontSize = 11, Margin = new Thickness(6, 0, 0, 0) };
+    private UIElement _similarHead = null!;
+    private Border _divider = null!;
+    private UIElement _hints = null!;
+
+    // What similar issues are matched against: the projects' open issues, the board, and Jira's text search.
+    private IReadOnlyList<JiraIssue> _open = [];
+    private IReadOnlyList<JiraIssue> _board = [];
+    private readonly Dictionary<string, IReadOnlyList<JiraIssue>> _textHits = [];
+    private DispatcherQueueTimer? _searchSoon;
+    private IReadOnlyList<string> _types = ["Task", "Bug"];
+
+    // ---- Step 2: the draft.
+    private readonly StackPanel _step2 = new() { Spacing = 12, Visibility = Visibility.Collapsed };
+    private readonly TextBlock _sourceLabel = new() { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _sourceNote = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+    private readonly HyperlinkButton _editNote = new() { Content = "Edit note", Padding = new Thickness(4, 0, 4, 0), MinHeight = 0, FontSize = 12.5 };
+    private readonly Border _strip = new() { Visibility = Visibility.Collapsed, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Padding = new Thickness(12, 7, 6, 7) };
+    private readonly TextBlock _stripText = new() { FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Border _stripBadge = new();
+    private string? _stripKey;
+    private string? _stripDismissed;
+    private readonly TextBox _title = new() { MaxLength = QuickIssueService.CreateMax, FontSize = 16, FontWeight = FontWeights.SemiBold, MinHeight = 40, VerticalContentAlignment = VerticalAlignment.Center };
+    private readonly TextBox _description = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 120, MaxHeight = 280, FontSize = 13.5 };
+    private readonly UIElement _titleBone = Bone(0, 16, 4);
+    private readonly UIElement _descBone = SkeletonLines(3);
     private readonly GridPicker _type = new();
     private readonly PeoplePicker _assignee = new(pickGroups: false);
-    private readonly TextBox _summary = new() { Header = "Title", MaxLength = Crew.Core.Issues.QuickIssueService.SummaryMax };
-    private readonly TextBox _description = new() { Header = "Description", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 110, MaxHeight = 260 };
-    private readonly TextBlock _draftedBy = Text("", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
-    private readonly Button _create = CrewButton("\uE710", "Create", primary: true);
-    private List<MentionSuggestion> _suggestions = [];
-    private IssueDraft? _draft;
-    private readonly PlanPicker _plan = new();
-    /// <summary>The issue it belongs to, with the most alike open issue suggested from the title and description.</summary>
+    private readonly PlanPicker _plan = new(pills: true);
     private readonly ParentPicker _parent = new();
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _suggestSoon;
-    private UIElement _planRoot = null!;
+    private readonly TextBlock _error = new() { TextWrapping = TextWrapping.Wrap, FontSize = 13, Visibility = Visibility.Collapsed };
+    private readonly Button _create;
+    private readonly List<UploadFile> _images = [];
+    private readonly StackPanel _attached = new() { Spacing = 2, Visibility = Visibility.Collapsed };
+    private DispatcherQueueTimer? _draftSoon;
+
+    /// <summary>The note behind the draft, for Edit note: its text and chips.</summary>
+    private (string Text, List<NoteToken> Tokens)? _note;
+    /// <summary>The draft's base: a widget's report keeps its labels; null for a draft from the note.</summary>
+    private IssueDraft? _base;
+    private string _freeText = "";
+    private string? _draftedBy;
+    private bool _drafting, _titleTyped, _descTyped, _settingText;
+    private int _run;
+    private (int Points, DateOnly Due) _defaults;
 
     public QuickIssuePanel()
     {
-        _box.TextChanged += OnTextChanged;
-        _box.QuerySubmitted += async (_, e) =>
+        var p = Theme.Current;
+        _create = CrewButton("\uE710", "Create", primary: true);
+        Root = Card(new StackPanel { Spacing = 12, Children = { Header(), _step1, _step2 } });
+        BuildStep1();
+        BuildStep2();
+        ActionControls.AcceptImageDrops((Border)Root, files => { if (_step2.Visibility == Visibility.Visible) AddImages(files); }, ShowError);
+        // Ctrl+Enter creates from anywhere in the card; Esc in the draft goes back to an empty note.
+        var create = new KeyboardAccelerator { Key = VirtualKey.Enter, Modifiers = VirtualKeyModifiers.Control };
+        create.Invoked += async (_, e) => { if (_step2.Visibility == Visibility.Visible) { e.Handled = true; await CreateAsync(); } };
+        Root.KeyboardAccelerators.Add(create);
+        Root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
+        ShowProject();
+    }
+
+    public UIElement Root { get; }
+
+    private UIElement Header()
+    {
+        var p = Theme.Current;
+        var head = new Grid();
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.Children.Add(new TextBlock { Text = "New issue", FontSize = 18, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1) });
+        _projectKey.Foreground = Theme.B(p.Text2);
+        Grid.SetColumn(_projectKey, 1);
+        head.Children.Add(_projectKey);
+        return head;
+    }
+
+    private string Project => _host.Settings.ProjectKeys.FirstOrDefault() ?? "Jira";
+
+    private void ShowProject()
+    {
+        _projectKey.Text = Project;
+        ((StackPanel)_create.Content).Children.OfType<TextBlock>().First().Text = $"CREATE IN {Project.ToUpperInvariant()}";
+    }
+
+    // =====================================================================================================
+    // Step 1
+    // =====================================================================================================
+
+    private void BuildStep1()
+    {
+        var p = Theme.Current;
+        var send = IconButton("\uE724", "Draft the issue");
+        send.Width = send.Height = 32;
+        ((FontIcon)send.Content).Foreground = Theme.B(p.AccentText);
+        send.Margin = new Thickness(0, 0, 5, 0);
+        send.HorizontalAlignment = HorizontalAlignment.Right;
+        send.VerticalAlignment = VerticalAlignment.Center;
+        send.Click += async (_, _) => await GoDraftAsync(ai: true);
+        _chips.HorizontalAlignment = HorizontalAlignment.Left;
+        // The chips sit inside the box, before the text: the text starts after them.
+        _chips.SizeChanged += (_, _) => PadInput();
+        _input.Padding = new Thickness(12, 0, 44, 0);
+        _input.TextChanged += (_, _) => OnInput();
+        _input.SelectionChanged += (_, _) =>
         {
-            if (e.ChosenSuggestion is string label) Insert(label);
-            else await DraftAsync();
+            if (_settingInput || _input.FocusState == FocusState.Unfocused) return;
+            var at = NoteTokens.At(_input.Text, _input.SelectionStart);
+            if (at?.Start != _lastActive?.Start || at?.Partial != _lastActive?.Partial) UpdateDrop();
         };
-        _box.GotFocus += (_, _) => { if (_box.Text.Length == 0) OnTextChanged(_box, null); };
-        // Tab completes the @word being typed with the first suggestion (@b + Tab → @bug).
-        _box.PreviewKeyDown += (_, e) =>
+        _input.PreviewKeyDown += OnInputKey;
+        _input.GotFocus += (_, _) => _ = LoadPoolAsync();
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_input, "New issue note");
+        var line = new Grid { Children = { _input, _chips, send } };
+
+        _drop.Background = Theme.B(p.Card2);
+        _drop.BorderBrush = Theme.B(p.Border);
+        _drop.Child = _dropList;
+        _matching.Foreground = Theme.B(p.Text3);
+        _similarHead = Head("SIMILAR ISSUES", "· check it doesn't exist already");
+        _divider = new Border { Height = 1, Background = Theme.B(p.Border), Margin = new Thickness(6, 4, 6, 4) };
+        _hints = Hints();
+        _step1.Children.Add(line);
+        _step1.Children.Add(_drop);
+    }
+
+    private void PadInput() => _input.Padding = new Thickness(_tokens.Count == 0 ? 12 : _chips.ActualWidth + 14, 0, 44, 0);
+
+    private UIElement Hints()
+    {
+        var p = Theme.Current;
+        static Border Key(string k, string border, string fg) => new()
         {
-            if (e.Key != Windows.System.VirtualKey.Tab) return;
-            if (TokenAtCaret() is not { Token: var token } || !token.StartsWith('@')) return;
-            var first = Suggest(token[1..]).FirstOrDefault();
-            if (first is null) return;
-            _suggestions = [first];
-            Insert(first.Label);
-            e.Handled = true;
+            BorderBrush = Theme.B(border),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(6, 0, 6, 1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock { Text = k, FontSize = 11, FontFamily = SettingsKit.Mono, Foreground = Theme.B(fg) },
         };
+        StackPanel Hint(string k, string text, bool lead = false) => new()
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            Children =
+            {
+                Key(k, lead ? p.Accent : p.Border, lead ? p.AccentText : p.Text2),
+                new TextBlock { Text = text, FontSize = 12, Foreground = Theme.B(lead ? p.Text1 : p.Text2), VerticalAlignment = VerticalAlignment.Center },
+            },
+        };
+        var row = new Grid { ColumnSpacing = 14, Padding = new Thickness(10, 8, 10, 4) };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var move = Hint("↑↓", "move");
+        var open = Hint("↵", "on an issue: open it");
+        var create = Hint("↵", "nothing picked: create new", lead: true);
+        create.HorizontalAlignment = HorizontalAlignment.Right;
+        Grid.SetColumn(open, 1);
+        Grid.SetColumn(create, 2);
+        row.Children.Add(move);
+        row.Children.Add(open);
+        row.Children.Add(create);
+        return new Border { BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(0, 1, 0, 0), Margin = new Thickness(0, 4, 0, 0), Child = row };
+    }
 
-        _type.Set(Handles.Types.Select(t => (t, Cap(t), Glyphs.Type(t))).ToList(), Handles.Types[0]);
+    private UIElement Head(string title, string? note = null)
+    {
+        var p = Theme.Current;
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Padding = new Thickness(10, 8, 10, 4) };
+        head.Children.Add(new TextBlock { Text = title, FontSize = 11, FontWeight = FontWeights.SemiBold, CharacterSpacing = 80, Foreground = Theme.B(p.Text2) });
+        if (note is not null) head.Children.Add(new TextBlock { Text = note, FontSize = 11, Margin = new Thickness(6, 0, 0, 0), Foreground = Theme.B(p.Text3) });
+        return head;
+    }
 
-        var cancel = CrewButton("\uE711", "Cancel", text: true);
-        cancel.Click += (_, _) => Reset(keepText: true);
-        _create.Click += async (_, _) => await CreateAsync();
+    /// <summary>The open issues (parents and similar) and the issue types, read once (Home's refresh reads them again).</summary>
+    private async Task LoadPoolAsync()
+    {
+        try { _board = _host.State.LoadBoard(); } catch (Exception ex) { Log.Write("new issue: board: " + ex.Message); }
+        try
+        {
+            _types = await _host.IssueTypeNamesAsync(CancellationToken.None);
+            _open = await _host.ParentChoicesAsync(CancellationToken.None);
+            if (_input.Text.Length > 0) UpdateDrop();
+        }
+        catch (Exception ex) { Log.Write("new issue: issues: " + ex.Message); }
+    }
 
-        static UIElement Labeled(string label, UIElement picker) => new StackPanel { Spacing = 6, Children = { Text(label), picker } };
-        var pickers = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { Labeled("Type", _type.Root), Labeled("Assignee", _assignee.Root) } };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _create, cancel } };
-        _preview.Children.Add(pickers);
-        _preview.Children.Add(Labeled("Parent", _parent.Root));
-        _preview.Children.Add(_summary);
-        _preview.Children.Add(_description);
-        _preview.Children.Add(_attached);
-        _preview.Children.Add(LinksUnder(_description));
+    private NoteContext Ctx()
+    {
+        var s = _host.Settings;
+        var reserved = s.DiscordChannels.Select(c => c.Handle).Concat(s.BaseBranches).ToList();
+        return new NoteContext(s.Team, s.Me(), _types, _open, DateOnly.FromDateTime(DateTime.Today), reserved);
+    }
+
+    private void OnInput()
+    {
+        if (_settingInput) return;
+        _dismissed = false;
+        AutoChip();
+        UpdateDrop();
+    }
+
+    /// <summary>A whole @token followed by a space (typed, not picked) becomes a chip too.</summary>
+    private void AutoChip()
+    {
+        var text = _input.Text;
+        var caret = _input.SelectionStart;
+        if (caret < 2 || caret > text.Length || text[caret - 1] != ' ') return;
+        var start = caret - 2;
+        while (start > 0 && !char.IsWhiteSpace(text[start - 1])) start--;
+        if (text[start] != '@') return;
+        if (NoteTokens.Resolve(text[(start + 1)..(caret - 1)], Ctx()) is not { } token) return;
+        AddChip(token);
+        SetInput(text.Remove(start, caret - start), start);
+    }
+
+    private void SetInput(string text, int caret)
+    {
+        _settingInput = true;
+        _input.Text = text;
+        _input.SelectionStart = Math.Clamp(caret, 0, text.Length);
+        _settingInput = false;
+    }
+
+    private void AddChip(NoteToken token)
+    {
+        _tokens.RemoveAll(t => t.Kind == token.Kind); // one of a kind: the last one wins
+        _tokens.Add(token);
+        RenderChips();
+    }
+
+    private void RenderChips()
+    {
+        var p = Theme.Current;
+        _chips.Children.Clear();
+        foreach (var t in _tokens)
+        {
+            var (bg, fg) = t.Kind switch
+            {
+                TokenKind.Type => (Theme.Soft(p.Info), p.InfoText),
+                TokenKind.Person => (Theme.Soft(p.Accent), p.AccentText),
+                _ => (Theme.B(p.Card2), p.Text1),
+            };
+            var label = t.Kind == TokenKind.Parent ? t.Value : t.Label;
+            var chip = new Button
+            {
+                Padding = new Thickness(7, 2, 5, 3),
+                MinHeight = 0,
+                CornerRadius = new CornerRadius(5),
+                Content = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 5,
+                    Children =
+                    {
+                        new TextBlock { Text = label, FontSize = 13, MaxWidth = 140, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Theme.B(fg), VerticalAlignment = VerticalAlignment.Center },
+                        new FontIcon { Glyph = "\uE711", FontSize = 8, Foreground = Theme.B(fg), VerticalAlignment = VerticalAlignment.Center },
+                    },
+                },
+            };
+            Style(chip, ButtonKind.Text);
+            chip.Background = bg; // after Style: the chip's own colour
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(chip, $"Remove {label}");
+            var token = t;
+            chip.Click += (_, _) => { _tokens.Remove(token); RenderChips(); _input.Focus(FocusState.Programmatic); UpdateDrop(); };
+            _chips.Children.Add(chip);
+        }
+        PadInput();
+    }
+
+    private void OnInputKey(object sender, KeyRoutedEventArgs e)
+    {
+        var open = _drop.Visibility == Visibility.Visible && _options.Count > 0;
+        switch (e.Key)
+        {
+            case VirtualKey.Down when open:
+                Highlight(Math.Min(_hi + 1, _options.Count - 1));
+                e.Handled = true;
+                break;
+            case VirtualKey.Up when open:
+                Highlight(Math.Max(_hi - 1, -1));
+                e.Handled = true;
+                break;
+            case VirtualKey.Enter:
+                e.Handled = true;
+                if (open && _hi >= 0) _options[_hi].Run();
+                else _ = GoDraftAsync(ai: true);
+                break;
+            case VirtualKey.Tab:
+                if (open && _hi >= 0 && !_options[_hi].Issue) { _options[_hi].Run(); e.Handled = true; }
+                else if (open && _hi < 0 && _options.FirstOrDefault(o => !o.Issue) is { Row: not null } first) { first.Run(); e.Handled = true; }
+                else if (_input.Text.Trim().Length > 0 || _tokens.Count > 0) { _ = GoDraftAsync(ai: false); e.Handled = true; }
+                break;
+            case VirtualKey.Escape:
+                e.Handled = true;
+                if (open) { _dismissed = true; _drop.Visibility = Visibility.Collapsed; }
+                else { SetInput("", 0); _tokens.Clear(); RenderChips(); }
+                break;
+            case VirtualKey.Back when _input.SelectionStart == 0 && _input.SelectionLength == 0 && _tokens.Count > 0:
+                _tokens.RemoveAt(_tokens.Count - 1);
+                RenderChips();
+                UpdateDrop();
+                e.Handled = true;
+                break;
+        }
+    }
+
+    /// <summary>The dropdown: @ suggestions for the token at the caret, then similar issues; rows kept by id and re-arranged.</summary>
+    private void UpdateDrop()
+    {
+        var text = _input.Text;
+        var ctx = Ctx();
+        var active = _lastActive = NoteTokens.At(text, _input.SelectionStart);
+        var groups = new List<(string Head, List<(string Id, string Label, string? Detail, Action Run, Func<UIElement> Lead)> Rows)>();
+        if (active is not null)
+        {
+            var sugs = NoteTokens.Suggest(active.Partial, ctx);
+            foreach (var kind in new[] { TokenKind.Person, TokenKind.Type, TokenKind.Points, TokenKind.Due, TokenKind.Parent })
+            {
+                var rows = sugs.Where(s => s.Token.Kind == kind).Select(s => (
+                    Id: $"{kind}|{s.Insert}",
+                    Label: s.Token.Kind == TokenKind.Parent ? s.Token.Label : s.Token.Label,
+                    Detail: s.Detail,
+                    Run: (Action)(() => PickToken(active, s.Token)),
+                    Lead: (Func<UIElement>)(() => LeadFor(s.Token)))).ToList();
+                if (rows.Count > 0) groups.Add((KindHead(kind), rows));
+            }
+            // Discord channels (@discord adds the meet link) and base branches stay text in the note.
+            var partial = active.Partial;
+            var discord = _host.Settings.DiscordChannels.Where(c => c.Handle.StartsWith(partial, StringComparison.OrdinalIgnoreCase))
+                .Select(c => ($"discord|{c.Handle}", $"@{c.Handle}", (string?)$"add the {c.Name} link", (Action)(() => PickText(active, c.Handle)), (Func<UIElement>)(() => Glyph("\uE8F2")))).ToList();
+            if (discord.Count > 0) groups.Add(("LINKS", discord));
+            var branches = _host.Settings.BaseBranches.Where(b => b.StartsWith(partial, StringComparison.OrdinalIgnoreCase))
+                .Select(b => ($"branch|{b}", $"@{b}", (string?)"branch", (Action)(() => PickText(active, b)), (Func<UIElement>)(() => Glyph("\uE8B7")))).ToList();
+            if (branches.Count > 0) groups.Add(("BRANCH", branches));
+        }
+
+        // Similar issues: the note's words without its @tokens.
+        var (free, _) = NoteTokens.Parse(text, ctx);
+        free = string.Join(' ', free.Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => !w.StartsWith('@')));
+        var similar = free.Length >= 3 ? SimilarIssues.Find(free, Pool(free)) : [];
+        if (free.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length >= 3) SearchSoon(free);
+
+        _dropList.Children.Clear();
+        _options.Clear();
+        var first = true;
+        foreach (var (head, rows) in groups)
+        {
+            _dropList.Children.Add(KindHeadRow(head, first ? active?.Partial : null));
+            first = false;
+            foreach (var r in rows)
+            {
+                var (row, hint) = SugRow(r.Id, r.Label, r.Detail, r.Lead);
+                _dropList.Children.Add(row);
+                _options.Add((row, r.Run, false, hint));
+            }
+        }
+        if (similar.Count > 0)
+        {
+            if (groups.Count > 0) _dropList.Children.Add(_divider);
+            _dropList.Children.Add(_similarHead);
+            foreach (var s in similar)
+            {
+                var row = IssueRowFor(s);
+                _dropList.Children.Add(row.Root);
+                var key = s.Issue.Key;
+                _options.Add((row.Root, () => App.OpenIssue(key), true, null));
+            }
+        }
+        _dropList.Children.Add(_hints);
+        _drop.Visibility = _options.Count > 0 && !_dismissed && (text.Length > 0 || _tokens.Count > 0) ? Visibility.Visible : Visibility.Collapsed;
+        Highlight(-1);
+    }
+
+    private IEnumerable<JiraIssue> Pool(string free) =>
+        _open.Concat(_board).Concat(_textHits.TryGetValue(free, out var hits) ? hits : []);
+
+    /// <summary>For a note of 3+ words: Jira's text search too (debounced, once per note), merged into the matches.</summary>
+    private void SearchSoon(string free)
+    {
+        if (_textHits.ContainsKey(free)) return;
+        _searchSoon ??= CreateTimer(400, async () =>
+        {
+            var q = _pendingSearch;
+            if (q is null || _textHits.ContainsKey(q)) return;
+            try { _textHits[q] = await _host.TextSearchAsync(q, CancellationToken.None); }
+            catch (Exception ex) { _textHits[q] = []; Log.Write("new issue: text search: " + ex.Message); }
+            if (_step1.Visibility == Visibility.Visible && _input.Text.Contains(q.Split(' ')[0], StringComparison.OrdinalIgnoreCase)) UpdateDrop();
+        });
+        _pendingSearch = free;
+        _searchSoon.Stop();
+        _searchSoon.Start();
+    }
+
+    private string? _pendingSearch;
+
+    private static DispatcherQueueTimer CreateTimer(int ms, Action tick)
+    {
+        var t = DispatcherQueue.GetForCurrentThread().CreateTimer();
+        t.Interval = TimeSpan.FromMilliseconds(ms);
+        t.IsRepeating = false;
+        t.Tick += (_, _) => tick();
+        return t;
+    }
+
+    private static string KindHead(TokenKind kind) => kind switch
+    {
+        TokenKind.Person => "ASSIGN TO",
+        TokenKind.Type => "TYPE",
+        TokenKind.Points => "DIFFICULTY",
+        TokenKind.Due => "EXPECTED BY",
+        _ => "PARENT",
+    };
+
+    private UIElement KindHeadRow(string head, string? partial)
+    {
+        if (!_heads.TryGetValue(head, out var row))
+        {
+            var p = Theme.Current;
+            row = new StackPanel { Orientation = Orientation.Horizontal, Padding = new Thickness(10, 8, 10, 4) };
+            row.Children.Add(new TextBlock { Text = head, FontSize = 11, FontWeight = FontWeights.SemiBold, CharacterSpacing = 80, Foreground = Theme.B(p.Text2) });
+            _heads[head] = row;
+        }
+        if (_matching.Parent is Panel old) old.Children.Remove(_matching);
+        if (partial is not null)
+        {
+            _matching.Text = $"· matching “@{partial}”";
+            row.Children.Add(_matching);
+        }
+        return row;
+    }
+
+    private UIElement LeadFor(NoteToken t) => t.Kind switch
+    {
+        TokenKind.Person => Avatar(t.Label, 22),
+        TokenKind.Type => Glyph(Glyphs.Type(t.Value.ToLowerInvariant())),
+        TokenKind.Points => Glyph("\uE7B8"),
+        TokenKind.Due => Glyph("\uE787"),
+        _ => Glyph(Glyphs.Type("epic")),
+    };
+
+    private static FontIcon Glyph(string glyph) => new() { Glyph = glyph, FontSize = 14, Width = 22, VerticalAlignment = VerticalAlignment.Center, Foreground = Theme.B(Theme.Current.Text2) };
+
+    private (Border Row, TextBlock? Hint) SugRow(string id, string label, string? detail, Func<UIElement> makeLead)
+    {
+        if (_sugRows.TryGetValue(id, out var kept)) return kept;
+        var lead = makeLead();
+        var p = Theme.Current;
+        var grid = new Grid { ColumnSpacing = 10 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.Children.Add(lead);
+        var text = new TextBlock { Text = label, FontSize = 13.5, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(text, 1);
+        grid.Children.Add(text);
+        if (detail is not null)
+        {
+            var d = new TextBlock { Text = detail, FontSize = 12, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(d, 2);
+            grid.Children.Add(d);
+        }
+        var hint = new TextBlock { Text = "Tab to insert", FontSize = 12, Foreground = Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+        Grid.SetColumn(hint, 3);
+        grid.Children.Add(hint);
+        var row = OptionRow(grid);
+        _sugRows[id] = (row, hint);
+        return (row, hint);
+    }
+
+    private Border OptionRow(UIElement content)
+    {
+        var row = new Border { Padding = new Thickness(10, 7, 10, 7), CornerRadius = new CornerRadius(6), Background = Theme.B(Theme.Current.Card2, 0), Child = content };
+        row.Tapped += (_, _) => { if (_options.FindIndex(o => o.Row == row) is var i and >= 0) _options[i].Run(); };
+        Hover(row, () => { if (_options.FindIndex(o => o.Row == row) is var i and >= 0 && i != _hi) row.Background = Theme.B(Theme.Current.Border, 0x80); },
+            () => { if (_options.FindIndex(o => o.Row == row) is var i && i != _hi) row.Background = Theme.B(Theme.Current.Card2, 0); });
+        return row;
+    }
+
+    private void Highlight(int index)
+    {
+        var p = Theme.Current;
+        _hi = index;
+        for (var i = 0; i < _options.Count; i++)
+        {
+            var on = i == index;
+            _options[i].Row.Background = on ? Theme.Soft(p.Accent) : Theme.B(p.Card2, 0);
+            if (_options[i].Hint is { } h) h.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (index >= 0) _options[index].Row.StartBringIntoView();
+    }
+
+    private sealed record IssueRow(Border Root, TextBlock Key, TextBlock Summary, Border Badge);
+
+    private IssueRow IssueRowFor(SimilarIssue s)
+    {
+        var p = Theme.Current;
+        if (!_issueRows.TryGetValue(s.Issue.Key, out var row))
+        {
+            var grid = new Grid { ColumnSpacing = 10 };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var key = new TextBlock { Text = s.Issue.Key, FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+            var summary = new TextBlock { FontSize = 13.5, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap, VerticalAlignment = VerticalAlignment.Center };
+            var badge = new Border();
+            Grid.SetColumn(summary, 1);
+            Grid.SetColumn(badge, 2);
+            grid.Children.Add(key);
+            grid.Children.Add(summary);
+            grid.Children.Add(badge);
+            row = new IssueRow(OptionRow(grid), key, summary, badge);
+            _issueRows[s.Issue.Key] = row;
+        }
+        // What changes with the note: the bold words, and the status.
+        var struck = Struck(s.Issue);
+        row.Key.Foreground = Theme.B(struck ? p.Text3 : p.AccentText);
+        row.Summary.Foreground = Theme.B(struck ? p.Text3 : p.Text1);
+        row.Summary.TextDecorations = struck ? Windows.UI.Text.TextDecorations.Strikethrough : Windows.UI.Text.TextDecorations.None;
+        row.Summary.Inlines.Clear();
+        foreach (var (text, bold) in SimilarIssues.Spans(s.Issue.Summary, s.Matched))
+            row.Summary.Inlines.Add(new Run { Text = text, FontWeight = bold ? FontWeights.Bold : FontWeights.Normal });
+        PaintBadge(row.Badge, s.Issue);
+        return row;
+    }
+
+    /// <summary>Won't Do (and the like): greyed and struck through.</summary>
+    private static bool Struck(JiraIssue i) =>
+        !SimilarIssues.IsOpen(i) && System.Text.RegularExpressions.Regex.IsMatch(i.Status, @"won'?t|cancel|reject|duplicate|invalid", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    /// <summary>The status as a small badge in its category's colour: new grey, in progress accent, review blue, done green.</summary>
+    private static void PaintBadge(Border badge, JiraIssue i)
+    {
+        var p = Theme.Current;
+        var review = i.Status.Contains("review", StringComparison.OrdinalIgnoreCase);
+        var (bg, fg, outline) = Struck(i) ? (Theme.B(p.Card2, 0), p.Text2, true)
+            : !SimilarIssues.IsOpen(i) ? (Theme.Soft(p.Success), p.SuccessText, false)
+            : review ? (Theme.Soft(p.Info), p.InfoText, false)
+            : i.StatusCategory == "indeterminate" ? (Theme.Soft(p.Accent), p.AccentText, false)
+            : (Theme.B(p.Border), p.Text1, false);
+        badge.Background = bg;
+        badge.BorderBrush = Theme.B(p.Border);
+        badge.BorderThickness = new Thickness(outline ? 1 : 0);
+        badge.CornerRadius = new CornerRadius(4);
+        badge.Padding = new Thickness(7, 1, 7, 2);
+        badge.VerticalAlignment = VerticalAlignment.Center;
+        badge.Child = new TextBlock { Text = i.Status.ToUpperInvariant(), FontSize = 10.5, FontWeight = FontWeights.Bold, Foreground = Theme.B(fg) };
+    }
+
+    private void PickToken(ActiveToken active, NoteToken token)
+    {
+        AddChip(token);
+        var text = _input.Text;
+        var end = Math.Min(active.End, text.Length);
+        var start = Math.Min(active.Start, end);
+        // The @word goes (and one space after it), the caret stays where it was.
+        if (end < text.Length && text[end] == ' ') end++;
+        SetInput(text.Remove(start, end - start), start);
+        _input.Focus(FocusState.Programmatic);
+        UpdateDrop();
+    }
+
+    private void PickText(ActiveToken active, string handle)
+    {
+        var text = _input.Text;
+        var end = Math.Min(active.End, text.Length);
+        var insert = "@" + handle + " ";
+        SetInput(text[..active.Start] + insert + text[end..].TrimStart(), active.Start + insert.Length);
+        _input.Focus(FocusState.Programmatic);
+        UpdateDrop();
+    }
+
+    /// <summary>Puts text in the box (e.g. "@task @tom ") and focuses it at the end.</summary>
+    public void Prefill(string text)
+    {
+        ResetAll();
+        _input.Text = text;
+        _input.Focus(FocusState.Programmatic);
+        _input.SelectionStart = _input.Text.Length;
+    }
+
+    // =====================================================================================================
+    // Step 2
+    // =====================================================================================================
+
+    private void BuildStep2()
+    {
+        var p = Theme.Current;
+        // ✦ Drafted from `note` · Edit note
+        var spark = new FontIcon { Glyph = "\uE945", FontSize = 13, Foreground = Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center };
+        _sourceLabel.Foreground = Theme.B(p.Text2);
+        _sourceNote.FontFamily = SettingsKit.Mono;
+        _sourceNote.Foreground = Theme.B(p.Text1);
+        var noteChip = new Border { Background = Theme.B(p.Card2), CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 1, 6, 2), Child = _sourceNote, VerticalAlignment = VerticalAlignment.Center };
+        var source = new Grid { ColumnSpacing = 8 };
+        source.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        source.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        source.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        source.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(_sourceLabel, 1);
+        Grid.SetColumn(noteChip, 2);
+        noteChip.HorizontalAlignment = HorizontalAlignment.Left;
+        Grid.SetColumn(_editNote, 3);
+        _editNote.Foreground = Theme.B(p.AccentText);
+        _editNote.Click += (_, _) => EditNote();
+        source.Children.Add(spark);
+        source.Children.Add(_sourceLabel);
+        source.Children.Add(noteChip);
+        source.Children.Add(_editNote);
+
+        // Looks similar to KEY summary · STATUS · Open · ✕
+        _strip.Background = Theme.Soft(p.Info);
+        _strip.BorderBrush = Theme.B(p.Info, 0x55);
+        _stripText.Foreground = Theme.B(p.Text1);
+        var open = new HyperlinkButton { Content = "Open", Padding = new Thickness(6, 0, 6, 0), MinHeight = 0, FontSize = 12.5, Foreground = Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center };
+        open.Click += (_, _) => { if (_stripKey is { } k) App.OpenIssue(k); };
+        var dismiss = IconButton("\uE711", "Dismiss");
+        dismiss.Width = dismiss.Height = 24;
+        ((FontIcon)dismiss.Content).FontSize = 9;
+        dismiss.Click += (_, _) => { _stripDismissed = _stripKey; _strip.Visibility = Visibility.Collapsed; };
+        var strip = new Grid { ColumnSpacing = 10 };
+        foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto, GridLength.Auto })
+            strip.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
+        var lens = new FontIcon { Glyph = "\uE721", FontSize = 13, Foreground = Theme.B(p.InfoText), VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(_stripText, 1);
+        Grid.SetColumn(_stripBadge, 2);
+        Grid.SetColumn(open, 3);
+        Grid.SetColumn(dismiss, 4);
+        strip.Children.Add(lens);
+        strip.Children.Add(_stripText);
+        strip.Children.Add(_stripBadge);
+        strip.Children.Add(open);
+        strip.Children.Add(dismiss);
+        _strip.Child = strip;
+
+        // Title and description: boxed, editable, with a skeleton while the AI writes them.
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_title, "Title");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_description, "Description");
         _description.PlaceholderText = "Paste or drop screenshots here to attach them.";
-        // Screenshots, image files and image paths (ClipVault, Win+V) attach; other text is inserted at the caret.
+        ((FrameworkElement)_titleBone).Margin = new Thickness(12, 0, 140, 0);
+        ((FrameworkElement)_titleBone).VerticalAlignment = VerticalAlignment.Center;
+        ((FrameworkElement)_titleBone).IsHitTestVisible = false;
+        ((FrameworkElement)_descBone).Margin = new Thickness(12, 12, 40, 0);
+        ((FrameworkElement)_descBone).IsHitTestVisible = false;
+        ((FrameworkElement)_descBone).VerticalAlignment = VerticalAlignment.Top;
+        _title.TextChanged += (_, _) => { if (!_settingText) { _titleTyped = true; HideError(); } ShowBones(); DraftSoon(); };
+        _description.TextChanged += (_, _) => { if (!_settingText) { _descTyped = true; HideError(); } ShowBones(); DraftSoon(); };
+        _title.KeyDown += async (_, e) => { if (e.Key == VirtualKey.Enter) { e.Handled = true; await CreateAsync(); } };
+        _step2.PreviewKeyDown += async (_, e) =>
+        {
+            var ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+            if (e.Key == VirtualKey.Enter && ctrl) { e.Handled = true; await CreateAsync(); }
+            else if (e.Key == VirtualKey.Escape) { e.Handled = true; await CancelAsync(); }
+        };
+        // Screenshots, image files and image paths attach; other text is inserted at the caret.
         _description.Paste += async (_, e) =>
         {
             e.Handled = true;
@@ -101,49 +716,366 @@ public sealed class QuickIssuePanel
                 if (string.IsNullOrEmpty(plain)) return;
                 PasteText(_description, plain, AddImages); // a long paste can become an attached file
             }
-            catch (Exception ex) { Error("Couldn't paste: " + ex.Message); }
+            catch (Exception ex) { ShowError("Couldn't paste: " + ex.Message); }
         };
-        // The suggested parent follows the title and description, a moment after typing stops.
-        void SuggestSoon()
+
+        // Pills: type, assignee, difficulty, expected by.
+        var pills = new PullRequestsPage.WrapRow { Spacing = 6, LineSpacing = 6 };
+        pills.Children.Add(_type.Root);
+        pills.Children.Add(_assignee.Root);
+        pills.Children.Add(_plan.Root);
+
+        // Parent, with the suggestion beside it.
+        var parentLabel = new TextBlock { Text = "Parent", FontSize = 12, Width = 46, Foreground = Theme.B(p.Text2), VerticalAlignment = VerticalAlignment.Center };
+        var parentRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { parentLabel, _parent.Root } };
+
+        _error.Foreground = Theme.B(p.CriticalText);
+
+        // Footer: Ctrl ↵ create · Cancel · Create in PROJ.
+        var hint = new StackPanel
         {
-            if (_draft is null) return;
-            _suggestSoon ??= CreateSuggestTimer();
-            _suggestSoon.Stop();
-            _suggestSoon.Start();
-        }
-        _summary.TextChanged += (_, _) => SuggestSoon();
-        _description.TextChanged += (_, _) => SuggestSoon();
-        _planRoot = _plan.Root;
-        _preview.Children.Add(_planRoot);
-        _assignee.Changed += _ => UpdatePlan();
-        _preview.Children.Add(_draftedBy);
-        _preview.Children.Add(buttons);
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                new Border
+                {
+                    BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 0, 6, 1),
+                    Child = new TextBlock { Text = "Ctrl ↵", FontSize = 11, FontFamily = SettingsKit.Mono, Foreground = Theme.B(p.Text2) },
+                },
+                new TextBlock { Text = "create", FontSize = 12, Foreground = Theme.B(p.Text2), VerticalAlignment = VerticalAlignment.Center },
+            },
+        };
+        var cancel = CrewButton("\uE711", "Cancel", text: true);
+        cancel.Click += async (_, _) => await CancelAsync();
+        _create.Click += async (_, _) => await CreateAsync();
+        var footer = new Grid { ColumnSpacing = 8, Padding = new Thickness(0, 10, 0, 0), BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(0, 1, 0, 0) };
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(cancel, 1);
+        Grid.SetColumn(_create, 2);
+        footer.Children.Add(hint);
+        footer.Children.Add(cancel);
+        footer.Children.Add(_create);
 
-        var header = new Grid { ColumnSpacing = 8 };
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.Children.Add(Text("New issue", "SubtitleTextBlockStyle"));
-
-        var status = new StackPanel { Orientation = Orientation.Horizontal, Children = { _message, _created } };
-        _created.Click += (_, _) => { if (_createdKey is { } k) App.OpenIssue(k); };
-        // Any other message (a new draft, an error, working…) replaces the "Created" line and its key.
-        _message.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => _created.Visibility = Visibility.Collapsed);
-        var card = Card(new StackPanel { Spacing = 10, Children = { header, _box, status, _skeleton, _preview } });
-        ActionControls.AcceptImageDrops(card, files => { if (_draft is not null) AddImages(files); }, Error);
-        Root = card;
+        _step2.Children.Add(source);
+        _step2.Children.Add(_strip);
+        _step2.Children.Add(Field("Title", new Grid { Children = { _title, _titleBone } }));
+        _step2.Children.Add(Field("Description", new StackPanel { Spacing = 6, Children = { new Grid { Children = { _description, _descBone } }, _attached, LinksUnder(_description) } }));
+        _step2.Children.Add(pills);
+        _step2.Children.Add(parentRow);
+        _step2.Children.Add(_error);
+        _step2.Children.Add(footer);
     }
 
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer CreateSuggestTimer()
+    private static UIElement Field(string label, UIElement box)
     {
-        var t = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().CreateTimer();
-        t.Interval = TimeSpan.FromMilliseconds(400);
-        t.IsRepeating = false;
-        t.Tick += (_, _) => _parent.For(_summary.Text + "\n" + _description.Text);
-        return t;
+        var p = Theme.Current;
+        var head = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            Margin = new Thickness(0, 0, 0, 5),
+            Children =
+            {
+                new TextBlock { Text = label, FontSize = 12, Foreground = Theme.B(p.Text2) },
+                new FontIcon { Glyph = "\uE70F", FontSize = 11, Foreground = Theme.B(p.Text2) },
+            },
+        };
+        return new StackPanel { Children = { head, box } };
     }
 
-    private readonly List<UploadFile> _images = [];
-    private readonly StackPanel _attached = new() { Spacing = 2, Visibility = Visibility.Collapsed };
+    private void ShowBones()
+    {
+        _titleBone.Visibility = _drafting && _title.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        _descBone.Visibility = _drafting && _description.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>The suggested parent and the similar strip follow the title and description, a moment after typing stops.</summary>
+    private void DraftSoon()
+    {
+        if (_step2.Visibility != Visibility.Visible) return;
+        _draftSoon ??= CreateTimer(400, () => { SuggestParent(); ShowSimilarStrip(); });
+        _draftSoon.Stop();
+        _draftSoon.Start();
+    }
+
+    private void SuggestParent() => _parent.For(_title.Text + "\n" + _description.Text);
+
+    private void ShowSimilarStrip()
+    {
+        var p = Theme.Current;
+        var top = SimilarIssues.Find(_title.Text + " " + _freeText, Pool(_freeText)).FirstOrDefault();
+        if (top is null || top.Score < SimilarIssues.WarnAt || !top.Open || top.Issue.Key == _stripDismissed)
+        {
+            _strip.Visibility = Visibility.Collapsed;
+            _stripKey = null;
+            return;
+        }
+        _stripKey = top.Issue.Key;
+        _stripText.Inlines.Clear();
+        _stripText.Inlines.Add(new Run { Text = "Looks similar to " });
+        _stripText.Inlines.Add(new Run { Text = top.Issue.Key, FontWeight = FontWeights.Bold, Foreground = Theme.B(p.AccentText) });
+        _stripText.Inlines.Add(new Run { Text = " " + top.Issue.Summary });
+        PaintBadge(_stripBadge, top.Issue);
+        _strip.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>
+    /// From the note to the draft: the tokens set the pills at once (Task, Unassigned, 1 pt and two working days when
+    /// none), then the AI writes the title and description. Tokens are never overwritten; a title typed meanwhile wins.
+    /// </summary>
+    /// <param name="ai">False (Tab): no AI, the note's words become the title.</param>
+    private async Task GoDraftAsync(bool ai)
+    {
+        if (!_host.IsConfigured) { Toast(Root as FrameworkElement ?? _input, "Connect Crew to Jira first (Settings).", error: true); return; }
+        var ctx = Ctx();
+        var text = _input.Text;
+        var (free, typed) = NoteTokens.Parse(text, ctx);
+        var tokens = _tokens.Where(t => typed.All(x => x.Kind != t.Kind)).Concat(typed).ToList();
+        if (free.Trim().Length == 0 && tokens.Count == 0) return;
+        _note = (text, _tokens.ToList());
+
+        var s = _host.Settings;
+        var channels = s.DiscordChannels;
+        var invites = CommentService.Invited(free, channels);
+        var note = CommentService.ExpandBranches(CommentService.WithoutInvites(free, channels), s.BaseBranches).Trim();
+        _freeText = string.Join(' ', note.Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => !w.StartsWith('@')));
+        var invitesText = invites.Count > 0 ? CommentService.InviteLines(invites) : "";
+
+        var type = tokens.FirstOrDefault(t => t.Kind == TokenKind.Type)?.Value ?? _types.FirstOrDefault(t => t.Equals("Task", StringComparison.OrdinalIgnoreCase)) ?? "Task";
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        _defaults = (1, today.AddDays(QuickIssueService.CalendarDays(today, 2)));
+        var points = tokens.FirstOrDefault(t => t.Kind == TokenKind.Points)?.Points ?? _defaults.Points;
+        var due = tokens.FirstOrDefault(t => t.Kind == TokenKind.Due)?.Due ?? _defaults.Due;
+        var person = tokens.FirstOrDefault(t => t.Kind == TokenKind.Person)?.Value;
+        var parent = tokens.FirstOrDefault(t => t.Kind == TokenKind.Parent);
+
+        _base = null;
+        ShowDraft(
+            source: ai ? "Drafted from" : "From",
+            noteShown: string.Join(' ', tokens.Select(t => "@" + (t.Kind == TokenKind.Parent ? t.Value : t.Label)).Append(free)).Trim(),
+            type, person, points, due,
+            parent is null ? null : new IssueParent(parent.Value, _open.FirstOrDefault(i => i.Key == parent.Value)?.Summary ?? "", null));
+
+        if (!ai)
+        {
+            SetText(_title, QuickIssueService.Clip(note.Length > 0 ? char.ToUpperInvariant(note[0]) + note[1..] : note, QuickIssueService.CreateMax));
+            SetText(_description, invitesText);
+            _draftedBy = null;
+            Drafted();
+            _title.Focus(FocusState.Programmatic);
+            return;
+        }
+
+        _drafting = true;
+        ShowBones();
+        var run = ++_run;
+        DraftedText? d = null;
+        try { d = await _host.DraftTextAsync(note.Length > 0 ? note : type, type, CancellationToken.None); }
+        catch (Exception ex) { Log.Write("new issue: draft: " + ex.Message); }
+        if (run != _run) return; // Edit note, Cancel or another draft since
+        _drafting = false;
+        d ??= new DraftedText(QuickIssueService.Fallback(note), note, null, null, null);
+        _draftedBy = d.By;
+        if (!_titleTyped) SetText(_title, d.Summary);
+        if (!_descTyped) SetText(_description, (d.Description.TrimEnd() + (invitesText.Length > 0 ? "\n\n" + invitesText : "")).Trim());
+        // The AI's estimate only where no token and no pick set one.
+        var setPoints = tokens.Any(t => t.Kind == TokenKind.Points) || _plan.Points != _defaults.Points;
+        var setDue = tokens.Any(t => t.Kind == TokenKind.Due) || _plan.Due != _defaults.Due;
+        _plan.Set(setPoints ? _plan.Points : d.Points ?? _defaults.Points, setDue ? _plan.Due : d.Days is { } n ? today.AddDays(n) : _defaults.Due);
+        _sourceLabel.Text = d.By is null ? "AI unavailable · from" : "Drafted from";
+        Drafted();
+    }
+
+    private void Drafted()
+    {
+        ShowBones();
+        SuggestParent();
+        _ = _parent.LoadAsync();
+        ShowSimilarStrip();
+    }
+
+    private void SetText(TextBox box, string text)
+    {
+        _settingText = true;
+        box.Text = text;
+        _settingText = false;
+    }
+
+    /// <summary>Shows the draft view with its pills set; title and description empty (the AI or the caller fills them).</summary>
+    private void ShowDraft(string source, string noteShown, string type, string? personId, int? points, DateOnly? due, IssueParent? parent)
+    {
+        var s = _host.Settings;
+        ShowProject();
+        _sourceLabel.Text = source;
+        _sourceNote.Text = noteShown;
+        _stripDismissed = null;
+        _strip.Visibility = Visibility.Collapsed;
+        HideError();
+        var types = _types.Contains(type, StringComparer.OrdinalIgnoreCase) ? _types : _types.Append(type).ToList();
+        _type.Set(types.Select(t => (t, t, Glyphs.Type(t.ToLowerInvariant()))).ToList(), types.First(t => t.Equals(type, StringComparison.OrdinalIgnoreCase)));
+        List<(string Tag, string Label)> fixedChoices = [("", "Unassigned")];
+        if (s.Me() is { } me && s.Team.All(m => m.AccountId != me.AccountId)) fixedChoices.Add((me.AccountId, me.DisplayName + " (me)"));
+        _assignee.Set(fixedChoices, s.Team, personId ?? "");
+        _plan.Set(points, due);
+        _parent.Reset();
+        if (parent is not null) _parent.For("", null, parent);
+        _titleTyped = _descTyped = false;
+        SetText(_title, "");
+        SetText(_description, "");
+        _drop.Visibility = Visibility.Collapsed;
+        _step1.Visibility = Visibility.Collapsed;
+        _step2.Visibility = Visibility.Visible;
+    }
+
+    private TeamMember? ChosenAssignee()
+    {
+        var id = _assignee.Selected;
+        if (id.Length == 0) return null;
+        return _host.Settings.Team.FirstOrDefault(m => m.AccountId == id)
+            ?? (_host.Settings.Me() is { } me && me.AccountId == id ? me : null);
+    }
+
+    private async Task CreateAsync()
+    {
+        if (_step2.Visibility != Visibility.Visible || !_create.IsEnabled) return;
+        var title = _title.Text.Trim();
+        if (title.Length == 0) { ShowError(_drafting ? "The AI is still writing the title: wait a moment or type one." : "Add a title."); return; }
+        if (_plan.Problem is { } problem) { ShowError(problem); return; }
+        var assignee = ChosenAssignee();
+        var draft = (_base ?? new IssueDraft(Project, _type.Selected, null, "", "", _note?.Text ?? "", _draftedBy)) with
+        {
+            Type = _type.Selected,
+            Assignee = assignee,
+            Summary = title,
+            Description = _description.Text.Trim(),
+            Parent = _parent.Selected.Length > 0 ? _parent.Selected : null,
+            Points = _plan.Points,
+        };
+        _create.IsEnabled = false;
+        HideError();
+        try
+        {
+            var created = await _host.CreateIssueAsync(draft, CancellationToken.None, _plan.Plan, _images.ToList());
+            Done(created);
+        }
+        catch (JiraException ex) when (ex.Message.StartsWith("Created ", StringComparison.Ordinal))
+        {
+            // The issue exists (its images, tier or date failed): never leave a draft that would create it twice.
+            Toast((FrameworkElement)Root, ex.Message, error: true);
+            Settle(null);
+            ResetAll();
+        }
+        catch (JiraException ex) { ShowError(ex.Message); }
+        catch (HttpRequestException ex) { ShowError("Can't reach Jira: " + ex.Message); }
+        finally { _create.IsEnabled = true; }
+    }
+
+    private void Done(CreatedIssue created)
+    {
+        Settle(created);
+        var key = created.Key;
+        Toast((FrameworkElement)Root, $"Created {key}", action: ("Open", () => App.OpenIssue(key)));
+        ResetAll();
+        _input.Focus(FocusState.Programmatic); // ready for the next one
+    }
+
+    /// <summary>Back to an empty note; asks first when the title or description was typed by hand.</summary>
+    private async Task CancelAsync()
+    {
+        if ((_titleTyped || _descTyped) && ((FrameworkElement)Root).XamlRoot is { } xr
+            && !await ConfirmAsync(xr, "Drop this draft?", "The title or description you typed will be lost.", "Drop", "Keep editing"))
+            return;
+        Settle(null);
+        ResetAll();
+    }
+
+    /// <summary>Back to the note as it was typed (its chips too).</summary>
+    private void EditNote()
+    {
+        _run++;
+        _drafting = false;
+        var note = _note;
+        ResetAll();
+        if (note is { } n)
+        {
+            _tokens.AddRange(n.Tokens);
+            RenderChips();
+            _input.Text = n.Text;
+            _input.SelectionStart = n.Text.Length;
+        }
+        _input.Focus(FocusState.Programmatic);
+    }
+
+    private void ResetAll()
+    {
+        _run++;
+        _drafting = false;
+        _base = null;
+        _note = null;
+        _draftedBy = null;
+        _images.Clear();
+        RenderImages();
+        HideError();
+        _step2.Visibility = Visibility.Collapsed;
+        _step1.Visibility = Visibility.Visible;
+        _tokens.Clear();
+        RenderChips();
+        SetInput("", 0);
+        _drop.Visibility = Visibility.Collapsed;
+        _titleTyped = _descTyped = false;
+    }
+
+    private void ShowError(string text)
+    {
+        _error.Text = text;
+        _error.Visibility = Visibility.Visible;
+    }
+
+    private void HideError() => _error.Visibility = Visibility.Collapsed;
+
+    // =====================================================================================================
+    // A widget's bug report, images
+    // =====================================================================================================
+
+    /// <summary>A widget's open bug report (crew.reportBug), waiting for Create or for the user to drop it.</summary>
+    private TaskCompletionSource<CreatedIssue?>? _report;
+
+    /// <summary>
+    /// A widget's bug (crew.reportBug) in the draft as written, no AI, with its files attached. Ends with the created
+    /// issue, or null when the user cancels, drafts another issue, or another report takes its place.
+    /// </summary>
+    /// <param name="from">The widget's name, shown at the top of the draft.</param>
+    public Task<CreatedIssue?> ShowReport(IssueDraft draft, IReadOnlyList<UploadFile> files, string from)
+    {
+        Settle(null);
+        ResetAll();
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        _defaults = (1, today.AddDays(QuickIssueService.CalendarDays(today, 2)));
+        ShowDraft("From", from, draft.Type, draft.Assignee?.AccountId, draft.Points ?? _defaults.Points,
+            draft.Days is { } n ? today.AddDays(n) : _defaults.Due, null);
+        _base = draft;
+        _freeText = draft.Summary;
+        SetText(_title, draft.Summary);
+        SetText(_description, draft.Description);
+        Drafted();
+        AddImages(files);
+        _report = new TaskCompletionSource<CreatedIssue?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        return _report.Task;
+    }
+
+    /// <summary>Drops an open report (its widget gets null): the window is going away.</summary>
+    public void Abandon() => Settle(null);
+
+    private void Settle(CreatedIssue? created)
+    {
+        var report = _report;
+        _report = null;
+        report?.TrySetResult(created);
+    }
 
     private void AddImages(IReadOnlyList<UploadFile> files)
     {
@@ -167,7 +1099,7 @@ public sealed class QuickIssuePanel
                     Spacing = 6,
                     Children =
                     {
-                        new FontIcon { Glyph = "", FontSize = 12 },
+                        new FontIcon { Glyph = "\uEB9F", FontSize = 12 },
                         new TextBlock { Text = img.FileName, FontSize = 12 },
                     },
                 },
@@ -175,276 +1107,13 @@ public sealed class QuickIssuePanel
             open.Click += async (_, _) =>
             {
                 try { await Images.OpenAsync(img.FileName, img.Data); }
-                catch (Exception ex) { Error("Couldn't open the image: " + ex.Message); }
+                catch (Exception ex) { ShowError("Couldn't open the image: " + ex.Message); }
             };
-            var remove = IconButton("", "Remove " + img.FileName);
+            var remove = IconButton("\uE711", "Remove " + img.FileName);
             remove.Width = remove.Height = 24;
             ((FontIcon)remove.Content).FontSize = 10;
             remove.Click += (_, _) => { _images.Remove(img); RenderImages(); };
             _attached.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { open, remove } });
         }
-    }
-
-    public UIElement Root { get; }
-
-    /// <summary>Puts text in the box (e.g. "@task @tom \"") and focuses it at the end.</summary>
-    public void Prefill(string text)
-    {
-        Reset(keepText: false);
-        _box.Text = text;
-        MoveCaretToEnd();
-    }
-
-    /// <summary>A widget's open bug report (crew.reportBug), waiting for Create or for the user to drop it.</summary>
-    private TaskCompletionSource<CreatedIssue?>? _report;
-
-    /// <summary>
-    /// A widget's bug (crew.reportBug) in the preview as written, no AI draft, with its files attached. Ends with the
-    /// created issue, or null when the user cancels, drafts another issue, or another report takes its place.
-    /// </summary>
-    /// <param name="from">The widget's name, shown under the preview.</param>
-    public Task<CreatedIssue?> ShowReport(IssueDraft draft, IReadOnlyList<UploadFile> files, string from)
-    {
-        Reset(keepText: false);
-        ShowPreview(draft, from);
-        AddImages(files);
-        _report = new TaskCompletionSource<CreatedIssue?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        return _report.Task;
-    }
-
-    /// <summary>Drops an open report (its widget gets null): the window is going away.</summary>
-    public void Abandon() => Settle(null);
-
-    private void Settle(CreatedIssue? created)
-    {
-        var report = _report;
-        _report = null;
-        report?.TrySetResult(created);
-    }
-
-    private void OnTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs? e)
-    {
-        if (e is not null && e.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
-        if (e is not null && _showingError) { _message.Text = ""; _showingError = false; } // an old error no longer applies
-        var token = TokenAtCaret()?.Token;
-        if (token is null || !token.StartsWith('@'))
-        {
-            sender.ItemsSource = null;
-            sender.IsSuggestionListOpen = false;
-            return;
-        }
-        _suggestions = Suggest(token[1..]);
-        sender.ItemsSource = _suggestions.Select(s => s.Label).ToList();
-        sender.IsSuggestionListOpen = _suggestions.Count > 0;
-    }
-
-    /// <summary>Replaces the @word being typed with the chosen @handle.</summary>
-    private void Insert(string label)
-    {
-        var s = _suggestions.FirstOrDefault(x => x.Label == label);
-        if (s is null) return;
-        var text = _box.Text;
-        var at = TokenAtCaret() ?? (text.Length, text.Length, "");
-        // Replace the whole word under the caret (also the part after it), keep one space after.
-        var end = at.End;
-        var after = text[end..];
-        var insert = "@" + s.Handle + (after.StartsWith(' ') ? "" : " ");
-        _box.Text = text[..at.Start] + insert + after;
-        _box.IsSuggestionListOpen = false;
-        var caret = at.Start + insert.Length + (after.StartsWith(' ') ? 1 : 0);
-        if (Find<TextBox>(_box) is { } inner)
-        {
-            inner.Focus(FocusState.Programmatic);
-            inner.SelectionStart = Math.Min(caret, inner.Text.Length);
-        }
-        _caret = caret;
-    }
-
-    /// <summary>Caret position in the box, kept from the last edit (clicking a suggestion moves focus away).</summary>
-    private int _caret;
-
-    /// <summary>The word the caret is in or just after: its span and the part before the caret.</summary>
-    private static readonly char[] Space = [' ', '\t', '\n', '\r'];
-
-    private (int Start, int End, string Token)? TokenAtCaret()
-    {
-        var text = _box.Text;
-        if (Find<TextBox>(_box) is { FocusState: not FocusState.Unfocused } inner) _caret = inner.SelectionStart;
-        var caret = Math.Clamp(_caret, 0, text.Length);
-        if (caret == 0 || char.IsWhiteSpace(text[caret - 1])) return null;
-        var start = text.LastIndexOfAny(Space, caret - 1) + 1;
-        var end = text.IndexOfAny(Space, caret);
-        if (end < 0) end = text.Length;
-        return (start, end, text[start..caret]);
-    }
-
-    private void MoveCaretToEnd()
-    {
-        if (Find<TextBox>(_box) is { } inner)
-        {
-            inner.Focus(FocusState.Programmatic);
-            inner.SelectionStart = inner.Text.Length;
-        }
-    }
-
-    private async Task DraftAsync()
-    {
-        if (!_host.IsConfigured) { Error("Connect Crew to Jira first (Settings)."); return; }
-        Busy(true, "Drafting with AI…");
-        try
-        {
-            var channels = _host.Settings.DiscordChannels;
-            var invites = CommentService.Invited(_box.Text, channels);
-            var (draft, error) = await _host.DraftIssueAsync(CommentService.ExpandBranches(CommentService.WithoutInvites(_box.Text, channels), _host.Settings.BaseBranches), CancellationToken.None);
-            if (draft is null) { Error(error ?? "Couldn't read that."); return; }
-            if (invites.Count > 0)
-                draft = draft with { Description = (draft.Description.TrimEnd() + "\n\n" + CommentService.InviteLines(invites)).TrimStart() };
-            ShowPreview(draft);
-            _message.Text = "";
-        }
-        catch (Exception ex) { Error(ex.Message); }
-        finally { Busy(false); }
-    }
-
-    /// <summary>Types, people, the Discord channels (@discord adds the meet link to the description), then branches.</summary>
-    private List<MentionSuggestion> Suggest(string partial) =>
-        Handles.Suggest(partial, _host.Settings.Team)
-            .Concat(_host.Settings.DiscordChannels.Where(c => c.Handle.StartsWith(partial, StringComparison.OrdinalIgnoreCase))
-                .Select(c => new MentionSuggestion(c.Handle, $"@{c.Handle} · add the {c.Name} link", true)))
-            .Concat(MentionPopup.BranchSuggestions(partial, _host.Settings.BaseBranches))
-            .ToList();
-
-    /// <param name="from">A widget's bug report: its name. Its title may be as long as Jira's, not a drafted title's.</param>
-    private void ShowPreview(IssueDraft d, string? from = null)
-    {
-        Settle(null); // a new draft replaces a widget's report
-        _draft = d;
-        _summary.MaxLength = from is null ? QuickIssueService.SummaryMax : QuickIssueService.CreateMax;
-        _type.Set(Handles.Types.Select(t => (t, Cap(t), Glyphs.Type(t))).ToList(), d.Type);
-        // Unassigned, you ("@me") when you aren't in the team list, then the team.
-        List<(string Tag, string Label)> fixedChoices = [("", "Unassigned")];
-        if (_host.Settings.Me() is { } me && _host.Settings.Team.All(m => m.AccountId != me.AccountId))
-            fixedChoices.Add((me.AccountId, me.DisplayName + " (me)"));
-        _assignee.Set(fixedChoices, _host.Settings.Team, d.Assignee?.AccountId ?? "");
-        _summary.Text = d.Summary;
-        _description.Text = d.Description;
-        _draftedBy.Text = from is not null
-            ? $"From {from}. Edit anything, then create in {d.ProjectKey}{(d.Labels is { Count: > 0 } labels ? " with the labels " + string.Join(", ", labels) : "")}."
-            : d.DraftedBy is null
-            ? $"AI unavailable: using your text as written. Will be created in {d.ProjectKey}."
-            : $"Written by {d.DraftedBy} from your note. Edit anything, then create in {d.ProjectKey}.";
-        _plan.Set(d.Points, d.Days is { } n ? DateOnly.FromDateTime(DateTime.Today).AddDays(n) : null);
-        _parent.Reset();
-        _parent.For(d.Summary + "\n" + d.Description);
-        _ = _parent.LoadAsync();
-        UpdatePlan();
-        _preview.Visibility = Visibility.Visible;
-    }
-
-    /// <summary>Tier and due date apply when the issue is handed to someone.</summary>
-    private void UpdatePlan() =>
-        _planRoot.Visibility = ChosenAssignee() is not null ? Visibility.Visible : Visibility.Collapsed;
-
-    private TeamMember? ChosenAssignee()
-    {
-        var id = _assignee.Selected;
-        if (id.Length == 0) return null;
-        return _host.Settings.Team.FirstOrDefault(m => m.AccountId == id)
-            ?? (_host.Settings.Me() is { } me && me.AccountId == id ? me : null);
-    }
-
-    private async Task CreateAsync()
-    {
-        if (_draft is null) return;
-        var edited = _draft with
-        {
-            Type = _type.Selected,
-            Assignee = ChosenAssignee(),
-            Summary = _summary.Text.Trim(),
-            Description = _description.Text.Trim(),
-            Parent = _parent.Selected.Length > 0 ? _parent.Selected : null,
-        };
-        if (edited.Summary.Length == 0) { Error("Add a title."); return; }
-        Crew.Core.Issues.TaskPlan? plan = null;
-        if (edited.Assignee is not null)
-        {
-            if (_plan.Problem is { } problem) { Error(problem); return; }
-            plan = _plan.Plan;
-        }
-
-        _create.IsEnabled = false;
-        Busy(true, "Creating in Jira…");
-        try
-        {
-            var created = await _host.CreateIssueAsync(edited, CancellationToken.None, plan, _images.ToList());
-            Settle(created);
-            Reset(keepText: false);
-            // One line of caption text, then the key: a link that opens the issue in a Crew tab.
-            _message.Foreground = Brush("TextFillColorSecondaryBrush");
-            _message.Text = $"Created {Cap(edited.Type).ToLowerInvariant()}{(edited.Assignee is null ? "" : " for " + edited.Assignee.DisplayName)} · ";
-            _createdKey = created.Key;
-            _created.Content = created.Key;
-            _created.Visibility = Visibility.Visible;
-        }
-        catch (JiraException ex) { Error(ex.Message); }
-        catch (HttpRequestException ex) { Error("Can't reach Jira: " + ex.Message); }
-        finally
-        {
-            _create.IsEnabled = true;
-            Busy(false);
-        }
-    }
-
-    private void Reset(bool keepText)
-    {
-        Settle(null);
-        _draft = null;
-        _images.Clear();
-        RenderImages();
-        _preview.Visibility = Visibility.Collapsed;
-        if (!keepText) _box.Text = "";
-        _message.Text = "";
-    }
-
-    private void Busy(bool on, string? text = null)
-    {
-        // Skeleton of the preview (type, assignee, summary, description) while working.
-        if (_skeleton.Children.Count == 0)
-        {
-            _skeleton.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { Bone(120, 32, 6), Bone(220, 32, 6) } });
-            _skeleton.Children.Add(Bone(0, 32, 6));
-            _skeleton.Children.Add(Bone(0, 96, 6));
-        }
-        _skeleton.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-        if (on) _preview.Visibility = Visibility.Collapsed;
-        if (!on && _draft is not null) _preview.Visibility = Visibility.Visible;
-        _box.IsEnabled = !on;
-        if (text != null)
-        {
-            _message.Foreground = Brush("TextFillColorSecondaryBrush");
-            _message.Text = text;
-        }
-    }
-
-    private bool _showingError;
-
-    private void Error(string text)
-    {
-        _showingError = true;
-        _message.Foreground = Brush("SystemFillColorCriticalBrush");
-        _message.Text = text;
-    }
-
-    private static string Cap(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..];
-
-    private static T? Find<T>(DependencyObject root) where T : DependencyObject
-    {
-        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
-        {
-            var child = VisualTreeHelper.GetChild(root, i);
-            if (child is T t) return t;
-            if (Find<T>(child) is { } found) return found;
-        }
-        return null;
     }
 }
