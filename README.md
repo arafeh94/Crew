@@ -175,7 +175,7 @@ Get-AppxPackage Crew | Remove-AppxPackage
 
 Types: `parts`, `steps`, `checklist`, `callout` (`tone=info|warn|decision|risk`, `title=`), `scope` (`in:` and `out:` lines), `files` (`repo: path - note`), `api` (`GET /path - note`), `repro` (`env=`, numbered steps, `expected:` and `actual:`), `compare` (`left=` and `right=` labels, `left:` and `right:` lines) and `links` (`KEY - relation`, with the issue's live status). Close each with `:::` on its own line; no nesting; a type Crew doesn't know shows as its text. New issue's AI draft and the description's **Improve** use them where they fit.
 
-**New issue (top right).** Two steps: a note, then a draft you edit. Pick a type from its tiles (Task, Bug, Story…: the project's own, without epics and sub-tasks), describe it in the box that opens, and **Generate** (or Ctrl+Enter) has the AI draft it. **Back** (or Esc) returns to the tiles.
+**New issue (top right).** Two steps: a note, then a draft you edit. Pick **Issue** (Jira's Bug), **Task** or **Epic** (other types are in the draft's type picker and `@type`), describe it in the box that opens, and **Generate** (or Ctrl+Enter) has the AI draft it. **Back** (or Esc) returns to the tiles.
 
 ```
 classroom data for reports @task @souheir @3pt @fri @INSTRUCT-469

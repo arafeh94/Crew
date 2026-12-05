@@ -221,8 +221,8 @@ public sealed class QuickIssuePanel
             Child = new FontIcon { Glyph = Glyphs.Type(type), FontSize = 15, Foreground = Theme.B(p.Text1), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
         };
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
-        text.Children.Add(new TextBlock { Text = type, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis });
-        text.Children.Add(new TextBlock { Text = "New " + type.ToLowerInvariant(), FontSize = 12, Foreground = Theme.B(p.Text2), TextTrimming = TextTrimming.CharacterEllipsis });
+        text.Children.Add(new TextBlock { Text = KindLabel(type), FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis });
+        text.Children.Add(new TextBlock { Text = "New " + KindLabel(type).ToLowerInvariant(), FontSize = 12, Foreground = Theme.B(p.Text2), TextTrimming = TextTrimming.CharacterEllipsis });
         var row = new Grid { ColumnSpacing = 10 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -238,45 +238,45 @@ public sealed class QuickIssuePanel
             Padding = new Thickness(10, 9, 12, 9),
             Child = row,
         };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tile, "New " + type);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tile, "New " + KindLabel(type).ToLowerInvariant());
         Pressable(tile, () => ShowCompose(type));
         _kindTiles[type] = tile;
         return tile;
     }
 
     /// <summary>
-    /// The tiles for the project's types (Task and Bug first, epics and sub-tasks left out: they're made elsewhere),
-    /// up to three a row. Kept tiles are re-arranged, never rebuilt.
+    /// The tiles, in this order: Issue (Jira's Bug), Task, Epic, each only where the project has the type (spelled as
+    /// Jira has it). Every other type stays in the draft's type picker and @type. Kept tiles are re-arranged, never
+    /// rebuilt.
     /// </summary>
     private void ArrangeKinds()
     {
-        static int Order(string t) => t.ToLowerInvariant() switch { "task" => 0, "bug" => 1, "story" => 2, _ => 3 };
-        var types = _types.Where(t => !t.Equals("Epic", StringComparison.OrdinalIgnoreCase) && !t.Replace("-", "").Equals("subtask", StringComparison.OrdinalIgnoreCase))
-            .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(Order).ThenBy(t => t, StringComparer.OrdinalIgnoreCase).ToList();
-        if (types.Count == 0) types = ["Task", "Bug"];
-        const int per = 3;
-        var cols = Math.Min(per, types.Count);
+        var types = new[] { "Bug", "Task", "Epic" }
+            .Select(k => _types.FirstOrDefault(t => t.Equals(k, StringComparison.OrdinalIgnoreCase)))
+            .OfType<string>().ToList();
+        if (types.Count == 0) types = ["Bug", "Task", "Epic"];
         _kinds.Children.Clear();
         _kinds.ColumnDefinitions.Clear();
-        _kinds.RowDefinitions.Clear();
-        for (var c = 0; c < cols; c++) _kinds.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        for (var r = 0; r < (types.Count + per - 1) / per; r++) _kinds.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         for (var i = 0; i < types.Count; i++)
         {
+            _kinds.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             var tile = KindTile(types[i]);
-            Grid.SetRow(tile, i / per);
-            Grid.SetColumn(tile, i % per);
+            Grid.SetColumn(tile, i);
             _kinds.Children.Add(tile);
         }
     }
+
+    /// <summary>What a tile calls a type: Jira's Bug is an Issue here.</summary>
+    private static string KindLabel(string type) => type.Equals("Bug", StringComparison.OrdinalIgnoreCase) ? "Issue" : type;
 
     /// <summary>The description box for a type, focused.</summary>
     private void ShowCompose(string type)
     {
         _kind = type;
         _composeIcon.Glyph = Glyphs.Type(type);
-        _composeTitle.Text = "New " + type.ToLowerInvariant();
-        _input.PlaceholderText = $"Describe the {type.ToLowerInvariant()}: what to do and why. @ adds a person, difficulty, a date or an epic.";
+        var label = KindLabel(type).ToLowerInvariant();
+        _composeTitle.Text = "New " + label;
+        _input.PlaceholderText = $"Describe the {label}: what to do and why. @ adds a person, difficulty, a date or an epic.";
         _kinds.Visibility = Visibility.Collapsed;
         _compose.Visibility = Visibility.Visible;
         _ = LoadPoolAsync();
