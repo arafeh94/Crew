@@ -39,6 +39,12 @@ public sealed class MergeButton
         _merged = merged;
         _main = CrewButton(MergeDialog.Glyph, "Merge", primary: true);
         _main.CornerRadius = new CornerRadius(4, 0, 0, 4);
+        // One size everywhere: a long command title ends in "…" instead of growing the button (the PR table's column fits it).
+        if (_main.Content is StackPanel look && look.Children.OfType<TextBlock>().FirstOrDefault() is { } text)
+        {
+            text.MaxWidth = 150;
+            text.TextTrimming = TextTrimming.CharacterEllipsis;
+        }
         _arrow = CrewButton("", "", primary: true);
         _arrow.CornerRadius = new CornerRadius(0, 4, 4, 0);
         _arrow.Padding = new Thickness(8, 6, 8, 6);

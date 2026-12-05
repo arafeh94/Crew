@@ -27,7 +27,7 @@ public sealed partial class PullRequestsPage
             new ColumnDefinition { Width = new GridLength(130) },
             new ColumnDefinition { Width = new GridLength(_wide ? 190 : 170) },
             new ColumnDefinition { Width = new GridLength(_wide ? 84 : 0) },
-            new ColumnDefinition { Width = new GridLength(210) }, // the merge button
+            new ColumnDefinition { Width = new GridLength(240) }, // the merge button (its label is capped to fit)
         },
     };
 
