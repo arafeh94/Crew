@@ -53,6 +53,8 @@ public sealed partial class PullRequestsPage
     /// <summary>The side panel with a PR's diff, over the table's right side; in the page only while it's open.</summary>
     private readonly Grid _panel = new();
     private PrDetails? _panelPr;
+    /// <summary>What the side panel shows (a pull request, two branches or an issue's branches), null when closed.</summary>
+    private string? _panelKey;
 
     private readonly GridPicker _view = new(columns: 2) { Placeholder = "View" };
     private readonly SearchPicker _repo = new("\uE8B7", "Search repos") { Placeholder = "Repo" };

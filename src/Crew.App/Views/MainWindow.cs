@@ -903,6 +903,13 @@ public sealed partial class MainWindow : Window
         _prPage?.ShowPr(repo, number);
     }
 
+    /// <summary>The Pull Requests tab, then something in its side panel (a diff of two branches or of an issue).</summary>
+    public void OpenInPrPanel(Action<PullRequestsPage> show)
+    {
+        OpenPullRequestsTab();
+        if (_prPage is { } page) show(page);
+    }
+
     /// <summary>Fetches the Pull Requests list again, if its page was opened.</summary>
     public void RefreshPullRequests() => _prPage?.Refresh();
 

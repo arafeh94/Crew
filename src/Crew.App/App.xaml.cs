@@ -317,6 +317,20 @@ public partial class App : Application
         _main!.OpenPrInPanel(repo, number);
     }
 
+    /// <summary>The Pull Requests tab with two branches' diff in its side panel (Crew's open_diff tool).</summary>
+    public static void OpenCompareInPanel(string repoName, string branch, string baseBranch)
+    {
+        ShowMain();
+        _main!.OpenInPrPanel(page => page.ShowCompare(repoName, branch, baseBranch));
+    }
+
+    /// <summary>The Pull Requests tab with an issue's branches in its side panel (Crew's open_diff tool).</summary>
+    public static void OpenDiffInPanel(string issueKey, IReadOnlyList<Crew.Core.Git.GitBranch> branches)
+    {
+        ShowMain();
+        _main!.OpenInPrPanel(page => page.ShowIssueDiff(issueKey, branches));
+    }
+
     /// <summary>The Diff tab comparing two branches of a repo (no pull request needed).</summary>
     public static void OpenCompare(string repoName, string branch, string baseBranch)
     {

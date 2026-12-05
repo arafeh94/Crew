@@ -58,7 +58,7 @@ public sealed partial class DiffPage
     private PrDetails? _pr;
 
     /// <summary>An issue's branches, each against its base.</summary>
-    public DiffPage(string issueKey, IReadOnlyList<GitBranch> branches) : this(issueKey.ToUpperInvariant(), branches, null, null) { }
+    public DiffPage(string issueKey, IReadOnlyList<GitBranch> branches) : this(issueKey.ToUpperInvariant(), branches, (PrDetails?)null, null) { }
 
     /// <summary>PR mode: one pull request, from where it left its base (the merge-base) to its head, as GitHub shows it.</summary>
     public DiffPage(PrDetails pr) : this($"{RepoNameOf(pr.Repo)}#{pr.Pr.Number}", [], pr, null) { }
@@ -71,6 +71,14 @@ public sealed partial class DiffPage
     public DiffPage(string repoName, string branch, string baseBranch)
         : this($"{repoName}: {baseBranch} ← {branch}", [new GitBranch(repoName, branch, default)], null, null, baseBranch) { }
 
+    /// <summary>Two branches in the Pull Requests page's side panel (Crew's open_diff tool): Open in tab and close.</summary>
+    public DiffPage(string repoName, string branch, string baseBranch, Action openInTab, Action close)
+        : this($"{repoName}: {baseBranch} ← {branch}", [new GitBranch(repoName, branch, default)], null, (openInTab, close), baseBranch) { }
+
+    /// <summary>An issue's branches in the Pull Requests page's side panel (Crew's open_diff tool): Open in tab and close.</summary>
+    public DiffPage(string issueKey, IReadOnlyList<GitBranch> branches, Action openInTab, Action close)
+        : this(issueKey.ToUpperInvariant(), branches, null, (openInTab, close)) { }
+
     private DiffPage(string key, IReadOnlyList<GitBranch> branches, PrDetails? pr, (Action OpenInTab, Action Close)? inPanel, string? compareBase = null)
     {
         _key = key;
@@ -81,13 +89,24 @@ public sealed partial class DiffPage
 
         var refresh = IconButton("\uE72C", "Compare again");
         refresh.Click += async (_, _) => await LoadAsync();
-        var header = new Grid { Padding = new Thickness(24, 16, 24, 8), ColumnSpacing = 12 };
+        var header = new Grid { Padding = inPanel is null ? new Thickness(24, 16, 24, 8) : new Thickness(16, 8, 12, 4), ColumnSpacing = 12 };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.Children.Add(new StackPanel { Spacing = 4, Children = { Title(), _summary } });
-        Grid.SetColumn(refresh, 1);
-        refresh.VerticalAlignment = VerticalAlignment.Top;
-        header.Children.Add(refresh);
+        var heading = Title();
+        header.Children.Add(new StackPanel { Spacing = 4, Children = { heading, _summary } });
+        // In the side panel, as a pull request's: Open in tab and close beside Compare again.
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Top, Children = { refresh } };
+        if (inPanel is { } panel)
+        {
+            var tab = IconButton("", "Open in tab");
+            tab.Click += (_, _) => panel.OpenInTab();
+            var close = IconButton("", "Close");
+            close.Click += (_, _) => panel.Close();
+            tools.Children.Add(tab);
+            tools.Children.Add(close);
+        }
+        Grid.SetColumn(tools, 1);
+        header.Children.Add(tools);
 
         // No scroll anchoring, as in the line list: rows of different heights, built only on screen (see OpenAsync).
         var files = SoftScroll(new ScrollViewer { Content = _fileList, VerticalAnchorRatio = double.NaN }, 0, 0, 0, 8);
@@ -184,6 +203,7 @@ public sealed partial class DiffPage
     {
         var p = Theme.Current;
         var key = Text(_key, "TitleTextBlockStyle");
+        if (_inPanel is not null) key.FontSize = 17; // the side panel is narrower
         var link = new Button { Content = key, Padding = new Thickness(0), MinHeight = 0, MinWidth = 0, BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(4) };
         var clear = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         Paint(link, clear, clear, clear, Theme.B(p.AccentText), Theme.B(p.AccentText), clear, clear);

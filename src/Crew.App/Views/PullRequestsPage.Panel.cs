@@ -36,7 +36,7 @@ public sealed partial class PullRequestsPage
         _root.Background = Clear; // the page's empty space takes clicks too
         _root.AddHandler(UIElement.TappedEvent, new TappedEventHandler((_, e) =>
         {
-            if (_panelPr is null) return;
+            if (_panelKey is null) return;
             for (var d = e.OriginalSource as DependencyObject; d is not null; d = VisualTreeHelper.GetParent(d))
                 if (d == _panel || d is Grid { Tag: PrDetails }) return;
             ClosePanel();
@@ -116,16 +116,38 @@ public sealed partial class PullRequestsPage
 
     private void ShowPanel(PrDetails pr)
     {
-        var open = _root.Children.Contains(_panel);
-        if (open && _panelPr is { } shown && Same(shown, pr)) return;
-        _panelPr = pr;
-        _panel.Children.Clear();
-        // Closes only while the panel still shows this PR: a merge that finishes later leaves another PR's diff open.
-        _panel.Children.Add(new DiffPage(pr, openInTab: () => OpenTab(pr), close: () => { if (_panelPr is { } shown && Same(shown, pr)) ClosePanel(); }).Root);
-        _panel.Children.Add(PanelGrip());
-        if (!open) _root.Children.Add(_panel);
+        if (!ShowInPanel("pr:" + PullRequestBoard.SeenKey(pr), pr, close => new DiffPage(pr, openInTab: () => OpenTab(pr), close))) return;
         MarkSeen(pr);
         HighlightRows();
+    }
+
+    /// <summary>Two branches' diff in the side panel (Crew's open_diff tool), no pull request needed.</summary>
+    public void ShowCompare(string repoName, string branch, string baseBranch) =>
+        ShowInPanel($"compare:{repoName}:{baseBranch}...{branch}", null,
+            close => new DiffPage(repoName, branch, baseBranch, openInTab: () => { ClosePanel(); App.OpenCompare(repoName, branch, baseBranch); }, close));
+
+    /// <summary>An issue's branches in the side panel (Crew's open_diff tool).</summary>
+    public void ShowIssueDiff(string issueKey, IReadOnlyList<GitBranch> branches) =>
+        ShowInPanel("diff:" + issueKey.ToUpperInvariant(), null,
+            close => new DiffPage(issueKey, branches, openInTab: () => { ClosePanel(); App.OpenDiff(issueKey, branches); }, close));
+
+    /// <summary>
+    /// Slides a diff in (or swaps the one shown). key names what it shows: the same key again leaves it. False when it
+    /// was showing already. The diff's close works only while the panel still shows it: a merge that finishes later
+    /// leaves another diff open.
+    /// </summary>
+    private bool ShowInPanel(string key, PrDetails? pr, Func<Action, DiffPage> make)
+    {
+        var open = _root.Children.Contains(_panel);
+        if (open && string.Equals(_panelKey, key, StringComparison.OrdinalIgnoreCase)) return false;
+        _panelKey = key;
+        _panelPr = pr;
+        _panel.Children.Clear();
+        _panel.Children.Add(make(() => { if (string.Equals(_panelKey, key, StringComparison.OrdinalIgnoreCase)) ClosePanel(); }).Root);
+        _panel.Children.Add(PanelGrip());
+        if (!open) _root.Children.Add(_panel);
+        if (pr is null) HighlightRows();
+        return true;
     }
 
     private void ClosePanel()
@@ -133,6 +155,7 @@ public sealed partial class PullRequestsPage
         if (!_root.Children.Remove(_panel)) return;
         _panel.Children.Clear();
         _panelPr = null;
+        _panelKey = null;
         HighlightRows();
     }
 

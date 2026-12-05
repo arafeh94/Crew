@@ -85,7 +85,7 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
         // Show in Crew
         yield return Tool("open_issue", "Open a Jira issue in a Crew tab (Crew comes to the front).",
             ([Description("Issue key, e.g. PROJ-12")] string key) => { host.OpenIssue(Key(key)); return "opened " + Key(key); });
-        yield return Tool("open_diff", "Show code changes in Crew's Diff viewer: an issue's branches (issue_key), one pull request (repo and pr), " +
+        yield return Tool("open_diff", "Show code changes in Crew's Diff viewer, in the side panel of the Pull Requests tab (its Open in tab makes it a tab): an issue's branches (issue_key), one pull request (repo and pr), " +
             "or any two branches, no pull request needed (repo, branch and base: what branch adds since it left base, as a PR from branch into base would show).",
             async ([Description("Issue key: shows its branches")] string? issue_key = null,
                    [Description("Project folder or repo name, with pr or branch")] string? repo = null,

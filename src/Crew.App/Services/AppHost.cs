@@ -322,7 +322,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         if (repos.Count == 0) return "No projects are set in Crew (Settings → Projects).";
         var facts = await Task.Run(() => Git.FactsAsync(repos, issueKey, ct, Settings.BaseBranches, urgent: true), ct);
         if (facts.Branches.Count == 0) return $"{issueKey} has no branches in the projects Crew knows.";
-        App.RunOnUi(() => App.OpenDiff(issueKey, facts.Branches));
+        App.RunOnUi(() => App.OpenDiffInPanel(issueKey, facts.Branches)); // the side panel, as a pull request's
         return null;
     }
 
@@ -330,7 +330,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     {
         if (RepoPath(repo) is not { } path) return NoProject(repo);
         if (await Task.Run(() => Prs.DetailsAsync(path, number, ct), ct) is not { } pr) return $"{Folder(path)} has no pull request #{number}.";
-        App.RunOnUi(() => App.OpenPrDiff(pr));
+        App.RunOnUi(() => App.OpenPrInPanel(pr.Repo, pr.Pr.Number)); // the Pull Requests tab's side panel
         return null;
     }
 
@@ -339,7 +339,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         if (RepoPath(repo) is not { } path) return NoProject(repo);
         var range = await Task.Run(() => Diff.RangeAsync(path, branch, baseBranch is null ? Settings.BaseBranches : [baseBranch], ct), ct);
         if (range is null) return baseBranch is null ? $"{Folder(path)} has no branch {branch}." : $"{Folder(path)} has no branch {branch}, or no {baseBranch} to compare it with.";
-        App.RunOnUi(() => App.OpenCompare(Folder(path), branch, range.BaseName));
+        App.RunOnUi(() => App.OpenCompareInPanel(Folder(path), branch, range.BaseName));
         return null;
     }
 
