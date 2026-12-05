@@ -109,8 +109,9 @@ internal static partial class WindowHelpers
     /// <summary>
     /// A short message at the bottom of the window that fades out: within a second for a few words, longer for a
     /// sentence. An error (<paramref name="error"/>) is drawn in the theme's critical colour and stays 4 s to be read.
+    /// With <paramref name="action"/> (e.g. Undo) it carries that button and stays 5 s; a click runs it and closes it.
     /// </summary>
-    public static async void Toast(FrameworkElement anyInWindow, string text, bool error = false)
+    public static async void Toast(FrameworkElement anyInWindow, string text, bool error = false, (string Label, Action Run)? action = null)
     {
         if (anyInWindow.XamlRoot is not { } root) return;
         var p = Crew.App.Services.Theme.Current;
@@ -122,15 +123,30 @@ internal static partial class WindowHelpers
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(16, 8, 16, 8),
             MaxWidth = Math.Max(240, root.Size.Width - 64),
-            Child = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = error ? Hex(p.Critical) : Hex(p.Text1) },
+            Child = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = error ? Hex(p.Critical) : Hex(p.Text1), VerticalAlignment = VerticalAlignment.Center },
             OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(150) },
         };
-        var popup = new Microsoft.UI.Xaml.Controls.Primitives.Popup { XamlRoot = root, Child = card, IsHitTestVisible = false };
+        var popup = new Microsoft.UI.Xaml.Controls.Primitives.Popup { XamlRoot = root, Child = card, IsHitTestVisible = action is not null };
+        if (action is { } act)
+        {
+            var run = new Button
+            {
+                Content = act.Label,
+                Padding = new Thickness(10, 2, 10, 3),
+                MinHeight = 0,
+                Background = Hex(p.Page, 0),
+                BorderThickness = new Thickness(0),
+                Foreground = Hex(p.AccentText),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            run.Click += (_, _) => { popup.IsOpen = false; act.Run(); };
+            card.Child = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { card.Child, run } };
+        }
         card.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
         popup.HorizontalOffset = (root.Size.Width - card.DesiredSize.Width) / 2;
         popup.VerticalOffset = root.Size.Height - card.DesiredSize.Height - 32;
         popup.IsOpen = true;
-        await Task.Delay(error ? 4000 : Math.Clamp(text.Length * 35, 750, 3000));
+        await Task.Delay(action is not null ? 5000 : error ? 4000 : Math.Clamp(text.Length * 35, 750, 3000));
         card.Opacity = 0;
         await Task.Delay(200);
         popup.IsOpen = false;

@@ -28,16 +28,16 @@ public sealed partial class SettingsPage
     private FrameworkElement StatusFiltersBlock()
     {
         var (ai, describe) = AiBox("Describe a filter, e.g. everything being tested, or write it: Review & QA: In Review, In QA",
-            "Write the filter with AI", "AI couldn't write the filter: ", WriteFiltersAsync);
+            "Write filter", "AI couldn't write the filter: ", WriteFiltersAsync);
         ai.Visibility = Visibility.Collapsed; // Add opens it
         _filterAi = ai;
         _filterDescribe = describe;
-        var add = CrewButton("", "Add filter");
+        var add = CrewButton("\uE710", "Add filter");
         add.HorizontalAlignment = HorizontalAlignment.Left;
         add.Click += (_, _) => OpenFilterBox();
         LoadStatusChoices();
         return _filtersBlock = SubSection("Status filters",
-            Text("Each filter adds a tile to the board's status filter that shows issues in any of its statuses. Add opens a box: describe the filter and press the lightning button for the AI to write it from your projects' real statuses, or write it yourself as Name: Status, Status.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
+            Text("Each filter adds a tile to the board's status filter that shows issues in any of its statuses. Add opens a box: describe the filter and press Write filter for the AI to write it from your projects' real statuses, or write it yourself as Name: Status, Status.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             _filterRows, ai, add);
     }
 
@@ -104,7 +104,7 @@ public sealed partial class SettingsPage
         statuses.SetMany(ChoicesWith(f?.Statuses ?? []), f?.Statuses ?? []);
         var button = (FrameworkElement)statuses.Root;
         button.HorizontalAlignment = HorizontalAlignment.Stretch;
-        var remove = IconButton("", "Remove filter");
+        var remove = IconButton("\uE74D", "Remove filter");
         var row = FilterGrid(name, button, remove);
         var entry = (name, statuses, (UIElement)row);
         _filters.Add(entry);

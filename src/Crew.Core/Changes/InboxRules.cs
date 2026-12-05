@@ -55,7 +55,7 @@ public static partial class InboxRules
         bool read = false, important = false, quiet = false, ignore = false, delete = false, any = false;
         foreach (var rule in rules)
         {
-            if (!Matches(rule, title, body)) continue;
+            if (!rule.Enabled || !Matches(rule, title, body)) continue;
             any = true;
             foreach (var action in rule.Actions)
             {
@@ -73,8 +73,30 @@ public static partial class InboxRules
 
     /// <summary>The tabs the rules send notifications to, besides Focused (which the Inbox always has), in the rules' order.</summary>
     public static IReadOnlyList<string> Tabs(IReadOnlyList<InboxRule> rules) =>
-        rules.SelectMany(r => r.Actions).Select(InboxRule.TabOf).OfType<string>()
+        rules.Where(r => r.Enabled).SelectMany(r => r.Actions).Select(InboxRule.TabOf).OfType<string>()
             .Where(t => t != "Focused").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+    /// <summary>
+    /// Which notifications each rule catches, as the Inbox applies them: rules in order, switched-off ones catching
+    /// nothing, and a notification a matching Stop rule caught going no further down. One list per rule (indexes into
+    /// <paramref name="notifications"/>), in the rules' order. Settings → Notifications counts and previews with it.
+    /// </summary>
+    public static IReadOnlyList<IReadOnlyList<int>> MatchRules(IReadOnlyList<InboxRule> rules, IReadOnlyList<(string Title, string Body)> notifications)
+    {
+        var caught = rules.Select(_ => new List<int>()).ToList();
+        for (var n = 0; n < notifications.Count; n++)
+        {
+            var (title, body) = notifications[n];
+            for (var r = 0; r < rules.Count; r++)
+            {
+                var rule = rules[r];
+                if (!rule.Enabled || !Matches(rule, title, body)) continue;
+                caught[r].Add(n);
+                if (rule.Actions.Contains(InboxRule.Stop)) break;
+            }
+        }
+        return caught;
+    }
 
     /// <summary>
     /// The words a new rule starts with, from a notification's title (EventText): what kind of change it is, not

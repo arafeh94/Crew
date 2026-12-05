@@ -67,8 +67,8 @@ public sealed partial class SettingsPage
     private readonly List<(ComboBox Program, ComboBox Project, TextBox Title, TextBox Command, CheckBox Merge, UIElement Row)> _commands = [];
     private readonly StackPanel _terminalRows = new() { Spacing = 8 };
     private readonly List<(TextBox Name, TextBox Command, ComboBox Folder, CheckBox CrewTools, RadioButton Default, UIElement Row)> _terminalProfiles = [];
-    private readonly StackPanel _ruleRows = new() { Spacing = 8 };
-    private readonly List<(List<TextBox> Words, Func<List<string>> Actions, UIElement Row)> _rules = [];
+    /// <summary>Settings → Notifications: the Inbox rules as sentence cards (saved as they change).</summary>
+    private RulesEditor? _rulesEditor;
 
     /// <summary>
     /// A rule started from a notification (the Inbox's right-click Create rule): added as a new row, filled in, when
@@ -114,7 +114,7 @@ public sealed partial class SettingsPage
         if (label == "Rules" && PendingRule is { } draft)
         {
             PendingRule = null;
-            AddRuleRow(draft, focus: true);
+            _rulesEditor?.NewRule(draft.Contains); // from a notification's Create rule: its words, the action to pick
         }
         if (label == "StatusFilters") OpenFilterBox(); // the board's + tile: straight to writing a new one
         _jump?.Invoke(label);
@@ -189,9 +189,9 @@ public sealed partial class SettingsPage
             Text("Tick the people to watch. You can shorten their names (toasts use them) and put people in groups to filter by.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             _teamRows, _staleDays);
         panel.Children.Add(secJira = Section("Jira", _baseUrl, _email, _token, _projects, Row(testJira, _jiraResult), secTeam, StatusFiltersBlock()));
-        panel.Children.Add(secRules = Section("Notification rules",
-            Text("Like email rules: a notification whose title or text contains these words gets the rule's actions. It can go to an Inbox tab (Focused, Favorites or one you name), be marked read or important, arrive without sound, not notify you, or be deleted. Right-click a notification and pick Create rule to start one from it, or describe what you want and press the lightning button: the AI writes the rules from your real notifications.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
-            RulesAiBox(), _ruleRows, AddRuleButton()));
+        _rulesEditor = new RulesEditor(_host);
+        _rulesEditor.SetAiBar(RulesAiBox());
+        panel.Children.Add(secRules = Card(_rulesEditor.Root));
         panel.Children.Add(secAi = Section("AI analysis", _relayKey,
             Text("Models, tried in order. If one fails Crew uses the next: limits lock it until they reset, broken models are stopped until you re-enable them.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             _chainRows, Row(_model.Root, loadModels), _fallback,
@@ -238,6 +238,17 @@ public sealed partial class SettingsPage
             HorizontalScrollMode = ScrollMode.Disabled,
         };
         // Opened at a section (the Pull Requests page's Add repo opens Projects): scrolled there once it's laid out.
+        // N (not while typing): a new notification rule, as its New rule button.
+        scroll.KeyDown += (_, e) =>
+        {
+            if (e.Key != Windows.System.VirtualKey.N || _rulesEditor is null || scroll.XamlRoot is not { } xr) return;
+            if (Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(xr) is TextBox or PasswordBox or AutoSuggestBox or RichEditBox or ComboBox) return;
+            foreach (var mod in new[] { Windows.System.VirtualKey.Control, Windows.System.VirtualKey.Menu, Windows.System.VirtualKey.Shift })
+                if (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(mod).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down)) return;
+            e.Handled = true;
+            _jump?.Invoke("Rules");
+            _rulesEditor.NewRule();
+        };
         _jump = label =>
         {
             FrameworkElement? target = label switch
@@ -372,7 +383,7 @@ public sealed partial class SettingsPage
         _projectPaths.Text = string.Join("\r", _s.ProjectPaths);
         foreach (var c in _s.ProjectCommands) AddCommandRow(c);
         foreach (var p in Terminals.Profiles(_s)) AddTerminalRow(p);
-        foreach (var r in _s.InboxRules) AddRuleRow(r);
+        _rulesEditor?.Load(_s.InboxRules);
         // New or removed folders show up in the commands' project lists.
         _projectPaths.LostFocus += (_, _) =>
         {
@@ -743,11 +754,7 @@ public sealed partial class SettingsPage
             .ToList();
         if (terminals.Count > 0 && !terminals.Any(t => t.Default)) terminals[0].Default = true; // + always has one to open
         _s.TerminalProfiles = terminals;
-        _s.InboxRules = _rules
-            .Select(r => Crew.Core.Settings.InboxRule.Of(r.Words.Select(w => w.Text), r.Actions()))
-            .OfType<Crew.Core.Settings.InboxRule>()
-            .DistinctBy(r => string.Join("\n", r.Conditions.Concat(r.Actions)).ToLowerInvariant())
-            .ToList();
+        if (_rulesEditor is not null) _s.InboxRules = _rulesEditor.Rules(); // saved as they changed; the same here
         var bases = SplitList(_baseBranches.Text);
         _s.BaseBranches = bases.Count > 0 ? bases : ["main"];
         _s.ApiEnabled = _apiOn.IsOn;
@@ -862,46 +869,59 @@ public sealed partial class SettingsPage
     }
 
     /// <summary>
-    /// Rules in your own words: the lightning button inside the box asks the AI (through Relay) and adds what it writes
-    /// as rule rows below, to check before Save. Rules already in the list aren't added twice.
+    /// Rules in your own words: Write rules asks the AI (through Relay), with the Inbox's notifications as examples;
+    /// what it writes arrives as draft cards to accept. Rules already there aren't added twice.
     /// </summary>
-    private UIElement RulesAiBox() => AiBox(
-        "Describe the rules you want, e.g. replies to me, and my tasks moving to review", "Write the rules with AI", "AI couldn't write the rules: ",
+    private FrameworkElement RulesAiBox() => AiBox(
+        "Describe a rule, e.g. replies to me go to Focused, mute build bots", "Write rules", "AI couldn't write the rules: ",
         async text =>
         {
             var (rules, error) = await _host.WriteInboxRulesAsync(text, CancellationToken.None);
             if (rules is null) return (null, error);
-            static string KeyOf(IEnumerable<string> words) => string.Join("\n", words.Select(w => w.Trim())).ToLowerInvariant();
-            var have = _rules.Select(x => KeyOf(x.Words.Select(w => w.Text).Where(w => w.Trim().Length > 0))).ToHashSet();
-            var fresh = rules.Where(r => !have.Contains(KeyOf(r.Conditions))).ToList();
-            foreach (var r in fresh) AddRuleRow(r);
-            return (fresh.Count == 0 ? "Those rules are already in the list."
-                : $"{fresh.Count} rule{(fresh.Count == 1 ? "" : "s")} added. Check them, then Save.", null);
+            if (rules.Count == 0) return (null, "nothing matched. Try words from the notification.");
+            return (_rulesEditor!.AddAiDrafts(rules), null);
         }).Root;
 
     /// <summary>
-    /// A box to describe what you want in your own words, with the lightning button inside it, top right: the AI writes
-    /// it (<paramref name="write"/> adds the rows and says what it did, or gives the error) as rows below to check
-    /// before Save. Shared by Notification rules and the status filters. The box empties once it worked.
+    /// The AI bar: say what you want in your own words and press the button (or Enter); <paramref name="write"/> asks
+    /// the AI, adds what it wrote below, and says what it did or gives the error. Shared by Notification rules and the
+    /// status filters. The input empties once it worked and is kept when it didn't.
     /// </summary>
-    private static (FrameworkElement Root, TextBox Describe) AiBox(string placeholder, string buttonName, string failure,
+    private static (FrameworkElement Root, TextBox Describe) AiBox(string placeholder, string button, string failure,
         Func<string, Task<(string? Done, string? Error)>> write)
     {
-        var describe = new TextBox
+        var p = Theme.Current;
+        var describe = new TextBox { PlaceholderText = placeholder, VerticalAlignment = VerticalAlignment.Center };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(describe, placeholder);
+        var run = CrewButton("\uE945", button);
+        run.VerticalAlignment = VerticalAlignment.Center;
+        var spark = new FontIcon { Glyph = "\uE945", FontSize = 16, Foreground = Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center };
+        var bar = new Grid { ColumnSpacing = 12 };
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        bar.Children.Add(spark);
+        Grid.SetColumn(describe, 1);
+        bar.Children.Add(describe);
+        Grid.SetColumn(run, 2);
+        bar.Children.Add(run);
+        var shell = new Border
         {
-            PlaceholderText = placeholder,
-            AcceptsReturn = true,
-            TextWrapping = TextWrapping.Wrap,
-            MinHeight = 64,
-            Padding = new Thickness(10, 6, 48, 6), // room for the button
+            Background = Theme.B(p.Page),
+            BorderBrush = Theme.B(p.Border),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(14, 8, 8, 8),
+            Child = bar,
         };
-        var run = IconButton("\uE945", buttonName);
-        run.Width = run.Height = 32;
-        run.HorizontalAlignment = HorizontalAlignment.Right;
-        run.VerticalAlignment = VerticalAlignment.Top;
-        run.Margin = new Thickness(0, 4, 6, 0);
         var busy = SkeletonLines(1); // while the AI writes
         busy.Visibility = Visibility.Collapsed;
+        describe.KeyDown += (_, e) =>
+        {
+            if (e.Key != Windows.System.VirtualKey.Enter) return;
+            e.Handled = true;
+            if (run.IsEnabled) new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(run).Invoke(); // as a click
+        };
         run.Click += async (_, _) =>
         {
             if (describe.Text.Trim().Length == 0) { describe.Focus(FocusState.Programmatic); return; }
@@ -921,229 +941,7 @@ public sealed partial class SettingsPage
                 busy.Visibility = Visibility.Collapsed;
             }
         };
-        return (new StackPanel { Spacing = 8, Children = { new Grid { Children = { describe, run } }, busy } }, describe);
-    }
-
-    private Button AddRuleButton()
-    {
-        var add = CrewButton("\uE710", "Add rule");
-        add.HorizontalAlignment = HorizontalAlignment.Left;
-        add.Click += (_, _) => AddRuleRow(null, focus: true);
-        return add;
-    }
-
-    /// <summary>The Inbox's notifications, read once, for the rules' live match counts.</summary>
-    private IReadOnlyList<Crew.Core.State.StateStore.SentToast>? _inboxForRules;
-
-    /// <summary>
-    /// One rule: the words a notification contains (one box per condition; all must match, And adds one), what it does
-    /// (one line per action, Action adds one), how many notifications it matches now, and remove.
-    /// </summary>
-    private void AddRuleRow(Crew.Core.Settings.InboxRule? r, bool focus = false)
-    {
-        var words = new List<TextBox>();
-        var lines = new StackPanel { Spacing = 6 };
-        var (does, actionsOf) = RuleActions(r?.Actions ?? [Crew.Core.Settings.InboxRule.Focus]);
-        // How many notifications in the Inbox it catches, as you type: shows the words are right before saving.
-        var count = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
-        void Count()
-        {
-            if (Crew.Core.Settings.InboxRule.Of(words.Select(w => w.Text)) is not { } rule) { count.Text = ""; return; }
-            _inboxForRules ??= _host.State.Toasts();
-            var n = _inboxForRules.Count(t => Crew.Core.Changes.InboxRules.Matches(rule, t.Title, t.Body));
-            count.Text = n == 0 ? "No matches yet" : n == 1 ? "1 notification" : $"{n} notifications";
-        }
-
-        // A condition: its words box, with a remove button once there is more than one.
-        void AddLine(string text, bool focusIt)
-        {
-            var box = new TextBox { PlaceholderText = words.Count == 0 ? "→ In Review" : "INSTRUCT-12", Text = text };
-            var drop = IconButton("\uE711", "Remove condition");
-            drop.Width = drop.Height = 32;
-            ((FontIcon)drop.Content).FontSize = 11;
-            drop.VerticalAlignment = VerticalAlignment.Center;
-            var line = new Grid { ColumnSpacing = 6 };
-            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            Grid.SetColumn(drop, 1);
-            line.Children.Add(box);
-            line.Children.Add(drop);
-            words.Add(box);
-            lines.Children.Add(line);
-            box.TextChanged += (_, _) => Count();
-            drop.Click += (_, _) =>
-            {
-                words.Remove(box);
-                lines.Children.Remove(line);
-                Drops();
-                Count();
-            };
-            Drops();
-            if (focusIt)
-                box.Loaded += (_, _) => { box.Focus(FocusState.Programmatic); box.SelectionStart = box.Text.Length; };
-        }
-        // One condition can't be removed on its own (the rule's trash button does that).
-        void Drops()
-        {
-            foreach (var l in lines.Children.OfType<Grid>()) l.Children[1].Visibility = words.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
-        }
-
-        var conditions = r?.Conditions ?? [""];
-        for (var i = 0; i < conditions.Count; i++) AddLine(conditions[i], focus && i == conditions.Count - 1);
-        var and = CrewButton("\uE710", "And", text: true);
-        and.HorizontalAlignment = HorizontalAlignment.Left;
-        and.Click += (_, _) => AddLine("", focusIt: true);
-        Count();
-        var remove = IconButton("\uE74D", "Remove rule");
-
-        if (_ruleRows.Children.Count == 0)
-            _ruleRows.Children.Add(RuleGrid(
-                Text("A notification containing all of", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
-                Text("Then", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
-                Text("Matches now", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
-                new Border()));
-        // The actions, the count and remove start on the first condition's line.
-        foreach (var cell in new FrameworkElement[] { does, count, remove })
-        {
-            cell.VerticalAlignment = VerticalAlignment.Top;
-            cell.Margin = new Thickness(0, cell == count ? 6 : 0, 0, 0);
-        }
-        var row = RuleGrid(new StackPanel { Spacing = 4, Children = { lines, and } }, does, count, remove);
-        var entry = (words, actionsOf, (UIElement)row);
-        _rules.Add(entry);
-        _ruleRows.Children.Add(row);
-        remove.Click += (_, _) =>
-        {
-            _rules.Remove(entry);
-            _ruleRows.Children.Remove(row);
-            if (_rules.Count == 0) _ruleRows.Children.Clear(); // no rows: no header either
-        };
-    }
-
-    /// <summary>What a rule does, as its action names (Goes to → Focused, Favorites or Custom…).</summary>
-    private static readonly (string Tag, string Label)[] RuleActionKinds =
-    [
-        ("goto", "Goes to"),
-        (Crew.Core.Settings.InboxRule.Read, "Mark as read"),
-        (Crew.Core.Settings.InboxRule.Important, "Mark as important"),
-        (Crew.Core.Settings.InboxRule.Quiet, "Notify without sound"),
-        (Crew.Core.Settings.InboxRule.Ignore, "Ignore (don't notify)"),
-        (Crew.Core.Settings.InboxRule.Delete, "Delete"),
-        (Crew.Core.Settings.InboxRule.Stop, "Stop processing more rules"),
-    ];
-
-    private const string CustomTab = "custom";
-
-    /// <summary>
-    /// A rule's Then column: one line per action (what it does; for Goes to, which tab, Custom… asking for a name),
-    /// a remove button once there is more than one, and Action to add one. Returns the column and a reader of its
-    /// actions as stored ("focus", "tab:Favorites", "tab:Releases", "read" …).
-    /// </summary>
-    private static (FrameworkElement Column, Func<List<string>> Actions) RuleActions(IReadOnlyList<string> actions)
-    {
-        var lines = new StackPanel { Spacing = 6 };
-        var readers = new List<(Grid Line, Func<string?> Read)>();
-
-        void Drops()
-        {
-            foreach (var (line, _) in readers) line.Children[line.Children.Count - 1].Visibility = readers.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
-        }
-
-        void AddLine(string action)
-        {
-            var kind = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(kind, "Action");
-            foreach (var (tag, label) in RuleActionKinds) kind.Items.Add(new ComboBoxItem { Content = label, Tag = tag });
-            var target = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(target, "Goes to tab");
-            foreach (var (tag, label) in new[] { (Crew.Core.Settings.InboxRule.Focus, "Focused"), (Crew.Core.Settings.InboxRule.Favorites, "Favorites"), (CustomTab, "Custom…") })
-                target.Items.Add(new ComboBoxItem { Content = label, Tag = tag });
-            var name = new TextBox { PlaceholderText = "Tab name, e.g. Releases" };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(name, "Tab name");
-            var drop = IconButton("\uE711", "Remove action");
-            drop.Width = drop.Height = 32;
-            ((FontIcon)drop.Content).FontSize = 11;
-            drop.VerticalAlignment = VerticalAlignment.Top;
-
-            // Where it is now: a tab ("focus", "tab:…") picks Goes to and that tab; a name of its own is Custom….
-            var tab = Crew.Core.Settings.InboxRule.TabOf(action);
-            var kindTag = tab is not null ? "goto" : action;
-            kind.SelectedItem = kind.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == kindTag) ?? kind.Items[0];
-            var targetTag = tab is null || action == Crew.Core.Settings.InboxRule.Focus ? Crew.Core.Settings.InboxRule.Focus
-                : action == Crew.Core.Settings.InboxRule.Favorites ? Crew.Core.Settings.InboxRule.Favorites : CustomTab;
-            target.SelectedItem = target.Items.OfType<ComboBoxItem>().First(i => (string)i.Tag == targetTag);
-            if (targetTag == CustomTab) name.Text = tab!;
-
-            var line = new Grid { ColumnSpacing = 6, RowSpacing = 6 };
-            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(130) });
-            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            line.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            line.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            Grid.SetColumn(target, 1);
-            Grid.SetRow(name, 1);
-            Grid.SetColumnSpan(name, 2);
-            Grid.SetColumn(drop, 2);
-            line.Children.Add(kind);
-            line.Children.Add(target);
-            line.Children.Add(name);
-            line.Children.Add(drop); // last: Drops() shows or hides it
-
-            // The tab picker only for Goes to; the name box only for Custom….
-            void Shape()
-            {
-                var goes = (kind.SelectedItem as ComboBoxItem)?.Tag as string == "goto";
-                var custom = goes && (target.SelectedItem as ComboBoxItem)?.Tag as string == CustomTab;
-                target.Visibility = goes ? Visibility.Visible : Visibility.Collapsed;
-                Grid.SetColumnSpan(kind, goes ? 1 : 2);
-                name.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
-            }
-            kind.SelectionChanged += (_, _) => Shape();
-            target.SelectionChanged += (_, _) =>
-            {
-                Shape();
-                if (name.Visibility == Visibility.Visible && name.Text.Length == 0) name.Focus(FocusState.Programmatic);
-            };
-            Shape();
-
-            string? Read()
-            {
-                var k = (kind.SelectedItem as ComboBoxItem)?.Tag as string;
-                if (k != "goto") return k;
-                var t = (target.SelectedItem as ComboBoxItem)?.Tag as string;
-                return t == CustomTab ? Crew.Core.Settings.InboxRule.TabPrefix + name.Text : t;
-            }
-            var entry = (line, (Func<string?>)Read);
-            readers.Add(entry);
-            lines.Children.Add(line);
-            drop.Click += (_, _) =>
-            {
-                readers.Remove(entry);
-                lines.Children.Remove(line);
-                Drops();
-            };
-            Drops();
-        }
-
-        foreach (var a in actions) AddLine(a);
-        var add = CrewButton("\uE710", "Action", text: true);
-        add.HorizontalAlignment = HorizontalAlignment.Left;
-        add.Click += (_, _) => AddLine(Crew.Core.Settings.InboxRule.Read);
-        return (new StackPanel { Spacing = 4, Children = { lines, add } },
-            () => readers.Select(x => Crew.Core.Settings.InboxRule.Normal(x.Read())).OfType<string>().ToList());
-    }
-
-    private static Grid RuleGrid(params FrameworkElement[] cells)
-    {
-        var row = new Grid { ColumnSpacing = 12 };
-        foreach (var w in new[] { new GridLength(1, GridUnitType.Star), new GridLength(340), new GridLength(130), new GridLength(40) })
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
-        for (var i = 0; i < cells.Length; i++)
-        {
-            Grid.SetColumn(cells[i], i);
-            row.Children.Add(cells[i]);
-        }
-        return row;
+        return (new StackPanel { Spacing = 8, Children = { shell, busy } }, describe);
     }
 
     /// <summary>A terminal's first folder choice: no project, the user's own folder.</summary>

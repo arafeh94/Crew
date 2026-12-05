@@ -597,6 +597,22 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         return await Task.Run(() => Crew.Core.Board.StatusFilterWriter.WriteAsync(Relay, description, statuses, Settings, ct, Health), ct);
     }
 
+    /// <summary>
+    /// Saves the Inbox rules on their own, at once (each change in Settings → Notifications), without the rest of
+    /// Settings' Save; the Inbox sorts its notifications again.
+    /// </summary>
+    public void SaveInboxRules(List<Crew.Core.Settings.InboxRule> rules)
+    {
+        Settings.InboxRules = rules;
+        var onDisk = SettingsStore.Load();
+        onDisk.InboxRules = rules;
+        SettingsStore.Save(onDisk);
+        RulesChanged?.Invoke();
+    }
+
+    /// <summary>The Inbox rules were saved on their own (<see cref="SaveInboxRules"/>).</summary>
+    public event Action? RulesChanged;
+
     /// <summary>Settings → Notifications' lightning button: the lead's words → Inbox rules, with the Inbox's notifications as examples.</summary>
     public Task<(List<Crew.Core.Settings.InboxRule>? Rules, string? Error)> WriteInboxRulesAsync(string description, CancellationToken ct)
     {

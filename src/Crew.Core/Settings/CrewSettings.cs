@@ -50,6 +50,9 @@ public record InboxRule(string Contains, string Action = "focus", List<string>? 
     /// <summary>The rules after this one are not applied to what it matches.</summary>
     public const string Stop = "stop";
 
+    /// <summary>Off: kept in the list but not applied (Settings → Notifications, the rule's switch). Old rules are on.</summary>
+    public bool Enabled { get; init; } = true;
+
     /// <summary>Every condition, all of which must match: Contains, then each And.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public IReadOnlyList<string> Conditions => And is { Count: > 0 } more ? [Contains, .. more] : [Contains];

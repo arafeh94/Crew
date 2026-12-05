@@ -122,4 +122,52 @@ public class InboxRulesTests
         List<InboxRule> rules = [new("a"), InboxRule.Of(["b"], ["tab:Releases", InboxRule.Favorites])!, InboxRule.Of(["c"], ["tab:releases"])!];
         Assert.Equal(["Releases", "Favorites"], InboxRules.Tabs(rules));
     }
+
+    private static readonly (string Title, string Body)[] Sample =
+    [
+        ("Sara replied on INSTRUCT-412", "Pushed the fix, can you retest?"),
+        ("Omar moved INSTRUCT-398: In Progress → In Review", ""),
+        ("Build failed on main", "weekly digest"),
+    ];
+
+    [Fact]
+    public void MatchRules_needs_every_word_ignoring_case()
+    {
+        List<InboxRule> rules = [InboxRule.Of(["REPLIED ON", "instruct-412"])!, InboxRule.Of(["replied on", "INSTRUCT-398"])!];
+        var caught = InboxRules.MatchRules(rules, Sample);
+        Assert.Equal([0], caught[0]);
+        Assert.Empty(caught[1]);
+    }
+
+    [Fact]
+    public void MatchRules_skips_switched_off_rules()
+    {
+        List<InboxRule> rules = [InboxRule.Of(["build failed"])! with { Enabled = false }, InboxRule.Of(["main"])!];
+        var caught = InboxRules.MatchRules(rules, Sample);
+        Assert.Empty(caught[0]);
+        Assert.Equal([2], caught[1]);
+        Assert.Equal(InboxRules.Outcome.None, InboxRules.Apply("Build failed on main", "", [rules[0]]));
+    }
+
+    [Fact]
+    public void MatchRules_runs_in_order_and_a_stop_ends_it()
+    {
+        List<InboxRule> rules =
+        [
+            InboxRule.Of(["INSTRUCT"], [InboxRule.Important])!,
+            InboxRule.Of(["In Review"], [InboxRule.Favorites, InboxRule.Stop])!,
+            InboxRule.Of(["INSTRUCT"], [InboxRule.Read])!,
+        ];
+        var caught = InboxRules.MatchRules(rules, Sample);
+        Assert.Equal([0, 1], caught[0]); // every match applies, top first
+        Assert.Equal([1], caught[1]);
+        Assert.Equal([0], caught[2]); // the move stopped at rule 2
+    }
+
+    [Fact]
+    public void Rules_saved_before_the_switch_are_on()
+    {
+        var rule = System.Text.Json.JsonSerializer.Deserialize<InboxRule>("""{"Contains":"replied on","Action":"focus"}""")!;
+        Assert.True(rule.Enabled);
+    }
 }

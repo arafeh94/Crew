@@ -92,7 +92,8 @@ public sealed class InboxPage
         Toasts.Kept += kept;
         WidgetHost.Instance.ButtonsChanged += buttons;
         _host.SettingsReloaded += reloaded;
-        _unhook = () => { Toasts.Kept -= kept; WidgetHost.Instance.ButtonsChanged -= buttons; _host.SettingsReloaded -= reloaded; };
+        _host.RulesChanged += reloaded;
+        _unhook = () => { Toasts.Kept -= kept; WidgetHost.Instance.ButtonsChanged -= buttons; _host.SettingsReloaded -= reloaded; _host.RulesChanged -= reloaded; };
         // The tab shows at once with a skeleton; the rows are drawn right after, not during the click.
         _list.Children.Add(Card(SkeletonLines(6)));
         QueueRender();
@@ -465,8 +466,8 @@ public sealed class InboxPage
             else if (section is { } go) App.ShowSettings(go);
             else if (issueKey is { } open) App.OpenIssue(open);
         }, read, widgets);
-        // Right-click: a rule for notifications like this one (Settings → Notifications, filled in from it; it goes to Focused
-        // until its actions are changed there).
+        // Right-click: a rule for notifications like this one: a new rule in Settings → Notifications with its words
+        // filled in from it; picking what it does there saves it.
         var menu = new MenuFlyout();
         var createRule = new MenuFlyoutItem { Text = "Create rule", Icon = new FontIcon { Glyph = "\uE71C" } };
         createRule.Click += (_, _) =>
