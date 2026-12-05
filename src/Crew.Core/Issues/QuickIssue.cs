@@ -220,6 +220,9 @@ public record IssueDraft(
     IReadOnlyList<string>? Labels = null,
     string? Parent = null);
 
+/// <summary>The AI's part of a draft: title, description, estimate (calendar days), and which model wrote it (null: no AI).</summary>
+public record DraftedText(string Summary, string Description, int? Points, int? Days, string? By);
+
 /// <summary>Turns a quick note into a Jira issue: AI writes the text, Crew decides type and assignee.</summary>
 public class QuickIssueService(IJiraClient jira, IRelay relay, IModelHealth? health = null)
 {
@@ -254,14 +257,24 @@ public class QuickIssueService(IJiraClient jira, IRelay relay, IModelHealth? hea
         var project = s.ProjectKeys.FirstOrDefault();
         if (project is null) return (null, "No Jira project configured.");
 
+        var t = await DraftTextAsync(cmd.Text, cmd.Type, s, ct);
+        // The note's @tier and @days win; otherwise the AI's estimate.
+        return (new IssueDraft(project, cmd.Type, cmd.Assignee, t.Summary, t.Description, cmd.Text, t.By, cmd.Points ?? t.Points, cmd.Days ?? t.Days), null);
+    }
+
+    /// <summary>
+    /// What the AI writes for a note: the title, the description, and its estimate (a tier, and working days turned
+    /// into calendar days from today). Without AI: the note's first sentence and the note, no estimate, By null.
+    /// The New issue box sets everything else from the note's @tokens, which win over the estimate.
+    /// </summary>
+    public async Task<DraftedText> DraftTextAsync(string note, string type, CrewSettings s, CancellationToken ct)
+    {
+        var cmd = new QuickCommand(type.ToLowerInvariant(), null, note.Trim());
         var (ok, _) = await RelayTargets.AskFirstAsync<DraftText>(relay, Prompt(cmd), DraftSchema, s, TryParse, ct, health);
-        var summary = ok is { } a ? a.Parsed.Summary : Fallback(cmd.Text);
-        var description = ok is { } b ? b.Parsed.Description : cmd.Text;
-        var by = ok is { } c ? $"{c.Result.Provider}/{c.Result.Model}" : null;
-        // The note's @tier and @days win; otherwise the AI's estimate (a tier, and working days turned into a date).
-        var points = cmd.Points ?? (ok?.Parsed.Points is { } p ? TaskPlan.RoundDown(p) : null);
-        var days = cmd.Days ?? (ok?.Parsed.Days is { } w and > 0 ? CalendarDays(DateOnly.FromDateTime(DateTime.Today), Math.Min(w, 30)) : null);
-        return (new IssueDraft(project, cmd.Type, cmd.Assignee, Clip(summary), description.Trim(), cmd.Text, by, points, days), null);
+        if (ok is not { } a) return new DraftedText(Fallback(cmd.Text), cmd.Text, null, null, null);
+        var points = a.Parsed.Points is { } p ? TaskPlan.RoundDown(p) : (int?)null;
+        var days = a.Parsed.Days is { } w and > 0 ? CalendarDays(DateOnly.FromDateTime(DateTime.Today), Math.Min(w, 30)) : (int?)null;
+        return new DraftedText(Clip(a.Parsed.Summary), a.Parsed.Description.Trim(), points, days, $"{a.Result.Provider}/{a.Result.Model}");
     }
 
     /// <summary>Calendar days from today to the date <paramref name="workdays"/> working days ahead (Saturday and Sunday off).</summary>
