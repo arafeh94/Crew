@@ -65,7 +65,8 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
 
     public async Task<AskResult> AskAsync(AskRequest r, CancellationToken ct)
     {
-        var args = new Dictionary<string, object?> { ["prompt"] = r.Prompt, ["mode"] = r.Mode };
+        var args = new Dictionary<string, object?> { ["prompt"] = r.Prompt };
+        if (r.Mode is { Length: > 0 } mode) args["mode"] = mode;
         if (r.Route != null) args["route"] = r.Route;
         if (r.Provider != null) args["provider"] = r.Provider;
         if (r.Model != null) args["model"] = r.Model;

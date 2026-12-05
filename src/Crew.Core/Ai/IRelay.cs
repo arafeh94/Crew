@@ -13,7 +13,8 @@ public record RelayProviderModels(string Provider, string? Default, IReadOnlyLis
 
 /// <param name="Attachments">Images or files on this PC handed to the model.</param>
 /// <param name="Cwd">The model's working folder (Relay's default: an empty scratch folder).</param>
-public record AskRequest(string Prompt, string? Route, string? Provider, string? Model, string Mode, JsonElement? Schema,
+/// <param name="Mode">readonly | ask | auto | allow; null sends none (a decision provider, which runs no tools, takes no mode).</param>
+public record AskRequest(string Prompt, string? Route, string? Provider, string? Model, string? Mode, JsonElement? Schema,
     IReadOnlyList<string>? Attachments = null, string? Cwd = null);
 
 public record AskResult(string? Answer, JsonElement? Json, string? Provider, string? Model, string? Error, long DurationMs);

@@ -98,7 +98,8 @@ public sealed class DecisionHub
             var context = new Dictionary<string, string>(_host.Settings.DecisionContexts.GetValueOrDefault(rule.Model) ?? []);
             Fill(f, context);
             var prompt = DecisionSetup.Prompt(f, s.Text, context, DecisionSetup.Actions);
-            var r = await _host.Relay.AskAsync(new AskRequest(prompt, null, provider, rule.Model, "readonly", null), cts.Token);
+            // No mode: a decision provider runs no tools, and Relay refuses readonly for one (no_readonly_mode).
+            var r = await _host.Relay.AskAsync(new AskRequest(prompt, null, provider, rule.Model, null, null), cts.Token);
             if (r.Error is { Length: > 0 } error) return d with { Error = error };
             if (DecisionEngine.ParseAnswer(r.Answer) is not { } answer) return d with { Error = "no answer" };
             d = d with { Answer = answer.Value, Confidence = answer.Confidence };
