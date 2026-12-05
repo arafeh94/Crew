@@ -67,7 +67,7 @@ public sealed partial class SettingsPage
     private readonly StackPanel _commandRows = new() { Spacing = 8 };
     private readonly List<(ComboBox Program, ComboBox Project, TextBox Title, TextBox Command, CheckBox Merge, UIElement Row)> _commands = [];
     private readonly StackPanel _terminalRows = new() { Spacing = 8 };
-    private readonly List<(TextBox Name, TextBox Command, ComboBox Folder, RadioButton Default, UIElement Row)> _terminalProfiles = [];
+    private readonly List<(TextBox Name, TextBox Command, ComboBox Folder, CheckBox CrewTools, RadioButton Default, UIElement Row)> _terminalProfiles = [];
     private readonly StackPanel _ruleRows = new() { Spacing = 8 };
     private readonly List<(List<TextBox> Words, UIElement Row)> _rules = [];
 
@@ -204,7 +204,7 @@ public sealed partial class SettingsPage
             _commandRows, AddCommandButton(),
             Text("\"Open with Claude\" starts the agent in a new terminal with the task. The agent decides which options Crew passes. The runner is what you type to start it, when that isn't just the agent's name: a program, a PowerShell profile command or a launcher (e.g. claude-work, ori claude).", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush")));
         panel.Children.Add(secTerminals = Section("Terminals",
-            Text("The terminals the tab bar offers: + opens the default one, the arrow beside it lists them all. A command is a program and its arguments (pwsh -NoLogo, cmd, wsl, claude); a PowerShell profile command works too. Inputs like {branch} are asked when it opens. Empty folder: your user folder.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
+            Text("The terminals the tab bar offers: + opens the default one, the arrow beside it lists them all. A command is a program and its arguments (pwsh -NoLogo, cmd, wsl, claude); a PowerShell profile command works too. Inputs like {branch} are asked when it opens. Crew tools gives a Claude Code terminal Crew's own tools (open issues and diffs in Crew, Jira, pull requests).", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             _terminalRows, AddTerminalButton()));
         var teamsConnect = CrewButton("\uE77B", "Connect", primary: true);
         teamsConnect.Click += async (_, _) => await TeamsConnectAsync();
@@ -795,6 +795,7 @@ public sealed partial class SettingsPage
                 Command = t.Command.Text.Trim(),
                 Folder = (t.Folder.SelectedItem as ComboBoxItem)?.Tag as string ?? "",
                 Default = t.Default.IsChecked == true,
+                CrewTools = t.CrewTools.IsChecked == true,
             })
             .Where(t => t.Command.Length > 0)
             .ToList();
@@ -881,6 +882,9 @@ public sealed partial class SettingsPage
         FillProjects(folder, p?.Folder ?? "", UserFolder);
         var isDefault = new RadioButton { GroupName = "terminal-default", IsChecked = p?.Default == true || _terminalProfiles.Count == 0 && p is null, MinWidth = 0, Padding = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Center };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(isDefault, "Opened by +");
+        var tools = new CheckBox { IsChecked = p?.CrewTools == true, MinWidth = 0, Padding = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Center };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tools, "Give it Crew's tools (Claude Code)");
+        ToolTipService.SetToolTip(tools, "Adds --mcp-config with Crew's tools: open issues and diffs in Crew, Jira, pull requests. For Claude Code and its launchers.");
         var remove = IconButton("\uE74D", "Remove terminal");
         remove.VerticalAlignment = VerticalAlignment.Center;
         if (_terminalRows.Children.Count == 0)
@@ -888,10 +892,11 @@ public sealed partial class SettingsPage
                 Text("Name", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
                 Text("Command", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
                 Text("Folder", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
+                Text("Crew tools", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
                 Text("Default", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
                 new Border()));
-        var row = TerminalGrid(name, command, folder, isDefault, remove);
-        var entry = (name, command, folder, isDefault, (UIElement)row);
+        var row = TerminalGrid(name, command, folder, tools, isDefault, remove);
+        var entry = (name, command, folder, tools, isDefault, (UIElement)row);
         _terminalProfiles.Add(entry);
         _terminalRows.Children.Add(row);
         remove.Click += (_, _) =>
@@ -904,7 +909,7 @@ public sealed partial class SettingsPage
     }
 
     private static Grid TerminalGrid(params FrameworkElement[] cells) =>
-        TableRow([new GridLength(170), new GridLength(1, GridUnitType.Star), new GridLength(200), new GridLength(60), new GridLength(40)], cells);
+        TableRow([new GridLength(170), new GridLength(1, GridUnitType.Star), new GridLength(200), new GridLength(80), new GridLength(60), new GridLength(40)], cells);
 
     private Button AddCommandButton()
     {

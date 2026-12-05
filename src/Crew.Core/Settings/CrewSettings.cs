@@ -318,6 +318,8 @@ public class TerminalProfile
     /// <summary>The folder it starts in; empty: the user's folder.</summary>
     public string Folder { get; set; } = "";
     public bool Default { get; set; }
+    /// <summary>Starts with Crew's tools for agents: "--mcp-config &lt;Crew's file&gt;" after the command (Claude Code and its launchers).</summary>
+    public bool CrewTools { get; set; }
 }
 
 /// <summary>

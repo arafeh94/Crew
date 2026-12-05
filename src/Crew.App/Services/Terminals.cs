@@ -188,6 +188,8 @@ public static class Terminals
     {
         var text = (command ?? p.Command).Trim();
         var words = ClaudeLauncher.SplitCommand(text);
+        // Crew's tools (CrewMcp) for a Claude Code terminal: only while the local API runs.
+        var mcp = p.CrewTools && LocalApi.McpConfigFile is { } file && File.Exists(file) ? file : null;
         if (words.Count == 0) return $"{p.Name} has no command. Set one in Settings → Terminals.";
         var folder = string.IsNullOrWhiteSpace(p.Folder) ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : p.Folder.Trim();
         if (!Directory.Exists(folder)) return $"The folder {folder} doesn't exist. Fix it in Settings → Terminals.";
@@ -198,17 +200,23 @@ public static class Terminals
             if (ClaudeLauncher.Resolve(words[0]) is var (program, before))
             {
                 if (Path.GetExtension(program).ToLowerInvariant() is ".cmd" or ".bat")
-                    start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe")) { Arguments = "/c " + text };
+                    start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"))
+                    {
+                        Arguments = "/c " + text + (mcp is null ? "" : $" --mcp-config \"{mcp}\""),
+                    };
                 else
                 {
                     start = new ProcessStartInfo(program);
                     foreach (var a in before.Concat(words.Skip(1))) start.ArgumentList.Add(a);
+                    if (mcp is not null) { start.ArgumentList.Add("--mcp-config"); start.ArgumentList.Add(mcp); }
                 }
             }
             else
             {
+                // A PowerShell profile command (claude-work, claude-ultra): it passes the extra arguments on (@args).
                 start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"));
-                foreach (var a in new[] { "-NoLogo", "-Command", text }) start.ArgumentList.Add(a);
+                var line = text + (mcp is null ? "" : " --mcp-config '" + mcp.Replace("'", "''") + "'");
+                foreach (var a in new[] { "-NoLogo", "-Command", line }) start.ArgumentList.Add(a);
             }
             start.WorkingDirectory = folder;
             return start;
