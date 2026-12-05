@@ -32,7 +32,7 @@ public sealed class QuickIssuePanel
     private readonly StackPanel _step1 = new() { Spacing = 8 };
     private readonly TextBox _input = new()
     {
-        PlaceholderText = "@task @sam what to do · Enter to draft",
+        PlaceholderText = Placeholder,
         FontSize = 15,
         MinHeight = 42,
         VerticalContentAlignment = VerticalAlignment.Center,
@@ -151,7 +151,7 @@ public sealed class QuickIssuePanel
         _chips.HorizontalAlignment = HorizontalAlignment.Left;
         // The chips sit inside the box, before the text: the text starts after them.
         _chips.SizeChanged += (_, _) => PadInput();
-        _input.Padding = new Thickness(12, 0, 44, 0);
+        _input.Padding = new Thickness(12, 10, 44, 10);
         _input.TextChanged += (_, _) => OnInput();
         _input.SelectionChanged += (_, _) =>
         {
@@ -175,7 +175,14 @@ public sealed class QuickIssuePanel
         _step1.Children.Add(_drop);
     }
 
-    private void PadInput() => _input.Padding = new Thickness(_tokens.Count == 0 ? 12 : _chips.ActualWidth + 14, 0, 44, 0);
+    private const string Placeholder = "@task @sam what to do · Enter to draft";
+
+    /// <summary>The text starts after the chips; the example hint only shows while there are none.</summary>
+    private void PadInput()
+    {
+        _input.Padding = new Thickness(_tokens.Count == 0 ? 12 : _chips.ActualWidth + 14, 10, 44, 10);
+        _input.PlaceholderText = _tokens.Count == 0 ? Placeholder : "";
+    }
 
     private UIElement Hints()
     {
