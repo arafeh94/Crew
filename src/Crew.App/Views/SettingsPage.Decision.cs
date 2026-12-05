@@ -107,19 +107,27 @@ public sealed partial class SettingsPage
         BuildDecisionCard(fn);
     }
 
-    /// <summary>The card for one function, in plain words: what it decides between, then the lead's own description
-    /// of the situation (the AI turns it into what the function needs). Built once per function.</summary>
+    /// <summary>The card for one function: what it decides between (one scrolling line), then the lead's own
+    /// description of the situation (the AI turns it into what the function needs). Built once per function.</summary>
     private void BuildDecisionCard(DecisionFunction f)
     {
         _decisionCard.Children.Clear();
 
-        var options = new PullRequestsPage.WrapRow { Spacing = 8, LineSpacing = 8 };
+        // What it decides between: one line that scrolls sideways (a function can have dozens of answers).
         IEnumerable<string> answers = f.TakesActions ? DecisionSetup.Options(f, DecisionSetup.Actions).Select(a => a.Label)
             : f.FixedOptions.Count > 0 ? f.FixedOptions.Select(o => o.Replace('_', ' ').Replace('-', ' '))
             : ["yes", "no"];
-        foreach (var a in answers) options.Children.Add(RulesEditor.TagChip(f.TakesActions ? "\uE7C1" : "\uE73E", a));
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Padding = new Thickness(0, 0, 0, 10) };
+        foreach (var a in answers) row.Children.Add(RulesEditor.TagChip(f.TakesActions ? "\uE7C1" : "\uE73E", a));
         _decisionCard.Children.Add(Caps("Decides between"));
-        _decisionCard.Children.Add(options);
+        _decisionCard.Children.Add(new ScrollViewer
+        {
+            Content = row,
+            HorizontalScrollMode = ScrollMode.Enabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollMode = ScrollMode.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        });
         if (f.Context.Count == 0) return; // nothing to describe
 
         _decisionCard.Children.Add(Caps("Context"));
