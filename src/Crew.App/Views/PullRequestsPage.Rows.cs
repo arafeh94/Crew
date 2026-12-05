@@ -203,7 +203,7 @@ public sealed partial class PullRequestsPage
     private FrameworkElement MergeCell(PrDetails pr)
     {
         if (!pr.State.Equals("OPEN", StringComparison.OrdinalIgnoreCase)) return new Border();
-        var merge = new MergeButton(() => Task.FromResult<IReadOnlyList<PrDetails>>([pr]), merged => { foreach (var m in merged) Merged(m); })
+        var merge = new MergeButton(() => [pr.Repo], () => Task.FromResult<IReadOnlyList<PrDetails>>([pr]), merged => { foreach (var m in merged) Merged(m); })
         {
             Blocker = pr.MergeBlocker,
         };

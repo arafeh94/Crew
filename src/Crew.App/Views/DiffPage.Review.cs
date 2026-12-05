@@ -110,7 +110,7 @@ public sealed partial class DiffPage
         _resolveAll.Padding = new Thickness(14, 8, 16, 8);
         _resolveAll.Click += async (_, _) => await ResolveAllAsync();
         // The shared merge button: the tab's pull request, or the issue's open ones.
-        _merge = new MergeButton(MergeTargetsAsync, MergedHere);
+        _merge = new MergeButton(() => _pr is { } pr ? [pr.Repo] : OpenPrs().Select(x => x.RepoPath).ToList(), MergeTargetsAsync, MergedHere);
         _merge.Root.HorizontalAlignment = HorizontalAlignment.Right;
         var footer = new StackPanel { Spacing = 8, Margin = new Thickness(0, 4, 0, 0), Children = { _resolveAll, _merge.Root } };
         UpdateFooter();
@@ -137,6 +137,7 @@ public sealed partial class DiffPage
     {
         if (_resolveAll is null) return;
         _resolveAll.IsEnabled = OpenClaude().Count > 0;
+        _merge.Refresh();
         if (_pr is not { } pr) _merge.IsEnabled = OpenPrs().Count > 0;
         else _merge.Blocker = PrCanMerge() ? null
             : pr.State.Equals("OPEN", StringComparison.OrdinalIgnoreCase) ? pr.MergeBlocker ?? "GitHub won't merge it now" : pr.State.ToLowerInvariant();

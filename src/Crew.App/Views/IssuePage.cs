@@ -714,7 +714,7 @@ public sealed class IssuePage
                 Done($"Pull request #{d.Pr.Number} merged into {d.Pr.Base}; {jira}.");
             }
         }
-        var merge = new MergeButton(SelectedAsync, Merged);
+        var merge = new MergeButton(() => (projects.SelectedItem as ListViewItem)?.Tag is string p ? [p] : [], SelectedAsync, Merged);
         merge.IsEnabled = false;
         // AI review: Claude (Settings → Projects → agent) in the project, on the pull request's branch, with the task.
         var review = CrewButton("\uE99A", "AI review");
@@ -740,7 +740,11 @@ public sealed class IssuePage
         var mergeButton = new StackPanel { Orientation = Orientation.Horizontal, Children = { review, merge.Root } };
         var shown = 0;
 
-        void Refresh() => merge.IsEnabled = review.IsEnabled = projects.SelectedItem is ListViewItem && (prs.SelectedItem as ListViewItem)?.Tag is string;
+        void Refresh()
+        {
+            merge.IsEnabled = review.IsEnabled = projects.SelectedItem is ListViewItem && (prs.SelectedItem as ListViewItem)?.Tag is string;
+            merge.Refresh(); // the picked project's methods only
+        }
 
         // Skeleton rows (title and branch line) while GitHub answers.
         void Skeleton()

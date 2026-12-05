@@ -16,6 +16,7 @@ namespace Crew.App.Views;
 /// </summary>
 public sealed class MergeButton
 {
+    private readonly Func<IReadOnlyList<string>> _repos;
     private readonly Func<Task<IReadOnlyList<PrDetails>>> _prs;
     private readonly Action<IReadOnlyList<PrDetails>> _merged;
     private readonly Button _main, _arrow;
@@ -27,13 +28,16 @@ public sealed class MergeButton
 
     public FrameworkElement Root { get; }
 
+    /// <param name="repos">The project folders of the pull requests it merges, known before they are read: what it
+    /// offers (and so its label) comes from these projects only.</param>
     /// <param name="prs">The pull requests it merges (one, or an issue's open ones), read when it's clicked.</param>
     /// <param name="merged">Called with the ones GitHub merged.</param>
-    public MergeButton(Func<Task<IReadOnlyList<PrDetails>>> prs, Action<IReadOnlyList<PrDetails>> merged)
+    public MergeButton(Func<IReadOnlyList<string>> repos, Func<Task<IReadOnlyList<PrDetails>>> prs, Action<IReadOnlyList<PrDetails>> merged)
     {
+        _repos = repos;
         _prs = prs;
         _merged = merged;
-        _main = CrewButton(MergeDialog.Glyph, RememberedLabel(), primary: true);
+        _main = CrewButton(MergeDialog.Glyph, "Merge", primary: true);
         _main.CornerRadius = new CornerRadius(4, 0, 0, 4);
         _arrow = CrewButton("", "", primary: true);
         _arrow.CornerRadius = new CornerRadius(0, 4, 4, 0);
@@ -44,9 +48,8 @@ public sealed class MergeButton
         Root = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { _main, _arrow } };
         _main.Click += async (_, _) => await RunAsync();
         // A pick on one merge button shows on all of them (it's one remembered choice).
-        void Show() => SetLabel(RememberedLabel());
-        Root.Loaded += (_, _) => { Picked += Show; Show(); };
-        Root.Unloaded += (_, _) => Picked -= Show;
+        Root.Loaded += (_, _) => { Picked += Refresh; Refresh(); };
+        Root.Unloaded += (_, _) => Picked -= Refresh;
         _menu.Opening += async (_, _) => await FillMenuAsync();
     }
 
@@ -65,13 +68,23 @@ public sealed class MergeButton
 
     private static CrewSettings Settings => AppHost.Instance.Settings;
 
-    /// <summary>The remembered choice's name, before the pull requests are known (a command found by its id).</summary>
-    private static string RememberedLabel()
+    /// <summary>
+    /// Shows the method a click would run for these projects: the remembered one when they offer it, else the first
+    /// they offer (another project's command never shows). Call it when the pull request it merges changes.
+    /// </summary>
+    public void Refresh()
     {
-        var id = Settings.MergeMethod;
-        if (PullRequests.Methods.FirstOrDefault(m => m.Id == id) is { Label: { } github }) return github;
-        var c = Settings.ProjectCommands.FirstOrDefault(x => x.Merge && MergeMethods.Id(x) == id);
-        return c is null ? "Merge" : string.IsNullOrWhiteSpace(c.Title) ? c.Command : c.Title;
+        var repos = _repos();
+        IReadOnlySet<string> allowed = new HashSet<string> { "merge", "squash", "rebase" };
+        foreach (var repo in repos)
+        {
+            var asked = MergeDialog.AllowedOf(repo);
+            if (asked.IsCompletedSuccessfully) allowed = allowed.Intersect(asked.Result).ToHashSet();
+            else if (!asked.IsCompleted) _ = asked.ContinueWith(_ => App.RunOnUi(Refresh), TaskScheduler.Default); // again once GitHub answers
+        }
+        var options = MergeMethods.Options(allowed, repos.SelectMany(r => MergeMethods.For(Settings, r)).Distinct().ToList());
+        var chosen = MergeMethods.Chosen(Settings.MergeMethod, options);
+        SetLabel(options.FirstOrDefault(o => o.Id == chosen)?.Label ?? "Merge");
     }
 
     private void SetLabel(string label)
