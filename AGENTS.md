@@ -106,7 +106,10 @@ Crew is a WinUI 3 / .NET 8 app: `src/Crew.App` is the UI, `src/Crew.Core` the lo
 
 ## Shared components
 
-The same kind of choice uses the same component everywhere. Changing one changes all of them:
+**Two controls that do the same job are one shared component: same look, same options, same behaviour, everywhere.**
+Before building or changing a control, find every other place that does the same thing. If they are separate code,
+making them one shared component is part of the change. Never add a second version of something Crew already has,
+and never change one copy without the others: a duplicate is a bug. Changing the shared one changes all of them:
 
 - people: `PeoplePicker`
 - statuses, issue types and phases: `GridPicker` with icons from `Glyphs`
