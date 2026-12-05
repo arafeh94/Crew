@@ -152,11 +152,12 @@ public sealed partial class IssuePage
         foreach (var e in new UIElement?[] { desc, subtasks, comments })
             if (e is not null) left.Children.Add(e);
         var right = new StackPanel { Spacing = 16, VerticalAlignment = VerticalAlignment.Top };
-        foreach (var e in new UIElement?[] { details, git, history })
-            if (e is not null) right.Children.Add(e);
-        // The AI's read of the issue, under the facts: made once, moved into each draw (an element has one place).
+        // The AI's read of the issue and its suggested actions first, then the facts: made once, moved into each draw
+        // (an element has one place).
         Put(_aiCard ??= Card(new StackPanel { Spacing = 10, Children = { DescriptionView.Caps("AI summary", P.Text2), _ai } }), right);
         Put(_suggestedCard ??= Card(new StackPanel { Spacing = 10, Children = { DescriptionView.Caps("Suggested actions", P.Text2), _suggested } }), right);
+        foreach (var e in new UIElement?[] { details, git, history })
+            if (e is not null) right.Children.Add(e);
         return new StackPanel { Spacing = 16, Children = { PlanCard(), Columns(left, right) } };
     }
 
@@ -908,20 +909,14 @@ public sealed partial class IssuePage
 
     private static FrameworkElement CommitRow(Crew.Core.Git.GitCommit c, DateTimeOffset now)
     {
-        var g = new Grid { ColumnSpacing = 10, Padding = new Thickness(0, 7, 0, 7) };
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var hash = new TextBlock { Text = c.Hash[..Math.Min(7, c.Hash.Length)], FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, Foreground = Theme.B(P.Text3), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 0, 0) };
         var subject = new TextBlock { Text = c.Subject, Foreground = Theme.B(P.Text1), TextTrimming = TextTrimming.CharacterEllipsis };
         var line = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap };
         // Which repo the commit is in, in its project colour (the list mixes repos).
         line.Inlines.Add(new Run { Text = c.Repo, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(Theme.ProjectText(Theme.Project(c.Repo))) });
-        line.Inlines.Add(new Run { Text = $" · {Names.Short(c.Author)} · {BoardView.Ago(c.At, now)}{(c.Merged ? " · in " + string.Join(", ", c.Targets) : "")}", Foreground = Theme.B(P.Text2) });
-        var text = new StackPanel { Spacing = 2, Children = { subject, line } };
-        Grid.SetColumn(text, 1);
-        g.Children.Add(hash);
-        g.Children.Add(text);
-        return g;
+        line.Inlines.Add(new Run { Text = $" · {Names.Short(c.Author)} · {BoardView.Ago(c.At, now)}{(c.Merged ? " · in " + string.Join(", ", c.Targets) : "")} · ", Foreground = Theme.B(P.Text2) });
+        // The short hash last, in the code font.
+        line.Inlines.Add(new Run { Text = c.Hash[..Math.Min(7, c.Hash.Length)], FontFamily = new FontFamily("Cascadia Mono, Consolas"), Foreground = Theme.B(P.Text3) });
+        return new StackPanel { Spacing = 2, Padding = new Thickness(0, 7, 0, 7), Children = { subject, line } };
     }
 
     // ---------------------------------------------------------------- Comments

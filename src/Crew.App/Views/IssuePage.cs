@@ -345,17 +345,14 @@ public sealed partial class IssuePage
         header.Children.Add(titles);
         header.Children.Add(buttons);
 
-        var tabs = Tabs(new Thickness(24, 4, 24, 0)).Root;
+        // No tabs on the full page: Overview has room for everything (the side panel keeps them).
         var viewer = _viewer = new ScrollViewer { Content = _view };
         var scroll = SoftScroll(viewer, 24, 12, 24, 24);
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        Grid.SetRow(tabs, 1);
-        Grid.SetRow(scroll, 2);
+        Grid.SetRow(scroll, 1);
         root.Children.Add(header);
-        root.Children.Add(tabs);
         root.Children.Add(scroll);
         return root;
     }
