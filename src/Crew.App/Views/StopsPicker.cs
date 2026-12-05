@@ -10,8 +10,9 @@ namespace Crew.App.Views;
 
 /// <summary>
 /// A pill (the app's dropdown button) whose menu is a slider that stops on named steps, each step's short name under
-/// its stop: "Check Jira every" (30s … 1h). Dragging, the arrow keys or a click on a name pick a step; the pill
-/// follows as it moves. A value that isn't a step (an older setting) shows as itself until a step is picked.
+/// its stop: "Check Jira every" (30s … 1h), Difficulty (1 … 21 pt). Dragging, the arrow keys or a click on a name pick
+/// a step; the pill follows as it moves. A value that isn't a step (an older setting) shows as itself until a step is
+/// picked. Inline, the slider sits in the page instead (<see cref="Body"/>; the Assign action's Difficulty).
 /// </summary>
 public sealed class StopsPicker
 {
@@ -23,16 +24,22 @@ public sealed class StopsPicker
     private readonly List<TextBlock> _labels = [];
     private readonly TextBlock _value = new() { FontSize = 13, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Right };
     private readonly TextBlock _pill = new();
+    private readonly string? _empty;
     private bool _setting;
 
     /// <summary>One step: its value, its short name under the stop ("30s"), and how the pill says it ("30 seconds").</summary>
     public sealed record Stop(int Value, string Short, string Label);
 
     /// <param name="describe">How a value that isn't a step reads (e.g. "Every 45 seconds").</param>
-    public StopsPicker(string glyph, string title, IReadOnlyList<Stop> stops, Func<int, string> describe)
+    /// <param name="empty">The pill's text before anything is picked (default "Pick one", as over the slider).</param>
+    /// <param name="inline">No menu: the caller places <see cref="Body"/> in the page (the pill isn't shown).</param>
+    /// <param name="placement">Where the menu opens under the pill.</param>
+    public StopsPicker(string glyph, string title, IReadOnlyList<Stop> stops, Func<int, string> describe, string? empty = null,
+        bool inline = false, FlyoutPlacementMode placement = FlyoutPlacementMode.BottomEdgeAlignedRight)
     {
         _stops = stops;
         _describe = describe;
+        _empty = empty;
         var p = Theme.Current;
         _slider = new Slider
         {
@@ -81,18 +88,18 @@ public sealed class StopsPicker
         Grid.SetColumn(_value, 1);
         head.Children.Add(_value);
 
+        Body = new StackPanel { Width = SliderWidth, Children = { head, _slider, _names } };
         Root = PickerButton(new FontIcon { Glyph = glyph, FontSize = 13 }, _pill);
-        Root.Flyout = new Flyout
-        {
-            Placement = FlyoutPlacementMode.BottomEdgeAlignedRight,
-            Content = new StackPanel { Width = SliderWidth, Children = { head, _slider, _names } },
-        };
+        if (!inline) Root.Flyout = new Flyout { Placement = placement, Content = Body };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Root, title);
         Paint();
     }
 
     /// <summary>The pill; its menu holds the slider.</summary>
     public Button Root { get; }
+
+    /// <summary>The title, the chosen step and the slider with its names: the pill's menu, or the page's (inline).</summary>
+    public FrameworkElement Body { get; }
 
     /// <summary>The chosen value, or null before one is set.</summary>
     public int? Value { get; private set; }
@@ -131,7 +138,7 @@ public sealed class StopsPicker
         }
         var text = at >= 0 ? _stops[at].Label : Value is { } x ? _describe(x) : "Pick one";
         _value.Text = text;
-        _pill.Text = text;
+        _pill.Text = Value is null && _empty is not null ? _empty : text;
     }
 
     private int Nearest()
