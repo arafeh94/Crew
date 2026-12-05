@@ -346,6 +346,60 @@ public sealed class RulesEditor
 
     // ================================================================== one card
 
+    // ---------------------------------------------------------- chips, shared with the decision setup (Settings → Models)
+
+    /// <summary>A keyword chip: an editable text box tinted like the words a rule matches.</summary>
+    public static TextBox WordChip(TextBox box)
+    {
+        var p = Theme.Current;
+        box.MinWidth = 36;
+        box.MinHeight = 0;
+        box.Padding = new Thickness(8, 3, 8, 4);
+        box.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+        box.VerticalAlignment = VerticalAlignment.Center;
+        box.BorderThickness = new Thickness(0, 0, 0, 1);
+        box.CornerRadius = new CornerRadius(6);
+        var chip = Theme.Soft(p.Info);
+        var ink = Theme.B(Theme.TextOn(p.Info));
+        foreach (var key in new[] { "TextControlBackground", "TextControlBackgroundPointerOver", "TextControlBackgroundFocused" }) box.Resources[key] = chip;
+        foreach (var key in new[] { "TextControlForeground", "TextControlForegroundPointerOver", "TextControlForegroundFocused" }) box.Resources[key] = ink;
+        foreach (var key in new[] { "TextControlBorderBrush", "TextControlBorderBrushPointerOver" }) box.Resources[key] = Theme.B(p.Page, 0);
+        box.Resources["TextControlBorderBrushFocused"] = Theme.B(p.Accent);
+        box.Resources["TextControlPlaceholderForeground"] = Theme.B(p.Text3);
+        box.Resources["TextControlPlaceholderForegroundFocused"] = Theme.B(p.Text3);
+        return box;
+    }
+
+    /// <summary>
+    /// An action chip's inside: its icon and label, and a chevron when the chip opens a menu. <paramref name="ink"/>
+    /// colours them when the chip isn't a button (a button's foreground carries down by itself).
+    /// </summary>
+    public static StackPanel ChipContent(string glyph, string label, bool menu, Brush? ink = null)
+    {
+        var icon = new FontIcon { Glyph = glyph, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        var text = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center };
+        if (ink is not null) { icon.Foreground = ink; text.Foreground = ink; }
+        var s = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { icon, text } };
+        if (menu) s.Children.Add(new FontIcon { Glyph = "\uE70D", FontSize = 8, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.7 });
+        return s;
+    }
+
+    /// <summary>An action chip that only shows (no menu): the look of a rule's action, for actions the system supplies.</summary>
+    public static Border TagChip(string glyph, string label)
+    {
+        var p = Theme.Current;
+        var b = new Border
+        {
+            Padding = new Thickness(10, 3, 10, 4),
+            VerticalAlignment = VerticalAlignment.Center,
+            CornerRadius = new CornerRadius(6),
+            Background = Theme.B(p.Card2),
+            Child = ChipContent(glyph, label, menu: false, Theme.B(p.Text1)),
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, label);
+        return b;
+    }
+
     private sealed class RuleCard
     {
         private readonly RulesEditor _ed;
@@ -650,27 +704,8 @@ public sealed class RulesEditor
         private void AddWord(string text, bool focus, bool rebuild = true)
         {
             var p = Theme.Current;
-            var box = new TextBox
-            {
-                Text = text,
-                MinWidth = 36,
-                MinHeight = 0,
-                Padding = new Thickness(8, 3, 8, 4),
-                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                VerticalAlignment = VerticalAlignment.Center,
-                BorderThickness = new Thickness(0, 0, 0, 1),
-                CornerRadius = new CornerRadius(6),
-                PlaceholderText = "words",
-            };
+            var box = WordChip(new TextBox { Text = text, PlaceholderText = "words" });
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, "Contains");
-            var chip = Theme.Soft(p.Info);
-            var ink = Theme.B(Theme.TextOn(p.Info));
-            foreach (var key in new[] { "TextControlBackground", "TextControlBackgroundPointerOver", "TextControlBackgroundFocused" }) box.Resources[key] = chip;
-            foreach (var key in new[] { "TextControlForeground", "TextControlForegroundPointerOver", "TextControlForegroundFocused" }) box.Resources[key] = ink;
-            foreach (var key in new[] { "TextControlBorderBrush", "TextControlBorderBrushPointerOver" }) box.Resources[key] = Theme.B(p.Page, 0);
-            box.Resources["TextControlBorderBrushFocused"] = Theme.B(p.Accent);
-            box.Resources["TextControlPlaceholderForeground"] = Theme.B(p.Text3);
-            box.Resources["TextControlPlaceholderForegroundFocused"] = Theme.B(p.Text3);
 
             var suggestions = new StackPanel { Spacing = 2, MinWidth = 200 };
             var pop = new Flyout { Content = suggestions, ShouldConstrainToRootBounds = true };
@@ -811,17 +846,7 @@ public sealed class RulesEditor
             chip.Foreground = ink;
             chip.BorderThickness = new Thickness(action is null ? 1 : 0);
             chip.BorderBrush = Theme.B(p.Accent);
-            chip.Content = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 6,
-                Children =
-                {
-                    new FontIcon { Glyph = Glyph(action), FontSize = 12, VerticalAlignment = VerticalAlignment.Center },
-                    new TextBlock { Text = Label(action), VerticalAlignment = VerticalAlignment.Center },
-                    new FontIcon { Glyph = "\uE70D", FontSize = 8, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.7 },
-                },
-            };
+            chip.Content = ChipContent(Glyph(action), Label(action), menu: true);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(chip, Label(action));
         }
 

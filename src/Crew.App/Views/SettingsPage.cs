@@ -49,6 +49,8 @@ public sealed partial class SettingsPage
     /// <summary>The model for decisions: the same models, one pick.</summary>
     private readonly SearchPicker _decisionModel = new("\uE8FB", "Search models: pick one to make decisions") { Placeholder = "Not chosen" };
     private ModelRef? _decisionPick;
+    /// <summary>Decision functions (Relay's decision providers, e.g. Jeff): only the decision picker offers them.</summary>
+    private List<ModelChoice> _decisionChoices = [];
     /// <summary>The Relay agent that builds widgets: "" = Relay's default route, else "provider/model".</summary>
     private readonly SearchPicker _widgetBuilder = new("\uE943", "Search agents: provider or model") { Placeholder = "Relay default" };
     private string _widgetBuilderPick = "";
@@ -135,7 +137,7 @@ public sealed partial class SettingsPage
             RenderChain();
         };
         _imageModel.Changed += tag => _imagePick = Ref(tag);
-        _decisionModel.Changed += tag => _decisionPick = Ref(tag);
+        _decisionModel.Changed += tag => { _decisionPick = Ref(tag); _ = ShowDecisionSetupAsync(); };
         _widgetBuilder.Changed += tag => _widgetBuilderPick = tag;
         Root = onboarding is { Count: > 0 } ? Wizard(onboarding) : Layout();
         LoadValues();
@@ -187,6 +189,7 @@ public sealed partial class SettingsPage
         RenderChain();
         _imagePick = _s.ImageModel;
         _decisionPick = _s.DecisionModel;
+        LoadDecisionSetup();
         _widgetBuilderPick = _s.WidgetBuilder ?? "";
         FillModelPickers();
         _daily.IsOn = _s.DailyBrief;
@@ -357,14 +360,20 @@ public sealed partial class SettingsPage
         {
             // Off the UI thread: the first MCP connection does slow one-time setup.
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            var list = await Task.Run(async () =>
+            var (list, decisions) = await Task.Run(async () =>
             {
                 await using var relay = new RelayClient(RelayClient.DefaultEndpoint, key);
-                return await relay.ModelsAsync(CancellationToken.None);
+                var models = await relay.ModelsAsync(CancellationToken.None);
+                IReadOnlyList<RelayProviderModels> functions;
+                try { functions = await relay.DecisionModelsAsync(CancellationToken.None); }
+                catch (Exception ex) { Log.Write("decision models: " + ex.Message); functions = []; } // the chat models still load
+                return (models, functions);
             });
             Log.Write($"timing: relay models loaded in {sw.ElapsedMilliseconds} ms");
+            _decisionChoices = ModelCatalog.Build(decisions, _s.LocalProviders).Where(c => !c.IsAuto).ToList();
             FillModels(ModelCatalog.Build(list, _s.LocalProviders), null);
             _aiResult.Text = "";
+            _ = ShowDecisionSetupAsync(); // a saved decision function shows its setup once Relay says it is one
         }
         catch (Exception ex) { _aiResult.Text = ex is HttpRequestException ? RelayClient.NotRunning : ex.Message; }
     }
@@ -383,16 +392,17 @@ public sealed partial class SettingsPage
         _model.Set(list, "");
         var models = list.Where(c => c.Tag != "auto").ToList();
         // A saved pick shows even before the models are loaded (or if Relay no longer lists it).
-        List<SearchPicker.Choice> With(ModelRef? saved)
+        List<SearchPicker.Choice> With(ModelRef? saved, IEnumerable<SearchPicker.Choice>? more = null)
         {
-            var l = models.ToList();
+            var l = models.Concat(more ?? []).ToList();
             if (saved is { IsAuto: false } pick && l.All(c => c.Tag != pick.Id))
                 l.Insert(0, new SearchPicker.Choice(pick.Id, pick.Model ?? "", pick.Provider, null));
             return l;
         }
         var images = With(_imagePick);
         _imageModel.Set(images, _imagePick?.Id ?? "");
-        _decisionModel.Set(With(_decisionPick), _decisionPick?.Id ?? "");
+        // Decisions: the chat models, and the decision functions (Jeff's) under their provider.
+        _decisionModel.Set(With(_decisionPick, _decisionChoices.Select(c => new SearchPicker.Choice(Id(c), c.Model ?? "", c.Provider, Kind(c)))), _decisionPick?.Id ?? "");
         var agents = new List<SearchPicker.Choice> { new("", "Relay default") };
         agents.AddRange(images);
         if (_widgetBuilderPick.Length > 0 && agents.All(c => c.Tag != _widgetBuilderPick))
@@ -404,14 +414,14 @@ public sealed partial class SettingsPage
 
     private ModelRef? Ref(string tag) =>
         tag == "auto" ? new ModelRef(null, null)
-        : _choices.FirstOrDefault(c => Id(c) == tag) is { } m ? new ModelRef(m.Provider, m.Model)
+        : _choices.Concat(_decisionChoices).FirstOrDefault(c => Id(c) == tag) is { } m ? new ModelRef(m.Provider, m.Model)
         : _imagePick is { } p && p.Id == tag ? p
         : _decisionPick is { } d && d.Id == tag ? d : null;
 
     private string Kind(ModelChoice c)
     {
         var local = _s.LocalProviders.Contains(c.Provider!, StringComparer.OrdinalIgnoreCase);
-        return (local ? "local" : c.Selectable ? "free" : "paid") + (c.Offline ? " · offline" : "");
+        return (c.Decision ? "decision" : local ? "local" : c.Selectable ? "free" : "paid") + (c.Offline ? " · offline" : "");
     }
 
     /// <summary>Windows' sign-in window for the work Microsoft account, then the user's teams for the picker.</summary>
@@ -598,6 +608,7 @@ public sealed partial class SettingsPage
         _s.AiFallbackToAuto = _fallback.IsOn;
         _s.ImageModel = _imagePick;
         _s.DecisionModel = _decisionPick;
+        SaveDecisionSetup();
         _s.WidgetBuilder = _widgetBuilderPick.Length > 0 ? _widgetBuilderPick : null;
         _s.DailyBrief = _daily.IsOn;
         _s.DailyBriefAt = TimeOnly.FromTimeSpan(_dailyAt.Time);

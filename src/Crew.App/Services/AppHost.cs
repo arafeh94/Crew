@@ -666,6 +666,10 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         return Task.Run(() => Crew.Core.Changes.InboxRuleWriter.WriteAsync(Relay, description, samples, me, Settings, ct, Health), ct);
     }
 
+    /// <summary>Settings → Models → Decision setup: the lead's words → a decision function's context fields, through the AI chain.</summary>
+    public Task<(Dictionary<string, string>? Context, string? Error)> WriteDecisionContextAsync(string text, Crew.Core.Ai.DecisionFunction f, CancellationToken ct) =>
+        Task.Run(() => Crew.Core.Ai.DecisionSetup.WriteContextAsync(Relay, text, f, Settings, ct, Health), ct);
+
     /// <summary>The board's AI search: a question → a Jira search within the lead's projects → its issues (up to 100).</summary>
     public async Task<(string? Jql, string? Explanation, IReadOnlyList<JiraIssue>? Issues, string? Error)> AiSearchAsync(string question, CancellationToken ct)
     {

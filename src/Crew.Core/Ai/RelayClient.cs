@@ -27,6 +27,42 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
         return ParseModels(text);
     }
 
+    /// <summary>
+    /// Relay's decision providers (Jeff): their models are decision functions. Relay's plain `models` call leaves them
+    /// out; an older Relay ignores `kind` and answers with untagged (generative) providers, which are dropped here.
+    /// </summary>
+    public async Task<IReadOnlyList<RelayProviderModels>> DecisionModelsAsync(CancellationToken ct)
+    {
+        var (text, isError) = await CallAsync("models", new Dictionary<string, object?> { ["kind"] = RelayProviderModels.Decision }, ct);
+        if (isError) throw new InvalidOperationException(text);
+        return ParseModels(text).Where(p => p.IsDecision).ToList();
+    }
+
+    /// <summary>What one model expects (Relay's `describe`): for a Jeff function, its input, context fields and labels.</summary>
+    public async Task<JsonElement> DescribeAsync(string provider, string model, CancellationToken ct)
+    {
+        var (text, isError) = await CallAsync("describe", new Dictionary<string, object?> { ["provider"] = provider, ["model"] = model }, ct);
+        return ParseDescribe(text, isError);
+    }
+
+    /// <summary>Relay's describe answer: {provider, model, ok, description}. The description, or the reason there is none.</summary>
+    public static JsonElement ParseDescribe(string text, bool isError)
+    {
+        JsonElement? d = null;
+        try
+        {
+            using var doc = JsonDocument.Parse(text);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("description", out var x)) d = x.Clone();
+        }
+        catch (JsonException) { /* a plain error message */ }
+        if (!isError && d is { ValueKind: JsonValueKind.Object } ok) return ok;
+        throw new InvalidOperationException(
+            d is { ValueKind: JsonValueKind.Object } e && Str(e, "error") is { } why ? why
+            : d is { ValueKind: JsonValueKind.String } s ? s.GetString()!
+            : text.Contains("describe", StringComparison.OrdinalIgnoreCase) && text.Contains("not found", StringComparison.OrdinalIgnoreCase) ? "this Relay can't describe models yet; update Relay"
+            : text);
+    }
+
     public async Task<AskResult> AskAsync(AskRequest r, CancellationToken ct)
     {
         var args = new Dictionary<string, object?> { ["prompt"] = r.Prompt, ["mode"] = r.Mode };
@@ -171,7 +207,8 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
             p.TryGetProperty("models", out var ms) && ms.ValueKind == JsonValueKind.Array
                 ? ms.EnumerateArray().Select(m => new RelayModel(Str(m, "model") ?? "", m.TryGetProperty("free", out var f) && f.ValueKind == JsonValueKind.True, Str(m, "source") ?? "")).ToList()
                 : [],
-            Str(p, "error"))).ToList();
+            Str(p, "error"),
+            Str(p, "kind") ?? RelayProviderModels.Generative)).ToList();
     }
 
     /// <summary>Parses Relay's ask result: {answer, json, provider, model, error, duration_ms, ...}. Plain text becomes the answer.</summary>

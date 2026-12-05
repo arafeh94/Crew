@@ -132,6 +132,15 @@ public class CrewSettings
     /// <summary>The Relay model Crew asks when it has to decide something (Settings → Decision). Null = not chosen yet.</summary>
     public Ai.ModelRef? DecisionModel { get; set; }
 
+    /// <summary>When the decision model is a decision function (Jeff): the lead's plain words about the situation.</summary>
+    public string? DecisionContextText { get; set; }
+
+    /// <summary>Those words as the function's context fields (written by the AI, then editable).</summary>
+    public Dictionary<string, string> DecisionContext { get; set; } = [];
+
+    /// <summary>The decision model <see cref="DecisionContext"/> was written for (its Id); fields differ per function.</summary>
+    public string? DecisionContextFor { get; set; }
+
     /// <summary>
     /// Models to try in order (any model, paid included). Empty = the single pinned model above, or Auto.
     /// A failing model is locked or disabled by ModelHealth and the next one is used.

@@ -1,6 +1,7 @@
 namespace Crew.Core.Ai;
 
-public record ModelChoice(string Label, string? Provider, string? Model, bool Selectable, bool Offline, string Group)
+/// <param name="Decision">A decision function (a Relay decision provider such as Jeff), not a chat model.</param>
+public record ModelChoice(string Label, string? Provider, string? Model, bool Selectable, bool Offline, string Group, bool Decision = false)
 {
     public bool IsAuto => Provider is null;
 }
@@ -17,7 +18,7 @@ public static class ModelCatalog
             var local = localProviders.Contains(p.Provider, StringComparer.OrdinalIgnoreCase);
             var models = p.Models
                 .OrderByDescending(m => m.Free).ThenBy(m => m.Model, StringComparer.OrdinalIgnoreCase)
-                .Select(m => new ModelChoice(m.Model, p.Provider, m.Model, m.Free || local, p.Error != null, p.Provider))
+                .Select(m => new ModelChoice(m.Model, p.Provider, m.Model, m.Free || local, p.Error != null, p.Provider, p.IsDecision))
                 .ToList();
             return (p.Provider, Models: models);
         });

@@ -4,7 +4,12 @@ namespace Crew.Core.Ai;
 
 public record RelayModel(string Model, bool Free, string Source);
 
-public record RelayProviderModels(string Provider, string? Default, IReadOnlyList<RelayModel> Models, string? Error);
+/// <param name="Kind">Relay's provider kind: "generative" (text and agent work) or "decision" (each model is a decision function, e.g. Jeff's).</param>
+public record RelayProviderModels(string Provider, string? Default, IReadOnlyList<RelayModel> Models, string? Error, string Kind = RelayProviderModels.Generative)
+{
+    public const string Generative = "generative", Decision = "decision";
+    public bool IsDecision => Kind == Decision;
+}
 
 /// <param name="Attachments">Images or files on this PC handed to the model.</param>
 /// <param name="Cwd">The model's working folder (Relay's default: an empty scratch folder).</param>
