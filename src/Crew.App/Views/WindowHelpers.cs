@@ -700,7 +700,11 @@ internal static partial class WindowHelpers
         // The scrollbar gets its own lane right of the cards instead of being drawn over their edge; the column
         // keeps the same outer width (the lane comes out of the right margin).
         const double Lane = 14;
-        scroll.Padding = new Thickness(0, top, Lane, bottom);
+        // The space under the content is part of what scrolls: as padding it stayed below the scrolling area, so
+        // cards were cut off above a blank band.
+        scroll.Padding = new Thickness(0, top, Lane, 0);
+        if (scroll.Content is FrameworkElement content)
+            content.Margin = new Thickness(content.Margin.Left, content.Margin.Top, content.Margin.Right, content.Margin.Bottom + bottom);
         return new Border
         {
             Margin = new Thickness(left, 0, Math.Max(0, right - Lane), 0),

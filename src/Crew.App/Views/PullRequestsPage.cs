@@ -29,9 +29,10 @@ public sealed partial class PullRequestsPage
     private const double WideWidth = 1180, SideWidth = 960;
 
     private readonly AppHost _host = AppHost.Instance;
-    private readonly Grid _root = new() { Padding = new Thickness(24, 16, 24, 16), ColumnSpacing = 18 };
+    // No space under the page: the views list scrolls to the bottom (its space is inside it), the table keeps its own.
+    private readonly Grid _root = new() { Padding = new Thickness(24, 16, 24, 0), ColumnSpacing = 18 };
     private readonly ScrollViewer _sideScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalScrollMode = ScrollMode.Disabled };
-    private readonly StackPanel _side = new() { Spacing = 2, Padding = new Thickness(0, 0, 4, 12) };
+    private readonly StackPanel _side = new() { Spacing = 2, Padding = new Thickness(0, 0, 4, 28) };
     private readonly TextBlock _title = Text("Pull Requests", "TitleTextBlockStyle");
     private readonly TextBlock _subtitle = new() { FontSize = 13.5, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 4, 0, 0) };
     private readonly WrapRow _filters = new() { Spacing = 8, LineSpacing = 8, Margin = new Thickness(0, 14, 0, 14) };
@@ -124,6 +125,7 @@ public sealed partial class PullRequestsPage
 
         var content = new Grid
         {
+            Margin = new Thickness(0, 0, 0, 16),
             RowDefinitions =
             {
                 new RowDefinition { Height = GridLength.Auto },
