@@ -508,6 +508,29 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         _ = RefreshAsync(CancellationToken.None);
     }
 
+    private (DateTimeOffset At, IReadOnlyList<JiraIssue> Issues)? _parents;
+
+    /// <summary>
+    /// The issues a task can belong to: the projects' open ones, most recently updated first (up to 500). Read again
+    /// after two minutes.
+    /// </summary>
+    public async Task<IReadOnlyList<JiraIssue>> ParentChoicesAsync(CancellationToken ct)
+    {
+        if (_parents is { } p && DateTimeOffset.UtcNow - p.At < TimeSpan.FromMinutes(2)) return p.Issues;
+        var keys = string.Join(", ", Settings.ProjectKeys.Select(k => '"' + k + '"'));
+        var issues = await Jira.SearchAsync($"project in ({keys}) AND statusCategory != Done ORDER BY updated DESC", ct, 500);
+        _parents = (DateTimeOffset.UtcNow, issues);
+        return issues;
+    }
+
+    /// <summary>Sets the issue another one belongs to (Jira's parent), or removes it with null.</summary>
+    public async Task SetParentAsync(string issueKey, string? parentKey, CancellationToken ct)
+    {
+        await Jira.UpdateFieldsAsync(issueKey, new Dictionary<string, object?> { ["parent"] = parentKey is null ? null : new { key = parentKey } }, ct);
+        Changed(issueKey);
+        _ = RefreshAsync(CancellationToken.None);
+    }
+
     /// <summary>Renames an issue: its summary, the title shown everywhere.</summary>
     public async Task SetSummaryAsync(string issueKey, string summary, CancellationToken ct)
     {

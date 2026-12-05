@@ -151,6 +151,7 @@ public partial class JiraClient : IJiraClient
         };
         if (issue.AssigneeAccountId is { } a) fields["assignee"] = new { accountId = a };
         if (issue.Labels is { Count: > 0 } labels) fields["labels"] = labels;
+        if (issue.ParentKey is { Length: > 0 } parent) fields["parent"] = new { key = parent };
         var body = JsonSerializer.Serialize(new { fields });
         using var doc = await SendAsync(HttpMethod.Post, "/rest/api/3/issue", body, ct);
         var key = Str(doc.RootElement, "key") ?? throw new JiraException(500, "Jira created the issue but returned no key");
@@ -312,7 +313,7 @@ public partial class JiraClient : IJiraClient
 
     public async Task<IssueDetail> GetIssueAsync(string issueKey, CancellationToken ct)
     {
-        using var doc = await GetAsync($"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}?fields=summary,status,issuetype,assignee,reporter,priority,created,updated,statuscategorychangedate,description,comment,attachment", ct);
+        using var doc = await GetAsync($"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}?fields=summary,status,issuetype,assignee,reporter,priority,created,updated,statuscategorychangedate,description,comment,attachment,parent", ct);
         var i = doc.RootElement;
         var f = i.GetProperty("fields");
         var comments = new List<IssueComment>();
@@ -346,7 +347,12 @@ public partial class JiraClient : IJiraClient
             Math.Max(total, comments.Count),
             f.TryGetProperty("attachment", out var att) && att.ValueKind == JsonValueKind.Array
                 ? att.EnumerateArray().Select(ParseAttachment).OfType<JiraAttachment>().ToList()
-                : []);
+                : [],
+            f.TryGetProperty("parent", out var par) && par.ValueKind == JsonValueKind.Object && Str(par, "key") is { } parentKey
+                ? new IssueParent(parentKey,
+                    par.TryGetProperty("fields", out var pf) ? Str(pf, "summary") ?? "" : "",
+                    par.TryGetProperty("fields", out var pf2) && pf2.TryGetProperty("issuetype", out var pt) && pt.ValueKind == JsonValueKind.Object ? Str(pt, "name") : null)
+                : null);
     }
 
     public async Task<IReadOnlyList<Transition>> TransitionsAsync(string issueKey, CancellationToken ct)

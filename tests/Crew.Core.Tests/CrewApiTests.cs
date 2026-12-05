@@ -215,6 +215,12 @@ public sealed class CrewApiTests : IDisposable
         var (fs, _) = await Call("POST", "/api/issues", body: """{"type":"task","assignee":"@sara","summary":"Write docs","description":"Docs for the API"}""");
         Assert.Equal(201, fs);
         Assert.Equal(("task", "a1", "Write docs"), (_host.Created[1].Type, _host.Created[1].Assignee!.AccountId, _host.Created[1].Summary));
+        Assert.Null(_host.Created[1].Parent);
+
+        var (ps, withParent) = await Call("POST", "/api/issues", body: """{"type":"task","summary":"Date column","parent":"proj-12"}""");
+        Assert.Equal(201, ps);
+        Assert.Equal("PROJ-12", _host.Created[2].Parent);
+        Assert.Equal("PROJ-12", withParent.GetProperty("draft").GetProperty("parent").GetString());
 
         Assert.Equal(400, (await Call("POST", "/api/issues", body: "not json")).Status);
         Assert.Equal(400, (await Call("POST", "/api/issues", body: """{"text":"@bug @nobody \"x\""}""")).Status);

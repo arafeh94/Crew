@@ -1688,7 +1688,11 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
     private Task<IReadOnlyList<PeopleField>>? _peopleFields;
 
     /// <summary>The line under the title: type · status for how long · priority · assignee · updated.</summary>
-    private void RenderMeta(IssueDetail i) => RenderChips(i.Type, i.Status, i.Assignee?.DisplayName, i.Priority);
+    private void RenderMeta(IssueDetail i)
+    {
+        _parentPicker.For(i.Summary + "\n" + i.Description, i.Key, i.Parent);
+        RenderChips(i.Type, i.Status, i.Assignee?.DisplayName, i.Priority, i.Parent, parentKnown: true);
+    }
 
     /// <summary>The type icon, the key in a code font and a small copy button (copies the key).</summary>
     private UIElement KeyLabel()
@@ -1726,7 +1730,8 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
     /// Status, assignee and priority under the title, drawn like the app's picker buttons. Status and assignee
     /// open the same pickers as the Assign card (one choice, one picker) and change the issue right there.
     /// </summary>
-    private void RenderChips(string? type, string status, string? assignee, string? priority)
+    /// <param name="parentKnown">The issue was read, so its parent (or none) is known and its chip shows.</param>
+    private void RenderChips(string? type, string status, string? assignee, string? priority, IssueParent? parent = null, bool parentKnown = false)
     {
         _typeIcon.Glyph = Glyphs.Type(type ?? "task");
         _chips.Children.Clear();
@@ -1755,6 +1760,41 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
             catch (Exception ex) { Failed("Couldn't read the priorities: " + ex.Message); }
         };
         _chips.Children.Add(prChip);
+
+        // Parent: the issue this one belongs to, the same picker as New issue's (the most alike one suggested first).
+        if (!parentKnown) return;
+        WireParent();
+        _currentParent = parent?.Key ?? "";
+        var parentText = new TextBlock { Text = parent is null ? "No parent" : $"{parent.Key}  {parent.Summary}", MaxWidth = 260, TextTrimming = TextTrimming.CharacterEllipsis };
+        var parentChip = PickerButton(new FontIcon { Glyph = parent is null ? "\uE8B9" : Glyphs.Type(parent.Type ?? "epic"), FontSize = 13 }, parentText);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(parentChip, parent is null ? "Parent: none" : $"Parent: {parent.Key} {parent.Summary}");
+        parentChip.Click += async (_, _) =>
+        {
+            await _parentPicker.LoadAsync();
+            _parentPicker.Picker.OpenAt(parentChip);
+        };
+        _chips.Children.Add(parentChip);
+    }
+
+    private readonly ParentPicker _parentPicker = new();
+    private bool _parentWired;
+    private string _currentParent = "";
+
+    private void WireParent()
+    {
+        if (_parentWired) return;
+        _parentWired = true;
+        _parentPicker.Changed += async key =>
+        {
+            if (key.Equals(_currentParent, StringComparison.OrdinalIgnoreCase)) return;
+            try
+            {
+                await _host.SetParentAsync(_key, key.Length > 0 ? key : null, CancellationToken.None);
+                _currentParent = key;
+                Done(key.Length > 0 ? $"{_key} now belongs to {key}." : $"{_key} has no parent now.");
+            }
+            catch (Exception ex) { Failed("Couldn't change the parent: " + ex.Message); }
+        };
     }
 
     private readonly GridPicker _priorityPicker = new();

@@ -48,6 +48,9 @@ public sealed class QuickIssuePanel
     private List<MentionSuggestion> _suggestions = [];
     private IssueDraft? _draft;
     private readonly PlanPicker _plan = new();
+    /// <summary>The issue it belongs to, with the most alike open issue suggested from the title and description.</summary>
+    private readonly ParentPicker _parent = new();
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _suggestSoon;
     private UIElement _planRoot = null!;
 
     public QuickIssuePanel()
@@ -81,6 +84,7 @@ public sealed class QuickIssuePanel
         var pickers = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { Labeled("Type", _type.Root), Labeled("Assignee", _assignee.Root) } };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _create, cancel } };
         _preview.Children.Add(pickers);
+        _preview.Children.Add(Labeled("Parent", _parent.Root));
         _preview.Children.Add(_summary);
         _preview.Children.Add(_description);
         _preview.Children.Add(_attached);
@@ -99,6 +103,16 @@ public sealed class QuickIssuePanel
             }
             catch (Exception ex) { Error("Couldn't paste: " + ex.Message); }
         };
+        // The suggested parent follows the title and description, a moment after typing stops.
+        void SuggestSoon()
+        {
+            if (_draft is null) return;
+            _suggestSoon ??= CreateSuggestTimer();
+            _suggestSoon.Stop();
+            _suggestSoon.Start();
+        }
+        _summary.TextChanged += (_, _) => SuggestSoon();
+        _description.TextChanged += (_, _) => SuggestSoon();
         _planRoot = _plan.Root;
         _preview.Children.Add(_planRoot);
         _assignee.Changed += _ => UpdatePlan();
@@ -117,6 +131,15 @@ public sealed class QuickIssuePanel
         var card = Card(new StackPanel { Spacing = 10, Children = { header, _box, status, _skeleton, _preview } });
         ActionControls.AcceptImageDrops(card, files => { if (_draft is not null) AddImages(files); }, Error);
         Root = card;
+    }
+
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer CreateSuggestTimer()
+    {
+        var t = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().CreateTimer();
+        t.Interval = TimeSpan.FromMilliseconds(400);
+        t.IsRepeating = false;
+        t.Tick += (_, _) => _parent.For(_summary.Text + "\n" + _description.Text);
+        return t;
     }
 
     private readonly List<UploadFile> _images = [];
@@ -311,6 +334,9 @@ public sealed class QuickIssuePanel
             ? $"AI unavailable: using your text as written. Will be created in {d.ProjectKey}."
             : $"Written by {d.DraftedBy} from your note. Edit anything, then create in {d.ProjectKey}.";
         _plan.Set(d.Points, d.Days is { } n ? DateOnly.FromDateTime(DateTime.Today).AddDays(n) : null);
+        _parent.Reset();
+        _parent.For(d.Summary + "\n" + d.Description);
+        _ = _parent.LoadAsync();
         UpdatePlan();
         _preview.Visibility = Visibility.Visible;
     }
@@ -336,6 +362,7 @@ public sealed class QuickIssuePanel
             Assignee = ChosenAssignee(),
             Summary = _summary.Text.Trim(),
             Description = _description.Text.Trim(),
+            Parent = _parent.Selected.Length > 0 ? _parent.Selected : null,
         };
         if (edited.Summary.Length == 0) { Error("Add a title."); return; }
         Crew.Core.Issues.TaskPlan? plan = null;

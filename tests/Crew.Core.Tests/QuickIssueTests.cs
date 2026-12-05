@@ -191,6 +191,30 @@ public class QuickIssueTests
     }
 
     [Fact]
+    public async Task Create_SendsTheParent()
+    {
+        var jira = new FakeJira();
+        jira.IssueTypes.Add(new IssueTypeInfo("10001", "Task", false));
+        var d = new IssueDraft("PROJ", "task", null, "Date column", "desc", "note", null, Parent: "PROJ-12");
+        await new QuickIssueService(jira, new FakeRelay()).CreateAsync(d, CancellationToken.None);
+        Assert.Equal("PROJ-12", Assert.Single(jira.Created).ParentKey);
+    }
+
+    [Fact]
+    public async Task JiraClient_CreateIssue_SendsParentOnlyWhenSet()
+    {
+        var h = new FakeHttpHandler()
+            .Respond("""{"id":"1","key":"PROJ-80","self":"x"}""", HttpStatusCode.Created)
+            .Respond("""{"id":"2","key":"PROJ-81","self":"x"}""", HttpStatusCode.Created);
+        var c = new JiraClient(new HttpClient(h), "https://x.atlassian.net", "e", "t");
+        await c.CreateIssueAsync(new NewIssue("PROJ", "10001", "Child", "", null, ParentKey: "PROJ-12"), CancellationToken.None);
+        await c.CreateIssueAsync(new NewIssue("PROJ", "10001", "Alone", "", null), CancellationToken.None);
+        var first = JsonDocument.Parse(h.Bodies[0]!).RootElement.GetProperty("fields");
+        Assert.Equal("PROJ-12", first.GetProperty("parent").GetProperty("key").GetString());
+        Assert.False(JsonDocument.Parse(h.Bodies[1]!).RootElement.GetProperty("fields").TryGetProperty("parent", out _));
+    }
+
+    [Fact]
     public async Task JiraClient_CreateIssue_KeepsCodeBlocksAndSendsLabels()
     {
         var h = new FakeHttpHandler().Respond("""{"id":"1","key":"PROJ-78","self":"x"}""", HttpStatusCode.Created);

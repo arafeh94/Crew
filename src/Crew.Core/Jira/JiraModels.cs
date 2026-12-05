@@ -28,8 +28,9 @@ public record JiraStatus(string Name, string? Category);
 /// A new Jira issue. Description is text in Crew's <see cref="Markup"/> (blank lines split paragraphs; ``` fences,
 /// "- " lists, `code` and **bold** become Jira formatting). Labels can't hold spaces.
 /// </summary>
+/// <param name="ParentKey">The issue it belongs to (Jira's parent: an epic, or the task of a subtask); null for none.</param>
 public record NewIssue(string ProjectKey, string IssueTypeId, string Summary, string Description, string? AssigneeAccountId,
-    IReadOnlyList<string>? Labels = null);
+    IReadOnlyList<string>? Labels = null, string? ParentKey = null);
 
 public record CreatedIssue(string Key, string Url);
 
@@ -125,7 +126,11 @@ public record IssueDetail(
     string Description,
     IReadOnlyList<IssueComment> Comments,
     int CommentTotal,
-    IReadOnlyList<JiraAttachment>? Attachments = null);
+    IReadOnlyList<JiraAttachment>? Attachments = null,
+    IssueParent? Parent = null);
+
+/// <summary>The issue another one belongs to (Jira's parent field).</summary>
+public record IssueParent(string Key, string Summary, string? Type);
 
 /// <summary>A file attached to an issue.</summary>
 public record JiraAttachment(string Id, string FileName, string? MimeType, long Size);

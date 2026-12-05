@@ -206,6 +206,7 @@ public static partial class QuickIssueParser
 
 /// <summary>A drafted issue the lead can edit before creating.</summary>
 /// <param name="Labels">Jira labels to set (a widget's bug report); none for drafts from the New issue box.</param>
+/// <param name="Parent">The key of the issue it belongs to (Jira's parent); null for none.</param>
 public record IssueDraft(
     string ProjectKey,
     string Type,
@@ -216,7 +217,8 @@ public record IssueDraft(
     string? DraftedBy,
     int? Points = null,
     int? Days = null,
-    IReadOnlyList<string>? Labels = null);
+    IReadOnlyList<string>? Labels = null,
+    string? Parent = null);
 
 /// <summary>Turns a quick note into a Jira issue: AI writes the text, Crew decides type and assignee.</summary>
 public class QuickIssueService(IJiraClient jira, IRelay relay, IModelHealth? health = null)
@@ -285,7 +287,7 @@ public class QuickIssueService(IJiraClient jira, IRelay relay, IModelHealth? hea
         var types = await jira.IssueTypesAsync(d.ProjectKey, ct);
         var type = types.FirstOrDefault(t => !t.Subtask && t.Name.Equals(d.Type, StringComparison.OrdinalIgnoreCase))
             ?? throw new JiraException(400, $"Project {d.ProjectKey} has no \"{d.Type}\" issue type. It has: {string.Join(", ", types.Where(t => !t.Subtask).Select(t => t.Name))}.");
-        var issue = new NewIssue(d.ProjectKey, type.Id, Clip(d.Summary, CreateMax), d.Description, d.Assignee?.AccountId, d.Labels);
+        var issue = new NewIssue(d.ProjectKey, type.Id, Clip(d.Summary, CreateMax), d.Description, d.Assignee?.AccountId, d.Labels, d.Parent);
         CreatedIssue created;
         try { created = await jira.CreateIssueAsync(issue, ct); }
         catch (JiraException ex) when (issue.Labels is { Count: > 0 } && ex.Status == 400 && ex.Message.Contains("labels", StringComparison.OrdinalIgnoreCase))

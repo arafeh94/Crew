@@ -418,7 +418,7 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
         return Ok(new { issueKey = key });
     }
 
-    private sealed record IssueRequest(string? Text, string? Type, string? Assignee, string? Summary, string? Description, string? Project);
+    private sealed record IssueRequest(string? Text, string? Type, string? Assignee, string? Summary, string? Description, string? Project, string? Parent = null);
 
     private static IssueRequest? ReadIssueRequest(string? body)
     {
@@ -436,6 +436,7 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
         description = d.Description,
         note = d.Note,
         draftedBy = d.DraftedBy,
+        parent = d.Parent,
     };
 
     private async Task<ApiResponse> DraftIssueAsync(string? body, CancellationToken ct)
@@ -480,6 +481,7 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
             draft = d;
         }
         else return new ApiResponse(400, new { error = "Send either \"text\" or \"summary\"." });
+        if (!string.IsNullOrWhiteSpace(req.Parent)) draft = draft with { Parent = req.Parent.Trim().ToUpperInvariant() };
 
         try
         {

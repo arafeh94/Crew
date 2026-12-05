@@ -170,7 +170,8 @@ Get-AppxPackage Crew | Remove-AppxPackage
 
 - Typing `@` suggests `@bug`, `@task` and your team (`@sam`, `@lena`, …). **Tab** completes with the first suggestion (`@b` + Tab → `@bug`), or pick one with the mouse or arrow keys + Enter.
 - Crew reads the type and assignee itself. The AI only writes the summary and description, and is told never to invent steps or details.
-- You get an editable preview (type, assignee, summary, description). **Create in Jira** creates it in the first project from Settings and shows the new key as a link. If the AI is unavailable, the preview uses your text as written.
+- You get an editable preview (type, assignee, parent, summary, description). **Create in Jira** creates it in the first project from Settings and shows the new key as a link. If the AI is unavailable, the preview uses your text as written.
+- **Parent** is the issue it belongs to (Jira's parent: usually an epic or a story): a dropdown with search of the projects' open issues, epics first. Crew suggests the most alike one from the title and description (the words they share, and their spelling, so "exporting" finds "Export invoices"), shown on top under Suggested and as a **Suggested** button beside the dropdown. It follows your edits to the title. An issue's page has the same picker as a chip under its title, to set, change or remove its parent.
 
 **Actions.** **Suggest actions** (and the daily run) asks the AI for follow-ups based on real Jira data: stale work, tasks with no or very short description, people with nothing in progress. Each card shows the issue, the problem and the recommended action. Clicking a card shows the 1–3 buttons the AI chose for that card, from what Crew supports. Issue cards can post a comment (editable, real @mentions), move to a status, reassign or unassign. Person cards (someone with nothing in progress) can hand them an existing unassigned To Do task or start a new task for them. Done actions get a green tag on the card (comment sent, moved, assigned). Issue cards also link to their issue tab. Colours: **HIGH** is a red pill with a wide red bar, medium is amber, low is grey.
 
@@ -359,7 +360,7 @@ Cards are AI-written from real Jira data. Crew drops any card whose issue key is
 
 `POST /api/issues` takes either:
 - `{"text": "@bug @sam \"…\""}`: draft with AI and create in one call, or
-- your own fields (for example an edited draft): `{"type": "bug", "assignee": "@sam", "summary": "…", "description": "…", "project": "PROJ"}`. `assignee` is an `@handle` or an accountId and may be left out; `project` defaults to the first project in Settings.
+- your own fields (for example an edited draft): `{"type": "bug", "assignee": "@sam", "summary": "…", "description": "…", "project": "PROJ", "parent": "PROJ-12"}`. `assignee` is an `@handle` or an accountId and may be left out; `project` defaults to the first project in Settings; `parent` (the issue it belongs to) may be left out, and works with `text` too.
 
 It returns `201`:
 ```json
