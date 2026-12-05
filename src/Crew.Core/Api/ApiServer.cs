@@ -111,12 +111,16 @@ public sealed class ApiServer : IAsyncDisposable
             res.ContentType = "text/event-stream";
             res.Headers["Cache-Control"] = "no-cache";
             res.SendChunked = true;
-            if (!await _mcp.HandlePostAsync(message, res.OutputStream, _cts.Token)) res.StatusCode = 202;
+            // A Crew terminal's agent says which terminal it is (its own --mcp-config), so a diff can show over it.
+            if (!await _mcp.HandlePostAsync(message, res.OutputStream, _cts.Token, ctx.Request.Headers[TerminalHeader])) res.StatusCode = 202;
             res.Close();
         }
         catch (JsonException) { try { res.StatusCode = 400; res.Close(); } catch (Exception) { } }
         catch (Exception) { try { res.Abort(); } catch (Exception) { } }
     }
+
+    /// <summary>The header a Crew terminal's agent sends with its terminal's id (see CrewMcp.HandlePostAsync).</summary>
+    public const string TerminalHeader = "X-Crew-Terminal";
 
     private static bool KeyMatches(string? header, string key)
     {

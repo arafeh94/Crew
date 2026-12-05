@@ -155,8 +155,10 @@ public static partial class ClaudeLauncher
         var words = SplitCommand(string.IsNullOrWhiteSpace(runner) ? provider : runner.Trim());
         if (words.Count == 0) words = [provider];
         var args = words.Skip(1).Concat(providerArgs).ToList();
-        // Claude Code gets Crew's tools (open issues and diffs in Crew, Jira, pull requests): CrewMcp, while the API runs.
-        if (provider == DefaultCli && LocalApi.McpConfigFile is { } mcp && File.Exists(mcp))
+        // Claude Code gets Crew's tools (open issues and diffs in Crew, Jira, pull requests): CrewMcp, while the API
+        // runs, naming its terminal (a diff it opens shows over it).
+        var id = Terminals.NewId();
+        if (provider == DefaultCli && LocalApi.McpConfigFor(id) is { } mcp)
             args.InsertRange(words.Count - 1, ["--mcp-config", mcp]);
 
         if (Resolve(words[0]) is not var (program, before))
@@ -164,7 +166,7 @@ public static partial class ClaudeLauncher
             if (string.IsNullOrWhiteSpace(runner))
                 return $"{Providers.First(p => p.Id == provider).Label} isn't installed ({provider} wasn't found). Install it, or set a runner in Settings → Projects.";
             if (words[0].IndexOfAny(['\\', '/']) >= 0) return $"Couldn't find the runner \"{words[0]}\". Check Settings → Projects → Runner.";
-            return ThroughPowerShell(words[0], args, folder, title);
+            return ThroughPowerShell(words[0], args, folder, title, id);
         }
         args.InsertRange(0, before);
 
@@ -181,7 +183,7 @@ public static partial class ClaudeLauncher
             start.Arguments = "/c \"\"" + program + "\" " + string.Join(" ", args.Select(a => "\"" + a.Replace("\r", "").Replace("\n", " ").Replace("\"", "'") + "\"")) + "\"";
         }
         else foreach (var a in args) start.ArgumentList.Add(a);
-        return Terminals.Open(title, () => start);
+        return Terminals.Open(title, () => start, id: id);
     }
 
     /// <summary>
@@ -190,7 +192,7 @@ public static partial class ClaudeLauncher
     /// loaded. The arguments go through a JSON file, not the command line. Inside, "claude" is pointed at claude.exe:
     /// npm's claude.cmd runs through cmd.exe, which would cut the prompt at its first line break.
     /// </summary>
-    private static string? ThroughPowerShell(string command, List<string> args, string folder, string title)
+    private static string? ThroughPowerShell(string command, List<string> args, string folder, string title, string? terminal = null)
     {
         // Written again for each run (Run again): the script deletes itself and its arguments once read.
         ProcessStartInfo Make()
@@ -224,7 +226,7 @@ public static partial class ClaudeLauncher
             foreach (var a in new[] { "-NoLogo", "-ExecutionPolicy", "Bypass", "-File", script }) start.ArgumentList.Add(a);
             return start;
         }
-        return Terminals.Open(title, Make) is { } error ? $"Couldn't start {command}: {error}" : null;
+        return Terminals.Open(title, Make, id: terminal) is { } error ? $"Couldn't start {command}: {error}" : null;
     }
 
     /// <summary>

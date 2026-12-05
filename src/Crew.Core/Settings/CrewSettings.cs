@@ -275,6 +275,9 @@ public class CrewSettings
     /// <summary>Tabs pinned in the strip (before Crew), in order: "issue:KEY", "diff:KEY", "inbox", "reports", "notifications", "discord:URL". Reopened at start.</summary>
     public List<string> PinnedTabs { get; set; } = [];
 
+    /// <summary>The bottom panel's height (tabs moved under the page), as last dragged.</summary>
+    public double BottomPanelHeight { get; set; } = 300;
+
     /// <summary>Pull Requests page: the user's saved filters, shown under the built-in views.</summary>
     public List<Crew.Core.Git.SavedView> PrSavedFilters { get; set; } = [];
 

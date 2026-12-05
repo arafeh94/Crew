@@ -20,7 +20,8 @@ public sealed class TerminalSession
     private Action<string>? _viewer;
     private (int Cols, int Rows) _size = (120, 30);
 
-    public string Id { get; } = Guid.NewGuid().ToString("N")[..8];
+    /// <summary>Its id: the tab's tag ("term:" + id), and what its agent sends Crew's tools (X-Crew-Terminal).</summary>
+    public string Id { get; }
     public string Title { get; }
     public bool Running { get; private set; }
     /// <summary>The last run's exit code, null while running (or when it couldn't start).</summary>
@@ -29,8 +30,9 @@ public sealed class TerminalSession
     /// <summary>Running changed (started, ended). On a background thread.</summary>
     public event Action? Changed;
 
-    internal TerminalSession(string title, Func<ProcessStartInfo> make)
+    internal TerminalSession(string title, Func<ProcessStartInfo> make, string? id = null)
     {
+        Id = id ?? Terminals.NewId();
         Title = title;
         _make = make;
     }
@@ -106,6 +108,19 @@ public sealed class TerminalSession
 
     public void Write(string text) => _pty?.Write(text);
 
+    /// <summary>
+    /// The end of its output as plain text (escape sequences taken out), for an agent asking what the terminal shows
+    /// when its view can't say (no view yet). A full-screen program's output reads poorly this way; the view is better.
+    /// </summary>
+    public string Tail(int chars)
+    {
+        string raw;
+        lock (_gate) raw = _output.Length <= chars * 4 ? _output.ToString() : _output.ToString(_output.Length - chars * 4, chars * 4);
+        var plain = System.Text.RegularExpressions.Regex.Replace(raw, @"\x1B(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1B]*(\x07|\x1B\\)|[@-Z\\-_])", "");
+        plain = plain.Replace("\r\n", "\n").Replace('\r', '\n');
+        return plain.Length <= chars ? plain : plain[^chars..];
+    }
+
     public void Resize(int cols, int rows)
     {
         _size = (cols, rows);
@@ -148,9 +163,10 @@ public static class Terminals
     /// again too), so one-shot files it writes are written again. Returns why it couldn't start, or null.
     /// </summary>
     /// <param name="ended">Called with the exit code each time its program ends (on a background thread).</param>
-    public static string? Open(string title, Func<ProcessStartInfo> make, Action<int?>? ended = null)
+    /// <param name="id">Its id, when picked beforehand (<see cref="NewId"/>) for the files it starts with.</param>
+    public static string? Open(string title, Func<ProcessStartInfo> make, Action<int?>? ended = null, string? id = null)
     {
-        var session = new TerminalSession(title, make);
+        var session = new TerminalSession(title, make, id);
         if (ended is not null) session.Changed += () => { if (!session.Running) ended(session.ExitCode); };
         if (session.Start() is { } error) return error;
         lock (Sessions) Sessions.Add(session);
@@ -186,16 +202,18 @@ public static class Terminals
     /// filled in) in its folder. A program found on PATH runs as is (.cmd and .bat through cmd); anything else, such
     /// as a function from the PowerShell profile, runs through Windows PowerShell. Returns why it couldn't, or null.
     /// </summary>
-    public static string? OpenProfile(Crew.Core.Settings.TerminalProfile p, string? command = null)
+    /// <param name="id">The new terminal's id, when the caller needs it first (to open it in the bottom panel).</param>
+    public static string? OpenProfile(Crew.Core.Settings.TerminalProfile p, string? command = null, string? id = null)
     {
         var text = (command ?? p.Command).Trim();
         var words = ClaudeLauncher.SplitCommand(text);
-        // Crew's tools (CrewMcp) for a Claude Code terminal: only while the local API runs.
-        var mcp = p.CrewTools && LocalApi.McpConfigFile is { } file && File.Exists(file) ? file : null;
         if (words.Count == 0) return $"{p.Name} has no command. Set one in Settings → Terminals.";
         var folder = string.IsNullOrWhiteSpace(p.Folder) ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : p.Folder.Trim();
         if (!Directory.Exists(folder)) return $"The folder {folder} doesn't exist. Fix it in Settings → Terminals.";
         var title = string.IsNullOrWhiteSpace(p.Name) ? words[0] : p.Name.Trim();
+        // Crew's tools (CrewMcp) for a Claude Code terminal, naming this terminal: only while the local API runs.
+        id ??= NewId();
+        var mcp = p.CrewTools ? LocalApi.McpConfigFor(id) : null;
         return Open(title, () =>
         {
             ProcessStartInfo start;
@@ -222,7 +240,17 @@ public static class Terminals
             }
             start.WorkingDirectory = folder;
             return start;
-        });
+        }, id: id);
+    }
+
+    /// <summary>A new terminal's id (8 hex characters).</summary>
+    public static string NewId() => Guid.NewGuid().ToString("N")[..8];
+
+    /// <summary>The running session with this id, or null.</summary>
+    public static TerminalSession? Find(string? id)
+    {
+        if (string.IsNullOrEmpty(id)) return null;
+        lock (Sessions) return Sessions.FirstOrDefault(s => s.Id == id);
     }
 
     /// <summary>Its tab closed: the program ends and the session goes.</summary>
@@ -230,6 +258,7 @@ public static class Terminals
     {
         lock (Sessions) Sessions.Remove(session);
         session.Close();
+        LocalApi.ForgetTerminal(session.Id);
     }
 
     /// <summary>Crew quits: every program ends.</summary>

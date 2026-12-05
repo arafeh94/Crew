@@ -12,13 +12,19 @@ public interface ICrewMcpHost : ICrewApiHost
 {
     Jira.IJiraClient Jira { get; }
 
-    /// <summary>Opens the Diff tab for the issue's branches. An error to show the agent, or null.</summary>
-    Task<string?> OpenDiffAsync(string issueKey, CancellationToken ct);
+    // The Diff viewer: asked from a Crew terminal (terminal: its id, see CrewMcp.HandlePostAsync), it shows over that
+    // terminal; otherwise in a Diff tab.
 
-    /// <summary>Opens the Diff tab for one pull request. An error, or null.</summary>
-    Task<string?> OpenPrDiffAsync(string repo, int number, CancellationToken ct);
+    /// <summary>The Diff viewer for the issue's branches. An error to show the agent, or null.</summary>
+    Task<string?> OpenDiffAsync(string issueKey, string? terminal, CancellationToken ct);
+
+    /// <summary>The Diff viewer for one pull request. An error, or null.</summary>
+    Task<string?> OpenPrDiffAsync(string repo, int number, string? terminal, CancellationToken ct);
     /// <summary>Two branches of a repo in the Diff viewer, no pull request needed (base: the branch it left, when null).</summary>
-    Task<string?> OpenCompareAsync(string repo, string branch, string? baseBranch, CancellationToken ct);
+    Task<string?> OpenCompareAsync(string repo, string branch, string? baseBranch, string? terminal, CancellationToken ct);
+
+    /// <summary>The tab open in Crew's main area (when that is a terminal, the last other one) and what it shows.</summary>
+    Task<CrewTab> CurrentTabAsync(CancellationToken ct);
 
     /// <summary>Opens inbox, pull_requests, reports or settings. False: no such page.</summary>
     bool OpenTab(string name);
@@ -29,6 +35,13 @@ public interface ICrewMcpHost : ICrewApiHost
     /// <summary>Merges on GitHub (merge, squash, rebase), then Crew's usual follow-up. What happened, for the agent.</summary>
     Task<string> MergePrAsync(string repo, int number, string method, CancellationToken ct);
 }
+
+/// <summary>
+/// The tab the user has open in Crew, for current_tab. Kind: issue, diff, terminal, widget, board, settings, page.
+/// Place: "main" (the tab area) or "bottom" (the bottom panel). Text: what it shows (a diff's changes, a terminal's
+/// screen, a page's text), cut at a limit (Cut). Settings never give their text.
+/// </summary>
+public sealed record CrewTab(string Kind, string Title, string Place, string? IssueKey = null, string? Text = null, bool Cut = false, object? Details = null);
 
 /// <summary>
 /// Crew's tools for agents, served as MCP at /mcp on the local API (ApiServer), for the agents Crew starts. 20 tools,
@@ -43,7 +56,15 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
         "(an issue's branches or a pull request) in Crew's Diff viewer instead of printing a diff, open_tab for Crew's pages. " +
         "Jira tools act as the user, with their full rights (they can edit and delete): use the Jira tools here rather than " +
         "a browser or curl. projects lists the user's projects (their code folders, where the work happens, and the Jira " +
-        "projects Crew watches); board, activity and team are what Crew already knows about the team, without a Jira search.";
+        "projects Crew watches); board, activity and team are what Crew already knows about the team, without a Jira search. " +
+        "current_tab is what the user has open in Crew: use it when they say \"this issue\", \"this tab\" or \"what I'm looking at\". " +
+        "Run from a Crew terminal, open_diff shows the diff over that terminal; the user closes it to come back.";
+
+    /// <summary>
+    /// The Crew terminal whose agent sent the request being answered (its X-Crew-Terminal header), or null. Set for
+    /// each request by <see cref="HandlePostAsync"/> before its server starts, so the tools run inside it.
+    /// </summary>
+    private static readonly AsyncLocal<string?> CallerTerminal = new();
 
     private McpServerOptions? _options;
     private readonly Jira.ProjectNames _jiraNames = new(() => host.Jira);
@@ -56,8 +77,10 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
     };
 
     /// <summary>Answers one POSTed JSON-RPC message into <paramref name="response"/> (SSE). False: nothing to answer (202).</summary>
-    public async Task<bool> HandlePostAsync(JsonRpcMessage message, Stream response, CancellationToken ct)
+    /// <param name="terminal">The Crew terminal that asked (its id), or null.</param>
+    public async Task<bool> HandlePostAsync(JsonRpcMessage message, Stream response, CancellationToken ct, string? terminal = null)
     {
+        CallerTerminal.Value = string.IsNullOrWhiteSpace(terminal) ? null : terminal.Trim();
         var transport = new StreamableHttpServerTransport(NullLoggerFactory.Instance) { Stateless = true };
         await using var server = McpServer.Create(transport, Options, NullLoggerFactory.Instance);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -94,14 +117,20 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
                    [Description("Branch it's compared with (e.g. app); default: the base branch it left")] string? @base = null,
                    CancellationToken ct = default) =>
             {
-                if (pr is { } n && repo is { Length: > 0 } r) return await host.OpenPrDiffAsync(r, n, ct) ?? $"opened #{n}";
+                var term = CallerTerminal.Value;
+                var where = term is null ? "" : " over this terminal";
+                if (pr is { } n && repo is { Length: > 0 } r) return await host.OpenPrDiffAsync(r, n, term, ct) ?? $"opened #{n}{where}";
                 if (branch is { Length: > 0 } br && repo is { Length: > 0 } rb)
-                    return await host.OpenCompareAsync(rb, br, string.IsNullOrWhiteSpace(@base) ? null : @base.Trim(), ct) ?? $"opened {@base ?? "its base"} ← {br}";
-                if (issue_key is { Length: > 0 } k) return await host.OpenDiffAsync(Key(k), ct) ?? "opened the diff of " + Key(k);
+                    return await host.OpenCompareAsync(rb, br, string.IsNullOrWhiteSpace(@base) ? null : @base.Trim(), term, ct) ?? $"opened {@base ?? "its base"} ← {br}{where}";
+                if (issue_key is { Length: > 0 } k) return await host.OpenDiffAsync(Key(k), term, ct) ?? "opened the diff of " + Key(k) + where;
                 return "Give issue_key, repo and pr, or repo and branch (and base).";
             });
         yield return Tool("open_tab", "Open one of Crew's pages: inbox, pull_requests, reports or settings.",
             ([Description("inbox, pull_requests, reports or settings")] string name) => host.OpenTab(name) ? "opened " + name : $"No page {name}: inbox, pull_requests, reports or settings.");
+        yield return Tool("current_tab", "What the user has open in Crew: the tab in its main area (above the bottom panel; when that is a " +
+            "terminal, the tab they had open before it) and what it shows: an issue with its fields and comments, a diff's changed lines, " +
+            "a terminal's screen, or the page's text. Read only.",
+            async (CancellationToken ct = default) => await CurrentTabAsync(ct));
 
         // Jira read
         yield return Tool("search_issues", "Search Jira with JQL. Returns key, summary, status, assignee, type.",
@@ -199,6 +228,21 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
         yield return Tool("merge_pr", "Merge a pull request on GitHub with merge, squash or rebase; Crew then does its usual follow-up (task to QA, notification).",
             async ([Description("Project folder or repo name")] string repo, int number, [Description("merge, squash or rebase")] string method = "merge", CancellationToken ct = default) =>
                 await host.MergePrAsync(repo, number, method, ct));
+    }
+
+    /// <summary>current_tab: the host's answer, with the issue read from Jira when the tab is one.</summary>
+    private async Task<object> CurrentTabAsync(CancellationToken ct)
+    {
+        var tab = await host.CurrentTabAsync(ct);
+        if (tab.Kind == "settings")
+            return new { tab = tab.Title, kind = tab.Kind, place = tab.Place, note = "Crew's Settings aren't shared with agents." };
+        object? issue = null;
+        if (tab.IssueKey is { Length: > 0 } key)
+        {
+            try { issue = new { fields = await host.Jira.GetIssueAsync(key, ct), comments = await host.Jira.CommentsAsync(key, ct) }; }
+            catch (Exception ex) when (ex is not OperationCanceledException) { issue = new { error = ex.Message }; }
+        }
+        return new { tab = tab.Title, kind = tab.Kind, place = tab.Place, issue_key = tab.IssueKey, issue, details = tab.Details, text = tab.Text, cut = tab.Cut };
     }
 
     private static Dictionary<string, object?> Fields(JsonElement? fields) =>

@@ -48,9 +48,49 @@ internal sealed class TerminalView
             _session.Changed += _changed;
             ShowAgain();
             if (_web is null) Start();
+            else if (_ready && _web.CoreWebView2 is null) { Shut(); Start(); } // moved (bottom panel) and its browser went: drawn again from the kept output
             else Post(new { type = "focus" });
         };
         _root.Unloaded += (_, _) => _session.Changed -= _changed;
+    }
+
+    private UIElement? _layer;
+
+    /// <summary>
+    /// Shows <paramref name="layer"/> over the terminal (a diff its agent opened), in place of one shown before. The
+    /// program keeps running under it; closing the layer (<see cref="CloseLayer"/>) brings the terminal back.
+    /// </summary>
+    public void ShowLayer(UIElement layer)
+    {
+        if (_layer is not null) _root.Children.Remove(_layer);
+        _layer = layer;
+        Canvas.SetZIndex(layer, 10);
+        _root.Children.Add(layer);
+    }
+
+    public void CloseLayer(UIElement layer)
+    {
+        if (!ReferenceEquals(_layer, layer)) return;
+        _root.Children.Remove(layer);
+        _layer = null;
+        Post(new { type = "focus" });
+        _web?.Focus(FocusState.Programmatic);
+    }
+
+    /// <summary>What the terminal shows (the screen and the scrollback above it, as text), from xterm.js; null before it is drawn.</summary>
+    public async Task<string?> ScreenAsync(int lines)
+    {
+        if (!_ready || _web?.CoreWebView2 is not { } core) return null;
+        try
+        {
+            var json = await core.ExecuteScriptAsync($"window.crewScreen ? window.crewScreen({lines}) : null");
+            return JsonSerializer.Deserialize<string?>(json);
+        }
+        catch (Exception ex)
+        {
+            Log.Write("terminal view: screen: " + ex.Message);
+            return null;
+        }
     }
 
     private void ShowAgain() => _again.Visibility = _session.Running ? Visibility.Collapsed : Visibility.Visible;

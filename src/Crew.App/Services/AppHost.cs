@@ -316,32 +316,34 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
 
     private string NoProject(string repo) => $"No project {repo}. Projects: {string.Join(", ", Settings.GitRepos().Select(Folder))}.";
 
-    public async Task<string?> OpenDiffAsync(string issueKey, CancellationToken ct)
+    public async Task<string?> OpenDiffAsync(string issueKey, string? terminal, CancellationToken ct)
     {
         var repos = Settings.GitRepos();
         if (repos.Count == 0) return "No projects are set in Crew (Settings → Projects).";
         var facts = await Task.Run(() => Git.FactsAsync(repos, issueKey, ct, Settings.BaseBranches, urgent: true), ct);
         if (facts.Branches.Count == 0) return $"{issueKey} has no branches in the projects Crew knows.";
-        App.RunOnUi(() => App.OpenDiff(issueKey, facts.Branches));
+        App.RunOnUi(() => App.OpenDiff(issueKey, facts.Branches, terminal));
         return null;
     }
 
-    public async Task<string?> OpenPrDiffAsync(string repo, int number, CancellationToken ct)
+    public async Task<string?> OpenPrDiffAsync(string repo, int number, string? terminal, CancellationToken ct)
     {
         if (RepoPath(repo) is not { } path) return NoProject(repo);
         if (await Task.Run(() => Prs.DetailsAsync(path, number, ct), ct) is not { } pr) return $"{Folder(path)} has no pull request #{number}.";
-        App.RunOnUi(() => App.OpenPrDiff(pr));
+        App.RunOnUi(() => App.OpenPrDiff(pr, terminal));
         return null;
     }
 
-    public async Task<string?> OpenCompareAsync(string repo, string branch, string? baseBranch, CancellationToken ct)
+    public async Task<string?> OpenCompareAsync(string repo, string branch, string? baseBranch, string? terminal, CancellationToken ct)
     {
         if (RepoPath(repo) is not { } path) return NoProject(repo);
         var range = await Task.Run(() => Diff.RangeAsync(path, branch, baseBranch is null ? Settings.BaseBranches : [baseBranch], ct), ct);
         if (range is null) return baseBranch is null ? $"{Folder(path)} has no branch {branch}." : $"{Folder(path)} has no branch {branch}, or no {baseBranch} to compare it with.";
-        App.RunOnUi(() => App.OpenCompare(Folder(path), branch, range.BaseName));
+        App.RunOnUi(() => App.OpenCompare(Folder(path), branch, range.BaseName, terminal));
         return null;
     }
+
+    public Task<Crew.Core.Api.CrewTab> CurrentTabAsync(CancellationToken ct) => App.CurrentTabAsync(ct);
 
     public bool OpenTab(string name)
     {

@@ -31,19 +31,26 @@ public sealed partial class MainWindow
         return tag.Contains(':') ? null : "issue:" + tag;
     }
 
-    /// <summary>Right-click a tab: Pin tab / Unpin tab (tabs that can be pinned; widget tabs have their own menu).</summary>
-    private void AddPinMenu(TabViewItem t)
+    /// <summary>
+    /// Right-click a tab: Pin tab / Unpin tab (tabs that can be pinned), Move to bottom panel (any but Crew, Inbox and
+    /// Settings). Widget tabs have their own menu, which gets Move to bottom panel where they're made.
+    /// </summary>
+    private void AddTabMenu(TabViewItem t)
     {
-        if (t.ContextFlyout is not null || PinId(t) is null) return;
-        var item = new MenuFlyoutItem();
-        var menu = new MenuFlyout { Items = { item } };
+        if (t.ContextFlyout is not null || ReferenceEquals(t, _home) || ReferenceEquals(t, _inboxTab) || ReferenceEquals(t, _settingsTab)) return;
+        var menu = new MenuFlyout();
         menu.Opening += (_, _) =>
         {
-            var pinned = _pinnedTabs.Contains(t);
-            item.Text = pinned ? "Unpin tab" : "Pin tab";
-            item.Icon = new FontIcon { Glyph = pinned ? "\uE77A" : "\uE718" };
+            menu.Items.Clear();
+            if (PinId(t) is not null)
+            {
+                var pinned = _pinnedTabs.Contains(t);
+                var pin = new MenuFlyoutItem { Text = pinned ? "Unpin tab" : "Pin tab", Icon = new FontIcon { Glyph = pinned ? "\uE77A" : "\uE718" } };
+                pin.Click += (_, _) => PinTab(t, !pinned);
+                menu.Items.Add(pin);
+            }
+            AddDockItem(menu, t);
         };
-        item.Click += (_, _) => PinTab(t, !_pinnedTabs.Contains(t));
         t.ContextFlyout = menu;
     }
 
