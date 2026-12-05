@@ -46,6 +46,9 @@ public sealed partial class SettingsPage
     /// <summary>The image viewer's AI model: the same models, one pick.</summary>
     private readonly SearchPicker _imageModel = new("\uEB9F", "Search models: pick one that can edit images") { Placeholder = "Not chosen" };
     private ModelRef? _imagePick;
+    /// <summary>The model for decisions: the same models, one pick.</summary>
+    private readonly SearchPicker _decisionModel = new("\uE8FB", "Search models: pick one to make decisions") { Placeholder = "Not chosen" };
+    private ModelRef? _decisionPick;
     /// <summary>The Relay agent that builds widgets: "" = Relay's default route, else "provider/model".</summary>
     private readonly SearchPicker _widgetBuilder = new("\uE943", "Search agents: provider or model") { Placeholder = "Relay default" };
     private string _widgetBuilderPick = "";
@@ -132,6 +135,7 @@ public sealed partial class SettingsPage
             RenderChain();
         };
         _imageModel.Changed += tag => _imagePick = Ref(tag);
+        _decisionModel.Changed += tag => _decisionPick = Ref(tag);
         _widgetBuilder.Changed += tag => _widgetBuilderPick = tag;
         Root = onboarding is { Count: > 0 } ? Wizard(onboarding) : Layout();
         LoadValues();
@@ -182,6 +186,7 @@ public sealed partial class SettingsPage
             : [new ModelRef(null, null)];
         RenderChain();
         _imagePick = _s.ImageModel;
+        _decisionPick = _s.DecisionModel;
         _widgetBuilderPick = _s.WidgetBuilder ?? "";
         FillModelPickers();
         _daily.IsOn = _s.DailyBrief;
@@ -376,11 +381,18 @@ public sealed partial class SettingsPage
     {
         var list = _choices.Select(c => new SearchPicker.Choice(Id(c), c.IsAuto ? c.Label : c.Model ?? "", c.IsAuto ? null : c.Provider, c.IsAuto ? null : Kind(c))).ToList();
         _model.Set(list, "");
-        var images = list.Where(c => c.Tag != "auto").ToList();
-        // The saved image model shows even before the models are loaded (or if Relay no longer lists it).
-        if (_imagePick is { IsAuto: false } pick && images.All(c => c.Tag != pick.Id))
-            images.Insert(0, new SearchPicker.Choice(pick.Id, pick.Model ?? "", pick.Provider, null));
+        var models = list.Where(c => c.Tag != "auto").ToList();
+        // A saved pick shows even before the models are loaded (or if Relay no longer lists it).
+        List<SearchPicker.Choice> With(ModelRef? saved)
+        {
+            var l = models.ToList();
+            if (saved is { IsAuto: false } pick && l.All(c => c.Tag != pick.Id))
+                l.Insert(0, new SearchPicker.Choice(pick.Id, pick.Model ?? "", pick.Provider, null));
+            return l;
+        }
+        var images = With(_imagePick);
         _imageModel.Set(images, _imagePick?.Id ?? "");
+        _decisionModel.Set(With(_decisionPick), _decisionPick?.Id ?? "");
         var agents = new List<SearchPicker.Choice> { new("", "Relay default") };
         agents.AddRange(images);
         if (_widgetBuilderPick.Length > 0 && agents.All(c => c.Tag != _widgetBuilderPick))
@@ -393,7 +405,8 @@ public sealed partial class SettingsPage
     private ModelRef? Ref(string tag) =>
         tag == "auto" ? new ModelRef(null, null)
         : _choices.FirstOrDefault(c => Id(c) == tag) is { } m ? new ModelRef(m.Provider, m.Model)
-        : _imagePick is { } p && p.Id == tag ? p : null;
+        : _imagePick is { } p && p.Id == tag ? p
+        : _decisionPick is { } d && d.Id == tag ? d : null;
 
     private string Kind(ModelChoice c)
     {
@@ -584,6 +597,7 @@ public sealed partial class SettingsPage
         _s.AiModel = null;
         _s.AiFallbackToAuto = _fallback.IsOn;
         _s.ImageModel = _imagePick;
+        _s.DecisionModel = _decisionPick;
         _s.WidgetBuilder = _widgetBuilderPick.Length > 0 ? _widgetBuilderPick : null;
         _s.DailyBrief = _daily.IsOn;
         _s.DailyBriefAt = TimeOnly.FromTimeSpan(_dailyAt.Time);

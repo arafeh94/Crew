@@ -129,6 +129,9 @@ public class CrewSettings
     /// <summary>The Relay model that edits pictures (the image viewer's AI button). Null = not chosen yet.</summary>
     public Ai.ModelRef? ImageModel { get; set; }
 
+    /// <summary>The Relay model Crew asks when it has to decide something (Settings → Decision). Null = not chosen yet.</summary>
+    public Ai.ModelRef? DecisionModel { get; set; }
+
     /// <summary>
     /// Models to try in order (any model, paid included). Empty = the single pinned model above, or Auto.
     /// A failing model is locked or disabled by ModelHealth and the next one is used.

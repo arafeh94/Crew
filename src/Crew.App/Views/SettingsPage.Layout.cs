@@ -77,7 +77,7 @@ public sealed partial class SettingsPage
             ("microsoft", "Account", "Microsoft", "Your work Microsoft account, for the Teams Shifts time clock in the top bar.", MicrosoftTab),
             ("jira", "Account", "Jira", "Jira connection, board options and the people Crew watches.", JiraTab),
             ("relay", "Agentic", "Relay", "Crew's AI runs through Relay: its key, and the models it tries in order.", RelayTab),
-            ("vision", "Agentic", "Vision", "The model the image viewer uses to read and edit images.", VisionTab),
+            ("models", "Agentic", "Models", "The Relay models Crew uses for one job each: reading and editing images, and making decisions.", ModelsTab),
             ("brief", "Reporting", "Daily brief", "A short summary of the team's day, sent every day at a set time.", BriefTab),
             ("report", "Reporting", "Performance report", "How the monthly report scores each member.", ReportTab),
             ("notifications", "Workspace", "Notifications", "Rules read top to bottom; every match applies unless one says Stop here. Right-click a notification to start a rule from it.", NotificationsTab),
@@ -335,6 +335,7 @@ public sealed partial class SettingsPage
             "statusfilters" => ("jira", _filtersRow.Root),
             "rules" or "notifications" => ("notifications", null),
             "ai" or "relay" => ("relay", null),
+            "vision" or "decision" => ("models", null),
             "projects" or "repositories" => ("projects", null),
             "general" or "alerts" => ("general", null),
             var k => (k, null),
@@ -612,10 +613,13 @@ public sealed partial class SettingsPage
             Buttons(_model.Root, reload, clear));
     }
 
-    private FrameworkElement VisionTab()
+    private FrameworkElement ModelsTab()
     {
         Track(() => _imagePick?.Id ?? "", () => { var was = _imagePick; return () => { _imagePick = was; FillModelPickers(); }; });
-        return Page(Label("Image viewer"), Group(SRow("Image model", "Used by the image viewer's AI button", _imageModel.Root).Root));
+        Track(() => _decisionPick?.Id ?? "", () => { var was = _decisionPick; return () => { _decisionPick = was; FillModelPickers(); }; });
+        return Page(Label("Models for one job"), Group(
+            SRow("Image model", "Used by the image viewer's AI button", _imageModel.Root).Root,
+            SRow("Decision model", "Asked when Crew has to decide something", _decisionModel.Root).Root));
     }
 
     private FrameworkElement BriefTab()

@@ -549,7 +549,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     public async Task<(string? Path, string? Note, string? Error)> EditImageAsync(string markedPng, CancellationToken ct)
     {
         if (Settings.ImageModel is not { IsAuto: false } model)
-            return (null, null, "Pick an image model in Settings → Vision");
+            return (null, null, "Pick an image model in Settings → Models");
         var folder = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(markedPng)!, "ai-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(folder);
         var output = System.IO.Path.Combine(folder, "result.png");
