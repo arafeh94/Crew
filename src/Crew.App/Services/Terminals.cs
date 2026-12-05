@@ -157,6 +157,23 @@ public static class Terminals
         return null;
     }
 
+    /// <summary>
+    /// A plain shell in a new tab (the tab bar's +): PowerShell 7 when it's installed, else Windows PowerShell, in the
+    /// user's folder. Returns why it couldn't start, or null.
+    /// </summary>
+    public static string? OpenShell()
+    {
+        var pwsh = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(dir => Path.Combine(dir, "pwsh.exe")).FirstOrDefault(File.Exists);
+        var exe = pwsh ?? Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+        return Open(pwsh is null ? "Windows PowerShell" : "PowerShell", () =>
+        {
+            var start = new ProcessStartInfo(exe) { WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) };
+            start.ArgumentList.Add("-NoLogo");
+            return start;
+        });
+    }
+
     /// <summary>Its tab closed: the program ends and the session goes.</summary>
     public static void Remove(TerminalSession session)
     {

@@ -165,7 +165,8 @@ public sealed partial class MainWindow : Window
             if (ReferenceEquals(e.Tab, _inboxTab) || ReferenceEquals(e.Tab, _settingsTab)) return; // hidden tabs never close here
             if (await CloseWidgetTabAsync(e.Tab) && await CloseTerminalTabAsync(e.Tab)) _tabs.TabItems.Remove(e.Tab);
         };
-        _tabs.AddTabButtonClick += (_, _) => NewWidget();
+        // + opens a terminal (a new widget is in the widget launcher).
+        _tabs.AddTabButtonClick += (_, _) => { if (Terminals.OpenShell() is { } why) Toast(_tabs, why, error: true); };
         _tabs.SelectionChanged += (_, e) => WidgetSelectionChanged(e);
 
         // Empty space right of the tabs drags the window; keep clear of the caption buttons. The minimum width is the
