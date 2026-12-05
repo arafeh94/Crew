@@ -1263,12 +1263,13 @@ public sealed partial class MainWindow : Window
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        // Your name: from your Microsoft account ("First Last", Settings → Microsoft account), else Jira's, else Crew.
+        // "Welcome" and your name: from your Microsoft account ("First Last", Settings → Microsoft account), else Jira's; else Crew.
         var title = Text("", "TitleTextBlockStyle");
         void ShowName()
         {
             var jira = _host.Settings.Me()?.DisplayName ?? _host.Settings.MyDisplayName;
-            var name = TeamsClock.Instance.MyName ?? (jira is { Length: > 0 } && jira != "You" ? jira : "Crew");
+            var who = TeamsClock.Instance.MyName ?? (jira is { Length: > 0 } && jira != "You" ? jira : null);
+            var name = who is null ? "Crew" : "Welcome " + who; // "Welcome First Last"
             if (title.Text != name) title.Text = name;
         }
         ShowName();
@@ -1290,7 +1291,7 @@ public sealed partial class MainWindow : Window
         var boardHeader = new Grid { ColumnSpacing = 8 };
         boardHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         boardHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var boardTitle = Text("Team", "SubtitleTextBlockStyle");
+        var boardTitle = Text("Jira Dashboard", "SubtitleTextBlockStyle");
         boardTitle.VerticalAlignment = VerticalAlignment.Center;
         boardHeader.Children.Add(boardTitle);
         _defaults.Click += (_, _) =>
