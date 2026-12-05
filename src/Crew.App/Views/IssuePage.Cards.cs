@@ -136,7 +136,9 @@ public sealed partial class IssuePage
 
         // The AI's cards are made once and moved into each draw (an element has one place): its suggested actions right
         // under the description, its summary at the top of the right column.
+        // The Plan card sits over the description only (the right column starts with the AI summary beside it).
         var left = new StackPanel { Spacing = 16, VerticalAlignment = VerticalAlignment.Top };
+        left.Children.Add(PlanCard());
         left.Children.Add(desc);
         Put(_suggestedCard ??= Card(new StackPanel { Spacing = 10, Children = { DescriptionView.Caps("Suggested actions", P.Text2), _suggested } }), left);
         left.Children.Add(comments);
@@ -144,7 +146,7 @@ public sealed partial class IssuePage
         Put(_aiCard ??= Card(new StackPanel { Spacing = 10, Children = { DescriptionView.Caps("AI summary", P.Text2), _ai } }), right);
         foreach (var e in new UIElement?[] { details, git, history })
             if (e is not null) right.Children.Add(e);
-        return new StackPanel { Spacing = 16, Children = { PlanCard(), Columns(left, right) } };
+        return Columns(left, right);
     }
 
     private Border? _aiCard, _suggestedCard;
