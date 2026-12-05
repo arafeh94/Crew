@@ -38,7 +38,9 @@
   }
 
   /**
-   * opts: {group, kind, call(action, payload) → Promise, onChange(change), onState(state), now?, sleep?, caps?}
+   * opts: {group, kind, call(action, payload, {signal}) → Promise, onChange(change), onState(state), now?, sleep?,
+   * caps?, every?}. A range shows its rows as they come, window by window (newest first), at most every `every` ms;
+   * starting again or stopping cancels the AWS call under way (signal).
    * change: {reset?, added: [ev], changed: [ev], removed: [id]} · state: {state, message?, loaded?}
    * state: loading | live | idle | reconnecting | error
    */
@@ -46,6 +48,9 @@
     const { group, kind, call } = opts;
     const now = opts.now || (() => Date.now());
     const caps = { live: 5000, range: 10000, ...(opts.caps || {}) };
+    const every = opts.every == null ? 700 : opts.every;
+    let abort = null;      // cancels the AWS call of the current start
+    let parsed = new Map(); // eventId → parsed row, so showing a range again as it grows doesn't parse it again
     const onChange = opts.onChange || (() => {});
     const onState = opts.onState || (() => {});
     let timer = null, wake = null;
@@ -76,6 +81,39 @@
       lastByStream = new Map();
       pairer = kind.id === 'backend' && Logs.Pairer ? Logs.Pairer() : null;
       held = [];
+    }
+
+    const sig = () => (abort ? { signal: abort.signal } : undefined);
+    function parse(raw) {
+      if (raw.eventId != null && parsed.has(raw.eventId)) return parsed.get(raw.eventId);
+      let ev;
+      try { ev = kind.parse(raw); } catch { ev = null; }
+      if (raw.eventId != null) parsed.set(raw.eventId, ev);
+      return ev;
+    }
+    const same = (a, b) => a === b || (a.ts === b.ts && a.text === b.text && a.accessLine === b.accessLine);
+
+    /**
+     * Shows the rows of every raw event so far (oldest first): builds them again from scratch (a window can join or
+     * pair with the one before it) and tells the screen only what changed. A row that didn't change keeps its object.
+     */
+    function show(raws, final, cap) {
+      const before = self.byId, truncated = self.truncated;
+      reset();
+      self.truncated = truncated;
+      const scratch = { added: [], changed: [], removed: [] };
+      ingest(raws, scratch, final);
+      trim(scratch, cap);
+      const out = { added: [], changed: [], removed: [] };
+      self.events = self.events.map(ev => {
+        const old = before.get(ev.id);
+        if (old && same(old, ev)) return old;
+        (old ? out.changed : out.added).push(ev);
+        return ev;
+      });
+      self.byId = new Map(self.events.map(ev => [ev.id, ev]));
+      for (const id of before.keys()) if (!self.byId.has(id)) out.removed.push(id);
+      if (out.added.length || out.changed.length || out.removed.length) onChange(out);
     }
 
     function insert(ev, out) {
@@ -115,8 +153,7 @@
           replace(joined, out);
           continue;
         }
-        let ev;
-        try { ev = kind.parse(raw); } catch { ev = null; }
+        const ev = parse(raw);
         if (!ev) continue;
         lastByStream.set(stream, ev);
         if (pairer && ev.fields && ev.fields.method && ev.fields.status != null) {
@@ -149,24 +186,42 @@
       }
     }
 
-    /** Every raw event from..to, newest windows first, stopping at `cap` events. */
-    async function fetchRange(from, to, cap, my) {
+    /** A range's FilterLogEvents call, tried again (3 times, waiting longer each time) when AWS is slow, busy or unreachable. */
+    async function retrying(payload, my) {
+      for (let attempt = 0; ; attempt++) {
+        try { return await call('FilterLogEvents', payload, sig()); }
+        catch (e) {
+          if (my !== gen || attempt >= 3 || !/Timeout|NetworkError|Throttling|TooManyRequests|LimitExceeded/.test(e.type || '')) throw e;
+          await sleep(1000 * 2 ** attempt);
+          if (my !== gen) throw e;
+        }
+      }
+    }
+
+    /**
+     * Every raw event from..to, newest windows first, stopping at `cap` events. onWindow(got) after each page that
+     * brought events, with everything so far: a busy log group pages for a long time, and its first rows show at once.
+     * The first window is short (10 s), so a busy group rarely has to fetch it again smaller.
+     */
+    async function fetchRange(from, to, cap, my, onWindow) {
       const got = [];
-      let end = to, size = Math.min(to - from, 60000);
+      let end = to, size = Math.min(to - from, 10000);
       while (end > from && got.length < cap) {
         const start = Math.max(from, end - size);
         const window = [];
         let token, over = false;
         do {
-          const r = await call('FilterLogEvents', { logGroupName: group, startTime: Math.floor(start), endTime: Math.floor(end) - 1, limit: 10000, ...(token ? { nextToken: token } : {}) });
+          const r = await retrying({ logGroupName: group, startTime: Math.floor(start), endTime: Math.floor(end) - 1, limit: 10000, ...(token ? { nextToken: token } : {}) }, my);
           if (my !== gen) return null;
           for (const e of r.events || []) window.push(e);
           token = r.nextToken;
           if (got.length + window.length > cap && end - start > 5000) { over = true; break; }
+          if (token && onWindow && (r.events || []).length) onWindow(got.concat(window));
         } while (token);
         if (over) { size = Math.max(5000, (end - start) / 4); continue; } // too busy: a smaller window
         got.push(...window);
         onState({ state: 'loading', loaded: got.length });
+        if (onWindow && window.length) onWindow(got);
         // Size the next window for what's left: quiet logs reach back faster.
         const rate = window.length / Math.max(1, end - start);
         size = rate > 0 ? Math.min(Math.max(5000, (cap - got.length) / rate / 2), 6 * 3600e3) : Math.min(size * 4, 6 * 3600e3);
@@ -187,7 +242,7 @@
           const raws = [];
           let pages = 0;
           do {
-            const r = await call('FilterLogEvents', { logGroupName: group, startTime: Math.floor(from), limit: 10000, ...(token ? { nextToken: token } : {}) });
+            const r = await call('FilterLogEvents', { logGroupName: group, startTime: Math.floor(from), limit: 10000, ...(token ? { nextToken: token } : {}) }, sig());
             if (my !== gen) return;
             raws.push(...(r.events || []));
             token = r.nextToken || null;
@@ -215,25 +270,33 @@
     /** Loads from..to (newest first); with live, keeps following new lines until stop(). */
     self.start = async function ({ from, to, live }) {
       const my = ++gen;
+      if (abort) abort.abort();
+      abort = typeof AbortController === 'function' ? new AbortController() : null;
       self.range = { from, to, live };
+      parsed = new Map();
       reset();
       onChange({ reset: true, added: [], changed: [], removed: [] });
       setState('loading', { loaded: 0 });
+      const cap = live ? caps.live : caps.range;
+      const sorted = got => got.slice().sort((a, b) => a.timestamp - b.timestamp);
+      // The newest rows show after the first window; later windows add older ones, at most every `every` ms.
+      let shownAt = -Infinity;
+      const onWindow = got => {
+        if (my !== gen || now() - shownAt < every) return;
+        shownAt = now();
+        show(sorted(got), !live, cap);
+      };
       let raws;
       try {
-        raws = await fetchRange(from, to, live ? caps.live : caps.range, my);
+        raws = await fetchRange(from, to, cap, my, onWindow);
       } catch (e) {
         if (my !== gen) return;
         setState('error', { message: Logs.explain(e, group), fatal: Logs.fatal(e) });
         return;
       }
       if (my !== gen || !raws) return;
-      raws.sort((a, b) => a.timestamp - b.timestamp);
-      const out = { reset: true, added: [], changed: [], removed: [] };
-      ingest(raws, out, !live);
-      trim(out, live ? caps.live : caps.range);
-      out.added = self.events.slice();
-      onChange(out);
+      raws = sorted(raws);
+      show(raws, !live, cap);
       if (!live) { setState('idle'); return; }
       const cursor = Logs.Cursor(raws.length ? raws[raws.length - 1].timestamp : to);
       cursor.take(raws.slice(-2000));
@@ -244,6 +307,7 @@
     /** Stops loading and following. */
     self.stop = function () {
       gen++;
+      if (abort) { abort.abort(); abort = null; }
       if (timer) clearTimeout(timer);
       if (wake) wake();
       if (self.state === 'live' || self.state === 'loading' || self.state === 'reconnecting') setState('idle');

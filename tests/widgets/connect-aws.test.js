@@ -82,3 +82,12 @@ test("no connection is a NetworkError", async () => {
   const fetch = async () => { throw new TypeError("Failed to fetch"); };
   await assert.rejects(A.logs(login, "FilterLogEvents", {}, { region: "eu-central-1", fetch }), e => e.type === "NetworkError");
 });
+
+test("a call AWS never answers gives up as a Timeout", async () => {
+  const hang = (url, init) => new Promise((_, no) => init.signal.addEventListener("abort", () => no(Object.assign(new Error("aborted"), { name: "AbortError" }))));
+  await assert.rejects(A.logs(login, "FilterLogEvents", {}, { region: "eu-central-1", fetch: hang, timeoutMs: 20 }), e => e.type === "Timeout");
+  const stop = new AbortController();
+  const p = A.logs(login, "FilterLogEvents", {}, { region: "eu-central-1", fetch: hang, signal: stop.signal });
+  stop.abort();
+  await assert.rejects(p, e => e.type === "AbortError");
+});

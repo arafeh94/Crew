@@ -1,6 +1,7 @@
 // Preview helper: only runs when the page is opened outside Crew (no window.crew). Crew ignores it. It fakes Crew
 // (storage, theme, Jira) and AWS (STS and CloudWatch Logs, answered from made-up API logs and kinds.js's samples),
-// with a clock starting at 2026-12-04 15:05 UTC. ?light: light theme · ?reset: forget saved profiles · ?one: one Jira project.
+// with a clock starting at 2026-12-04 15:05 UTC. ?light: light theme · ?reset: forget saved profiles · ?one: one Jira project ·
+// ?slow=ms: every AWS call takes this long.
 (() => {
   if (window.crew) return;
   const q = new URLSearchParams(location.search);
@@ -113,7 +114,11 @@
   window.fetch = async (url, init = {}) => {
     const u = String(url);
     if (!/amazonaws\.com/.test(u)) return realFetch(url, init);
-    await new Promise(r => setTimeout(r, 60));
+    // ?slow=ms: each AWS call takes this long, like a busy log group's FilterLogEvents
+    await new Promise((r, no) => {
+      const t = setTimeout(r, +q.get('slow') || 60);
+      if (init.signal) init.signal.addEventListener('abort', () => { clearTimeout(t); no(new DOMException('Aborted', 'AbortError')); });
+    });
     const auth = (init.headers && init.headers.authorization) || '';
     const keyId = (/Credential=([^/]+)/.exec(auth) || [])[1] || '';
     if (/sts\./.test(u)) {

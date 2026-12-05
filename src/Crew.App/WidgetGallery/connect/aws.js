@@ -60,9 +60,10 @@
 
   /**
    * One CloudWatch Logs action (FilterLogEvents, DescribeLogStreams …) with a login {accessKeyId, secretAccessKey,
-   * sessionToken?}. Resolves AWS's JSON answer; rejects with an AwsError.
+   * sessionToken?}. Resolves AWS's JSON answer; rejects with an AwsError. A call with no answer after timeoutMs
+   * rejects with type Timeout: calls run one at a time, so one that hangs would hold up every call after it.
    */
-  async function logs(login, action, payload, { region, fetch: f = globalThis.fetch, date } = {}) {
+  async function logs(login, action, payload, { region, fetch: f = globalThis.fetch, date, signal, timeoutMs = 30000 } = {}) {
     const host = `logs.${region}.amazonaws.com`;
     const body = JSON.stringify(payload);
     const headers = await sign({
@@ -71,9 +72,24 @@
     });
     delete headers.host; // the browser sets it (and refuses it from a page)
     let res;
-    try { res = await f(`https://${host}/`, { method: 'POST', headers, body }); }
-    catch (e) { throw AwsError('NetworkError', "Can't reach AWS. Check the internet connection."); }
-    const text = await res.text();
+    if (signal && signal.aborted) throw AwsError('AbortError', 'Stopped.');
+    const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    const stop = () => ctl.abort();
+    if (ctl && signal) signal.addEventListener('abort', stop, { once: true });
+    let late = false;
+    const timer = ctl && timeoutMs ? setTimeout(() => { late = true; ctl.abort(); }, timeoutMs) : null;
+    let text;
+    try {
+      res = await f(`https://${host}/`, { method: 'POST', headers, body, ...(ctl ? { signal: ctl.signal } : signal ? { signal } : {}) });
+      text = await res.text();
+    } catch (e) {
+      if (late) throw AwsError('Timeout', "AWS didn't answer in time.");
+      if (e && e.name === 'AbortError') throw AwsError('AbortError', 'Stopped.');
+      throw AwsError('NetworkError', "Can't reach AWS. Check the internet connection.");
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (ctl && signal) signal.removeEventListener('abort', stop);
+    }
     let json = {};
     try { json = text ? JSON.parse(text) : {}; } catch { /* not JSON */ }
     if (!res.ok) {

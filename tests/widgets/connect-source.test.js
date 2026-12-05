@@ -47,7 +47,7 @@ test("a range loads every page, newest first, and pairs access lines", async () 
   assert.equal(src.state, "idle");
   assert.deepEqual(src.events.map(e => e.title), ["GET /c", "GET /orphan", "careful", "GET /b", "GET /a"]);
   assert.match(src.events.find(e => e.title === "GET /a").accessLine, /"GET \/a HTTP/);
-  assert.equal(changes[changes.length - 1].added.length, 5);
+  assert.equal(changes.reduce((n, c) => n + c.added.length - c.removed.length, 0), 5); // shown page by page
   assert.ok(aws.calls.some(c => c.nextToken));
 });
 
@@ -131,4 +131,23 @@ test("the queue spaces calls out", async () => {
   const q = Queue(350, () => t, async ms => { slept.push(ms); t += ms; });
   await Promise.all([q.run(async () => 1), q.run(async () => 2), q.run(async () => 3)]);
   assert.deepEqual(slept, [350, 350]);
+});
+
+test("a range shows its rows page by page, before the window is done", async () => {
+  const store = Array.from({ length: 9 }, (_, i) => ev(i, "line " + i));
+  const aws = fakeAws(store, { pageSize: 3 });
+  const sizes = [];
+  const src = Source({ group: "/g", kind: L.backend, call: aws.call, every: 0, onChange: () => sizes.push(src.events.length) });
+  await src.start({ from: T0, to: T0 + 9000, live: false });
+  assert.deepEqual(sizes.filter(Boolean).slice(0, 2), [3, 6]);
+  assert.equal(src.events.length, 9);
+});
+
+test("a range call that times out is tried again", async () => {
+  const store = [ev(1, "one"), ev(2, "two")];
+  const aws = fakeAws(store, { pageSize: 10, fail: n => (n === 1 ? Object.assign(new Error("slow"), { type: "Timeout" }) : null) });
+  const src = Source({ group: "/g", kind: L.backend, call: aws.call, sleep: async () => {} });
+  await src.start({ from: T0, to: T0 + 5000, live: false });
+  assert.equal(src.state, "idle");
+  assert.equal(src.events.length, 2);
 });

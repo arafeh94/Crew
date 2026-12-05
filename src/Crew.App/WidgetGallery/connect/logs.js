@@ -632,6 +632,7 @@
     if (/ResourceNotFound/.test(type)) return group ? `${group} doesn't exist (anymore).` : "That log group doesn't exist.";
     if (/Throttling|TooManyRequests|LimitExceeded/.test(type)) return 'AWS is busy. Slowing down and retrying.';
     if (type === 'NetworkError') return "Can't reach AWS. Check the internet connection.";
+    if (type === 'Timeout') return "AWS didn't answer in time.";
     return msg ? `AWS said: ${msg}` : 'Something went wrong talking to AWS.';
   }
 

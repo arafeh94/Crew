@@ -63,7 +63,8 @@
     return logins.get(keyRef);
   }
 
-  const callFor = profile => (action, payload) => queue.run(async () => Aws.logs(await loginFor(profile.key), action, payload, { region: profile.region }));
+  // A call cancelled while it waited its turn (another range was picked) is skipped, not sent.
+  const callFor = profile => (action, payload, o = {}) => queue.run(async () => Aws.logs(await loginFor(profile.key), action, payload, { region: profile.region, signal: o.signal }));
 
   const settings = () => profiles.data.settings;
   const tz = () => settings().tz || 'UTC';
@@ -404,6 +405,7 @@
   function startView(v) {
     const { from, to } = rangeTimes(v.range);
     v.from = from; v.to = to;
+    v.load = { at: performance.now(), first: null, ms: null }; // how long the range takes to load: see loaded()
     v.source.start({ from, to, live: v.live && !!v.range.preset });
   }
 
@@ -438,7 +440,7 @@
     v.live = on;
     if (on && !v.range.preset) v.range = { preset: '15m' };
     if (on) { $('#table').scrollTop = 0; startView(v); }
-    else v.source.stop();
+    else { if (v.load && v.load.ms == null) v.load = null; v.source.stop(); } // a load cut short has no time
     updateTopbar();
   }
 
@@ -473,6 +475,7 @@
   // ---------------------------------------------------------------- source → screen
 
   function onSourceState(v, s) {
+    if (s.state === 'idle' || s.state === 'live' || s.state === 'error') loaded(v, s.state);
     if (v !== cur) return;
     updateTopbar();
     const banner = $('#banner');
@@ -491,6 +494,7 @@
   }
 
   function onSourceChange(v, c) {
+    if (v.load && v.load.first == null && v.load.ms == null && c.added.length) v.load.first = performance.now() - v.load.at;
     if (c.reset) {
       for (const r of v.rows.values()) r.remove();
       v.rows.clear();
@@ -697,12 +701,35 @@
     const s = L.summary(v.filtered);
     const parts = [`<b>${s.total.toLocaleString()}</b> event${s.total === 1 ? '' : 's'}`, `${s.warn} warning${s.warn === 1 ? '' : 's'}`, `${s.error} error${s.error === 1 ? '' : 's'}`];
     if (v.kind.id === 'backend') parts.push(`${s.tenants} tenant${s.tenants === 1 ? '' : 's'}`);
+    if (v.load && v.load.ms != null) parts.push(`loaded in ${secs(v.load.ms)}` + (v.load.first != null && v.load.ms - v.load.first > 500 ? ` (first rows ${secs(v.load.first)})` : ''));
     $('#summary').innerHTML = parts.join(' · ');
     // Ways back, beside the count: only while there is something to undo.
     const resets = [];
     if (v.zooms.length) resets.push(el('button', { class: 'chip-btn', onclick: () => zoomOut(v) }, icon(0xE71F), 'Zoom out'));
     if (v.query) resets.push(el('button', { class: 'chip-btn', onclick: () => applyQuery(v, '') }, icon(0xE711), 'Clear filters'));
     $('#resets').replaceChildren(...resets);
+  }
+
+  /**
+   * A range finished loading (or failed): keeps how long it took, from startView to the last window from AWS, for
+   * the summary line, and writes it to the console with the range and the number of events.
+   */
+  function loaded(v, state) {
+    if (!v.load || v.load.ms != null) return;
+    v.load.ms = performance.now() - v.load.at;
+    const span = secs((v.to - v.from), true);
+    console.info(`Connect: ${v.profile.env} ${v.kind.label} · ${span} range · ${state === 'error' ? 'failed' : v.source.events.length + ' events'} in ${Math.round(v.load.ms)} ms` +
+      (v.load.first != null ? ` (first rows ${Math.round(v.load.first)} ms)` : ''));
+    if (state === 'error') v.load = null;
+    else if (v === cur) renderSummary(v);
+  }
+
+  /** ms as "850 ms", "4.2 s" or "1 min 5 s"; long: a span such as "5 days" or "2 h". */
+  function secs(ms, long) {
+    if (long) { const h = ms / 36e5; return h >= 48 ? `${Math.round(h / 24)} days` : h >= 1 ? `${Math.round(h)} h` : `${Math.round(ms / 6e4)} min`; }
+    if (ms < 1000) return `${Math.round(ms)} ms`;
+    if (ms < 60e3) return `${(ms / 1000).toFixed(1)} s`;
+    return `${Math.floor(ms / 60e3)} min ${Math.round((ms % 60e3) / 1000)} s`;
   }
 
   function exportCsv(v) {
@@ -1059,11 +1086,27 @@
       for (const t of terms) chips.append(el('span', { class: 'chip' }, t, el('button', { 'aria-label': `Remove ${t}`, text: '×', onclick: () => applyQuery(v, terms.filter(x => x !== t).join(' ')) })));
     }
     const quiet = !v.query && v.source.events.length === 0;
+    const wider = widerRange(v.range);
+    const preset = RANGES.find(x => x[0] === v.range.preset);
+    const where = preset ? `in the ${preset[1].toLowerCase()}` : 'in this range';
+    const ask = wider ? ` Look further back, over the ${wider.label.toLowerCase()}?` : '';
     box.replaceChildren(
-      el('h3', { text: quiet ? 'No events in this range yet' : 'No events match' }),
-      el('div', { text: quiet ? (v.live ? 'New lines will appear here as they arrive.' : 'Try a longer range.') : 'Remove a filter or widen the range.' }),
+      el('h3', { text: quiet ? `No activity ${where}` : 'No events match' }),
+      el('div', { text: quiet ? `Nothing was logged ${where}.${ask}${v.live ? ' New lines will appear here as they arrive.' : ''}` : 'Remove a filter or widen the range.' }),
       chips,
-      (v.range.preset === '5m' || v.range.preset === '15m') ? el('button', { class: 'btn', text: 'Widen to 1 h', onclick: () => setRange(v, { preset: '1h' }) }) : null);
+      wider ? el('button', { class: 'btn', text: `Show the ${wider.label.toLowerCase()}`, onclick: () => setRange(v, wider.range()) }) : null);
+  }
+
+  /**
+   * The next longer range to offer when a range comes back empty: the next preset (a custom range gets the first
+   * preset longer than it), then the last 30 days. null when the range is already that long.
+   */
+  function widerRange(r) {
+    const { from, to } = rangeTimes(r);
+    const next = RANGES.find(x => x[2] * 60e3 > to - from + 1000);
+    if (next) return { label: next[1], range: () => ({ preset: next[0] }) };
+    if (to - from < 29 * 864e5) return { label: 'Last 30 days', range: () => { const t = now(); return { from: t - 30 * 864e5, to: t }; } };
+    return null;
   }
 
   // ---------------------------------------------------------------- keyboard
@@ -1328,7 +1371,7 @@
       if (ob.edit) {
         p = await profiles.updateProfile(ob.edit, data);
         const v = views.get(p.id);
-        if (v) { v.source.stop(); for (const r of v.rows.values()) r.remove(); views.delete(p.id); if (cur === v) cur = null; }
+        if (v) { v.load = null; v.source.stop(); for (const r of v.rows.values()) r.remove(); views.delete(p.id); if (cur === v) cur = null; }
       } else p = await profiles.addProfile(data);
       toast(`Saved ${data.env} · ${kindOf(data.kind).label}`);
       if (next === 'another') { ob.edit = null; ob.form = blankForm({ env: f.env, keyRef, region: f.region }); renderOnboarding(); return; }
@@ -1348,7 +1391,7 @@
     });
     if (!ok) return;
     const v = views.get(p.id);
-    if (v) { v.source.stop(); v.tbody.remove(); views.delete(p.id); if (cur === v) cur = null; }
+    if (v) { v.load = null; v.source.stop(); v.tbody.remove(); views.delete(p.id); if (cur === v) cur = null; }
     await profiles.removeProfile(p.id);
     toast(`Removed ${p.env}`);
     ob.edit = null;
