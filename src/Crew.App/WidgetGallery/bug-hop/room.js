@@ -18,7 +18,8 @@
   const ROOM = "bughop.room.", JOIN = "bughop.join.";
   const ID = /^[a-z0-9]{6}$/;
   const STATES = new Set(["open", "playing"]);
-  const KIND = ["bug", "blocker", "conflict"], PRIO = ["MEDIUM", "HIGH", "BLOCKER"];
+  const KIND = ["bug", "blocker", "conflict", "box", "bomb", "peel"], PRIO = ["MEDIUM", "HIGH", "BLOCKER"];
+  const DROPS = new Set(["bomb", "peel"]);
 
   const str = (v, n) => typeof v === "string" ? v.slice(0, n) : "";
   const num = (v, lo, hi) => { const x = Number(v); return Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : lo; };
@@ -100,12 +101,15 @@
 
   // ---------- what players send each other
 
-  /** What a lane looks like now, to send: the hopper, the obstacles on screen, score and lives. */
+  /**
+   * What a lane looks like now, to send: the hopper, the obstacles on screen, score and lives, and tm, the run's own
+   * clock (ms), so the others can play it back smoothly whenever it arrives.
+   */
   function snap(s, character) {
     return {
-      t: "snap", c: character, s: s.score, b: s.bugs, l: s.lives, m: s.maxLives, sh: s.shield, y: Math.round(s.p.y),
+      t: "snap", tm: Math.round(s.time * 1000), sl: s.slip > 0 ? 1 : 0, c: character, s: s.score, b: s.bugs, l: s.lives, m: s.maxLives, sh: s.shield, y: Math.round(s.p.y),
       d: Math.round(s.p.duck * 100), v: s.invuln > 0 ? 1 : 0, sc: Math.round(s.scroll), sp: Math.round(s.speed), ds: Math.round(s.dist),
-      o: s.obs.filter(o => !o.hit || o.x > -60).slice(0, 10).map(o => [KIND.indexOf(o.kind), Math.round(o.x), o.key || "", o.keys ? o.keys[1] : "", Math.max(0, PRIO.indexOf(o.prio)), Math.round((o.seed || 0) * 100)]),
+      o: s.obs.filter(o => (!o.hit || o.x > -60) && !(o.kind === "box" && o.hit)).slice(0, 10).map(o => [KIND.indexOf(o.kind), Math.round(o.x), o.key || "", o.keys ? o.keys[1] : "", Math.max(0, PRIO.indexOf(o.prio)), Math.round((o.seed || 0) * 100)]),
     };
   }
 
@@ -122,7 +126,7 @@
     }
     const lives = int(m.l, 0, 9);
     return {
-      character: hopper(m.c), score: int(m.s, 0, 9999999), bugs: int(m.b, 0, 999999), lives, maxLives: Math.max(lives, int(m.m, 1, 9)), shield: int(m.sh, 0, 9),
+      tm: num(m.tm, 0, 1e10), slip: m.sl ? 1 : 0, character: hopper(m.c), score: int(m.s, 0, 9999999), bugs: int(m.b, 0, 999999), lives, maxLives: Math.max(lives, int(m.m, 1, 9)), shield: int(m.sh, 0, 9),
       p: { y: num(m.y, 0, 1000), duck: num(m.d, 0, 100) / 100 }, invuln: m.v ? 1 : 0, scroll: num(m.sc, 0, 1e9), speed: num(m.sp, 0, 5000), dist: num(m.ds, 0, 1e9), obs,
     };
   }
@@ -133,7 +137,8 @@
   /**
    * A message from another player, checked (they come off the network), or null. Each kind keeps only its fields.
    * hello/ready: who and which hopper · lobby: the room's players (the host's list) · ping/pong: clock checks ·
-   * start: the host's clock time to start at · snap: a lane · out: a run ended · results: the ranking · back: to
+   * start: the host's clock time to start at · snap: a lane · drop: a bomb or peel for the players behind (fewer
+   * points than score), at distance d · out: a run ended · results: the ranking · back: to
    * the lobby · leave / close: a player or the host goes.
    */
   function read(text) {
@@ -152,6 +157,7 @@
       case "ping": return { ...base, t: "ping", a: num(m.a, 0, 1e15) };
       case "pong": return { ...base, t: "pong", a: num(m.a, 0, 1e15), h: num(m.h, 0, 1e15) };
       case "start": return { ...base, t: "start", at: num(m.at, 0, 1e15) };
+      case "drop": return DROPS.has(m.item) ? { ...base, t: "drop", item: m.item, d: num(m.d, 0, 1e9), score: int(m.score, 0, 9999999) } : null;
       case "snap": return { ...base, t: "snap", raw: m };
       case "out": return { ...base, t: "out", ...result(m) };
       case "results": {

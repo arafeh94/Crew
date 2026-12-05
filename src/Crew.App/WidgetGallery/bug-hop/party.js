@@ -8,7 +8,7 @@
 (function (root) {
   const R = root.BugHopRoom;
   const enc = encodeURIComponent;
-  const RELAY = new Set(["hello", "ready", "snap", "out"]);
+  const RELAY = new Set(["hello", "ready", "snap", "drop", "out"]);
   const ICE = { iceServers: [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] }] };
   const UNREACHABLE = name => `Couldn't reach ${name}'s PC. A company firewall on one side may be blocking direct connections.`;
   const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -65,8 +65,16 @@
     }
 
     // ---------- connections
+    // Lanes (snap) go on a second channel that neither waits for a lost message nor resends it: the next one comes
+    // 50 ms later anyway. On the main channel, one lost packet held back every message after it, and the lanes jumped.
     function send(peer, m) {
-      if (peer.dc && peer.dc.readyState === "open") { try { peer.dc.send(JSON.stringify(m)); } catch { } }
+      const ch = m.t === "snap" && peer.fast && peer.fast.readyState === "open" ? peer.fast : peer.dc;
+      if (ch && ch.readyState === "open") { try { ch.send(JSON.stringify(m)); } catch { } }
+    }
+    const FAST = { ordered: false, maxRetransmits: 0 };
+    function wireFast(peer, dc) {
+      peer.fast = dc;
+      dc.onmessage = e => receive(peer, e.data);
     }
     const open = () => [...P.peers.values()].filter(p => p.state === "open");
 
@@ -88,23 +96,25 @@
         emit("change");
       };
       dc.onclose = () => gone(peer, P.role === "guest" ? "The host left the room." : null);
-      dc.onmessage = e => {
-        const m = R.read(e.data);
-        if (!m || P.closed) return;
-        if (P.role === "host") {
-          m.from = peer.id; // who sent it is the connection it came on, never what it says
-          if (m.t === "ping") return send(peer, { t: "pong", a: m.a, h: Date.now() });
-          if (m.t === "leave") return gone(peer, null);
-          if (m.t === "hello" || m.t === "ready") { peer.name = m.name; peer.character = m.character; peer.ready = m.ready; lobby(); emit("change"); }
-          if (RELAY.has(m.t)) { const out = m.t === "snap" ? { ...m.raw, t: "snap", from: peer.id } : m; for (const p of open()) if (p !== peer) send(p, out); }
-        } else {
-          if (m.t === "pong") { const x = R.offset(m.a, m.h, Date.now()); if (x.rtt < P.rtt) { P.rtt = x.rtt; P.offset = x.offset; } return; }
-          if (m.t === "close") return finish("The host closed the room.");
-          if (!m.from) m.from = peer.id;
-          if (m.t === "lobby") { P.players = m.players; emit("change"); }
-        }
-        emit("message", m);
-      };
+      dc.onmessage = e => receive(peer, e.data);
+    }
+
+    function receive(peer, data) {
+      const m = R.read(data);
+      if (!m || P.closed) return;
+      if (P.role === "host") {
+        m.from = peer.id; // who sent it is the connection it came on, never what it says
+        if (m.t === "ping") return send(peer, { t: "pong", a: m.a, h: Date.now() });
+        if (m.t === "leave") return gone(peer, null);
+        if (m.t === "hello" || m.t === "ready") { peer.name = m.name; peer.character = m.character; peer.ready = m.ready; lobby(); emit("change"); }
+        if (RELAY.has(m.t)) { const out = m.t === "snap" ? { ...m.raw, t: "snap", from: peer.id } : m; for (const p of open()) if (p !== peer) send(p, out); }
+      } else {
+        if (m.t === "pong") { const x = R.offset(m.a, m.h, Date.now()); if (x.rtt < P.rtt) { P.rtt = x.rtt; P.offset = x.offset; } return; }
+        if (m.t === "close") return finish("The host closed the room.");
+        if (!m.from) m.from = peer.id;
+        if (m.t === "lobby") { P.players = m.players; emit("change"); }
+      }
+      emit("message", m);
     }
 
     function gone(peer, why) {
@@ -172,7 +182,7 @@
       const peer = { id, name: j.name, character: j.character, ready: false, state: "connecting", pc, dc: null };
       P.peers.set(id, peer);
       emit("change"); lobby();
-      pc.ondatachannel = e => wire(peer, e.channel);
+      pc.ondatachannel = e => (e.channel.label === "bughop-fast" ? wireFast : wire)(peer, e.channel);
       pc.onconnectionstatechange = () => { if (pc.connectionState === "failed") gone(peer); };
       peer.timeout = setTimeout(() => {
         if (peer.state !== "connecting") return;
@@ -209,6 +219,7 @@
       const peer = { id: room.host.id, name: room.host.name, character: "ducky", state: "connecting", pc, dc: null };
       P.peers.set(peer.id, peer);
       wire(peer, pc.createDataChannel("bughop", { ordered: true }));
+      wireFast(peer, pc.createDataChannel("bughop-fast", FAST));
       pc.onconnectionstatechange = () => { if (pc.connectionState === "failed") gone(peer, UNREACHABLE(room.host.name)); };
       await pc.setLocalDescription(await pc.createOffer());
       await gathered(pc);

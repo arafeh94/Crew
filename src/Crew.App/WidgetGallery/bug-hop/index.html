@@ -302,7 +302,7 @@
   let tickets = [], ticketAt = 0;
   const s = G.create({ W: 1280, character, ticket: () => nextTicket() });
   const keysJump = new Set(), keysDuck = new Set();
-  if (/[?&]debug(&|$)/.test(location.search)) window.__bughop = s; // read-only look for headless checks
+  if (/[?&]debug(&|$)/.test(location.search)) { window.__bughop = s; window.__bughopRace = { race: () => race, remoteView }; } // for headless checks
   let pointerJump = false, pressed = false;
 
   // ---------- the hoppers as images (twice the size they're drawn at, so they stay sharp)
@@ -364,7 +364,7 @@
   // character, dizzy, mode ("start", "run" or "still"), me, and the part of the scene showing: W wide, y0 to y1.
   let V = null;
   const viewOf = () => ({
-    scroll: s.scroll, obs: s.obs, p: s.p, invuln: s.invuln, shield: s.shield, character, me: true, dizzy: screen === "over" || !!(race && race.myOut),
+    scroll: s.scroll, obs: s.obs, p: s.p, invuln: s.invuln, shield: s.shield, slip: s.slip, character, me: true, dizzy: screen === "over" || !!(race && race.myOut),
     mode: screen === "start" || screen === "lobby" ? "start" : screen === "play" && !paused && !(race && race.myOut) ? "run" : "still", W: worldW, y0: -top, y1: C.H,
   });
 
@@ -432,8 +432,62 @@
       else if (o.kind === "blocker") {
         ticketCard(o.x, C.GROUND - 68, o.keys[0], "BLOCKER", "#5A2A30", avatar);
         ticketCard(o.x, C.GROUND - 136, o.keys[1], "BLOCKER", "#5A2A30", AVATARS[(AVATARS.indexOf(avatar) + 3) % AVATARS.length]);
-      } else conflict(o);
+      } else if (o.kind === "box") itemBox(o);
+      else if (o.kind === "bomb") bomb(o);
+      else if (o.kind === "peel") peel(o);
+      else conflict(o);
+      // Something another racer dropped on your road: say who.
+      if (V.me && o.by) {
+        ctx.font = `700 13px ${SANS}`; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+        ctx.fillStyle = "#FA99A4"; ctx.fillText("from " + o.by, o.x + o.w / 2, C.GROUND - o.bottom - o.h - 10);
+        ctx.textAlign = "left";
+      }
     }
+  }
+
+  // ---------- race items: the item box, and what lands on the road of the players behind
+  function itemBox(o) {
+    const bobY = calm() ? 0 : Math.sin(performance.now() / 260 + o.seed * 6) * 4;
+    const x = o.x, y = C.GROUND - o.bottom - o.h + bobY;
+    ctx.save();
+    ctx.globalAlpha = 0.25; ctx.beginPath(); ctx.ellipse(x + o.w / 2, C.GROUND + 1, 20, 4, 0, 0, Math.PI * 2); ctx.fillStyle = "#000"; ctx.fill();
+    ctx.globalAlpha = 1;
+    rr(ctx, x, y, o.w, o.h, 11); ctx.fillStyle = "#FFB938"; ctx.fill();
+    ctx.lineWidth = 3; ctx.strokeStyle = "#C98A1A"; ctx.stroke();
+    rr(ctx, x + 6, y + 5, o.w - 12, 7, 3.5); ctx.fillStyle = "rgba(255,255,255,.35)"; ctx.fill();
+    ctx.font = `800 30px ${SANS}`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillStyle = "#1A1A1A"; ctx.fillText("?", x + o.w / 2, y + o.h / 2 + 2);
+    ctx.restore();
+  }
+  function bomb(o) {
+    const cx = o.x + o.w / 2, cy = C.GROUND - 23, spark = calm() ? 4 : 3 + Math.abs(Math.sin(performance.now() / 70 + o.seed * 9)) * 3;
+    ctx.save();
+    ctx.globalAlpha = 0.35; ctx.beginPath(); ctx.ellipse(cx, C.GROUND + 1, 24, 4, 0, 0, Math.PI * 2); ctx.fillStyle = "#000"; ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.beginPath(); ctx.moveTo(cx + 8, cy - 20); ctx.quadraticCurveTo(cx + 14, cy - 34, cx + 24, cy - 30);
+    ctx.strokeStyle = "#C7CCCB"; ctx.lineWidth = 3; ctx.lineCap = "round"; ctx.stroke();
+    dot(ctx, cx + 24, cy - 30, spark + 2, "rgba(255,185,56,.35)");
+    dot(ctx, cx + 24, cy - 30, spark, "#FFB938");
+    rr(ctx, cx + 1, cy - 25, 12, 8, 2); ctx.fillStyle = "#4A4E4E"; ctx.fill();
+    dot(ctx, cx, cy, 22, "#2A2C2C");
+    ctx.beginPath(); ctx.arc(cx, cy, 22, 0, Math.PI * 2); ctx.strokeStyle = "#F15C6D"; ctx.lineWidth = 2; ctx.stroke();
+    dot(ctx, cx - 8, cy - 8, 5, "rgba(255,255,255,.22)");
+    ctx.restore();
+  }
+  function peel(o) {
+    const cx = o.x + o.w / 2, y = C.GROUND - 7;
+    ctx.save();
+    ctx.globalAlpha = 0.3; ctx.beginPath(); ctx.ellipse(cx, C.GROUND + 1, 30, 4, 0, 0, Math.PI * 2); ctx.fillStyle = "#000"; ctx.fill();
+    ctx.globalAlpha = 1;
+    for (const [dx, a] of [[-15, -0.5], [15, 0.5], [0, 0]]) {
+      ctx.save(); ctx.translate(cx + dx, y - (dx ? 3 : 6)); ctx.rotate(a);
+      ctx.beginPath(); ctx.ellipse(0, 0, dx ? 16 : 13, dx ? 6 : 9, 0, 0, Math.PI * 2);
+      ctx.fillStyle = dx ? "#E8B82E" : "#FFD23F"; ctx.fill();
+      ctx.restore();
+    }
+    dot(ctx, cx - 29, y - 10, 3, "#6B4A1F"); dot(ctx, cx + 29, y - 10, 3, "#6B4A1F");
+    rr(ctx, cx - 3, y - 18, 6, 7, 2); ctx.fillStyle = "#6B4A1F"; ctx.fill();
+    ctx.restore();
   }
 
   // ---------- the hopper: squash and stretch, the start screen's bob, blinking while safe after a hit
@@ -448,6 +502,8 @@
     } else if (V.mode === "run" && p.y <= 0 && !calm()) {
       bob = -3 * Math.abs(Math.sin(t * Math.PI / 0.18));
     }
+    // A banana peel spins the hopper round once while it slips.
+    if (V.slip > 0 && !calm()) rot += V.me ? (1 - V.slip / C.SLIP) * Math.PI * 2 : (t * 16) % (Math.PI * 2);
     if (!V.dizzy) {
       if (p.duck > 0) { sy *= 1 - (V.character === "python" ? 0.5 : 0.38) * p.duck; sx *= 1 + 0.12 * p.duck; }
       if (V.me && anim.land > 0) { sy *= 0.9; sx *= 1.08; }
@@ -488,6 +544,7 @@
     for (const p of parts) {
       p.age += dt;
       if (p.kind === "sticker") { p.x -= move; continue; }
+      if (p.kind === "label") { p.y += p.vy * dt; continue; }
       p.x += (p.vx || 0) * dt - (p.kind === "steam" ? move * 0.15 : 0); p.y += (p.vy || 0) * dt;
     }
     for (let i = parts.length - 1; i >= 0; i--) {
@@ -508,6 +565,13 @@
         ctx.globalAlpha = f; dot(ctx, p.x, p.y, p.r, "#2A2C2C"); ctx.globalAlpha = 1;
       } else if (layer === "front" && p.kind === "steam") {
         ctx.globalAlpha = 0.5 * f; dot(ctx, p.x, p.y, p.r * (1 + p.age), "#5E6463"); ctx.globalAlpha = 1;
+      } else if (layer === "front" && p.kind === "label") {
+        ctx.globalAlpha = Math.min(1, f * 2.5);
+        ctx.font = `800 20px ${SANS}`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        const w = ctx.measureText(p.text).width + 24;
+        rr(ctx, p.x - w / 2, p.y - 16, w, 32, 16); ctx.fillStyle = "rgba(22,23,23,.88)"; ctx.fill();
+        ctx.fillStyle = p.color; ctx.fillText(p.text, p.x, p.y + 1);
+        ctx.textAlign = "left"; ctx.globalAlpha = 1;
       } else if (layer === "front" && p.kind === "ripple") {
         ctx.globalAlpha = f; ctx.beginPath(); ctx.ellipse(p.x, p.y, 10 + 40 * (1 - f), 4 + 12 * (1 - f), 0, 0, Math.PI * 2);
         ctx.strokeStyle = "#F2F2F2"; ctx.lineWidth = 2; ctx.stroke(); ctx.globalAlpha = 1;
@@ -535,16 +599,44 @@
   const BAND0 = 200, BAND1 = 650; // the part of the scene a lane shows: from above a jump down past the ground
   const racing = () => !!race && race.phase !== "lobby" && (screen === "count" || screen === "play" || screen === "results");
 
-  /** Another racer's lane now: their last snapshot, moved on by their speed since it came (it comes ~20 times a second). */
+  // The others' lanes are played back BEHIND ms late, on their own run clock (tm), blended between the two snapshots
+  // around that moment. Showing each snapshot as it arrived made a lane jump whenever one came early or late.
+  const BEHIND = 110;
+  /** A snapshot came in: keep the last few in order, and how far their clock runs behind ours. */
+  function addSnap(p, a, now) {
+    p.at = now; // heard from them (checkQuiet)
+    if (p.snap && a.tm <= p.snap.tm) return; // late or repeated: the lanes channel doesn't keep order
+    const off = now - a.tm;
+    // The smallest gap is the quickest delivery: follow it down at once, up slowly, and start again after a pause.
+    p.off = p.off == null || off < p.off || off - p.off > 1000 ? off : p.off + (off - p.off) * 0.02;
+    p.buf.push(a);
+    if (p.buf.length > 8) p.buf.shift();
+    p.snap = a;
+  }
+
+  /** Another racer's lane now, played back from their snapshots. */
   function remoteView(pl, now) {
     const a = pl.snap;
-    if (!a) return { scroll: 0, obs: [], p: { y: 0, duck: 0 }, invuln: 0, shield: 0, character: pl.character, me: false, dizzy: false, mode: "still" };
+    if (!a) return { scroll: 0, obs: [], p: { y: 0, duck: 0 }, invuln: 0, shield: 0, slip: 0, character: pl.character, me: false, dizzy: false, mode: "still" };
     const moving = !pl.out && screen === "play";
-    const dt = moving ? Math.min(0.12, (now - pl.at) / 1000) : 0, move = a.speed * dt;
-    const f = pl.prevAt ? Math.min(1, (now - pl.at) / Math.max(16, pl.at - pl.prevAt)) : 1;
+    let scroll = a.scroll, y = a.p.y, duck = a.p.duck;
+    if (moving) {
+      const at = now - pl.off - BEHIND, b = pl.buf;
+      let j = b.findIndex(x => x.tm >= at);
+      if (j < 0) { // past the newest: carry it on at its speed, for a quarter second at most
+        const dt = Math.min(0.25, (at - a.tm) / 1000);
+        scroll = a.scroll + a.speed * dt;
+      } else if (j === 0) { scroll = b[0].scroll; y = b[0].p.y; duck = b[0].p.duck; }
+      else {
+        const b0 = b[j - 1], b1 = b[j], f = (at - b0.tm) / Math.max(1, b1.tm - b0.tm);
+        scroll = b0.scroll + (b1.scroll - b0.scroll) * f; y = b0.p.y + (b1.p.y - b0.p.y) * f; duck = b0.p.duck + (b1.p.duck - b0.p.duck) * f;
+      }
+    }
+    // An obstacle's place on the road (x + scroll) never changes, so the newest snapshot's obstacles fit any moment.
+    const shift = a.scroll - scroll;
     return {
-      scroll: a.scroll + move, obs: move ? a.obs.map(o => ({ ...o, x: o.x - move })) : a.obs, p: { y: pl.prevY + (a.p.y - pl.prevY) * f, duck: a.p.duck },
-      invuln: a.invuln, shield: a.shield, character: a.character, me: false, dizzy: pl.out, mode: moving ? "run" : "still",
+      scroll, obs: shift ? a.obs.map(o => ({ ...o, x: o.x + shift })) : a.obs, p: { y, duck },
+      invuln: a.invuln, shield: a.shield, slip: a.slip, character: a.character, me: false, dizzy: pl.out, mode: moving ? "run" : "still",
     };
   }
 
@@ -677,6 +769,9 @@
     $("toasts").append(n);
   }
   const overPlayer = () => [C.PX + 40, C.GROUND - s.p.y - 160];
+  /** A short line rising above the hopper in your race lane. */
+  const say = (text, color) => add({ kind: "label", text, color, x: C.PX + 63, y: C.GROUND - s.p.y - 150, vy: -40, life: 1.3, age: 0 });
+  const ITEM_SAY = { life: ["+1 life", "#21C063"], bomb: ["Bomb for everyone behind you", "#FFB938"], peel: ["Banana peel for everyone behind you", "#FFD23F"] };
 
   // ---------- what happens in a run
   function onEvent(e) {
@@ -688,9 +783,12 @@
       const o = e.o, what = o.kind === "conflict" ? "Merge conflict resolved" : o.kind === "blocker" ? `${o.key} unblocked` : `${o.key} closed`;
       toast(`${what} · +${e.gain}${e.combo > 1 ? ` · x${e.combo}` : ""}`, tx, ty);
       if (character === "patch" && o.kind !== "conflict") add({ kind: "sticker", x: o.x + o.w / 2 });
-    } else if (e.type === "hit") { anim.shake = 0.25; }
+    } else if (e.type === "hit") { anim.shake = 0.25; if (e.o.kind === "bomb") say("Boom · −1 life", "#F15C6D"); }
+    else if (e.type === "item") say(...ITEM_SAY[e.item]);
+    else if (e.type === "throw") { if (net && race && race.phase === "play") net.broadcast({ t: "drop", item: e.item, d: Math.round(e.d), score: e.score }); }
+    else if (e.type === "slip") { anim.shake = 0.12; say(e.lost ? `Slipped · −${e.lost}` : "Slipped", "#FFD23F"); }
     else if (e.type === "shield") { anim.shake = 0.15; toast("Shield used", tx, ty, true); }
-    else if (e.type === "life") toast("Hotfix · +1 life", tx, ty - 34);
+    else if (e.type === "life" && !e.item) toast("Hotfix · +1 life", tx, ty - 34);
     else if (e.type === "over") { if (race && race.phase === "play") raceOut(); else gameOver(); }
   }
 
@@ -1105,8 +1203,10 @@
     else if (m.t === "snap" && race.phase === "play") {
       const p = race.players.get(m.from);
       if (!p) return; // only players in this race have a lane
-      const now = performance.now(), a = R.readSnap(m.raw, G.KINDS);
-      p.prevY = p.snap ? p.snap.p.y : a.p.y; p.prevAt = p.at; p.snap = a; p.at = now;
+      addSnap(p, R.readSnap(m.raw, G.KINDS), performance.now());
+    } else if (m.t === "drop" && race.phase === "play" && !race.myOut && screen === "play") {
+      const p = race.players.get(m.from), name = p ? p.name : "Someone";
+      if (G.drop(s, m.item, m.d, name.split(" ")[0], m.score)) note(`${name} dropped a ${m.item === "bomb" ? "bomb" : "banana peel"} on your road`);
     } else if (m.t === "out" && race.phase === "play") {
       const p = race.players.get(m.from);
       if (p) { p.out = true; p.result = R.result(m); }
@@ -1207,7 +1307,7 @@
   function countdown(at) {
     race.roster = net.players().filter(p => p.state === "open");
     race.players = new Map();
-    for (const p of race.roster) if (p.id !== me.accountId) race.players.set(p.id, { id: p.id, name: p.name, character: p.character, snap: null, prevY: 0, at: 0, prevAt: 0, out: false, result: null, left: false });
+    for (const p of race.roster) if (p.id !== me.accountId) race.players.set(p.id, { id: p.id, name: p.name, character: p.character, snap: null, buf: [], off: null, at: 0, out: false, result: null, left: false });
     Object.assign(race, { phase: "count", startAt: at, myOut: false, ranking: null, playAt: 0 });
     G.start(s, character); s.mode = "ready";
     keysJump.clear(); keysDuck.clear(); pointerJump = false; pressed = false;
@@ -1222,7 +1322,7 @@
     setText($("count"), left > 2000 ? "3" : left > 1000 ? "2" : "1");
     if (left > 0) return;
     race.phase = "play";
-    G.start(s, character);
+    G.start(s, character, { items: true });
     paused = false; runTime = 0; lastSnap = 0;
     setScreen("play");
     $("count").hidden = false; setText($("count"), "GO");
