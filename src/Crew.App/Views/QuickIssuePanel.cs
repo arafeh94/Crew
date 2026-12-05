@@ -131,7 +131,6 @@ public sealed class QuickIssuePanel
     private void ShowProject()
     {
         _projectKey.Text = Project;
-        ((StackPanel)_create.Content).Children.OfType<TextBlock>().First().Text = $"CREATE IN {Project.ToUpperInvariant()}";
     }
 
     // =====================================================================================================
@@ -196,29 +195,19 @@ public sealed class QuickIssuePanel
             VerticalAlignment = VerticalAlignment.Center,
             Child = new TextBlock { Text = k, FontSize = 11, FontFamily = SettingsKit.Mono, Foreground = Theme.B(fg) },
         };
-        StackPanel Hint(string k, string text, bool lead = false) => new()
+        StackPanel Hint(string k, string text) => new()
         {
             Orientation = Orientation.Horizontal,
             Spacing = 6,
             Children =
             {
-                Key(k, lead ? p.Accent : p.Border, lead ? p.AccentText : p.Text2),
-                new TextBlock { Text = text, FontSize = 12, Foreground = Theme.B(lead ? p.Text1 : p.Text2), VerticalAlignment = VerticalAlignment.Center },
+                Key(k, p.Border, p.Text2),
+                new TextBlock { Text = text, FontSize = 12, Foreground = Theme.B(p.Text2), VerticalAlignment = VerticalAlignment.Center },
             },
         };
-        var row = new Grid { ColumnSpacing = 14, Padding = new Thickness(10, 8, 10, 4) };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var move = Hint("↑↓", "move");
-        var open = Hint("↵", "on an issue: open it");
-        var create = Hint("↵", "nothing picked: create new", lead: true);
-        create.HorizontalAlignment = HorizontalAlignment.Right;
-        Grid.SetColumn(open, 1);
-        Grid.SetColumn(create, 2);
-        row.Children.Add(move);
-        row.Children.Add(open);
-        row.Children.Add(create);
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14, Padding = new Thickness(10, 8, 10, 4) };
+        row.Children.Add(Hint("↑↓", "move"));
+        row.Children.Add(Hint("↵", "on an issue: open it"));
         return new Border { BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(0, 1, 0, 0), Margin = new Thickness(0, 4, 0, 0), Child = row };
     }
 
@@ -726,19 +715,16 @@ public sealed class QuickIssuePanel
             catch (Exception ex) { ShowError("Couldn't paste: " + ex.Message); }
         };
 
-        // Pills: type, assignee, difficulty, expected by.
+        // Pills, one wrapping row: type, assignee, difficulty, expected by, parent (with its suggestion).
         var pills = new PullRequestsPage.WrapRow { Spacing = 6, LineSpacing = 6 };
         pills.Children.Add(_type.Root);
         pills.Children.Add(_assignee.Root);
         pills.Children.Add(_plan.Root);
-
-        // Parent, with the suggestion beside it.
-        var parentLabel = new TextBlock { Text = "Parent", FontSize = 12, Width = 46, Foreground = Theme.B(p.Text2), VerticalAlignment = VerticalAlignment.Center };
-        var parentRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { parentLabel, _parent.Root } };
+        pills.Children.Add(_parent.Root);
 
         _error.Foreground = Theme.B(p.CriticalText);
 
-        // Footer: Ctrl ↵ create · Cancel · Create in PROJ.
+        // Footer: Ctrl ↵ create · Cancel · Create. The hint shows only when the card is wide enough for it.
         var hint = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -766,13 +752,21 @@ public sealed class QuickIssuePanel
         footer.Children.Add(hint);
         footer.Children.Add(cancel);
         footer.Children.Add(_create);
+        footer.SizeChanged += (_, e) =>
+        {
+            // Measured from its parts: a collapsed panel measures 0 wide.
+            var inf = new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity);
+            var need = hint.Spacing * (hint.Children.Count - 1);
+            foreach (var c in hint.Children) { c.Measure(inf); need += c.DesiredSize.Width; }
+            var room = e.NewSize.Width - cancel.ActualWidth - _create.ActualWidth - footer.ColumnSpacing * 2;
+            hint.Visibility = need <= room ? Visibility.Visible : Visibility.Collapsed;
+        };
 
         _step2.Children.Add(source);
         _step2.Children.Add(_strip);
         _step2.Children.Add(Field("Title", new Grid { Children = { _title, _titleBone } }));
         _step2.Children.Add(Field("Description", new StackPanel { Spacing = 6, Children = { new Grid { Children = { _description, _descBone } }, _attached, LinksUnder(_description) } }));
         _step2.Children.Add(pills);
-        _step2.Children.Add(parentRow);
         _step2.Children.Add(_error);
         _step2.Children.Add(footer);
     }
