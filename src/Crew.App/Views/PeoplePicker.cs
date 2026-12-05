@@ -12,6 +12,8 @@ namespace Crew.App.Views;
 /// With groups, each group is a pickable header with its members indented under it; people without a group
 /// come last under "No group". Typing filters by person or group name (a matching group shows all its members);
 /// Enter picks the first match. Tags: the fixed tags, <see cref="GroupTag"/> + name, or a member's account id.
+/// Inline (the issue page's Assign tab): the same search and rows drawn in place instead of in a dropdown, each
+/// person with an avatar and the chosen one marked "Assigned".
 /// </summary>
 public sealed class PeoplePicker : IPicker
 {
@@ -30,15 +32,25 @@ public sealed class PeoplePicker : IPicker
     private IReadOnlyList<TeamMember> _team = [];
 
     private readonly bool _pickGroups;
+    private readonly bool _inline;
+    private readonly UIElement? _inlineRoot;
 
     /// <param name="pickGroups">False for choosing one person (assigning): groups show as headings only.</param>
-    public PeoplePicker(bool pickGroups = true)
+    /// <param name="inline">The search and the list in place (no button, no dropdown).</param>
+    public PeoplePicker(bool pickGroups = true, bool inline = false)
     {
         _pickGroups = pickGroups;
+        _inline = inline;
         _button = PickerButton(_lead, _label);
-        _button.Flyout = _flyout;
+        if (inline)
+        {
+            _search.PlaceholderText = "Search people";
+            _list.MaxHeight = 440;
+            _inlineRoot = new StackPanel { Spacing = 6, Children = { _search, _list } };
+        }
+        else _button.Flyout = _flyout;
 
-        _flyout.Content = new StackPanel { Spacing = 6, Children = { _search, _list } };
+        if (!inline) _flyout.Content = new StackPanel { Spacing = 6, Children = { _search, _list } };
         _flyout.FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
         {
             BasedOn = WindowHelpers.FlyoutBase(),
@@ -72,7 +84,7 @@ public sealed class PeoplePicker : IPicker
         };
     }
 
-    public UIElement Root => _button;
+    public UIElement Root => _inlineRoot ?? _button;
 
     /// <summary>Shown while nothing is chosen. With it, <see cref="Set"/> leaves the picker empty instead of taking the first choice.</summary>
     public string? Placeholder { get; init; }
@@ -96,6 +108,7 @@ public sealed class PeoplePicker : IPicker
         var all = Entries("");
         Selected = all.Any(e => e.Tag == selected) ? selected : Placeholder is null && fixedChoices.Count > 0 ? fixedChoices[0].Tag : "";
         ShowLabel();
+        if (_inline) Fill(_search.Text);
     }
 
     private void Pick(string tag)
@@ -104,8 +117,17 @@ public sealed class PeoplePicker : IPicker
         if (tag == Selected) return;
         Selected = tag;
         ShowLabel();
+        Mark();
         Changed?.Invoke(tag);
     }
+
+    /// <summary>Inline: "Assigned" beside the chosen person only.</summary>
+    private void Mark()
+    {
+        foreach (var (tag, marker) in _markers) marker.Visibility = tag == Selected ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private readonly Dictionary<string, TextBlock> _markers = [];
 
     private void ShowLabel()
     {
@@ -156,6 +178,34 @@ public sealed class PeoplePicker : IPicker
 
     private static string KeyOf(Entry e) => $"{e.Kind}|{e.Tag}|{e.Text}";
 
+    /// <summary>Inline: avatar, name, and "Assigned" when it's the chosen one.</summary>
+    private UIElement InlineRow(Entry e)
+    {
+        var p = Crew.App.Services.Theme.Current;
+        var marker = new TextBlock
+        {
+            Text = "Assigned",
+            FontSize = 12,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = Crew.App.Services.Theme.B(p.AccentText),
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed,
+        };
+        _markers[e.Tag!] = marker;
+        var row = new Grid { ColumnSpacing = 10 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var avatar = Avatar(e.Tag!.Length > 0 ? e.Text : null, 26);
+        var name = new TextBlock { Text = e.Text, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        Grid.SetColumn(name, 1);
+        Grid.SetColumn(marker, 2);
+        row.Children.Add(avatar);
+        row.Children.Add(name);
+        row.Children.Add(marker);
+        return row;
+    }
+
     private void Fill(string query)
     {
         var signature = string.Join("\n", _fixed.Select(f => f.Tag + "=" + f.Label)) + "\n#" + string.Join("\n", _team.Select(m => m.AccountId + "=" + m.DisplayName + "=" + m.Group));
@@ -164,6 +214,7 @@ public sealed class PeoplePicker : IPicker
         foreach (var (key, item) in _rows) item.Visibility = shown.Contains(key) ? Visibility.Visible : Visibility.Collapsed;
         _noMatch!.Visibility = shown.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         _list.SelectedItem = _rows.Values.FirstOrDefault(i => i.Tag is string t && t == Selected && i.Visibility == Visibility.Visible);
+        Mark();
     }
 
     /// <summary>Builds every row (all entries, no search) once; <see cref="Fill"/> shows the ones that match.</summary>
@@ -172,6 +223,7 @@ public sealed class PeoplePicker : IPicker
         var started = System.Diagnostics.Stopwatch.StartNew();
         _builtFor = signature;
         _rows.Clear();
+        _markers.Clear();
         _list.Items.Clear();
         var entries = Entries("");
         var indent = TeamGroups.Names(_team).Count > 0;
@@ -192,6 +244,7 @@ public sealed class PeoplePicker : IPicker
                     },
                 },
                 3 => new TextBlock { Text = e.Text, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("TextFillColorTertiaryBrush") },
+                _ when _inline && e.Tag is not null => InlineRow(e),
                 _ => new TextBlock { Text = e.Text },
             };
             if (e.Tag is null) item.IsEnabled = false;
@@ -199,6 +252,7 @@ public sealed class PeoplePicker : IPicker
             _rows[KeyOf(e)] = item;
             _list.Items.Add(item);
         }
+        Mark();
         _noMatch = new ListViewItem { IsEnabled = false, Content = Text("No one matches.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush") };
         _list.Items.Add(_noMatch);
         Crew.App.Services.Log.Write($"timing: people picker built {entries.Count} rows in {started.ElapsedMilliseconds} ms");

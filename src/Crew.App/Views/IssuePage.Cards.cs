@@ -1,0 +1,997 @@
+using Crew.App.Services;
+using Crew.Core.Board;
+using Crew.Core.Issues;
+using Crew.Core.Jira;
+using Crew.Core.Widgets;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
+using Microsoft.UI.Xaml.Media;
+using static Crew.App.Views.WindowHelpers;
+
+namespace Crew.App.Views;
+
+/// <summary>
+/// The issue page's tabs and cards: Overview (plan card, description, sub-tasks, details, git, history, comments),
+/// Assign, Comments, Git and History. The same cards in the side panel (one column) and the full page (two columns
+/// that stack below 760 px).
+/// </summary>
+public sealed partial class IssuePage
+{
+    private static Palette P => Theme.Current;
+
+    // ---------------------------------------------------------------- Tabs
+
+    private const int TabOverview = 0, TabAssign = 1, TabComments = 2, TabGit = 3, TabHistory = 4;
+    private Segments? _tabs;
+    private ScrollViewer? _viewer;
+    /// <summary>The shown tab's content (the scrolling area's child).</summary>
+    private readonly Grid _view = new();
+    /// <summary>Each tab's content, built the first time it shows after a draw and kept until the next draw.</summary>
+    private readonly Dictionary<int, FrameworkElement> _tabContent = [];
+    /// <summary>Where the comment box goes in each tab that has the discussion (Overview, Comments).</summary>
+    private readonly Dictionary<int, Panel> _composerSlots = [];
+    /// <summary>What the tabs show, and whether history, moves and git are still on their way.</summary>
+    private IssueContext? _drawn;
+    private bool _drawnPartial;
+
+    private Segments Tabs(Thickness margin)
+    {
+        // The side panel is narrow: labels only, so "Comments (12)" isn't cut short.
+        string G(string glyph) => _panel ? "" : glyph;
+        var tabs = _tabs = new Segments(
+        [
+            (G("\uE80F"), "Overview"),
+            (G("\uE77B"), "Assign"),
+            (G("\uE8BD"), "Comments"),
+            (G("\uE943"), "Git"),
+            (G("\uE81C"), "History"),
+        ], margin);
+        tabs.Picked += i => ShowTab(i);
+        return tabs;
+    }
+
+    /// <summary>Shows tab <paramref name="index"/>: its kept content, or built now if this draw hasn't shown it yet.</summary>
+    /// <param name="top">Scroll back to the top (a tab the user picked; not a redraw of the one being read).</param>
+    private void ShowTab(int index, bool top = true)
+    {
+        _tabs?.Select(index);
+        if (_drawn is not { } ctx) return; // still the skeleton
+        if (!_tabContent.TryGetValue(index, out var content))
+        {
+            var started = System.Diagnostics.Stopwatch.StartNew();
+            content = _tabContent[index] = BuildTab(index, ctx, _drawnPartial);
+            if (started.ElapsedMilliseconds > 30) Log.Write($"timing: issue {_key} tab {index} built in {started.ElapsedMilliseconds} ms");
+        }
+        if (_view.Children.Count != 1 || _view.Children[0] != content)
+        {
+            _view.Children.Clear();
+            _view.Children.Add(content);
+        }
+        if (_composerSlots.TryGetValue(index, out var slot)) AddComposer(slot);
+        if (top) _viewer?.ChangeView(null, 0, null, true);
+    }
+
+    private FrameworkElement BuildTab(int index, IssueContext ctx, bool partial) => index switch
+    {
+        TabAssign => AssignTab(ctx.Issue),
+        TabComments => CommentsCard(ctx.Issue, AttachmentPlacement.Of(ctx.Issue), TabComments),
+        TabGit => GitSection(ctx, partial, mini: false) ?? Card(Text($"No Git repos are set up. Add them in Settings → Projects to see {_key}'s branches.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush")),
+        TabHistory => partial ? Loading() : HistoryCard(ctx),
+        _ => Overview(ctx, partial),
+    };
+
+    private static FrameworkElement Loading() => Card(new StackPanel { Spacing = 12, Children = { Bone(90, 14, 4), SkeletonLines(3) } });
+
+    private static FrameworkElement Skeleton()
+    {
+        var s = new StackPanel { Spacing = 16 };
+        foreach (var lines in new[] { 5, 4, 3 })
+            s.Children.Add(Card(new StackPanel { Spacing = 12, Children = { Bone(120, 14, 4), SkeletonLines(lines) } }));
+        return s;
+    }
+
+    /// <param name="partial">Only the issue itself is known yet: Git and History show as skeletons until they arrive.</param>
+    private void RenderFacts(IssueContext ctx, bool partial = false)
+    {
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        var i = ctx.Issue;
+        _title.Text = i.Summary;
+        // The one hover hint the lead asked for: long titles are cut with "…", so hovering shows the whole title.
+        ToolTipService.SetToolTip(_title, i.Summary);
+        TitleChanged?.Invoke(i.Summary);
+        _typeIcon.Glyph = Glyphs.Type(i.Type ?? "task");
+        WirePriority();
+        WireParent();
+        _currentPriority = i.Priority;
+        _currentParent = i.Parent?.Key ?? "";
+        _parentPicker.For(i.Summary + "\n" + i.Description, i.Key, i.Parent);
+
+        _drawn = ctx;
+        _drawnPartial = partial;
+        _tabContent.Clear();
+        _composerSlots.Clear();
+        _subtaskSlots.Clear();
+        _linkPills.Clear();
+        _statusTile = null;
+
+        if (_tabs is { } tabs)
+        {
+            tabs.SetLabel(TabComments, i.CommentTotal > 0 ? $"Comments ({i.CommentTotal})" : "Comments");
+            tabs.SetLabel(TabGit, ctx.Git is { Branches.Count: > 0 } g
+                ? _panel ? $"Git ({g.Branches.Count})" : $"Git ({g.Branches.Count} {(g.Branches.Count == 1 ? "branch" : "branches")})"
+                : "Git");
+            tabs.SetLabel(TabHistory, partial ? "History" : HistoryItems(ctx) is { Count: > 0 } h ? $"History ({h.Count})" : "History");
+        }
+        ShowTab(_tabs?.Selected ?? TabOverview, top: false);
+        Log.Write($"timing: issue {_key} drew in {started.ElapsedMilliseconds} ms{(partial ? " (partial)" : "")}");
+    }
+
+    /// <summary>Overview: everything at a glance. Full page: two columns (3:2), stacked below 760 px. Side panel: one column.</summary>
+    private FrameworkElement Overview(IssueContext ctx, bool partial)
+    {
+        var i = ctx.Issue;
+        var placed = AttachmentPlacement.Of(i); // which attachment shows where (see AttachmentPlacement)
+        var desc = _descSlot = new Border { Child = DescriptionCard(i, placed) };
+        var subtasks = SubtasksCard(i, assign: false);
+        var comments = CommentsCard(i, placed, TabOverview);
+        var details = DetailsCard(ctx);
+        var git = GitSection(ctx, partial, mini: _panel);
+        var history = partial ? Loading() : HistoryCard(ctx);
+
+        if (_panel)
+        {
+            var column = new StackPanel { Spacing = 16 };
+            foreach (var e in new UIElement?[] { PlanCard(), desc, subtasks, details, git, history, comments })
+                if (e is not null) column.Children.Add(e);
+            return column;
+        }
+
+        var left = new StackPanel { Spacing = 16, VerticalAlignment = VerticalAlignment.Top };
+        foreach (var e in new UIElement?[] { desc, subtasks, comments })
+            if (e is not null) left.Children.Add(e);
+        var right = new StackPanel { Spacing = 16, VerticalAlignment = VerticalAlignment.Top };
+        foreach (var e in new UIElement?[] { details, git, history })
+            if (e is not null) right.Children.Add(e);
+        // The AI's read of the issue, under the facts: made once, moved into each draw (an element has one place).
+        Put(_aiCard ??= Card(new StackPanel { Spacing = 10, Children = { DescriptionView.Caps("AI summary", P.Text2), _ai } }), right);
+        Put(_suggestedCard ??= Card(new StackPanel { Spacing = 10, Children = { DescriptionView.Caps("Suggested actions", P.Text2), _suggested } }), right);
+        return new StackPanel { Spacing = 16, Children = { PlanCard(), Columns(left, right) } };
+    }
+
+    private Border? _aiCard, _suggestedCard;
+    private readonly Dictionary<UIElement, Panel> _homes = [];
+
+    /// <summary>Moves a kept element into <paramref name="into"/>, out of the panel it was in (WinUI's Parent isn't reliable once that panel left the page).</summary>
+    private void Put(UIElement e, Panel into)
+    {
+        if (_homes.TryGetValue(e, out var old)) old.Children.Remove(e);
+        into.Children.Add(e);
+        _homes[e] = into;
+    }
+
+    /// <summary>Two columns, 3:2; the right one goes under the left below 760 px.</summary>
+    private static Grid Columns(FrameworkElement left, FrameworkElement right)
+    {
+        var g = new Grid { ColumnSpacing = 16, RowSpacing = 16 };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
+        g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetColumn(right, 1);
+        g.Children.Add(left);
+        g.Children.Add(right);
+        bool? stacked = null;
+        g.SizeChanged += (_, e) =>
+        {
+            var narrow = e.NewSize.Width < 760;
+            if (stacked == narrow) return;
+            stacked = narrow;
+            Grid.SetColumn(right, narrow ? 0 : 1);
+            Grid.SetRow(right, narrow ? 1 : 0);
+            g.ColumnDefinitions[1].Width = narrow ? new GridLength(0) : new GridLength(2, GridUnitType.Star);
+            g.ColumnSpacing = narrow ? 0 : 16;
+        };
+        return g;
+    }
+
+    /// <summary>A card's header: a small caps title with a muted note beside it, and buttons on the right.</summary>
+    private static Grid Head(string title, string? note = null, params UIElement[] buttons)
+    {
+        var g = new Grid { ColumnSpacing = 8, MinHeight = 28 };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var left = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center, Children = { DescriptionView.Caps(title, P.Text2) } };
+        if (note is { Length: > 0 }) left.Children.Add(new TextBlock { Text = note, FontSize = 12, Foreground = Theme.B(P.Text3), VerticalAlignment = VerticalAlignment.Center });
+        g.Children.Add(left);
+        if (buttons.Length > 0)
+        {
+            var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+            foreach (var b in buttons) right.Children.Add(b);
+            Grid.SetColumn(right, 1);
+            g.Children.Add(right);
+        }
+        return g;
+    }
+
+    private static Border Divider() => new() { Height = 1, Background = Theme.B(P.Border) };
+
+    /// <summary>A status as a pill in its colour.</summary>
+    private static Border StatusPill(string? status)
+    {
+        var pill = new Border { CornerRadius = new CornerRadius(10), Padding = new Thickness(8, 2, 8, 3), VerticalAlignment = VerticalAlignment.Center };
+        PaintPill(pill, status);
+        return pill;
+    }
+
+    private static void PaintPill(Border pill, string? status)
+    {
+        if (status is null) { pill.Visibility = Visibility.Collapsed; return; }
+        var (back, fore) = Theme.StatusPill(status);
+        pill.Background = back;
+        pill.Child = new TextBlock { Text = status, FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = fore, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 140 };
+        pill.Visibility = Visibility.Visible;
+    }
+
+    // ---------------------------------------------------------------- Plan card
+
+    /// <summary>"Plan this task with Claude": the branch dialog, then the coding agent in plan mode (see PlanButton).</summary>
+    private UIElement PlanCard()
+    {
+        var plan = PlanButton();
+        plan.HorizontalAlignment = HorizontalAlignment.Right;
+        plan.VerticalAlignment = VerticalAlignment.Center;
+        var icon = new Border
+        {
+            Width = 36,
+            Height = 36,
+            CornerRadius = new CornerRadius(8),
+            Background = Theme.Soft(P.Accent),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new Viewbox { Width = 18, Height = 18, Child = ClaudeIcon() },
+        };
+        var words = new StackPanel
+        {
+            Spacing = 2,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                new TextBlock { Text = "Plan this task with Claude", FontSize = 14.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(P.Text1), TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = "Pick a branch, then Claude reads the issue and writes a plan before any code.", FontSize = 12.5, Foreground = Theme.B(P.Text2), TextWrapping = TextWrapping.Wrap },
+            },
+        };
+        var g = new Grid { ColumnSpacing = 12 };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(words, 1);
+        Grid.SetColumn(plan, 2);
+        g.Children.Add(icon);
+        g.Children.Add(words);
+        g.Children.Add(plan);
+        var card = Card(g);
+        card.BorderBrush = Theme.B(P.Accent, 0x66);
+        return card;
+    }
+
+    // ---------------------------------------------------------------- Description
+
+    private Border? _descSlot;
+
+    /// <summary>"N Crew blocks" beside the Description title.</summary>
+    private static Border CountBadge(string text) => new()
+    {
+        Background = Theme.Soft(P.Accent),
+        CornerRadius = new CornerRadius(9),
+        Padding = new Thickness(8, 1, 8, 2),
+        VerticalAlignment = VerticalAlignment.Center,
+        Child = new TextBlock { Text = text, FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(P.AccentText) },
+    };
+
+    /// <summary>Long content cut to <paramref name="max"/> px with Show all / Show less under it.</summary>
+    private static FrameworkElement Clamp(FrameworkElement content, double max)
+    {
+        var box = new Grid { MaxHeight = max };
+        box.Children.Add(content);
+        box.SizeChanged += (_, e) => box.Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };
+        var more = CrewButton("\uE70D", "Show all", text: true);
+        more.HorizontalAlignment = HorizontalAlignment.Left;
+        more.Visibility = Visibility.Collapsed;
+        var open = false;
+        content.SizeChanged += (_, e) => { if (!open) more.Visibility = e.NewSize.Height > max + 1 ? Visibility.Visible : Visibility.Collapsed; };
+        more.Click += (_, _) =>
+        {
+            open = !open;
+            box.MaxHeight = open ? double.PositiveInfinity : max;
+            var row = (StackPanel)more.Content;
+            ((FontIcon)row.Children[0]).Glyph = open ? "\uE70E" : "\uE70D";
+            ((TextBlock)row.Children[1]).Text = open ? "SHOW LESS" : "SHOW ALL";
+            if (!open) box.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true });
+        };
+        return new StackPanel { Spacing = 6, Children = { box, more } };
+    }
+
+    private readonly Dictionary<string, string?> _linkStatus = new(StringComparer.OrdinalIgnoreCase); // null = not found
+    private readonly Dictionary<string, List<Border>> _linkPills = new(StringComparer.OrdinalIgnoreCase);
+    private bool _linkFetchQueued;
+
+    /// <summary>A linked issue's status pill: filled now if known, else when Jira answers.</summary>
+    private Border LinkPill(string key)
+    {
+        var pill = new Border { CornerRadius = new CornerRadius(10), Padding = new Thickness(8, 2, 8, 3), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+        if (!_linkPills.TryGetValue(key, out var list)) _linkPills[key] = list = [];
+        list.Add(pill);
+        if (_linkStatus.TryGetValue(key, out var status)) PaintPill(pill, status);
+        else if (!_linkFetchQueued)
+        {
+            _linkFetchQueued = true;
+            Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => _ = FillLinksAsync());
+        }
+        return pill;
+    }
+
+    private async Task FillLinksAsync()
+    {
+        _linkFetchQueued = false;
+        var want = _linkPills.Keys.Where(k => !_linkStatus.ContainsKey(k)).ToList();
+        if (want.Count == 0) return;
+        try
+        {
+            var found = await _host.IssuesAsync(want, CancellationToken.None);
+            foreach (var k in want) _linkStatus[k] = found.FirstOrDefault(f => f.Key.Equals(k, StringComparison.OrdinalIgnoreCase))?.Status;
+        }
+        catch (Exception ex) { Log.Write("linked issues: " + ex.Message); return; }
+        foreach (var (k, pills) in _linkPills)
+            if (_linkStatus.TryGetValue(k, out var s))
+                foreach (var p in pills) PaintPill(p, s);
+    }
+
+    // ---------------------------------------------------------------- Sub-tasks
+
+    /// <summary>The issue's sub-tasks (null while they load) and the cards showing them.</summary>
+    private IReadOnlyList<JiraIssue>? _subtasks;
+    private string? _subtasksError;
+    private string? _subtasksStamp;
+    private readonly List<(Border Slot, bool Assign)> _subtaskSlots = [];
+
+    private async Task LoadSubtasksAsync()
+    {
+        string? error = null;
+        IReadOnlyList<JiraIssue> found;
+        try { found = await _host.SubtasksAsync(_key, CancellationToken.None); }
+        catch (Exception ex) { found = _subtasks ?? []; error = "Couldn't read the sub-tasks: " + (ex is JiraException je ? je.Message : ex.Message); }
+        var stamp = error + "|" + string.Join(";", found.Select(s => $"{s.Key}={s.Summary}={s.Status}={s.Assignee?.AccountId}"));
+        if (stamp == _subtasksStamp) return; // the same: nothing to redraw
+        _subtasksStamp = stamp;
+        _subtasks = found;
+        _subtasksError = error;
+        foreach (var (slot, assign) in _subtaskSlots) FillSubtasks(slot, assign);
+    }
+
+    /// <param name="assign">The Assign tab's card: each row with its assignee's name and an Assign button.</param>
+    private Border? SubtasksCard(IssueDetail i, bool assign)
+    {
+        if ((i.Type ?? "").Contains("sub", StringComparison.OrdinalIgnoreCase)) return null; // a sub-task has none
+        var slot = new Border();
+        _subtaskSlots.Add((slot, assign));
+        FillSubtasks(slot, assign);
+        return slot;
+    }
+
+    private static bool IsDone(JiraIssue s) => s.StatusCategory == "done" || Theme.Status(s.Status) == P.Success;
+
+    private void FillSubtasks(Border slot, bool assign)
+    {
+        var body = new StackPanel { Spacing = 10 };
+        var list = _subtasks;
+        var done = list?.Count(IsDone) ?? 0;
+
+        // Add: a title box at the bottom of the card, Enter creates the sub-task in Jira.
+        var box = new TextBox { PlaceholderText = "Sub-task title, then Enter", Visibility = Visibility.Collapsed };
+        var add = CrewButton("\uE710", "Add", text: true);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(add, "Add sub-task");
+        add.Click += (_, _) =>
+        {
+            box.Visibility = Visibility.Visible;
+            box.Focus(FocusState.Programmatic);
+        };
+        box.KeyDown += async (_, e) =>
+        {
+            if (e.Key == Windows.System.VirtualKey.Escape) { box.Text = ""; box.Visibility = Visibility.Collapsed; e.Handled = true; return; }
+            if (e.Key != Windows.System.VirtualKey.Enter || box.Text.Trim().Length == 0) return;
+            e.Handled = true;
+            box.IsEnabled = false;
+            try
+            {
+                var created = await _host.CreateSubtaskAsync(_key, box.Text.Trim(), CancellationToken.None);
+                WindowHelpers.Toast(_title, $"{created.Key} added");
+                _subtasksStamp = null;
+                await LoadSubtasksAsync();
+            }
+            catch (Exception ex)
+            {
+                Failed("Couldn't add the sub-task: " + (ex is JiraException je ? je.Message : ex.Message));
+                box.IsEnabled = true;
+            }
+        };
+
+        body.Children.Add(Head("Sub-tasks", list is { Count: > 0 } ? $"{done} of {list.Count} done" : null, add));
+        if (list is null) body.Children.Add(SkeletonLines(2));
+        else
+        {
+            if (list.Count > 0)
+            {
+                var fill = new Grid();
+                fill.ColumnDefinitions.Add(new ColumnDefinition { Width = done == 0 ? new GridLength(0) : new GridLength(done, GridUnitType.Star) });
+                fill.ColumnDefinitions.Add(new ColumnDefinition { Width = done == list.Count ? new GridLength(0) : new GridLength(list.Count - done, GridUnitType.Star) });
+                fill.Children.Add(new Border { CornerRadius = new CornerRadius(3), Background = Theme.B(P.Success) });
+                body.Children.Add(new Border { Height = 6, CornerRadius = new CornerRadius(3), Background = Theme.B(P.Border), Child = fill });
+                var rows = new StackPanel { Spacing = 2 };
+                foreach (var s in list) rows.Children.Add(SubtaskRow(s, assign));
+                body.Children.Add(rows);
+            }
+            else body.Children.Add(Text("No sub-tasks yet.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+            if (_subtasksError is { } err) body.Children.Add(Text(err, "CaptionTextBlockStyle", "SystemFillColorCriticalBrush"));
+        }
+        body.Children.Add(box);
+        slot.Child = Card(body);
+    }
+
+    private FrameworkElement SubtaskRow(JiraIssue s, bool assign)
+    {
+        var done = IsDone(s);
+        var g = new Grid { ColumnSpacing = 10, Padding = new Thickness(8, 6, 8, 6) };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var icon = new FontIcon { Glyph = Glyphs.Type(s.Type ?? "subtask"), FontSize = 13, Foreground = Theme.B(P.Text3), VerticalAlignment = VerticalAlignment.Center };
+        var key = new TextBlock { Text = s.Key, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, Foreground = Theme.B(P.Text3), VerticalAlignment = VerticalAlignment.Center };
+        var title = new TextBlock
+        {
+            Text = s.Summary,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = Theme.B(done ? P.Text3 : P.Text1),
+            TextDecorations = done ? Windows.UI.Text.TextDecorations.Strikethrough : Windows.UI.Text.TextDecorations.None,
+        };
+        var pill = StatusPill(s.Status);
+        Grid.SetColumn(key, 1);
+        Grid.SetColumn(title, 2);
+        Grid.SetColumn(pill, 3);
+        g.Children.Add(icon);
+        g.Children.Add(key);
+        g.Children.Add(title);
+        g.Children.Add(pill);
+
+        // Who: the avatar (or a dashed + when nobody), which opens the people picker for this sub-task.
+        FrameworkElement who;
+        Button pick;
+        if (assign)
+        {
+            pick = CrewButton(s.Assignee is null ? "\uE8FA" : "\uE70F", s.Assignee is null ? "Assign" : "Change", text: true);
+            who = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                VerticalAlignment = VerticalAlignment.Center,
+                Children =
+                {
+                    Avatar(s.Assignee?.DisplayName, 22),
+                    new TextBlock { Text = s.Assignee is { } a ? Names.Short(a.DisplayName) : "Unassigned", Foreground = Theme.B(s.Assignee is null ? P.Text3 : P.Text2), VerticalAlignment = VerticalAlignment.Center, MaxWidth = 120, TextTrimming = TextTrimming.CharacterEllipsis },
+                    pick,
+                },
+            };
+        }
+        else
+        {
+            UIElement face = s.Assignee is { } a ? Avatar(a.DisplayName, 22) : new Border
+            {
+                Width = 22,
+                Height = 22,
+                CornerRadius = new CornerRadius(11),
+                BorderThickness = new Thickness(1),
+                BorderBrush = Theme.B(P.Text3),
+                Child = new FontIcon { Glyph = "\uE710", FontSize = 10, Foreground = Theme.B(P.Text3) },
+            };
+            who = pick = IconButton(face, s.Assignee is { } p ? $"{s.Key}: {p.DisplayName}. Change" : $"Assign {s.Key}");
+            pick.Width = pick.Height = 30;
+        }
+        pick.Click += (_, _) => AssignSubtask(s, pick);
+        Grid.SetColumn(who, 4);
+        g.Children.Add(who);
+        var row = new Border { CornerRadius = new CornerRadius(6), Child = g };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(row, $"{s.Key} {s.Summary}, {s.Status}");
+        return Pressable(row, () => App.OpenIssue(s.Key), pick);
+    }
+
+    private PeoplePicker? _subPicker;
+    private JiraIssue? _subPicking;
+
+    /// <summary>Assigns a sub-task with the shared people picker, opened at its row.</summary>
+    private void AssignSubtask(JiraIssue s, FrameworkElement anchor)
+    {
+        var team = _host.Settings.Team;
+        if (_subPicker is null)
+        {
+            _subPicker = new PeoplePicker(pickGroups: false);
+            _subPicker.Changed += async id =>
+            {
+                if (_subPicking is not { } sub) return;
+                try
+                {
+                    if (id.Length == 0)
+                    {
+                        await _host.UnassignAsync(sub.Key, CancellationToken.None);
+                        WindowHelpers.Toast(_title, $"{sub.Key} unassigned");
+                    }
+                    else if (_host.Settings.Team.FirstOrDefault(m => m.AccountId == id) is { } member)
+                    {
+                        await _host.AssignAsync(sub.Key, member, CancellationToken.None);
+                        WindowHelpers.Toast(_title, $"{sub.Key} assigned to {member.DisplayName}");
+                    }
+                    await LoadSubtasksAsync();
+                }
+                catch (Exception ex) { Failed($"Couldn't assign {sub.Key}: " + ex.Message); }
+            };
+        }
+        _subPicking = s;
+        _subPicker.Set([("", "Unassigned")], team, s.Assignee?.AccountId ?? "");
+        _subPicker.OpenAt(anchor);
+    }
+
+    // ---------------------------------------------------------------- Details
+
+    private GridPicker? _statusPicker;
+    private PeoplePicker? _assignPicker;
+    private bool _statusBusy, _assigning;
+    /// <summary>The Status tile's dot and value, changed in place when a move is announced (before the reload).</summary>
+    private (Border Dot, TextBlock Value)? _statusTile;
+
+    /// <summary>A tile: small caps label, the value, an optional note; tinted for the parent.</summary>
+    private static Border Tile(string label, UIElement value, string? note = null, string? tint = null)
+    {
+        var s = new StackPanel { Spacing = 4 };
+        s.Children.Add(DescriptionView.Caps(label, tint is null ? P.Text3 : Theme.TextOn(tint)));
+        s.Children.Add(value);
+        if (note is not null) s.Children.Add(new TextBlock { Text = note, FontSize = 12, Foreground = Theme.B(P.Text3), TextTrimming = TextTrimming.CharacterEllipsis });
+        return new Border
+        {
+            // Clear at rest (a border only), so Pressable's hover and press fill show.
+            Background = tint is null ? Theme.B(P.Card, 0) : Theme.Soft(tint),
+            BorderBrush = Theme.B(tint ?? P.Border, tint is null ? (byte)255 : (byte)0x55),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12, 9, 12, 10),
+            Child = s,
+        };
+    }
+
+    /// <param name="hex">The value's colour (muted for "Unassigned", "No parent").</param>
+    private static StackPanel Value(UIElement lead, TextBlock text, string? hex = null)
+    {
+        text.FontWeight = FontWeights.SemiBold;
+        text.Foreground = Theme.B(hex ?? P.Text1);
+        text.TextTrimming = TextTrimming.CharacterEllipsis;
+        text.VerticalAlignment = VerticalAlignment.Center;
+        if (lead is FrameworkElement fe) fe.VerticalAlignment = VerticalAlignment.Center;
+        return new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { lead, text } };
+    }
+
+    private static Border StatusDot(string status) => new()
+    {
+        Width = 9,
+        Height = 9,
+        CornerRadius = new CornerRadius(4.5),
+        Background = Theme.B(Theme.Status(status)),
+    };
+
+    /// <summary>Priority as three bars: low fills one, medium two, high three.</summary>
+    private static StackPanel Meter(string? priority)
+    {
+        var level = priority?.ToLowerInvariant() switch
+        {
+            null or "" => 0,
+            "highest" or "high" or "critical" or "blocker" => 3,
+            "low" or "lowest" or "trivial" => 1,
+            _ => 2,
+        };
+        var m = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        for (var k = 0; k < 3; k++)
+            m.Children.Add(new Border
+            {
+                Width = 4,
+                Height = 6 + k * 3,
+                CornerRadius = new CornerRadius(1),
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Background = Theme.B(k < level ? Theme.Priority(priority) : P.Border),
+            });
+        return m;
+    }
+
+    /// <summary>
+    /// Details: Status, Priority, Assignee and Reporter tiles, then the parent across the card. Status, Priority,
+    /// Assignee and Parent open their pickers (the same ones as everywhere) and change the issue right on pick.
+    /// </summary>
+    private FrameworkElement DetailsCard(IssueContext ctx)
+    {
+        var i = ctx.Issue;
+        var grid = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (var r = 0; r < 3; r++) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        void Place(FrameworkElement e, int row, int col, int span = 1)
+        {
+            Grid.SetRow(e, row);
+            Grid.SetColumn(e, col);
+            Grid.SetColumnSpan(e, span);
+            grid.Children.Add(e);
+        }
+
+        // Status: where it is, since when and from where.
+        var (since, from) = StatusSince.Of(i.Status, ctx.History, i.StatusCategoryChanged, i.Created);
+        var dot = StatusDot(i.Status);
+        var statusText = new TextBlock { Text = i.Status };
+        var statusTile = Tile("Status", Value(dot, statusText),
+            $"since {since.ToLocalTime().ToString("MMM d", System.Globalization.CultureInfo.CurrentCulture)}{(from is null ? "" : " · from " + from)}");
+        _statusTile = (dot, statusText);
+        var status = StatusPicker(i, ctx.Transitions);
+        Place(Pressable(statusTile, () => { if (!_statusBusy) status.OpenAt(statusTile); }), 0, 0);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(statusTile, $"Status: {i.Status}. Change");
+
+        // Priority: the meter and the name; Jira's priorities in the tile picker.
+        var priorityTile = Tile("Priority", Value(Meter(i.Priority), new TextBlock { Text = i.Priority is { Length: > 0 } ? i.Priority : "None" }));
+        Place(Pressable(priorityTile, async () =>
+        {
+            try
+            {
+                var all = await _host.PrioritiesAsync(CancellationToken.None);
+                _priorityPicker.Set(all.Select(n => (n, n, PriorityGlyph(n))).ToList(), all.FirstOrDefault(n => n.Equals(i.Priority, StringComparison.OrdinalIgnoreCase)) ?? "");
+                _priorityPicker.OpenAt(priorityTile);
+            }
+            catch (Exception ex) { Failed("Couldn't read the priorities: " + ex.Message); }
+        }), 0, 1);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(priorityTile, $"Priority: {i.Priority ?? "none"}. Change");
+
+        // Assignee: one person (the shared people picker).
+        var assignTile = Tile("Assignee", Value(Avatar(i.Assignee?.DisplayName, 20), new TextBlock { Text = i.Assignee?.DisplayName ?? "Unassigned" }, i.Assignee is null ? P.Text3 : null));
+        var assign = AssignPicker(i);
+        Place(Pressable(assignTile, () => { if (!_assigning) assign.OpenAt(assignTile); }), 1, 0);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(assignTile, $"Assignee: {i.Assignee?.DisplayName ?? "unassigned"}. Change");
+
+        // Reporter: shown, not changed here.
+        Place(Tile("Reporter", Value(Avatar(i.Reporter?.DisplayName, 20), new TextBlock { Text = i.Reporter?.DisplayName ?? "Unknown" })), 1, 1);
+
+        // Parent: across the card, green when there is one, with Change and remove.
+        Place(ParentTile(i), 2, 0, 2);
+
+        return Card(new StackPanel { Spacing = 10, Children = { Head("Details"), grid } });
+    }
+
+    private FrameworkElement ParentTile(IssueDetail i)
+    {
+        var parent = i.Parent;
+        async void Open(FrameworkElement anchor)
+        {
+            await _parentPicker.LoadAsync();
+            _parentPicker.Picker.OpenAt(anchor);
+        }
+        var value = parent is null
+            ? Value(new FontIcon { Glyph = "\uE81E", FontSize = 14, Foreground = Theme.B(P.Text3) }, new TextBlock { Text = "No parent" }, P.Text3)
+            : Value(new FontIcon { Glyph = Glyphs.Type(parent.Type ?? "epic"), FontSize = 14, Foreground = Theme.B(Theme.TextOn(P.Success)) },
+                new TextBlock { Inlines = { new Run { Text = parent.Key + "  ", FontFamily = new FontFamily("Cascadia Mono, Consolas") }, new Run { Text = parent.Summary } } });
+        var change = CrewButton(parent is null ? "\uE710" : "\uE70F", parent is null ? "Set" : "Change", text: true);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { change } };
+        Button? remove = null;
+        if (parent is not null)
+        {
+            remove = IconButton(new FontIcon { Glyph = "\uE711", FontSize = 12 }, "Remove the parent");
+            remove.Width = remove.Height = 30;
+            remove.Click += async (_, _) =>
+            {
+                try
+                {
+                    await _host.SetParentAsync(_key, null, CancellationToken.None);
+                    _currentParent = "";
+                    Done($"{_key} has no parent now.");
+                }
+                catch (Exception ex) { Failed("Couldn't remove the parent: " + ex.Message); }
+            };
+            buttons.Children.Add(remove);
+        }
+        var inner = new Grid { ColumnSpacing = 8 };
+        inner.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        inner.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var left = new StackPanel { Spacing = 4, Children = { DescriptionView.Caps("Parent", parent is null ? P.Text3 : Theme.TextOn(P.Success)), value } };
+        Grid.SetColumn(buttons, 1);
+        inner.Children.Add(left);
+        inner.Children.Add(buttons);
+        var tile = Tile("", inner, tint: parent is null ? null : P.Success);
+        ((StackPanel)tile.Child).Children.RemoveAt(0); // the label is in the inner grid, beside the buttons
+        change.Click += (_, _) => Open(tile);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tile, parent is null ? "Parent: none. Set" : $"Parent: {parent.Key} {parent.Summary}. Change");
+        return remove is null ? Pressable(tile, () => Open(tile), change) : Pressable(tile, () => Open(tile), change, remove);
+    }
+
+    /// <summary>Status: the current one, then the moves Jira allows (tiles name where each move leads).</summary>
+    private GridPicker StatusPicker(IssueDetail i, IReadOnlyList<Transition> moves)
+    {
+        var status = _statusPicker = new GridPicker();
+        bool Shared(Transition t) => moves.Count(x => x.ToStatus.Equals(t.ToStatus, StringComparison.OrdinalIgnoreCase)) > 1;
+        var choices = moves.Where(t => !t.ToStatus.Equals(i.Status, StringComparison.OrdinalIgnoreCase))
+            .Select(t => (t.Name, Shared(t) ? t.Name : t.ToStatus, Glyphs.Status(t.ToStatus, t.ToCategory))).ToList();
+        choices.Insert(0, ("", i.Status, Glyphs.Status(i.Status, i.StatusCategory)));
+        status.Set(choices, "");
+        var moved = ""; // the tile Jira took last ("" = the current status): a refused move goes back to it
+        status.Changed += async name =>
+        {
+            if (name.Length == 0 || _statusBusy) return; // the current status
+            _statusBusy = true; // one change at a time
+            try
+            {
+                var t = await _host.TransitionAsync(_key, name, CancellationToken.None, moves);
+                moved = name;
+                Done($"{_key} moved to {t.ToStatus}.");
+            }
+            catch (Exception ex)
+            {
+                status.Set(choices, moved);
+                Failed("Couldn't change the status: " + ex.Message);
+            }
+            finally { _statusBusy = false; }
+        };
+        return status;
+    }
+
+    /// <summary>Unassigned, the team, and the current assignee when they aren't on the team (still shown).</summary>
+    private List<(string Tag, string Label)> AssigneeChoices(IssueDetail i)
+    {
+        var choices = new List<(string Tag, string Label)> { ("", "Unassigned") };
+        if (i.Assignee is { } a && _host.Settings.Team.All(m => m.AccountId != a.AccountId)) choices.Add((a.AccountId, a.DisplayName));
+        return choices;
+    }
+
+    private PeoplePicker AssignPicker(IssueDetail i)
+    {
+        var picker = _assignPicker = new PeoplePicker(pickGroups: false);
+        var choices = AssigneeChoices(i);
+        picker.Set(choices, _host.Settings.Team, i.Assignee?.AccountId ?? "");
+        picker.Changed += id => _ = AssignToAsync(id, () => picker.Set(choices, _host.Settings.Team, i.Assignee?.AccountId ?? ""));
+        return picker;
+    }
+
+    /// <summary>Assigns the issue ("" = unassign); <paramref name="revert"/> puts the picker back when Jira refuses.</summary>
+    private async Task AssignToAsync(string id, Action? revert = null)
+    {
+        if (_assigning) { revert?.Invoke(); return; } // one change at a time
+        _assigning = true;
+        try
+        {
+            if (id.Length == 0)
+            {
+                await _host.UnassignAsync(_key, CancellationToken.None);
+                Done($"{_key} unassigned.");
+            }
+            else if ((_host.Settings.Team.FirstOrDefault(m => m.AccountId == id) ?? (_host.Settings.Me() is { } me && me.AccountId == id ? me : null)) is { } member)
+            {
+                await _host.AssignAsync(_key, member, CancellationToken.None);
+                Done($"{_key} assigned to {member.DisplayName}.");
+            }
+        }
+        catch (Exception ex)
+        {
+            revert?.Invoke();
+            Failed("Couldn't change the assignee: " + ex.Message);
+        }
+        finally { _assigning = false; }
+    }
+
+    /// <summary>A move announced from elsewhere: the Status tile shows it at once, before the issue is read again.</summary>
+    private void ShowStatus(string status)
+    {
+        if (_statusTile is not { } t) return;
+        t.Value.Text = status;
+        t.Dot.Background = Theme.B(Theme.Status(status));
+    }
+
+    // ---------------------------------------------------------------- Assign tab
+
+    private FrameworkElement AssignTab(IssueDetail i)
+    {
+        var team = _host.Settings.Team;
+        var choices = AssigneeChoices(i);
+        var picker = new PeoplePicker(pickGroups: false, inline: true);
+        picker.Set(choices, team, i.Assignee?.AccountId ?? "");
+        picker.Changed += id => _ = AssignToAsync(id, () => picker.Set(choices, team, i.Assignee?.AccountId ?? ""));
+        var me = _host.Settings.Me();
+        var mine = CrewButton("\uE77B", "Assign to me", text: true);
+        mine.Visibility = me is null || i.Assignee?.AccountId == me.AccountId ? Visibility.Collapsed : Visibility.Visible;
+        mine.Click += (_, _) => { if (me is not null) _ = AssignToAsync(me.AccountId); };
+        var column = new StackPanel { Spacing = 16 };
+        column.Children.Add(Card(new StackPanel { Spacing = 10, Children = { Head("Assignee", null, mine), picker.Root } }));
+        if (SubtasksCard(i, assign: true) is { } subs) column.Children.Add(subs);
+        return column;
+    }
+
+    // ---------------------------------------------------------------- Git
+
+    /// <summary>The Git card, a skeleton while git runs, or null when no repo is set up.</summary>
+    private FrameworkElement? GitSection(IssueContext ctx, bool partial, bool mini) =>
+        ctx.Git is { } g ? GitCard(g, ctx.Issue, mini)
+        : partial && _host.Settings.GitRepos().Count > 0 ? Loading()
+        : null;
+
+    /// <summary>
+    /// The Git card: "{n} branches · {m} merged" with Diff (the files the branches change; opens the Diff tab) and
+    /// Merge (while a branch is unmerged or the issue is in review), then a row per branch and, in the full card,
+    /// the latest commits naming the issue. Mini (the side panel's Overview) shows the branches only.
+    /// </summary>
+    private FrameworkElement GitCard(Crew.Core.Git.GitFacts g, IssueDetail i, bool mini)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var buttons = new List<UIElement>();
+        if (g.Branches.Count > 0) buttons.Add(DiffButton(g.Branches));
+        // Merge while a branch isn't merged yet (whatever the status), or in review (the pull request may be from a
+        // branch Crew can't see locally). The picker finds the issue's open pull request itself.
+        if (g.Branches.Any(b => !b.Merged) || i.Status.Contains("review", StringComparison.OrdinalIgnoreCase))
+        {
+            var merge = CrewButton("\uE73E", "Merge");
+            merge.Click += (_, _) => OpenMergePicker(merge);
+            buttons.Add(merge);
+        }
+        var merged = g.Branches.Count(b => b.Merged);
+        var note = g.Branches.Count == 0 ? null : $"{g.Branches.Count} {(g.Branches.Count == 1 ? "branch" : "branches")} · {merged} merged";
+        var body = new StackPanel { Spacing = 10 };
+        body.Children.Add(Head("Git", note, buttons.ToArray()));
+        if (!g.Any)
+            body.Children.Add(Text($"No branch or commit mentions {g.IssueKey}.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+
+        var rows = new StackPanel();
+        foreach (var b in g.Branches.OrderByDescending(b => b.LastCommit))
+        {
+            if (rows.Children.Count > 0) rows.Children.Add(Divider());
+            rows.Children.Add(BranchRow(b, now));
+        }
+        if (rows.Children.Count > 0) body.Children.Add(rows);
+
+        if (mini)
+        {
+            if (g.Branches.Count == 0 && g.Commits.Count > 0)
+                body.Children.Add(Text($"{g.Commits.Count} {(g.Commits.Count == 1 ? "commit mentions" : "commits mention")} {g.IssueKey}. Open the Git tab to see them.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
+        }
+        else if (g.Commits.Count > 0)
+        {
+            body.Children.Add(DescriptionView.Caps("Commits", P.Text3));
+            var commits = new StackPanel();
+            foreach (var c in g.Commits.OrderByDescending(c => c.At).Take(8))
+            {
+                if (commits.Children.Count > 0) commits.Children.Add(Divider());
+                commits.Children.Add(CommitRow(c, now));
+            }
+            body.Children.Add(commits);
+        }
+        foreach (var e in g.Errors) body.Children.Add(Text(e, "CaptionTextBlockStyle", "SystemFillColorCautionBrush"));
+        return Card(body);
+    }
+
+    private static FrameworkElement BranchRow(Crew.Core.Git.GitBranch b, DateTimeOffset now)
+    {
+        var g = new Grid { ColumnSpacing = 10, Padding = new Thickness(0, 8, 0, 8) };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var dot = new Border
+        {
+            Width = 9,
+            Height = 9,
+            CornerRadius = new CornerRadius(4.5),
+            Background = Theme.B(b.Merged ? P.Success : P.Info),
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 5, 0, 0),
+        };
+        var name = new TextBlock { Text = b.Name, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12.5, Foreground = Theme.B(P.Text1), TextTrimming = TextTrimming.CharacterEllipsis };
+        var line = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+        line.Inlines.Add(new Run { Text = b.Repo, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(Theme.ProjectText(Theme.Project(b.Repo))) });
+        var tags = b.TagList.Count == 0 ? "" : " · tagged " + string.Join(", ", b.TagList.Count > 3 ? b.TagList.Take(3).Append($"+{b.TagList.Count - 3}") : b.TagList);
+        line.Inlines.Add(new Run { Text = $" · {b.State}{tags}", Foreground = Theme.B(b.Merged ? Theme.TextOn(P.Success) : P.Text2) });
+        var text = new StackPanel { Spacing = 2, Children = { name, line } };
+        var ago = new TextBlock { Text = BoardView.Ago(b.LastCommit, now), FontSize = 12, Foreground = Theme.B(P.Text3), VerticalAlignment = VerticalAlignment.Top };
+        Grid.SetColumn(text, 1);
+        Grid.SetColumn(ago, 2);
+        g.Children.Add(dot);
+        g.Children.Add(text);
+        g.Children.Add(ago);
+        return g;
+    }
+
+    private static FrameworkElement CommitRow(Crew.Core.Git.GitCommit c, DateTimeOffset now)
+    {
+        var g = new Grid { ColumnSpacing = 10, Padding = new Thickness(0, 7, 0, 7) };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var hash = new TextBlock { Text = c.Hash[..Math.Min(7, c.Hash.Length)], FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, Foreground = Theme.B(P.Text3), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 0, 0) };
+        var subject = new TextBlock { Text = c.Subject, Foreground = Theme.B(P.Text1), TextTrimming = TextTrimming.CharacterEllipsis };
+        var line = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+        // Which repo the commit is in, in its project colour (the list mixes repos).
+        line.Inlines.Add(new Run { Text = c.Repo, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(Theme.ProjectText(Theme.Project(c.Repo))) });
+        line.Inlines.Add(new Run { Text = $" · {Names.Short(c.Author)} · {BoardView.Ago(c.At, now)}{(c.Merged ? " · in " + string.Join(", ", c.Targets) : "")}", Foreground = Theme.B(P.Text2) });
+        var text = new StackPanel { Spacing = 2, Children = { subject, line } };
+        Grid.SetColumn(text, 1);
+        g.Children.Add(hash);
+        g.Children.Add(text);
+        return g;
+    }
+
+    // ---------------------------------------------------------------- Comments
+
+    /// <summary>
+    /// The discussion in a card: the latest 15, oldest first (like a chat, the newest right above the box), then the
+    /// comment box, which is moved here when this card's tab shows.
+    /// </summary>
+    private FrameworkElement CommentsCard(IssueDetail i, AttachmentPlacement placed, int tab)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var unnamed = placed.UnnamedImages;
+        var unnamedFiles = placed.UnnamedFiles;
+        var write = IconButton("\uE70F", "Write a comment");
+        write.Click += (_, _) => FocusComposer();
+        var note = i.CommentTotal == 0 ? null : i.CommentTotal > i.Comments.Count ? $"latest {i.Comments.Count} of {i.CommentTotal}" : $"{i.CommentTotal}";
+        var body = new StackPanel { Spacing = 14 };
+        body.Children.Add(Head("Comments", note, WidgetRow(ButtonPlaces.Comments).Root, write));
+        if (i.Comments.Count == 0)
+            body.Children.Add(Text("Quiet in here. The first comment also posts to Jira.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+        foreach (var c in i.Comments.OrderByDescending(c => c.Created).Take(15).Reverse())
+        {
+            var text = FormattedText(c.Text, i.Attachments ?? [], unnamed.TryGetValue(c, out var u) ? u : [], unnamedFiles.TryGetValue(c, out var uf) ? uf : []);
+            var who = new TextBlock { FontSize = 12.5 };
+            who.Inlines.Add(new Run { Text = c.Author?.DisplayName ?? "Someone", FontWeight = FontWeights.SemiBold, Foreground = Theme.B(P.Text1) });
+            who.Inlines.Add(new Run { Text = "  " + BoardView.Ago(c.Created, now), Foreground = Theme.B(P.Text3) });
+            var g = new Grid { ColumnSpacing = 10 };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var avatar = Avatar(c.Author?.DisplayName, 28);
+            avatar.VerticalAlignment = VerticalAlignment.Top;
+            var right = new StackPanel { Spacing = 3, Children = { who, text } };
+            Grid.SetColumn(right, 1);
+            g.Children.Add(avatar);
+            g.Children.Add(right);
+            body.Children.Add(g);
+        }
+        body.Children.Add(Divider());
+        var slot = new StackPanel();
+        body.Children.Add(slot);
+        _composerSlots[tab] = slot;
+        return Card(body);
+    }
+
+    // ---------------------------------------------------------------- History
+
+    private static List<(ChangeHistory h, ChangeItem x)> HistoryItems(IssueContext ctx) => ctx.History
+        .SelectMany(h => h.Items.Where(x => x.Field.ToLowerInvariant() is "status" or "assignee" or "priority" or "resolution").Select(x => (h, x)))
+        .OrderByDescending(p => p.h.Created).Take(25).ToList();
+
+    /// <summary>History as a table, scrolling sideways when the column is too narrow for it.</summary>
+    private static FrameworkElement HistoryCard(IssueContext ctx)
+    {
+        var items = HistoryItems(ctx);
+        var body = new StackPanel { Spacing = 8 };
+        body.Children.Add(Head("History", items.Count > 0 ? $"{items.Count}" : null));
+        if (items.Count == 0) body.Children.Add(Text("No status or assignee changes.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+        else
+        {
+            var table = (FrameworkElement)HistoryTable(items, DateTimeOffset.UtcNow);
+            table.MinWidth = 520;
+            body.Children.Add(new ScrollViewer
+            {
+                Content = table,
+                HorizontalScrollMode = ScrollMode.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollMode = ScrollMode.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            });
+        }
+        return Card(body);
+    }
+}

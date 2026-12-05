@@ -12,6 +12,13 @@ namespace Crew.App.Views;
 /// <summary>Jira text (Crew's Markup) as WinUI blocks, shared by the issue page, side panel and report overviews.</summary>
 public static class RichText
 {
+    /// <summary>How many unnamed pictures and files the pieces drawn so far have taken (see Render's cursor).</summary>
+    public sealed class Cursor
+    {
+        public int Image;
+        public int File;
+    }
+
     private static (string Names, System.Text.RegularExpressions.Regex? Rx) _mentions = ("", null);
 
     /// <summary>
@@ -41,15 +48,18 @@ public static class RichText
     /// </summary>
     /// <param name="onError">Told when an attachment can't be opened (e.g. shown in a hint line).</param>
     /// <param name="unnamedFiles">Attached files (not pictures) for "[file]" tokens with no name, in order.</param>
+    /// <param name="cursor">
+    /// Where the unnamed pictures and files are up to, when one text is drawn in pieces (a description between its
+    /// Crew blocks): each piece takes the next ones, not the first ones again.
+    /// </param>
     public static StackPanel Render(string text, IReadOnlyList<Crew.Core.Jira.JiraAttachment> attachments, IReadOnlyList<Crew.Core.Jira.JiraAttachment> unnamed, Action<string>? onError = null,
-        IReadOnlyList<Crew.Core.Jira.JiraAttachment>? unnamedFiles = null, string? issueKey = null)
+        IReadOnlyList<Crew.Core.Jira.JiraAttachment>? unnamedFiles = null, string? issueKey = null, Cursor? cursor = null)
     {
         var panel = new StackPanel { Spacing = 8 };
         // Jira's editor leaves paragraphs holding only invisible characters (zero-width space, joiners, BOM). They
         // aren't whitespace, so each became a full empty line: a tall blank space under pictures.
         text = System.Text.RegularExpressions.Regex.Replace(text, "[​-‍⁠﻿­]", "");
-        var nextUnnamed = 0;
-        var nextUnnamedFile = 0;
+        var cur = cursor ?? new Cursor();
         var mono = new FontFamily("Cascadia Mono, Consolas");
 
         TextBlock Block()
@@ -68,8 +78,8 @@ public static class RichText
             var name = m.Groups["name"].Value.Trim();
             var file = name.Length > 0
                 ? attachments.LastOrDefault(a => a.FileName.Equals(name, StringComparison.OrdinalIgnoreCase))
-                : image ? (nextUnnamed < unnamed.Count ? unnamed[nextUnnamed++] : null)
-                : (unnamedFiles is not null && nextUnnamedFile < unnamedFiles.Count ? unnamedFiles[nextUnnamedFile++] : null);
+                : image ? (cur.Image < unnamed.Count ? unnamed[cur.Image++] : null)
+                : (unnamedFiles is not null && cur.File < unnamedFiles.Count ? unnamedFiles[cur.File++] : null);
             if (name.Length == 0 && file is not null) name = file.FileName;
             return (file, name);
         }

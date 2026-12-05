@@ -38,6 +38,8 @@ public static class DescriptionWriter
         b.AppendLine("- `inline code` for identifiers, field/column names, file paths and values; fenced code blocks with a language for multi-line code.");
         b.AppendLine("- \"- \" bullets or \"1. \" numbered lines for lists; **bold** only for a key word; a blank line between paragraphs. No headings, tables or link markup.");
         b.AppendLine("- Keep every [image: ...] token exactly as written, in the same place. Keep URLs and @mentions as they are.");
+        b.AppendLine("- Keep every :::crew block the draft has (fix its wording only), and use one where it fits, as below.");
+        b.AppendLine(DescriptionBlocks.PromptGuide);
         b.AppendLine("Write about the work, not about the draft. Same language as the draft (or English).");
         b.AppendLine("Answer as JSON: {\"description\": \"...\"}");
         b.AppendLine();

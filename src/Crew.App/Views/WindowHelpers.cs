@@ -742,82 +742,29 @@ internal static partial class WindowHelpers
     /// </summary>
     public static Border SectionTabs(ScrollViewer scroll, FrameworkElement content, IReadOnlyList<(string Glyph, string Label, Func<FrameworkElement?> Section)> sections, Thickness margin)
     {
-        var row = new Grid { ColumnSpacing = 2 };
-        var segments = new List<(Border Box, FontIcon Icon, TextBlock Label)>();
-        var selected = 0;
+        var tabs = new Segments(sections.Select(s => (s.Glyph, s.Label)).ToList(), margin);
         var scrolling = false; // a click is scrolling: don't move the highlight on the way
-
-        void Paint()
-        {
-            for (var i = 0; i < segments.Count; i++)
-            {
-                var (box, icon, label) = segments[i];
-                var on = i == selected;
-                box.Background = on ? Brush("CardBackgroundFillColorDefaultBrush") : new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
-                box.BorderBrush = on ? Brush("CardStrokeColorDefaultBrush") : new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
-                var fg = Brush(on ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush");
-                icon.Foreground = fg;
-                label.Foreground = fg;
-            }
-        }
 
         FrameworkElement? Shown(int i) => sections[i].Section() is { IsLoaded: true } e ? e : null;
         double Top(FrameworkElement e) => e.TransformToVisual(content).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
 
-        for (var i = 0; i < sections.Count; i++)
+        tabs.Picked += index =>
         {
-            var index = i;
-            var icon = new FontIcon { Glyph = sections[i].Glyph, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
-            var label = new TextBlock { Text = sections[i].Label, FontSize = 13, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-            var box = new Border
-            {
-                CornerRadius = new CornerRadius(6),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(8, 5, 8, 6),
-                Child = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, HorizontalAlignment = HorizontalAlignment.Center, Children = { icon, label } },
-            };
-            box.PointerEntered += (_, _) => { if (index != selected) { icon.Foreground = Brush("TextFillColorPrimaryBrush"); label.Foreground = icon.Foreground; } };
-            box.PointerExited += (_, _) => Paint();
-            box.Tapped += (_, _) =>
-            {
-                selected = index;
-                Paint();
-                if (Shown(index) is not { } section) return;
-                var target = Math.Clamp(Top(section) - 8, 0, scroll.ScrollableHeight);
-                if (Math.Abs(target - scroll.VerticalOffset) < 1) return; // already there: no ViewChanged would follow
-                scrolling = true;
-                scroll.ChangeView(null, target, null);
-            };
-            // No label = an icon-only segment (the "back to top" arrow): as narrow as its icon.
-            if (sections[i].Label.Length == 0) { label.Visibility = Visibility.Collapsed; box.Padding = new Thickness(12, 5, 12, 6); }
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = sections[i].Label.Length == 0 ? GridLength.Auto : new GridLength(1, GridUnitType.Star) });
-            Grid.SetColumn(box, i);
-            row.Children.Add(box);
-            segments.Add((box, icon, label));
-        }
-        Paint();
-
+            if (Shown(index) is not { } section) return;
+            var target = Math.Clamp(Top(section) - 8, 0, scroll.ScrollableHeight);
+            if (Math.Abs(target - scroll.VerticalOffset) < 1) return; // already there: no ViewChanged would follow
+            scrolling = true;
+            scroll.ChangeView(null, target, null);
+        };
         scroll.ViewChanged += (_, e) =>
         {
             if (e.IsIntermediate) return;
             if (scrolling) { scrolling = false; return; }
             var y = scroll.VerticalOffset;
-            selected = scroll.ScrollableHeight > 0 && y >= scroll.ScrollableHeight - 2 ? sections.Count - 1
-                : Enumerable.Range(0, sections.Count).LastOrDefault(i => Shown(i) is { } s && Top(s) - 24 <= y);
-            Paint();
+            tabs.Select(scroll.ScrollableHeight > 0 && y >= scroll.ScrollableHeight - 2 ? sections.Count - 1
+                : Enumerable.Range(0, sections.Count).LastOrDefault(i => Shown(i) is { } s && Top(s) - 24 <= y));
         };
-
-        // The margin lines it up with the cards in the column below.
-        return new Border
-        {
-            Margin = margin,
-            Padding = new Thickness(3),
-            CornerRadius = new CornerRadius(8),
-            BorderThickness = new Thickness(1),
-            BorderBrush = Brush("CardStrokeColorDefaultBrush"),
-            Background = Brush("CardBackgroundFillColorSecondaryBrush"),
-            Child = row,
-        };
+        return tabs.Root;
     }
 
     /// <summary>

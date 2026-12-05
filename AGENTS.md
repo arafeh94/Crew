@@ -114,11 +114,12 @@ Before building or changing a control, find every other place that does the same
 making them one shared component is part of the change. Never add a second version of something Crew already has,
 and never change one copy without the others: a duplicate is a bug. Changing the shared one changes all of them:
 
-- people: `PeoplePicker`
+- people: `PeoplePicker` (a dropdown, or `inline` in a page like the issue's Assign tab)
 - statuses, issue types and phases: `GridPicker` with icons from `Glyphs`
 - long lists (AI models, anything with many choices): `SearchPicker`, a dropdown with a search box. Never an
   AutoSuggestBox.
-- clickable cards: `Pressable`; panels: `Card`; jump-to-section tabs: `SectionTabs`
+- clickable cards: `Pressable`; panels: `Card`; a row of tabs: `Segments` (the issue page's tabs; `SectionTabs`
+  uses it to jump to sections of a scrolling column)
 - merging a pull request: `MergeDialog` (with its `RepoChip`, `BranchPill` and `ReviewPill`)
 - pasted text in a box that posts to Jira: `PasteText` (a paste over 200 characters can become a file)
 
@@ -159,6 +160,21 @@ editor or a script that reads and writes UTF-8. **Never rewrite them with Window
   anything that changes someone's repo without their click.
 - Agents don't drive the mouse or keyboard on someone's PC to test the UI: clicks land in whatever window is in front.
   Ask the person to look, or use `/api/open` and the log.
+
+## Task descriptions: Crew blocks
+
+Task descriptions: write normal text. For structure, use Crew blocks:
+
+```
+:::crew <type> key="value"
+...lines...
+:::
+```
+
+Types: parts, steps, checklist, callout(tone=info|warn|decision|risk), scope, files(repo:path — note),
+api(METHOD /path — note), repro(env=...), compare(left=,right=), links(KEY — relation). Close every block with `:::`
+on its own line. Never nest. Use a block only when it fits. The parser is `Crew.Core.Issues.DescriptionBlocks`; the AI
+prompts take their syntax from `DescriptionBlocks.PromptGuide`, which a test parses, so change both together.
 
 ## Local API: open on purpose
 

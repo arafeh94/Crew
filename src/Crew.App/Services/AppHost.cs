@@ -489,9 +489,6 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         _ = RefreshAsync(CancellationToken.None);
     }
 
-    /// <summary>The issue's custom people fields (QA, Reviewer ...) and who is in each.</summary>
-    public Task<IReadOnlyList<PeopleField>> PeopleFieldsAsync(string issueKey, CancellationToken ct) => Jira.PeopleFieldsAsync(issueKey, ct);
-
     private IReadOnlyList<string>? _priorities;
 
     /// <summary>The site's priorities (read once, again after Home's refresh).</summary>
@@ -530,6 +527,37 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         var keys = string.Join(", ", Settings.ProjectKeys.Select(k => '"' + k + '"'));
         var q = text.Replace("\\", " ").Replace("\"", " ").Trim();
         return Jira.SearchAsync($"project in ({keys}) AND text ~ \"{q}\" ORDER BY updated DESC", ct, max);
+    }
+
+    /// <summary>The issue's sub-tasks (an epic's children too): Jira's "parent = KEY", oldest first.</summary>
+    public Task<IReadOnlyList<JiraIssue>> SubtasksAsync(string issueKey, CancellationToken ct) =>
+        Jira.SearchAsync($"parent = \"{issueKey.ToUpperInvariant()}\" ORDER BY created ASC", ct, 100);
+
+    /// <summary>
+    /// Issues by key (the ones a description's links block names, for their live status). Each is read on its own:
+    /// one key that no longer exists fails a "key in (...)" search for all of them. Missing ones are left out.
+    /// </summary>
+    public async Task<IReadOnlyList<JiraIssue>> IssuesAsync(IReadOnlyCollection<string> keys, CancellationToken ct)
+    {
+        var found = await Task.WhenAll(keys.Distinct(StringComparer.OrdinalIgnoreCase).Take(20).Select(async k =>
+        {
+            try { return (await Jira.SearchAsync($"key = \"{k.ToUpperInvariant()}\"", ct, 1)).FirstOrDefault(); }
+            catch (JiraException) { return null; }
+        }));
+        return found.OfType<JiraIssue>().ToList();
+    }
+
+    /// <summary>A sub-task under <paramref name="parentKey"/>, with the project's sub-task type.</summary>
+    public async Task<CreatedIssue> CreateSubtaskAsync(string parentKey, string summary, CancellationToken ct)
+    {
+        var key = parentKey.ToUpperInvariant();
+        var project = key[..Math.Max(0, key.LastIndexOf('-'))];
+        var types = await Jira.IssueTypesAsync(project, ct);
+        var sub = types.FirstOrDefault(t => t.Subtask) ?? throw new JiraException(400, $"{project} has no sub-task issue type.");
+        var created = await Jira.CreateIssueAsync(new NewIssue(project, sub.Id, summary, "", null, ParentKey: key), ct);
+        Changed(key);
+        IssueCreated?.Invoke(created);
+        return created;
     }
 
     private (string Projects, IReadOnlyList<JiraIssue> Issues)? _parents;
@@ -584,13 +612,6 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         await Jira.UpdateFieldsAsync(issueKey, new Dictionary<string, object?> { ["summary"] = summary }, ct);
         Changed(issueKey);
         _ = RefreshAsync(CancellationToken.None);
-    }
-
-    /// <summary>Replaces who is in a people field (a single-person field keeps only the first).</summary>
-    public async Task SetPeopleFieldAsync(string issueKey, PeopleField field, IReadOnlyList<string> accountIds, CancellationToken ct)
-    {
-        await Jira.UpdateFieldsAsync(issueKey, new Dictionary<string, object?> { [field.Id] = PeopleField.Value(field.Multi, accountIds) }, ct);
-        Changed(issueKey);
     }
 
     public Task<PostedComment> PostCommentAsync(string issueKey, string text, CancellationToken ct) =>

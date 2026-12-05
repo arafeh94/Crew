@@ -335,12 +335,16 @@ public class QuickIssueService(IJiraClient jira, IRelay relay, IModelHealth? hea
         sb.AppendLine("Return JSON with:");
         sb.AppendLine($"- summary: a short title of 2 to 4 words, at most {SummaryMax} characters, that names the work (e.g. \"Fix Safari login\", \"Export grades CSV\"). No issue key, no person's name, no trailing period.");
         sb.AppendLine(c.Type == "bug"
-            ? "- description: plain text (no markdown headings or bold; \"- \" bullets are fine). First the problem in one or two sentences: what goes wrong, where, for whom. Then \"Steps to reproduce:\", \"Expected:\" and \"Actual:\" lines, only with what the note gives. Then \"Done when:\" with 1 to 3 checkable bullets (the problem no longer happens; a test covers it when it's code)."
-            : "- description: plain text (no markdown headings or bold; \"- \" bullets are fine). First the goal and why it matters, in one to three sentences. Then \"Scope:\" bullets for the concrete changes the note implies. Then \"Done when:\" with 2 to 4 checkable bullets that follow from the note.");
+            ? "- description: plain text (no markdown headings or bold; \"- \" bullets are fine) with Crew blocks. First the problem in one or two sentences: what goes wrong, where, for whom. Then a repro block with the steps, expected and actual lines, only with what the note gives (leave the block out when the note gives no steps). Then a checklist block titled \"Done when\" with 1 to 3 checkable items (the problem no longer happens; a test covers it when it's code)."
+            : "- description: plain text (no markdown headings or bold; \"- \" bullets are fine) with Crew blocks. First the goal and why it matters, in one to three sentences. Then a scope block with an in: line for each concrete change the note implies (out: lines only when the note rules something out). Then a checklist block titled \"Done when\" with 2 to 4 checkable items that follow from the note.");
+        sb.AppendLine("  Other blocks (steps, parts, callout, files, api, links) only when the note names that content.");
         sb.AppendLine("Never invent facts: no names, versions, numbers, screens, endpoints or steps the note doesn't give. Scope and Done when may only spell out what the note already means.");
         sb.AppendLine("Keep the author's facts and wording where it is clear. Fix spelling.");
         sb.AppendLine("Write about the work itself. Never mention the note, its author, or that information is missing, unclear or cut off.");
         sb.AppendLine("A very short note gets a short description: no padding, no speculation.");
+        sb.AppendLine();
+        sb.AppendLine(DescriptionBlocks.PromptGuide);
+        sb.AppendLine();
         sb.AppendLine("- points: the difficulty tier, one of 1, 2, 3, 5, 8, 13, 21, judged for someone working with an agent: 1 a one-line or config change, 2 a small fix in one place, 3 a change across a few files with tests, 5 a feature touching several parts, 8 a large feature or a tricky migration, 13 and 21 only for work that should really be split.");
         sb.AppendLine("- days: working days until it can be done, with an agent doing most of the typing and the first review: most tier 1 to 3 work is 1 day, tier 5 is 2 to 3, tier 8 is about a week. Count waiting on others only when the note says so.");
         sb.AppendLine();

@@ -20,21 +20,11 @@ public record IssuePreview(string Summary, string? Type, string Status, TimeSpan
 /// One issue, shown in a tab of the main window: the facts (description, comments, history) and manual actions on
 /// the left, with AI summary + health + suggested actions (from the supported list) in a side panel on the right.
 /// </summary>
-public sealed class IssuePage
+public sealed partial class IssuePage
 {
     private readonly AppHost _host = AppHost.Instance;
     private readonly string _key;
     private readonly TextBlock _title = Text("", "SubtitleTextBlockStyle");
-    /// <summary>Under the title: status, assignee and priority as chips (status and assignee jump to the Assign card).</summary>
-    private readonly StackPanel _chips = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
-
-    /// <summary>The chips under the title, scrolling sideways (with a lean bar) when the panel is too narrow for them.</summary>
-    private FrameworkElement ChipRow()
-    {
-        var row = LeanScroll(_chips);
-        row.Margin = new Thickness(0, 6, 0, 0);
-        return row;
-    }
     private readonly FontIcon _typeIcon = new() { FontSize = 14, Glyph = Glyphs.Type("task") };
     private readonly StackPanel _ai = new() { Spacing = 10 };
     private readonly StackPanel _suggested = new() { Spacing = 14 };
@@ -88,7 +78,6 @@ public sealed class IssuePage
             if (FindTextBox(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(root, n)) is { } found) return found;
         return null;
     }
-    private readonly StackPanel _facts = new() { Spacing = 16 };
     private IssueContext? _ctx;
     /// <summary>Done once the issue is here (cached or fresh): what Plan with Claude waits for.</summary>
     private readonly TaskCompletionSource _ctxReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -116,11 +105,9 @@ public sealed class IssuePage
         if (preview is { } p)
         {
             _title.Text = p.Summary;
-            RenderChips(p.Type, p.Status, p.Assignee, p.Priority);
+            _typeIcon.Glyph = Glyphs.Type(p.Type ?? "task");
         }
-        // Skeleton for the facts until the issue is read.
-        foreach (var lines in new[] { 5, 4, 3 })
-            _facts.Children.Add(Card(new StackPanel { Spacing = 12, Children = { Bone(120, 20, 5), SkeletonLines(lines) } }));
+        _view.Children.Add(Skeleton()); // until the issue is read
         // Filled right after it shows, not during the click that opened it: drawing a remembered issue (comments,
         // people, git) inside the click held the tab switch for a second or two.
         Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread()
@@ -136,7 +123,7 @@ public sealed class IssuePage
                 if (status is not null && _ctx is { } c && c.Issue.Status != status)
                 {
                     _ctx = c with { Issue = c.Issue with { Status = status, StatusCategoryChanged = DateTimeOffset.UtcNow } };
-                    RenderMeta(_ctx.Issue);
+                    ShowStatus(status);
                 }
                 _ = LoadAsync(analyze: false);
             });
@@ -148,16 +135,12 @@ public sealed class IssuePage
         }
     }
 
-    /// <summary>The side panel's sections, for its tabs (null until drawn).</summary>
-    private FrameworkElement? _secDetails, _secPeople, _secComments, _secGit, _secHistory;
-
-    /// <summary>The side panel: key with open-in-tab and close, title, status line, tabs, then the issue's facts.</summary>
     /// <summary>
-    /// "Plan with Claude", full width: the branch dialog (an existing branch is kept), then the coding agent from
+    /// Start plan (in the Plan card): the branch dialog (an existing branch is kept), then the coding agent from
     /// Settings in plan mode. On the issue tab and in the home page's side panel alike. Clicked before the issue has
     /// loaded, its label fades into a spinner and the dialog opens by itself once the issue is here.
     /// </summary>
-    private const string PlanIdle = "PLAN WITH CLAUDE";
+    private const string PlanIdle = "START PLAN";
 
     /// <summary>The Plan buttons on screen (the tab's and the side panel's): their label and their spinning icon.</summary>
     private readonly List<(Button Button, LiquidMorphText Label, Action<bool> Spin)> _planButtons = [];
@@ -252,9 +235,13 @@ public sealed class IssuePage
     private void StartPlan(string project) =>
         _ = PlanBusyAsync([$"PREPARING {_key}", $"OPENING {ClaudeLauncher.Label(_host.Settings.AgentProvider).ToUpperInvariant()}"], () => StartClaudeAsync(project));
 
+    /// <summary>
+    /// The side panel: the key with Share, open full page and close; the title; the tabs; then the shown tab's
+    /// content, one column.
+    /// </summary>
     private UIElement PanelLayout()
     {
-        var open = IconButton("\uE8A7", "Open in a tab");
+        var open = IconButton("\uE8A7", "Open full page");
         open.Click += (_, _) => _openTab?.Invoke();
         var close = IconButton("\uE711", "Close");
         close.Click += (_, _) => _back();
@@ -266,20 +253,10 @@ public sealed class IssuePage
         keyRow.Children.Add(KeyLabel());
         keyRow.Children.Add(buttons);
         _title.TextWrapping = TextWrapping.Wrap;
-        var plan = PlanButton();
-        plan.Margin = new Thickness(0, 8, 0, 2);
-        var header = new StackPanel { Spacing = 4, Padding = new Thickness(12, 8, 24, 4), Children = { keyRow, TitleRow(), ChipRow(), plan } };
-        var viewer = new ScrollViewer { Content = _facts };
-        var scroll = SoftScroll(viewer, 12, 8, 24, 24);
-        // Same segmented tabs as the board's right column: jump to a section, follow the scroll.
-        var tabs = SectionTabs(viewer, _facts,
-        [
-            ("", "", () => _facts), // up arrow: back to the top
-            ("", "Assign", () => _secPeople),
-            ("", "Comments", () => _secComments),
-            ("", "Git", () => _secGit),
-            ("", "History", () => _secHistory),
-        ], new Thickness(12, 4, 24, 0));
+        var header = new StackPanel { Spacing = 4, Padding = new Thickness(12, 8, 24, 4), Children = { keyRow, TitleRow() } };
+        var tabs = Tabs(new Thickness(12, 6, 24, 0)).Root;
+        var viewer = _viewer = new ScrollViewer { Content = _view };
+        var scroll = SoftScroll(viewer, 12, 10, 24, 24);
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -339,6 +316,10 @@ public sealed class IssuePage
         return share;
     }
 
+    /// <summary>
+    /// The full page (a tab): back, the key and title with the issue's buttons on the right, the tabs, then the shown
+    /// tab's content (Overview in two columns).
+    /// </summary>
     private UIElement Layout()
     {
         var open = IconButton("\uE8A7", "Open in Jira");
@@ -347,7 +328,6 @@ public sealed class IssuePage
         claude.Click += async (_, _) => await OpenWithClaudeAsync(claude);
         var branch = IconButton(BranchIcon(), "Create git branch");
         branch.Click += (_, _) => OpenBranchPicker(branch);
-        var plan = PlanButton();
         var reanalyze = IconButton("\uE895", "Ask AI again");
         reanalyze.Click += async (_, _) => { _forceExtended = true; await LoadAsync(analyze: true, force: true); };
 
@@ -359,58 +339,24 @@ public sealed class IssuePage
         back.Click += (_, _) => _back();
         var keyRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { back, KeyLabel() } };
         _title.TextWrapping = TextWrapping.Wrap;
-        var titles = new StackPanel { Spacing = 4, Children = { keyRow, TitleRow(), ChipRow() } };
+        var titles = new StackPanel { Spacing = 4, Children = { keyRow, TitleRow() } };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Top, Children = { WidgetRow().Root, branch, claude, reanalyze, ShareButton(), open } };
         Grid.SetColumn(buttons, 1);
         header.Children.Add(titles);
         header.Children.Add(buttons);
 
-        // The AI summary and suggested actions: a narrower side panel on the right.
-        var right = SoftScroll(new ScrollViewer
-        {
-            Content = new StackPanel
-            {
-                Spacing = 16,
-                Children =
-                {
-                    plan,
-                    Card(new StackPanel { Spacing = 10, Children = { Text("AI summary", "SubtitleTextBlockStyle"), _ai } }),
-                    Card(new StackPanel { Spacing = 10, Children = { Text("Suggested actions", "SubtitleTextBlockStyle"), _suggested } }),
-                },
-            },
-        }, 12, 8, 24, 24);
-        // The issue itself on the left (main column), with the same section tabs as the side panel: jump to a
-        // section, follow the scroll.
-        var factsViewer = new ScrollViewer { Content = _facts };
-        var factsTabs = SectionTabs(factsViewer, _facts,
-        [
-            ("", "", () => _facts), // up arrow: back to the top
-            ("", "Assign", () => _secPeople),
-            ("", "Comments", () => _secComments),
-            ("", "Git", () => _secGit),
-            ("", "History", () => _secHistory),
-        ], new Thickness(24, 8, 12, 0));
-        var factsScroll = SoftScroll(factsViewer, 24, 8, 12, 24);
-        var left = new Grid();
-        left.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        left.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        Grid.SetRow(factsScroll, 1);
-        left.Children.Add(factsTabs);
-        left.Children.Add(factsScroll);
-
-        var body = new Grid();
-        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(380) });
-        Grid.SetColumn(right, 1);
-        body.Children.Add(left);
-        body.Children.Add(right);
-
+        var tabs = Tabs(new Thickness(24, 4, 24, 0)).Root;
+        var viewer = _viewer = new ScrollViewer { Content = _view };
+        var scroll = SoftScroll(viewer, 24, 12, 24, 24);
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        Grid.SetRow(body, 1);
+        Grid.SetRow(tabs, 1);
+        Grid.SetRow(scroll, 2);
         root.Children.Add(header);
-        root.Children.Add(body);
+        root.Children.Add(tabs);
+        root.Children.Add(scroll);
         return root;
     }
 
@@ -436,12 +382,12 @@ public sealed class IssuePage
         foreach (var path in paths)
         {
             var duplicate = paths.Count(p => FolderName(p).Equals(FolderName(path), StringComparison.OrdinalIgnoreCase)) > 1;
-            var item = new MenuFlyoutItem { Text = duplicate ? path : FolderName(path), Icon = new FontIcon { Glyph = "" } };
+            var item = new MenuFlyoutItem { Text = duplicate ? path : FolderName(path), Icon = new FontIcon { Glyph = "\uE8B7" } };
             item.Click += (_, _) => StartClaude(path);
             menu.Items.Add(item);
         }
         menu.Items.Add(new MenuFlyoutSeparator());
-        var add = new MenuFlyoutItem { Text = "Add project folder", Icon = new FontIcon { Glyph = "" } };
+        var add = new MenuFlyoutItem { Text = "Add project folder", Icon = new FontIcon { Glyph = "\uE710" } };
         add.Click += async (_, _) => { if (await AddProjectAsync() is { } added) StartClaude(added); };
         menu.Items.Add(add);
         menu.ShowAt(anchor);
@@ -542,7 +488,7 @@ public sealed class IssuePage
         var paths = _host.Settings.ProjectPaths.Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
         if (paths.Count == 0)
         {
-            var add = CrewButton("", "Add project");
+            var add = CrewButton("\uE8B7", "Add project");
             add.Click += async (_, _) => { flyout.Hide(); if (await AddProjectAsync() is not null) OpenBranchPicker(anchor, plan); };
             flyout.Content = new StackPanel { Spacing = 12, MaxWidth = 320, Children = { Text("Add a project folder first: the branch is created in it.", "BodyTextBlockStyle"), add } };
             flyout.ShowAt(anchor);
@@ -555,7 +501,7 @@ public sealed class IssuePage
         var name = new TextBox { Header = plan ? "Branch" : "New branch", Text = plan && Branch() is { } had ? had.Branch : Crew.Core.Git.GitBranches.Name(_key, _ctx.Issue.Summary, _ctx.Issue.Type) };
         var status = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
         status.TextWrapping = TextWrapping.Wrap;
-        var ok = CrewButton("", "OK", primary: true);
+        var ok = CrewButton("\uE73E", "OK", primary: true);
         ok.IsEnabled = false;
         string? remote = null;
         var loads = 0;
@@ -914,12 +860,13 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
             if (_ctx is null) _ctxReady.TrySetResult(); // a Plan click waiting stops waiting
             var message = Text(ex is JiraException je ? je.Message : "Couldn't load the issue: " + ex.Message, "BodyTextBlockStyle", "SystemFillColorCriticalBrush");
             message.TextWrapping = TextWrapping.Wrap;
-            if (_panel) { if (_ctx is null) { _facts.Children.Clear(); _facts.Children.Add(Card(message)); } }
-            else { _ai.Children.Clear(); _ai.Children.Add(message); }
+            if (_ctx is null) { _view.Children.Clear(); _view.Children.Add(Card(message)); }
+            else if (!_panel) { _ai.Children.Clear(); _ai.Children.Add(message); }
             return;
         }
         _ctx = fresh;
         _ctxReady.TrySetResult();
+        _ = LoadSubtasksAsync();
         if (redraw || Stamp(fresh) != shown)
         {
             RenderFacts(fresh);
@@ -1181,8 +1128,8 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
 
     /// <summary>Jira text rendered (see <see cref="RichText.Render"/>); attachment errors show as toasts.</summary>
     private StackPanel FormattedText(string text, IReadOnlyList<Crew.Core.Jira.JiraAttachment> attachments, IReadOnlyList<Crew.Core.Jira.JiraAttachment> unnamed,
-        IReadOnlyList<Crew.Core.Jira.JiraAttachment>? unnamedFiles = null) =>
-        RichText.Render(text, attachments, unnamed, Failed, unnamedFiles, _key);
+        IReadOnlyList<Crew.Core.Jira.JiraAttachment>? unnamedFiles = null, RichText.Cursor? cursor = null) =>
+        RichText.Render(text, attachments, unnamed, Failed, unnamedFiles, _key, cursor);
 
     /// <summary>History as a table: When | Who | Field | From → To.</summary>
     private static UIElement HistoryTable(IReadOnlyList<(Crew.Core.Jira.ChangeHistory h, Crew.Core.Jira.ChangeItem x)> items, DateTimeOffset now)
@@ -1236,26 +1183,6 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         return g;
     }
 
-    /// <summary>
-    /// The Git card. Top right: Diff (the files the branches change, with their count; opens the Diff tab) when
-    /// there is a branch, and Merge for the pull request while a branch is unmerged or the issue is in review.
-    /// </summary>
-    private UIElement GitCard(Crew.Core.Git.GitFacts g, IssueDetail i)
-    {
-        var view = GitView(g);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top };
-        if (g.Branches.Count > 0) buttons.Children.Add(DiffButton(g.Branches));
-        // Merge while a branch isn't merged yet (whatever the status), or in review (the pull request may be from a
-        // branch Crew can't see locally). The picker finds the issue's open pull request itself.
-        if (g.Branches.Any(b => !b.Merged) || i.Status.Contains("review", StringComparison.OrdinalIgnoreCase))
-        {
-            var merge = CrewButton("\uE73E", "Merge");
-            merge.Click += (_, _) => OpenMergePicker(merge);
-            buttons.Children.Add(merge);
-        }
-        return buttons.Children.Count == 0 ? Card(view) : Card(new Grid { Children = { view, buttons } });
-    }
-
     /// <summary>"Diff  8": the count of changed files arrives a moment later (git runs in the background).</summary>
     private Button DiffButton(IReadOnlyList<Crew.Core.Git.GitBranch> branches)
     {
@@ -1287,39 +1214,6 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         return diff;
     }
 
-    /// <summary>What the repos say: a one-line verdict, then branches and the latest commits naming the issue.</summary>
-    private static UIElement GitView(Crew.Core.Git.GitFacts g)
-    {
-        var panel = new StackPanel { Spacing = 8 };
-        panel.Children.Add(Text("Git", "SubtitleTextBlockStyle"));
-        if (!g.Any)
-        {
-            panel.Children.Add(Text($"No branch or commit mentions {g.IssueKey}.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
-            foreach (var e in g.Errors) panel.Children.Add(Text(e, "CaptionTextBlockStyle", "SystemFillColorCautionBrush"));
-            return panel;
-        }
-        var now = DateTimeOffset.UtcNow;
-        foreach (var b in g.Branches.OrderByDescending(b => b.LastCommit))
-        {
-            var line = new TextBlock { TextWrapping = TextWrapping.Wrap, Style = Style("BodyTextBlockStyle") };
-            line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = b.Name, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono, Consolas") });
-            line.Inlines.Add(new Microsoft.UI.Xaml.Documents.LineBreak()); // the project starts the second line
-            line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = b.Repo, Foreground = Theme.B(Theme.Project(b.Repo)), FontWeight = FontWeights.SemiBold });
-            line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = $" · {b.State}{(b.TagList.Count > 0 ? " · tagged " + string.Join(", ", b.TagList.Count > 3 ? b.TagList.Take(3).Append($"+{b.TagList.Count - 3}") : b.TagList) : "")} · last commit {Crew.Core.Board.BoardView.Ago(b.LastCommit, now)}", Foreground = Brush("TextFillColorSecondaryBrush") });
-            panel.Children.Add(line);
-        }
-        foreach (var c in g.Commits.OrderByDescending(c => c.At).Take(5))
-        {
-            var line = new TextBlock { TextWrapping = TextWrapping.Wrap, Style = Style("CaptionTextBlockStyle"), Foreground = Brush("TextFillColorSecondaryBrush") };
-            line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = c.Hash[..Math.Min(8, c.Hash.Length)] + "  ", FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono, Consolas") });
-            // Which repo the commit is in, in its project colour (the list mixes repos).
-            line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = c.Repo + "  ", Foreground = Theme.B(Theme.Project(c.Repo)), FontWeight = FontWeights.SemiBold });
-            line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = $"{c.Subject} · {Names.Short(c.Author)} · {Crew.Core.Board.BoardView.Ago(c.At, now)}{(c.Merged ? " · in " + string.Join(", ", c.Targets) : "")}" });
-            panel.Children.Add(line);
-        }
-        return panel;
-    }
-
     /// <summary>The description being edited (kept across reloads of the facts), with the images pasted into it.</summary>
     private (string Text, List<UploadFile> Images)? _editing;
 
@@ -1331,19 +1225,24 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
     {
         var unnamed = placed.UnnamedImages.TryGetValue(i.Description, out var ui) ? ui : [];
         var unnamedFiles = placed.UnnamedFiles.TryGetValue(i.Description, out var uf) ? uf : [];
-        var body = new StackPanel { Spacing = 8 };
+        var body = new StackPanel { Spacing = 10 };
         var card = Card(body);
-        var header = new Grid();
+        var header = new Grid { ColumnSpacing = 8 };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.Children.Add(Text("Description", "SubtitleTextBlockStyle"));
+        var blocks = DescriptionBlocks.Parse(i.Description);
+        var crewBlocks = DescriptionBlocks.CrewBlockCount(blocks);
+        var heading = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center, MinHeight = 28, Children = { DescriptionView.Caps("Description", Theme.Current.Text2) } };
+        if (crewBlocks > 0) heading.Children.Add(CountBadge(crewBlocks == 1 ? "1 Crew block" : $"{crewBlocks} Crew blocks"));
+        header.Children.Add(heading);
         body.Children.Add(header);
 
         if (_editing is not { } editing)
         {
-            var edit = IconButton("", "Edit description");
-            Grid.SetColumn(edit, 1);
-            header.Children.Add(edit);
+            var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(tools, 1);
+            header.Children.Add(tools);
+            var edit = IconButton("\uE70F", "Edit description");
             // Images pasted in Jira have no name; the editor names them so they stay where they are when saved.
             var n = 0;
             var text = Crew.Core.Jira.Adf.ImageTokens.Replace(i.Description, m =>
@@ -1357,9 +1256,39 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
                 _editing = (text.Replace("\r\n", "\n").Replace('\r', '\n').Replace('\n', '\r'), []);
                 ReplaceCard(card, DescriptionCard(i, placed));
             };
-            if (i.Description.Length > 0) body.Children.Add(FormattedText(i.Description, i.Attachments ?? [], unnamed, unnamedFiles));
+            if (i.Description.Length > 0)
+            {
+                // Crew blocks as cards, the rest as Jira text; the pieces between blocks take the unnamed pictures in turn.
+                var cursor = new RichText.Cursor();
+                var drawn = DescriptionView.Build(blocks, new DescriptionView.Context(
+                    s => FormattedText(s, i.Attachments ?? [], unnamed, unnamedFiles, cursor), App.OpenIssue, LinkPill));
+                var shown = Clamp(drawn, _panel ? 420 : 640);
+                // Jira text: the description as Jira holds it (Crew blocks as their plain lines), to read or copy.
+                var raw = new TextBlock
+                {
+                    Text = i.Description,
+                    FontFamily = new FontFamily("Cascadia Mono, Consolas"),
+                    FontSize = 12.5,
+                    TextWrapping = TextWrapping.Wrap,
+                    IsTextSelectionEnabled = true,
+                    Foreground = Theme.B(Theme.Current.Text2),
+                    Visibility = Visibility.Collapsed,
+                };
+                var jira = CrewButton("\uE943", "Jira text", text: true);
+                jira.Click += (_, _) =>
+                {
+                    var toRaw = raw.Visibility == Visibility.Collapsed;
+                    raw.Visibility = toRaw ? Visibility.Visible : Visibility.Collapsed;
+                    shown.Visibility = toRaw ? Visibility.Collapsed : Visibility.Visible;
+                    ((TextBlock)((StackPanel)jira.Content).Children[1]).Text = toRaw ? "CREW VIEW" : "JIRA TEXT";
+                };
+                tools.Children.Add(jira);
+                body.Children.Add(shown);
+                body.Children.Add(raw);
+            }
             else if (placed.Loose.Count == 0) body.Children.Add(Text("No description.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
             if (placed.Loose.Count > 0) body.Children.Add(RichText.Strip(placed.Loose, Failed, _key));
+            tools.Children.Add(edit);
             return card;
         }
 
@@ -1428,8 +1357,8 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
             catch (Exception ex) { ShowError("Couldn't attach: " + ex.Message); }
         };
 
-        var save = CrewButton("", "Save", primary: true);
-        var cancel = CrewButton("", "Cancel", text: true);
+        var save = CrewButton("\uE74E", "Save", primary: true);
+        var cancel = CrewButton("\uE711", "Cancel", text: true);
         cancel.Click += (_, _) =>
         {
             _editing = null;
@@ -1455,11 +1384,11 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         };
         body.Children.Add(box);
         body.Children.Add(LinksUnder(box));
-        body.Children.Add(Text("**bold**, `code`, - lists, 1. lists and ```code blocks``` become Jira formatting. Headings and tables are saved as plain text.",
+        body.Children.Add(Text("**bold**, `code`, - lists, 1. lists and ```code blocks``` become Jira formatting. Headings and tables are saved as plain text; :::crew blocks show as cards in Crew.",
             "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"));
         body.Children.Add(error);
         // AI: improve what's typed, or write a description from the title and comments when the box is empty.
-        var ai = CrewButton("", "Improve", text: true);
+        var ai = CrewButton("\uE945", "Improve", text: true);
         void SetAiLabel() => ((TextBlock)((StackPanel)ai.Content).Children[1]).Text = box.Text.Trim().Length == 0 ? "WRITE" : "IMPROVE";
         ai.Click += async (_, _) =>
         {
@@ -1490,228 +1419,10 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         return card;
     }
 
+    /// <summary>The description card swapped for its editor (or back), in place.</summary>
     private void ReplaceCard(Border old, Border replacement)
     {
-        var at = _facts.Children.IndexOf(old);
-        if (at < 0) return;
-        _facts.Children[at] = replacement;
-    }
-
-    /// <summary>
-    /// Assignee and reporter, under the description. The assignee is the shared people picker: picking someone
-    /// (or Unassigned) reassigns the issue in Jira right away.
-    /// </summary>
-    /// <summary>
-    /// Status, assignee, phase people and reporter, each changed right on pick (no separate button). The one
-    /// place in the issue for status and assignee.
-    /// </summary>
-    private UIElement PeopleCard(IssueDetail i, IReadOnlyList<Crew.Core.Jira.Transition> moves)
-    {
-        var team = _host.Settings.Team;
-        var fixedChoices = new List<(string Tag, string Label)> { ("", "Unassigned") };
-        if (i.Assignee is { } a && team.All(m => m.AccountId != a.AccountId)) fixedChoices.Add((a.AccountId, a.DisplayName)); // not on the team: still shown
-        var assign = _assignPicker = new PeoplePicker(pickGroups: false);
-        assign.Set(fixedChoices, team, i.Assignee?.AccountId ?? "");
-        var error = Text("", "CaptionTextBlockStyle", "SystemFillColorCriticalBrush");
-        error.TextWrapping = TextWrapping.Wrap;
-        error.Visibility = Visibility.Collapsed;
-        var assigned = assign.Selected; // what Jira has: a refused pick goes back to it, so picking it again retries
-        assign.Changed += async id =>
-        {
-            error.Visibility = Visibility.Collapsed;
-            ((Control)assign.Root).IsEnabled = false; // one change at a time
-            try
-            {
-                if (id.Length == 0)
-                {
-                    await _host.UnassignAsync(_key, CancellationToken.None);
-                    assigned = id;
-                    Done($"{_key} unassigned.");
-                }
-                else if (team.FirstOrDefault(m => m.AccountId == id) is { } member)
-                {
-                    await _host.AssignAsync(_key, member, CancellationToken.None);
-                    assigned = id;
-                    Done($"{_key} assigned to {member.DisplayName}.");
-                }
-            }
-            catch (Exception ex)
-            {
-                assign.Set(fixedChoices, team, assigned);
-                error.Text = "Couldn't change the assignee: " + ex.Message;
-                error.Visibility = Visibility.Visible;
-                Failed(error.Text);
-            }
-            finally { ((Control)assign.Root).IsEnabled = true; }
-        };
-
-        // Status: the current one, then the moves Jira allows (tiles name where each move leads).
-        var status = _statusPicker = new GridPicker();
-        bool Shared(Crew.Core.Jira.Transition t) => moves.Count(x => x.ToStatus.Equals(t.ToStatus, StringComparison.OrdinalIgnoreCase)) > 1;
-        var statusChoices = moves.Where(t => !t.ToStatus.Equals(i.Status, StringComparison.OrdinalIgnoreCase))
-            .Select(t => (t.Name, Shared(t) ? t.Name : t.ToStatus, Glyphs.Status(t.ToStatus, t.ToCategory))).ToList();
-        statusChoices.Insert(0, ("", i.Status, Glyphs.Status(i.Status, i.StatusCategory)));
-        status.Set(statusChoices, "");
-        var moved = ""; // the tile Jira took last ("" = the current status): a refused move goes back to it
-        status.Changed += async name =>
-        {
-            if (name.Length == 0) return; // the current status
-            error.Visibility = Visibility.Collapsed;
-            ((Control)status.Root).IsEnabled = false; // one change at a time
-            try
-            {
-                var t = await _host.TransitionAsync(_key, name, CancellationToken.None, moves);
-                moved = name;
-                Done($"{_key} moved to {t.ToStatus}.");
-            }
-            catch (Exception ex)
-            {
-                status.Set(statusChoices, moved);
-                error.Text = "Couldn't change the status: " + ex.Message;
-                error.Visibility = Visibility.Visible;
-                Failed(error.Text);
-            }
-            finally { ((Control)status.Root).IsEnabled = true; }
-        };
-
-        var grid = new Grid { ColumnSpacing = 16, RowSpacing = 10 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        void Add(string label, UIElement value, int row)
-        {
-            var l = Text(label, "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
-            l.VerticalAlignment = VerticalAlignment.Center;
-            Grid.SetRow(l, row);
-            if (value is FrameworkElement fe) { fe.HorizontalAlignment = HorizontalAlignment.Left; fe.VerticalAlignment = VerticalAlignment.Center; }
-            Grid.SetRow((FrameworkElement)value, row);
-            Grid.SetColumn((FrameworkElement)value, 1);
-            grid.Children.Add(l);
-            grid.Children.Add(value);
-        }
-        var plus = IconButton("", "Add a phase assignee");
-        var assignRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { assign.Root, plus } };
-        Add("Status", status.Root, 0);
-        Add("Assignee", assignRow, 1);
-        // Parent: the issue this one belongs to. One picker per page, moved into each redraw of this card (an
-        // element can only be in one place), the same one the chip under the title opens.
-        WireParent();
-        var parentHolder = new Grid();
-        _parentHost?.Children.Remove(_parentPicker.Root);
-        parentHolder.Children.Add(_parentPicker.Root);
-        _parentHost = parentHolder;
-        _ = _parentPicker.LoadAsync();
-        Add("Parent", parentHolder, 2);
-        Add("Reporter", Text(i.Reporter?.DisplayName ?? "Unknown", "BodyTextBlockStyle"), 3);
-        // Parent and reporter stay under the phase people: their rows after the phases, in this order.
-        var tail = grid.Children.OfType<FrameworkElement>().Where(e => Grid.GetRow(e) > 1).Select(e => (El: e, Offset: Grid.GetRow(e) - 2)).ToList();
-
-        // Phase people (Jira custom user fields such as QA): a row per filled field under the assignee.
-        var phaseRows = new List<UIElement>();
-        void ShowError(string text) { error.Text = text; error.Visibility = Visibility.Visible; }
-        async Task SaveAsync(PeopleField field, IReadOnlyList<string> ids, string done)
-        {
-            error.Visibility = Visibility.Collapsed;
-            try
-            {
-                await _host.SetPeopleFieldAsync(_key, field, ids, CancellationToken.None);
-                _peopleFields = null;
-                Done(done);
-                await RenderPhases();
-            }
-            catch (Exception ex) { ShowError($"Couldn't change {field.Name}: " + ex.Message); }
-        }
-        async Task RenderPhases()
-        {
-            IReadOnlyList<PeopleField> fields;
-            try { fields = await (_peopleFields ??= _host.PeopleFieldsAsync(_key, CancellationToken.None)); }
-            catch (Exception ex) { _peopleFields = null; ShowError("Couldn't read the phase fields: " + ex.Message); return; }
-            foreach (var r in phaseRows) grid.Children.Remove(r);
-            phaseRows.Clear();
-            while (grid.RowDefinitions.Count > 2) grid.RowDefinitions.RemoveAt(grid.RowDefinitions.Count - 1);
-            var row = 2;
-            foreach (var f in fields.Where(f => f.People.Count > 0))
-            {
-                grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                var chips = new StackPanel { Spacing = 4 };
-                foreach (var person in f.People)
-                {
-                    var remove = new Button { Content = new FontIcon { Glyph = "", FontSize = 10 }, Padding = new Thickness(6), MinWidth = 0, MinHeight = 0, Background = Brush("SubtleFillColorTransparentBrush"), BorderThickness = new Thickness(0) };
-                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(remove, $"Remove {person.DisplayName} from {f.Name}");
-                    var field = f;
-                    remove.Click += async (_, _) => await SaveAsync(field, field.People.Where(p => p.AccountId != person.AccountId).Select(p => p.AccountId).ToList(), $"{person.DisplayName} removed from {field.Name}.");
-                    chips.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { Text(person.DisplayName, "BodyTextBlockStyle"), remove } });
-                }
-                var label = Text(f.Name, "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
-                label.VerticalAlignment = VerticalAlignment.Top;
-                label.Margin = new Thickness(0, 4, 0, 0);
-                Grid.SetRow(label, row);
-                Grid.SetRow(chips, row);
-                Grid.SetColumn(chips, 1);
-                grid.Children.Add(label);
-                grid.Children.Add(chips);
-                phaseRows.Add(label);
-                phaseRows.Add(chips);
-                row++;
-            }
-            foreach (var _ in tail.Select(t => t.Offset).Distinct()) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            foreach (var (el, offset) in tail) Grid.SetRow(el, row + offset); // parent, then reporter last
-        }
-
-        // "+": pick a phase (a people field), then a team member.
-        plus.Click += async (_, _) =>
-        {
-            IReadOnlyList<PeopleField> fields;
-            try { fields = await (_peopleFields ??= _host.PeopleFieldsAsync(_key, CancellationToken.None)); }
-            catch (Exception ex) { _peopleFields = null; ShowError("Couldn't read the phase fields: " + ex.Message); return; }
-            var flyout = new Flyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft };
-            if (fields.Count == 0)
-            {
-                var none = Text("This issue has no phase fields (people fields like QA) you can edit.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
-                none.MaxWidth = 280;
-                none.TextWrapping = TextWrapping.Wrap;
-                flyout.Content = none;
-                flyout.ShowAt(plus);
-                return;
-            }
-            // Two quick picks, no form: the phase (skipped when there's only one), then the person, who is added at once.
-            var person = new PeoplePicker(pickGroups: false) { Placeholder = "Person" };
-            PeopleField? chosen = null;
-            person.Changed += async id =>
-            {
-                if (chosen is not { } field || team.FirstOrDefault(m => m.AccountId == id) is not { } member) return;
-                if (field.People.Any(p => p.AccountId == member.AccountId)) return;
-                var ids = field.Multi ? field.People.Select(p => p.AccountId).Append(member.AccountId).ToList() : [member.AccountId];
-                await SaveAsync(field, ids, $"{member.DisplayName} added to {field.Name}.");
-            };
-            void PickPerson(PeopleField field)
-            {
-                chosen = field;
-                person.Set([], team.Where(m => field.People.All(p => p.AccountId != m.AccountId)).ToList(), "");
-                person.OpenAt(plus);
-            }
-            if (fields.Count == 1) { PickPerson(fields[0]); return; }
-            var phase = new GridPicker(columns: 2) { Placeholder = "Phase" };
-            phase.Set(fields.Select(f => (f.Id, f.Name, Glyphs.Status(f.Name))).ToList(), "");
-            // The phase list closes as it's picked; the person list opens once it has gone.
-            phase.Changed += id => plus.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => PickPerson(fields.First(f => f.Id == id)));
-            phase.OpenAt(plus);
-        };
-
-        _ = RenderPhases();
-        return Card(new StackPanel { Spacing = 8, Children = { grid, error } });
-    }
-
-    private Task<IReadOnlyList<PeopleField>>? _peopleFields;
-
-    /// <summary>The line under the title: type · status for how long · priority · assignee · updated.</summary>
-    private void RenderMeta(IssueDetail i)
-    {
-        _parentPicker.For(i.Summary + "\n" + i.Description, i.Key, i.Parent);
-        RenderChips(i.Type, i.Status, i.Assignee?.DisplayName, i.Priority, i.Parent, parentKnown: true);
+        if (_descSlot is { } slot && slot.Child == old) slot.Child = replacement;
     }
 
     /// <summary>The type icon, the key in a code font and a small copy button (copies the key).</summary>
@@ -1743,61 +1454,7 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
             new StackPanel { Orientation = Orientation.Horizontal, Spacing = 0, VerticalAlignment = VerticalAlignment.Center, Children = { copy, RenameButton() } } } };
     }
 
-    private GridPicker? _statusPicker;
-    private PeoplePicker? _assignPicker;
-
-    /// <summary>
-    /// Status, assignee and priority under the title, drawn like the app's picker buttons. Status and assignee
-    /// open the same pickers as the Assign card (one choice, one picker) and change the issue right there.
-    /// </summary>
-    /// <param name="parentKnown">The issue was read, so its parent (or none) is known and its chip shows.</param>
-    private void RenderChips(string? type, string status, string? assignee, string? priority, IssueParent? parent = null, bool parentKnown = false)
-    {
-        _typeIcon.Glyph = Glyphs.Type(type ?? "task");
-        _chips.Children.Clear();
-        WirePriority();
-        _currentPriority = priority;
-        // The same picker button as the board's filters and the Assign card, sized to its content.
-        var statusChip = PickerButton(new FontIcon { Glyph = Glyphs.Status(status), FontSize = 13 }, new TextBlock { Text = status });
-        statusChip.Click += (_, _) => { if (_statusPicker is { } p && ((Control)p.Root).IsEnabled) p.OpenAt(statusChip); }; // not while a change runs
-        _chips.Children.Add(statusChip);
-
-        var personChip = PickerButton(Avatar(assignee), new TextBlock { Text = assignee ?? "Unassigned" });
-        personChip.Click += (_, _) => { if (_assignPicker is { } p && ((Control)p.Root).IsEnabled) p.OpenAt(personChip); }; // not while a change runs
-        _chips.Children.Add(personChip);
-
-        // Priority: the same tile picker as status, with Jira's priorities.
-        var dot = new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 8, Height = 8, Fill = Theme.B(Theme.Priority(priority)) };
-        var prChip = PickerButton(dot, new TextBlock { Text = priority is { Length: > 0 } ? priority : "No priority" });
-        prChip.Click += async (_, _) =>
-        {
-            try
-            {
-                var all = await _host.PrioritiesAsync(CancellationToken.None);
-                _priorityPicker.Set(all.Select(n => (n, n, PriorityGlyph(n))).ToList(), all.FirstOrDefault(n => n.Equals(priority, StringComparison.OrdinalIgnoreCase)) ?? "");
-                _priorityPicker.OpenAt(prChip);
-            }
-            catch (Exception ex) { Failed("Couldn't read the priorities: " + ex.Message); }
-        };
-        _chips.Children.Add(prChip);
-
-        // Parent: the issue this one belongs to, the same picker as New issue's (the most alike one suggested first).
-        if (!parentKnown) return;
-        WireParent();
-        _currentParent = parent?.Key ?? "";
-        var parentText = new TextBlock { Text = parent is null ? "No parent" : $"{parent.Key}  {parent.Summary}", MaxWidth = 260, TextTrimming = TextTrimming.CharacterEllipsis };
-        var parentChip = PickerButton(new FontIcon { Glyph = parent is null ? "\uE8B9" : Glyphs.Type(parent.Type ?? "epic"), FontSize = 13 }, parentText);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(parentChip, parent is null ? "Parent: none" : $"Parent: {parent.Key} {parent.Summary}");
-        parentChip.Click += async (_, _) =>
-        {
-            await _parentPicker.LoadAsync();
-            _parentPicker.Picker.OpenAt(parentChip);
-        };
-        _chips.Children.Add(parentChip);
-    }
-
     private readonly ParentPicker _parentPicker = new();
-    private Panel? _parentHost;
     private bool _parentWired;
     private string _currentParent = "";
 
@@ -1840,67 +1497,10 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
 
     private static string PriorityGlyph(string name) => name.ToLowerInvariant() switch
     {
-        "highest" or "blocker" or "critical" => "", // up arrow
-        "high" => "",                               // chevron up
-        "low" => "",                                // chevron down
-        "lowest" or "trivial" => "",                // down arrow
-        _ => "",                                    // dash: medium
+        "highest" or "blocker" or "critical" => "\uE74A", // up arrow
+        "high" => "\uE70E",                               // chevron up
+        "low" => "\uE70D",                                // chevron down
+        "lowest" or "trivial" => "\uE74B",                // down arrow
+        _ => "\uE738",                                    // dash: medium
     };
-
-    /// <param name="partial">Only the issue itself is known yet: Git and History show as skeletons until they arrive.</param>
-    private void RenderFacts(IssueContext ctx, bool partial = false)
-    {
-        var i = ctx.Issue;
-        var gitLoading = partial && _host.Settings.GitRepos().Count > 0;
-        static UIElement Loading() => Card(new StackPanel { Spacing = 12, Children = { Bone(90, 20, 5), SkeletonLines(3) } });
-        var now = DateTimeOffset.UtcNow;
-        _title.Text = i.Summary;
-        // The one hover hint the lead asked for: long titles are cut with "…", so hovering shows the whole title.
-        ToolTipService.SetToolTip(_title, i.Summary);
-        TitleChanged?.Invoke(i.Summary);
-
-        _facts.Children.Clear();
-        _secDetails = _secPeople = _secComments = _secGit = _secHistory = null;
-        var placed = AttachmentPlacement.Of(i); // which attachment shows where (see AttachmentPlacement)
-        var unnamed = placed.UnnamedImages;
-        var unnamedFiles = placed.UnnamedFiles;
-        _facts.Children.Add(_secDetails = DescriptionCard(i, placed));
-        _facts.Children.Add(_secPeople = (FrameworkElement)PeopleCard(i, ctx.Transitions));
-        RenderMeta(i); // after the Assign card: the header chips open its pickers
-        if (!_panel && ctx.Git is { } git) _facts.Children.Add(_secGit = (FrameworkElement)GitCard(git, i));
-        else if (!_panel && gitLoading) _facts.Children.Add(_secGit = (FrameworkElement)Loading());
-
-        var comments = new StackPanel { Spacing = 12 };
-        // The heading, with a button that jumps down to the comment box (it sits under the discussion) and focuses it.
-        var (commentsHead, write) = CardHeader(i.CommentTotal > i.Comments.Count ? $"Comments (latest {i.Comments.Count} of {i.CommentTotal})" : "Comments", "", "Write a comment",
-            WidgetRow(ButtonPlaces.Comments).Root);
-        write.Click += (_, _) => FocusComposer();
-        comments.Children.Add(commentsHead);
-        if (i.Comments.Count == 0) comments.Children.Add(Text("No comments yet.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
-        // Like a chat: the latest 15, oldest first, so the newest sits right above the box.
-        foreach (var c in i.Comments.OrderByDescending(c => c.Created).Take(15).Reverse())
-        {
-            var body = FormattedText(c.Text, i.Attachments ?? [], unnamed.TryGetValue(c, out var u) ? u : [], unnamedFiles.TryGetValue(c, out var uf) ? uf : []);
-            comments.Children.Add(new StackPanel
-            {
-                Spacing = 2,
-                Children = { Text($"{c.Author?.DisplayName ?? "Someone"} · {BoardView.Ago(c.Created, now)}", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"), body },
-            });
-        }
-        AddComposer(comments); // write under the discussion, in the same card
-        _facts.Children.Add(_secComments = Card(comments));
-        if (_panel && ctx.Git is { } panelGit) _facts.Children.Add(_secGit = (FrameworkElement)GitCard(panelGit, i)); // the side panel: after the discussion
-        else if (_panel && gitLoading) _facts.Children.Add(_secGit = (FrameworkElement)Loading());
-
-        if (partial) { _facts.Children.Add(Loading()); return; } // history still loading
-
-        var history = new StackPanel { Spacing = 6 };
-        history.Children.Add(Text("History", "SubtitleTextBlockStyle"));
-        var items = ctx.History
-            .SelectMany(h => h.Items.Where(x => x.Field.ToLowerInvariant() is "status" or "assignee" or "priority" or "resolution").Select(x => (h, x)))
-            .OrderByDescending(p => p.h.Created).Take(25).ToList();
-        if (items.Count == 0) history.Children.Add(Text("No status or assignee changes.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
-        else history.Children.Add(HistoryTable(items.Select(p => (p.h, p.x)).ToList(), now));
-        _facts.Children.Add(_secHistory = Card(history));
-    }
 }

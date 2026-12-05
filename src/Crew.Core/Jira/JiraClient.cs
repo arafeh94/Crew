@@ -283,34 +283,6 @@ public partial class JiraClient : IJiraClient
         using var _ = await SendAsync(HttpMethod.Put, $"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}", body, ct);
     }
 
-    public async Task<IReadOnlyList<PeopleField>> PeopleFieldsAsync(string issueKey, CancellationToken ct)
-    {
-        var key = Uri.EscapeDataString(issueKey);
-        var fields = new List<(string Id, string Name, bool Multi)>();
-        using (var meta = await GetAsync($"/rest/api/3/issue/{key}/editmeta", ct))
-            if (meta.RootElement.TryGetProperty("fields", out var f) && f.ValueKind == JsonValueKind.Object)
-                foreach (var p in f.EnumerateObject())
-                {
-                    if (!p.Name.StartsWith("customfield_", StringComparison.Ordinal) || !p.Value.TryGetProperty("schema", out var schema)) continue;
-                    var type = Str(schema, "type");
-                    if (type == "user") fields.Add((p.Name, Str(p.Value, "name") ?? p.Name, false));
-                    else if (type == "array" && Str(schema, "items") == "user") fields.Add((p.Name, Str(p.Value, "name") ?? p.Name, true));
-                }
-        if (fields.Count == 0) return [];
-        using var doc = await GetAsync($"/rest/api/3/issue/{key}?fields={string.Join(",", fields.Select(x => x.Id))}", ct);
-        var values = doc.RootElement.TryGetProperty("fields", out var v) ? v : default;
-        return fields.Select(x =>
-        {
-            var people = new List<JiraUser>();
-            if (values.ValueKind == JsonValueKind.Object && values.TryGetProperty(x.Id, out var val))
-            {
-                if (val.ValueKind == JsonValueKind.Array) people.AddRange(val.EnumerateArray().Select(ParseUser).OfType<JiraUser>());
-                else if (ParseUser(val) is { } one) people.Add(one);
-            }
-            return new PeopleField(x.Id, x.Name, x.Multi, people);
-        }).OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
-    }
-
     public async Task<IssueDetail> GetIssueAsync(string issueKey, CancellationToken ct)
     {
         using var doc = await GetAsync($"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}?fields=summary,status,issuetype,assignee,reporter,priority,created,updated,statuscategorychangedate,description,comment,attachment,parent", ct);
