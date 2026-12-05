@@ -319,7 +319,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     public async Task<string?> OpenDiffAsync(string issueKey, string? terminal, CancellationToken ct)
     {
         var repos = Settings.GitRepos();
-        if (repos.Count == 0) return "No projects are set in Crew (Settings → Repositories).";
+        if (repos.Count == 0) return "No projects are set in Crew (Settings → Projects).";
         var facts = await Task.Run(() => Git.FactsAsync(repos, issueKey, ct, Settings.BaseBranches, urgent: true), ct);
         if (facts.Branches.Count == 0) return $"{issueKey} has no branches in the projects Crew knows.";
         App.RunOnUi(() => App.OpenDiff(issueKey, facts.Branches, terminal));
@@ -549,7 +549,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     public async Task<(string? Path, string? Note, string? Error)> EditImageAsync(string markedPng, CancellationToken ct)
     {
         if (Settings.ImageModel is not { IsAuto: false } model)
-            return (null, null, "Pick an image model in Settings → AI analysis");
+            return (null, null, "Pick an image model in Settings → Vision");
         var folder = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(markedPng)!, "ai-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(folder);
         var output = System.IO.Path.Combine(folder, "result.png");
@@ -749,7 +749,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
             }
             // Nothing scored at all (every model failed): say why and keep the month unmade, rather than cache an empty report.
             if (members.Any(x => x.Items.Count > 0) && members.All(x => x.Items.All(i => i.Score is null)))
-                throw new InvalidOperationException("No AI model could score the work, so nothing was saved. " + (lastError ?? "Check Settings → AI analysis."));
+                throw new InvalidOperationException("No AI model could score the work, so nothing was saved. " + (lastError ?? "Check Settings → Relay."));
             var report = new Crew.Core.Reports.MonthReport(year, month, now, partial, tasks.Count, members, [], model);
             report = report with { Notes = Crew.Core.Reports.MonthReports.Notes(tasks, report, now) };
             ct.ThrowIfCancellationRequested(); // stopped while the last answer came in: save nothing
@@ -1056,7 +1056,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
 
     private sealed class MissingKeyRelay : IRelay
     {
-        private const string Error = "Relay key not set — open Settings → AI analysis";
+        private const string Error = "Relay key not set — open Settings → Relay";
         public Task<IReadOnlyList<RelayProviderModels>> ModelsAsync(CancellationToken ct) => throw new InvalidOperationException(Error);
         public Task<AskResult> AskAsync(AskRequest r, CancellationToken ct) => Task.FromResult(new AskResult(null, null, null, null, Error, 0));
     }

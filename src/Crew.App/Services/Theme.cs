@@ -163,7 +163,7 @@ public static class Theme
         return ProjectText(hex);
     }
 
-    /// <summary>Colours to choose from for a project (Settings → Repositories): the theme's project colours.</summary>
+    /// <summary>Colours to choose from for a project (Settings → Projects): the theme's project colours.</summary>
     public static IReadOnlyList<string> ProjectChoices => Current.Dark ? ProjectDark : ProjectLight;
 
     private static string? Chosen(string name)

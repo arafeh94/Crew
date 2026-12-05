@@ -63,7 +63,7 @@ public sealed partial class ReportsPage
         panel.Children.Add(Text("Reports", "TitleTextBlockStyle"));
         var intro = Text(Crew.Core.Reports.MonthReports.Problem(_host.Settings.ReportPrompt) is { } missing
                 ? missing
-                : "Each month scores the team's finished work with your report prompt (Settings → AI analysis → Report prompt) and the scores you set yourself. Reports are kept once made.",
+                : "Each month scores the team's finished work with your report prompt (Settings → Performance report) and the scores you set yourself. Reports are kept once made.",
             "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
         intro.TextWrapping = TextWrapping.Wrap;
         panel.Children.Add(intro);

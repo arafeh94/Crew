@@ -5,7 +5,7 @@ using Crew.Core.Settings;
 namespace Crew.App.Services;
 
 /// <summary>
-/// Runs a saved project command (Settings → Repositories → Commands): through an agent, or in a terminal window that
+/// Runs a saved project command (Settings → Projects → Commands): through an agent, or in a terminal window that
 /// opens in the project folder and stays open so the output can be read.
 /// </summary>
 public static class CommandRunner
@@ -21,8 +21,8 @@ public static class CommandRunner
     /// <summary>Runs it. Returns an error, or null.</summary>
     public static string? Run(ProjectCommand c, CrewSettings s)
     {
-        if (string.IsNullOrWhiteSpace(c.Command)) return "The command is empty. Fill it in Settings → Repositories → Commands.";
-        if (!Directory.Exists(c.Project)) return $"The folder {c.Project} doesn't exist. Fix it in Settings → Repositories.";
+        if (string.IsNullOrWhiteSpace(c.Command)) return "The command is empty. Fill it in Settings → Projects → Commands.";
+        if (!Directory.Exists(c.Project)) return $"The folder {c.Project} doesn't exist. Fix it in Settings → Projects.";
         var title = string.IsNullOrWhiteSpace(c.Title) ? c.Command : c.Title;
         if (IsAgent(c.Program))
             // The runner set for the default agent applies when the command uses that same agent.

@@ -244,7 +244,7 @@ public class CrewSettings
     /// <summary>Inbox rules, like an email client's (Settings → Notifications): what they match goes to the Inbox's Focused tab.</summary>
     public List<InboxRule> InboxRules { get; set; } = [];
 
-    /// <summary>Saved commands per project, run from the home page's Run button (Settings → Repositories → Commands).</summary>
+    /// <summary>Saved commands per project, run from the home page's Run button (Settings → Projects → Commands).</summary>
     public List<ProjectCommand> ProjectCommands { get; set; } = [];
 
     /// <summary>

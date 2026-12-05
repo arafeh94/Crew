@@ -51,7 +51,7 @@ public record ScoreAnchor(string Key, string Title, int Score);
 /// <summary>Builds a month's report: Jira's finished issues per member, one AI call per member to score them.</summary>
 public static class MonthReports
 {
-    // The prompt is the lead's own (Settings → AI analysis → Report prompt): Crew holds no prompt text, only fills
+    // The prompt is the lead's own (Settings → Performance report): Crew holds no prompt text, only fills
     // these placeholders on every call. With no prompt there are no reports.
     public const string MonthPlaceholder = "{month}", MemberPlaceholder = "{member}", TasksPlaceholder = "{tasks}", AnchorsPlaceholder = "{anchors}";
     /// <summary>The member's hours on the Teams time clock that month (Settings → Microsoft), e.g. "86.5 hours clocked in over 12 days".</summary>

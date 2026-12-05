@@ -10,7 +10,7 @@ namespace Crew.Core.Git;
 public record ReviewComment(string Repo, string Path, int Line, string Severity, string Text);
 
 /// <summary>
-/// The Diff tab's Review with Claude: each changed file goes to the AI model chain from Settings → AI analysis in its
+/// The Diff tab's Review with Claude: each changed file goes to the AI model chain from Settings → Relay in its
 /// own small Relay ask (the caller runs several at once and shows each file's comments as it comes back), which
 /// answers with a few comments pinned to lines of the branch's version. Docs and generated files are left out. A last
 /// small ask turns the comments into a verdict.

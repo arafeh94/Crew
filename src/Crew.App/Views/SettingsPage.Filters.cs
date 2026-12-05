@@ -3,6 +3,7 @@ using Crew.Core.Board;
 using Crew.Core.Settings;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using static Crew.App.Views.WindowHelpers;
 
 namespace Crew.App.Views;
@@ -16,7 +17,7 @@ namespace Crew.App.Views;
 public sealed partial class SettingsPage
 {
     private readonly StackPanel _filterRows = new() { Spacing = 8 };
-    private readonly List<(TextBox Name, GridPicker Statuses, UIElement Row)> _filters = [];
+    private readonly List<(TextBox Name, GridPicker Statuses, UIElement Row, Button Chip)> _filters = [];
     private FrameworkElement _filtersBlock = null!;
     private FrameworkElement? _filterAi;
     private TextBox? _filterDescribe;
@@ -25,20 +26,17 @@ public sealed partial class SettingsPage
     private IReadOnlyList<(string Tag, string Label, string Glyph)> _statusChoices = [];
     private bool _statusesAsked;
 
+    /// <summary>The filters as chips (a click opens that filter to change it), the box Add filter opens, and the open ones.</summary>
     private FrameworkElement StatusFiltersBlock()
     {
         var (ai, describe) = AiBox("Describe a filter, e.g. everything being tested, or write it: Review & QA: In Review, In QA",
             "Write filter", "AI couldn't write the filter: ", WriteFiltersAsync);
-        ai.Visibility = Visibility.Collapsed; // Add opens it
+        ai.Visibility = Visibility.Collapsed; // Add filter opens it
         _filterAi = ai;
         _filterDescribe = describe;
-        var add = CrewButton("\uE710", "Add filter");
-        add.HorizontalAlignment = HorizontalAlignment.Left;
-        add.Click += (_, _) => OpenFilterBox();
         LoadStatusChoices();
-        return _filtersBlock = SubSection("Status filters",
-            Text("Each filter adds a tile to the board's status filter that shows issues in any of its statuses. Add opens a box: describe the filter and press Write filter for the AI to write it from your projects' real statuses, or write it yourself as Name: Status, Status.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
-            _filterRows, ai, add);
+        _filterChips.Margin = new Thickness(0, 8, 0, 0);
+        return _filtersBlock = new StackPanel { Spacing = 10, Children = { _filterChips, ai, _filterRows } };
     }
 
     /// <summary>Shows the box for a new filter and puts the cursor in it.</summary>
@@ -79,7 +77,7 @@ public sealed partial class SettingsPage
             }
             else
             {
-                AddFilterRow(f);
+                AddFilterRow(f, open: true);
                 added++;
             }
         }
@@ -90,14 +88,13 @@ public sealed partial class SettingsPage
         return (parts.Count == 0 ? "No filter written." : string.Join(", ", parts) + ". Check, then Save.", null);
     }
 
-    /// <summary>One filter: its name, the statuses it shows (a tile grid, several at once), and remove.</summary>
-    private void AddFilterRow(StatusFilter? f)
+    /// <summary>
+    /// One filter: a chip ("Name · statuses") and, under the chips, its editor (name, the statuses it shows as a tile
+    /// grid, and remove), shown while the chip is open.
+    /// </summary>
+    private void AddFilterRow(StatusFilter? f, bool open = false)
     {
-        if (_filterRows.Children.Count == 0)
-            _filterRows.Children.Add(FilterGrid(
-                Text("Filter", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
-                Text("Shows issues in", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
-                new Border()));
+        var p = Theme.Current;
         var name = new TextBox { Text = f?.Name ?? "", PlaceholderText = "Review & QA" };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(name, "Filter name");
         var statuses = new GridPicker { Multiple = true, Placeholder = "Pick statuses" };
@@ -106,15 +103,48 @@ public sealed partial class SettingsPage
         button.HorizontalAlignment = HorizontalAlignment.Stretch;
         var remove = IconButton("\uE74D", "Remove filter");
         var row = FilterGrid(name, button, remove);
-        var entry = (name, statuses, (UIElement)row);
+        row.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+
+        var title = new Run { FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+        var which = new Run { Foreground = Theme.B(p.Text2) };
+        var label = new TextBlock { FontSize = 13, MaxWidth = 360, TextTrimming = TextTrimming.CharacterEllipsis };
+        label.Inlines.Add(title);
+        label.Inlines.Add(which);
+        var chip = new Button { Content = label, Padding = new Thickness(10, 4, 10, 5), MinHeight = 0, CornerRadius = new CornerRadius(4) };
+        Style(chip, ButtonKind.Outlined);
+        void Show()
+        {
+            title.Text = name.Text.Trim().Length > 0 ? name.Text.Trim() : "New filter";
+            which.Text = statuses.Picked.Count > 0 ? "  ·  " + string.Join(", ", statuses.Picked) : "";
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(chip, title.Text + which.Text);
+            chip.BorderBrush = row.Visibility == Visibility.Visible ? Theme.B(p.Accent) : Theme.B(p.Border);
+        }
+        name.TextChanged += (_, _) => Show();
+        statuses.PickedChanged += _ => Show();
+        chip.Click += (_, _) =>
+        {
+            row.Visibility = row.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+            Show();
+            if (row.Visibility == Visibility.Visible) name.Focus(FocusState.Programmatic);
+        };
+        Show();
+        var entry = (name, statuses, (UIElement)row, chip);
         _filters.Add(entry);
         _filterRows.Children.Add(row);
+        _filterChips.Children.Add(chip);
         remove.Click += (_, _) =>
         {
             _filters.Remove(entry);
             _filterRows.Children.Remove(row);
-            if (_filters.Count == 0) _filterRows.Children.Clear(); // no rows: no header either
+            _filterChips.Children.Remove(chip);
         };
+    }
+
+    private void ClearFilters()
+    {
+        _filters.Clear();
+        _filterRows.Children.Clear();
+        _filterChips.Children.Clear();
     }
 
     /// <summary>The projects' statuses, plus any of <paramref name="picked"/> they don't have (so they stay chosen).</summary>
@@ -139,7 +169,7 @@ public sealed partial class SettingsPage
                 App.RunOnUi(() =>
                 {
                     _statusChoices = loaded.Select(x => (x.Name, x.Name, Glyphs.Status(x.Name, x.Category))).ToList();
-                    foreach (var (_, picker, _) in _filters)
+                    foreach (var (_, picker, _, _) in _filters)
                     {
                         var picked = picker.Picked.ToList();
                         picker.SetMany(ChoicesWith(picked), picked);

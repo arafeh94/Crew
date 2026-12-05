@@ -44,7 +44,11 @@ public sealed class RulesEditor
 
     public FrameworkElement Root { get; }
 
-    public RulesEditor(AppHost host)
+    /// <summary>New rule: in the header, or for the caller to place when there's no header.</summary>
+    public Button NewRuleButton { get; }
+
+    /// <param name="titled">With its own title and subtitle (Settings' tab has them already when false).</param>
+    public RulesEditor(AppHost host, bool titled = true)
     {
         _host = host;
         _notes = host.State.Toasts(500);
@@ -57,12 +61,16 @@ public sealed class RulesEditor
         var add = CrewButton("\uE710", "New rule", primary: true);
         add.VerticalAlignment = VerticalAlignment.Top;
         add.Click += (_, _) => NewRule();
+        NewRuleButton = add;
         var head = new Grid { ColumnSpacing = 16 };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.Children.Add(new StackPanel { Spacing = 4, Children = { title, subtitle } });
-        Grid.SetColumn(add, 1);
-        head.Children.Add(add);
+        if (titled)
+        {
+            Grid.SetColumn(add, 1);
+            head.Children.Add(add);
+        }
 
         var acceptAll = CrewButton("\uE73E", "Accept all");
         acceptAll.Click += async (_, _) =>
@@ -72,22 +80,7 @@ public sealed class RulesEditor
         _acceptAll.Children.Add(_acceptAllText);
         _acceptAll.Children.Add(acceptAll);
 
-        // The cards: a list that reorders by drag, without its own scrolling (the Settings page scrolls) or row looks.
-        ScrollViewer.SetVerticalScrollMode(_list, ScrollMode.Disabled);
-        ScrollViewer.SetVerticalScrollBarVisibility(_list, ScrollBarVisibility.Disabled);
-        _list.ItemContainerStyle = new Style(typeof(ListViewItem))
-        {
-            Setters =
-            {
-                new Setter(Control.PaddingProperty, new Thickness(0)),
-                new Setter(FrameworkElement.MarginProperty, new Thickness(0, 0, 0, 8)),
-                new Setter(FrameworkElement.MinHeightProperty, 0d),
-                new Setter(Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch),
-            },
-        };
-        var clear = Theme.B(p.Page, 0);
-        foreach (var key in new[] { "ListViewItemBackgroundPointerOver", "ListViewItemBackgroundPressed", "ListViewItemBackgroundSelected", "ListViewItemBackgroundSelectedPointerOver", "ListViewItemBackgroundSelectedPressed" })
-            _list.Resources[key] = clear;
+        SettingsKit.Plain(_list, 8); // reorders by drag, no scrolling of its own (the Settings page scrolls), no row looks
         _list.DragItemsCompleted += (_, _) => { Recount(); SaveSoon(); };
         _list.KeyDown += OnKey;
 
@@ -100,7 +93,8 @@ public sealed class RulesEditor
         _save.IsRepeating = false;
         _save.Tick += (_, _) => Save();
 
-        Root = new StackPanel { Spacing = 12, Children = { head, _aiSlot, _acceptAll, _list } };
+        Root = titled ? new StackPanel { Spacing = 12, Children = { head, _aiSlot, _acceptAll, _list } }
+            : new StackPanel { Spacing = 12, Children = { _aiSlot, _acceptAll, _list } };
     }
 
     /// <summary>The AI bar, under the header (Settings' shared AI box).</summary>

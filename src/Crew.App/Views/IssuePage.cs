@@ -407,7 +407,7 @@ public sealed class IssuePage
     }
 
     /// <summary>
-    /// Starts Claude Code on this task in a project folder (Settings → Repositories): straight away with one folder,
+    /// Starts Claude Code on this task in a project folder (Settings → Projects): straight away with one folder,
     /// from a menu with several, or after picking a folder (which is saved) with none.
     /// </summary>
     private async Task OpenWithClaudeAsync(Button anchor)
@@ -582,7 +582,7 @@ public sealed class IssuePage
                 var enabled = bases.Items.OfType<ListViewItem>().Where(i => i.IsEnabled).ToList();
                 bases.SelectedItem = enabled.FirstOrDefault(i => (string)i.Tag == previous) ?? enabled.FirstOrDefault();
                 status.Text = r is null ? "This project has no git remote."
-                    : enabled.Count == 0 ? $"None of these branches is on {r}. Change the list in Settings → Repositories."
+                    : enabled.Count == 0 ? $"None of these branches is on {r}. Change the list in Settings → Projects."
                     : "";
             }
             catch (Exception ex)
@@ -679,7 +679,7 @@ public sealed class IssuePage
         var paths = _host.Settings.GitRepos().ToList();
         if (paths.Count == 0)
         {
-            flyout.Content = Text("Add your project folders in Settings → Repositories first.", "BodyTextBlockStyle");
+            flyout.Content = Text("Add your project folders in Settings → Projects first.", "BodyTextBlockStyle");
             flyout.ShowAt(anchor);
             return;
         }
@@ -716,7 +716,7 @@ public sealed class IssuePage
         }
         var merge = new MergeButton(() => (projects.SelectedItem as ListViewItem)?.Tag is string p ? [p] : [], SelectedAsync, Merged);
         merge.IsEnabled = false;
-        // AI review: Claude (Settings → Repositories → agent) in the project, on the pull request's branch, with the task.
+        // AI review: Claude (Settings → Projects → agent) in the project, on the pull request's branch, with the task.
         var review = CrewButton("\uE99A", "AI review");
         review.IsEnabled = false;
         review.Margin = new Thickness(0, 0, 8, 0);
@@ -821,7 +821,7 @@ public sealed class IssuePage
     private static string FolderName(string path) =>
         System.IO.Path.GetFileName(path.TrimEnd('\\', '/')) is { Length: > 0 } n ? n : path;
 
-    /// <summary>Picks a project folder and saves it to Settings → Repositories. Null if cancelled.</summary>
+    /// <summary>Picks a project folder and saves it to Settings → Projects. Null if cancelled.</summary>
     private async Task<string?> AddProjectAsync()
     {
         var picker = new Windows.Storage.Pickers.FolderPicker { CommitButtonText = "Open Claude here" };

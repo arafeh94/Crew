@@ -115,7 +115,7 @@ public class ModelHealth(StateStore state, Action<string, string, string?>? noti
         {
             case FailureKind.Broken:
                 state.SetModelState(new ModelState(m.Id, "disabled", null, reason, now));
-                notify?.Invoke($"{m} stopped", $"Crew won't use it again until you re-enable it in Settings → AI analysis. Reason: {reason}", m.Id);
+                notify?.Invoke($"{m} stopped", $"Crew won't use it again until you re-enable it in Settings → Relay. Reason: {reason}", m.Id);
                 break;
             case FailureKind.Limited:
                 var until = now + Failures.LockFor(error, now);

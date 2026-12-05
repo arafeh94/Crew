@@ -454,7 +454,7 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// The Run popup: projects on the left, that project's saved commands on the right (Settings → Repositories →
+    /// The Run popup: projects on the left, that project's saved commands on the right (Settings → Projects →
     /// Commands), and Run. An agent command opens the agent with it; a shell command runs in the project folder.
     /// </summary>
     private void OpenRunCommand(Button anchor)
@@ -470,7 +470,7 @@ public sealed partial class MainWindow : Window
             {
                 Spacing = 12,
                 MaxWidth = 360,
-                Children = { Text("No commands yet. Add them in Settings → Repositories → Commands.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"), go },
+                Children = { Text("No commands yet. Add them in Settings → Projects → Commands.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"), go },
             };
             flyout.ShowAt(anchor);
             return;
@@ -1221,7 +1221,7 @@ public sealed partial class MainWindow : Window
         reports.Click += (_, _) => OpenReportsTab();
         var prs = IconButton(BranchIcon(), "Pull Requests");
         prs.Click += (_, _) => OpenPullRequestsTab();
-        // Pull requests come from the project folders that are git repos (Settings → Repositories).
+        // Pull requests come from the project folders that are git repos (Settings → Projects).
         void ShowPrs() => prs.Visibility = _host.Settings.GitRepos().Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         ShowPrs();
         Action showPrs = () => App.RunOnUi(ShowPrs);
