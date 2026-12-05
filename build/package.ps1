@@ -2,7 +2,8 @@
 #   build\package.ps1            -> prints the .msix path
 #   build\package.ps1 -Install   -> also installs (or updates) it for the current user, and records the clone and
 #                                   commit for Crew's update check (build\update.ps1 runs this after a pull)
-param([switch]$Install)
+# -NoTests skips the test run: for a reload when the change's own tests already passed.
+param([switch]$Install, [switch]$NoTests)
 $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..')
 $thumbFile = Join-Path $PSScriptRoot 'crew.thumbprint'
@@ -10,9 +11,11 @@ $thumbFile = Join-Path $PSScriptRoot 'crew.thumbprint'
 if (-not (Test-Path $thumbFile)) { throw 'No signing certificate yet. Run build\make-cert.ps1 first.' }
 $thumb = (Get-Content $thumbFile -Raw).Trim()
 
-Write-Host '== Tests'
-dotnet test (Join-Path $root 'tests\Crew.Core.Tests') --nologo
-if ($LASTEXITCODE -ne 0) { throw 'Tests failed; not packaging.' }
+if (-not $NoTests) {
+    Write-Host '== Tests'
+    dotnet test (Join-Path $root 'tests\Crew.Core.Tests') --nologo
+    if ($LASTEXITCODE -ne 0) { throw 'Tests failed; not packaging.' }
+}
 
 Write-Host '== Package'
 # Each build gets a higher version (1.0.<day of 2026+>.<2-second tick of day>) so it installs over the last one.
