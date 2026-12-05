@@ -146,7 +146,8 @@ public sealed class PeoplePicker : IPicker
                 return;
             }
             Mark(id, note, scores);
-            // The list shows the answer; More sits on the Auto row instead of a toast over the list.
+            // The toast (bottom-right, clear of the list) names the pick with More; More also sits on the Auto row.
+            CrewToast.ShowInCorner(_button, $"Jeff picks {name} · {note}", false, moreButton);
             if (_rows.Values.FirstOrDefault(i => i.Tag as string == AutoTag) is { } autoItem && buttons.FirstOrDefault(b => b.Label == "More") is { } more)
             {
                 Remember(autoItem);
