@@ -35,17 +35,20 @@ internal sealed class ParentPicker
     /// <summary>The dropdown alone (the issue page opens it from its own chip).</summary>
     public SearchPicker Picker => _picker;
 
+    /// <summary>Where the Suggested button is now: Root's row, or the holder a page last gave it.</summary>
+    private FrameworkElement? _suggestHome;
+
     /// <summary>
-    /// The Suggested button alone, for a page that opens <see cref="Picker"/> from its own control (the issue page's
-    /// parent tile): it leaves <see cref="Root"/> (or the page's last draw) for the caller to place.
+    /// Shows the Suggested button alone in <paramref name="holder"/>, for a page that opens <see cref="Picker"/> from
+    /// its own control (the issue page's parent tile, drawn again with each read). It leaves where it was first:
+    /// WinUI doesn't report the parent of an element whose panel isn't on screen, so the picker keeps track itself.
     /// </summary>
-    public Button Suggestion
+    public void ShowSuggestionIn(Border holder)
     {
-        get
-        {
-            if (_suggest.Parent is Panel p) p.Children.Remove(_suggest);
-            return _suggest;
-        }
+        if (_suggestHome is Panel row) row.Children.Remove(_suggest);
+        else if (_suggestHome is Border old) old.Child = null;
+        holder.Child = _suggest;
+        _suggestHome = holder;
     }
 
     /// <summary>The chosen parent's key, "" for none.</summary>
@@ -115,7 +118,9 @@ internal sealed class ParentPicker
             Pick(tag);
             Changed?.Invoke(_selected);
         };
-        Root = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Children = { _picker.Root, _clear } }, _suggest } };
+        var rootRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Children = { _picker.Root, _clear } }, _suggest } };
+        Root = rootRow;
+        _suggestHome = rootRow;
         Fill();
     }
 

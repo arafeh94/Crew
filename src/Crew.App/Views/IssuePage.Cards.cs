@@ -87,7 +87,7 @@ public sealed partial class IssuePage
         _currentParent = i.Parent?.Key ?? "";
         _parentPicker.For(i.Summary + "\n" + i.Description, i.Key, i.Parent);
         if (!partial) _ = _parentPicker.LoadAsync(); // for the Suggested parent, ready before a click
-        RenderChips(i.Type, i.Status, i.Assignee?.DisplayName, i.Priority, i.Parent, parentKnown: true);
+        _typeIcon.Glyph = Glyphs.Type(i.Type ?? "task");
 
         _drawn = ctx;
         _drawnPartial = partial;
@@ -581,67 +581,6 @@ public sealed partial class IssuePage
         return m;
     }
 
-    // ---------------------------------------------------------------- Chips under the title
-
-    /// <summary>Under the title: status, assignee, priority and parent, each opening the same picker as its Details tile.</summary>
-    private readonly StackPanel _chips = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
-    private (string? Type, string Status, string? Assignee, string? Priority, IssueParent? Parent, bool ParentKnown)? _chipState;
-
-    /// <summary>The chips, scrolling sideways (with a lean bar) when the panel is too narrow for them.</summary>
-    private FrameworkElement ChipRow()
-    {
-        var row = LeanScroll(_chips);
-        row.Margin = new Thickness(0, 6, 0, 0);
-        return row;
-    }
-
-    /// <summary>
-    /// Draws the chips: from the board row's preview at once, then from the issue once read (when the parent is known).
-    /// Status and assignee open the Details tiles' pickers once those exist; priority and parent open their own.
-    /// </summary>
-    private void RenderChips(string? type, string status, string? assignee, string? priority, IssueParent? parent = null, bool parentKnown = false)
-    {
-        _chipState = (type, status, assignee, priority, parent, parentKnown);
-        _typeIcon.Glyph = Glyphs.Type(type ?? "task");
-        _chips.Children.Clear();
-        WirePriority();
-        // The same picker button as the board's filters, sized to its content.
-        var statusChip = PickerButton(new FontIcon { Glyph = Glyphs.Status(status), FontSize = 13 }, new TextBlock { Text = status });
-        statusChip.Click += (_, _) => { if (_statusPicker is { } p && !_statusBusy) p.OpenAt(statusChip); }; // not while a change runs
-        _chips.Children.Add(statusChip);
-
-        var personChip = PickerButton(Avatar(assignee), new TextBlock { Text = assignee ?? "Unassigned" });
-        personChip.Click += (_, _) => { if (_assignPicker is { } p && !_assigning) p.OpenAt(personChip); };
-        _chips.Children.Add(personChip);
-
-        var dot = new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 8, Height = 8, Fill = Theme.B(Theme.Priority(priority)) };
-        var prChip = PickerButton(dot, new TextBlock { Text = priority is { Length: > 0 } ? priority : "No priority" });
-        prChip.Click += async (_, _) =>
-        {
-            try
-            {
-                var all = await _host.PrioritiesAsync(CancellationToken.None);
-                _priorityPicker.Set(all.Select(n => (n, n, PriorityGlyph(n))).ToList(), all.FirstOrDefault(n => n.Equals(priority, StringComparison.OrdinalIgnoreCase)) ?? "");
-                _priorityPicker.OpenAt(prChip);
-            }
-            catch (Exception ex) { Failed("Couldn't read the priorities: " + ex.Message); }
-        };
-        _chips.Children.Add(prChip);
-
-        // Parent: the same picker as the Details tile and New issue's (the most alike issue suggested first).
-        if (!parentKnown) return;
-        WireParent();
-        var parentText = new TextBlock { Text = parent is null ? "No parent" : $"{parent.Key}  {parent.Summary}", MaxWidth = 260, TextTrimming = TextTrimming.CharacterEllipsis };
-        var parentChip = PickerButton(new FontIcon { Glyph = parent is null ? "\uE8B9" : Glyphs.Type(parent.Type ?? "epic"), FontSize = 13 }, parentText);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(parentChip, parent is null ? "Parent: none" : $"Parent: {parent.Key} {parent.Summary}");
-        parentChip.Click += async (_, _) =>
-        {
-            await _parentPicker.LoadAsync();
-            _parentPicker.Picker.OpenAt(parentChip);
-        };
-        _chips.Children.Add(parentChip);
-    }
-
     /// <summary>
     /// Details: Status, Priority, Assignee and Reporter tiles, then the parent across the card. Status, Priority,
     /// Assignee and Parent open their pickers (the same ones as everywhere) and change the issue right on pick.
@@ -744,11 +683,11 @@ public sealed partial class IssuePage
         var left = new StackPanel { Spacing = 4, Children = { DescriptionView.Caps("Parent", parent is null ? P.Text3 : Theme.TextOn(P.Success)), value } };
         // With no parent: the Suggested chip (the most alike open issue), one click sets it. It hides itself when
         // there is no suggestion.
-        var suggestion = parent is null ? _parentPicker.Suggestion : null;
-        if (suggestion is not null)
+        Border? suggestion = null;
+        if (parent is null)
         {
-            suggestion.HorizontalAlignment = HorizontalAlignment.Left;
-            suggestion.Margin = new Thickness(0, 4, 0, 0);
+            suggestion = new Border { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 0) };
+            _parentPicker.ShowSuggestionIn(suggestion);
             left.Children.Add(suggestion);
         }
         Grid.SetColumn(buttons, 1);
@@ -838,7 +777,6 @@ public sealed partial class IssuePage
     /// <summary>A move announced from elsewhere: the Status tile shows it at once, before the issue is read again.</summary>
     private void ShowStatus(string status)
     {
-        if (_chipState is { } s) RenderChips(s.Type, status, s.Assignee, s.Priority, s.Parent, s.ParentKnown);
         if (_statusTile is not { } t) return;
         t.Value.Text = status;
         t.Dot.Background = Theme.B(Theme.Status(status));

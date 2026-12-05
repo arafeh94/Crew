@@ -105,7 +105,7 @@ public sealed partial class IssuePage
         if (preview is { } p)
         {
             _title.Text = p.Summary;
-            RenderChips(p.Type, p.Status, p.Assignee, p.Priority); // from the board row, before Jira answers
+            _typeIcon.Glyph = Glyphs.Type(p.Type ?? "task");
         }
         _view.Children.Add(Skeleton()); // until the issue is read
         // Filled right after it shows, not during the click that opened it: drawing a remembered issue (comments,
@@ -253,7 +253,7 @@ public sealed partial class IssuePage
         keyRow.Children.Add(KeyLabel());
         keyRow.Children.Add(buttons);
         _title.TextWrapping = TextWrapping.Wrap;
-        var header = new StackPanel { Spacing = 4, Padding = new Thickness(12, 8, 24, 4), Children = { keyRow, TitleRow(), ChipRow() } };
+        var header = new StackPanel { Spacing = 4, Padding = new Thickness(12, 8, 24, 4), Children = { keyRow, TitleRow() } };
         var viewer = _viewer = new ScrollViewer { Content = _view };
         var tabs = Tabs(viewer, new Thickness(12, 6, 24, 0)).Root;
         var scroll = SoftScroll(viewer, 12, 10, 24, 24);
@@ -339,7 +339,7 @@ public sealed partial class IssuePage
         back.Click += (_, _) => _back();
         var keyRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { back, KeyLabel() } };
         _title.TextWrapping = TextWrapping.Wrap;
-        var titles = new StackPanel { Spacing = 4, Children = { keyRow, TitleRow(), ChipRow() } };
+        var titles = new StackPanel { Spacing = 4, Children = { keyRow, TitleRow() } };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Top, Children = { WidgetRow().Root, branch, claude, reanalyze, ShareButton(), open } };
         Grid.SetColumn(buttons, 1);
         header.Children.Add(titles);
@@ -855,6 +855,7 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         catch (Exception ex)
         {
             if (_ctx is null) _ctxReady.TrySetResult(); // a Plan click waiting stops waiting
+            Log.Write($"issue {_key}: couldn't load: {ex}");
             var message = Text(ex is JiraException je ? je.Message : "Couldn't load the issue: " + ex.Message, "BodyTextBlockStyle", "SystemFillColorCriticalBrush");
             message.TextWrapping = TextWrapping.Wrap;
             if (_ctx is null) { _view.Children.Clear(); _view.Children.Add(Card(message)); }
