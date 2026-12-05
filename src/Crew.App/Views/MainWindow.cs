@@ -1277,6 +1277,9 @@ public sealed partial class MainWindow : Window
         _refresh.Click += async (_, _) =>
         {
             _refresh.IsEnabled = false;
+            // The lists kept from Jira (statuses, priorities, parent issues) are read again too.
+            _host.ForgetLists();
+            _statusList = null;
             try
             {
                 await App.RefreshNowAsync();

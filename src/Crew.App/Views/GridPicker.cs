@@ -237,7 +237,9 @@ public sealed class GridPicker : IPicker
             if (c.Tag == AddTag) item.Tapped += (_, _) => RunAdd();
             else if (!Multiple) item.Tapped += (_, _) => Pick(c.Tag); // several: the grid toggles the tile itself
             _grid.Items.Add(item);
-            if (Multiple ? _picked.Contains(c.Tag) : c.Tag == Selected) _grid.SelectedItems.Add(item);
+            // SelectedItems.Add throws (E_UNEXPECTED) in single mode: there the one chosen tile is SelectedItem.
+            if (Multiple) { if (_picked.Contains(c.Tag)) _grid.SelectedItems.Add(item); }
+            else if (c.Tag == Selected) _grid.SelectedItem = item;
         }
         _filling = false;
     }

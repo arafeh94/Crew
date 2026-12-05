@@ -451,7 +451,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     private IReadOnlyList<JiraStatus>? _statuses;
     private string? _statusesFor;
 
-    /// <summary>The statuses the projects' workflows use, in workflow order (read once per set of projects).</summary>
+    /// <summary>The statuses the projects' workflows use, in workflow order (read once per set of projects, again after Home's refresh).</summary>
     public async Task<IReadOnlyList<JiraStatus>> StatusesAsync(CancellationToken ct)
     {
         var projects = string.Join(",", Settings.ProjectKeys);
@@ -494,7 +494,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
 
     private IReadOnlyList<string>? _priorities;
 
-    /// <summary>The site's priorities (read once per run).</summary>
+    /// <summary>The site's priorities (read once, again after Home's refresh).</summary>
     public async Task<IReadOnlyList<string>> PrioritiesAsync(CancellationToken ct) =>
         _priorities ??= await Jira.PrioritiesAsync(ct);
 
@@ -508,19 +508,41 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         _ = RefreshAsync(CancellationToken.None);
     }
 
-    private (DateTimeOffset At, IReadOnlyList<JiraIssue> Issues)? _parents;
+    private (string Projects, IReadOnlyList<JiraIssue> Issues)? _parents;
+    private Task<IReadOnlyList<JiraIssue>>? _parentsLoading;
 
     /// <summary>
-    /// The issues a task can belong to: the projects' open ones, most recently updated first (up to 500). Read again
-    /// after two minutes.
+    /// The issues a task can belong to: the projects' open ones, most recently updated first (up to 500). Read once
+    /// and kept (they change little) until Home's refresh (<see cref="ForgetLists"/>) or a restart; an issue created
+    /// in Crew joins the list straight away.
     /// </summary>
-    public async Task<IReadOnlyList<JiraIssue>> ParentChoicesAsync(CancellationToken ct)
+    public Task<IReadOnlyList<JiraIssue>> ParentChoicesAsync(CancellationToken ct)
     {
-        if (_parents is { } p && DateTimeOffset.UtcNow - p.At < TimeSpan.FromMinutes(2)) return p.Issues;
-        var keys = string.Join(", ", Settings.ProjectKeys.Select(k => '"' + k + '"'));
-        var issues = await Jira.SearchAsync($"project in ({keys}) AND statusCategory != Done ORDER BY updated DESC", ct, 500);
-        _parents = (DateTimeOffset.UtcNow, issues);
-        return issues;
+        var projects = string.Join(",", Settings.ProjectKeys);
+        if (_parents is { } p && p.Projects == projects) return Task.FromResult(p.Issues);
+        return _parentsLoading ??= Load();
+        async Task<IReadOnlyList<JiraIssue>> Load()
+        {
+            try
+            {
+                var keys = string.Join(", ", Settings.ProjectKeys.Select(k => '"' + k + '"'));
+                var issues = await Jira.SearchAsync($"project in ({keys}) AND statusCategory != Done ORDER BY updated DESC", ct, 500);
+                _parents = (projects, issues);
+                return issues;
+            }
+            finally { _parentsLoading = null; }
+        }
+    }
+
+    /// <summary>
+    /// Drops the lists read from Jira once and kept (statuses, priorities, the issues a task can belong to): Home's
+    /// refresh button reads them again on next use.
+    /// </summary>
+    public void ForgetLists()
+    {
+        _statuses = null;
+        _priorities = null;
+        _parents = null;
     }
 
     /// <summary>Sets the issue another one belongs to (Jira's parent), or removes it with null.</summary>
@@ -913,10 +935,16 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         IReadOnlyList<UploadFile>? images = null)
     {
         var created = await QuickIssues.CreateAsync(draft, ct, plan, images);
+        // A new issue can be a parent at once (e.g. an epic made to hold tasks), without reading the list again.
+        if (_parents is { } kept)
+            _parents = (kept.Projects, kept.Issues.Prepend(new JiraIssue(created.Key, draft.Summary, "To Do", draft.Assignee is { } a ? new JiraUser(a.AccountId, a.DisplayName) : null,
+                null, DateTimeOffset.UtcNow, null, 0, 0, StatusCategory: "new", Type: CapType(draft.Type))).ToList());
         _ = RefreshAsync(CancellationToken.None); // show it on the board if it is already In Progress
         IssueCreated?.Invoke(created);
         return created;
     }
+
+    private static string CapType(string type) => type.Length == 0 ? type : char.ToUpperInvariant(type[0]) + type[1..];
 
     public event Action<CreatedIssue>? IssueCreated;
     public PollResult? Last { get; private set; }
