@@ -129,12 +129,25 @@ public sealed partial class MainWindow
         _tabs.AllowDropTabs = true;
         _tabs.TabDragStarting += (_, e) =>
         {
-            if (!CanDock(e.Tab)) return;
-            _dragFromTabs = e.Tab;
+            var tab = e.Tab ?? e.Item as TabViewItem;
+            var can = tab is not null && CanDock(tab);
+            Log.Write($"dock: drag starts on {(tab is null ? "no tab" : TabText(tab))}{(can ? "" : " (can't go in the panel)")}");
+            if (!can) return;
+            _dragFromTabs = tab;
             e.Data.RequestedOperation = DataPackageOperation.Move;
             _dropZone.Visibility = Visibility.Visible;
-            Log.Write($"dock: dragging {TabText(e.Tab)}");
         };
+        // The tab last pressed in the tab area: what a drag from there carries when the drag's start isn't heard.
+        _tabs.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>
+        {
+            for (var o = e.OriginalSource as DependencyObject; o is not null; o = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(o))
+                if (o is TabViewItem t)
+                {
+                    _pressedTab = t;
+                    _pressedAt = Environment.TickCount64;
+                    return;
+                }
+        }), true);
         _tabs.TabDragCompleted += (_, _) =>
         {
             _dragFromTabs = null;
@@ -155,10 +168,14 @@ public sealed partial class MainWindow
         _dock.TabDroppedOutside += (_, e) => { if (e.Tab.Tag is TabViewItem t) UndockTab(t); }; // dragged off the panel
         // The whole strip takes a tab from the tab area (its tab list handles drags itself, so these hear them anyway).
         strip.AllowDrop = true;
-        strip.AddHandler(UIElement.DragOverEvent, new DragEventHandler((_, e) => Accept(e, _dragFromTabs)), true);
+        strip.AddHandler(UIElement.DragEnterEvent, new DragEventHandler((_, e) => LogDragIn(e, "the panel")), true);
+        strip.AddHandler(UIElement.DragOverEvent, new DragEventHandler((_, e) => Accept(e, FromTabs(e))), true);
         strip.AddHandler(UIElement.DropEvent, new DragEventHandler((_, e) =>
         {
-            if (Take(ref _dragFromTabs) is { } t) DockTab(t, DropIndex(_dock, e));
+            var t = FromTabs(e);
+            _dragFromTabs = null;
+            _pressedTab = null;
+            if (Take(ref t) is { } tab) DockTab(tab, DropIndex(_dock, e));
         }), true);
 
         _dropZone.Height = 72;
@@ -181,16 +198,42 @@ public sealed partial class MainWindow
                 new TextBlock { Text = "Bottom panel", Foreground = Theme.B(p.AccentText) },
             },
         };
-        _dropZone.DragOver += (_, e) => Accept(e, _dragFromTabs);
+        _dropZone.DragEnter += (_, e) => LogDragIn(e, "the drop zone");
+        _dropZone.DragOver += (_, e) => Accept(e, FromTabs(e));
         _dropZone.Drop += (_, e) =>
         {
             _dropZone.Visibility = Visibility.Collapsed;
-            if (Take(ref _dragFromTabs) is { } t) DockTab(t);
+            var t = FromTabs(e);
+            _dragFromTabs = null;
+            _pressedTab = null;
+            if (Take(ref t) is { } tab) DockTab(tab);
         };
         Grid.SetRowSpan(_dropZone, 3);
         Canvas.SetZIndex(_dropZone, 20);
         content.Children.Add(_dropZone);
         return content;
+    }
+
+    private TabViewItem? _pressedTab;
+    private long _pressedAt;
+
+    /// <summary>
+    /// The tab-area tab being dragged: the one the drag's start named, else the one just pressed there (pressed in the
+    /// last 15 s, and the drag carries no files or text, so it isn't something dragged in from another app).
+    /// </summary>
+    private TabViewItem? FromTabs(DragEventArgs e)
+    {
+        if (_dragFromTabs is not null) return _dragFromTabs;
+        if (_pressedTab is not { } t || Environment.TickCount64 - _pressedAt > 15_000 || !CanDock(t)) return null;
+        var d = e.DataView;
+        if (d.Contains(StandardDataFormats.StorageItems) || d.Contains(StandardDataFormats.Text) || d.Contains(StandardDataFormats.WebLink)) return null;
+        return t;
+    }
+
+    private void LogDragIn(DragEventArgs e, string where)
+    {
+        var t = FromTabs(e);
+        Log.Write($"dock: drag enters {where}: {(t is null ? "nothing from the tab area" : TabText(t))}{(_dragFromTabs is null && t is not null ? " (by the press)" : "")}");
     }
 
     /// <summary>Takes a drag over this target when <paramref name="dragged"/> is the kind it takes.</summary>
