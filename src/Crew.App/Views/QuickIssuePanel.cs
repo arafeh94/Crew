@@ -16,9 +16,10 @@ namespace Crew.App.Views;
 
 /// <summary>
 /// New issue, in two steps.
-/// <para><b>Typing:</b> one command line. @tokens (people, types, difficulty, dates, parent) become chips; a dropdown
-/// inside the card (never over the Actions below) lists the @ suggestions and the existing issues that look like the
-/// note, so a duplicate is caught first. ↑↓ moves, Enter on an issue opens it, Enter with nothing picked drafts.</para>
+/// <para><b>Asking:</b> a tile per issue type (Task, Bug…). A click opens a description box for that type with
+/// Generate. @tokens typed there (people, types, difficulty, dates, parent) become chips; a dropdown inside the card
+/// (never over the Actions below) lists the @ suggestions and the existing issues that look like the note, so a
+/// duplicate is caught first. ↑↓ moves, Enter on a suggestion picks it, Ctrl+Enter or Generate drafts.</para>
 /// <para><b>Draft:</b> the AI writes the title and description (both editable) while the pills already hold what the
 /// tokens set; tokens always win over the AI. Parent picker with the suggested parent, a "Looks similar to" strip,
 /// Ctrl+Enter creates.</para>
@@ -28,16 +29,25 @@ public sealed class QuickIssuePanel
     private readonly AppHost _host = AppHost.Instance;
     private readonly TextBlock _projectKey = new() { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
 
-    // ---- Step 1: the command line and its dropdown.
+    // ---- Step 1: a tile per issue type, then the description box for the one picked and its dropdown.
     private readonly StackPanel _step1 = new() { Spacing = 8 };
+    private readonly Grid _kinds = new() { ColumnSpacing = 8, RowSpacing = 8 };
+    private readonly Dictionary<string, Border> _kindTiles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly StackPanel _compose = new() { Spacing = 8, Visibility = Visibility.Collapsed };
+    private readonly FontIcon _composeIcon = new() { FontSize = 14, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _composeTitle = new() { FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+    /// <summary>The type picked from the tiles (null on the tiles).</summary>
+    private string? _kind;
     private readonly TextBox _input = new()
     {
-        PlaceholderText = Placeholder,
-        FontSize = 15,
-        MinHeight = 42,
-        VerticalContentAlignment = VerticalAlignment.Center,
+        FontSize = 14,
+        MinHeight = 110,
+        MaxHeight = 260,
+        AcceptsReturn = true,
+        TextWrapping = TextWrapping.Wrap,
+        VerticalContentAlignment = VerticalAlignment.Top,
     };
-    private readonly StackPanel _chips = new() { Orientation = Orientation.Horizontal, Spacing = 4, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+    private readonly StackPanel _chips = new() { Orientation = Orientation.Horizontal, Spacing = 4, Visibility = Visibility.Collapsed };
     private readonly List<NoteToken> _tokens = [];
     private readonly Border _drop = new() { Visibility = Visibility.Collapsed, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Padding = new Thickness(4) };
     private readonly StackPanel _dropList = new();
@@ -87,7 +97,7 @@ public sealed class QuickIssuePanel
     private DispatcherQueueTimer? _draftSoon;
 
     /// <summary>The note behind the draft, for Edit note: its text and chips.</summary>
-    private (string Text, List<NoteToken> Tokens)? _note;
+    private (string Text, List<NoteToken> Tokens, string? Kind)? _note;
     /// <summary>The draft's base: a widget's report keeps its labels; null for a draft from the note.</summary>
     private IssueDraft? _base;
     private string _freeText = "";
@@ -112,6 +122,9 @@ public sealed class QuickIssuePanel
         Root.KeyboardAccelerators.Add(create);
         Root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
         ShowProject();
+        // The project's own types for the tiles, once the panel shows.
+        var loaded = false;
+        ((FrameworkElement)Root).Loaded += (_, _) => { if (loaded) return; loaded = true; _ = LoadPoolAsync(); };
     }
 
     public UIElement Root { get; }
@@ -143,17 +156,7 @@ public sealed class QuickIssuePanel
     private void BuildStep1()
     {
         var p = Theme.Current;
-        var send = IconButton("\uE724", "Draft the issue");
-        send.Width = send.Height = 32;
-        ((FontIcon)send.Content).Foreground = Theme.B(p.AccentText);
-        send.Margin = new Thickness(0, 0, 5, 0);
-        send.HorizontalAlignment = HorizontalAlignment.Right;
-        send.VerticalAlignment = VerticalAlignment.Center;
-        send.Click += async (_, _) => await GoDraftAsync(ai: true);
-        _chips.HorizontalAlignment = HorizontalAlignment.Left;
-        // The chips sit inside the box, before the text: the text starts after them.
-        _chips.SizeChanged += (_, _) => PadInput();
-        _input.Padding = new Thickness(12, 10, 44, 10);
+        _input.Padding = new Thickness(12, 10, 12, 10);
         _input.TextChanged += (_, _) => OnInput();
         _input.SelectionChanged += (_, _) =>
         {
@@ -164,7 +167,6 @@ public sealed class QuickIssuePanel
         _input.PreviewKeyDown += OnInputKey;
         _input.GotFocus += (_, _) => _ = LoadPoolAsync();
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_input, "New issue note");
-        var line = new Grid { Children = { _input, _chips, send } };
 
         _drop.Background = Theme.B(p.Card2);
         _drop.BorderBrush = Theme.B(p.Border);
@@ -173,18 +175,128 @@ public sealed class QuickIssuePanel
         _similarHead = Head("SIMILAR ISSUES", "· check it doesn't exist already");
         _divider = new Border { Height = 1, Background = Theme.B(p.Border), Margin = new Thickness(6, 4, 6, 4) };
         _hints = Hints();
-        _step1.Children.Add(line);
-        _step1.Children.Add(_drop);
+
+        // The picked type's head: its icon and name, Back to the tiles.
+        var back = CrewButton("\uE72B", "Back", text: true);
+        back.Click += (_, _) => ShowKinds();
+        var head = new Grid { ColumnSpacing = 8 };
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _composeIcon.Foreground = Theme.B(p.Text1);
+        _composeTitle.Foreground = Theme.B(p.Text1);
+        head.Children.Add(_composeIcon);
+        Grid.SetColumn(_composeTitle, 1);
+        head.Children.Add(_composeTitle);
+        Grid.SetColumn(back, 2);
+        head.Children.Add(back);
+
+        var generate = CrewButton("\uE945", "Generate", primary: true);
+        generate.HorizontalAlignment = HorizontalAlignment.Right;
+        generate.Click += async (_, _) => await GoDraftAsync(ai: true);
+
+        _compose.Children.Add(head);
+        _compose.Children.Add(_chips);
+        _compose.Children.Add(_input);
+        _compose.Children.Add(_drop);
+        _compose.Children.Add(generate);
+        _step1.Children.Add(_kinds);
+        _step1.Children.Add(_compose);
+        ArrangeKinds();
     }
 
-    private const string Placeholder = "@task @sam what to do · Enter to draft";
-
-    /// <summary>The text starts after the chips; the example hint only shows while there are none.</summary>
-    private void PadInput()
+    /// <summary>The tile for a type, built once and kept.</summary>
+    private Border KindTile(string type)
     {
-        _input.Padding = new Thickness(_tokens.Count == 0 ? 12 : _chips.ActualWidth + 14, 10, 44, 10);
-        _input.PlaceholderText = _tokens.Count == 0 ? Placeholder : "";
+        if (_kindTiles.TryGetValue(type, out var have)) return have;
+        var p = Theme.Current;
+        var icon = new Border
+        {
+            Width = 34,
+            Height = 34,
+            CornerRadius = new CornerRadius(8),
+            Background = Theme.B(p.Card2),
+            BorderBrush = Theme.B(p.Border),
+            BorderThickness = new Thickness(1),
+            Child = new FontIcon { Glyph = Glyphs.Type(type), FontSize = 15, Foreground = Theme.B(p.Text1), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+        };
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
+        text.Children.Add(new TextBlock { Text = type, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis });
+        text.Children.Add(new TextBlock { Text = "New " + type.ToLowerInvariant(), FontSize = 12, Foreground = Theme.B(p.Text2), TextTrimming = TextTrimming.CharacterEllipsis });
+        var row = new Grid { ColumnSpacing = 10 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.Children.Add(icon);
+        Grid.SetColumn(text, 1);
+        row.Children.Add(text);
+        var tile = new Border
+        {
+            Background = Theme.B(p.Card),
+            BorderBrush = Theme.B(p.Border),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 9, 12, 9),
+            Child = row,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tile, "New " + type);
+        Pressable(tile, () => ShowCompose(type));
+        _kindTiles[type] = tile;
+        return tile;
     }
+
+    /// <summary>
+    /// The tiles for the project's types (Task and Bug first, epics and sub-tasks left out: they're made elsewhere),
+    /// up to three a row. Kept tiles are re-arranged, never rebuilt.
+    /// </summary>
+    private void ArrangeKinds()
+    {
+        static int Order(string t) => t.ToLowerInvariant() switch { "task" => 0, "bug" => 1, "story" => 2, _ => 3 };
+        var types = _types.Where(t => !t.Equals("Epic", StringComparison.OrdinalIgnoreCase) && !t.Replace("-", "").Equals("subtask", StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(Order).ThenBy(t => t, StringComparer.OrdinalIgnoreCase).ToList();
+        if (types.Count == 0) types = ["Task", "Bug"];
+        const int per = 3;
+        var cols = Math.Min(per, types.Count);
+        _kinds.Children.Clear();
+        _kinds.ColumnDefinitions.Clear();
+        _kinds.RowDefinitions.Clear();
+        for (var c = 0; c < cols; c++) _kinds.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (var r = 0; r < (types.Count + per - 1) / per; r++) _kinds.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        for (var i = 0; i < types.Count; i++)
+        {
+            var tile = KindTile(types[i]);
+            Grid.SetRow(tile, i / per);
+            Grid.SetColumn(tile, i % per);
+            _kinds.Children.Add(tile);
+        }
+    }
+
+    /// <summary>The description box for a type, focused.</summary>
+    private void ShowCompose(string type)
+    {
+        _kind = type;
+        _composeIcon.Glyph = Glyphs.Type(type);
+        _composeTitle.Text = "New " + type.ToLowerInvariant();
+        _input.PlaceholderText = $"Describe the {type.ToLowerInvariant()}: what to do and why. @ adds a person, difficulty, a date or an epic.";
+        _kinds.Visibility = Visibility.Collapsed;
+        _compose.Visibility = Visibility.Visible;
+        _ = LoadPoolAsync();
+        _input.Focus(FocusState.Programmatic);
+    }
+
+    /// <summary>Back to the tiles; what was typed goes.</summary>
+    private void ShowKinds()
+    {
+        _kind = null;
+        _tokens.Clear();
+        RenderChips();
+        SetInput("", 0);
+        _drop.Visibility = Visibility.Collapsed;
+        _compose.Visibility = Visibility.Collapsed;
+        _kinds.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>The chips show above the box while there are any.</summary>
+    private void PadInput() => _chips.Visibility = _tokens.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
 
     private UIElement Hints()
     {
@@ -230,6 +342,7 @@ public sealed class QuickIssuePanel
         try
         {
             _types = await _host.IssueTypeNamesAsync(CancellationToken.None);
+            ArrangeKinds();
             _open = await _host.ParentChoicesAsync(CancellationToken.None);
             if (_input.Text.Length > 0) UpdateDrop();
         }
@@ -333,9 +446,13 @@ public sealed class QuickIssuePanel
                 e.Handled = true;
                 break;
             case VirtualKey.Enter:
-                e.Handled = true;
-                if (open && _hi >= 0) _options[_hi].Run();
-                else _ = GoDraftAsync(ai: true);
+                // Enter picks the highlighted suggestion, Ctrl+Enter generates; a plain Enter is a new line.
+                if (open && _hi >= 0) { _options[_hi].Run(); e.Handled = true; }
+                else if (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down))
+                {
+                    e.Handled = true;
+                    _ = GoDraftAsync(ai: true);
+                }
                 break;
             case VirtualKey.Tab:
                 if (open && _hi >= 0 && !_options[_hi].Issue) { _options[_hi].Run(); e.Handled = true; }
@@ -345,7 +462,7 @@ public sealed class QuickIssuePanel
             case VirtualKey.Escape:
                 e.Handled = true;
                 if (open) { _dismissed = true; _drop.Visibility = Visibility.Collapsed; }
-                else { SetInput("", 0); _tokens.Clear(); RenderChips(); }
+                else ShowKinds();
                 break;
             case VirtualKey.Back when _input.SelectionStart == 0 && _input.SelectionLength == 0 && _tokens.Count > 0:
                 _tokens.RemoveAt(_tokens.Count - 1);
@@ -626,10 +743,11 @@ public sealed class QuickIssuePanel
         UpdateDrop();
     }
 
-    /// <summary>Puts text in the box (e.g. "@task @tom ") and focuses it at the end.</summary>
+    /// <summary>Opens the description box (a Task unless the text has an @type) with text in it, focused at the end.</summary>
     public void Prefill(string text)
     {
         ResetAll();
+        ShowCompose("Task");
         _input.Text = text;
         _input.Focus(FocusState.Programmatic);
         _input.SelectionStart = _input.Text.Length;
@@ -855,7 +973,7 @@ public sealed class QuickIssuePanel
         var (free, typed) = NoteTokens.Parse(text, ctx);
         var tokens = _tokens.Where(t => typed.All(x => x.Kind != t.Kind)).Concat(typed).ToList();
         if (free.Trim().Length == 0 && tokens.Count == 0) return;
-        _note = (text, _tokens.ToList());
+        _note = (text, _tokens.ToList(), _kind);
 
         var s = _host.Settings;
         var channels = s.DiscordChannels;
@@ -864,7 +982,7 @@ public sealed class QuickIssuePanel
         _freeText = string.Join(' ', note.Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => !w.StartsWith('@')));
         var invitesText = invites.Count > 0 ? CommentService.InviteLines(invites) : "";
 
-        var type = tokens.FirstOrDefault(t => t.Kind == TokenKind.Type)?.Value ?? _types.FirstOrDefault(t => t.Equals("Task", StringComparison.OrdinalIgnoreCase)) ?? "Task";
+        var type = tokens.FirstOrDefault(t => t.Kind == TokenKind.Type)?.Value ?? _kind ?? _types.FirstOrDefault(t => t.Equals("Task", StringComparison.OrdinalIgnoreCase)) ?? "Task";
         var today = DateOnly.FromDateTime(DateTime.Today);
         _defaults = (1, today.AddDays(QuickIssueService.CalendarDays(today, 2)));
         var points = tokens.FirstOrDefault(t => t.Kind == TokenKind.Points)?.Points ?? _defaults.Points;
@@ -999,8 +1117,7 @@ public sealed class QuickIssuePanel
         Settle(created);
         var key = created.Key;
         Toast((FrameworkElement)Root, $"Created {key}", action: ("Open", () => App.OpenIssue(key)));
-        ResetAll();
-        _input.Focus(FocusState.Programmatic); // ready for the next one
+        ResetAll(); // the tiles, ready for the next one
     }
 
     /// <summary>Back to an empty note; asks first when the title or description was typed by hand.</summary>
@@ -1022,12 +1139,12 @@ public sealed class QuickIssuePanel
         ResetAll();
         if (note is { } n)
         {
+            ShowCompose(n.Kind ?? "Task");
             _tokens.AddRange(n.Tokens);
             RenderChips();
             _input.Text = n.Text;
             _input.SelectionStart = n.Text.Length;
         }
-        _input.Focus(FocusState.Programmatic);
     }
 
     private void ResetAll()
@@ -1043,10 +1160,7 @@ public sealed class QuickIssuePanel
         HideError();
         _step2.Visibility = Visibility.Collapsed;
         _step1.Visibility = Visibility.Visible;
-        _tokens.Clear();
-        RenderChips();
-        SetInput("", 0);
-        _drop.Visibility = Visibility.Collapsed;
+        ShowKinds();
         _titleTyped = _descTyped = false;
     }
 
