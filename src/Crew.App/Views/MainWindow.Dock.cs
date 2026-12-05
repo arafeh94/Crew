@@ -40,6 +40,7 @@ public sealed partial class MainWindow
     /// <summary>Docked terminals by id, kept across windows (a theme change makes a new one; its terminals come back docked).</summary>
     private static readonly HashSet<string> DockedTerminals = [];
     private static bool _dockFolded;
+    private long _dockOpenedAt;
 
     /// <summary>The tab area's main tabs, most recently shown last (where a tab goes back to; current_tab's "before").</summary>
     private readonly List<TabViewItem> _tabHistory = [];
@@ -50,7 +51,9 @@ public sealed partial class MainWindow
     /// <summary>The pages, the handle and the bottom panel, one above the other (in the window's second row).</summary>
     private Grid DockLayout(UIElement pages)
     {
-        var content = new Grid();
+        // The panel is a card of its own (as an IDE's tool window): rounded, apart from the page by a gap in the tab
+        // bar's colour, its strip and its terminal on one surface, no line between them.
+        var content = new Grid { Background = Brush("CrewStripBackground") };
         content.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         content.RowDefinitions.Add(_dockRow);
@@ -59,11 +62,18 @@ public sealed partial class MainWindow
         content.Children.Add(_dockHandle);
 
         // The panel: its strip (tabs, +, ⌄ … minimize), then the docked pages.
-        _dock.Background = Brush("CrewStripBackground");
+        var p = Theme.Current;
+        var clear = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        _dock.Background = Theme.B(p.Card);
+        _dock.Resources["TabViewBorderBrush"] = clear; // the line TabView draws under its strip
+        _dock.Resources["TabViewSelectedItemBorderBrush"] = clear;
+        _dock.Resources["TabViewItemHeaderBackgroundSelected"] = Theme.B(p.Card2);
+        _dock.Resources["TabViewItemHeaderBackgroundSelectedPointerOver"] = Theme.B(p.Card2);
+        _dock.Resources["TabViewItemHeaderBackgroundPointerOver"] = Theme.B(p.Card2);
         _dock.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
         _dockTerminalMenu = TerminalMenuButton(dock: true);
         _dock.TabStripFooter = _dockTerminalMenu;
-        var strip = new Grid { Background = Brush("CrewStripBackground") };
+        var strip = new Grid { Background = Theme.B(p.Card) };
         strip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         strip.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         strip.Children.Add(_dock);
@@ -73,12 +83,24 @@ public sealed partial class MainWindow
         _dockFold.Click += (_, _) => FoldDock(!_dockFolded);
         Grid.SetColumn(_dockFold, 1);
         strip.Children.Add(_dockFold);
+        // Double-click the strip (a tab or the empty part, not a button): minimize, or bring it back up.
+        strip.DoubleTapped += (_, e) =>
+        {
+            for (var d = e.OriginalSource as DependencyObject; d is not null && !ReferenceEquals(d, strip); d = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(d))
+                if (d is Microsoft.UI.Xaml.Controls.Primitives.ButtonBase) return;
+            e.Handled = true;
+            // A double-click on a tab while minimized: its first click already brought the panel up.
+            if (Environment.TickCount64 - _dockOpenedAt < 800) return;
+            FoldDock(!_dockFolded);
+        };
         _dockPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _dockPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        _dockPanel.BorderBrush = Theme.B(Theme.Current.Border);
-        _dockPanel.BorderThickness = new Thickness(0, 1, 0, 0);
+        _dockPanel.Background = Theme.B(p.Card);
+        _dockPanel.CornerRadius = new CornerRadius(8);
+        _dockPanel.Margin = new Thickness(6, 6, 6, 6); // the gap above is where the handle is
+        _dockPanel.Padding = new Thickness(0, 0, 0, 6);
         _dockPanel.Children.Add(strip);
-        _dockPages.Background = Brush("CrewPageBackground");
+        _dockPages.Margin = new Thickness(6, 0, 6, 0); // inside the rounded corners
         Grid.SetRow(_dockPages, 1);
         _dockPanel.Children.Add(_dockPages);
         Grid.SetRow(_dockPanel, 2);
@@ -125,7 +147,6 @@ public sealed partial class MainWindow
             if (Dragged(e, DragFromTabs) is { } t) DockTab(t, DropIndex(_dock, e));
         };
 
-        var p = Theme.Current;
         _dropZone.Height = 72;
         _dropZone.Margin = new Thickness(16, 0, 16, 16);
         _dropZone.VerticalAlignment = VerticalAlignment.Bottom;
@@ -205,7 +226,12 @@ public sealed partial class MainWindow
         var back = new MenuFlyoutItem { Text = "Move back to tabs", Icon = new FontIcon { Glyph = "\uE740" } };
         back.Click += (_, _) => UndockTab(t);
         proxy.ContextFlyout = new MenuFlyout { Items = { back } };
-        proxy.Tapped += (_, _) => { if (_dockFolded) FoldDock(false); }; // the shown tab clicked while minimized
+        proxy.Tapped += (_, _) => // the shown tab clicked while minimized
+        {
+            if (!_dockFolded) return;
+            FoldDock(false);
+            _dockOpenedAt = Environment.TickCount64;
+        };
         _docked[t] = proxy;
         t.Visibility = Visibility.Collapsed;
         if (_tabPages.TryGetValue(t, out var page)) MovePage(page, _dockPages);
@@ -395,7 +421,7 @@ internal sealed class DockHandle : Grid
     public DockHandle()
     {
         Height = 6;
-        Margin = new Thickness(0, -3, 0, -3);
+        Margin = new Thickness(0, 0, 0, -6); // over the gap between the page and the panel
         Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
         Canvas.SetZIndex(this, 5);
         ProtectedCursor = Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.SizeNorthSouth);
