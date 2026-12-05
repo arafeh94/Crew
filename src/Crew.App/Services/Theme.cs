@@ -278,6 +278,40 @@ public static class Theme
         Set("HyperlinkButtonForegroundPressed", p.AccentPressed);
         Set("TextOnAccentFillColorPrimaryBrush", p.OnAccent);
 
+        // Picked items in lists and tile grids (the status filters' tiles, every GridPicker): WinUI takes these from
+        // the Windows accent (SystemListAccent*), not SystemAccentColor, so they came out in the OS colour (red on the
+        // lead's PC). The palette's accent instead: a soft fill, the tick and the selection bar in the accent.
+        var soft = p.Dark ? (byte)0x2E : (byte)0x22;
+        var softer = p.Dark ? (byte)0x40 : (byte)0x30;
+        var softest = p.Dark ? (byte)0x52 : (byte)0x40;
+        void SetTint(string key, string hex, byte alpha)
+        {
+            var c = Parse(hex);
+            r[key] = Windows.UI.Color.FromArgb(alpha, c.R, c.G, c.B);
+        }
+        SetTint("SystemListAccentLowColor", p.Accent, soft);
+        SetTint("SystemListAccentMediumColor", p.Accent, softer);
+        SetTint("SystemListAccentHighColor", p.Accent, softest);
+        Set("SystemControlHighlightListAccentLowBrush", p.Accent, soft);
+        Set("SystemControlHighlightListAccentMediumBrush", p.Accent, softer);
+        Set("SystemControlHighlightListAccentHighBrush", p.Accent, softest);
+        foreach (var item in new[] { "ListViewItem", "GridViewItem" })
+        {
+            Set(item + "BackgroundSelected", p.Accent, soft);
+            Set(item + "BackgroundSelectedPointerOver", p.Accent, softer);
+            Set(item + "BackgroundSelectedPressed", p.Accent, softest);
+            Set(item + "SelectionIndicatorBrush", p.Accent);
+            Set(item + "SelectionIndicatorPointerOverBrush", p.AccentHover);
+            Set(item + "SelectionIndicatorPressedBrush", p.AccentPressed);
+            Set(item + "CheckBrush", p.OnAccent);
+            Set(item + "CheckBoxBrush", p.Text3);
+            Set(item + "CheckBoxSelectedBrush", p.Accent);
+            Set(item + "CheckBoxSelectedPointerOverBrush", p.AccentHover);
+            Set(item + "CheckBoxSelectedPressedBrush", p.AccentPressed);
+            Set(item + "SelectedBorderBrush", p.Accent);
+            Set(item + "ForegroundSelected", p.Text1);
+        }
+
         // Tabs
         Set("TabViewBackground", p.Strip);
         Set("TabViewItemHeaderBackgroundPointerOver", p.Card);
