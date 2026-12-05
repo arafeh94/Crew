@@ -483,10 +483,8 @@ public sealed partial class SettingsPage
 
         _staleDays.Header = null;
         _staleDays.Width = 130;
-        var addFilter = CrewButton("\uE710", "Add filter");
-        addFilter.Click += (_, _) => OpenFilterBox();
-        var filtersBlock = StatusFiltersBlock(); // the chips, the AI box and the editors
-        _filtersRow = SRow("Status filters", "Each adds a tile to the board's status filter. Click one to change it.", addFilter).Under(filtersBlock);
+        var filtersBlock = StatusFiltersBlock(); // the chips (Add filter last), the AI box and the editors
+        _filtersRow = SRow("Status filters", "Each adds a tile to the board's status filter. Click one to change it.").Under(filtersBlock);
         var board = Group(SRow("Mark issues stale after", "Days without an update", _staleDays).Root, _filtersRow.Root);
 
         // People: load, filter by name or group, then the table.
@@ -535,24 +533,18 @@ public sealed partial class SettingsPage
             };
         });
 
-        // Check Jira every: friendly steps, saved as seconds; anything else shows as Custom.
-        var poll = new ComboBox { MinWidth = 170 };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(poll, "Check Jira every");
-        poll.SelectionChanged += (_, _) => { if (poll.SelectedItem is ComboBoxItem { Tag: int s }) _poll.Value = s; };
-        void FillPoll()
-        {
-            poll.Items.Clear();
-            var now = double.IsNaN(_poll.Value) ? 60 : (int)_poll.Value;
-            var steps = new (int Seconds, string Label)[] { (30, "30 seconds"), (60, "1 minute"), (120, "2 minutes"), (300, "5 minutes"), (600, "10 minutes"), (900, "15 minutes"), (1800, "30 minutes"), (3600, "1 hour") };
-            if (steps.All(s => s.Seconds != now)) poll.Items.Add(new ComboBoxItem { Content = $"Custom ({now} s)", Tag = now });
-            foreach (var (s, label) in steps) poll.Items.Add(new ComboBoxItem { Content = label, Tag = s });
-            poll.SelectedItem = poll.Items.OfType<ComboBoxItem>().First(i => (int)i.Tag == now);
-        }
-        _afterLoad.Add(FillPoll);
+        // Check Jira every: a slider that stops on friendly steps (as Difficulty does), saved as seconds; another
+        // value (an older setting) shows as itself until a step is picked.
+        var poll = new StopsPicker("\uE72C", "Check Jira every",
+            [new(30, "30s", "30 seconds"), new(60, "1m", "1 minute"), new(120, "2m", "2 minutes"), new(300, "5m", "5 minutes"),
+             new(600, "10m", "10 minutes"), new(900, "15m", "15 minutes"), new(1800, "30m", "30 minutes"), new(3600, "1h", "1 hour")],
+            s => $"Every {s} seconds");
+        poll.Changed += s => _poll.Value = s;
+        _afterLoad.Add(() => poll.Set(double.IsNaN(_poll.Value) ? 60 : (int)_poll.Value));
         var checking = Group(
-            SRow("Check Jira every", "Minimum 30 seconds", poll).Root,
+            SRow("Check Jira every", "Minimum 30 seconds", poll.Root).Root,
             SRow("Alert me about my own changes", "Show toasts for edits you made yourself", Switch(_ownChanges, "Alert me about my own changes")).Root);
-        Track(() => _poll.Value, v => { _poll.Value = v; FillPoll(); });
+        Track(() => _poll.Value, v => { _poll.Value = v; poll.Set(double.IsNaN(v) ? 60 : (int)v); });
         Track(() => _ownChanges.IsOn, v => _ownChanges.IsOn = v);
 
         return Page(

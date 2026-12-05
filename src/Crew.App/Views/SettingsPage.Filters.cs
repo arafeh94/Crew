@@ -25,6 +25,7 @@ public sealed partial class SettingsPage
     /// <summary>The projects' statuses as picker tiles (workflow order), once loaded; until then a row offers its own.</summary>
     private IReadOnlyList<(string Tag, string Label, string Glyph)> _statusChoices = [];
     private bool _statusesAsked;
+    private Button? _filterAdd; // the row's last chip
 
     /// <summary>The filters as chips (a click opens that filter to change it), the box Add filter opens, and the open ones.</summary>
     private FrameworkElement StatusFiltersBlock()
@@ -35,6 +36,18 @@ public sealed partial class SettingsPage
         _filterAi = ai;
         _filterDescribe = describe;
         LoadStatusChoices();
+        // Add filter: the last chip of the row, in the chips' look.
+        _filterAdd = new Button
+        {
+            Content = RulesEditor.ChipContent("\uE710", "Add filter", menu: false),
+            Padding = new Thickness(10, 4, 10, 5),
+            MinHeight = 0,
+            CornerRadius = new CornerRadius(4),
+        };
+        Style(_filterAdd, ButtonKind.Outlined);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_filterAdd, "Add filter");
+        _filterAdd.Click += (_, _) => OpenFilterBox();
+        _filterChips.Children.Add(_filterAdd);
         _filterChips.Margin = new Thickness(0, 8, 0, 0);
         return _filtersBlock = new StackPanel { Spacing = 10, Children = { _filterChips, ai, _filterRows } };
     }
@@ -131,7 +144,7 @@ public sealed partial class SettingsPage
         var entry = (name, statuses, (UIElement)row, chip);
         _filters.Add(entry);
         _filterRows.Children.Add(row);
-        _filterChips.Children.Add(chip);
+        _filterChips.Children.Insert(_filterAdd is { } add && _filterChips.Children.IndexOf(add) is >= 0 and var at ? at : _filterChips.Children.Count, chip);
         remove.Click += (_, _) =>
         {
             _filters.Remove(entry);
@@ -145,6 +158,7 @@ public sealed partial class SettingsPage
         _filters.Clear();
         _filterRows.Children.Clear();
         _filterChips.Children.Clear();
+        if (_filterAdd is not null) _filterChips.Children.Add(_filterAdd); // Add filter stays, last
     }
 
     /// <summary>The projects' statuses, plus any of <paramref name="picked"/> they don't have (so they stay chosen).</summary>
