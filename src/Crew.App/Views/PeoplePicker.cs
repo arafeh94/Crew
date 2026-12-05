@@ -163,8 +163,9 @@ public sealed class PeoplePicker : IPicker
     }
 
     /// <summary>
-    /// Shows Jeff's answer on the rows: the pick with the lightning, its note and score ("⚡ Good fit · 61%"), every
-    /// other scored person with theirs ("12%"). The pick is selected and scrolled to: Enter or a click confirms.
+    /// Shows Jeff's answer on the rows: every scored person's score at the right edge of their row, muted, in one
+    /// column; the pick's in the accent with the lightning and how well they fit ("⚡ Strong fit · 90%"). The pick is
+    /// selected and scrolled to: Enter or a click confirms.
     /// </summary>
     private void Mark(string id, string? note, IReadOnlyDictionary<string, double>? scores)
     {
@@ -175,44 +176,59 @@ public sealed class PeoplePicker : IPicker
         if (item is null) { _search.Text = ""; Fill(""); item = Row(id); }
         if (item is null) return;
         var p = Crew.App.Services.Theme.Current;
-        static string Percent(double v) => $"{Math.Round(v * 100):0}%";
+        static string Percent(double v) => v < 0.005 ? "<1%" : $"{Math.Round(v * 100):0}%";
 
-        // Everyone Jeff scored: their score after the name, muted.
+        // A row: the name on the left (trimmed when long), Jeff's part on the right.
+        UIElement Scored(string name, UIElement right, bool picked)
+        {
+            var grid = new Grid { ColumnSpacing = 12 };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.Children.Add(new TextBlock
+            {
+                Text = name,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                FontWeight = picked ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            Grid.SetColumn((FrameworkElement)right, 1);
+            grid.Children.Add(right);
+            return grid;
+        }
+
         foreach (var (who, score) in scores ?? new Dictionary<string, double>())
         {
             if (who == id || Row(who) is not { Content: TextBlock name } row) continue;
             Remember(row);
-            row.Content = new StackPanel
+            row.Content = Scored(name.Text, new TextBlock
             {
-                Orientation = Orientation.Horizontal,
-                Spacing = 8,
-                Children =
-                {
-                    new TextBlock { Text = name.Text, VerticalAlignment = VerticalAlignment.Center },
-                    new TextBlock { Text = Percent(score), FontSize = 12, Foreground = Crew.App.Services.Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center },
-                },
-            };
+                Text = Percent(score),
+                FontSize = 12,
+                MinWidth = 32,
+                TextAlignment = TextAlignment.Right,
+                Foreground = Crew.App.Services.Theme.B(p.Text3),
+                VerticalAlignment = VerticalAlignment.Center,
+            }, picked: false);
         }
 
-        // The pick: the lightning, Jeff's note ("Good fit") and its score, as the Auto row reads.
         var picked = item.Content as TextBlock;
         Remember(item);
         var label = note ?? "";
         if (scores?.TryGetValue(id, out var own) == true) label += (label.Length > 0 ? " · " : "") + Percent(own);
-        item.Content = new StackPanel
+        item.Content = Scored(picked?.Text ?? "", new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 8,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
-                new TextBlock { Text = picked?.Text ?? "", VerticalAlignment = VerticalAlignment.Center },
                 new FontIcon { Glyph = "\uE945", FontSize = 12, Foreground = Crew.App.Services.Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center },
-                new TextBlock { Text = label, FontSize = 12, Foreground = Crew.App.Services.Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center },
+                new TextBlock { Text = label, FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Crew.App.Services.Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center },
             },
-        };
+        }, picked: true);
         _list.SelectedItem = item;
         _list.ScrollIntoView(item);
-        item.Focus(FocusState.Keyboard);
+        item.Focus(FocusState.Programmatic); // Enter confirms; no keyboard focus ring drawn over the selection
     }
 
     /// <summary>Keeps a row's own content, to put back when the list opens again.</summary>
@@ -307,7 +323,13 @@ public sealed class PeoplePicker : IPicker
         var indent = TeamGroups.Names(_team).Count > 0;
         foreach (var e in entries)
         {
-            var item = new ListViewItem { Tag = e.Tag, Padding = new Thickness(e.Kind == 2 && indent ? 30 : 12, 6, 12, 6), MinHeight = 0 };
+            var item = new ListViewItem
+            {
+                Tag = e.Tag,
+                Padding = new Thickness(e.Kind == 2 && indent ? 30 : 12, 6, 12, 6),
+                MinHeight = 0,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch, // Jeff's scores sit at the row's right edge
+            };
             item.Content = e.Kind switch
             {
                 1 => new StackPanel
