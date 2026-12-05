@@ -60,7 +60,7 @@ public sealed partial class DiffPage
     private readonly Dictionary<DiffFile, Border> _badges = [];
     private Task _prsLoaded = Task.CompletedTask;
     private Button _resolveAll = null!;
-    private Button _merge = null!;
+    private MergeButton _merge = null!;
     private bool _opened; // the review opened a commented file already
 
     private const string ReviewIdle = "REVIEW WITH CLAUDE";
@@ -109,12 +109,10 @@ public sealed partial class DiffPage
         _resolveAll.HorizontalContentAlignment = HorizontalAlignment.Center;
         _resolveAll.Padding = new Thickness(14, 8, 16, 8);
         _resolveAll.Click += async (_, _) => await ResolveAllAsync();
-        _merge = _pr is null ? CrewButton("\uE73E", "Squash and merge", primary: true) : CrewButton(MergeDialog.Glyph, "Merge", primary: true);
-        _merge.HorizontalAlignment = HorizontalAlignment.Stretch;
-        _merge.HorizontalContentAlignment = HorizontalAlignment.Center;
-        _merge.Padding = new Thickness(14, 10, 16, 10);
-        _merge.Click += (_, _) => { if (_pr is null) ConfirmMerge(); else MergeFromDialog(); };
-        var footer = new StackPanel { Spacing = 8, Margin = new Thickness(0, 4, 0, 0), Children = { _resolveAll, _merge } };
+        // The shared merge button: the tab's pull request, or the issue's open ones.
+        _merge = new MergeButton(MergeTargetsAsync, MergedHere);
+        _merge.Root.HorizontalAlignment = HorizontalAlignment.Right;
+        var footer = new StackPanel { Spacing = 8, Margin = new Thickness(0, 4, 0, 0), Children = { _resolveAll, _merge.Root } };
         UpdateFooter();
         return footer;
     }
@@ -139,7 +137,9 @@ public sealed partial class DiffPage
     {
         if (_resolveAll is null) return;
         _resolveAll.IsEnabled = OpenClaude().Count > 0;
-        _merge.IsEnabled = _pr is null ? OpenPrs().Count > 0 : PrCanMerge();
+        if (_pr is not { } pr) _merge.IsEnabled = OpenPrs().Count > 0;
+        else _merge.Blocker = PrCanMerge() ? null
+            : pr.State.Equals("OPEN", StringComparison.OrdinalIgnoreCase) ? pr.MergeBlocker ?? "GitHub won't merge it now" : pr.State.ToLowerInvariant();
         ShowOpenTalks();
     }
 
@@ -550,64 +550,45 @@ public sealed partial class DiffPage
         if (done > 0) Toast(_resolveAll, $"Resolved {done} comment{(done == 1 ? "" : "s")}");
     }
 
-    /// <summary>Asks first (naming the pull request and the comments still open), then squash-merges it on GitHub.</summary>
-    private void ConfirmMerge()
+    /// <summary>What the merge button merges: the tab's pull request (read again from GitHub first), or the issue's open ones.</summary>
+    private async Task<IReadOnlyList<PrDetails>> MergeTargetsAsync()
     {
-        var prs = OpenPrs();
-        if (prs.Count == 0) return;
-        var open = OpenClaude().Count;
-        var what = string.Join(", ", prs.Select(x => $"#{x.Pr.Number} into {x.Pr.Base}"));
-        var text = new TextBlock
+        if (_pr is not null)
         {
-            Text = $"Squash and merge {what}?" + (open > 0 ? $"\n{open} of Claude's comment{(open == 1 ? " is" : "s are")} still open." : ""),
-            TextWrapping = TextWrapping.Wrap, MaxWidth = 300, Foreground = Theme.B(Theme.Current.Text1),
-        };
-        var go = CrewButton("\uE73E", "Squash and merge", primary: true);
-        var keep = CrewButton("", "Cancel", text: true);
-        var flyout = new Flyout
-        {
-            Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Top,
-            Content = new StackPanel { Spacing = 12, Children = { text, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { go, keep } } } },
-        };
-        keep.Click += (_, _) => flyout.Hide();
-        var started = false; // a double click merges once
-        go.Click += async (_, _) =>
-        {
-            if (started) return;
-            started = true;
-            go.IsEnabled = false;
-            flyout.Hide();
-            await MergeAsync(prs);
-        };
-        flyout.ShowAt(_merge);
+            await ReloadPrAsync();
+            return _pr is { } fresh && PrCanMerge() ? [fresh] : [];
+        }
+        var list = new List<PrDetails>();
+        foreach (var (path, pr) in OpenPrs())
+            if (await Task.Run(() => Prs.DetailsAsync(path, pr.Number, CancellationToken.None)) is { } d) list.Add(d);
+        return list;
     }
 
-    private async Task MergeAsync(List<(string RepoPath, PullRequest Pr)> prs)
+    /// <summary>
+    /// After a merge from this tab. The tab's pull request: the diff closes (side panel or tab), the work is done. The
+    /// issue's pull requests: each is noted on Jira and fetched, then the diff loads again.
+    /// </summary>
+    private async void MergedHere(IReadOnlyList<PrDetails> merged)
     {
-        _merge.IsEnabled = false;
-        var merged = new List<string>();
-        foreach (var (path, pr) in prs)
+        if (_pr is { } pr)
         {
-            try { await Task.Run(() => Prs.MergeAsync(path, pr.Number, "squash", CancellationToken.None)); }
-            catch (Exception ex)
-            {
-                Log.Write($"diff {_key}: merge #{pr.Number}: {ex.Message}");
-                Toast(_merge, $"Couldn't merge #{pr.Number}: " + ex.Message, error: true);
-                continue;
-            }
-            merged.Add($"#{pr.Number}");
-            var repoName = System.IO.Path.GetFileName(path.TrimEnd('\\', '/'));
-            try { await _host.PostCommentAsync(_key, $"Squashed and merged pull request #{pr.Number} ({pr.Head} → {pr.Base}, in {repoName}): {pr.Url}", CancellationToken.None, null); }
+            _prMerged = true;
+            _merge.Root.Visibility = Visibility.Collapsed;
+            _target.Child = MergeDialog.BranchPill(pr.Pr.Base, "merged into " + pr.Pr.Base);
+            UpdateFooter();
+            App.RefreshPullRequests();
+            if (_inPanel is { } panel) panel.Close();
+            else CloseOwnTab(pr);
+            return;
+        }
+        foreach (var d in merged)
+        {
+            var repoName = System.IO.Path.GetFileName(d.Repo.TrimEnd('\\', '/'));
+            try { await _host.PostCommentAsync(_key, $"Merged pull request #{d.Pr.Number} ({d.Pr.Head} → {d.Pr.Base}, in {repoName}): {d.Pr.Url}", CancellationToken.None, null); }
             catch (Exception ex) { Log.Write($"diff {_key}: Jira note after merge: {ex.Message}"); }
-            try { await Task.Run(() => _host.Git.FetchNowAsync(path, CancellationToken.None)); }
-            catch (Exception ex) { Log.Write($"diff {_key}: fetch after merge: {ex.Message}"); }
-            Review.Repos.Remove(path); // the pull request is closed now
+            Review.Repos.Remove(d.Repo); // the pull request is closed now
         }
-        if (merged.Count > 0)
-        {
-            Toast(_merge, $"Pull request {string.Join(", ", merged)} squashed and merged; noted on Jira");
-            await LoadAsync();
-        }
+        await LoadAsync();
         UpdateFooter();
     }
 }

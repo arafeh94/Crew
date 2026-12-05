@@ -163,13 +163,4 @@ public class PullRequestsTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => new PullRequests(gh).MergeAsync("C:/code/r", 843, "squash", true, null, CancellationToken.None));
         Assert.DoesNotContain(gh.Calls, c => c[1] == "merge");
     }
-
-    [Fact] public void Dialog_methods_respect_the_repo()
-    {
-        Assert.Equal(["merge", "squash"], PullRequests.DialogMethods(new HashSet<string> { "merge", "squash", "rebase" }));
-        Assert.Equal(["squash"], PullRequests.DialogMethods(new HashSet<string> { "squash" }));
-        Assert.Equal(["rebase"], PullRequests.DialogMethods(new HashSet<string> { "rebase" }));
-        Assert.Equal("squash", PullRequests.DefaultMethod("merge", ["squash"]));
-        Assert.Equal("merge", PullRequests.DefaultMethod("merge", ["merge", "squash"]));
-    }
 }

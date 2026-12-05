@@ -260,32 +260,6 @@ public sealed partial class DiffPage
         UpdateFooter();
     }
 
-    /// <summary>The footer's Merge: the shared dialog. After a merge the diff closes, side panel or tab: the work is done.</summary>
-    private async void MergeFromDialog()
-    {
-        if (_pr is null || !PrCanMerge()) return;
-        _merge.IsEnabled = false; // until GitHub says how the pull request stands now
-        await ReloadPrAsync();
-        UpdateFooter();
-        if (_pr is not { } pr) return;
-        if (!PrCanMerge())
-        {
-            var why = pr.State.Equals("OPEN", StringComparison.OrdinalIgnoreCase) ? pr.MergeBlocker : pr.State.ToLowerInvariant();
-            Toast(_merge, $"Can't merge #{pr.Pr.Number}: {why}", error: true);
-            return;
-        }
-        MergeDialog.Show(_merge, pr, _ =>
-        {
-            _prMerged = true;
-            _merge.Visibility = Visibility.Collapsed;
-            _target.Child = MergeDialog.BranchPill(pr.Pr.Base, "merged into " + pr.Pr.Base);
-            UpdateFooter();
-            App.RefreshPullRequests();
-            if (_inPanel is { } panel) panel.Close();
-            else CloseOwnTab(pr);
-        });
-    }
-
     /// <summary>Closes the Crew tab this page is in (the merge's toast stays up; the tab bar picks where to go).</summary>
     private void CloseOwnTab(PrDetails pr) =>
         // The tab's page lives in the main window's page grid, not under the TabView: close the tab by its tag.

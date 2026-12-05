@@ -1,0 +1,165 @@
+using Crew.App.Services;
+using Crew.Core.Git;
+using Crew.Core.Settings;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using static Crew.App.Views.WindowHelpers;
+
+namespace Crew.App.Views;
+
+/// <summary>
+/// Crew's one merge button, wherever a pull request can be merged (issue page, Diff tab, Pull Requests rows):
+/// [merge glyph  METHOD | ▾]. The arrow lists GitHub's methods the repo allows, then the project's commands ticked
+/// Merge in Settings (MergeMethods); the pick is the button's action and is remembered. A click runs it: GitHub's
+/// methods through the merge dialog (MergeDialog), a command straight away (its "{…}" inputs asked first), after
+/// which MergeWatch waits for GitHub to show the pull request merged.
+/// </summary>
+public sealed class MergeButton
+{
+    private readonly Func<Task<IReadOnlyList<PrDetails>>> _prs;
+    private readonly Action<IReadOnlyList<PrDetails>> _merged;
+    private readonly Button _main, _arrow;
+    private readonly MenuFlyout _menu = new() { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
+    private string? _blocker;
+
+    /// <summary>The remembered method changed (a pick on any merge button).</summary>
+    private static event Action? Picked;
+
+    public FrameworkElement Root { get; }
+
+    /// <param name="prs">The pull requests it merges (one, or an issue's open ones), read when it's clicked.</param>
+    /// <param name="merged">Called with the ones GitHub merged.</param>
+    public MergeButton(Func<Task<IReadOnlyList<PrDetails>>> prs, Action<IReadOnlyList<PrDetails>> merged)
+    {
+        _prs = prs;
+        _merged = merged;
+        _main = CrewButton(MergeDialog.Glyph, RememberedLabel(), primary: true);
+        _main.CornerRadius = new CornerRadius(4, 0, 0, 4);
+        _arrow = CrewButton("", "", primary: true);
+        _arrow.CornerRadius = new CornerRadius(0, 4, 4, 0);
+        _arrow.Padding = new Thickness(8, 6, 8, 6);
+        _arrow.Margin = new Thickness(1, 0, 0, 0);
+        _arrow.Flyout = _menu;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_arrow, "Merge method");
+        Root = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { _main, _arrow } };
+        _main.Click += async (_, _) => await RunAsync();
+        // A pick on one merge button shows on all of them (it's one remembered choice).
+        void Show() => SetLabel(RememberedLabel());
+        Root.Loaded += (_, _) => { Picked += Show; Show(); };
+        Root.Unloaded += (_, _) => Picked -= Show;
+        _menu.Opening += async (_, _) => await FillMenuAsync();
+    }
+
+    public bool IsEnabled { set => _main.IsEnabled = _arrow.IsEnabled = value; }
+
+    /// <summary>Why it can't merge now (greyed; a click says why), or null.</summary>
+    public string? Blocker
+    {
+        set
+        {
+            _blocker = value;
+            _main.Opacity = _arrow.Opacity = value is null ? 1 : 0.45;
+            _arrow.Flyout = value is null ? _menu : null;
+        }
+    }
+
+    private static CrewSettings Settings => AppHost.Instance.Settings;
+
+    /// <summary>The remembered choice's name, before the pull requests are known (a command found by its id).</summary>
+    private static string RememberedLabel()
+    {
+        var id = Settings.MergeMethod;
+        if (PullRequests.Methods.FirstOrDefault(m => m.Id == id) is { Label: { } github }) return github;
+        var c = Settings.ProjectCommands.FirstOrDefault(x => x.Merge && MergeMethods.Id(x) == id);
+        return c is null ? "Merge" : string.IsNullOrWhiteSpace(c.Title) ? c.Command : c.Title;
+    }
+
+    private void SetLabel(string label)
+    {
+        if (_main.Content is StackPanel look && look.Children.OfType<TextBlock>().FirstOrDefault() is { } text)
+            text.Text = label.ToUpperInvariant();
+    }
+
+    /// <summary>What it offers for these pull requests: GitHub's methods every repo allows, then their projects' commands.</summary>
+    private static async Task<IReadOnlyList<MergeMethods.Option>> OptionsAsync(IReadOnlyList<PrDetails> prs)
+    {
+        var repos = prs.Select(p => p.Repo).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        IReadOnlySet<string> allowed = new HashSet<string> { "merge", "squash", "rebase" };
+        foreach (var repo in repos)
+        {
+            try { allowed = allowed.Intersect(await MergeDialog.AllowedOf(repo)).ToHashSet(); }
+            catch (Exception ex) { Log.Write($"merge {repo}: allowed methods: {ex.Message}"); } // gh refuses a forbidden one
+        }
+        var commands = repos.SelectMany(r => MergeMethods.For(Settings, r)).Distinct().ToList();
+        return MergeMethods.Options(allowed, commands);
+    }
+
+    private async Task FillMenuAsync()
+    {
+        _menu.Items.Clear();
+        _menu.Items.Add(new MenuFlyoutItem { Text = "Loading…", IsEnabled = false });
+        IReadOnlyList<MergeMethods.Option> options;
+        try { options = await OptionsAsync(await _prs()); }
+        catch (Exception ex) { Log.Write("merge button: " + ex.Message); options = MergeMethods.Options(new HashSet<string> { "merge", "squash", "rebase" }, []); }
+        var chosen = MergeMethods.Chosen(Settings.MergeMethod, options);
+        _menu.Items.Clear();
+        var commandsStart = true;
+        foreach (var o in options)
+        {
+            if (o.Command is not null && commandsStart) { commandsStart = false; _menu.Items.Add(new MenuFlyoutSeparator()); }
+            var item = new RadioMenuFlyoutItem { Text = o.Label, GroupName = "merge-method", IsChecked = o.Id == chosen };
+            item.Click += (_, _) =>
+            {
+                MergeDialog.Remember(s => s.MergeMethod = o.Id);
+                SetLabel(o.Label);
+                Picked?.Invoke();
+            };
+            _menu.Items.Add(item);
+        }
+        SetLabel(options.FirstOrDefault(o => o.Id == chosen)?.Label ?? "Merge");
+    }
+
+    private async Task RunAsync()
+    {
+        if (_blocker is { } why) { Toast(_main, "Can't merge: " + why); return; }
+        IReadOnlyList<PrDetails> prs;
+        IReadOnlyList<MergeMethods.Option> options;
+        try
+        {
+            prs = await _prs();
+            options = await OptionsAsync(prs);
+        }
+        catch (Exception ex) { Toast(_main, "Couldn't read the pull request: " + ex.Message, error: true); return; }
+        if (prs.Count == 0) return;
+        var chosen = options.FirstOrDefault(o => o.Id == MergeMethods.Chosen(Settings.MergeMethod, options));
+        if (chosen is null) { Toast(_main, "GitHub allows no merge method here", error: true); return; }
+        SetLabel(chosen.Label);
+        if (chosen.Command is not { } command) { MergeDialog.Show(_main, prs, chosen.Id, _merged); return; }
+        RunCommand(prs.Where(p => MergeMethods.For(Settings, p.Repo).Contains(command)).ToList(), command, chosen.Label);
+    }
+
+    /// <summary>Runs the command once per pull request of its project, with its inputs asked first when it has some.</summary>
+    private void RunCommand(IReadOnlyList<PrDetails> prs, ProjectCommand command, string label)
+    {
+        string? Run(IReadOnlyDictionary<string, string> typed)
+        {
+            foreach (var pr in prs)
+            {
+                var filled = new ProjectCommand { Program = command.Program, Project = command.Project, Title = command.Title, Command = MergeMethods.Fill(command.Command, pr.Pr, typed) };
+                if (CommandRunner.Run(filled, Settings) is { } error) return error;
+                MergeWatch.Start(pr, label, _merged);
+            }
+            Toast(_main, $"{label} started for {string.Join(", ", prs.Select(p => "#" + p.Pr.Number))}");
+            return null;
+        }
+        var inputs = MergeMethods.Inputs(command.Command);
+        if (inputs.Count == 0)
+        {
+            if (Run(new Dictionary<string, string>()) is { } error) Toast(_main, error, error: true);
+            return;
+        }
+        var flyout = IssuePage.PickerFlyout(Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight);
+        CommandPrompt.Show(flyout, label, CommandRunner.Label(command.Program) + " · " + command.Command, inputs, Settings, Run);
+        flyout.ShowAt(_main);
+    }
+}

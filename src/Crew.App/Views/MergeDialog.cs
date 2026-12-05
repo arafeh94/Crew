@@ -11,9 +11,9 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// "Merge #n?": the one merge dialog, opened from the Pull Requests list's merge icon and the Diff tab's Merge button.
-/// It shows the repo, the branch and where it goes, the commit message and "Delete branch after merge", and one
-/// button per merge method the repo allows; the last method used is the primary one.
+/// "Squash and merge #n?": the confirm step of the shared merge button (<see cref="MergeButton"/>) for GitHub's methods.
+/// It shows each pull request's repo, branch and target, the commit message (one pull request only), "Delete branch
+/// after merge" and the task's move to QA, then Cancel and one button for the method picked on the merge button.
 /// </summary>
 public static class MergeDialog
 {
@@ -25,12 +25,16 @@ public static class MergeDialog
     /// <summary>The merge glyph (branches joining), used by every merge button.</summary>
     public const string Glyph = "";
 
-    public static void Show(FrameworkElement anchor, PrDetails pr, Action<PrDetails> merged)
+    public static void Show(FrameworkElement anchor, IReadOnlyList<PrDetails> prs, string method, Action<IReadOnlyList<PrDetails>> merged)
     {
         var p = Theme.Current;
+        if (prs.Count == 0) return;
+        var pr = prs[0];
         var n = pr.Pr.Number;
-        var repoName = System.IO.Path.GetFileName(pr.Repo.TrimEnd('\\', '/'));
-        if (IsMerging(pr)) { Toast(anchor, $"#{n} is merging: a notification will say when it's done"); return; }
+        var numbers = string.Join(", ", prs.Select(x => "#" + x.Pr.Number));
+        var label = PullRequests.Methods.FirstOrDefault(m => m.Id == method).Label ?? "Merge";
+        var repoName = System.IO.Path.GetFileName(pr.Repo.TrimEnd('/', System.IO.Path.DirectorySeparatorChar));
+        if (prs.FirstOrDefault(IsMerging) is { } busy) { Toast(anchor, $"#{busy.Pr.Number} is merging: a notification will say when it's done"); return; }
 
         var message = new TextBox
         {
@@ -38,11 +42,12 @@ public static class MergeDialog
             Header = "Commit message",
             MinHeight = 0,
             Height = double.NaN,
+            Visibility = prs.Count == 1 ? Visibility.Visible : Visibility.Collapsed, // several: each keeps GitHub's own
         };
         var delete = new CheckBox { Content = "Delete branch after merge", IsChecked = true };
         // After the merge the task moves to QA in Jira, when its key is in the PR's title or branch and Jira allows
         // the move: read when the dialog opens (a skeleton meanwhile), ticked by default, untick to leave it.
-        var issueKey = PullRequests.IssueKeyOf(pr.Pr);
+        var issueKey = prs.Select(x => PullRequests.IssueKeyOf(x.Pr)).FirstOrDefault(k => k is not null);
         var toQa = new CheckBox { IsChecked = true, Visibility = Visibility.Collapsed };
         // When the task won't move: why, in a quiet line (it's in QA already, or Jira has no move there).
         var qaNote = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Theme.B(p.Text2), Visibility = Visibility.Collapsed };
@@ -50,14 +55,16 @@ public static class MergeDialog
         var qaLoading = Bone(280, 18, 4);
         qaLoading.Visibility = issueKey is null ? Visibility.Collapsed : Visibility.Visible;
         var cancel = CrewButton("", "Cancel", text: true);
-        var methods = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
+        var confirm = CrewButton(Glyph, label, primary: true);
+        confirm.HorizontalAlignment = HorizontalAlignment.Right;
         var buttons = new Grid
         {
             ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) } },
-            Children = { cancel, methods },
+            Children = { cancel, confirm },
         };
-        Grid.SetColumn(methods, 1);
-        methods.Children.Add(Bone(150, 32, 6)); // until the repo's methods are known
+        Grid.SetColumn(confirm, 1);
+        var where = new StackPanel { Spacing = 6 };
+        foreach (var x in prs) where.Children.Add(Where(x, System.IO.Path.GetFileName(x.Repo.TrimEnd('\\', '/'))));
 
         var content = new StackPanel
         {
@@ -65,8 +72,8 @@ public static class MergeDialog
             Width = 420,
             Children =
             {
-                new TextBlock { Text = $"Merge #{n}?", FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1) },
-                Where(pr, repoName),
+                new TextBlock { Text = $"{label} {numbers}?", FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), TextWrapping = TextWrapping.Wrap },
+                where,
                 message,
                 delete,
                 qaLoading,
@@ -89,16 +96,23 @@ public static class MergeDialog
 
         // The dialog closes at once and GitHub merges in the background; a Windows notification says how it went
         // (a failed one opens the pull request when clicked).
-        async Task Merge(string method, Button clicked)
+        var started = false; // a double click merges once
+        async Task Merge()
         {
-            var subject = message.Text;
+            if (started) return;
+            started = true;
+            var subject = prs.Count == 1 ? message.Text : null;
             var deleteBranch = delete.IsChecked == true;
             Remember(s => s.MergeMethod = method);
             flyout.Hide();
-            Toast(anchor, $"Merging #{n} in the background: a notification will say when it's done");
+            Toast(anchor, $"Merging {numbers} in the background: a notification will say when it's done");
             var move = toQa.IsChecked == true && qa is { } next && issueKey is { } k ? (k, next) : ((string, Crew.Core.Jira.Transition)?)null;
-            if (await MergeInBackgroundAsync(pr, method, deleteBranch, subject, move)) merged(pr);
+            var done = new List<PrDetails>();
+            foreach (var x in prs)
+                if (await MergeInBackgroundAsync(x, method, deleteBranch, subject, move)) { done.Add(x); move = null; } // the task moves once
+            if (done.Count > 0) merged(done);
         }
+        confirm.Click += async (_, _) => await Merge();
 
         async Task ReadQaAsync()
         {
@@ -131,29 +145,10 @@ public static class MergeDialog
             finally { qaLoading.Visibility = Visibility.Collapsed; }
         }
 
-        flyout.Opened += async (_, _) =>
+        flyout.Opened += (_, _) =>
         {
             _ = ReadQaAsync();
-            IReadOnlySet<string> allowed;
-            try { allowed = await AllowedOf(pr.Repo); }
-            catch (Exception ex)
-            {
-                Log.Write($"merge {repoName}#{n}: allowed methods: {ex.Message}");
-                allowed = new HashSet<string> { "merge", "squash", "rebase" }; // gh will refuse a method the repo forbids
-            }
-            var offered = PullRequests.DialogMethods(allowed);
-            var primary = PullRequests.DefaultMethod(AppHost.Instance.Settings.MergeMethod, offered);
-            methods.Children.Clear();
-            Button? first = null;
-            foreach (var id in offered)
-            {
-                var label = PullRequests.Methods.First(m => m.Id == id).Label;
-                var b = CrewButton(id == primary ? Glyph : "", label, primary: id == primary);
-                b.Click += async (_, _) => await Merge(id, b);
-                methods.Children.Add(b);
-                if (id == primary) first = b;
-            }
-            first?.Focus(FocusState.Programmatic);
+            confirm.Focus(FocusState.Programmatic);
         };
         IssueDialog.CloseWhenHidden(flyout, anchor); // another tab shown: the page is hidden, not unloaded
         flyout.ShowAt(anchor);
@@ -255,7 +250,8 @@ public static class MergeDialog
     /// <summary>The git-merge icon (16×16) of the merge icon buttons and the Pull Requests tab.</summary>
     public static IconElement Icon() => new PathIcon { Data = MergeGeometry(), Width = 16, Height = 16 };
 
-    private static Task<IReadOnlySet<string>> AllowedOf(string repo)
+    /// <summary>The methods GitHub allows in the repo, asked once while Crew runs.</summary>
+    internal static Task<IReadOnlySet<string>> AllowedOf(string repo)
     {
         if (!Allowed.TryGetValue(repo, out var t) || t.IsFaulted)
             Allowed[repo] = t = Task.Run(() => Prs.AllowedAsync(repo, CancellationToken.None));
@@ -274,7 +270,7 @@ public static class MergeDialog
 
     /// <summary>Merges with gh off the UI thread, then notifies. True when GitHub merged it. Never throws.</summary>
     /// <param name="toQa">The task and its move to QA, made once GitHub has merged.</param>
-    private static async Task<bool> MergeInBackgroundAsync(PrDetails pr, string method, bool deleteBranch, string subject,
+    private static async Task<bool> MergeInBackgroundAsync(PrDetails pr, string method, bool deleteBranch, string? subject,
         (string Key, Crew.Core.Jira.Transition Move)? toQa)
     {
         var n = pr.Pr.Number;
@@ -292,7 +288,24 @@ public static class MergeDialog
             return false;
         }
         finally { lock (Merging) Merging.Remove(key); }
-        var body = $"{repoName} · {pr.Pr.Title}";
+        await AfterMergeAsync(pr, method switch
+        {
+            "squash" => $"#{n} squashed and merged into {pr.Pr.Base}",
+            "rebase" => $"#{n} rebased and merged into {pr.Pr.Base}",
+            _ => $"#{n} merged into {pr.Pr.Base}",
+        }, null, toQa);
+        return true;
+    }
+
+    /// <summary>
+    /// What follows a merge, whoever merged it (GitHub through Crew, or a merge command, MergeWatch): the task's move to
+    /// QA, the Windows notification, a fetch. Never throws.
+    /// </summary>
+    internal static async Task AfterMergeAsync(PrDetails pr, string title, string? by, (string Key, Crew.Core.Jira.Transition Move)? toQa)
+    {
+        var n = pr.Pr.Number;
+        var repoName = System.IO.Path.GetFileName(pr.Repo.TrimEnd('/', System.IO.Path.DirectorySeparatorChar));
+        var body = $"{repoName} · {pr.Pr.Title}" + (by is null ? "" : $"\nby {by}");
         if (toQa is { } qa)
         {
             try
@@ -306,18 +319,12 @@ public static class MergeDialog
                 body += $"\nCouldn't move {qa.Key} to {qa.Move.ToStatus}: {FirstLine(ex.Message)}";
             }
         }
-        Toasts.ShowText(method switch
-        {
-            "squash" => $"#{n} squashed and merged into {pr.Pr.Base}",
-            "rebase" => $"#{n} rebased and merged into {pr.Pr.Base}",
-            _ => $"#{n} merged into {pr.Pr.Base}",
-        }, body);
+        Toasts.ShowText(title, body);
         _ = Task.Run(async () =>
         {
             try { await AppHost.Instance.Git.FetchNowAsync(pr.Repo, CancellationToken.None); }
             catch (Exception ex) { Log.Write($"merge {repoName}#{n}: fetch after merge: {ex.Message}"); }
         });
-        return true;
     }
 
     private static string FirstLine(string s) => s.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? s;

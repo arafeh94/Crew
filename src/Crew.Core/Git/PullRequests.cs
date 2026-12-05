@@ -250,15 +250,4 @@ public sealed class PullRequests(IGitRunner gh)
         if (!string.IsNullOrWhiteSpace(subject)) args.AddRange(["--subject", subject.Trim()]);
         return args;
     }
-
-    /// <summary>The merge dialog's buttons: merge and squash where allowed, in that order; rebase only when neither is.</summary>
-    public static IReadOnlyList<string> DialogMethods(IReadOnlySet<string> allowed)
-    {
-        var offered = new[] { "merge", "squash" }.Where(allowed.Contains).ToList();
-        return offered.Count > 0 ? offered : allowed.Contains("rebase") ? ["rebase"] : [];
-    }
-
-    /// <summary>The remembered method when it's offered, else the first offered.</summary>
-    public static string DefaultMethod(string remembered, IReadOnlyList<string> offered) =>
-        offered.Contains(remembered) ? remembered : offered.FirstOrDefault() ?? "merge";
 }

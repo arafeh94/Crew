@@ -689,49 +689,33 @@ public sealed class IssuePage
         status.TextWrapping = TextWrapping.Wrap;
         var ours = Branch();
         var lists = paths.ToDictionary(p => p, p => Task.Run(() => Prs.OpenAsync(p, CancellationToken.None)), StringComparer.OrdinalIgnoreCase);
-        var allowed = paths.ToDictionary(p => p, p => Task.Run(() => Prs.AllowedAsync(p, CancellationToken.None)), StringComparer.OrdinalIgnoreCase);
 
-        // Merge | ▾ : the arrow picks merge, squash or rebase; the pick is the button's action and is remembered.
-        var method = Crew.Core.Git.PullRequests.Methods.Any(m => m.Id == _host.Settings.MergeMethod) ? _host.Settings.MergeMethod : "merge";
-        string Label(string id) => Crew.Core.Git.PullRequests.Methods.First(m => m.Id == id).Label;
-        var merge = CrewButton("\uE73E", Label(method), primary: true);
-        merge.IsEnabled = false;
-        merge.CornerRadius = new CornerRadius(4, 0, 0, 4);
-        var arrow = CrewButton("\uE70D", "", primary: true);
-        arrow.CornerRadius = new CornerRadius(0, 4, 4, 0);
-        arrow.Padding = new Thickness(8, 6, 8, 6);
-        arrow.Margin = new Thickness(1, 0, 0, 0);
-        arrow.IsEnabled = false; // enabled with Merge, so both halves look the same
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(arrow, "Merge method");
-        var methods = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
-        arrow.Flyout = methods;
-        void SetLabel()
+        // The shared merge button, for the pull request picked on the right.
+        async Task<IReadOnlyList<Crew.Core.Git.PrDetails>> SelectedAsync()
         {
-            var look = (StackPanel)merge.Content;
-            look.Children.OfType<TextBlock>().First().Text = Label(method).ToUpperInvariant();
+            if ((projects.SelectedItem as ListViewItem)?.Tag is not string project || (prs.SelectedItem as ListViewItem)?.Tag is not string n) return [];
+            return await Task.Run(() => Prs.DetailsAsync(project, int.Parse(n), CancellationToken.None)) is { } d ? [d] : [];
         }
-        methods.Opening += async (_, _) =>
+        async void Merged(IReadOnlyList<Crew.Core.Git.PrDetails> done)
         {
-            methods.Items.Clear();
-            IReadOnlySet<string>? ok = null;
-            if ((projects.SelectedItem as ListViewItem)?.Tag is string project)
-                try { ok = await allowed[project]; } catch (Exception) { }
-            foreach (var (id, label) in Crew.Core.Git.PullRequests.Methods)
+            foreach (var d in done)
             {
-                var item = new RadioMenuFlyoutItem { Text = label, GroupName = "merge-method", IsChecked = id == method, IsEnabled = ok is null || ok.Contains(id) };
-                item.Click += (_, _) =>
+                string jira;
+                try
                 {
-                    method = id;
-                    SetLabel();
-                    void Remember(CrewSettings s) => s.MergeMethod = id;
-                    Remember(_host.Settings);
-                    var onDisk = _host.SettingsStore.Load();
-                    Remember(onDisk);
-                    _host.SettingsStore.Save(onDisk);
-                };
-                methods.Items.Add(item);
+                    await _host.PostCommentAsync(_key, $"Merged pull request #{d.Pr.Number} ({d.Pr.Head} → {d.Pr.Base}, in {FolderName(d.Repo)}): {d.Pr.Url}", CancellationToken.None, null);
+                    jira = "noted on Jira";
+                }
+                catch (Exception ex) { jira = "the Jira comment failed: " + ex.Message; }
+                // Fetch the merge now, so the Git card reloaded by Done shows it (not 15 minutes later).
+                try { await Task.Run(() => _host.Git.FetchNowAsync(d.Repo, CancellationToken.None)); }
+                catch (Exception ex) { Log.Write("git: fetch after merge failed: " + ex.Message); }
+                flyout.Hide();
+                Done($"Pull request #{d.Pr.Number} merged into {d.Pr.Base}; {jira}.");
             }
-        };
+        }
+        var merge = new MergeButton(SelectedAsync, Merged);
+        merge.IsEnabled = false;
         // AI review: Claude (Settings → Projects → agent) in the project, on the pull request's branch, with the task.
         var review = CrewButton("\uE99A", "AI review");
         review.IsEnabled = false;
@@ -753,11 +737,10 @@ public sealed class IssuePage
             flyout.Hide();
             Done($"Claude is reviewing #{pr.Number} in {FolderName(project)}.");
         };
-        var mergeButton = new StackPanel { Orientation = Orientation.Horizontal, Children = { review, merge, arrow } };
+        var mergeButton = new StackPanel { Orientation = Orientation.Horizontal, Children = { review, merge.Root } };
         var shown = 0;
 
-        void Refresh() => merge.IsEnabled = arrow.IsEnabled = review.IsEnabled = projects.SelectedItem is ListViewItem && (prs.SelectedItem as ListViewItem)?.Tag is string;
-        SetLabel();
+        void Refresh() => merge.IsEnabled = review.IsEnabled = projects.SelectedItem is ListViewItem && (prs.SelectedItem as ListViewItem)?.Tag is string;
 
         // Skeleton rows (title and branch line) while GitHub answers.
         void Skeleton()
@@ -808,39 +791,6 @@ public sealed class IssuePage
         }
         projects.SelectionChanged += async (_, _) => { if ((projects.SelectedItem as ListViewItem)?.Tag is string p) await ShowPrsAsync(p); };
         prs.SelectionChanged += (_, _) => Refresh();
-
-        merge.Click += async (_, _) =>
-        {
-            if ((projects.SelectedItem as ListViewItem)?.Tag is not string project || (prs.SelectedItem as ListViewItem)?.Tag is not string n) return;
-            var pr = (await lists[project]).First(x => x.Number.ToString() == n);
-            merge.IsEnabled = arrow.IsEnabled = review.IsEnabled = projects.IsEnabled = prs.IsEnabled = false;
-            var mergeLook = merge.Content;
-            merge.Content = Bone(70, 14, 4); // GitHub is merging
-            status.Text = $"Merging #{pr.Number} into {pr.Base}…";
-            var how = method;
-            try { await Task.Run(() => Prs.MergeAsync(project, pr.Number, how, CancellationToken.None)); }
-            catch (Exception ex)
-            {
-                status.Text = $"Couldn't merge #{pr.Number}: " + ex.Message;
-                merge.Content = mergeLook;
-                arrow.IsEnabled = projects.IsEnabled = prs.IsEnabled = true;
-                Refresh();
-                return;
-            }
-            string jira;
-            try
-            {
-                await _host.PostCommentAsync(_key, $"Merged pull request #{pr.Number} ({pr.Head} → {pr.Base}, in {FolderName(project)}): {pr.Url}", CancellationToken.None, null);
-                jira = "noted on Jira";
-            }
-            catch (Exception ex) { jira = "the Jira comment failed: " + ex.Message; }
-            // Fetch the merge now, so the Git card reloaded by Done shows it (not 15 minutes later).
-            status.Text = "Merged. Updating the Git card…";
-            try { await Task.Run(() => _host.Git.FetchNowAsync(project, CancellationToken.None)); }
-            catch (Exception ex) { Log.Write("git: fetch after merge failed: " + ex.Message); }
-            flyout.Hide();
-            Done($"Pull request #{pr.Number} merged into {pr.Base} ({Label(how).ToLowerInvariant()}); {jira}.");
-        };
 
         flyout.Content = new StackPanel
         {

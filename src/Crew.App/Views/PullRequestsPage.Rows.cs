@@ -27,7 +27,7 @@ public sealed partial class PullRequestsPage
             new ColumnDefinition { Width = new GridLength(130) },
             new ColumnDefinition { Width = new GridLength(_wide ? 190 : 170) },
             new ColumnDefinition { Width = new GridLength(_wide ? 84 : 0) },
-            new ColumnDefinition { Width = new GridLength(30) },
+            new ColumnDefinition { Width = new GridLength(210) }, // the merge button
         },
     };
 
@@ -199,36 +199,16 @@ public sealed partial class PullRequestsPage
         return cell;
     }
 
-    /// <summary>The merge icon: green when the PR can merge (opens the merge dialog), else greyed; a click on it then says why.</summary>
+    /// <summary>The shared merge button, greyed when GitHub won't merge it now (a click then says why).</summary>
     private FrameworkElement MergeCell(PrDetails pr)
     {
-        var p = Theme.Current;
         if (!pr.State.Equals("OPEN", StringComparison.OrdinalIgnoreCase)) return new Border();
-        var b = new Button
+        var merge = new MergeButton(() => Task.FromResult<IReadOnlyList<PrDetails>>([pr]), merged => { foreach (var m in merged) Merged(m); })
         {
-            Content = MergeDialog.Icon(),
-            Width = 30,
-            Height = 30,
-            Padding = new Thickness(0),
-            MinWidth = 0,
-            MinHeight = 0,
-            CornerRadius = new CornerRadius(4),
-            BorderThickness = new Thickness(1),
-            VerticalAlignment = VerticalAlignment.Center,
+            Blocker = pr.MergeBlocker,
         };
-        if (pr.MergeBlocker is not { } why)
-        {
-            var green = Theme.B(Theme.TextOn(p.Success));
-            Paint(b, Clear, Theme.Soft(p.Success), Theme.Soft(p.Success), green, green, Theme.B(p.Border), Theme.B(p.Success));
-            AutomationProperties.SetName(b, $"Merge #{pr.Pr.Number} into {pr.Pr.Base}");
-            b.Click += (_, _) => MergeDialog.Show(b, pr, Merged);
-            return b;
-        }
-        // Greyed, but a click says why (Crew has no hover hints).
-        Paint(b, Clear, Theme.B(p.Card2), Theme.B(p.Border), Theme.B(p.Text3), Theme.B(p.Text2), Theme.B(p.Border), Theme.B(p.Border));
-        AutomationProperties.SetName(b, $"Can't merge #{pr.Pr.Number}: {why}");
-        b.Click += (_, _) => Toast(b, $"Can't merge #{pr.Pr.Number}: {why}");
-        return b;
+        merge.Root.HorizontalAlignment = HorizontalAlignment.Right;
+        return merge.Root;
     }
 
 
