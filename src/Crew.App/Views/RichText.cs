@@ -19,6 +19,39 @@ public static class RichText
         public int File;
     }
 
+    /// <summary>
+    /// The attachments a text (a description, a comment) refers to, gathered while it is drawn with
+    /// <see cref="Render"/>: the text shows a small reference where each one is, and <see cref="Row"/> shows them all
+    /// together under it, once each, in the order the text names them.
+    /// </summary>
+    public sealed class References(Action<string>? onError, string? issueKey)
+    {
+        private readonly List<Crew.Core.Jira.JiraAttachment> _files = [];
+        public IReadOnlyList<Crew.Core.Jira.JiraAttachment> Files => _files;
+
+        public void Add(Crew.Core.Jira.JiraAttachment file)
+        {
+            if (_files.All(f => f.Id != file.Id)) _files.Add(file);
+        }
+
+        /// <summary>A reference's click: a picture opens Crew's viewer over the row's pictures, a file opens.</summary>
+        public async void Open(Crew.Core.Jira.JiraAttachment file)
+        {
+            var pictures = _files.Where(f => Images.IsImage(f.FileName)).ToList();
+            if (pictures.FindIndex(f => f.Id == file.Id) is var at and >= 0) { ImageViewer.Show(pictures, at, issueKey); return; }
+            try { await Images.OpenAttachmentAsync(file); }
+            catch (Exception ex) { onError?.Invoke("Couldn't open " + file.FileName + ": " + ex.Message); }
+        }
+
+        /// <summary>"Attachments · n" and their cards; null when the text has none.</summary>
+        public UIElement? Row() => _files.Count == 0 ? null : new StackPanel
+        {
+            Spacing = 6,
+            Margin = new Thickness(0, 4, 0, 0),
+            Children = { DescriptionView.Caps($"Attachments · {_files.Count}", Crew.App.Services.Theme.Current.Text3), Strip(_files, onError, issueKey) },
+        };
+    }
+
     private static (string Names, System.Text.RegularExpressions.Regex? Rx) _mentions = ("", null);
 
     /// <summary>
@@ -49,12 +82,16 @@ public static class RichText
     /// <param name="onError">Told when an attachment can't be opened (e.g. shown in a hint line).</param>
     /// <param name="unnamedFiles">Attached files (not pictures) for "[file]" tokens with no name, in order.</param>
     /// <param name="highlight">Colour the important items (a description): bold, upper-case phrases, warning words, issue keys.</param>
+    /// <param name="refs">
+    /// Draw each picture and file as a small reference in the text (a click opens it) and gather them in
+    /// <paramref name="refs"/>, for the caller to show together under the text (<see cref="References.Row"/>).
+    /// </param>
     /// <param name="cursor">
     /// Where the unnamed pictures and files are up to, when one text is drawn in pieces (a description between its
     /// Crew blocks): each piece takes the next ones, not the first ones again.
     /// </param>
     public static StackPanel Render(string text, IReadOnlyList<Crew.Core.Jira.JiraAttachment> attachments, IReadOnlyList<Crew.Core.Jira.JiraAttachment> unnamed, Action<string>? onError = null,
-        IReadOnlyList<Crew.Core.Jira.JiraAttachment>? unnamedFiles = null, string? issueKey = null, Cursor? cursor = null, bool highlight = false)
+        IReadOnlyList<Crew.Core.Jira.JiraAttachment>? unnamedFiles = null, string? issueKey = null, Cursor? cursor = null, bool highlight = false, References? refs = null)
     {
         var panel = new StackPanel { Spacing = 8 };
         // Jira's editor leaves paragraphs holding only invisible characters (zero-width space, joiners, BOM). They
@@ -102,6 +139,7 @@ public static class RichText
         // A line that is only attachments (how Jira places pasted images and files): shown as previews, like Jira.
         bool MediaLine(string line)
         {
+            if (refs is not null) return false; // references stay in the text; the cards go under it
             var rest = line;
             foreach (var (m, _) in Tokens(line).Reverse()) rest = rest.Remove(m.Index, m.Length);
             return Tokens(line).Any() && rest.Trim().Length == 0;
@@ -144,6 +182,11 @@ public static class RichText
                 if (m.Index > last) AddPlain(into, s[last..m.Index], bold);
                 last = m.Index + m.Length;
                 var (file, name) = Resolve(m, image);
+                if (refs is not null)
+                {
+                    into.Add(Reference(file, name.Length > 0 ? name : image ? "image" : "file", image || (file is not null && Images.IsImage(file.FileName))));
+                    continue;
+                }
                 var label = (image ? "\U0001F5BC " : "\U0001F4CE ") + (name.Length > 0 ? name : image ? "image" : "file");
                 if (file is null)
                 {
@@ -160,6 +203,27 @@ public static class RichText
                 into.Add(link);
             }
             if (last < s.Length) AddPlain(into, s[last..], bold);
+        }
+
+        // A picture or file named in the text, with the cards under it (refs): its icon and name, in the accent
+        // colour; a click opens it. One Jira didn't list stays greyed.
+        Inline Reference(Crew.Core.Jira.JiraAttachment? file, string name, bool picture)
+        {
+            var shown = name.Length > 36 ? name[..16] + "…" + name[^16..] : name;
+            Run Icon() => new() { Text = picture ? "\uEB9F" : "\uE8A5", FontFamily = new FontFamily("Segoe Fluent Icons"), FontSize = 12 };
+            if (file is null)
+            {
+                var span = new Span { Foreground = Crew.App.Services.Theme.B(Crew.App.Services.Theme.Current.Text3) };
+                span.Inlines.Add(Icon());
+                span.Inlines.Add(new Run { Text = " " + shown });
+                return span;
+            }
+            refs!.Add(file);
+            var link = new Hyperlink { UnderlineStyle = UnderlineStyle.None, Foreground = Crew.App.Services.Theme.B(Crew.App.Services.Theme.Current.AccentText) };
+            link.Inlines.Add(Icon());
+            link.Inlines.Add(new Run { Text = " " + shown, FontWeight = FontWeights.SemiBold });
+            link.Click += (_, _) => refs.Open(file);
+            return link;
         }
 
         // Tagged people ("@Ahmad Hammoud", "@mohamad.hammoud") stand out in the accent colour.

@@ -81,12 +81,13 @@ public sealed partial class IssuePage
         // The one hover hint the lead asked for: long titles are cut with "…", so hovering shows the whole title.
         ToolTipService.SetToolTip(_title, i.Summary);
         TitleChanged?.Invoke(i.Summary);
-        _typeIcon.Glyph = Glyphs.Type(i.Type ?? "task");
         WirePriority();
         WireParent();
         _currentPriority = i.Priority;
         _currentParent = i.Parent?.Key ?? "";
         _parentPicker.For(i.Summary + "\n" + i.Description, i.Key, i.Parent);
+        if (!partial) _ = _parentPicker.LoadAsync(); // for the Suggested parent, ready before a click
+        RenderChips(i.Type, i.Status, i.Assignee?.DisplayName, i.Priority, i.Parent, parentKnown: true);
 
         _drawn = ctx;
         _drawnPartial = partial;
@@ -580,6 +581,67 @@ public sealed partial class IssuePage
         return m;
     }
 
+    // ---------------------------------------------------------------- Chips under the title
+
+    /// <summary>Under the title: status, assignee, priority and parent, each opening the same picker as its Details tile.</summary>
+    private readonly StackPanel _chips = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
+    private (string? Type, string Status, string? Assignee, string? Priority, IssueParent? Parent, bool ParentKnown)? _chipState;
+
+    /// <summary>The chips, scrolling sideways (with a lean bar) when the panel is too narrow for them.</summary>
+    private FrameworkElement ChipRow()
+    {
+        var row = LeanScroll(_chips);
+        row.Margin = new Thickness(0, 6, 0, 0);
+        return row;
+    }
+
+    /// <summary>
+    /// Draws the chips: from the board row's preview at once, then from the issue once read (when the parent is known).
+    /// Status and assignee open the Details tiles' pickers once those exist; priority and parent open their own.
+    /// </summary>
+    private void RenderChips(string? type, string status, string? assignee, string? priority, IssueParent? parent = null, bool parentKnown = false)
+    {
+        _chipState = (type, status, assignee, priority, parent, parentKnown);
+        _typeIcon.Glyph = Glyphs.Type(type ?? "task");
+        _chips.Children.Clear();
+        WirePriority();
+        // The same picker button as the board's filters, sized to its content.
+        var statusChip = PickerButton(new FontIcon { Glyph = Glyphs.Status(status), FontSize = 13 }, new TextBlock { Text = status });
+        statusChip.Click += (_, _) => { if (_statusPicker is { } p && !_statusBusy) p.OpenAt(statusChip); }; // not while a change runs
+        _chips.Children.Add(statusChip);
+
+        var personChip = PickerButton(Avatar(assignee), new TextBlock { Text = assignee ?? "Unassigned" });
+        personChip.Click += (_, _) => { if (_assignPicker is { } p && !_assigning) p.OpenAt(personChip); };
+        _chips.Children.Add(personChip);
+
+        var dot = new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 8, Height = 8, Fill = Theme.B(Theme.Priority(priority)) };
+        var prChip = PickerButton(dot, new TextBlock { Text = priority is { Length: > 0 } ? priority : "No priority" });
+        prChip.Click += async (_, _) =>
+        {
+            try
+            {
+                var all = await _host.PrioritiesAsync(CancellationToken.None);
+                _priorityPicker.Set(all.Select(n => (n, n, PriorityGlyph(n))).ToList(), all.FirstOrDefault(n => n.Equals(priority, StringComparison.OrdinalIgnoreCase)) ?? "");
+                _priorityPicker.OpenAt(prChip);
+            }
+            catch (Exception ex) { Failed("Couldn't read the priorities: " + ex.Message); }
+        };
+        _chips.Children.Add(prChip);
+
+        // Parent: the same picker as the Details tile and New issue's (the most alike issue suggested first).
+        if (!parentKnown) return;
+        WireParent();
+        var parentText = new TextBlock { Text = parent is null ? "No parent" : $"{parent.Key}  {parent.Summary}", MaxWidth = 260, TextTrimming = TextTrimming.CharacterEllipsis };
+        var parentChip = PickerButton(new FontIcon { Glyph = parent is null ? "\uE8B9" : Glyphs.Type(parent.Type ?? "epic"), FontSize = 13 }, parentText);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(parentChip, parent is null ? "Parent: none" : $"Parent: {parent.Key} {parent.Summary}");
+        parentChip.Click += async (_, _) =>
+        {
+            await _parentPicker.LoadAsync();
+            _parentPicker.Picker.OpenAt(parentChip);
+        };
+        _chips.Children.Add(parentChip);
+    }
+
     /// <summary>
     /// Details: Status, Priority, Assignee and Reporter tiles, then the parent across the card. Status, Priority,
     /// Assignee and Parent open their pickers (the same ones as everywhere) and change the issue right on pick.
@@ -680,6 +742,15 @@ public sealed partial class IssuePage
         inner.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         inner.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var left = new StackPanel { Spacing = 4, Children = { DescriptionView.Caps("Parent", parent is null ? P.Text3 : Theme.TextOn(P.Success)), value } };
+        // With no parent: the Suggested chip (the most alike open issue), one click sets it. It hides itself when
+        // there is no suggestion.
+        var suggestion = parent is null ? _parentPicker.Suggestion : null;
+        if (suggestion is not null)
+        {
+            suggestion.HorizontalAlignment = HorizontalAlignment.Left;
+            suggestion.Margin = new Thickness(0, 4, 0, 0);
+            left.Children.Add(suggestion);
+        }
         Grid.SetColumn(buttons, 1);
         inner.Children.Add(left);
         inner.Children.Add(buttons);
@@ -687,7 +758,8 @@ public sealed partial class IssuePage
         ((StackPanel)tile.Child).Children.RemoveAt(0); // the label is in the inner grid, beside the buttons
         change.Click += (_, _) => Open(tile);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tile, parent is null ? "Parent: none. Set" : $"Parent: {parent.Key} {parent.Summary}. Change");
-        return remove is null ? Pressable(tile, () => Open(tile), change) : Pressable(tile, () => Open(tile), change, remove);
+        FrameworkElement[] own = new FrameworkElement?[] { change, remove, suggestion }.OfType<FrameworkElement>().ToArray();
+        return Pressable(tile, () => Open(tile), own);
     }
 
     /// <summary>Status: the current one, then the moves Jira allows (tiles name where each move leads).</summary>
@@ -766,6 +838,7 @@ public sealed partial class IssuePage
     /// <summary>A move announced from elsewhere: the Status tile shows it at once, before the issue is read again.</summary>
     private void ShowStatus(string status)
     {
+        if (_chipState is { } s) RenderChips(s.Type, status, s.Assignee, s.Priority, s.Parent, s.ParentKnown);
         if (_statusTile is not { } t) return;
         t.Value.Text = status;
         t.Dot.Background = Theme.B(Theme.Status(status));
@@ -782,7 +855,7 @@ public sealed partial class IssuePage
     /// <summary>
     /// The Git card: "{n} branches · {m} merged" with Diff (the files the branches change; opens the Diff tab) and
     /// Merge (while a branch is unmerged or the issue is in review), then a row per branch and, in the full card,
-    /// the latest commits naming the issue. Mini (the side panel's Overview) shows the branches only.
+    /// the latest commits naming the issue (5 in the side panel, mini; 8 on the full page).
     /// </summary>
     private FrameworkElement GitCard(Crew.Core.Git.GitFacts g, IssueDetail i, bool mini)
     {
@@ -812,16 +885,11 @@ public sealed partial class IssuePage
         }
         if (rows.Children.Count > 0) body.Children.Add(rows);
 
-        if (mini)
-        {
-            if (g.Branches.Count == 0 && g.Commits.Count > 0)
-                body.Children.Add(Text($"{g.Commits.Count} {(g.Commits.Count == 1 ? "commit mentions" : "commits mention")} {g.IssueKey}. Open the Git tab to see them.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
-        }
-        else if (g.Commits.Count > 0)
+        if (g.Commits.Count > 0)
         {
             body.Children.Add(DescriptionView.Caps("Commits", P.Text3));
             var commits = new StackPanel();
-            foreach (var c in g.Commits.OrderByDescending(c => c.At).Take(8))
+            foreach (var c in g.Commits.OrderByDescending(c => c.At).Take(mini ? 5 : 8))
             {
                 if (commits.Children.Count > 0) commits.Children.Add(Divider());
                 commits.Children.Add(CommitRow(c, now));
@@ -894,7 +962,10 @@ public sealed partial class IssuePage
             body.Children.Add(Text("Quiet in here. The first comment also posts to Jira.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
         foreach (var c in i.Comments.OrderByDescending(c => c.Created).Take(15).Reverse())
         {
-            var text = FormattedText(c.Text, i.Attachments ?? [], unnamed.TryGetValue(c, out var u) ? u : [], unnamedFiles.TryGetValue(c, out var uf) ? uf : []);
+            // Like the description: a reference where each picture or file is, the cards together under the text.
+            var refs = new RichText.References(Failed, _key);
+            var text = FormattedText(c.Text, i.Attachments ?? [], unnamed.TryGetValue(c, out var u) ? u : [], unnamedFiles.TryGetValue(c, out var uf) ? uf : [], refs: refs);
+            if (refs.Row() is { } row) text.Children.Add(row);
             var who = new TextBlock { FontSize = 12.5 };
             who.Inlines.Add(new Run { Text = c.Author?.DisplayName ?? "Someone", FontWeight = FontWeights.SemiBold, Foreground = Theme.B(P.Text1) });
             who.Inlines.Add(new Run { Text = "  " + BoardView.Ago(c.Created, now), Foreground = Theme.B(P.Text3) });

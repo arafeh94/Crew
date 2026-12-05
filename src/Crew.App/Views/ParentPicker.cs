@@ -35,6 +35,19 @@ internal sealed class ParentPicker
     /// <summary>The dropdown alone (the issue page opens it from its own chip).</summary>
     public SearchPicker Picker => _picker;
 
+    /// <summary>
+    /// The Suggested button alone, for a page that opens <see cref="Picker"/> from its own control (the issue page's
+    /// parent tile): it leaves <see cref="Root"/> (or the page's last draw) for the caller to place.
+    /// </summary>
+    public Button Suggestion
+    {
+        get
+        {
+            if (_suggest.Parent is Panel p) p.Children.Remove(_suggest);
+            return _suggest;
+        }
+    }
+
     /// <summary>The chosen parent's key, "" for none.</summary>
     public string Selected => _selected;
 

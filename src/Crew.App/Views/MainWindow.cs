@@ -32,7 +32,8 @@ public sealed partial class MainWindow : Window
     private readonly GridPicker _statusFilter = new();
     private readonly GridPicker _typeFilter = new();
     /// <summary>The board's sort order, last after the filters.</summary>
-    private readonly GridPicker _sortPicker = new();
+    /// <summary>The board's order: a filter icon badged with the chosen order's icon (no label).</summary>
+    private readonly GridPicker _sortPicker = new() { Badged = "" };
     private IReadOnlyList<Crew.Core.Jira.JiraIssue>? _found; // board search result (BoardFilter.NeedsSearch); null while loading
     private string? _foundJql; // the search _found answers
     private string? _foundError;

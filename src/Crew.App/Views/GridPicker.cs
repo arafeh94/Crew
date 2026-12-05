@@ -101,6 +101,31 @@ public sealed class GridPicker : IPicker
         return icon;
     }
 
+    /// <summary>
+    /// Icon only (the board's sort): the button is this glyph with the chosen choice's glyph as a small badge in its
+    /// corner, and no label; each tile shows its own the same way. A new pick only changes the badge.
+    /// </summary>
+    public string? Badged { get; init; }
+
+    /// <summary><paramref name="glyph"/> with <paramref name="badge"/> in a small accent circle at its bottom right.</summary>
+    private static FrameworkElement Badge(string glyph, string badge, double size)
+    {
+        var p = Crew.App.Services.Theme.Current;
+        var host = new Grid { Width = size + 7, Height = size + 5 };
+        host.Children.Add(new FontIcon { Glyph = glyph, FontSize = size, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top });
+        host.Children.Add(new Border
+        {
+            Width = Math.Round(size * 0.8),
+            Height = Math.Round(size * 0.8),
+            CornerRadius = new CornerRadius(size),
+            Background = Crew.App.Services.Theme.B(p.Accent),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Child = new FontIcon { Glyph = badge, FontSize = Math.Round(size * 0.5), Foreground = Crew.App.Services.Theme.B(p.OnAccent), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+        });
+        return host;
+    }
+
     /// <summary>The chosen tag.</summary>
     public string Selected { get; private set; } = "";
 
@@ -164,9 +189,17 @@ public sealed class GridPicker : IPicker
         _iconHost.Children.Add(c is { Glyph: "" } && Icon is not null ? IconOf("", 13) : _icon);
         _icon.Glyph = c?.Glyph ?? "";
         _iconHost.Visibility = c is null ? Visibility.Collapsed : Visibility.Visible;
+        if (Badged is { } badged)
+        {
+            _label.Visibility = Visibility.Collapsed;
+            _iconHost.Children.Clear();
+            _iconHost.Children.Add(Badge(badged, c?.Glyph ?? "", 15));
+            _iconHost.Visibility = Visibility.Visible;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_button, c?.Label ?? Placeholder ?? "");
+        }
     }
 
-    private static IconElement WithCentre(IconElement icon)
+    private static T WithCentre<T>(T icon) where T : FrameworkElement
     {
         icon.HorizontalAlignment = HorizontalAlignment.Center;
         return icon;
@@ -208,7 +241,7 @@ public sealed class GridPicker : IPicker
                 VerticalAlignment = VerticalAlignment.Center,
                 Children =
                 {
-                    WithCentre(IconOf(c.Glyph, 16)),
+                    Badged is { } badged && c.Tag != AddTag ? WithCentre(Badge(badged, c.Glyph, 16)) : WithCentre(IconOf(c.Glyph, 16)),
                     new TextBlock
                     {
                         Text = c.Label,
