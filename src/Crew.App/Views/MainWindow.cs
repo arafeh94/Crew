@@ -174,6 +174,14 @@ public sealed partial class MainWindow : Window
         };
         // + opens the default terminal, the ⌄ beside it lists them all (a new widget is in the widget launcher).
         _tabs.AddTabButtonClick += (_, _) => OpenTerminalProfile(Terminals.DefaultProfile(_host.Settings));
+        // At start WinUI focuses the first stop it finds, the + button, with its keyboard ring: start on the Crew tab
+        // instead, focused as a click would (no ring).
+        void FirstFocus(object sender, RoutedEventArgs e)
+        {
+            _tabs.Loaded -= FirstFocus;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => _home.Focus(FocusState.Pointer));
+        }
+        _tabs.Loaded += FirstFocus;
         _tabs.SelectionChanged += (_, e) => TrackMainSelection(e); // first: a docked tab picked goes to the bottom panel
         _tabs.SelectionChanged += (_, e) => WidgetSelectionChanged(e);
 
