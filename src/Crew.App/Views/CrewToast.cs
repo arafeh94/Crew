@@ -9,8 +9,9 @@ namespace Crew.App.Views;
 /// <summary>
 /// Crew's one toast: a message card at the bottom of the window, with any number of buttons (Undo, Pick, More …).
 /// Only one shows at a time (a new one replaces it). It stays long enough to read — about 4 s for a few words, up to
-/// 8 s for a sentence, 7 s for an error, 10 s with buttons — and while the pointer is on it, it doesn't go. A button's
-/// click runs it and closes the toast; with buttons there's also a close (×).
+/// 8 s for a sentence, 7 s for an error, 10 s with buttons — and while the pointer is on it, it doesn't go. The first
+/// button is filled in the theme's accent, any others are accent text; a click runs it and closes the toast; with
+/// buttons there's also a close (×).
 /// Every message in Crew goes through here (<see cref="WindowHelpers.Toast"/> calls it).
 /// </summary>
 public static class CrewToast
@@ -55,17 +56,30 @@ public static class CrewToast
             popup.IsOpen = false;
             if (_current == popup) _current = null;
         }
-        foreach (var b in buttons)
+        for (var n = 0; n < buttons.Length; n++)
         {
+            var b = buttons[n];
             var button = new Microsoft.UI.Xaml.Controls.Button
             {
                 Content = b.Label,
-                Padding = new Thickness(10, 2, 10, 3),
+                Padding = new Thickness(12, 4, 12, 5),
                 MinHeight = 0,
-                Foreground = Crew.App.Services.Theme.B(p.AccentText),
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 VerticalAlignment = VerticalAlignment.Center,
             };
-            Style(button, ButtonKind.Text);
+            // The first button is the toast's action: filled in the theme's accent. Any others are accent text,
+            // tinted with the accent on hover.
+            if (n == 0)
+            {
+                Style(button, ButtonKind.Contained);
+                button.Translation = default; // flat inside the card: no raised shadow
+                button.Shadow = null;
+            }
+            else
+            {
+                Paint(button, Hex(p.Page, 0), Hex(p.Accent, 0x26), Hex(p.Accent, 0x40), Hex(p.AccentText), Hex(p.AccentText), Hex(p.Page, 0), Hex(p.Page, 0));
+                button.CornerRadius = new CornerRadius(4);
+            }
             var run = b.Run;
             button.Click += (_, _) => { Close(); run(); };
             row.Children.Add(button);
