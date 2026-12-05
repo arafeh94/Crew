@@ -809,7 +809,21 @@ public sealed partial class MainWindow : Window
         _right.Children.Add(root);
         _panel = (key, root);
         _panelPreview = preview;
+        MarkOpen();
         RaiseFocusChanged();
+    }
+
+    /// <summary>Each board row's open mark, by issue key (kept with the row).</summary>
+    private readonly Dictionary<string, Border> _openMarks = [];
+
+    /// <summary>Shows the mark on the row whose issue is in the side panel, and hides the others.</summary>
+    private void MarkOpen()
+    {
+        foreach (var (key, mark) in _openMarks)
+        {
+            var on = _panel?.Key == key ? Visibility.Visible : Visibility.Collapsed;
+            if (mark.Visibility != on) mark.Visibility = on;
+        }
     }
 
     /// <summary>
@@ -840,6 +854,7 @@ public sealed partial class MainWindow : Window
         _right.Children.Remove(open.Root);
         _panel = null;
         _panelPreview = null;
+        MarkOpen();
         foreach (var e in _rightNormal) e.Visibility = Visibility.Visible;
         RaiseFocusChanged();
     }
@@ -1944,7 +1959,19 @@ public sealed partial class MainWindow : Window
         Grid.SetColumn(widgets, 1);
         Grid.SetColumn(forward, 2);
         Grid.SetColumnSpan(layer, 3);
-        var row = new Grid { Children = { layer, link, widgets, forward } };
+        // Marks the row whose issue is open in the side panel (see MarkOpen).
+        var open = new Border
+        {
+            Background = Theme.Soft(Theme.Current.Accent),
+            BorderBrush = Theme.B(Theme.Current.Accent),
+            BorderThickness = new Thickness(3, 0, 0, 0),
+            CornerRadius = new CornerRadius(4),
+            IsHitTestVisible = false,
+            Visibility = _panel?.Key == t.Key ? Visibility.Visible : Visibility.Collapsed,
+        };
+        Grid.SetColumnSpan(open, 3);
+        _openMarks[t.Key] = open;
+        var row = new Grid { Children = { open, layer, link, widgets, forward } };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });

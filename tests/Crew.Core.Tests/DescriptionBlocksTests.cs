@@ -278,6 +278,11 @@ public class DescriptionBlocksTests
         Assert.Contains("\"Done when\"", bug);
         var issue = new IssueDetail("PROJ-1", "Export grades", "To Do", "new", "Task", null, null, null,
             DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, null, "", [], 0);
-        Assert.Contains(PromptGuide, DescriptionWriter.Prompt(issue, "draft", [], DateTimeOffset.UnixEpoch));
+        var improve = DescriptionWriter.Prompt(issue, "draft", [], DateTimeOffset.UnixEpoch);
+        Assert.Contains(PromptGuide, improve);
+        Assert.Contains("parts block", improve);
+        Assert.Contains("scope block", improve);
+        Assert.Contains("checklist block titled \"Done when\"", improve);
+        Assert.Contains("checklist block titled \"Done when\"", DescriptionWriter.Prompt(issue, "", [], DateTimeOffset.UnixEpoch));
     }
 }

@@ -48,12 +48,13 @@ public static class RichText
     /// </summary>
     /// <param name="onError">Told when an attachment can't be opened (e.g. shown in a hint line).</param>
     /// <param name="unnamedFiles">Attached files (not pictures) for "[file]" tokens with no name, in order.</param>
+    /// <param name="highlight">Colour the important items (a description): bold, upper-case phrases, warning words, issue keys.</param>
     /// <param name="cursor">
     /// Where the unnamed pictures and files are up to, when one text is drawn in pieces (a description between its
     /// Crew blocks): each piece takes the next ones, not the first ones again.
     /// </param>
     public static StackPanel Render(string text, IReadOnlyList<Crew.Core.Jira.JiraAttachment> attachments, IReadOnlyList<Crew.Core.Jira.JiraAttachment> unnamed, Action<string>? onError = null,
-        IReadOnlyList<Crew.Core.Jira.JiraAttachment>? unnamedFiles = null, string? issueKey = null, Cursor? cursor = null)
+        IReadOnlyList<Crew.Core.Jira.JiraAttachment>? unnamedFiles = null, string? issueKey = null, Cursor? cursor = null, bool highlight = false)
     {
         var panel = new StackPanel { Spacing = 8 };
         // Jira's editor leaves paragraphs holding only invisible characters (zero-width space, joiners, BOM). They
@@ -182,7 +183,7 @@ public static class RichText
             var last = 0;
             foreach (System.Text.RegularExpressions.Match u in Markup.WebAddress.Matches(s))
             {
-                if (u.Index > last) into.Add(new Run { Text = s[last..u.Index], FontWeight = weight });
+                if (u.Index > last) AddWords(into, s[last..u.Index], bold);
                 last = u.Index + u.Length;
                 if (!Uri.TryCreate(u.Value, UriKind.Absolute, out var uri)) { into.Add(new Run { Text = u.Value, FontWeight = weight }); continue; }
                 var link = new Hyperlink { UnderlineStyle = UnderlineStyle.None };
@@ -190,7 +191,31 @@ public static class RichText
                 link.Click += async (_, _) => await OpenLinkAsync(uri);
                 into.Add(link);
             }
-            if (last < s.Length) into.Add(new Run { Text = s[last..], FontWeight = weight });
+            if (last < s.Length) AddWords(into, s[last..], bold);
+        }
+
+        // Plain words. Highlighted (a description): bold in the accent colour, and the important items TextHighlights
+        // finds (upper-case phrases and warning words in amber, issue keys in the accent colour).
+        void AddWords(InlineCollection into, string s, bool bold)
+        {
+            var weight = bold ? FontWeights.SemiBold : FontWeights.Normal;
+            if (!highlight) { into.Add(new Run { Text = s, FontWeight = weight }); return; }
+            var accent = Crew.App.Services.Theme.B(Crew.App.Services.Theme.Current.AccentText);
+            var warn = Crew.App.Services.Theme.B(Crew.App.Services.Theme.TextOn(Crew.App.Services.Theme.Current.Warning));
+            Run Plain(string t) => bold ? new Run { Text = t, FontWeight = weight, Foreground = accent } : new Run { Text = t, FontWeight = weight };
+            var last = 0;
+            foreach (var h in Crew.Core.Issues.TextHighlights.Find(s))
+            {
+                if (h.Start > last) into.Add(Plain(s[last..h.Start]));
+                into.Add(new Run
+                {
+                    Text = s.Substring(h.Start, h.Length),
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = h.Kind == Crew.Core.Issues.TextHighlights.Kind.Key ? accent : warn,
+                });
+                last = h.Start + h.Length;
+            }
+            if (last < s.Length) into.Add(Plain(s[last..]));
         }
 
         void AddLine(InlineCollection into, string line)

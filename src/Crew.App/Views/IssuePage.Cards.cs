@@ -23,64 +23,44 @@ public sealed partial class IssuePage
 
     // ---------------------------------------------------------------- Tabs
 
-    private const int TabOverview = 0, TabAssign = 1, TabComments = 2, TabGit = 3, TabHistory = 4;
+    /// <summary>Label positions in the side panel's tabs (and where Overview keeps its comment box).</summary>
+    private const int TabOverview = 0, TabComments = 2, TabGit = 3, TabHistory = 4;
     private Segments? _tabs;
     private ScrollViewer? _viewer;
-    /// <summary>The shown tab's content (the scrolling area's child).</summary>
+    /// <summary>The page's content (the scrolling area's child): the skeleton, then the issue's cards.</summary>
     private readonly Grid _view = new();
-    /// <summary>Each tab's content, built the first time it shows after a draw and kept until the next draw.</summary>
-    private readonly Dictionary<int, FrameworkElement> _tabContent = [];
-    /// <summary>Where the comment box goes in each tab that has the discussion (Overview, Comments).</summary>
+    /// <summary>Where the comment box goes (the comments card of the last draw).</summary>
     private readonly Dictionary<int, Panel> _composerSlots = [];
-    /// <summary>What the tabs show, and whether history, moves and git are still on their way.</summary>
+    /// <summary>What the page shows, and whether history, moves and git are still on their way.</summary>
     private IssueContext? _drawn;
     private bool _drawnPartial;
 
-    private Segments Tabs(Thickness margin)
-    {
-        // The side panel is narrow: labels only, so "Comments (12)" isn't cut short.
-        string G(string glyph) => _panel ? "" : glyph;
-        var tabs = _tabs = new Segments(
+    /// <summary>The cards the side panel's tabs jump to (null until drawn).</summary>
+    private FrameworkElement? _secDetails, _secComments, _secGit, _secHistory;
+
+    /// <summary>
+    /// The side panel's tabs: each scrolls the one column to its card, and the highlight follows the scroll (the
+    /// shared section tabs). Labels only, so "Comments (12)" isn't cut short in the narrow panel.
+    /// </summary>
+    private Segments Tabs(ScrollViewer viewer, Thickness margin) =>
+        _tabs = SectionSegments(viewer, _view,
         [
-            (G("\uE80F"), "Overview"),
-            (G("\uE77B"), "Assign"),
-            (G("\uE8BD"), "Comments"),
-            (G("\uE943"), "Git"),
-            (G("\uE81C"), "History"),
+            ("", "Overview", () => _view),
+            ("", "Details", () => _secDetails),
+            ("", "Comments", () => _secComments),
+            ("", "Git", () => _secGit),
+            ("", "History", () => _secHistory),
         ], margin);
-        tabs.Picked += i => ShowTab(i);
-        return tabs;
-    }
 
-    /// <summary>Shows tab <paramref name="index"/>: its kept content, or built now if this draw hasn't shown it yet.</summary>
-    /// <param name="top">Scroll back to the top (a tab the user picked; not a redraw of the one being read).</param>
-    private void ShowTab(int index, bool top = true)
+    /// <summary>Draws the issue's cards in place of the skeleton or the last draw.</summary>
+    private void ShowOverview()
     {
-        _tabs?.Select(index);
         if (_drawn is not { } ctx) return; // still the skeleton
-        if (!_tabContent.TryGetValue(index, out var content))
-        {
-            var started = System.Diagnostics.Stopwatch.StartNew();
-            content = _tabContent[index] = BuildTab(index, ctx, _drawnPartial);
-            if (started.ElapsedMilliseconds > 30) Log.Write($"timing: issue {_key} tab {index} built in {started.ElapsedMilliseconds} ms");
-        }
-        if (_view.Children.Count != 1 || _view.Children[0] != content)
-        {
-            _view.Children.Clear();
-            _view.Children.Add(content);
-        }
-        if (_composerSlots.TryGetValue(index, out var slot)) AddComposer(slot);
-        if (top) _viewer?.ChangeView(null, 0, null, true);
+        var content = Overview(ctx, _drawnPartial);
+        _view.Children.Clear();
+        _view.Children.Add(content);
+        if (_composerSlots.TryGetValue(TabOverview, out var slot)) AddComposer(slot);
     }
-
-    private FrameworkElement BuildTab(int index, IssueContext ctx, bool partial) => index switch
-    {
-        TabAssign => AssignTab(ctx.Issue),
-        TabComments => CommentsCard(ctx.Issue, AttachmentPlacement.Of(ctx.Issue), TabComments),
-        TabGit => GitSection(ctx, partial, mini: false) ?? Card(Text($"No Git repos are set up. Add them in Settings → Projects to see {_key}'s branches.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush")),
-        TabHistory => partial ? Loading() : HistoryCard(ctx),
-        _ => Overview(ctx, partial),
-    };
 
     private static FrameworkElement Loading() => Card(new StackPanel { Spacing = 12, Children = { Bone(90, 14, 4), SkeletonLines(3) } });
 
@@ -110,7 +90,7 @@ public sealed partial class IssuePage
 
         _drawn = ctx;
         _drawnPartial = partial;
-        _tabContent.Clear();
+        _secDetails = _secComments = _secGit = _secHistory = null;
         _composerSlots.Clear();
         _subtaskSlots.Clear();
         _linkPills.Clear();
@@ -124,7 +104,7 @@ public sealed partial class IssuePage
                 : "Git");
             tabs.SetLabel(TabHistory, partial ? "History" : HistoryItems(ctx) is { Count: > 0 } h ? $"History ({h.Count})" : "History");
         }
-        ShowTab(_tabs?.Selected ?? TabOverview, top: false);
+        ShowOverview();
         Log.Write($"timing: issue {_key} drew in {started.ElapsedMilliseconds} ms{(partial ? " (partial)" : "")}");
     }
 
@@ -134,16 +114,19 @@ public sealed partial class IssuePage
         var i = ctx.Issue;
         var placed = AttachmentPlacement.Of(i); // which attachment shows where (see AttachmentPlacement)
         var desc = _descSlot = new Border { Child = DescriptionCard(i, placed) };
-        var subtasks = SubtasksCard(i, assign: false);
         var comments = CommentsCard(i, placed, TabOverview);
         var details = DetailsCard(ctx);
         var git = GitSection(ctx, partial, mini: _panel);
         var history = partial ? Loading() : HistoryCard(ctx);
+        _secDetails = details;
+        _secComments = comments;
+        _secGit = git;
+        _secHistory = history;
 
         if (_panel)
         {
             var column = new StackPanel { Spacing = 16 };
-            foreach (var e in new UIElement?[] { PlanCard(), desc, subtasks, details, git, history, comments })
+            foreach (var e in new UIElement?[] { PlanCard(), desc, details, git, history, comments })
                 if (e is not null) column.Children.Add(e);
             return column;
         }
@@ -153,8 +136,7 @@ public sealed partial class IssuePage
         var left = new StackPanel { Spacing = 16, VerticalAlignment = VerticalAlignment.Top };
         left.Children.Add(desc);
         Put(_suggestedCard ??= Card(new StackPanel { Spacing = 10, Children = { DescriptionView.Caps("Suggested actions", P.Text2), _suggested } }), left);
-        foreach (var e in new UIElement?[] { subtasks, comments })
-            if (e is not null) left.Children.Add(e);
+        left.Children.Add(comments);
         var right = new StackPanel { Spacing = 16, VerticalAlignment = VerticalAlignment.Top };
         Put(_aiCard ??= Card(new StackPanel { Spacing = 10, Children = { DescriptionView.Caps("AI summary", P.Text2), _ai } }), right);
         foreach (var e in new UIElement?[] { details, git, history })
@@ -244,26 +226,27 @@ public sealed partial class IssuePage
         var plan = PlanButton();
         plan.HorizontalAlignment = HorizontalAlignment.Right;
         plan.VerticalAlignment = VerticalAlignment.Center;
+        plan.Padding = new Thickness(12, 6, 14, 6); // compact: the card is one slim row
         var icon = new Border
         {
-            Width = 36,
-            Height = 36,
-            CornerRadius = new CornerRadius(8),
+            Width = 28,
+            Height = 28,
+            CornerRadius = new CornerRadius(6),
             Background = Theme.Soft(P.Accent),
             VerticalAlignment = VerticalAlignment.Center,
-            Child = new Viewbox { Width = 18, Height = 18, Child = ClaudeIcon() },
+            Child = new Viewbox { Width = 14, Height = 14, Child = ClaudeIcon() },
         };
         var words = new StackPanel
         {
-            Spacing = 2,
+            Spacing = 0,
             VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
-                new TextBlock { Text = "Plan this task with Claude", FontSize = 14.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(P.Text1), TextWrapping = TextWrapping.Wrap },
-                new TextBlock { Text = "Pick a branch, then Claude reads the issue and writes a plan before any code.", FontSize = 12.5, Foreground = Theme.B(P.Text2), TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = "Plan this task with Claude", FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(P.Text1), TextTrimming = TextTrimming.CharacterEllipsis },
+                new TextBlock { Text = "Claude plans before any code.", FontSize = 12, Foreground = Theme.B(P.Text2), TextTrimming = TextTrimming.CharacterEllipsis },
             },
         };
-        var g = new Grid { ColumnSpacing = 12 };
+        var g = new Grid { ColumnSpacing = 10 };
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -274,6 +257,7 @@ public sealed partial class IssuePage
         g.Children.Add(plan);
         var card = Card(g);
         card.BorderBrush = Theme.B(P.Accent, 0x66);
+        card.Padding = new Thickness(12, 8, 10, 8);
         return card;
     }
 
@@ -355,7 +339,7 @@ public sealed partial class IssuePage
     private IReadOnlyList<JiraIssue>? _subtasks;
     private string? _subtasksError;
     private string? _subtasksStamp;
-    private readonly List<(Border Slot, bool Assign)> _subtaskSlots = [];
+    private readonly List<Border> _subtaskSlots = [];
 
     private async Task LoadSubtasksAsync()
     {
@@ -368,22 +352,22 @@ public sealed partial class IssuePage
         _subtasksStamp = stamp;
         _subtasks = found;
         _subtasksError = error;
-        foreach (var (slot, assign) in _subtaskSlots) FillSubtasks(slot, assign);
+        foreach (var slot in _subtaskSlots) FillSubtasks(slot);
     }
 
-    /// <param name="assign">The Assign tab's card: each row with its assignee's name and an Assign button.</param>
-    private Border? SubtasksCard(IssueDetail i, bool assign)
+    /// <summary>The sub-tasks, inside the Details card (null for a sub-task, which has none).</summary>
+    private Border? Subtasks(IssueDetail i)
     {
-        if ((i.Type ?? "").Contains("sub", StringComparison.OrdinalIgnoreCase)) return null; // a sub-task has none
+        if ((i.Type ?? "").Contains("sub", StringComparison.OrdinalIgnoreCase)) return null;
         var slot = new Border();
-        _subtaskSlots.Add((slot, assign));
-        FillSubtasks(slot, assign);
+        _subtaskSlots.Add(slot);
+        FillSubtasks(slot);
         return slot;
     }
 
     private static bool IsDone(JiraIssue s) => s.StatusCategory == "done" || Theme.Status(s.Status) == P.Success;
 
-    private void FillSubtasks(Border slot, bool assign)
+    private void FillSubtasks(Border slot)
     {
         var body = new StackPanel { Spacing = 10 };
         var list = _subtasks;
@@ -430,17 +414,17 @@ public sealed partial class IssuePage
                 fill.Children.Add(new Border { CornerRadius = new CornerRadius(3), Background = Theme.B(P.Success) });
                 body.Children.Add(new Border { Height = 6, CornerRadius = new CornerRadius(3), Background = Theme.B(P.Border), Child = fill });
                 var rows = new StackPanel { Spacing = 2 };
-                foreach (var s in list) rows.Children.Add(SubtaskRow(s, assign));
+                foreach (var s in list) rows.Children.Add(SubtaskRow(s));
                 body.Children.Add(rows);
             }
             else body.Children.Add(Text("No sub-tasks yet.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
             if (_subtasksError is { } err) body.Children.Add(Text(err, "CaptionTextBlockStyle", "SystemFillColorCriticalBrush"));
         }
         body.Children.Add(box);
-        slot.Child = Card(body);
+        slot.Child = body;
     }
 
-    private FrameworkElement SubtaskRow(JiraIssue s, bool assign)
+    private FrameworkElement SubtaskRow(JiraIssue s)
     {
         var done = IsDone(s);
         var g = new Grid { ColumnSpacing = 10, Padding = new Thickness(8, 6, 8, 6) };
@@ -471,23 +455,6 @@ public sealed partial class IssuePage
         // Who: the avatar (or a dashed + when nobody), which opens the people picker for this sub-task.
         FrameworkElement who;
         Button pick;
-        if (assign)
-        {
-            pick = CrewButton(s.Assignee is null ? "\uE8FA" : "\uE70F", s.Assignee is null ? "Assign" : "Change", text: true);
-            who = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 8,
-                VerticalAlignment = VerticalAlignment.Center,
-                Children =
-                {
-                    Avatar(s.Assignee?.DisplayName, 22),
-                    new TextBlock { Text = s.Assignee is { } a ? Names.Short(a.DisplayName) : "Unassigned", Foreground = Theme.B(s.Assignee is null ? P.Text3 : P.Text2), VerticalAlignment = VerticalAlignment.Center, MaxWidth = 120, TextTrimming = TextTrimming.CharacterEllipsis },
-                    pick,
-                },
-            };
-        }
-        else
         {
             UIElement face = s.Assignee is { } a ? Avatar(a.DisplayName, 22) : new Border
             {
@@ -669,7 +636,13 @@ public sealed partial class IssuePage
         // Parent: across the card, green when there is one, with Change and remove.
         Place(ParentTile(i), 2, 0, 2);
 
-        return Card(new StackPanel { Spacing = 10, Children = { Head("Details"), grid } });
+        var body = new StackPanel { Spacing = 10, Children = { Head("Details"), grid } };
+        if (Subtasks(i) is { } subtasks)
+        {
+            body.Children.Add(new Border { Height = 1, Background = Theme.B(P.Border), Margin = new Thickness(0, 6, 0, 2) });
+            body.Children.Add(subtasks);
+        }
+        return Card(body);
     }
 
     private FrameworkElement ParentTile(IssueDetail i)
@@ -796,25 +769,6 @@ public sealed partial class IssuePage
         if (_statusTile is not { } t) return;
         t.Value.Text = status;
         t.Dot.Background = Theme.B(Theme.Status(status));
-    }
-
-    // ---------------------------------------------------------------- Assign tab
-
-    private FrameworkElement AssignTab(IssueDetail i)
-    {
-        var team = _host.Settings.Team;
-        var choices = AssigneeChoices(i);
-        var picker = new PeoplePicker(pickGroups: false, inline: true);
-        picker.Set(choices, team, i.Assignee?.AccountId ?? "");
-        picker.Changed += id => _ = AssignToAsync(id, () => picker.Set(choices, team, i.Assignee?.AccountId ?? ""));
-        var me = _host.Settings.Me();
-        var mine = CrewButton("\uE77B", "Assign to me", text: true);
-        mine.Visibility = me is null || i.Assignee?.AccountId == me.AccountId ? Visibility.Collapsed : Visibility.Visible;
-        mine.Click += (_, _) => { if (me is not null) _ = AssignToAsync(me.AccountId); };
-        var column = new StackPanel { Spacing = 16 };
-        column.Children.Add(Card(new StackPanel { Spacing = 10, Children = { Head("Assignee", null, mine), picker.Root } }));
-        if (SubtasksCard(i, assign: true) is { } subs) column.Children.Add(subs);
-        return column;
     }
 
     // ---------------------------------------------------------------- Git

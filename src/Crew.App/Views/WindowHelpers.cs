@@ -740,7 +740,11 @@ internal static partial class WindowHelpers
     /// highlight to the section at the top (the last one once the column is scrolled to the bottom). Sections are
     /// looked up when needed (null = not shown yet), so a column that redraws its cards keeps working.
     /// </summary>
-    public static Border SectionTabs(ScrollViewer scroll, FrameworkElement content, IReadOnlyList<(string Glyph, string Label, Func<FrameworkElement?> Section)> sections, Thickness margin)
+    public static Border SectionTabs(ScrollViewer scroll, FrameworkElement content, IReadOnlyList<(string Glyph, string Label, Func<FrameworkElement?> Section)> sections, Thickness margin) =>
+        SectionSegments(scroll, content, sections, margin).Root;
+
+    /// <summary><see cref="SectionTabs"/>, handing back the tabs themselves (to change a label when a count arrives).</summary>
+    public static Segments SectionSegments(ScrollViewer scroll, FrameworkElement content, IReadOnlyList<(string Glyph, string Label, Func<FrameworkElement?> Section)> sections, Thickness margin)
     {
         var tabs = new Segments(sections.Select(s => (s.Glyph, s.Label)).ToList(), margin);
         var scrolling = false; // a click is scrolling: don't move the highlight on the way
@@ -764,7 +768,7 @@ internal static partial class WindowHelpers
             tabs.Select(scroll.ScrollableHeight > 0 && y >= scroll.ScrollableHeight - 2 ? sections.Count - 1
                 : Enumerable.Range(0, sections.Count).LastOrDefault(i => Shown(i) is { } s && Top(s) - 24 <= y));
         };
-        return tabs.Root;
+        return tabs;
     }
 
     /// <summary>

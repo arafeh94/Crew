@@ -254,8 +254,8 @@ public sealed partial class IssuePage
         keyRow.Children.Add(buttons);
         _title.TextWrapping = TextWrapping.Wrap;
         var header = new StackPanel { Spacing = 4, Padding = new Thickness(12, 8, 24, 4), Children = { keyRow, TitleRow() } };
-        var tabs = Tabs(new Thickness(12, 6, 24, 0)).Root;
         var viewer = _viewer = new ScrollViewer { Content = _view };
+        var tabs = Tabs(viewer, new Thickness(12, 6, 24, 0)).Root;
         var scroll = SoftScroll(viewer, 12, 10, 24, 24);
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -1125,8 +1125,8 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
 
     /// <summary>Jira text rendered (see <see cref="RichText.Render"/>); attachment errors show as toasts.</summary>
     private StackPanel FormattedText(string text, IReadOnlyList<Crew.Core.Jira.JiraAttachment> attachments, IReadOnlyList<Crew.Core.Jira.JiraAttachment> unnamed,
-        IReadOnlyList<Crew.Core.Jira.JiraAttachment>? unnamedFiles = null, RichText.Cursor? cursor = null) =>
-        RichText.Render(text, attachments, unnamed, Failed, unnamedFiles, _key, cursor);
+        IReadOnlyList<Crew.Core.Jira.JiraAttachment>? unnamedFiles = null, RichText.Cursor? cursor = null, bool highlight = false) =>
+        RichText.Render(text, attachments, unnamed, Failed, unnamedFiles, _key, cursor, highlight);
 
     /// <summary>History as a table: When | Who | Field | From → To.</summary>
     private static UIElement HistoryTable(IReadOnlyList<(Crew.Core.Jira.ChangeHistory h, Crew.Core.Jira.ChangeItem x)> items, DateTimeOffset now)
@@ -1253,12 +1253,35 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
                 _editing = (text.Replace("\r\n", "\n").Replace('\r', '\n').Replace('\n', '\r'), []);
                 ReplaceCard(card, DescriptionCard(i, placed));
             };
-            if (i.Description.Length > 0)
+            // Attachments all in one place under the text: the pictures and files the text names (taken out of it), then
+            // the ones attached through Jira's panel.
+            var files = new List<Crew.Core.Jira.JiraAttachment>();
+            var all = i.Attachments ?? [];
+            void Take(Crew.Core.Jira.JiraAttachment? a) { if (a is not null && files.All(f => f.Id != a.Id)) files.Add(a); }
+            Crew.Core.Jira.JiraAttachment? Named(string name) => all.FirstOrDefault(a => a.FileName.Equals(name, StringComparison.OrdinalIgnoreCase));
+            var nextImage = 0;
+            var nextFile = 0;
+            var bare = Crew.Core.Jira.Adf.ImageTokens.Replace(i.Description, m =>
             {
-                // Crew blocks as cards, the rest as Jira text; the pieces between blocks take the unnamed pictures in turn.
-                var cursor = new RichText.Cursor();
-                var drawn = DescriptionView.Build(blocks, new DescriptionView.Context(
-                    s => FormattedText(s, i.Attachments ?? [], unnamed, unnamedFiles, cursor), App.OpenIssue, LinkPill));
+                var name = m.Groups["name"].Value.Trim();
+                Take(name.Length > 0 ? Named(name) : nextImage < unnamed.Count ? unnamed[nextImage++] : null);
+                return "";
+            });
+            bare = Crew.Core.Jira.Adf.FileTokens.Replace(bare, m =>
+            {
+                var name = m.Groups["name"].Value.Trim();
+                Take(name.Length > 0 ? Named(name) : nextFile < unnamedFiles.Count ? unnamedFiles[nextFile++] : null);
+                return "";
+            });
+            foreach (var a in placed.Loose) Take(a);
+            bare = System.Text.RegularExpressions.Regex.Replace(bare, @"[ \t]+(?=\r?\n|$)", "");
+            bare = System.Text.RegularExpressions.Regex.Replace(bare, @"(\r?\n){3,}", "\n\n").Trim();
+
+            if (bare.Length > 0)
+            {
+                // Crew blocks as cards, the rest as Jira text (its important items in colour).
+                var drawn = DescriptionView.Build(DescriptionBlocks.Parse(bare), new DescriptionView.Context(
+                    s => FormattedText(s, all, [], [], highlight: true), App.OpenIssue, LinkPill));
                 var shown = Clamp(drawn, _panel ? 420 : 640);
                 // Jira text: the description as Jira holds it (Crew blocks as their plain lines), to read or copy.
                 var raw = new TextBlock
@@ -1283,8 +1306,14 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
                 body.Children.Add(shown);
                 body.Children.Add(raw);
             }
-            else if (placed.Loose.Count == 0) body.Children.Add(Text("No description.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
-            if (placed.Loose.Count > 0) body.Children.Add(RichText.Strip(placed.Loose, Failed, _key));
+            else if (files.Count == 0) body.Children.Add(Text("No description.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+            if (files.Count > 0)
+                body.Children.Add(new StackPanel
+                {
+                    Spacing = 6,
+                    Margin = new Thickness(0, 4, 0, 0),
+                    Children = { DescriptionView.Caps($"Attachments · {files.Count}", Theme.Current.Text3), RichText.Strip(files, Failed, _key) },
+                });
             tools.Children.Add(edit);
             return card;
         }

@@ -114,12 +114,12 @@ Before building or changing a control, find every other place that does the same
 making them one shared component is part of the change. Never add a second version of something Crew already has,
 and never change one copy without the others: a duplicate is a bug. Changing the shared one changes all of them:
 
-- people: `PeoplePicker` (a dropdown, or `inline` in a page like the issue's Assign tab)
+- people: `PeoplePicker`
 - statuses, issue types and phases: `GridPicker` with icons from `Glyphs`
 - long lists (AI models, anything with many choices): `SearchPicker`, a dropdown with a search box. Never an
   AutoSuggestBox.
-- clickable cards: `Pressable`; panels: `Card`; a row of tabs: `Segments` (the issue page's tabs; `SectionTabs`
-  uses it to jump to sections of a scrolling column)
+- clickable cards: `Pressable`; panels: `Card`; a row of tabs: `SectionTabs` (jump to the sections of a scrolling
+  column; built on `Segments`, the shared row of tabs)
 - merging a pull request: `MergeDialog` (with its `RepoChip`, `BranchPill` and `ReviewPill`)
 - pasted text in a box that posts to Jira: `PasteText` (a paste over 200 characters can become a file)
 
