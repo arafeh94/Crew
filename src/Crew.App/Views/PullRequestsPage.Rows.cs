@@ -46,8 +46,7 @@ public sealed partial class PullRequestsPage
         g.BorderBrush = Brush("CrewDivider");
         g.Tag = pr;
         g.Background = RowBackground(pr);
-        g.PointerEntered += (_, _) => g.Background = Theme.B(p.Card2);
-        g.PointerExited += (_, _) => g.Background = RowBackground(pr);
+        Hover(g, () => g.Background = Theme.B(p.Card2), () => g.Background = RowBackground(pr)); // moving between its buttons isn't leaving
         // A click anywhere but on a button opens the diff beside the list; right-click (or the menu key) has the rest.
         g.Tapped += (_, e) => { if (!OnButton(e.OriginalSource as DependencyObject, g)) ShowPanel(pr); };
         // A middle click opens the PR's diff in a tab of its own, as a browser opens a link in a new tab.

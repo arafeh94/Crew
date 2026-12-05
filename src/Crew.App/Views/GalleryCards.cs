@@ -180,8 +180,11 @@ internal static class GalleryCards
 
         if (!onboarding)
         {
-            row.PointerEntered += (_, _) => { row.Background = Theme.B(p.Card2, 0x80); managing = true; Show(); };
-            row.PointerExited += (_, _) => { row.Background = clear; managing = false; Show(); };
+            // Hover, not PointerEntered/Exited: those bubble up from Reinstall and Remove, so moving between them
+            // "left" the row and swapped ✓ Installed back under the pointer (it flashed).
+            Hover(row,
+                () => { row.Background = Theme.B(p.Card2, 0x80); managing = true; Show(); },
+                () => { row.Background = clear; managing = false; Show(); });
             done.Click += (_, _) => { managing = true; Show(); reinstall.Focus(FocusState.Keyboard); };
         }
         install.Click += (_, _) =>

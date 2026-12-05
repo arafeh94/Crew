@@ -851,6 +851,38 @@ internal static partial class WindowHelpers
     public static void AfterPointerEvent(Action work) =>
         Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().TryEnqueue(() => work());
 
+    /// <summary>
+    /// Hover for a row or card with controls inside. Enter and exit bubble up from those controls, so a plain
+    /// PointerExited fires while the pointer is still on the row (moving from one of its buttons to another), and
+    /// whatever the row changes on hover flashes off and on. <paramref name="enter"/> runs once when the pointer comes
+    /// onto the element, <paramref name="leave"/> once when it really leaves it.
+    /// </summary>
+    public static void Hover(FrameworkElement e, Action enter, Action leave)
+    {
+        var over = false;
+        e.PointerEntered += (_, _) => { if (over) return; over = true; enter(); };
+        e.PointerExited += (_, a) =>
+        {
+            if (!over || StillOver(e, a)) return;
+            over = false;
+            leave();
+        };
+        e.PointerCanceled += (_, _) => { if (!over) return; over = false; leave(); };
+    }
+
+    /// <summary>
+    /// After a PointerExited on <paramref name="e"/>: the pointer is still over it (it left a control inside). Something
+    /// of the element must be under the pointer: a position check alone read a quick move to the row just below as
+    /// still inside, at the edge.
+    /// </summary>
+    internal static bool StillOver(FrameworkElement e, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs a)
+    {
+        var at = a.GetCurrentPoint(e).Position;
+        return at.X >= 1 && at.Y >= 1 && at.X <= e.ActualWidth - 1 && at.Y <= e.ActualHeight - 1
+            && e.XamlRoot is not null
+            && VisualTreeHelper.FindElementsInHostCoordinates(a.GetCurrentPoint(null).Position, e).Any();
+    }
+
     public static Border Pressable(Border card, Action onClick, params FrameworkElement[] own)
     {
         var rest = card.Background;
@@ -868,13 +900,7 @@ internal static partial class WindowHelpers
         // Leaving a control inside the card also reaches here (the event bubbles): still over the card, stay lit.
         card.PointerExited += (_, e) =>
         {
-            // Still over the card only if something of the card is under the pointer: a position check alone
-            // kept rows lit when the pointer moved quickly to a row just below (it read as inside at the edge).
-            var at = e.GetCurrentPoint(card).Position;
-            var inside = at.X >= 1 && at.Y >= 1 && at.X <= card.ActualWidth - 1 && at.Y <= card.ActualHeight - 1
-                && card.XamlRoot is not null
-                && VisualTreeHelper.FindElementsInHostCoordinates(e.GetCurrentPoint(null).Position, card).Any();
-            if (inside)
+            if (StillOver(card, e))
             {
                 if (!down) card.Background = inOwn ? rest : hover;
                 return;

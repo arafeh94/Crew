@@ -134,6 +134,8 @@ thing and change them too.
 - A `TabViewItem` keeps showing the content it had when it was selected: setting its `Content` later doesn't show.
   Give the tab a fixed holder (`Grid`) and change the holder's children.
 - A popup that shouldn't take focus (so typing carries on): show it with `FlyoutShowMode.Transient`.
+- `PointerEntered` / `PointerExited` bubble up from the controls inside an element: moving between a row's buttons
+  "leaves" the row, so anything it shows or tints on hover flashes. Use `WindowHelpers.Hover` (or `Pressable`).
 
 ## File encoding
 
