@@ -157,19 +157,60 @@ public static class Terminals
         return null;
     }
 
-    /// <summary>
-    /// A plain shell in a new tab (the tab bar's +): PowerShell 7 when it's installed, else Windows PowerShell, in the
-    /// user's folder. Returns why it couldn't start, or null.
-    /// </summary>
-    public static string? OpenShell()
+    /// <summary>Crew's own terminals, when Settings has none: PowerShell (7 when installed) as the default, and Command Prompt.</summary>
+    public static IReadOnlyList<Crew.Core.Settings.TerminalProfile> DefaultProfiles()
     {
-        var pwsh = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(dir => Path.Combine(dir, "pwsh.exe")).FirstOrDefault(File.Exists);
-        var exe = pwsh ?? Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
-        return Open(pwsh is null ? "Windows PowerShell" : "PowerShell", () =>
+        var pwsh = ClaudeLauncher.Resolve("pwsh.exe") is not null;
+        return
+        [
+            new() { Name = "PowerShell", Command = pwsh ? "pwsh -NoLogo" : "powershell -NoLogo", Default = true },
+            new() { Name = "Command Prompt", Command = "cmd" },
+        ];
+    }
+
+    /// <summary>The terminals the tab bar offers: Settings' own, else <see cref="DefaultProfiles"/>.</summary>
+    public static IReadOnlyList<Crew.Core.Settings.TerminalProfile> Profiles(Crew.Core.Settings.CrewSettings s) =>
+        s.TerminalProfiles.Any(p => p.Command.Trim().Length > 0) ? s.TerminalProfiles.Where(p => p.Command.Trim().Length > 0).ToList() : DefaultProfiles();
+
+    /// <summary>The one + opens: the profile marked default, else the first.</summary>
+    public static Crew.Core.Settings.TerminalProfile DefaultProfile(Crew.Core.Settings.CrewSettings s)
+    {
+        var all = Profiles(s);
+        return all.FirstOrDefault(p => p.Default) ?? all[0];
+    }
+
+    /// <summary>
+    /// Opens a terminal profile in a new tab: its command line (<paramref name="command"/> when its inputs were
+    /// filled in) in its folder. A program found on PATH runs as is (.cmd and .bat through cmd); anything else, such
+    /// as a function from the PowerShell profile, runs through Windows PowerShell. Returns why it couldn't, or null.
+    /// </summary>
+    public static string? OpenProfile(Crew.Core.Settings.TerminalProfile p, string? command = null)
+    {
+        var text = (command ?? p.Command).Trim();
+        var words = ClaudeLauncher.SplitCommand(text);
+        if (words.Count == 0) return $"{p.Name} has no command. Set one in Settings → Terminals.";
+        var folder = string.IsNullOrWhiteSpace(p.Folder) ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : p.Folder.Trim();
+        if (!Directory.Exists(folder)) return $"The folder {folder} doesn't exist. Fix it in Settings → Terminals.";
+        var title = string.IsNullOrWhiteSpace(p.Name) ? words[0] : p.Name.Trim();
+        return Open(title, () =>
         {
-            var start = new ProcessStartInfo(exe) { WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) };
-            start.ArgumentList.Add("-NoLogo");
+            ProcessStartInfo start;
+            if (ClaudeLauncher.Resolve(words[0]) is var (program, before))
+            {
+                if (Path.GetExtension(program).ToLowerInvariant() is ".cmd" or ".bat")
+                    start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe")) { Arguments = "/c " + text };
+                else
+                {
+                    start = new ProcessStartInfo(program);
+                    foreach (var a in before.Concat(words.Skip(1))) start.ArgumentList.Add(a);
+                }
+            }
+            else
+            {
+                start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"));
+                foreach (var a in new[] { "-NoLogo", "-Command", text }) start.ArgumentList.Add(a);
+            }
+            start.WorkingDirectory = folder;
             return start;
         });
     }

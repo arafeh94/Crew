@@ -196,6 +196,12 @@ public class CrewSettings
     /// <summary>Saved commands per project, run from the home page's Run button (Settings → Projects → Commands).</summary>
     public List<ProjectCommand> ProjectCommands { get; set; } = [];
 
+    /// <summary>
+    /// The terminals the tab bar's ⌄ lists (Settings → Terminals); + opens the <see cref="TerminalProfile.Default"/> one.
+    /// Empty: Crew's own (PowerShell, Command Prompt).
+    /// </summary>
+    public List<TerminalProfile> TerminalProfiles { get; set; } = [];
+
     /// <summary>The coding agent "Open with Claude" starts: claude, opencode or codex. It decides the arguments Crew passes.</summary>
     public string AgentProvider { get; set; } = "claude";
 
@@ -301,6 +307,17 @@ public class CrewSettings
     public int EffectivePollSeconds => Math.Max(30, PollSeconds);
 
     public string IssueUrl(string key) => $"{JiraBaseUrl.TrimEnd('/')}/browse/{key}";
+}
+
+/// <summary>A terminal the tab bar offers: a name, the command line it runs, where, and whether + opens it.</summary>
+public class TerminalProfile
+{
+    public string Name { get; set; } = "";
+    /// <summary>A program and its arguments (e.g. "pwsh -NoLogo", "wsl", "claude"); "{…}" inputs are asked first.</summary>
+    public string Command { get; set; } = "";
+    /// <summary>The folder it starts in; empty: the user's folder.</summary>
+    public string Folder { get; set; } = "";
+    public bool Default { get; set; }
 }
 
 /// <summary>

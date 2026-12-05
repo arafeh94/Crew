@@ -165,8 +165,8 @@ public sealed partial class MainWindow : Window
             if (ReferenceEquals(e.Tab, _inboxTab) || ReferenceEquals(e.Tab, _settingsTab)) return; // hidden tabs never close here
             if (await CloseWidgetTabAsync(e.Tab) && await CloseTerminalTabAsync(e.Tab)) _tabs.TabItems.Remove(e.Tab);
         };
-        // + opens a terminal (a new widget is in the widget launcher).
-        _tabs.AddTabButtonClick += (_, _) => { if (Terminals.OpenShell() is { } why) Toast(_tabs, why, error: true); };
+        // + opens the default terminal, the ⌄ beside it lists them all (a new widget is in the widget launcher).
+        _tabs.AddTabButtonClick += (_, _) => OpenTerminalProfile(Terminals.DefaultProfile(_host.Settings));
         _tabs.SelectionChanged += (_, e) => WidgetSelectionChanged(e);
 
         // Empty space right of the tabs drags the window; keep clear of the caption buttons. The minimum width is the
@@ -175,6 +175,8 @@ public sealed partial class MainWindow : Window
         var drag = new Grid { Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent), MinWidth = TitleDragMin };
         drag.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         drag.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        SetupTerminalMenu();
+        drag.Children.Add(_terminalMenu); // right after +, at the start of the drag room
         // The widget launcher, the Inbox bell (with its unread badge), Settings and widget mode sit in the title bar,
         // left of minimize.
         _launcherButton.Click += (_, _) => OpenLauncher(_launcherButton);
@@ -318,7 +320,7 @@ public sealed partial class MainWindow : Window
     private readonly Button _widgetButton = CaptionButton(EnterCompactIcon, "Widget mode (keep on top)");
     private readonly StackPanel _titleButtons = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
     private WidgetButtonRow _titleWidgets = null!;
-    private Windows.Graphics.RectInt32 _passthrough;
+    private (Windows.Graphics.RectInt32, Windows.Graphics.RectInt32) _passthrough;
 
     /// <summary>
     /// Keeps the title-bar buttons (Settings, widget mode) clear of the caption buttons and clickable: the title bar
@@ -343,12 +345,17 @@ public sealed partial class MainWindow : Window
             }
             return; // layout runs again with the new size
         }
-        var b = row.TransformToVisual(null).TransformBounds(new Windows.Foundation.Rect(0, 0, row.ActualWidth, row.ActualHeight));
-        var rect = new Windows.Graphics.RectInt32((int)(b.X * scale), (int)(b.Y * scale), (int)(b.Width * scale), (int)(b.Height * scale));
-        if (rect.Equals(_passthrough)) return;
-        _passthrough = rect;
+        // The buttons in the title bar take clicks; the rest of it drags the window.
+        Windows.Graphics.RectInt32 Rect(FrameworkElement e)
+        {
+            var b = e.TransformToVisual(null).TransformBounds(new Windows.Foundation.Rect(0, 0, e.ActualWidth, e.ActualHeight));
+            return new Windows.Graphics.RectInt32((int)(b.X * scale), (int)(b.Y * scale), (int)(b.Width * scale), (int)(b.Height * scale));
+        }
+        var rects = (Rect(row), Rect(_terminalMenu));
+        if (rects.Equals(_passthrough)) return;
+        _passthrough = rects;
         Microsoft.UI.Input.InputNonClientPointerSource.GetForWindowId(AppWindow.Id)
-            .SetRegionRects(Microsoft.UI.Input.NonClientRegionKind.Passthrough, [rect]);
+            .SetRegionRects(Microsoft.UI.Input.NonClientRegionKind.Passthrough, [rects.Item1, rects.Item2]);
     }
 
     private TabViewItem? _settingsTab;

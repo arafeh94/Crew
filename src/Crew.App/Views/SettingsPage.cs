@@ -66,6 +66,8 @@ public sealed partial class SettingsPage
     private readonly TextBox _agentRunner = new() { Header = "Runner (optional)", PlaceholderText = "claude", MinWidth = 260 };
     private readonly StackPanel _commandRows = new() { Spacing = 8 };
     private readonly List<(ComboBox Program, ComboBox Project, TextBox Title, TextBox Command, CheckBox Merge, UIElement Row)> _commands = [];
+    private readonly StackPanel _terminalRows = new() { Spacing = 8 };
+    private readonly List<(TextBox Name, TextBox Command, ComboBox Folder, RadioButton Default, UIElement Row)> _terminalProfiles = [];
     private readonly StackPanel _ruleRows = new() { Spacing = 8 };
     private readonly List<(List<TextBox> Words, UIElement Row)> _rules = [];
 
@@ -167,7 +169,7 @@ public sealed partial class SettingsPage
         cancel.Click += (_, _) => CloseRequested?.Invoke();
 
         var panel = new StackPanel { Spacing = 24, Padding = new Thickness(24, 16, 24, 24), HorizontalAlignment = HorizontalAlignment.Stretch };
-        FrameworkElement secJira, secTeam, secAlerts, secRules, secAi, secWidgets, secProjects, secTeams, secGeneral;
+        FrameworkElement secJira, secTeam, secAlerts, secRules, secAi, secWidgets, secProjects, secTerminals, secTeams, secGeneral;
         panel.Children.Add(Text("Settings", "TitleTextBlockStyle"));
         panel.Children.Add(secJira = Section("Jira", _baseUrl, _email, _token, _projects, Row(testJira, _jiraResult), CustomStatusesBox(),
             Text("Each line adds a tile to the board's status filter that shows issues in any of those statuses. Use the exact status names from Jira, or describe the filters you want in your own words and press the lightning button: the AI writes the lines from your projects' real statuses.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush")));
@@ -185,7 +187,7 @@ public sealed partial class SettingsPage
             Labelled("Image model (the image viewer's AI button)", _imageModel.Root),
             Row(testAi, clearAi, _aiResult), _daily, _dailyAt, _reportPrompt));
         panel.Children.Add(secWidgets = Section("Widgets",
-            Labelled("Widget builder (the agent that builds widgets from the + tab)", _widgetBuilder.Root),
+            Labelled("Widget builder (the agent that builds widgets from the widget launcher)", _widgetBuilder.Root),
             Text("Gallery", "BodyStrongTextBlockStyle"),
             Text("Ready-made widgets. Install adds one as a pinned tab; then it's yours: change it by asking, or remove it with its trash button.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             GalleryCards.Build()));
@@ -198,9 +200,12 @@ public sealed partial class SettingsPage
             Row(DetectBranchesButton(), _branchResult),
             Row(_agentProvider, _agentRunner),
             Text("Commands", "BodyStrongTextBlockStyle"),
-            Text("Saved commands per project, run from the Run button on the home page. With an agent, the command is its first message; with Terminal or PowerShell it runs in the project folder, in a window that stays open. Tick Merge to also offer a command on the merge button of that project's pull requests; it can use {pr}, {title}, {head}, {base}, {repo}, {url} and {issue}.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
+            Text("Saved commands per project, run from the Run button on the home page. With an agent, the command is its first message; with Terminal or PowerShell it runs in the project folder. Either way it opens in a Terminal tab, which stays when it ends. Tick Merge to also offer a command on the merge button of that project's pull requests; it can use {pr}, {title}, {head}, {base}, {repo}, {url} and {issue}.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             _commandRows, AddCommandButton(),
             Text("\"Open with Claude\" starts the agent in a new terminal with the task. The agent decides which options Crew passes. The runner is what you type to start it, when that isn't just the agent's name: a program, a PowerShell profile command or a launcher (e.g. claude-work, ori claude).", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush")));
+        panel.Children.Add(secTerminals = Section("Terminals",
+            Text("The terminals the tab bar offers: + opens the default one, the arrow beside it lists them all. A command is a program and its arguments (pwsh -NoLogo, cmd, wsl, claude); a PowerShell profile command works too. Inputs like {branch} are asked when it opens. Empty folder: your user folder.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
+            _terminalRows, AddTerminalButton()));
         var teamsConnect = CrewButton("\uE77B", "Connect", primary: true);
         teamsConnect.Click += async (_, _) => await TeamsConnectAsync();
         var teamsOut = CrewButton("\uE711", "Disconnect", text: true);
@@ -240,7 +245,7 @@ public sealed partial class SettingsPage
             FrameworkElement? target = label switch
             {
                 "Jira" => secJira, "Team" => secTeam, "Alerts" => secAlerts, "Rules" => secRules, "AI" => secAi, "Widgets" => secWidgets,
-                "Projects" => secProjects, "Microsoft" => secTeams, "General" => secGeneral, _ => null,
+                "Projects" => secProjects, "Terminals" => secTerminals, "Microsoft" => secTeams, "General" => secGeneral, _ => null,
             };
             if (target is null) return;
             void Go() => scroll.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
@@ -259,6 +264,7 @@ public sealed partial class SettingsPage
             ("", "AI", () => secAi),
             ("", "Widgets", () => secWidgets),
             ("", "Projects", () => secProjects),
+            ("\uE756", "Terminals", () => secTerminals),
             ("", "Microsoft", () => secTeams),
             ("", "General", () => secGeneral),
         ], new Thickness(24, 12, 24, 0));
@@ -423,9 +429,15 @@ public sealed partial class SettingsPage
         _baseBranches.Text = string.Join(", ", _s.BaseBranches);
         _projectPaths.Text = string.Join("\r", _s.ProjectPaths);
         foreach (var c in _s.ProjectCommands) AddCommandRow(c);
+        foreach (var p in Terminals.Profiles(_s)) AddTerminalRow(p);
         foreach (var r in _s.InboxRules) AddRuleRow(r);
         // New or removed folders show up in the commands' project lists.
-        _projectPaths.LostFocus += (_, _) => { foreach (var c in _commands) FillProjects(c.Project, c.Project.SelectedItem is ComboBoxItem { Tag: string sel } ? sel : null); RenderColors(); };
+        _projectPaths.LostFocus += (_, _) =>
+        {
+            foreach (var c in _commands) FillProjects(c.Project, c.Project.SelectedItem is ComboBoxItem { Tag: string sel } ? sel : null);
+            foreach (var t in _terminalProfiles) FillProjects(t.Folder, t.Folder.SelectedItem is ComboBoxItem { Tag: string sel } ? sel : null, UserFolder);
+            RenderColors();
+        };
         _colors = new(_s.ProjectColors, StringComparer.OrdinalIgnoreCase);
         RenderColors();
         _apiOn.IsOn = _s.ApiEnabled;
@@ -776,6 +788,18 @@ public sealed partial class SettingsPage
             })
             .Where(c => c.Command.Length > 0)
             .ToList();
+        var terminals = _terminalProfiles
+            .Select(t => new TerminalProfile
+            {
+                Name = t.Name.Text.Trim(),
+                Command = t.Command.Text.Trim(),
+                Folder = (t.Folder.SelectedItem as ComboBoxItem)?.Tag as string ?? "",
+                Default = t.Default.IsChecked == true,
+            })
+            .Where(t => t.Command.Length > 0)
+            .ToList();
+        if (terminals.Count > 0 && !terminals.Any(t => t.Default)) terminals[0].Default = true; // + always has one to open
+        _s.TerminalProfiles = terminals;
         _s.InboxRules = _rules
             .Select(r => Crew.Core.Settings.InboxRule.Of(r.Words.Select(w => w.Text)))
             .OfType<Crew.Core.Settings.InboxRule>()
@@ -838,6 +862,49 @@ public sealed partial class SettingsPage
         if (!string.Equals(oldTheme, _s.Theme, StringComparison.OrdinalIgnoreCase)) App.RunOnUi(() => App.ApplyTheme(_s.Theme));
         return true;
     }
+
+    private Button AddTerminalButton()
+    {
+        var add = CrewButton("\uE710", "Add terminal");
+        add.HorizontalAlignment = HorizontalAlignment.Left;
+        add.Click += (_, _) => AddTerminalRow(null);
+        return add;
+    }
+
+    /// <summary>One terminal: name, command, folder, whether + opens it, and a remove button. The same table as Commands.</summary>
+    private void AddTerminalRow(TerminalProfile? p)
+    {
+        var name = new TextBox { PlaceholderText = "PowerShell", Text = p?.Name ?? "" };
+        var command = new TextBox { PlaceholderText = "pwsh -NoLogo", Text = p?.Command ?? "" };
+        MentionPopup.AttachPlaceholders(command, () => CommandPlaceholders(false));
+        var folder = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+        FillProjects(folder, p?.Folder ?? "", UserFolder);
+        var isDefault = new RadioButton { GroupName = "terminal-default", IsChecked = p?.Default == true || _terminalProfiles.Count == 0 && p is null, MinWidth = 0, Padding = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Center };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(isDefault, "Opened by +");
+        var remove = IconButton("\uE74D", "Remove terminal");
+        remove.VerticalAlignment = VerticalAlignment.Center;
+        if (_terminalRows.Children.Count == 0)
+            _terminalRows.Children.Add(TerminalGrid(
+                Text("Name", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
+                Text("Command", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
+                Text("Folder", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
+                Text("Default", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
+                new Border()));
+        var row = TerminalGrid(name, command, folder, isDefault, remove);
+        var entry = (name, command, folder, isDefault, (UIElement)row);
+        _terminalProfiles.Add(entry);
+        _terminalRows.Children.Add(row);
+        remove.Click += (_, _) =>
+        {
+            _terminalProfiles.Remove(entry);
+            _terminalRows.Children.Remove(row);
+            if (_terminalProfiles.Count == 0) _terminalRows.Children.Clear();
+            else if (isDefault.IsChecked == true) _terminalProfiles[0].Default.IsChecked = true;
+        };
+    }
+
+    private static Grid TerminalGrid(params FrameworkElement[] cells) =>
+        TableRow([new GridLength(170), new GridLength(1, GridUnitType.Star), new GridLength(200), new GridLength(60), new GridLength(40)], cells);
 
     private Button AddCommandButton()
     {
@@ -1003,13 +1070,20 @@ public sealed partial class SettingsPage
         return row;
     }
 
-    private void FillProjects(ComboBox box, string? selected)
+    /// <summary>A terminal's first folder choice: no project, the user's own folder.</summary>
+    private static readonly (string Label, string Tag) UserFolder = ("Your user folder", "");
+
+    /// <param name="first">
+    /// The choice before the projects: by default "Current project" (a command runs in the project at hand); a
+    /// terminal's is <see cref="UserFolder"/>, and a new one starts on it.
+    /// </param>
+    private void FillProjects(ComboBox box, string? selected, (string Label, string Tag)? first = null)
     {
         box.Items.Clear();
         // First: the project at hand when it runs (a merge's pull request, the project picked in Run a command).
-        var current = new ComboBoxItem { Content = "Current project", Tag = ProjectCommand.CurrentProject };
+        var current = new ComboBoxItem { Content = (first ?? ("Current project", ProjectCommand.CurrentProject)).Label, Tag = (first ?? ("", ProjectCommand.CurrentProject)).Tag };
         box.Items.Add(current);
-        if (selected == ProjectCommand.CurrentProject) box.SelectedItem = current;
+        if (selected == (string)current.Tag) box.SelectedItem = current;
         foreach (var path in ProjectLines())
         {
             var name = Path.GetFileName(path.TrimEnd('\\', '/'));
@@ -1017,7 +1091,7 @@ public sealed partial class SettingsPage
             box.Items.Add(item);
             if (string.Equals(path, selected, StringComparison.OrdinalIgnoreCase)) box.SelectedItem = item;
         }
-        if (box.SelectedItem is null && box.Items.Count > 1) box.SelectedIndex = 1; // a new command: the first real project
+        if (box.SelectedItem is null && first is null && box.Items.Count > 1) box.SelectedIndex = 1; // a new command: the first real project
         box.SelectedItem ??= current;
     }
 
@@ -1092,10 +1166,14 @@ public sealed partial class SettingsPage
         ("hours", "their hours on the Teams time clock"),
     ];
 
-    private static Grid CommandGrid(params FrameworkElement[] cells)
+    private static Grid CommandGrid(params FrameworkElement[] cells) =>
+        TableRow([new GridLength(170), new GridLength(170), new GridLength(200), new GridLength(1, GridUnitType.Star), new GridLength(60), new GridLength(40)], cells);
+
+    /// <summary>One row of a settings table (Commands, Terminals): fixed columns, cells centred vertically.</summary>
+    private static Grid TableRow(GridLength[] widths, FrameworkElement[] cells)
     {
         var row = new Grid { ColumnSpacing = 12 };
-        foreach (var w in new[] { new GridLength(170), new GridLength(170), new GridLength(200), new GridLength(1, GridUnitType.Star), new GridLength(60), new GridLength(40) })
+        foreach (var w in widths)
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
         for (var i = 0; i < cells.Length; i++)
         {

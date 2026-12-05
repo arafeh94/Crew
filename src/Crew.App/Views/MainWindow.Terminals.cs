@@ -64,6 +64,53 @@ public sealed partial class MainWindow
         _terminals.Clear();
     }
 
+    /// <summary>The ⌄ beside the tab bar's +: every terminal from Settings → Terminals (+ opens the default one).</summary>
+    private readonly Button _terminalMenu = IconButton(new FontIcon { Glyph = "", FontSize = 12 }, "Terminals");
+
+    private void SetupTerminalMenu()
+    {
+        _terminalMenu.HorizontalAlignment = HorizontalAlignment.Left;
+        _terminalMenu.VerticalAlignment = VerticalAlignment.Center;
+        _terminalMenu.Width = _terminalMenu.Height = 32;
+        var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft };
+        menu.Opening += (_, _) =>
+        {
+            menu.Items.Clear();
+            foreach (var p in Terminals.Profiles(_host.Settings))
+            {
+                var item = new MenuFlyoutItem
+                {
+                    Text = string.IsNullOrWhiteSpace(p.Name) ? p.Command : p.Name,
+                    Icon = new FontIcon { Glyph = TerminalView.Glyph },
+                    KeyboardAcceleratorTextOverride = p.Default ? "Default" : "",
+                };
+                var profile = p;
+                item.Click += (_, _) => OpenTerminalProfile(profile);
+                menu.Items.Add(item);
+            }
+            menu.Items.Add(new MenuFlyoutSeparator());
+            var settings = new MenuFlyoutItem { Text = "Terminal settings…", Icon = new FontIcon { Glyph = "" } };
+            settings.Click += (_, _) => OpenSettingsTab("Terminals");
+            menu.Items.Add(settings);
+        };
+        _terminalMenu.Flyout = menu;
+    }
+
+    /// <summary>Opens a terminal from Settings → Terminals; its "{…}" inputs are asked first (the shared prompt).</summary>
+    private void OpenTerminalProfile(Crew.Core.Settings.TerminalProfile p)
+    {
+        var inputs = Crew.Core.Settings.CommandInputs.Parse(p.Command);
+        if (inputs.Count == 0)
+        {
+            if (Terminals.OpenProfile(p) is { } why) Toast(_terminalMenu, why, error: true);
+            return;
+        }
+        var flyout = IssuePage.PickerFlyout(Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft);
+        CommandPrompt.Show(flyout, string.IsNullOrWhiteSpace(p.Name) ? "Terminal" : p.Name, "Terminal · " + p.Command, inputs, _host.Settings,
+            values => Terminals.OpenProfile(p, Crew.Core.Settings.CommandInputs.Fill(p.Command, values)));
+        flyout.ShowAt(_terminalMenu);
+    }
+
     /// <summary>A new window (theme change) shows the terminals that were open.</summary>
     private void RestoreTerminals()
     {
