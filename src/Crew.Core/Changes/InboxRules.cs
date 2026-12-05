@@ -4,9 +4,9 @@ using Crew.Core.Settings;
 namespace Crew.Core.Changes;
 
 /// <summary>
-/// The Inbox's rules, like an email client's: a notification whose title or text contains a rule's words goes where
-/// the rule says (for now: the Focused tab). Read from the stored title and text, so a new rule also sorts the
-/// notifications already in the Inbox.
+/// The Inbox's rules, like an email client's: a notification whose title or text contains a rule's words gets the
+/// rule's actions. Where it goes and whether it's important are read from the stored title and text, so a new rule
+/// also sorts the notifications already in the Inbox; read, quiet, ignore and delete happen as it arrives.
 /// </summary>
 public static partial class InboxRules
 {
@@ -31,7 +31,50 @@ public static partial class InboxRules
 
     /// <summary>A rule puts this notification in Focused.</summary>
     public static bool IsFocused(string title, string body, IReadOnlyList<InboxRule> rules) =>
-        rules.Any(r => r.Action == InboxRule.Focus && Matches(r, title, body));
+        Apply(title, body, rules).Tabs.Contains("Focused");
+
+    /// <summary>
+    /// What the rules do to a notification. Tabs: the Inbox tabs it goes to (besides All), by name ("Focused",
+    /// "Favorites" or one the lead named).
+    /// </summary>
+    public sealed record Outcome(IReadOnlyList<string> Tabs, bool Read, bool Important, bool Quiet, bool Ignore, bool Delete)
+    {
+        public static readonly Outcome None = new([], false, false, false, false, false);
+
+        /// <summary>No Windows notification for it: ignored or deleted.</summary>
+        public bool Silent => Ignore || Delete;
+    }
+
+    /// <summary>
+    /// Every matching rule's actions, in the rules' order, until one that matches says Stop. A notification can go
+    /// to several tabs, like an email's labels.
+    /// </summary>
+    public static Outcome Apply(string title, string body, IReadOnlyList<InboxRule> rules)
+    {
+        List<string>? tabs = null;
+        bool read = false, important = false, quiet = false, ignore = false, delete = false, any = false;
+        foreach (var rule in rules)
+        {
+            if (!Matches(rule, title, body)) continue;
+            any = true;
+            foreach (var action in rule.Actions)
+            {
+                if (InboxRule.TabOf(action) is { } tab) { tabs ??= []; if (!tabs.Contains(tab, StringComparer.OrdinalIgnoreCase)) tabs.Add(tab); }
+                else if (action == InboxRule.Read) read = true;
+                else if (action == InboxRule.Important) important = true;
+                else if (action == InboxRule.Quiet) quiet = true;
+                else if (action == InboxRule.Ignore) ignore = true;
+                else if (action == InboxRule.Delete) delete = true;
+            }
+            if (rule.Actions.Contains(InboxRule.Stop)) break;
+        }
+        return any ? new Outcome(tabs ?? [], read, important, quiet, ignore, delete) : Outcome.None;
+    }
+
+    /// <summary>The tabs the rules send notifications to, besides Focused (which the Inbox always has), in the rules' order.</summary>
+    public static IReadOnlyList<string> Tabs(IReadOnlyList<InboxRule> rules) =>
+        rules.SelectMany(r => r.Actions).Select(InboxRule.TabOf).OfType<string>()
+            .Where(t => t != "Focused").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
     /// <summary>
     /// The words a new rule starts with, from a notification's title (EventText): what kind of change it is, not

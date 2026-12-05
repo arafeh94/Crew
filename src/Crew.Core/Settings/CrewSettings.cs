@@ -27,23 +27,71 @@ public record IssueBranch(string Project, string Branch, string Base);
 public record DiscordChannel(string Handle, string Name, string Url);
 
 /// <summary>
-/// An Inbox rule: a notification whose title or text contains these words, and each of <paramref name="And"/> too,
-/// goes where Action says (Focused).
+/// An Inbox rule, like an email client's: a notification whose title or text contains these words, and each of
+/// <paramref name="And"/> too, gets <paramref name="Action"/> and each of <paramref name="Also"/> done to it.
 /// </summary>
-public record InboxRule(string Contains, string Action = "focus", List<string>? And = null)
+public record InboxRule(string Contains, string Action = "focus", List<string>? And = null, List<string>? Also = null)
 {
+    /// <summary>Goes to the Inbox's Focused tab.</summary>
     public const string Focus = "focus";
+    /// <summary>Goes to a tab of its own: "tab:" and the tab's name (<see cref="Favorites"/>, or one the lead names).</summary>
+    public const string TabPrefix = "tab:";
+    public const string Favorites = TabPrefix + "Favorites";
+    /// <summary>Marked read as it arrives.</summary>
+    public const string Read = "read";
+    /// <summary>Flagged important on its Inbox card.</summary>
+    public const string Important = "important";
+    /// <summary>Its Windows notification plays no sound.</summary>
+    public const string Quiet = "quiet";
+    /// <summary>No Windows notification; still kept in the Inbox.</summary>
+    public const string Ignore = "ignore";
+    /// <summary>Neither shown nor kept.</summary>
+    public const string Delete = "delete";
+    /// <summary>The rules after this one are not applied to what it matches.</summary>
+    public const string Stop = "stop";
 
     /// <summary>Every condition, all of which must match: Contains, then each And.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public IReadOnlyList<string> Conditions => And is { Count: > 0 } more ? [Contains, .. more] : [Contains];
 
-    /// <summary>A rule from its conditions, blank ones left out; null when none has words.</summary>
-    public static InboxRule? Of(IEnumerable<string> conditions)
+    /// <summary>Everything it does, in order: Action, then each Also.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<string> Actions => Also is { Count: > 0 } more ? [Action, .. more] : [Action];
+
+    /// <summary>
+    /// A rule from its conditions and actions, blank or unknown ones left out (no action: goes to Focused); null when
+    /// no condition has words.
+    /// </summary>
+    public static InboxRule? Of(IEnumerable<string> conditions, IEnumerable<string>? actions = null)
     {
         var words = conditions.Select(c => (c ?? "").Trim()).Where(c => c.Length > 0).ToList();
-        return words.Count == 0 ? null : new InboxRule(words[0], Focus, words.Count > 1 ? words.Skip(1).ToList() : null);
+        if (words.Count == 0) return null;
+        var does = (actions ?? []).Select(Normal).OfType<string>().Distinct().ToList();
+        if (does.Count == 0) does.Add(Focus);
+        return new InboxRule(words[0], does[0], words.Count > 1 ? words.Skip(1).ToList() : null, does.Count > 1 ? does.Skip(1).ToList() : null);
     }
+
+    /// <summary>
+    /// An action as stored, or null when it isn't one: a tab named Focused is Focused; All and Mine are the Inbox's
+    /// own tabs, not a rule's.
+    /// </summary>
+    public static string? Normal(string? action)
+    {
+        var a = (action ?? "").Trim();
+        if (a.StartsWith(TabPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            var name = System.Text.RegularExpressions.Regex.Replace(a[TabPrefix.Length..].Trim(), @"\s+", " ");
+            if (name.Length == 0 || name.Equals("All", StringComparison.OrdinalIgnoreCase) || name.Equals("Mine", StringComparison.OrdinalIgnoreCase)) return null;
+            if (name.Equals("Focused", StringComparison.OrdinalIgnoreCase) || name.Equals("Focus", StringComparison.OrdinalIgnoreCase)) return Focus;
+            return name.Equals("Favorites", StringComparison.OrdinalIgnoreCase) ? Favorites : TabPrefix + name;
+        }
+        a = a.ToLowerInvariant();
+        return a is Focus or Read or Important or Quiet or Ignore or Delete or Stop ? a : null;
+    }
+
+    /// <summary>The tab a "goes to" action names (Focused for <see cref="Focus"/>), or null for any other action.</summary>
+    public static string? TabOf(string action) =>
+        action == Focus ? "Focused" : action.StartsWith(TabPrefix, StringComparison.Ordinal) ? action[TabPrefix.Length..] : null;
 }
 
 public class CrewSettings

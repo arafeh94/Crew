@@ -72,4 +72,54 @@ public class InboxRulesTests
     [Fact]
     public void Suggestion_matches_its_notification() =>
         Assert.True(InboxRules.Matches(new InboxRule(InboxRules.Suggest(Moved)), Moved, ""));
+
+    [Fact]
+    public void Old_rules_go_to_Focused()
+    {
+        var old = System.Text.Json.JsonSerializer.Deserialize<InboxRule>("{\"Contains\":\"replied on\",\"Action\":\"focus\"}")!;
+        Assert.Equal([InboxRule.Focus], old.Actions);
+        Assert.Equal(["Focused"], InboxRules.Apply("Ali replied on INSTRUCT-3", "", [old]).Tabs);
+    }
+
+    [Fact]
+    public void Of_keeps_known_actions_and_names_tabs()
+    {
+        var rule = InboxRule.Of(["replied on"], [" tab:  Release   notes ", "READ", "fly", "tab:", "tab:mine", "tab:focused", "tab:favorites", "read"])!;
+        Assert.Equal(["tab:Release notes", InboxRule.Read, InboxRule.Focus, InboxRule.Favorites], rule.Actions);
+        Assert.Equal([InboxRule.Focus], InboxRule.Of(["x"], ["nothing known"])!.Actions);
+        Assert.Equal([InboxRule.Focus], InboxRule.Of(["x"])!.Actions);
+    }
+
+    [Fact]
+    public void Every_matching_rule_acts_until_one_says_stop()
+    {
+        List<InboxRule> rules =
+        [
+            InboxRule.Of(["replied on"], [InboxRule.Favorites, InboxRule.Important])!,
+            InboxRule.Of(["INSTRUCT-3"], [InboxRule.Focus, InboxRule.Quiet, InboxRule.Stop])!,
+            InboxRule.Of(["replied on"], [InboxRule.Delete])!,
+            InboxRule.Of(["→ Done"], [InboxRule.Read, InboxRule.Ignore])!,
+        ];
+        var reply = InboxRules.Apply("Ali replied on INSTRUCT-3", "", rules);
+        Assert.Equal(["Favorites", "Focused"], reply.Tabs);
+        Assert.True(reply.Important && reply.Quiet);
+        Assert.False(reply.Delete); // the stop came first
+        Assert.False(reply.Silent);
+
+        var other = InboxRules.Apply("Ali replied on INSTRUCT-9", "", rules);
+        Assert.True(other.Delete && other.Silent);
+
+        var done = InboxRules.Apply("Sara moved INSTRUCT-1: In Review → Done", "", rules);
+        Assert.True(done.Read && done.Ignore && done.Silent);
+        Assert.Empty(done.Tabs);
+
+        Assert.Same(InboxRules.Outcome.None, InboxRules.Apply(Moved, "", rules));
+    }
+
+    [Fact]
+    public void Tabs_are_the_rules_own_besides_Focused()
+    {
+        List<InboxRule> rules = [new("a"), InboxRule.Of(["b"], ["tab:Releases", InboxRule.Favorites])!, InboxRule.Of(["c"], ["tab:releases"])!];
+        Assert.Equal(["Releases", "Favorites"], InboxRules.Tabs(rules));
+    }
 }

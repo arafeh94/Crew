@@ -43,24 +43,29 @@ public static class Toasts
     /// </summary>
     public static event Action? Kept;
 
-    /// <summary>Keeps a notification for the Inbox. A batch ("12 changes") keeps each change on its own.</summary>
-    /// <returns>Its Inbox id, or null when it couldn't be kept.</returns>
-    public static long? Keep(string title, string body, string? issueKey)
+    /// <summary>
+    /// Keeps a notification for the Inbox, as the Inbox rules say (Settings → Rules): a rule can delete it (not kept)
+    /// or mark it read. A batch ("12 changes") keeps each change on its own.
+    /// </summary>
+    /// <returns>Its Inbox id, or null when it wasn't kept.</returns>
+    public static long? Keep(string title, string body, string? issueKey) => Keep(title, body, issueKey, Ruled(title, body));
+
+    private static long? Keep(string title, string body, string? issueKey, InboxRules.Outcome rules)
     {
+        if (rules.Delete) return null;
         try
         {
             var id = AppHost.Instance.State.AddToast(title, body, issueKey, DateTimeOffset.UtcNow);
+            if (rules.Read) AppHost.Instance.State.MarkToastRead(id);
             Kept?.Invoke();
             return id;
         }
         catch (Exception ex) { Log.Write("inbox: " + ex.Message); return null; }
     }
 
-    public static long? Keep(CrewEvent e)
-    {
-        var (title, body) = EventText.For(e);
-        return Keep(title, body, e.IssueKey);
-    }
+    /// <summary>What the Inbox rules do to a notification arriving now.</summary>
+    private static InboxRules.Outcome Ruled(string title, string body) =>
+        InboxRules.Apply(title, body, AppHost.Instance.Settings.InboxRules);
 
     // A click on the Windows toast marks the Inbox notifications it stands for read, like a click in the Inbox.
     private static AppNotificationBuilder Reads(this AppNotificationBuilder b, IEnumerable<long?> ids)
@@ -69,32 +74,46 @@ public static class Toasts
         return list.Length > 0 ? b.AddArgument(ReadArg, list) : b;
     }
 
-    public static void Show(CrewEvent e, CrewSettings s)
+    /// <summary>
+    /// A poll's changes: each kept for the Inbox and shown on Windows, as the Inbox rules say (ignored and deleted
+    /// ones aren't shown, quiet ones play no sound). More than a few at once: one "N changes" toast for them.
+    /// </summary>
+    public static void ShowEvents(IReadOnlyList<CrewEvent> events)
     {
-        var (title, body) = EventText.For(e);
-        var id = Keep(title, body, e.IssueKey);
-        Send(new AppNotificationBuilder()
-            .AddArgument(IssueArg, e.IssueKey)
-            .Reads([id])
-            .AddText(title)
-            .AddText(body), title);
-    }
-
-    /// <param name="ids">The Inbox ids of the changes the batch stands for (each kept on its own).</param>
-    public static void ShowBatch(IReadOnlyList<long?> ids)
-    {
-        var (title, body) = EventText.Batch(ids.Count);
-        Send(new AppNotificationBuilder().AddArgument(ActionArg, MainAction).Reads(ids).AddText(title).AddText(body), title, ids.Count);
+        var shown = new List<(CrewEvent E, string Title, string Body, long? Id, bool Quiet)>();
+        foreach (var e in events)
+        {
+            var (title, body) = EventText.For(e);
+            var rules = Ruled(title, body);
+            var id = Keep(title, body, e.IssueKey, rules);
+            if (!rules.Silent) shown.Add((e, title, body, id, rules.Quiet));
+        }
+        if (shown.Count > Crew.Core.Polling.PollResult.BatchThreshold)
+        {
+            // One Windows toast, but each change in the Inbox; clicking the toast marks them all read.
+            var (title, body) = EventText.Batch(shown.Count);
+            Send(new AppNotificationBuilder().AddArgument(ActionArg, MainAction).Reads(shown.Select(x => x.Id)).AddText(title).AddText(body),
+                title, shown.Count, quiet: shown.All(x => x.Quiet));
+            return;
+        }
+        foreach (var x in shown)
+            Send(new AppNotificationBuilder()
+                .AddArgument(IssueArg, x.E.IssueKey)
+                .Reads([x.Id])
+                .AddText(x.Title)
+                .AddText(x.Body), x.Title, quiet: x.Quiet);
     }
 
     public static void ShowText(string title, string body, bool opensSettings = false)
     {
-        var id = Keep(title, body, null);
+        var rules = Ruled(title, body);
+        var id = Keep(title, body, null, rules);
+        if (rules.Silent) return;
         Send(new AppNotificationBuilder()
             .AddArgument(ActionArg, opensSettings ? SettingsAction : MainAction)
             .Reads([id])
             .AddText(title)
-            .AddText(body), title);
+            .AddText(body), title, quiet: rules.Quiet);
     }
 
     /// <summary>New Crew commits on GitHub: a click opens Settings at General; the button updates now.</summary>
@@ -104,7 +123,9 @@ public static class Toasts
         var body = s.Version is { } v ? $"Version {v} is out. Latest: {s.Subject}"
             : $"{s.Behind} new change{(s.Behind == 1 ? "" : "s")}. Latest: {s.Subject}";
         // In the Inbox too (the bell), where a click opens Settings at General: the Update button is its first row.
-        var id = Keep(title, body, Crew.Core.Changes.InboxTarget.Settings("General"));
+        var rules = Ruled(title, body);
+        var id = Keep(title, body, Crew.Core.Changes.InboxTarget.Settings("General"), rules);
+        if (rules.Silent) return;
         var update = new AppNotificationButton("Update").AddArgument(ActionArg, UpdateAction);
         if (id is { } read) update.AddArgument(ReadArg, read.ToString());
         Send(new AppNotificationBuilder()
@@ -112,7 +133,7 @@ public static class Toasts
             .Reads([id])
             .AddText(title)
             .AddText(body)
-            .AddButton(update), title);
+            .AddButton(update), title, quiet: rules.Quiet);
     }
 
     /// <summary>GitHub's CLI isn't installed: the button installs it in a Terminal tab, then Crew restarts.</summary>
@@ -141,12 +162,14 @@ public static class Toasts
     /// </summary>
     public static void ShowTarget(string title, string body, string? target)
     {
-        var id = Keep(title, body, target);
+        var rules = Ruled(title, body);
+        var id = Keep(title, body, target, rules);
+        if (rules.Silent) return;
         var b = new AppNotificationBuilder();
         if (Crew.Core.Git.ReviewNotice.ParsePr(target) is not null) b.AddArgument(PrArg, target);
         else if (target is not null) b.AddArgument(IssueArg, target);
         else b.AddArgument(ActionArg, MainAction);
-        Send(b.Reads([id]).AddText(title).AddText(body), title);
+        Send(b.Reads([id]).AddText(title).AddText(body), title, quiet: rules.Quiet);
     }
 
     /// <summary>
@@ -221,10 +244,12 @@ public static class Toasts
     /// notification instead (Windows would queue each and play them back one by one, for minutes, on your return).
     /// </summary>
     /// <param name="count">How many notifications it stands for (a batch counts each change).</param>
-    private static void Send(AppNotificationBuilder b, string title, int count = 1)
+    /// <param name="quiet">An Inbox rule said Notify without sound.</param>
+    private static void Send(AppNotificationBuilder b, string title, int count = 1, bool quiet = false)
     {
         if (Away.Add(title, count, UserIdle.For, DateTimeOffset.Now) is not { } away)
         {
+            if (quiet) b.MuteAudio();
             Show(b.BuildNotification());
             return;
         }

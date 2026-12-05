@@ -69,7 +69,7 @@ public sealed partial class SettingsPage
     private readonly StackPanel _terminalRows = new() { Spacing = 8 };
     private readonly List<(TextBox Name, TextBox Command, ComboBox Folder, CheckBox CrewTools, RadioButton Default, UIElement Row)> _terminalProfiles = [];
     private readonly StackPanel _ruleRows = new() { Spacing = 8 };
-    private readonly List<(List<TextBox> Words, UIElement Row)> _rules = [];
+    private readonly List<(List<TextBox> Words, Func<List<string>> Actions, UIElement Row)> _rules = [];
 
     /// <summary>
     /// A rule started from a notification (the Inbox's right-click Create rule): added as a new row, filled in, when
@@ -179,7 +179,7 @@ public sealed partial class SettingsPage
             _teamRows, _staleDays));
         panel.Children.Add(secAlerts = Section("Alerts", _poll, _ownChanges));
         panel.Children.Add(secRules = Section("Rules",
-            Text("Like email rules: a notification whose title or text contains these words goes to the Inbox's Focused tab. Right-click a notification and pick Create rule to start one from it, or describe what you want and press the lightning button: the AI writes the rules from your real notifications.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
+            Text("Like email rules: a notification whose title or text contains these words gets the rule's actions. It can go to an Inbox tab (Focused, Favorites or one you name), be marked read or important, arrive without sound, not notify you, or be deleted. Right-click a notification and pick Create rule to start one from it, or describe what you want and press the lightning button: the AI writes the rules from your real notifications.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             RulesAiBox(), _ruleRows, AddRuleButton()));
         panel.Children.Add(secAi = Section("AI analysis", _relayKey,
             Text("Models, tried in order. If one fails Crew uses the next: limits lock it until they reset, broken models are stopped until you re-enable them.", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
@@ -802,9 +802,9 @@ public sealed partial class SettingsPage
         if (terminals.Count > 0 && !terminals.Any(t => t.Default)) terminals[0].Default = true; // + always has one to open
         _s.TerminalProfiles = terminals;
         _s.InboxRules = _rules
-            .Select(r => Crew.Core.Settings.InboxRule.Of(r.Words.Select(w => w.Text)))
+            .Select(r => Crew.Core.Settings.InboxRule.Of(r.Words.Select(w => w.Text), r.Actions()))
             .OfType<Crew.Core.Settings.InboxRule>()
-            .DistinctBy(r => string.Join("\n", r.Conditions).ToLowerInvariant())
+            .DistinctBy(r => string.Join("\n", r.Conditions.Concat(r.Actions)).ToLowerInvariant())
             .ToList();
         var bases = SplitList(_baseBranches.Text);
         _s.BaseBranches = bases.Count > 0 ? bases : ["main"];
@@ -978,14 +978,14 @@ public sealed partial class SettingsPage
     private IReadOnlyList<Crew.Core.State.StateStore.SentToast>? _inboxForRules;
 
     /// <summary>
-    /// One rule: the words a notification contains (one box per condition; all must match, And adds one), where it
-    /// goes, how many notifications it matches now, and remove.
+    /// One rule: the words a notification contains (one box per condition; all must match, And adds one), what it does
+    /// (one line per action, Action adds one), how many notifications it matches now, and remove.
     /// </summary>
     private void AddRuleRow(Crew.Core.Settings.InboxRule? r, bool focus = false)
     {
         var words = new List<TextBox>();
         var lines = new StackPanel { Spacing = 6 };
-        var goes = Text("Focused", "BodyTextBlockStyle");
+        var (does, actionsOf) = RuleActions(r?.Actions ?? [Crew.Core.Settings.InboxRule.Focus]);
         // How many notifications in the Inbox it catches, as you type: shows the words are right before saving.
         var count = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
         void Count()
@@ -1041,17 +1041,17 @@ public sealed partial class SettingsPage
         if (_ruleRows.Children.Count == 0)
             _ruleRows.Children.Add(RuleGrid(
                 Text("A notification containing all of", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
-                Text("Goes to", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
+                Text("Then", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
                 Text("Matches now", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"),
                 new Border()));
-        // Goes to, the count and remove sit on the first condition's line.
-        foreach (var cell in new FrameworkElement[] { goes, count, remove })
+        // The actions, the count and remove start on the first condition's line.
+        foreach (var cell in new FrameworkElement[] { does, count, remove })
         {
             cell.VerticalAlignment = VerticalAlignment.Top;
-            cell.Margin = new Thickness(0, cell == remove ? 0 : 6, 0, 0);
+            cell.Margin = new Thickness(0, cell == count ? 6 : 0, 0, 0);
         }
-        var row = RuleGrid(new StackPanel { Spacing = 4, Children = { lines, and } }, goes, count, remove);
-        var entry = (words, (UIElement)row);
+        var row = RuleGrid(new StackPanel { Spacing = 4, Children = { lines, and } }, does, count, remove);
+        var entry = (words, actionsOf, (UIElement)row);
         _rules.Add(entry);
         _ruleRows.Children.Add(row);
         remove.Click += (_, _) =>
@@ -1062,10 +1062,123 @@ public sealed partial class SettingsPage
         };
     }
 
+    /// <summary>What a rule does, as its action names (Goes to → Focused, Favorites or Custom…).</summary>
+    private static readonly (string Tag, string Label)[] RuleActionKinds =
+    [
+        ("goto", "Goes to"),
+        (Crew.Core.Settings.InboxRule.Read, "Mark as read"),
+        (Crew.Core.Settings.InboxRule.Important, "Mark as important"),
+        (Crew.Core.Settings.InboxRule.Quiet, "Notify without sound"),
+        (Crew.Core.Settings.InboxRule.Ignore, "Ignore (don't notify)"),
+        (Crew.Core.Settings.InboxRule.Delete, "Delete"),
+        (Crew.Core.Settings.InboxRule.Stop, "Stop processing more rules"),
+    ];
+
+    private const string CustomTab = "custom";
+
+    /// <summary>
+    /// A rule's Then column: one line per action (what it does; for Goes to, which tab, Custom… asking for a name),
+    /// a remove button once there is more than one, and Action to add one. Returns the column and a reader of its
+    /// actions as stored ("focus", "tab:Favorites", "tab:Releases", "read" …).
+    /// </summary>
+    private static (FrameworkElement Column, Func<List<string>> Actions) RuleActions(IReadOnlyList<string> actions)
+    {
+        var lines = new StackPanel { Spacing = 6 };
+        var readers = new List<(Grid Line, Func<string?> Read)>();
+
+        void Drops()
+        {
+            foreach (var (line, _) in readers) line.Children[line.Children.Count - 1].Visibility = readers.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        void AddLine(string action)
+        {
+            var kind = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(kind, "Action");
+            foreach (var (tag, label) in RuleActionKinds) kind.Items.Add(new ComboBoxItem { Content = label, Tag = tag });
+            var target = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(target, "Goes to tab");
+            foreach (var (tag, label) in new[] { (Crew.Core.Settings.InboxRule.Focus, "Focused"), (Crew.Core.Settings.InboxRule.Favorites, "Favorites"), (CustomTab, "Custom…") })
+                target.Items.Add(new ComboBoxItem { Content = label, Tag = tag });
+            var name = new TextBox { PlaceholderText = "Tab name, e.g. Releases" };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(name, "Tab name");
+            var drop = IconButton("\uE711", "Remove action");
+            drop.Width = drop.Height = 32;
+            ((FontIcon)drop.Content).FontSize = 11;
+            drop.VerticalAlignment = VerticalAlignment.Top;
+
+            // Where it is now: a tab ("focus", "tab:…") picks Goes to and that tab; a name of its own is Custom….
+            var tab = Crew.Core.Settings.InboxRule.TabOf(action);
+            var kindTag = tab is not null ? "goto" : action;
+            kind.SelectedItem = kind.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == kindTag) ?? kind.Items[0];
+            var targetTag = tab is null || action == Crew.Core.Settings.InboxRule.Focus ? Crew.Core.Settings.InboxRule.Focus
+                : action == Crew.Core.Settings.InboxRule.Favorites ? Crew.Core.Settings.InboxRule.Favorites : CustomTab;
+            target.SelectedItem = target.Items.OfType<ComboBoxItem>().First(i => (string)i.Tag == targetTag);
+            if (targetTag == CustomTab) name.Text = tab!;
+
+            var line = new Grid { ColumnSpacing = 6, RowSpacing = 6 };
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(130) });
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            line.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            line.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Grid.SetColumn(target, 1);
+            Grid.SetRow(name, 1);
+            Grid.SetColumnSpan(name, 2);
+            Grid.SetColumn(drop, 2);
+            line.Children.Add(kind);
+            line.Children.Add(target);
+            line.Children.Add(name);
+            line.Children.Add(drop); // last: Drops() shows or hides it
+
+            // The tab picker only for Goes to; the name box only for Custom….
+            void Shape()
+            {
+                var goes = (kind.SelectedItem as ComboBoxItem)?.Tag as string == "goto";
+                var custom = goes && (target.SelectedItem as ComboBoxItem)?.Tag as string == CustomTab;
+                target.Visibility = goes ? Visibility.Visible : Visibility.Collapsed;
+                Grid.SetColumnSpan(kind, goes ? 1 : 2);
+                name.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
+            }
+            kind.SelectionChanged += (_, _) => Shape();
+            target.SelectionChanged += (_, _) =>
+            {
+                Shape();
+                if (name.Visibility == Visibility.Visible && name.Text.Length == 0) name.Focus(FocusState.Programmatic);
+            };
+            Shape();
+
+            string? Read()
+            {
+                var k = (kind.SelectedItem as ComboBoxItem)?.Tag as string;
+                if (k != "goto") return k;
+                var t = (target.SelectedItem as ComboBoxItem)?.Tag as string;
+                return t == CustomTab ? Crew.Core.Settings.InboxRule.TabPrefix + name.Text : t;
+            }
+            var entry = (line, (Func<string?>)Read);
+            readers.Add(entry);
+            lines.Children.Add(line);
+            drop.Click += (_, _) =>
+            {
+                readers.Remove(entry);
+                lines.Children.Remove(line);
+                Drops();
+            };
+            Drops();
+        }
+
+        foreach (var a in actions) AddLine(a);
+        var add = CrewButton("\uE710", "Action", text: true);
+        add.HorizontalAlignment = HorizontalAlignment.Left;
+        add.Click += (_, _) => AddLine(Crew.Core.Settings.InboxRule.Read);
+        return (new StackPanel { Spacing = 4, Children = { lines, add } },
+            () => readers.Select(x => Crew.Core.Settings.InboxRule.Normal(x.Read())).OfType<string>().ToList());
+    }
+
     private static Grid RuleGrid(params FrameworkElement[] cells)
     {
         var row = new Grid { ColumnSpacing = 12 };
-        foreach (var w in new[] { new GridLength(1, GridUnitType.Star), new GridLength(110), new GridLength(150), new GridLength(40) })
+        foreach (var w in new[] { new GridLength(1, GridUnitType.Star), new GridLength(340), new GridLength(130), new GridLength(40) })
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
         for (var i = 0; i < cells.Length; i++)
         {

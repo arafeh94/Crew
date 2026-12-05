@@ -39,6 +39,7 @@ public sealed class InboxPage
         public required TextBlock Title { get; init; }
         public required TextBlock Ago { get; init; }
         public required UIElement Read { get; init; }
+        public required UIElement Important { get; init; }
         public required WidgetButtonRow Widgets { get; init; }
         public bool IsNew { get; set; }
     }
@@ -86,8 +87,8 @@ public sealed class InboxPage
             _inboxButtons = now;
             foreach (var row in _rows.Values) row.Widgets.Fill();
         };
-        // Rules saved in Settings change what Focused holds: arranged again, no card rebuilt.
-        Action reloaded = () => App.RunOnUi(() => { DrawScope(); QueueRender(); });
+        // Rules saved in Settings change what the tabs hold and what's important: arranged again, no card rebuilt.
+        Action reloaded = () => App.RunOnUi(() => { _ruled.Clear(); DrawScope(); QueueRender(); });
         Toasts.Kept += kept;
         WidgetHost.Instance.ButtonsChanged += buttons;
         _host.SettingsReloaded += reloaded;
@@ -128,6 +129,7 @@ public sealed class InboxPage
                      .Where(e => Crew.Core.Changes.ChangeDetector.ShouldToast(e, host.Settings)).OrderBy(e => e.At))
         {
             var (title, body) = Crew.Core.Changes.EventText.For(e);
+            if (Crew.Core.Changes.InboxRules.Apply(title, body, host.Settings.InboxRules).Delete) continue; // a rule deletes these
             state.AddToast(title, body, e.IssueKey, e.At);
         }
         if (state.Toasts(1).FirstOrDefault() is { } newest) state.SetInboxSeen(newest.Id);
@@ -161,23 +163,47 @@ public sealed class InboxPage
     private bool Mine(Crew.Core.State.StateStore.SentToast t) =>
         Crew.Core.Changes.InboxMine.IsMine(t.Title, _host.Settings.Me()?.DisplayName ?? _host.Settings.MyDisplayName);
 
-    /// <summary>Sent to Focused by one of the Inbox rules (Settings → Rules).</summary>
-    private bool Focused(Crew.Core.State.StateStore.SentToast t) =>
-        Crew.Core.Changes.InboxRules.IsFocused(t.Title, t.Body, _host.Settings.InboxRules);
+    /// <summary>What the Inbox rules (Settings → Rules) do to each notification, by id: worked out once, again after a rule change.</summary>
+    private readonly Dictionary<long, Crew.Core.Changes.InboxRules.Outcome> _ruled = [];
 
-    /// <summary>The tab picked: all, mine or focused (InboxMineOnly, from before Focused existed, when not set yet).</summary>
-    private string View => _host.Settings.InboxView is "all" or "mine" or "focused" ? _host.Settings.InboxView : _host.Settings.InboxMineOnly ? "mine" : "all";
+    private Crew.Core.Changes.InboxRules.Outcome Ruled(Crew.Core.State.StateStore.SentToast t)
+    {
+        if (!_ruled.TryGetValue(t.Id, out var o)) _ruled[t.Id] = o = Crew.Core.Changes.InboxRules.Apply(t.Title, t.Body, _host.Settings.InboxRules);
+        return o;
+    }
 
-    private bool Shows(Crew.Core.State.StateStore.SentToast t, string view) => view switch { "mine" => Mine(t), "focused" => Focused(t), _ => true };
+    /// <summary>A rule sends it to this tab ("Focused", "Favorites" or one the lead named).</summary>
+    private bool InTab(Crew.Core.State.StateStore.SentToast t, string tab) => Ruled(t).Tabs.Contains(tab, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The rules' own tabs besides Focused ("Favorites", or ones the lead named), as "tab:Name" views.</summary>
+    private IEnumerable<string> RuleTabs => Crew.Core.Changes.InboxRules.Tabs(_host.Settings.InboxRules).Select(t => Crew.Core.Settings.InboxRule.TabPrefix + t);
+
+    /// <summary>
+    /// The tab picked: all, mine, focused, or a rule's tab ("tab:Favorites") while a rule still sends there
+    /// (InboxMineOnly, from before Focused existed, when not set yet).
+    /// </summary>
+    private string View => _host.Settings.InboxView is "all" or "mine" or "focused" ? _host.Settings.InboxView
+        : _host.Settings.InboxView is { } v && RuleTabs.Contains(v, StringComparer.OrdinalIgnoreCase) ? v
+        : _host.Settings.InboxMineOnly ? "mine" : "all";
+
+    private bool Shows(Crew.Core.State.StateStore.SentToast t, string view) => view switch
+    {
+        "mine" => Mine(t),
+        "focused" => InTab(t, "Focused"),
+        _ when Crew.Core.Settings.InboxRule.TabOf(view) is { } tab => InTab(t, tab),
+        _ => true,
+    };
 
     private void DrawScope()
     {
         var p = Theme.Current;
         _scope.Background = Theme.B(p.Card2);
         _scope.Children.Clear();
-        foreach (var (label, view) in new[] { ("All", "all"), ("Mine", "mine"), ("Focused", "focused") })
+        var tabs = new[] { ("All", "all"), ("Mine", "mine"), ("Focused", "focused") }
+            .Concat(RuleTabs.Select(v => (Crew.Core.Settings.InboxRule.TabOf(v)!, v)));
+        foreach (var (label, view) in tabs)
         {
-            var on = View == view;
+            var on = string.Equals(View, view, StringComparison.OrdinalIgnoreCase);
             var b = new Button
             {
                 Content = new TextBlock { Text = label, FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal },
@@ -188,10 +214,10 @@ public sealed class InboxPage
             };
             var clear = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
             Paint(b, on ? Theme.Soft(p.Accent) : clear, on ? Theme.Soft(p.Accent) : Theme.B(p.Border), Theme.B(p.Border), on ? Theme.B(p.AccentText) : Theme.B(p.Text2), Theme.B(p.Text1), clear, clear);
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, view switch { "mine" => "Show only mine", "focused" => "Show focused", _ => "Show all" });
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, view switch { "mine" => "Show only mine", "focused" => "Show focused", "all" => "Show all", _ => "Show " + label });
             b.Click += (_, _) =>
             {
-                if (View == view) return;
+                if (string.Equals(View, view, StringComparison.OrdinalIgnoreCase)) return;
                 _host.Settings.InboxView = view;
                 _host.Settings.InboxMineOnly = view == "mine";
                 var saved = _host.SettingsStore.Load();
@@ -229,6 +255,7 @@ public sealed class InboxPage
                 "focused" => _host.Settings.InboxRules.Count == 0
                     ? "No rules yet. Right-click a notification and pick Create rule to send ones like it here."
                     : "Nothing your rules catch yet. Notifications they match show up here.",
+                _ when Crew.Core.Settings.InboxRule.TabOf(view) is { } tab => $"Nothing your rules send to {tab} yet. Notifications they match show up here.",
                 _ => "No notifications yet. Changes to your team's issues show up here as Crew notifies you.",
             }, "BodyTextBlockStyle", "TextFillColorSecondaryBrush")));
         // One timeline, newest first, by day: read or not (unread rows keep their dot), so what just came is on top
@@ -244,6 +271,7 @@ public sealed class InboxPage
             {
                 if (!_rows.TryGetValue(t.Id, out var row)) { _rows[t.Id] = row = Row(t); built++; }
                 if (row.IsNew == t.Read) SetNew(row, !t.Read); // read elsewhere (its toast, Mark all read)
+                row.Important.Visibility = Ruled(t).Important ? Visibility.Visible : Visibility.Collapsed; // a rule may have changed
                 row.Ago.Text = BoardView.Ago(t.At, now);
                 next.Add(row.Card);
             }
@@ -378,6 +406,20 @@ public sealed class InboxPage
         }
         var ago = Text("", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush"); // set on each arrange
         meta.Children.Add(ago);
+        // A rule's Mark as important: a flag in the accent colour, shown or hidden on each arrange.
+        var accent = Theme.B(Theme.Current.Accent);
+        var important = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+            Visibility = Visibility.Collapsed,
+            Children =
+            {
+                new FontIcon { Glyph = "\uE7C1", FontSize = 11, Foreground = accent, VerticalAlignment = VerticalAlignment.Center },
+                new TextBlock { Text = "Important", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = accent, VerticalAlignment = VerticalAlignment.Center },
+            },
+        };
+        meta.Children.Insert(0, important);
         var text = new StackPanel { Spacing = 3, Children = { title } };
         if (t.Body.Trim().Length > 0) text.Children.Add(body);
         text.Children.Add(meta);
@@ -423,7 +465,8 @@ public sealed class InboxPage
             else if (section is { } go) App.ShowSettings(go);
             else if (issueKey is { } open) App.OpenIssue(open);
         }, read, widgets);
-        // Right-click: a rule that sends notifications like this one to Focused (Settings → Rules, filled in from it).
+        // Right-click: a rule for notifications like this one (Settings → Rules, filled in from it; it goes to Focused
+        // until its actions are changed there).
         var menu = new MenuFlyout();
         var createRule = new MenuFlyoutItem { Text = "Create rule", Icon = new FontIcon { Glyph = "\uE71C" } };
         createRule.Click += (_, _) =>
@@ -433,7 +476,7 @@ public sealed class InboxPage
         };
         menu.Items.Add(createRule);
         card.ContextFlyout = menu;
-        row = new RowView { Card = card, Dot = dot, Title = title, Ago = ago, Read = read, Widgets = widgetRow };
+        row = new RowView { Card = card, Dot = dot, Title = title, Ago = ago, Read = read, Important = important, Widgets = widgetRow };
         SetNew(row, !t.Read); // new until opened here (or "Mark all read")
         return row;
     }

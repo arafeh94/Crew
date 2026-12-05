@@ -36,4 +36,13 @@ public class InboxRuleWriterTests
         Assert.Contains("- Sara moved INSTRUCT-12: In Progress → In Review | Report sync", p);
         Assert.DoesNotContain("| again", p); // one example per title
     }
+
+    [Fact]
+    public void Parses_actions_and_drops_unknown_ones()
+    {
+        var text = "{\"rules\":[{\"conditions\":[\"bot\"],\"actions\":[\"ignore\",\"read\",\"explode\"]},{\"conditions\":[\"release\"],\"actions\":[\"tab:Releases\"]},{\"conditions\":[\"replied on\"]}]}";
+        Assert.True(InboxRuleWriter.TryParse(new AskResult(text, null, null, null, null, 1), out var rules));
+        Assert.Equal([[InboxRule.Ignore, InboxRule.Read], ["tab:Releases"], [InboxRule.Focus]], rules!.Select(r => r.Actions));
+        Assert.Contains("\"ignore\"", InboxRuleWriter.Prompt("mute bots", [], null));
+    }
 }

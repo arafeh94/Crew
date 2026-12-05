@@ -26,7 +26,8 @@ public static class InboxRuleWriter
               "items": {
                 "type": "object",
                 "properties": {
-                  "conditions": { "type": "array", "items": { "type": "string" } }
+                  "conditions": { "type": "array", "items": { "type": "string" } },
+                  "actions": { "type": "array", "items": { "type": "string" } }
                 },
                 "required": ["conditions"]
               }
@@ -51,7 +52,12 @@ public static class InboxRuleWriter
         b.AppendLine("You write Inbox rules for Crew, a Jira dashboard for a software team lead. Crew shows the lead a notification for each change to the team's issues.");
         b.AppendLine("A rule is a list of conditions. Each condition is a few words; it matches when the notification's title or text contains those words (ignoring case).");
         b.AppendLine("A notification matches a rule when it matches EVERY condition of that rule. For \"this OR that\", write separate rules.");
-        b.AppendLine("Notifications that match a rule go to the lead's Focused tab.");
+        b.AppendLine("A rule also has actions, done to every notification it matches (one or more; leave them out and it goes to Focused):");
+        b.AppendLine("- \"focus\": goes to the Inbox's Focused tab; \"tab:Favorites\": goes to the Favorites tab; \"tab:<name>\": goes to a tab with that name");
+        b.AppendLine("- \"read\": marked read as it arrives; \"important\": flagged important");
+        b.AppendLine("- \"quiet\": its Windows notification plays no sound; \"ignore\": no Windows notification, still kept in the Inbox; \"delete\": not shown or kept at all");
+        b.AppendLine("- \"stop\": the rules after this one don't apply to what it matches");
+        b.AppendLine("Pick the actions the lead's words ask for (\"mute\" or \"don't notify me\" is ignore; \"hide\" or \"drop\" is delete). When they only say what they want to see, use focus.");
         b.AppendLine();
         b.AppendLine("How Crew words notification titles (KEY is an issue key such as PROJ-12):");
         b.AppendLine("- \"<person> started KEY\"");
@@ -65,7 +71,7 @@ public static class InboxRuleWriter
         b.AppendLine("Use status and people names exactly as they appear in the examples. Keep each condition short; don't add conditions the lead didn't ask for.");
         if (!string.IsNullOrWhiteSpace(myName))
             b.AppendLine($"The lead is {myName.Trim()}: \"me\" or \"my\" means this name (for example \"assigned to {myName.Trim()}\"), and \"replied on\" is how comments to the lead are worded.");
-        b.AppendLine("Answer as JSON: {\"rules\": [{\"conditions\": [\"...\"]}]}");
+        b.AppendLine("Answer as JSON: {\"rules\": [{\"conditions\": [\"...\"], \"actions\": [\"focus\"]}]}");
         b.AppendLine();
         b.AppendLine("Recent notifications (title | text):");
         var samples = notifications.DistinctBy(n => n.Title).Take(MaxSamples).ToList();
@@ -79,12 +85,12 @@ public static class InboxRuleWriter
         return b.ToString();
     }
 
-    /// <summary>Drops blank conditions and empty rules, and repeats; caps how many come back.</summary>
+    /// <summary>Drops blank conditions, unknown actions, empty rules and repeats; caps how many come back.</summary>
     public static List<InboxRule> Keep(IEnumerable<InboxRule> rules) =>
         rules
-            .Select(r => InboxRule.Of(r.Conditions.Take(MaxConditions)))
+            .Select(r => InboxRule.Of(r.Conditions.Take(MaxConditions), r.Actions))
             .OfType<InboxRule>()
-            .DistinctBy(r => string.Join("\n", r.Conditions).ToLowerInvariant())
+            .DistinctBy(r => string.Join("\n", r.Conditions.Concat(r.Actions)).ToLowerInvariant())
             .Take(MaxRules)
             .ToList();
 
@@ -103,8 +109,8 @@ public static class InboxRuleWriter
                 if (!root.TryGetProperty("rules", out var list) || list.ValueKind != JsonValueKind.Array) return false;
                 rules = list.EnumerateArray()
                     .Where(x => x.ValueKind == JsonValueKind.Object && x.TryGetProperty("conditions", out var c) && c.ValueKind == JsonValueKind.Array)
-                    .Select(x => InboxRule.Of(x.GetProperty("conditions").EnumerateArray()
-                        .Where(c => c.ValueKind == JsonValueKind.String).Select(c => c.GetString()!)))
+                    .Select(x => InboxRule.Of(Strings(x.GetProperty("conditions")),
+                        x.TryGetProperty("actions", out var a) ? Strings(a) : null))
                     .OfType<InboxRule>()
                     .ToList();
                 return rules.Count > 0;
@@ -112,6 +118,11 @@ public static class InboxRuleWriter
         }
         catch (JsonException) { return false; }
     }
+
+    private static List<string> Strings(JsonElement list) =>
+        list.ValueKind == JsonValueKind.Array
+            ? list.EnumerateArray().Where(c => c.ValueKind == JsonValueKind.String).Select(c => c.GetString()!).ToList()
+            : [];
 
     private static string Cut(string s, int max)
     {
