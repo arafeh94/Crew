@@ -111,7 +111,7 @@ public sealed partial class DiffPage
         _resolveAll.Click += async (_, _) => await ResolveAllAsync();
         // The shared merge button: the tab's pull request, or the issue's open ones.
         _merge = new MergeButton(() => _pr is { } pr ? [pr.Repo] : OpenPrs().Select(x => x.RepoPath).ToList(), MergeTargetsAsync, MergedHere);
-        _merge.Root.HorizontalAlignment = HorizontalAlignment.Right;
+        _merge.Fill(); // as wide as Resolve all above it
         var footer = new StackPanel { Spacing = 8, Margin = new Thickness(0, 4, 0, 0), Children = { _resolveAll, _merge.Root } };
         UpdateFooter();
         return footer;

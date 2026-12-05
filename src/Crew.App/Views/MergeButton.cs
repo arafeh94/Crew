@@ -95,6 +95,15 @@ public sealed class MergeButton
 
     public bool IsEnabled { set => _main.IsEnabled = _arrow.IsEnabled = value; }
 
+    /// <summary>Takes the full width it's given (the Diff page's footer, under Resolve all) instead of its fixed one.</summary>
+    public void Fill()
+    {
+        _main.Width = double.NaN;
+        _main.HorizontalAlignment = HorizontalAlignment.Stretch;
+        if (Root is Grid g) g.ColumnDefinitions[0].Width = new GridLength(1, GridUnitType.Star);
+        Root.HorizontalAlignment = HorizontalAlignment.Stretch;
+    }
+
     /// <summary>Why it can't merge now (greyed; a click says why), or null.</summary>
     public string? Blocker
     {
