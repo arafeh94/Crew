@@ -165,8 +165,44 @@
     freeze: { name: "Code freeze", note: "Every bug stops for 4 seconds and can't hurt you.", weight: 16 },
   };
 
+  /**
+   * Upgrades bought between runs with credits (career.js), kept for good. ranks: how many times; cost: the first
+   * rank, each next one costs that much more (100, 200, 300...); per: what a rank adds; needs: the priority you must
+   * have unlocked first (0: from the start); icon: the power-up icon it borrows (art.js).
+   */
+  const UPGRADES = {
+    health: { name: "Health", note: "10 more health a rank.", ranks: 5, cost: 120, per: 10, icon: "owners" },
+    power: { name: "Power", note: "Tools hit 5% harder a rank.", ranks: 5, cost: 160, per: 0.05, icon: "coverage" },
+    haste: { name: "Speed", note: "Move 3% faster a rank.", ranks: 3, cost: 140, per: 0.03, icon: "desk" },
+    focus: { name: "Focus", note: "Tools fire 3% faster a rank.", ranks: 3, cost: 180, per: 0.03, icon: "coffee" },
+    reach: { name: "Magnet", note: "Pull story points from 15% further a rank.", ranks: 3, cost: 100, per: 0.15, icon: "sync" },
+    growth: { name: "Growth", note: "5% more from every story point a rank.", ranks: 5, cost: 150, per: 0.05, icon: "growth" },
+    armor: { name: "Armor", note: "Take 4% less damage a rank.", ranks: 3, cost: 200, per: 0.04, icon: "balancer" },
+    greed: { name: "Bonus", note: "10% more credits a rank.", ranks: 3, cost: 220, per: 0.1, icon: "coin" },
+    reroll: { name: "Reroll", note: "Swap a level-up's cards for new ones: once a run a rank.", ranks: 3, cost: 300, per: 1, needs: 1, icon: "retry" },
+    rollback: { name: "Rollback", note: "Once a run, when you go down, get straight back up at half health.", ranks: 1, cost: 900, per: 1, needs: 2, icon: "heal" },
+    fourth: { name: "Fourth card", note: "Level-ups offer four cards (a Tech lead already gets four).", ranks: 1, cost: 1500, per: 1, needs: 3, icon: "cards" },
+  };
+
+  /**
+   * Priority: how hard a run is, named after Jira's. Low is the game as it was; each one up makes bugs tougher (hp),
+   * harder-hitting (dmg), faster and more of them (spawn), and pays more score and credits. From High a run gives one
+   * more quest; at Blocker mini-bosses come more often. You unlock the next by shipping a release of 10 minutes or
+   * more (or holding 20 minutes in an unlimited run) at the one before.
+   */
+  const PRIORITIES = [
+    { name: "Low", hp: 0, dmg: 0, speed: 0, spawn: 0, score: 0, credits: 0 },
+    { name: "Medium", hp: 0.3, dmg: 0.2, speed: 0.04, spawn: 0.15, score: 0.25, credits: 0.35 },
+    { name: "High", hp: 0.65, dmg: 0.4, speed: 0.08, spawn: 0.3, score: 0.5, credits: 0.7, quest: 1 },
+    { name: "Highest", hp: 1.1, dmg: 0.6, speed: 0.12, spawn: 0.45, score: 0.8, credits: 1.1, quest: 1 },
+    { name: "Blocker", hp: 1.7, dmg: 0.85, speed: 0.16, spawn: 0.6, score: 1.2, credits: 1.6, quest: 1, minibosses: 0.6 },
+  ];
+
+  /** Ranks by your total score over every run: [from, title]. */
+  const RANKS = [[0, "Intern"], [10000, "Junior"], [40000, "Mid-level"], [100000, "Senior"], [250000, "Staff"], [600000, "Principal"], [1200000, "Distinguished"], [2500000, "Fellow"]];
+
   /** Run lengths the host can pick, in minutes. 0: unlimited, no release; the run lasts until everyone is down. */
   const LENGTHS = [5, 10, 15, 20, 0];
 
-  return { CHARACTERS, UNLOCKS, QUEST_UNLOCKS, WEAPONS, PASSIVES, MAX_WEAPON, MAX_PASSIVE, EVOLUTIONS, BUGS, SWARM, LENGTHS, PICKUPS };
+  return { CHARACTERS, UNLOCKS, QUEST_UNLOCKS, WEAPONS, PASSIVES, MAX_WEAPON, MAX_PASSIVE, EVOLUTIONS, BUGS, SWARM, LENGTHS, PICKUPS, UPGRADES, PRIORITIES, RANKS };
 });

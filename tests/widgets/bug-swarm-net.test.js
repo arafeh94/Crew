@@ -99,7 +99,8 @@ test("a guest's own position moves them, but no further than a moment's run", ()
 });
 
 test("room messages: the host's length, start with the issue names, inputs, picks and the end", () => {
-  assert.deepEqual(R.read(JSON.stringify({ t: "setup", minutes: 15 })), { t: "setup", minutes: 15 });
+  assert.deepEqual(R.read(JSON.stringify({ t: "setup", minutes: 15 })), { t: "setup", minutes: 15, tier: 0 });
+  assert.equal(R.read(JSON.stringify({ t: "setup", minutes: 15, tier: 9 })).tier, 4);
   assert.equal(R.read(JSON.stringify({ t: "setup", minutes: 7 })).minutes, 10);
   const start = R.read(JSON.stringify({ t: "start", at: 5, seed: 77, minutes: 5, labels: [{ key: "CRW-1", summary: "x" }, { nope: 1 }] }));
   assert.deepEqual(start.labels, [{ key: "CRW-1", summary: "x" }]);

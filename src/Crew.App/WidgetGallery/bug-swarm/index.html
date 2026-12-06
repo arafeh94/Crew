@@ -131,6 +131,37 @@
   .pick.evolve .kind { color: var(--warn); }
   #cardsHead { position: fixed; left: 50%; transform: translateX(-50%); font: 600 12px var(--sans); color: var(--muted); text-shadow: 0 1px 3px var(--bg); }
 
+  /* the career: rank and credits, the upgrade shop, what a run paid */
+  .meter { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+  .meter i { display: block; height: 100%; background: var(--accent); transition: width .3s; }
+  .career { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: baseline; padding: 10px 12px; border-radius: 10px; background: var(--panel2); }
+  .career .title { font: 700 17px var(--sans); }
+  .career .cr { font: 700 17px var(--mono); color: var(--warn); text-align: right; }
+  .career .cr small { font: 600 11px var(--sans); color: var(--faint); margin-left: 4px; }
+  .career .meter, .career .muted { grid-column: 1 / -1; }
+  .career .muted { font-size: 11.5px; }
+  .up { display: grid; grid-template-columns: 30px 1fr auto; column-gap: 10px; row-gap: 3px; align-items: center; padding: 7px 10px; border-radius: 8px; background: var(--panel2); }
+  .up .ico { grid-row: 1 / span 3; align-self: start; margin-top: 2px; }
+  .up b { font-size: 13px; }
+  .up .about { grid-column: 2 / 4; font-size: 12px; color: var(--muted); line-height: 1.35; }
+  .up .pips { display: flex; gap: 3px; }
+  .up .pips i { width: 12px; height: 4px; border-radius: 2px; background: var(--line); }
+  .up .pips i.on { background: var(--warn); }
+  .up .btn { height: 28px; padding: 0 10px; font-size: 12px; white-space: nowrap; }
+  .up .lock { grid-column: 2 / 4; font-size: 11.5px; color: var(--faint); }
+  .up.locked b { color: var(--muted); }
+  .earned { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--panel2); }
+  .earned .head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+  .earned .credits { font: 700 18px var(--mono); color: var(--warn); }
+  .earned .parts { display: flex; flex-wrap: wrap; gap: 6px; }
+  .earned .parts span { font-size: 11.5px; color: var(--muted); padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line); }
+  .earned .news { font-weight: 600; color: var(--ok); font-size: 13px; }
+  .list .nm small { margin-left: 6px; font-size: 11px; color: var(--faint); }
+  .badge { font: 600 10.5px var(--sans); padding: 1px 7px; border-radius: 99px; border: 1px solid var(--warn); color: var(--warn); white-space: nowrap; }
+  .seg button.locked { opacity: .4; }
+  #tierNote { font-size: 12px; margin-top: -4px; }
+  #cards .reroll { height: auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-width: 88px; font-size: 12.5px; }
+
   /* scroll bars: a thin rounded thumb, no arrows, no track (Chromium: the standard scrollbar-width would override this) */
   ::-webkit-scrollbar { width: 5px; height: 5px; }
   ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
@@ -148,10 +179,10 @@
   .pcols { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; }
   .pcols > div { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
   .build { display: flex; flex-direction: column; gap: 4px; }
-  .chip { display: flex; align-items: center; gap: 9px; padding: 5px 10px 5px 6px; border-radius: 8px; background: var(--panel2); font-size: 12.5px; min-height: 38px; }
-  .chip .nm { flex: 1; min-width: 0; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .chip .lv { font: 700 11px var(--mono); color: var(--muted); }
-  .chip .lv.max { color: var(--warn); }
+  .bchip { display: flex; align-items: center; gap: 9px; padding: 5px 10px 5px 6px; border-radius: 8px; background: var(--panel2); font-size: 12.5px; min-height: 38px; }
+  .bchip .nm { flex: 1; min-width: 0; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bchip .lv { font: 700 11px var(--mono); color: var(--muted); }
+  .bchip .lv.max { color: var(--warn); }
   .build .sub { font: 600 10.5px var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--faint); margin: 6px 2px 2px; }
   .switches { display: flex; flex-wrap: wrap; gap: 8px 24px; padding-top: 12px; border-top: 1px solid var(--line); }
   .switch { position: relative; display: flex; align-items: center; gap: 10px; font-size: 13px; cursor: pointer; min-height: 36px; }
@@ -189,8 +220,8 @@
   .qlist .qrow .sub { grid-column: 2 / 4; font-size: 11.5px; color: var(--faint); }
   .tabs { display: flex; }
   .tabs button { flex: 1; text-align: center; white-space: nowrap; padding-inline: 10px; }
-  #sideBody, #questBody, #powerBody { display: flex; flex-direction: column; gap: 12px; }
-  #sideBody, #questBody, #powerBody { max-height: 540px; overflow-y: auto; scrollbar-gutter: stable; padding-right: 4px; }
+  #sideBody, #questBody, #powerBody, #careerBody { display: flex; flex-direction: column; gap: 12px; }
+  #sideBody, #questBody, #powerBody, #careerBody { max-height: 540px; overflow-y: auto; scrollbar-gutter: stable; padding-right: 4px; }
   .pu { display: grid; grid-template-columns: 30px 1fr; column-gap: 10px; row-gap: 2px; padding: 7px 10px; border-radius: 8px; background: var(--panel2); }
   .pu > :not(.ico) { grid-column: 2; }
   .pu .ico { grid-row: 1 / span 4; align-self: start; margin-top: 2px; }
@@ -251,6 +282,11 @@
       <div class="sec">Run length</div>
       <div class="seg" id="lengths" role="group" aria-label="Run length"></div>
     </div>
+    <div class="row" style="justify-content:space-between">
+      <div class="sec">Priority</div>
+      <div class="seg" id="tiers" role="group" aria-label="Priority"></div>
+    </div>
+    <div class="muted" id="tierNote"></div>
     <div class="row">
       <button class="btn primary" id="soloBtn" type="button">Play</button>
       <button class="btn" id="hostBtn" type="button">Open room</button>
@@ -264,6 +300,7 @@
     <div id="sideBody"></div>
     <div id="questBody" hidden></div>
     <div id="powerBody" hidden></div>
+    <div id="careerBody" hidden></div>
   </div>
 </div></div>
 
@@ -309,10 +346,11 @@
 <script src="room.js"></script>
 <script src="crew-party.js"></script>
 <script src="scores.js"></script>
+<script src="career.js"></script>
 <script>
 (() => {
   const crew = window.crew || null;
-  const D = BugSwarmData, G = BugSwarm, N = BugSwarmNet, R = BugSwarmRoom, SC = BugSwarmScores;
+  const D = BugSwarmData, G = BugSwarm, N = BugSwarmNet, R = BugSwarmRoom, SC = BugSwarmScores, CR = BugSwarmCareer;
   const $ = id => document.getElementById(id);
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const link = (text, onClick) => { const b = el("button", "link", text); b.type = "button"; b.onclick = onClick; return b; };
@@ -326,6 +364,8 @@
 
   // ---------- state
   let screen = "start", me = null, character = "frontend", minutes = 10;
+  // the career (career.js): credits, upgrades, total score, the priorities unlocked; tier: the priority picked
+  let career = CR.empty(), tier = 0, lastEarned = null;
   let unlocks = { qa: false, devops: false, deploy: false, pager: false, lead: false }, best = {}, reduce = false, sound = false;
   // finished quests: how many in all (for unlocks), and the day's ones finished, by date
   let qstore = { total: 0, days: {} };
@@ -637,6 +677,11 @@
       if (e.k === "revive") note(e.id === id ? "You're back up." : `${nameOf(e.id)} is back up.`);
       else if (e.k === "evolve") note(`${e.id === id ? "You" : nameOf(e.id)} combined: ${e.name}`);
       else if (e.k === "chest" && e.id === id) note("Merged PR: an extra upgrade.");
+      else if (e.k === "rollback") {
+        const p = at(e.id);
+        if (p) { wave(p.x, p.y, 200, 6, 0.55); fx.rings.push({ x: p.x, y: p.y, r: 50, life: 0.6, max: 0.6, color: C.ok, w: 4 }); }
+        note(e.id === id ? "Rollback: you're back up at half health." : `${nameOf(e.id)} rolled back.`);
+      }
       else if (e.k === "item") {
         const col = A.powerColor(e.item), who = e.id === id ? "You" : nameOf(e.id);
         fx.rings.push({ x: e.x, y: e.y, r: 40, life: 0.5, max: 0.5, color: col, w: 4 }); burst(e.x, e.y, col, 14, 160, 2.4, 0.6);
@@ -775,7 +820,7 @@
 
   function renderCards(p) {
     const show = p && p.alive && p.choices && !(run.picked && run.picked === sigOf(p.choices));
-    const sig = show ? sigOf(p.choices) + "|" + p.pending : "";
+    const sig = show ? sigOf(p.choices) + "|" + p.pending + "|" + (p.rerolls || 0) : "";
     if (sig === cardSig) return;
     cardSig = sig;
     const box = $("cards"), head = $("cardsHead");
@@ -790,6 +835,12 @@
       b.onclick = () => choose(i);
       return b;
     }));
+    if (p.rerolls > 0) {
+      const r = el("button", "btn reroll"); r.type = "button";
+      r.append(el("span", null, `Reroll · ${p.rerolls}`), el("kbd", null, "R"));
+      r.onclick = rerollMine;
+      box.append(r);
+    }
     setText(head, p.pending > 1 ? `Level up: ${p.pending} upgrades waiting` : "Level up: pick one, the run doesn't stop");
     requestAnimationFrame(() => { head.style.bottom = `${box.offsetHeight + 26}px`; });
   }
@@ -803,6 +854,15 @@
   }
   const cardIcon = c => c.type === "evolve" ? iconEl(D.EVOLUTIONS[c.id].from, true) : iconEl(c.type === "heal" ? "heal" : c.id);
 
+  /** New cards for this level-up (an upgrade bought between runs). */
+  function rerollMine() {
+    if (!run || run.over) return;
+    const p = run.cur && run.cur.players.find(x => x.id === myId());
+    if (!p || !p.choices || !(p.rerolls > 0)) return;
+    if (run.mode === "guest") net && net.broadcast({ t: "reroll" });
+    else G.reroll(run.s, myId());
+    cardSig = "-";
+  }
   function choose(i) {
     if (!run || run.over) return;
     if (run.mode === "guest") {
@@ -826,6 +886,7 @@
     if (screen === "play") {
       if (DIRS[e.code]) { keys.add(e.code); e.preventDefault(); }
       else if (/^Digit[1-4]$|^Numpad[1-4]$/.test(e.code)) choose(Number(e.code.slice(-1)) - 1);
+      else if (e.code === "KeyR") rerollMine();
       else if (e.code === "Escape") toggleMenu();
     }
   });
@@ -864,7 +925,7 @@
     const build = $("menuBuild");
     build.replaceChildren();
     const chip = (id, star, name, level, max) => {
-      const d = el("div", "chip");
+      const d = el("div", "bchip");
       d.append(iconEl(id, star, 26), el("span", "nm", name), el("span", "lv" + (level >= max ? " max" : ""), level >= max ? "Max" : `Lv ${level}`));
       return d;
     };
@@ -937,6 +998,29 @@
     }));
   }
   function renderLengths() { buildLengths($("lengths"), m => { minutes = m; saveSettings(); renderLengths(); renderBoards(); }, true); }
+  /** The priorities as a row of buttons: the picked one lit, the ones you haven't unlocked dimmed (open: the host's own). */
+  function buildTiers(box, onPick, enabled) {
+    box.replaceChildren(...D.PRIORITIES.map((P, i) => {
+      const lock = enabled && i > career.unlocked, b = el("button", (i === tier ? "on" : "") + (lock ? " locked" : ""), P.name);
+      b.type = "button"; b.disabled = !enabled || lock; b.setAttribute("aria-pressed", i === tier ? "true" : "false");
+      if (lock) b.setAttribute("aria-label", `${P.name}, locked`);
+      b.onclick = () => onPick(i);
+      return b;
+    }));
+  }
+  const pct = k => `${Math.round(k * 100)}%`;
+  /** What a priority changes, and how to unlock the next one. */
+  function tierNote(i) {
+    const P = D.PRIORITIES[i], next = D.PRIORITIES[i + 1];
+    let t = i === 0 ? "Low: the game as it is."
+      : `${P.name}: bugs ${pct(P.hp)} tougher, hit ${pct(P.dmg)} harder, ${pct(P.spawn)} more of them. Score ×${1 + P.score}, credits ×${1 + P.credits}${P.quest ? ", one more quest" : ""}${P.minibosses ? ", mini-bosses more often" : ""}.`;
+    if (next && career.unlocked === i) t += ` Ship a release of 10 minutes or more here to unlock ${next.name}.`;
+    return t;
+  }
+  function renderTiers() {
+    buildTiers($("tiers"), i => { tier = i; saveSettings(); renderTiers(); }, true);
+    setText($("tierNote"), tierNote(tier));
+  }
 
   function setScreen(name) {
     screen = name;
@@ -964,9 +1048,12 @@
       for (const d of Object.keys(q.days || {}).sort().slice(-7)) if (Array.isArray(q.days[d])) days[d] = q.days[d].filter(id => Q.QUESTS[id]);
       qstore = { total: Math.max(0, Math.floor(Number(q.total) || 0)), days };
       best = (await crew.storage.get("best")) || {};
+      career = CR.load(await crew.storage.get("career"));
+      if (Number.isInteger(s.tier)) tier = Math.max(0, Math.min(career.unlocked, s.tier));
     } catch { }
   }
-  function saveSettings() { if (crew) crew.storage.set("settings", { character, minutes, reduce, sound }).catch(() => { }); }
+  function saveSettings() { if (crew) crew.storage.set("settings", { character, minutes, tier, reduce, sound }).catch(() => { }); }
+  function saveCareer() { if (crew) crew.storage.set("career", career).catch(() => { }); }
   function unlock(what) {
     if (unlocks[what]) return;
     unlocks[what] = true;
@@ -1038,7 +1125,7 @@
     const labels = N.labelsOf(issues);
     const people = { [myId()]: { name: (me && me.name) || "You", character } };
     newRun("solo", { labels, people });
-    run.s = G.create({ seed: (Math.random() * 4294967295) >>> 0, length: minutes * 60, endless: !minutes, issues, daily: dailyIds(), players: [{ id: myId(), name: people[myId()].name, character, unlocked: { deploy: unlocks.deploy, pager: unlocks.pager }, done: doneToday() }] });
+    run.s = G.create({ seed: (Math.random() * 4294967295) >>> 0, length: minutes * 60, endless: !minutes, tier, issues, daily: dailyIds(), players: [{ id: myId(), name: people[myId()].name, character, meta: career.upgrades, unlocked: { deploy: unlocks.deploy, pager: unlocks.pager }, done: doneToday() }] });
     run.world = run.s.world;
     run.cur = N.view(run.s, labels);
     cam.x = cam.y = 0;
@@ -1051,9 +1138,9 @@
     const list = net.players().filter(p => p.state === "open");
     for (const p of list) people[p.id] = { name: p.name, character: p.character };
     newRun("host", { labels, people, at });
-    run.s = G.create({ seed, length: minutes * 60, endless: !minutes, issues, daily, players: list.map(p => p.id === myId()
-      ? { id: p.id, name: p.name, character: p.character, unlocked: { deploy: unlocks.deploy, pager: unlocks.pager }, done: doneToday() }
-      : { id: p.id, name: p.name, character: p.character, unlocked: { deploy: !!p.deploy, pager: !!p.pager }, done: p.done || [] }) });
+    run.s = G.create({ seed, length: minutes * 60, endless: !minutes, tier, issues, daily, players: list.map(p => p.id === myId()
+      ? { id: p.id, name: p.name, character: p.character, meta: career.upgrades, unlocked: { deploy: unlocks.deploy, pager: unlocks.pager }, done: doneToday() }
+      : { id: p.id, name: p.name, character: p.character, meta: p.meta || {}, unlocked: { deploy: !!p.deploy, pager: !!p.pager }, done: p.done || [] }) });
     run.world = run.s.world;
     run.cur = N.view(run.s, labels);
     const mine = run.s.players.find(p => p.id === myId());
@@ -1065,7 +1152,7 @@
     for (const p of net.players()) people[p.id] = { name: p.name, character: p.character };
     newRun("guest", { labels: m.labels, people, at: m.at - net.hostNow() + Date.now() });
     run.world = BugSwarmWorld.make(m.seed);
-    minutes = m.minutes;
+    minutes = m.minutes; tier = m.tier || 0;
   }
 
   /** Solo and host: the simulation's steps, fixed at 30 a second. */
@@ -1154,7 +1241,11 @@
     if (sum.time >= 300 && (sum.won || mine)) unlock("qa");
     if (sum.bosses > 0) { unlock("devops"); unlock("deploy"); }
     const m = sum.endless ? 0 : Math.round(sum.length / 60);
-    lastRun = { score: sum.score, minutes: D.LENGTHS.includes(m) ? m : minutes, won: sum.won, time: sum.time, kills: sum.kills, team: sum.players.length, character: mine.character || character, level: mine.level || 1 };
+    const runTier = Math.max(0, Math.min(CR.TOP, sum.tier || 0));
+    lastEarned = CR.finish(career, sum, myId(), runTier);
+    career = lastEarned.career; saveCareer();
+    lastRun = { score: sum.score, minutes: D.LENGTHS.includes(m) ? m : minutes, won: sum.won, time: sum.time, kills: sum.kills, team: sum.players.length, character: mine.character || character, level: mine.level || 1,
+      tier: runTier, grade: CR.grade(career.total).index };
     postState = "idle";
     const key = String(lastRun.minutes), isBest = sum.score > (best[key] || 0);
     if (isBest) { best[key] = sum.score; if (crew) crew.storage.set("best", best).catch(() => { }); }
@@ -1180,6 +1271,7 @@
       const s = el("div", "stat"); s.append(el("b", null, value), el("span", null, label)); stats.append(s);
     }
     card.append(stats);
+    if (lastEarned) card.append(earnedBox(lastEarned));
     if (sum.players.length > 1) {
       card.append(el("div", "sec", "Team"));
       const ol = el("ol", "list");
@@ -1220,6 +1312,21 @@
     renderBoards();
   }
 
+  /** What the run paid: credits and where they came from, your rank and how far to the next, and anything new. */
+  function earnedBox(r) {
+    const box = el("div", "earned"), g = CR.grade(career.total);
+    const head = el("div", "head");
+    head.append(el("div", "sec", "Career"), el("span", "credits", `+${fmt(r.earned.total)} credits`));
+    const parts = el("div", "parts");
+    for (const [what, n] of r.earned.parts) parts.append(el("span", null, `${what} +${fmt(n)}`));
+    const meter = el("div", "meter"), fill = el("i"); fill.style.width = `${Math.round(g.k * 100)}%`; meter.append(fill);
+    box.append(head, parts, el("div", "muted", g.next ? `${g.title} · ${fmt(career.total)} of ${fmt(g.at)} to ${g.next}` : `${g.title}: the top rank`), meter);
+    if (r.rankUp) box.append(el("div", "news", `Promoted: you're ${r.rankUp} now.`));
+    if (r.unlocked != null) box.append(el("div", "news", `${D.PRIORITIES[r.unlocked].name} priority unlocked: pick it on the start screen.`));
+    box.append(el("div", "muted", `${fmt(career.credits)} credits to spend in Upgrades.`));
+    return box;
+  }
+
   function renderPost() {
     const b = $("postBtn");
     if (!b) return;
@@ -1250,7 +1357,7 @@
   function toStart() {
     run = null;
     setScreen("start");
-    renderDevs(); renderLengths(); renderBoards();
+    renderDevs(); renderLengths(); renderTiers(); renderBoards();
     loadBoard(false);
   }
 
@@ -1345,7 +1452,11 @@
         if (r.gap) { ol.append(el("li", "gap", "…")); continue; }
         const li = el("li", r.me ? "me" : "");
         const av = el("span", "av", SC.initials(r.name)); av.style.background = C.dev[r.character] || C.accent;
-        li.append(el("span", "rk", String(r.rank)), av, el("span", "nm", r.me ? "You" : r.name), el("span", "sc", fmt(r.score)));
+        const nm = el("span", "nm", r.me ? "You" : r.name);
+        if (r.grade > 0) nm.append(el("small", null, CR.title(r.grade)));
+        li.append(el("span", "rk", String(r.rank)), av, nm);
+        if (r.tier > 0) li.append(el("span", "badge", D.PRIORITIES[r.tier].name));
+        li.append(el("span", "sc", fmt(r.score)));
         li.title = `${r.name} · ${fmt(r.score)} · ${r.won ? "shipped" : SC.clock(r.time)} · ${r.team > 1 ? r.team + " players" : "solo"}`;
         ol.append(li);
       }
@@ -1370,7 +1481,7 @@
   }
 
   // ---------- the start screen's side card: Leaderboard · Quests · Power-ups (each built once, shown by its tab)
-  const SIDE_TABS = [["board", "Leaderboard", "sideBody"], ["quests", "Quests", "questBody"], ["power", "Power-ups", "powerBody"]];
+  const SIDE_TABS = [["board", "Scores", "sideBody"], ["quests", "Quests", "questBody"], ["power", "Power-ups", "powerBody"], ["career", "Upgrades", "careerBody"]];
   let sideTab = "board", sideBuilt = false;
   function buildSideTabs() {
     $("sideTabs").replaceChildren(...SIDE_TABS.map(([id, label]) => {
@@ -1378,7 +1489,56 @@
       b.onclick = () => { sideTab = id; showSideTab(); };
       return b;
     }));
-    showSideTab(); renderSideLists(); sideBuilt = true;
+    showSideTab(); renderSideLists(); renderCareer(); sideBuilt = true;
+  }
+
+  // the Upgrades tab: built once, each row kept by its upgrade and changed in place
+  const careerUi = { built: false, rows: {} };
+  function renderCareer() {
+    const box = $("careerBody");
+    if (!careerUi.built) {
+      careerUi.built = true;
+      const head = el("div", "career");
+      careerUi.title = el("span", "title"); careerUi.cr = el("span", "cr");
+      careerUi.meter = el("i"); const meter = el("div", "meter"); meter.append(careerUi.meter);
+      careerUi.next = el("div", "muted");
+      head.append(careerUi.title, careerUi.cr, meter, careerUi.next);
+      box.append(head,
+        el("p", null, "Every run pays credits, more at a higher priority. Upgrades last from run to run, and Refund all gives back everything they cost."),
+        el("div", "sec", "Upgrades"));
+      for (const [id, u] of Object.entries(D.UPGRADES)) {
+        const row = el("div", "up"), pips = el("span", "pips"), btn = el("button", "btn"), lock = el("span", "lock");
+        btn.type = "button"; btn.onclick = () => { career = CR.buy(career, id); saveCareer(); renderCareer(); if (net && screen === "lobby") sendReady(); };
+        for (let i = 0; i < u.ranks; i++) pips.append(el("i"));
+        const name = el("div"); name.append(el("b", null, u.name), document.createTextNode(" "), pips);
+        row.append(iconEl(u.icon), name, btn, el("span", "about", u.note), lock);
+        box.append(row);
+        careerUi.rows[id] = { row, pips, btn, lock };
+      }
+      careerUi.refund = el("button", "btn"); careerUi.refund.type = "button";
+      careerUi.refund.onclick = () => { career = CR.refund(career); saveCareer(); renderCareer(); if (net && screen === "lobby") sendReady(); };
+      const foot = el("div", "row"); foot.append(careerUi.refund);
+      box.append(foot);
+    }
+    const g = CR.grade(career.total);
+    setText(careerUi.title, g.title);
+    careerUi.cr.replaceChildren(document.createTextNode(fmt(career.credits)), el("small", null, "credits"));
+    careerUi.meter.style.width = `${Math.round(g.k * 100)}%`;
+    setText(careerUi.next, g.next ? `${fmt(career.total)} of ${fmt(g.at)} total score to ${g.next} · ${career.runs} run${career.runs === 1 ? "" : "s"}` : `The top rank · ${career.runs} runs`);
+    for (const [id, u] of Object.entries(D.UPGRADES)) {
+      const r = careerUi.rows[id], have = career.upgrades[id] || 0, can = CR.canBuy(career, id);
+      [...r.pips.children].forEach((p, i) => p.classList.toggle("on", i < have));
+      r.row.classList.toggle("locked", can.why === "locked");
+      r.btn.hidden = have >= u.ranks;
+      r.btn.disabled = !can.ok;
+      r.btn.classList.toggle("primary", can.ok);
+      setText(r.btn, `Buy · ${fmt(CR.cost(id, Math.min(have, u.ranks - 1)))}`);
+      setText(r.lock, can.why === "locked" ? `Unlock ${D.PRIORITIES[u.needs].name} priority first` : have >= u.ranks ? "Maxed" : "");
+      r.lock.hidden = !r.lock.textContent;
+    }
+    const back = CR.spent(career);
+    setText(careerUi.refund, back ? `Refund all · ${fmt(back)}` : "Refund all");
+    careerUi.refund.disabled = !back;
   }
   function showSideTab() {
     for (const b of $("sideTabs").children) { const on = b.dataset.tab === sideTab; b.classList.toggle("on", on); b.setAttribute("aria-selected", on ? "true" : "false"); }
@@ -1450,10 +1610,10 @@
   function newParty() {
     return CrewParty.create({
       crew, issue: lb.key, room: BugSwarmRoom, relay: [], fast: ["snap", "input"],
-      profile: () => ({ character, deploy: unlocks.deploy, pager: unlocks.pager, done: doneToday() }),
+      profile: () => ({ character, deploy: unlocks.deploy, pager: unlocks.pager, done: doneToday(), meta: career.upgrades, grade: CR.grade(career.total).index }),
       me: { id: me.accountId, name: me.name || "Someone" },
       on: (e, d) => {
-        if (e === "change") { if (net && net.role === "host") net.broadcast({ t: "setup", minutes }); renderLobby(); }
+        if (e === "change") { if (net && net.role === "host") net.broadcast({ t: "setup", minutes, tier }); renderLobby(); }
         else if (e === "message") onTeam(d);
         else if (e === "error") { lobbyError = d; renderLobby(); if (screen !== "lobby") note(d, "warn"); }
         else if (e === "closed") endTeam(d);
@@ -1502,18 +1662,18 @@
     if (playing) {
       const v = run.cur;
       if (run.mode === "host" && run.s) { finishHost(); return; }
-      showOver(v ? { score: 0, won: false, time: Math.floor(v.t), length: v.length, kills: v.kills, bosses: 0, players: v.players.map(p => ({ id: p.id, name: p.name, character: p.character, level: p.level, kills: p.kills })) } : { score: 0, won: false, time: 0, length: minutes * 60, kills: 0, bosses: 0, players: [] });
+      showOver(v ? { score: 0, won: false, time: Math.floor(v.t), length: v.length, endless: !!v.endless, tier, kills: v.kills, bosses: 0, players: v.players.map(p => ({ id: p.id, name: p.name, character: p.character, level: p.level, kills: p.kills })) } : { score: 0, won: false, time: 0, length: minutes * 60, kills: 0, bosses: 0, players: [] });
       return;
     }
     if (screen === "lobby") toStart();
     else if (screen === "over") renderBoards();
   }
 
-  function sendReady() { if (net) { if (net.role === "host") net.refresh(); else net.broadcast({ t: "ready", name: me.name || "Someone", character, deploy: unlocks.deploy, pager: unlocks.pager, done: doneToday(), ready: true }); renderLobby(); } }
+  function sendReady() { if (net) { if (net.role === "host") net.refresh(); else net.broadcast({ t: "ready", name: me.name || "Someone", character, deploy: unlocks.deploy, pager: unlocks.pager, done: doneToday(), meta: career.upgrades, grade: CR.grade(career.total).index, ready: true }); renderLobby(); } }
 
   function onTeam(m) {
     if (!race || !net) return;
-    if (m.t === "setup" && net.role === "guest") { minutes = m.minutes; renderLobby(); }
+    if (m.t === "setup" && net.role === "guest") { minutes = m.minutes; tier = m.tier || 0; renderLobby(); }
     else if (m.t === "start" && net.role === "guest" && race.phase === "lobby") { startGuest(m); countdown(run.startAt); }
     else if (m.t === "snap" && net.role === "guest" && run && run.mode === "guest") {
       const v = N.unpack(m.raw, run.people);
@@ -1527,6 +1687,7 @@
     else if (m.t === "end" && net.role === "guest" && run) { run.over = true; const sum = R.result(m); setTimeout(() => showOver(sum), 900); race.phase = "results"; }
     else if (m.t === "input" && net.role === "host" && run && run.s) G.place(run.s, m.from, m.x, m.y, m.dx, m.dy);
     else if (m.t === "pick" && net.role === "host" && run && run.s) G.pick(run.s, m.from, m.i);
+    else if (m.t === "reroll" && net.role === "host" && run && run.s) G.reroll(run.s, m.from);
     else if (m.t === "leave" && net.role === "host" && run && run.s) { const p = run.s.players.find(x => x.id === m.from); if (p) { p.alive = false; p.hp = 0; p.left = true; } note(`${nameOf(m.from)} left the run.`); }
     else if (m.t === "back" && net.role === "guest") backToLobby();
   }
@@ -1545,7 +1706,7 @@
       if (!net || !race || race.phase !== "lobby") return;
       net.setState("playing");
       const at = Date.now() + 3000, seed = (Math.random() * 4294967295) >>> 0, labels = N.labelsOf(issues), daily = dailyIds();
-      net.broadcast({ t: "start", at, seed, minutes, labels, daily });
+      net.broadcast({ t: "start", at, seed, minutes, tier, labels, daily });
       startHosted(at, seed, labels, issues, daily);
       countdown(at);
     });
@@ -1574,10 +1735,15 @@
     head.append(el("h2", null, host ? "Your room" : `${hostName.split(" ")[0]}'s room`), link(host ? "Close room" : "Leave", () => { leaveRoom(); toStart(); }));
     box.append(head);
     const lens = el("div", "seg");
-    buildLengths(lens, m => { minutes = m; saveSettings(); net.broadcast({ t: "setup", minutes }); renderLobby(); }, host);
+    buildLengths(lens, m => { minutes = m; saveSettings(); net.broadcast({ t: "setup", minutes, tier }); renderLobby(); }, host);
     const lrow = el("div", "row"); lrow.style.justifyContent = "space-between";
     lrow.append(el("div", "sec", host ? "Run length" : "Run length · the host picks"), lens);
     box.append(lrow);
+    const tiers = el("div", "seg");
+    buildTiers(tiers, i => { tier = i; saveSettings(); net.broadcast({ t: "setup", minutes, tier }); renderLobby(); }, host);
+    const trow = el("div", "row"); trow.style.justifyContent = "space-between";
+    trow.append(el("div", "sec", host ? "Priority" : "Priority · the host picks"), tiers);
+    box.append(trow);
     const players = net.players();
     box.append(el("div", "sec", `Players · ${Math.max(players.length, 1)} of ${R.MAX}`));
     const ol = el("ol", "list");
@@ -1585,7 +1751,7 @@
     for (const p of players) {
       const li = el("li", p.id === me.accountId ? "me" : "");
       const av = el("span", "av", SC.initials(p.name)); av.style.background = C.dev[p.character] || C.accent;
-      li.append(av, el("span", "nm", `${p.id === me.accountId ? "You" : p.name} · ${(D.CHARACTERS[p.character] || D.CHARACTERS.frontend).name}`));
+      li.append(av, el("span", "nm", `${p.id === me.accountId ? "You" : p.name} · ${(D.CHARACTERS[p.character] || D.CHARACTERS.frontend).name} · ${CR.title(p.grade)}`));
       li.append(el("span", "chip" + (p.state === "open" ? " on" : ""), p.host ? "Host" : p.state === "open" ? "Ready" : "Connecting…"));
       ol.append(li);
     }
@@ -1732,17 +1898,17 @@
     $("soloBtn").onclick = startSolo;
     $("hostBtn").onclick = openRoom;
     $("joinBtn").onclick = startLooking;
-    renderLengths(); renderBoards();
+    renderLengths(); renderTiers(); renderBoards();
     requestAnimationFrame(frame);
     // Opened from a file (the render and co-op checks): a handle to the run, to fast-forward it. Crew serves
     // widgets over https, so it's never there inside Crew.
-    if (location.protocol === "file:") window.BugSwarmCheck = { run: () => run, G };
+    if (location.protocol === "file:") window.BugSwarmCheck = { run: () => run, G, career: c => { if (c) { career = CR.load(c); renderCareer(); renderTiers(); } return career; } };
     if (!crew) return;
     try { me = (await crew.context()).user || null; } catch { }
     await loadSettings();
     try { lb.key = SC.issueKey(await crew.storage.get("board")); } catch { }
     if (!lb.key) lb.key = DEFAULT_BOARD;
-    renderDevs(); renderLengths(); renderBoards(); renderSideLists();
+    renderDevs(); renderLengths(); renderTiers(); renderBoards(); renderSideLists(); renderCareer();
     loadBoard(true);
     crew.on("themeChanged", () => setTimeout(readTheme, 50));
     crew.on("hidden", () => { keys.clear(); if (run && run.mode === "solo" && !run.over && screen === "play") toggleMenu(true); stopLooking(); });

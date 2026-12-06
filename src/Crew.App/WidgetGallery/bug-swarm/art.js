@@ -73,6 +73,7 @@
       docs: "rgb(236,108,196)", owners: "rgb(240,72,88)", heal: "rgb(76,210,128)", star: "rgb(255,204,56)",
       retry: "rgb(150,226,60)", gc: "rgb(196,170,84)", breakpoint: "rgb(232,44,64)", coverage: "rgb(112,112,246)", health: "rgb(96,226,186)", balancer: "rgb(150,172,196)",
       pizza: "rgb(255,164,52)", sync: "rgb(176,124,255)", hotfix: "rgb(255,86,70)", freeze: "rgb(120,214,255)",
+      growth: "rgb(96,214,140)", coin: "rgb(255,196,60)", cards: "rgb(110,160,255)",
     };
     P.dev = { frontend: C.accent, backend: C.ok, qa: C.review, devops: C.warn, lead: mix(C.bad, C.review, 0.4) }; // the lead: rose, apart from the frontend's blue
   }
@@ -775,6 +776,22 @@
         c.beginPath(); c.moveTo(0, -8.5); c.lineTo(0, 8.5);
         for (const y of [-5.5, 5.5]) { const d = Math.sign(y) * 2.6; c.moveTo(0, y); c.lineTo(-2.6, y + d); c.moveTo(0, y); c.lineTo(2.6, y + d); }
         c.stroke(); c.restore();
+      }
+    },
+    growth(c) { // a chart going up
+      c.lineWidth = 2.2; c.beginPath(); c.moveTo(-8, 6); c.lineTo(-3, 0); c.lineTo(1, 3); c.lineTo(7, -5); c.stroke();
+      c.beginPath(); c.moveTo(8.5, -7); c.lineTo(2.5, -6.5); c.lineTo(8, -1); c.closePath(); c.fill();
+    },
+    coin(c, col) { // a coin with a star on it
+      c.beginPath(); c.arc(0, 0, 7.5, 0, 7); c.fill();
+      c.strokeStyle = alpha(P.dark, 0.35); c.lineWidth = 1.2; c.beginPath(); c.arc(0, 0, 5.4, 0, 7); c.stroke();
+      c.fillStyle = alpha(P.dark, 0.4); c.beginPath();
+      for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, d = i % 2 ? 1.5 : 3.6; c.lineTo(Math.cos(a) * d, Math.sin(a) * d); }
+      c.closePath(); c.fill();
+    },
+    cards(c, col) { // a hand of cards, fanned
+      for (const [a, f] of [[-0.35, 0.35], [0, 0.6], [0.35, 1]]) {
+        c.save(); c.rotate(a); c.fillStyle = alpha(col, f); c.beginPath(); c.roundRect(-3.5, -8, 7, 11, 1.4); c.fill(); c.restore();
       }
     },
     heal(c) { // a plus

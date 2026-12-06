@@ -8,7 +8,7 @@
   else root.BugSwarmScores = make();
 })(typeof self !== "undefined" ? self : this, function () {
   const MARKER = "[[bugswarm v1]]";
-  const LINE = /\[\[bugswarm v1\]\][ \t]+score=(\d{1,9})[ \t]+minutes=(0|5|10|15|20)[ \t]+won=([01])[ \t]+time=(\d{1,5})[ \t]+kills=(\d{1,8})[ \t]+team=([1-4])[ \t]+character=([a-z]{1,12})[ \t]+level=(\d{1,3})/;
+  const LINE = /\[\[bugswarm v1\]\][ \t]+score=(\d{1,9})[ \t]+minutes=(0|5|10|15|20)[ \t]+won=([01])[ \t]+time=(\d{1,5})[ \t]+kills=(\d{1,8})[ \t]+team=([1-4])[ \t]+character=([a-z]{1,12})[ \t]+level=(\d{1,3})(?:[ \t]+tier=([0-4]))?(?:[ \t]+grade=([0-7]))?/;
   const KEY = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
   const n = v => Math.max(0, Math.floor(Number(v) || 0));
 
@@ -22,11 +22,18 @@
 
   const clock = sec => `${Math.floor(n(sec) / 60)}:${String(n(sec) % 60).padStart(2, "0")}`;
 
-  /** The marker line: run {score, minutes, won, time, kills, team (players), character, level}. */
+  // priorities, by number, for the line people read (data.js PRIORITIES has the rest)
+  const PRIORITY = ["Low", "Medium", "High", "Highest", "Blocker"];
+
+  /**
+   * The marker line: run {score, minutes, won, time, kills, team (players), character, level, tier (the priority),
+   * grade (the poster's rank)}. tier and grade come only when above 0, so older lines read the same.
+   */
   function line(r) {
     const minutes = [0, 5, 10, 15, 20].includes(Number(r.minutes)) ? Number(r.minutes) : 10;
     const character = String(r.character || "frontend").replace(/[^a-z]/g, "").slice(0, 12) || "frontend";
-    return `${MARKER} score=${n(r.score)} minutes=${minutes} won=${r.won ? 1 : 0} time=${n(r.time)} kills=${n(r.kills)} team=${Math.min(4, Math.max(1, n(r.team)))} character=${character} level=${Math.min(999, Math.max(1, n(r.level)))}`;
+    return `${MARKER} score=${n(r.score)} minutes=${minutes} won=${r.won ? 1 : 0} time=${n(r.time)} kills=${n(r.kills)} team=${Math.min(4, Math.max(1, n(r.team)))} character=${character} level=${Math.min(999, Math.max(1, n(r.level)))}`
+      + (n(r.tier) > 0 ? ` tier=${Math.min(4, n(r.tier))}` : "") + (n(r.grade) > 0 ? ` grade=${Math.min(7, n(r.grade))}` : "");
   }
 
   /** The friendly line under it. name: the developer's name ("QA"). */
@@ -34,7 +41,8 @@
     const team = n(r.team) > 1 ? ` with ${n(r.team) - 1} teammate${n(r.team) === 2 ? "" : "s"}` : "";
     const how = r.won ? `Shipped the ${r.minutes}-minute release` : Number(r.minutes) === 0 ? `Held off the swarm for ${clock(r.time)} in an unlimited run`
       : `Held off the swarm for ${clock(r.time)} of ${r.minutes} minutes`;
-    return `\u{1FAB2} ${how} as ${name || r.character}${team}: ${n(r.kills)} bugs squashed, ${n(r.score)} points`;
+    const at = n(r.tier) > 0 ? ` at ${PRIORITY[Math.min(4, n(r.tier))]} priority` : "";
+    return `\u{1FAB2} ${how}${at} as ${name || r.character}${team}: ${n(r.kills)} bugs squashed, ${n(r.score)} points`;
   }
 
   /** The comment to post (Jira's document format): the marker line, then the friendly one. */
@@ -62,7 +70,7 @@
   function parse(t) {
     const m = LINE.exec(String(t || ""));
     if (!m) return null;
-    return { score: +m[1], minutes: +m[2], won: m[3] === "1", time: +m[4], kills: +m[5], team: +m[6], character: m[7], level: +m[8] };
+    return { score: +m[1], minutes: +m[2], won: m[3] === "1", time: +m[4], kills: +m[5], team: +m[6], character: m[7], level: +m[8], tier: +(m[9] || 0), grade: +(m[10] || 0) };
   }
 
   /** Every posted run on the task, from Jira's comments: [{id, name, at, ...run}]. */
@@ -81,13 +89,15 @@
 
   /** One run length's board: each person once with their best score, highest first; a tie goes to whoever was first. */
   function board(list, minutes) {
-    const best = new Map();
+    const best = new Map(), grade = new Map();
+    // a person's rank: the highest any of their lines shows (it only grows)
+    for (const e of list || []) grade.set(e.id, Math.max(grade.get(e.id) || 0, e.grade || 0));
     for (const e of list || []) {
       if (e.minutes !== minutes) continue;
       const had = best.get(e.id);
       if (!had || e.score > had.score || (e.score === had.score && time(e.at) < time(had.at))) best.set(e.id, e);
     }
-    return [...best.values()].sort((a, b) => b.score - a.score || time(a.at) - time(b.at));
+    return [...best.values()].map(e => ({ ...e, grade: grade.get(e.id) || 0 })).sort((a, b) => b.score - a.score || time(a.at) - time(b.at));
   }
 
   /** The top n rows, ranked, yours marked; when you're further down, the top n-1, a gap, then your row. */

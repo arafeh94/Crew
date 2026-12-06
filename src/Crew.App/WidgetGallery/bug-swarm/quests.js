@@ -65,6 +65,12 @@
       const id = pickFrom(r, of(kinds).filter(x => !out.includes(x)));
       if (id) out.push(id);
     }
+    // more than one of each kind (a higher priority asks for more): the rest from any kind
+    while (out.length < count) {
+      const id = pickFrom(r, IDS.filter(x => usable(s, x) && !skip.includes(x) && !out.includes(x) && !(avoid && QUESTS[x].kind === avoid)));
+      if (!id) break;
+      out.push(id);
+    }
     return out;
   }
 
@@ -78,7 +84,9 @@
     s.players.forEach((p, i) => {
       const done = new Set((o.players && o.players[i] && Array.isArray(o.players[i].done) ? o.players[i].done : []).map(String));
       const today = s.daily.find(id => !done.has(id));
-      p.quests = roll(s, i, s.daily, today ? 2 : 3, today && QUESTS[today].kind).map(id => entry(s, id, false));
+      // from High priority, one more of your own
+      const more = (D.PRIORITIES[s.tier || 0] || {}).quest || 0;
+      p.quests = roll(s, i, s.daily, (today ? 2 : 3) + more, today && QUESTS[today].kind).map(id => entry(s, id, false));
       if (today) p.quests.push(entry(s, today, true));
       p.q = { biomes: new Set(), pair: 0, reviewed: null };
       p.bounty = null;

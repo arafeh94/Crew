@@ -46,12 +46,14 @@
   /**
    * A new run. o: {seed, length (seconds), players: [{id, name, character, unlocked: {deploy, pager}, done: the
    * day's quests they already finished}], issues: {epics, tasks, bugs}, unlocked: {deploy} (for everyone), daily:
-   * the day's quest ids (quests.js)}. The players stand around the middle.
+   * the day's quest ids (quests.js), tier: the priority (data.js PRIORITIES)}. A player may bring meta: the upgrades
+   * they bought between runs ({id: rank}, data.js UPGRADES). The players stand around the middle.
    */
   function create(o) {
     const s = {
       // endless: no release; length is then only the pace (it ramps like a run of that length, then keeps going)
       t: 0, rng: (o.seed >>> 0) || 1, seed: (o.seed >>> 0) || 1, length: o.endless ? ENDLESS_RAMP : Math.max(60, Number(o.length) || 600), endless: !!o.endless, nextId: 1,
+      tier: Math.max(0, Math.min(D.PRIORITIES.length - 1, Math.floor(Number(o.tier)) || 0)),
       players: [], bugs: [], shots: [], foes: [], gems: [], events: [], issues: issuesOf(o.issues), waves: 0, nextPickup: 20, frozenUntil: -1,
       unlocked: { deploy: !!(o.unlocked && o.unlocked.deploy) }, world: null,
       spawnDebt: 0, nextMiniboss: MINIBOSS_FIRST, bossesSpawned: 0, named: 0,
@@ -64,9 +66,11 @@
         id: p.id, name: String(p.name || "Player").slice(0, 40), character: D.CHARACTERS[p.character] ? p.character : "frontend",
         x: all.length > 1 ? Math.cos(a) * 40 : 0, y: all.length > 1 ? Math.sin(a) * 40 : 0, dx: 0, dy: 0, face: 1,
         hp: c.hp, maxHp: c.hp, alive: true, revive: 0, hurtAt: -9, xp: 0, level: 1, pending: 0, choices: null,
-        weapons: { [c.start]: 1 }, passives: {}, evolved: {}, timers: {}, kills: 0, damage: 0,
+        weapons: { [c.start]: 1 }, passives: {}, evolved: {}, timers: {}, kills: 0, damage: 0, points: 0, meta: metaOf(p.meta),
         unlocked: { deploy: s.unlocked.deploy || !!(p.unlocked && p.unlocked.deploy), pager: !!(p.unlocked && p.unlocked.pager) },
       };
+      player.hp = player.maxHp = stats(player).maxHp;
+      player.rerolls = player.meta.reroll || 0; player.lives = player.meta.rollback || 0;
       s.players.push(player);
     });
     s.world = W.make(s.seed);
@@ -79,19 +83,27 @@
   const progress = s => Math.min(s.endless ? ENDLESS_TOP : 1, s.t / s.length);
   const xpNeeded = level => 4 + (level - 1) * 6 + Math.floor(level ** 1.65);
 
-  /** A player's stats with their upgrades. */
+  /** Upgrades bought between runs, checked: {id: rank} within each one's ranks. */
+  function metaOf(raw) {
+    const out = {};
+    if (!raw || typeof raw !== "object") return out;
+    for (const [id, u] of Object.entries(D.UPGRADES)) { const n = Math.max(0, Math.min(u.ranks, Math.floor(Number(raw[id])) || 0)); if (n) out[id] = n; }
+    return out;
+  }
+
+  /** A player's stats with their upgrades: this run's perks, and what they bought between runs. */
   function stats(p) {
-    const c = D.CHARACTERS[p.character], lv = id => p.passives[id] || 0;
+    const c = D.CHARACTERS[p.character], lv = id => p.passives[id] || 0, m = id => ((p.meta && p.meta[id]) || 0) * D.UPGRADES[id].per;
     return {
-      speed: BASE_SPEED * c.speed * (1 + lv("desk") * D.PASSIVES.desk.per),
-      magnet: BASE_MAGNET * c.magnet * (1 + lv("docs") * D.PASSIVES.docs.per),
-      xp: 1 + lv("docs") * 0.05,
-      cooldown: Math.max(0.4, 1 + lv("coffee") * D.PASSIVES.coffee.per),
+      speed: BASE_SPEED * c.speed * (1 + lv("desk") * D.PASSIVES.desk.per) * (1 + m("haste")),
+      magnet: BASE_MAGNET * c.magnet * (1 + lv("docs") * D.PASSIVES.docs.per) * (1 + m("reach")),
+      xp: (1 + lv("docs") * 0.05) * (1 + m("growth")),
+      cooldown: Math.max(0.4, (1 + lv("coffee") * D.PASSIVES.coffee.per) * (1 - m("focus"))),
       area: 1 + lv("monitor") * D.PASSIVES.monitor.per,
-      maxHp: c.hp + lv("owners") * D.PASSIVES.owners.per,
-      might: 1 + lv("coverage") * D.PASSIVES.coverage.per,
+      maxHp: c.hp + lv("owners") * D.PASSIVES.owners.per + m("health"),
+      might: (1 + lv("coverage") * D.PASSIVES.coverage.per) * (1 + m("power")),
       regen: lv("health") * D.PASSIVES.health.per,
-      guard: Math.max(0.5, 1 + lv("balancer") * D.PASSIVES.balancer.per),
+      guard: Math.max(0.4, (1 + lv("balancer") * D.PASSIVES.balancer.per) * (1 - m("armor"))),
     };
   }
 
@@ -155,10 +167,11 @@
 
   function spawn(s, kind, at, label) {
     const k = D.BUGS[kind], f = progress(s), n = playerCount(s);
-    const scale = k.boss ? (1 + 0.4 * (n - 1)) * (1 + f) : k.big ? (1 + 0.3 * (n - 1)) * (1 + 2 * f) : 1 + 2.2 * f ** 1.3;
+    const T = D.PRIORITIES[s.tier] || D.PRIORITIES[0];
+    const scale = (k.boss ? (1 + 0.4 * (n - 1)) * (1 + f) : k.big ? (1 + 0.3 * (n - 1)) * (1 + 2 * f) : 1 + 2.2 * f ** 1.3) * (1 + T.hp);
     const b = {
-      id: s.nextId++, kind, x: at.x, y: at.y, r: k.r, hp: k.hp * scale, maxHp: k.hp * scale, dmg: k.dmg * (1 + f),
-      speed: k.speed * (k.big ? 1 : 0.9 + rand(s) * 0.25), xp: k.xp, slow: 0, blink: false, born: s.t, dead: false, cd: {},
+      id: s.nextId++, kind, x: at.x, y: at.y, r: k.r, hp: k.hp * scale, maxHp: k.hp * scale, dmg: k.dmg * (1 + f) * (1 + T.dmg),
+      speed: k.speed * (k.big ? 1 : 0.9 + rand(s) * 0.25) * (1 + T.speed), xp: k.xp, slow: 0, blink: false, born: s.t, dead: false, cd: {},
       key: label ? label.key || label.summary : null, summary: label ? label.summary : null,
       timer: (k.charge ? 3 : k.rings ? 2.5 : 0.5) + rand(s) * 2, timer2: 6, hitAt: -9, tpAt: -9, charge: false, dashing: 0, dir: null, spin: rand(s) < 0.5 ? 1 : -1, ring: 0,
     };
@@ -178,9 +191,10 @@
   function spawnSwarm(s) {
     const f = progress(s), n = playerCount(s);
     const final = !s.endless && s.length - s.t <= 60 && s.t < s.length;
-    const rate = (1.5 + 14 * f ** 1.4) * (1 + 0.6 * (n - 1)) * (final ? 2 : 1);
+    const T = D.PRIORITIES[s.tier] || D.PRIORITIES[0];
+    const rate = (1.5 + 14 * f ** 1.4) * (1 + 0.6 * (n - 1)) * (final ? 2 : 1) * (1 + T.spawn);
     s.spawnDebt += rate * DT;
-    const kinds = D.SWARM.filter(k => (D.BUGS[k].after || 0) <= f);
+    const kinds = D.SWARM.filter(k => (D.BUGS[k].after || 0) <= f + 0.08 * s.tier);
     const total = kinds.reduce((t, k) => t + (D.BUGS[k].weight || 1), 0);
     const pickKind = () => { let r = rand(s) * total; for (const k of kinds) { r -= D.BUGS[k].weight || 1; if (r < 0) return k; } return kinds[0]; };
     while (s.spawnDebt >= 1) {
@@ -194,7 +208,7 @@
 
   function spawnBosses(s) {
     if (s.t >= s.nextMiniboss && (s.endless || s.t < s.length)) {
-      s.nextMiniboss += MINIBOSS_EVERY;
+      s.nextMiniboss += MINIBOSS_EVERY * ((D.PRIORITIES[s.tier] || {}).minibosses || 1);
       const task = s.issues.tasks[s.minibossKills % s.issues.tasks.length];
       spawn(s, "miniboss", edge(s), task);
       s.events.push({ k: "miniboss", key: task.key, summary: task.summary });
@@ -606,6 +620,11 @@
 
   function down(s, p) {
     if (!p.alive) return;
+    if (p.lives > 0) {
+      p.lives--; p.hp = stats(p).maxHp / 2; p.hurtAt = s.t;
+      s.events.push({ k: "rollback", id: p.id });
+      return;
+    }
     p.hp = 0; p.alive = false; p.revive = 0; p.choices = null; p.downAt = s.t;
     s.events.push({ k: "down", id: p.id });
   }
@@ -646,7 +665,7 @@
       const to = g.to && s.players.find(o => o.id === g.to && o.alive);
       if (to) {
         const d = Math.sqrt(dist2(g, to)) || 1;
-        if (d <= PICKUP) { g.taken = true; if (g.chest) { to.pending++; s.events.push({ k: "chest", id: to.id }); } else gainXp(s, to, g.xp * stats(to).xp); continue; }
+        if (d <= PICKUP) { g.taken = true; if (g.chest) { to.pending++; s.events.push({ k: "chest", id: to.id }); } else { to.points += g.xp; gainXp(s, to, g.xp * stats(to).xp); } continue; }
         const v = Math.min(d, 1100 * DT);
         g.x += (to.x - g.x) / d * v; g.y += (to.y - g.y) / d * v;
         continue;
@@ -662,7 +681,7 @@
       if (d <= PICKUP) {
         g.taken = true;
         if (g.chest) { best.pending++; s.events.push({ k: "chest", id: best.id }); }
-        else gainXp(s, best, g.xp * stats(best).xp);
+        else { best.points += g.xp; gainXp(s, best, g.xp * stats(best).xp); }
         continue;
       }
       const v = Math.min(d, 380 * DT);
@@ -704,7 +723,7 @@
 
   function offer(s, p) {
     const { evolve, out } = options(s, p);
-    const cards = evolve.slice(0, 1), count = D.CHARACTERS[p.character].cards || 3;
+    const cards = evolve.slice(0, 1), count = Math.min(4, (D.CHARACTERS[p.character].cards || 3) + ((p.meta && p.meta.fourth) || 0));
     while (cards.length < count && out.length) cards.push(out.splice(Math.floor(rand(s) * out.length), 1)[0]);
     if (!cards.length) cards.push({ type: "heal", id: "heal", level: 1 });
     p.choices = cards;
@@ -723,6 +742,16 @@
     else p.hp = Math.min(stats(p).maxHp, p.hp + 30);
     p.pending = Math.max(0, p.pending - 1);
     p.choices = null;
+    return true;
+  }
+
+  /** Player id swaps their level-up cards for new ones, if they have a reroll left. True when it happened. */
+  function reroll(s, id) {
+    const p = s.players.find(x => x.id === id);
+    if (!p || !p.alive || !p.choices || !(p.rerolls > 0)) return false;
+    p.rerolls--;
+    p.choices = null;
+    offer(s, p);
     return true;
   }
 
@@ -772,17 +801,18 @@
 
   /** The team's score: time, kills, bosses and the win. */
   function score(s) {
-    return Math.floor(s.t) * 5 + s.kills + s.minibossKills * 50 + s.bossKills * 500 + (s.won ? 3000 : 0);
+    const base = Math.floor(s.t) * 5 + s.kills + s.minibossKills * 50 + s.bossKills * 500 + (s.won ? 3000 : 0);
+    return Math.floor(base * (1 + ((D.PRIORITIES[s.tier] || {}).score || 0)));
   }
 
   /** How the run went, for the end screen and the leaderboard. */
   function summary(s) {
     return {
-      score: score(s), won: s.won, time: Math.floor(s.t), length: s.length, endless: s.endless, kills: s.kills, bosses: s.bossKills,
-      players: s.players.map(p => ({ id: p.id, name: p.name, character: p.character, level: p.level, kills: p.kills, damage: Math.round(p.damage),
+      score: score(s), won: s.won, time: Math.floor(s.t), length: s.length, endless: s.endless, tier: s.tier, kills: s.kills, bosses: s.bossKills,
+      players: s.players.map(p => ({ id: p.id, name: p.name, character: p.character, level: p.level, kills: p.kills, damage: Math.round(p.damage), points: Math.round(p.points),
         quests: (p.quests || []).map(e => ({ id: e.id, n: e.n, goal: e.goal, state: e.state, daily: e.daily })) })),
     };
   }
 
-  return { DT, PLAYER_R, Q, hurt, create, step, input, place, pick, options, weaponStats, stats, orbiters, xpNeeded, score, summary, issuesOf, rand };
+  return { DT, PLAYER_R, Q, hurt, create, step, input, place, pick, options, weaponStats, stats, orbiters, xpNeeded, score, summary, issuesOf, rand, reroll };
 });

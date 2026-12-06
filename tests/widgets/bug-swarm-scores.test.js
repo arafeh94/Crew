@@ -14,7 +14,7 @@ test("a posted run reads back from its comment", () => {
   const t = S.text(c.body);
   assert.match(t, /^\[\[bugswarm v1\]\] score=4210 minutes=10 won=1 time=600 kills=1830 team=3 character=qa level=24\n/);
   assert.match(t, /Shipped the 10-minute release as QA with 2 teammates: 1830 bugs squashed, 4210 points/);
-  assert.deepEqual(S.parse(t), run);
+  assert.deepEqual(S.parse(t), { ...run, tier: 0, grade: 0 });
 });
 
 test("a lost solo run says how long it lasted", () => {
@@ -62,7 +62,7 @@ test("the gallery files: a valid meta, every script the page loads is there", ()
   assert.equal(meta.icon.length, 1);
   const html = fs.readFileSync(path.join(dir, "index.html"), "utf8");
   const scripts = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => m[1]);
-  assert.deepEqual(scripts, ["data.js", "world.js", "quests.js", "game.js", "net.js", "art.js", "screenfx.js", "crew-room.js", "room.js", "crew-party.js", "scores.js"]);
+  assert.deepEqual(scripts, ["data.js", "world.js", "quests.js", "game.js", "net.js", "art.js", "screenfx.js", "crew-room.js", "room.js", "crew-party.js", "scores.js", "career.js"]);
   for (const s of scripts) assert.ok(fs.existsSync(path.join(dir, s)), s);
   const hex = html.replace(/var\(--crew-[a-z0-9-]+, #[0-9a-fA-F]{3,6}\)/g, "").match(/#[0-9a-fA-F]{3,6}\b/g);
   assert.equal(hex, null, "colours come from Crew's theme (a fallback inside var(--crew-…) only)");
@@ -72,6 +72,6 @@ test("an unlimited run posts as minutes=0, reads back, and has its own board", (
   const r = { ...run, minutes: 0, won: false, time: 1834 };
   const l = S.line(r);
   assert.match(l, / minutes=0 won=0 time=1834 /);
-  assert.deepEqual(S.parse(l), { ...r });
+  assert.deepEqual(S.parse(l), { ...r, tier: 0, grade: 0 });
   assert.match(S.friendly(r, "QA"), /Held off the swarm for 30:34 in an unlimited run as QA/);
 });
