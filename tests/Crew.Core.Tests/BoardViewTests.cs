@@ -30,6 +30,13 @@ public class BoardViewTests
     }
 
     [Fact]
+    public void Build_PutsPeopleWithIssuesBeforeThoseWithout()
+    {
+        var rows = BoardView.Build([Issue(Fred)], TestSettings(), T0); // the team is Sara, then Fred
+        Assert.Equal(["Fred", "Sara"], rows.Select(r => r.Member.DisplayName));
+    }
+
+    [Fact]
     public void Build_StaleAfterStaleDays()
     {
         var fresh = Issue(Sara) with { Key = "A-1", Updated = T0.AddDays(-2) };
