@@ -432,7 +432,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         State.RecordAction(key, "moved", t.ToStatus, Settings.IssueUrl(key), DateTimeOffset.UtcNow);
         ActionTaken?.Invoke();
         Changed(key, t.ToStatus, $"moved to {t.ToStatus}");
-        _ = RefreshAsync(CancellationToken.None);
+        _ = RefreshIssueAsync(key);
         return t;
     }
 
@@ -443,7 +443,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         State.RecordAction(key, "unassigned", "", Settings.IssueUrl(key), DateTimeOffset.UtcNow);
         ActionTaken?.Invoke();
         Changed(key, what: "unassigned");
-        _ = RefreshAsync(CancellationToken.None);
+        _ = RefreshIssueAsync(key);
     }
 
     private (DateTimeOffset At, IReadOnlyList<Crew.Core.Board.TeamCount> Rows)? _counts;
@@ -499,7 +499,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         State.RecordAction(key, "assigned", member.DisplayName, Settings.IssueUrl(key), now);
         ActionTaken?.Invoke();
         Changed(key, what: $"assigned to {PeopleNames.Of(member)}");
-        _ = RefreshAsync(CancellationToken.None);
+        _ = RefreshIssueAsync(key);
     }
 
     private IReadOnlyList<string>? _priorities;
@@ -515,7 +515,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         var key = issueKey.ToUpperInvariant();
         State.RecordAction(key, "priority", priority, Settings.IssueUrl(key), DateTimeOffset.UtcNow);
         Changed(issueKey, what: $"priority set to {priority}");
-        _ = RefreshAsync(CancellationToken.None);
+        _ = RefreshIssueAsync(key);
     }
 
     /// <summary>The AI's title, description and estimate for a New issue note (its @tokens already taken out).</summary>
@@ -620,7 +620,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     {
         await Jira.UpdateFieldsAsync(issueKey, new Dictionary<string, object?> { ["parent"] = parentKey is null ? null : new { key = parentKey } }, ct);
         Changed(issueKey, what: parentKey is null ? "epic removed" : $"epic set to {parentKey}");
-        _ = RefreshAsync(CancellationToken.None);
+        _ = RefreshIssueAsync(issueKey);
     }
 
     /// <summary>Renames an issue: its summary, the title shown everywhere.</summary>
@@ -628,7 +628,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     {
         await Jira.UpdateFieldsAsync(issueKey, new Dictionary<string, object?> { ["summary"] = summary }, ct);
         Changed(issueKey, what: $"title changed to \"{summary}\"");
-        _ = RefreshAsync(CancellationToken.None);
+        _ = RefreshIssueAsync(issueKey);
     }
 
     public Task<PostedComment> PostCommentAsync(string issueKey, string text, CancellationToken ct) =>
@@ -989,6 +989,25 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     /// </summary>
     public event Action<string, string?>? IssueChanged;
 
+    /// <summary>One issue on the saved board was read again (a change made from Crew): the board redraws that row only.</summary>
+    public event Action<string>? BoardIssueChanged;
+
+    /// <summary>
+    /// After a change made from Crew: read that issue alone from Jira (the board's query narrowed to its key) and
+    /// patch the saved board, instead of polling every issue. Its events reach the feed with the next poll.
+    /// </summary>
+    public async Task RefreshIssueAsync(string issueKey)
+    {
+        if (!IsConfigured) return;
+        var key = issueKey.Trim().ToUpperInvariant();
+        try
+        {
+            await Poller.RefreshIssueAsync(key, CancellationToken.None);
+            BoardIssueChanged?.Invoke(key);
+        }
+        catch (Exception ex) { Log.Write($"board: couldn't read {key} again: {ex.Message}"); }
+    }
+
     /// <param name="what">What the lead changed, in words ("moved to In Review"): broadcast as an issue I changed.</param>
     private void Changed(string issueKey, string? status = null, string? what = null)
     {
@@ -1010,7 +1029,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         if (_parents is { } kept)
             _parents = (kept.Projects, kept.Issues.Prepend(new JiraIssue(created.Key, draft.Summary, "To Do", draft.Assignee is { } a ? new JiraUser(a.AccountId, a.DisplayName) : null,
                 null, DateTimeOffset.UtcNow, null, 0, 0, StatusCategory: "new", Type: CapType(draft.Type))).ToList());
-        _ = RefreshAsync(CancellationToken.None); // show it on the board if it is already In Progress
+        _ = RefreshIssueAsync(created.Key); // show it on the board if it is already In Progress
         IssueCreated?.Invoke(created);
         CrewBus.Publish(new CrewSignal(SignalKinds.IssueCreated, $"I created {created.Key}: {draft.Summary}", draft.Description, created.Key, ByMe: true, DateTimeOffset.UtcNow));
         return created;

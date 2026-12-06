@@ -40,6 +40,9 @@ public class FakeJira : IJiraClient
         if (Throw != null) throw Throw;
         Jqls.Add(jql);
         IReadOnlyList<JiraIssue> r = jql.Contains("updated >=") ? Changed.ToList() : Board.ToList();
+        // A query narrowed to one issue (BoardPatch.OneIssue) returns only that issue.
+        if (System.Text.RegularExpressions.Regex.Match(jql, "key = \"([^\"]+)\"") is { Success: true } one)
+            r = r.Where(i => i.Key == one.Groups[1].Value).ToList();
         return Task.FromResult(r);
     }
 

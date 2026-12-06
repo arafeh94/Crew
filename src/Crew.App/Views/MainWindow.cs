@@ -63,6 +63,7 @@ public sealed partial class MainWindow : Window
         ThemeCaptionButtons(this);
         _host.Polled += OnPolled;
         _host.IssueChanged += OnIssueChanged;
+        _host.BoardIssueChanged += OnBoardIssueChanged;
         Closed += (_, _) =>
         {
             // A theme change makes a new window: this one must stop reacting to Crew's events (each kept copy redrew
@@ -1090,10 +1091,36 @@ public sealed partial class MainWindow : Window
         });
     }
 
+    /// <summary>
+    /// One issue was read again after a change made here: the board draws again, which builds only that issue's row
+    /// (every other row is kept). A searched board patches its results with that one issue, asked with its own query.
+    /// </summary>
+    private void OnBoardIssueChanged(string key) => App.RunOnUi(async () =>
+    {
+        if (BoardFilter.NeedsSearch(_host.Settings) && _found is not null && _foundJql is { } jql)
+        {
+            var run = _searchRun;
+            try
+            {
+                var one = await Task.Run(() => _host.Jira.SearchAsync(Crew.Core.Board.BoardPatch.OneIssue(jql, key), CancellationToken.None));
+                if (run != _searchRun || _found is not { } found || _foundJql != jql) return; // a new search came meanwhile
+                _found = Crew.Core.Board.BoardPatch.With(found, key, one.FirstOrDefault());
+            }
+            catch (Exception ex) { Log.Write($"board search: couldn't read {key} again: {ex.Message}"); return; }
+        }
+        RenderBoard();
+    });
+
     private void OnPolled(PollResult result) => App.RunOnUi(() =>
     {
         // A searched board (any status filter but In Progress) is drawn once, when the search answers, not twice.
         var search = BoardFilter.NeedsSearch(_host.Settings);
+        // Nothing on the board changed since it was drawn (the rows would come out the same): no board draw at all.
+        if (!search && _aiSearch is null && _drawnBoard is { } drawn && drawn == BoardStamp(InProgressIssues()))
+        {
+            Render(board: false);
+            return;
+        }
         Render(board: !search);
         if (search) _ = SearchBoardAsync(keepOld: true);
     });
@@ -1807,7 +1834,7 @@ public sealed partial class MainWindow : Window
         if (_rowsBuilt < RowsAtOnce)
         {
             _rowsBuilt++;
-            var view = TaskView(t);
+            var view = KeptRow(t);
             panel.Children.Add(view);
             views.Add((t.Key, view));
         }
@@ -1831,7 +1858,7 @@ public sealed partial class MainWindow : Window
             if (run != _rowsRun) return;
             for (var n = 0; n < RowsPerBatch && _pendingRows.TryDequeue(out var r); n++)
             {
-                var view = TaskView(r.Row);
+                var view = KeptRow(r.Row);
                 r.Panel.Children.Add(view);
                 r.Views.Add((r.Row.Key, view));
             }
@@ -1846,7 +1873,73 @@ public sealed partial class MainWindow : Window
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, Batch);
     }
 
+    /// <summary>
+    /// Board rows kept by issue key: a draw reuses the row of an issue whose row would come out the same, and builds
+    /// only new or changed ones (a move builds one row, not the whole board). <see cref="KeptRow"/>.
+    /// </summary>
+    private readonly Dictionary<string, (TaskRow Row, UIElement View, Border Layer, Border Open)> _keptRows = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _rowsThisDraw = new(StringComparer.OrdinalIgnoreCase);
+    private int _rowsKept, _rowsMade;
+    private string? _drawnBoard; // BoardStamp of the in-progress board last drawn; null for a searched or AI board
+
+    /// <summary>The issue's row: the kept one if its data is the same (time in status shown the same), else a new one.</summary>
+    private UIElement KeptRow(TaskRow t)
+    {
+        var first = _rowsThisDraw.Add(t.Key); // an issue shown twice in one draw gets a second, unkept row
+        if (first && _keptRows.TryGetValue(t.Key, out var k) && SameRow(k.Row, t))
+        {
+            if (k.View is FrameworkElement { Parent: Panel old }) old.Children.Remove(k.View);
+            _taskViews[t.Key] = (FrameworkElement)k.View;
+            _flashLayers[t.Key] = k.Layer;
+            _openMarks[t.Key] = k.Open;
+            k.Open.Visibility = _panel?.Key == t.Key ? Visibility.Visible : Visibility.Collapsed;
+            _rowsKept++;
+            return k.View;
+        }
+        var view = TaskView(t);
+        if (first) _keptRows[t.Key] = (t, view, _flashLayers[t.Key], _openMarks[t.Key]);
+        _rowsMade++;
+        return view;
+    }
+
+    private static bool SameRow(TaskRow a, TaskRow b) => a with { InStatus = default } == b with { InStatus = default } && a.Meta() == b.Meta();
+
+    /// <summary>The in-progress board's issues as shown: the saved board with the moves made here applied.</summary>
+    private IReadOnlyList<Crew.Core.Jira.JiraIssue> InProgressIssues()
+    {
+        var s = _host.Settings;
+        return BoardFilter.WithMoves(_host.State.LoadBoard(), _moves, DateTimeOffset.UtcNow)
+            .Where(i => !_moves.ContainsKey(i.Key) || s.InProgressStatuses.Contains(i.Status, StringComparer.OrdinalIgnoreCase)).ToList();
+    }
+
+    /// <summary>What the in-progress board would draw: its rows as text, and the filters and people they're drawn for.</summary>
+    private string BoardStamp(IReadOnlyList<Crew.Core.Jira.JiraIssue> all)
+    {
+        var s = _host.Settings;
+        var rows = BoardView.Rows(all, s, DateTimeOffset.UtcNow, PeopleNames.Of).Select(r => $"{r with { InStatus = default }}|{r.Meta()}");
+        return string.Join("\n", rows.Prepend(System.Text.Json.JsonSerializer.Serialize(new
+        {
+            s.BoardMineOnly, s.BoardUnassigned, s.BoardMember, s.BoardGroup, s.BoardType, s.BoardLayout, s.BoardGroupBy, s.BoardSort,
+            Team = s.Team.Select(m => m.AccountId + PeopleNames.Of(m)), Search = _search.Text,
+            Assignees = all.Select(i => i.Key + ":" + i.Assignee?.AccountId),
+        })));
+    }
+
     private void RenderBoard()
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        // Rows not shown in the last two draws are let go, so the kept set doesn't grow with every issue ever shown.
+        if (_keptRows.Count > 2 * _rowsThisDraw.Count + 100)
+            foreach (var gone in _keptRows.Keys.Where(k => !_rowsThisDraw.Contains(k)).ToList()) _keptRows.Remove(gone);
+        _rowsThisDraw.Clear();
+        _rowsKept = _rowsMade = 0;
+        _drawnBoard = null;
+        DrawBoard();
+        if (_rowsKept + _rowsMade > 0)
+            Log.Write($"timing: board draw, {_rowsMade} rows built, {_rowsKept} kept, in {watch.ElapsedMilliseconds} ms");
+    }
+
+    private void DrawBoard()
     {
         _rowsRun++;
         _pendingRows.Clear();
@@ -1877,8 +1970,8 @@ public sealed partial class MainWindow : Window
         else
         {
             // The in-progress snapshot: an issue just moved out of the in-progress statuses leaves it now, not at the next poll.
-            all = BoardFilter.WithMoves(_host.State.LoadBoard(), _moves, DateTimeOffset.UtcNow)
-                .Where(i => !_moves.ContainsKey(i.Key) || s.InProgressStatuses.Contains(i.Status, StringComparer.OrdinalIgnoreCase)).ToList();
+            all = InProgressIssues();
+            if (_aiSearch is null) _drawnBoard = BoardStamp(all);
         }
         RenderTypeFilter(all ?? []);
         if (all is null)
@@ -2138,7 +2231,8 @@ public sealed partial class MainWindow : Window
         panel.Children.Add(head);
         if (issues.Count == 0)
             panel.Children.Add(Text("No issues match the filters", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
-        foreach (var t in BoardView.Rows(issues, _host.Settings, DateTimeOffset.UtcNow, PeopleNames.Of)) panel.Children.Add(TaskView(t, highlight));
+        foreach (var t in BoardView.Rows(issues, _host.Settings, DateTimeOffset.UtcNow, PeopleNames.Of))
+            panel.Children.Add(highlight is { Count: > 0 } ? TaskView(t, highlight) : KeptRow(t));
         _members.Children.Add(Card(panel));
         CarryFlash();
     }

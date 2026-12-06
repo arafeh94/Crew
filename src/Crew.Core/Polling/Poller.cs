@@ -1,3 +1,4 @@
+using Crew.Core.Board;
 using Crew.Core.Changes;
 using Crew.Core.Jira;
 using Crew.Core.Settings;
@@ -132,6 +133,22 @@ public class Poller(IJiraClient jira, StateStore state, Func<CrewSettings> setti
         state.SaveBoard(board);
         state.SetCursor(now);
         return new PollResult(true, null, false, events, [], false, board, now);
+    }
+
+    /// <summary>
+    /// One issue changed from Crew: read just it with the board's query narrowed to its key, and put it on the saved
+    /// board, update it there, or take it off. The next poll still picks up its events (the feed); nothing else is read.
+    /// </summary>
+    public async Task<IReadOnlyList<JiraIssue>> RefreshIssueAsync(string key, CancellationToken ct)
+    {
+        var s = settings();
+        var fresh = s.Team.Count == 0 || !s.InProgressStatuses.Any(x => !string.IsNullOrWhiteSpace(x))
+            ? null
+            : (await jira.SearchAsync(BoardPatch.OneIssue(Jql.Board(s.ProjectKeys, s.Team.Select(m => m.AccountId), s.InProgressStatuses), key), ct))
+                .FirstOrDefault();
+        var board = BoardPatch.With(state.LoadBoard(), key, fresh);
+        state.SaveBoard(board);
+        return board;
     }
 
     // No team or no "in progress" statuses: no board (an empty "status in ()" is invalid JQL and failed every poll).
