@@ -1450,7 +1450,7 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         copy.Click += (_, _) =>
         {
             var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
-            data.SetText(_key[.._key.IndexOf(' ')]); // the key, without the summary after it
+            data.SetText(_key); // _key is the bare issue key (no summary), so it goes on the clipboard as is
             Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
             WindowHelpers.Toast(copy, "Key copied");
         };
