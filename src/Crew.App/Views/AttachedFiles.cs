@@ -15,6 +15,9 @@ namespace Crew.App.Views;
 /// </summary>
 internal sealed class AttachedFiles
 {
+    /// <summary>The line before the attached files' paths in a request to an agent.</summary>
+    private const string Heading = "Attached files (open and read each one; images are screenshots from the user):";
+
     private readonly List<UploadFile> _files = [];
     private readonly Dictionary<UploadFile, FrameworkElement> _rows = new(ReferenceEqualityComparer.Instance);
     private readonly Action<string> _error;
@@ -154,6 +157,16 @@ internal sealed class AttachedFiles
             paths.Add(path);
         }
         var list = string.Join("\n", paths.Select(p => "- " + p));
-        return (request.Length > 0 ? request + "\n\n" : "") + "Attached files (open and read each one; images are screenshots from the user):\n" + list;
+        return (request.Length > 0 ? request + "\n\n" : "") + Heading + "\n" + list;
+    }
+
+    /// <summary>A request made by <see cref="ForAgent"/>, split back for people: the words, and the attached files' names.</summary>
+    public static (string Text, IReadOnlyList<string> Files) Split(string request)
+    {
+        var at = request.IndexOf(Heading, StringComparison.Ordinal);
+        if (at < 0) return (request, []);
+        var files = request[(at + Heading.Length)..].Split('\n')
+            .Select(l => l.Trim()).Where(l => l.StartsWith("- ")).Select(l => Path.GetFileName(l[2..].Trim())).ToList();
+        return (request[..at].Trim(), files);
     }
 }
