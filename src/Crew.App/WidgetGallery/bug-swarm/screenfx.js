@@ -1,26 +1,14 @@
-// Bug Swarm's screen effects: the 2D scene goes through WebGL for glow (bloom), light and dark (night falls as the
-// release gets close, players and explosions light the map), shock waves, and a tint for the area of the map you're
-// in. It knows nothing of the game: index.html hands it the scene canvas, a glow layer (what shines, drawn small) and
-// a few numbers each frame. No WebGL, or it's lost: create gives null / render gives false, and the page shows the 2D
-// canvas as it is. Colours come in from the theme (art.js), never written here.
+// Bug Swarm's screen effects: the 2D scene goes through WebGL for glow (bloom) and shock waves. It knows nothing of
+// the game: index.html hands it the scene canvas, a glow layer (what shines, drawn small) and a few numbers each
+// frame. The picture stays clear: no darkening, no haze. No WebGL, or it's lost: create gives null / render gives
+// false, and the page shows the 2D canvas as it is.
 (function (root, make) {
   if (typeof module === "object" && module.exports) module.exports = make();
   else root.BugSwarmScreen = make();
 })(typeof self !== "undefined" ? self : this, function () {
-  const MAX_LIGHTS = 16, MAX_WAVES = 6;
+  const MAX_WAVES = 6;
 
-  /**
-   * How much daylight is left: 1 at the start, falling as the release gets close, lowest once it's past (the last
-   * epic). dark: the dark theme (real night); the light theme only dims to a dusk.
-   */
-  function ambient(t, length, dark) {
-    const k = length > 0 ? Math.min(1, Math.max(0, t / length)) : 0;
-    const s = k < 0.15 ? 0 : ((k - 0.15) / 0.85) ** 1.4;
-    const day = dark ? 0.96 : 1, night = dark ? 0.6 : 0.86;
-    return t > length && length > 0 ? night - (dark ? 0.04 : 0.02) : day + (night - day) * s;
-  }
-
-  /** The list as one flat Float32Array of 4 numbers each, the brightest/strongest first, at most max. */
+  /** The list as one flat Float32Array of 4 numbers each, the strongest (4th number) first, at most max. */
   function pack(list, max) {
     const out = new Float32Array(max * 4);
     const top = list.slice().sort((a, b) => b[3] - a[3]).slice(0, max);
@@ -40,11 +28,10 @@
   const MAIN = `precision mediump float; varying vec2 uv;
     uniform sampler2D scene, glow, wide;
     uniform vec2 size;
-    uniform float amb, dark, glowK, vig, low, hurt, tintK, time, maxLight;
-    uniform vec3 tint, night, lowColor;
-    uniform vec4 lights[${MAX_LIGHTS}];
+    uniform float dark, glowK, vig, low, hurt, time;
+    uniform vec3 lowColor;
     uniform vec4 waves[${MAX_WAVES}];
-    uniform int nl, nw;
+    uniform int nw;
     void main() {
       vec2 px = uv * size, off = vec2(0.0);
       // shock waves: a ring that pushes the picture outwards as it passes
@@ -62,25 +49,10 @@
         c.r = texture2D(scene, suv + vec2(a, 0.0)).r;
         c.b = texture2D(scene, suv - vec2(a, 0.0)).b;
       }
-      vec3 g = texture2D(glow, uv).rgb * 0.8 + texture2D(wide, uv).rgb * 0.45;
-      // light: the hour, what shines nearby, and the lights (players, explosions, bosses)
-      float light = amb + dot(g, vec3(0.3, 0.5, 0.2)) * 0.4;
-      for (int i = 0; i < ${MAX_LIGHTS}; i++) {
-        if (i >= nl) break;
-        vec4 L = lights[i];
-        float d = length(px - L.xy) / L.z;
-        light += L.w * exp(-d * d * 3.0);
-      }
-      light = min(light, maxLight);
-      c = mix(c, c * tint, tintK);
-      // what's in the dark leans towards the night's colour
-      c = c * light * mix(night, vec3(1.0), clamp(light, 0.0, 1.0));
-      // glow: added on a dark map; on a light one, a haze of the glow's colour
-      float m = max(g.r, max(g.g, g.b));
-      if (dark > 0.5) c += g * glowK;
-      else c = mix(c, g / max(m, 0.001), clamp(m * 0.55 * glowK, 0.0, 0.4));
-      // edges: darker, and red when you're nearly down
-      float e = smoothstep(0.32, 0.95, length((uv - 0.5) * vec2(size.x / size.y, 1.0)) * 1.15);
+      // glow, added: only on a dark page (on a light one it would only wash the colours out)
+      if (dark > 0.5) c += (texture2D(glow, uv).rgb * 0.8 + texture2D(wide, uv).rgb * 0.45) * glowK;
+      // edges: a little darker, and red when you're nearly down
+      float e = smoothstep(0.45, 1.0, length((uv - 0.5) * vec2(size.x / size.y, 1.0)) * 1.15);
       c *= 1.0 - e * vig;
       c = mix(c, lowColor, e * low * (0.25 + 0.12 * sin(time * 6.0)));
       gl_FragColor = vec4(c, 1.0);
@@ -146,35 +118,34 @@
     }
 
     /**
-     * One frame. scene: the 2D canvas; glowLayer: a smaller canvas of what shines. o: {amb, dark, glowK, vig, low,
-     * hurt, tint [r,g,b] 0..1, tintK, night [r,g,b], lowColor [r,g,b], time, lights [[x, y, radius, strength]],
-     * waves [[x, y, radius, push]]} with x, y in the canvas's pixels from the top left. False: draw nothing (lost).
+     * One frame. scene: the 2D canvas; glowLayer: a smaller canvas of what shines (used on a dark page). o: {dark,
+     * glowK, vig, low, hurt, lowColor [r,g,b] 0..1, time, waves [[x, y, radius, push]]} with x, y in the canvas's
+     * pixels from the top left. False: draw nothing (lost).
      */
     function render(scene, glowLayer, o) {
       if (lost || gl.isContextLost()) return false;
       const w = scene.width, h = scene.height;
       if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-      size(glowLayer.width, glowLayer.height);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, sceneTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, scene);
-      gl.bindTexture(gl.TEXTURE_2D, glowTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, glowLayer);
-      // the glow, soft (its own size) and wide (half that, blurred again)
-      blurInto(glowTex, A, B, sz.gw, sz.gh, 1);
-      blurInto(B.t, Cw, Dw, Cw.w, Cw.h, 1.6);
-
-      const flip = l => [l[0], h - l[1], l[2], l[3]];
-      const L = pack((o.lights || []).map(flip), MAX_LIGHTS), Wv = pack((o.waves || []).map(flip), MAX_WAVES);
+      const shine = !!o.dark && !!glowLayer;
+      if (shine) {
+        size(glowLayer.width, glowLayer.height);
+        gl.bindTexture(gl.TEXTURE_2D, glowTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, glowLayer);
+        // the glow, soft (its own size) and wide (half that, blurred again)
+        blurInto(glowTex, A, B, sz.gw, sz.gh, 1);
+        blurInto(B.t, Cw, Dw, Cw.w, Cw.h, 1.6);
+      }
+      const Wv = pack((o.waves || []).map(l => [l[0], h - l[1], l[2], l[3]]), MAX_WAVES);
       const u = main.u;
       gl.useProgram(main.p);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, sceneTex); gl.uniform1i(u.scene, 0);
-      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, B.t); gl.uniform1i(u.glow, 1);
-      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, Dw.t); gl.uniform1i(u.wide, 2);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, shine ? B.t : sceneTex); gl.uniform1i(u.glow, 1);
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, shine ? Dw.t : sceneTex); gl.uniform1i(u.wide, 2);
       gl.uniform2f(u.size, w, h);
-      gl.uniform1f(u.amb, o.amb); gl.uniform1f(u.dark, o.dark ? 1 : 0); gl.uniform1f(u.glowK, o.glowK);
-      gl.uniform1f(u.vig, o.vig); gl.uniform1f(u.low, o.low || 0); gl.uniform1f(u.hurt, o.hurt || 0);
-      gl.uniform1f(u.tintK, o.tintK || 0); gl.uniform1f(u.time, o.time || 0); gl.uniform1f(u.maxLight, o.dark ? 1.3 : 1.04);
-      gl.uniform3fv(u.tint, o.tint || [1, 1, 1]); gl.uniform3fv(u.night, o.night || [1, 1, 1]); gl.uniform3fv(u.lowColor, o.lowColor || [1, 0, 0]);
-      gl.uniform4fv(u.lights, L.data); gl.uniform1i(u.nl, L.n);
+      gl.uniform1f(u.dark, shine ? 1 : 0); gl.uniform1f(u.glowK, o.glowK || 0);
+      gl.uniform1f(u.vig, o.vig || 0); gl.uniform1f(u.low, o.low || 0); gl.uniform1f(u.hurt, o.hurt || 0); gl.uniform1f(u.time, o.time || 0);
+      gl.uniform3fv(u.lowColor, o.lowColor || [1, 0, 0]);
       gl.uniform4fv(u.waves, Wv.data); gl.uniform1i(u.nw, Wv.n);
       pass(main, null, w, h);
       return true;
@@ -182,5 +153,5 @@
     return { render, get lost() { return lost || gl.isContextLost(); } };
   }
 
-  return { MAX_LIGHTS, MAX_WAVES, ambient, pack, create };
+  return { MAX_WAVES, pack, create };
 });

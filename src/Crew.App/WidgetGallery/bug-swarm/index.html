@@ -490,12 +490,10 @@
     present(v, t, dt, mine, Math.min(1, low));
   }
 
-  // ---------- the screen effects (screenfx.js): glow, light and night, shock waves, a tint per area
-  let fxShown = null, grade = { tint: [1, 1, 1], k: 0 };
+  // ---------- the screen effects (screenfx.js): glow (on a dark page) and shock waves
+  let fxShown = null;
   const fxOn = () => !!screenFx && !screenFx.lost && !reduce;
   const unit = col => A.rgb(col).map(x => x / 255);
-  /** A colour as a gentle multiplier: its hue, kept near white. */
-  const hue = (col, keep) => { const c = unit(col), m = Math.max(...c, 0.001); return c.map(x => keep + (1 - keep) * x / m); };
   function wave(x, y, r, push, life) { if (!reduce && screenFx) waves.push({ x, y, r, push, life: life || 0.6, max: life || 0.6 }); }
 
   /** The world through the screen effects, or the 2D canvas as it is (no WebGL, or fewer effects). */
@@ -504,24 +502,12 @@
     if (on !== fxShown) { fxShown = on; fxc.hidden = !on; cv.style.visibility = on ? "hidden" : ""; }
     if (!on) return;
     const dark = A.dark;
-    drawGlow(v);
-    // the tint for where you stand: cool in a forest, warm on rock, a little green in a meadow; it changes slowly
-    const biome = v && run && run.world ? run.world.biome(cam.x, cam.y) : null;
-    const [col, k] = biome === "forest" ? [C.info, 0.16] : biome === "rocky" ? [C.warn, 0.15] : biome === "meadow" ? [C.ok, 0.07] : [C.text, 0];
-    const target = hue(col, 0.55), ease = 1 - Math.exp(-(dt || 0) * 1.5);
-    grade.tint = grade.tint.map((x, i) => x + (target[i] - x) * ease); grade.k += (k - grade.k) * ease;
-    // the lights, in the canvas's pixels: developers carry one; explosions and rings flash; bosses smoulder
+    if (dark) drawGlow(v);
+    // shock waves, in the canvas's pixels
     const S = (x, y) => [DPR * ((x - cam.x) * SCALE + W / 2), DPR * ((y - cam.y) * SCALE + H / 2)], px = DPR * SCALE;
-    const lights = [], wv = [];
-    if (v) {
-      for (const p of v.players) if (p.alive) lights.push([...S(p.x, p.y), px * 300, dark ? 0.5 : 0.16]);
-      for (const b of v.bugs) if (b.kind === "boss" || b.kind === "miniboss") lights.push([...S(b.x, b.y), px * b.r * 5, dark ? 0.22 : 0.06]);
-      for (const r of fx.rings) lights.push([...S(r.x, r.y), px * r.r * 2.2, (r.life / r.max) * (dark ? 0.6 : 0.2)]);
-    }
-    for (const w of waves) { const k2 = 1 - w.life / w.max; wv.push([...S(w.x, w.y), px * w.r * k2, DPR * w.push * (1 - k2)]); }
-    const ok = screenFx.render(cv, glowCv, {
-      amb: v ? SFX.ambient(v.t, v.length, dark) : 1, dark, glowK: dark ? 0.55 : 0.7, vig: dark ? 0.55 : 0.18, low, hurt: mine && mine.alive && mine.hurt ? 1 : 0,
-      tint: grade.tint, tintK: grade.k, night: hue(C.info, 0.55), lowColor: unit(C.bad), time: t, lights, waves: wv,
+    const wv = waves.map(w => { const k = 1 - w.life / w.max; return [...S(w.x, w.y), px * w.r * k, DPR * w.push * (1 - k)]; });
+    const ok = screenFx.render(cv, dark ? glowCv : null, {
+      dark, glowK: 0.55, vig: dark ? 0.3 : 0.06, low, hurt: mine && mine.alive && mine.hurt ? 1 : 0, lowColor: unit(C.bad), time: t, waves: wv,
     });
     if (!ok) fxShown = null;
   }

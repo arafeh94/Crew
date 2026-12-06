@@ -41,17 +41,26 @@
       leaf: nats(["rgb(30,84,42)", "rgb(48,124,52)", "rgb(82,166,62)", "rgb(156,212,104)"]),
       autumn: nats(["rgb(138,58,26)", "rgb(196,96,34)", "rgb(232,150,46)", "rgb(250,206,112)"]),
       pine: nats(["rgb(18,62,48)", "rgb(28,98,68)", "rgb(54,138,90)"]),
-      stone: nats(["rgb(86,78,72)", "rgb(128,118,106)", "rgb(170,160,146)", "rgb(214,206,194)"]),
+      blossom: nats(["rgb(150,58,104)", "rgb(212,96,152)", "rgb(244,150,192)", "rgb(255,212,232)"]),
+      gold: nats(["rgb(150,104,20)", "rgb(212,160,30)", "rgb(246,206,64)", "rgb(255,236,150)"]),
+      // rocks and mountains come in four stones: grey, sandstone, slate and rust
+      stones: [
+        ["rgb(86,78,72)", "rgb(128,118,106)", "rgb(170,160,146)", "rgb(214,206,194)"],
+        ["rgb(122,90,58)", "rgb(176,136,90)", "rgb(214,178,128)", "rgb(240,218,178)"],
+        ["rgb(58,70,98)", "rgb(90,106,140)", "rgb(132,150,184)", "rgb(186,200,226)"],
+        ["rgb(112,60,46)", "rgb(164,92,64)", "rgb(204,132,96)", "rgb(234,184,152)"],
+      ].map(nats),
       snow: "rgb(244,248,252)",
       water: nats(["rgb(24,84,142)", "rgb(48,138,204)", "rgb(146,212,246)"]),
       // the ground under each area of the map, and what grows on it
-      soil: { grass: "rgb(74,124,52)", forest: "rgb(34,94,52)", meadow: "rgb(140,170,62)", rocky: "rgb(150,112,74)" },
+      soil: { grass: "rgb(84,140,56)", forest: "rgb(30,104,58)", meadow: "rgb(150,184,60)", rocky: "rgb(160,116,72)" },
       petals: ["rgb(240,96,150)", "rgb(250,250,250)", "rgb(176,128,246)", "rgb(230,90,220)"],
       fruit: ["rgb(220,52,48)", "rgb(250,170,50)"],
       // story points by size: blue, green, gold
       gems: nats(["rgb(64,168,255)", "rgb(70,214,110)", "rgb(255,196,48)"]),
     };
     const pop = c => isDark ? c : mix(c, dark, 0.12);
+    P.stone = P.stones[0];
     P.bug = {
       swarm: pop("rgb(232,70,70)"), race: pop("rgb(255,128,40)"), flaky: pop("rgb(246,196,40)"), loop: pop("rgb(56,182,255)"),
       conflict: pop("rgb(178,98,250)"), nullptr: pop("rgb(150,164,184)"), heisen: pop("rgb(112,120,255)"), leak: pop("rgb(44,206,196)"),
@@ -354,7 +363,7 @@
   // ---------- the map
   const TREE_X = 1.0, TREE_UP = 2.0;
   function treeShape(c, s, v) {
-    const L = v > 0.86 ? P.autumn : P.leaf;
+    const L = v > 0.84 ? P.autumn : v > 0.7 ? P.blossom : v > 0.6 ? P.gold : P.leaf;
     c.fillStyle = P.shadow; c.beginPath(); c.ellipse(s * 0.18, s * 0.05, s * 0.8, s * 0.3, 0, 0, 7); c.fill();
     const tg = c.createLinearGradient(-s * 0.12, 0, s * 0.12, 0); tg.addColorStop(0, mix(P.brown, P.light, 0.15)); tg.addColorStop(1, mix(P.brown, P.dark, 0.35));
     c.fillStyle = tg; c.beginPath(); c.moveTo(-s * 0.13, 0); c.lineTo(-s * 0.08, -s * 0.7); c.lineTo(s * 0.08, -s * 0.7); c.lineTo(s * 0.13, 0); c.quadraticCurveTo(0, s * 0.06, -s * 0.13, 0); c.fill();
@@ -364,7 +373,7 @@
     c.fillStyle = L[1]; for (const [x, y, r] of blobs) { c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); }
     c.fillStyle = L[2]; for (const [x, y, r] of blobs) { c.beginPath(); c.arc(x - r * 0.18, y - r * 0.2, r * 0.68, 0, 7); c.fill(); }
     c.fillStyle = L[3]; for (const [x, y, r] of blobs.slice(0, 3)) { c.beginPath(); c.arc(x - r * 0.32, y - r * 0.38, r * 0.25, 0, 7); c.fill(); }
-    if (v > 0.6 && v <= 0.86) { c.fillStyle = P.bad; for (let i = 0; i < 4; i++) { const [x, y, r] = blobs[i]; c.beginPath(); c.arc(x + r * 0.3, y + r * 0.2, s * 0.045, 0, 7); c.fill(); } }
+    if (v > 0.4 && v <= 0.6) { c.fillStyle = v > 0.5 ? P.fruit[1] : P.fruit[0]; for (let i = 0; i < 4; i++) { const [x, y, r] = blobs[i]; c.beginPath(); c.arc(x + r * 0.3, y + r * 0.2, s * 0.045, 0, 7); c.fill(); } }
   }
   function pineShape(c, s, v) {
     c.fillStyle = P.shadow; c.beginPath(); c.ellipse(s * 0.2, s * 0.05, s * 0.65, s * 0.24, 0, 0, 7); c.fill();
@@ -378,25 +387,27 @@
     }
   }
   function rockShape(c, s, v) {
+    const ST = P.stones[Math.floor(v * 4) % 4];
     const R = rnd(Math.floor(v * 1000) + 3), pts = [];
     for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2, d = s * (0.8 + R() * 0.3); pts.push([Math.cos(a) * d, -s * 0.35 + Math.sin(a) * d * 0.72]); }
     c.fillStyle = P.shadow; c.beginPath(); c.ellipse(s * 0.15, s * 0.1, s * 1.05, s * 0.38, 0, 0, 7); c.fill();
-    const g = c.createLinearGradient(-s, -s, s, s * 0.4); g.addColorStop(0, P.stone[2]); g.addColorStop(0.55, P.stone[1]); g.addColorStop(1, P.stone[0]);
+    const g = c.createLinearGradient(-s, -s, s, s * 0.4); g.addColorStop(0, ST[2]); g.addColorStop(0.55, ST[1]); g.addColorStop(1, ST[0]);
     c.fillStyle = g; c.beginPath(); pts.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.closePath(); c.fill();
-    c.strokeStyle = P.stone[0]; c.lineWidth = Math.max(1, s * 0.07); c.lineJoin = "round"; c.stroke();
-    c.fillStyle = alpha(P.stone[3], 0.55); c.beginPath(); c.moveTo(pts[4][0] * 0.7, pts[4][1] * 0.7 - s * 0.1); c.lineTo(pts[5][0] * 0.8, pts[5][1] * 0.85); c.lineTo(pts[6][0] * 0.6, pts[6][1] * 0.7); c.lineTo(0, -s * 0.35); c.fill();
-    c.strokeStyle = alpha(P.stone[0], 0.8); c.lineWidth = Math.max(0.8, s * 0.05); c.beginPath(); c.moveTo(s * 0.1, -s * 0.5); c.lineTo(s * 0.25, -s * 0.25); c.lineTo(s * 0.15, -s * 0.05); c.stroke();
+    c.strokeStyle = ST[0]; c.lineWidth = Math.max(1, s * 0.07); c.lineJoin = "round"; c.stroke();
+    c.fillStyle = alpha(ST[3], 0.55); c.beginPath(); c.moveTo(pts[4][0] * 0.7, pts[4][1] * 0.7 - s * 0.1); c.lineTo(pts[5][0] * 0.8, pts[5][1] * 0.85); c.lineTo(pts[6][0] * 0.6, pts[6][1] * 0.7); c.lineTo(0, -s * 0.35); c.fill();
+    c.strokeStyle = alpha(ST[0], 0.8); c.lineWidth = Math.max(0.8, s * 0.05); c.beginPath(); c.moveTo(s * 0.1, -s * 0.5); c.lineTo(s * 0.25, -s * 0.25); c.lineTo(s * 0.15, -s * 0.05); c.stroke();
   }
   function mountainShape(c, s, v) {
+    const ST = P.stones[Math.floor(v * 4) % 4];
     c.fillStyle = P.shadow; c.beginPath(); c.ellipse(s * 0.12, s * 0.15, s * 1.15, s * 0.42, 0, 0, 7); c.fill();
     const R = rnd(Math.floor(v * 1000) + 11), mid = (R() - 0.5) * 0.3;
     const peaks = [[-0.55 + R() * 0.1, -0.75 - R() * 0.2], [mid, -1.25 - R() * 0.25], [0.5 + R() * 0.1, -0.85 - R() * 0.2]].map(([x, y]) => [x * s, y * s]);
     const outline = [[-s * 1.08, s * 0.1], [-s * 0.82, -s * 0.35], peaks[0], [-s * 0.25, -s * 0.6], peaks[1], [s * 0.28, -s * 0.66], peaks[2], [s * 0.85, -s * 0.32], [s * 1.08, s * 0.1]];
     const path = () => { c.beginPath(); outline.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.quadraticCurveTo(0, s * 0.42, -s * 1.08, s * 0.1); c.closePath(); };
-    const g = c.createLinearGradient(-s, -s, s, s * 0.3); g.addColorStop(0, P.stone[2]); g.addColorStop(0.5, P.stone[1]); g.addColorStop(1, P.stone[0]);
+    const g = c.createLinearGradient(-s, -s, s, s * 0.3); g.addColorStop(0, ST[2]); g.addColorStop(0.5, ST[1]); g.addColorStop(1, ST[0]);
     c.fillStyle = g; path(); c.fill();
     c.save(); path(); c.clip();
-    c.fillStyle = alpha(P.stone[0], 0.75);
+    c.fillStyle = alpha(ST[0], 0.75);
     for (const [px, py] of peaks) { c.beginPath(); c.moveTo(px, py); c.lineTo(px + s * 0.55, s * 0.4); c.lineTo(px + s * 0.05, s * 0.4); c.closePath(); c.fill(); }
     c.fillStyle = P.snow;
     for (const [px, py] of peaks) {
@@ -405,8 +416,8 @@
     }
     c.fillStyle = alpha(P.leaf[1], isDark ? 0.35 : 0.22); c.beginPath(); c.ellipse(0, s * 0.34, s * 1.15, s * 0.24, 0, 0, 7); c.fill();
     c.restore();
-    c.strokeStyle = P.stone[0]; c.lineWidth = Math.max(1.2, s * 0.025); c.lineJoin = "round"; path(); c.stroke();
-    for (let i = 0; i < 4; i++) { const x = (R() - 0.5) * s * 1.6, r = s * (0.05 + R() * 0.05); c.fillStyle = P.stone[1]; c.beginPath(); c.ellipse(x, s * 0.2 + R() * s * 0.1, r * 1.3, r, 0, 0, 7); c.fill(); }
+    c.strokeStyle = ST[0]; c.lineWidth = Math.max(1.2, s * 0.025); c.lineJoin = "round"; path(); c.stroke();
+    for (let i = 0; i < 4; i++) { const x = (R() - 0.5) * s * 1.6, r = s * (0.05 + R() * 0.05); c.fillStyle = ST[1]; c.beginPath(); c.ellipse(x, s * 0.2 + R() * s * 0.1, r * 1.3, r, 0, 0, 7); c.fill(); }
   }
   function bushShape(c, s, v) {
     const R = rnd(Math.floor(v * 1000) + 5), L = P.leaf;
@@ -476,11 +487,11 @@
   let pattern = null;
   function ground(c, w, x0, y0, x1, y1) {
     const CH = 512;
-    c.fillStyle = mix(P.page, P.soil.grass, isDark ? 0.16 : 0.2); c.fillRect(x0, y0, x1 - x0, y1 - y0);
+    c.fillStyle = mix(isDark ? P.dark : P.light, P.soil.grass, isDark ? 0.34 : 0.42); c.fillRect(x0, y0, x1 - x0, y1 - y0);
     if (!reduce && w) {
       for (let cx = Math.floor(x0 / CH) - 1; cx <= Math.floor(x1 / CH) + 1; cx++) for (let cy = Math.floor(y0 / CH) - 1; cy <= Math.floor(y1 / CH) + 1; cy++) {
         const kind = w.biome(cx * CH + 1, cy * CH + 1), R = rnd((cx * 73856093) ^ (cy * 19349663)), x = (cx + 0.3 + R() * 0.4) * CH, y = (cy + 0.3 + R() * 0.4) * CH;
-        glow(c, x, y, CH * 0.9, P.soil[kind] || P.soil.grass, isDark ? 0.2 : 0.3);
+        glow(c, x, y, CH * 0.9, P.soil[kind] || P.soil.grass, isDark ? 0.36 : 0.42);
       }
     }
     if (!pattern) {
@@ -490,6 +501,7 @@
       g.strokeStyle = alpha(P.leaf[2], isDark ? 0.3 : 0.35); g.lineWidth = 1.2; g.lineCap = "round"; g.beginPath();
       for (let i = 0; i < 26; i++) { const x = R() * S, y = R() * S; g.moveTo(x, y); g.lineTo(x - 2, y - 5); g.moveTo(x + 2, y); g.lineTo(x + 3, y - 6); }
       g.stroke();
+      for (let i = 0; i < 9; i++) { g.fillStyle = alpha(P.petals[i % P.petals.length], isDark ? 0.55 : 0.7); g.beginPath(); g.arc(R() * S, R() * S, 1.3 + R() * 0.8, 0, 7); g.fill(); }
       for (let i = 0; i < 10; i++) { g.fillStyle = alpha(P.stone[isDark ? 1 : 2], isDark ? 0.3 : 0.35); g.beginPath(); g.ellipse(R() * S, R() * S, 2 + R() * 2, 1.5 + R() * 1.2, R() * 3, 0, 7); g.fill(); }
       pattern = c.createPattern(cv, "repeat");
     }
