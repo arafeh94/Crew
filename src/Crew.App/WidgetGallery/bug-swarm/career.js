@@ -75,13 +75,14 @@
    * tier: its priority, c: your career (for Bonus).
    */
   function earn(sum, me, tier, c) {
-    const P = D.PRIORITIES[whole(tier, TOP)], bonus = 1 + ((c && c.upgrades.greed) || 0) * D.UPGRADES.greed.per;
+    const P = D.PRIORITIES[whole(tier, TOP)], up = id => ((c && c.upgrades[id]) || 0) * D.UPGRADES[id].per;
+    const bonus = (1 + up("greed")) * (1 + up("crunch"));
     const done = me && me.quests ? me.quests.filter(e => e.state === 1).length : 0;
     const parts = [
       ["Story points", Math.round(((me && me.points) || 0) * 0.12)],
       ["Time held", Math.round((sum.time || 0) / 60 * 8)],
       ["Epics beaten", (sum.bosses || 0) * 40],
-      ["Quests", done * 25],
+      ["Quests", done * (25 + up("quester"))],
       ["Release shipped", sum.won ? 120 : 0],
     ].filter(([, n]) => n > 0);
     const base = parts.reduce((t, [, n]) => t + n, 0), total = Math.round(base * (1 + P.credits) * bonus);

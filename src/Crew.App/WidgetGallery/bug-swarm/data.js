@@ -168,28 +168,50 @@
   /**
    * Upgrades bought between runs with credits (career.js), kept for good. ranks: how many times; cost: the first
    * rank, each next one costs that much more (100, 200, 300...); per: what a rank adds; needs: the priority you must
-   * have unlocked first (0: from the start); icon: the power-up icon it borrows (art.js).
+   * have unlocked first (0: from the start); icon: its icon (art.js); group: its section in the shop, in this order.
    */
   const UPGRADES = {
-    health: { name: "Health", note: "10 more health a rank.", ranks: 5, cost: 120, per: 10, icon: "owners" },
-    power: { name: "Power", note: "Tools hit 5% harder a rank.", ranks: 5, cost: 160, per: 0.05, icon: "coverage" },
-    haste: { name: "Speed", note: "Move 3% faster a rank.", ranks: 3, cost: 140, per: 0.03, icon: "desk" },
-    focus: { name: "Focus", note: "Tools fire 3% faster a rank.", ranks: 3, cost: 180, per: 0.03, icon: "coffee" },
-    reach: { name: "Magnet", note: "Pull story points from 15% further a rank.", ranks: 3, cost: 100, per: 0.15, icon: "sync" },
-    growth: { name: "Growth", note: "5% more from every story point a rank.", ranks: 5, cost: 150, per: 0.05, icon: "growth" },
-    armor: { name: "Armor", note: "Take 4% less damage a rank.", ranks: 3, cost: 200, per: 0.04, icon: "balancer" },
-    greed: { name: "Bonus", note: "10% more credits a rank.", ranks: 3, cost: 220, per: 0.1, icon: "coin" },
-    reroll: { name: "Reroll", note: "Swap a level-up's cards for new ones: once a run a rank.", ranks: 3, cost: 300, per: 1, needs: 1, icon: "retry" },
-    rollback: { name: "Rollback", note: "Once a run, when you go down, get straight back up at half health.", ranks: 1, cost: 900, per: 1, needs: 2, icon: "heal" },
-    fourth: { name: "Fourth card", note: "Level-ups offer four cards (a Tech lead already gets four).", ranks: 1, cost: 1500, per: 1, needs: 3, icon: "cards" },
+    // attack
+    power: { group: "Attack", name: "Power", note: "Tools hit 5% harder a rank.", ranks: 5, cost: 160, per: 0.05, icon: "coverage" },
+    focus: { group: "Attack", name: "Focus", note: "Tools fire 3% faster a rank.", ranks: 3, cost: 180, per: 0.03, icon: "coffee" },
+    crit: { group: "Attack", name: "Precision", note: "3% chance a rank that a hit is critical: half again as hard.", ranks: 5, cost: 200, per: 0.03, icon: "crit" },
+    brutal: { group: "Attack", name: "Brutality", note: "Critical hits 15% harder a rank.", ranks: 3, cost: 260, per: 0.15, needs: 1, icon: "brutal" },
+    execute: { group: "Attack", name: "Finisher", note: "10% more damage a rank to bugs under 30% health.", ranks: 5, cost: 180, per: 0.1, icon: "execute" },
+    apex: { group: "Attack", name: "Giant slayer", note: "6% more damage a rank to tasks and epics.", ranks: 5, cost: 220, per: 0.06, icon: "apex" },
+    scope: { group: "Attack", name: "Scope", note: "Areas, rings and auras 4% bigger a rank.", ranks: 5, cost: 160, per: 0.04, icon: "scope" },
+    knock: { group: "Attack", name: "Knockback", note: "Your hits push small bugs back 5 further a rank.", ranks: 3, cost: 150, per: 5, icon: "knock" },
+    affliction: { group: "Attack", name: "Affliction", note: "Slows and stuns last 15% longer a rank.", ranks: 3, cost: 200, per: 0.15, icon: "affliction" },
+    pierce: { group: "Attack", name: "Pierce", note: "Linter darts go through one more bug; rubber ducks bounce once more.", ranks: 1, cost: 1200, per: 1, needs: 1, icon: "pierce" },
+    ricochet: { group: "Attack", name: "Ricochet", note: "10% chance a rank that a spent dart jumps on to the nearest bug.", ranks: 3, cost: 320, per: 0.1, needs: 1, icon: "ricochet" },
+    // defence
+    health: { group: "Defence", name: "Health", note: "10 more health a rank.", ranks: 5, cost: 120, per: 10, icon: "owners" },
+    armor: { group: "Defence", name: "Armor", note: "Take 4% less damage a rank.", ranks: 3, cost: 200, per: 0.04, icon: "balancer" },
+    recovery: { group: "Defence", name: "Recovery", note: "Heal 0.3 health a second a rank.", ranks: 5, cost: 150, per: 0.3, icon: "health" },
+    vitalize: { group: "Defence", name: "Second wind", note: "Heal 3 health a rank at every level-up.", ranks: 5, cost: 140, per: 3, icon: "heal" },
+    barrier: { group: "Defence", name: "Barrier", note: "A shield takes the first 10 damage a rank; it comes back after 8 seconds unhurt.", ranks: 3, cost: 350, per: 10, icon: "barrier" },
+    evasion: { group: "Defence", name: "Evasion", note: "3% chance a rank to dodge a shot a bug fires at you.", ranks: 5, cost: 180, per: 0.03, icon: "evasion" },
+    thorns: { group: "Defence", name: "Thorns", note: "Bugs touching you take 15 damage a second a rank.", ranks: 5, cost: 180, per: 15, icon: "thorns" },
+    rollback: { group: "Defence", name: "Rollback", note: "Once a run, when you go down, get straight back up at half health.", ranks: 1, cost: 900, per: 1, needs: 2, icon: "retry" },
+    mercy: { group: "Defence", name: "Panic button", note: "Once a run a rank, dropping under 20% health pushes the bugs back and keeps you safe for 2 seconds.", ranks: 3, cost: 500, per: 1, needs: 1, icon: "mercy" },
+    // movement and pickups
+    haste: { group: "Movement and pickups", name: "Speed", note: "Move 3% faster a rank.", ranks: 3, cost: 140, per: 0.03, icon: "desk" },
+    impulse: { group: "Movement and pickups", name: "Momentum", note: "Each story point you pick up: 2% faster a rank for 3 seconds.", ranks: 5, cost: 150, per: 0.02, icon: "impulse" },
+    reach: { group: "Movement and pickups", name: "Magnet", note: "Pull story points from 15% further a rank.", ranks: 3, cost: 100, per: 0.15, icon: "sync" },
+    forage: { group: "Movement and pickups", name: "Forage", note: "Pickups turn up 15% more often a rank.", ranks: 3, cost: 200, per: 0.15, icon: "pizza" },
+    spoils: { group: "Movement and pickups", name: "Spoils", note: "Tasks and epics drop 20% more story points a rank.", ranks: 5, cost: 220, per: 0.2, icon: "spoils" },
+    jackpot: { group: "Movement and pickups", name: "Jackpot", note: "5% chance a rank that a merged PR gives two upgrades.", ranks: 5, cost: 300, per: 0.05, needs: 1, icon: "jackpot" },
+    // level-ups
+    growth: { group: "Level-ups", name: "Growth", note: "5% more from every story point a rank.", ranks: 5, cost: 150, per: 0.05, icon: "growth" },
+    headstart: { group: "Level-ups", name: "Head start", note: "Start each run a level higher a rank, with its card to pick.", ranks: 3, cost: 600, per: 1, needs: 2, icon: "headstart" },
+    toolbox: { group: "Level-ups", name: "Toolbox", note: "Start each run with a second tool, picked at random.", ranks: 1, cost: 1000, per: 1, needs: 2, icon: "toolbox" },
+    reroll: { group: "Level-ups", name: "Reroll", note: "Swap a level-up's cards for new ones: once a run a rank.", ranks: 3, cost: 300, per: 1, needs: 1, icon: "retry" },
+    fourth: { group: "Level-ups", name: "Fourth card", note: "Level-ups offer four cards (a Tech lead already gets four).", ranks: 1, cost: 1500, per: 1, needs: 3, icon: "cards" },
+    allround: { group: "Level-ups", name: "All-rounder", note: "3% more health, speed, damage and story points a rank.", ranks: 5, cost: 500, per: 0.03, needs: 3, icon: "allround" },
+    // the career
+    greed: { group: "Career", name: "Bonus", note: "10% more credits a rank.", ranks: 3, cost: 220, per: 0.1, icon: "coin" },
+    quester: { group: "Career", name: "Overachiever", note: "Each finished quest pays 15 more credits a rank.", ranks: 3, cost: 150, per: 15, icon: "quester" },
+    crunch: { group: "Career", name: "Crunch", note: "8% more story points and credits a rank, but take 5% more damage.", ranks: 3, cost: 400, per: 0.08, needs: 2, icon: "crunch" },
   };
-
-  /**
-   * Priority: how hard a run is, named after Jira's. Low is the game as it was; each one up makes bugs tougher (hp),
-   * harder-hitting (dmg), faster and more of them (spawn), and pays more score and credits. From High a run gives one
-   * more quest; at Blocker mini-bosses come more often. You unlock the next by shipping a release of 10 minutes or
-   * more (or holding 20 minutes in an unlimited run) at the one before.
-   */
   const PRIORITIES = [
     { name: "Low", hp: 0, dmg: 0, speed: 0, spawn: 0, score: 0, credits: 0 },
     { name: "Medium", hp: 0.3, dmg: 0.2, speed: 0.04, spawn: 0.15, score: 0.25, credits: 0.35 },

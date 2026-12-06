@@ -18,6 +18,9 @@
   // an epic every 10 minutes, a sprint review every 9 after the first
   // pickups: one every PICKUP_EVERY..+PICKUP_SPREAD seconds, at most MAX_PICKUPS lying about, each gone after PICKUP_LIFE
   const PICKUP_EVERY = 24, PICKUP_SPREAD = 14, PICKUP_LIFE = 45, MAX_PICKUPS = 4, PICKUP_REACH = 30, HOTFIX_RANGE = 760, FREEZE = 4;
+  // lasting upgrades: a critical hit's damage, the barrier's wait, Panic button (under this share of health: safe
+  // this long, bugs this close pushed this far), Thorns' beat, Momentum's length, Finisher's line
+  const CRIT = 1.5, BARRIER_WAIT = 8, MERCY_AT = 0.2, MERCY_SAFE = 2, MERCY_RANGE = 170, MERCY_PUSH = 130, THORNS_TICK = 0.5, RUSH = 3, LOW = 0.3;
   const ENDLESS_RAMP = 1200, ENDLESS_TOP = 3, ENDLESS_BOSS = 600, ENDLESS_WAVE = 540;
   // Without Jira (or no open epics/tasks), the bosses still come, with made-up names and no key.
   const FALLBACK = { epics: [{ key: "", summary: "Legacy monolith" }, { key: "", summary: "Big rewrite" }], tasks: [{ key: "", summary: "Prod incident" }], bugs: [] };
@@ -69,8 +72,15 @@
         weapons: { [c.start]: 1 }, passives: {}, evolved: {}, timers: {}, kills: 0, damage: 0, points: 0, meta: metaOf(p.meta),
         unlocked: { deploy: s.unlocked.deploy || !!(p.unlocked && p.unlocked.deploy), pager: !!(p.unlocked && p.unlocked.pager) },
       };
+      const m = player.meta;
+      if (m.toolbox) {
+        const tools = Object.keys(D.WEAPONS).filter(id => id !== c.start && (!D.WEAPONS[id].unlock || player.unlocked[id]));
+        if (tools.length) player.weapons[tools[Math.floor(rand(s) * tools.length)]] = 1;
+      }
+      if (m.headstart) { player.level += m.headstart; player.pending += m.headstart; }
       player.hp = player.maxHp = stats(player).maxHp;
-      player.rerolls = player.meta.reroll || 0; player.lives = player.meta.rollback || 0;
+      player.rerolls = m.reroll || 0; player.lives = m.rollback || 0; player.mercy = m.mercy || 0;
+      player.shieldMax = player.shield = (m.barrier || 0) * D.UPGRADES.barrier.per;
       s.players.push(player);
     });
     s.world = W.make(s.seed);
@@ -91,19 +101,23 @@
     return out;
   }
 
+  /** What player p's lasting upgrade id adds: its ranks × its per (0 without it). */
+  const meta = (p, id) => ((p && p.meta && p.meta[id]) || 0) * D.UPGRADES[id].per;
+
   /** A player's stats with their upgrades: this run's perks, and what they bought between runs. */
   function stats(p) {
-    const c = D.CHARACTERS[p.character], lv = id => p.passives[id] || 0, m = id => ((p.meta && p.meta[id]) || 0) * D.UPGRADES[id].per;
+    const c = D.CHARACTERS[p.character], lv = id => p.passives[id] || 0, m = id => meta(p, id), all = 1 + m("allround");
     return {
-      speed: BASE_SPEED * c.speed * (1 + lv("desk") * D.PASSIVES.desk.per) * (1 + m("haste")),
+      speed: BASE_SPEED * c.speed * (1 + lv("desk") * D.PASSIVES.desk.per) * (1 + m("haste")) * all,
       magnet: BASE_MAGNET * c.magnet * (1 + lv("docs") * D.PASSIVES.docs.per) * (1 + m("reach")),
-      xp: (1 + lv("docs") * 0.05) * (1 + m("growth")),
+      xp: (1 + lv("docs") * 0.05) * (1 + m("growth")) * all * (1 + m("crunch")),
       cooldown: Math.max(0.4, (1 + lv("coffee") * D.PASSIVES.coffee.per) * (1 - m("focus"))),
-      area: 1 + lv("monitor") * D.PASSIVES.monitor.per,
-      maxHp: c.hp + lv("owners") * D.PASSIVES.owners.per + m("health"),
-      might: (1 + lv("coverage") * D.PASSIVES.coverage.per) * (1 + m("power")),
-      regen: lv("health") * D.PASSIVES.health.per,
-      guard: Math.max(0.4, (1 + lv("balancer") * D.PASSIVES.balancer.per) * (1 - m("armor"))),
+      area: (1 + lv("monitor") * D.PASSIVES.monitor.per) * (1 + m("scope")),
+      maxHp: (c.hp + lv("owners") * D.PASSIVES.owners.per + m("health")) * all,
+      might: (1 + lv("coverage") * D.PASSIVES.coverage.per) * (1 + m("power")) * all,
+      regen: lv("health") * D.PASSIVES.health.per + m("recovery"),
+      guard: Math.max(0.4, (1 + lv("balancer") * D.PASSIVES.balancer.per) * (1 - m("armor"))) * (1 + (p.meta && p.meta.crunch || 0) * 0.05),
+      crit: m("crit"), critDmg: CRIT + m("brutal"),
     };
   }
 
@@ -117,6 +131,8 @@
     if (out.tick) out.tick *= st.cooldown;
     if (out.radius) out.radius *= st.area;
     if (out.size) out.size *= st.area;
+    if (p && p.meta && p.meta.pierce) { if (out.pierce) out.pierce += p.meta.pierce; if (out.bounces) out.bounces += p.meta.pierce; }
+    if (out.stun) out.stun *= 1 + meta(p, "affliction");
     const ev = p ? p.evolved : {};
     if (id === "linter" && ev.analysis) { out.pierce = 99; out.count *= 2; }
     if (id === "tests" && ev.pipeline) { out.count *= 2; out.spin *= 1.5; }
@@ -349,8 +365,8 @@
         if (!p.alive || (p.x - f.x) ** 2 + (p.y - f.y) ** 2 > (f.r + PLAYER_R) ** 2) continue;
         f.life = 0;
         if (s.t - (p.shotAt || -9) < 0.3) break; // one shot at a time: a ring doesn't land all at once
-        p.hp -= f.dmg * stats(p).guard; p.hurtAt = p.shotAt = s.t;
-        if (p.hp <= 0) down(s, p);
+        p.shotAt = s.t;
+        damage(s, p, f.dmg, true);
         break;
       }
     }
@@ -359,13 +375,23 @@
 
   function hurt(s, b, dmg, owner) {
     if (b.dead || b.blink) return false;
-    const k = D.BUGS[b.kind];
+    const k = D.BUGS[b.kind], p = s.players.find(x => x.id === owner);
+    let crit = false;
+    if (p && p.meta) {
+      if (k.big) dmg *= 1 + meta(p, "apex");
+      if (b.hp < b.maxHp * LOW) dmg *= 1 + meta(p, "execute");
+      const st = p.meta.crit ? stats(p) : null;
+      if (st && rand(s) < st.crit) { dmg *= st.critDmg; crit = true; }
+    }
     if (k.armor) dmg = Math.max(1, dmg - k.armor);
     b.hp -= dmg;
     b.hitAt = s.t;
-    const p = s.players.find(x => x.id === owner);
     if (p) p.damage += dmg;
-    s.events.push({ k: "hit", x: b.x, y: b.y, n: Math.round(dmg) });
+    s.events.push(crit ? { k: "hit", x: b.x, y: b.y, n: Math.round(dmg), c: 1 } : { k: "hit", x: b.x, y: b.y, n: Math.round(dmg) });
+    if (b.hp > 0 && p && p.meta && p.meta.knock && !k.big && !k.armor) {
+      const d = Math.sqrt(dist2(b, p)) || 1, push = meta(p, "knock");
+      b.x += (b.x - p.x) / d * push; b.y += (b.y - p.y) / d * push;
+    }
     if (b.hp <= 0) kill(s, b, p);
     else if (k.teleport && s.t - b.tpAt > 1.5) {
       // a Heisenbug isn't where you looked
@@ -388,6 +414,7 @@
     if (k.split) for (let i = 0; i < 2; i++) spawn(s, "shard", { x: b.x + (i ? 8 : -8), y: b.y + (i ? -6 : 6) });
     if (b.kind === "miniboss") { s.minibossKills++; drop(s, b.x, b.y, 0, true); if (rand(s) < 0.5) placePickup(s, b.x + 26, b.y); }
     else drop(s, b.x, b.y, k.xp, false);
+    if (k.big && meta(p, "spoils")) drop(s, b.x - 14, b.y + 10, Math.round(k.xp * meta(p, "spoils")), false);
     if (b.kind === "boss") {
       s.bossKills++;
       if (b.final) { s.over = true; s.won = true; s.events.push({ k: "over", won: true }); }
@@ -419,8 +446,8 @@
   /** Now and then a pickup turns up a short walk from someone. */
   function spawnPickups(s) {
     if (s.t < s.nextPickup) return;
-    s.nextPickup = s.t + PICKUP_EVERY + rand(s) * PICKUP_SPREAD;
     const alive = s.players.filter(p => p.alive);
+    s.nextPickup = s.t + (PICKUP_EVERY + rand(s) * PICKUP_SPREAD) / (1 + Math.max(0, ...alive.map(p => meta(p, "forage"))));
     if (!alive.length || s.gems.filter(g => g.item).length >= MAX_PICKUPS) return;
     const p = pickOf(s, alive), a = rand(s) * Math.PI * 2, d = 240 + rand(s) * 200;
     placePickup(s, p.x + Math.cos(a) * d, p.y + Math.sin(a) * d);
@@ -449,7 +476,7 @@
         p.timers[id] = (p.timers[id] || 0) - DT;
         if (p.timers[id] > 0) continue;
         p.timers[id] = st.tick;
-        near(s, p.x, p.y, st.radius, b => { if (hurt(s, b, st.dmg, p.id) && st.slow) b.slow = 0.6; });
+        near(s, p.x, p.y, st.radius, b => { if (hurt(s, b, st.dmg, p.id) && st.slow) b.slow = 0.6 * (1 + meta(p, "affliction")); });
         continue;
       }
       p.timers[id] = (p.timers[id] || 0) - DT;
@@ -594,7 +621,12 @@
           if (sh.bounces-- <= 0) { sh.life = 0; return; }
           const next = nearestBug(s, sh.x, sh.y, 240, sh.hits);
           if (next) { const a = Math.atan2(next.y - sh.y, next.x - sh.x), v = Math.hypot(sh.vx, sh.vy); sh.vx = Math.cos(a) * v; sh.vy = Math.sin(a) * v; sh.life = Math.max(sh.life, 0.8); }
-        } else if (--sh.pierce <= 0) sh.life = 0;
+        } else if (--sh.pierce <= 0) {
+          // Ricochet: now and then a spent dart jumps on to the nearest bug
+          const owner = sh.kind === "linter" && s.players.find(p => p.id === sh.owner), next = owner && owner.meta.ricochet && rand(s) < meta(owner, "ricochet") && nearestBug(s, sh.x, sh.y, 220, sh.hits);
+          if (next) { const a = Math.atan2(next.y - sh.y, next.x - sh.x), v = Math.hypot(sh.vx, sh.vy); sh.vx = Math.cos(a) * v; sh.vy = Math.sin(a) * v; sh.pierce = 1; sh.life = Math.max(sh.life, 0.6); }
+          else sh.life = 0;
+        }
       });
     }
     s.shots = s.shots.filter(sh => sh.life > 0);
@@ -608,10 +640,12 @@
       p.maxHp = st.maxHp;
       if (!p.alive) continue;
       if (st.regen > 0 && p.hp < p.maxHp) p.hp = Math.min(p.maxHp, p.hp + st.regen * DT);
+      if (p.shieldMax && p.shield < p.shieldMax && s.t - p.hurtAt >= BARRIER_WAIT) p.shield = p.shieldMax;
       const len = Math.hypot(p.dx, p.dy);
       if (len > 0) {
-        p.x += p.dx / len * st.speed * DT;
-        p.y += p.dy / len * st.speed * DT;
+        const speed = st.speed * (p.rushUntil > s.t ? 1 + meta(p, "impulse") : 1);
+        p.x += p.dx / len * speed * DT;
+        p.y += p.dy / len * speed * DT;
         if (Math.abs(p.dx) > 0.01) p.face = Math.sign(p.dx);
         s.world.push(p, PLAYER_R);
       }
@@ -629,15 +663,42 @@
     s.events.push({ k: "down", id: p.id });
   }
 
+  /**
+   * Player p takes dmg (before armor). shot: a bug's shot, which Evasion can dodge. The barrier takes it first; Panic
+   * button fires when health drops under MERCY_AT.
+   */
+  function damage(s, p, dmg, shot) {
+    if (!p.alive || s.t < (p.safeUntil || -1)) return;
+    if (shot && p.meta.evasion && rand(s) < meta(p, "evasion")) { s.events.push({ k: "dodge", id: p.id }); return; }
+    dmg *= stats(p).guard;
+    p.hurtAt = s.t;
+    if (p.shield > 0) { const took = Math.min(p.shield, dmg); p.shield -= took; dmg -= took; }
+    if (dmg <= 0) return;
+    p.hp -= dmg;
+    if (p.hp > 0 && p.mercy > 0 && p.hp < p.maxHp * MERCY_AT) {
+      p.mercy--; p.safeUntil = s.t + MERCY_SAFE;
+      near(s, p.x, p.y, MERCY_RANGE, b => {
+        if (D.BUGS[b.kind].big) return;
+        const a = dist2(b, p) > 0.25 ? Math.atan2(b.y - p.y, b.x - p.x) : rand(s) * Math.PI * 2;
+        b.x += Math.cos(a) * MERCY_PUSH; b.y += Math.sin(a) * MERCY_PUSH; b.stun = Math.max(b.stun || 0, 0.5);
+      });
+      s.events.push({ k: "mercy", id: p.id });
+    }
+    if (p.hp <= 0) down(s, p);
+  }
+
   function touchPlayers(s) {
     for (const p of s.players) {
       if (!p.alive || s.t < s.frozenUntil) continue;
       let dmg = 0;
-      near(s, p.x, p.y, TOUCH, b => { if (!b.blink) dmg += b.dmg; });
-      if (dmg <= 0) continue;
-      p.hp -= dmg * DT * stats(p).guard;
-      p.hurtAt = s.t;
-      if (p.hp <= 0) down(s, p);
+      const thorns = meta(p, "thorns"), key = "th" + p.id;
+      near(s, p.x, p.y, TOUCH, b => {
+        if (b.blink) return;
+        dmg += b.dmg;
+        // Thorns: a touching bug gets hurt back, on a beat
+        if (thorns && (b.cd[key] || 0) <= s.t) { b.cd[key] = s.t + THORNS_TICK; hurt(s, b, thorns * THORNS_TICK, p.id); }
+      });
+      if (dmg > 0) damage(s, p, dmg * DT, false);
     }
     // A downed player gets back up after a teammate stands beside them for 3 seconds.
     for (const p of s.players) {
@@ -665,7 +726,7 @@
       const to = g.to && s.players.find(o => o.id === g.to && o.alive);
       if (to) {
         const d = Math.sqrt(dist2(g, to)) || 1;
-        if (d <= PICKUP) { g.taken = true; if (g.chest) { to.pending++; s.events.push({ k: "chest", id: to.id }); } else { to.points += g.xp; gainXp(s, to, g.xp * stats(to).xp); } continue; }
+        if (d <= PICKUP) { g.taken = true; take(s, to, g); continue; }
         const v = Math.min(d, 1100 * DT);
         g.x += (to.x - g.x) / d * v; g.y += (to.y - g.y) / d * v;
         continue;
@@ -680,8 +741,7 @@
       const d = Math.sqrt(bd) || 1;
       if (d <= PICKUP) {
         g.taken = true;
-        if (g.chest) { best.pending++; s.events.push({ k: "chest", id: best.id }); }
-        else { best.points += g.xp; gainXp(s, best, g.xp * stats(best).xp); }
+        take(s, best, g);
         continue;
       }
       const v = Math.min(d, 380 * DT);
@@ -691,12 +751,27 @@
     s.gems = s.gems.filter(g => !g.taken);
   }
 
+  /** Player p picks up story point or merged PR g. */
+  function take(s, p, g) {
+    if (g.chest) {
+      // Jackpot: now and then a merged PR is worth two
+      const two = p.meta.jackpot && rand(s) < meta(p, "jackpot");
+      p.pending += two ? 2 : 1;
+      s.events.push({ k: "chest", id: p.id, level: two ? 2 : 1 });
+      return;
+    }
+    p.points += g.xp;
+    if (p.meta.impulse) p.rushUntil = s.t + RUSH;
+    gainXp(s, p, g.xp * stats(p).xp);
+  }
+
   function gainXp(s, p, xp) {
     p.xp += xp;
     while (p.xp >= xpNeeded(p.level)) {
       p.xp -= xpNeeded(p.level);
       p.level++;
       p.pending++;
+      if (p.meta.vitalize) p.hp = Math.min(stats(p).maxHp, p.hp + meta(p, "vitalize"));
       s.events.push({ k: "level", id: p.id, level: p.level });
     }
   }

@@ -74,6 +74,11 @@
       retry: "rgb(150,226,60)", gc: "rgb(196,170,84)", breakpoint: "rgb(232,44,64)", coverage: "rgb(112,112,246)", health: "rgb(96,226,186)", balancer: "rgb(150,172,196)",
       pizza: "rgb(255,164,52)", sync: "rgb(176,124,255)", hotfix: "rgb(255,86,70)", freeze: "rgb(120,214,255)",
       growth: "rgb(96,214,140)", coin: "rgb(255,196,60)", cards: "rgb(110,160,255)",
+      crit: "rgb(255,92,92)", brutal: "rgb(232,64,96)", execute: "rgb(255,120,80)", apex: "rgb(255,200,70)", scope: "rgb(90,200,255)",
+      knock: "rgb(255,150,60)", affliction: "rgb(170,120,255)", pierce: "rgb(80,220,200)", ricochet: "rgb(120,230,120)",
+      barrier: "rgb(100,180,255)", evasion: "rgb(180,200,255)", thorns: "rgb(120,200,90)", mercy: "rgb(255,80,80)",
+      impulse: "rgb(255,220,80)", spoils: "rgb(100,230,210)", jackpot: "rgb(255,170,60)", headstart: "rgb(120,220,140)",
+      toolbox: "rgb(200,160,110)", allround: "rgb(255,210,90)", quester: "rgb(110,210,255)", crunch: "rgb(255,110,60)",
     };
     P.dev = { frontend: C.accent, backend: C.ok, qa: C.review, devops: C.warn, lead: mix(C.bad, C.review, 0.4) }; // the lead: rose, apart from the frontend's blue
   }
@@ -793,6 +798,108 @@
       for (const [a, f] of [[-0.35, 0.35], [0, 0.6], [0.35, 1]]) {
         c.save(); c.rotate(a); c.fillStyle = alpha(col, f); c.beginPath(); c.roundRect(-3.5, -8, 7, 11, 1.4); c.fill(); c.restore();
       }
+    },
+    crit(c) { // a crosshair
+      c.lineWidth = 2; c.beginPath(); c.arc(0, 0, 6, 0, 7); c.stroke();
+      c.beginPath(); c.moveTo(0, -9); c.lineTo(0, -3.5); c.moveTo(0, 9); c.lineTo(0, 3.5); c.moveTo(-9, 0); c.lineTo(-3.5, 0); c.moveTo(9, 0); c.lineTo(3.5, 0); c.stroke();
+      c.beginPath(); c.arc(0, 0, 1.6, 0, 7); c.fill();
+    },
+    brutal(c) { // a burst
+      c.beginPath();
+      for (let i = 0; i < 16; i++) { const a = i * Math.PI / 8, d = i % 2 ? 3.6 : 8.5; c.lineTo(Math.cos(a) * d, Math.sin(a) * d); }
+      c.closePath(); c.fill();
+    },
+    execute(c, col) { // a nearly empty health bar, struck through
+      c.lineWidth = 1.6; c.beginPath(); c.roundRect(-8.5, -3.5, 17, 7, 2); c.stroke();
+      c.beginPath(); c.roundRect(-7, -2, 4, 4, 1); c.fill();
+      c.lineWidth = 2.2; c.beginPath(); c.moveTo(4, -9); c.lineTo(-1, 9); c.stroke();
+    },
+    apex(c) { // a crown
+      c.beginPath(); c.moveTo(-8, 6); c.lineTo(-8, -4); c.lineTo(-4, 0); c.lineTo(0, -7); c.lineTo(4, 0); c.lineTo(8, -4); c.lineTo(8, 6); c.closePath(); c.fill();
+    },
+    scope(c, col) { // rings going out from a dot
+      c.beginPath(); c.arc(0, 0, 2.2, 0, 7); c.fill();
+      c.lineWidth = 1.8; c.beginPath(); c.arc(0, 0, 5, 0, 7); c.stroke();
+      c.strokeStyle = alpha(col, 0.55); c.beginPath(); c.arc(0, 0, 8.3, 0, 7); c.stroke();
+    },
+    knock(c) { // two chevrons, pushing out
+      c.lineWidth = 2.4;
+      for (const x of [-3.5, 2.5]) { c.beginPath(); c.moveTo(x, -6); c.lineTo(x + 5, 0); c.lineTo(x, 6); c.stroke(); }
+    },
+    affliction(c, col) { // an hourglass
+      c.lineWidth = 1.8; c.beginPath(); c.moveTo(-6, -8); c.lineTo(6, -8); c.moveTo(-6, 8); c.lineTo(6, 8); c.stroke();
+      c.fillStyle = alpha(col, 0.35); c.beginPath(); c.moveTo(-5, -7); c.lineTo(5, -7); c.lineTo(0, 0); c.lineTo(5, 7); c.lineTo(-5, 7); c.lineTo(0, 0); c.closePath(); c.fill(); c.stroke();
+      c.fillStyle = col; c.beginPath(); c.moveTo(-3.5, 7); c.lineTo(3.5, 7); c.lineTo(0, 3); c.closePath(); c.fill();
+    },
+    pierce(c) { // an arrow through a bar
+      c.lineWidth = 2.2; c.beginPath(); c.moveTo(-9, 0); c.lineTo(6, 0); c.stroke();
+      c.beginPath(); c.moveTo(9.5, 0); c.lineTo(4, -4); c.lineTo(4, 4); c.closePath(); c.fill();
+      c.globalAlpha = 0.55; c.beginPath(); c.roundRect(-2, -8, 4, 16, 1.5); c.fill(); c.globalAlpha = 1;
+    },
+    ricochet(c) { // a path bouncing
+      c.lineWidth = 2.2; c.beginPath(); c.moveTo(-9, 6); c.lineTo(-3, -5); c.lineTo(3, 5); c.lineTo(6, -2); c.stroke();
+      c.beginPath(); c.moveTo(8.5, -7); c.lineTo(3.5, -4.5); c.lineTo(8, -0.5); c.closePath(); c.fill();
+    },
+    barrier(c, col) { // a shield
+      c.fillStyle = alpha(col, 0.35); c.lineWidth = 1.8;
+      c.beginPath(); c.moveTo(0, -8.5); c.lineTo(7, -5.5); c.lineTo(6, 2); c.quadraticCurveTo(4, 6.5, 0, 9); c.quadraticCurveTo(-4, 6.5, -6, 2); c.lineTo(-7, -5.5); c.closePath(); c.fill(); c.stroke();
+      c.beginPath(); c.moveTo(0, -5.5); c.lineTo(0, 6); c.stroke();
+    },
+    evasion(c, col) { // a figure dashing, with speed lines
+      c.beginPath(); c.arc(3, -5, 2.6, 0, 7); c.fill();
+      c.lineWidth = 2.4; c.beginPath(); c.moveTo(2, -1.5); c.lineTo(0, 4); c.lineTo(3.5, 8); c.moveTo(0, 4); c.lineTo(-3, 8); c.stroke();
+      c.strokeStyle = alpha(col, 0.55); c.lineWidth = 1.6; c.beginPath(); c.moveTo(-9, -3); c.lineTo(-3.5, -3); c.moveTo(-9, 1); c.lineTo(-4.5, 1); c.stroke();
+    },
+    thorns(c) { // a spiky ring
+      c.lineWidth = 2; c.beginPath(); c.arc(0, 0, 4.5, 0, 7); c.stroke();
+      c.beginPath();
+      for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4, b = a + 0.3, e = a - 0.3; c.moveTo(Math.cos(e) * 4.5, Math.sin(e) * 4.5); c.lineTo(Math.cos(a) * 9, Math.sin(a) * 9); c.lineTo(Math.cos(b) * 4.5, Math.sin(b) * 4.5); }
+      c.fill();
+    },
+    mercy(c, col) { // a big red button
+      c.fillStyle = alpha(col, 0.35); c.beginPath(); c.roundRect(-8.5, 2, 17, 6, 2); c.fill();
+      c.fillStyle = col; c.beginPath(); c.ellipse(0, 1.5, 6.5, 5, 0, Math.PI, 0); c.lineTo(6.5, 3.5); c.lineTo(-6.5, 3.5); c.closePath(); c.fill();
+      c.fillStyle = "rgba(255,255,255,0.5)"; c.beginPath(); c.ellipse(-2.4, -1.4, 2, 1.2, -0.3, 0, 7); c.fill();
+    },
+    impulse(c) { // a lightning bolt with speed lines
+      c.beginPath(); c.moveTo(2, -9); c.lineTo(-4, 1); c.lineTo(0.5, 1); c.lineTo(-2, 9); c.lineTo(5, -2); c.lineTo(0.5, -2); c.closePath(); c.fill();
+      c.lineWidth = 1.6; c.beginPath(); c.moveTo(-9, -4); c.lineTo(-5.5, -4); c.moveTo(-9.5, 3.5); c.lineTo(-6.5, 3.5); c.stroke();
+    },
+    spoils(c, col) { // a pile of gems
+      for (const [x, y, r] of [[-4, 3, 4], [4, 3, 4], [0, -3.5, 4.5]]) {
+        c.beginPath(); c.moveTo(x, y - r); c.lineTo(x + r * 0.8, y); c.lineTo(x, y + r); c.lineTo(x - r * 0.8, y); c.closePath(); c.fill();
+      }
+      c.fillStyle = "rgba(255,255,255,0.45)"; c.beginPath(); c.moveTo(0, -8); c.lineTo(1.8, -3.5); c.lineTo(0, -3.5); c.closePath(); c.fill();
+    },
+    jackpot(c) { // three coins stacked
+      for (const [x, y] of [[-3.5, 4], [3.5, 4], [0, -3]]) { c.beginPath(); c.arc(x, y, 4.2, 0, 7); c.fill(); }
+      c.strokeStyle = alpha(P.dark, 0.35); c.lineWidth = 1;
+      for (const [x, y] of [[-3.5, 4], [3.5, 4], [0, -3]]) { c.beginPath(); c.arc(x, y, 2.4, 0, 7); c.stroke(); }
+    },
+    headstart(c) { // a flag
+      c.lineWidth = 2; c.beginPath(); c.moveTo(-6, 9); c.lineTo(-6, -8.5); c.stroke();
+      c.beginPath(); c.moveTo(-5, -8); c.quadraticCurveTo(0, -10, 7.5, -6); c.lineTo(7.5, 1); c.quadraticCurveTo(0, -2.5, -5, 0); c.closePath(); c.fill();
+    },
+    toolbox(c, col) { // a toolbox
+      c.lineWidth = 1.8; c.beginPath(); c.roundRect(-4, -8, 8, 5, 1.5); c.stroke();
+      c.beginPath(); c.roundRect(-8.5, -3.5, 17, 11.5, 2); c.fill();
+      c.fillStyle = alpha(P.dark, 0.4); c.fillRect(-8.5, 0.5, 17, 1.6); c.beginPath(); c.roundRect(-1.8, -0.5, 3.6, 3.6, 0.8); c.fill();
+    },
+    allround(c) { // a five-point star
+      c.beginPath();
+      for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, d = i % 2 ? 3.6 : 8.8; c.lineTo(Math.cos(a) * d, Math.sin(a) * d + 0.6); }
+      c.closePath(); c.fill();
+    },
+    quester(c, col) { // a checklist
+      c.lineWidth = 1.8;
+      for (const y of [-5.5, 0.5, 6.5]) { c.beginPath(); c.moveTo(-1, y); c.lineTo(8, y); c.stroke(); }
+      c.lineWidth = 2; c.beginPath(); c.moveTo(-8.5, -5.5); c.lineTo(-6.5, -3.5); c.lineTo(-3, -8); c.moveTo(-8.5, 0.5); c.lineTo(-6.5, 2.5); c.lineTo(-3, -2); c.stroke();
+      c.strokeStyle = alpha(col, 0.45); c.beginPath(); c.roundRect(-8, 4.5, 4, 4, 1); c.stroke();
+    },
+    crunch(c, col) { // a flame
+      c.beginPath(); c.moveTo(0, 9); c.bezierCurveTo(-8, 8, -8, 0, -3, -4); c.bezierCurveTo(-2, -1, -1, 0, 0, 0); c.bezierCurveTo(0, -4, 1, -7, 3, -9);
+      c.bezierCurveTo(6, -4, 8, 1, 6, 5); c.bezierCurveTo(5, 7.5, 3, 9, 0, 9); c.fill();
+      c.fillStyle = "rgba(255,240,180,0.75)"; c.beginPath(); c.moveTo(0, 8); c.bezierCurveTo(-3.5, 7.5, -3.5, 3.5, -0.5, 1.5); c.bezierCurveTo(1, 3.5, 3.5, 4.5, 2.5, 6.5); c.closePath(); c.fill();
     },
     heal(c) { // a plus
       c.beginPath(); c.roundRect(-2.6, -7.5, 5.2, 15, 1.5); c.roundRect(-7.5, -2.6, 15, 5.2, 1.5); c.fill();

@@ -159,3 +159,115 @@ test("the leaderboard shows each person's latest rank, even from a line on anoth
   assert.equal(S.board(list, 10)[0].grade, 4);
   assert.equal(S.board(list, 10)[0].score, 900);
 });
+
+// a bug for the tests: where you put it, as tough and as hard-hitting as you say
+const bugAt = (s, x, y, o = {}) => { const b = { id: s.nextId++, kind: "swarm", x, y, r: 8, hp: 1e6, maxHp: 1e6, dmg: 0, speed: 0, xp: 1, slow: 0, blink: false, born: 0, dead: false, cd: {}, hitAt: -9, timer: 99, timer2: 99, ...o }; s.bugs.push(b); return b; };
+
+test("at least 30 lasting upgrades, each in a section, with a note, ranks, a cost and its own icon colour", () => {
+  const ids = Object.keys(D.UPGRADES), groups = ["Attack", "Defence", "Movement and pickups", "Level-ups", "Career"];
+  assert.ok(ids.length >= 30, `${ids.length} upgrades`);
+  for (const id of ids) {
+    const u = D.UPGRADES[id];
+    assert.ok(groups.includes(u.group), id);
+    assert.ok(u.name && u.note && u.ranks >= 1 && u.cost > 0 && u.per > 0 && u.icon, id);
+    assert.ok(!u.needs || u.needs <= C.TOP, id);
+  }
+  // the shop lists each section once, in order
+  const order = ids.map(id => D.UPGRADES[id].group).filter((g, i, a) => g !== a[i - 1]);
+  assert.deepEqual(order, groups);
+});
+
+test("Precision and Brutality: some hits are critical, and they hit harder", () => {
+  const s = make({}, { meta: { crit: 5, brutal: 3 } }), b = bugAt(s, 400, 0);
+  for (let i = 0; i < 400; i++) G.hurt(s, b, 10, "a");
+  const crits = s.events.filter(e => e.k === "hit" && e.c);
+  assert.ok(crits.length > 30 && crits.length < 95, `${crits.length} crits`);
+  assert.equal(crits[0].n, Math.round(10 * (1.5 + 0.45)));
+  const plain = make(), b2 = bugAt(plain, 400, 0);
+  for (let i = 0; i < 50; i++) G.hurt(plain, b2, 10, "a");
+  assert.equal(plain.events.filter(e => e.c).length, 0);
+});
+
+test("Finisher hurts weak bugs more; Giant slayer hurts tasks and epics more", () => {
+  const s = make({}, { meta: { execute: 5, apex: 5 } }), p = s.players[0];
+  const weak = bugAt(s, 400, 0, { hp: 100, maxHp: 1000 });
+  G.hurt(s, weak, 10, "a");
+  assert.equal(weak.hp, 85);
+  const task = bugAt(s, 400, 80, { kind: "miniboss", hp: 1000, maxHp: 1000 });
+  G.hurt(s, task, 10, "a");
+  assert.equal(task.hp, 987);
+  assert.equal(p.damage, 15 + 13);
+});
+
+test("Pierce: darts go through one more bug, ducks bounce once more; Scope makes areas bigger", () => {
+  const plain = make().players[0], up = make({}, { meta: { pierce: 1, scope: 5 } }).players[0];
+  assert.equal(G.weaponStats("linter", 1, up).pierce, G.weaponStats("linter", 1, plain).pierce + 1);
+  assert.equal(G.weaponStats("duck", 1, up).bounces, G.weaponStats("duck", 1, plain).bounces + 1);
+  assert.ok(Math.abs(G.stats(up).area - G.stats(plain).area * 1.2) < 1e-9);
+});
+
+test("Barrier soaks damage first and comes back; Thorns hurt what touches you", () => {
+  const s = make({}, { meta: { barrier: 3, thorns: 5 } }), p = s.players[0];
+  assert.equal(p.shield, 30);
+  const b = bugAt(s, p.x, p.y, { dmg: 60 });
+  G.step(s);
+  assert.equal(p.hp, p.maxHp, "the shield took it");
+  assert.ok(p.shield < 30);
+  assert.equal(b.maxHp - b.hp, 75 * 0.5, "one thorns beat");
+  b.dead = true; s.bugs = s.bugs.filter(x => !x.dead);
+  for (let i = 0; i < 9 * 30; i++) G.step(s);
+  assert.equal(p.shield, 30, "back after 8 seconds unhurt");
+});
+
+test("Panic button: under 20% health, the bugs are pushed back and you're safe for 2 seconds, once a rank", () => {
+  const s = make({}, { meta: { mercy: 1 } }), p = s.players[0];
+  p.hp = p.maxHp * 0.205;
+  const b = bugAt(s, p.x, p.y, { dmg: 60 });
+  G.step(s);
+  assert.equal(p.mercy, 0);
+  assert.ok(s.events.some(e => e.k === "mercy"));
+  assert.ok(Math.hypot(b.x - p.x, b.y - p.y) > 100, "pushed back");
+  const hp = p.hp;
+  b.x = p.x; b.y = p.y; b.stun = 0;
+  G.step(s);
+  assert.equal(p.hp, hp, "safe for now");
+});
+
+test("Head start and Toolbox: a run starts levels up, with a second tool", () => {
+  const p = make({}, { meta: { headstart: 2, toolbox: 1 } }).players[0];
+  assert.equal(p.level, 3);
+  assert.equal(p.pending, 2);
+  assert.equal(Object.keys(p.weapons).length, 2);
+  for (const id of Object.keys(p.weapons)) assert.ok(!D.WEAPONS[id].unlock || id === "linter", id);
+});
+
+test("Jackpot: some merged PRs give two upgrades; Spoils: tasks drop story points too", () => {
+  const s = make({}, { meta: { jackpot: 5 } }), p = s.players[0];
+  for (let i = 0; i < 200; i++) s.gems.push({ id: s.nextId++, x: p.x, y: p.y, xp: 0, chest: true, pull: false });
+  G.step(s);
+  assert.ok(p.pending > 225 && p.pending < 290, `${p.pending} upgrades from 200 PRs`);
+  const t = make({}, { meta: { spoils: 5 } }), task = bugAt(t, 500, 0, { kind: "miniboss", hp: 1, maxHp: 320 });
+  G.hurt(t, task, 999, "a");
+  assert.ok(t.gems.some(g => !g.chest && !g.item && g.xp === D.BUGS.miniboss.xp));
+});
+
+test("Momentum after a story point; Second wind heals at a level-up", () => {
+  const s = make({}, { meta: { impulse: 5, vitalize: 5 } }), p = s.players[0];
+  p.hp = 10;
+  s.gems.push({ id: s.nextId++, x: p.x, y: p.y, xp: 50, chest: false, pull: false });
+  G.step(s);
+  assert.ok(p.rushUntil > s.t);
+  assert.ok(p.hp >= 10 + 15, `${p.hp}`);
+});
+
+test("All-rounder, Recovery and Crunch change the stats; Overachiever and Crunch pay more credits", () => {
+  const plain = make().players[0], up = make({}, { meta: { allround: 5, recovery: 5, crunch: 3 } }).players[0];
+  const a = G.stats(plain), b = G.stats(up);
+  assert.ok(Math.abs(b.maxHp - a.maxHp * 1.15) < 1e-9);
+  assert.ok(Math.abs(b.regen - (a.regen + 1.5)) < 1e-9);
+  assert.ok(Math.abs(b.xp - a.xp * 1.15 * 1.24) < 1e-9);
+  assert.ok(Math.abs(b.guard - a.guard * 1.15) < 1e-9);
+  const me = { points: 0, quests: [{ state: 1 }, { state: 1 }] }, run = sum({ time: 0 }, me);
+  assert.equal(C.earn(run, me, 0, { ...C.empty(), upgrades: { quester: 3 } }).total, 2 * (25 + 45));
+  assert.equal(C.earn(run, me, 0, { ...C.empty(), upgrades: { crunch: 3 } }).total, Math.round(50 * 1.24));
+});

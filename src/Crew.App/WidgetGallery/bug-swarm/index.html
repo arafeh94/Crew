@@ -526,6 +526,10 @@
     }
     for (const p of v.players) {
       if (!seen(p)) continue;
+      if (p.shield || p.safe) {
+        uctx.strokeStyle = A.alpha(p.safe ? C.warn : C.ok, p.safe ? 0.85 : 0.5); uctx.lineWidth = p.safe ? 3 : 2;
+        uctx.beginPath(); uctx.arc(p.x, p.y, 20, 0, Math.PI * 2); uctx.stroke();
+      }
       const w = 30, f = Math.max(0, p.hp / p.maxHp);
       uctx.fillStyle = A.alpha(C.panel, 0.9); uctx.beginPath(); uctx.roundRect(p.x - w / 2 - 1, p.y + 21, w + 2, 6, 3); uctx.fill();
       uctx.fillStyle = f > 0.35 ? C.ok : C.bad; uctx.beginPath(); uctx.roundRect(p.x - w / 2, p.y + 22, w * f, 4, 2); uctx.fill();
@@ -553,8 +557,10 @@
     uctx.font = "800 12px 'Cascadia Mono', Consolas, monospace"; uctx.textAlign = "center"; uctx.textBaseline = "middle"; uctx.lineWidth = 3;
     for (const n of fx.nums) {
       const k = Math.min(1, n.life / 0.3);
+      if (n.crit) uctx.font = "800 16px 'Cascadia Mono', Consolas, monospace";
       uctx.strokeStyle = A.alpha(C.page, k * 0.8); uctx.strokeText(n.n, n.x, n.y);
-      uctx.fillStyle = A.alpha(C.text, k); uctx.fillText(n.n, n.x, n.y);
+      uctx.fillStyle = A.alpha(n.crit ? C.warn : C.text, k); uctx.fillText(n.n, n.x, n.y);
+      if (n.crit) uctx.font = "800 12px 'Cascadia Mono', Consolas, monospace";
     }
 
     // the screen: darker edges, red when you're nearly down
@@ -657,7 +663,7 @@
   function onEvents(list) {
     const id = myId();
     for (const e of list) {
-      if (e.k === "hit") { if (!reduce && fx.nums.length < 60) fx.nums.push({ x: e.x + (Math.random() - 0.5) * 10, y: e.y - 10, n: e.n, life: 0.6 }); }
+      if (e.k === "hit") { if (!reduce && fx.nums.length < 60) fx.nums.push({ x: e.x + (Math.random() - 0.5) * 10, y: e.y - 10, n: e.n, life: e.c ? 0.8 : 0.6, crit: !!e.c }); }
       else if (e.k === "kill") {
         const k = D.BUGS[e.kind] || D.BUGS.swarm, col = C.bug[e.kind] || C.bad;
         A.splat(e.x, e.y, k.r, col);
@@ -686,7 +692,13 @@
       else if (e.k === "revive") { const p = at(e.id); if (p) { wave(p.x, p.y, 180, 5, 0.55); fx.rings.push({ x: p.x, y: p.y, r: 50, life: 0.6, max: 0.6, color: C.ok, w: 4 }); } }
       if (e.k === "revive") note(e.id === id ? "You're back up." : `${nameOf(e.id)} is back up.`);
       else if (e.k === "evolve") note(`${e.id === id ? "You" : nameOf(e.id)} combined: ${e.name}`);
-      else if (e.k === "chest" && e.id === id) note("Merged PR: an extra upgrade.");
+      else if (e.k === "chest" && e.id === id) note(e.level === 2 ? "Jackpot: a merged PR worth two upgrades." : "Merged PR: an extra upgrade.");
+      else if (e.k === "mercy") {
+        const p = at(e.id);
+        if (p) { wave(p.x, p.y, 220, 14, 0.6); fx.rings.push({ x: p.x, y: p.y, r: 170, life: 0.5, max: 0.5, color: C.warn, w: 4 }); }
+        if (e.id === id) note("Panic button: bugs pushed back, you're safe for 2 seconds.");
+      }
+      else if (e.k === "dodge") { const p = at(e.id); if (p && !reduce && fx.nums.length < 60) fx.nums.push({ x: p.x, y: p.y - 24, n: "Dodged", life: 0.7 }); }
       else if (e.k === "rollback") {
         const p = at(e.id);
         if (p) { wave(p.x, p.y, 200, 6, 0.55); fx.rings.push({ x: p.x, y: p.y, r: 50, life: 0.6, max: 0.6, color: C.ok, w: 4 }); }
@@ -1514,9 +1526,10 @@
       careerUi.next = el("div", "muted");
       head.append(careerUi.title, careerUi.cr, meter, careerUi.next);
       box.append(head,
-        el("p", null, "Every run pays credits, more at a higher priority. Upgrades last from run to run, and Refund all gives back everything they cost."),
-        el("div", "sec", "Upgrades"));
+        el("p", null, "Every run pays credits, more at a higher priority. Upgrades last from run to run, and Refund all gives back everything they cost."));
+      let group = null;
       for (const [id, u] of Object.entries(D.UPGRADES)) {
+        if (u.group !== group) { group = u.group; box.append(el("div", "sec", group)); }
         const row = el("div", "up"), pips = el("span", "pips"), btn = el("button", "btn"), lock = el("span", "lock");
         btn.type = "button"; btn.onclick = () => { career = CR.buy(career, id); saveCareer(); renderCareer(); if (net && screen === "lobby") sendReady(); };
         for (let i = 0; i < u.ranks; i++) pips.append(el("i"));
