@@ -97,6 +97,13 @@ Crew is a WinUI 3 / .NET 8 app: `src/Crew.App` is the UI, `src/Crew.Core` the lo
   tab they came out grey, as if disabled). The diff view's code colours (`Syntax.cs`) are the one exception.
 - **Short buttons** through `CrewButton` (one or two words). No hover hint text. No status text left behind after a
   click.
+- **One issue, every view linked: `AppHost.Issues` (`IssueHub`).** The board's row, the issue's tab and Home's side
+  panel show the same issue. An edit Jira accepted publishes an `IssuePatch` with the fields it changed (no Jira read
+  after it); a read from Jira publishes `IssuePatch.Of(copy)`. Each view changes only those elements in place
+  (`MainWindow.UpdateRow`, `IssuePage.ShowInPlace`). Jira is asked only what changed: the board's check
+  (`BoardRefresh`: keys updated since the last look, then only those) while Home is in front, the issue on screen every
+  5 s ("changed?", then a read only if so), the poll keeping the in-progress board from the issues it read anyway.
+  Don't add a per-view refresh, a read after an edit, or a redraw of a card for one field.
 - **Never redraw a whole list for a small change.** Build one element per item, keyed by its id, the first time it
   shows, and keep it. A filter or tab switch re-arranges the kept elements; a state change (read, status, count)
   changes that one element in place; a new item builds only its own element. No `Render()` that clears a panel and

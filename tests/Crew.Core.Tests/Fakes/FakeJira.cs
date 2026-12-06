@@ -43,6 +43,12 @@ public class FakeJira : IJiraClient
         // A query narrowed to one issue (BoardPatch.OneIssue) returns only that issue.
         if (System.Text.RegularExpressions.Regex.Match(jql, "key = \"([^\"]+)\"") is { Success: true } one)
             r = r.Where(i => i.Key == one.Groups[1].Value).ToList();
+        // Narrowed to some issues (BoardPatch.Keys): only those.
+        if (System.Text.RegularExpressions.Regex.Match(jql, @"key in \(([^)]*)\)") is { Success: true } some)
+        {
+            var keys = some.Groups[1].Value.Split(',').Select(k => k.Trim().Trim('"')).ToHashSet();
+            r = r.Where(i => keys.Contains(i.Key)).ToList();
+        }
         return Task.FromResult(r);
     }
 

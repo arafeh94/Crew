@@ -62,14 +62,17 @@ public sealed partial class MainWindow : Window
         if (Content is FrameworkElement root) root.RequestedTheme = Theme.ElementTheme;
         ThemeCaptionButtons(this);
         _host.Polled += OnPolled;
-        _host.IssueChanged += OnIssueChanged;
+        _host.Issues.Changed += OnIssuePatched;
         _host.BoardIssueChanged += OnBoardIssueChanged;
+        StartBoardWatch();
         Closed += (_, _) =>
         {
             // A theme change makes a new window: this one must stop reacting to Crew's events (each kept copy redrew
             // its board, inbox, actions and clock on every update, and its clock kept ticking).
             _host.Polled -= OnPolled;
-            _host.IssueChanged -= OnIssueChanged;
+            _host.Issues.Changed -= OnIssuePatched;
+            _host.BoardIssueChanged -= OnBoardIssueChanged;
+            _boardWatch?.Stop();
             foreach (var unhook in _unhook) unhook();
             _unhook.Clear();
             _actions.Unhook();
@@ -1076,42 +1079,155 @@ public sealed partial class MainWindow : Window
         Close();
     }
 
-    /// <summary>Moves made in Crew (key → new status, when): the board shows them at once, before the poll catches up.</summary>
-    private readonly Dictionary<string, (string Status, DateTimeOffset At)> _moves = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Edits made in Crew, shown over the board's copies until Jira's copy has them (<see cref="BoardFilter.WithEdits"/>).</summary>
+    private readonly Dictionary<string, BoardEdit> _edits = new(StringComparer.OrdinalIgnoreCase);
 
-    private void OnIssueChanged(string key, string? status)
+    /// <summary>The issues as the board last showed them, by key: what a change is compared with.</summary>
+    private Dictionary<string, Crew.Core.Jira.JiraIssue> _drawnIssues = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// One issue changed: an edit made in Crew (no update time), or Jira's copy read by the board's check or by an
+    /// open issue. Its row takes the change in place; the rows are placed again (kept elements moved, none built) only
+    /// when the change can move it: another status, person, epic or type, a new update time (the board sorts by it).
+    /// </summary>
+    private void OnIssuePatched(IssuePatch p) => App.RunOnUi(() =>
     {
-        if (status is null) return;
-        App.RunOnUi(() =>
+        if (_aiSearch is not null) return; // the AI's results are a snapshot of their own
+        var before = _drawnIssues.GetValueOrDefault(p.Key);
+        if (p.Updated is null)
         {
+            if (HeldIssue(p.Key) is not { } held) return; // not on the board
             var now = DateTimeOffset.UtcNow;
-            foreach (var old in _moves.Where(m => now - m.Value.At >= BoardFilter.MoveShownFor).Select(m => m.Key).ToList()) _moves.Remove(old);
-            _moves[key] = (status, now);
+            foreach (var old in _edits.Where(e => now - e.Value.At >= BoardFilter.EditShownFor).Select(e => e.Key).ToList()) _edits.Remove(old);
+            _edits[p.Key] = _edits.TryGetValue(p.Key, out var e) ? e with { Patch = e.Patch.Then(p), At = now } : new BoardEdit(p, held.Updated, now);
+        }
+        else
+        {
+            if (_found is { } found && found.Any(i => i.Key.Equals(p.Key, StringComparison.OrdinalIgnoreCase)))
+                _found = found.Select(i => i.Key.Equals(p.Key, StringComparison.OrdinalIgnoreCase) ? p.ApplyTo(i) : i).ToList();
+            if (_edits.TryGetValue(p.Key, out var e) && p.Updated > e.Before) _edits.Remove(p.Key);
+        }
+        ShowChanged(p.Key, before, ShownIssue(p.Key));
+    });
+
+    /// <summary>The saved in-progress board gained or lost an issue: the rows are placed again (only a new one is built).</summary>
+    private void OnBoardIssueChanged(string key) => App.RunOnUi(() =>
+    {
+        if (!BoardFilter.NeedsSearch(_host.Settings)) ShowChanged(key, _drawnIssues.GetValueOrDefault(key), ShownIssue(key));
+    });
+
+    /// <summary>The issue's copy as the board holds it (Jira's, before the edits made here).</summary>
+    private Crew.Core.Jira.JiraIssue? HeldIssue(string key) =>
+        (BoardFilter.NeedsSearch(_host.Settings) ? _found : _host.State.LoadBoard())?.FirstOrDefault(i => i.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The issue as the board would show it now (edits made here included), or null when it isn't on it.</summary>
+    private Crew.Core.Jira.JiraIssue? ShownIssue(string key) =>
+        (BoardFilter.NeedsSearch(_host.Settings) ? SearchedIssues() : InProgressIssues())?.FirstOrDefault(i => i.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>One issue's change on the board: in place when it can't move the row, else the rows placed again.</summary>
+    private void ShowChanged(string key, Crew.Core.Jira.JiraIssue? before, Crew.Core.Jira.JiraIssue? after)
+    {
+        if (before == after) return;
+        if (before is null || after is null || NeedsPlacing(before, after)) { PlaceBoardSoon(); return; }
+        _drawnIssues[key] = after;
+        if (!_keptRows.TryGetValue(key, out var k) || k.View is not FrameworkElement { Tag: RowParts parts }) return;
+        var row = BoardView.Rows([after], _host.Settings, DateTimeOffset.UtcNow, PeopleNames.Of)[0];
+        UpdateRow(parts, row);
+        _keptRows[key] = (row, k.View, k.Layer, k.Open);
+    }
+
+    /// <summary>
+    /// Whether a change can move the issue's row (to another card, place or filter): anything but its title or
+    /// priority, the title only while the search box filters, the priority only when the board sorts by it.
+    /// </summary>
+    private bool NeedsPlacing(Crew.Core.Jira.JiraIssue a, Crew.Core.Jira.JiraIssue b)
+    {
+        if (a with { Summary = b.Summary, Priority = b.Priority } != b) return true;
+        return (a.Summary != b.Summary && _search.Text.Trim().Length > 0)
+            || (a.Priority != b.Priority && Crew.Core.Board.BoardSort.Of(_host.Settings.BoardSort) == Crew.Core.Board.BoardSort.Priority);
+    }
+
+    private bool _placeSoon;
+
+    /// <summary>Places the rows again once, after the changes that came together (kept rows move; none is built).</summary>
+    private void PlaceBoardSoon()
+    {
+        if (_placeSoon) return;
+        _placeSoon = true;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            _placeSoon = false;
             RenderBoard();
         });
     }
 
-    /// <summary>
-    /// One issue was read again after a change made here: the board draws again, which builds only that issue's row
-    /// (every other row is kept). A searched board patches its results with that one issue, asked with its own query.
-    /// </summary>
-    private void OnBoardIssueChanged(string key, Crew.Core.Jira.Transition? move) => App.RunOnUi(async () =>
+    private static readonly TimeSpan BoardWatchEvery = TimeSpan.FromSeconds(10);
+    private DispatcherTimer? _boardWatch;
+    private bool _checkingBoard;
+    private BoardRefresh? _boardRefreshField;
+    private BoardRefresh BoardRefresher => _boardRefreshField ??= new BoardRefresh(() => _host.Jira, TimeProvider.System);
+
+    /// <summary>The board's check of Jira: every <see cref="BoardWatchEvery"/> while Home is in front, and at once on coming back to Home.</summary>
+    private void StartBoardWatch()
     {
-        // A move made here: the searched board takes the new status as it is, no Jira call (its filters apply locally).
-        if (move is not null && _found is { } shown) _found = Crew.Core.Board.BoardPatch.Moved(shown, key, move, DateTimeOffset.UtcNow).Board;
-        else if (BoardFilter.NeedsSearch(_host.Settings) && _found is not null && _foundJql is { } jql)
+        _boardWatch = new DispatcherTimer { Interval = BoardWatchEvery };
+        _boardWatch.Tick += (_, _) => _ = CheckBoardAsync();
+        _boardWatch.Start();
+        _tabs.SelectionChanged += (_, _) => { if (ReferenceEquals(_tabs.SelectedItem, _home)) _ = CheckBoardAsync(); };
+    }
+
+    /// <summary>
+    /// While Home is in front: what changed in Jira since the last look (one small call), then only those issues, with
+    /// the board's own query (a second call only then). Their rows change in place, and every open view of them takes
+    /// Jira's copy from the hub. The board is searched whole only when that can't be told (never searched yet, or
+    /// Home was away for an hour).
+    /// </summary>
+    private async Task CheckBoardAsync()
+    {
+        if (_checkingBoard || !_host.IsConfigured || !WindowHelpers.CrewInFront || !ReferenceEquals(_tabs.SelectedItem, _home) || _aiSearch is not null) return;
+        var s = _host.Settings;
+        var search = BoardFilter.NeedsSearch(s);
+        string jql;
+        if (search)
         {
-            var run = _searchRun;
-            try
-            {
-                var one = await Task.Run(() => _host.Jira.SearchAsync(Crew.Core.Board.BoardPatch.OneIssue(jql, key), CancellationToken.None));
-                if (run != _searchRun || _found is not { } found || _foundJql != jql) return; // a new search came meanwhile
-                _found = Crew.Core.Board.BoardPatch.With(found, key, one.FirstOrDefault());
-            }
-            catch (Exception ex) { Log.Write($"board search: couldn't read {key} again: {ex.Message}"); return; }
+            if (_found is null || _foundJql != BoardFilter.Jql(s)) return; // a whole search is on its way
+            jql = _foundJql;
         }
-        RenderBoard();
-    });
+        else
+        {
+            if (s.Team.Count == 0 || !s.InProgressStatuses.Any(x => !string.IsNullOrWhiteSpace(x))) return;
+            jql = Crew.Core.Jira.Jql.Board(s.ProjectKeys, s.Team.Select(m => m.AccountId), s.InProgressStatuses);
+        }
+        _checkingBoard = true;
+        try
+        {
+            var refresh = BoardRefresher;
+            if (refresh.NeedsFullSearch)
+            {
+                if (search) { await SearchBoardAsync(keepOld: true); return; }
+                refresh.Searched(_host.Last?.At ?? DateTimeOffset.UtcNow); // the poll keeps the in-progress board whole
+            }
+            var board = search ? _found! : _host.State.LoadBoard();
+            var projects = s.ProjectKeys.ToList();
+            var result = await Task.Run(() => refresh.CheckAsync(projects, jql, board, CancellationToken.None));
+            if (result is not { Asked.Count: > 0 }) return;
+            Log.Write($"board: {result.Asked.Count} changed in Jira ({string.Join(", ", result.Asked)}), read only those");
+            if (search)
+            {
+                if (_foundJql != jql || _found is not { } found) return; // the filters changed meanwhile
+                _found = BoardPatch.WithMany(found, result.Asked, result.Fresh);
+            }
+            else _host.State.SaveBoard(BoardPatch.WithMany(_host.State.LoadBoard(), result.Asked, result.Fresh));
+            foreach (var key in result.Asked)
+            {
+                // Jira's copy goes to the hub: this board's row and every open view of the issue take it in place.
+                if (result.Fresh.FirstOrDefault(i => i.Key.Equals(key, StringComparison.OrdinalIgnoreCase)) is { } fresh) _host.Issues.Publish(IssuePatch.Of(fresh));
+                else ShowChanged(key, _drawnIssues.GetValueOrDefault(key), ShownIssue(key)); // left the board
+            }
+        }
+        catch (Exception ex) { Log.Write("board check: " + ex.Message); }
+        finally { _checkingBoard = false; }
+    }
 
     private void OnPolled(PollResult result) => App.RunOnUi(() =>
     {
@@ -1123,8 +1239,8 @@ public sealed partial class MainWindow : Window
             Render(board: false);
             return;
         }
+        // A searched board isn't searched again with every poll: its own check asks Jira only what changed.
         Render(board: !search);
-        if (search) _ = SearchBoardAsync(keepOld: true);
     });
 
     /// <summary>The board view picked in the dropdown: "" everyone, "me", "group:Name", or a member's account id. Saved.</summary>
@@ -1395,9 +1511,11 @@ public sealed partial class MainWindow : Window
         _foundJql = jql;
         try
         {
+            var asked = DateTimeOffset.UtcNow;
             // Off the UI thread: reading 300 issues (descriptions included) froze the window for half a second a page.
             var list = await Task.Run(() => _host.Jira.SearchAsync(jql, CancellationToken.None, max: 300));
             if (run != _searchRun) return;
+            BoardRefresher.Searched(asked); // from now on the board's check asks only what changed
             var same = keepOld && _foundError is null && _aiSearch is null && _drawnBoard is { } drawn;
             _found = list;
             _foundError = null;
@@ -1854,7 +1972,7 @@ public sealed partial class MainWindow : Window
 
     private double _rowHeight = 58; // a board row's height, measured from a kept row: what a skeleton row takes
 
-    private bool CanKeep(TaskRow t) => !_rowsThisDraw.Contains(t.Key) && _keptRows.TryGetValue(t.Key, out var k) && SameRow(k.Row, t);
+    private bool CanKeep(TaskRow t) => !_rowsThisDraw.Contains(t.Key) && _keptRows.ContainsKey(t.Key);
 
     private const int RowsAtOnce = 40, RowsPerBatch = 30;
     private readonly Queue<(StackPanel Panel, TaskRow Row, List<(string Key, UIElement View)> Views, UIElement Hold)> _pendingRows = new();
@@ -1939,12 +2057,17 @@ public sealed partial class MainWindow : Window
 
     private static void SetText(TextBlock t, string text) { if (t.Text != text) t.Text = text; }
 
-    /// <summary>The issue's row: the kept one if its data is the same (time in status shown the same), else a new one.</summary>
+    /// <summary>The issue's row: the kept one, its texts changed in place when its data changed; a new one only the first time.</summary>
     private UIElement KeptRow(TaskRow t)
     {
         var first = _rowsThisDraw.Add(t.Key); // an issue shown twice in one draw gets a second, unkept row
-        if (first && _keptRows.TryGetValue(t.Key, out var k) && SameRow(k.Row, t))
+        if (first && _keptRows.TryGetValue(t.Key, out var k) && k.View is FrameworkElement { Tag: RowParts parts })
         {
+            if (!SameRow(k.Row, t))
+            {
+                UpdateRow(parts, t);
+                _keptRows[t.Key] = k = (t, k.View, k.Layer, k.Open);
+            }
             _taskViews[t.Key] = (FrameworkElement)k.View;
             _flashLayers[t.Key] = k.Layer;
             _openMarks[t.Key] = k.Open;
@@ -2028,14 +2151,15 @@ public sealed partial class MainWindow : Window
 
     /// <summary>A searched board's issues as shown: the search's results with the moves made here, those still matching.</summary>
     private IReadOnlyList<Crew.Core.Jira.JiraIssue>? SearchedIssues() =>
-        _found is { } found ? BoardFilter.StillMatching(BoardFilter.WithMoves(found, _moves, DateTimeOffset.UtcNow), _host.Settings) : null;
+        _found is { } found ? BoardFilter.StillMatching(BoardFilter.WithEdits(found, _edits, DateTimeOffset.UtcNow), _host.Settings) : null;
 
     /// <summary>The in-progress board's issues as shown: the saved board with the moves made here applied.</summary>
     private IReadOnlyList<Crew.Core.Jira.JiraIssue> InProgressIssues()
     {
         var s = _host.Settings;
-        return BoardFilter.WithMoves(_host.State.LoadBoard(), _moves, DateTimeOffset.UtcNow)
-            .Where(i => !_moves.ContainsKey(i.Key) || s.InProgressStatuses.Contains(i.Status, StringComparer.OrdinalIgnoreCase)).ToList();
+        var team = s.Team.Select(m => m.AccountId).ToHashSet();
+        return BoardFilter.WithEdits(_host.State.LoadBoard(), _edits, DateTimeOffset.UtcNow)
+            .Where(i => !_edits.ContainsKey(i.Key) || BoardPatch.OnInProgressBoard(i, team, s.InProgressStatuses)).ToList();
     }
 
     /// <summary>What the in-progress board would draw: its rows as text, and the filters and people they're drawn for.</summary>
@@ -2124,6 +2248,11 @@ public sealed partial class MainWindow : Window
             _drawnBoard = BoardStamp(all);
         }
         RenderTypeFilter(all ?? []);
+        if (all is not null)
+        {
+            _drawnIssues = new(StringComparer.OrdinalIgnoreCase);
+            foreach (var i in all) _drawnIssues.TryAdd(i.Key, i);
+        }
         if (all is null)
         {
             Sync(_members, [_boardSkeleton ??= Card(SkeletonLines(4))]);
@@ -2382,8 +2511,9 @@ public sealed partial class MainWindow : Window
         line1.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         line1.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var (glyph, brush) = PriorityGlyph(t.Priority);
+        FontIcon? priority = null;
         if (glyph != null)
-            line1.Children.Add(new FontIcon { Glyph = glyph, FontSize = 12, Foreground = Brush(brush), VerticalAlignment = VerticalAlignment.Center });
+            line1.Children.Add(priority = new FontIcon { Glyph = glyph, FontSize = 12, Foreground = Brush(brush), VerticalAlignment = VerticalAlignment.Center });
         var keyText = new TextBlock { Text = t.Key, FontWeight = FontWeights.SemiBold };
         Grid.SetColumn(keyText, 1);
         line1.Children.Add(keyText);
@@ -2393,15 +2523,11 @@ public sealed partial class MainWindow : Window
         line1.Children.Add(summaryText);
 
         var line2 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        line2.Children.Add(Text(t.Meta(), "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"));
-        if (t.Stale)
-            line2.Children.Add(new Border
-            {
-                Background = Brush("SystemFillColorCautionBackgroundBrush"),
-                CornerRadius = new CornerRadius(4),
-                Padding = new Thickness(6, 0, 6, 1),
-                Child = Text("stale", "CaptionTextBlockStyle", "SystemFillColorCautionBrush"),
-            });
+        var meta = Text(t.Meta(), "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+        line2.Children.Add(meta);
+        // The row's parts, so a change to the issue changes them in place (UpdateRow); the handlers read the issue now.
+        var parts = new RowParts { Row = t, Line1 = line1, Priority = priority, Summary = summaryText, Line2 = line2, Meta = meta, Highlight = highlight };
+        if (t.Stale) line2.Children.Add(parts.Stale = StaleBadge());
 
         var link = new HyperlinkButton
         {
@@ -2411,7 +2537,7 @@ public sealed partial class MainWindow : Window
             Foreground = Brush("TextFillColorPrimaryBrush"),
             Content = new StackPanel { Spacing = 2, Children = { line1, line2 } },
         };
-        link.Click += (_, _) => ShowTaskPanel(t.Key, new IssuePreview(t.Summary, t.Type, t.Status, t.InStatus, t.Priority));
+        link.Click += (_, _) => ShowTaskPanel(parts.Row.Key, new IssuePreview(parts.Row.Summary, parts.Row.Type, parts.Row.Status, parts.Row.InStatus, parts.Row.Priority));
         // Middle click: open in a background tab (the AI starts working on it right away).
         link.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>
         {
@@ -2430,10 +2556,10 @@ public sealed partial class MainWindow : Window
         VisualOf(layer).Opacity = 0; // shown only by Flash, on the compositor
         var forward = IconButton("", "Move to the next status");
         forward.VerticalAlignment = VerticalAlignment.Center;
-        forward.Click += async (_, _) => await ForwardAsync(t, forward);
+        forward.Click += async (_, _) => await ForwardAsync(parts.Row, forward);
         _host.WarmMoves(t.Key, t.Status);
         // Widgets' card buttons (place "card"): redrawn with the board, see CardButtonsChanged.
-        var widgets = new WidgetButtonRow(ButtonPlaces.Card, () => CardPayload(t), live: false).Root;
+        var widgets = new WidgetButtonRow(ButtonPlaces.Card, () => CardPayload(parts.Row), live: false).Root;
         widgets.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(widgets, 1);
         Grid.SetColumn(forward, 2);
@@ -2450,13 +2576,64 @@ public sealed partial class MainWindow : Window
         };
         Grid.SetColumnSpan(open, 3);
         _openMarks[t.Key] = open;
-        var row = new Grid { Children = { open, layer, link, widgets, forward } };
+        var row = new Grid { Children = { open, layer, link, widgets, forward }, Tag = parts };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _taskViews[t.Key] = row;
         _flashLayers[t.Key] = layer;
         return row;
+    }
+
+    /// <summary>A board row's parts that a change to its issue touches, and the issue as the row shows it now.</summary>
+    private sealed class RowParts
+    {
+        public required TaskRow Row { get; set; }
+        public required Grid Line1 { get; init; }
+        public FontIcon? Priority { get; set; }
+        public required TextBlock Summary { get; init; }
+        public required StackPanel Line2 { get; init; }
+        public required TextBlock Meta { get; init; }
+        public Border? Stale { get; set; }
+        public IReadOnlyList<string>? Highlight { get; init; }
+    }
+
+    private Border StaleBadge() => new()
+    {
+        Background = Brush("SystemFillColorCautionBackgroundBrush"),
+        CornerRadius = new CornerRadius(4),
+        Padding = new Thickness(6, 0, 6, 1),
+        Child = Text("stale", "CaptionTextBlockStyle", "SystemFillColorCautionBrush"),
+    };
+
+    /// <summary>
+    /// A row shows its issue's new data in place: the same element, only the parts that changed (priority icon, title,
+    /// the status · time · people line, the stale mark). Nothing is built again.
+    /// </summary>
+    private void UpdateRow(RowParts p, TaskRow t)
+    {
+        if (p.Row == t) return;
+        var (glyph, brush) = PriorityGlyph(t.Priority);
+        if (glyph is null)
+        {
+            if (p.Priority is { } gone) { p.Line1.Children.Remove(gone); p.Priority = null; }
+        }
+        else if (p.Priority is { } icon)
+        {
+            if (icon.Glyph != glyph) icon.Glyph = glyph;
+            icon.Foreground = Brush(brush);
+        }
+        else p.Line1.Children.Insert(0, p.Priority = new FontIcon { Glyph = glyph, FontSize = 12, Foreground = Brush(brush), VerticalAlignment = VerticalAlignment.Center });
+        if (p.Row.Summary != t.Summary)
+        {
+            p.Summary.Text = t.Summary;
+            if (p.Highlight is { Count: > 0 } words) HighlightWords(p.Summary, words);
+        }
+        SetText(p.Meta, t.Meta());
+        if (t.Stale && p.Stale is null) p.Line2.Children.Add(p.Stale = StaleBadge());
+        else if (!t.Stale && p.Stale is { } badge) { p.Line2.Children.Remove(badge); p.Stale = null; }
+        if (!t.Status.Equals(p.Row.Status, StringComparison.OrdinalIgnoreCase)) _host.WarmMoves(t.Key, t.Status);
+        p.Row = t;
     }
 
     /// <summary>

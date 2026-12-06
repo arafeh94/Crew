@@ -146,19 +146,23 @@ public class BoardSearchTests
     }
 
     [Fact]
-    public void A_move_made_in_Crew_shows_at_once_then_expires()
+    public void An_edit_made_in_Crew_shows_over_older_copies_until_Jira_has_a_newer_one()
     {
         var now = DateTimeOffset.UtcNow;
-        var issues = new[] { I("INSTRUCT-1097", "Skill packages", "In Review", "Task", "Marwa") };
-        var moves = new Dictionary<string, (string, DateTimeOffset)>(StringComparer.OrdinalIgnoreCase) { ["instruct-1097"] = ("Done", now) };
-        var moved = Assert.Single(Crew.Core.Board.BoardFilter.WithMoves(issues, moves, now.AddSeconds(5)));
-        Assert.Equal("Done", moved.Status);
-        Assert.Equal(now, moved.StatusCategoryChanged);
-        var review = new Crew.Core.Settings.CrewSettings { BoardStatus = "In Review" };
-        Assert.Empty(Crew.Core.Board.BoardFilter.StillMatching(Crew.Core.Board.BoardFilter.WithMoves(issues, moves, now), review));
+        var issue = I("INSTRUCT-1097", "Skill packages", "In Review", "Task", "Marwa");
+        var edit = new Crew.Core.Board.IssuePatch("INSTRUCT-1097") { Status = "Done", StatusCategory = "done", StatusChanged = now, Summary = "Renamed" };
+        var edits = new Dictionary<string, Crew.Core.Board.BoardEdit>(StringComparer.OrdinalIgnoreCase) { ["instruct-1097"] = new(edit, issue.Updated, now) };
 
-        var later = now + Crew.Core.Board.BoardFilter.MoveShownFor;
-        Assert.Equal("In Review", Crew.Core.Board.BoardFilter.WithMoves(issues, moves, later)[0].Status);
+        var moved = Assert.Single(Crew.Core.Board.BoardFilter.WithEdits([issue], edits, now.AddSeconds(5)));
+        Assert.Equal(("Done", "Renamed", (DateTimeOffset?)now), (moved.Status, moved.Summary, moved.StatusCategoryChanged));
+        var review = new Crew.Core.Settings.CrewSettings { BoardStatus = "In Review" };
+        Assert.Empty(Crew.Core.Board.BoardFilter.StillMatching(Crew.Core.Board.BoardFilter.WithEdits([issue], edits, now), review));
+
+        // Jira's copy after the edit (or a later change by someone else) shows as Jira has it.
+        var newer = issue with { Updated = issue.Updated.AddSeconds(1), Status = "In QA" };
+        Assert.Equal("In QA", Crew.Core.Board.BoardFilter.WithEdits([newer], edits, now)[0].Status);
+        // And an edit is never held for long.
+        Assert.Equal("In Review", Crew.Core.Board.BoardFilter.WithEdits([issue], edits, now + Crew.Core.Board.BoardFilter.EditShownFor)[0].Status);
     }
 
     [Fact]
