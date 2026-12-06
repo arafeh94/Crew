@@ -84,6 +84,26 @@ public sealed class AppChangeTests : IDisposable
     }
 
     [Fact]
+    public void Branch_starts_at_the_running_builds_commit_when_known()
+    {
+        var p = AppChangePrompt.First(AppChangeKind.Heal, "", @"C:\c\Crew", "crew-heal/log-ab12", Origin, Log, start: "6544011");
+        Assert.Contains("git switch -C crew-heal/log-ab12 6544011 (the commit the running Crew was built from", p);
+        Assert.Contains("origin/main", p);
+        var fresh = AppChangePrompt.Fresh(AppChangeKind.Heal, "", "go on", @"C:\c\Crew", "b", Origin, Log, start: "6544011");
+        Assert.Contains("git switch -C b 6544011", fresh);
+    }
+
+    [Fact]
+    public async Task Runner_passes_the_start_commit_to_the_agent()
+    {
+        var runner = new AppChangeRunner(_store, _relay, Path.Combine(_root, "work"), () => Origin, Log, () => null, start: "abc1234");
+        var change = Heal();
+        Clones();
+        await runner.ChangeAsync(change.Id, "", CancellationToken.None);
+        Assert.Contains("git switch -C " + change.Branch + " abc1234", _relay.Runs.Single().Prompt);
+    }
+
+    [Fact]
     public void Idea_prompt_builds_the_idea_without_the_log()
     {
         var p = AppChangePrompt.First(AppChangeKind.Idea, "a dark mode toggle", @"C:\c\Crew", "crew-idea/x", Origin, Log);
