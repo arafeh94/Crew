@@ -72,6 +72,6 @@ public class DescriptionTests
               {"type":"text","text":" and "},
               {"type":"text","text":"https://x.io/a","marks":[{"type":"link","attrs":{"href":"https://x.io/a"}}]}]}]}
             """).RootElement;
-        Assert.Equal("the spec (https://x.io/spec) and https://x.io/a", Adf.ToMarkup(adf));
+        Assert.Equal("[the spec](https://x.io/spec) and https://x.io/a", Adf.ToMarkup(adf));
     }
 }

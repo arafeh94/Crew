@@ -74,8 +74,9 @@ public static class RichText
     }
 
     /// <summary>
-    /// Comment or description text (Crew's Markup, read from Jira's formatting) as WinUI blocks: paragraphs,
-    /// bullet/numbered lists, **bold**, `inline code` in a monospace font, and code blocks in a shaded box.
+    /// Comment or description text (Crew's Markup, read from Jira's formatting) as WinUI blocks: paragraphs, headings,
+    /// bullet/numbered/task lists, quotes, rules, tables, panels, expands and code blocks; bold, italic, strikethrough,
+    /// underline, links and `inline code` in a monospace font.
     /// Each "[image: name]" becomes a link that opens the attachment in the OS image viewer; images with no
     /// name take <paramref name="unnamed"/> in order. Images with no matching attachment stay as plain text.
     /// </summary>
@@ -286,25 +287,64 @@ public static class RichText
         {
             foreach (var part in Markup.Inlines(line))
             {
-                if (part.Kind == Markup.InlineKind.Code)
-                    into.Add(new Run { Text = part.Text, FontFamily = mono, Foreground = Brush("AccentTextFillColorPrimaryBrush") });
-                else AddText(into, part.Text, part.Kind == Markup.InlineKind.Bold);
+                // Italic, strikethrough and underline wrap the run's own pieces (mentions, links, highlights).
+                var target = into;
+                if (part.Has(Markup.Style.Italic) || part.Has(Markup.Style.Strike) || part.Has(Markup.Style.Underline))
+                {
+                    var span = new Span();
+                    if (part.Has(Markup.Style.Italic)) span.FontStyle = Windows.UI.Text.FontStyle.Italic;
+                    var lines = Windows.UI.Text.TextDecorations.None;
+                    if (part.Has(Markup.Style.Strike)) lines |= Windows.UI.Text.TextDecorations.Strikethrough;
+                    if (part.Has(Markup.Style.Underline)) lines |= Windows.UI.Text.TextDecorations.Underline;
+                    span.TextDecorations = lines;
+                    into.Add(span);
+                    target = span.Inlines;
+                }
+                if (part.Href is { } href)
+                {
+                    // [text](address): the text, opening the address (an issue's address opens it in Crew).
+                    var link = new Hyperlink { UnderlineStyle = UnderlineStyle.None };
+                    var run = new Run { Text = part.Text, FontWeight = part.Has(Markup.Style.Bold) ? FontWeights.SemiBold : FontWeights.Normal };
+                    if (part.Has(Markup.Style.Code)) run.FontFamily = mono;
+                    link.Inlines.Add(run);
+                    if (Uri.TryCreate(href, UriKind.Absolute, out var uri)) link.Click += async (_, _) => await OpenLinkAsync(uri);
+                    target.Add(link);
+                    continue;
+                }
+                if (part.Has(Markup.Style.Code))
+                    target.Add(new Run { Text = part.Text, FontFamily = mono, Foreground = Brush("AccentTextFillColorPrimaryBrush") });
+                else AddText(target, part.Text, part.Has(Markup.Style.Bold));
             }
         }
 
-        UIElement ListItem(string marker, string item)
+        UIElement ListItem(string marker, string item) => ListRow(Text(marker, "BodyTextBlockStyle", "TextFillColorSecondaryBrush"), item);
+
+        UIElement ListRow(FrameworkElement marker, string item, bool done = false)
         {
             var row = new Grid { ColumnSpacing = 8, Margin = new Thickness(4, 0, 0, 0) };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var m = Text(marker, "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
             var body = Block();
             AddLine(body.Inlines, item);
+            if (done) body.Foreground = Theme.B(Theme.Current.Text3); // a ticked task reads as finished
             Grid.SetColumn(body, 1);
-            row.Children.Add(m);
+            row.Children.Add(marker);
             row.Children.Add(body);
             return row;
         }
+
+        // A panel's colour and icon by Jira's panel type.
+        (string Tint, string Glyph) PanelLook(string type) => type switch
+        {
+            "warning" => (Theme.Current.Warning, "\uE7BA"),
+            "error" => (Theme.Current.Critical, "\uEA39"),
+            "success" => (Theme.Current.Success, "\uE73E"),
+            "note" => (Theme.Current.Review, "\uE70B"),
+            _ => (Theme.Current.Info, "\uE946"),
+        };
+
+        // A piece of Markup inside a panel or an expand: drawn the same way, taking the pictures in turn.
+        StackPanel Inner(string inner) => Render(inner, attachments, unnamed, onError, unnamedFiles, issueKey, cur, highlight, refs);
 
         foreach (var block in Markup.Parse(text))
         {
@@ -346,6 +386,128 @@ public static class RichText
                     for (var i = 0; i < l.Items.Count; i++) numbers.Children.Add(ListItem((i + 1) + ".", l.Items[i]));
                     panel.Children.Add(numbers);
                     break;
+                case Markup.Heading h:
+                    strip = null;
+                    var head = Block();
+                    head.FontWeight = FontWeights.SemiBold;
+                    head.FontSize = h.Level <= 1 ? 18 : h.Level == 2 ? 16 : 14.5;
+                    head.Margin = new Thickness(0, 4, 0, 0);
+                    AddLine(head.Inlines, h.Text);
+                    panel.Children.Add(head);
+                    break;
+                case Markup.Quote q:
+                    strip = null;
+                    var quoted = Block();
+                    quoted.Foreground = Theme.B(Theme.Current.Text2);
+                    for (var i = 0; i < q.Lines.Count; i++)
+                    {
+                        if (i > 0) quoted.Inlines.Add(new LineBreak());
+                        AddLine(quoted.Inlines, q.Lines[i]);
+                    }
+                    panel.Children.Add(new Border { BorderBrush = Theme.B(Theme.Current.Border), BorderThickness = new Thickness(3, 0, 0, 0), Padding = new Thickness(12, 2, 0, 2), Child = quoted });
+                    break;
+                case Markup.Rule:
+                    strip = null;
+                    panel.Children.Add(new Border { Height = 1, Background = Theme.B(Theme.Current.Border), Margin = new Thickness(0, 4, 0, 4) });
+                    break;
+                case Markup.TaskList t:
+                    strip = null;
+                    var tasks = new StackPanel { Spacing = 2 };
+                    foreach (var item in t.Items)
+                    {
+                        var box = new FontIcon
+                        {
+                            Glyph = item.Done ? "\uE73A" : "\uE739", // ticked box / empty box
+                            FontSize = 14,
+                            Foreground = Theme.B(item.Done ? Theme.Current.AccentText : Theme.Current.Text3),
+                            VerticalAlignment = VerticalAlignment.Top,
+                            Margin = new Thickness(0, 3, 0, 0),
+                        };
+                        tasks.Children.Add(ListRow(box, item.Text, item.Done));
+                    }
+                    panel.Children.Add(tasks);
+                    break;
+                case Markup.Table t when t.Rows.Count > 0:
+                    strip = null;
+                    var columns = t.Rows.Max(r => r.Count);
+                    var table = new Grid();
+                    for (var c = 0; c < columns; c++) table.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    for (var r = 0; r < t.Rows.Count; r++)
+                    {
+                        table.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                        var isHead = t.Header && r == 0;
+                        for (var c = 0; c < columns; c++)
+                        {
+                            var cellText = Block();
+                            if (isHead) cellText.FontWeight = FontWeights.SemiBold;
+                            if (c < t.Rows[r].Count) AddLine(cellText.Inlines, t.Rows[r][c]);
+                            var cell = new Border
+                            {
+                                BorderBrush = Theme.B(Theme.Current.Border),
+                                BorderThickness = new Thickness(c == 0 ? 1 : 0, r == 0 ? 1 : 0, 1, 1), // shared lines, drawn once
+                                Background = isHead ? Theme.B(Theme.Current.Card2) : null,
+                                Padding = new Thickness(10, 6, 10, 6),
+                                Child = cellText,
+                            };
+                            Grid.SetRow(cell, r);
+                            Grid.SetColumn(cell, c);
+                            table.Children.Add(cell);
+                        }
+                    }
+                    panel.Children.Add(table);
+                    break;
+                case Markup.Panel box:
+                    strip = null;
+                    var (tint, glyph) = PanelLook(box.Type);
+                    var boxGrid = new Grid { ColumnSpacing = 10 };
+                    boxGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    boxGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    boxGrid.Children.Add(new FontIcon { Glyph = glyph, FontSize = 14, Foreground = Theme.B(Theme.TextOn(tint)), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 3, 0, 0) });
+                    var boxBody = Inner(box.Text);
+                    Grid.SetColumn(boxBody, 1);
+                    boxGrid.Children.Add(boxBody);
+                    panel.Children.Add(new Border
+                    {
+                        Background = Theme.Soft(tint),
+                        BorderBrush = Theme.B(tint, 0x55),
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(8),
+                        Padding = new Thickness(12, 10, 12, 10),
+                        Child = boxGrid,
+                    });
+                    break;
+                case Markup.Expand e:
+                {
+                    // Closed, like Jira: the title with a chevron; a click opens or closes what's inside.
+                    strip = null;
+                    var chevron = new FontIcon { Glyph = "\uE76C", FontSize = 10, Foreground = Theme.B(Theme.Current.Text2), VerticalAlignment = VerticalAlignment.Center };
+                    var titleText = new TextBlock { Text = e.Title.Length > 0 ? e.Title : "Details", FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+                    var titleRow = new Border
+                    {
+                        Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                        CornerRadius = new CornerRadius(6),
+                        Padding = new Thickness(6, 4, 6, 4),
+                        Child = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { chevron, titleText } },
+                    };
+                    var inside = Inner(e.Text);
+                    inside.Margin = new Thickness(24, 4, 6, 6);
+                    inside.Visibility = Visibility.Collapsed;
+                    Pressable(titleRow, () =>
+                    {
+                        var open = inside.Visibility == Visibility.Collapsed;
+                        inside.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+                        chevron.Glyph = open ? "\uE70D" : "\uE76C";
+                    });
+                    panel.Children.Add(new Border
+                    {
+                        BorderBrush = Theme.B(Theme.Current.Border),
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(8),
+                        Padding = new Thickness(4),
+                        Child = new StackPanel { Children = { titleRow, inside } },
+                    });
+                    break;
+                }
                 case Markup.CodeBlock c:
                     strip = null;
                     var code = new TextBlock { Text = c.Text, FontFamily = mono, FontSize = 13, IsTextSelectionEnabled = true, TextWrapping = TextWrapping.NoWrap };

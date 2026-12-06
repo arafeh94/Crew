@@ -36,6 +36,8 @@ public static partial class DescriptionBlocks
     public sealed record Heading(int Level, string Text) : Block { public override string Kind => "h"; }
     /// <summary>A fenced code block, fences included, drawn as Jira text draws it.</summary>
     public sealed record Code(string Text) : Block { public override string Kind => "code"; }
+    /// <summary>A Jira panel or expand (":::panel info" … ":::"), its lines kept whole (blank ones too), drawn as Jira text.</summary>
+    public sealed record Box(string Text) : Block { public override string Kind => "box"; }
 
     // ---- Shared pieces.
     public sealed record Item(string Title, string? Note);
@@ -118,6 +120,22 @@ public static partial class DescriptionBlocks
                 blocks.Add(CrewBlock(open.Groups["type"].Value.ToLowerInvariant(), Attributes(open.Groups["attrs"].Value), body, start));
                 continue;
             }
+            if (BoxOpening().IsMatch(trimmed))
+            {
+                // Up to its own ":::" (a panel inside an expand closes first); blank lines inside stay in it.
+                Flush();
+                var box = new List<string> { line };
+                var depth = 1;
+                for (i++; i < lines.Length; i++)
+                {
+                    box.Add(lines[i]);
+                    var t = lines[i].Trim();
+                    if (BoxOpening().IsMatch(t)) depth++;
+                    else if (t == ":::" && --depth == 0) break;
+                }
+                blocks.Add(new Box(string.Join("\n", box)));
+                continue;
+            }
             if (trimmed.StartsWith("```", StringComparison.Ordinal))
             {
                 Flush();
@@ -160,10 +178,12 @@ public static partial class DescriptionBlocks
         }
         Flush();
 
-        // A short one-line paragraph right before a list reads as its heading ("Initial Scope").
-        for (var k = 0; k < blocks.Count - 1; k++)
+        // A short one-line paragraph right before a list reads as its heading ("Initial Scope"), and so does a short
+        // line that is all bold ("**Description**"): how people write headings in Jira's editor.
+        for (var k = 0; k < blocks.Count; k++)
             if (blocks[k] is Paragraph p && !p.Text.Contains('\n') && p.Text.Length < HeadingMax
-                && !EndPunctuation().IsMatch(p.Text) && blocks[k + 1] is Bullets or Numbers or Checklist)
+                && ((k + 1 < blocks.Count && !EndPunctuation().IsMatch(p.Text) && blocks[k + 1] is Bullets or Numbers or Checklist)
+                    || BoldLine().IsMatch(p.Text)))
                 blocks[k] = new Heading(3, p.Text);
         return blocks;
     }
@@ -313,8 +333,14 @@ public static partial class DescriptionBlocks
     [GeneratedRegex(@"(?<key>[A-Za-z][\w-]*)=(?:""(?<quoted>[^""]*)""|(?<plain>\S+))")]
     private static partial Regex Attribute();
 
-    [GeneratedRegex(@"^(#{1,3})\s+(.+)$")]
+    [GeneratedRegex(@"^(#{1,6})\s+(.+)$")]
     private static partial Regex HeadingLine();
+
+    [GeneratedRegex(@"^:::(?:panel|expand)(?:\s.*)?$")]
+    private static partial Regex BoxOpening();
+
+    [GeneratedRegex(@"^\*\*[^*\n]+\*\*$")]
+    private static partial Regex BoldLine();
 
     [GeneratedRegex(@"^[-*]\s+\[([ xX]?)\]\s*(.*)$")]
     private static partial Regex CheckLine();

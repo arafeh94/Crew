@@ -47,9 +47,10 @@ public static class DescriptionView
         B.Bullets l => ctx.Text(string.Join("\n", l.Items.Select(i => "- " + i))),
         B.Numbers n => ctx.Text(string.Join("\n", n.Items.Select((i, k) => $"{k + 1}. {i}"))),
         B.Code c => ctx.Text(c.Text),
+        B.Box x => ctx.Text(x.Text),
         B.Heading h => new TextBlock
         {
-            Text = h.Text,
+            Text = Crew.Core.Jira.Markup.PlainText(h.Text), // "**Expected Behavior**" reads as its words
             FontSize = h.Level <= 1 ? 18 : h.Level == 2 ? 16 : 14.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = Theme.B(P.Text1),

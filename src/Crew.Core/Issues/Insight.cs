@@ -39,7 +39,7 @@ public record IssueInsight(string? Summary, string Health, IReadOnlyList<Suggest
 
 public class InsightService(IJiraClient jira, IRelay relay, IModelHealth? health = null)
 {
-    public const int MaxActions = 3;
+    public const int MinActions = 3, MaxActions = 6;
     private const int DescriptionMax = 4000;
     private const int CommentMax = 600;
     private const int CommentsShown = 10;
@@ -56,7 +56,7 @@ public class InsightService(IJiraClient jira, IRelay relay, IModelHealth? health
             "health": { "type": "string", "enum": ["critical", "at-risk", "ok"] },
             "actions": {
               "type": "array",
-              "maxItems": 3,
+              "maxItems": 6,
               "items": {
                 "type": "object",
                 "additionalProperties": false,
@@ -239,7 +239,7 @@ public class InsightService(IJiraClient jira, IRelay relay, IModelHealth? health
         sb.AppendLine("- summary: AT MOST 2 short sentences, about 35 words in total: where it stands and what is blocking or missing.");
         sb.AppendLine("  Do not restate the description, the title, dates or the history; the lead sees those already. No markdown.");
         sb.AppendLine("- health: critical (long stale, blocked, high priority with no progress, or unclear and stuck), at-risk (slowing down, unanswered questions, thin description), ok.");
-        sb.AppendLine($"- actions: 0 to {MaxActions} actions, most useful first, chosen ONLY from these types:");
+        sb.AppendLine($"- actions: {MinActions} to {MaxActions} actions (at least {MinActions}: the lead wants options to pick from), most useful first, each a different move, chosen ONLY from these types:");
         sb.AppendLine("    comment    = post a comment on the issue. Put the full text in \"comment\": short, friendly, specific; start with the @handle (from TEAM below, written exactly, no spaces) of the person who should answer.");
         sb.AppendLine("    transition = move the issue. Put in \"transition\" one name EXACTLY from AVAILABLE TRANSITIONS below (e.g. to close it, use the transition to Done).");
         sb.AppendLine("    assign     = reassign. Put in \"assignee\" one name EXACTLY from TEAM below.");
