@@ -902,11 +902,13 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         _ctx = fresh;
         _ctxReady.TrySetResult();
         _ = LoadSubtasksAsync();
-        if (redraw || Stamp(fresh) != shown)
+        // The status the cards show changed (moved here, on the board or in Jira): redraw at once, whatever else.
+        var moved = _drawnStatus is not null && !fresh.Issue.Status.Equals(_drawnStatus, StringComparison.OrdinalIgnoreCase);
+        if (redraw || moved || Stamp(fresh) != shown)
         {
             // The people dropdown is open on the Assignee tile: a redraw would take the tile away and close it after
-            // every pick. Redraw once it closes.
-            if (_roles is { IsOpen: true }) _redrawWhenClosed = true;
+            // every pick. Redraw once it closes, unless the status changed: that redraws at once (its moves change).
+            if (_roles is { IsOpen: true } && !moved) _redrawWhenClosed = true;
             else RenderFacts(fresh);
         }
         if (!analyze) return;

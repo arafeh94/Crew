@@ -77,6 +77,8 @@ public sealed partial class IssuePage
     {
         var started = System.Diagnostics.Stopwatch.StartNew();
         var i = ctx.Issue;
+        _drawnStatus = i.Status;
+        _redrawWhenClosed = false; // this is the redraw a closed dropdown would have run
         _title.Text = i.Summary;
         // The one hover hint the lead asked for: long titles are cut with "…", so hovering shows the whole title.
         ToolTipService.SetToolTip(_title, i.Summary);
@@ -784,6 +786,7 @@ public sealed partial class IssuePage
 
     private AssignmentsPicker? _roles;
     private bool _redrawWhenClosed;
+    private string? _drawnStatus; // the status the cards were last drawn for (a move changes the moves, the plan…)
     private List<AssignmentsPicker.Row> _roleRows = [];
     /// <summary>The people fields and who is in each, as last read (null: read again at the next click).</summary>
     private IReadOnlyList<(AssignmentField Field, IReadOnlyList<JiraUser> People)>? _assignments;
