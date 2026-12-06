@@ -100,6 +100,23 @@ public static class ActionControls
 
         switch (a.Type)
         {
+            // A suggested comment: one click, like every other suggestion. The card shows what it will say; the issue's
+            // own comment box (bare) keeps the editor for writing one.
+            case SupportedActions.Comment when issueKey is not null && !bare && !string.IsNullOrWhiteSpace(a.Comment):
+            {
+                var says = Handles.Tag(a.Comment, host.Settings.Team).Trim(); // AI writes "@Full Name": a real tag
+                var preview = Text(says, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+                preview.TextWrapping = TextWrapping.Wrap;
+                preview.MaxLines = 2;
+                preview.TextTrimming = TextTrimming.CharacterEllipsis;
+                button.Click += async (_, _) => await Run(async () =>
+                {
+                    var posted = await host.PostCommentAsync(issueKey, says, CancellationToken.None, []);
+                    return $"Comment posted on {posted.IssueKey}.";
+                });
+                footerLeft = preview;
+                break;
+            }
             case SupportedActions.Comment when issueKey is not null:
             {
                 Func<Task> Post = null!; // set below, once the attachments exist
