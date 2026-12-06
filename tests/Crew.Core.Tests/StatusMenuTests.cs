@@ -275,6 +275,33 @@ public class StatusMenuTests
         Assert.Empty(s.StatusIconPicks);
     }
 
+    [Fact]
+    public void Statuses_take_the_names_jira_shows_by_id_and_choices_follow()
+    {
+        var w = new ProjectWorkflow(
+            [new("In Review", "indeterminate", "10006"), new("Canceled", "done", "10016")],
+            [new("13", "Canceled", "GLOBAL", [], "Canceled"), new("9", "Back", "DIRECTED", ["Canceled"], "In Review")], Now, "wf-main");
+        // The moves answer and the project's statuses say "Cancelled" (the user's language); the workflow says "Canceled".
+        var (local, renamed) = w.Localized([new("In Review", "indeterminate", "10006"), new("Cancelled", "done", "10016")]);
+        Assert.Equal([("Canceled", "Cancelled")], renamed);
+        Assert.Equal(["In Review", "Cancelled"], local.Statuses.Select(s => s.Name));
+        Assert.Equal("Cancelled", local.MovesFrom("In Review").Single().ToStatus);
+        Assert.Equal(["Cancelled"], local.Moves[1].From);
+        Assert.Equal(ProjectWorkflow.CurrentVersion, local.Version);
+        Assert.Empty(w.Localized([]).Renamed); // no names to go by: as it was
+
+        var s = new CrewSettings();
+        s.SetStatusSection("Canceled", "Stop");
+        s.SetStatusIcon("Canceled", "cancelled");
+        s.SetStatusSection("Cancelled", "Mine"); // already set under the new name: it stays
+        s.SetPrefs("INSTRUCT", "Canceled", new StatusMenuPrefs { BackFirst = true });
+        s.RenameStatus("Canceled", "Cancelled");
+        Assert.Equal("Mine", s.MyStatusSection("Cancelled"));
+        Assert.Equal("cancelled", s.MyStatusIcon("Cancelled"));
+        Assert.True(s.For("INSTRUCT")!.Prefs("Cancelled")!.BackFirst);
+        Assert.Single(s.StatusSections);
+    }
+
     // ------------------------------------------------------------ kept in settings
 
     [Fact]

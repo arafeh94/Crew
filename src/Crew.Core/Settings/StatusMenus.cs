@@ -95,6 +95,29 @@ public static class StatusMenus
         if (!string.IsNullOrWhiteSpace(section)) s.StatusSections[status] = section.Trim();
     }
 
+    /// <summary>
+    /// Moves this user's choices kept under a status's old name to its new one (the workflow's stored name to the one
+    /// Jira shows): its icon, its section, and each project's order and moves seen. A choice already under the new
+    /// name stays.
+    /// </summary>
+    public static void RenameStatus(this CrewSettings s, string from, string to)
+    {
+        static void Move<T>(Dictionary<string, T> d, string from, string to)
+        {
+            var old = d.Keys.FirstOrDefault(k => k.Equals(from, StringComparison.OrdinalIgnoreCase));
+            if (old is null) return;
+            if (!d.Keys.Any(k => k.Equals(to, StringComparison.OrdinalIgnoreCase))) d[to] = d[old];
+            d.Remove(old);
+        }
+        Move(s.StatusIconPicks, from, to);
+        Move(s.StatusSections, from, to);
+        foreach (var menu in s.StatusMenus.Values)
+        {
+            Move(menu.Statuses, from, to);
+            Move(menu.Seen, from, to);
+        }
+    }
+
     /// <summary>Sets (or, back at the default, removes) the user's choices for one status.</summary>
     public static void SetPrefs(this CrewSettings s, string project, string status, StatusMenuPrefs? prefs)
     {

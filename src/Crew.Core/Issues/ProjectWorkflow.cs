@@ -4,7 +4,7 @@ using Crew.Core.Jira;
 namespace Crew.Core.Issues;
 
 /// <summary>A status in a project's workflow: its name and Jira's category key (new, indeterminate, done).</summary>
-public record WorkflowStatus(string Name, string Category);
+public record WorkflowStatus(string Name, string Category, string? Id = null);
 
 /// <summary>
 /// A move in a project's workflow. <see cref="Type"/> is Jira's: INITIAL (create), GLOBAL (from any status) or
@@ -16,8 +16,36 @@ public record WorkflowMove(string Id, string Name, string Type, IReadOnlyList<st
 /// A project's whole workflow, read from Jira's workflow search (Jira admins only) and kept in settings. Gives the
 /// main path (the way a task normally goes) and the moves from any status. Nothing here knows any status by name.
 /// </summary>
-public record ProjectWorkflow(IReadOnlyList<WorkflowStatus> Statuses, IReadOnlyList<WorkflowMove> Moves, DateTimeOffset ReadAt, string? Id = null)
+public record ProjectWorkflow(IReadOnlyList<WorkflowStatus> Statuses, IReadOnlyList<WorkflowMove> Moves, DateTimeOffset ReadAt, string? Id = null,
+    int Version = 0)
 {
+    /// <summary>
+    /// A copy older than this is read again: 1 = the workflow most work types use, 2 = statuses named as Jira shows
+    /// them to this user (<see cref="Localized"/>).
+    /// </summary>
+    public const int CurrentVersion = 2;
+
+    /// <summary>
+    /// The workflow with its statuses named as the rest of Jira shows them to this user, matched by status ID: the
+    /// workflow answer has the stored name ("Canceled") where the issue and move answers can have a translated one
+    /// ("Cancelled"). Also the renames, so choices kept under the old name can follow.
+    /// </summary>
+    public (ProjectWorkflow Workflow, IReadOnlyList<(string From, string To)> Renamed) Localized(IReadOnlyList<JiraStatus> shown)
+    {
+        var renames = Statuses
+            .Select(s => (From: s.Name, To: shown.FirstOrDefault(x => x.Id is not null && x.Id == s.Id)?.Name))
+            .Where(r => r.To is { Length: > 0 } && r.To != r.From)
+            .Select(r => (r.From, To: r.To!)).ToList();
+        string Name(string n) => renames.FirstOrDefault(r => r.From.Equals(n, StringComparison.OrdinalIgnoreCase)).To ?? n;
+        var workflow = this with
+        {
+            Statuses = Statuses.Select(s => s with { Name = Name(s.Name) }).ToList(),
+            Moves = Moves.Select(m => m with { From = m.From.Select(Name).ToList(), To = Name(m.To) }).ToList(),
+            Version = CurrentVersion,
+        };
+        return (workflow, renames);
+    }
+
     /// <summary>
     /// The request that answers the workflow one work type of a project uses (POST, <see cref="ForTypeBody"/>), with
     /// its moves and statuses. A project can keep more than one (an old one for a single work type): Crew asks per type
@@ -103,11 +131,11 @@ public record ProjectWorkflow(IReadOnlyList<WorkflowStatus> Statuses, IReadOnlyL
     /// </summary>
     public static ProjectWorkflow? Parse(JsonElement root, string projectId, string? workflowId, DateTimeOffset now)
     {
-        var names = new Dictionary<string, (string Name, string Category)>();
+        var names = new Dictionary<string, (string Name, string Category, string? Id)>();
         if (root.TryGetProperty("statuses", out var all) && all.ValueKind == JsonValueKind.Array)
             foreach (var s in all.EnumerateArray())
                 if (Str(s, "statusReference") is { } r && Str(s, "name") is { } n)
-                    names[r] = (n, CategoryKey(Str(s, "statusCategory")));
+                    names[r] = (n, CategoryKey(Str(s, "statusCategory")), Str(s, "id"));
         foreach (var w in Workflows(root))
         {
             var scopeProject = w.TryGetProperty("scope", out var sc) && sc.TryGetProperty("project", out var p) ? Str(p, "id") : null;
@@ -116,7 +144,7 @@ public record ProjectWorkflow(IReadOnlyList<WorkflowStatus> Statuses, IReadOnlyL
             if (w.TryGetProperty("statuses", out var ws) && ws.ValueKind == JsonValueKind.Array)
                 foreach (var s in ws.EnumerateArray())
                     if (Str(s, "statusReference") is { } r && names.TryGetValue(r, out var st))
-                        statuses.Add(new WorkflowStatus(st.Name, st.Category));
+                        statuses.Add(new WorkflowStatus(st.Name, st.Category, st.Id));
             var moves = new List<WorkflowMove>();
             if (w.TryGetProperty("transitions", out var ts) && ts.ValueKind == JsonValueKind.Array)
                 foreach (var t in ts.EnumerateArray())

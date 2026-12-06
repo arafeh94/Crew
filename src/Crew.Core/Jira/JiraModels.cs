@@ -25,7 +25,8 @@ public record IssueTypeInfo(string Id, string Name, bool Subtask);
 public record DetailedIssue(JiraIssue Issue, string Description, string? Parent);
 
 /// <summary>A workflow status a project uses; Category is Jira's "new", "indeterminate" or "done".</summary>
-public record JiraStatus(string Name, string? Category);
+/// <summary>A status as Jira shows it to this user (its name can be translated: "Cancelled" for "Canceled"), with its ID.</summary>
+public record JiraStatus(string Name, string? Category, string? Id = null);
 
 /// <summary>
 /// A new Jira issue. Description is text in Crew's <see cref="Markup"/> (blank lines split paragraphs; ``` fences,

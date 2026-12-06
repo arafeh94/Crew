@@ -50,8 +50,8 @@ internal static class StatusMenuStore
     {
         var host = AppHost.Instance;
         var had = host.Settings.For(project)?.Workflow;
-        // A copy without its ID came from an older Crew that could take a work type's old workflow: read it again.
-        if (!force && had is { Id: not null } && DateTimeOffset.UtcNow - had.ReadAt < TimeSpan.FromDays(1)) return had;
+        // A copy from an older Crew (a work type's old workflow, statuses not named as Jira shows them): read it again.
+        if (!force && had is not null && had.Version >= ProjectWorkflow.CurrentVersion && DateTimeOffset.UtcNow - had.ReadAt < TimeSpan.FromDays(1)) return had;
         lock (Gate)
         {
             // Refused (not a Jira admin) or failed: try again tomorrow, not at every Settings open.
@@ -79,10 +79,20 @@ internal static class StatusMenuStore
             if (used.Count == 0) { Log.Write($"status menu: {project}: no workflow for its work types"); return had; }
             var (mostId, most) = used.MaxBy(p => p.Value.Types);
             using var doc = System.Text.Json.JsonDocument.Parse(most.Body);
-            var workflow = ProjectWorkflow.Parse(doc.RootElement, id, mostId, DateTimeOffset.UtcNow);
-            if (workflow is null) { Log.Write($"status menu: {project}: no team-managed workflow for project {id}"); return had; }
+            var read = ProjectWorkflow.Parse(doc.RootElement, id, mostId, DateTimeOffset.UtcNow);
+            if (read is null) { Log.Write($"status menu: {project}: no team-managed workflow for project {id}"); return had; }
+            // Statuses named as Jira shows them to this user (the moves' and issues' names), by ID.
+            IReadOnlyList<JiraStatus> shown = [];
+            try { shown = await host.Jira.StatusesAsync(project, ct); }
+            catch (Exception ex) { Log.Write($"status menu: {project}: couldn't read the status names: {ex.Message}"); }
+            var (workflow, renamed) = read.Localized(shown);
             lock (Gate) Refused.Remove(project);
-            Change(s => s.Make(project).Workflow = workflow);
+            Change(s =>
+            {
+                foreach (var (from, to) in renamed) s.RenameStatus(from, to);
+                s.Make(project).Workflow = workflow;
+            });
+            foreach (var (from, to) in renamed) Log.Write($"status menu: {project}: status {from} is shown as {to}");
             Log.Write($"status menu: {project}: workflow read, {workflow.Statuses.Count} statuses, {workflow.Moves.Count} moves, used by {most.Types} of {used.Values.Sum(v => v.Types)} work types");
             return workflow;
         }

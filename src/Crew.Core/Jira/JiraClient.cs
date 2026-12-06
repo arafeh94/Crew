@@ -155,7 +155,7 @@ public partial class JiraClient : IJiraClient
         return doc.RootElement.EnumerateArray()
             .Where(t => !Retired(Str(t, "name"))) // a retired type's old workflow (Ready For QA, Blocked…) isn't offered
             .SelectMany(t => t.TryGetProperty("statuses", out var st) && st.ValueKind == JsonValueKind.Array ? st.EnumerateArray() : Enumerable.Empty<JsonElement>())
-            .Select(x => new JiraStatus(Str(x, "name") ?? "", x.TryGetProperty("statusCategory", out var c) ? Str(c, "key") : null))
+            .Select(x => new JiraStatus(Str(x, "name") ?? "", x.TryGetProperty("statusCategory", out var c) ? Str(c, "key") : null, Str(x, "id")))
             .Where(x => x.Name.Length > 0)
             .DistinctBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
