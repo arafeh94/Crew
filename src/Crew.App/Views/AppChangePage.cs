@@ -26,6 +26,7 @@ internal sealed class AppChangePage
     private readonly AgentOverlay _overlay;
 
     private readonly TextBlock _status, _statusText;
+    private readonly ScrollViewer _content;
     private readonly AgentBar _bar;
     private readonly Button _primary = CrewButton("", "Restart", primary: true);
     private readonly Button _drop = CrewButton("", "Drop");
@@ -60,7 +61,7 @@ internal sealed class AppChangePage
             Spacing = 0,
             Children = { _status, Gap(_statusText, 8), Gap(_rounds, 28) },
         };
-        var content = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = column };
+        var content = _content = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = column };
 
         _bar = new AgentBar("", _primary, _drop);
         _bar.Send += () => _onSend?.Invoke();
@@ -120,7 +121,8 @@ internal sealed class AppChangePage
         if (change.Phase is AppChangePhase.Nothing or AppChangePhase.Dropped) _steps.Set(-1);
         else _steps.Set(Current(change), allDone: change.Phase == AppChangePhase.Done);
 
-        // The agent at work covers the page, as on a widget's tab.
+        // The agent at work covers the page, as on a widget's tab; what is under it hides, so it doesn't show through.
+        _content.Visibility = change.Busy ? Visibility.Collapsed : Visibility.Visible;
         if (change.Busy && !_overlay.Working && _root.IsLoaded) _overlay.ShowWorking(Asked(change));
         else if (!change.Busy) _overlay.Hide();
         Next(change);
@@ -137,8 +139,11 @@ internal sealed class AppChangePage
     private string Asked(AppChange change)
     {
         var request = change.Rounds.Count > 0 ? change.Rounds[^1].Request : change.Request;
-        var line = request.Trim().Split('\n')[0].Trim();
-        return line.Length > 0 ? line : _heal ? "Reading Crew's log" : "Building the idea";
+        var (words, files) = AttachedFiles.Split(request);
+        var line = words.Trim().Split('\n')[0].Trim();
+        if (line.Length > 0) return line;
+        if (files.Count > 0) return files.Count == 1 ? "1 attached file" : $"{files.Count} attached files";
+        return _heal ? "Reading Crew's log" : "Building the idea";
     }
 
     /// <summary>Which of the four steps the change is on.</summary>
@@ -225,16 +230,32 @@ internal sealed class AppChangePage
             CharacterSpacing = 120,
             Foreground = Theme.B(p.Text3),
         };
+        // What was asked, in the user's words; the attached files by name (the agent got their paths).
+        var (words, files) = AttachedFiles.Split(round.Request);
         var ask = new TextBlock
         {
-            Text = round.Request.Length > 0 ? round.Request : "Read Crew's log and fix what it shows.",
+            Text = words.Length > 0 ? words : files.Count > 0 ? "" : "Read Crew's log and fix what it shows.",
             FontSize = 13,
             Foreground = Theme.B(p.Text2),
             TextWrapping = TextWrapping.Wrap,
             IsTextSelectionEnabled = true,
+            Visibility = words.Length > 0 || files.Count == 0 ? Visibility.Visible : Visibility.Collapsed,
         };
+        var card = new StackPanel { Spacing = 6, Children = { who, ask } };
+        if (files.Count > 0)
+            card.Children.Add(new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                Children =
+                {
+                    new FontIcon { Glyph = "\uE723", FontSize = 12, Foreground = Theme.B(p.Text3) },
+                    new TextBlock { Text = string.Join(", ", files), FontSize = 12, Foreground = Theme.B(p.Text3), TextTrimming = TextTrimming.CharacterEllipsis },
+                },
+            });
         var answer = new TextBlock { FontSize = 14, Foreground = Theme.B(p.Text1), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
-        _rounds.Children.Add(Card(new StackPanel { Spacing = 6, Children = { who, ask, answer } }));
+        card.Children.Add(answer);
+        _rounds.Children.Add(Card(card));
         _answers.Add(answer);
     }
 
