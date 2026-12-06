@@ -124,6 +124,29 @@ public class InsightService(IJiraClient jira, IRelay relay, IModelHealth? health
         return new IssueInsight(string.IsNullOrWhiteSpace(raw.Summary) ? null : Short(raw.Summary.Trim()), health, actions, null, null);
     }
 
+    /// <summary>
+    /// A fixed rule over the AI's picks: an issue whose branch is merged into dev, and that hasn't reached review yet
+    /// (still To Do or In Progress), gets "Move to In Review" as its first suggestion (moved up when the AI picked it).
+    /// </summary>
+    public static IssueInsight WithReviewRule(IssueInsight ins, IssueContext ctx)
+    {
+        if (ctx.Git?.Branches.FirstOrDefault(b => b.Into.Any(IsDev)) is not { } merged) return ins;
+        var status = ctx.Issue.Status;
+        if (ctx.Issue.StatusCategory is "done" || Reviewish(status)) return ins;
+        var review = ctx.Transitions.FirstOrDefault(t => t.ToStatus.Equals("In Review", StringComparison.OrdinalIgnoreCase))
+            ?? ctx.Transitions.FirstOrDefault(t => t.ToStatus.Contains("review", StringComparison.OrdinalIgnoreCase) && t.ToCategory != "done");
+        if (review is null) return ins;
+        var picked = ins.Actions.FirstOrDefault(a => a.Type == SupportedActions.Transition && a.Transition?.Id == review.Id);
+        var first = picked ?? new SuggestedAction(SupportedActions.Transition, $"Move to {review.ToStatus}",
+            $"{merged.Name} is merged into dev.", null, review, null);
+        var actions = ins.Actions.Where(a => a != picked).Prepend(first).Take(MaxActions).ToList();
+        return ins with { Actions = actions };
+
+        static bool IsDev(string branch) => branch.Equals("dev", StringComparison.OrdinalIgnoreCase) || branch.Equals("develop", StringComparison.OrdinalIgnoreCase);
+        // In review or past it (QA, UAT, testing): moving it back to review would be wrong.
+        static bool Reviewish(string s) => new[] { "review", "qa", "uat", "test" }.Any(w => s.Contains(w, StringComparison.OrdinalIgnoreCase));
+    }
+
     public static Transition? FindTransition(string? name, IReadOnlyList<Transition> transitions)
     {
         if (string.IsNullOrWhiteSpace(name)) return null;

@@ -21,6 +21,15 @@ public static class PeopleNames
     public static string Of(string accountId, string jiraName) =>
         Volatile.Read(ref _labels).TryGetValue(accountId, out var label) ? label : jiraName;
 
+    /// <summary>A Jira user's Teams name, else their Jira name.</summary>
+    public static string Of(Crew.Core.Jira.JiraUser user) => Of(user.AccountId, user.DisplayName);
+
+    /// <summary>A Jira user's Teams name; <paramref name="none"/> when there's no user.</summary>
+    public static string Of(Crew.Core.Jira.JiraUser? user, string none) => user is null ? none : Of(user);
+
+    /// <summary>A team member's Teams name, else their Jira name.</summary>
+    public static string Of(Crew.Core.Settings.TeamMember member) => Of(member.AccountId, member.DisplayName);
+
     /// <summary>Reads the names in the background when they're an hour old or not read yet. Cheap to call often.</summary>
     public static void RefreshSoon()
     {

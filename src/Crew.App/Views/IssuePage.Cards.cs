@@ -155,7 +155,7 @@ public sealed partial class IssuePage
         });
     }
 
-    /// <summary>Overview: everything at a glance. Full page: two columns (3:2), stacked below 760 px. Side panel: one column.</summary>
+    /// <summary>Overview: everything at a glance. Full page: two columns (7:3), stacked below 1040 px. Side panel: one column.</summary>
     private FrameworkElement Overview(IssueContext ctx, bool partial)
     {
         var i = ctx.Issue;
@@ -205,12 +205,12 @@ public sealed partial class IssuePage
         _homes[e] = into;
     }
 
-    /// <summary>Two columns, 3:2; the right one goes under the left below 760 px.</summary>
+    /// <summary>Two columns, 7:3; the right one goes under the left below 1040 px (at 30% it would be too narrow for Details).</summary>
     private static Grid Columns(FrameworkElement left, FrameworkElement right)
     {
         var g = new Grid { ColumnSpacing = 16, RowSpacing = 16 };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(7, GridUnitType.Star) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
         g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Grid.SetColumn(right, 1);
@@ -219,12 +219,12 @@ public sealed partial class IssuePage
         bool? stacked = null;
         g.SizeChanged += (_, e) =>
         {
-            var narrow = e.NewSize.Width < 760;
+            var narrow = e.NewSize.Width < 1040;
             if (stacked == narrow) return;
             stacked = narrow;
             Grid.SetColumn(right, narrow ? 0 : 1);
             Grid.SetRow(right, narrow ? 1 : 0);
-            g.ColumnDefinitions[1].Width = narrow ? new GridLength(0) : new GridLength(2, GridUnitType.Star);
+            g.ColumnDefinitions[1].Width = narrow ? new GridLength(0) : new GridLength(3, GridUnitType.Star);
             g.ColumnSpacing = narrow ? 0 : 16;
         };
         return g;
@@ -489,7 +489,7 @@ public sealed partial class IssuePage
         FrameworkElement who;
         Button pick;
         {
-            UIElement face = s.Assignee is { } a ? Avatar(a.DisplayName, 22) : new Border
+            UIElement face = s.Assignee is { } a ? Avatar(PeopleNames.Of(a), 22) : new Border
             {
                 Width = 22,
                 Height = 22,
@@ -498,7 +498,7 @@ public sealed partial class IssuePage
                 BorderBrush = Theme.B(P.Text3),
                 Child = new FontIcon { Glyph = "\uE710", FontSize = 10, Foreground = Theme.B(P.Text3) },
             };
-            who = pick = IconButton(face, s.Assignee is { } p ? $"{s.Key}: {p.DisplayName}. Change" : $"Assign {s.Key}");
+            who = pick = IconButton(face, s.Assignee is { } p ? $"{s.Key}: {PeopleNames.Of(p)}. Change" : $"Assign {s.Key}");
             pick.Width = pick.Height = 30;
         }
         pick.Click += (_, _) => AssignSubtask(s, pick);
@@ -534,7 +534,7 @@ public sealed partial class IssuePage
                     else if (_host.Settings.Team.FirstOrDefault(m => m.AccountId == id) is { } member)
                     {
                         await _host.AssignAsync(sub.Key, member, CancellationToken.None);
-                        WindowHelpers.Toast(_title, $"{sub.Key} assigned to {member.DisplayName}");
+                        WindowHelpers.Toast(_title, $"{sub.Key} assigned to {PeopleNames.Of(member)}");
                     }
                     await LoadSubtasksAsync();
                 }
@@ -660,13 +660,13 @@ public sealed partial class IssuePage
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(priorityTile, $"Priority: {i.Priority ?? "none"}. Change");
 
         // Assignee: one person (the shared people picker).
-        var assignTile = Tile("Assignee", Value(Avatar(i.Assignee?.DisplayName, 20), new TextBlock { Text = i.Assignee?.DisplayName ?? "Unassigned" }, i.Assignee is null ? P.Text3 : null));
+        var assignTile = Tile("Assignee", Value(Avatar(i.Assignee is { } who ? PeopleNames.Of(who) : null, 20), new TextBlock { Text = PeopleNames.Of(i.Assignee, "Unassigned") }, i.Assignee is null ? P.Text3 : null));
         var assign = AssignPicker(i);
         Place(Pressable(assignTile, () => { if (!_assigning) assign.OpenAt(assignTile); }), 1, 0);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(assignTile, $"Assignee: {i.Assignee?.DisplayName ?? "unassigned"}. Change");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(assignTile, $"Assignee: {PeopleNames.Of(i.Assignee, "unassigned")}. Change");
 
         // Reporter: shown, not changed here.
-        Place(Tile("Reporter", Value(Avatar(i.Reporter?.DisplayName, 20), new TextBlock { Text = i.Reporter?.DisplayName ?? "Unknown" })), 1, 1);
+        Place(Tile("Reporter", Value(Avatar(i.Reporter is { } by ? PeopleNames.Of(by) : null, 20), new TextBlock { Text = PeopleNames.Of(i.Reporter, "Unknown") })), 1, 1);
 
         // Parent: across the card, green when there is one, with Change and remove.
         Place(ParentTile(i), 2, 0, 2);
@@ -798,7 +798,7 @@ public sealed partial class IssuePage
             else if ((_host.Settings.Team.FirstOrDefault(m => m.AccountId == id) ?? (_host.Settings.Me() is { } me && me.AccountId == id ? me : null)) is { } member)
             {
                 await _host.AssignAsync(_key, member, CancellationToken.None);
-                Done($"{_key} assigned to {member.DisplayName}.");
+                Done($"{_key} assigned to {PeopleNames.Of(member)}.");
             }
         }
         catch (Exception ex)
@@ -940,12 +940,12 @@ public sealed partial class IssuePage
             var text = FormattedText(c.Text, i.Attachments ?? [], unnamed.TryGetValue(c, out var u) ? u : [], unnamedFiles.TryGetValue(c, out var uf) ? uf : [], refs: refs);
             if (refs.Row() is { } row) text.Children.Add(row);
             var who = new TextBlock { FontSize = 12.5 };
-            who.Inlines.Add(new Run { Text = c.Author?.DisplayName ?? "Someone", FontWeight = FontWeights.SemiBold, Foreground = Theme.B(P.Text1) });
+            who.Inlines.Add(new Run { Text = PeopleNames.Of(c.Author, "Someone"), FontWeight = FontWeights.SemiBold, Foreground = Theme.B(P.Text1) });
             who.Inlines.Add(new Run { Text = "  " + BoardView.Ago(c.Created, now), Foreground = Theme.B(P.Text3) });
             var g = new Grid { ColumnSpacing = 10 };
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var avatar = Avatar(c.Author?.DisplayName, 28);
+            var avatar = Avatar(c.Author is { } au ? PeopleNames.Of(au) : null, 28);
             avatar.VerticalAlignment = VerticalAlignment.Top;
             var right = new StackPanel { Spacing = 3, Children = { who, text } };
             Grid.SetColumn(right, 1);
@@ -969,26 +969,68 @@ public sealed partial class IssuePage
         .SelectMany(h => h.Items.Where(x => x.Field.ToLowerInvariant() is "status" or "assignee" or "priority" or "resolution").Select(x => (h, x)))
         .OrderByDescending(p => p.h.Created).Take(25).ToList();
 
-    /// <summary>History as a table, scrolling sideways when the column is too narrow for it.</summary>
+    /// <summary>
+    /// History in the Activity feed's rows (<see cref="FeedRow"/>), under day headings: who, the change as pills
+    /// (status from → to, the new assignee, priority or resolution), and how long ago.
+    /// </summary>
     private static FrameworkElement HistoryCard(IssueContext ctx)
     {
         var items = HistoryItems(ctx);
         var body = new StackPanel { Spacing = 8 };
         body.Children.Add(Head("History", items.Count > 0 ? $"{items.Count}" : null));
-        if (items.Count == 0) body.Children.Add(Text("No status or assignee changes.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
-        else
+        if (items.Count == 0)
         {
-            var table = (FrameworkElement)HistoryTable(items, DateTimeOffset.UtcNow);
-            table.MinWidth = 520;
-            body.Children.Add(new ScrollViewer
-            {
-                Content = table,
-                HorizontalScrollMode = ScrollMode.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                VerticalScrollMode = ScrollMode.Disabled,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            });
+            body.Children.Add(Text("No status or assignee changes.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+            return Card(body);
         }
+        var now = DateTimeOffset.UtcNow;
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        var list = new StackPanel();
+        var rows = new List<Grid>();
+        var (nameWidth, changeWidth) = (130.0, 200.0);
+        foreach (var day in items.GroupBy(i => DateOnly.FromDateTime(i.h.Created.ToLocalTime().Date)))
+        {
+            var head = FeedRow.DayHead(Crew.Core.Activity.ActivityFeed.DayLabel(day.Key, today));
+            if (list.Children.Count == 0) head.Margin = new Thickness(0, 0, 0, 6);
+            list.Children.Add(head);
+            var dayItems = day.ToList();
+            for (var i = 0; i < dayItems.Count; i++)
+            {
+                var (h, x) = dayItems[i];
+                var who = h.Author is { } au ? PeopleNames.Of(au) : null;
+                var change = HistoryChange(x);
+                var row = FeedRow.Build(who ?? "Jira", who ?? "Jira", change, Crew.Core.Activity.ActivityFeed.Time(h.Created, now), nameWidth);
+                FeedRow.Fit(change, changeWidth);
+                row.Root.BorderThickness = new Thickness(0, 0, 0, i == dayItems.Count - 1 ? 0 : 1); // no divider under a day's last row
+                rows.Add(row.Grid);
+                list.Children.Add(row.Root);
+            }
+        }
+        // The card's column width decides the name's and the change's room, as in the Activity feed.
+        list.SizeChanged += (_, e) =>
+        {
+            var (name, room) = FeedRow.Widths(e.NewSize.Width, 0);
+            if (name == nameWidth && room == changeWidth) return;
+            (nameWidth, changeWidth) = (name, room);
+            foreach (var r in rows) FeedRow.Resize(r, name, room);
+        };
+        body.Children.Add(list);
         return Card(body);
+    }
+
+    /// <summary>One history change as the feed draws it.</summary>
+    private static StackPanel HistoryChange(ChangeItem x)
+    {
+        var panel = FeedRow.Change();
+        switch (x.Field.ToLowerInvariant())
+        {
+            case "status":
+                return FeedRow.Status(panel, x.FromText, x.ToText ?? "?", "Moved to");
+            case "assignee":
+                return FeedRow.FromTo(panel, x.ToText is null ? null : "Assigned", null, NeutralPill("", x.To is { Length: > 0 } id ? PeopleNames.Of(id, x.ToText ?? id) : x.ToText ?? "Unassigned"));
+            default: // priority, resolution
+                var field = char.ToUpperInvariant(x.Field[0]) + x.Field[1..];
+                return FeedRow.FromTo(panel, field, x.FromText is { Length: > 0 } from ? NeutralPill(null, from) : null, NeutralPill(null, x.ToText ?? "none"));
+        }
     }
 }

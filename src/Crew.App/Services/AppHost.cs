@@ -284,7 +284,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
             try
             {
                 if (JsonSerializer.Deserialize<IssueInsight>(hit.Json, BriefService.Json) is { } saved)
-                    return saved with { Cached = true, At = hit.At };
+                    return InsightService.WithReviewRule(saved with { Cached = true, At = hit.At }, ctx); // git may have moved since
             }
             catch (JsonException) { /* fall through and ask again */ }
         }
@@ -292,7 +292,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         var fresh = await Task.Run(() => Insights.AnalyzeAsync(ctx, Settings, now, ct), ct) with { At = now };
         Log.Write($"timing: AI insight {ctx.Issue.Key} in {watch.Elapsed.TotalSeconds:0.0} s by {fresh.DraftedBy ?? "none"}{(fresh.Unavailable is { } u ? " · " + u : "")}");
         if (fresh.Unavailable is null) State.SetCached(cacheKey, fingerprint, JsonSerializer.Serialize(fresh, BriefService.Json), now);
-        return fresh;
+        return InsightService.WithReviewRule(fresh, ctx); // merged into dev: Move to In Review first, AI or not
     }
 
     /// <summary>"More detail" for an issue; cached like the short summary (same fingerprint), unless forced.</summary>
@@ -498,7 +498,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         State.RecordAction(Crew.Core.State.ActionTaken.TargetOf(null, member.DisplayName), "assigned", key, Settings.IssueUrl(key), now);
         State.RecordAction(key, "assigned", member.DisplayName, Settings.IssueUrl(key), now);
         ActionTaken?.Invoke();
-        Changed(key, what: $"assigned to {member.DisplayName}");
+        Changed(key, what: $"assigned to {PeopleNames.Of(member)}");
         _ = RefreshAsync(CancellationToken.None);
     }
 
@@ -1001,7 +1001,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     public async Task<CreatedIssue> CreateIssueAsync(IssueDraft draft, CancellationToken ct, Crew.Core.Issues.TaskPlan? plan = null,
         IReadOnlyList<UploadFile>? images = null)
     {
-        var created = await QuickIssues.CreateAsync(draft, ct, plan, images);
+        var created = await QuickIssues.CreateAsync(draft, ct, plan, images, Settings.Team); // @names in it mention them
         // A new issue can be a parent at once (e.g. an epic made to hold tasks), without reading the list again.
         if (_parents is { } kept)
             _parents = (kept.Projects, kept.Issues.Prepend(new JiraIssue(created.Key, draft.Summary, "To Do", draft.Assignee is { } a ? new JiraUser(a.AccountId, a.DisplayName) : null,

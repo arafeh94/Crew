@@ -55,7 +55,7 @@ public sealed class ActionsPanel
     }
 
     /// <summary>Fills the New issue box (set by the window).</summary>
-    public Action<string>? NewTaskFor { get; set; }
+    public Action<string, TeamMember?>? NewTaskFor { get; set; }
 
     /// <summary>Scrolls the board to an issue and flashes it (set by the window).</summary>
     public Action<string>? RevealTask { get; set; }

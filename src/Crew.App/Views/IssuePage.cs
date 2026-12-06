@@ -354,7 +354,18 @@ public sealed partial class IssuePage
         Grid.SetRow(scroll, 1);
         root.Children.Add(header);
         root.Children.Add(scroll);
+        _diffPanel = new DiffPanel(root, new Thickness(0)); // Diff opens over the page's right side
         return root;
+    }
+
+    /// <summary>The full page's diff side panel; null in the board's side panel (Diff opens a tab there).</summary>
+    private DiffPanel? _diffPanel;
+
+    /// <summary>The issue's branches in the diff side panel (a tab when there's no room for one).</summary>
+    private void ShowDiff(IReadOnlyList<Crew.Core.Git.GitBranch> branches)
+    {
+        if (_diffPanel is not { } panel) { App.OpenDiff(_key, branches); return; }
+        panel.Show("diff:" + _key, close => new DiffPage(_key, branches, openInTab: () => { panel.Close(); App.OpenDiff(_key, branches); }, close));
     }
 
     /// <summary>
@@ -900,7 +911,8 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         if (ins.Unavailable is { } u)
         {
             _ai.Children.Add(Text(u, "BodyTextBlockStyle", "SystemFillColorCautionBrush"));
-            _suggested.Children.Add(Text("Use the actions below.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
+            if (ins.Actions.Count > 0) RenderSuggested(ins); // Crew's own rules still suggest (merged into dev: In Review)
+            else _suggested.Children.Add(Text("Use the actions below.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
             return;
         }
         _ai.Children.Add(HealthPill(ins.Health));
@@ -1129,58 +1141,6 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         IReadOnlyList<Crew.Core.Jira.JiraAttachment>? unnamedFiles = null, RichText.Cursor? cursor = null, bool highlight = false, RichText.References? refs = null) =>
         RichText.Render(text, attachments, unnamed, Failed, unnamedFiles, _key, cursor, highlight, refs);
 
-    /// <summary>History as a table: When | Who | Field | From → To.</summary>
-    private static UIElement HistoryTable(IReadOnlyList<(Crew.Core.Jira.ChangeHistory h, Crew.Core.Jira.ChangeItem x)> items, DateTimeOffset now)
-    {
-        var g = new Grid { ColumnSpacing = 16, RowSpacing = 0 };
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.4, GridUnitType.Star) });
-
-        void Add(UIElement e, int row, int col)
-        {
-            Grid.SetRow((FrameworkElement)e, row);
-            Grid.SetColumn((FrameworkElement)e, col);
-            g.Children.Add(e);
-        }
-        TextBlock Cell(string t, string? brush = null, bool bold = false) => new()
-        {
-            Text = t,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            VerticalAlignment = VerticalAlignment.Center,
-            FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal,
-            Foreground = Brush(brush ?? "TextFillColorPrimaryBrush"),
-            Margin = new Thickness(0, 6, 0, 6),
-        };
-
-        g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        string[] heads = ["When", "Who", "Field", "Change"];
-        for (var c = 0; c < heads.Length; c++) Add(Cell(heads[c], "TextFillColorTertiaryBrush"), 0, c);
-
-        for (var i = 0; i < items.Count; i++)
-        {
-            var (h, x) = items[i];
-            var row = i + 1;
-            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            // Row divider
-            var line = new Border { Height = 1, Background = Brush("CrewDivider"), VerticalAlignment = VerticalAlignment.Top };
-            Grid.SetColumnSpan(line, 4);
-            Add(line, row, 0);
-            Add(Cell(BoardView.Ago(h.Created, now), "TextFillColorSecondaryBrush"), row, 0);
-            Add(Cell(h.Author is { } who ? Names.Short(who.DisplayName) : "Jira"), row, 1);
-            Add(Cell(char.ToUpperInvariant(x.Field[0]) + x.Field[1..], "TextFillColorSecondaryBrush"), row, 2);
-            var change = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-            var person = x.Field.Equals("assignee", StringComparison.OrdinalIgnoreCase);
-            string Value(string? v) => v is null ? "none" : person ? Names.Short(v) : v;
-            change.Children.Add(Cell(Value(x.FromText), "TextFillColorSecondaryBrush"));
-            change.Children.Add(new FontIcon { Glyph = "\uE72A", FontSize = 11, Foreground = Brush("TextFillColorTertiaryBrush") });
-            change.Children.Add(Cell(Value(x.ToText), null, bold: true));
-            Add(change, row, 3);
-        }
-        return g;
-    }
-
     /// <summary>"Diff  8": the count of changed files arrives a moment later (git runs in the background).</summary>
     private Button DiffButton(IReadOnlyList<Crew.Core.Git.GitBranch> branches)
     {
@@ -1197,7 +1157,7 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
             Child = count,
         };
         ((StackPanel)diff.Content).Children.Add(chip);
-        diff.Click += (_, _) => App.OpenDiff(_key, branches);
+        diff.Click += (_, _) => ShowDiff(branches);
         diff.Loaded += async (_, _) =>
         {
             if (chip.Visibility == Visibility.Visible) return;

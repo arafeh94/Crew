@@ -160,7 +160,7 @@ public partial class JiraClient : IJiraClient
             ["issuetype"] = new { id = issue.IssueTypeId },
             ["summary"] = issue.Summary,
             // The same formatting as with images (wiki markup) and as comments: a ``` block stays a code block.
-            ["description"] = Markup.ToAdf(issue.Description, _ => null),
+            ["description"] = Markup.ToAdf(issue.Description, issue.Mentions ?? (_ => null)),
         };
         if (issue.AssigneeAccountId is { } a) fields["assignee"] = new { accountId = a };
         if (issue.Labels is { Count: > 0 } labels) fields["labels"] = labels;

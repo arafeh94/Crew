@@ -32,8 +32,9 @@ public record JiraStatus(string Name, string? Category);
 /// "- " lists, `code` and **bold** become Jira formatting). Labels can't hold spaces.
 /// </summary>
 /// <param name="ParentKey">The issue it belongs to (Jira's parent: an epic, or the task of a subtask); null for none.</param>
+/// <param name="Mentions">Turns an @word of the description into a Jira mention (null: not a person); none without it.</param>
 public record NewIssue(string ProjectKey, string IssueTypeId, string Summary, string Description, string? AssigneeAccountId,
-    IReadOnlyList<string>? Labels = null, string? ParentKey = null);
+    IReadOnlyList<string>? Labels = null, string? ParentKey = null, Func<string, Adf.Mention?>? Mentions = null);
 
 public record CreatedIssue(string Key, string Url);
 
