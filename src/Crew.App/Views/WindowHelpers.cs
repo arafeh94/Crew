@@ -559,6 +559,14 @@ internal static partial class WindowHelpers
         };
         return Style(b, primary ? ButtonKind.Contained : text ? ButtonKind.Text : ButtonKind.Outlined);
     }
+
+    /// <summary>Changes a <see cref="CrewButton"/>'s icon and label in place (a button whose action changes with the state).</summary>
+    public static void Relabel(Button b, string glyph, string label)
+    {
+        if (b.Content is not StackPanel { Children: [FontIcon icon, TextBlock text] }) return;
+        icon.Glyph = glyph;
+        text.Text = label.ToUpperInvariant();
+    }
     // ---- Skeleton loading: grey shapes in the layout of what is coming, gently pulsing. ----
 
     /// <summary>One pulsing placeholder block.</summary>

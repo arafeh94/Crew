@@ -68,6 +68,7 @@ public partial class App : Application
         Updates.Start(); // says how the last update went; looks for new commits now and then
         GhSetup.CheckAtStart(); // GitHub's CLI missing: a notification offers to install it
         BackgroundReviews.Resume(); // reviews that kept going while Crew was closed: notified when they finish
+        AppChanges.Start(); // Self heal / Idea! rounds left running carry on; after a Restart, its tab asks whether it works
         host.SettingsReloaded += () => BrowserExtension.Refresh(AppHost.Instance.Settings.ApiPort);
 
         // Setup, one step per page, before the home page: after each update (a new Crew version) every step; on a
@@ -238,6 +239,16 @@ public partial class App : Application
         ShowMain();
         _main!.SelectWidget(widgetId);
     }
+
+    /// <summary>A Self heal or Idea! tab (opened, or brought to the front).</summary>
+    public static void OpenChange(string changeId)
+    {
+        ShowMain();
+        _main!.OpenChangeTab(changeId);
+    }
+
+    /// <summary>The change's tab is the one on screen, with Crew in front: no Windows notification needed.</summary>
+    public static bool ChangeShown(string changeId) => _main?.ChangeShown(changeId) == true;
 
     /// <summary>A widget's bug report (crew.reportBug): Crew in front with Home's New issue panel filled in.</summary>
     public static Task<Crew.Core.Jira.CreatedIssue?> ReportBug(Crew.Core.Issues.IssueDraft draft, IReadOnlyList<Crew.Core.Jira.UploadFile> files, string from)

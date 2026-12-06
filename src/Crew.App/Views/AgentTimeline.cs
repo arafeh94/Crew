@@ -38,7 +38,8 @@ public sealed class AgentTimeline : Grid
     private bool _pumping, _running;
     private int _generation;
 
-    public AgentTimeline()
+    /// <param name="title">The heading over the steps: what the agent is doing.</param>
+    public AgentTimeline(string title = "Agent Building")
     {
         HorizontalAlignment = HorizontalAlignment.Center;
         VerticalAlignment = VerticalAlignment.Center;
@@ -48,7 +49,7 @@ public sealed class AgentTimeline : Grid
         header.Children.Add(Logo());
         header.Children.Add(new TextBlock
         {
-            Text = "Agent Building",
+            Text = title,
             FontSize = 20,
             FontWeight = FontWeights.SemiBold,
             Foreground = Theme.B(Theme.Current.Text1),
