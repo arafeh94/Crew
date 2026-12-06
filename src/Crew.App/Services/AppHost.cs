@@ -128,8 +128,21 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         var history = Jira.ChangelogAsync(key, ct);
         var transitions = Jira.TransitionsAsync(key, ct);
         var git = GitFactsAsync([key], ct, fetch: false, urgent: true); // opening a tab never waits on the network, nor on the poll
-        if (issueFirst is not null) issueFirst(await issue);
-        await Task.WhenAll(issue, history, transitions, git);
+        var all = Task.WhenAll(issue, history, transitions, git);
+        if (issueFirst is not null)
+        {
+            try { issueFirst(await issue); }
+            catch
+            {
+                // The issue failed (a key that isn't on this Jira site: 404) or drawing it did. The history and moves
+                // read for it fail too, and nobody awaited them: each came back later as an "unobserved task" in
+                // crew.log. Look at their outcome before passing the first error on.
+                _ = all.ContinueWith(t => _ = t.Exception, CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                throw;
+            }
+        }
+        await all;
         var ctx = new IssueContext(issue.Result, history.Result, transitions.Result);
         RememberMoves(key, issue.Result.Status, transitions.Result);
         if (git.Result is { } facts && facts.TryGetValue(key, out var g)) ctx = ctx with { Git = g };
@@ -155,7 +168,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         lock (_moveCache)
         {
             _moveCache[key + "|" + status] = moves;
-            _moveCache[key[..key.IndexOf('_')] + "|" + status] = moves;
+            _moveCache[ProjectOf(key) + "|" + status] = moves;
         }
     }
 
