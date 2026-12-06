@@ -41,7 +41,11 @@ public sealed class GridPicker : IPicker
             Setters = { new Setter(Control.PaddingProperty, new Thickness(4)) },
         };
         _flyout.Opening += (_, _) => Fill();
-        _flyout.Opened += (_, _) => (_grid.SelectedItem as GridViewItem ?? _grid.Items.FirstOrDefault() as GridViewItem)?.Focus(FocusState.Programmatic);
+        _flyout.Opened += (_, _) =>
+        {
+            var grid = _firstSection ?? _grid;
+            (grid.SelectedItem as GridViewItem ?? grid.Items.FirstOrDefault() as GridViewItem)?.Focus(FocusState.Programmatic);
+        };
         _grid.KeyDown += (_, e) =>
         {
             if (e.Key is not (VirtualKey.Enter or VirtualKey.Space) || (e.OriginalSource as GridViewItem ?? _grid.SelectedItem as GridViewItem)?.Tag is not string tag) return;
@@ -75,6 +79,15 @@ public sealed class GridPicker : IPicker
 
     /// <summary>A menu of actions, not a setting: picking any tile raises <see cref="Changed"/>, the highlighted one too.</summary>
     public bool Command { get; init; }
+
+    /// <summary>
+    /// Sections over the choices, in order (a status menu's "Next", "Stop"…): each takes the next
+    /// <c>Count</c> choices, under its <c>Title</c> (none for an empty title). Choices past the last section go at the end.
+    /// Only for one-pick pickers.
+    /// </summary>
+    public IReadOnlyList<(string Title, int Count)>? Sections { get; init; }
+
+    private GridView? _firstSection;
 
     /// <summary>
     /// A pin in each tile's top-right corner (the widget launcher): whether a tag is pinned, or null for a tile without
@@ -221,6 +234,7 @@ public sealed class GridPicker : IPicker
 
     private void Fill()
     {
+        if (!Multiple && Sections is { } sections && sections.Any(x => x.Title.Length > 0)) { FillSections(sections); return; }
         if (Header is not null && _flyout.Content == _grid)
         {
             var title = Text(Header, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
@@ -241,46 +255,110 @@ public sealed class GridPicker : IPicker
         _grid.Height = Math.Max(1, rows) * (TileHeight + 4);
         foreach (var c in tiles)
         {
-            var tile = new StackPanel
-            {
-                Spacing = 4,
-                VerticalAlignment = VerticalAlignment.Center,
-                Children =
-                {
-                    Badged is { } badged && c.Tag != AddTag ? WithCentre(Badge(badged, c.Glyph, 16)) : WithCentre(IconOf(c.Glyph, 16)),
-                    new TextBlock
-                    {
-                        Text = c.Label,
-                        FontSize = 12,
-                        TextAlignment = TextAlignment.Center,
-                        TextWrapping = TextWrapping.Wrap, // two lines before trimming, so "Under Refinement" fits
-                        MaxLines = 2,
-                        TextTrimming = TextTrimming.CharacterEllipsis,
-                        HorizontalAlignment = HorizontalAlignment.Stretch,
-                    },
-                },
-            };
-            var item = new GridViewItem
-            {
-                Tag = c.Tag,
-                Width = TileWidth,
-                Height = TileHeight,
-                MinWidth = 0,
-                MinHeight = 0,
-                Margin = new Thickness(2),
-                Padding = new Thickness(4),
-                HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                VerticalContentAlignment = VerticalAlignment.Stretch, // the tile centres itself; a pin sits in the corner
-                Content = PinnedOf?.Invoke(c.Tag) is { } pinned ? WithPin(tile, c.Tag, pinned) : tile,
-            };
-            if (c.Tag == AddTag) item.Tapped += (_, _) => RunAdd();
-            else if (!Multiple) item.Tapped += (_, _) => Pick(c.Tag); // several: the grid toggles the tile itself
+            var item = Tile(c);
             _grid.Items.Add(item);
             // SelectedItems.Add throws (E_UNEXPECTED) in single mode: there the one chosen tile is SelectedItem.
             if (Multiple) { if (_picked.Contains(c.Tag)) _grid.SelectedItems.Add(item); }
             else if (c.Tag == Selected) _grid.SelectedItem = item;
         }
         _filling = false;
+    }
+
+    /// <summary>
+    /// The tiles in <see cref="Sections"/>: a small heading over each titled section, and each section its own block of
+    /// tiles (the same tiles, sized the same way).
+    /// </summary>
+    private void FillSections(IReadOnlyList<(string Title, int Count)> sections)
+    {
+        var panel = new StackPanel { Spacing = 2 };
+        if (Header is not null)
+        {
+            var title = Text(Header, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+            title.Margin = new Thickness(6, 2, 6, 4);
+            panel.Children.Add(title);
+        }
+        var parts = new List<(string Title, List<(string Tag, string Label, string Glyph)> Tiles)>();
+        var at = 0;
+        foreach (var (name, count) in sections)
+        {
+            parts.Add((name, _choices.Skip(at).Take(Math.Max(0, count)).ToList()));
+            at += Math.Max(0, count);
+        }
+        if (at < _choices.Count) parts.Add(("", _choices.Skip(at).ToList()));
+        _firstSection = null;
+        foreach (var (name, tiles) in parts.Where(p => p.Tiles.Count > 0))
+        {
+            if (name.Length > 0)
+                panel.Children.Add(new TextBlock
+                {
+                    Text = name.ToUpperInvariant(),
+                    FontSize = 11,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    CharacterSpacing = 60,
+                    Foreground = Theme.B(Theme.Current.Text3),
+                    Margin = new Thickness(6, panel.Children.Count == 0 ? 2 : 8, 6, 2),
+                });
+            var cols = Math.Min(_columns, Math.Max(1, tiles.Count));
+            var grid = new GridView
+            {
+                SelectionMode = ListViewSelectionMode.Single,
+                Padding = new Thickness(0),
+                Width = _columns * (TileWidth + 4) + 1, // every section as wide as a full row, so the tiles line up
+                Height = (tiles.Count + cols - 1) / cols * (TileHeight + 4),
+            };
+            grid.KeyDown += (_, e) =>
+            {
+                if (e.Key is VirtualKey.Enter or VirtualKey.Space && (e.OriginalSource as GridViewItem ?? grid.SelectedItem as GridViewItem)?.Tag is string tag)
+                {
+                    Pick(tag);
+                    e.Handled = true;
+                }
+            };
+            foreach (var c in tiles) grid.Items.Add(Tile(c));
+            _firstSection ??= grid;
+            panel.Children.Add(grid);
+        }
+        _flyout.Content = panel;
+    }
+
+    /// <summary>One tile: the icon over its label (a pin in the corner where pins are on).</summary>
+    private GridViewItem Tile((string Tag, string Label, string Glyph) c)
+    {
+        var tile = new StackPanel
+        {
+            Spacing = 4,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                Badged is { } badged && c.Tag != AddTag ? WithCentre(Badge(badged, c.Glyph, 16)) : WithCentre(IconOf(c.Glyph, 16)),
+                new TextBlock
+                {
+                    Text = c.Label,
+                    FontSize = 12,
+                    TextAlignment = TextAlignment.Center,
+                    TextWrapping = TextWrapping.Wrap, // two lines before trimming, so "Under Refinement" fits
+                    MaxLines = 2,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                },
+            },
+        };
+        var item = new GridViewItem
+        {
+            Tag = c.Tag,
+            Width = TileWidth,
+            Height = TileHeight,
+            MinWidth = 0,
+            MinHeight = 0,
+            Margin = new Thickness(2),
+            Padding = new Thickness(4),
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            VerticalContentAlignment = VerticalAlignment.Stretch, // the tile centres itself; a pin sits in the corner
+            Content = PinnedOf?.Invoke(c.Tag) is { } pinned ? WithPin(tile, c.Tag, pinned) : tile,
+        };
+        if (c.Tag == AddTag) item.Tapped += (_, _) => RunAdd();
+        else if (!Multiple) item.Tapped += (_, _) => Pick(c.Tag); // several: the grid toggles the tile itself
+        return item;
     }
 
     /// <summary>The tile with its pin over the top-right corner: filled in the accent when pinned, an outline when not.</summary>

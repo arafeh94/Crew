@@ -729,6 +729,7 @@ public sealed partial class SettingsPage
         _s.InboxMineOnly = onDisk.InboxMineOnly;
         _s.InboxView = onDisk.InboxView;
         _s.StatusMenus = onDisk.StatusMenus; // saved on their own, at each change (StatusMenuStore)
+        _s.StatusIconPicks = onDisk.StatusIconPicks;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         // The settings file first, then the secrets: a failure stops here and the page stays open.
         try

@@ -241,6 +241,33 @@ public class StatusMenuTests
         Assert.Equal(["13", "14"], rest.Take(2).Select(m => m.Id));
     }
 
+    // ------------------------------------------------------------ sections and icons
+
+    [Fact]
+    public void Sections_group_the_menu_unsectioned_first_then_in_the_order_of_their_first_move()
+    {
+        var w = Instruct();
+        var ordered = MoveOrder.Default("In Review", w.MovesFrom("In Review"), w); // 5 9 15 13
+        var groups = MoveOrder.Grouped(ordered, new Dictionary<string, string> { ["9"] = "Send back", ["15"] = " Stop ", ["13"] = "stop" });
+        Assert.Equal(["", "Send back", "Stop"], groups.Select(g => g.Section));
+        Assert.Equal([["5"], ["9"], ["15", "13"]], groups.Select(g => g.Moves.Select(m => m.Id).ToArray()));
+        Assert.Equal([""], MoveOrder.Grouped(ordered, null).Select(g => g.Section)); // no sections: one untitled group
+        Assert.False(new StatusMenuPrefs { Sections = { ["9"] = "Send back" } }.IsDefault);
+    }
+
+    [Fact]
+    public void A_status_icon_picked_by_the_user_is_kept_and_cleared()
+    {
+        var s = new CrewSettings();
+        Assert.Null(s.MyStatusIcon("Paused"));
+        s.SetStatusIcon("Paused", "waiting");
+        Assert.Equal("waiting", s.MyStatusIcon("paused"));
+        s.SetStatusIcon("PAUSED", "not-an-icon");
+        Assert.Null(s.MyStatusIcon("Paused")); // only Crew's icons
+        s.SetStatusIcon("Paused", null);
+        Assert.Empty(s.StatusIconPicks);
+    }
+
     // ------------------------------------------------------------ kept in settings
 
     [Fact]
@@ -251,7 +278,8 @@ public class StatusMenuTests
         {
             var store = new SettingsStore(path);
             var s = new CrewSettings();
-            s.SetPrefs("instruct", "In Review", new StatusMenuPrefs { Order = ["9", "5"], BackFirst = true });
+            s.SetPrefs("instruct", "In Review", new StatusMenuPrefs { Order = ["9", "5"], BackFirst = true, Sections = { ["9"] = "Send back" } });
+            s.SetStatusIcon("In DEV QA", "testing");
             s.Make("INSTRUCT").Workflow = Instruct();
             Assert.True(s.See("INSTRUCT", "Paused", Instruct().MovesFrom("Paused")));
             Assert.False(s.See("INSTRUCT", "paused", Instruct().MovesFrom("Paused"))); // nothing new
@@ -260,6 +288,8 @@ public class StatusMenuTests
             var back = store.Load().For("instruct")!;
             Assert.Equal(["9", "5"], back.Prefs("in review")!.Order);
             Assert.True(back.Prefs("In Review")!.BackFirst);
+            Assert.Equal("Send back", back.Prefs("In Review")!.Sections["9"]);
+            Assert.Equal("testing", store.Load().MyStatusIcon("in dev qa"));
             Assert.Equal(Instruct().MainPath(), back.Workflow!.MainPath());
             Assert.True(back.MovesFrom("Planning").Single(m => m.Id == "13").IsGlobal);
             Assert.Equal(7, back.Seen["Paused"].Count);

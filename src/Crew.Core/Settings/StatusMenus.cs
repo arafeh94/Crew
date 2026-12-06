@@ -12,7 +12,10 @@ public class StatusMenuPrefs
     /// <summary>Put "Back to &lt;the status before&gt;" first in the menu for this status.</summary>
     public bool BackFirst { get; set; }
 
-    public bool IsDefault => Order.Count == 0 && !BackFirst;
+    /// <summary>The menu's sections: move ID → section name ("Next", "Stop"…). Moves not here have no section.</summary>
+    public Dictionary<string, string> Sections { get; set; } = [];
+
+    public bool IsDefault => Order.Count == 0 && !BackFirst && Sections.Count == 0;
 }
 
 /// <summary>
@@ -67,6 +70,21 @@ public static class StatusMenus
         if (menu.Seen.TryGetValue(key, out var had) && had.SequenceEqual(moves)) return false;
         menu.Seen[key] = moves.ToList();
         return true;
+    }
+
+    /// <summary>
+    /// The icon this user picked for a status (an id from <see cref="Board.StatusIcons.All"/>), null for automatic
+    /// (the AI's pick, else the name's words, else the category).
+    /// </summary>
+    public static string? MyStatusIcon(this CrewSettings s, string status) =>
+        s.StatusIconPicks.FirstOrDefault(p => p.Key.Equals(status, StringComparison.OrdinalIgnoreCase)).Value is { } id
+            && Board.StatusIcons.All.Any(i => i.Id == id) ? id : null;
+
+    /// <summary>Sets this user's icon for a status; null or empty = automatic again.</summary>
+    public static void SetStatusIcon(this CrewSettings s, string status, string? id)
+    {
+        foreach (var k in s.StatusIconPicks.Keys.Where(k => k.Equals(status, StringComparison.OrdinalIgnoreCase)).ToList()) s.StatusIconPicks.Remove(k);
+        if (!string.IsNullOrEmpty(id)) s.StatusIconPicks[status] = id;
     }
 
     /// <summary>Sets (or, back at the default, removes) the user's choices for one status.</summary>

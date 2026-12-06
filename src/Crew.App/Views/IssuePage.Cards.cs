@@ -761,7 +761,7 @@ public sealed partial class IssuePage
 
     private bool _statusOpening;
 
-    private GridPicker? StatusPicker(IssueDetail i, IReadOnlyList<Transition> transitions, (Transition? Back, IReadOnlyList<Transition> Others) menu)
+    private GridPicker? StatusPicker(IssueDetail i, IReadOnlyList<Transition> transitions, MovePicker.Menu menu)
     {
         var status = _statusPicker = MovePicker.Build(_key, i.Status, menu);
         if (status is null) return null;

@@ -77,6 +77,21 @@ public static class MoveOrder
             : moves.FirstOrDefault(m => m.ToStatus.Equals(previous.Trim(), StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
+    /// The moves in the menu's sections (<see cref="Settings.StatusMenuPrefs.Sections"/>): those with no section first
+    /// (no heading), then each section in the order of its first move. Moves keep their order inside a section.
+    /// </summary>
+    public static IReadOnlyList<(string Section, IReadOnlyList<Transition> Moves)> Grouped(IReadOnlyList<Transition> ordered,
+        IReadOnlyDictionary<string, string>? sections)
+    {
+        string Of(Transition m) => sections is not null && sections.TryGetValue(m.Id, out var s) ? s.Trim() : "";
+        return ordered.GroupBy(Of, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(g => g.Key.Length == 0 ? 0 : 1)
+            .Select(g => (Of(g.First()), (IReadOnlyList<Transition>)g.ToList()))
+            .Where(g => g.Item2.Count > 0)
+            .ToList();
+    }
+
+    /// <summary>
     /// The whole menu: "Back to" (when the user turned it on for this status and a move goes back), then every other
     /// move in the user's order, else the default.
     /// </summary>

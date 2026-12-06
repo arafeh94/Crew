@@ -13,7 +13,7 @@ internal static class StatusMenuStore
     private static readonly object Gate = new();
     private static readonly Dictionary<string, DateTimeOffset> Refused = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Changes the live settings and writes the status menus to disk.</summary>
+    /// <summary>Changes the live settings and writes the status menus and status icons to disk.</summary>
     public static void Change(Action<CrewSettings> change)
     {
         var host = AppHost.Instance;
@@ -22,6 +22,7 @@ internal static class StatusMenuStore
             change(host.Settings);
             var onDisk = host.SettingsStore.Load();
             onDisk.StatusMenus = host.Settings.StatusMenus;
+            onDisk.StatusIconPicks = host.Settings.StatusIconPicks;
             host.SettingsStore.Save(onDisk);
         }
         Changed?.Invoke();

@@ -4,11 +4,20 @@ namespace Crew.App.Views;
 public static class Glyphs
 {
     /// <summary>
-    /// A Jira status's icon, from what its name means (<see cref="Crew.Core.Board.StatusIcons"/>): the AI's pick for
-    /// the name, else the name's words, else Jira's category. Cancelled isn't Done's check; Paused isn't In Progress.
+    /// A Jira status's icon: the one this user picked for it (Settings → Jira → Status menu order), else from what its
+    /// name means (<see cref="Crew.Core.Board.StatusIcons"/>): the AI's pick for the name, else the name's words, else
+    /// Jira's category. Cancelled isn't Done's check; Paused isn't In Progress.
     /// </summary>
-    public static string Status(string name, string? category = null) =>
-        Icon(Crew.Core.Board.StatusIcons.For(name, category, Crew.App.Services.StatusIconStore.Pick(name)));
+    public static string Status(string name, string? category = null) => Icon(StatusIconId(name, category));
+
+    /// <summary>The icon id a status shows (<see cref="Status"/>), for the icon picker.</summary>
+    public static string StatusIconId(string name, string? category = null) =>
+        Crew.Core.Settings.StatusMenus.MyStatusIcon(Crew.App.Services.AppHost.Instance.Settings, name)
+        ?? Crew.Core.Board.StatusIcons.For(name, category, Crew.App.Services.StatusIconStore.Pick(name));
+
+    /// <summary>The icons a user can pick for a status: id, a short name, the glyph.</summary>
+    public static List<(string Id, string Label, string Glyph)> StatusIconChoices() =>
+        Crew.Core.Board.StatusIcons.All.Select(i => (i.Id, char.ToUpperInvariant(i.Id[0]) + i.Id[1..].Replace('-', ' '), Icon(i.Id))).ToList();
 
     /// <summary>
     /// A move picker's tiles (the board's ⏩, the Status tile): tagged by the move's ID (several moves can share a
