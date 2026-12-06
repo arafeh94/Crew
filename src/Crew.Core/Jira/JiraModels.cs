@@ -14,7 +14,10 @@ public record JiraIssue(
     int SubtasksDone,
     int DescriptionChars = -1, // -1 = unknown (older snapshot); 0 = empty
     string? StatusCategory = null, // new | indeterminate | done
-    string? Type = null); // issue type name (Bug, Task…); null in snapshots saved before it was read
+    string? Type = null, // issue type name (Bug, Task…); null in snapshots saved before it was read
+    string? EpicKey = null, // the epic it belongs to (its parent, when that is an epic); null for none
+    string? EpicSummary = null,
+    JiraUser? Reporter = null); // null in snapshots saved before it was read
 
 public record IssueTypeInfo(string Id, string Name, bool Subtask);
 
@@ -51,6 +54,8 @@ public interface IJiraClient
     Task<IReadOnlyList<JiraIssue>> SearchAsync(string jql, CancellationToken ct, int max = int.MaxValue);
     Task<IReadOnlyList<ChangeHistory>> ChangelogAsync(string issueKey, CancellationToken ct);
     Task<IReadOnlyList<JiraUser>> AssignableUsersAsync(string projectKey, CancellationToken ct);
+    /// <summary>The assignable people's emails by account id, where Jira shows them (none by default).</summary>
+    Task<Dictionary<string, string>> AssignableEmailsAsync(string projectKey, CancellationToken ct) => Task.FromResult(new Dictionary<string, string>());
     Task<IReadOnlyList<IssueTypeInfo>> IssueTypesAsync(string projectKey, CancellationToken ct);
 
     /// <summary>Every status the project's workflows use, once each.</summary>
@@ -98,7 +103,8 @@ public interface IJiraClient
 
 }
 
-public record IssueComment(JiraUser? Author, DateTimeOffset Created, string Text);
+/// <param name="Id">Jira's comment id (an Activity row's "comment:&lt;id&gt;" opens the issue at it); null when unknown.</param>
+public record IssueComment(JiraUser? Author, DateTimeOffset Created, string Text, string? Id = null);
 
 public record IssueDetail(
     string Key,

@@ -8,7 +8,7 @@ namespace Crew.Core.Jira;
 
 public partial class JiraClient : IJiraClient
 {
-    private const string SearchFields = "summary,status,assignee,priority,updated,statuscategorychangedate,subtasks,description,issuetype";
+    private const string SearchFields = "summary,status,assignee,reporter,priority,updated,statuscategorychangedate,subtasks,description,issuetype,parent";
     private readonly HttpClient _http;
     private readonly string _baseUrl;
     private readonly AuthenticationHeaderValue _auth;
@@ -62,7 +62,7 @@ public partial class JiraClient : IJiraClient
         string? token = null;
         while (true)
         {
-            var url = $"/rest/api/3/search/jql?jql={Uri.EscapeDataString(jql)}&fields={SearchFields},parent&maxResults=100";
+            var url = $"/rest/api/3/search/jql?jql={Uri.EscapeDataString(jql)}&fields={SearchFields}&maxResults=100";
             if (token != null) url += "&nextPageToken=" + Uri.EscapeDataString(token);
             using var doc = await GetAsync(url, ct);
             var root = doc.RootElement;
@@ -113,6 +113,19 @@ public partial class JiraClient : IJiraClient
             .Where(u => Str(u, "accountType") is null or "atlassian")
             .Select(u => ParseUser(u)!)
             .ToList();
+    }
+
+    /// <summary>
+    /// The project's assignable people's emails by account id, for matching them to Microsoft Teams. Only those whose
+    /// email Jira shows (each person's profile visibility decides; site admins see more).
+    /// </summary>
+    public async Task<Dictionary<string, string>> AssignableEmailsAsync(string projectKey, CancellationToken ct)
+    {
+        using var doc = await GetAsync($"/rest/api/3/user/assignable/search?project={Uri.EscapeDataString(projectKey)}&maxResults=1000", ct);
+        var result = new Dictionary<string, string>();
+        foreach (var u in doc.RootElement.EnumerateArray())
+            if (Str(u, "accountId") is { } id && Str(u, "emailAddress") is { Length: > 0 } mail) result[id] = mail;
+        return result;
     }
 
     public async Task<IReadOnlyList<IssueTypeInfo>> IssueTypesAsync(string projectKey, CancellationToken ct)
@@ -298,7 +311,8 @@ public partial class JiraClient : IJiraClient
                     comments.Add(new IssueComment(
                         c.TryGetProperty("author", out var a) ? ParseUser(a) : null,
                         ParseDate(Str(c, "created")!),
-                        c.TryGetProperty("body", out var b) ? Adf.ToMarkup(b) : "")); // formatting kept for display
+                        c.TryGetProperty("body", out var b) ? Adf.ToMarkup(b) : "", // formatting kept for display
+                        Str(c, "id")));
         }
         var status = f.TryGetProperty("status", out var st) ? st : default;
         var scd = Str(f, "statuscategorychangedate");
@@ -419,6 +433,7 @@ public partial class JiraClient : IJiraClient
                     done++;
             }
         var scd = Str(f, "statuscategorychangedate");
+        var epic = ParseEpic(f);
         return new JiraIssue(
             Str(i, "key")!,
             Str(f, "summary") ?? "",
@@ -430,7 +445,20 @@ public partial class JiraClient : IJiraClient
             total, done,
             f.TryGetProperty("description", out var d) ? Adf.TextLength(d) : -1,
             status.ValueKind == JsonValueKind.Object && status.TryGetProperty("statusCategory", out var cat) ? Str(cat, "key") : null,
-            f.TryGetProperty("issuetype", out var it) && it.ValueKind == JsonValueKind.Object ? Str(it, "name") : null);
+            f.TryGetProperty("issuetype", out var it) && it.ValueKind == JsonValueKind.Object ? Str(it, "name") : null,
+            epic?.Key, epic?.Summary,
+            f.TryGetProperty("reporter", out var reporter) ? ParseUser(reporter) : null);
+    }
+
+    /// <summary>The issue's epic: its parent when that is an epic (type "Epic", or Jira's epic level 1). A subtask's parent is a task: no epic.</summary>
+    public static (string Key, string Summary)? ParseEpic(JsonElement fields)
+    {
+        if (!fields.TryGetProperty("parent", out var par) || par.ValueKind != JsonValueKind.Object || Str(par, "key") is not { } key) return null;
+        if (!par.TryGetProperty("fields", out var pf) || pf.ValueKind != JsonValueKind.Object) return null;
+        if (!pf.TryGetProperty("issuetype", out var type) || type.ValueKind != JsonValueKind.Object) return null;
+        var isEpic = string.Equals(Str(type, "name"), "Epic", StringComparison.OrdinalIgnoreCase)
+            || type.TryGetProperty("hierarchyLevel", out var level) && level.ValueKind == JsonValueKind.Number && level.GetInt32() == 1;
+        return isEpic ? (key, Str(pf, "summary") ?? "") : null;
     }
 
     private static JiraUser? ParseUser(JsonElement u) =>

@@ -1248,10 +1248,11 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
             var nf = 0;
             text = Crew.Core.Jira.Adf.FileTokens.Replace(text, m =>
                 m.Groups["name"].Value.Trim().Length > 0 || nf >= unnamedFiles.Count ? m.Value : Crew.Core.Jira.Adf.FileToken(unnamedFiles[nf++].FileName));
+            var current = text; // with the checklist boxes clicked since it was drawn
             edit.Click += (_, _) =>
             {
                 // TextBox lines end in "\r"; "\n" (or "\r\n") from Jira would show doubled or broken lines.
-                _editing = (text.Replace("\r\n", "\n").Replace('\r', '\n').Replace('\n', '\r'), []);
+                _editing = (current.Replace("\r\n", "\n").Replace('\r', '\n').Replace('\n', '\r'), []);
                 ReplaceCard(card, DescriptionCard(i, placed));
             };
             // The text shows a small reference where each picture or file is; the cards are all together under it,
@@ -1262,9 +1263,6 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
                 // Crew blocks as cards, the rest as Jira text (its important items in colour); the pieces between
                 // blocks take the unnamed pictures in turn.
                 var cursor = new RichText.Cursor();
-                var drawn = DescriptionView.Build(blocks, new DescriptionView.Context(
-                    s => FormattedText(s, i.Attachments ?? [], unnamed, unnamedFiles, cursor, highlight: true, refs: refs), App.OpenIssue, LinkPill));
-                var shown = Clamp(drawn, _panel ? 420 : 640);
                 // Jira text: the description as Jira holds it (Crew blocks as their plain lines), to read or copy.
                 var raw = new TextBlock
                 {
@@ -1276,6 +1274,34 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
                     Foreground = Theme.B(Theme.Current.Text2),
                     Visibility = Visibility.Collapsed,
                 };
+                // A checklist box clicked: that one line changes and the description is saved as the editor would save
+                // it (pictures named). Saves run one after another, each with every tick so far, so quick clicks keep all.
+                var saving = Task.CompletedTask;
+                async Task<bool> Check(int line, bool done)
+                {
+                    if (DescriptionBlocks.SetCheck(current, line, done) is not { } next) return false;
+                    current = next;
+                    raw.Text = next;
+                    var names = (i.Attachments ?? []).Select(a => a.FileName).ToList();
+                    var before = saving;
+                    async Task Save()
+                    {
+                        try { await before; } catch (Exception) { /* that click reported its own failure */ }
+                        await _host.SaveDescriptionAsync(_key, next, names, [], CancellationToken.None);
+                    }
+                    var mine = Save();
+                    saving = mine;
+                    try { await mine; return true; }
+                    catch (Exception ex)
+                    {
+                        Failed("Couldn't save the checklist: " + (ex is HttpRequestException ? "can't reach Jira. " : "") + ex.Message);
+                        _ = LoadAsync(analyze: false, redraw: true); // show what Jira holds now
+                        return false;
+                    }
+                }
+                var drawn = DescriptionView.Build(blocks, new DescriptionView.Context(
+                    s => FormattedText(s, i.Attachments ?? [], unnamed, unnamedFiles, cursor, highlight: true, refs: refs), App.OpenIssue, LinkPill, Check));
+                var shown = Clamp(drawn, _panel ? 420 : 640);
                 var jira = CrewButton("\uE943", "Jira text", text: true);
                 jira.Click += (_, _) =>
                 {

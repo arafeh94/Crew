@@ -14,9 +14,6 @@ public static class TeamGroups
         team.Where(m => string.Equals(m.Group?.Trim(), group.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
 }
 
-/// <summary>One column of the activity table: its id, width in pixels, and whether it is shown.</summary>
-public record FeedColumn(string Id, double Width, bool Visible);
-
 /// <summary>A Discord channel invite: "@handle" in a comment becomes "join the {Name}: {Url}".</summary>
 /// <summary>A board status filter that combines several exact statuses under one name.</summary>
 public record StatusFilter(string Name, List<string> Statuses);
@@ -225,6 +222,14 @@ public class CrewSettings
     /// <summary>Board sort order (Board.BoardSort tags). Null = last update, newest first.</summary>
     public string? BoardSort { get; set; }
 
+    /// <summary>Board grouping (Board.BoardGrouping tags). Null = <see cref="BoardGroupByDefault"/>.</summary>
+    public string? BoardGroupBy { get; set; }
+
+    /// <summary>
+    /// The grouping the board starts with and the reset button goes back to (Settings → Jira → Board). Null = by user.
+    /// </summary>
+    public string? BoardGroupByDefault { get; set; }
+
     /// <summary>How the main page shows the team: "list" (one card per person, stacked) or "grid" (cards in columns).</summary>
     public string BoardLayout { get; set; } = "list";
 
@@ -375,29 +380,6 @@ public class CrewSettings
         foreach (var r in LegacyGitRepos.Where(r => !string.IsNullOrWhiteSpace(r)))
             if (!ProjectPaths.Contains(r, StringComparer.OrdinalIgnoreCase)) ProjectPaths.Add(r);
         LegacyGitRepos = null;
-    }
-
-    /// <summary>Activity table columns in display order. Resized and toggled from the table header.</summary>
-    public List<FeedColumn> FeedColumns { get; set; } = DefaultFeedColumns();
-
-    public static List<FeedColumn> DefaultFeedColumns() =>
-    [
-        new("When", 60, true),
-        new("Issue", 44, true),
-        new("Person", 120, true),
-        new("Change", 170, true),
-        new("By", 100, true),
-        new("Summary", 240, false),
-    ];
-
-    /// <summary>The saved columns, minus unknown ids, plus any known column missing from the file (hidden).</summary>
-    public List<FeedColumn> EffectiveFeedColumns()
-    {
-        var defaults = DefaultFeedColumns();
-        var list = (FeedColumns ?? []).Where(c => defaults.Any(d => d.Id == c.Id)).DistinctBy(c => c.Id).ToList();
-        list.AddRange(defaults.Where(d => !list.Any(c => c.Id == d.Id)).Select(d => d with { Visible = false }));
-        if (!list.Any(c => c.Visible)) return defaults;
-        return list;
     }
 
     public int EffectivePollSeconds => Math.Max(30, PollSeconds);

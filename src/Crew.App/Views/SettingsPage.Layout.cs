@@ -500,7 +500,12 @@ public sealed partial class SettingsPage
         _staleDays.Width = 130;
         var filtersBlock = StatusFiltersBlock(); // the chips (Add filter last), the AI box and the editors
         _filtersRow = SRow("Status filters", "Each adds a tile to the board's status filter. Click one to change it.").Under(filtersBlock);
-        var board = Group(SRow("Mark issues stale after", "Days without an update", _staleDays).Root, _filtersRow.Root);
+        var (groupBy, selectGroupBy) = Segmented(Crew.Core.Board.BoardGrouping.All.Select(g => (g.Tag, g.Label)).ToList(), _groupByDefault, key => _groupByDefault = key);
+        _afterLoad.Add(() => selectGroupBy(_groupByDefault));
+        Track(() => _groupByDefault, v => { _groupByDefault = v; selectGroupBy(v); });
+        var board = Group(
+            SRow("Group the board", "How the board starts, and where its reset button goes back to", groupBy).Root,
+            SRow("Mark issues stale after", "Days without an update", _staleDays).Root, _filtersRow.Root);
 
         // People: load, filter by name or group, then the table.
         var load = CrewButton("\uE716", "Load team");

@@ -1,0 +1,66 @@
+using Crew.Core.Settings;
+using Crew.Core.Teams;
+
+namespace Crew.Core.Tests;
+
+public class TeamsNamesTests
+{
+    private static TeamsPerson P(string id, string name, string email, string? given = null, string? surname = null) =>
+        new(id, name, [email], given, surname);
+
+    [Fact]
+    public void Label_IsFirstName_ThenThreeLettersOfTheLastName()
+    {
+        Assert.Equal("Layla Ham.", TeamsNames.Label(P("1", "Layla Hammoud", "l@x.com", "Layla", "Hammoud")));
+        Assert.Equal("Mohamad Ali", TeamsNames.Label(P("1", "x", "m@x.com", "Mohamad", "Ali"))); // three letters: whole
+        Assert.Equal("Tarek Al.", TeamsNames.Label(P("1", "Tarek Al Saleh", "t@x.com", "Tarek", "Al Saleh")));
+    }
+
+    [Fact]
+    public void Label_WithoutDirectoryNames_UsesTheDisplayName()
+    {
+        Assert.Equal("Layla Ham.", TeamsNames.Label(P("1", "Layla Hammoud", "l@x.com")));
+        Assert.Equal("Layla Ham.", TeamsNames.Label(P("1", "Hammoud, Layla", "l@x.com")));
+        Assert.Equal("Tarek Sal.", TeamsNames.Label(P("1", "Tarek Al Saleh", "t@x.com")));
+        Assert.Equal("Marwa", TeamsNames.Label(P("1", "Marwa", "m@x.com")));
+    }
+
+    [Fact]
+    public void Map_ByJiraEmail_First()
+    {
+        var team = new[] { new TeamMember("a1", "Someone Else") };
+        var people = new[] { P("u1", "Aya Shahal", "Aya.Shahal@corp.com", "Aya", "Shahal") };
+        var map = TeamsNames.Map(team, new Dictionary<string, string> { ["a1"] = "aya.shahal@corp.com" }, people);
+        Assert.Equal("Aya Sha.", map["a1"]);
+    }
+
+    [Fact]
+    public void Map_WithoutEmails_MatchesTheEmailsNamePart_OrTheName()
+    {
+        var team = new[] { new TeamMember("a1", "aya.shahal"), new TeamMember("a2", "Tarek Al Saleh"), new TeamMember("a3", "Marwa") };
+        var people = new[]
+        {
+            P("u1", "Aya S.", "aya.shahal@corp.com", "Aya", "Shahal"),
+            P("u2", "Tarek Al Saleh", "t.saleh@corp.com", "Tarek", "Al Saleh"),
+            P("u3", "Marwa Khaled", "m.khaled@corp.com", "Marwa", "Khaled"),
+        };
+        var map = TeamsNames.Map(team, new Dictionary<string, string>(), people);
+        Assert.Equal("Aya Sha.", map["a1"]);
+        Assert.Equal("Tarek Al.", map["a2"]);
+        Assert.Equal("Marwa Kha.", map["a3"]);
+    }
+
+    [Fact]
+    public void Map_LeavesOutAnyoneNotFoundOrAmbiguous()
+    {
+        // Same first name, different last name: not a match (it would show someone else's name).
+        var team = new[] { new TeamMember("a1", "Mohammad Ahmad"), new TeamMember("a2", "Sara") };
+        var people = new[]
+        {
+            P("u1", "Mohammad Ali", "m.ali@corp.com", "Mohammad", "Ali"),
+            P("u2", "Sara One", "s1@corp.com"),
+            P("u3", "Sara Two", "s2@corp.com"),
+        };
+        Assert.Empty(TeamsNames.Map(team, new Dictionary<string, string>(), people));
+    }
+}

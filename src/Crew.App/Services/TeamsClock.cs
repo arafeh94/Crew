@@ -19,6 +19,10 @@ public sealed class TeamsClock
     /// consent for it costs only the names. Needs TeamMember.Read.All (delegated) on the app registration.</summary>
     public static readonly string[] MemberScopes = ["https://graph.microsoft.com/TeamMember.Read.All"];
 
+    /// <summary>The directory's first and last names and addresses (the people dropdowns' "Layla Ham.", matched to
+    /// Jira by email): its own token too, so a missing consent costs only those. Needs User.ReadBasic.All (delegated).</summary>
+    public static readonly string[] NameScopes = ["https://graph.microsoft.com/User.ReadBasic.All"];
+
     public static readonly string[] Scopes =
     [
         "https://graph.microsoft.com/User.Read",
@@ -111,6 +115,7 @@ public sealed class TeamsClock
             _userId = null;
             _teams = null;
         _members.Clear();
+        _people = null;
             return app;
         }
         finally { _appLock.Release(); }
@@ -121,12 +126,13 @@ public sealed class TeamsClock
     public async Task<string> SignInAsync(string? loginHint = null)
     {
         var app = await AppAsync(Tenant, ClientId);
-        var ask = app.AcquireTokenInteractive(Scopes).WithExtraScopesToConsent(MemberScopes); // names consented in the same window
+        var ask = app.AcquireTokenInteractive(Scopes).WithExtraScopesToConsent([.. MemberScopes, .. NameScopes]); // names consented in the same window
         ask = string.IsNullOrEmpty(loginHint) ? ask.WithPrompt(Prompt.SelectAccount) : ask.WithLoginHint(loginHint);
         var result = await ask.ExecuteAsync();
         _userId = null;
         _teams = null;
         _members.Clear();
+        _people = null;
         NeedsSignIn = false;
         return result.Account.Username;
     }
@@ -253,6 +259,7 @@ public sealed class TeamsClock
         SetName(null);
         _teams = null;
         _members.Clear();
+        _people = null;
         Card = _server = null;
         Known = false;
         Error = null;
@@ -288,7 +295,42 @@ public sealed class TeamsClock
     public ShiftsClient Client(string? account = null, bool interactive = false) =>
         new(_http,
             ct => TokenAsync(Tenant, ClientId, account ?? S.TeamsAccount, interactive, ct),
-            ct => TokenAsync(Tenant, ClientId, account ?? S.TeamsAccount, false, ct, MemberScopes));
+            ct => TokenAsync(Tenant, ClientId, account ?? S.TeamsAccount, false, ct, MemberScopes),
+            ct => TokenAsync(Tenant, ClientId, account ?? S.TeamsAccount, false, ct, NameScopes));
+
+    private (IReadOnlyList<TeamsPerson> List, string Team, DateTime At)? _people;
+    private bool _namesWarned;
+
+    /// <summary>
+    /// The picked team's people with the directory's first and last names, read once an hour (for the people
+    /// dropdowns). Without the names consent, the members' own names and emails. Null when Teams isn't connected or
+    /// the members can't be read.
+    /// </summary>
+    public async Task<IReadOnlyList<TeamsPerson>?> PeopleAsync(CancellationToken ct)
+    {
+        if (!Configured) return null;
+        var team = S.TeamsTeamId;
+        if (_people is { } had && had.Team == team && DateTime.Now - had.At < TimeSpan.FromHours(1)) return had.List;
+        var client = Client();
+        var members = await MembersAsync(client, team);
+        if (members.Count == 0) return null;
+        IReadOnlyList<TeamsPerson> people;
+        try
+        {
+            people = await client.PeopleAsync(members, ct);
+            _namesWarned = false;
+        }
+        catch (Exception ex) when (ex is ShiftsException or MsalException)
+        {
+            if (!_namesWarned) Log.Write("teams names: first and last names unavailable, needs User.ReadBasic.All (sign in again in Settings → Microsoft account): " + Describe(ex));
+            _namesWarned = true;
+            people = members.GroupBy(m => m.UserId)
+                .Select(g => new TeamsPerson(g.Key, g.First().Name, g.First().Email is { } e ? [e] : []))
+                .ToList();
+        }
+        _people = (people, team, DateTime.Now);
+        return people;
+    }
 
     /// <summary>Each team's members (names and roster), read once an hour.</summary>
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (IReadOnlyList<Member> List, DateTime At)> _members = new(); // timer, clicks and reports all read it
@@ -390,6 +432,7 @@ public sealed class TeamsClock
             var now = ShiftsClient.WithRoster(cards, await MembersAsync(client, team), _userId);
             Alert(team, now);
             Team = now;
+            PeopleNames.RefreshSoon(); // the people dropdowns' Teams names, once an hour
         }
         catch (ShiftsException ex)
         {

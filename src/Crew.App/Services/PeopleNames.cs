@@ -1,0 +1,57 @@
+using Crew.Core.Teams;
+
+namespace Crew.App.Services;
+
+/// <summary>
+/// The people dropdowns' names from Microsoft Teams, "Layla Ham." (<see cref="TeamsNames"/>), by Jira account id:
+/// Teams' people matched to the Jira team by email (where Jira shows it), else by name. Read once Teams is connected,
+/// again each hour; someone not found on the Teams team keeps their Jira name.
+/// </summary>
+public static class PeopleNames
+{
+    private static IReadOnlyDictionary<string, string> _labels = new Dictionary<string, string>();
+    private static Task? _loading;
+    private static DateTime _at = DateTime.MinValue;
+    private static int _version;
+
+    /// <summary>Goes up with each new set of names: a dropdown built with an older one builds its rows again.</summary>
+    public static int Version => Volatile.Read(ref _version);
+
+    /// <summary>The person's Teams name, or <paramref name="jiraName"/> when they weren't found.</summary>
+    public static string Of(string accountId, string jiraName) =>
+        Volatile.Read(ref _labels).TryGetValue(accountId, out var label) ? label : jiraName;
+
+    /// <summary>Reads the names in the background when they're an hour old or not read yet. Cheap to call often.</summary>
+    public static void RefreshSoon()
+    {
+        if (!TeamsClock.Configured || _loading is { IsCompleted: false } || DateTime.Now - _at < TimeSpan.FromHours(1)) return;
+        _at = DateTime.Now;
+        _loading = Task.Run(LoadAsync);
+    }
+
+    private static async Task LoadAsync()
+    {
+        var host = AppHost.Instance;
+        try
+        {
+            if (await TeamsClock.Instance.PeopleAsync(CancellationToken.None) is not { Count: > 0 } people) return;
+            var emails = new Dictionary<string, string>();
+            if (host.IsConfigured)
+                foreach (var project in host.Settings.ProjectKeys)
+                {
+                    try { foreach (var (id, mail) in await host.Jira.AssignableEmailsAsync(project, CancellationToken.None)) emails[id] = mail; }
+                    catch (Exception ex) { Log.Write($"teams names: Jira emails for {project}: {ex.Message}"); }
+                }
+            var team = host.Settings.Team;
+            var labels = TeamsNames.Map(team, emails, people);
+            Volatile.Write(ref _labels, labels);
+            Interlocked.Increment(ref _version);
+            Log.Write($"teams names: {labels.Count} of {team.Count} people named from Teams ({emails.Count} Jira emails, {people.Count} on the Teams team)");
+        }
+        catch (Exception ex)
+        {
+            _at = DateTime.MinValue; // try again on the next call
+            Log.Write("teams names: " + ex.Message);
+        }
+    }
+}

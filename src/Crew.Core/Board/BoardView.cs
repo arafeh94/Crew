@@ -4,7 +4,23 @@ using Crew.Core.Settings;
 
 namespace Crew.Core.Board;
 
-public record TaskRow(string Key, string Summary, string Status, string? Priority, TimeSpan InStatus, int SubtasksTotal, int SubtasksDone, bool Stale, string Url, string? Type = null);
+/// <summary>A board row. Reporter and Assignee are display names; Assignee is null when no one is assigned.</summary>
+public record TaskRow(string Key, string Summary, string Status, string? Priority, TimeSpan InStatus, int SubtasksTotal, int SubtasksDone, bool Stale, string Url, string? Type = null,
+    string? Reporter = null, string? Assignee = null)
+{
+    /// <summary>The row's second line: "Bug · New · 4h in status · Reporter · Assignee" (then subtasks when it has any).</summary>
+    public string Meta()
+    {
+        var meta = new List<string>();
+        if (Type is { } type) meta.Add(type);
+        meta.Add(Status);
+        meta.Add(BoardView.FormatDuration(InStatus) + " in status");
+        if (Reporter is { Length: > 0 } reporter) meta.Add(reporter);
+        meta.Add(Assignee is { Length: > 0 } assignee ? assignee : "Unassigned");
+        if (SubtasksTotal > 0) meta.Add($"subtasks {SubtasksDone}/{SubtasksTotal}");
+        return string.Join(" · ", meta);
+    }
+}
 
 public record MemberRow(TeamMember Member, IReadOnlyList<TaskRow> Tasks);
 
@@ -23,7 +39,9 @@ public static class BoardView
                 i.SubtasksTotal, i.SubtasksDone,
                 now - i.Updated > TimeSpan.FromDays(s.StaleDays),
                 s.IssueUrl(i.Key),
-                i.Type))
+                i.Type,
+                i.Reporter?.DisplayName,
+                i.Assignee?.DisplayName))
             .ToList();
 
     public static string FormatDuration(TimeSpan t)

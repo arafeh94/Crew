@@ -79,7 +79,42 @@ public class DescriptionBlocksTests
 
         var plain = Assert.IsType<Checklist>(Assert.Single(Parse("- [ ] one\n- [x] two")));
         Assert.Null(plain.Title);
-        Assert.Equal([new Check(false, "one"), new Check(true, "two")], plain.Items);
+        Assert.Equal([new Check(false, "one", 0), new Check(true, "two", 1)], plain.Items);
+    }
+
+    [Fact]
+    public void SetCheck_ticks_and_clears_the_item_on_its_line()
+    {
+        // Jira gives a blank line after a block's opening line; the items keep their real lines.
+        var text = "Intro.\r\n\r\n:::crew checklist title=\"Done when\"\r\n\r\n- [ ] Works under load\r\n- [x] A test covers it\r\n:::";
+        var c = Assert.IsType<Checklist>(Parse(text)[1]);
+        Assert.Equal([4, 5], c.Items.Select(i => i.Line));
+
+        var ticked = SetCheck(text, c.Items[0].Line, true)!;
+        Assert.Equal("Intro.\n\n:::crew checklist title=\"Done when\"\n\n- [x] Works under load\n- [x] A test covers it\n:::", ticked);
+        Assert.Equal(2, Assert.IsType<Checklist>(Parse(ticked)[1]).DoneCount);
+        var cleared = Assert.IsType<Checklist>(Parse(SetCheck(ticked, 4, false))[1]);
+        Assert.Equal([false, true], cleared.Items.Select(i => i.Done));
+    }
+
+    [Fact]
+    public void SetCheck_gives_a_box_to_an_item_without_one_and_keeps_plain_lists()
+    {
+        var block = ":::crew checklist\n- Docs updated\n  * [ ] Indented\n:::";
+        var c = Assert.IsType<Checklist>(Assert.Single(Parse(block)));
+        Assert.Equal(":::crew checklist\n- [x] Docs updated\n  * [ ] Indented\n:::", SetCheck(block, c.Items[0].Line, true));
+        Assert.Equal(":::crew checklist\n- Docs updated\n  * [x] Indented\n:::", SetCheck(block, c.Items[1].Line, true));
+
+        var plain = "- [ ] one\n- [x] two";
+        Assert.Equal("- [ ] one\n- [ ] two", SetCheck(plain, 1, false));
+    }
+
+    [Fact]
+    public void SetCheck_refuses_a_line_that_is_not_an_item()
+    {
+        Assert.Null(SetCheck(":::crew checklist\n- [ ] a\n:::", 0, true));
+        Assert.Null(SetCheck("a\n\nb", 1, true));
+        Assert.Null(SetCheck("a", 5, true));
     }
 
     [Fact]
@@ -242,7 +277,10 @@ public class DescriptionBlocksTests
         Assert.Equal(Kinds(text), Kinds(back));
         Assert.Equal(Parse(text)[1] is Parts p ? p.Items : null, ((Parts)Parse(back)[1]).Items);
         Assert.Equal(((Callout)Parse(text)[2]).Title, ((Callout)Parse(back)[2]).Title);
-        Assert.Equal(((Checklist)Parse(text)[3]).Items, ((Checklist)Parse(back)[3]).Items);
+        // Jira adds blank lines, so the items sit on other lines; ticking one by its line still lands on it.
+        var backList = (Checklist)Parse(back)[3];
+        Assert.Equal(((Checklist)Parse(text)[3]).Items.Select(i => (i.Done, i.Text)), backList.Items.Select(i => (i.Done, i.Text)));
+        Assert.Equal([true, true], ((Checklist)Parse(SetCheck(back, backList.Items[1].Line, true))[3]).Items.Select(i => i.Done));
         Assert.Equal(((Endpoints)Parse(text)[4]).Items, ((Endpoints)Parse(back)[4]).Items);
     }
 

@@ -27,6 +27,50 @@ internal static partial class WindowHelpers
         }
     }
 
+    /// <summary>
+    /// Dragging an edge can't make <paramref name="w"/> smaller than <paramref name="width"/> × <paramref name="height"/>
+    /// (at 100 %; scaled to the window's DPI each time, and cut to its screen's work area so it always fits). Windows
+    /// asks through WM_GETMINMAXINFO, answered in device pixels for the monitor the window is on.
+    /// </summary>
+    public static void KeepMinimumSize(Window w, int width, int height)
+    {
+        var hwnd = WindowNative.GetWindowHandle(w);
+        SubclassProc proc = (h, msg, wParam, lParam, id, data) =>
+        {
+            if (msg == WmGetMinMaxInfo)
+            {
+                try
+                {
+                    var scale = GetDpiForWindow(h) / 96.0;
+                    int minW = (int)(width * scale), minH = (int)(height * scale);
+                    if (DisplayArea.GetFromWindowId(w.AppWindow.Id, DisplayAreaFallback.Nearest) is { } area)
+                    {
+                        minW = Math.Min(minW, area.WorkArea.Width);
+                        minH = Math.Min(minH, area.WorkArea.Height);
+                    }
+                    // MINMAXINFO: ptReserved, ptMaxSize, ptMaxPosition, then ptMinTrackSize (x, y).
+                    Marshal.WriteInt32(lParam, 24, minW);
+                    Marshal.WriteInt32(lParam, 28, minH);
+                }
+                catch (Exception ex) { Log.Write("window minimum size: " + ex.Message); }
+            }
+            return DefSubclassProc(h, msg, wParam, lParam);
+        };
+        KeptProcs.Add(proc); // the native side holds only a pointer: the delegate must outlive the window
+        SetWindowSubclass(hwnd, proc, 1, 0);
+    }
+
+    private const uint WmGetMinMaxInfo = 0x0024;
+    private static readonly List<SubclassProc> KeptProcs = [];
+    private delegate IntPtr SubclassProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, nuint id, nuint data);
+
+    [DllImport("comctl32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowSubclass(IntPtr hwnd, SubclassProc proc, nuint id, nuint data);
+
+    [DllImport("comctl32.dll")]
+    private static extern IntPtr DefSubclassProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+
     /// <summary>Caption buttons (min/max/close) in the theme's colours, as tall as a tab strip in the title bar.</summary>
     public static void ThemeCaptionButtons(Window w)
     {
@@ -515,6 +559,59 @@ internal static partial class WindowHelpers
                 VerticalAlignment = VerticalAlignment.Center,
             },
         };
+    }
+
+    /// <summary>
+    /// A Jira status as a pill in its colour (<see cref="Crew.App.Services.Theme.StatusPill"/>): the one status pill
+    /// of the issue page, its linked issues and the Activity feed. Null: hidden until <see cref="PaintStatusPill"/>
+    /// gives it a status. (The Glance tile's feed keeps its own, smaller tag: its rows are 20 px high.)
+    /// </summary>
+    public static Border StatusPill(string? status)
+    {
+        var pill = new Border { CornerRadius = new CornerRadius(11), Padding = new Thickness(10, 2, 10, 3), MinHeight = 21, VerticalAlignment = VerticalAlignment.Center };
+        PaintStatusPill(pill, status);
+        return pill;
+    }
+
+    /// <summary>Shows <paramref name="status"/> in a <see cref="StatusPill"/> (a linked issue's status arriving later); null hides it.</summary>
+    public static void PaintStatusPill(Border pill, string? status)
+    {
+        if (status is null) { pill.Visibility = Visibility.Collapsed; return; }
+        var (back, fore) = Crew.App.Services.Theme.StatusPill(status);
+        pill.Background = back;
+        pill.Child = new TextBlock
+        {
+            Text = status,
+            FontSize = 12,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = fore,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxWidth = 140,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        pill.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>
+    /// A grey pill for what isn't a status (a quoted comment, "Assigned", "+3"): the grey status tint
+    /// (<c>Theme.Soft(Text2)</c>), an optional icon in Text2 and the text in Text1. Same size as <see cref="StatusPill"/>.
+    /// </summary>
+    public static Border NeutralPill(string? glyph, string text) => new()
+    {
+        CornerRadius = new CornerRadius(11),
+        Background = Crew.App.Services.Theme.Soft(Crew.App.Services.Theme.Current.Text2),
+        VerticalAlignment = VerticalAlignment.Center,
+        Child = NeutralPillContent(glyph, text),
+    };
+
+    /// <summary>A <see cref="NeutralPill"/>'s icon and text: also the content of a clickable one (the feed's quote).</summary>
+    public static StackPanel NeutralPillContent(string? glyph, string text)
+    {
+        var t = Crew.App.Services.Theme.Current;
+        var s = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Padding = new Thickness(glyph is null ? 10 : 9, 2, 10, 3), MinHeight = 21 };
+        if (glyph is not null) s.Children.Add(new FontIcon { Glyph = glyph, FontSize = 12, Foreground = Crew.App.Services.Theme.B(t.Text2), VerticalAlignment = VerticalAlignment.Center });
+        s.Children.Add(new TextBlock { Text = text, FontSize = 12, Foreground = Crew.App.Services.Theme.B(t.Text1), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+        return s;
     }
 
     /// <summary>

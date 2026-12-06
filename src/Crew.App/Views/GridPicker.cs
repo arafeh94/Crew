@@ -107,8 +107,8 @@ public sealed class GridPicker : IPicker
     /// </summary>
     public string? Badged { get; init; }
 
-    /// <summary><paramref name="glyph"/> with <paramref name="badge"/> in a small accent circle at its bottom right.</summary>
-    private static FrameworkElement Badge(string glyph, string badge, double size)
+    /// <summary><paramref name="glyph"/> with <paramref name="badge"/> in a small circle at its bottom right (also the board's Clear filters icon).</summary>
+    internal static FrameworkElement Badge(string glyph, string badge, double size)
     {
         var p = Crew.App.Services.Theme.Current;
         var host = new Grid { Width = size + 7, Height = size + 5 };

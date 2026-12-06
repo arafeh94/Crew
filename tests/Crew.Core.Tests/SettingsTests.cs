@@ -39,6 +39,19 @@ public class SettingsTests
     }
 
     [Fact]
+    public void Load_OldFeedColumns_StillLoads_AndAreDroppedOnSave()
+    {
+        // The Activity table's columns are gone (the feed has none): a settings file that still has them loads as before.
+        var store = new SettingsStore(Path.Combine(TempDir(), "settings.json"));
+        File.WriteAllText(store.Path, """{ "pollSeconds": 90, "feedColumns": [ { "id": "When", "width": 60, "visible": true } ] }""");
+        var loaded = store.Load();
+        Assert.Equal(90, loaded.PollSeconds);
+        Assert.False(File.Exists(Path.Combine(Path.GetDirectoryName(store.Path)!, "settings.bad.json")));
+        store.Save(loaded);
+        Assert.DoesNotContain("feedColumns", File.ReadAllText(store.Path));
+    }
+
+    [Fact]
     public void GitRepos_AreTheProjectFoldersWithGit()
     {
         var repo = TempDir();
