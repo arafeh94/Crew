@@ -19,7 +19,9 @@ namespace Crew.App.Views;
 public sealed partial class SettingsPage
 {
     private string _menuProject = "", _menuStatus = "";
-    private readonly GridPicker _menuFrom = new() { Placeholder = "Pick a status" };
+    private readonly Border _menuFrom = new();
+    private Action<string>? _menuSelect;
+    private string _menuChipKeys = "-";
     private readonly ToggleSwitch _menuBack = new();
     private readonly ListView _menuList = ReorderList(6);
     private readonly TextBlock _menuEmpty = Help("");
@@ -58,7 +60,6 @@ public sealed partial class SettingsPage
             parts.Add(seg);
         }
 
-        _menuFrom.Changed += ShowMenuStatus;
         _menuBack.Toggled += (_, _) => { if (!_menuQuiet) SaveMenu(); };
         _menuList.DragItemsCompleted += (_, _) => { Renumber(); SaveMenu(); };
 
@@ -72,7 +73,7 @@ public sealed partial class SettingsPage
         Grid.SetColumn(reset, 1);
         _menuFooter.Children.Add(reset);
 
-        var fromRow = SRow("Moves from", "The status a task is in when you open its menu", _menuFrom.Root).Root;
+        var fromRow = new StackPanel { Padding = new Thickness(18, 0, 18, 16), Children = { SectionLabel("Moves from"), _menuFrom } };
         var backRow = SRow("Put “Back to where it was” first",
             "Reads the task's history when the menu opens; shown when a move goes back there",
             Switch(_menuBack, "Put Back to where it was first")).Root;
@@ -107,13 +108,20 @@ public sealed partial class SettingsPage
         ShowMenuStatus(_menuStatus);
     }
 
-    /// <summary>The "Moves from" choices: every status, a dot on those this user changed.</summary>
+    /// <summary>
+    /// The "Moves from" chips: every status, an accent dot on those this user changed. Built again only when the
+    /// statuses change (another project, the workflow came in); otherwise only repainted.
+    /// </summary>
     private void FillFromChoices()
     {
-        var menu = _host.Settings.For(_menuProject);
-        var statuses = menu?.StatusNames() ?? [];
-        _menuFrom.Set(statuses.Select(s => (s, menu?.Prefs(s) is { IsDefault: false } ? s + "  •" : s,
-            Glyphs.Status(s, menu?.Workflow?.CategoryOf(s)))).ToList(), _menuStatus);
+        var statuses = _host.Settings.For(_menuProject)?.StatusNames() ?? [];
+        var keys = _menuProject + "\n" + string.Join("\n", statuses);
+        if (keys == _menuChipKeys) { _menuSelect?.Invoke(_menuStatus); return; }
+        _menuChipKeys = keys;
+        var (root, select) = Segmented(statuses.Select(s => (s, s)).ToList(), _menuStatus, ShowMenuStatus, wrap: true,
+            marked: s => _host.Settings.For(_menuProject)?.Prefs(s) is { IsDefault: false });
+        _menuFrom.Child = root;
+        _menuSelect = select;
     }
 
     private void ShowMenuStatus(string status)
@@ -127,7 +135,8 @@ public sealed partial class SettingsPage
         _menuBack.IsOn = prefs?.BackFirst == true;
         _menuQuiet = false;
         _menuBack.IsEnabled = status.Length > 0;
-        _menuFrom.Root.Visibility = status.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _menuFrom.Visibility = status.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _menuSelect?.Invoke(status);
         _menuList.Items.Clear();
         foreach (var m in ordered) _menuList.Items.Add(MenuRowFor(status, m).Root);
         _menuEmpty.Text = status.Length == 0

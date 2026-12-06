@@ -138,41 +138,59 @@ internal static class SettingsKit
 
     /// <summary>
     /// A segmented choice for a few fixed options (Board view): one pressed segment. <paramref name="changed"/> gets
-    /// the picked key.
+    /// the picked key. <paramref name="wrap"/>: many options (a project's statuses) as a row of chips with no frame,
+    /// wrapping onto more lines. <paramref name="marked"/>: an accent dot after the options it's true for (a status the
+    /// user changed); Select repaints the dots too.
     /// </summary>
-    public static (Border Root, Action<string> Select) Segmented(IReadOnlyList<(string Key, string Label)> options, string selected, Action<string> changed)
+    public static (Border Root, Action<string> Select) Segmented(IReadOnlyList<(string Key, string Label)> options, string selected, Action<string> changed,
+        bool wrap = false, Func<string, bool>? marked = null)
     {
         var p = Theme.Current;
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
-        var buttons = new List<(string Key, Button Button)>();
+        Panel row = wrap ? new PullRequestsPage.WrapRow { Spacing = 4, LineSpacing = 4 } : new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+        var buttons = new List<(string Key, Button Button, Microsoft.UI.Xaml.Shapes.Ellipse Dot)>();
         void Select(string key)
         {
-            foreach (var (k, b) in buttons)
+            foreach (var (k, b, dot) in buttons)
             {
                 var on = k == key;
+                var edge = wrap && on ? Theme.B(p.Border) : Theme.B(p.Page, 0); // a chip row: the picked chip has a border
                 Paint(b, on ? Theme.B(p.Card2) : Theme.B(p.Page, 0), Theme.B(p.Card2), Theme.B(p.Border),
-                    Theme.B(on ? p.Text1 : p.Text2), Theme.B(p.Text1), Theme.B(p.Page, 0), Theme.B(p.Page, 0));
+                    Theme.B(on ? p.Text1 : p.Text2), Theme.B(p.Text1), edge, edge);
                 b.FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
+                dot.Visibility = marked?.Invoke(k) == true ? Visibility.Visible : Visibility.Collapsed;
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(b, on ? "Current" : "");
             }
         }
         foreach (var (key, label) in options)
         {
-            var b = new Button { Content = label, Padding = new Thickness(12, 4, 12, 5), MinHeight = 0, CornerRadius = new CornerRadius(4), FontSize = 13 };
+            var dot = new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 6, Height = 6, Fill = Theme.B(p.Accent), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+            var b = new Button
+            {
+                Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, Children = { new TextBlock { Text = label }, dot } },
+                Padding = wrap ? new Thickness(11, 5, 11, 6) : new Thickness(12, 4, 12, 5),
+                MinHeight = 0,
+                CornerRadius = new CornerRadius(wrap ? 6 : 4),
+                FontSize = 13,
+            };
+            if (wrap) b.BorderThickness = new Thickness(1);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, label);
             b.Click += (_, _) => { Select(key); changed(key); };
-            buttons.Add((key, b));
+            buttons.Add((key, b, dot));
             row.Children.Add(b);
         }
         Select(selected);
-        var root = new Border
-        {
-            Background = Theme.B(p.Page),
-            BorderBrush = Theme.B(p.Border),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(3),
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = row,
-        };
+        var root = wrap
+            ? new Border { Child = row }
+            : new Border
+            {
+                Background = Theme.B(p.Page),
+                BorderBrush = Theme.B(p.Border),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(3),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = row,
+            };
         return (root, Select);
     }
 }

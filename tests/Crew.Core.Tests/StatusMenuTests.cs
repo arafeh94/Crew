@@ -14,8 +14,9 @@ public class StatusMenuTests
 {
     // ------------------------------------------------------------ the workflow search answer
 
-    private static object Workflow(string projectId, IEnumerable<string> statuses, (string Id, string Name, string Type, string[] From, string To)[] moves) => new
+    private static object Workflow(string id, string projectId, IEnumerable<string> statuses, (string Id, string Name, string Type, string[] From, string To)[] moves) => new
     {
+        id,
         scope = new { type = "PROJECT", project = new { id = projectId } },
         statuses = statuses.Select(s => new { statusReference = Ref(s) }),
         transitions = moves.Select(m => new
@@ -30,7 +31,7 @@ public class StatusMenuTests
     private static string Reply((string Name, string Cat)[] statuses, params object[] workflows) => JsonSerializer.Serialize(new
     {
         statuses = statuses.Select(s => new { name = s.Name, statusCategory = s.Cat, statusReference = Ref(s.Name) }),
-        values = workflows,
+        workflows,
     });
 
     private static readonly (string, string)[] InstructStatuses =
@@ -69,20 +70,20 @@ public class StatusMenuTests
     private static ProjectWorkflow Instruct()
     {
         // The project also keeps an old workflow for one work type, and another project has its own.
-        var old = Workflow("10001", ["New"], []);
-        var other = Workflow("20002", ["Done"], []);
-        using var doc = JsonDocument.Parse(Reply(InstructStatuses, old, other, Workflow("10001", InstructStatuses.Select(s => s.Item1), InstructMoves)));
-        return ProjectWorkflow.Parse(doc.RootElement, "10001", InstructStatuses.Select(s => s.Item1), Now)!;
+        var old = Workflow("wf-old", "10001", ["New"], []);
+        var other = Workflow("wf-other", "20002", ["Done"], []);
+        using var doc = JsonDocument.Parse(Reply(InstructStatuses, old, other, Workflow("wf-main", "10001", InstructStatuses.Select(s => s.Item1), InstructMoves)));
+        return ProjectWorkflow.Parse(doc.RootElement, "10001", "wf-main", Now)!;
     }
 
     private static ProjectWorkflow Plain()
     {
         // A simple team-managed workflow: every move is "from any status".
         (string, string)[] statuses = [("To Do", "TODO"), ("In Progress", "IN_PROGRESS"), ("Done", "DONE")];
-        using var doc = JsonDocument.Parse(Reply(statuses, Workflow("30003", statuses.Select(s => s.Item1),
+        using var doc = JsonDocument.Parse(Reply(statuses, Workflow("wf-plain", "30003", statuses.Select(s => s.Item1),
             [("1", "Create", "INITIAL", [], "To Do"), ("11", "To Do", "GLOBAL", [], "To Do"),
              ("21", "In Progress", "GLOBAL", [], "In Progress"), ("31", "Done", "GLOBAL", [], "Done")])));
-        return ProjectWorkflow.Parse(doc.RootElement, "30003", null, Now)!;
+        return ProjectWorkflow.Parse(doc.RootElement, "30003", null, Now)!; // no ID: the project's first
     }
 
     [Fact]
@@ -98,6 +99,17 @@ public class StatusMenuTests
 
         using var none = JsonDocument.Parse("""{"statuses":[],"values":[]}""");
         Assert.Null(ProjectWorkflow.Parse(none.RootElement, "10001", null, Now));
+    }
+
+    [Fact]
+    public void Each_work_type_asks_for_its_own_workflow_and_the_answer_names_it()
+    {
+        Assert.Equal("""{"projectAndIssueTypes":[{"projectId":"10001","issueTypeId":"10008"}]}""", ProjectWorkflow.ForTypeBody("10001", "10008"));
+        using var doc = JsonDocument.Parse(Reply(InstructStatuses, Workflow("wf-main", "10001", ["New"], [])));
+        Assert.Equal("wf-main", ProjectWorkflow.FirstId(doc.RootElement));
+        // The old workflow, asked for by its ID, is read as itself, not the first.
+        using var both = JsonDocument.Parse(Reply(InstructStatuses, Workflow("wf-main", "10001", ["New", "Done"], []), Workflow("wf-old", "10001", ["New"], [])));
+        Assert.Single(ProjectWorkflow.Parse(both.RootElement, "10001", "wf-old", Now)!.Statuses);
     }
 
     [Fact]

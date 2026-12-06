@@ -48,7 +48,8 @@ internal static class StatusMenuStore
     {
         var host = AppHost.Instance;
         var had = host.Settings.For(project)?.Workflow;
-        if (!force && had is not null && DateTimeOffset.UtcNow - had.ReadAt < TimeSpan.FromDays(1)) return had;
+        // A copy without its ID came from an older Crew that could take a work type's old workflow: read it again.
+        if (!force && had is { Id: not null } && DateTimeOffset.UtcNow - had.ReadAt < TimeSpan.FromDays(1)) return had;
         lock (Gate)
         {
             // Refused (not a Jira admin) or failed: try again tomorrow, not at every Settings open.
@@ -63,16 +64,24 @@ internal static class StatusMenuStore
             using (var p = System.Text.Json.JsonDocument.Parse(body))
                 id = p.RootElement.TryGetProperty("id", out var i) ? i.GetString() : null;
             if (id is null) return had;
-            (status, body) = await host.Jira.RawAsync("GET", ProjectWorkflow.SearchPath, null, ct);
-            if (status != 200) { Log.Write($"status menu: {project}: workflow read answered {status} (needs a Jira admin); using the last copy"); return had; }
-            IReadOnlyList<JiraStatus> statuses = [];
-            try { statuses = await host.Jira.StatusesAsync(project, ct); } catch { /* the workflow with the most moves */ }
-            using var doc = System.Text.Json.JsonDocument.Parse(body);
-            var workflow = ProjectWorkflow.Parse(doc.RootElement, id, statuses.Select(s => s.Name), DateTimeOffset.UtcNow);
+            // The workflow each work type uses; the one most types use is the project's (an old one may serve one type).
+            var used = new Dictionary<string, (int Types, string Body)>();
+            foreach (var type in await host.Jira.IssueTypesAsync(project, ct))
+            {
+                (status, body) = await host.Jira.RawAsync("POST", ProjectWorkflow.ForTypePath, ProjectWorkflow.ForTypeBody(id, type.Id), ct);
+                if (status != 200) { Log.Write($"status menu: {project}: workflow read answered {status} (needs a Jira admin); using the last copy"); return had; }
+                using var one = System.Text.Json.JsonDocument.Parse(body);
+                if (ProjectWorkflow.FirstId(one.RootElement) is not { } wid) continue;
+                used[wid] = (used.TryGetValue(wid, out var u) ? u.Types + 1 : 1, body);
+            }
+            if (used.Count == 0) { Log.Write($"status menu: {project}: no workflow for its work types"); return had; }
+            var (mostId, most) = used.MaxBy(p => p.Value.Types);
+            using var doc = System.Text.Json.JsonDocument.Parse(most.Body);
+            var workflow = ProjectWorkflow.Parse(doc.RootElement, id, mostId, DateTimeOffset.UtcNow);
             if (workflow is null) { Log.Write($"status menu: {project}: no team-managed workflow for project {id}"); return had; }
             lock (Gate) Refused.Remove(project);
             Change(s => s.Make(project).Workflow = workflow);
-            Log.Write($"status menu: {project}: workflow read, {workflow.Statuses.Count} statuses, {workflow.Moves.Count} moves");
+            Log.Write($"status menu: {project}: workflow read, {workflow.Statuses.Count} statuses, {workflow.Moves.Count} moves, used by {most.Types} of {used.Values.Sum(v => v.Types)} work types");
             return workflow;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

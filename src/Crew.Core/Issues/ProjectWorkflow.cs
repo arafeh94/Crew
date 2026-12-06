@@ -16,10 +16,27 @@ public record WorkflowMove(string Id, string Name, string Type, IReadOnlyList<st
 /// A project's whole workflow, read from Jira's workflow search (Jira admins only) and kept in settings. Gives the
 /// main path (the way a task normally goes) and the moves from any status. Nothing here knows any status by name.
 /// </summary>
-public record ProjectWorkflow(IReadOnlyList<WorkflowStatus> Statuses, IReadOnlyList<WorkflowMove> Moves, DateTimeOffset ReadAt)
+public record ProjectWorkflow(IReadOnlyList<WorkflowStatus> Statuses, IReadOnlyList<WorkflowMove> Moves, DateTimeOffset ReadAt, string? Id = null)
 {
-    /// <summary>The request that reads every team-managed workflow with its moves.</summary>
-    public const string SearchPath = "/rest/api/3/workflows/search?expand=values.transitions&scope=PROJECT&maxResults=200";
+    /// <summary>
+    /// The request that answers the workflow one work type of a project uses (POST, <see cref="ForTypeBody"/>), with
+    /// its moves and statuses. A project can keep more than one (an old one for a single work type): Crew asks per type
+    /// and keeps the one most types use.
+    /// </summary>
+    public const string ForTypePath = "/rest/api/3/workflows";
+
+    /// <summary>The body for <see cref="ForTypePath"/>.</summary>
+    public static string ForTypeBody(string projectId, string issueTypeId) =>
+        JsonSerializer.Serialize(new { projectAndIssueTypes = new[] { new { projectId, issueTypeId } } });
+
+    /// <summary>The ID of the (first) workflow in a <see cref="ForTypePath"/> answer.</summary>
+    public static string? FirstId(JsonElement root) =>
+        Workflows(root).Select(w => Str(w, "id")).FirstOrDefault(id => id is not null);
+
+    private static IEnumerable<JsonElement> Workflows(JsonElement root) =>
+        (root.TryGetProperty("workflows", out var a) && a.ValueKind == JsonValueKind.Array ? a.EnumerateArray()
+            : root.TryGetProperty("values", out var b) && b.ValueKind == JsonValueKind.Array ? b.EnumerateArray()
+            : Enumerable.Empty<JsonElement>()).ToList();
 
     private static int Rank(string? category) => category?.ToLowerInvariant() switch { "new" => 0, "done" => 2, _ => 1 };
 
@@ -81,25 +98,20 @@ public record ProjectWorkflow(IReadOnlyList<WorkflowStatus> Statuses, IReadOnlyL
     };
 
     /// <summary>
-    /// Reads the project's workflow out of the workflow search answer: the one scoped to <paramref name="projectId"/>
-    /// that has the most of <paramref name="projectStatuses"/> (a project can keep an old one for a single work type),
-    /// then the most moves. Null when none is the project's.
+    /// Reads a workflow out of Jira's answer (<c>workflows</c> or <c>values</c>): the one with ID
+    /// <paramref name="workflowId"/>, else the first scoped to <paramref name="projectId"/>. Null when there's none.
     /// </summary>
-    public static ProjectWorkflow? Parse(JsonElement root, string projectId, IEnumerable<string>? projectStatuses, DateTimeOffset now)
+    public static ProjectWorkflow? Parse(JsonElement root, string projectId, string? workflowId, DateTimeOffset now)
     {
         var names = new Dictionary<string, (string Name, string Category)>();
         if (root.TryGetProperty("statuses", out var all) && all.ValueKind == JsonValueKind.Array)
             foreach (var s in all.EnumerateArray())
                 if (Str(s, "statusReference") is { } r && Str(s, "name") is { } n)
                     names[r] = (n, CategoryKey(Str(s, "statusCategory")));
-        if (!root.TryGetProperty("values", out var values) || values.ValueKind != JsonValueKind.Array) return null;
-        var wanted = new HashSet<string>(projectStatuses ?? [], StringComparer.OrdinalIgnoreCase);
-        ProjectWorkflow? best = null;
-        var bestScore = (-1, -1);
-        foreach (var w in values.EnumerateArray())
+        foreach (var w in Workflows(root))
         {
             var scopeProject = w.TryGetProperty("scope", out var sc) && sc.TryGetProperty("project", out var p) ? Str(p, "id") : null;
-            if (scopeProject != projectId) continue;
+            if (workflowId is not null ? Str(w, "id") != workflowId : scopeProject != projectId) continue;
             var statuses = new List<WorkflowStatus>();
             if (w.TryGetProperty("statuses", out var ws) && ws.ValueKind == JsonValueKind.Array)
                 foreach (var s in ws.EnumerateArray())
@@ -117,10 +129,9 @@ public record ProjectWorkflow(IReadOnlyList<WorkflowStatus> Statuses, IReadOnlyL
                                 from.Add(source.Name);
                     moves.Add(new WorkflowMove(Str(t, "id") ?? "", Str(t, "name") ?? "", (Str(t, "type") ?? "DIRECTED").ToUpperInvariant(), from, target.Name));
                 }
-            var score = (statuses.Count(s => wanted.Contains(s.Name)), moves.Count);
-            if (best is null || score.CompareTo(bestScore) > 0) { best = new ProjectWorkflow(statuses, moves, now); bestScore = score; }
+            return new ProjectWorkflow(statuses, moves, now, Str(w, "id"));
         }
-        return best;
+        return null;
     }
 
     private static string? Str(JsonElement e, string name) =>
