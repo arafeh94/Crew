@@ -12,6 +12,7 @@ public static class Toasts
     private const string OpenArg = "open"; // older toasts still in Action Center: the issue's Jira URL
     private const string ActionArg = "action";
     private const string WidgetArg = "widget";
+    private const string ChangeArg = "app-change";
     private const string ReadArg = "read"; // the Inbox notifications the toast stands for (ids, comma-separated)
     private const string MainAction = "main";
     private const string SettingsAction = "settings";
@@ -215,6 +216,10 @@ public static class Toasts
     public static void ShowWidget(string title, string body, string widgetId) =>
         Show(new AppNotificationBuilder().AddArgument(WidgetArg, widgetId).AddText(title).AddText(body).BuildNotification());
 
+    /// <summary>A Self heal or Idea! round finished (or stopped), or its install failed; a click opens its tab.</summary>
+    public static void ShowChange(string title, string body, string changeId) =>
+        Show(new AppNotificationBuilder().AddArgument(ChangeArg, changeId).AddText(title).AddText(body).BuildNotification());
+
     /// <summary>Routes a toast click (live, or the one that launched the app).</summary>
     public static void Handle(IDictionary<string, string> args)
     {
@@ -231,6 +236,11 @@ public static class Toasts
         if (args.TryGetValue(WidgetArg, out var widget) && widget.Length > 0)
         {
             App.RunOnUi(() => App.ShowWidget(widget));
+            return;
+        }
+        if (args.TryGetValue(ChangeArg, out var change) && change.Length > 0)
+        {
+            App.RunOnUi(() => App.OpenChange(change));
             return;
         }
         if (args.TryGetValue(PrArg, out var prKey) && Crew.Core.Git.ReviewNotice.ParsePr(prKey) is { } pr)

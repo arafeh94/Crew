@@ -706,6 +706,35 @@ public sealed partial class MainWindow : Window
         _tabs.SelectedItem = tab;
     }
 
+    private readonly Dictionary<string, TabViewItem> _changeTabs = [];
+
+    /// <summary>A Self heal or Idea! tab, one per change: opened, or brought to the front.</summary>
+    public void OpenChangeTab(string changeId)
+    {
+        if (!_changeTabs.TryGetValue(changeId, out var tab) || !_tabs.TabItems.Contains(tab))
+        {
+            if (AppChanges.Store.Get(changeId) is not { } change) return;
+            var heal = change.Kind == Crew.Core.AppChanges.AppChangeKind.Heal;
+            tab = new TabViewItem
+            {
+                Header = TabTitle(heal ? "Self heal" : "Idea!"),
+                IconSource = new FontIconSource { Glyph = heal ? "" : "" },
+                Content = Opening(Page(new AppChangePage(change).Root)),
+                Tag = "change:" + changeId,
+            };
+            _changeTabs[changeId] = tab;
+            // Next to the tab it came from (the widget builder's, which then closes), so it takes that tab's place; never
+            // before Home (among the pinned tabs), where a change opened at start or from a toast would otherwise land.
+            var at = Math.Max(_tabs.SelectedIndex, _tabs.TabItems.IndexOf(_home)) + 1;
+            _tabs.TabItems.Insert(Math.Clamp(at, 0, _tabs.TabItems.Count), tab);
+        }
+        _tabs.SelectedItem = tab;
+    }
+
+    /// <summary>The change's tab is selected and Crew's window is in front.</summary>
+    public bool ChangeShown(string changeId) =>
+        _changeTabs.TryGetValue(changeId, out var tab) && ReferenceEquals(_tabs.SelectedItem, tab) && WidgetPage.Foreground.IsOurs();
+
     /// <summary>Opens the Notifications tab (model errors) or switches to it.</summary>
     public void OpenNotificationsTab(bool select = true)
     {

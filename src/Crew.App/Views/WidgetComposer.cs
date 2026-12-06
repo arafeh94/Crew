@@ -14,28 +14,43 @@ namespace Crew.App.Views;
 /// chips that say what the widget works with (+ Jira: a project or issue, + AWS logs: one of Connect's log groups,
 /// + Local folder: a folder given to the widget), Ctrl+Enter or Build it, and example requests that fill the box
 /// (they don't send it). <see cref="WidgetPage"/> runs the request as an agent round, as before.
+/// Self heal and Idea! switch the box from a widget to a change of Crew's own code (<see cref="AppChanges"/>): Self heal
+/// reads Crew's log and fixes what it shows (the box is optional: extra instructions or a problem to fix), Idea! builds
+/// the feature the box describes. The page stays as it is: only the picked chip lights, and the box's hint and the
+/// Build button's word follow. Pasted or dropped screenshots and files attach, listed under the box.
 /// </summary>
 internal sealed class WidgetComposer
 {
     /// <summary>What a chip added: its label on the chip, and the line the agent reads.</summary>
-    private sealed record Context(string Label, string Text, string? Folder = null);
+    /// <param name="WidgetOnly">Only means something to a widget (AWS logs): left out of a Self heal or Idea! request.</param>
+    private sealed record Context(string Label, string Text, string? Folder = null, bool WidgetOnly = false);
 
     private static readonly string[] Examples = ["Stand-up timer for the team", "Show failed ECS deploys", "Pomodoro linked to my ticket"];
     private const double LineHeight = 22;
 
     private readonly List<Context> _contexts = [];
     private readonly PullRequestsPage.WrapRow _chips = new() { Spacing = 8, LineSpacing = 8 };
-    private readonly Button _addJira, _addAws, _addFolder;
+    private readonly Button _addJira, _addAws, _addFolder, _selfHeal, _idea;
     private readonly SearchPicker _jira = new("", "Find a project or issue") { Command = true };
     private readonly SearchPicker _aws = new("", "Find a log group") { Command = true };
     private bool _issuesLoaded;
+
+    // What a mode changes: the box's hint and the Build button.
+    private readonly string _buildGlyph, _placeholder;
 
     public UIElement Root { get; }
     public TextBox Input { get; }
     public TextBlock Error { get; }
     public Button Build { get; }
-    /// <summary>Ctrl+Enter or Build it, with something in the box.</summary>
+    /// <summary>Screenshots and files pasted or dropped on the box, for the agent.</summary>
+    public AttachedFiles Files { get; }
+    /// <summary>Ctrl+Enter or Build it, with something in the box (Self heal also with an empty box).</summary>
     public event Action? Submit;
+
+    /// <summary>Self heal or Idea! when one is picked: the box then changes Crew's code instead of building a widget.</summary>
+    public Crew.Core.AppChanges.AppChangeKind? Mode { get; private set; }
+
+    private bool CanSend => Input.Text.Trim().Length > 0 || Files.Count > 0 || Mode == Crew.Core.AppChanges.AppChangeKind.Heal;
 
     public WidgetComposer(UIElement readyMade)
     {
@@ -88,10 +103,17 @@ internal sealed class WidgetComposer
             Input.Resources[key] = clear;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Input, "Describe the widget");
         ScrollViewer.SetVerticalScrollBarVisibility(Input, ScrollBarVisibility.Auto);
+        Files = new AttachedFiles(message => { Error!.Text = message; Error.Visibility = Visibility.Visible; });
+        Files.AcceptPaste(Input);
+        Files.Changed += () => Build!.IsEnabled = CanSend;
 
         _addJira = Chip("+ Jira");
         _addAws = Chip("+ AWS logs");
         _addFolder = Chip("+ Local folder");
+        _selfHeal = Chip("Self heal", glyph: "\uE95E");
+        _idea = Chip("Idea!", glyph: "\uE82F");
+        _selfHeal.Click += (_, _) => SetMode(Mode == Crew.Core.AppChanges.AppChangeKind.Heal ? null : Crew.Core.AppChanges.AppChangeKind.Heal);
+        _idea.Click += (_, _) => SetMode(Mode == Crew.Core.AppChanges.AppChangeKind.Idea ? null : Crew.Core.AppChanges.AppChangeKind.Idea);
         _addJira.Click += async (_, _) => await OpenJiraAsync();
         _addAws.Click += (_, _) => OpenAws();
         _addFolder.Click += async (_, _) => await PickFolderAsync();
@@ -105,6 +127,8 @@ internal sealed class WidgetComposer
         Build = CrewButton("", "Build it", primary: true);
         Build.MinHeight = 40;
         Build.IsEnabled = false;
+        _buildGlyph = Build.Content is StackPanel { Children: [FontIcon g, ..] } ? g.Glyph : "";
+        _placeholder = Input.PlaceholderText;
         Build.Click += (_, _) => Send();
         var send = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, VerticalAlignment = VerticalAlignment.Bottom, Children = { hint, Build } };
         var footer = new Grid { ColumnSpacing = 12 };
@@ -121,13 +145,14 @@ internal sealed class WidgetComposer
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(20),
             Padding = new Thickness(18, 16, 16, 14),
-            Child = new StackPanel { Spacing = 14, Children = { Input, footer } },
+            Child = new StackPanel { Spacing = 14, Children = { Input, Files.Root, footer } },
         };
+        ActionControls.AcceptImageDrops(box, files => Files.Add(files), message => { Error!.Text = message; Error.Visibility = Visibility.Visible; }, anyFile: true);
         // Focused: an accent border and a soft accent ring around the box.
         var glow = new Border { CornerRadius = new CornerRadius(24), Padding = new Thickness(4), Background = clear, Child = box };
         Input.GotFocus += (_, _) => { box.BorderBrush = Theme.B(p.Accent); glow.Background = Theme.Soft(p.Accent); };
         Input.LostFocus += (_, _) => { box.BorderBrush = Theme.B(p.Border); glow.Background = clear; };
-        Input.TextChanged += (_, _) => Build.IsEnabled = Input.Text.Trim().Length > 0;
+        Input.TextChanged += (_, _) => Build.IsEnabled = CanSend;
         Input.PreviewKeyDown += (_, e) =>
         {
             var ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control)
@@ -192,7 +217,7 @@ internal sealed class WidgetComposer
     /// <summary>The box's text with the chips' context, for the agent. Folders are given to the widget here.</summary>
     public string Request(Func<string, WidgetFolder> giveFolder)
     {
-        var text = Input.Text.Trim();
+        var text = AttachedFiles.ForAgent(Input.Text.Trim(), Files.Files);
         if (_contexts.Count == 0) return text;
         var lines = _contexts.Select(c =>
         {
@@ -203,19 +228,50 @@ internal sealed class WidgetComposer
         return text + "\n\nWhat this widget works with:\n" + string.Join("\n", lines);
     }
 
-    /// <summary>After a build started: the box empties and the chips go.</summary>
+    /// <summary>Self heal's or Idea!'s request: the box's text, the attached files and what the chips added (Jira, folders).</summary>
+    public string ChangeRequest()
+    {
+        var text = AttachedFiles.ForAgent(Input.Text.Trim(), Files.Files);
+        var lines = _contexts.Where(c => !c.WidgetOnly).Select(c => "- " + (c.Folder is { } path ? "A folder on this PC: " + path : c.Text)).ToList();
+        if (lines.Count == 0) return text;
+        return (text.Length > 0 ? text + "\n\n" : "") + "About:\n" + string.Join("\n", lines);
+    }
+
+    /// <summary>After a build started: the box and its files empty, the chips go and the mode is off.</summary>
     public void Clear()
     {
         Input.Text = "";
+        Files.Clear();
         _contexts.Clear();
-        ShowChips();
+        SetMode(null);
+    }
+
+    /// <summary>
+    /// Picks Self heal, Idea! or neither (a widget). The page doesn't change: the picked chip lights, and the box's hint
+    /// and the Build button's word follow.
+    /// </summary>
+    private void SetMode(Crew.Core.AppChanges.AppChangeKind? mode)
+    {
+        Mode = mode;
+        var heal = mode == Crew.Core.AppChanges.AppChangeKind.Heal;
+        Input.PlaceholderText = mode switch
+        {
+            null => _placeholder,
+            _ when heal => "Optional: what's wrong. Empty: Claude reads Crew's log and fixes what it finds…",
+            _ => "A feature for Crew: a button on each board card that copies the issue key…",
+        };
+        Relabel(Build, mode is null ? _buildGlyph : heal ? "\uE95E" : "\uE82F", mode is null ? "Build it" : heal ? "Heal" : "Build");
+        Build.IsEnabled = CanSend;
+        PaintChip(_selfHeal, selected: heal);
+        PaintChip(_idea, selected: mode == Crew.Core.AppChanges.AppChangeKind.Idea);
+        Input.Focus(FocusState.Programmatic);
     }
 
     public void Focus() => Input.Focus(FocusState.Programmatic);
 
     private void Send()
     {
-        if (Input.Text.Trim().Length == 0) return;
+        if (!CanSend) return;
         Submit?.Invoke();
     }
 
@@ -254,10 +310,10 @@ internal sealed class WidgetComposer
         const string how = "Sign AWS requests the way the Connect widget does (copy its aws.js from Crew's widget gallery folder, " +
                            "WidgetGallery\\connect next to Crew.App.exe) and ask the user for an AWS access key in the widget's own settings, " +
                            "kept with crew.storage: never put a key in the code.";
-        if (tag == "aws:any") { Add(new Context("AWS logs", "AWS CloudWatch logs; the user picks the log group. " + how)); return; }
+        if (tag == "aws:any") { Add(new Context("AWS logs", "AWS CloudWatch logs; the user picks the log group. " + how, WidgetOnly: true)); return; }
         var parts = tag[4..].Split('|');
         var (region, group, env) = (parts[0], parts[1], parts.Length > 2 ? parts[2] : "");
-        Add(new Context(env.Length > 0 ? $"AWS · {env}" : "AWS logs", $"AWS CloudWatch logs: log group {group} in {region}{(env.Length > 0 ? $" ({env})" : "")}. " + how));
+        Add(new Context(env.Length > 0 ? $"AWS · {env}" : "AWS logs", $"AWS CloudWatch logs: log group {group} in {region}{(env.Length > 0 ? $" ({env})" : "")}. " + how, WidgetOnly: true));
     }
 
     private static IEnumerable<(string Env, string Region, string Group)> ConnectProfiles()
@@ -290,7 +346,7 @@ internal sealed class WidgetComposer
         Input.Focus(FocusState.Programmatic);
     }
 
-    /// <summary>The added contexts (filled, with ×), then the three + chips.</summary>
+    /// <summary>The added contexts (filled, with ×), the + chips, then Self heal and Idea!.</summary>
     private void ShowChips()
     {
         _chips.Children.Clear();
@@ -304,26 +360,45 @@ internal sealed class WidgetComposer
         _chips.Children.Add(_addJira);
         _chips.Children.Add(_addAws);
         _chips.Children.Add(_addFolder);
+        _chips.Children.Add(_selfHeal);
+        _chips.Children.Add(_idea);
     }
 
-    /// <summary>A round chip: outlined (+ Jira), filled (an example), or accent-filled (an added context).</summary>
-    private static Button Chip(string text, bool filled = false, bool accent = false)
+    /// <summary>
+    /// A round chip: outlined (+ Jira), filled (an example), or accent-filled (an added context, a picked mode); with
+    /// <paramref name="glyph"/> an icon before the text (Self heal, Idea!).
+    /// </summary>
+    private static Button Chip(string text, bool filled = false, bool accent = false, string? glyph = null)
     {
-        var p = Theme.Current;
+        var label = new TextBlock { Text = text, FontSize = 13 };
         var b = new Button
         {
-            Content = new TextBlock { Text = text, FontSize = 13 },
+            Content = glyph is null ? label : new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                Children = { new FontIcon { Glyph = glyph, FontSize = 13 }, label },
+            },
             Padding = new Thickness(14, 6, 14, 7),
             MinHeight = 0,
             CornerRadius = new CornerRadius(16),
             BorderThickness = new Thickness(1),
         };
+        PaintChip(b, filled, accent);
+        return b;
+    }
+
+    /// <summary>A mode chip (Self heal, Idea!): accent-filled while picked, outlined otherwise.</summary>
+    private static void PaintChip(Button b, bool selected) => PaintChip(b, filled: false, accent: selected);
+
+    private static void PaintChip(Button b, bool filled, bool accent)
+    {
+        var p = Theme.Current;
         var bg = accent ? Theme.Soft(p.Accent) : filled ? Theme.B(p.Card2) : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         var hover = accent ? Theme.B(p.Accent, 0x55) : Theme.B(p.Card2);
         var fg = Theme.B(accent ? p.AccentText : p.Text1);
         var border = accent || filled ? bg : Theme.B(p.Border);
         Paint(b, bg, hover, hover, fg, fg, border, accent ? Theme.B(p.Accent) : Theme.B(p.Text3));
-        return b;
     }
 
     private static FrameworkElement Gap(FrameworkElement e, double top)

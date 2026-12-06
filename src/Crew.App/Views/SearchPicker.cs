@@ -178,14 +178,14 @@ public sealed class SearchPicker : IPicker
             if (tag is null)
             {
                 if (buttons.Any(b => b.Label == "Settings")) _flyout.Hide();
-                CrewToast.ShowInCorner(_button, problem ?? "No pick.", buttons.Count == 0, more);
+                CrewToast.Show(_button, problem ?? "No pick.", buttons.Count == 0, more);
                 return;
             }
             var name = _choices.FirstOrDefault(c => c.Tag == tag)?.Label ?? tag;
             if (!_flyout.IsOpen)
             {
                 // Closed while Jeff was thinking: offer the pick instead.
-                CrewToast.ShowInCorner(_button, $"Jeff picks {name} · {note}", false, [new("Pick", () => Pick(tag)), .. more]);
+                CrewToast.Show(_button, $"Jeff picks {name} · {note}", false, [new("Pick", () => Pick(tag)), .. more]);
                 return;
             }
             // The toast (bottom-left, clear of the list) names the pick with More; More also sits on the Auto row.
@@ -193,7 +193,7 @@ public sealed class SearchPicker : IPicker
             _mark = (tag, note, scores, moreRun is null ? null : () => { _flyout.Hide(); moreRun(); });
             _search.Text = "";
             Fill("");
-            CrewToast.ShowInCorner(_button, $"Jeff picks {name} · {note}", false, more);
+            CrewToast.Show(_button, $"Jeff picks {name} · {note}", false, more);
         }
         finally
         {

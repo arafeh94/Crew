@@ -136,19 +136,19 @@ public sealed class PeoplePicker : IPicker
             {
                 // A problem, with what to do about it (Settings to set Jeff up, More to see what it was given).
                 if (buttons.Any(b => b.Label == "Settings")) _flyout.Hide();
-                CrewToast.ShowInCorner(_button, problem ?? "No pick.", buttons.Count == 0, moreButton);
+                CrewToast.Show(_button, problem ?? "No pick.", buttons.Count == 0, moreButton);
                 return;
             }
             var name = _team.FirstOrDefault(m => m.AccountId == id) is { } who ? Crew.App.Services.PeopleNames.Of(who.AccountId, who.DisplayName) : _fixed.FirstOrDefault(f => f.Tag == id).Label ?? id;
             if (!_flyout.IsOpen)
             {
                 // Closed while Jeff was thinking: offer the pick instead.
-                CrewToast.ShowInCorner(_button, $"Jeff picks {name} · {note}", false, [new("Pick", () => Pick(id)), .. moreButton]);
+                CrewToast.Show(_button, $"Jeff picks {name} · {note}", false, [new("Pick", () => Pick(id)), .. moreButton]);
                 return;
             }
             Mark(id, note, scores);
             // The toast (bottom-left, clear of the list) names the pick with More; More also sits on the Auto row.
-            CrewToast.ShowInCorner(_button, $"Jeff picks {name} · {note}", false, moreButton);
+            CrewToast.Show(_button, $"Jeff picks {name} · {note}", false, moreButton);
             if (_rows.Values.FirstOrDefault(i => i.Tag as string == AutoTag) is { } autoItem && buttons.FirstOrDefault(b => b.Label == "More") is { } more)
             {
                 Remember(autoItem);

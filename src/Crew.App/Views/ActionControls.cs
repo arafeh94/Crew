@@ -157,46 +157,9 @@ public static class ActionControls
                     if (button.IsEnabled && text.Text.Trim().Length > 0) _ = Post();
                 };
                 MentionPopup.Attach(text, () => host.Settings.Team, () => host.Settings.DiscordChannels, () => host.Settings.BaseBranches);
-                // Attached files (any type; images show inside the comment): listed under the box as clickable names (open in the image viewer) with an ×.
-                var images = new List<UploadFile>();
-                var attached = new StackPanel { Spacing = 2, Visibility = Visibility.Collapsed };
-                void RenderImages()
-                {
-                    attached.Children.Clear();
-                    attached.Visibility = images.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-                    foreach (var img in images)
-                    {
-                        var open = new HyperlinkButton
-                        {
-                            Padding = new Thickness(0),
-                            Content = new StackPanel
-                            {
-                                Orientation = Orientation.Horizontal,
-                                Spacing = 6,
-                                Children =
-                                {
-                                    new FontIcon { Glyph = CommentService.IsImage(img.FileName) ? "\uEB9F" : "\uE8A5", FontSize = 12 },
-                                    new TextBlock { Text = img.FileName, FontSize = 12 },
-                                },
-                            },
-                        };
-                        open.Click += async (_, _) =>
-                        {
-                            try { await Images.OpenAsync(img.FileName, img.Data); }
-                            catch (Exception ex) { ShowError("Couldn't open the file: " + ex.Message); }
-                        };
-                        var remove = IconButton("", "Remove " + img.FileName);
-                        remove.Width = remove.Height = 24;
-                        ((FontIcon)remove.Content).FontSize = 10;
-                        remove.Click += (_, _) => { images.Remove(img); RenderImages(); };
-                        attached.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { open, remove } });
-                    }
-                }
-                addImages = files =>
-                {
-                    images.AddRange(files);
-                    RenderImages();
-                };
+                // Attached files (any type; images show inside the comment): the shared list under the box.
+                var attached = new AttachedFiles(ShowError);
+                addImages = files => attached.Add(files);
 
                 // Every paste is read here (the decision needs the clipboard's text, which is async): screenshots,
                 // image files and image paths attach; anything else is inserted as text at the caret (a long text
@@ -215,28 +178,15 @@ public static class ActionControls
                 };
 
                 attachButton = IconButton("", "Attach files");
-                attachButton.Click += async (_, _) =>
-                {
-                    var picker = new Windows.Storage.Pickers.FileOpenPicker();
-                    WinRT.Interop.InitializeWithWindow.Initialize(picker, App.MainHwnd);
-                    picker.FileTypeFilter.Add("*");
-                    try
-                    {
-                        var files = await picker.PickMultipleFilesAsync();
-                        if (files.Count > 0) addImages(await Images.FromItemsAsync(files, anyFile: true));
-                    }
-                    catch (Exception ex) { ShowError("Couldn't attach: " + ex.Message); }
-                };
+                attachButton.Click += async (_, _) => await attached.PickAsync();
 
                 // The box empties the moment the comment is sent (not when the issue reloads, ~2 s later);
                 // if Jira refuses it, the text and files come back so nothing is lost.
                 Post = () => Run(async () =>
                 {
                     var sent = text.Text;
-                    var files = images.ToList();
+                    var files = attached.Take();
                     text.Text = "";
-                    images.Clear();
-                    RenderImages();
                     try
                     {
                         var posted = await host.PostCommentAsync(issueKey, sent, CancellationToken.None, files);
@@ -246,14 +196,13 @@ public static class ActionControls
                     catch
                     {
                         if (text.Text.Length == 0) text.Text = sent;
-                        images.InsertRange(0, files);
-                        RenderImages();
+                        attached.Add(files, at: 0);
                         throw;
                     }
                 });
                 button.Click += async (_, _) => await Post();
                 body.Children.Add(text);
-                body.Children.Add(attached);
+                body.Children.Add(attached.Root);
                 body.Children.Add(LinksUnder(text));
                 // AI: write a comment from the issue's context, or improve what's typed, and put it in the box.
                 aiButton = IconButton("\uE945", "Write with AI");

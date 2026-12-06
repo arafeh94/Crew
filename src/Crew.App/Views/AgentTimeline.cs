@@ -19,14 +19,14 @@ namespace Crew.App.Views;
 /// </summary>
 public sealed class AgentTimeline : Grid
 {
-    private const double MinColumn = 220, MaxColumn = 420, RowHeight = 62, Visible = 4, PulseRoom = 16;
+    // One fixed column width: a column that widened as longer steps came moved sideways on screen (it is centred).
+    private const double Column = 420, RowHeight = 62, Visible = 4, PulseRoom = 16;
     private static readonly double[] Fade = [0.3, 0.55, 0.8, 1];
     private static readonly TimeSpan Slide = TimeSpan.FromMilliseconds(500), Hold = TimeSpan.FromMilliseconds(700);
 
     private readonly StackPanel _rows = new() { VerticalAlignment = VerticalAlignment.Top };
     private readonly TranslateTransform _shift = new();
     private readonly Grid _viewport;
-    private double _column;
     private readonly TextBlock _request, _clock;
     private readonly Border[] _rings = new Border[2];
     private readonly Storyboard _ringStory = new();
@@ -38,7 +38,8 @@ public sealed class AgentTimeline : Grid
     private bool _pumping, _running;
     private int _generation;
 
-    public AgentTimeline()
+    /// <param name="title">The heading over the steps: what the agent is doing.</param>
+    public AgentTimeline(string title = "Agent Building")
     {
         HorizontalAlignment = HorizontalAlignment.Center;
         VerticalAlignment = VerticalAlignment.Center;
@@ -48,7 +49,7 @@ public sealed class AgentTimeline : Grid
         header.Children.Add(Logo());
         header.Children.Add(new TextBlock
         {
-            Text = "Agent Building",
+            Text = title,
             FontSize = 20,
             FontWeight = FontWeights.SemiBold,
             Foreground = Theme.B(Theme.Current.Text1),
@@ -63,8 +64,12 @@ public sealed class AgentTimeline : Grid
 
         _rows.RenderTransform = _shift;
         // Room inside the clip, around the rows, for the active dot's pulse: it grows past the node's left and top edges.
-        _viewport = new Grid { Height = RowHeight * Visible + PulseRoom, Padding = new Thickness(PulseRoom, PulseRoom, PulseRoom, 0), HorizontalAlignment = HorizontalAlignment.Center, Children = { _rows } };
-        SetColumnWidth(MinColumn);
+        // The rows sit on a Canvas, which never clips: in a panel, more rows than fit made the rows taller than their
+        // slot, and WinUI clipped them to it, cutting the pulse at the rows' left edge. The viewport's own clip is the
+        // only one.
+        var canvas = new Canvas { Children = { _rows } };
+        _viewport = new Grid { Height = RowHeight * Visible + PulseRoom, Padding = new Thickness(PulseRoom, PulseRoom, PulseRoom, 0), HorizontalAlignment = HorizontalAlignment.Center, Children = { canvas } };
+        SetColumnWidth(Column);
 
         var stack = new StackPanel { Spacing = 36 - PulseRoom };
         stack.Children.Add(header);
@@ -89,7 +94,7 @@ public sealed class AgentTimeline : Grid
         _slide = null;
         _rows.Children.Clear();
         _shift.Y = 0;
-        SetColumnWidth(MinColumn);
+        SetColumnWidth(Column);
         _active = null;
         _request.Text = OneLine(request);
         _elapsed.Restart();
@@ -115,7 +120,7 @@ public sealed class AgentTimeline : Grid
         if (!_running) return;
         // A step already on screen or waiting can come again with its detail: update it where it is.
         foreach (var child in _rows.Children)
-            if (child is FrameworkElement { Tag: Row row } && row.Id == step.Id) { row.Update(step); Fit(row.Root); return; }
+            if (child is FrameworkElement { Tag: Row row } && row.Id == step.Id) { row.Update(step); return; }
         if (_waiting.Any(w => w.Id == step.Id))
         {
             var kept = _waiting.Select(w => w.Id == step.Id ? step : w).ToList();
@@ -157,7 +162,6 @@ public sealed class AgentTimeline : Grid
         _active?.Done();
         _active = new Row(step);
         _rows.Children.Add(_active.Root);
-        Fit(_active.Root);
         var count = _rows.Children.Count;
         if (count <= Visible)
         {
@@ -205,17 +209,10 @@ public sealed class AgentTimeline : Grid
     /// The column is as wide as its widest step, so dots and words sit centred under the title rather than at the
     /// left of a wide, mostly empty column. It only grows during a round, so the line doesn't jump about.
     /// </summary>
-    private void Fit(FrameworkElement row)
-    {
-        row.Measure(new Size(double.PositiveInfinity, RowHeight));
-        var wanted = Math.Clamp(Math.Ceiling(row.DesiredSize.Width), MinColumn, MaxColumn);
-        if (wanted > _column) SetColumnWidth(wanted);
-    }
-
     private void SetColumnWidth(double width)
     {
-        _column = width;
         _viewport.Width = width + 2 * PulseRoom;
+        _rows.Width = width; // on the Canvas, the rows don't stretch to the column by themselves
         _viewport.Clip = new RectangleGeometry { Rect = new Rect(0, 0, width + 2 * PulseRoom, RowHeight * Visible + PulseRoom) };
     }
 
@@ -368,8 +365,10 @@ public sealed class AgentTimeline : Grid
             };
             var words = new StackPanel { Spacing = 3 };
             // The title, then how long this step has taken: a long step visibly ticks instead of looking frozen.
-            var heading = new Grid();
-            heading.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Auto) });
+            // The title takes what is left beside the time (a long one ends in "…"): sized to its text, it made the row
+            // wider than the column, and WinUI clips an overflowing row to its bounds, cutting the dot's pulse on the left.
+            var heading = new Grid { HorizontalAlignment = HorizontalAlignment.Left };
+            heading.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             heading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             SetColumn(_time, 1);
             heading.Children.Add(_title);
