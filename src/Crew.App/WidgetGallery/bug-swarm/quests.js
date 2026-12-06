@@ -1,8 +1,9 @@
-// Bug Swarm's quests, without the page. Each player gets their own: three for the run (rolled from the run's seed:
-// one fight, one skill, one place or team quest) and the day's three (daily(date, board): the same for everyone
-// on the team that day). Bounties: every few minutes a marked bug turns up near each player, to squash within
-// 45 seconds. A finished quest or bounty gives a merged PR (an extra upgrade); a quest also heals a quarter. A daily
-// quest already done today shows done and gives nothing again. The page counts finished quests for unlocks.
+// Bug Swarm's quests, without the page. Each player gets three a run: the first of the day's three they haven't
+// finished today (daily(date, board): the same for everyone on the team that day), and two of their own rolled from
+// the run's seed (a fight, a skill, a place or team quest: not the daily's kind). Done all three today: three of their
+// own. Bounties: every few minutes a marked bug turns up near each player, to squash within 45 seconds. A finished
+// quest or bounty gives a merged PR (an extra upgrade); a quest also heals a quarter. The page counts finished
+// quests for unlocks.
 // game.js calls setup, onKill, onRevive and tick. Loaded by index.html (window.BugSwarmQuests) and the node tests.
 (function (root, make) {
   if (typeof module === "object" && module.exports) module.exports = make(require("./data.js"));
@@ -54,11 +55,13 @@
   const usable = (s, id) => !QUESTS[id].needs || QUESTS[id].needs(s);
 
   /** A player's three for the run, none of them one of the day's. */
-  function roll(s, index, skip) {
+  /** A player's own quests: one of each kind but avoid (the daily's), at most count. */
+  function roll(s, index, skip, count, avoid) {
     const r = rng((s.seed ^ Math.imul(index + 1, 0x9e3779b9)) >>> 0);
     const of = kinds => IDS.filter(id => kinds.includes(QUESTS[id].kind) && usable(s, id) && !skip.includes(id));
     const out = [];
     for (const kinds of [["fight"], ["skill"], s.players.length > 1 ? ["place", "team"] : ["place"]]) {
+      if (out.length >= count || (avoid && kinds.includes(avoid))) continue;
       const id = pickFrom(r, of(kinds).filter(x => !out.includes(x)));
       if (id) out.push(id);
     }
@@ -74,12 +77,9 @@
     s.nextBounty = BOUNTY_FIRST; s.bounties = 0; s.ticks = 0;
     s.players.forEach((p, i) => {
       const done = new Set((o.players && o.players[i] && Array.isArray(o.players[i].done) ? o.players[i].done : []).map(String));
-      p.quests = roll(s, i, s.daily).map(id => entry(s, id, false));
-      for (const id of s.daily) {
-        const e = entry(s, id, true);
-        if (done.has(id)) { e.state = 1; e.n = e.goal; e.was = true; }
-        p.quests.push(e);
-      }
+      const today = s.daily.find(id => !done.has(id));
+      p.quests = roll(s, i, s.daily, today ? 2 : 3, today && QUESTS[today].kind).map(id => entry(s, id, false));
+      if (today) p.quests.push(entry(s, today, true));
       p.q = { biomes: new Set(), pair: 0, reviewed: null };
       p.bounty = null;
     });
@@ -87,7 +87,6 @@
 
   function finish(s, p, e) {
     e.state = 1; e.n = e.goal;
-    if (e.was) return;
     p.pending++;
     p.hp = Math.min(p.maxHp, p.hp + p.maxHp * 0.25);
     s.events.push({ k: "quest", id: p.id, q: e.id, daily: e.daily });

@@ -124,6 +124,8 @@
   .pick .kind { font: 600 10.5px var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--faint); display: flex; justify-content: space-between; }
   .pick .kind kbd { font-size: 10px; padding: 0 6px; }
   .pick b { font-size: 14px; }
+  canvas.ico { position: static; inset: auto; display: block; flex: none; }
+  .pick .nm { display: flex; align-items: center; gap: 9px; }
   .pick span { font-size: 12px; color: var(--muted); line-height: 1.35; }
   .pick.evolve { border-color: var(--warn); }
   .pick.evolve .kind { color: var(--warn); }
@@ -136,7 +138,7 @@
   .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
   /* quests: the checklist in a run (keyed rows), and the lists on the start and end screens */
   #quests { position: absolute; top: 58px; right: 16px; width: 270px; display: flex; flex-direction: column; gap: 4px; }
-  .qhead { font: 600 10.5px var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--faint); margin: 4px 2px 0; text-shadow: 0 1px 2px var(--bg); }
+  .qhead { font: 600 10.5px var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 4px 2px 0; text-shadow: 0 0 3px var(--bg), 0 1px 2px var(--bg); }
   .qrow { display: grid; grid-template-columns: 14px 1fr auto; gap: 2px 7px; align-items: center; padding: 5px 9px; border-radius: 8px;
     background: color-mix(in srgb, var(--panel) 88%, transparent); border: 1px solid var(--line); font-size: 12px; }
   .qrow .mk { width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid var(--faint); box-sizing: border-box; display: grid; place-items: center; font-size: 10px; line-height: 1; }
@@ -160,7 +162,9 @@
   .tabs button { flex: 1; text-align: center; white-space: nowrap; padding-inline: 10px; }
   #sideBody, #questBody, #powerBody { display: flex; flex-direction: column; gap: 12px; }
   #questBody, #powerBody { max-height: 540px; overflow: auto; padding-right: 4px; }
-  .pu { display: flex; flex-direction: column; gap: 2px; padding: 7px 10px; border-radius: 8px; background: var(--panel2); }
+  .pu { display: grid; grid-template-columns: 30px 1fr; column-gap: 10px; row-gap: 2px; padding: 7px 10px; border-radius: 8px; background: var(--panel2); }
+  .pu > :not(.ico) { grid-column: 2; }
+  .pu .ico { grid-row: 1 / span 4; align-self: start; margin-top: 2px; }
   .pu b { font-size: 13px; }
   .pu span { font-size: 12px; color: var(--muted); line-height: 1.35; }
   .pu .lock { color: var(--faint); font-size: 11.5px; }
@@ -304,6 +308,8 @@
     A.theme(C);
     C.dev = A.P.dev; C.bug = A.P.bug;
     drawLogo(); devCards.forEach((c, id) => drawDev(c.icon, id));
+    if (sideBuilt) renderSideLists();
+    cardSig = "";
   }
 
   // ---------- canvas
@@ -531,7 +537,7 @@
     const vw = W / SCALE / 2 + 60, vh = H / SCALE / 2 + 60, seen = o => Math.abs(o.x - cam.x) < vw + (o.r || 0) && Math.abs(o.y - cam.y) < vh + (o.r || 0);
     const dot = (x, y, r, col, a) => { g.fillStyle = A.alpha(col, a); g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); };
     const ring = (x, y, r, col, a, w) => { g.strokeStyle = A.alpha(col, a); g.lineWidth = w; g.beginPath(); g.arc(x, y, Math.max(1, r), 0, Math.PI * 2); g.stroke(); };
-    for (const gm of v.gems) if (seen(gm)) { const tier = gm.xp >= 5 ? 2 : gm.xp >= 2 ? 1 : 0; dot(gm.x, gm.y, [7, 9, 12][tier], [C.accent, C.ok, C.warn][tier], 0.6); }
+    for (const gm of v.gems) if (seen(gm)) { const tier = gm.xp >= 5 ? 2 : gm.xp >= 2 ? 1 : 0; dot(gm.x, gm.y, [7, 9, 12][tier], A.P.gems[tier], 0.6); }
     for (const p of v.players) {
       if (!p.alive || !seen(p)) continue;
       dot(p.x, p.y, 18, C.dev[p.character], 0.14);
@@ -749,7 +755,8 @@
       const t = cardText(c), b = el("button", "pick" + (c.type === "evolve" ? " evolve" : ""));
       b.type = "button";
       const k = el("span", "kind"); k.append(el("span", null, t.kind), el("kbd", null, String(i + 1)));
-      b.append(k, el("b", null, t.name), el("span", null, t.note));
+      const nm = el("div", "nm"); nm.append(cardIcon(c), el("b", null, t.name));
+      b.append(k, nm, el("span", null, t.note));
       b.onclick = () => choose(i);
       return b;
     }));
@@ -757,6 +764,14 @@
     requestAnimationFrame(() => { head.style.bottom = `${box.offsetHeight + 26}px`; });
   }
   const sigOf = list => list.map(c => c.type + c.id + c.level).join(",");
+  /** A power-up's icon (art.js) as a small canvas, sharp on this screen. */
+  function iconEl(id, star, size) {
+    const s = size || 30, d = Math.max(2, Math.ceil(DPR)), cvs = document.createElement("canvas");
+    cvs.className = "ico"; cvs.width = cvs.height = s * d; cvs.style.width = cvs.style.height = s + "px"; cvs.setAttribute("aria-hidden", "true");
+    const c = cvs.getContext("2d"); c.scale(d, d); A.icon(c, id, s, star);
+    return cvs;
+  }
+  const cardIcon = c => c.type === "evolve" ? iconEl(D.EVOLUTIONS[c.id].from, true) : iconEl(c.type === "heal" ? "heal" : c.id);
 
   function choose(i) {
     if (!run || run.over) return;
@@ -1282,14 +1297,14 @@
 
   // ---------- the start screen's side card: Leaderboard · Quests · Power-ups (each built once, shown by its tab)
   const SIDE_TABS = [["board", "Leaderboard", "sideBody"], ["quests", "Quests", "questBody"], ["power", "Power-ups", "powerBody"]];
-  let sideTab = "board";
+  let sideTab = "board", sideBuilt = false;
   function buildSideTabs() {
     $("sideTabs").replaceChildren(...SIDE_TABS.map(([id, label]) => {
       const b = el("button", "", label); b.type = "button"; b.setAttribute("role", "tab"); b.dataset.tab = id;
       b.onclick = () => { sideTab = id; showSideTab(); };
       return b;
     }));
-    showSideTab(); renderSideLists();
+    showSideTab(); renderSideLists(); sideBuilt = true;
   }
   function showSideTab() {
     for (const b of $("sideTabs").children) { const on = b.dataset.tab === sideTab; b.classList.toggle("on", on); b.setAttribute("aria-selected", on ? "true" : "false"); }
@@ -1315,10 +1330,10 @@
     const qb = $("questBody"), done = new Set(doneToday()), m = minutes;
     qb.replaceChildren(
       el("div", "sec", "Today's quests"),
-      el("p", null, "The same three for your whole team today. Finish each in any run for an extra upgrade."),
+      el("p", null, "The same three for your whole team today. Each run gives you the next one you haven't finished."),
       questList(dailyIds().map(id => ({ id, n: 0, goal: Q.QUESTS[id].goal(m), state: done.has(id) ? 1 : 0, daily: true })), false),
       el("div", "sec", "Every run"),
-      el("p", null, "Three more of your own each run, and a bounty every few minutes: a marked bug to squash within 45 seconds."),
+      el("p", null, "Beside it, two of your own each run, and a bounty every few minutes: a marked bug to squash within 45 seconds. Each quest is an extra upgrade."),
       el("div", "sec", `Unlocks · ${qstore.total} quests finished`));
     const ul = el("div", "qlist");
     for (const [u, n] of Object.entries(D.QUEST_UNLOCKS)) {
@@ -1334,8 +1349,9 @@
     qb.append(ul);
 
     const pb = $("powerBody");
-    const item = (name, note, lock, from) => {
+    const item = (name, note, lock, from, id, star) => {
       const d = el("div", "pu" + (lock ? " locked" : ""));
+      d.append(iconEl(id, star));
       if (from) d.append(el("span", "from", from));
       d.append(el("b", null, name), el("span", null, note));
       if (lock) d.append(el("span", "lock", `Locked: ${lock}`));
@@ -1343,11 +1359,11 @@
     };
     const weaponLock = id => { const u = D.WEAPONS[id].unlock; return u && !unlocks[id] ? unlockText(u) : null; };
     pb.replaceChildren(
-      el("div", "sec", "Tools"), ...Object.entries(D.WEAPONS).map(([id, w]) => item(w.name, w.note, weaponLock(id))),
-      el("div", "sec", `Perks · up to level ${D.MAX_PASSIVE}`), ...Object.values(D.PASSIVES).map(p => item(p.name, p.note)),
+      el("div", "sec", "Tools"), ...Object.entries(D.WEAPONS).map(([id, w]) => item(w.name, w.note, weaponLock(id), null, id)),
+      el("div", "sec", `Perks · up to level ${D.MAX_PASSIVE}`), ...Object.entries(D.PASSIVES).map(([id, p]) => item(p.name, p.note, null, null, id)),
       el("div", "sec", "Combinations"),
       el("p", null, `A tool at level ${D.MAX_WEAPON} with its perk turns up as a card that combines them.`),
-      ...Object.values(D.EVOLUTIONS).map(e => item(e.name, e.note, null, `${D.WEAPONS[e.from].name} ${D.MAX_WEAPON} + ${D.PASSIVES[e.with].name}`)));
+      ...Object.values(D.EVOLUTIONS).map(e => item(e.name, e.note, null, `${D.WEAPONS[e.from].name} ${D.MAX_WEAPON} + ${D.PASSIVES[e.with].name}`, e.from, true)));
   }
 
   // ---------- team runs: the room on the Bug Swarm task, then WebRTC (crew-party.js); the host runs the game

@@ -30,20 +30,38 @@
     rgbs.clear(); cache.clear(); pattern = null; vig = null;
     isDark = lum(C.page || "black") < 0.5;
     const light = isDark ? C.text : C.page, dark = isDark ? C.page : C.text;
-    const brown = mix(mix(C.warn, C.bad, 0.35), dark, isDark ? 0.5 : 0.45);
+    // The game world has its own colours, not the theme's: real greens, browns, stone and water, and a bright colour
+    // for each kind of bug and story point. A touch darker on a dark page so they don't glare; the interface (cards,
+    // text, buttons) keeps the theme's.
+    const nat = c => isDark ? mix(c, dark, 0.1) : c, nats = list => list.map(nat);
+    const brown = nat("rgb(112,72,40)");
     P = {
       ...C, light, dark, brown,
-      shadow: alpha(dark, isDark ? 0.4 : 0.1),
-      leaf: [mix(C.ok, dark, 0.5), mix(C.ok, dark, 0.25), C.ok, mix(C.ok, light, 0.32)],
-      autumn: [mix(mix(C.warn, C.ok, 0.3), dark, 0.55), mix(mix(C.warn, C.ok, 0.3), dark, 0.35), mix(mix(C.warn, C.ok, 0.25), dark, 0.15), mix(C.warn, light, 0.2)],
-      pine: [mix(mix(C.ok, C.info, 0.3), dark, 0.58), mix(mix(C.ok, C.info, 0.3), dark, 0.36), mix(mix(C.ok, C.info, 0.3), dark, 0.12)],
-      stone: [mix(C.muted, dark, 0.45), mix(C.muted, dark, 0.15), mix(C.muted, light, 0.25), mix(C.muted, light, 0.55)],
-      snow: mix(light, C.info, 0.08),
-      water: [mix(C.info, dark, 0.35), mix(C.info, isDark ? dark : light, 0.5), mix(C.info, light, 0.5)],
+      shadow: alpha(dark, isDark ? 0.4 : 0.12),
+      leaf: nats(["rgb(30,84,42)", "rgb(48,124,52)", "rgb(82,166,62)", "rgb(156,212,104)"]),
+      autumn: nats(["rgb(138,58,26)", "rgb(196,96,34)", "rgb(232,150,46)", "rgb(250,206,112)"]),
+      pine: nats(["rgb(18,62,48)", "rgb(28,98,68)", "rgb(54,138,90)"]),
+      stone: nats(["rgb(86,78,72)", "rgb(128,118,106)", "rgb(170,160,146)", "rgb(214,206,194)"]),
+      snow: "rgb(244,248,252)",
+      water: nats(["rgb(24,84,142)", "rgb(48,138,204)", "rgb(146,212,246)"]),
+      // the ground under each area of the map, and what grows on it
+      soil: { grass: "rgb(74,124,52)", forest: "rgb(34,94,52)", meadow: "rgb(140,170,62)", rocky: "rgb(150,112,74)" },
+      petals: ["rgb(240,96,150)", "rgb(250,250,250)", "rgb(176,128,246)", "rgb(230,90,220)"],
+      fruit: ["rgb(220,52,48)", "rgb(250,170,50)"],
+      // story points by size: blue, green, gold
+      gems: nats(["rgb(64,168,255)", "rgb(70,214,110)", "rgb(255,196,48)"]),
     };
+    const pop = c => isDark ? c : mix(c, dark, 0.12);
     P.bug = {
-      swarm: C.bad, race: mix(C.warn, C.bad, 0.5), flaky: C.warn, loop: C.info, conflict: C.review, nullptr: mix(C.muted, C.text, 0.35),
-      heisen: mix(C.info, C.review, 0.5), leak: C.info, deadlock: mix(C.muted, C.text, 0.15), creep: C.ok, shard: C.review, miniboss: C.warn, boss: C.bad,
+      swarm: pop("rgb(232,70,70)"), race: pop("rgb(255,128,40)"), flaky: pop("rgb(246,196,40)"), loop: pop("rgb(56,182,255)"),
+      conflict: pop("rgb(178,98,250)"), nullptr: pop("rgb(150,164,184)"), heisen: pop("rgb(112,120,255)"), leak: pop("rgb(44,206,196)"),
+      deadlock: pop("rgb(138,120,104)"), creep: pop("rgb(118,206,64)"), shard: pop("rgb(236,84,200)"), miniboss: pop("rgb(255,150,36)"), boss: pop("rgb(222,36,64)"),
+    };
+    // each power-up's colour (icon)
+    P.power = {
+      linter: "rgb(70,150,255)", tests: "rgb(60,200,110)", review: "rgb(170,116,250)", duck: "rgb(250,200,40)", deploy: "rgb(244,120,48)",
+      migration: "rgb(36,196,186)", pager: "rgb(64,214,246)", coffee: "rgb(196,124,72)", desk: "rgb(255,146,96)", monitor: "rgb(130,160,255)",
+      docs: "rgb(236,108,196)", owners: "rgb(240,72,88)", heal: "rgb(76,210,128)", star: "rgb(255,204,56)",
     };
     P.dev = { frontend: C.accent, backend: C.ok, qa: C.review, devops: C.warn, lead: mix(C.bad, C.review, 0.4) }; // the lead: rose, apart from the frontend's blue
   }
@@ -396,7 +414,7 @@
     const bl = [[-0.4, -0.25, 0.45], [0.4, -0.25, 0.45], [0, -0.45, 0.5]].map(([x, y, r]) => [s * (x + (R() - 0.5) * 0.15), s * y, s * r]);
     c.fillStyle = L[1]; for (const [x, y, r] of bl) { c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); }
     c.fillStyle = L[2]; for (const [x, y, r] of bl) { c.beginPath(); c.arc(x - r * 0.2, y - r * 0.22, r * 0.62, 0, 7); c.fill(); }
-    if (v > 0.55) { c.fillStyle = v > 0.8 ? P.review : P.bad; for (let i = 0; i < 5; i++) { c.beginPath(); c.arc((R() - 0.5) * s * 1.1, -s * (0.15 + R() * 0.45), s * 0.07, 0, 7); c.fill(); } }
+    if (v > 0.55) { c.fillStyle = v > 0.8 ? P.fruit[1] : P.fruit[0]; for (let i = 0; i < 5; i++) { c.beginPath(); c.arc((R() - 0.5) * s * 1.1, -s * (0.15 + R() * 0.45), s * 0.07, 0, 7); c.fill(); } }
   }
   function grassShape(c, s, v) {
     const R = rnd(Math.floor(v * 1000) + 9);
@@ -405,8 +423,8 @@
     c.stroke();
   }
   function flowerShape(c, s, v) {
-    // not the story points' colours (accent, ok, warn), so a flower never looks like one
-    const petals = [P.review, P.info, P.light, mix(P.review, P.light, 0.5)][Math.floor(v * 4)];
+    // not the story points' colours (blue, green, gold), so a flower never looks like one
+    const petals = P.petals[Math.floor(v * 4)];
     c.strokeStyle = alpha(P.leaf[1], 0.8); c.lineWidth = Math.max(1, s * 0.25); c.beginPath(); c.moveTo(0, s * 1.2); c.lineTo(0, 0); c.stroke();
     c.fillStyle = petals;
     for (let i = 0; i < 5; i++) { const a = (i / 5) * Math.PI * 2; c.beginPath(); c.arc(Math.cos(a) * s * 0.55, Math.sin(a) * s * 0.55, s * 0.45, 0, 7); c.fill(); }
@@ -458,21 +476,21 @@
   let pattern = null;
   function ground(c, w, x0, y0, x1, y1) {
     const CH = 512;
+    c.fillStyle = mix(P.page, P.soil.grass, isDark ? 0.16 : 0.2); c.fillRect(x0, y0, x1 - x0, y1 - y0);
     if (!reduce && w) {
       for (let cx = Math.floor(x0 / CH) - 1; cx <= Math.floor(x1 / CH) + 1; cx++) for (let cy = Math.floor(y0 / CH) - 1; cy <= Math.floor(y1 / CH) + 1; cy++) {
         const kind = w.biome(cx * CH + 1, cy * CH + 1), R = rnd((cx * 73856093) ^ (cy * 19349663)), x = (cx + 0.3 + R() * 0.4) * CH, y = (cy + 0.3 + R() * 0.4) * CH;
-        const col = kind === "forest" ? P.ok : kind === "rocky" ? P.muted : P.warn, a = kind === "forest" ? (isDark ? 0.07 : 0.08) : kind === "rocky" ? (isDark ? 0.09 : 0.1) : 0.03;
-        glow(c, x, y, CH * 0.85, col, a);
+        glow(c, x, y, CH * 0.9, P.soil[kind] || P.soil.grass, isDark ? 0.2 : 0.3);
       }
     }
     if (!pattern) {
       const S = 256, cv = document.createElement("canvas"); cv.width = cv.height = S;
       const g = cv.getContext("2d"), R = rnd(42);
       for (let i = 0; i < 70; i++) { g.fillStyle = alpha(P.text, isDark ? 0.05 + R() * 0.05 : 0.05 + R() * 0.05); const r = 0.8 + R() * 1.4; g.beginPath(); g.arc(R() * S, R() * S, r, 0, 7); g.fill(); }
-      g.strokeStyle = alpha(P.ok, isDark ? 0.14 : 0.2); g.lineWidth = 1.2; g.lineCap = "round"; g.beginPath();
+      g.strokeStyle = alpha(P.leaf[2], isDark ? 0.3 : 0.35); g.lineWidth = 1.2; g.lineCap = "round"; g.beginPath();
       for (let i = 0; i < 26; i++) { const x = R() * S, y = R() * S; g.moveTo(x, y); g.lineTo(x - 2, y - 5); g.moveTo(x + 2, y); g.lineTo(x + 3, y - 6); }
       g.stroke();
-      for (let i = 0; i < 10; i++) { g.fillStyle = alpha(P.muted, isDark ? 0.14 : 0.18); g.beginPath(); g.ellipse(R() * S, R() * S, 2 + R() * 2, 1.5 + R() * 1.2, R() * 3, 0, 7); g.fill(); }
+      for (let i = 0; i < 10; i++) { g.fillStyle = alpha(P.stone[isDark ? 1 : 2], isDark ? 0.3 : 0.35); g.beginPath(); g.ellipse(R() * S, R() * S, 2 + R() * 2, 1.5 + R() * 1.2, R() * 3, 0, 7); g.fill(); }
       pattern = c.createPattern(cv, "repeat");
     }
     c.fillStyle = pattern; c.fillRect(x0, y0, x1 - x0, y1 - y0);
@@ -493,7 +511,7 @@
       put(c, s, g.x, y + Math.sin(t * 4) * 1.5);
       return;
     }
-    const tier = g.xp >= 5 ? 2 : g.xp >= 2 ? 1 : 0, col = [P.accent, P.ok, P.warn][tier], sz = [5.5, 7, 9][tier];
+    const tier = g.xp >= 5 ? 2 : g.xp >= 2 ? 1 : 0, col = P.gems[tier], sz = [5.5, 7, 9][tier];
     const s = sprite(`g|${tier}|${reduce ? 1 : 0}`, -sz * 2.8, -sz * 2.8, sz * 2.8, sz * 2.8, cc => {
       if (!reduce) glow(cc, 0, 0, sz * 2.8, col, isDark ? 0.6 : 0.35);
       cc.fillStyle = mix(col, P.dark, 0.25); cc.beginPath(); cc.moveTo(0, -sz * 1.35); cc.lineTo(sz, 0); cc.lineTo(0, sz * 1.35); cc.lineTo(-sz, 0); cc.closePath(); cc.fill();
@@ -603,6 +621,91 @@
   }
   const clearDecals = () => { decals.length = 0; };
 
+  // ---------- power-up icons: a tinted tile with the thing on it, each in its own colour (P.power)
+  const GLYPH = {
+    linter(c) { // a dart, flying up and right
+      c.beginPath(); c.moveTo(-6, 6); c.lineTo(4, -4); c.stroke();
+      c.beginPath(); c.moveTo(7.5, -7.5); c.lineTo(0.5, -5.5); c.lineTo(5.5, -0.5); c.closePath(); c.fill();
+      c.beginPath(); c.moveTo(-6, 6); c.lineTo(-8.5, 3); c.moveTo(-6, 6); c.lineTo(-3, 8.5); c.stroke();
+    },
+    tests(c, col) { // a ticked box
+      c.fillStyle = alpha(col, 0.3); c.beginPath(); c.roundRect(-7, -7, 14, 14, 3); c.fill(); c.stroke();
+      c.lineWidth = 2.4; c.beginPath(); c.moveTo(-3.8, 0); c.lineTo(-0.8, 3.2); c.lineTo(4.2, -3.2); c.stroke();
+    },
+    review(c, col) { // a magnifier
+      c.fillStyle = alpha(col, 0.25); c.lineWidth = 2.2; c.beginPath(); c.arc(-2, -2, 5.5, 0, 7); c.fill(); c.stroke();
+      c.lineWidth = 3.2; c.beginPath(); c.moveTo(2.2, 2.2); c.lineTo(7, 7); c.stroke();
+    },
+    duck(c) { // a rubber duck
+      c.beginPath(); c.ellipse(-0.5, 3, 7.5, 4.6, 0, 0, 7); c.fill();
+      c.beginPath(); c.arc(3, -3.5, 3.8, 0, 7); c.fill();
+      c.fillStyle = P.power.deploy; c.beginPath(); c.moveTo(6.2, -4.6); c.lineTo(10, -3.2); c.lineTo(6.2, -1.8); c.closePath(); c.fill();
+      c.fillStyle = "rgb(30,30,36)"; c.beginPath(); c.arc(3.8, -4.4, 0.9, 0, 7); c.fill();
+    },
+    deploy(c, col) { // a crate coming down
+      c.fillStyle = alpha(col, 0.35); c.beginPath(); c.roundRect(-6, -1, 12, 9, 1.5); c.fill(); c.stroke();
+      c.beginPath(); c.moveTo(0, -1); c.lineTo(0, 8); c.stroke();
+      c.beginPath(); c.moveTo(0, -10); c.lineTo(0, -4); c.moveTo(-2.8, -6.6); c.lineTo(0, -3.6); c.lineTo(2.8, -6.6); c.stroke();
+    },
+    migration(c, col) { // rings going out
+      c.beginPath(); c.arc(0, 0, 2.6, 0, 7); c.fill();
+      c.beginPath(); c.arc(0, 0, 6, 0, 7); c.stroke();
+      c.strokeStyle = alpha(col, 0.5); c.beginPath(); c.arc(0, 0, 9.4, 0, 7); c.stroke();
+    },
+    pager(c) { // a bolt
+      c.beginPath(); c.moveTo(2.5, -9.5); c.lineTo(-5.5, 1.5); c.lineTo(-0.5, 1.5); c.lineTo(-2.5, 9.5); c.lineTo(5.5, -2); c.lineTo(0.5, -2); c.closePath(); c.fill();
+    },
+    coffee(c, col) { // a mug, steaming
+      c.beginPath(); c.roundRect(-6.5, -1.5, 10, 9, 2); c.fill();
+      c.lineWidth = 2; c.beginPath(); c.arc(4, 2.8, 2.8, -Math.PI / 2, Math.PI / 2); c.stroke();
+      c.strokeStyle = alpha(col, 0.8); c.lineWidth = 1.4;
+      for (const x of [-3.5, 0.5]) { c.beginPath(); c.moveTo(x, -3.5); c.quadraticCurveTo(x - 2, -6, x, -8); c.quadraticCurveTo(x + 2, -10, x, -11); c.stroke(); }
+    },
+    desk(c) { // a standing desk with a laptop
+      c.lineWidth = 2.4; c.beginPath(); c.moveTo(-8.5, -0.5); c.lineTo(8.5, -0.5); c.stroke();
+      c.lineWidth = 1.8; c.beginPath(); c.moveTo(-6, -0.5); c.lineTo(-6, 8); c.moveTo(6, -0.5); c.lineTo(6, 8); c.moveTo(-8, 8); c.lineTo(-4, 8); c.moveTo(4, 8); c.lineTo(8, 8); c.stroke();
+      c.beginPath(); c.roundRect(-4, -7, 7, 5, 1); c.fill();
+    },
+    monitor(c, col) { // two screens
+      c.fillStyle = alpha(col, 0.3);
+      for (const x of [-9.5, 0.5]) { c.beginPath(); c.roundRect(x, -6.5, 9, 7, 1.2); c.fill(); c.stroke(); }
+      c.beginPath(); c.moveTo(-5, 0.5); c.lineTo(-5, 5); c.moveTo(5, 0.5); c.lineTo(5, 5); c.moveTo(-8, 5.5); c.lineTo(8, 5.5); c.stroke();
+    },
+    docs(c, col) { // a page with lines
+      c.fillStyle = alpha(col, 0.3); c.beginPath(); c.moveTo(-6, -8.5); c.lineTo(2.5, -8.5); c.lineTo(6.5, -4.5); c.lineTo(6.5, 8.5); c.lineTo(-6, 8.5); c.closePath(); c.fill(); c.stroke();
+      c.lineWidth = 1.5; c.beginPath(); for (const y of [-2.5, 0.8, 4.1]) { c.moveTo(-3, y); c.lineTo(3.5, y); } c.stroke();
+    },
+    owners(c) { // a heart
+      c.beginPath(); c.moveTo(0, 7.5); c.bezierCurveTo(-11, 0, -6.5, -10, 0, -4); c.bezierCurveTo(6.5, -10, 11, 0, 0, 7.5); c.fill();
+    },
+    heal(c) { // a plus
+      c.beginPath(); c.roundRect(-2.6, -7.5, 5.2, 15, 1.5); c.roundRect(-7.5, -2.6, 15, 5.2, 1.5); c.fill();
+    },
+  };
+  /** A power-up's colour: its own, a little deeper on a light page. */
+  const powerColor = id => { const c = P.power[id] || P.accent; return isDark ? c : mix(c, P.dark, 0.18); };
+  /**
+   * A power-up's icon, filling a size × size square at (0, 0) of c. id: a weapon, a perk or "heal"; star: a
+   * combination (the weapon's icon with a gold star).
+   */
+  function icon(c, id, size, star) {
+    const col = powerColor(id), k = size / 24;
+    c.save(); c.scale(k, k);
+    c.fillStyle = alpha(col, isDark ? 0.16 : 0.12); c.strokeStyle = alpha(col, 0.45); c.lineWidth = 1;
+    c.beginPath(); c.roundRect(0.5, 0.5, 23, 23, 6); c.fill(); c.stroke();
+    c.translate(12, 12.5);
+    c.fillStyle = col; c.strokeStyle = col; c.lineWidth = 1.8; c.lineCap = "round"; c.lineJoin = "round";
+    (GLYPH[id] || (cc => { cc.beginPath(); cc.arc(0, 0, 5, 0, 7); cc.fill(); }))(c, col);
+    c.restore();
+    if (star) {
+      c.save(); c.scale(k, k); c.translate(19.5, 4.5);
+      c.beginPath();
+      for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? 2.2 : 5; c.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
+      c.closePath(); c.fillStyle = P.power.star; c.fill(); c.strokeStyle = alpha(P.dark, 0.6); c.lineWidth = 1; c.stroke();
+      c.restore();
+    }
+  }
+
   // ---------- on screen: vignette, low health
   let vig = null;
   function vignette(c, W, H, low, t) {
@@ -621,7 +724,7 @@
   }
 
   return {
-    theme, begin, world, mix, alpha, rgb, get P() { return P; }, get dark() { return isDark; },
+    theme, begin, world, mix, alpha, rgb, icon, powerColor, get P() { return P; }, get dark() { return isDark; },
     bug, bugAt, shadows, dev, thing, behind, depth, ground, gem, foe, shot, aura, orbiter, glow, splat, drawDecals, clearDecals, vignette,
   };
 });

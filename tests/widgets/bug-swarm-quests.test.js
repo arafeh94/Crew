@@ -21,17 +21,22 @@ test("the day's quests: the same for one date and board, one fight, one skill an
   assert.ok(days.size > 5, "they change from day to day");
 });
 
-test("each player rolls their own three, apart from the day's; team quests only in a team run", () => {
+test("three quests a run: the day's next one and two of your own of the other kinds; team quests only in a team run", () => {
   const daily = ["ci", "noreg", "offsite"];
-  const s = G.create({ seed: 9, length: 600, issues: ISSUES, daily, players: [{ id: "a", character: "qa" }, { id: "b", character: "backend" }] });
-  for (const p of s.players) {
+  const s = G.create({ seed: 9, length: 600, issues: ISSUES, daily, players: [{ id: "a", character: "qa", done: ["ci"] }, { id: "b", character: "backend" }] });
+  const [a, b] = s.players;
+  for (const [p, today] of [[a, "noreg"], [b, "ci"]]) {
+    assert.equal(p.quests.length, 3);
     const run = p.quests.filter(e => !e.daily), day = p.quests.filter(e => e.daily);
-    assert.equal(run.length, 3);
-    assert.deepEqual(run.map(e => Q.QUESTS[e.id].kind).slice(0, 2), ["fight", "skill"]);
-    assert.ok(["place", "team"].includes(Q.QUESTS[run[2].id].kind));
-    assert.deepEqual(day.map(e => e.id), daily);
+    assert.deepEqual(day.map(e => e.id), [today], "the first of the day's they haven't done");
+    assert.equal(run.length, 2);
+    const kinds = run.map(e => Q.QUESTS[e.id].kind);
+    assert.ok(!kinds.includes(Q.QUESTS[today].kind), "not the daily's kind");
+    assert.equal(new Set(kinds).size, 2);
     assert.ok(run.every(e => !daily.includes(e.id)));
   }
+  const all = G.create({ seed: 9, length: 600, issues: ISSUES, daily, players: [{ id: "a", character: "qa", done: daily }] }).players[0];
+  assert.deepEqual([all.quests.length, all.quests.filter(e => e.daily).length], [3, 0], "all done today: three of your own");
   for (let seed = 1; seed < 40; seed++) {
     const p = solo({ seed }).players[0];
     assert.ok(p.quests.every(e => Q.QUESTS[e.id].kind !== "team"), "no team quest alone");
@@ -53,10 +58,9 @@ test("a finished quest gives an extra upgrade and heals a quarter, once", () => 
   assert.deepEqual(log.filter(x => x.k === "quest"), [{ k: "quest", id: "a", q: "ci", daily: true }]);
 });
 
-test("a daily quest already done today shows done and gives nothing", () => {
-  const s = solo({ daily: ["ci", "noreg", "summit"], done: ["noreg"] });
-  const e = s.players[0].quests.find(x => x.id === "noreg");
-  assert.deepEqual([e.state, e.n === e.goal, e.daily], [1, true, true]);
+test("a daily quest already done today never comes back that day", () => {
+  const s = solo({ daily: ["noreg", "ci", "summit"], done: ["noreg"] });
+  assert.ok(!s.players[0].quests.some(x => x.id === "noreg"));
   quiet(s);
   const log = steps(s, 30 * 70);
   assert.ok(!log.some(x => x.k === "quest" && x.q === "noreg"));
@@ -144,6 +148,6 @@ test("the Tech lead picks from four cards; the Pager waits for its unlock and za
 test("the end summary lists each player's quests", () => {
   const s = solo({ daily: ["ci"] });
   const sum = G.summary(s);
-  assert.equal(sum.players[0].quests.length, 4);
+  assert.equal(sum.players[0].quests.length, 3);
   assert.ok(sum.players[0].quests.every(e => Q.QUESTS[e.id] && typeof e.goal === "number"));
 });
