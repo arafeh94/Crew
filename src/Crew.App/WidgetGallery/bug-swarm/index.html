@@ -511,6 +511,8 @@
     uctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     const low = mine && mine.alive ? Math.max(0, Math.min(1, (0.35 - mine.hp / mine.maxHp) / 0.35)) + (mine.hurt ? 0.35 : 0) : 0;
     if (!fxOn()) A.vignette(uctx, W, H, Math.min(1, low), t);
+    // a code freeze: the screen goes a little icy until it thaws
+    if (v && v.frozen) { uctx.fillStyle = A.alpha(A.powerColor("freeze"), 0.1); uctx.fillRect(0, 0, W, H); }
 
     // off screen: teammates always; bosses always; QA also sees the swarm coming
     const edge = (x, y, color, size) => {
@@ -524,6 +526,7 @@
     for (const p of v.players) if (p.id !== myId()) edge(p.x, p.y, C.dev[p.character], 9);
     const prey = mine && mine.bounty && v.bugs.find(b => b.id === mine.bounty.id);
     if (prey) edge(prey.x, prey.y, C.warn, 11);
+    for (const g of v.gems) if (g.item) edge(g.x, g.y, A.powerColor(g.item), 8);
     for (const b of v.bugs) {
       if (b.kind === "boss" || b.kind === "miniboss") edge(b.x, b.y, C.bug[b.kind], b.kind === "boss" ? 12 : 9);
       else if (mine && mine.character === "qa") edge(b.x, b.y, A.alpha(C.bad, 0.55), 4);
@@ -634,6 +637,15 @@
       if (e.k === "revive") note(e.id === id ? "You're back up." : `${nameOf(e.id)} is back up.`);
       else if (e.k === "evolve") note(`${e.id === id ? "You" : nameOf(e.id)} combined: ${e.name}`);
       else if (e.k === "chest" && e.id === id) note("Merged PR: an extra upgrade.");
+      else if (e.k === "item") {
+        const col = A.powerColor(e.item), who = e.id === id ? "You" : nameOf(e.id);
+        fx.rings.push({ x: e.x, y: e.y, r: 40, life: 0.5, max: 0.5, color: col, w: 4 }); burst(e.x, e.y, col, 14, 160, 2.4, 0.6);
+        if (e.item === "hotfix") { const p = at(e.id); if (p) { wave(p.x, p.y, 760, 10, 0.8); fx.rings.push({ x: p.x, y: p.y, r: 700, life: 0.6, max: 0.6, color: col, w: 6 }); } beep(120, 0.35); }
+        else beep(e.item === "freeze" ? 980 : 760, 0.14);
+        note(e.item === "pizza" ? (e.id === id ? "Pizza: health back." : `${who} had a pizza.`)
+          : e.item === "sync" ? `Sync: every story point is on its way to ${e.id === id ? "you" : who}.`
+          : e.item === "hotfix" ? `${who} shipped a hotfix.` : `${who} called a code freeze: 4 seconds.`);
+      }
     }
   }
   const nameOf = id => (run && run.people[id] && run.people[id].name || "Someone").split(" ")[0];
@@ -1423,6 +1435,9 @@
     pb.replaceChildren(
       el("div", "sec", "Tools"), ...Object.entries(D.WEAPONS).map(([id, w]) => item(w.name, w.note, weaponLock(id), null, id)),
       el("div", "sec", `Perks · up to level ${D.MAX_PASSIVE}`), ...Object.entries(D.PASSIVES).map(([id, p]) => item(p.name, p.note, null, null, id)),
+      el("div", "sec", "Pickups"),
+      el("p", null, "Lying on the map now and then (an arrow at the edge shows where): walk over one to use it. They're gone after 45 seconds."),
+      ...Object.entries(D.PICKUPS).map(([id, p]) => item(p.name, p.note, null, null, id)),
       el("div", "sec", "Combinations"),
       el("p", null, `A tool at level ${D.MAX_WEAPON} with its perk turns up as a card that combines them.`),
       ...Object.values(D.EVOLUTIONS).map(e => item(e.name, e.note, null, `${D.WEAPONS[e.from].name} ${D.MAX_WEAPON} + ${D.PASSIVES[e.with].name}`, e.from, true)));

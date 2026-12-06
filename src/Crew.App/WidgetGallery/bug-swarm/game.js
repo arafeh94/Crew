@@ -16,6 +16,8 @@
   const MAX_FOES = 220, WAVES = [0.3, 0.75];
   // unlimited runs: they ramp like a 20-minute run and keep getting harder up to three times that (an hour);
   // an epic every 10 minutes, a sprint review every 9 after the first
+  // pickups: one every PICKUP_EVERY..+PICKUP_SPREAD seconds, at most MAX_PICKUPS lying about, each gone after PICKUP_LIFE
+  const PICKUP_EVERY = 24, PICKUP_SPREAD = 14, PICKUP_LIFE = 45, MAX_PICKUPS = 4, PICKUP_REACH = 30, HOTFIX_RANGE = 760, FREEZE = 4;
   const ENDLESS_RAMP = 1200, ENDLESS_TOP = 3, ENDLESS_BOSS = 600, ENDLESS_WAVE = 540;
   // Without Jira (or no open epics/tasks), the bosses still come, with made-up names and no key.
   const FALLBACK = { epics: [{ key: "", summary: "Legacy monolith" }, { key: "", summary: "Big rewrite" }], tasks: [{ key: "", summary: "Prod incident" }], bugs: [] };
@@ -50,7 +52,7 @@
     const s = {
       // endless: no release; length is then only the pace (it ramps like a run of that length, then keeps going)
       t: 0, rng: (o.seed >>> 0) || 1, seed: (o.seed >>> 0) || 1, length: o.endless ? ENDLESS_RAMP : Math.max(60, Number(o.length) || 600), endless: !!o.endless, nextId: 1,
-      players: [], bugs: [], shots: [], foes: [], gems: [], events: [], issues: issuesOf(o.issues), waves: 0,
+      players: [], bugs: [], shots: [], foes: [], gems: [], events: [], issues: issuesOf(o.issues), waves: 0, nextPickup: 20, frozenUntil: -1,
       unlocked: { deploy: !!(o.unlocked && o.unlocked.deploy) }, world: null,
       spawnDebt: 0, nextMiniboss: MINIBOSS_FIRST, bossesSpawned: 0, named: 0,
       kills: 0, bossKills: 0, minibossKills: 0, over: false, won: false, grid: null,
@@ -233,9 +235,9 @@
   }
 
   function moveBugs(s) {
-    const alive = s.players.filter(p => p.alive);
+    const alive = s.players.filter(p => p.alive), frozen = s.t < s.frozenUntil;
     for (const b of s.bugs) {
-      if (b.dead) continue;
+      if (b.dead || frozen) continue;
       const k = D.BUGS[b.kind];
       if (k.flaky) b.blink = Math.floor((s.t - b.born) * 1.2) % 3 === 2;
       if (k.grow && b.r < 18) { b.r += 0.6 * DT; b.maxHp += 3 * DT; b.hp += 3 * DT; }
@@ -362,7 +364,7 @@
     s.events.push({ k: "kill", x: b.x, y: b.y, kind: b.kind, key: b.key });
     Q.onKill(s, b, p);
     if (k.split) for (let i = 0; i < 2; i++) spawn(s, "shard", { x: b.x + (i ? 8 : -8), y: b.y + (i ? -6 : 6) });
-    if (b.kind === "miniboss") { s.minibossKills++; drop(s, b.x, b.y, 0, true); }
+    if (b.kind === "miniboss") { s.minibossKills++; drop(s, b.x, b.y, 0, true); if (rand(s) < 0.5) placePickup(s, b.x + 26, b.y); }
     else drop(s, b.x, b.y, k.xp, false);
     if (b.kind === "boss") {
       s.bossKills++;
@@ -374,12 +376,45 @@
     if (!chest && s.gems.length >= MAX_GEMS) {
       // Too many on the ground: this one's points go to the nearest.
       let best = null, bd = Infinity;
-      for (const g of s.gems) if (!g.chest) { const d = (g.x - x) ** 2 + (g.y - y) ** 2; if (d < bd) { bd = d; best = g; } }
+      for (const g of s.gems) if (!g.chest && !g.item) { const d = (g.x - x) ** 2 + (g.y - y) ** 2; if (d < bd) { bd = d; best = g; } }
       if (best) { best.xp += xp; return; }
     }
     const g = { id: s.nextId++, x, y, xp, chest, pull: false };
     s.world.push(g, 6);
     s.gems.push(g);
+  }
+
+  // ---------- pickups
+  const PICKUP_IDS = Object.keys(D.PICKUPS);
+  function placePickup(s, x, y) {
+    const total = PICKUP_IDS.reduce((t, id) => t + D.PICKUPS[id].weight, 0);
+    let r = rand(s) * total, item = PICKUP_IDS[0];
+    for (const id of PICKUP_IDS) { r -= D.PICKUPS[id].weight; if (r < 0) { item = id; break; } }
+    const g = { id: s.nextId++, x, y, xp: 0, chest: false, item, until: s.t + PICKUP_LIFE };
+    s.world.push(g, 12);
+    s.gems.push(g);
+  }
+  /** Now and then a pickup turns up a short walk from someone. */
+  function spawnPickups(s) {
+    if (s.t < s.nextPickup) return;
+    s.nextPickup = s.t + PICKUP_EVERY + rand(s) * PICKUP_SPREAD;
+    const alive = s.players.filter(p => p.alive);
+    if (!alive.length || s.gems.filter(g => g.item).length >= MAX_PICKUPS) return;
+    const p = pickOf(s, alive), a = rand(s) * Math.PI * 2, d = 240 + rand(s) * 200;
+    placePickup(s, p.x + Math.cos(a) * d, p.y + Math.sin(a) * d);
+  }
+  /** Player p walked over pickup g. */
+  function usePickup(s, p, g) {
+    if (g.item === "pizza") p.hp = Math.min(p.maxHp, p.hp + p.maxHp * 0.4);
+    else if (g.item === "sync") { for (const o of s.gems) if (!o.item) o.to = p.id; }
+    else if (g.item === "freeze") s.frozenUntil = s.t + FREEZE;
+    else if (g.item === "hotfix") {
+      for (const b of s.bugs) {
+        if (b.dead || dist2(b, p) > HOTFIX_RANGE ** 2) continue;
+        hurt(s, b, D.BUGS[b.kind].big ? b.maxHp * 0.15 : b.hp + 40, p.id);
+      }
+    }
+    s.events.push({ k: "item", id: p.id, item: g.item, x: g.x, y: g.y });
   }
 
   // ---------- weapons
@@ -528,7 +563,7 @@
 
   function touchPlayers(s) {
     for (const p of s.players) {
-      if (!p.alive) continue;
+      if (!p.alive || s.t < s.frozenUntil) continue;
       let dmg = 0;
       near(s, p.x, p.y, TOUCH, b => { if (!b.blink) dmg += b.dmg; });
       if (dmg <= 0) continue;
@@ -553,6 +588,20 @@
   function collect(s) {
     for (const g of s.gems) {
       if (g.taken) continue;
+      if (g.item) {
+        if (s.t >= g.until) { g.taken = true; continue; }
+        const p = s.players.find(o => o.alive && dist2(g, o) <= PICKUP_REACH ** 2);
+        if (p) { g.taken = true; usePickup(s, p, g); }
+        continue;
+      }
+      const to = g.to && s.players.find(o => o.id === g.to && o.alive);
+      if (to) {
+        const d = Math.sqrt(dist2(g, to)) || 1;
+        if (d <= PICKUP) { g.taken = true; if (g.chest) { to.pending++; s.events.push({ k: "chest", id: to.id }); } else gainXp(s, to, g.xp * stats(to).xp); continue; }
+        const v = Math.min(d, 1100 * DT);
+        g.x += (to.x - g.x) / d * v; g.y += (to.y - g.y) / d * v;
+        continue;
+      }
       let best = null, bd = Infinity;
       for (const p of s.players) {
         if (!p.alive) continue;
@@ -658,6 +707,7 @@
     spawnSwarm(s);
     spawnBosses(s);
     spawnWaves(s);
+    spawnPickups(s);
     movePlayers(s);
     moveBugs(s);
     for (const p of s.players) if (p.alive) fire(s, p);

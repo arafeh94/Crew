@@ -196,3 +196,59 @@ test("an unlimited run: no release, an epic every 10 minutes that never ends it,
   assert.equal(sum.endless, true);
   assert.equal(sum.won, false);
 });
+
+test("pickups turn up near players now and then, wait to be walked over, and run out", () => {
+  const s = run();
+  steps(s, 120, bot);
+  const items = s.gems.filter(g => g.item);
+  assert.ok(items.length >= 1 && items.length <= 4, `${items.length} pickups lying about`);
+  assert.ok(items.every(g => D.PICKUPS[g.item]));
+  // out of reach, it stays put however long the magnet is; after 45 seconds it's gone
+  const g = items[0], p = s.players[0];
+  p.x = g.x + 200; p.y = g.y;
+  const at = [g.x, g.y];
+  s.nextPickup = 1e9; G.input(s, p.id, 0, 0);
+  for (let i = 0; i < 30; i++) { p.x = g.x + 200; p.y = g.y; G.step(s); s.events = []; }
+  assert.deepEqual([g.x, g.y], at);
+  s.t = g.until; G.step(s);
+  assert.ok(!s.gems.includes(g));
+});
+
+const pickup = (s, item) => { const p = s.players[0]; const g = { id: 9999, x: p.x + 5, y: p.y, xp: 0, chest: false, item, until: s.t + 45 }; s.gems.push(g); return g; };
+
+test("pizza heals, sync pulls every story point in, hotfix clears the screen, a freeze stops the bugs", () => {
+  const s = run();
+  steps(s, 60, bot);
+  const p = s.players[0];
+  s.nextPickup = 1e9;
+  for (const g of s.gems.filter(x => x.item)) g.until = 0;
+  // pizza
+  p.hp = p.maxHp * 0.3; pickup(s, "pizza"); G.input(s, p.id, 0, 0); G.step(s);
+  assert.ok(p.hp >= p.maxHp * 0.68, "40% back");
+  assert.ok(s.events.some(e => e.k === "item" && e.item === "pizza"));
+  // sync: points scattered far away all end up with the player
+  s.gems = s.gems.filter(g => !g.item);
+  for (let i = 0; i < 20; i++) s.gems.push({ id: 5000 + i, x: p.x + 900 + i * 10, y: p.y - 600, xp: 1, chest: false, pull: false });
+  const xpBefore = p.xp + p.level * 1000;
+  pickup(s, "sync");
+  for (let i = 0; i < 60; i++) { G.input(s, p.id, 0, 0); p.hp = p.maxHp; G.step(s); s.events = []; }
+  assert.equal(s.gems.filter(g => g.id >= 5000 && g.id < 5020).length, 0);
+  assert.ok(p.xp + p.level * 1000 > xpBefore);
+  // hotfix: the small ones on screen die, far ones are left
+  s.bugs = s.bugs.filter(b => D.BUGS[b.kind].big);
+  for (let i = 0; i < 12; i++) s.bugs.push({ ...s.bugs[0] || {}, id: 7000 + i, kind: "swarm", x: p.x + 100 + i * 20, y: p.y, r: 6, hp: 30, maxHp: 30, dmg: 1, speed: 0, dead: false, blink: false, slow: 0, cd: {}, born: s.t, hitAt: -9 });
+  s.bugs.push({ id: 7999, kind: "swarm", x: p.x + 3000, y: p.y, r: 6, hp: 30, maxHp: 30, dmg: 1, speed: 0, dead: false, blink: false, slow: 0, cd: {}, born: s.t, hitAt: -9 });
+  const killsBefore = s.kills;
+  pickup(s, "hotfix"); G.step(s);
+  assert.ok(s.kills - killsBefore >= 12);
+  assert.ok(s.bugs.some(b => b.id === 7999));
+  // freeze: bugs hold still and don't bite for 4 seconds
+  const b = s.bugs.find(x => x.id === 7999); b.x = p.x + 300; b.y = p.y;
+  pickup(s, "freeze"); G.step(s);
+  const x0 = b.x, hp0 = p.hp;
+  b.x = p.x + 4; b.y = p.y; const near = b.x;
+  for (let i = 0; i < 60; i++) { G.input(s, p.id, 0, 0); G.step(s); s.events = []; }
+  assert.equal(b.x, near);
+  assert.equal(p.hp >= hp0 - 1e-9 || p.hp === p.maxHp, true);
+  void x0;
+});

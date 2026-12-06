@@ -154,3 +154,18 @@ test("quests, bounties and four cards reach guests; the profile and start carry 
   const end = R.read(JSON.stringify({ t: "end", score: 1, players: [{ id: "acc-a", name: "Ana", quests: [{ id: "ci", n: 30, goal: 30, state: 1, daily: true }, { id: 9 }] }] }));
   assert.deepEqual(end.players[0].quests, [{ id: "ci", n: 30, goal: 30, state: 1, daily: true }]);
 });
+
+test("pickups, a freeze and an unlimited run reach the guests", () => {
+  const s = G.create({ seed: 3, length: 0, endless: true, players: [{ id: "acc-a", name: "Ana", character: "frontend" }], issues: ISSUES });
+  s.gems.push({ id: 1, x: 10, y: 20, xp: 0, chest: false, item: "sync", until: 40 });
+  s.frozenUntil = 3;
+  s.events.push({ k: "item", id: "acc-a", item: "hotfix", x: 5, y: 6 });
+  const back = N.unpack(R.read(JSON.stringify(N.pack(N.view(s, [])))).raw, {});
+  assert.equal(back.endless, true);
+  assert.equal(back.frozen, true);
+  assert.deepEqual(back.gems.find(g => g.item), { x: 10, y: 20, xp: 0, chest: false, item: "sync" });
+  assert.deepEqual(back.events.find(e => e.k === "item"), { k: "item", id: "acc-a", item: "hotfix", x: 5, y: 6 });
+  const plain = N.unpack(N.pack(N.view(G.create({ seed: 3, length: 300, players: [{ id: "a", name: "A", character: "qa" }], issues: ISSUES }), [])), {});
+  assert.equal(plain.endless, false);
+  assert.equal(plain.frozen, false);
+});

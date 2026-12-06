@@ -127,8 +127,19 @@
   /** What the swarm is made of: the kinds come in as the run goes on (after: the share of the run). */
   const SWARM = ["swarm", "race", "flaky", "loop", "conflict", "nullptr", "heisen", "leak", "deadlock", "creep"];
 
+  /**
+   * Pickups lying on the map: walk over one to use it. They turn up every half minute or so near someone, and
+   * mini-bosses drop one half the time. weight: how often each comes.
+   */
+  const PICKUPS = {
+    pizza: { name: "Pizza", note: "Heals 40% of your health.", weight: 34 },
+    sync: { name: "Sync", note: "Pulls every story point on the map to you.", weight: 26 },
+    hotfix: { name: "Hotfix", note: "Hits every bug on the screen: the small ones die, the big ones lose a chunk.", weight: 24 },
+    freeze: { name: "Code freeze", note: "Every bug stops for 4 seconds and can't hurt you.", weight: 16 },
+  };
+
   /** Run lengths the host can pick, in minutes. 0: unlimited, no release; the run lasts until everyone is down. */
   const LENGTHS = [5, 10, 15, 20, 0];
 
-  return { CHARACTERS, UNLOCKS, QUEST_UNLOCKS, WEAPONS, PASSIVES, MAX_WEAPON, MAX_PASSIVE, EVOLUTIONS, BUGS, SWARM, LENGTHS };
+  return { CHARACTERS, UNLOCKS, QUEST_UNLOCKS, WEAPONS, PASSIVES, MAX_WEAPON, MAX_PASSIVE, EVOLUTIONS, BUGS, SWARM, LENGTHS, PICKUPS };
 });

@@ -71,6 +71,7 @@
       linter: "rgb(70,150,255)", tests: "rgb(60,200,110)", review: "rgb(170,116,250)", duck: "rgb(250,200,40)", deploy: "rgb(244,120,48)",
       migration: "rgb(36,196,186)", pager: "rgb(64,214,246)", coffee: "rgb(196,124,72)", desk: "rgb(255,146,96)", monitor: "rgb(130,160,255)",
       docs: "rgb(236,108,196)", owners: "rgb(240,72,88)", heal: "rgb(76,210,128)", star: "rgb(255,204,56)",
+      pizza: "rgb(255,164,52)", sync: "rgb(176,124,255)", hotfix: "rgb(255,86,70)", freeze: "rgb(120,214,255)",
     };
     P.dev = { frontend: C.accent, backend: C.ok, qa: C.review, devops: C.warn, lead: mix(C.bad, C.review, 0.4) }; // the lead: rose, apart from the frontend's blue
   }
@@ -511,6 +512,18 @@
   function gem(c, g, t) {
     // snapshots carry no id for story points: the bob's phase comes from where it lies
     const y = g.y + Math.sin(t * 3 + g.x * 0.13 + g.y * 0.07) * 1.6;
+    if (g.item) {
+      const col = powerColor(g.item);
+      const s = sprite(`i|${g.item}`, -17, -17, 17, 17, cc => {
+        cc.fillStyle = alpha(P.dark, 0.55); cc.beginPath(); cc.arc(0, 0, 16, 0, 7); cc.fill();
+        cc.strokeStyle = col; cc.lineWidth = 2; cc.stroke();
+        cc.translate(-14, -14); icon(cc, g.item, 28);
+      });
+      const by = y + Math.sin(t * 4) * 2, k = (t * 1.4) % 1;
+      c.strokeStyle = alpha(col, 0.7 * (1 - k)); c.lineWidth = 2; c.beginPath(); c.arc(g.x, by, 17 + k * 12, 0, 7); c.stroke();
+      put(c, s, g.x, by);
+      return;
+    }
     if (g.chest) {
       const s = sprite("chest", -22, -22, 22, 22, cc => {
         if (!reduce) glow(cc, 0, 0, 22, P.review, 0.45);
@@ -687,6 +700,30 @@
     },
     owners(c) { // a heart
       c.beginPath(); c.moveTo(0, 7.5); c.bezierCurveTo(-11, 0, -6.5, -10, 0, -4); c.bezierCurveTo(6.5, -10, 11, 0, 0, 7.5); c.fill();
+    },
+    pizza(c, col) { // a slice: crust at the top, cheese, two pepperoni
+      c.fillStyle = alpha(col, 0.85); c.beginPath(); c.moveTo(-7.5, -5.5); c.lineTo(7.5, -5.5); c.lineTo(0, 9); c.closePath(); c.fill();
+      c.lineWidth = 3; c.beginPath(); c.moveTo(-8, -6.5); c.quadraticCurveTo(0, -9.5, 8, -6.5); c.stroke();
+      c.fillStyle = "rgb(214,58,48)"; c.beginPath(); c.arc(-2.2, -1.6, 1.8, 0, 7); c.arc(1.8, 2.6, 1.6, 0, 7); c.fill();
+    },
+    sync(c) { // a magnet
+      c.lineWidth = 4.2; c.lineCap = "butt"; c.beginPath(); c.arc(0, -0.5, 5.5, Math.PI, 0, true); c.moveTo(-5.5, -0.5); c.lineTo(-5.5, -7); c.moveTo(5.5, -0.5); c.lineTo(5.5, -7); c.stroke();
+      c.strokeStyle = "rgb(240,240,248)"; c.beginPath(); c.moveTo(-5.5, -5); c.lineTo(-5.5, -8); c.moveTo(5.5, -5); c.lineTo(5.5, -8); c.stroke();
+    },
+    hotfix(c, col) { // a bomb, lit
+      c.beginPath(); c.arc(-1, 2, 6.5, 0, 7); c.fill();
+      c.lineWidth = 2; c.beginPath(); c.moveTo(3, -3); c.quadraticCurveTo(5, -7, 8, -6.5); c.stroke();
+      c.fillStyle = P.power.star; c.beginPath(); c.arc(8.4, -7, 2.2, 0, 7); c.fill();
+      c.fillStyle = alpha(P.light, 0.6); c.beginPath(); c.arc(-3.4, -0.4, 1.8, 0, 7); c.fill();
+    },
+    freeze(c) { // a snowflake
+      c.lineWidth = 2;
+      for (let i = 0; i < 3; i++) {
+        c.save(); c.rotate(i * Math.PI / 3);
+        c.beginPath(); c.moveTo(0, -8.5); c.lineTo(0, 8.5);
+        for (const y of [-5.5, 5.5]) { const d = Math.sign(y) * 2.6; c.moveTo(0, y); c.lineTo(-2.6, y + d); c.moveTo(0, y); c.lineTo(2.6, y + d); }
+        c.stroke(); c.restore();
+      }
     },
     heal(c) { // a plus
       c.beginPath(); c.roundRect(-2.6, -7.5, 5.2, 15, 1.5); c.roundRect(-7.5, -2.6, 15, 5.2, 1.5); c.fill();
