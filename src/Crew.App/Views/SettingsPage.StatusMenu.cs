@@ -82,7 +82,7 @@ public sealed partial class SettingsPage
         _menuFooter.Children.Add(reset);
 
         var fromRow = new StackPanel { Padding = new Thickness(18, 0, 18, 16), Children = { SectionLabel("Moves from"), _menuFrom } };
-        var iconRow = SRow("Icon", "Shown for this status everywhere in Crew. Automatic: Crew picks from the name.", _menuIcon.Root).Root;
+        var iconRow = SRow("Icon", null, _menuIcon.Root).Root;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_menuSection, "Section");
         // Saved when the box is left or Enter is pressed, and only when it changed.
         void SaveSection()
@@ -95,9 +95,8 @@ public sealed partial class SettingsPage
         }
         _menuSection.LostFocus += (_, _) => SaveSection();
         _menuSection.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) { SaveSection(); e.Handled = true; } };
-        var sectionRow = SRow("Section", "Moves to this status show under this heading in every status menu (\u201CStop\u201D, \u201CSend back\u201D\u2026). Empty: no heading.", _menuSection).Root;
-        var backRow = SRow("Put “Back to where it was” first",
-            "Reads the task's history when the menu opens; shown when a move goes back there",
+        var sectionRow = SRow("Section", null, _menuSection).Root;
+        var backRow = SRow("Put “Back to where it was” first", null,
             Switch(_menuBack, "Put Back to where it was first")).Root;
         var list = new StackPanel { Padding = new Thickness(12, 10, 12, 10), Children = { _menuLoading, _menuEmpty, _menuList, _menuFooter } };
         parts.Add(new Border { Margin = new Thickness(0, 12, 0, 0), Child = Group(fromRow, iconRow, sectionRow, backRow, list) });
