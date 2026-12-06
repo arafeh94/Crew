@@ -1,6 +1,7 @@
 {
   "name": "Time & Balance",
-  "version": "1.0",
+  "version": "1.1",
+  "type": "report",
   "icon": "",
   "description": "Your clocked hours today and over time: daily and monthly reports, which tasks your time went to, and suggestions for a healthier balance."
 }

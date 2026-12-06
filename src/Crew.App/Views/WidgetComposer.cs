@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using static Crew.App.Views.WindowHelpers;
 
 namespace Crew.App.Views;
@@ -12,8 +13,8 @@ namespace Crew.App.Views;
 /// <summary>
 /// The widget builder's start ("What should your next widget do?"): a prompt box that grows from 2 to 6 lines, context
 /// chips that say what the widget works with (+ Jira: a project or issue, + AWS logs: one of Connect's log groups,
-/// + Local folder: a folder given to the widget), Ctrl+Enter or Build it, and example requests that fill the box
-/// (they don't send it). <see cref="WidgetPage"/> runs the request as an agent round, as before.
+/// + Local folder: a folder given to the widget), Ctrl+Enter or Build it, and three example chips that roll through
+/// <see cref="WidgetIdeas"/>: a click puts the idea's full request in the box (it doesn't send it). <see cref="WidgetPage"/> runs the request as an agent round, as before.
 /// Self heal and Idea! switch the box from a widget to a change of Crew's own code (<see cref="AppChanges"/>): Self heal
 /// reads Crew's log and fixes what it shows (the box is optional: extra instructions or a problem to fix), Idea! builds
 /// the feature the box describes. The page stays as it is: only the picked chip lights, and the box's hint and the
@@ -25,8 +26,20 @@ internal sealed class WidgetComposer
     /// <param name="WidgetOnly">Only means something to a widget (AWS logs): left out of a Self heal or Idea! request.</param>
     private sealed record Context(string Label, string Text, string? Folder = null, bool WidgetOnly = false);
 
-    private static readonly string[] Examples = ["Stand-up timer for the team", "Show failed ECS deploys", "Pomodoro linked to my ticket"];
     private const double LineHeight = 22;
+
+    // The example chips: three ideas from WidgetIdeas at a time; every RollEvery the next chip in turn takes a new one,
+    // so each chip changes every 3 × RollEvery and never two at once.
+    private const int Rolling = 3;
+    private static readonly TimeSpan RollEvery = TimeSpan.FromSeconds(2.5);
+    private readonly WidgetIdeas.Idea[] _ideas = new WidgetIdeas.Idea[Rolling];
+    private readonly TextBlock[] _ideaLabels = new TextBlock[Rolling];
+    private readonly Button[] _ideaChips = new Button[Rolling];
+    private readonly Storyboard?[] _ideaMoves = new Storyboard?[Rolling];
+    private readonly List<WidgetIdeas.Idea> _ideaOrder;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _roll;
+    private int _nextIdea, _nextSlot;
+    private bool _overIdeas, _ideaFocused;
 
     private readonly List<Context> _contexts = [];
     private readonly PullRequestsPage.WrapRow _chips = new() { Spacing = 8, LineSpacing = 8 };
@@ -187,14 +200,39 @@ internal sealed class WidgetComposer
             Visibility = Visibility.Collapsed,
         };
 
-        // Examples fill the box; they don't send it.
-        var examples = new PullRequestsPage.WrapRow { Spacing = 8, LineSpacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
-        foreach (var text in Examples)
+        // Examples put their full request in the box; they don't send it. Three chips, kept, whose words roll.
+        // A background, so the gaps between the chips count as over the row (Hover doesn't see a leave there).
+        var examples = new PullRequestsPage.WrapRow { Spacing = 8, LineSpacing = 8, HorizontalAlignment = HorizontalAlignment.Center, Background = clear };
+        _ideaOrder = [.. WidgetIdeas.All.OrderBy(_ => Random.Shared.Next())];
+        for (var i = 0; i < Rolling; i++)
         {
-            var chip = Chip(text, filled: true);
-            chip.Click += (_, _) => { Input.Text = text; Input.Focus(FocusState.Programmatic); Input.SelectionStart = text.Length; };
+            var slot = i;
+            var chip = _ideaChips[slot] = Chip("", filled: true);
+            var label = _ideaLabels[slot] = (TextBlock)chip.Content;
+            label.RenderTransform = new TranslateTransform();
+            // The label slides within its own box, clipped, so it leaves and enters inside the chip.
+            chip.Content = null;
+            var holder = new Grid { Children = { label } };
+            holder.SizeChanged += (_, e) => holder.Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(-2, -1, e.NewSize.Width + 4, e.NewSize.Height + 2) };
+            chip.Content = holder;
+            ShowIdea(slot, NextIdea());
+            chip.Click += (_, _) =>
+            {
+                var prompt = _ideas[slot].Prompt;
+                Input.Text = prompt;
+                Input.Focus(FocusState.Programmatic);
+                Input.SelectionStart = prompt.Length;
+            };
             examples.Children.Add(chip);
         }
+        // They stand still while the pointer is on them, a chip has focus, or the box is in use (see Roll).
+        Hover(examples, () => _overIdeas = true, () => _overIdeas = false);
+        examples.GotFocus += (_, _) => _ideaFocused = true;
+        examples.LostFocus += (_, _) => _ideaFocused = false;
+        _roll = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().CreateTimer();
+        _roll.Interval = RollEvery;
+        _roll.IsRepeating = true;
+        _roll.Tick += (_, _) => Roll();
 
         Root = new StackPanel
         {
@@ -212,6 +250,84 @@ internal sealed class WidgetComposer
                 Gap((FrameworkElement)readyMade, 44),
             },
         };
+        ((FrameworkElement)Root).Loaded += (_, _) => _roll.Start();
+        ((FrameworkElement)Root).Unloaded += (_, _) => StopRolling();
+    }
+
+    // ---- rolling example chips
+
+    /// <summary>The next idea in the shuffled order that no chip shows.</summary>
+    private WidgetIdeas.Idea NextIdea()
+    {
+        for (var tries = 0; tries < _ideaOrder.Count; tries++)
+        {
+            var idea = _ideaOrder[_nextIdea];
+            _nextIdea = (_nextIdea + 1) % _ideaOrder.Count;
+            if (!_ideas.Contains(idea)) return idea;
+        }
+        return _ideaOrder[0];
+    }
+
+    private void ShowIdea(int slot, WidgetIdeas.Idea idea)
+    {
+        _ideas[slot] = idea;
+        _ideaLabels[slot].Text = idea.Label;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_ideaChips[slot], idea.Label);
+    }
+
+    /// <summary>
+    /// A timer tick: the next chip in turn takes a new idea, unless the chips or the box are in use: the pointer on the
+    /// chips, a chip focused, text in the box, or the box clicked or tabbed into. The page puts focus in the box itself
+    /// when it opens (programmatic focus), and that doesn't stop the roll.
+    /// </summary>
+    private void Roll()
+    {
+        if (_overIdeas || _ideaFocused || Input.Text.Length > 0 || Input.FocusState is FocusState.Pointer or FocusState.Keyboard) return;
+        var slot = _nextSlot;
+        _nextSlot = (_nextSlot + 1) % Rolling;
+        if (_ideaMoves[slot] is not null) return; // still moving
+        var idea = NextIdea();
+        var label = _ideaLabels[slot];
+        // With Windows animations off, the words just change.
+        if (!new Windows.UI.ViewManagement.UISettings().AnimationsEnabled || label.XamlRoot is null) { ShowIdea(slot, idea); return; }
+        // The old words slide up and fade out (quicker), the new ones rise from below and fade in.
+        var leave = Move(label, 1, 0, 0, -10, 170, EasingMode.EaseIn);
+        _ideaMoves[slot] = leave;
+        leave.Completed += (_, _) =>
+        {
+            if (_ideaMoves[slot] != leave) return; // stopped meanwhile
+            ShowIdea(slot, idea);
+            var enter = Move(label, 0, 1, 10, 0, 260, EasingMode.EaseOut);
+            _ideaMoves[slot] = enter;
+            enter.Completed += (_, _) => { if (_ideaMoves[slot] == enter) _ideaMoves[slot] = null; };
+            enter.Begin();
+        };
+        leave.Begin();
+    }
+
+    private static Storyboard Move(TextBlock label, double fromOpacity, double toOpacity, double fromY, double toY, int ms, EasingMode mode)
+    {
+        var duration = TimeSpan.FromMilliseconds(ms);
+        var ease = new CubicEase { EasingMode = mode };
+        var fade = new DoubleAnimation { From = fromOpacity, To = toOpacity, Duration = duration, EasingFunction = ease };
+        Storyboard.SetTarget(fade, label);
+        Storyboard.SetTargetProperty(fade, "Opacity");
+        var slide = new DoubleAnimation { From = fromY, To = toY, Duration = duration, EasingFunction = ease };
+        Storyboard.SetTarget(slide, label.RenderTransform);
+        Storyboard.SetTargetProperty(slide, "Y");
+        return new Storyboard { Children = { fade, slide } };
+    }
+
+    /// <summary>Off screen: no timer, and a chip caught mid-move is put back still, showing its idea.</summary>
+    private void StopRolling()
+    {
+        _roll.Stop();
+        for (var slot = 0; slot < Rolling; slot++)
+        {
+            if (_ideaMoves[slot] is not { } move) continue;
+            _ideaMoves[slot] = null;
+            move.Stop(); // back to full opacity, no offset
+        }
     }
 
     /// <summary>The box's text with the chips' context, for the agent. Folders are given to the widget here.</summary>

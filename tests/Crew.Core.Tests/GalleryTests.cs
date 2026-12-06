@@ -55,6 +55,25 @@ public sealed class GalleryTests : IDisposable
     }
 
     [Fact]
+    public void Gallery_reads_the_widget_type_as_one_lower_case_word()
+    {
+        File_("hop/index.html");
+        File_("hop/meta.json", """{"name":"Hop","type":" Game "}""");
+        File_("odd/index.html");
+        File_("odd/meta.json", """{"name":"Odd","type":"two words"}""");
+        File_("num/index.html");
+        File_("num/meta.json", """{"name":"Num","type":3}""");
+        File_("plain/index.html");
+        File_("plain/meta.json", """{"name":"Plain"}""");
+
+        var items = Gallery.List(_root).ToDictionary(i => i.Slug, i => i.Type);
+        Assert.Equal("game", items["hop"]);
+        Assert.Null(items["odd"]);
+        Assert.Null(items["num"]);
+        Assert.Null(items["plain"]);
+    }
+
+    [Fact]
     public void Gallery_of_a_missing_folder_is_empty() => Assert.Empty(Gallery.List(Path.Combine(_root, "nope")));
 
     [Fact]

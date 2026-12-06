@@ -9,8 +9,8 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// The ready-made widgets shipped in WidgetGallery\, as one compact list: a row per widget (icon tile, name, version,
-/// a one-line description) and on the right Install, Update (this Crew ships a newer copy than the installed one), or
+/// The ready-made widgets shipped in WidgetGallery\, as one compact list: a row per widget (icon tile, name, tags for
+/// featured and its type, version, a one-line description) and on the right Install, Update (this Crew ships a newer copy than the installed one), or
 /// ✓ Installed, which shows Reinstall and Remove on hover or click. Featured widgets first, then the ones not
 /// installed, then the installed ones; the first <see cref="Shown"/> rows, then "Show all N widgets". A row changes in
 /// place after an install, update or removal. The widget builder, Settings → Widgets and setup all show this one
@@ -104,8 +104,8 @@ internal static class GalleryCards
         var name = new TextBlock { Text = item.Name, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), VerticalAlignment = VerticalAlignment.Center };
         var version = new TextBlock { FontSize = 11.5, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
         var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { name } };
-        if (hex is not null)
-            line.Children.Add(new TextBlock { Text = "FEATURED", FontSize = 10.5, FontWeight = FontWeights.SemiBold, CharacterSpacing = 60, Foreground = Theme.B(Theme.TextOn(hex)), VerticalAlignment = VerticalAlignment.Center });
+        if (hex is not null) line.Children.Add(Tag("Featured", hex));
+        if (item.Type is { } type) line.Children.Add(Tag(type, TypeHex(type)));
         line.Children.Add(version);
         var description = new TextBlock
         {
@@ -224,6 +224,30 @@ internal static class GalleryCards
         Paint(b, clear, Theme.Soft(p.Accent), Theme.Soft(p.Accent), Theme.B(p.AccentText), Theme.B(p.AccentText), clear, clear);
         return b;
     }
+
+    /// <summary>
+    /// A small capitals tag beside a widget's name: FEATURED, and its type (GAME, UTILITY, REPORT, CHAT). The text is
+    /// the colour made readable on the card; without a colour, the muted text colour.
+    /// </summary>
+    private static TextBlock Tag(string text, string? hex) => new()
+    {
+        Text = text.ToUpperInvariant(),
+        FontSize = 10.5,
+        FontWeight = FontWeights.SemiBold,
+        CharacterSpacing = 60,
+        Foreground = Theme.B(hex is null ? Theme.Current.Text2 : Theme.TextOn(hex)),
+        VerticalAlignment = VerticalAlignment.Center,
+    };
+
+    /// <summary>The theme colour for a widget type's tag; a type Crew doesn't know gets none.</summary>
+    private static string? TypeHex(string type) => type switch
+    {
+        "game" => Theme.Current.Review,
+        "chat" => Theme.Current.Info,
+        "utility" => Theme.Current.Success,
+        "report" => Theme.Current.Warning,
+        _ => null,
+    };
 
     /// <summary>"v1.2", or "v1.1 → v1.2" when an installed older version is given; empty without a version.</summary>
     private static string Version(string? shipped, string? installed) =>

@@ -1,6 +1,7 @@
 {
   "name": "Jira Chat",
-  "version": "1.0",
+  "version": "1.1",
+  "type": "chat",
   "icon": "",
   "description": "Pick a Jira task and talk in its comments like a chat: files, @people and #tasks.",
   "color": "accent"
