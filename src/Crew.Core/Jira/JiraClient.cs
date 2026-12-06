@@ -354,7 +354,8 @@ public partial class JiraClient : IJiraClient
                 Str(t, "id") ?? "",
                 Str(t, "name") ?? "",
                 to.ValueKind == JsonValueKind.Object ? Str(to, "name") ?? "" : "",
-                to.ValueKind == JsonValueKind.Object && to.TryGetProperty("statusCategory", out var sc) ? Str(sc, "key") : null);
+                to.ValueKind == JsonValueKind.Object && to.TryGetProperty("statusCategory", out var sc) ? Str(sc, "key") : null,
+                t.TryGetProperty("isGlobal", out var g) && g.ValueKind == JsonValueKind.True);
         }).ToList();
     }
 

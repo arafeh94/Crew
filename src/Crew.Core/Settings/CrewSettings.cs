@@ -368,6 +368,9 @@ public class CrewSettings
 
     public Dictionary<string, IssueBranch> IssueBranches { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Each project's status menu: this user's order and "Back to" per status, and the workflow copy (<see cref="StatusMenus"/>).</summary>
+    public Dictionary<string, ProjectStatusMenu> StatusMenus { get; set; } = [];
+
     /// <summary>Old separate git repo list, read from older settings files and merged into <see cref="ProjectPaths"/> on load.</summary>
     [System.Text.Json.Serialization.JsonPropertyName("gitRepos")]
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]

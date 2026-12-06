@@ -213,11 +213,11 @@ public class InsightTests
     public async Task JiraClient_Transitions_ListAndPost()
     {
         var h = new FakeHttpHandler()
-            .Respond("""{"transitions":[{"id":"31","name":"Done","to":{"name":"Done","statusCategory":{"key":"done"}}}]}""")
+            .Respond("""{"transitions":[{"id":"31","name":"Done","isGlobal":true,"to":{"name":"Done","statusCategory":{"key":"done"}}}]}""")
             .Respond("", HttpStatusCode.NoContent);
         var c = new JiraClient(new HttpClient(h), "https://x.atlassian.net", "e", "t");
         var t = Assert.Single(await c.TransitionsAsync("PROJ-1", CancellationToken.None));
-        Assert.Equal(("31", "Done", "Done", "done"), (t.Id, t.Name, t.ToStatus, t.ToCategory));
+        Assert.Equal(("31", "Done", "Done", "done", true), (t.Id, t.Name, t.ToStatus, t.ToCategory, t.IsGlobal));
         await c.TransitionAsync("PROJ-1", "31", CancellationToken.None);
         Assert.Equal("31", JsonDocument.Parse(h.Bodies[1]!).RootElement.GetProperty("transition").GetProperty("id").GetString());
     }

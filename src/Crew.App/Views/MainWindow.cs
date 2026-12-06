@@ -2461,7 +2461,7 @@ public sealed partial class MainWindow : Window
 
     /// <summary>
     /// The row's ">>": every status the task can move to, as status tiles, the same as the issue's Status tile
-    /// (Workflow.Moves: forward first, the next one first, then back to work, then the rest).
+    /// (MovePicker.MenuAsync: this user's order, else the next step first, then back, then the rest).
     /// Picking one moves it in Jira (the board refreshes). Nothing moves without that second click.
     /// </summary>
     private async Task ForwardAsync(TaskRow t, Button anchor)
@@ -2478,15 +2478,11 @@ public sealed partial class MainWindow : Window
             anchor.IsEnabled = true;
         }
         else _ = _host.MovesAsync(t.Key, t.Status, CancellationToken.None).ContinueWith(_ => { }, TaskScheduler.Default);
-        var moves = MovePicker.Moves(t.Status, all);
-        Crew.Core.Jira.Transition? resume = null;
-        if (Crew.Core.Issues.Workflow.IsPaused(t.Status))
-        {
-            anchor.IsEnabled = false; // reading the status it was paused from
-            resume = await MovePicker.ResumeAsync(t.Key, t.Status, all);
-            anchor.IsEnabled = true;
-        }
-        if (MovePicker.Build(t.Key, t.Status, moves, resume) is not { } pick) { Say(MovePicker.Nowhere(t.Key, t.Status)); return; }
+        var history = MovePicker.ReadsHistory(t.Key, t.Status);
+        if (history) anchor.IsEnabled = false; // reading where it was before ("Back to")
+        var menu = await MovePicker.MenuAsync(t.Key, t.Status, all);
+        if (history) anchor.IsEnabled = true;
+        if (MovePicker.Build(t.Key, t.Status, menu) is not { } pick) { Say(MovePicker.Nowhere(t.Key, t.Status)); return; }
         pick.Changed += async id =>
         {
             anchor.IsEnabled = false;

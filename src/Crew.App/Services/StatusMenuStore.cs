@@ -1,0 +1,84 @@
+using Crew.Core.Issues;
+using Crew.Core.Jira;
+using Crew.Core.Settings;
+
+namespace Crew.App.Services;
+
+/// <summary>
+/// This user's status menus (<see cref="CrewSettings.StatusMenus"/>): saved at once on each change, without Settings'
+/// Save (the Inbox rules work the same way), and the project's workflow read from Jira at most once a day.
+/// </summary>
+internal static class StatusMenuStore
+{
+    private static readonly object Gate = new();
+    private static readonly Dictionary<string, DateTimeOffset> Refused = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Changes the live settings and writes the status menus to disk.</summary>
+    public static void Change(Action<CrewSettings> change)
+    {
+        var host = AppHost.Instance;
+        lock (Gate)
+        {
+            change(host.Settings);
+            var onDisk = host.SettingsStore.Load();
+            onDisk.StatusMenus = host.Settings.StatusMenus;
+            host.SettingsStore.Save(onDisk);
+        }
+        Changed?.Invoke();
+    }
+
+    /// <summary>A status menu was changed and saved.</summary>
+    public static event Action? Changed;
+
+    /// <summary>Remembers the moves Jira listed for a status (for Settings' list when there's no workflow copy).</summary>
+    public static void See(string key, string status, IReadOnlyList<Transition> moves)
+    {
+        var project = StatusMenus.ProjectOf(key);
+        if (moves.Count == 0 || AppHost.Instance.Settings.For(project)?.Seen.Any(p => p.Key.Equals(status, StringComparison.OrdinalIgnoreCase) && p.Value.SequenceEqual(moves)) == true) return;
+        try { Change(s => s.See(project, status, moves)); }
+        catch (Exception ex) { Log.Write($"status menu: couldn't save the moves seen from {status}: {ex.Message}"); }
+    }
+
+    /// <summary>
+    /// The project's workflow: the copy in settings when it's under a day old (unless <paramref name="force"/>), else
+    /// read from Jira and kept. Reading it needs a Jira admin: for anyone else the old copy (or null) comes back, with
+    /// only a line in the log.
+    /// </summary>
+    public static async Task<ProjectWorkflow?> WorkflowAsync(string project, bool force, CancellationToken ct)
+    {
+        var host = AppHost.Instance;
+        var had = host.Settings.For(project)?.Workflow;
+        if (!force && had is not null && DateTimeOffset.UtcNow - had.ReadAt < TimeSpan.FromDays(1)) return had;
+        lock (Gate)
+        {
+            // Refused (not a Jira admin) or failed: try again tomorrow, not at every Settings open.
+            if (!force && Refused.TryGetValue(project, out var at) && DateTimeOffset.UtcNow - at < TimeSpan.FromDays(1)) return had;
+            Refused[project] = DateTimeOffset.UtcNow;
+        }
+        try
+        {
+            var (status, body) = await host.Jira.RawAsync("GET", "/rest/api/3/project/" + Uri.EscapeDataString(project), null, ct);
+            if (status != 200) { Log.Write($"status menu: {project}: project read answered {status}"); return had; }
+            string? id;
+            using (var p = System.Text.Json.JsonDocument.Parse(body))
+                id = p.RootElement.TryGetProperty("id", out var i) ? i.GetString() : null;
+            if (id is null) return had;
+            (status, body) = await host.Jira.RawAsync("GET", ProjectWorkflow.SearchPath, null, ct);
+            if (status != 200) { Log.Write($"status menu: {project}: workflow read answered {status} (needs a Jira admin); using the last copy"); return had; }
+            IReadOnlyList<JiraStatus> statuses = [];
+            try { statuses = await host.Jira.StatusesAsync(project, ct); } catch { /* the workflow with the most moves */ }
+            using var doc = System.Text.Json.JsonDocument.Parse(body);
+            var workflow = ProjectWorkflow.Parse(doc.RootElement, id, statuses.Select(s => s.Name), DateTimeOffset.UtcNow);
+            if (workflow is null) { Log.Write($"status menu: {project}: no team-managed workflow for project {id}"); return had; }
+            lock (Gate) Refused.Remove(project);
+            Change(s => s.Make(project).Workflow = workflow);
+            Log.Write($"status menu: {project}: workflow read, {workflow.Statuses.Count} statuses, {workflow.Moves.Count} moves");
+            return workflow;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log.Write($"status menu: {project}: couldn't read the workflow: {ex.Message}");
+            return had;
+        }
+    }
+}

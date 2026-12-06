@@ -739,8 +739,8 @@ public sealed partial class IssuePage
     /// <summary>Status: the current one, then the moves Jira allows (tiles name where each move leads).</summary>
     /// <summary>The shared move picker (the board's ⏩ shows the same): the statuses it can go to, not the one it's in.</summary>
     /// <summary>
-    /// Opens the move menu. Paused: the status it was paused from is read now, when the menu opens, not when the card
-    /// was drawn: Jira's automation saves it a moment after the move to Paused, so a read at draw time found nothing.
+    /// Opens the move menu, in this user's order (<see cref="MovePicker.MenuAsync"/>). "Back to where it was" reads
+    /// the issue's history now, when the menu opens, so it's always the latest.
     /// </summary>
     private async Task OpenStatusAsync(IssueDetail i, FrameworkElement at)
     {
@@ -752,8 +752,8 @@ public sealed partial class IssuePage
             // are read from Jira only when Crew hasn't met that status yet.
             var transitions = _ctx?.Transitions is { Count: > 0 } known ? known : await _host.MovesAsync(_key, i.Status, CancellationToken.None);
             if (_ctx is { } c && c.Transitions.Count == 0) _ctx = c with { Transitions = transitions };
-            var resume = await MovePicker.ResumeAsync(_key, i.Status, transitions);
-            if (StatusPicker(i, transitions, resume) is { } picker) picker.OpenAt(at);
+            var menu = await MovePicker.MenuAsync(_key, i.Status, transitions);
+            if (StatusPicker(i, transitions, menu) is { } picker) picker.OpenAt(at);
             else Done(MovePicker.Nowhere(_key, i.Status));
         }
         finally { _statusOpening = false; }
@@ -761,9 +761,9 @@ public sealed partial class IssuePage
 
     private bool _statusOpening;
 
-    private GridPicker? StatusPicker(IssueDetail i, IReadOnlyList<Transition> transitions, Transition? resume)
+    private GridPicker? StatusPicker(IssueDetail i, IReadOnlyList<Transition> transitions, (Transition? Back, IReadOnlyList<Transition> Others) menu)
     {
-        var status = _statusPicker = MovePicker.Build(_key, i.Status, MovePicker.Moves(i.Status, transitions), resume);
+        var status = _statusPicker = MovePicker.Build(_key, i.Status, menu);
         if (status is null) return null;
         status.Changed += async name =>
         {

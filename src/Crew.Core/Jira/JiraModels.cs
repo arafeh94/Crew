@@ -208,7 +208,8 @@ public record JiraAttachment(string Id, string FileName, string? MimeType, long 
 public record UploadFile(string FileName, byte[] Data, string ContentType);
 
 /// <summary>A workflow move allowed from the issue's current status.</summary>
-public record Transition(string Id, string Name, string ToStatus, string? ToCategory);
+/// <summary>A move Jira allows now. <paramref name="IsGlobal"/>: a move from any status (Jira's "isGlobal").</summary>
+public record Transition(string Id, string Name, string ToStatus, string? ToCategory, bool IsGlobal = false);
 
 public record PostedComment(string IssueKey, string Id, string Url);
 

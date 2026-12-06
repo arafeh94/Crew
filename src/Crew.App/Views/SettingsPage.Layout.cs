@@ -573,7 +573,8 @@ public sealed partial class SettingsPage
             Label("Connection"), connection,
             Label("Board"), board,
             Label("Checking"), checking,
-            peopleTitle, toolbar, Result(_teamResult), table);
+            peopleTitle, toolbar, Result(_teamResult), table,
+            StatusMenuSection());
     }
 
     private static TextBlock ColumnHead(string text)

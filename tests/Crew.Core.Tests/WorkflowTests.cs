@@ -15,24 +15,6 @@ public class WorkflowTests
     }
 
     [Fact]
-    public void Every_picker_offers_every_move_forward_first_then_back_then_the_rest()
-    {
-        // In DEV QA: nothing ahead but QA; the board's ⏩ offered only "back to In Progress", the Status tile all of them.
-        var moves = new[] { T("In DEV QA"), T("Cancelled", "done"), T("Paused"), T("In QA"), T("In Progress") };
-        // In QA is the same stage as In DEV QA (QA), so not ahead: back to work first, then the rest in Jira's order.
-        Assert.Equal(new[] { "In Progress", "Cancelled", "Paused", "In QA" }, Workflow.Moves("In DEV QA", moves).Select(t => t.ToStatus));
-        Assert.Equal(new[] { "In Review", "QA", "Done", "To Do", "Blocked" },
-            Workflow.Moves("In Progress", [T("To Do", "new"), T("Done", "done"), T("Blocked"), T("In Review"), T("QA"), T("QA")]).Select(t => t.ToStatus));
-    }
-
-    [Fact]
-    public void Paused_is_never_the_next_step()
-    {
-        var moves = new[] { T("Paused"), T("In DEV QA"), T("In Progress"), T("Cancelled", "done") };
-        Assert.Equal(new[] { "In DEV QA", "In Progress", "Paused", "Cancelled" }, Workflow.Moves("In Review", moves).Select(t => t.ToStatus));
-    }
-
-    [Fact]
     public void From_to_do_the_next_is_in_progress()
     {
         var moves = new[] { T("Done", "done"), T("In Progress"), T("Selected for Development", "new") };

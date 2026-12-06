@@ -1,0 +1,79 @@
+using Crew.Core.Issues;
+using Crew.Core.Jira;
+
+namespace Crew.Core.Settings;
+
+/// <summary>One user's choices for the status menu from one status: their order (move IDs) and "Back to where it was".</summary>
+public class StatusMenuPrefs
+{
+    /// <summary>Move IDs, first to last. Empty = the default order.</summary>
+    public List<string> Order { get; set; } = [];
+
+    /// <summary>Put "Back to &lt;the status before&gt;" first in the menu for this status.</summary>
+    public bool BackFirst { get; set; }
+
+    public bool IsDefault => Order.Count == 0 && !BackFirst;
+}
+
+/// <summary>
+/// One project's status menu, kept in this user's settings only (never in Jira): their choices per "from" status, the
+/// last copy of the project's workflow (read by a Jira admin), and the moves Crew has seen per status (for everyone
+/// else).
+/// </summary>
+public class ProjectStatusMenu
+{
+    public Dictionary<string, StatusMenuPrefs> Statuses { get; set; } = [];
+    public ProjectWorkflow? Workflow { get; set; }
+    public Dictionary<string, List<Transition>> Seen { get; set; } = [];
+
+    /// <summary>The user's choices for <paramref name="status"/> (any case), null when they kept the default.</summary>
+    public StatusMenuPrefs? Prefs(string status) =>
+        Statuses.FirstOrDefault(p => p.Key.Equals(status, StringComparison.OrdinalIgnoreCase)).Value;
+
+    /// <summary>The moves from <paramref name="status"/>: from the workflow copy, else those Crew saw; empty if neither.</summary>
+    public IReadOnlyList<Transition> MovesFrom(string status) =>
+        Workflow?.MovesFrom(status) is { Count: > 0 } w ? w
+            : Seen.FirstOrDefault(p => p.Key.Equals(status, StringComparison.OrdinalIgnoreCase)).Value ?? [];
+
+    /// <summary>The statuses to choose from: the workflow's (main path first), else those Crew saw moves from.</summary>
+    public IReadOnlyList<string> StatusNames() => Workflow?.StatusNames() is { Count: > 0 } w ? w : Seen.Keys.ToList();
+}
+
+public static class StatusMenus
+{
+    /// <summary>The project of an issue key (PROJ-12 → PROJ).</summary>
+    public static string ProjectOf(string key) => key.Split('-')[0].ToUpperInvariant();
+
+    /// <summary>The project's status menu in <paramref name="s"/> (any case), null when there's none yet.</summary>
+    public static ProjectStatusMenu? For(this CrewSettings s, string project) =>
+        s.StatusMenus.FirstOrDefault(p => p.Key.Equals(project, StringComparison.OrdinalIgnoreCase)).Value;
+
+    /// <summary>The project's status menu, made when it's missing.</summary>
+    public static ProjectStatusMenu Make(this CrewSettings s, string project)
+    {
+        if (s.For(project) is { } m) return m;
+        return s.StatusMenus[project.ToUpperInvariant()] = new ProjectStatusMenu();
+    }
+
+    /// <summary>
+    /// Remembers the moves Jira listed from a status (for the Settings list when there's no workflow copy). True when
+    /// that changed anything (worth saving).
+    /// </summary>
+    public static bool See(this CrewSettings s, string project, string status, IReadOnlyList<Transition> moves)
+    {
+        if (moves.Count == 0) return false;
+        var menu = s.Make(project);
+        var key = menu.Seen.Keys.FirstOrDefault(k => k.Equals(status, StringComparison.OrdinalIgnoreCase)) ?? status;
+        if (menu.Seen.TryGetValue(key, out var had) && had.SequenceEqual(moves)) return false;
+        menu.Seen[key] = moves.ToList();
+        return true;
+    }
+
+    /// <summary>Sets (or, back at the default, removes) the user's choices for one status.</summary>
+    public static void SetPrefs(this CrewSettings s, string project, string status, StatusMenuPrefs? prefs)
+    {
+        var menu = s.Make(project);
+        foreach (var k in menu.Statuses.Keys.Where(k => k.Equals(status, StringComparison.OrdinalIgnoreCase)).ToList()) menu.Statuses.Remove(k);
+        if (prefs is { IsDefault: false }) menu.Statuses[status] = prefs;
+    }
+}
