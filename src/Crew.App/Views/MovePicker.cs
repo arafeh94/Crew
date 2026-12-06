@@ -1,0 +1,27 @@
+using Crew.Core.Issues;
+using Crew.Core.Jira;
+
+namespace Crew.App.Views;
+
+/// <summary>
+/// The status move picker, one for every place that moves an issue (the board row's ⏩, the issue's Status tile):
+/// "Move KEY from Status to", then the statuses it can go to (<see cref="Workflow.Moves"/>: forward first, the next
+/// one first and highlighted), never the status it is in. Picking a tile raises Changed with that move's name.
+/// </summary>
+internal static class MovePicker
+{
+    /// <summary>The moves to offer from <paramref name="status"/>, out of the moves Jira allows.</summary>
+    public static IReadOnlyList<Transition> Moves(string status, IReadOnlyList<Transition> transitions) => Workflow.Moves(status, transitions);
+
+    /// <summary>The picker for <paramref name="moves"/> (from <see cref="Moves"/>); null when there is nowhere to go.</summary>
+    public static GridPicker? Build(string key, string status, IReadOnlyList<Transition> moves)
+    {
+        if (moves.Count == 0) return null;
+        var pick = new GridPicker { Header = $"Move {key} from {status} to", Command = true };
+        pick.Set(Glyphs.Moves(moves), moves[0].Name);
+        return pick;
+    }
+
+    /// <summary>What to say when there is no move to offer.</summary>
+    public static string Nowhere(string key, string status) => $"{key} has no status after {status}.";
+}

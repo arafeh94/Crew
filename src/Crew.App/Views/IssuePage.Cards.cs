@@ -644,7 +644,12 @@ public sealed partial class IssuePage
             $"since {since.ToLocalTime().ToString("MMM d", System.Globalization.CultureInfo.CurrentCulture)}{(from is null ? "" : " · from " + from)}");
         _statusTile = (dot, statusText);
         var status = StatusPicker(i, ctx.Transitions);
-        Place(Pressable(statusTile, () => { if (!_statusBusy) status.OpenAt(statusTile); }), 0, 0);
+        Place(Pressable(statusTile, () =>
+        {
+            if (_statusBusy) return;
+            if (status is null) Done(MovePicker.Nowhere(_key, i.Status));
+            else status.OpenAt(statusTile);
+        }), 0, 0);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(statusTile, $"Status: {i.Status}. Change");
 
         // Priority: the meter and the name; Jira's priorities in the tile picker.
@@ -738,29 +743,21 @@ public sealed partial class IssuePage
     }
 
     /// <summary>Status: the current one, then the moves Jira allows (tiles name where each move leads).</summary>
-    private GridPicker StatusPicker(IssueDetail i, IReadOnlyList<Transition> moves)
+    /// <summary>The shared move picker (the board's ⏩ shows the same): the statuses it can go to, not the one it's in.</summary>
+    private GridPicker? StatusPicker(IssueDetail i, IReadOnlyList<Transition> transitions)
     {
-        var status = _statusPicker = new GridPicker();
-        // The same moves, in the same order, as the board's ⏩ (Workflow.Moves), after the current status.
-        var choices = Glyphs.Moves(Crew.Core.Issues.Workflow.Moves(i.Status, moves));
-        choices.Insert(0, ("", i.Status, Glyphs.Status(i.Status, i.StatusCategory)));
-        status.Set(choices, "");
-        var moved = ""; // the tile Jira took last ("" = the current status): a refused move goes back to it
+        var status = _statusPicker = MovePicker.Build(_key, i.Status, MovePicker.Moves(i.Status, transitions));
+        if (status is null) return null;
         status.Changed += async name =>
         {
-            if (name.Length == 0 || _statusBusy) return; // the current status
+            if (_statusBusy) return;
             _statusBusy = true; // one change at a time
             try
             {
-                var t = await _host.TransitionAsync(_key, name, CancellationToken.None, moves);
-                moved = name;
+                var t = await _host.TransitionAsync(_key, name, CancellationToken.None, transitions);
                 Done($"{_key} moved to {t.ToStatus}.");
             }
-            catch (Exception ex)
-            {
-                status.Set(choices, moved);
-                Failed("Couldn't change the status: " + ex.Message);
-            }
+            catch (Exception ex) { Failed("Couldn't change the status: " + ex.Message); }
             finally { _statusBusy = false; }
         };
         return status;

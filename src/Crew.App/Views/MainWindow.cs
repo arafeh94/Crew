@@ -2368,11 +2368,8 @@ public sealed partial class MainWindow : Window
             anchor.IsEnabled = true;
         }
         else _ = _host.MovesAsync(t.Key, t.Status, CancellationToken.None).ContinueWith(_ => { }, TaskScheduler.Default);
-        List<Crew.Core.Jira.Transition> moves = [.. Crew.Core.Issues.Workflow.Moves(t.Status, all)];
-        if (moves.Count == 0) { Say($"{t.Key} has no status after {t.Status}."); return; }
-
-        var pick = new GridPicker { Header = $"Move {t.Key} from {t.Status} to", Command = true };
-        pick.Set(Glyphs.Moves(moves), moves[0].Name);
+        var moves = MovePicker.Moves(t.Status, all);
+        if (MovePicker.Build(t.Key, t.Status, moves) is not { } pick) { Say(MovePicker.Nowhere(t.Key, t.Status)); return; }
         pick.Changed += async name =>
         {
             anchor.IsEnabled = false;
