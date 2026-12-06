@@ -44,6 +44,19 @@ public class JiraClientTests
             Jql.Board(new[] { "PROJ" }, new[] { "a1", "a2" }, new[] { "In Progress", "QA \"x\"" }));
 
     [Fact]
+    public async Task A_retired_issue_types_statuses_and_the_type_are_left_out()
+    {
+        var (c, h) = Client();
+        h.Respond("""[{"name":"Task","statuses":[{"name":"In Review","statusCategory":{"key":"indeterminate"}}]},{"name":"Disable","statuses":[{"name":"Ready For QA","statusCategory":{"key":"indeterminate"}},{"name":"In Review","statusCategory":{"key":"indeterminate"}}]}]""");
+        Assert.Equal(["In Review"], (await c.StatusesAsync("P", CancellationToken.None)).Select(s => s.Name));
+        h.Respond("""{"issueTypes":[{"id":"1","name":"Task","subtask":false},{"id":"2","name":"Disable","subtask":false}]}""");
+        Assert.Equal(["Task"], (await c.IssueTypesAsync("P", CancellationToken.None)).Select(t => t.Name));
+        var parked = new JiraIssue("P-1", "Old", "To Do", null, null, DateTimeOffset.UnixEpoch, null, 0, 0, Type: "Disable");
+        var live = parked with { Key = "P-2", Type = "Task" };
+        Assert.Equal(["P-2"], Crew.Core.Board.BoardFilter.Live([parked, live]).Select(i => i.Key));
+    }
+
+    [Fact]
     public async Task Search_FollowsNextPageToken()
     {
         var (c, h) = Client();

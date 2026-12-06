@@ -121,6 +121,10 @@ public static class BoardFilter
             edits.TryGetValue(i.Key, out var e) && i.Updated <= e.Before && now - e.At < EditShownFor ? e.Patch.ApplyTo(i) : i).ToList();
 
     /// <summary>Keeps issues of the chosen type (all when none is chosen).</summary>
+    /// <summary>The issues without those of a retired type ("Disable": old issues parked under an old workflow).</summary>
+    public static IReadOnlyList<JiraIssue> Live(IReadOnlyList<JiraIssue> issues) =>
+        issues.Any(i => JiraClient.Retired(i.Type)) ? issues.Where(i => !JiraClient.Retired(i.Type)).ToList() : issues;
+
     public static IReadOnlyList<JiraIssue> ByType(IReadOnlyList<JiraIssue> issues, string? type) =>
         string.IsNullOrEmpty(type) ? issues : issues.Where(i => string.Equals(i.Type, type, StringComparison.OrdinalIgnoreCase)).ToList();
 

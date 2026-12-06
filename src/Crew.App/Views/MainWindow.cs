@@ -2250,6 +2250,7 @@ public sealed partial class MainWindow : Window
             all = InProgressIssues();
             _drawnBoard = BoardStamp(all);
         }
+        if (all is not null) all = BoardFilter.Live(all); // a retired type's old issues ("Disable") aren't shown
         RenderTypeFilter(all ?? []);
         if (all is not null)
         {
