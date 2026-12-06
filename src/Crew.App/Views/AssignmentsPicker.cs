@@ -35,7 +35,10 @@ internal sealed class AssignmentsPicker
     public AssignmentsPicker(Func<AssignmentField, Func<CancellationToken, Task<AutoAnswer>>> auto)
     {
         _auto = auto;
-        _flyout.Content = new StackPanel { MinWidth = 340, Children = { _loading, _rows } };
+        var done = CrewButton("", "Done", primary: true);
+        done.HorizontalAlignment = HorizontalAlignment.Right;
+        done.Click += (_, _) => _flyout.Hide();
+        _flyout.Content = new StackPanel { MinWidth = 340, Spacing = 12, Children = { _loading, _rows, done } };
         _flyout.Closed += (_, _) => Closed?.Invoke();
         _flyout.FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
         {

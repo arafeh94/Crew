@@ -26,9 +26,11 @@ public record MemberRow(TeamMember Member, IReadOnlyList<TaskRow> Tasks);
 
 public static class BoardView
 {
+    /// <summary>A row per team member: the people with issues first, then those without, each in the team's order.</summary>
     /// <param name="name">How a person is named on the rows (the app's Teams names); their Jira name without it.</param>
     public static IReadOnlyList<MemberRow> Build(IReadOnlyList<JiraIssue> board, CrewSettings s, DateTimeOffset now, Func<JiraUser, string>? name = null) =>
         s.Team.Select(m => new MemberRow(m, Rows(board.Where(i => i.Assignee?.AccountId == m.AccountId), s, now, name)))
+            .OrderBy(r => r.Tasks.Count == 0) // stable: the team's order within each
             .ToList();
 
     /// <summary>Board rows for any set of issues, in the board's sort order (newest update first by default).</summary>

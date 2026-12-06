@@ -56,22 +56,20 @@ public sealed class BoardPatchTests : IDisposable
         var at = T0.AddHours(1);
         var board = new[] { Issue(Sara), Issue(Sara) with { Key = "PROJ-2" } };
         string[] working = ["In Progress", "In Review"];
+        var team = new HashSet<string> { Sara.AccountId };
+        IssuePatch Move(string key, string to) => new(key) { Status = to, StatusCategory = "indeterminate", StatusChanged = at };
 
-        var (moved, ask) = BoardPatch.Moved(board, "proj-1", new("5", "Review", "In Review", "indeterminate"), at, working);
+        var (moved, ask) = BoardPatch.Apply(board, Move("PROJ-1", "In Review"), team, working);
         Assert.False(ask);
         Assert.Equal(("In Review", (DateTimeOffset?)at), (moved[0].Status, moved[0].StatusCategoryChanged));
         Assert.Equal(board[1], moved[1]);
 
-        (moved, ask) = BoardPatch.Moved(board, "PROJ-1", new("6", "Pause", "Paused", "indeterminate"), at, working);
+        (moved, ask) = BoardPatch.Apply(board, Move("PROJ-1", "Paused"), team, working);
         Assert.Equal(["PROJ-2"], moved.Select(i => i.Key)); // left the in-progress board
         Assert.False(ask);
 
-        (_, ask) = BoardPatch.Moved(board, "PROJ-9", new("7", "Start", "In Progress", "indeterminate"), at, working);
+        (_, ask) = BoardPatch.Apply(board, Move("PROJ-9", "In Progress"), team, working);
         Assert.True(ask); // moved onto the board and Crew has no copy: the one case that reads Jira
-
-        (moved, ask) = BoardPatch.Moved(board, "PROJ-1", new("6", "Pause", "Paused", "indeterminate"), at); // a searched board
-        Assert.Equal("Paused", moved[0].Status);
-        Assert.False(ask);
     }
 
     [Fact]

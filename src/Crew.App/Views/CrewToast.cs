@@ -22,6 +22,9 @@ public static class CrewToast
 
     private static Popup? _current;
 
+    /// <summary>True for the toast on screen (a dropdown hold, <see cref="RedrawHold"/>, doesn't wait for it).</summary>
+    public static bool IsToast(Popup p) => ReferenceEquals(p, _current);
+
     public static void Show(FrameworkElement anyInWindow, string text, bool error = false, params Button[] buttons)
     {
         if (anyInWindow.XamlRoot is not { } root) return;

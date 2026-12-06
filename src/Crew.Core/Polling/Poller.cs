@@ -73,7 +73,7 @@ public class Poller(IJiraClient jira, StateStore state, Func<CrewSettings> setti
                     if (ChangeDetector.Comment(issue, c, comments.Take(i), s) is { } e) events.Add(e);
                 }
             }
-            var board = await BoardAsync(s, ct);
+            var board = await BoardAfterAsync(s, changed, now, ct);
 
             events.Sort((a, b) => a.At.CompareTo(b.At));
             state.AddEvents(events);
@@ -125,7 +125,7 @@ public class Poller(IJiraClient jira, StateStore state, Func<CrewSettings> setti
         var ids = new List<string>();
         foreach (var issue in changed)
             ids.AddRange((await jira.ChangelogAsync(issue.Key, ct)).Select(h => h.Id));
-        var board = await BoardAsync(s, ct);
+        var board = await FullBoardAsync(s, now, ct);
 
         var events = notice is null ? new List<CrewEvent>() : [notice];
         state.AddEvents(events);
@@ -150,6 +150,36 @@ public class Poller(IJiraClient jira, StateStore state, Func<CrewSettings> setti
         state.SaveBoard(board);
         return board;
     }
+
+    /// <summary>A whole search of the in-progress board at least this often (catches what the changes can't show: a deleted issue).</summary>
+    public static readonly TimeSpan FullBoardEvery = TimeSpan.FromMinutes(15);
+
+    private DateTimeOffset? _fullBoardAt;
+    private string? _fullBoardFor;
+
+    /// <summary>
+    /// The in-progress board after this poll. The issues that changed were read anyway (full copies): each joins, takes
+    /// its place or leaves the saved board by the board's rule, with no search of the board. The board is searched
+    /// whole only the first time, after the team, projects or statuses change, and every <see cref="FullBoardEvery"/>.
+    /// </summary>
+    private async Task<IReadOnlyList<JiraIssue>> BoardAfterAsync(CrewSettings s, IReadOnlyList<JiraIssue> changed, DateTimeOffset now, CancellationToken ct)
+    {
+        if (_fullBoardFor != BoardFor(s) || _fullBoardAt is not { } at || now - at >= FullBoardEvery) return await FullBoardAsync(s, now, ct);
+        if (s.Team.Count == 0 || !s.InProgressStatuses.Any(x => !string.IsNullOrWhiteSpace(x))) return [];
+        return BoardPatch.WithChanged(state.LoadBoard(), changed, s.Team.Select(m => m.AccountId).ToHashSet(), s.InProgressStatuses);
+    }
+
+    private async Task<IReadOnlyList<JiraIssue>> FullBoardAsync(CrewSettings s, DateTimeOffset now, CancellationToken ct)
+    {
+        var board = await BoardAsync(s, ct);
+        _fullBoardAt = now;
+        _fullBoardFor = BoardFor(s);
+        return board;
+    }
+
+    /// <summary>What the board's query depends on: a change to any of it searches the board whole again.</summary>
+    private static string BoardFor(CrewSettings s) =>
+        string.Join("|", string.Join(",", s.ProjectKeys), string.Join(",", s.Team.Select(m => m.AccountId)), string.Join(",", s.InProgressStatuses));
 
     // No team or no "in progress" statuses: no board (an empty "status in ()" is invalid JQL and failed every poll).
     private async Task<IReadOnlyList<JiraIssue>> BoardAsync(CrewSettings s, CancellationToken ct) =>

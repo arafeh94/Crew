@@ -115,30 +115,28 @@ public sealed partial class IssuePage
         Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread()
             .TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => _ = LoadAsync(analyze: !panel));
 
-        // Changed from anywhere in Crew (the board's >> move, an assign, a comment): a move shows its new status at
-        // once; then the issue is read again and the cards are redrawn only if something in them changed.
-        void OnChanged(string changed, string? status)
-        {
-            if (changed != _key) return;
-            App.RunOnUi(() =>
-            {
-                // A move made in Crew: the tab takes the new status as it is, without asking Jira (see MovedHere).
-                if (status is not null && _ctx is { } c)
-                {
-                    if (!c.Issue.Status.Equals(status, StringComparison.OrdinalIgnoreCase)) MovedHere(c, status);
-                    return;
-                }
-                _ = LoadAsync(analyze: false);
-            });
-        }
-        // While shown (a hidden tab is unloaded) and Crew is in front: every WatchEvery, ask Jira only when the issue
-        // last changed, and read it again only when that moved. LoadAsync redraws only if what's drawn differs.
+        // Changed anywhere in Crew (this page, the board, another tab) or read from Jira elsewhere: the hub hands the
+        // shared fields (title, status, people, priority, epic) and the tiles change in place (Patched). A change
+        // those can't carry (a new sub-task) reads the issue again.
+        void OnPatched(IssuePatch p) { if (p.Key == _key) App.RunOnUi(() => Patched(p)); }
+        void OnReread(string changed) { if (changed == _key) App.RunOnUi(() => _ = LoadAsync(analyze: false)); }
+        // Only while on screen (a tab that isn't the one in front is unloaded; Home's panel only while Home is shown)
+        // and Crew is in front: every WatchEvery, one small "changed?" call; the issue is read only when it changed.
+        // Coming back on screen looks at once.
         var watch = new DispatcherTimer { Interval = WatchEvery };
         watch.Tick += (_, _) => _ = WatchAsync();
         if (Root is FrameworkElement fe)
         {
-            fe.Loaded += (_, _) => { _host.IssueChanged -= OnChanged; _host.IssueChanged += OnChanged; watch.Start(); };
-            fe.Unloaded += (_, _) => { _host.IssueChanged -= OnChanged; watch.Stop(); };
+            fe.Loaded += (_, _) =>
+            {
+                _host.Issues.Changed -= OnPatched;
+                _host.Issues.Changed += OnPatched;
+                _host.IssueReread -= OnReread;
+                _host.IssueReread += OnReread;
+                watch.Start();
+                if (_ctx is not null) _ = WatchAsync();
+            };
+            fe.Unloaded += (_, _) => { _host.Issues.Changed -= OnPatched; _host.IssueReread -= OnReread; watch.Stop(); };
         }
     }
 
@@ -851,86 +849,82 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
     }
 
     /// <summary>
+    /// The hub's change for this issue: an edit made in Crew (here, on the board, in another tab), or Jira's copy read
+    /// elsewhere. The tiles it touches change in place (<see cref="ShowInPlace"/>). A move made in Crew also adds the
+    /// history step and the next moves (<see cref="MovedHere"/>); a status Jira changed (someone else moved it) reads
+    /// the issue again, its history and moves with it.
+    /// </summary>
+    private void Patched(IssuePatch p)
+    {
+        if (_ctx is not { } c) return; // still loading: the read on its way has it
+        if (p.Updated is { } u && u < c.Issue.Updated) return; // an older copy than the one shown
+        var moved = p.Status is { } status && !status.Equals(c.Issue.Status, StringComparison.OrdinalIgnoreCase);
+        if (moved && p.Updated is null) { MovedHere(c, p); return; }
+        if (moved) { _ = LoadAsync(analyze: false); return; }
+        // Jira's copy from elsewhere carries the shared fields only: the page keeps its own update time, so its next
+        // check still reads what only it shows (a comment, the text) if that changed too.
+        var issue = p.ApplyTo(c.Issue) with { Updated = c.Issue.Updated };
+        if (issue == c.Issue) return;
+        _ctx = c with { Issue = issue };
+        ShowInPlace(c, _ctx);
+    }
+
+    /// <summary>
     /// A move made in Crew, shown without reading the issue again: Crew knows the new status, who moved it (you) and
     /// when, so the status, "since now · from …" and the history take it in place. The next moves come from Crew's
-    /// moves per status (read when the menu opens if Crew hasn't met that status yet). For a minute after, a change
-    /// the 10 s check sees (Jira's automations: the QA assigned, the status before the pause saved) reads the issue
-    /// alone, not its history, moves and sub-tasks (<see cref="LightAsync"/>).
+    /// moves per status (read when the menu opens if Crew hasn't met that status yet). Jira's automations that act a
+    /// moment later (the reviewer or QA assigned) reach the page with the next 5 s check, in place.
     /// </summary>
-    private void MovedHere(IssueContext c, string status)
+    private void MovedHere(IssueContext c, IssuePatch p)
     {
+        var status = p.Status!;
         var now = DateTimeOffset.UtcNow;
         var s = _host.Settings;
         var me = new JiraUser(s.MyAccountId ?? "", s.MyDisplayName ?? "You");
-        var category = c.Transitions.FirstOrDefault(t => t.ToStatus.Equals(status, StringComparison.OrdinalIgnoreCase))?.ToCategory ?? c.Issue.StatusCategory;
+        var category = p.StatusCategory ?? c.Transitions.FirstOrDefault(t => t.ToStatus.Equals(status, StringComparison.OrdinalIgnoreCase))?.ToCategory ?? c.Issue.StatusCategory;
         var step = new ChangeHistory("crew-" + now.ToUnixTimeMilliseconds(), me, now, [new ChangeItem("status", null, c.Issue.Status, null, status)]);
         _ctx = c with
         {
-            Issue = c.Issue with { Status = status, StatusCategory = category, StatusCategoryChanged = now },
+            Issue = p.ApplyTo(c.Issue) with { StatusCategory = category, StatusCategoryChanged = p.StatusChanged ?? now },
             History = [.. c.History, step],
             Transitions = _host.KnownMoves(_key, status) ?? [],
         };
-        _lightUntil = now + TimeSpan.FromMinutes(1);
-        Log.Write($"issue {_key}: moved to {status} here, shown without reading Jira");
-        RenderFacts(_ctx);
-        _ = FollowMoveAsync();
-    }
-
-    private DateTimeOffset _lightUntil;
-    private int _followRun;
-
-    /// <summary>
-    /// Jira's automations act a few seconds after a move (the reviewer or QA assigned, the status before a pause
-    /// saved): Crew looks about 1.5, 3, 5, 10 and 20 s after a move made here, whether Crew is in front or not (the 10 s check
-    /// only runs while it is), with the small "updated?" read, and reads the issue alone only when it changed.
-    /// </summary>
-    private async Task FollowMoveAsync()
-    {
-        var run = ++_followRun; // a newer move starts its own follow-up
-        foreach (var wait in new[] { 1.5, 1.5, 2, 5, 10 }) // about 1.5, 3, 5, 10 and 20 s after the move
-        {
-            await Task.Delay(TimeSpan.FromSeconds(wait));
-            if (run != _followRun || _ctx is not { } shown) return;
-            if (_watching) continue; // the 10 s check is looking right now
-            _watching = true;
-            try
-            {
-                if (await _host.Jira.UpdatedAsync(_key, CancellationToken.None) is { } updated && updated != shown.Issue.Updated
-                    && !await LightAsync(shown))
-                {
-                    await LoadAsync(analyze: false); // moved again by someone else: read it whole
-                    return;
-                }
-            }
-            catch (Exception ex) { Log.Write($"issue {_key}: after the move: {ex.Message}"); return; }
-            finally { _watching = false; }
-        }
+        Log.Write($"issue {_key}: moved to {status} here, shown in place without reading Jira");
+        ShowInPlace(c, _ctx);
     }
 
     /// <summary>
-    /// After a move made here: the issue alone, read again (1 call), when its status is still the one shown. False
-    /// when someone moved it meanwhile: then it is read whole.
+    /// The issue changed in Jira and its status is still the one shown: the issue alone, read again (1 call). Its
+    /// shared fields go to the hub (the board's row and other views of it take them) and change here in place; only
+    /// a change to what this page alone shows (the text, comments, files) draws the cards again. False when someone
+    /// moved it meanwhile: then it is read whole.
     /// </summary>
     private async Task<bool> LightAsync(IssueContext shown)
     {
         var fresh = await _host.Jira.GetIssueAsync(_key, CancellationToken.None);
         if (!fresh.Status.Equals(shown.Issue.Status, StringComparison.OrdinalIgnoreCase)) return false;
-        _ctx = shown with { Issue = fresh };
-        Log.Write($"issue {_key}: changed after a move made here, read the issue alone");
-        if (Seen(fresh) == Seen(shown.Issue)) return true; // only its update time moved
-        if (_roles is { IsOpen: true }) _redrawWhenClosed = true;
-        else RenderFacts(_ctx);
+        if (_ctx is not { } before) return true;
+        _ctx = before with { Issue = fresh };
+        _host.Issues.Publish(IssuePatch.Of(fresh)); // this page has it already: its own Patched finds nothing to do
+        if (Own(fresh) == Own(before.Issue))
+        {
+            Log.Write($"issue {_key}: changed in Jira, read the issue alone, shown in place");
+            ShowInPlace(before, _ctx);
+            return true;
+        }
+        Log.Write($"issue {_key}: changed in Jira (text, comments or files), read the issue alone");
+        Redraw(_ctx);
         return true;
     }
 
-    /// <summary>What the cards show of the issue itself (not when it was last updated).</summary>
-    private static string Seen(IssueDetail i) =>
-        $"{i.Summary}|{i.Status}|{i.Priority}|{i.Type}|{i.Assignee?.AccountId}|{i.Reporter?.AccountId}|{i.Description.Length}|{i.Description.GetHashCode()}|{i.Comments.Count}|{i.CommentTotal}|{i.Attachments?.Count}|{i.Parent?.Key}";
+    /// <summary>What only this page shows of the issue (the shared fields change in place, see <see cref="ShowInPlace"/>).</summary>
+    private static string Own(IssueDetail i) =>
+        $"{i.Type}|{i.Reporter?.AccountId}|{i.Description.Length}|{i.Description.GetHashCode()}|{i.Comments.Count}|{i.CommentTotal}|{i.Attachments?.Count}";
 
-    private static readonly TimeSpan WatchEvery = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan WatchEvery = TimeSpan.FromSeconds(5);
     private bool _watching;
 
-    /// <summary>One look at Jira for a change made elsewhere (a comment, an edit, a move); a read and redraw only if there is one.</summary>
+    /// <summary>One small look at Jira for a change made elsewhere (a comment, an edit, a move, an automation); a read only if there is one.</summary>
     private async Task WatchAsync()
     {
         if (_watching || !CrewInFront || _ctx is not { } shown || !_host.IsConfigured) return;
@@ -939,8 +933,8 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         {
             if (await _host.Jira.UpdatedAsync(_key, CancellationToken.None) is { } updated && updated != shown.Issue.Updated)
             {
-                if (DateTimeOffset.UtcNow < _lightUntil && await LightAsync(shown)) return;
-                Log.Write($"issue {_key}: changed in Jira, reading it again");
+                if (await LightAsync(shown)) return;
+                Log.Write($"issue {_key}: moved in Jira, reading it again");
                 await LoadAsync(analyze: false);
             }
         }
@@ -980,15 +974,15 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         }
         _ctx = fresh;
         _ctxReady.TrySetResult();
+        _host.Issues.Publish(IssuePatch.Of(fresh.Issue)); // the board's row and other views of it take Jira's copy
         _ = LoadSubtasksAsync();
         // The status the cards show changed (moved here, on the board or in Jira): redraw at once, whatever else.
         var moved = _drawnStatus is not null && !fresh.Issue.Status.Equals(_drawnStatus, StringComparison.OrdinalIgnoreCase);
         if (redraw || moved || Stamp(fresh) != shown)
         {
-            // The people dropdown is open on the Assignee tile: a redraw would take the tile away and close it after
-            // every pick. Redraw once it closes, unless the status changed: that redraws at once (its moves change).
-            if (_roles is { IsOpen: true } && !moved) _redrawWhenClosed = true;
-            else RenderFacts(fresh);
+            // A dropdown open (the people, a picker, the status menu): a redraw would take its tile away and close it
+            // after every pick. The redraw waits until it closes.
+            Redraw(fresh);
         }
         if (!analyze) return;
 

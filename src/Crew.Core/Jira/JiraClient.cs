@@ -136,8 +136,16 @@ public partial class JiraClient : IJiraClient
         if (list.ValueKind != JsonValueKind.Array) return [];
         return list.EnumerateArray()
             .Select(x => new IssueTypeInfo(Str(x, "id") ?? "", Str(x, "name") ?? "", x.TryGetProperty("subtask", out var s) && s.ValueKind == JsonValueKind.True))
+            .Where(x => !Retired(x.Name))
             .ToList();
     }
+
+    /// <summary>
+    /// An issue type a team keeps only to park old issues under a workflow it no longer uses ("Disable", "Disabled"):
+    /// Crew leaves it out of the types and statuses it offers. Jira has no flag for this; the name is the sign.
+    /// </summary>
+    public static bool Retired(string? issueType) =>
+        issueType?.Trim().ToLowerInvariant() is "disable" or "disabled";
 
     public async Task<IReadOnlyList<JiraStatus>> StatusesAsync(string projectKey, CancellationToken ct)
     {
@@ -145,6 +153,7 @@ public partial class JiraClient : IJiraClient
         using var doc = await GetAsync($"/rest/api/3/project/{Uri.EscapeDataString(projectKey)}/statuses", ct);
         if (doc.RootElement.ValueKind != JsonValueKind.Array) return [];
         return doc.RootElement.EnumerateArray()
+            .Where(t => !Retired(Str(t, "name"))) // a retired type's old workflow (Ready For QA, Blocked…) isn't offered
             .SelectMany(t => t.TryGetProperty("statuses", out var st) && st.ValueKind == JsonValueKind.Array ? st.EnumerateArray() : Enumerable.Empty<JsonElement>())
             .Select(x => new JiraStatus(Str(x, "name") ?? "", x.TryGetProperty("statusCategory", out var c) ? Str(c, "key") : null))
             .Where(x => x.Name.Length > 0)

@@ -73,6 +73,32 @@ public interface IJiraClient
     }
 
     /// <summary>
+    /// The issues a query finds with only their key and when they last changed: the small "what changed?" read, so
+    /// only the issues that really changed are read whole. Pages of 100 (a long absence can have more).
+    /// </summary>
+    async Task<IReadOnlyList<(string Key, DateTimeOffset Updated)>> UpdatedKeysAsync(string jql, CancellationToken ct)
+    {
+        var result = new List<(string, DateTimeOffset)>();
+        string? token = null;
+        do
+        {
+            var path = $"/rest/api/3/search/jql?jql={Uri.EscapeDataString(jql)}&fields=updated&maxResults=100";
+            if (token is not null) path += "&nextPageToken=" + Uri.EscapeDataString(token);
+            var (status, body) = await RawAsync("GET", path, null, ct);
+            if (status != 200) throw new JiraException(status, $"Jira answered {status} to the changes search.");
+            using var doc = System.Text.Json.JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            if (root.TryGetProperty("issues", out var issues) && issues.ValueKind == System.Text.Json.JsonValueKind.Array)
+                foreach (var i in issues.EnumerateArray())
+                    if (i.TryGetProperty("key", out var k) && k.GetString() is { Length: > 0 } key
+                        && i.TryGetProperty("fields", out var f) && f.TryGetProperty("updated", out var u) && u.GetString() is { Length: > 0 } at)
+                        result.Add((key, JiraClient.ParseDate(at)));
+            token = root.TryGetProperty("nextPageToken", out var t) && t.ValueKind == System.Text.Json.JsonValueKind.String ? t.GetString() : null;
+        } while (token is not null && result.Count < 1000);
+        return result;
+    }
+
+    /// <summary>
     /// An issue property's text value (<c>GET /rest/api/3/issue/{key}/properties/{property}</c>, answered as
     /// <c>{"key":…,"value":"…"}</c>). Null when the issue has none (404), or it is empty or not text.
     /// </summary>

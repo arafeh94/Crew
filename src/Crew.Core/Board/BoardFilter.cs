@@ -108,20 +108,23 @@ public static class BoardFilter
             && (!unassigned || i.Assignee is null)).ToList();
     }
 
-    /// <summary>How long a move made in Crew is shown over what Jira's search returns (its index catches up well before).</summary>
-    public static readonly TimeSpan MoveShownFor = TimeSpan.FromMinutes(2);
+    /// <summary>The longest an edit made in Crew is shown over Jira's copy (Jira's copy catches up within seconds).</summary>
+    public static readonly TimeSpan EditShownFor = TimeSpan.FromMinutes(10);
 
     /// <summary>
-    /// Moves made in Crew in the last <see cref="MoveShownFor"/> (key → new status, when), shown on the board at once
-    /// instead of after the next poll: the issue gets its new status ("0m in status").
+    /// Edits made in Crew (key → the fields changed, the issue's update time when it was edited, when), shown over the
+    /// board's copies at once: a copy from Jira older than the edit (a poll or search that ran before Jira's index had
+    /// it) takes the edit; a newer one has it already, or a later change, and shows as Jira has it.
     /// </summary>
-    public static IReadOnlyList<JiraIssue> WithMoves(IReadOnlyList<JiraIssue> issues, IReadOnlyDictionary<string, (string Status, DateTimeOffset At)> moves, DateTimeOffset now) =>
-        moves.Count == 0 ? issues : issues.Select(i =>
-            moves.TryGetValue(i.Key, out var m) && now - m.At < MoveShownFor && !i.Status.Equals(m.Status, StringComparison.OrdinalIgnoreCase)
-                ? i with { Status = m.Status, StatusCategoryChanged = m.At }
-                : i).ToList();
+    public static IReadOnlyList<JiraIssue> WithEdits(IReadOnlyList<JiraIssue> issues, IReadOnlyDictionary<string, BoardEdit> edits, DateTimeOffset now) =>
+        edits.Count == 0 ? issues : issues.Select(i =>
+            edits.TryGetValue(i.Key, out var e) && i.Updated <= e.Before && now - e.At < EditShownFor ? e.Patch.ApplyTo(i) : i).ToList();
 
     /// <summary>Keeps issues of the chosen type (all when none is chosen).</summary>
+    /// <summary>The issues without those of a retired type ("Disable": old issues parked under an old workflow).</summary>
+    public static IReadOnlyList<JiraIssue> Live(IReadOnlyList<JiraIssue> issues) =>
+        issues.Any(i => JiraClient.Retired(i.Type)) ? issues.Where(i => !JiraClient.Retired(i.Type)).ToList() : issues;
+
     public static IReadOnlyList<JiraIssue> ByType(IReadOnlyList<JiraIssue> issues, string? type) =>
         string.IsNullOrEmpty(type) ? issues : issues.Where(i => string.Equals(i.Type, type, StringComparison.OrdinalIgnoreCase)).ToList();
 
@@ -150,3 +153,6 @@ public static class BoardFilter
 
     private static string Quote(string v) => "\"" + v.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
 }
+
+/// <summary>An edit made in Crew, held over the board's copies: what changed, the copy's update time then, and when.</summary>
+public sealed record BoardEdit(IssuePatch Patch, DateTimeOffset Before, DateTimeOffset At);

@@ -78,7 +78,7 @@ public sealed partial class IssuePage
         var started = System.Diagnostics.Stopwatch.StartNew();
         var i = ctx.Issue;
         _drawnStatus = i.Status;
-        _redrawWhenClosed = false; // this is the redraw a closed dropdown would have run
+        _redraws.Drop(); // this is the redraw a closed dropdown would have run
         _title.Text = i.Summary;
         // The one hover hint the lead asked for: long titles are cut with "…", so hovering shows the whole title.
         ToolTipService.SetToolTip(_title, i.Summary);
@@ -101,6 +101,9 @@ public sealed partial class IssuePage
         _subtaskSlots.Clear();
         _linkPills.Clear();
         _statusTile = null;
+        _priorityTile = null;
+        _assigneeTile = null;
+        _parentSlot = null;
 
         if (_tabs is { } tabs)
         {
@@ -554,7 +557,79 @@ public sealed partial class IssuePage
     private PeoplePicker? _assignPicker;
     private bool _statusBusy, _assigning;
     /// <summary>The Status tile's dot and value, changed in place when a move is announced (before the reload).</summary>
-    private (Border Dot, TextBlock Value)? _statusTile;
+    private (Border Dot, TextBlock Value, TextBlock? Note)? _statusTile;
+    private (StackPanel Meter, TextBlock Text)? _priorityTile;
+    private (StackPanel Value, TextBlock Text)? _assigneeTile;
+    private (Grid Grid, FrameworkElement Tile)? _parentSlot;
+
+    /// <summary>The Status tile's second line: "since Dec 6 · from In Progress".</summary>
+    private static string StatusNote(IssueDetail i, IReadOnlyList<ChangeHistory> history)
+    {
+        var (since, from) = StatusSince.Of(i.Status, history, i.StatusCategoryChanged, i.Created);
+        return $"since {since.ToLocalTime().ToString("MMM d", System.Globalization.CultureInfo.CurrentCulture)}{(from is null ? "" : " · from " + from)}";
+    }
+
+    /// <summary>
+    /// The issue's shared fields as they are now (an edit made in Crew, or Jira's copy), shown in the elements already
+    /// on the page: the title, the Status, Priority and Assignee tiles and the epic. Only what changed is touched;
+    /// nothing else is drawn again, and an open dropdown stays open.
+    /// </summary>
+    private void ShowInPlace(IssueContext before, IssueContext now)
+    {
+        var (a, b) = (before.Issue, now.Issue);
+        _drawn = now;
+        if (a.Summary != b.Summary)
+        {
+            _title.Text = b.Summary;
+            ToolTipService.SetToolTip(_title, b.Summary);
+            TitleChanged?.Invoke(b.Summary);
+        }
+        if (!a.Status.Equals(b.Status, StringComparison.OrdinalIgnoreCase) || a.StatusCategoryChanged != b.StatusCategoryChanged || before.History.Count != now.History.Count)
+        {
+            _drawnStatus = b.Status;
+            if (_statusTile is { } t)
+            {
+                t.Value.Text = b.Status;
+                t.Dot.Background = Theme.B(Theme.Status(b.Status));
+                if (t.Note is { } note) note.Text = StatusNote(b, now.History);
+            }
+        }
+        if (a.Priority != b.Priority)
+        {
+            _currentPriority = b.Priority;
+            if (_priorityTile is { } pr)
+            {
+                pr.Text.Text = b.Priority is { Length: > 0 } ? b.Priority : "None";
+                FillMeter(pr.Meter, b.Priority);
+            }
+        }
+        if (a.Assignee?.AccountId != b.Assignee?.AccountId)
+        {
+            // The people dropdown's Assignee row follows; the other people fields are as they were.
+            if (_assignments is { } fields)
+                _assignments = fields.Select(f => f.Field.Id == AssignmentFields.Assignee ? (f.Field, b.Assignee is { } who ? [who] : (IReadOnlyList<JiraUser>)[]) : f).ToList();
+            if (_assigneeTile is { } tile)
+            {
+                tile.Value.Children[0] = Avatar(b.Assignee is { } person ? PeopleNames.Of(person) : null, 20);
+                tile.Text.Text = PeopleNames.Of(b.Assignee, "Unassigned");
+                tile.Text.Foreground = Theme.B(b.Assignee is null ? P.Text3 : P.Text1);
+            }
+        }
+        if (a.Parent?.Key != b.Parent?.Key || a.Parent?.Summary != b.Parent?.Summary)
+        {
+            _currentParent = b.Parent?.Key ?? "";
+            _parentPicker.For(b.Summary + "\n" + b.Description, b.Key, b.Parent);
+            if (_parentSlot is { } slot && slot.Grid.Children.IndexOf(slot.Tile) is var at and >= 0)
+            {
+                // The epic tile alone (its buttons differ with and without an epic); the card around it stays.
+                var tile = ParentTile(b);
+                Grid.SetRow(tile, 2);
+                Grid.SetColumnSpan(tile, 2);
+                slot.Grid.Children[at] = tile;
+                _parentSlot = (slot.Grid, tile);
+            }
+        }
+    }
 
     /// <summary>A tile: small caps label, the value, an optional note; tinted for the parent.</summary>
     private static Border Tile(string label, UIElement value, string? note = null, string? tint = null)
@@ -597,13 +672,6 @@ public sealed partial class IssuePage
     /// <summary>Priority as three bars: low fills one, medium two, high three.</summary>
     private static StackPanel Meter(string? priority)
     {
-        var level = priority?.ToLowerInvariant() switch
-        {
-            null or "" => 0,
-            "highest" or "high" or "critical" or "blocker" => 3,
-            "low" or "lowest" or "trivial" => 1,
-            _ => 2,
-        };
         var m = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         for (var k = 0; k < 3; k++)
             m.Children.Add(new Border
@@ -612,9 +680,23 @@ public sealed partial class IssuePage
                 Height = 6 + k * 3,
                 CornerRadius = new CornerRadius(1),
                 VerticalAlignment = VerticalAlignment.Bottom,
-                Background = Theme.B(k < level ? Theme.Priority(priority) : P.Border),
             });
+        FillMeter(m, priority);
         return m;
+    }
+
+    /// <summary>Fills the meter's bars for a priority (also in place, when the priority changes).</summary>
+    private static void FillMeter(StackPanel m, string? priority)
+    {
+        var level = priority?.ToLowerInvariant() switch
+        {
+            null or "" => 0,
+            "highest" or "high" or "critical" or "blocker" => 3,
+            "low" or "lowest" or "trivial" => 1,
+            _ => 2,
+        };
+        for (var k = 0; k < m.Children.Count; k++)
+            if (m.Children[k] is Border bar) bar.Background = Theme.B(k < level ? Theme.Priority(priority) : P.Border);
     }
 
     /// <summary>
@@ -637,23 +719,26 @@ public sealed partial class IssuePage
         }
 
         // Status: where it is, since when and from where.
-        var (since, from) = StatusSince.Of(i.Status, ctx.History, i.StatusCategoryChanged, i.Created);
         var dot = StatusDot(i.Status);
         var statusText = new TextBlock { Text = i.Status };
-        var statusTile = Tile("Status", Value(dot, statusText),
-            $"since {since.ToLocalTime().ToString("MMM d", System.Globalization.CultureInfo.CurrentCulture)}{(from is null ? "" : " · from " + from)}");
-        _statusTile = (dot, statusText);
-        Place(Pressable(statusTile, () => _ = OpenStatusAsync(i, statusTile)), 0, 0);
+        var statusTile = Tile("Status", Value(dot, statusText), StatusNote(i, ctx.History));
+        _statusTile = (dot, statusText, ((StackPanel)statusTile.Child).Children.OfType<TextBlock>().LastOrDefault());
+        // The issue as it is at the click (a change since the draw is shown in place, not drawn again).
+        Place(Pressable(statusTile, () => _ = OpenStatusAsync(_ctx?.Issue ?? i, statusTile)), 0, 0);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(statusTile, $"Status: {i.Status}. Change");
 
         // Priority: the meter and the name; Jira's priorities in the tile picker.
-        var priorityTile = Tile("Priority", Value(Meter(i.Priority), new TextBlock { Text = i.Priority is { Length: > 0 } ? i.Priority : "None" }));
+        var meter = Meter(i.Priority);
+        var priorityText = new TextBlock { Text = i.Priority is { Length: > 0 } ? i.Priority : "None" };
+        var priorityTile = Tile("Priority", Value(meter, priorityText));
+        _priorityTile = (meter, priorityText);
         Place(Pressable(priorityTile, async () =>
         {
             try
             {
                 var all = await _host.PrioritiesAsync(CancellationToken.None);
-                _priorityPicker.Set(all.Select(n => (n, n, PriorityGlyph(n))).ToList(), all.FirstOrDefault(n => n.Equals(i.Priority, StringComparison.OrdinalIgnoreCase)) ?? "");
+                var current = _ctx?.Issue.Priority ?? i.Priority;
+                _priorityPicker.Set(all.Select(n => (n, n, PriorityGlyph(n))).ToList(), all.FirstOrDefault(n => n.Equals(current, StringComparison.OrdinalIgnoreCase)) ?? "");
                 _priorityPicker.OpenAt(priorityTile);
             }
             catch (Exception ex) { Failed("Couldn't read the priorities: " + ex.Message); }
@@ -661,16 +746,21 @@ public sealed partial class IssuePage
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(priorityTile, $"Priority: {i.Priority ?? "none"}. Change");
 
         // Assignee: one person (the shared people picker).
-        var assignTile = Tile("Assignee", Value(Avatar(i.Assignee is { } who ? PeopleNames.Of(who) : null, 20), new TextBlock { Text = PeopleNames.Of(i.Assignee, "Unassigned") }, i.Assignee is null ? P.Text3 : null));
-        var assign = AssignPicker(i);
-        Place(Pressable(assignTile, () => { if (!_assigning) _ = OpenAssignmentsAsync(assignTile, assign); }), 1, 0);
+        var assigneeText = new TextBlock { Text = PeopleNames.Of(i.Assignee, "Unassigned") };
+        var assigneeValue = Value(Avatar(i.Assignee is { } who ? PeopleNames.Of(who) : null, 20), assigneeText, i.Assignee is null ? P.Text3 : null);
+        var assignTile = Tile("Assignee", assigneeValue);
+        _assigneeTile = (assigneeValue, assigneeText);
+        // The people picker for the issue as it is at the click.
+        Place(Pressable(assignTile, () => { if (!_assigning) _ = OpenAssignmentsAsync(assignTile, AssignPicker(_ctx?.Issue ?? i)); }), 1, 0);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(assignTile, $"Assignee: {PeopleNames.Of(i.Assignee, "unassigned")}. Change");
 
         // Reporter: shown, not changed here.
         Place(Tile("Reporter", Value(Avatar(i.Reporter is { } by ? PeopleNames.Of(by) : null, 20), new TextBlock { Text = PeopleNames.Of(i.Reporter, "Unknown") })), 1, 1);
 
         // Parent: across the card, green when there is one, with Change and remove.
-        Place(ParentTile(i), 2, 0, 2);
+        var parentTile = ParentTile(i);
+        Place(parentTile, 2, 0, 2);
+        _parentSlot = (grid, parentTile);
 
         var body = new StackPanel { Spacing = 10, Children = { Head("Details"), grid } };
         if (Subtasks(i) is { } subtasks)
@@ -799,7 +889,11 @@ public sealed partial class IssuePage
     }
 
     private AssignmentsPicker? _roles;
-    private bool _redrawWhenClosed;
+    private RedrawHold? _redrawHold;
+    private RedrawHold _redraws => _redrawHold ??= new RedrawHold(Root);
+
+    /// <summary>The cards drawn again, once no dropdown, menu or flyout is open (a redraw would close it).</summary>
+    private void Redraw(IssueContext ctx) => _redraws.Run(() => RenderFacts(_ctx ?? ctx));
     private string? _drawnStatus; // the status the cards were last drawn for (a move changes the moves, the plan…)
     private List<AssignmentsPicker.Row> _roleRows = [];
     /// <summary>The people fields and who is in each, as last read (null: read again at the next click).</summary>
@@ -847,12 +941,6 @@ public sealed partial class IssuePage
             ? new Crew.Core.Ai.AutoAssign.Issue(cur.Key, cur.Summary, cur.Description, cur.Type, Role: f.Id == AssignmentFields.Assignee ? null : f.Name)
             : null));
         roles.Changed += (f, id) => _ = SetRoleAsync(f, id);
-        roles.Closed += () =>
-        {
-            if (!_redrawWhenClosed || _ctx is not { } c) return;
-            _redrawWhenClosed = false;
-            RenderFacts(c);
-        };
         return roles;
     }
 
@@ -909,14 +997,6 @@ public sealed partial class IssuePage
             Failed("Couldn't change the assignee: " + ex.Message);
         }
         finally { _assigning = false; }
-    }
-
-    /// <summary>A move announced from elsewhere: the Status tile shows it at once, before the issue is read again.</summary>
-    private void ShowStatus(string status)
-    {
-        if (_statusTile is not { } t) return;
-        t.Value.Text = status;
-        t.Dot.Background = Theme.B(Theme.Status(status));
     }
 
     // ---------------------------------------------------------------- Git

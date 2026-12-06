@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Crew.Core.Ai;
+using Crew.Core.Board;
 using Crew.Core.Signals;
 using Crew.Core.Issues;
 using Crew.Core.Jira;
@@ -40,6 +41,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         ReloadSettings();
         Decisions = new DecisionHub(this);
         AutoAssigner = new AutoAssigner(this);
+        Issues.Changed += SaveJiraCopy;
     }
 
     /// <summary>The decision provider on the broadcast: decision rules and their log.</summary>
@@ -432,7 +434,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         State.RecordAction(key, "moved", t.ToStatus, Settings.IssueUrl(key), DateTimeOffset.UtcNow);
         ActionTaken?.Invoke();
         Changed(key, t.ToStatus, $"moved to {t.ToStatus}");
-        PatchMoved(key, t);
+        Edited(new IssuePatch(key) { Status = t.ToStatus, StatusCategory = t.ToCategory, StatusChanged = DateTimeOffset.UtcNow });
         return t;
     }
 
@@ -443,7 +445,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         State.RecordAction(key, "unassigned", "", Settings.IssueUrl(key), DateTimeOffset.UtcNow);
         ActionTaken?.Invoke();
         Changed(key, what: "unassigned");
-        _ = RefreshIssueAsync(key);
+        Edited(IssuePatch.Assigned(key, null));
     }
 
     private (DateTimeOffset At, IReadOnlyList<Crew.Core.Board.TeamCount> Rows)? _counts;
@@ -499,7 +501,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         State.RecordAction(key, "assigned", member.DisplayName, Settings.IssueUrl(key), now);
         ActionTaken?.Invoke();
         Changed(key, what: $"assigned to {PeopleNames.Of(member)}");
-        _ = RefreshIssueAsync(key);
+        Edited(IssuePatch.Assigned(key, new JiraUser(member.AccountId, member.DisplayName)));
     }
 
     private IReadOnlyList<string>? _priorities;
@@ -515,7 +517,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         var key = issueKey.ToUpperInvariant();
         State.RecordAction(key, "priority", priority, Settings.IssueUrl(key), DateTimeOffset.UtcNow);
         Changed(issueKey, what: $"priority set to {priority}");
-        _ = RefreshIssueAsync(key);
+        Edited(new IssuePatch(key) { Priority = priority });
     }
 
     /// <summary>The AI's title, description and estimate for a New issue note (its @tokens already taken out).</summary>
@@ -572,7 +574,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         var types = await Jira.IssueTypesAsync(project, ct);
         var sub = types.FirstOrDefault(t => t.Subtask) ?? throw new JiraException(400, $"{project} has no sub-task issue type.");
         var created = await Jira.CreateIssueAsync(new NewIssue(project, sub.Id, summary, "", null, ParentKey: key), ct);
-        Changed(key);
+        Changed(key, reread: true);
         IssueCreated?.Invoke(created);
         return created;
     }
@@ -616,11 +618,13 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     }
 
     /// <summary>Sets the issue another one belongs to (Jira's parent), or removes it with null.</summary>
-    public async Task SetParentAsync(string issueKey, string? parentKey, CancellationToken ct)
+    /// <param name="parentSummary">The epic's title when the caller knows it, so every view shows it without asking Jira.</param>
+    public async Task SetParentAsync(string issueKey, string? parentKey, CancellationToken ct, string? parentSummary = null)
     {
         await Jira.UpdateFieldsAsync(issueKey, new Dictionary<string, object?> { ["parent"] = parentKey is null ? null : new { key = parentKey } }, ct);
         Changed(issueKey, what: parentKey is null ? "epic removed" : $"epic set to {parentKey}");
-        _ = RefreshIssueAsync(issueKey);
+        parentSummary ??= parentKey is null ? null : _parents?.Issues.FirstOrDefault(p => p.Key.Equals(parentKey, StringComparison.OrdinalIgnoreCase))?.Summary;
+        Edited(IssuePatch.Epic(issueKey, parentKey?.ToUpperInvariant(), parentSummary));
     }
 
     /// <summary>Renames an issue: its summary, the title shown everywhere.</summary>
@@ -628,7 +632,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     {
         await Jira.UpdateFieldsAsync(issueKey, new Dictionary<string, object?> { ["summary"] = summary }, ct);
         Changed(issueKey, what: $"title changed to \"{summary}\"");
-        _ = RefreshIssueAsync(issueKey);
+        Edited(new IssuePatch(issueKey) { Summary = summary });
     }
 
     public Task<PostedComment> PostCommentAsync(string issueKey, string text, CancellationToken ct) =>
@@ -990,26 +994,52 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     public event Action<string, string?>? IssueChanged;
 
     /// <summary>
-    /// One issue on the saved board changed from Crew: read again (move null), or moved (the move made, nothing read).
-    /// The board redraws that row only.
+    /// Every change to an issue, made here or read from Jira, field by field: the board's row, the issue's tabs and
+    /// Home's side panel each change those fields in place. Nothing is read again and nothing is redrawn.
     /// </summary>
-    public event Action<string, Transition?>? BoardIssueChanged;
+    public IssueHub Issues { get; } = new();
+
+    /// <summary>The saved in-progress board gained or lost an issue (the board places its rows again, building none it has).</summary>
+    public event Action<string>? BoardIssueChanged;
+
+    /// <summary>A change the shared fields can't carry (a new sub-task): open views of the issue read it again.</summary>
+    public event Action<string>? IssueReread;
 
     /// <summary>
-    /// A move made here: the saved board takes the new status without asking Jira (Crew knows it from the move). Only
-    /// an issue that moved onto the in-progress board, of which Crew has no copy, is read (that one issue).
+    /// An edit Jira accepted, made here: every view of the issue takes it from the hub, and the saved in-progress board
+    /// too, by the board's rule. Jira is read only when the issue now belongs on that board and Crew has no copy of it.
     /// </summary>
-    private void PatchMoved(string key, Transition move)
+    private void Edited(IssuePatch patch)
     {
-        var (board, ask) = Crew.Core.Board.BoardPatch.Moved(State.LoadBoard(), key, move, DateTimeOffset.UtcNow, Settings.InProgressStatuses);
-        if (ask) { _ = RefreshIssueAsync(key); return; }
+        Issues.Publish(patch);
+        var before = State.LoadBoard();
+        var (board, ask) = BoardPatch.Apply(before, patch with { Key = patch.Key.ToUpperInvariant() },
+            Settings.Team.Select(m => m.AccountId).ToHashSet(), Settings.InProgressStatuses);
+        if (ask) { _ = RefreshIssueAsync(patch.Key); return; }
+        if (ReferenceEquals(board, before)) return;
+        var joinedOrLeft = board.Count != before.Count;
         State.SaveBoard(board);
-        BoardIssueChanged?.Invoke(key, move);
+        if (joinedOrLeft) BoardIssueChanged?.Invoke(patch.Key.ToUpperInvariant());
     }
 
     /// <summary>
-    /// After a change made from Crew: read that issue alone from Jira (the board's query narrowed to its key) and
-    /// patch the saved board, instead of polling every issue. Its events reach the feed with the next poll.
+    /// Jira's copy of an issue, read anywhere (an open issue, the board's check): the saved in-progress board takes it
+    /// when it holds an older copy, by the board's rule. Edits made here are saved by <see cref="Edited"/>.
+    /// </summary>
+    private void SaveJiraCopy(IssuePatch p)
+    {
+        if (p.Updated is not { } updated) return;
+        var board = State.LoadBoard();
+        if (board.FirstOrDefault(i => i.Key.Equals(p.Key, StringComparison.OrdinalIgnoreCase)) is not { } held || held.Updated >= updated) return;
+        var fresh = p.ApplyTo(held);
+        var stays = BoardPatch.OnInProgressBoard(fresh, Settings.Team.Select(m => m.AccountId).ToHashSet(), Settings.InProgressStatuses);
+        State.SaveBoard(BoardPatch.With(board, p.Key, stays ? fresh : null));
+        if (!stays) BoardIssueChanged?.Invoke(p.Key);
+    }
+
+    /// <summary>
+    /// An issue that may have joined the in-progress board (or was just created): read that one issue with the board's
+    /// query, put it on the saved board or take it off, and hand Jira's copy to every view.
     /// </summary>
     public async Task RefreshIssueAsync(string issueKey)
     {
@@ -1017,18 +1047,21 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         var key = issueKey.Trim().ToUpperInvariant();
         try
         {
-            await Poller.RefreshIssueAsync(key, CancellationToken.None);
-            BoardIssueChanged?.Invoke(key, null);
+            var board = await Poller.RefreshIssueAsync(key, CancellationToken.None);
+            if (board.FirstOrDefault(i => i.Key.Equals(key, StringComparison.OrdinalIgnoreCase)) is { } fresh) Issues.Publish(IssuePatch.Of(fresh));
+            BoardIssueChanged?.Invoke(key);
         }
         catch (Exception ex) { Log.Write($"board: couldn't read {key} again: {ex.Message}"); }
     }
 
     /// <param name="what">What the lead changed, in words ("moved to In Review"): broadcast as an issue I changed.</param>
-    private void Changed(string issueKey, string? status = null, string? what = null)
+    /// <param name="reread">The change isn't one of the shared fields: open views of the issue read it again.</param>
+    private void Changed(string issueKey, string? status = null, string? what = null, bool reread = false)
     {
         var key = issueKey.Trim().ToUpperInvariant();
         lock (_issueCache) _issueCache.Remove(key);
         IssueChanged?.Invoke(key, status);
+        if (reread) IssueReread?.Invoke(key);
         if (what is not null)
             CrewBus.Publish(new CrewSignal(SignalKinds.IssueEdited, $"{key} {what}", "", key, ByMe: true, DateTimeOffset.UtcNow));
     }
