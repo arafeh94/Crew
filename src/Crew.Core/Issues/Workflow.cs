@@ -72,6 +72,8 @@ public static class Workflow
 
     private static bool Paused(string status)
     {
+        // Work stops there: the same words as the status icons (paused, on hold, blocked, cancelled, duplicate…).
+        if (Crew.Core.Board.StatusIcons.ByWords(status) is "paused" or "blocked" or "cancelled" or "duplicate") return true;
         var s = status.ToLowerInvariant();
         return s.Contains("block") || s.Contains("hold") || s.Contains("cancel") || s.Contains("won't") || s.Contains("reject");
     }

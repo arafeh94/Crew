@@ -6,7 +6,7 @@ namespace Crew.App.Views;
 /// <summary>
 /// The status move picker, one for every place that moves an issue (the board row's ⏩, the issue's Status tile):
 /// "Move KEY from Status to", then the statuses it can go to (<see cref="Workflow.Moves"/>: forward first, the next
-/// one first and highlighted), never the status it is in. Picking a tile raises Changed with that move's name.
+/// one first), never the status it is in. No tile is highlighted: none is chosen until it's clicked. Picking a tile raises Changed with that move's name.
 /// </summary>
 internal static class MovePicker
 {
@@ -18,7 +18,7 @@ internal static class MovePicker
     {
         if (moves.Count == 0) return null;
         var pick = new GridPicker { Header = $"Move {key} from {status} to", Command = true };
-        pick.Set(Glyphs.Moves(moves), moves[0].Name);
+        pick.Set(Glyphs.Moves(moves), "");
         return pick;
     }
 

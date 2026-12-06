@@ -26,6 +26,13 @@ public class WorkflowTests
     }
 
     [Fact]
+    public void Paused_is_never_the_next_step()
+    {
+        var moves = new[] { T("Paused"), T("In DEV QA"), T("In Progress"), T("Cancelled", "done") };
+        Assert.Equal(new[] { "In DEV QA", "In Progress", "Paused", "Cancelled" }, Workflow.Moves("In Review", moves).Select(t => t.ToStatus));
+    }
+
+    [Fact]
     public void From_to_do_the_next_is_in_progress()
     {
         var moves = new[] { T("Done", "done"), T("In Progress"), T("Selected for Development", "new") };

@@ -182,7 +182,8 @@ public sealed class GridPicker : IPicker
     {
         _choices = choices;
         var match = choices.FirstOrDefault(c => c.Tag.Equals(selected, StringComparison.OrdinalIgnoreCase));
-        Show(match.Tag is not null ? match : Placeholder is null && choices.Count > 0 ? choices[0] : null);
+        // A menu of actions (Command) highlights nothing until a tile is picked; a setting shows its first choice.
+        Show(match.Tag is not null ? match : Placeholder is null && !Command && choices.Count > 0 ? choices[0] : null);
     }
 
     private void Show((string Tag, string Label, string Glyph)? c)

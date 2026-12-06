@@ -1834,8 +1834,7 @@ public sealed partial class MainWindow : Window
         if (_rowsBuilt < RowsAtOnce)
         {
             _rowsBuilt++;
-            var view = KeptRow(t);
-            panel.Children.Add(view);
+            var view = PlaceRow(panel, t);
             views.Add((t.Key, view));
         }
         else _pendingRows.Enqueue((panel, t, views));
@@ -1858,8 +1857,7 @@ public sealed partial class MainWindow : Window
             if (run != _rowsRun) return;
             for (var n = 0; n < RowsPerBatch && _pendingRows.TryDequeue(out var r); n++)
             {
-                var view = KeptRow(r.Row);
-                r.Panel.Children.Add(view);
+                var view = PlaceRow(r.Panel, r.Row);
                 r.Views.Add((r.Row.Key, view));
             }
             if (_search.Text.Trim().Length > 0) ApplySearch(raise: false); // the new rows follow the search
@@ -1878,9 +1876,21 @@ public sealed partial class MainWindow : Window
     /// only new or changed ones (a move builds one row, not the whole board). <see cref="KeptRow"/>.
     /// </summary>
     private readonly Dictionary<string, (TaskRow Row, UIElement View, Border Layer, Border Open)> _keptRows = new(StringComparer.OrdinalIgnoreCase);
+    // The panel each kept row was put in. WinUI's Parent is null once that panel's card has left the window, yet the
+    // row is still its child, and adding it elsewhere throws (0x800F1000): so the row is taken out of this one.
+    private readonly Dictionary<UIElement, Panel> _rowPanels = [];
     private readonly HashSet<string> _rowsThisDraw = new(StringComparer.OrdinalIgnoreCase);
     private int _rowsKept, _rowsMade;
     private string? _drawnBoard; // BoardStamp of the in-progress board last drawn; null for a searched or AI board
+
+    /// <summary>Puts a board row in <paramref name="panel"/>: the kept one if its data is the same, else a new one.</summary>
+    private UIElement PlaceRow(Panel panel, TaskRow t)
+    {
+        var view = KeptRow(t);
+        panel.Children.Add(view);
+        _rowPanels[view] = panel;
+        return view;
+    }
 
     /// <summary>The issue's row: the kept one if its data is the same (time in status shown the same), else a new one.</summary>
     private UIElement KeptRow(TaskRow t)
@@ -1888,7 +1898,7 @@ public sealed partial class MainWindow : Window
         var first = _rowsThisDraw.Add(t.Key); // an issue shown twice in one draw gets a second, unkept row
         if (first && _keptRows.TryGetValue(t.Key, out var k) && SameRow(k.Row, t))
         {
-            if (k.View is FrameworkElement { Parent: Panel old }) old.Children.Remove(k.View);
+            if (_rowPanels.Remove(k.View, out var old)) old.Children.Remove(k.View);
             _taskViews[t.Key] = (FrameworkElement)k.View;
             _flashLayers[t.Key] = k.Layer;
             _openMarks[t.Key] = k.Open;
@@ -1897,7 +1907,11 @@ public sealed partial class MainWindow : Window
             return k.View;
         }
         var view = TaskView(t);
-        if (first) _keptRows[t.Key] = (t, view, _flashLayers[t.Key], _openMarks[t.Key]);
+        if (first)
+        {
+            if (_keptRows.TryGetValue(t.Key, out var replaced)) _rowPanels.Remove(replaced.View);
+            _keptRows[t.Key] = (t, view, _flashLayers[t.Key], _openMarks[t.Key]);
+        }
         _rowsMade++;
         return view;
     }
@@ -1930,7 +1944,11 @@ public sealed partial class MainWindow : Window
         var watch = System.Diagnostics.Stopwatch.StartNew();
         // Rows not shown in the last two draws are let go, so the kept set doesn't grow with every issue ever shown.
         if (_keptRows.Count > 2 * _rowsThisDraw.Count + 100)
-            foreach (var gone in _keptRows.Keys.Where(k => !_rowsThisDraw.Contains(k)).ToList()) _keptRows.Remove(gone);
+            foreach (var gone in _keptRows.Keys.Where(k => !_rowsThisDraw.Contains(k)).ToList())
+            {
+                _rowPanels.Remove(_keptRows[gone].View);
+                _keptRows.Remove(gone);
+            }
         _rowsThisDraw.Clear();
         _rowsKept = _rowsMade = 0;
         _drawnBoard = null;
@@ -2232,7 +2250,8 @@ public sealed partial class MainWindow : Window
         if (issues.Count == 0)
             panel.Children.Add(Text("No issues match the filters", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
         foreach (var t in BoardView.Rows(issues, _host.Settings, DateTimeOffset.UtcNow, PeopleNames.Of))
-            panel.Children.Add(highlight is { Count: > 0 } ? TaskView(t, highlight) : KeptRow(t));
+            if (highlight is { Count: > 0 }) panel.Children.Add(TaskView(t, highlight));
+            else PlaceRow(panel, t);
         _members.Children.Add(Card(panel));
         CarryFlash();
     }
