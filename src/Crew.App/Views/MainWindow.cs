@@ -1395,8 +1395,11 @@ public sealed partial class MainWindow : Window
             // Off the UI thread: reading 300 issues (descriptions included) froze the window for half a second a page.
             var list = await Task.Run(() => _host.Jira.SearchAsync(jql, CancellationToken.None, max: 300));
             if (run != _searchRun) return;
+            var same = keepOld && _foundError is null && _aiSearch is null && _drawnBoard is { } drawn;
             _found = list;
             _foundError = null;
+            // The poll's search came back with what's drawn (the rows would come out the same): no draw.
+            if (same && _drawnBoard == BoardStamp(SearchedIssues()!)) return;
         }
         catch (Exception ex)
         {
@@ -1831,17 +1834,28 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void AddRow(StackPanel panel, TaskRow t, List<(string Key, UIElement View)> views)
     {
-        if (_rowsBuilt < RowsAtOnce)
+        // A kept row costs nothing to put back: in at once, so a redraw keeps the board's height (and its scrollbar).
+        var keep = CanKeep(t);
+        if (keep || _rowsBuilt < RowsAtOnce)
         {
-            _rowsBuilt++;
+            if (!keep) _rowsBuilt++;
             var view = PlaceRow(panel, t);
             views.Add((t.Key, view));
+            return;
         }
-        else _pendingRows.Enqueue((panel, t, views));
+        // A new row past the first ones: a skeleton of a row's height holds its place until its batch builds it.
+        var hold = Bone(double.NaN, _rowHeight, 6);
+        hold.HorizontalAlignment = HorizontalAlignment.Stretch;
+        panel.Children.Add(hold);
+        _pendingRows.Enqueue((panel, t, views, hold));
     }
 
+    private double _rowHeight = 58; // a board row's height, measured from a kept row: what a skeleton row takes
+
+    private bool CanKeep(TaskRow t) => !_rowsThisDraw.Contains(t.Key) && _keptRows.TryGetValue(t.Key, out var k) && SameRow(k.Row, t);
+
     private const int RowsAtOnce = 40, RowsPerBatch = 30;
-    private readonly Queue<(StackPanel Panel, TaskRow Row, List<(string Key, UIElement View)> Views)> _pendingRows = new();
+    private readonly Queue<(StackPanel Panel, TaskRow Row, List<(string Key, UIElement View)> Views, UIElement Hold)> _pendingRows = new();
     private int _rowsBuilt;
     private int _rowsRun; // a newer draw drops the batches still queued
 
@@ -1857,7 +1871,10 @@ public sealed partial class MainWindow : Window
             if (run != _rowsRun) return;
             for (var n = 0; n < RowsPerBatch && _pendingRows.TryDequeue(out var r); n++)
             {
-                var view = PlaceRow(r.Panel, r.Row);
+                var at = r.Panel.Children.IndexOf(r.Hold);
+                if (at < 0) continue;
+                r.Panel.Children.RemoveAt(at);
+                var view = PlaceRow(r.Panel, r.Row, at);
                 r.Views.Add((r.Row.Key, view));
             }
             if (_search.Text.Trim().Length > 0) ApplySearch(raise: false); // the new rows follow the search
@@ -1884,10 +1901,11 @@ public sealed partial class MainWindow : Window
     private string? _drawnBoard; // BoardStamp of the in-progress board last drawn; null for a searched or AI board
 
     /// <summary>Puts a board row in <paramref name="panel"/>: the kept one if its data is the same, else a new one.</summary>
-    private UIElement PlaceRow(Panel panel, TaskRow t)
+    private UIElement PlaceRow(Panel panel, TaskRow t, int at = -1)
     {
         var view = KeptRow(t);
-        panel.Children.Add(view);
+        if (at >= 0) panel.Children.Insert(at, view);
+        else panel.Children.Add(view);
         _rowPanels[view] = panel;
         return view;
     }
@@ -1903,6 +1921,7 @@ public sealed partial class MainWindow : Window
             _flashLayers[t.Key] = k.Layer;
             _openMarks[t.Key] = k.Open;
             k.Open.Visibility = _panel?.Key == t.Key ? Visibility.Visible : Visibility.Collapsed;
+            if (k.View is FrameworkElement { ActualHeight: > 20 and var h }) _rowHeight = h;
             _rowsKept++;
             return k.View;
         }
@@ -1917,6 +1936,10 @@ public sealed partial class MainWindow : Window
     }
 
     private static bool SameRow(TaskRow a, TaskRow b) => a with { InStatus = default } == b with { InStatus = default } && a.Meta() == b.Meta();
+
+    /// <summary>A searched board's issues as shown: the search's results with the moves made here, those still matching.</summary>
+    private IReadOnlyList<Crew.Core.Jira.JiraIssue>? SearchedIssues() =>
+        _found is { } found ? BoardFilter.StillMatching(BoardFilter.WithMoves(found, _moves, DateTimeOffset.UtcNow), _host.Settings) : null;
 
     /// <summary>The in-progress board's issues as shown: the saved board with the moves made here applied.</summary>
     private IReadOnlyList<Crew.Core.Jira.JiraIssue> InProgressIssues()
@@ -1934,6 +1957,7 @@ public sealed partial class MainWindow : Window
         return string.Join("\n", rows.Prepend(System.Text.Json.JsonSerializer.Serialize(new
         {
             s.BoardMineOnly, s.BoardUnassigned, s.BoardMember, s.BoardGroup, s.BoardType, s.BoardLayout, s.BoardGroupBy, s.BoardSort,
+            Status = BoardFilter.Status(s), Searched = BoardFilter.NeedsSearch(s),
             Team = s.Team.Select(m => m.AccountId + PeopleNames.Of(m)), Search = _search.Text,
             Assignees = all.Select(i => i.Key + ":" + i.Assignee?.AccountId),
         })));
@@ -1983,7 +2007,8 @@ public sealed partial class MainWindow : Window
         {
             if (_foundJql != BoardFilter.Jql(s)) _ = SearchBoardAsync(keepOld: false); // filters changed: clears _found first
             // Moves made here show at once; then results that no longer match go (Jira's index can lag a move).
-            all = _found is { } found ? BoardFilter.StillMatching(BoardFilter.WithMoves(found, _moves, DateTimeOffset.UtcNow), s) : null;
+            all = SearchedIssues();
+            if (all is not null && _aiSearch is null && _foundError is null) _drawnBoard = BoardStamp(all);
         }
         else
         {
