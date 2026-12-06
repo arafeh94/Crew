@@ -244,15 +244,22 @@ public class StatusMenuTests
     // ------------------------------------------------------------ sections and icons
 
     [Fact]
-    public void Sections_group_the_menu_unsectioned_first_then_in_the_order_of_their_first_move()
+    public void Sections_are_per_status_unsectioned_first_then_in_the_order_of_their_first_move()
     {
         var w = Instruct();
+        var s = new CrewSettings();
+        s.SetStatusSection("In Progress", "Send back");
+        s.SetStatusSection("Paused", " Stop ");
+        s.SetStatusSection("Canceled", "stop");
         var ordered = MoveOrder.Default("In Review", w.MovesFrom("In Review"), w); // 5 9 15 13
-        var groups = MoveOrder.Grouped(ordered, new Dictionary<string, string> { ["9"] = "Send back", ["15"] = " Stop ", ["13"] = "stop" });
+        var groups = MoveOrder.Grouped(ordered, x => s.MyStatusSection(x));
         Assert.Equal(["", "Send back", "Stop"], groups.Select(g => g.Section));
         Assert.Equal([["5"], ["9"], ["15", "13"]], groups.Select(g => g.Moves.Select(m => m.Id).ToArray()));
         Assert.Equal([""], MoveOrder.Grouped(ordered, null).Select(g => g.Section)); // no sections: one untitled group
-        Assert.False(new StatusMenuPrefs { Sections = { ["9"] = "Send back" } }.IsDefault);
+        // A status is in its section from any status: from Planning too, In Progress is "Send back" and Paused "Stop".
+        Assert.Equal(["Send back", "Stop"], MoveOrder.Grouped(MoveOrder.Default("Planning", w.MovesFrom("Planning"), w), x => s.MyStatusSection(x)).Select(g => g.Section));
+        s.SetStatusSection("paused", "  ");
+        Assert.Null(s.MyStatusSection("Paused"));
     }
 
     [Fact]
@@ -278,7 +285,8 @@ public class StatusMenuTests
         {
             var store = new SettingsStore(path);
             var s = new CrewSettings();
-            s.SetPrefs("instruct", "In Review", new StatusMenuPrefs { Order = ["9", "5"], BackFirst = true, Sections = { ["9"] = "Send back" } });
+            s.SetPrefs("instruct", "In Review", new StatusMenuPrefs { Order = ["9", "5"], BackFirst = true });
+            s.SetStatusSection("In Progress", "Send back");
             s.SetStatusIcon("In DEV QA", "testing");
             s.Make("INSTRUCT").Workflow = Instruct();
             Assert.True(s.See("INSTRUCT", "Paused", Instruct().MovesFrom("Paused")));
@@ -288,7 +296,7 @@ public class StatusMenuTests
             var back = store.Load().For("instruct")!;
             Assert.Equal(["9", "5"], back.Prefs("in review")!.Order);
             Assert.True(back.Prefs("In Review")!.BackFirst);
-            Assert.Equal("Send back", back.Prefs("In Review")!.Sections["9"]);
+            Assert.Equal("Send back", store.Load().MyStatusSection("in progress"));
             Assert.Equal("testing", store.Load().MyStatusIcon("in dev qa"));
             Assert.Equal(Instruct().MainPath(), back.Workflow!.MainPath());
             Assert.True(back.MovesFrom("Planning").Single(m => m.Id == "13").IsGlobal);

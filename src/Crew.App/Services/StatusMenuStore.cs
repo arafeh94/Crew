@@ -23,6 +23,7 @@ internal static class StatusMenuStore
             var onDisk = host.SettingsStore.Load();
             onDisk.StatusMenus = host.Settings.StatusMenus;
             onDisk.StatusIconPicks = host.Settings.StatusIconPicks;
+            onDisk.StatusSections = host.Settings.StatusSections;
             host.SettingsStore.Save(onDisk);
         }
         Changed?.Invoke();

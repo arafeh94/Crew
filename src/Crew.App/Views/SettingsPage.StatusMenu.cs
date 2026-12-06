@@ -24,6 +24,7 @@ public sealed partial class SettingsPage
     private string _menuChipKeys = "-";
     private readonly ToggleSwitch _menuBack = new();
     private readonly GridPicker _menuIcon = new(columns: 4);
+    private readonly TextBox _menuSection = new() { PlaceholderText = "No section", Width = 200, VerticalAlignment = VerticalAlignment.Center };
     private readonly ListView _menuList = ReorderList(6);
     private readonly TextBlock _menuEmpty = Help("");
     private readonly StackPanel _menuLoading = new() { Spacing = 8, Children = { Bone(180, 14), SkeletonLines(3) } };
@@ -33,7 +34,7 @@ public sealed partial class SettingsPage
     private bool _menuQuiet;
 
     /// <summary>One move's row, built once per project, status and move and kept (re-arranged, never redrawn).</summary>
-    private sealed record MenuRow(Grid Root, TextBlock Number, Button Up, Button Down, TextBox Section, Transition Move);
+    private sealed record MenuRow(Grid Root, TextBlock Number, Button Up, Button Down, Transition Move);
 
     private FrameworkElement StatusMenuSection()
     {
@@ -82,11 +83,24 @@ public sealed partial class SettingsPage
 
         var fromRow = new StackPanel { Padding = new Thickness(18, 0, 18, 16), Children = { SectionLabel("Moves from"), _menuFrom } };
         var iconRow = SRow("Icon", "Shown for this status everywhere in Crew. Automatic: Crew picks from the name.", _menuIcon.Root).Root;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_menuSection, "Section");
+        // Saved when the box is left or Enter is pressed, and only when it changed.
+        void SaveSection()
+        {
+            var status = _menuStatus;
+            var text = _menuSection.Text.Trim();
+            if (status.Length == 0 || text == (_host.Settings.MyStatusSection(status) ?? "")) return;
+            try { StatusMenuStore.Change(s => s.SetStatusSection(status, text)); }
+            catch (Exception ex) { Toast(_menuList, "Couldn't save the section: " + ex.Message, error: true); }
+        }
+        _menuSection.LostFocus += (_, _) => SaveSection();
+        _menuSection.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) { SaveSection(); e.Handled = true; } };
+        var sectionRow = SRow("Section", "Moves to this status show under this heading in every status menu (\u201CStop\u201D, \u201CSend back\u201D\u2026). Empty: no heading.", _menuSection).Root;
         var backRow = SRow("Put “Back to where it was” first",
             "Reads the task's history when the menu opens; shown when a move goes back there",
             Switch(_menuBack, "Put Back to where it was first")).Root;
         var list = new StackPanel { Padding = new Thickness(12, 10, 12, 10), Children = { _menuLoading, _menuEmpty, _menuList, _menuFooter } };
-        parts.Add(new Border { Margin = new Thickness(0, 12, 0, 0), Child = Group(fromRow, iconRow, backRow, list) });
+        parts.Add(new Border { Margin = new Thickness(0, 12, 0, 0), Child = Group(fromRow, iconRow, sectionRow, backRow, list) });
 
         ShowMenuProject(_menuProject);
         _ = ReadWorkflowAsync(_menuProject);
@@ -144,6 +158,8 @@ public sealed partial class SettingsPage
         _menuQuiet = false;
         _menuBack.IsEnabled = status.Length > 0;
         _menuIcon.Root.Visibility = status.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _menuSection.Visibility = _menuIcon.Root.Visibility;
+        _menuSection.Text = status.Length > 0 ? _host.Settings.MyStatusSection(status) ?? "" : "";
         if (status.Length > 0)
         {
             var icons = Glyphs.StatusIconChoices();
@@ -154,12 +170,7 @@ public sealed partial class SettingsPage
         _menuFrom.Visibility = status.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         _menuSelect?.Invoke(status);
         _menuList.Items.Clear();
-        foreach (var m in ordered)
-        {
-            var row = MenuRowFor(status, m);
-            row.Section.Text = prefs?.Sections.TryGetValue(m.Id, out var section) == true ? section : "";
-            _menuList.Items.Add(row.Root);
-        }
+        foreach (var m in ordered) _menuList.Items.Add(MenuRowFor(status, m).Root);
         _menuEmpty.Text = status.Length == 0
             ? "Crew lists your statuses after it reads the project's workflow (needs a Jira admin), or once you've opened the status menu on a task."
             : ordered.Count == 0 ? $"Open the status menu on a task in {status} once, and its moves show here." : "";
@@ -185,21 +196,10 @@ public sealed partial class SettingsPage
             b.CornerRadius = new CornerRadius(6);
             return b;
         }
-        var section = new TextBox
-        {
-            PlaceholderText = "Section",
-            Width = 130,
-            FontSize = 12,
-            MinHeight = 0,
-            Padding = new Thickness(8, 4, 8, 4),
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 8, 0),
-        };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(section, $"Section for {m.ToStatus}");
         var up = Arrow("", $"Move {m.ToStatus} up");
         var down = Arrow("", $"Move {m.ToStatus} down");
         var left = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, VerticalAlignment = VerticalAlignment.Center, Children = { grip, number, pill, name } };
-        var arrows = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { section, up, down } };
+        var arrows = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { up, down } };
         var root = new Grid
         {
             Background = Theme.B(p.Card2),
@@ -214,17 +214,9 @@ public sealed partial class SettingsPage
         Grid.SetColumn(arrows, 1);
         root.Children.Add(arrows);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(root, $"{m.ToStatus}, {m.Name}");
-        var row = new MenuRow(root, number, up, down, section, m);
+        var row = new MenuRow(root, number, up, down, m);
         up.Click += (_, _) => MoveMenuRow(row, -1);
         down.Click += (_, _) => MoveMenuRow(row, 1);
-        // A section is saved when the box is left or Enter is pressed, and only when it changed.
-        void SaveSection()
-        {
-            var had = _host.Settings.For(_menuProject)?.Prefs(_menuStatus)?.Sections.GetValueOrDefault(m.Id) ?? "";
-            if (section.Text.Trim() != had) SaveMenu();
-        }
-        section.LostFocus += (_, _) => SaveSection();
-        section.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) { SaveSection(); e.Handled = true; } };
         return _menuRows[key] = row;
     }
 
@@ -272,7 +264,6 @@ public sealed partial class SettingsPage
         {
             Order = ids.SequenceEqual(DefaultOrder().Select(m => m.Id)) ? [] : ids,
             BackFirst = _menuBack.IsOn,
-            Sections = ShownRows().Where(r => r.Section.Text.Trim().Length > 0).ToDictionary(r => r.Move.Id, r => r.Section.Text.Trim()),
         };
         var (project, status) = (_menuProject, _menuStatus);
         try { StatusMenuStore.Change(s => s.SetPrefs(project, status, prefs)); }
@@ -289,26 +280,20 @@ public sealed partial class SettingsPage
     /// <summary>The footer, only when this status's order is the user's own: the default order and Reset.</summary>
     private void ShowMenuFooter()
     {
-        var prefs = _host.Settings.For(_menuProject)?.Prefs(_menuStatus);
-        var order = prefs is { Order.Count: > 0 };
-        _menuFooter.Visibility = order || prefs is { Sections.Count: > 0 } ? Visibility.Visible : Visibility.Collapsed;
-        _menuDefault.Text = order ? "Changed by you. Default: " + string.Join(", ", DefaultOrder().Select(m => m.ToStatus)) : "Sections set by you.";
+        var changed = _host.Settings.For(_menuProject)?.Prefs(_menuStatus) is { Order.Count: > 0 };
+        _menuFooter.Visibility = changed ? Visibility.Visible : Visibility.Collapsed;
+        if (changed) _menuDefault.Text = "Changed by you. Default: " + string.Join(", ", DefaultOrder().Select(m => m.ToStatus));
     }
 
-    /// <summary>This status back to the default order, with no sections ("Back to" stays as it is).</summary>
+    /// <summary>This status back to the default order ("Back to" stays as it is).</summary>
     private void ResetMenu()
     {
         var defaults = DefaultOrder();
         _menuList.Items.Clear();
-        foreach (var m in defaults)
-        {
-            var row = MenuRowFor(_menuStatus, m);
-            row.Section.Text = "";
-            _menuList.Items.Add(row.Root);
-        }
+        foreach (var m in defaults) _menuList.Items.Add(MenuRowFor(_menuStatus, m).Root);
         Renumber();
         SaveMenu();
-        Toast(_menuList, $"{_menuStatus}: back to the default order, no sections.");
+        Toast(_menuList, $"{_menuStatus}: back to the default order.");
     }
 
     /// <summary>Every status of the project back to the default (order and "Back to"), with Undo.</summary>

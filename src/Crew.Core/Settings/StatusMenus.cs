@@ -12,10 +12,7 @@ public class StatusMenuPrefs
     /// <summary>Put "Back to &lt;the status before&gt;" first in the menu for this status.</summary>
     public bool BackFirst { get; set; }
 
-    /// <summary>The menu's sections: move ID → section name ("Next", "Stop"…). Moves not here have no section.</summary>
-    public Dictionary<string, string> Sections { get; set; } = [];
-
-    public bool IsDefault => Order.Count == 0 && !BackFirst && Sections.Count == 0;
+    public bool IsDefault => Order.Count == 0 && !BackFirst;
 }
 
 /// <summary>
@@ -85,6 +82,17 @@ public static class StatusMenus
     {
         foreach (var k in s.StatusIconPicks.Keys.Where(k => k.Equals(status, StringComparison.OrdinalIgnoreCase)).ToList()) s.StatusIconPicks.Remove(k);
         if (!string.IsNullOrEmpty(id)) s.StatusIconPicks[status] = id;
+    }
+
+    /// <summary>The status menu section a status is in for this user ("Stop" for Paused…), null for none.</summary>
+    public static string? MyStatusSection(this CrewSettings s, string status) =>
+        s.StatusSections.FirstOrDefault(p => p.Key.Equals(status, StringComparison.OrdinalIgnoreCase)).Value?.Trim() is { Length: > 0 } v ? v : null;
+
+    /// <summary>Puts a status in a section; null or blank = no section.</summary>
+    public static void SetStatusSection(this CrewSettings s, string status, string? section)
+    {
+        foreach (var k in s.StatusSections.Keys.Where(k => k.Equals(status, StringComparison.OrdinalIgnoreCase)).ToList()) s.StatusSections.Remove(k);
+        if (!string.IsNullOrWhiteSpace(section)) s.StatusSections[status] = section.Trim();
     }
 
     /// <summary>Sets (or, back at the default, removes) the user's choices for one status.</summary>

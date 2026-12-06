@@ -374,6 +374,9 @@ public class CrewSettings
     /// <summary>This user's icon per status name (<see cref="StatusMenus.MyStatusIcon"/>); a status not here is automatic.</summary>
     public Dictionary<string, string> StatusIconPicks { get; set; } = [];
 
+    /// <summary>This user's status menu section per status name (<see cref="StatusMenus.MyStatusSection"/>).</summary>
+    public Dictionary<string, string> StatusSections { get; set; } = [];
+
     /// <summary>Old separate git repo list, read from older settings files and merged into <see cref="ProjectPaths"/> on load.</summary>
     [System.Text.Json.Serialization.JsonPropertyName("gitRepos")]
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]

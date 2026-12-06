@@ -77,13 +77,14 @@ public static class MoveOrder
             : moves.FirstOrDefault(m => m.ToStatus.Equals(previous.Trim(), StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
-    /// The moves in the menu's sections (<see cref="Settings.StatusMenuPrefs.Sections"/>): those with no section first
-    /// (no heading), then each section in the order of its first move. Moves keep their order inside a section.
+    /// The moves in the menu's sections, a move in the section of the status it goes to (<paramref name="sectionOf"/>,
+    /// <see cref="Settings.StatusMenus.MyStatusSection"/>): those with no section first (no heading), then each section
+    /// in the order of its first move. Moves keep their order inside a section.
     /// </summary>
     public static IReadOnlyList<(string Section, IReadOnlyList<Transition> Moves)> Grouped(IReadOnlyList<Transition> ordered,
-        IReadOnlyDictionary<string, string>? sections)
+        Func<string, string?>? sectionOf)
     {
-        string Of(Transition m) => sections is not null && sections.TryGetValue(m.Id, out var s) ? s.Trim() : "";
+        string Of(Transition m) => sectionOf?.Invoke(m.ToStatus)?.Trim() ?? "";
         return ordered.GroupBy(Of, StringComparer.OrdinalIgnoreCase)
             .OrderBy(g => g.Key.Length == 0 ? 0 : 1)
             .Select(g => (Of(g.First()), (IReadOnlyList<Transition>)g.ToList()))

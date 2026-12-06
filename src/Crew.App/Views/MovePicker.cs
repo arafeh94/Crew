@@ -30,7 +30,7 @@ internal static class MovePicker
             catch (Exception ex) { Log.Write($"moves {key}: couldn't read where it was before {status}: {ex.Message}"); }
         }
         var (back, others) = MoveOrder.Menu(status, transitions, menu?.Workflow, prefs, previous);
-        return new Menu(back, MoveOrder.Grouped(others, prefs?.Sections));
+        return new Menu(back, MoveOrder.Grouped(others, s => host.Settings.MyStatusSection(s)));
     }
 
     /// <summary>A status menu: "Back to" (or null), then the moves in their sections (no section first, untitled).</summary>
