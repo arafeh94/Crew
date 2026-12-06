@@ -48,6 +48,14 @@ public class ResumeMovesTests
         Assert.Equal("73", Workflow.Resume("Paused", FromPaused, " in review ")?.Id);
     }
 
+    [Fact]
+    public void A_paused_task_offers_resume_then_only_the_moves_that_stop_work()
+    {
+        var resume = Workflow.Resume("Paused", FromPaused, "In Progress");
+        Assert.Equal(new[] { "In Progress", "Cancelled" }, Workflow.WhilePaused(FromPaused, resume).Select(t => t.ToStatus));
+        Assert.Equal(FromPaused.Length, Workflow.WhilePaused(FromPaused, null).Count); // nothing saved: every move
+    }
+
     [Theory]
     [InlineData("Paused", null)]          // paused before the automation saved anything
     [InlineData("Paused", "")]

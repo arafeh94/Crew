@@ -71,6 +71,13 @@ public static class Workflow
     }
 
     /// <summary>
+    /// What a paused task's menu offers: Resume (back to the status it was paused from) first, then only the moves that
+    /// stop work for good (Canceled…), not every status. Without a Resume (nothing saved), every move, as usual.
+    /// </summary>
+    public static IReadOnlyList<Transition> WhilePaused(IReadOnlyList<Transition> moves, Transition? resume) =>
+        resume is null ? moves : [resume, .. moves.Where(m => m.Id != resume.Id && Paused(m.ToStatus) && !IsPaused(m.ToStatus))];
+
+    /// <summary>
     /// After its pull request is merged: the move to QA ("Ready For QA", "QA", "Testing"), a QA status first.
     /// Null when the task is in QA or later already, or Jira offers no such move.
     /// </summary>

@@ -643,9 +643,7 @@ public sealed partial class IssuePage
         var statusTile = Tile("Status", Value(dot, statusText),
             $"since {since.ToLocalTime().ToString("MMM d", System.Globalization.CultureInfo.CurrentCulture)}{(from is null ? "" : " · from " + from)}");
         _statusTile = (dot, statusText);
-        // Paused: the status it was paused from is read now, so the menu offers "Resume → status" first when it opens.
-        var resume = MovePicker.ResumeAsync(_key, i.Status, ctx.Transitions);
-        Place(Pressable(statusTile, () => _ = OpenStatusAsync(i, ctx.Transitions, resume, statusTile)), 0, 0);
+        Place(Pressable(statusTile, () => _ = OpenStatusAsync(i, ctx.Transitions, statusTile)), 0, 0);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(statusTile, $"Status: {i.Status}. Change");
 
         // Priority: the meter and the name; Jira's priorities in the tile picker.
@@ -740,12 +738,24 @@ public sealed partial class IssuePage
 
     /// <summary>Status: the current one, then the moves Jira allows (tiles name where each move leads).</summary>
     /// <summary>The shared move picker (the board's ⏩ shows the same): the statuses it can go to, not the one it's in.</summary>
-    private async Task OpenStatusAsync(IssueDetail i, IReadOnlyList<Transition> transitions, Task<Transition?> resume, FrameworkElement at)
+    /// <summary>
+    /// Opens the move menu. Paused: the status it was paused from is read now, when the menu opens, not when the card
+    /// was drawn: Jira's automation saves it a moment after the move to Paused, so a read at draw time found nothing.
+    /// </summary>
+    private async Task OpenStatusAsync(IssueDetail i, IReadOnlyList<Transition> transitions, FrameworkElement at)
     {
-        if (_statusBusy) return;
-        if (StatusPicker(i, transitions, await resume) is { } picker) picker.OpenAt(at);
-        else Done(MovePicker.Nowhere(_key, i.Status));
+        if (_statusBusy || _statusOpening) return;
+        _statusOpening = true;
+        try
+        {
+            var resume = await MovePicker.ResumeAsync(_key, i.Status, transitions);
+            if (StatusPicker(i, transitions, resume) is { } picker) picker.OpenAt(at);
+            else Done(MovePicker.Nowhere(_key, i.Status));
+        }
+        finally { _statusOpening = false; }
     }
+
+    private bool _statusOpening;
 
     private GridPicker? StatusPicker(IssueDetail i, IReadOnlyList<Transition> transitions, Transition? resume)
     {

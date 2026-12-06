@@ -39,7 +39,9 @@ internal static class MovePicker
     /// </summary>
     public static GridPicker? Build(string key, string status, IReadOnlyList<Transition> moves, Transition? resume = null)
     {
-        var tiles = Glyphs.Moves(moves.Where(m => resume is null || m.Id != resume.Id).ToList());
+        // Paused with a status to go back to: Resume first, then only the moves that stop work (Workflow.WhilePaused).
+        var shown = Workflow.WhilePaused(moves, resume);
+        var tiles = Glyphs.Moves(shown.Where(m => resume is null || m.Id != resume.Id).ToList());
         if (resume is not null) tiles.Insert(0, (resume.Id, $"Resume → {resume.ToStatus}", Glyphs.Status(resume.ToStatus, resume.ToCategory)));
         if (tiles.Count == 0) return null;
         var pick = new GridPicker { Header = $"Move {key} from {status} to", Command = true };
