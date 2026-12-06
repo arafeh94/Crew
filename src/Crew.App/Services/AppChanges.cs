@@ -40,7 +40,21 @@ public static class AppChanges
 
     private static AppChangeRunner Runner() => new(Store,
         AppHost.Instance.RelayTasks ?? throw new RelayTaskException("Relay key not set — open Settings → Relay"),
-        Root, Origin, Path.Combine(Paths.LocalState, "crew.log"), () => AppHost.Instance.Settings.WidgetBuilder);
+        Root, Origin, Path.Combine(Paths.LocalState, "crew.log"), () => AppHost.Instance.Settings.WidgetBuilder, BuiltFrom());
+
+    /// <summary>
+    /// The commit this Crew was built from: the build puts it after the "+" of the informational version
+    /// ("1.0.0+6544011…"). The agent's branch starts there, so it changes the code that runs. Null when it isn't there.
+    /// </summary>
+    private static string? BuiltFrom()
+    {
+        var version = typeof(AppChanges).Assembly
+            .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion;
+        var plus = version?.IndexOf('+') ?? -1;
+        var commit = plus >= 0 ? version![(plus + 1)..].Trim() : "";
+        return commit.Length >= 7 && commit.All(Uri.IsHexDigit) ? commit : null;
+    }
 
     /// <summary>At Crew's start: rounds left running carry on, and a Restart that installed a change asks whether it works.</summary>
     public static void Start()

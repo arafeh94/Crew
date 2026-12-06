@@ -33,12 +33,19 @@ public static partial class AppChangePrompt
           changed.
         """;
 
-    private static string Setup(string clone, string branch, string origin) => $"""
+    private static string Setup(string clone, string branch, string origin, string? start) => $"""
         Set up first:
         1. If {clone} doesn't exist: git clone {origin} "{clone}"
-        2. In the clone: git fetch origin, then git switch -C {branch} origin/main (the clone is only for these
+        2. In the clone: git fetch origin, then git switch -C {branch} {StartAt(start)} (the clone is only for these
            changes: leftovers from an earlier one can go, with git reset --hard and git clean -fd).
         """;
+
+    /// <summary>
+    /// Where the branch starts: the commit the running Crew was built from, so the agent changes the code the user
+    /// runs (and Restart keeps everything that build has); origin/main when that isn't known or isn't on origin.
+    /// </summary>
+    private static string StartAt(string? start) => string.IsNullOrWhiteSpace(start) ? "origin/main"
+        : $"{start} (the commit the running Crew was built from; if git doesn't know it after the fetch, origin/main)";
 
     /// <summary>The task: heal from the log (and the user's words, if any), or build the idea.</summary>
     private static string Task(AppChangeKind kind, string request, string log)
@@ -59,8 +66,9 @@ public static partial class AppChangePrompt
 
     /// <param name="origin">Where to clone Crew from (the user's clone's origin).</param>
     /// <param name="log">Crew's crew.log.</param>
-    public static string First(AppChangeKind kind, string request, string clone, string branch, string origin, string log) =>
-        $"{Rules(clone, branch)}\n\n{Setup(clone, branch, origin)}\n\n{Task(kind, request, log)}";
+    /// <param name="start">The commit the running Crew was built from, or null: the branch starts from origin/main.</param>
+    public static string First(AppChangeKind kind, string request, string clone, string branch, string origin, string log, string? start = null) =>
+        $"{Rules(clone, branch)}\n\n{Setup(clone, branch, origin, start)}\n\n{Task(kind, request, log)}";
 
     /// <summary>"Not yet": the user restarted on the build and it doesn't work yet.</summary>
     public static string Again(string feedback, string clone, string branch) => $"""
@@ -70,13 +78,13 @@ public static partial class AppChangePrompt
         """;
 
     /// <summary>A fresh task for a change whose Relay task was lost: the rules again, and the work so far is on the branch.</summary>
-    public static string Fresh(AppChangeKind kind, string request, string now, string clone, string branch, string origin, string log) => $"""
+    public static string Fresh(AppChangeKind kind, string request, string now, string clone, string branch, string origin, string log, string? start = null) => $"""
         {Rules(clone, branch)}
 
         Earlier rounds of this may be committed on {branch} in {clone}: carry on from there.
         1. If {clone} doesn't exist: git clone {origin} "{clone}"
         2. If the branch {branch} exists in the clone: git switch {branch}. Else: git fetch origin, then
-           git switch -C {branch} origin/main.
+           git switch -C {branch} {StartAt(start)}.
 
         What this is about:
         {Task(kind, request, log)}

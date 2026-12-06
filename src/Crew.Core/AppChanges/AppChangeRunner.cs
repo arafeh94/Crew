@@ -10,7 +10,9 @@ namespace Crew.Core.AppChanges;
 /// <param name="origin">Where the clone comes from (the user's clone's origin).</param>
 /// <param name="log">Crew's crew.log, for Self heal.</param>
 /// <param name="agentSetting">Settings → Widget builder: "provider/model", a route name, or null for Relay's default.</param>
-public sealed class AppChangeRunner(AppChangeStore store, IRelayTasks relay, string root, Func<string> origin, string log, Func<string?> agentSetting)
+/// <param name="start">The commit the running Crew was built from (the branch starts there), or null for origin/main.</param>
+public sealed class AppChangeRunner(AppChangeStore store, IRelayTasks relay, string root, Func<string> origin, string log, Func<string?> agentSetting,
+    string? start = null)
 {
     public const string NoClone = "the agent didn't clone Crew";
     public const string NoPr = "the agent didn't say which pull request it opened";
@@ -66,9 +68,9 @@ public sealed class AppChangeRunner(AppChangeStore store, IRelayTasks relay, str
         try
         {
             var prompt = pr ? AppChangePrompt.PullRequest(change.Kind, Clone, change.Branch)
-                : first ? AppChangePrompt.First(change.Kind, change.Request, Clone, change.Branch, origin(), log)
+                : first ? AppChangePrompt.First(change.Kind, change.Request, Clone, change.Branch, origin(), log, start)
                 : AppChangePrompt.Again(request, Clone, change.Branch);
-            string Fresh() => AppChangePrompt.Fresh(change.Kind, change.Request, pr ? prompt : request, Clone, change.Branch, origin(), log);
+            string Fresh() => AppChangePrompt.Fresh(change.Kind, change.Request, pr ? prompt : request, Clone, change.Branch, origin(), log, start);
             var taskId = change.TaskId;
             long? since = 0;
             // Starting (or continuing) the task isn't cut short: its id is needed to stop it on a cancel.
