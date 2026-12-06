@@ -78,7 +78,7 @@ public sealed partial class IssuePage
         var started = System.Diagnostics.Stopwatch.StartNew();
         var i = ctx.Issue;
         _drawnStatus = i.Status;
-        _redrawWhenClosed = false; // this is the redraw a closed dropdown would have run
+        _redraws.Drop(); // this is the redraw a closed dropdown would have run
         _title.Text = i.Summary;
         // The one hover hint the lead asked for: long titles are cut with "…", so hovering shows the whole title.
         ToolTipService.SetToolTip(_title, i.Summary);
@@ -889,7 +889,11 @@ public sealed partial class IssuePage
     }
 
     private AssignmentsPicker? _roles;
-    private bool _redrawWhenClosed;
+    private RedrawHold? _redrawHold;
+    private RedrawHold _redraws => _redrawHold ??= new RedrawHold(Root);
+
+    /// <summary>The cards drawn again, once no dropdown, menu or flyout is open (a redraw would close it).</summary>
+    private void Redraw(IssueContext ctx) => _redraws.Run(() => RenderFacts(_ctx ?? ctx));
     private string? _drawnStatus; // the status the cards were last drawn for (a move changes the moves, the plan…)
     private List<AssignmentsPicker.Row> _roleRows = [];
     /// <summary>The people fields and who is in each, as last read (null: read again at the next click).</summary>
@@ -937,12 +941,6 @@ public sealed partial class IssuePage
             ? new Crew.Core.Ai.AutoAssign.Issue(cur.Key, cur.Summary, cur.Description, cur.Type, Role: f.Id == AssignmentFields.Assignee ? null : f.Name)
             : null));
         roles.Changed += (f, id) => _ = SetRoleAsync(f, id);
-        roles.Closed += () =>
-        {
-            if (!_redrawWhenClosed || _ctx is not { } c) return;
-            _redrawWhenClosed = false;
-            RenderFacts(c);
-        };
         return roles;
     }
 

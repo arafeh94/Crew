@@ -1157,9 +1157,12 @@ public sealed partial class MainWindow : Window
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             _placeSoon = false;
-            RenderBoard();
+            // Moving rows takes a row away for a moment, which closes a dropdown shown from it: wait until it closes.
+            (_boardHold ??= new RedrawHold(Content)).Run(RenderBoard);
         });
     }
+
+    private RedrawHold? _boardHold;
 
     private static readonly TimeSpan BoardWatchEvery = TimeSpan.FromSeconds(10);
     private DispatcherTimer? _boardWatch;

@@ -913,8 +913,7 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
             return true;
         }
         Log.Write($"issue {_key}: changed in Jira (text, comments or files), read the issue alone");
-        if (_roles is { IsOpen: true }) _redrawWhenClosed = true;
-        else RenderFacts(_ctx);
+        Redraw(_ctx);
         return true;
     }
 
@@ -981,10 +980,9 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         var moved = _drawnStatus is not null && !fresh.Issue.Status.Equals(_drawnStatus, StringComparison.OrdinalIgnoreCase);
         if (redraw || moved || Stamp(fresh) != shown)
         {
-            // The people dropdown is open on the Assignee tile: a redraw would take the tile away and close it after
-            // every pick. Redraw once it closes, unless the status changed: that redraws at once (its moves change).
-            if (_roles is { IsOpen: true } && !moved) _redrawWhenClosed = true;
-            else RenderFacts(fresh);
+            // A dropdown open (the people, a picker, the status menu): a redraw would take its tile away and close it
+            // after every pick. The redraw waits until it closes.
+            Redraw(fresh);
         }
         if (!analyze) return;
 
