@@ -226,18 +226,12 @@ internal static class GalleryCards
     }
 
     /// <summary>
-    /// A small capitals tag beside a widget's name: FEATURED, and its type (GAME, UTILITY, REPORT, CHAT). The text is
-    /// the colour made readable on the card; without a colour, the muted text colour.
+    /// A tag beside a widget's name, in Crew's pill (<see cref="MergeDialog.Pill"/>): FEATURED, and its type (GAME,
+    /// UTILITY, REPORT, CHAT), tinted with its colour; without a colour, the neutral pill.
     /// </summary>
-    private static TextBlock Tag(string text, string? hex) => new()
-    {
-        Text = text.ToUpperInvariant(),
-        FontSize = 10.5,
-        FontWeight = FontWeights.SemiBold,
-        CharacterSpacing = 60,
-        Foreground = Theme.B(hex is null ? Theme.Current.Text2 : Theme.TextOn(hex)),
-        VerticalAlignment = VerticalAlignment.Center,
-    };
+    private static Border Tag(string text, string? hex) => hex is null
+        ? MergeDialog.Pill(text, Theme.B(Theme.Current.Card2), Theme.B(Theme.Current.Text2))
+        : MergeDialog.Pill(text, Theme.Soft(hex), Theme.B(Theme.TextOn(hex)));
 
     /// <summary>The theme colour for a widget type's tag; a type Crew doesn't know gets none.</summary>
     private static string? TypeHex(string type) => type switch

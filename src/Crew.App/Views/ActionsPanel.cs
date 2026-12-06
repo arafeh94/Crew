@@ -161,14 +161,7 @@ public sealed class ActionsPanel
 
     // Fixed colours so the ranking reads the same in light and dark themes (theme "critical" is pale pink in dark).
     /// <summary>A soft pill (tinted background, coloured text): priority, done tags, health.</summary>
-    private static Border Pill(string text, string hex) => new()
-    {
-        Background = Theme.Soft(hex),
-        CornerRadius = new CornerRadius(4),
-        Padding = new Thickness(7, 1, 7, 2),
-        VerticalAlignment = VerticalAlignment.Center,
-        Child = new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeights.SemiBold, CharacterSpacing = 40, Foreground = Theme.B(Theme.TextOn(hex)) },
-    };
+    private static Border Pill(string text, string hex) => MergeDialog.Pill(text, Theme.Soft(hex), Theme.B(Theme.TextOn(hex)), caps: false);
 
     /// <summary>The AI's one-line summary of all cards: a quiet neutral block in the theme's surface colour.</summary>
     private static UIElement SummaryCallout(string text) => new Border
