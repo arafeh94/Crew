@@ -355,6 +355,7 @@ public sealed partial class SettingsPage
             "vision" => ("models", null),
             "decision" => ("models", _decisionRow), // Auto assign with no decision model: straight to choosing one
             "projects" or "repositories" => ("projects", null),
+            "claudetasks" => ("projects", _claudeTasks), // New issue's @claude with the switch off: straight to it
             "general" or "alerts" => ("general", null),
             var k => (k, null),
         };

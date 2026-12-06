@@ -19,6 +19,16 @@ public static partial class WatcherTask
     public const string Handle = "claude";
     public const string TitlePrefix = "@claude ";
 
+    /// <summary>
+    /// The note asks for @claude while "Claude tasks" is off, and no teammate answers to @claude: the note can't do what
+    /// it asks until the switch is on.
+    /// </summary>
+    public static bool AskedWhileOff(string note, NoteContext ctx) =>
+        !ctx.Watcher && MentionRx().IsMatch(note) && NoteTokens.Resolve(Handle, ctx) is null;
+
+    [GeneratedRegex(@"(?<![\w@])@claude\b", RegexOptions.IgnoreCase)]
+    private static partial Regex MentionRx();
+
     /// <summary>One entry per project folder, named by the folder, with the kind of code found in it.</summary>
     public static IReadOnlyList<ClaudeProject> Projects(IEnumerable<string> paths) =>
         paths.Where(p => !string.IsNullOrWhiteSpace(p))

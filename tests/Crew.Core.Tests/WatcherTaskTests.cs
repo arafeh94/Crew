@@ -14,6 +14,17 @@ public class WatcherTaskTests
         new([new TeamMember("c1", "Claude Shannon")], new TeamMember("me1", "Mohamad Arfah"), ["Task", "Bug"], [], new DateOnly(2026, 12, 6), null, watcher);
 
     [Fact]
+    public void Claude_asked_while_off_is_noticed_unless_a_teammate_answers_to_it()
+    {
+        NoteContext Off(params TeamMember[] team) => new(team, new TeamMember("me1", "Mohamad Arfah"), ["Task"], [], new DateOnly(2026, 12, 6), null, false);
+        Assert.True(WatcherTask.AskedWhileOff("@claude, make sure students table is gone", Off()));
+        Assert.True(WatcherTask.AskedWhileOff("fix it @Claude", Off()));
+        Assert.False(WatcherTask.AskedWhileOff("@claude fix it", Ctx(true)));             // on: it works
+        Assert.False(WatcherTask.AskedWhileOff("@claude fix it", Ctx(false)));            // a teammate called Claude
+        Assert.False(WatcherTask.AskedWhileOff("mail me@claude.ai, @claudette", Off()));  // not the word @claude
+    }
+
+    [Fact]
     public void Claude_is_a_token_only_when_on()
     {
         Assert.Equal(TokenKind.Watcher, NoteTokens.Resolve("claude", Ctx(true))?.Kind);

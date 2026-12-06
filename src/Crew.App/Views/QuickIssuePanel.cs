@@ -1049,6 +1049,13 @@ public sealed class QuickIssuePanel
         if (!_host.IsConfigured) { Toast(Root as FrameworkElement ?? _input, "Connect Crew to Jira first (Settings).", error: true); return; }
         var ctx = Ctx();
         var text = _input.Text;
+        if (WatcherTask.AskedWhileOff(text, ctx))
+        {
+            // Without the switch, @claude would be dropped and a plain task drafted: say so, and keep the note.
+            Toast(Root as FrameworkElement ?? _input, "@claude needs Claude tasks on in Settings.", error: true,
+                action: ("Settings", () => App.ShowSettings("ClaudeTasks")));
+            return;
+        }
         var (free, typed) = NoteTokens.Parse(text, ctx);
         var tokens = _tokens.Where(t => typed.All(x => x.Kind != t.Kind)).Concat(typed).ToList();
         if (free.Trim().Length == 0 && tokens.Count == 0) return;
