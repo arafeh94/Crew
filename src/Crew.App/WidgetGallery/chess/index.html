@@ -1,0 +1,1645 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Chess</title>
+<style>
+  /* Chess. The page's colours come from Crew's theme (--crew-*), with dark fallbacks outside Crew. The board and
+     the pieces have their own colours per look (Classic, Bugs & tasks), the same in both Crew themes. */
+  :root {
+    --bg: var(--crew-page, #202020); --panel: var(--crew-card, #2b2b2b); --panel2: var(--crew-card2, #323232);
+    --line: var(--crew-border, #3d3d3d); --text: var(--crew-text1, #f3f3f3); --muted: var(--crew-text2, #c5c5c5);
+    --faint: var(--crew-text3, #8f8f8f); --accent: var(--crew-accent, #4cc2ff); --accent-hover: var(--crew-accent-hover, #47b1e8);
+    --on-accent: var(--crew-on-accent, #000000); --ok: var(--crew-success, #6ccb5f); --bad: var(--crew-critical, #ff99a4);
+    --warn: var(--crew-warning, #fce100);
+    --sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    --mono: "Cascadia Mono", Consolas, monospace;
+    --ease: cubic-bezier(.2, .75, .25, 1);
+  }
+  body.t-classic {
+    --sq-l: #EBD7B5; --sq-d: #B58763; --co-l: #A27551; --co-d: #F3E4C9; --mark: rgba(255, 204, 51, .45); --mark2: rgba(255, 204, 51, .62);
+    --dot: rgba(48, 30, 14, .24); --frame: #3A2A1E; --tile-gap: 0px; --tile-r: 0px;
+  }
+  body.t-bugs {
+    --sq-l: #DCE3EC; --sq-d: #9DAEC4; --co-l: #52678A; --co-d: #EEF2F7; --mark: rgba(38, 132, 255, .38); --mark2: rgba(38, 132, 255, .55);
+    --dot: rgba(23, 43, 77, .3); --frame: #172440; --tile-gap: 2px; --tile-r: 9px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: var(--sans); overflow: hidden; }
+  [hidden] { display: none !important; }
+  button { font: 600 13px var(--sans); color: inherit; }
+  button:focus-visible, input:focus-visible, #board:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .mono { font-family: var(--mono); }
+
+  #app { display: flex; height: 100%; }
+  #stage { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 14px; position: relative; }
+
+  /* ---------- the players' bars above and below the board */
+  .bar { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 2px; position: relative; }
+  .av { width: 34px; height: 34px; border-radius: 9999px; flex: none; display: flex; align-items: center; justify-content: center; font: 700 12.5px var(--sans); color: #0A0A0A; background: var(--panel2); box-shadow: 0 0 0 2px transparent; transition: box-shadow .25s ease; }
+  .av svg { width: 20px; height: 20px; }
+  .bar.turn .av { box-shadow: 0 0 0 2px var(--accent); }
+  .who { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+  .who .nm { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .who .sub { font-size: 12px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .who .sub.think { color: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+  .caps { display: flex; align-items: center; min-width: 0; margin-left: 4px; }
+  .caps svg { width: 22px; height: 22px; margin-right: -7px; filter: drop-shadow(0 1px 1px rgba(0,0,0,.3)); }
+  .caps .lead { margin-left: 12px; font: 600 12px var(--sans); color: var(--muted); }
+  .clock { margin-left: auto; min-width: 92px; height: 38px; padding: 0 12px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); display: flex; align-items: center; justify-content: flex-end; font: 700 20px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; transition: background .2s ease, color .2s ease; }
+  .bar.turn .clock { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .clock.low { color: var(--bad); }
+  .bar.turn .clock.low { background: var(--bad); border-color: var(--bad); color: #1a0004; }
+  .bubble { position: absolute; right: 108px; top: 50%; margin-top: -18px; height: 36px; padding: 0 12px; display: flex; align-items: center; border-radius: 18px; background: var(--panel2); border: 1px solid var(--line); font: 600 18px var(--sans); animation: bubble 2.6s ease forwards; pointer-events: none; z-index: 6; }
+  @keyframes bubble { 0% { opacity: 0; transform: scale(.7); } 10%, 80% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+  @keyframes pulse { 50% { opacity: .45; } }
+
+  /* ---------- the board: squares, pieces, marks */
+  #board { position: relative; flex: none; border-radius: 8px; background: var(--frame); box-shadow: 0 14px 36px rgba(0,0,0,.35), 0 0 0 1px rgba(0,0,0,.25); touch-action: none; user-select: none; -webkit-user-select: none; outline: none; }
+  body.t-classic #board { overflow: hidden; }
+  .sq { position: absolute; left: 0; top: 0; width: 12.5%; height: 12.5%; }
+  .sq::before { content: ""; position: absolute; inset: var(--tile-gap); border-radius: var(--tile-r); background: var(--sq-l); }
+  .sq.d::before { background: var(--sq-d); }
+  .sq::after { content: ""; position: absolute; inset: var(--tile-gap); border-radius: var(--tile-r); pointer-events: none; }
+  .sq.last::after { background: var(--mark); }
+  .sq.sel::after { background: var(--mark2); }
+  .sq.hov::after { box-shadow: inset 0 0 0 3px rgba(255,255,255,.75); }
+  .sq.chk::after { background: radial-gradient(circle, rgba(255, 60, 60, .95) 0%, rgba(230, 40, 40, .6) 35%, rgba(200, 0, 0, 0) 72%); animation: chk 1.4s ease-in-out infinite; }
+  @keyframes chk { 50% { opacity: .7; } }
+  .sq.cur::after { box-shadow: inset 0 0 0 3px var(--accent); }
+  .sq .dot { position: absolute; inset: 0; display: none; pointer-events: none; z-index: 2; }
+  .sq.tgt .dot { display: block; background: radial-gradient(circle, var(--dot) 0 17%, transparent 18%); }
+  .sq.tgt.cap .dot { background: radial-gradient(circle, transparent 0 62%, var(--dot) 63% 76%, transparent 77%); }
+  .co { position: absolute; font: 700 11px var(--sans); line-height: 1; color: var(--co-l); pointer-events: none; z-index: 1; }
+  .sq.d .co { color: var(--co-d); }
+  body.t-bugs .co { font: 700 10px var(--mono); }
+  .co.rk { left: 5px; top: 5px; }
+  .co.fl { right: 5px; bottom: 4px; }
+  .pc { position: absolute; left: 0; top: 0; width: 12.5%; height: 12.5%; pointer-events: none; z-index: 3; will-change: transform;
+    transition: transform var(--mv, 180ms) var(--ease), opacity .2s ease; }
+  .pc svg { display: block; width: 100%; height: 100%; transform: scale(.9); transition: transform .16s var(--ease), filter .16s ease; filter: drop-shadow(0 2px 1.6px rgba(0,0,0,.38)); }
+  body.t-bugs .pc svg { transform: scale(.86); }
+  .pc.moving { z-index: 5; }
+  .pc.drag { transition: none; z-index: 8; }
+  .pc.drag svg { transform: scale(1.08); filter: drop-shadow(0 10px 8px rgba(0,0,0,.35)); }
+  .pc.lift svg { transform: scale(.98); }
+  .pc.out { opacity: 0; transition-delay: 0s, .08s; }
+  .pc.out svg { transform: scale(.55); }
+  .pc.pop svg { animation: pop .3s var(--ease); }
+  @keyframes pop { 0% { transform: scale(.4); } 60% { transform: scale(1.05); } }
+  .fl-label { position: absolute; z-index: 9; transform: translate(-50%, -50%); padding: 3px 9px; border-radius: 9999px; font: 700 12px var(--sans); white-space: nowrap; pointer-events: none; animation: floatUp 1.1s ease-out forwards; background: #ffffff; color: #172B4D; box-shadow: 0 3px 10px rgba(0,0,0,.25); }
+  .fl-label.red { background: #E5493A; color: #fff; }
+  .fl-label.green { background: #36B37E; color: #fff; }
+  @keyframes floatUp { 0% { opacity: 0; margin-top: 6px; } 15% { opacity: 1; margin-top: 0; } 70% { opacity: 1; } 100% { opacity: 0; margin-top: -26px; } }
+  #promo { position: absolute; z-index: 12; width: 12.5%; display: flex; flex-direction: column; border-radius: 10px; overflow: hidden; background: var(--panel); box-shadow: 0 10px 30px rgba(0,0,0,.5), 0 0 0 1px var(--line); }
+  #promo button { all: unset; cursor: pointer; aspect-ratio: 1; display: flex; }
+  #promo button:hover, #promo button:focus-visible { background: var(--panel2); }
+  #promo button svg { width: 100%; height: 100%; transform: scale(.86); }
+  #fxCanvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 10; }
+
+  /* the result over the board */
+  #endCard { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 11; width: min(330px, 86%); padding: 22px 22px 18px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 20px 60px rgba(0,0,0,.55); display: flex; flex-direction: column; gap: 6px; text-align: center; animation: cardIn .35s var(--ease); }
+  @keyframes cardIn { 0% { opacity: 0; transform: translate(-50%, -46%) scale(.96); } }
+  #endCard h2 { margin: 0; font-size: 26px; font-weight: 700; }
+  #endCard .why { color: var(--muted); font-size: 13.5px; }
+  #endCard .acts { display: flex; gap: 8px; justify-content: center; margin-top: 12px; flex-wrap: wrap; }
+  #endX { position: absolute; right: 8px; top: 8px; width: 28px; height: 28px; border: 0; border-radius: 8px; background: transparent; color: var(--faint); cursor: pointer; display: flex; align-items: center; justify-content: center; }
+  #endX:hover { background: var(--panel2); color: var(--text); }
+
+  /* ---------- the side panel */
+  #panel { width: 340px; flex: none; border-left: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+  #head { display: flex; align-items: center; gap: 8px; padding: 14px 16px 12px; border-bottom: 1px solid var(--line); }
+  #head h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -.01em; margin-right: auto; white-space: nowrap; }
+  .ver { font-size: 11px; font-weight: 500; letter-spacing: .02em; opacity: .6; margin-left: 8px; vertical-align: middle; white-space: nowrap; }
+  .seg { display: flex; background: var(--bg); border: 1px solid var(--line); border-radius: 9999px; padding: 2px; }
+  .seg button { height: 26px; padding: 0 10px; border: 0; border-radius: 9999px; background: transparent; color: var(--faint); cursor: pointer; font-size: 12px; white-space: nowrap; }
+  .seg button.on { background: var(--panel2); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.25); }
+  .seg button:hover:not(.on) { color: var(--text); }
+  .icon-btn { width: 32px; height: 32px; flex: none; border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--muted); cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0; }
+  .icon-btn:hover { background: var(--panel2); color: var(--text); }
+  .icon-btn:disabled { opacity: .4; cursor: default; background: transparent; }
+  .icon-btn svg { width: 18px; height: 18px; }
+  .pane { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 12px; }
+  .sec { font: 600 11px var(--sans); letter-spacing: .08em; color: var(--faint); margin-top: 4px; }
+  .big { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: 12px; padding: 11px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); transition: border-color .15s ease, background .15s ease; }
+  .big:hover { border-color: var(--faint); }
+  .big:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .big.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .big.primary:hover { background: var(--accent-hover); }
+  .big.primary .bt-sub { color: var(--on-accent); opacity: .75; }
+  .big.on { border-color: var(--accent); }
+  .big .ic { width: 34px; height: 34px; flex: none; border-radius: 10px; display: flex; align-items: center; justify-content: center; background: var(--panel2); }
+  .big.primary .ic { background: rgba(0,0,0,.12); }
+  .big .ic svg { width: 18px; height: 18px; }
+  .bt { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .bt-title { font-size: 14px; font-weight: 600; }
+  .bt-sub { font-size: 12px; color: var(--faint); }
+  .opts { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--bg); border: 1px solid var(--line); }
+  .opt-row { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+  .opt-row > span { font-size: 12.5px; color: var(--muted); }
+  .btn { height: 34px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); cursor: pointer; white-space: nowrap; }
+  .btn:hover:not(:disabled) { border-color: var(--faint); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
+  .btn.done { background: transparent; border-color: var(--ok); color: var(--ok); cursor: default; }
+  .btn:disabled { opacity: .55; cursor: default; }
+  .link { all: unset; color: var(--accent); cursor: pointer; font-size: 12.5px; }
+  .link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+  .msg { font-size: 12.5px; line-height: 1.45; color: var(--faint); }
+  .msg.bad { color: var(--bad); }
+  .bone { display: block; height: 10px; border-radius: 5px; background: var(--panel2); animation: pulse 1.2s ease-in-out infinite; }
+
+  /* leaderboard, lobby lists */
+  .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+  .list li { min-height: 38px; display: flex; align-items: center; gap: 10px; padding: 0 8px; border-radius: 8px; }
+  .list li.me { background: var(--bg); }
+  .list li.gap { min-height: 14px; justify-content: center; color: var(--faint); }
+  .list .av { width: 26px; height: 26px; font-size: 10.5px; }
+  .rk { width: 16px; font: 700 12.5px var(--mono); color: var(--faint); flex: none; }
+  .nm2 { flex: 1; min-width: 0; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .list li.me .nm2 { font-weight: 700; }
+  .sc { font: 700 13px var(--mono); }
+  .wdl { font: 500 11.5px var(--mono); color: var(--faint); width: 64px; text-align: right; }
+  .chip { padding: 2px 8px; border-radius: 9999px; background: var(--panel2); color: var(--muted); font: 600 11px var(--sans); white-space: nowrap; }
+  .chip.on { background: var(--accent); color: var(--on-accent); }
+  .mini { height: 26px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--text); font-size: 12px; cursor: pointer; white-space: nowrap; }
+  .mini:hover:not(:disabled) { border-color: var(--faint); }
+  .mini:disabled { color: var(--ok); border-color: transparent; cursor: default; }
+  .foot { font-size: 12px; color: var(--faint); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .form { display: flex; gap: 6px; }
+  .form input { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: 13px var(--sans); outline: none; }
+  .form input:focus { border-color: var(--accent); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chips button { height: 28px; padding: 0 10px; border-radius: 9999px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; font-size: 12px; }
+  .chips button.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .chips button:disabled:not(.on) { opacity: .5; cursor: default; }
+  #inviteBar { margin: 12px 16px 0; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--accent); background: var(--bg); display: flex; align-items: center; gap: 8px; font-size: 13px; }
+  #inviteBar span { flex: 1; min-width: 0; }
+
+  /* the game pane: moves, review, actions */
+  #gTitle { display: flex; align-items: center; gap: 8px; }
+  #gTitle b { font-size: 15px; margin-right: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #moves { list-style: none; margin: 0; padding: 4px; flex: 1; min-height: 120px; overflow: auto; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); display: grid; grid-template-columns: 38px 1fr 1fr; align-content: start; }
+  #moves li { display: contents; }
+  #moves .no { font: 500 12px var(--mono); color: var(--faint); padding: 5px 0 5px 6px; }
+  #moves button { all: unset; cursor: pointer; font: 600 13px var(--mono); padding: 4px 8px; border-radius: 6px; margin: 1px 2px; }
+  #moves button:hover { background: var(--panel2); }
+  #moves button.on { background: var(--accent); color: var(--on-accent); }
+  #moves button:focus-visible { outline: 2px solid var(--accent); }
+  #movesEmpty { grid-column: 1 / -1; padding: 10px; font-size: 12.5px; color: var(--faint); }
+  .nav { display: flex; gap: 4px; justify-content: center; }
+  .nav .icon-btn { width: 44px; height: 32px; border: 1px solid var(--line); }
+  .acts-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .acts-row .btn { flex: 1; }
+  .reacts { display: flex; gap: 4px; }
+  .reacts button { flex: 1; height: 32px; border-radius: 8px; border: 1px solid var(--line); background: transparent; cursor: pointer; font-size: 15px; }
+  .reacts button:hover { border-color: var(--faint); }
+  .offer { padding: 10px 12px; border-radius: 12px; border: 1px solid var(--accent); display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+  .legend { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; padding: 8px 4px 2px; border-top: 1px solid var(--line); }
+  .legend div { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 10.5px; color: var(--faint); text-align: center; }
+  .legend svg { width: 30px; height: 30px; }
+  .legend b { color: var(--muted); font-weight: 600; }
+
+  #toasts { position: fixed; right: 14px; top: 68px; width: 312px; align-items: stretch; display: flex; flex-direction: column; gap: 8px; z-index: 50; pointer-events: none; }
+  .toast { max-width: 380px; padding: 9px 14px; border-radius: 10px; background: var(--panel2); border: 1px solid var(--line); color: var(--text); font-size: 13px; box-shadow: 0 8px 24px rgba(0,0,0,.35); animation: toast 4.5s ease forwards; }
+  .toast.bad { border-color: var(--bad); }
+  @keyframes toast { 0% { opacity: 0; transform: translateY(6px); } 6%, 88% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+
+  body.narrow #app { flex-direction: column; }
+  body.narrow #panel { width: auto; height: 42%; border-left: 0; border-top: 1px solid var(--line); }
+  @media (prefers-reduced-motion: reduce) {
+    .pc, .pc svg { transition: none !important; }
+    .bone, .who .sub.think, .sq.chk::after { animation: none; }
+  }
+</style>
+</head>
+<body class="t-classic">
+<div id="defs"></div>
+<div id="app">
+  <main id="stage">
+    <div class="bar" id="barTop"><span class="av"></span><div class="who"><span class="nm"></span><span class="sub"></span></div><div class="caps"></div><div class="clock" hidden></div></div>
+    <div id="board" tabindex="0" role="application" aria-label="Chess board. Arrow keys move the cursor, Enter picks up and drops a piece.">
+      <div id="squares"></div>
+      <div id="pieces"></div>
+      <div id="labels"></div>
+      <div id="promo" role="dialog" aria-label="Promote to" hidden></div>
+      <canvas id="fxCanvas"></canvas>
+      <div id="endCard" role="dialog" aria-label="Game over" hidden>
+        <button id="endX" type="button" aria-label="Close and look at the board"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        <h2 id="endTitle"></h2>
+        <div class="why" id="endWhy"></div>
+        <div class="acts" id="endActs"></div>
+      </div>
+    </div>
+    <div class="bar" id="barBot"><span class="av"></span><div class="who"><span class="nm"></span><span class="sub"></span></div><div class="caps"></div><div class="clock" hidden></div></div>
+    <div id="live" class="sr" aria-live="polite" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)"></div>
+  </main>
+
+  <aside id="panel" aria-label="Chess">
+    <div id="head">
+      <h1>Chess<span class="ver" id="crewVer" hidden></span></h1>
+      <div class="seg" id="themeSeg" role="group" aria-label="Look"></div>
+      <button class="icon-btn" id="soundBtn" type="button" aria-label="Sound"></button>
+      <button class="icon-btn" id="flipBtn" type="button" aria-label="Flip the board"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16M7 4L3 8M7 4l4 4M17 20V4M17 20l-4-4M17 20l4-4"/></svg></button>
+    </div>
+    <div id="inviteBar" hidden><span id="inviteText"></span><button class="btn primary" id="inviteJoin" type="button">Join</button><button class="btn" id="inviteNo" type="button">Later</button></div>
+
+    <section class="pane" id="pHome">
+      <div class="sec">PLAY</div>
+      <button class="big primary" id="hostBtn" type="button" hidden><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg></span><span class="bt"><span class="bt-title">Play a teammate</span><span class="bt-sub">Open a room and invite from your team</span></span></button>
+      <button class="big" id="joinBtn" type="button" aria-pressed="false" hidden><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 012 2v14a2 2 0 01-2 2h-4M10 17l5-5-5-5M15 12H3"/></svg></span><span class="bt"><span class="bt-title" id="joinTitle">Join a room</span><span class="bt-sub" id="joinSub">When a teammate invites you</span></span></button>
+      <button class="big" id="botBtn" type="button"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01M9 17h6"/></svg></span><span class="bt"><span class="bt-title">Play the bot</span><span class="bt-sub" id="botSub">Practice, no clock</span></span></button>
+      <div class="opts">
+        <div class="opt-row"><span>Level</span><div class="seg" id="levelSeg" role="group" aria-label="Bot level"></div></div>
+        <div class="opt-row"><span>You play</span><div class="seg" id="botSideSeg" role="group" aria-label="Your side against the bot"></div></div>
+      </div>
+      <button class="big" id="localBtn" type="button"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></span><span class="bt"><span class="bt-title">Pass and play</span><span class="bt-sub">Two players on this PC</span></span></button>
+      <div class="sec">TEAM RATINGS</div>
+      <div id="board2"></div>
+    </section>
+
+    <section class="pane" id="pLobby" hidden></section>
+
+    <section class="pane" id="pGame" hidden>
+      <div id="gTitle"><b id="gName"></b><span class="chip" id="gChip" hidden></span></div>
+      <ol id="moves" aria-label="Moves"><div id="movesEmpty">No moves yet. White starts.</div></ol>
+      <div class="nav" role="group" aria-label="Look through the moves">
+        <button class="icon-btn" id="navFirst" type="button" aria-label="First position"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6l-6 6 6 6M7 6v12"/></svg></button>
+        <button class="icon-btn" id="navPrev" type="button" aria-label="Previous move"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>
+        <button class="icon-btn" id="navNext" type="button" aria-label="Next move"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>
+        <button class="icon-btn" id="navLast" type="button" aria-label="Latest position"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l6 6-6 6M17 6v12"/></svg></button>
+      </div>
+      <div id="offer" class="offer" hidden></div>
+      <div class="reacts" id="reacts" hidden></div>
+      <div class="acts-row" id="gActs"></div>
+    </section>
+    <div class="legend" id="legend" hidden></div>
+  </aside>
+</div>
+<div id="toasts" aria-live="polite"></div>
+
+<script src="rules.js"></script>
+<script src="pieces.js"></script>
+<script src="bot.js"></script>
+<script src="scores.js"></script>
+<script src="crew-room.js"></script>
+<script src="room.js"></script>
+<script src="crew-party.js"></script>
+<script>
+(() => {
+  const C = window.ChessRules, A = window.ChessArt, BOT = window.ChessBot, L = window.ChessScores, R = window.ChessRoom;
+  const crew = window.crew || null;
+  const $ = id => document.getElementById(id);
+  const board = $("board"), squaresEl = $("squares"), piecesEl = $("pieces"), labelsEl = $("labels");
+  const motion = matchMedia("(prefers-reduced-motion: reduce)");
+  const calm = () => motion.matches;
+  const enc = encodeURIComponent;
+  const msg = e => (e && e.message) || String(e);
+  const jiraError = r => (r && r.body && ((r.body.errorMessages && r.body.errorMessages[0]) || (r.body.errors && Object.values(r.body.errors)[0]))) || `Jira answered ${r && r.status}.`;
+  const AVATARS = ["#53BDEB", "#B48CFF", "#21C063", "#FA99A4", "#FFB938", "#7AD3C1"];
+  const hash = s => { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) | 0; return Math.abs(h); };
+  const DEFAULT_TASK = "INSTRUCT-1127"; // the team's game task, shared with the other gallery games
+
+  // ---------- small helpers for the page
+  const el = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text; // names come from Jira: always as text
+    return e;
+  };
+  const btn = (cls, text, onClick) => { const b = el("button", cls, text); b.type = "button"; if (onClick) b.onclick = onClick; return b; };
+  const setText = (e, v) => { if (e.textContent !== v) e.textContent = v; };
+  function toast(text, bad) {
+    const t = el("div", "toast" + (bad ? " bad" : ""), text);
+    $("toasts").append(t);
+    setTimeout(() => t.remove(), 4600);
+  }
+  const say = text => { setText($("live"), ""); setTimeout(() => setText($("live"), text), 30); };
+
+  // ---------- preferences (Crew's storage, or the browser's outside Crew)
+  const prefs = { theme: "classic", sound: true, level: 1, botSide: "w", clock: "10+0", side: "random" };
+  const store = {
+    async get(k) { if (crew) return crew.storage.get(k); try { return JSON.parse(localStorage.getItem("chess." + k)); } catch { return null; } },
+    async set(k, v) { if (crew) return crew.storage.set(k, v); try { localStorage.setItem("chess." + k, JSON.stringify(v)); } catch { } },
+  };
+  const savePrefs = () => store.set("prefs", prefs).catch(() => { });
+
+  // ---------- sounds: short soft clicks made on the fly, no files
+  let actx = null;
+  function sound(kind) {
+    if (!prefs.sound) return;
+    try {
+      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      const t = actx.currentTime;
+      const click = (at, freq, dur, vol, type) => {
+        const o = actx.createOscillator(), g = actx.createGain();
+        o.type = type || "triangle";
+        o.frequency.setValueAtTime(freq, at);
+        o.frequency.exponentialRampToValueAtTime(freq * 0.55, at + dur);
+        g.gain.setValueAtTime(0.0001, at);
+        g.gain.exponentialRampToValueAtTime(vol, at + 0.006);
+        g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+        o.connect(g).connect(actx.destination);
+        o.start(at); o.stop(at + dur + 0.03);
+      };
+      if (kind === "move") click(t, 460, 0.07, 0.16);
+      else if (kind === "capture") { click(t, 330, 0.09, 0.2); click(t + 0.045, 240, 0.1, 0.16); }
+      else if (kind === "check") { click(t, 700, 0.14, 0.1, "sine"); click(t + 0.09, 940, 0.16, 0.09, "sine"); }
+      else if (kind === "castle") { click(t, 460, 0.06, 0.15); click(t + 0.08, 420, 0.06, 0.13); }
+      else if (kind === "win") [523, 659, 784, 1047].forEach((f, i) => click(t + i * 0.09, f, 0.35, 0.09, "sine"));
+      else if (kind === "lose") [392, 330, 262].forEach((f, i) => click(t + i * 0.12, f, 0.4, 0.08, "sine"));
+      else if (kind === "draw") [440, 440].forEach((f, i) => click(t + i * 0.14, f, 0.3, 0.07, "sine"));
+      else if (kind === "notify") click(t, 880, 0.18, 0.08, "sine");
+    } catch { }
+  }
+
+  // ---------- the state
+  // mode: "idle" (nothing started) · "bot" · "local" (pass and play) · "online" (a team game in a room)
+  // seat: the colour this page moves ("w" | "b"), "both" in pass and play, null when watching or idle
+  const S = {
+    mode: "idle", game: C.game(), seat: null, orient: "w", view: null, selected: -1, cursor: 52, legal: [],
+    players: { w: null, b: null }, result: null, endHidden: false,
+    clock: null, // {base, inc, w, b, side ("w" | "b" | null: not running), since (performance.now())}
+    bot: null, thinking: false, drawOffer: null, posted: "idle", gid: null, promo: null,
+  };
+  const live = () => S.mode !== "idle" && !S.result;
+
+  // ---------- the squares (built once; flipping only moves them)
+  const sqEls = [];
+  for (let s = 0; s < 64; s++) {
+    const e = el("div", "sq" + (C.light(s) ? "" : " d"));
+    const rk = el("span", "co rk"), fl = el("span", "co fl"), dot = el("span", "dot");
+    e.append(rk, fl, dot);
+    e._rk = rk; e._fl = fl;
+    squaresEl.append(e);
+    sqEls.push(e);
+  }
+  const colRow = s => S.orient === "w" ? [C.fileOf(s), 7 - C.rankOf(s)] : [7 - C.fileOf(s), C.rankOf(s)];
+  const fromColRow = (col, row) => S.orient === "w" ? C.at(col, 7 - row) : C.at(7 - col, row);
+  function orientSquares() {
+    S.cursor = S.orient === "w" ? 12 : 52; // the keyboard cursor starts on the king's pawn of the side at the bottom
+    for (let s = 0; s < 64; s++) {
+      const [col, row] = colRow(s), e = sqEls[s];
+      e.style.transform = `translate(${col * 100}%, ${row * 100}%)`;
+      setText(e._rk, col === 0 ? String(C.rankOf(s) + 1) : "");
+      setText(e._fl, row === 7 ? C.FILES[C.fileOf(s)] : "");
+    }
+  }
+
+  // ---------- the pieces: one element per piece, kept while it is on the board; a move slides it
+  let pieceSeq = 0;
+  const pieces = new Map(); // id → {id, el, use, p, s}
+  const href = p => "#" + A.symbol(prefs.theme, p);
+  function makePiece(p, s) {
+    const x = { id: ++pieceSeq, p, s, el: el("div", "pc") };
+    x.el.innerHTML = `<svg viewBox="0 0 100 100" aria-hidden="true"><use href="${href(p)}"/></svg>`;
+    x.use = x.el.querySelector("use");
+    pieces.set(x.id, x);
+    piecesEl.append(x.el);
+    return x;
+  }
+  function placeEl(x, animate) {
+    const [col, row] = colRow(x.s);
+    const dur = animate && !calm() ? Math.round(150 + 34 * Math.hypot(col - (x.col ?? col), row - (x.row ?? row))) : 0;
+    x.el.style.setProperty("--mv", Math.min(dur, 360) + "ms");
+    if (dur) { x.el.classList.add("moving"); clearTimeout(x.t); x.t = setTimeout(() => x.el.classList.remove("moving"), dur + 20); }
+    x.col = col; x.row = row;
+    x.el.style.transform = `translate(${col * 100}%, ${row * 100}%)`;
+  }
+  /**
+   * Shows a board (64 letters or nulls): pieces already on their square stay, a piece that moved slides from the
+   * nearest square that held the same piece, a promoted pawn becomes its new piece, and captured pieces fade out.
+   */
+  function showBoard(b, animate) {
+    const want = [];
+    for (let s = 0; s < 64; s++) if (b[s]) want.push({ s, p: b[s], done: false });
+    const keep = new Set();
+    const bySq = new Map();
+    for (const x of pieces.values()) if (!x.gone) bySq.set(x.s, x);
+    for (const w of want) { const x = bySq.get(w.s); if (x && x.p === w.p) { keep.add(x); w.done = true; } }
+    const dist = (a, c) => Math.hypot(C.fileOf(a) - C.fileOf(c), C.rankOf(a) - C.rankOf(c));
+    const nearest = (w, test) => {
+      let best = null, bd = 1e9;
+      for (const x of pieces.values()) if (!x.gone && !keep.has(x) && test(x)) { const d = dist(x.s, w.s); if (d < bd) { bd = d; best = x; } }
+      return best;
+    };
+    for (const w of want) {
+      if (w.done) continue;
+      const x = nearest(w, x => x.p === w.p);
+      if (x) { keep.add(x); x.s = w.s; placeEl(x, animate); w.done = true; }
+    }
+    for (const w of want) {
+      if (w.done) continue;
+      const pawn = C.piece(C.colorOf(w.p), "P");
+      const x = nearest(w, x => x.p === pawn);
+      if (x) { keep.add(x); x.p = w.p; x.s = w.s; x.use.setAttribute("href", href(w.p)); placeEl(x, animate); x.el.classList.remove("pop"); void x.el.offsetWidth; x.el.classList.add("pop"); }
+      else { const n = makePiece(w.p, w.s); placeEl(n, false); keep.add(n); if (animate) n.el.classList.add("pop"); }
+    }
+    for (const x of [...pieces.values()]) {
+      if (keep.has(x) || x.gone) continue;
+      x.gone = true;
+      if (animate && !calm()) { x.el.classList.add("out"); setTimeout(() => { x.el.remove(); pieces.delete(x.id); }, 320); }
+      else { x.el.remove(); pieces.delete(x.id); }
+    }
+  }
+  function retheme() {
+    for (const x of pieces.values()) x.use.setAttribute("href", href(x.p));
+    document.body.classList.toggle("t-classic", prefs.theme === "classic");
+    document.body.classList.toggle("t-bugs", prefs.theme === "bugs");
+    renderLegend(); renderBars();
+    if (S.promo) showPromo(S.promo.from, S.promo.to);
+  }
+  const pieceAt = s => { for (const x of pieces.values()) if (!x.gone && x.s === s) return x; return null; };
+
+  // ---------- the position on screen: the live one, or an earlier one while looking back
+  const shownIndex = () => S.view == null ? S.game.positions.length - 1 : S.view;
+  const shownPos = () => S.game.positions[shownIndex()];
+  let marked = { last: [], sel: -1, tgt: [], chk: -1, cur: -1, hov: -1 };
+  function setMarks(next) {
+    const swap = (cls, before, after) => {
+      const a = new Set([].concat(before).filter(s => s >= 0)), b = new Set([].concat(after).filter(s => s >= 0));
+      for (const s of a) if (!b.has(s)) sqEls[s].classList.remove(cls);
+      for (const s of b) if (!a.has(s)) sqEls[s].classList.add(cls);
+    };
+    swap("last", marked.last, next.last);
+    swap("sel", marked.sel, next.sel);
+    swap("chk", marked.chk, next.chk);
+    swap("cur", marked.cur, next.cur);
+    swap("hov", marked.hov, next.hov);
+    const ta = marked.tgt.map(m => m.s), tb = next.tgt.map(m => m.s);
+    swap("tgt", ta, tb);
+    for (const m of next.tgt) sqEls[m.s].classList.toggle("cap", m.cap);
+    for (const m of marked.tgt) if (!tb.includes(m.s)) sqEls[m.s].classList.remove("cap");
+    marked = next;
+  }
+  let hover = -1, cursorOn = false;
+  function renderMarks() {
+    const i = shownIndex(), pos = S.game.positions[i], last = i > 0 ? S.game.history[i - 1] : null;
+    const chk = C.inCheck(pos) ? pos.board.indexOf(C.piece(pos.turn, "K")) : -1;
+    const tgt = S.selected >= 0 ? S.legal.filter(m => m.from === S.selected).map(m => ({ s: m.to, cap: !!m.captured })) : [];
+    const uniq = []; const seen = new Set(); for (const t of tgt) if (!seen.has(t.s)) { seen.add(t.s); uniq.push(t); }
+    setMarks({ last: last ? [last.from, last.to] : [], sel: S.selected, tgt: uniq, chk, cur: cursorOn ? S.cursor : -1, hov: hover });
+  }
+  function render(animate) {
+    showBoard(shownPos().board, animate);
+    renderMarks(); renderBars(); renderMoves(); renderNav();
+  }
+
+  // ---------- floating labels and confetti over the board
+  function floatLabel(s, text, tone) {
+    if (calm()) return;
+    const [col, row] = colRow(s), f = el("div", "fl-label" + (tone ? " " + tone : ""), text);
+    f.style.left = (col + 0.5) * 12.5 + "%"; f.style.top = (row + 0.15) * 12.5 + "%";
+    labelsEl.append(f);
+    setTimeout(() => f.remove(), 1150);
+  }
+  const fx = $("fxCanvas"), fxc = fx.getContext("2d");
+  let confetti = [], confettiOn = false;
+  function burst() {
+    if (calm()) return;
+    const w = board.clientWidth, h = board.clientHeight, dpr = window.devicePixelRatio || 1;
+    fx.width = w * dpr; fx.height = h * dpr; fxc.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const colours = ["#FFC400", "#36B37E", "#2684FF", "#904EE2", "#FF8B00", "#E5493A"];
+    for (let i = 0; i < 140; i++) confetti.push({ x: w / 2, y: h * 0.45, vx: (Math.random() - 0.5) * 9, vy: -Math.random() * 9 - 3, r: Math.random() * Math.PI, vr: (Math.random() - 0.5) * 0.3, c: colours[i % colours.length], life: 1 });
+    if (!confettiOn) { confettiOn = true; requestAnimationFrame(stepConfetti); }
+  }
+  function stepConfetti() {
+    const w = board.clientWidth, h = board.clientHeight;
+    fxc.clearRect(0, 0, w, h);
+    for (const p of confetti) {
+      p.vy += 0.22; p.x += p.vx; p.y += p.vy; p.r += p.vr; p.life -= 0.008;
+      fxc.save(); fxc.translate(p.x, p.y); fxc.rotate(p.r); fxc.globalAlpha = Math.max(0, p.life); fxc.fillStyle = p.c; fxc.fillRect(-4, -2.5, 8, 5); fxc.restore();
+    }
+    confetti = confetti.filter(p => p.life > 0 && p.y < h + 20);
+    if (confetti.length) requestAnimationFrame(stepConfetti);
+    else { confettiOn = false; fxc.clearRect(0, 0, w, h); }
+  }
+
+  // ---------- the players' bars
+  const bars = { top: $("barTop"), bot: $("barBot") };
+  for (const b of Object.values(bars)) { b._av = b.querySelector(".av"); b._nm = b.querySelector(".nm"); b._sub = b.querySelector(".sub"); b._caps = b.querySelector(".caps"); b._clock = b.querySelector(".clock"); b._capsKey = null; }
+  const BOT_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="#0A0A0A" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01"/></svg>`;
+  function avatar(e, p) {
+    const key = p ? (p.kind === "bot" ? "bot" : p.id || p.name) : "";
+    if (e._key === key) return;
+    e._key = key;
+    if (!p) { e.textContent = ""; e.style.background = ""; e.style.color = ""; return; }
+    if (p.kind === "bot") { e.innerHTML = BOT_ICON; e.style.background = "#FFB938"; return; }
+    if (p.kind === "side") { e.textContent = p.name[0]; e.style.background = p.name === "White" ? "#F3F3F3" : "#4A4A4A"; e.style.color = p.name === "White" ? "#0A0A0A" : "#F3F3F3"; return; }
+    e.textContent = L.initials(p.name);
+    e.style.color = "";
+    e.style.background = AVATARS[hash(p.id || p.name) % AVATARS.length];
+  }
+  function renderBars() {
+    const pos = shownPos(), cap = C.captured(pos);
+    for (const [where, c] of [["top", C.other(S.orient)], ["bot", S.orient]]) {
+      const b = bars[where], p = S.players[c];
+      avatar(b._av, p);
+      setText(b._nm, p ? p.name : c === "w" ? "White" : "Black");
+      const thinking = S.thinking && S.bot && S.bot.color === c;
+      setText(b._sub, thinking ? "Thinking…" : p ? p.sub || "" : "");
+      b._sub.classList.toggle("think", thinking);
+      // what this side has taken: the other side's pieces that are gone, and the material lead
+      const took = c === "w" ? cap.b : cap.w, lead = c === "w" ? cap.lead : -cap.lead;
+      const key = prefs.theme + took.join("") + lead;
+      if (b._capsKey !== key) {
+        b._capsKey = key;
+        const them = C.other(c);
+        b._caps.innerHTML = took.map(t => `<svg viewBox="0 0 100 100" aria-hidden="true"><use href="${href(C.piece(them, t))}"/></svg>`).join("") + (lead > 0 ? `<span class="lead">+${lead}</span>` : "");
+      }
+      b.classList.toggle("turn", live() && S.view == null && S.game.pos.turn === c);
+    }
+    renderClocks();
+  }
+
+  // ---------- clocks
+  const remaining = c => !S.clock ? 0 : S.clock.side === c ? Math.max(0, S.clock[c] - (performance.now() - S.clock.since)) : S.clock[c];
+  function fmt(ms) {
+    if (ms < 20000) { const t = Math.floor(ms / 100); return `${Math.floor(t / 10)}.${t % 10}`; }
+    const s = Math.ceil(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+    return h ? `${h}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}` : `${m}:${String(r).padStart(2, "0")}`;
+  }
+  function renderClocks() {
+    for (const [where, c] of [["top", C.other(S.orient)], ["bot", S.orient]]) {
+      const k = bars[where]._clock;
+      k.hidden = !S.clock;
+      if (!S.clock) continue;
+      const ms = remaining(c);
+      setText(k, fmt(ms));
+      k.classList.toggle("low", ms < 20000);
+    }
+  }
+  /** A move was made by `mover`: their clock gets the increment (or the time they report), the other side's runs. */
+  function clockAfterMove(mover, reported) {
+    if (!S.clock) return;
+    const now = performance.now();
+    if (reported != null) S.clock[mover] = reported;
+    else if (S.clock.side === mover) S.clock[mover] = Math.max(0, S.clock[mover] - (now - S.clock.since)) + S.clock.inc;
+    // the clocks start after white's first move: white gets time to settle in
+    S.clock.side = S.game.history.length >= 1 ? C.other(mover) : null;
+    if (S.game.history.length === 1) S.clock.side = "b";
+    S.clock.since = now;
+  }
+  const stopClock = () => { if (S.clock && S.clock.side) { S.clock[S.clock.side] = remaining(S.clock.side); S.clock.side = null; } };
+
+  // ---------- the move list (rows added and removed in place)
+  const movesEl = $("moves"), moveRows = [];
+  function renderMoves() {
+    const h = S.game.history, first = C.fromFen(S.game.start);
+    const blackFirst = first.turn === "b";
+    const rowsNeeded = Math.ceil((h.length + (blackFirst ? 1 : 0)) / 2);
+    while (moveRows.length > rowsNeeded) { const r = moveRows.pop(); r.li.remove(); }
+    while (moveRows.length < rowsNeeded) {
+      const n = moveRows.length, li = el("li"), no = el("span", "no", `${first.full + n}.`);
+      const w = btn("", ""), b = btn("", "");
+      li.append(no, w, b);
+      movesEl.append(li);
+      moveRows.push({ li, w, b });
+    }
+    for (let r = 0; r < moveRows.length; r++) {
+      for (const [k, side] of [["w", 0], ["b", 1]]) {
+        const ply = r * 2 + side - (blackFirst ? 1 : 0), e = moveRows[r][k], m = h[ply];
+        setText(e, m ? m.san : "");
+        e.hidden = !m;
+        e.onclick = m ? () => review(ply + 1) : null;
+        e.classList.toggle("on", !!m && shownIndex() === ply + 1 && S.view != null);
+        if (m) e.setAttribute("aria-label", `${Math.floor(ply / 2) + first.full}${side ? "... " : ". "}${m.san}`);
+      }
+    }
+    $("movesEmpty").hidden = h.length > 0;
+    const lastRow = moveRows[moveRows.length - 1];
+    if (S.view == null && lastRow && movesEl.scrollHeight > movesEl.clientHeight) movesEl.scrollTop = movesEl.scrollHeight;
+  }
+  function renderNav() {
+    const i = shownIndex(), n = S.game.positions.length - 1;
+    $("navFirst").disabled = $("navPrev").disabled = i <= 0;
+    $("navNext").disabled = $("navLast").disabled = i >= n;
+  }
+  /** Looks at the position after `i` half-moves; the latest one goes back to the game. */
+  function review(i) {
+    const n = S.game.positions.length - 1;
+    i = Math.max(0, Math.min(n, i));
+    const before = shownIndex();
+    S.view = i >= n ? null : i;
+    deselect(false);
+    if (before === shownIndex()) { renderMoves(); return; }
+    render(true);
+    if (Math.abs(before - shownIndex()) === 1) sound(S.game.history[Math.max(before, shownIndex()) - 1]?.captured ? "capture" : "move");
+    renderGame();
+  }
+  $("navFirst").onclick = () => review(0);
+  $("navPrev").onclick = () => review(shownIndex() - 1);
+  $("navNext").onclick = () => review(shownIndex() + 1);
+  $("navLast").onclick = () => review(1e9);
+
+  // ---------- who may move now
+  function mover() {
+    if (!live() || S.view != null || S.thinking || S.promo) return null;
+    const turn = S.game.pos.turn;
+    if (S.seat === "both") return turn;
+    return S.seat === turn ? turn : null;
+  }
+  function select(s) {
+    S.selected = s;
+    S.legal = C.moves(S.game.pos);
+    const x = pieceAt(s);
+    for (const y of pieces.values()) y.el.classList.toggle("lift", y === x);
+    renderMarks();
+  }
+  function deselect(draw = true) {
+    S.selected = -1;
+    for (const y of pieces.values()) y.el.classList.remove("lift");
+    if (draw) renderMarks();
+  }
+
+  /** Tries the move from → to for the side this page plays: asks for the promotion piece when needed. */
+  function tryMove(from, to, dragged) {
+    const side = mover();
+    if (!side) return false;
+    const legal = C.moves(S.game.pos).filter(m => m.from === from && m.to === to);
+    if (!legal.length) return false;
+    if (legal[0].promo) { showPromo(from, to, dragged); return true; }
+    playMine({ from, to }, dragged);
+    return true;
+  }
+
+  function showPromo(from, to, dragged) {
+    S.promo = { from, to, dragged };
+    deselect(); // no move dots behind the picker
+    const box = $("promo"), side = S.game.pos.turn, [col, row] = colRow(to);
+    box.replaceChildren();
+    const order = ["Q", "N", "R", "B"];
+    for (const t of row === 0 ? order : order.slice().reverse()) {
+      const b = btn("", null, () => { hidePromo(); playMine({ from, to, promo: t.toLowerCase() }, dragged); });
+      b.setAttribute("aria-label", A.label(prefs.theme, t));
+      b.innerHTML = `<svg viewBox="0 0 100 100" aria-hidden="true"><use href="${href(C.piece(side, t))}"/></svg>`;
+      box.append(b);
+    }
+    box.style.left = col * 12.5 + "%";
+    box.style.top = row === 0 ? "0" : "auto";
+    box.style.bottom = row === 0 ? "auto" : "0";
+    box.hidden = false;
+    box.querySelector("button").focus();
+    // the pawn waits on the last rank, looking moved
+    const x = pieceAt(from);
+    if (x) { x.s = to; placeEl(x, !dragged); }
+  }
+  function hidePromo(cancel) {
+    if (!S.promo) return;
+    S.promo = null;
+    $("promo").hidden = true;
+    if (cancel) { render(true); board.focus(); }
+  }
+
+  // ---------- making moves
+  /** This page's own move: played, shown, sent to the room or answered by the bot. */
+  function playMine(want, dragged) {
+    const before = S.game.history.length, side = S.game.pos.turn;
+    const rec = C.play(S.game, want);
+    if (!rec) { render(true); return; }
+    deselect(false);
+    clockAfterMove(side, null);
+    afterMove(rec, !dragged);
+    if (S.mode === "online" && net) net.broadcast({ t: "move", gid: S.gid, n: before, uci: rec.uci, left: S.clock ? Math.round(S.clock[side]) : null });
+    if (S.drawOffer === "got") { S.drawOffer = null; renderGame(); }
+    saveLocal();
+    botTurn();
+  }
+
+  /** After any move: the board, sounds, labels, and whether the game is over. */
+  function afterMove(rec, animate) {
+    S.view = null;
+    render(animate);
+    if (rec.mate) sound("check");
+    else if (rec.check) sound("check");
+    else if (rec.captured) sound("capture");
+    else if (rec.flag === "k" || rec.flag === "q") sound("castle");
+    else sound("move");
+    if (prefs.theme === "bugs") {
+      if (rec.captured) floatLabel(rec.to, typeOf(rec.captured) === "P" ? "Fixed" : "Resolved", "green");
+      if (rec.promo) setTimeout(() => floatLabel(rec.to, "Promoted to " + A.label("bugs", rec.promo)), 150);
+      if (rec.check && !rec.mate) setTimeout(() => floatLabel(S.game.pos.board.indexOf(C.piece(S.game.pos.turn, "K")), "Blocker!", "red"), 120);
+    } else if (rec.check && !rec.mate) setTimeout(() => floatLabel(S.game.pos.board.indexOf(C.piece(S.game.pos.turn, "K")), "Check", "red"), 120);
+    say(`${rec.san}`);
+    const st = C.status(S.game);
+    if (st.over) finish(st.result, st.reason);
+    else renderGame();
+  }
+  const typeOf = p => C.typeOf(p);
+
+  // ---------- the bot
+  let worker, botAsk = 0;
+  function botWorker() {
+    if (worker !== undefined) return worker;
+    try { worker = new Worker("bot.js"); worker.onerror = () => { worker = null; }; } catch { worker = null; }
+    return worker;
+  }
+  function botTurn() {
+    if (S.mode !== "bot" || !live() || S.game.pos.turn !== S.bot.color) return;
+    S.thinking = true; renderBars();
+    const id = ++botAsk, fen = C.toFen(S.game.pos), started = performance.now(), history = S.game.keys.slice(0, -1);
+    const done = uci => {
+      if (id !== botAsk || S.mode !== "bot" || !live()) return;
+      // never instant: a short pause reads as the bot looking at the board
+      const wait = Math.max(0, 450 - (performance.now() - started));
+      setTimeout(() => {
+        if (id !== botAsk || S.mode !== "bot" || !live()) return;
+        S.thinking = false;
+        const side = S.game.pos.turn, rec = uci && C.play(S.game, uci);
+        if (!rec) { renderBars(); return; }
+        clockAfterMove(side, null);
+        afterMove(rec, true);
+        saveLocal();
+      }, wait);
+    };
+    const w = botWorker();
+    if (w) {
+      const onMsg = e => { if (e.data && e.data.id === id) { w.removeEventListener("message", onMsg); done(e.data.move); } };
+      w.addEventListener("message", onMsg);
+      w.postMessage({ id, fen, level: S.bot.level, history });
+      // a worker that never answers (blocked by the page's rules): think here instead
+      setTimeout(() => { if (id === botAsk && S.thinking && performance.now() - started > 6000) { w.removeEventListener("message", onMsg); worker = null; done(BOT.best(fen, S.bot.level, { history })); } }, 6500);
+    } else setTimeout(() => done(BOT.best(fen, S.bot.level, { history })), 30);
+  }
+
+  // ---------- starting and ending games
+  const meName = () => (me && me.name) || "You";
+  function newGame(mode, o) {
+    hidePromo(); botAsk++;
+    Object.assign(S, { mode, game: C.game(), view: null, result: null, endHidden: false, thinking: false, drawOffer: null, posted: "idle", clock: null, bot: null, seat: null });
+    deselect(false);
+    if (mode === "bot") {
+      const mine = o.side === "random" ? (Math.random() < 0.5 ? "w" : "b") : o.side;
+      S.seat = mine; S.orient = mine;
+      S.bot = { level: o.level, color: C.other(mine) };
+      const botP = { kind: "bot", name: "Crew bot", sub: BOT.LEVELS[o.level].name };
+      S.players = { [mine]: { kind: "me", id: me && me.accountId, name: meName(), sub: mine === "w" ? "White" : "Black" }, [C.other(mine)]: botP };
+    } else if (mode === "local") {
+      S.seat = "both"; S.orient = "w";
+      S.players = { w: { kind: "side", name: "White", sub: "Pass and play" }, b: { kind: "side", name: "Black", sub: "Pass and play" } };
+    }
+    for (const u of (o && o.moves) || []) if (!C.play(S.game, u)) break;
+    $("endCard").hidden = true;
+    orientSquares();
+    render(true);
+    setScreen("game");
+    saveLocal();
+    const st = C.status(S.game);
+    if (st.over) finish(st.result, st.reason, true);
+    else botTurn();
+    board.focus({ preventScroll: true });
+  }
+
+  const REASON_TEXT = {
+    mate: "by checkmate", resign: "by resignation", time: "on time", abandon: "the other player left",
+    stalemate: "Stalemate", repetition: "Threefold repetition", fifty: "Fifty moves without a capture or pawn move",
+    material: "Not enough material to mate", agreed: "Agreed draw",
+  };
+  /** Ends the game: everyone shows the same result; quiet when restoring a finished game. */
+  function finish(result, reason, quiet) {
+    if (S.result) return;
+    S.result = { result, reason };
+    stopClock(); botAsk++; S.thinking = false; S.drawOffer = null;
+    hidePromo(); deselect(false);
+    if (S.mode === "bot" || S.mode === "local") store.set("saved", null).catch(() => { });
+    const winner = result === "1-0" ? "w" : result === "0-1" ? "b" : null;
+    const mine = S.seat === "w" || S.seat === "b" ? S.seat : null;
+    const bugs = prefs.theme === "bugs";
+    let title;
+    if (!winner) title = bugs ? "Sprint ends level" : "Draw";
+    else if (mine) title = winner === mine ? (bugs ? "Shipped!" : "You win") : (bugs ? "Blocked" : "You lose");
+    else {
+      const p = S.players[winner];
+      title = p && S.mode === "online" ? `${p.name.split(" ")[0]} wins` : winner === "w" ? "White wins" : "Black wins";
+    }
+    const loser = winner ? C.other(winner) : null;
+    let why = REASON_TEXT[reason] || "";
+    if (winner) {
+      const lp = S.players[loser], ln = lp ? (lp.kind === "me" ? "You" : lp.name) : loser === "w" ? "White" : "Black";
+      if (reason === "mate") why = bugs ? `${ln === "You" ? "Your" : ln + "'s"} Epic is blocked: checkmate` : "Checkmate";
+      else if (reason === "resign") why = `${ln} resigned`;
+      else if (reason === "time") why = `${ln} ran out of time`;
+      else if (reason === "abandon") why = `${ln} left the game`;
+    }
+    why += ` · ${Math.ceil(S.game.history.length / 2)} moves`;
+    setText($("endTitle"), title); setText($("endWhy"), why);
+    renderEndActs();
+    $("endCard").hidden = false;
+    renderBars(); renderMarks(); renderGame();
+    say(`${title}. ${why}`);
+    if (quiet) return;
+    if (!winner) sound("draw");
+    else if (!mine || winner === mine) { sound("win"); if (mine || S.mode === "local") burst(); }
+    else sound("lose");
+  }
+  $("endX").onclick = () => { $("endCard").hidden = true; S.endHidden = true; board.focus(); };
+
+  function renderEndActs() {
+    const box = $("endActs");
+    box.replaceChildren();
+    if (S.mode === "bot") box.append(btn("btn primary", "Play again", () => newGame("bot", { level: S.bot.level, side: prefs.botSide })), btn("btn", "Home", goHome));
+    else if (S.mode === "local") box.append(btn("btn primary", "Play again", () => newGame("local")), btn("btn", "Home", goHome));
+    else if (S.mode === "online") {
+      if (net && net.role === "host") box.append(btn("btn primary", "Rematch", () => rematch()));
+      if (isSeat()) box.append(postButton());
+      box.append(btn("btn", net && net.role === "host" ? "Room" : "Leave", () => net && net.role === "host" ? toLobby(true) : leaveRoom()));
+    }
+  }
+
+  function goHome() {
+    botAsk++;
+    hidePromo();
+    Object.assign(S, { mode: "idle", seat: null, result: null, bot: null, thinking: false, clock: null, view: null, drawOffer: null });
+    store.set("saved", null).catch(() => { });
+    S.game = C.game(); S.orient = "w";
+    S.players = { w: null, b: null };
+    $("endCard").hidden = true;
+    confetti = [];
+    orientSquares(); deselect(false); render(true);
+    setScreen("home");
+    loadBoard();
+  }
+
+  /** Bot and pass-and-play games survive closing the tab. */
+  function saveLocal() {
+    if ((S.mode !== "bot" && S.mode !== "local") || S.result) return;
+    store.set("saved", { mode: S.mode, moves: S.game.history.map(m => m.uci), level: S.bot ? S.bot.level : 0, seat: S.seat }).catch(() => { });
+  }
+
+  function undoMove() {
+    if (S.mode !== "bot" && S.mode !== "local") return;
+    if (S.result) { S.result = null; $("endCard").hidden = true; }
+    botAsk++; S.thinking = false;
+    // against the bot, take back your move and its answer
+    C.undo(S.game);
+    if (S.mode === "bot" && S.game.pos.turn !== S.seat) C.undo(S.game);
+    S.view = null; deselect(false); render(true); renderGame(); saveLocal();
+    botTurn();
+  }
+
+  // ---------- the screens in the panel
+  let screen = "home";
+  function setScreen(name) {
+    screen = name;
+    $("pHome").hidden = name !== "home";
+    $("pLobby").hidden = name !== "lobby";
+    $("pGame").hidden = name !== "game";
+    if (name === "game") renderGame();
+    if (name === "lobby") renderLobby();
+    renderInvite();
+  }
+
+  function renderGame() {
+    if (screen !== "game") return;
+    const lvl = S.bot ? BOT.LEVELS[S.bot.level].name : "";
+    const title = S.mode === "bot" ? `Crew bot · ${lvl}` : S.mode === "local" ? "Pass and play"
+      : S.mode === "online" ? (isSeat() ? `Team game${S.clockName && S.clockName !== "none" ? " · " + S.clockName : ""}` : "Watching") : "Chess";
+    setText($("gName"), title);
+    const chip = $("gChip");
+    const watching = S.mode === "online" && net ? net.players().filter(p => p.state === "open" && p.id !== S.ids.w && p.id !== S.ids.b).length : 0;
+    chip.hidden = !(S.view != null || watching);
+    setText(chip, S.view != null ? `Move ${Math.ceil(S.view / 2)} of ${Math.ceil((S.game.positions.length - 1) / 2)}` : `${watching} watching`);
+    // draw offers
+    const offer = $("offer");
+    offer.hidden = !(S.drawOffer === "got" && live());
+    if (!offer.hidden) {
+      offer.replaceChildren(el("span", null, `${opponentName()} offers a draw`));
+      const row = el("div", "acts-row");
+      row.append(btn("btn primary", "Accept", () => answerDraw(true)), btn("btn", "Decline", () => answerDraw(false)));
+      offer.append(row);
+    }
+    $("reacts").hidden = !(S.mode === "online");
+    const acts = $("gActs");
+    acts.replaceChildren();
+    if (S.mode === "bot" || S.mode === "local") {
+      const u = btn("btn", "Undo", undoMove); u.disabled = !S.game.history.length || (S.mode === "bot" && S.thinking);
+      if (live()) acts.append(u, btn("btn", S.mode === "bot" ? "Resign" : "End", () => S.mode === "bot" ? resign() : goHome()));
+      else acts.append(u, btn("btn primary", "New game", () => S.mode === "bot" ? newGame("bot", { level: S.bot.level, side: prefs.botSide }) : newGame("local")), btn("btn", "Home", goHome));
+    } else if (S.mode === "online") {
+      if (live() && isSeat()) {
+        const d = btn("btn", S.drawOffer === "sent" ? "Offered" : "Draw", offerDraw); d.disabled = S.drawOffer === "sent" || S.game.history.length < 2;
+        acts.append(d, btn("btn", "Resign", resign));
+      } else if (!live()) {
+        if (net && net.role === "host") acts.append(btn("btn primary", "Rematch", () => rematch()));
+        if (isSeat()) acts.append(postButton());
+      }
+      acts.append(btn("btn", net && net.role === "host" ? "Close room" : "Leave", leaveRoom));
+    }
+  }
+
+  function resign() {
+    if (!live()) return;
+    if (S.mode === "bot") return finish(S.seat === "w" ? "0-1" : "1-0", "resign");
+    if (S.mode === "online" && isSeat()) {
+      net.broadcast({ t: "resign", gid: S.gid });
+      finish(S.seat === "w" ? "0-1" : "1-0", "resign");
+    }
+  }
+
+  // ---------- input on the board: drag, click, keys
+  let drag = null; // {from, x, y, id, active, wasSelected}
+  function squareAt(x, y) {
+    const r = board.getBoundingClientRect();
+    const col = Math.floor(((x - r.left) / r.width) * 8), row = Math.floor(((y - r.top) / r.height) * 8);
+    if (col < 0 || col > 7 || row < 0 || row > 7) return -1;
+    return fromColRow(col, row);
+  }
+  board.addEventListener("pointerdown", e => {
+    if (e.button !== 0 || S.promo) return;
+    if (!$("endCard").hidden && e.target.closest("#endCard")) return;
+    const s = squareAt(e.clientX, e.clientY);
+    if (s < 0) return;
+    cursorOn = false;
+    if (S.view != null) { review(1e9); return; }
+    const side = mover();
+    if (!side) { deselect(); return; }
+    const p = S.game.pos.board[s];
+    if (S.selected >= 0 && S.selected !== s && S.legal.some(m => m.from === S.selected && m.to === s)) { tryMove(S.selected, s, false); return; }
+    if (p && C.colorOf(p) === side) {
+      const wasSelected = S.selected === s;
+      select(s);
+      drag = { from: s, x: e.clientX, y: e.clientY, id: e.pointerId, active: false, wasSelected };
+      board.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    } else deselect();
+  });
+  board.addEventListener("pointermove", e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    if (!drag.active && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4) return;
+    const x = pieceAt(drag.from);
+    if (!x) return;
+    drag.active = true;
+    x.el.classList.add("drag");
+    const r = board.getBoundingClientRect(), cell = r.width / 8;
+    x.el.style.transform = `translate(${e.clientX - r.left - cell / 2}px, ${e.clientY - r.top - cell / 2}px)`;
+    const s = squareAt(e.clientX, e.clientY);
+    if (s !== hover) { hover = s; renderMarks(); }
+  });
+  function endDrag(e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    const d = drag;
+    drag = null;
+    try { board.releasePointerCapture(e.pointerId); } catch { }
+    hover = -1;
+    const x = pieceAt(d.from);
+    if (x) x.el.classList.remove("drag");
+    if (!d.active) { if (d.wasSelected) deselect(); return; }
+    const s = squareAt(e.clientX, e.clientY);
+    if (x) { // land where it was dropped: no slide back to the start first
+      const r = board.getBoundingClientRect(), cell = r.width / 8;
+      x.col = (e.clientX - r.left) / cell - 0.5; x.row = (e.clientY - r.top) / cell - 0.5;
+    }
+    if (s >= 0 && s !== d.from && tryMove(d.from, s, true)) return;
+    if (x) placeEl(x, true);
+    renderMarks();
+  }
+  board.addEventListener("pointerup", endDrag);
+  board.addEventListener("pointercancel", endDrag);
+
+  board.addEventListener("keydown", e => {
+    if (S.promo) { if (e.key === "Escape") { e.preventDefault(); hidePromo(true); } return; }
+    const k = e.key;
+    const dirs = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+    if (dirs[k]) {
+      e.preventDefault();
+      if (!cursorOn) { cursorOn = true; if (S.selected >= 0) S.cursor = S.selected; renderMarks(); return; }
+      const [col, row] = colRow(S.cursor), [dc, dr] = dirs[k];
+      S.cursor = fromColRow(Math.max(0, Math.min(7, col + dc)), Math.max(0, Math.min(7, row + dr)));
+      renderMarks();
+      return;
+    }
+    if (k === "Enter" || k === " ") {
+      e.preventDefault();
+      if (!cursorOn) { cursorOn = true; renderMarks(); return; }
+      const side = mover(), s = S.cursor, p = S.game.pos.board[s];
+      if (!side) return;
+      if (S.selected >= 0 && S.legal.some(m => m.from === S.selected && m.to === s)) { tryMove(S.selected, s, false); return; }
+      if (p && C.colorOf(p) === side) select(s === S.selected ? -1 : s);
+      else deselect();
+      if (S.selected >= 0) say(`${A.label(prefs.theme, p)} on ${C.name(s)} picked up`);
+      return;
+    }
+    if (k === "Escape") { deselect(); return; }
+  });
+  board.addEventListener("blur", () => { if (cursorOn) { cursorOn = false; renderMarks(); } });
+  addEventListener("keydown", e => {
+    if (e.target instanceof HTMLInputElement || e.target === board) return;
+    if (screen !== "game") return;
+    if (e.key === "ArrowLeft") { e.preventDefault(); review(shownIndex() - 1); }
+    else if (e.key === "ArrowRight") { e.preventDefault(); review(shownIndex() + 1); }
+  });
+
+  // ---------- the panel's header: look, sound, flip
+  function renderHead() {
+    const seg = $("themeSeg");
+    if (!seg.children.length) for (const t of A.THEMES) seg.append(btn("", t.id === "classic" ? "Classic" : "Bugs", () => { prefs.theme = t.id; savePrefs(); renderHead(); retheme(); }));
+    [...seg.children].forEach((b, i) => { const on = A.THEMES[i].id === prefs.theme; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+    const sb = $("soundBtn");
+    sb.setAttribute("aria-pressed", prefs.sound);
+    sb.innerHTML = prefs.sound
+      ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5zM15.5 8.5a5 5 0 010 7M19 5a10 10 0 010 14"/></svg>`
+      : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5zM22 9l-6 6M16 9l6 6"/></svg>`;
+  }
+  $("soundBtn").onclick = () => { prefs.sound = !prefs.sound; savePrefs(); renderHead(); if (prefs.sound) sound("move"); };
+  $("flipBtn").onclick = () => { S.orient = C.other(S.orient); orientSquares(); for (const x of pieces.values()) placeEl(x, true); renderBars(); renderMarks(); if (S.promo) hidePromo(true); };
+
+  function segment(box, items, value, onPick) {
+    if (!box.children.length) for (const [v, label] of items) box.append(btn("", label, () => onPick(v)));
+    [...box.children].forEach((b, i) => { const on = items[i][0] === value; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+  }
+  function renderHome() {
+    segment($("levelSeg"), BOT.LEVELS.map((l, i) => [i, l.name]), prefs.level, v => { prefs.level = v; savePrefs(); renderHome(); });
+    segment($("botSideSeg"), [["w", "White"], ["random", "Random"], ["b", "Black"]], prefs.botSide, v => { prefs.botSide = v; savePrefs(); renderHome(); });
+  }
+  $("botBtn").onclick = () => newGame("bot", { level: prefs.level, side: prefs.botSide });
+  $("localBtn").onclick = () => newGame("local");
+
+  function renderLegend() {
+    const box = $("legend");
+    box.hidden = prefs.theme !== "bugs";
+    if (box.hidden || box.children.length) return;
+    for (const t of A.TYPES) {
+      const d = el("div");
+      d.innerHTML = `<svg viewBox="0 0 100 100" aria-hidden="true"><use href="#bugs-w${t}"/></svg>`;
+      d.append(el("b", null, A.label("bugs", t)), el("span", null, A.label("classic", t)));
+      box.append(d);
+    }
+  }
+
+  // ---------- the team's task: ratings from posted games
+  let me = null, team = [];
+  const lb = { key: null, entries: null, loading: false, error: "", loadedAt: 0, setup: false, checking: false, setupError: "", pending: "" };
+  async function loadBoard(force) {
+    if (!crew || !lb.key) return renderRatings();
+    if (!force && lb.loadedAt && Date.now() - lb.loadedAt < 60000) return;
+    if (lb.loading) return;
+    lb.loading = true;
+    renderRatings();
+    const key = lb.key;
+    try {
+      const all = [];
+      let at = 0;
+      for (let page = 0; page < 30; page++) {
+        const r = await crew.jira("GET", `/rest/api/3/issue/${enc(key)}/comment?startAt=${at}&maxResults=100&orderBy=created`);
+        if (r.status === 404) throw new Error(`${key} isn't there, or you can't see it.`);
+        if (r.status !== 200) throw new Error(jiraError(r));
+        const list = (r.body && r.body.comments) || [];
+        all.push(...list);
+        at += list.length;
+        if (!list.length || at >= ((r.body && r.body.total) || 0)) break;
+      }
+      if (key !== lb.key) return;
+      lb.entries = L.entries(all); lb.error = ""; lb.loadedAt = Date.now();
+    } catch (e) {
+      if (key === lb.key) lb.error = msg(e);
+    } finally {
+      lb.loading = false;
+      renderRatings();
+    }
+  }
+  async function useTask(text) {
+    const key = L.issueKey(text);
+    if (!key) { lb.setupError = "That isn't a task key or link."; renderRatings(); return; }
+    lb.checking = true; lb.setupError = ""; renderRatings();
+    try {
+      const r = await crew.jira("GET", `/rest/api/3/mypermissions?issueKey=${enc(key)}&permissions=BROWSE_PROJECTS,ADD_COMMENTS,EDIT_ISSUES`);
+      const can = n => !(r.body && r.body.permissions && r.body.permissions[n]) || r.body.permissions[n].havePermission;
+      if (r.status === 404 || (r.status === 200 && !can("BROWSE_PROJECTS"))) throw new Error(`${key} isn't there, or you can't see it.`);
+      if (r.status !== 200) throw new Error(jiraError(r));
+      if (!can("ADD_COMMENTS") || !can("EDIT_ISSUES")) throw new Error(`You can't edit ${key}. Pick a task you can comment on and edit.`);
+      await store.set("task", key);
+      Object.assign(lb, { key, entries: null, setup: false, error: "", loadedAt: 0, pending: "" });
+      loadBoard(true);
+    } catch (e) { lb.setupError = msg(e); }
+    finally { lb.checking = false; renderRatings(); }
+  }
+  function renderRatings() {
+    const box = $("board2");
+    const focused = box.contains(document.activeElement) && document.activeElement.tagName === "INPUT";
+    box.replaceChildren();
+    if (!crew) { box.append(el("div", "msg", "Open Chess in Crew to play your team and see its ratings.")); return; }
+    if (!lb.key || lb.setup) {
+      box.append(el("div", "msg", "Team games are kept on one task the whole team shares, e.g. a task called \"Team games\". Never a work ticket."));
+      const form = el("form", "form"), input = el("input"), use = btn("btn primary", lb.checking ? "Checking…" : "Use");
+      Object.assign(input, { placeholder: "Task key or link", spellcheck: false, value: lb.pending || "" });
+      input.setAttribute("aria-label", "The team's game task");
+      input.oninput = () => { lb.pending = input.value; };
+      use.type = "submit"; use.disabled = lb.checking;
+      form.onsubmit = e => { e.preventDefault(); useTask(input.value); };
+      form.append(input, use);
+      box.append(form);
+      if (lb.setupError) box.append(el("div", "msg bad", lb.setupError));
+      if (lb.key) { const f = el("div", "foot"); f.append(btn("link", "Cancel", () => { lb.setup = false; renderRatings(); })); box.append(f); }
+      if (focused) box.querySelector("input")?.focus();
+      return;
+    }
+    const ol = el("ol", "list");
+    if (lb.entries) {
+      const list = L.ratings(lb.entries);
+      for (const r of L.view(list, me && me.accountId, 6)) {
+        if (r.gap) { ol.append(el("li", "gap", "…")); continue; }
+        const li = el("li", r.me ? "me" : ""), av = el("span", "av", L.initials(r.name));
+        av.style.background = AVATARS[hash(r.id) % AVATARS.length];
+        li.append(el("span", "rk", String(r.rank)), av, el("span", "nm2", r.me ? `${r.name} (you)` : r.name), el("span", "wdl", `${r.won}-${r.drawn}-${r.lost}`), el("span", "sc", String(r.rating)));
+        ol.append(li);
+      }
+      if (!list.length) box.append(el("div", "msg", "No team games posted yet. Play a teammate and post the game to start the ratings."));
+    } else if (!lb.error) {
+      for (let i = 0; i < 4; i++) {
+        const li = el("li"), a = el("span", "bone"), b = el("span", "bone"), c = el("span", "bone");
+        a.style.width = "16px"; b.style.flex = "1"; c.style.width = "40px";
+        li.append(a, b, c); ol.append(li);
+      }
+    }
+    if (ol.children.length) box.append(ol);
+    if (lb.error) box.append(el("div", "msg bad", lb.error));
+    const foot = el("div", "foot");
+    foot.append(el("span", null, "On"), btn("link", lb.key, () => crew.openIssue(lb.key)), el("span", null, "·"));
+    if (lb.error) foot.append(btn("link", "Try again", () => loadBoard(true)), el("span", null, "·"));
+    foot.append(btn("link", "Change", () => { lb.setup = true; lb.pending = lb.key; renderRatings(); box.querySelector("input")?.focus(); }));
+    box.append(foot);
+    if (lb.entries && lb.entries.length) box.append(el("div", "msg", "Elo ratings from every posted game · W-D-L"));
+  }
+
+  // ---------- posting a team game
+  function postButton() {
+    const b = btn("btn" + (S.posted === "posted" ? " done" : ""), S.posted === "posted" ? "Posted" : S.posted === "posting" ? "Posting…" : "Post to Jira", postGame);
+    b.disabled = S.posted !== "idle";
+    return b;
+  }
+  async function postGame() {
+    if (!crew || !S.result || S.mode !== "online" || S.posted !== "idle" || !lb.key) return;
+    S.posted = "posting"; renderEndActs(); renderGame();
+    const g = {
+      gid: S.gid, result: S.result.result, reason: S.result.reason, plies: S.game.history.length, clock: S.clockName || "none",
+      white: { id: S.ids.w, name: S.players.w.name }, black: { id: S.ids.b, name: S.players.b.name },
+    };
+    try {
+      const r = await crew.jira("POST", `/rest/api/3/issue/${enc(lb.key)}/comment`, L.comment(g, C.movetext(S.game, S.result.result)));
+      if (r.status !== 201 && r.status !== 200) throw new Error(jiraError(r));
+      S.posted = "posted";
+      if (net) net.broadcast({ t: "posted", gid: S.gid });
+      lb.loadedAt = 0;
+      toast(`Posted to ${lb.key}`);
+    } catch (e) {
+      S.posted = "idle";
+      toast(`Couldn't post to Jira: ${msg(e)}`, true);
+    }
+    renderEndActs(); renderGame();
+  }
+
+  // ---------- team games (room.js has what is stored and sent; crew-party.js the connections)
+  let net = null, lobbyError = "", invites = [], seenOpen = new Set(), gameNo = 0;
+  const dismissed = new Set();
+  const room = { clock: "10+0", side: "random", opponent: null, setup: null }; // the host's choices, or the host's as a guest sees them
+  S.ids = { w: null, b: null };
+  const isSeat = () => S.mode === "online" && (S.seat === "w" || S.seat === "b");
+  const opponentName = () => { const p = S.players[C.other(S.seat === "b" ? "b" : "w")]; return p ? p.name : "Your opponent"; };
+
+  function newParty() {
+    return CrewParty.create({
+      crew, issue: lb.key, room: R, relay: ["move", "resign", "draw", "need", "posted", "react"],
+      me: { id: me.accountId, name: me.name || "Someone" },
+      on: (e, d) => {
+        if (e === "change") onRoomChange();
+        else if (e === "message") onRoom(d);
+        else if (e === "error") { lobbyError = d; if (screen === "lobby") renderLobby(); else toast(d, true); }
+        else if (e === "closed") roomClosed(d);
+      },
+    });
+  }
+  async function loadTeam() {
+    try { team = ((await crew.context()).team || []).filter(m => m.accountId && m.accountId !== me.accountId); } catch { team = []; }
+  }
+  async function openRoom() {
+    if (!crew || !me || !lb.key || net) return;
+    stopLooking();
+    loadTeam().then(() => { if (screen === "lobby") renderLobby(); });
+    lobbyError = ""; gameNo = 0; seenOpen = new Set(); room.opponent = null; room.clock = prefs.clock; room.side = prefs.side;
+    net = newParty();
+    const mine = net;
+    setScreen("lobby");
+    try { await mine.host(); }
+    catch (e) { if (net === mine) { net = null; mine.leave(); setScreen("home"); } toast(msg(e), true); }
+    if (screen === "lobby") renderLobby();
+  }
+  async function joinRoom(r) {
+    if (!crew || !me || net) return;
+    dismissed.add(r.id); invites = invites.filter(x => x.id !== r.id);
+    stopLooking();
+    lobbyError = ""; room.setup = null;
+    net = newParty();
+    const mine = net;
+    setScreen("lobby");
+    try { await mine.join(r); }
+    catch (e) { if (net === mine) { net = null; mine.leave(); setScreen("home"); } toast(msg(e), true); }
+    if (screen === "lobby") renderLobby();
+  }
+  async function leaveRoom() {
+    const p = net;
+    net = null;
+    if (p) await p.leave();
+    leftRoom();
+  }
+  function leftRoom() {
+    if (S.mode === "online") { stopClock(); Object.assign(S, { mode: "idle" }); }
+    goHome();
+  }
+  /** The room is gone (closed, or the connection dropped). A player mid-game wins when the other side left. */
+  function roomClosed(why) {
+    const wasLive = S.mode === "online" && live() && isSeat();
+    net = null;
+    if (why) toast(why);
+    if (wasLive) { finish(S.seat === "w" ? "1-0" : "0-1", "abandon"); renderGame(); return; }
+    if (S.mode === "online" && S.result) { renderGame(); renderEndActs(); return; }
+    leftRoom();
+  }
+
+  /** Host: the open players now; a newcomer during a game gets the whole game. */
+  function onRoomChange() {
+    if (!net) return;
+    const open = net.players().filter(p => p.state === "open");
+    if (net.role === "host") {
+      const ids = new Set(open.map(p => p.id));
+      const fresh = open.some(p => !seenOpen.has(p.id) && p.id !== me.accountId);
+      seenOpen = ids;
+      if (!room.opponent || !ids.has(room.opponent)) room.opponent = (open.find(p => p.id !== me.accountId) || {}).id || null;
+      sendSetup();
+      if (fresh && S.mode === "online" && S.gid) sendSync();
+    }
+    if (screen === "lobby") renderLobby();
+    if (screen === "game") renderGame();
+  }
+  const sendSetup = () => { if (net && net.role === "host") net.broadcast({ t: "setup", clock: room.clock, side: room.side, opponent: room.opponent }); };
+
+  function sendSync() {
+    if (!net || net.role !== "host" || !S.gid) return;
+    net.broadcast({
+      t: "sync", gid: S.gid, white: S.ids.w, black: S.ids.b, clock: S.clockName || "none", moves: S.game.history.map(m => m.uci),
+      clocks: S.clock ? [Math.round(remaining("w")), Math.round(remaining("b"))] : null, end: S.result,
+    });
+  }
+
+  const nameOf = id => {
+    if (me && id === me.accountId) return meName();
+    const p = net && net.players().find(x => x.id === id);
+    return p ? p.name : (team.find(m => m.accountId === id) || {}).name || "Teammate";
+  };
+
+  /** A team game begins (or is joined, from a sync): seats, clock, the moves so far. */
+  function beginOnline(o) {
+    hidePromo(); botAsk++;
+    const mine = me && o.white === me.accountId ? "w" : me && o.black === me.accountId ? "b" : null;
+    Object.assign(S, { mode: "online", game: C.game(), view: null, result: null, endHidden: false, thinking: false, drawOffer: null, posted: "idle", bot: null, seat: mine, gid: o.gid, clockName: o.clock });
+    S.ids = { w: o.white, b: o.black };
+    const t = R.ms(o.clock);
+    S.clock = t ? { base: t.base, inc: t.inc, w: t.base, b: t.base, side: null, since: performance.now() } : null;
+    S.orient = mine || "w";
+    const who = (id, c) => ({ kind: me && id === me.accountId ? "me" : "human", id, name: nameOf(id), sub: c === "w" ? "White" : "Black" });
+    S.players = { w: who(o.white, "w"), b: who(o.black, "b") };
+    for (const u of o.moves || []) if (!C.play(S.game, u)) break;
+    if (S.clock && o.clocks) { S.clock.w = o.clocks[0] ?? S.clock.w; S.clock.b = o.clocks[1] ?? S.clock.b; S.clock.side = S.game.history.length >= 1 ? S.game.pos.turn : null; S.clock.since = performance.now(); }
+    deselect(false);
+    $("endCard").hidden = true;
+    orientSquares(); render(true);
+    setScreen("game");
+    if (o.end) finish(o.end.result, o.end.reason, true);
+    else { const st = C.status(S.game); if (st.over) finish(st.result, st.reason, true); }
+    if (!o.moves || !o.moves.length) { sound("notify"); say(mine ? `New game. You play ${mine === "w" ? "white" : "black"}.` : "A new game started."); }
+    if (mine) board.focus({ preventScroll: true });
+  }
+
+  function hostStart() {
+    if (!net || net.role !== "host" || !room.opponent) return;
+    const opp = net.players().find(p => p.id === room.opponent && p.state === "open");
+    if (!opp) { toast("Your opponent isn't connected yet."); return; }
+    const seats = R.seats(me.accountId, opp.id, room.side);
+    const m = { t: "start", gid: R.gameId(net.room.id, ++gameNo), white: seats.white, black: seats.black, clock: room.clock };
+    net.broadcast(m);
+    beginOnline(m);
+  }
+  /** Host: the same two again, sides swapped. */
+  function rematch() {
+    if (!net || net.role !== "host") return;
+    const opp = S.ids.w === me.accountId ? S.ids.b : S.ids.w;
+    if (!net.players().some(p => p.id === opp && p.state === "open")) { toLobby(true); toast("Your opponent left. Pick someone in the room."); return; }
+    const m = { t: "start", gid: R.gameId(net.room.id, ++gameNo), white: S.ids.b, black: S.ids.w, clock: S.clockName || room.clock };
+    net.broadcast(m);
+    beginOnline(m);
+  }
+  function toLobby(tell) {
+    if (tell && net && net.role === "host") net.broadcast({ t: "back" });
+    Object.assign(S, { mode: "idle", result: null, clock: null, gid: null, seat: null, view: null });
+    S.game = C.game(); S.players = { w: null, b: null }; S.orient = "w";
+    $("endCard").hidden = true;
+    orientSquares(); deselect(false); render(true);
+    setScreen("lobby");
+  }
+
+  /** Every message from the room. */
+  function onRoom(m) {
+    if (!net) return;
+    const host = net.role === "host";
+    switch (m.t) {
+      case "setup": if (!host) { room.setup = m; if (screen === "lobby") renderLobby(); } return;
+      case "start": if (!host) beginOnline(m); return;
+      case "sync": if (!host) applySync(m); return;
+      case "back": if (!host) toLobby(false); return;
+      case "need": if (host && m.gid === S.gid) sendSync(); return;
+      case "react": return showReact(m.from, R.REACTS[m.e]);
+      case "posted": lb.loadedAt = 0; if (m.gid === S.gid) { S.posted = "posted"; renderEndActs(); renderGame(); } return;
+      case "hello": if (host && S.gid && S.mode === "online") sendSync(); return;
+      case "leave":
+        if (host && S.mode === "online" && live() && (m.from === S.ids.w || m.from === S.ids.b)) {
+          const result = m.from === S.ids.w ? "0-1" : "1-0";
+          net.broadcast({ t: "end", gid: S.gid, result, reason: "abandon" });
+          finish(result, "abandon");
+        }
+        if (screen === "game") renderGame();
+        return;
+    }
+    if (m.gid !== S.gid || S.mode !== "online") return;
+    if (m.t === "move") onMove(m);
+    else if (m.t === "resign") {
+      if (!live() || (m.from !== S.ids.w && m.from !== S.ids.b)) return;
+      finish(m.from === S.ids.w ? "0-1" : "1-0", "resign");
+    } else if (m.t === "draw") onDraw(m);
+    else if (m.t === "end") { if (!host && live()) finish(m.result, m.reason); }
+  }
+
+  function onMove(m) {
+    const n = S.game.history.length, turn = S.game.pos.turn;
+    if (m.n < n) return; // already have it
+    if (m.n > n || !live()) { if (net.role === "host") sendSync(); else net.broadcast({ t: "need", gid: S.gid }); return; }
+    if (m.from !== S.ids[turn]) { if (net.role === "host") sendSync(); return; }
+    const rec = C.play(S.game, m.uci);
+    if (!rec) { if (net.role === "host") sendSync(); else net.broadcast({ t: "need", gid: S.gid }); return; }
+    clockAfterMove(turn, m.left);
+    if (S.drawOffer === "sent") S.drawOffer = null;
+    deselect(false);
+    afterMove(rec, true);
+  }
+
+  function applySync(m) {
+    if (m.gid !== S.gid || S.mode !== "online") return beginOnline(m);
+    // same game: catch up on the moves we are missing, keep what we have when it matches
+    const mine = S.game.history.map(x => x.uci);
+    const same = mine.every((u, i) => m.moves[i] === u);
+    if (!same || mine.length > m.moves.length) return beginOnline(m);
+    for (let i = mine.length; i < m.moves.length; i++) {
+      const side = S.game.pos.turn, rec = C.play(S.game, m.moves[i]);
+      if (!rec) return beginOnline(m);
+      clockAfterMove(side, null);
+    }
+    if (S.clock && m.clocks) { S.clock.w = m.clocks[0]; S.clock.b = m.clocks[1]; S.clock.side = S.game.history.length && !m.end ? S.game.pos.turn : null; S.clock.since = performance.now(); }
+    render(true);
+    if (m.end && !S.result) finish(m.end.result, m.end.reason);
+    else { const st = C.status(S.game); if (st.over && !S.result) finish(st.result, st.reason); else renderGame(); }
+  }
+
+  function offerDraw() {
+    if (!isSeat() || !live() || S.drawOffer) return;
+    if (S.drawOffer === "got") return answerDraw(true);
+    S.drawOffer = "sent";
+    net.broadcast({ t: "draw", gid: S.gid, act: "offer" });
+    renderGame();
+  }
+  function answerDraw(yes) {
+    if (S.drawOffer !== "got" || !live()) return;
+    net.broadcast({ t: "draw", gid: S.gid, act: yes ? "accept" : "decline" });
+    S.drawOffer = null;
+    if (yes) finish("1/2-1/2", "agreed"); else renderGame();
+  }
+  function onDraw(m) {
+    if (!live() || (m.from !== S.ids.w && m.from !== S.ids.b)) return;
+    const fromMe = me && m.from === me.accountId;
+    if (fromMe) return;
+    if (m.act === "offer" && isSeat()) { S.drawOffer = "got"; sound("notify"); renderGame(); }
+    else if (m.act === "accept") { S.drawOffer = null; finish("1/2-1/2", "agreed"); }
+    else if (m.act === "decline" && S.drawOffer === "sent") { S.drawOffer = null; toast(`${opponentName()} declined the draw`); renderGame(); }
+    else if (!isSeat() && m.act === "offer") toast(`${nameOf(m.from)} offers a draw`);
+  }
+
+  function showReact(from, text) {
+    if (!text) return;
+    const c = from === S.ids.w ? "w" : from === S.ids.b ? "b" : null;
+    if (!c || S.mode !== "online") { toast(`${nameOf(from)} ${text}`); return; }
+    const bar = c === S.orient ? bars.bot : bars.top;
+    bar.querySelector(".bubble")?.remove();
+    const b = el("div", "bubble", text);
+    bar.append(b);
+    setTimeout(() => b.remove(), 2700);
+  }
+  function renderReacts() {
+    const box = $("reacts");
+    for (let i = 0; i < R.REACTS.length; i++) {
+      const b = btn("", R.REACTS[i], () => {
+        if (!net) return;
+        net.broadcast({ t: "react", e: i });
+        showReact(me.accountId, R.REACTS[i]);
+      });
+      b.setAttribute("aria-label", `Send ${R.REACTS[i]}`);
+      box.append(b);
+    }
+  }
+
+  // ---------- the lobby
+  function renderLobby() {
+    const box = $("pLobby");
+    if (!net) { box.replaceChildren(); return; }
+    const host = net.role === "host", hostName = net.room ? net.room.host.name : "the host";
+    const keep = box.contains(document.activeElement) ? document.activeElement.dataset.id : null;
+    box.replaceChildren();
+    const head = el("div", "opt-row");
+    head.append(el("b", null, host ? "Your room" : net.room ? `${hostName}'s room` : "Room"), btn("link", host ? "Close room" : "Leave", leaveRoom));
+    box.append(head);
+    const players = net.players();
+    box.append(el("div", "sec", `PLAYERS · ${Math.max(players.length, 1)} OF ${R.MAX}`));
+    const ol = el("ol", "list");
+    if (!players.length) ol.append(el("div", "msg", host ? "Opening the room…" : "Connecting to the host…"));
+    const opponent = host ? room.opponent : room.setup && room.setup.opponent;
+    for (const p of players) {
+      const li = el("li", me && p.id === me.accountId ? "me" : ""), av = el("span", "av", L.initials(p.name));
+      av.style.background = AVATARS[hash(p.id) % AVATARS.length];
+      li.append(av, el("span", "nm2", me && p.id === me.accountId ? `${p.name} (you)` : p.name));
+      if (p.state !== "open") li.append(el("span", "chip", "Connecting…"));
+      else if (p.host) li.append(el("span", "chip on", "Host"));
+      else if (p.id === opponent) li.append(el("span", "chip on", "Plays next"));
+      else if (host) { const b = btn("mini", "Play", () => { room.opponent = p.id; sendSetup(); renderLobby(); }); b.dataset.id = "play-" + p.id; li.append(b); }
+      else li.append(el("span", "chip", "Watching"));
+      ol.append(li);
+    }
+    box.append(ol);
+    if (host) {
+      const inRoom = new Set(players.map(p => p.id)), invited = new Set(net.room ? net.room.invited : []);
+      const mates = team.filter(m => !inRoom.has(m.accountId));
+      if (mates.length && players.length < R.MAX) {
+        box.append(el("div", "sec", "INVITE TEAMMATES"));
+        const list = el("ol", "list");
+        list.style.maxHeight = "200px"; list.style.overflow = "auto";
+        for (const m of mates) {
+          const li = el("li"), av = el("span", "av", L.initials(m.name));
+          av.style.background = AVATARS[hash(m.accountId) % AVATARS.length];
+          const b = btn("mini", invited.has(m.accountId) ? "Invited" : "Invite");
+          b.disabled = invited.has(m.accountId) || !net.room; b.dataset.id = m.accountId;
+          b.onclick = async () => {
+            b.disabled = true; b.textContent = "Sending…";
+            try { await net.invite([{ accountId: m.accountId, name: m.name }]); lobbyError = ""; }
+            catch (e) { lobbyError = msg(e); }
+            renderLobby();
+          };
+          li.append(av, el("span", "nm2", m.name), b);
+          list.append(li);
+        }
+        box.append(list);
+      } else if (!team.length) box.append(el("div", "msg", "Your Crew team list is empty. Add teammates in Crew's Settings to invite them."));
+      box.append(el("div", "sec", "CLOCK"));
+      const clocks = el("div", "chips");
+      for (const c of R.CLOCKS) {
+        const b = btn(c === room.clock ? "on" : "", c === "none" ? "No clock" : c, () => { room.clock = c; prefs.clock = c; savePrefs(); sendSetup(); renderLobby(); });
+        b.setAttribute("aria-pressed", c === room.clock);
+        clocks.append(b);
+      }
+      box.append(clocks);
+      box.append(el("div", "sec", "YOU PLAY"));
+      const sides = el("div", "seg");
+      sides.style.alignSelf = "flex-start";
+      segment(sides, [["w", "White"], ["random", "Random"], ["b", "Black"]], room.side, v => { room.side = v; prefs.side = v; savePrefs(); sendSetup(); renderLobby(); });
+      box.append(sides);
+      const ready = players.some(p => p.id === room.opponent && p.state === "open");
+      const go = btn("btn primary", "Start game", hostStart);
+      go.disabled = !ready;
+      go.style.height = "40px";
+      box.append(go);
+      box.append(el("div", "msg", ready ? "Anyone else in the room watches. Press Play on someone to pick who plays next." : "Invite someone: Jira tells them, and they press Join a room in Chess."));
+    } else {
+      const s = room.setup;
+      if (s && players.length) {
+        const mine = me && s.opponent === me.accountId;
+        const side = s.side === "random" ? "a random side" : mine ? (s.side === "w" ? "black" : "white") : s.side === "w" ? "white" : "black";
+        box.append(el("div", "msg", `${s.clock === "none" ? "No clock" : s.clock} · ${mine ? `you play ${side} against ${hostName}` : `you watch ${hostName}'s next game`}.`));
+      }
+      box.append(el("div", "msg", players.length ? `Waiting for ${hostName} to start the game…` : "Asking the host to let you in…"));
+    }
+    if (lobbyError) box.append(el("div", "msg bad", lobbyError));
+    if (keep) box.querySelector(`[data-id="${CSS.escape(keep)}"]`)?.focus();
+  }
+
+  // ---------- invites: looked for only after Join a room is pressed, every 2 s for 2 minutes
+  const LOOK_EVERY = 2000, LOOK_FOR = 120000;
+  let looking = null, checking = false;
+  function startLooking() {
+    if (!crew || !me || !lb.key || net) return;
+    stopLooking();
+    dismissed.clear(); invites = [];
+    looking = { until: Date.now() + LOOK_FOR, timer: setInterval(checkInvites, LOOK_EVERY) };
+    renderJoin(); renderInvite();
+    checkInvites();
+  }
+  function stopLooking() {
+    if (!looking) return;
+    clearInterval(looking.timer);
+    looking = null;
+    renderJoin();
+  }
+  function renderJoin() {
+    const b = $("joinBtn");
+    b.classList.toggle("on", !!looking);
+    b.setAttribute("aria-pressed", looking ? "true" : "false");
+    setText($("joinTitle"), looking ? "Looking for rooms…" : "Join a room");
+    setText($("joinSub"), looking ? "Press again to stop" : "When a teammate invites you");
+  }
+  async function checkInvites() {
+    if (!looking || checking || net || document.hidden) return;
+    if (Date.now() > looking.until) { stopLooking(); toast("No room invites you yet. Ask the host to invite you, then press Join a room."); return; }
+    checking = true;
+    try { invites = await CrewParty.invites(crew, lb.key, me.accountId, R); } catch { }
+    finally { checking = false; }
+    if (!looking) return;
+    if (invites.some(r => !dismissed.has(r.id))) { stopLooking(); sound("notify"); }
+    renderInvite();
+  }
+  function renderInvite() {
+    const bar = $("inviteBar"), r = invites.find(x => !dismissed.has(x.id));
+    bar.hidden = !(r && !net && screen === "home");
+    if (bar.hidden) return;
+    $("inviteText").replaceChildren(el("b", null, r.host.name), document.createTextNode(" invited you to a game"));
+    $("inviteJoin").onclick = () => joinRoom(r);
+    $("inviteNo").onclick = () => { dismissed.add(r.id); renderInvite(); };
+  }
+  $("hostBtn").onclick = () => openRoom();
+  $("joinBtn").onclick = () => looking ? stopLooking() : startLooking();
+
+  // ---------- fitting the board to the tab
+  function fit() {
+    document.body.classList.toggle("narrow", innerWidth < 720);
+    const st = $("stage"), r = st.getBoundingClientRect();
+    const h = r.height - 2 * 46 - 2 * 8 - 28, w = r.width - 28;
+    const size = Math.max(200, Math.floor(Math.min(h, w) / 8) * 8);
+    board.style.width = board.style.height = size + "px";
+    bars.top.style.width = bars.bot.style.width = size + "px";
+    if (S.promo) { /* the picker is in percentages: nothing to move */ }
+  }
+  addEventListener("resize", fit);
+
+  // ---------- the loop: clocks (and the host's watch for flags)
+  let lastTick = 0;
+  function frame(now) {
+    if (S.clock && S.clock.side && live() && now - lastTick > 100) {
+      lastTick = now;
+      renderClocks();
+      const side = S.clock.side;
+      if (remaining(side) <= 0 && (S.mode !== "online" || (net && net.role === "host"))) {
+        // out of time: a loss, unless the other side couldn't ever mate
+        const result = !C.canMate(S.game.pos, C.other(side)) ? "1/2-1/2" : side === "w" ? "0-1" : "1-0";
+        const reason = result === "1/2-1/2" ? "material" : "time";
+        if (S.mode === "online" && net) net.broadcast({ t: "end", gid: S.gid, result, reason });
+        finish(result, reason);
+      }
+    }
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- start
+  $("defs").innerHTML = A.defs();
+  renderHead(); renderHome(); renderLegend(); renderReacts();
+  orientSquares();
+  fit();
+  S.players = { w: null, b: null };
+  render(false);
+  setScreen("home");
+  renderRatings();
+  requestAnimationFrame(frame);
+  if (/[?&]debug(&|$)/.test(location.search)) window.__chess = { S, C, newGame, tryMove, render, finish, beginOnline, onRoom, review }; // for headless checks
+
+  (async () => {
+    try { const p = await store.get("prefs"); if (p && typeof p === "object") Object.assign(prefs, p); } catch { }
+    if (!A.THEMES.some(t => t.id === prefs.theme)) prefs.theme = "classic";
+    prefs.level = Math.max(0, Math.min(BOT.LEVELS.length - 1, prefs.level | 0));
+    renderHead(); renderHome(); retheme();
+    try {
+      const saved = await store.get("saved");
+      if (saved && (saved.mode === "bot" || saved.mode === "local") && Array.isArray(saved.moves) && screen === "home" && S.mode === "idle") {
+        newGame(saved.mode, { level: saved.level | 0, side: saved.seat === "b" ? "b" : "w", moves: saved.moves });
+      }
+    } catch { }
+    if (!crew) { if (document.fonts) document.fonts.ready.then(() => { }); return; }
+    try { me = (await crew.context()).user || null; } catch { }
+    try { lb.key = L.issueKey(await store.get("task")); } catch { }
+    if (!lb.key) lb.key = DEFAULT_TASK;
+    if (S.players.w && S.players.w.kind === "me") S.players.w.name = meName();
+    if (S.players.b && S.players.b.kind === "me") S.players.b.name = meName();
+    renderBars();
+    loadBoard();
+    if (me && me.accountId && typeof RTCPeerConnection === "function") { $("hostBtn").hidden = false; $("joinBtn").hidden = false; }
+    crew.on("shown", () => { fit(); if (screen === "home") loadBoard(); });
+    crew.ready().catch(() => { });
+  })();
+})();
+</script>
+<script>
+// The widget's version, from its meta.json, beside its name.
+fetch("meta.json").then(r => r.json()).then(m => { const v = document.getElementById("crewVer"); if (v && /^\d+(\.\d+)*$/.test(m.version || "")) { v.textContent = "v" + m.version; v.hidden = false; } }).catch(() => {});
+</script>
+</body>
+</html>
