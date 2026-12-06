@@ -75,6 +75,27 @@
       ],
       unlock: "quests8",
     },
+    retry: {
+      name: "Retry loop", kind: "boomerang", note: "Thrown out, then comes back, hitting on both trips.",
+      levels: [
+        { dmg: 14, cd: 1.6, count: 1, range: 230, speed: 430 },
+        { dmg: 18 }, { count: 2 }, { range: 270 }, { cd: 1.35 }, { dmg: 24 }, { count: 3 }, { dmg: 32, range: 310 },
+      ],
+    },
+    gc: {
+      name: "Garbage collector", kind: "trail", note: "Leaves puddles behind you that hurt bugs standing in them.",
+      levels: [
+        { dmg: 8, cd: 0.9, radius: 34, last: 2.5, tick: 0.4 },
+        { dmg: 10 }, { radius: 40 }, { last: 3.2 }, { cd: 0.7 }, { dmg: 14 }, { radius: 48 }, { dmg: 18, last: 4 },
+      ],
+    },
+    breakpoint: {
+      name: "Breakpoint", kind: "snipe", note: "Hits the toughest bug in reach hard and stops it for a moment.",
+      levels: [
+        { dmg: 60, cd: 2.2, count: 1, range: 420, stun: 0.6 },
+        { dmg: 75 }, { stun: 0.8 }, { cd: 1.9 }, { count: 2 }, { dmg: 100 }, { range: 500 }, { dmg: 130, stun: 1.1 },
+      ],
+    },
   };
 
   /** Upgrades you carry, levels 1 to 5: each level adds `per` to the stat. */
@@ -84,6 +105,9 @@
     monitor: { name: "Second monitor", note: "Weapons reach 10% further.", stat: "area", per: 0.1 },
     docs: { name: "Documentation", note: "Pull story points from 25% further; 5% more from each.", stat: "magnet", per: 0.25 },
     owners: { name: "Code owners", note: "20 more health.", stat: "hp", per: 20 },
+    coverage: { name: "Test coverage", note: "Weapons hit 8% harder.", stat: "might", per: 0.08 },
+    health: { name: "Health checks", note: "Heal half a point of health a second.", stat: "regen", per: 0.5 },
+    balancer: { name: "Load balancer", note: "Take 7% less damage.", stat: "guard", per: -0.07 },
   };
   const MAX_WEAPON = 8, MAX_PASSIVE = 5;
 
@@ -96,6 +120,9 @@
     bluegreen: { name: "Blue-green deploy", from: "deploy", with: "owners", note: "Strikes land in pairs, twice as wide." },
     bigbang: { name: "Big-bang migration", from: "migration", with: "monitor", note: "A ring that fills the screen." },
     incident: { name: "Incident bridge", from: "pager", with: "coffee", note: "Zaps jump twice as many times, further." },
+    backoff: { name: "Exponential backoff", from: "retry", with: "desk", note: "Twice the loops, flying further out." },
+    generational: { name: "Generational GC", from: "gc", with: "health", note: "Puddles twice as wide that last twice as long." },
+    debugger: { name: "Debugger", from: "breakpoint", with: "coverage", note: "Stops two more of the toughest bugs, and for longer." },
   };
 
   /**

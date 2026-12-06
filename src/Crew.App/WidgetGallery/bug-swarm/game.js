@@ -89,6 +89,9 @@
       cooldown: Math.max(0.4, 1 + lv("coffee") * D.PASSIVES.coffee.per),
       area: 1 + lv("monitor") * D.PASSIVES.monitor.per,
       maxHp: c.hp + lv("owners") * D.PASSIVES.owners.per,
+      might: 1 + lv("coverage") * D.PASSIVES.coverage.per,
+      regen: lv("health") * D.PASSIVES.health.per,
+      guard: Math.max(0.5, 1 + lv("balancer") * D.PASSIVES.balancer.per),
     };
   }
 
@@ -96,7 +99,8 @@
   function weaponStats(id, level, p) {
     const w = D.WEAPONS[id], out = {};
     for (let i = 0; i < Math.min(level, w.levels.length); i++) Object.assign(out, w.levels[i]);
-    const st = p ? stats(p) : { cooldown: 1, area: 1 };
+    const st = p ? stats(p) : { cooldown: 1, area: 1, might: 1 };
+    if (out.dmg) out.dmg *= st.might;
     if (out.cd) out.cd *= st.cooldown;
     if (out.tick) out.tick *= st.cooldown;
     if (out.radius) out.radius *= st.area;
@@ -109,6 +113,9 @@
     if (id === "deploy" && ev.bluegreen) { out.count *= 2; out.radius *= 2; }
     if (id === "migration" && ev.bigbang) { out.radius *= 2.5; }
     if (id === "pager" && ev.incident) { out.jumps *= 2; out.hop *= 1.4; }
+    if (id === "retry" && ev.backoff) { out.count *= 2; out.range *= 1.5; }
+    if (id === "gc" && ev.generational) { out.radius *= 2; out.last *= 2; }
+    if (id === "breakpoint" && ev.debugger) { out.count += 2; out.stun *= 1.5; }
     return out;
   }
 
@@ -238,6 +245,7 @@
     const alive = s.players.filter(p => p.alive), frozen = s.t < s.frozenUntil;
     for (const b of s.bugs) {
       if (b.dead || frozen) continue;
+      if (b.stun > 0) { b.stun -= DT; continue; }
       const k = D.BUGS[b.kind];
       if (k.flaky) b.blink = Math.floor((s.t - b.born) * 1.2) % 3 === 2;
       if (k.grow && b.r < 18) { b.r += 0.6 * DT; b.maxHp += 3 * DT; b.hp += 3 * DT; }
@@ -327,7 +335,7 @@
         if (!p.alive || (p.x - f.x) ** 2 + (p.y - f.y) ** 2 > (f.r + PLAYER_R) ** 2) continue;
         f.life = 0;
         if (s.t - (p.shotAt || -9) < 0.3) break; // one shot at a time: a ring doesn't land all at once
-        p.hp -= f.dmg; p.hurtAt = p.shotAt = s.t;
+        p.hp -= f.dmg * stats(p).guard; p.hurtAt = p.shotAt = s.t;
         if (p.hp <= 0) down(s, p);
         break;
       }
@@ -466,6 +474,27 @@
           from = { x: target.x, y: target.y };
           target = nearestBug(s, from.x, from.y, st.hop, hit);
         }
+      } else if (w.kind === "boomerang") {
+        // the retry loop: out towards the nearest bug, then back to whoever threw it
+        const target = nearestBug(s, p.x, p.y, st.range * 1.3);
+        const base = target ? Math.atan2(target.y - p.y, target.x - p.x) : (p.face >= 0 ? 0 : Math.PI);
+        for (let i = 0; i < st.count; i++) {
+          const a = base + (i - (st.count - 1) / 2) * (st.count > 3 ? 1.1 : 0.6);
+          s.shots.push({ id: s.nextId++, kind: id, owner: p.id, x: p.x, y: p.y, vx: Math.cos(a) * st.speed, vy: Math.sin(a) * st.speed, dmg: st.dmg, pierce: 1e9, out: st.range / st.speed, age: 0, back: false, life: st.range / st.speed * 2 + 1.5, r: 11, hits: new Set() });
+        }
+      } else if (w.kind === "trail") {
+        // the garbage collector: a puddle where you stand
+        s.shots.push({ id: s.nextId++, kind: id, owner: p.id, x: p.x, y: p.y, vx: 0, vy: 0, dmg: st.dmg, r: st.radius, tick: st.tick, life: st.last, puddle: true });
+      } else if (w.kind === "snipe") {
+        // a breakpoint: the toughest bugs in reach, hit hard and stopped
+        const list = [];
+        near(s, p.x, p.y, st.range, b => { if (!b.blink) list.push(b); });
+        list.sort((a, b) => b.hp - a.hp);
+        for (const b of list.slice(0, st.count)) {
+          const a = Math.atan2(b.y - p.y, b.x - p.x), len = Math.hypot(b.x - p.x, b.y - p.y);
+          s.shots.push({ id: s.nextId++, kind: id, owner: p.id, x: p.x, y: p.y, vx: Math.cos(a), vy: Math.sin(a), r: len, life: 0.22, zap: true });
+          if (hurt(s, b, st.dmg, p.id) && !b.dead) b.stun = Math.max(b.stun || 0, st.stun);
+        }
       } else if (w.kind === "pulse") {
         s.shots.push({ id: s.nextId++, kind: id, owner: p.id, x: p.x, y: p.y, vx: 0, vy: 0, dmg: st.dmg, radius: st.radius, push: st.push, grow: st.speed, r: 10, life: st.radius / st.speed + 0.1, hits: new Set() });
         s.events.push({ k: "pulse", id: p.id });
@@ -508,6 +537,25 @@
         }
         continue;
       }
+      if (sh.puddle) {
+        const key = "gc" + sh.owner;
+        near(s, sh.x, sh.y, sh.r, b => {
+          if ((b.cd[key] || 0) > s.t) return;
+          if (hurt(s, b, sh.dmg, sh.owner)) b.cd[key] = s.t + sh.tick;
+        });
+        continue;
+      }
+      if (sh.kind === "retry") {
+        sh.age += DT;
+        const owner = s.players.find(p => p.id === sh.owner);
+        if (!sh.back && sh.age >= sh.out) { sh.back = true; sh.hits.clear(); }
+        if (sh.back) {
+          if (!owner) { sh.life = 0; continue; }
+          const dx = owner.x - sh.x, dy = owner.y - sh.y, d = Math.hypot(dx, dy) || 1, v = Math.hypot(sh.vx, sh.vy);
+          if (d < 18) { sh.life = 0; continue; }
+          sh.vx = dx / d * v; sh.vy = dy / d * v;
+        }
+      }
       if (sh.kind === "migration") {
         sh.r = Math.min(sh.radius, sh.r + sh.grow * DT);
         const owner = s.players.find(p => p.id === sh.owner);
@@ -545,6 +593,7 @@
       const st = stats(p);
       p.maxHp = st.maxHp;
       if (!p.alive) continue;
+      if (st.regen > 0 && p.hp < p.maxHp) p.hp = Math.min(p.maxHp, p.hp + st.regen * DT);
       const len = Math.hypot(p.dx, p.dy);
       if (len > 0) {
         p.x += p.dx / len * st.speed * DT;
@@ -567,7 +616,7 @@
       let dmg = 0;
       near(s, p.x, p.y, TOUCH, b => { if (!b.blink) dmg += b.dmg; });
       if (dmg <= 0) continue;
-      p.hp -= dmg * DT;
+      p.hp -= dmg * DT * stats(p).guard;
       p.hurtAt = s.t;
       if (p.hp <= 0) down(s, p);
     }

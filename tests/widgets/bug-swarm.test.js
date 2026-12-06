@@ -252,3 +252,61 @@ test("pizza heals, sync pulls every story point in, hotfix clears the screen, a 
   assert.equal(p.hp >= hp0 - 1e-9 || p.hp === p.maxHp, true);
   void x0;
 });
+
+/** A run with one bug standing still at (dx, 0) from the player, and only the given weapons. */
+function range(weapons, dx = 150, hp = 400) {
+  const s = run(); s.nextPickup = 1e9; s.nextMiniboss = 1e9;
+  const p = s.players[0]; p.weapons = weapons; p.timers = {};
+  s.bugs = [{ id: 1, kind: "swarm", x: p.x + dx, y: p.y, r: 8, hp, maxHp: hp, dmg: 0, speed: 0, xp: 1, slow: 0, blink: false, born: 0, dead: false, cd: {}, hitAt: -9, timer: 99, timer2: 99 }];
+  return { s, p, b: s.bugs[0] };
+}
+const hold = (s, sec, each) => { for (let i = 0; i < sec * 30; i++) { s.bugs = s.bugs.filter(b => b.id === 1 || b.dead); s.gems = []; if (each) each(s); G.input(s, s.players[0].id, 0, 0); G.step(s); s.events = []; } };
+
+test("the retry loop comes back to whoever threw it, hitting on both trips", () => {
+  const { s, p, b } = range({ retry: 1 }, 120);
+  let back = false, max = 0;
+  hold(s, 0.05);
+  const loop = s.shots.find(x => x.kind === "retry");
+  assert.ok(loop);
+  for (let i = 0; i < 60 && s.shots.includes(loop); i++) { G.step(s); s.events = []; max = Math.max(max, Math.hypot(loop.x - p.x, loop.y - p.y)); back = back || loop.back; }
+  assert.ok(back && max > 150 && !s.shots.includes(loop), "went out past the bug and came home");
+  assert.ok(b.maxHp - b.hp >= 2 * 14 - 1e-9, "hit on the way out and back");
+});
+
+test("the garbage collector's puddles hurt bugs standing in them", () => {
+  const { s, b } = range({ gc: 1 }, 10);
+  hold(s, 2);
+  assert.ok(s.shots.some(x => x.kind === "gc"));
+  assert.ok(b.hp < b.maxHp - 20);
+});
+
+test("a breakpoint hits the toughest bug in reach and stops it", () => {
+  const { s, p, b } = range({ breakpoint: 1 }, 200, 1000);
+  b.speed = 200; b.dmg = 1;
+  s.bugs.push({ ...b, id: 2, hp: 50, maxHp: 50, x: p.x + 100, cd: {} });
+  hold(s, 0.05, x => { x.bugs = x.bugs.filter(q => q.id <= 2); });
+  assert.ok(b.hp <= 1000 - 60 + 1e-9, "the tougher one was hit");
+  assert.ok(b.stun > 0);
+  const at = [b.x, b.y];
+  G.step(s);
+  assert.deepEqual([b.x, b.y], at, "and it holds still");
+});
+
+test("the new perks: coverage hits harder, health checks heal, the load balancer takes some of every hit", () => {
+  const a = run().players[0], c = run().players[0];
+  c.passives = { coverage: 5 };
+  assert.ok(G.weaponStats("linter", 1, c).dmg > G.weaponStats("linter", 1, a).dmg * 1.35);
+  const { s, p } = range({}, 4000);
+  p.passives = { health: 2 }; p.hp = 10;
+  hold(s, 2);
+  assert.ok(p.hp > 10 + 1.9);
+  const hurtBy = guard => { const r = range({}, 0); r.b.dmg = 10; r.p.passives = guard ? { balancer: 5 } : {}; r.p.hp = 100; hold(r.s, 1); return 100 - r.p.hp; };
+  const plain = hurtBy(false), guarded = hurtBy(true);
+  assert.ok(plain > 0 && guarded < plain * 0.7, `${guarded} vs ${plain}`);
+});
+
+test("every tool, perk and combination has its numbers, and each new tool combines", () => {
+  for (const [id, w] of Object.entries(D.WEAPONS)) assert.equal(w.levels.length, D.MAX_WEAPON, id);
+  for (const e of Object.values(D.EVOLUTIONS)) { assert.ok(D.WEAPONS[e.from], e.name); assert.ok(D.PASSIVES[e.with], e.name); }
+  for (const id of ["retry", "gc", "breakpoint"]) assert.ok(Object.values(D.EVOLUTIONS).some(e => e.from === id), id);
+});

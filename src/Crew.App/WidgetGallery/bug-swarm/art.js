@@ -71,6 +71,7 @@
       linter: "rgb(70,150,255)", tests: "rgb(60,200,110)", review: "rgb(170,116,250)", duck: "rgb(250,200,40)", deploy: "rgb(244,120,48)",
       migration: "rgb(36,196,186)", pager: "rgb(64,214,246)", coffee: "rgb(196,124,72)", desk: "rgb(255,146,96)", monitor: "rgb(130,160,255)",
       docs: "rgb(236,108,196)", owners: "rgb(240,72,88)", heal: "rgb(76,210,128)", star: "rgb(255,204,56)",
+      retry: "rgb(150,226,60)", gc: "rgb(196,170,84)", breakpoint: "rgb(232,44,64)", coverage: "rgb(112,112,246)", health: "rgb(96,226,186)", balancer: "rgb(150,172,196)",
       pizza: "rgb(255,164,52)", sync: "rgb(176,124,255)", hotfix: "rgb(255,86,70)", freeze: "rgb(120,214,255)",
     };
     P.dev = { frontend: C.accent, backend: C.ok, qa: C.review, devops: C.warn, lead: mix(C.bad, C.review, 0.4) }; // the lead: rose, apart from the frontend's blue
@@ -598,6 +599,31 @@
         });
         put(c, s, sh.x, sh.y - d * 360, d * 3);
       }
+    } else if (sh.kind === "retry") {
+      // a spinning loop arrow
+      const col = powerColor("retry");
+      const s = sprite("sh|retry", -13, -13, 13, 13, cc => {
+        cc.strokeStyle = mix(col, P.dark, 0.25); cc.lineWidth = 4.5; cc.lineCap = "round";
+        cc.beginPath(); cc.arc(0, 0, 8, -Math.PI * 0.3, Math.PI * 1.3); cc.stroke();
+        cc.strokeStyle = col; cc.lineWidth = 2.6; cc.beginPath(); cc.arc(0, 0, 8, -Math.PI * 0.3, Math.PI * 1.3); cc.stroke();
+        const a = -Math.PI * 0.3, x = Math.cos(a) * 8, y = Math.sin(a) * 8;
+        cc.fillStyle = col; cc.beginPath(); cc.moveTo(x + 5, y - 1); cc.lineTo(x - 1.5, y - 4.5); cc.lineTo(x + 0.5, y + 4); cc.closePath(); cc.fill();
+      });
+      put(c, s, sh.x, sh.y, t * 14 + sh.x * 0.01);
+    } else if (sh.kind === "gc") {
+      // a puddle of collected garbage, with bubbles
+      const col = powerColor("gc");
+      c.fillStyle = alpha(col, isDark ? 0.2 : 0.26); c.beginPath(); c.arc(sh.x, sh.y, sh.r, 0, 7); c.fill();
+      c.strokeStyle = alpha(col, 0.55); c.lineWidth = 1.6; c.setLineDash([6, 5]); c.lineDashOffset = -t * 18; c.beginPath(); c.arc(sh.x, sh.y, sh.r, 0, 7); c.stroke(); c.setLineDash([]);
+      const R = rnd(Math.round(sh.x * 7 + sh.y));
+      c.fillStyle = alpha(col, 0.6);
+      for (let i = 0; i < 4; i++) { const a = R() * 7, d = R() * sh.r * 0.7, k = (t * 0.8 + R()) % 1; c.beginPath(); c.arc(sh.x + Math.cos(a) * d, sh.y + Math.sin(a) * d - k * 6, 1.5 + k * 2, 0, 7); c.fill(); }
+    } else if (sh.kind === "breakpoint") {
+      // a thin red line to the bug, and the dot on it
+      const col = powerColor("breakpoint"), x2 = sh.x + Math.cos(sh.a) * sh.r, y2 = sh.y + Math.sin(sh.a) * sh.r;
+      c.strokeStyle = alpha(col, 0.85); c.lineWidth = 2; c.setLineDash([8, 6]); c.beginPath(); c.moveTo(sh.x, sh.y); c.lineTo(x2, y2); c.stroke(); c.setLineDash([]);
+      c.fillStyle = col; c.beginPath(); c.arc(x2, y2, 7, 0, 7); c.fill();
+      c.strokeStyle = alpha(P.light, 0.8); c.lineWidth = 1.5; c.beginPath(); c.arc(x2, y2, 11, 0, 7); c.stroke();
     } else if (sh.kind === "migration") {
       if (!reduce) { c.strokeStyle = alpha(P.ok, 0.18); c.lineWidth = 12; c.beginPath(); c.arc(sh.x, sh.y, sh.r, 0, Math.PI * 2); c.stroke(); }
       c.strokeStyle = alpha(P.ok, 0.85); c.lineWidth = 3; c.beginPath(); c.arc(sh.x, sh.y, sh.r, 0, Math.PI * 2); c.stroke();
@@ -700,6 +726,32 @@
     },
     owners(c) { // a heart
       c.beginPath(); c.moveTo(0, 7.5); c.bezierCurveTo(-11, 0, -6.5, -10, 0, -4); c.bezierCurveTo(6.5, -10, 11, 0, 0, 7.5); c.fill();
+    },
+    retry(c) { // a circular arrow
+      c.lineWidth = 2.4; c.beginPath(); c.arc(0, 0.5, 6.5, -Math.PI * 0.35, Math.PI * 1.35); c.stroke();
+      const a = -Math.PI * 0.35, x = Math.cos(a) * 6.5, y = 0.5 + Math.sin(a) * 6.5;
+      c.beginPath(); c.moveTo(x + 4, y - 1); c.lineTo(x - 1, y - 3.5); c.lineTo(x + 0.5, y + 3); c.closePath(); c.fill();
+    },
+    gc(c, col) { // a bin
+      c.fillStyle = alpha(col, 0.3); c.beginPath(); c.moveTo(-5.5, -4); c.lineTo(5.5, -4); c.lineTo(4.3, 8); c.lineTo(-4.3, 8); c.closePath(); c.fill(); c.stroke();
+      c.lineWidth = 2.2; c.beginPath(); c.moveTo(-7.5, -5.5); c.lineTo(7.5, -5.5); c.moveTo(-2, -8); c.lineTo(2, -8); c.stroke();
+      c.lineWidth = 1.4; c.beginPath(); c.moveTo(-1.8, -1); c.lineTo(-1.5, 5.5); c.moveTo(1.8, -1); c.lineTo(1.5, 5.5); c.stroke();
+    },
+    breakpoint(c) { // the red dot in the gutter
+      c.beginPath(); c.arc(0, 0, 7, 0, 7); c.fill();
+      c.fillStyle = "rgba(255,255,255,0.55)"; c.beginPath(); c.arc(-2.2, -2.4, 2.2, 0, 7); c.fill();
+    },
+    coverage(c, col) { // a pie, mostly covered
+      c.fillStyle = alpha(col, 0.3); c.beginPath(); c.arc(0, 0, 7.5, 0, 7); c.fill();
+      c.fillStyle = col; c.beginPath(); c.moveTo(0, 0); c.arc(0, 0, 7.5, -Math.PI / 2, Math.PI * 1.1); c.closePath(); c.fill();
+    },
+    health(c) { // a heartbeat
+      c.lineWidth = 2.2; c.beginPath(); c.moveTo(-9, 1); c.lineTo(-4.5, 1); c.lineTo(-2.5, -6); c.lineTo(0.5, 7); c.lineTo(3, -2); c.lineTo(4.5, 1); c.lineTo(9, 1); c.stroke();
+    },
+    balancer(c) { // one box splitting to three
+      c.lineWidth = 1.6; c.beginPath(); c.moveTo(0, -4); c.lineTo(0, -1); c.moveTo(-6.5, 3.5); c.lineTo(-6.5, 1); c.lineTo(6.5, 1); c.lineTo(6.5, 3.5); c.moveTo(0, 1); c.lineTo(0, 3.5); c.stroke();
+      c.beginPath(); c.roundRect(-3.5, -9, 7, 5, 1.2); c.fill();
+      for (const x of [-6.5, 0, 6.5]) { c.beginPath(); c.roundRect(x - 2.6, 3.5, 5.2, 5, 1); c.fill(); }
     },
     pizza(c, col) { // a slice: crust at the top, cheese, two pepperoni
       c.fillStyle = alpha(col, 0.85); c.beginPath(); c.moveTo(-7.5, -5.5); c.lineTo(7.5, -5.5); c.lineTo(0, 9); c.closePath(); c.fill();
