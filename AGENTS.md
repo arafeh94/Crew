@@ -135,6 +135,7 @@ thing and change them too.
 - A `TabViewItem` keeps showing the content it had when it was selected: setting its `Content` later doesn't show.
   Give the tab a fixed holder (`Grid`) and change the holder's children.
 - A popup that shouldn't take focus (so typing carries on): show it with `FlyoutShowMode.Transient`.
+- A flyout closes when the element it's shown at leaves the tree. A redraw of the card it's anchored to (a reload after a change, the 10 s Jira check) closes it after every pick: hold the redraw while it's open and run it when it closes (`IssuePage` `_redrawWhenClosed`).
 - `PointerEntered` / `PointerExited` bubble up from the controls inside an element: moving between a row's buttons
   "leaves" the row, so anything it shows or tints on hover flashes. Use `WindowHelpers.Hover` (or `Pressable`).
 - Hover flashing pale grey: that's WinUI's background fade (a `BrushTransition`). It runs from `Transparent`, which is
