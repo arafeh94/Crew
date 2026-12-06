@@ -1,0 +1,7 @@
+{
+  "name": "Chess",
+  "version": "1.0",
+  "type": "game",
+  "icon": "\uE7FC",
+  "description": "Play chess with your team, live: open a room, invite teammates from your Crew team (Jira tells them), and play with a clock while up to two others watch. Two looks: Classic carved pieces, or Bugs & tasks, where the king is an Epic, pawns are Bugs and knights are Hotfixes. Draw offers, resign, rematch with sides swapped, and a move list to look back through. Post a finished game to the team's game task to climb the team's Elo ratings, or practise against Crew's bot at four levels, or pass and play on one PC."
+}
