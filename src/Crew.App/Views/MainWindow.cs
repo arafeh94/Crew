@@ -717,7 +717,9 @@ public sealed partial class MainWindow : Window
                 Tag = "change:" + changeId,
             };
             _changeTabs[changeId] = tab;
-            _tabs.TabItems.Add(tab);
+            // Next to the tab it came from (the widget builder's, which then closes): it takes that tab's place.
+            var at = _tabs.SelectedIndex;
+            _tabs.TabItems.Insert(at >= 0 ? at + 1 : _tabs.TabItems.Count, tab);
         }
         _tabs.SelectedItem = tab;
     }

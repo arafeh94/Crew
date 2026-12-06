@@ -189,7 +189,7 @@ public static class AppChanges
             var (title, body) = done.Phase switch
             {
                 AppChangePhase.Ready => (done.Kind == AppChangeKind.Heal ? "The fix is ready" : "Your idea is built", "Restart Crew to try it."),
-                AppChangePhase.Done => ("Pull request opened", done.Title),
+                AppChangePhase.Done => ("Pull request opened", done.PrUrl ?? (done.Kind == AppChangeKind.Heal ? "Self heal" : "Idea!")),
                 AppChangePhase.Nothing => ("Nothing to fix", "Crew's log shows nothing worth fixing."),
                 _ when done.Error == AppChangeRunner.StoppedByUser => (null, null),
                 _ => ("The agent stopped", done.Error ?? "It couldn't finish."),

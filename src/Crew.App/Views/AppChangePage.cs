@@ -9,9 +9,11 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// A Self heal or Idea! tab: what was asked, the four steps (Heal or Build, Restart, Check, Pull request) with the one
-/// in progress lit, the agent's live steps while a round runs, the card for what the user does next (Restart, It works
-/// / Not yet, Try again, Open), and the rounds so far. Each element is built once and changed in place as the change
+/// A Self heal or Idea! tab, built like a widget's (<see cref="WidgetPage"/>): the steps on top (Heal or Build,
+/// Restart, Check or Try it, Pull request), the agent's steps and Stop over the page while a round runs
+/// (<see cref="AgentOverlay"/>), and once it is done, what the agent said with the bar at the bottom
+/// (<see cref="AgentBar"/>): a box to ask for more (pasted screenshots and files attach) and the step's buttons
+/// (Restart, Fixed or Works, Try again, Open, Drop). Each element is built once and changed in place as the change
 /// moves on; a new round adds only its own row. The rounds run in <see cref="AppChanges"/>, so closing the tab doesn't
 /// stop them.
 /// </summary>
@@ -19,29 +21,21 @@ internal sealed class AppChangePage
 {
     private readonly string _id;
     private readonly bool _heal;
-    private readonly Grid _root = new();
-    private readonly TextBlock _headline, _branch;
-    private readonly (Border Dot, FontIcon Check, TextBlock Number, TextBlock Label)[] _steps = new (Border, FontIcon, TextBlock, TextBlock)[4];
+    private readonly Grid _root = new() { Background = Theme.B(Theme.Current.Page) };
+    private readonly StepsBar _steps;
+    private readonly AgentOverlay _overlay;
 
-    private readonly AgentTimeline _timeline;
-    private readonly Button _stop = CrewButton("", "Stop");
-    private readonly StackPanel _working;
-
-    private readonly Border _card;
-    private readonly TextBlock _cardTitle, _cardText;
-    private readonly TextBox _input = new() { AcceptsReturn = false, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _status, _statusText;
+    private readonly AgentBar _bar;
     private readonly Button _primary = CrewButton("", "Restart", primary: true);
-    private readonly Button _secondary = CrewButton("", "Not yet");
-    private readonly Button _drop = CrewButton("", "Drop", text: true);
-    private Action? _onPrimary, _onSecondary;
+    private readonly Button _drop = CrewButton("", "Drop");
+    private Action? _onPrimary;
+    private Action? _onSend; // Enter in the bar's box, when this step takes a request
 
     private readonly StackPanel _rounds = new() { Spacing = 10 };
-    private readonly TextBlock _roundsHeading;
     private readonly List<TextBlock> _answers = [];
 
     private AppChange _change;
-    private bool _timelineRunning;
-    private bool _askingWhatsWrong;
 
     public UIElement Root => _root;
 
@@ -52,72 +46,35 @@ internal sealed class AppChangePage
         _heal = change.Kind == AppChangeKind.Heal;
         var p = Theme.Current;
 
-        var eyebrow = new TextBlock
-        {
-            Text = _heal ? "SELF HEAL" : "IDEA!",
-            FontSize = 12,
-            FontWeight = FontWeights.SemiBold,
-            CharacterSpacing = 200,
-            Foreground = Theme.B(p.AccentText),
-        };
-        _headline = new TextBlock { FontSize = 24, FontWeight = FontWeights.Bold, Foreground = Theme.B(p.Text1), TextWrapping = TextWrapping.Wrap };
-        _branch = new TextBlock { FontSize = 12, Foreground = Theme.B(p.Text3), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+        _steps = _heal ? new StepsBar("Heal", "Restart", "Check", "Pull request") : new StepsBar("Build", "Restart", "Try it", "Pull request");
+        _overlay = new AgentOverlay(_heal ? "Agent Healing" : "Agent Building");
+        _overlay.Stop += () => { _overlay.Stopping(); AppChanges.StopRound(_id); };
 
-        // The four steps, one row: a numbered dot (a check once done) and its name.
-        string[] names = _heal ? ["Heal", "Restart", "Check", "Pull request"] : ["Build", "Restart", "Try it", "Pull request"];
-        var steps = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 20 };
-        for (var i = 0; i < names.Length; i++)
-        {
-            var number = new TextBlock { Text = (i + 1).ToString(), FontSize = 12, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            var check = new FontIcon { Glyph = "", FontSize = 11, Visibility = Visibility.Collapsed };
-            var dot = new Border { Width = 24, Height = 24, CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1), Child = new Grid { Children = { number, check } } };
-            var label = new TextBlock { Text = names[i], FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
-            steps.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { dot, label } });
-            _steps[i] = (dot, check, number, label);
-        }
-
-        // While a round runs: what the agent is doing, and Stop.
-        _timeline = new AgentTimeline(_heal ? "Agent Healing" : "Agent Building");
-        _stop.HorizontalAlignment = HorizontalAlignment.Center;
-        _stop.Click += (_, _) => AppChanges.StopRound(_id);
-        _working = new StackPanel { Spacing = 20, Children = { _timeline, _stop } };
-
-        // What the user does next.
-        _cardTitle = new TextBlock { FontSize = 18, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), TextWrapping = TextWrapping.Wrap };
-        _cardText = new TextBlock { FontSize = 14, Foreground = Theme.B(p.Text2), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
-        _input.KeyDown += (_, e) =>
-        {
-            if (e.Key != Windows.System.VirtualKey.Enter || !_primary.IsEnabled) return;
-            e.Handled = true;
-            _onPrimary?.Invoke();
-        };
-        _input.TextChanged += (_, _) => { if (_askingWhatsWrong) _primary.IsEnabled = _input.Text.Trim().Length > 0; };
-        _primary.Click += (_, _) => _onPrimary?.Invoke();
-        _secondary.Click += (_, _) => _onSecondary?.Invoke();
-        _drop.Click += async (_, _) => await DropAsync();
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _primary, _secondary, _drop } };
-        _card = Card(new StackPanel { Spacing = 12, Children = { _cardTitle, _cardText, _input, buttons } });
-        _card.Padding = new Thickness(20);
-
-        _roundsHeading = new TextBlock { Text = "Rounds", FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1) };
-
+        // Where the change is, and what the agent said in each round. Room at the bottom for the bar.
+        _status = new TextBlock { FontSize = 20, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), TextWrapping = TextWrapping.Wrap };
+        _statusText = new TextBlock { FontSize = 14, Foreground = Theme.B(p.Text2), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
         var column = new StackPanel
         {
             MaxWidth = 760,
-            Padding = new Thickness(24, 48, 24, 40),
-            Children =
-            {
-                eyebrow,
-                Gap(_headline, 10),
-                Gap(_branch, 6),
-                Gap(steps, 24),
-                Gap(_working, 32),
-                Gap(_card, 28),
-                Gap(_roundsHeading, 36),
-                Gap(_rounds, 12),
-            },
+            Padding = new Thickness(24, 24, 24, 160),
+            Spacing = 0,
+            Children = { _status, Gap(_statusText, 8), Gap(_rounds, 28) },
         };
-        _root.Children.Add(new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = column });
+        var content = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = column };
+
+        _bar = new AgentBar("", _primary, _drop);
+        _bar.Send += () => _onSend?.Invoke();
+        _primary.Click += (_, _) => _onPrimary?.Invoke();
+        _drop.Click += async (_, _) => await DropAsync();
+
+        _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        _root.Children.Add(_steps.Root);
+        foreach (var layer in new FrameworkElement[] { content, _bar.Root, _overlay.Root })
+        {
+            Grid.SetRow(layer, 1);
+            _root.Children.Add(layer);
+        }
 
         // Listening while on screen; coming back reads the change again (it may have moved on meanwhile).
         _root.Loaded += (_, _) =>
@@ -130,8 +87,7 @@ internal sealed class AppChangePage
         {
             AppChanges.Changed -= OnChanged;
             AppChanges.Step -= OnStep;
-            _timeline.Stop();
-            _timelineRunning = false;
+            _overlay.StopTimeline();
         };
         Apply(change);
     }
@@ -141,59 +97,33 @@ internal sealed class AppChangePage
         if (change.Id != _id) return;
         var before = _change;
         Apply(change);
-        // A round's end or a failed install: said once, as a toast (the card shows what to do next).
+        // A round's end or a failed install: said once, as a toast (the page shows what to do next).
         if (change.Phase == before.Phase && change.Error == before.Error) return;
         if (change.Phase == AppChangePhase.Ready && before.Busy) Toast(_root, "Built. Restart Crew to try it.");
         else if (change.Phase == AppChangePhase.Ready && change.Error is { } failed) Toast(_root, "The new Crew didn't install: " + failed, error: true);
         else if (change.Phase == AppChangePhase.Done) Toast(_root, "Pull request opened.");
-        else if (change.Phase == AppChangePhase.Stopped && change.Error != AppChangeRunner.StoppedByUser) Toast(_root, "The agent stopped: " + change.Error, error: true);
+        else if (change.Phase == AppChangePhase.Stopped && change.Error == AppChangeRunner.StoppedByUser) Toast(_root, "Stopped.");
+        else if (change.Phase == AppChangePhase.Stopped) Toast(_root, "The agent stopped: " + change.Error, error: true);
     }
 
     private void OnStep(string id, AgentStep step)
     {
-        if (id == _id && _timelineRunning) _timeline.Push(step);
+        if (id == _id) _overlay.Push(step);
     }
 
     /// <summary>Shows the change as it is now: changes the kept elements in place, and adds rows only for new rounds.</summary>
     private void Apply(AppChange change)
     {
         _change = change;
-        var p = Theme.Current;
-        _headline.Text = change.Title;
-        _branch.Text = $"{change.Branch} · {AppChanges.Clone}";
 
-        // Steps: done ones checked, the current one in the accent colour.
-        var current = Current(change);
-        var finished = change.Phase is AppChangePhase.Done or AppChangePhase.Nothing;
-        for (var i = 0; i < _steps.Length; i++)
-        {
-            var (dot, check, number, label) = _steps[i];
-            var done = change.Phase == AppChangePhase.Done || i < current && !finished;
-            var now = i == current && !finished;
-            dot.Background = done ? Theme.B(p.Success) : now ? Theme.B(p.Accent) : Theme.B(p.Card);
-            dot.BorderBrush = done ? Theme.B(p.Success) : now ? Theme.B(p.Accent) : Theme.B(p.Border);
-            check.Visibility = done ? Visibility.Visible : Visibility.Collapsed;
-            number.Visibility = done ? Visibility.Collapsed : Visibility.Visible;
-            check.Foreground = Theme.B(Theme.TextOn(p.Success));
-            number.Foreground = now ? Theme.B(p.OnAccent) : Theme.B(p.Text3);
-            label.Foreground = now || done ? Theme.B(p.Text1) : Theme.B(p.Text3);
-            label.FontWeight = now ? FontWeights.SemiBold : FontWeights.Normal;
-        }
+        // Steps: done ones checked, the current one lit; none for a change that ended without finishing.
+        if (change.Phase is AppChangePhase.Nothing or AppChangePhase.Dropped) _steps.Set(-1);
+        else _steps.Set(Current(change), allDone: change.Phase == AppChangePhase.Done);
 
-        // The agent at work, or the next thing to do.
-        _working.Visibility = change.Busy ? Visibility.Visible : Visibility.Collapsed;
-        _card.Visibility = change.Busy ? Visibility.Collapsed : Visibility.Visible;
-        if (change.Busy && !_timelineRunning && _root.IsLoaded)
-        {
-            _timeline.Start(change.Rounds.Count > 0 && change.Rounds[^1].Request.Length > 0 ? change.Rounds[^1].Request : change.Title);
-            _timelineRunning = true;
-        }
-        else if (!change.Busy && _timelineRunning)
-        {
-            _timeline.Stop();
-            _timelineRunning = false;
-        }
-        if (!change.Busy) ShowCard(change);
+        // The agent at work covers the page, as on a widget's tab.
+        if (change.Busy && !_overlay.Working && _root.IsLoaded) _overlay.ShowWorking(Asked(change));
+        else if (!change.Busy) _overlay.Hide();
+        Next(change);
 
         // Rounds: a row per round, built once; the last one's answer fills in when it comes.
         for (var i = 0; i < change.Rounds.Count; i++)
@@ -201,7 +131,14 @@ internal sealed class AppChangePage
             if (i == _answers.Count) AddRound(change.Rounds[i]);
             _answers[i].Text = change.Rounds[i].Answer ?? (i == change.Rounds.Count - 1 && change.Busy ? "Working on it…" : "No answer.");
         }
-        _roundsHeading.Visibility = _rounds.Visibility = change.Rounds.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>The line the agent's steps show under their heading: what the last round asked.</summary>
+    private string Asked(AppChange change)
+    {
+        var request = change.Rounds.Count > 0 ? change.Rounds[^1].Request : change.Request;
+        var line = request.Trim().Split('\n')[0].Trim();
+        return line.Length > 0 ? line : _heal ? "Reading Crew's log" : "Building the idea";
     }
 
     /// <summary>Which of the four steps the change is on.</summary>
@@ -214,73 +151,67 @@ internal sealed class AppChangePage
         _ => 0,
     };
 
-    private void ShowCard(AppChange change)
+    /// <summary>What the page says now, and the bar for the next step: its box (or none) and its button.</summary>
+    private void Next(AppChange change)
     {
         var p = Theme.Current;
-        _cardText.Foreground = Theme.B(p.Text2);
-        _drop.Visibility = change.Open && change.Phase != AppChangePhase.Installing ? Visibility.Visible : Visibility.Collapsed;
-        _askingWhatsWrong &= change.Phase == AppChangePhase.Checking;
+        _statusText.Foreground = Theme.B(p.Text2);
+        var ask = (Action)(() => Again(_bar.Request()));
         switch (change.Phase)
         {
+            case AppChangePhase.Working or AppChangePhase.Opening:
+                Say(_heal ? "Healing" : "Building", "The agent is at work.", null, null, null);
+                break;
             case AppChangePhase.Ready:
-                Show(_heal ? "The fix is built" : "Your idea is built", change.Error is { } failed
+                Say(_heal ? "The fix is built" : "Your idea is built", change.Error is { } failed
                         ? "The last install failed: " + failed + "\nRestart builds it again."
-                        : "Restart Crew to try it. Crew installs this build, starts again and opens this tab.",
-                    ("", "Restart", () => _ = RestartAsync()), null, input: null);
-                if (change.Error is not null) _cardText.Foreground = Theme.B(Theme.TextOn(p.Critical));
+                        : "Restart Crew to try it: Crew installs this build, starts again and opens this tab.",
+                    "Ask for a change", ask, ("", "Restart", () => _ = RestartAsync()));
+                if (change.Error is not null) _statusText.Foreground = Theme.B(Theme.TextOn(p.Critical));
                 break;
             case AppChangePhase.Installing:
-                Show("Installing", "Crew builds it, closes and starts again on it. This takes a minute or two.", null, null, input: null);
-                break;
-            case AppChangePhase.Checking when _askingWhatsWrong:
-                Show(_heal ? "What's still wrong?" : "What should change?", "Say what you see. The agent changes it, then Crew asks you to restart again.",
-                    ("", "Send", () => Again(_input.Text)), ("", "Back", () => { _askingWhatsWrong = false; ShowCard(_change); }),
-                    input: _heal ? "It still fails when…" : "It works, but…");
+                Say("Installing", "Crew builds it, closes and starts again on it. This takes a minute or two.", null, null, null);
                 break;
             case AppChangePhase.Checking:
-                Show(_heal ? "Is it fixed?" : "Does it work?", "Crew is running the new build. Try it, then say.",
-                    ("", _heal ? "Fixed" : "Works", () => AppChanges.Works(_id)),
-                    ("", "Not yet", () => { _askingWhatsWrong = true; ShowCard(_change); }), input: null);
+                Say(_heal ? "Is it fixed?" : "Does it work?", "Crew is running the new build. Try it. Still wrong? Say what below.",
+                    _heal ? "What's still wrong?" : "What should change?", ask, ("", _heal ? "Fixed" : "Works", () => AppChanges.Works(_id)));
                 break;
             case AppChangePhase.Stopped when change.Rounds.Count > 0 && change.Rounds[^1].Pr:
-                Show("The pull request wasn't opened", change.Error ?? "The agent stopped.", ("", "Try again", () => AppChanges.Works(_id)), null, input: null);
+                Say("The pull request wasn't opened", change.Error ?? "The agent stopped.", null, null, ("", "Try again", () => AppChanges.Works(_id)));
                 break;
             case AppChangePhase.Stopped:
-                Show(change.Error == AppChangeRunner.StoppedByUser ? "Stopped" : "The agent stopped",
-                    change.Error == AppChangeRunner.StoppedByUser ? "Try again when you're ready, with anything to do differently." : change.Error ?? "It couldn't finish.",
-                    ("", "Try again", () => Again(_input.Text.Trim().Length > 0 ? _input.Text : "Carry on where you stopped.")), null,
-                    input: "Optional: what to do differently");
+                var byYou = change.Error == AppChangeRunner.StoppedByUser;
+                Say(byYou ? "Stopped" : "The agent stopped", byYou ? "Try again when you're ready, with anything to do differently." : change.Error ?? "It couldn't finish.",
+                    "Optional: what to do differently", ask,
+                    ("", "Try again", () => { var r = _bar.Request(); Again(r.Length > 0 ? r : "Carry on where you stopped."); }));
                 break;
             case AppChangePhase.Done:
-                Show("Pull request opened", change.PrUrl ?? "", ("", "Open", () => _ = OpenPrAsync()), null, input: null);
+                Say("Pull request opened", change.PrUrl ?? "", null, null, ("", "Open", () => _ = OpenPrAsync()));
                 break;
             case AppChangePhase.Nothing:
-                Show("Nothing to fix", "Crew's log shows nothing worth fixing right now. Nothing was changed.", null, null, input: null);
+                Say("Nothing to fix", "Crew's log shows nothing worth fixing right now. Nothing was changed.", null, null, null);
                 break;
             case AppChangePhase.Dropped:
-                Show("Dropped", $"No pull request was opened. The agent's commits stay on {change.Branch}.", null, null, input: null);
+                Say("Dropped", $"No pull request was opened. The agent's commits stay on {change.Branch}.", null, null, null);
                 break;
         }
+        _drop.Visibility = change.Open && change.Phase is not (AppChangePhase.Installing or AppChangePhase.Working or AppChangePhase.Opening)
+            ? Visibility.Visible : Visibility.Collapsed;
+        _bar.Root.Visibility = !change.Busy && (_primary.Visibility == Visibility.Visible || _drop.Visibility == Visibility.Visible)
+            ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    /// <summary>Sets the card's title, text, the input (null hides it) and its two buttons (null hides one).</summary>
-    private void Show(string title, string text, (string Glyph, string Label, Action Run)? primary, (string Glyph, string Label, Action Run)? secondary, string? input)
+    /// <summary>Sets the status, the bar's box (a hint and what Enter does; null hides it) and its main button (null hides it).</summary>
+    private void Say(string status, string text, string? box, Action? send, (string Glyph, string Label, Action Run)? button)
     {
-        _cardTitle.Text = title;
-        _cardText.Text = text;
-        _input.Visibility = input is null ? Visibility.Collapsed : Visibility.Visible;
-        _input.PlaceholderText = input ?? "";
-        Set(_primary, primary, ref _onPrimary);
-        Set(_secondary, secondary, ref _onSecondary);
-        _primary.IsEnabled = !_askingWhatsWrong || _input.Text.Trim().Length > 0;
-        if (input is not null && _root.IsLoaded) _input.Focus(FocusState.Programmatic);
-
-        static void Set(Button b, (string Glyph, string Label, Action Run)? what, ref Action? run)
-        {
-            b.Visibility = what is null ? Visibility.Collapsed : Visibility.Visible;
-            run = what?.Run;
-            if (what is { } w) Relabel(b, w.Glyph, w.Label);
-        }
+        _status.Text = status;
+        _statusText.Text = text;
+        _bar.ShowInput(box);
+        _onSend = send;
+        _primary.Visibility = button is null ? Visibility.Collapsed : Visibility.Visible;
+        _onPrimary = button?.Run;
+        if (button is { } b) Relabel(_primary, b.Glyph, b.Label);
+        if (box is not null && _root.IsLoaded) _bar.Focus();
     }
 
     private void AddRound(AppChangeRound round)
@@ -310,8 +241,7 @@ internal sealed class AppChangePage
     private void Again(string request)
     {
         if (request.Trim().Length == 0) return;
-        _input.Text = "";
-        _askingWhatsWrong = false;
+        _bar.Clear();
         AppChanges.Again(_id, request);
     }
 

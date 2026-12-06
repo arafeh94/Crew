@@ -8,9 +8,10 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// A widget's tab. New: the builder (animation, input, hint). Each request is an agent round, with the animation
-/// over the page while it runs. Editing: the widget full page with the input, Undo, Cancel (asks first) and Save
-/// floating over it. The widget's own tab buttons, Refresh, Edit (Save while editing), Pin and Uninstall are one
+/// A widget's tab. New: the builder (animation, input, hint). Each request is an agent round, with the agent's steps
+/// and Stop over the page while it runs (<see cref="AgentOverlay"/>). Editing: the widget full page with the input,
+/// Undo, Cancel (asks first) and Save floating over it (<see cref="AgentBar"/>). Until it is saved, the steps (Build,
+/// Try it, Save) show over the page, the same as on a Self heal or Idea! tab. The widget's own tab buttons, Refresh, Edit (Save while editing), Pin and Uninstall are one
 /// menu on the tab: its ⋯ (<see cref="Actions"/>) and its right-click (<see cref="Menu"/>).
 /// The widget runs from Crew's start, unless paused: Pause closes its page (no CPU or memory) and it stays closed,
 /// across restarts, until Resume. A widget nobody has looked at for 10 minutes (its tab not picked) sleeps the same
@@ -32,14 +33,12 @@ public sealed partial class WidgetPage
     private readonly ScrollViewer _builder = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     private readonly WidgetComposer _composer;
 
-    private readonly Grid _overlay;
-    private readonly BuildingAnimation _overlayAnimation = new();
-    private readonly AgentTimeline _timeline = new();
+    private readonly AgentOverlay _overlay = new();
+    private readonly StepsBar _steps = new("Build", "Try it", "Save");
 
-    // While editing: the widget faded behind, the edit input at the bottom centre.
+    // While editing: the widget faded behind, the edit bar at the bottom centre.
     private readonly Grid _editBar = new() { Background = Theme.B(Theme.Current.Page, 0xB8) };
-    private readonly TextBox _editInput = Input("Ask for a change");
-    private readonly TextBlock _editError = ErrorText();
+    private readonly AgentBar _bar;
     private readonly Button _undo = CrewButton("\uE7A7", "Undo");
     private readonly Button _cancel = CrewButton("\uE711", "Cancel");
     private readonly Button _save = CrewButton("\uE74E", "Save", primary: true);
@@ -54,7 +53,8 @@ public sealed partial class WidgetPage
     private Mode _before;
     private bool _loaded;
     private bool _closed;
-    private CancellationTokenSource? _round; // the agent round running, cancelled when the tab closes
+    private CancellationTokenSource? _round; // the agent round running, cancelled when the tab closes or on Stop
+    private bool _stopped; // Stop was clicked in this round
 
     public UIElement Root => _root;
     /// <summary>The tab header's ⋯: opens <see cref="Menu"/>.</summary>
@@ -88,39 +88,19 @@ public sealed partial class WidgetPage
         _composer.Submit += () => _ = BuildAsync();
         _builder.Content = _composer.Root;
 
-        _overlay = new Grid { Background = Theme.B(Theme.Current.Page, 0xEE), Children = { _overlayAnimation, _timeline } };
+        _overlay.Stop += StopRound;
 
-        _editInput.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) { e.Handled = true; _ = SendAsync(_editInput); } };
+        _bar = new AgentBar("Ask for a change", _undo, _cancel, _save);
+        _bar.Send += () => _ = SendAsync(_bar.Request(), _bar.Clear);
         _undo.Click += (_, _) => Undo();
         _cancel.Click += (_, _) => _ = ConfirmCancelAsync();
         _save.Click += (_, _) => Save();
         _menu.Opening += (_, _) => FillMenu();
         _actions.Flyout = _menu;
-        var editPanel = new Border
-        {
-            Background = Theme.B(Theme.Current.Card),
-            BorderBrush = Theme.B(Theme.Current.Border),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(8),
-            MaxWidth = 760,
-            Margin = new Thickness(12, 12, 12, 24),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Bottom,
-            Child = new StackPanel
-            {
-                Spacing = 6,
-                Children =
-                {
-                    new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { Sized(_editInput, 460), _undo, _cancel, _save } },
-                    _editError,
-                },
-            },
-        };
         _actions.Width = _actions.Height = 22;
         if (_actions.Content is FontIcon more) more.FontSize = 10;
         _actions.VerticalAlignment = VerticalAlignment.Center;
-        _editBar.Children.Add(editPanel);
+        _editBar.Children.Add(_bar.Root);
 
         var resume = CrewButton("\uE768", "Resume", primary: true);
         resume.HorizontalAlignment = HorizontalAlignment.Center;
@@ -139,11 +119,15 @@ public sealed partial class WidgetPage
             },
         });
 
-        _root.Children.Add(_view);
-        _root.Children.Add(_builder);
-        _root.Children.Add(_overlay);
-        _root.Children.Add(_editBar);
-        _root.Children.Add(_paused);
+        // The steps on top (until saved); the page, and what covers it, under them.
+        _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        _root.Children.Add(_steps.Root);
+        foreach (var layer in new UIElement[] { _view, _builder, _overlay.Root, _editBar, _paused })
+        {
+            Grid.SetRow((FrameworkElement)layer, 1);
+            _root.Children.Add(layer);
+        }
 
         if (isNew) Show(Mode.Builder);
         else if (info.Paused) Show(Mode.Paused);
@@ -224,6 +208,7 @@ public sealed partial class WidgetPage
     {
         var old = _view;
         _view = NewView();
+        Grid.SetRow(_view, 1);
         _root.Children[_root.Children.IndexOf(old)] = _view;
         _loaded = false;
         old.SetButtons([]); // its buttons on Crew's components go with it
@@ -324,19 +309,18 @@ public sealed partial class WidgetPage
         _mode = mode;
         var info = _host.Store.Get(Id);
         _builder.Visibility = mode == Mode.Builder ? Visibility.Visible : Visibility.Collapsed;
-        var busy = mode is Mode.Working or Mode.Loading;
-        _overlay.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
-        // Loading a page shows the logo; an agent at work shows what it is doing.
-        _overlayAnimation.Visibility = mode == Mode.Loading ? Visibility.Visible : Visibility.Collapsed;
-        _timeline.Visibility = mode == Mode.Working ? Visibility.Visible : Visibility.Collapsed;
-        if (mode == Mode.Loading) _overlayAnimation.Start(); else _overlayAnimation.Stop();
-        if (mode != Mode.Working) _timeline.Stop();
+        // Loading a page shows the logo; an agent at work shows what it is doing (SendAsync starts it).
+        if (mode == Mode.Loading) _overlay.ShowLoading();
+        else if (mode != Mode.Working) _overlay.Hide();
+        // Build, Try it, Save: shown until the widget is saved (and while a saved one is edited).
+        _steps.Root.Visibility = mode is Mode.Builder or Mode.Working or Mode.Editing ? Visibility.Visible : Visibility.Collapsed;
+        _steps.Set(mode == Mode.Editing ? 1 : 0);
         _editBar.Visibility = mode == Mode.Editing ? Visibility.Visible : Visibility.Collapsed;
         _actions.Visibility = mode is Mode.Editing or Mode.Saved or Mode.Paused ? Visibility.Visible : Visibility.Collapsed;
         _paused.Visibility = mode == Mode.Paused ? Visibility.Visible : Visibility.Collapsed;
         if (mode == Mode.Paused) _pausedText.Text = $"{info.Name} isn't running, so it uses no CPU or memory. What it saved is kept.";
         _undo.Visibility = info.Round > Math.Max(1, info.SavedVersion ?? 1) ? Visibility.Visible : Visibility.Collapsed;
-        if (mode == Mode.Editing) _editInput.Focus(FocusState.Programmatic);
+        if (mode == Mode.Editing) _bar.Focus();
         if (mode == Mode.Builder) _composer.Focus();
     }
 
@@ -344,7 +328,7 @@ public sealed partial class WidgetPage
     private Task BuildAsync()
     {
         if (_composer.Mode is { } kind) return ChangeCrewAsync(kind);
-        if (_mode == Mode.Working || _composer.Input.Text.Trim().Length == 0) return Task.CompletedTask;
+        if (_mode == Mode.Working || _composer.Input.Text.Trim().Length == 0 && _composer.Files.Count == 0) return Task.CompletedTask;
         var request = _composer.Request(path => { var f = _host.Store.AddFolder(Id, path); _view.MapFolders(); return f; });
         return SendAsync(request, _composer.Clear);
     }
@@ -367,16 +351,24 @@ public sealed partial class WidgetPage
         if (!Saved) await CancelAsync();
     }
 
-    private Task SendAsync(TextBox input) => SendAsync(input.Text.Trim(), () => input.Text = "");
+    /// <summary>Stop over the agent's steps: the round is cancelled, which stops the agent; the page goes back to where it was.</summary>
+    private void StopRound()
+    {
+        if (_round is not { } round) return;
+        _stopped = true;
+        _overlay.Stopping();
+        round.Cancel();
+    }
 
     private async Task SendAsync(string request, Action sent)
     {
         if (request.Length == 0 || _mode == Mode.Working) return;
         _before = _mode;
-        _composer.Error.Visibility = _editError.Visibility = Visibility.Collapsed;
+        _composer.Error.Visibility = _bar.Error.Visibility = Visibility.Collapsed;
+        _stopped = false;
         Show(Mode.Working);
-        _timeline.Start(request);
-        var timeline = _timeline;
+        _overlay.ShowWorking(request);
+        var overlay = _overlay;
         var ui = _root.DispatcherQueue;
         RoundResult result;
         var round = new CancellationTokenSource();
@@ -385,7 +377,13 @@ public sealed partial class WidgetPage
         try
         {
             var builder = _host.Builder();
-            result = await Task.Run(() => builder.RunRoundAsync(Id, request, token, step => ui.TryEnqueue(() => timeline.Push(step))));
+            result = await Task.Run(() => builder.RunRoundAsync(Id, request, token, step => ui.TryEnqueue(() => overlay.Push(step))));
+        }
+        catch (OperationCanceledException) when (_stopped && !_closed)
+        {
+            Show(_before);
+            Toast(_root, "Stopped.");
+            return;
         }
         catch (Exception ex) { result = new RoundResult(false, ex.Message); }
         finally
@@ -399,7 +397,7 @@ public sealed partial class WidgetPage
         {
             Notify($"{Name}: the agent stopped", result.Error ?? "It couldn't build the widget.");
             Show(_before);
-            var error = _before == Mode.Builder ? _composer.Error : _editError;
+            var error = _before == Mode.Builder ? _composer.Error : _bar.Error;
             error.Text = result.Error ?? "the agent couldn't build it";
             error.Visibility = Visibility.Visible;
             return;
@@ -499,26 +497,9 @@ public sealed partial class WidgetPage
         private static partial uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
     }
 
-    private static TextBox Input(string placeholder) => new() { PlaceholderText = placeholder, AcceptsReturn = false };
-
-    private static TextBlock ErrorText() => new()
-    {
-        Foreground = Theme.B(Theme.Current.Critical),
-        TextWrapping = TextWrapping.Wrap,
-        MaxWidth = 520,
-        HorizontalAlignment = HorizontalAlignment.Center,
-        Visibility = Visibility.Collapsed,
-    };
-
     private static FrameworkElement Spaced(FrameworkElement e, double top)
     {
         e.Margin = new Thickness(0, top, 0, 0);
-        return e;
-    }
-
-    private static FrameworkElement Sized(FrameworkElement e, double width)
-    {
-        e.Width = width;
         return e;
     }
 
