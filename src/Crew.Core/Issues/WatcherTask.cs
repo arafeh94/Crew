@@ -68,13 +68,19 @@ public static partial class WatcherTask
     /// <summary>The title is an @claude task's: it starts with "@claude" as a whole word.</summary>
     public static bool IsTitle(string? title) => title is not null && Prefix().IsMatch(title.TrimStart());
 
+    /// <summary>
+    /// Line ends as \n: a WinUI TextBox gives its text with \r between lines, and Regex's multiline ^ and $ only know \n,
+    /// so the box's whole description read as one line and its "projects:" line was never found.
+    /// </summary>
+    private static string Unix(string s) => s.Replace("\r\n", "\n").Replace('\r', '\n');
+
     /// <summary>The two lines the watcher reads.</summary>
     public static string Lines(ClaudePicks p) => $"projects: {string.Join(", ", p.Projects)}\nbases: {string.Join(", ", p.Bases)}";
 
     /// <summary>The description with its projects/bases lines replaced by <paramref name="p"/>'s, at the end.</summary>
     public static string WithLines(string description, ClaudePicks p)
     {
-        var kept = Line().Replace(description, "").TrimEnd();
+        var kept = Line().Replace(Unix(description), "").TrimEnd();
         return (kept.Length > 0 ? kept + "\n\n" : "") + Lines(p);
     }
 
@@ -112,7 +118,7 @@ public static partial class WatcherTask
     public static (ClaudePicks? Picks, string? Error) Read(string description, IReadOnlyList<ClaudeProject> known, IReadOnlyList<string> baseBranches)
     {
         string? projects = null, bases = null;
-        foreach (Match m in Line().Matches(description))
+        foreach (Match m in Line().Matches(Unix(description)))
         {
             var key = m.Groups[1].Value.ToLowerInvariant();
             if (key.StartsWith("project", StringComparison.Ordinal)) projects = m.Groups[2].Value;

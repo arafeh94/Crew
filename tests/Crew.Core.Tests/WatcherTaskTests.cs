@@ -25,6 +25,20 @@ public class WatcherTaskTests
     }
 
     [Fact]
+    public void Lines_are_read_from_the_text_box_whose_lines_end_in_cr()
+    {
+        // The New issue box gives its text with \r between lines.
+        var box = "Stop all writes.\r\r:::crew checklist title=\"Done when\"\r- [ ] No writes\r:::\r\rprojects: schools_backend, schools_web\rbases: dev";
+        var (picks, error) = WatcherTask.Read(box, Known, Bases);
+        Assert.Null(error);
+        Assert.Equal(["schools_backend", "schools_web"], picks!.Projects);
+        Assert.Equal(["dev"], picks.Bases);
+        var again = WatcherTask.WithLines(box, new ClaudePicks(["schools_web"], ["uat"]));
+        Assert.EndsWith(":::\n\nprojects: schools_web\nbases: uat", again);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(again, "projects:"));
+    }
+
+    [Fact]
     public void Claude_is_a_token_only_when_on()
     {
         Assert.Equal(TokenKind.Watcher, NoteTokens.Resolve("claude", Ctx(true))?.Kind);
