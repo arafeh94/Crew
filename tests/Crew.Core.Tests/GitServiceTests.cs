@@ -87,6 +87,28 @@ public class GitServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task BranchJustMadeFromDev_IsNotMerged_UntilItIs()
+    {
+        await Git("init", "-q", "-b", "dev");
+        await Commit("initial");
+        await Commit("small change (#868)");
+        await Git("branch", "PROJ-9-hide-deleted-users"); // made from dev, nothing of its own yet: its tip is in dev
+
+        var fresh = await new GitService(_git).FactsAsync([_repo], "PROJ-9", CancellationToken.None, ["dev"]);
+        Assert.Empty(Assert.Single(fresh.Branches).Into);
+
+        await Git("checkout", "-q", "PROJ-9-hide-deleted-users");
+        await Commit("hide deleted users"); // its first commit doesn't name the key
+        var open = await new GitService(_git).FactsAsync([_repo], "PROJ-9", CancellationToken.None, ["dev"]);
+        Assert.Empty(Assert.Single(open.Branches).Into);
+
+        await Git("checkout", "-q", "dev");
+        await Git("-c", "user.name=Sam", "-c", "user.email=s@e.com", "merge", "-q", "--no-ff", "-m", "Merge branch 'PROJ-9-hide-deleted-users' into dev", "PROJ-9-hide-deleted-users");
+        var merged = await new GitService(_git).FactsAsync([_repo], "PROJ-9", CancellationToken.None, ["dev"]);
+        Assert.Equal(["dev"], Assert.Single(merged.Branches).Into);
+    }
+
+    [Fact]
     public async Task SquashMergedIntoDev_CountsAsMerged()
     {
         await Git("init", "-q", "-b", "main");

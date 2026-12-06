@@ -350,9 +350,14 @@ public sealed class GitService(IGitRunner git)
             // Squash and rebase merges (GitHub's "Squash and merge") leave the branch's commits out of the target's
             // history, so a target that already has the same changes counts too (git cherry). Every branch, and every
             // target of it, is checked at the same time.
+            // A branch whose tip is in the target counts only when the target also names the key: every merge leaves
+            // such a commit (a pull request's or git's merge message names the branch; a fast-forward brings the
+            // branch's own commits). A branch just made from dev, with nothing of its own yet, has its tip in dev too
+            // and showed "merged into dev" with an empty diff.
             async Task<GitBranch> Branch((string Full, string Bare, DateTimeOffset At) b)
             {
-                var into = Task.WhenAll(targets.Select(async target => target.Branches.Contains(b.Full) || await SameChangesCachedAsync(repo, target.Ref, Sha(target.Ref), b.Full, Sha(b.Full), ct)));
+                var into = Task.WhenAll(targets.Select(async target => target.Branches.Contains(b.Full) && target.Commits.Count > 0
+                    || await SameChangesCachedAsync(repo, target.Ref, Sha(target.Ref), b.Full, Sha(b.Full), ct)));
                 var tags = TagsContaining(b.Full);
                 var hit = await into;
                 return new GitBranch(name, b.Bare, b.At, targets.Where((_, i) => hit[i]).Select(t => t.Name).ToList(), (await tags).Concat(commitTags).Distinct().ToList());
