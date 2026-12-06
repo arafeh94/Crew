@@ -973,6 +973,8 @@
   }
 
   // ---------- the leaderboard: comments on the team's Bug Swarm task, one board per run length
+  // The team's Bug Swarm task (rooms and scores) unless someone picked another: the same one Bug Hop uses.
+  const DEFAULT_BOARD = "INSTRUCT-1127";
   const lb = { key: null, entries: null, loading: false, loadedAt: 0, error: "", setup: false, checking: false, setupError: "", pending: "", tab: null };
 
   async function loadBoard(force) {
@@ -1380,6 +1382,7 @@
     try { me = (await crew.context()).user || null; } catch { }
     await loadSettings();
     try { lb.key = SC.issueKey(await crew.storage.get("board")); } catch { }
+    if (!lb.key) lb.key = DEFAULT_BOARD;
     renderDevs(); renderLengths(); renderBoards();
     loadBoard(true);
     crew.on("themeChanged", () => setTimeout(readTheme, 50));
