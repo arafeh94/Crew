@@ -55,9 +55,6 @@ internal sealed class WidgetComposer
     // What a mode changes: the box's hint and the Build button.
     private readonly string _buildGlyph, _placeholder;
 
-    // What a mode changes: the box's hint and the Build button.
-    private readonly string _buildGlyph, _placeholder;
-
     public UIElement Root { get; }
     public TextBox Input { get; }
     public TextBlock Error { get; }
