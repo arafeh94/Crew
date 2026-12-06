@@ -7,7 +7,7 @@ namespace Crew.App.Views;
 
 /// <summary>
 /// The status move picker, one for every place that moves an issue (the board row's ⏩, the issue's Status tile):
-/// "Move KEY from Status to", then the statuses it can go to in <see cref="MoveOrder"/>'s order (the next step first),
+/// the statuses it can go to in <see cref="MoveOrder"/>'s order (the next step first),
 /// or this user's own order from Settings → Jira → Status menu order, with "Back to &lt;status&gt;" first where they
 /// turned it on. Never the status it is in. No tile is highlighted. Picking a tile raises Changed with that move's ID.
 /// </summary>
@@ -62,7 +62,7 @@ internal static class MovePicker
             else sections.Add((section, moves.Count));
         }
         if (tiles.Count == 0) return null;
-        var pick = new GridPicker { Header = $"Move {key} from {status} to", Command = true, Sections = sections };
+        var pick = new GridPicker { Command = true, Sections = sections };
         pick.Set(tiles, "");
         return pick;
     }
