@@ -873,9 +873,39 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         _lightUntil = now + TimeSpan.FromMinutes(1);
         Log.Write($"issue {_key}: moved to {status} here, shown without reading Jira");
         RenderFacts(_ctx);
+        _ = FollowMoveAsync();
     }
 
     private DateTimeOffset _lightUntil;
+    private int _followRun;
+
+    /// <summary>
+    /// Jira's automations act a few seconds after a move (the reviewer or QA assigned, the status before a pause
+    /// saved): Crew looks about 1.5, 3, 5, 10 and 20 s after a move made here, whether Crew is in front or not (the 10 s check
+    /// only runs while it is), with the small "updated?" read, and reads the issue alone only when it changed.
+    /// </summary>
+    private async Task FollowMoveAsync()
+    {
+        var run = ++_followRun; // a newer move starts its own follow-up
+        foreach (var wait in new[] { 1.5, 1.5, 2, 5, 10 }) // about 1.5, 3, 5, 10 and 20 s after the move
+        {
+            await Task.Delay(TimeSpan.FromSeconds(wait));
+            if (run != _followRun || _ctx is not { } shown) return;
+            if (_watching) continue; // the 10 s check is looking right now
+            _watching = true;
+            try
+            {
+                if (await _host.Jira.UpdatedAsync(_key, CancellationToken.None) is { } updated && updated != shown.Issue.Updated
+                    && !await LightAsync(shown))
+                {
+                    await LoadAsync(analyze: false); // moved again by someone else: read it whole
+                    return;
+                }
+            }
+            catch (Exception ex) { Log.Write($"issue {_key}: after the move: {ex.Message}"); return; }
+            finally { _watching = false; }
+        }
+    }
 
     /// <summary>
     /// After a move made here: the issue alone, read again (1 call), when its status is still the one shown. False
