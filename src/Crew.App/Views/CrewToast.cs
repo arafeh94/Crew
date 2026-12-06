@@ -7,7 +7,8 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// Crew's one toast: a message card at the bottom of the window, with any number of buttons (Undo, Pick, More …).
+/// Crew's one toast: a message card in the window's bottom-left corner (beside the work, not over the buttons at the
+/// bottom centre), with any number of buttons (Undo, Pick, More …).
 /// Only one shows at a time (a new one replaces it). It stays long enough to read — about 4 s for a few words, up to
 /// 8 s for a sentence, 7 s for an error, 10 s with buttons — and while the pointer is on it, it doesn't go. The first
 /// button is filled in the theme's accent, any others are accent text; a click runs it and closes the toast; with
@@ -21,14 +22,7 @@ public static class CrewToast
 
     private static Popup? _current;
 
-    public static void Show(FrameworkElement anyInWindow, string text, bool error = false, params Button[] buttons) =>
-        Open(anyInWindow, text, error, corner: false, buttons);
-
-    /// <summary>The same toast in the window's bottom-left corner (Auto's answers, beside the work rather than over it).</summary>
-    public static void ShowInCorner(FrameworkElement anyInWindow, string text, bool error = false, params Button[] buttons) =>
-        Open(anyInWindow, text, error, corner: true, buttons);
-
-    private static void Open(FrameworkElement anyInWindow, string text, bool error, bool corner, Button[] buttons)
+    public static void Show(FrameworkElement anyInWindow, string text, bool error = false, params Button[] buttons)
     {
         if (anyInWindow.XamlRoot is not { } root) return;
         if (_current is { } old) old.IsOpen = false;
@@ -108,8 +102,8 @@ public static class CrewToast
         }
 
         card.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-        popup.HorizontalOffset = corner ? 24 : (root.Size.Width - card.DesiredSize.Width) / 2;
-        popup.VerticalOffset = root.Size.Height - card.DesiredSize.Height - (corner ? 24 : 32);
+        popup.HorizontalOffset = 24;
+        popup.VerticalOffset = root.Size.Height - card.DesiredSize.Height - 24;
         popup.IsOpen = true;
         _current = popup;
 

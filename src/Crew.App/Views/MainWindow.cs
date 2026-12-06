@@ -717,9 +717,10 @@ public sealed partial class MainWindow : Window
                 Tag = "change:" + changeId,
             };
             _changeTabs[changeId] = tab;
-            // Next to the tab it came from (the widget builder's, which then closes): it takes that tab's place.
-            var at = _tabs.SelectedIndex;
-            _tabs.TabItems.Insert(at >= 0 ? at + 1 : _tabs.TabItems.Count, tab);
+            // Next to the tab it came from (the widget builder's, which then closes), so it takes that tab's place; never
+            // before Home (among the pinned tabs), where a change opened at start or from a toast would otherwise land.
+            var at = Math.Max(_tabs.SelectedIndex, _tabs.TabItems.IndexOf(_home)) + 1;
+            _tabs.TabItems.Insert(Math.Clamp(at, 0, _tabs.TabItems.Count), tab);
         }
         _tabs.SelectedItem = tab;
     }
