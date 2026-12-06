@@ -17,7 +17,7 @@ const text = file => fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n");
 
 test("every multiplayer game carries both shared files, and every copy is the same", () => {
   const list = games();
-  for (const g of ["bug-hop", "backlog"]) assert.ok(list.includes(g), g + " uses the shared room files");
+  for (const g of ["bug-hop", "backlog", "bug-swarm"]) assert.ok(list.includes(g), g + " uses the shared room files");
   for (const f of SHARED) {
     const first = text(path.join(gallery, list[0], f));
     for (const g of list) {
