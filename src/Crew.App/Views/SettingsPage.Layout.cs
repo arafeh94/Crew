@@ -882,9 +882,25 @@ public sealed partial class SettingsPage
         ShowApiStatus();
         var extension = CrewButton("\uE896", "Install extension");
         extension.Click += (_, _) => InstallExtension();
-        var extRow = SRow("Crew links browser extension", "Opens Jira links in Crew and adds a Crew button to Jira (Edge, Chrome). Needs the Local API.", extension).Under(_extensionResult);
+        var extRow = SRow("Crew links browser extension", "Opens Jira links in Crew and adds a Crew button to Jira (Edge, Chrome). Needs the Local API.", extension)
+            .Under(_extensionResult).Under(_extensionPath);
         _extensionResult.FontSize = 12.5;
         _extensionResult.Foreground = Theme.B(p.Text2);
+        _extensionPathText.FontFamily = SettingsKit.Mono;
+        _extensionPathText.Foreground = Theme.B(p.AccentText);
+        var copyPath = IconButton(new FontIcon { Glyph = "\uE8C8", FontSize = 13 }, "Copy folder path");
+        copyPath.Width = copyPath.Height = 28;
+        copyPath.VerticalAlignment = VerticalAlignment.Center;
+        copyPath.Click += (_, _) =>
+        {
+            var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            data.SetText(_extensionPathText.Text);
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+            Toast(copyPath, "Folder path copied");
+        };
+        _extensionPath.Children.Add(_extensionPathText);
+        Grid.SetColumn(copyPath, 1);
+        _extensionPath.Children.Add(copyPath);
         void ApiSwitch() => extension.IsEnabled = _apiOn.IsOn;
         _apiOn.Toggled += (_, _) => ApiSwitch();
         _afterLoad.Add(ApiSwitch);

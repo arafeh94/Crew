@@ -291,8 +291,11 @@ public class QuickIssueService(IJiraClient jira, IRelay relay, IModelHealth? hea
 
     /// <param name="plan">Tier and due date, set right after the issue is created.</param>
     /// <param name="images">Uploaded after creation and shown at the end of the description.</param>
-    public async Task<CreatedIssue> CreateAsync(IssueDraft d, CancellationToken ct, TaskPlan? plan = null, IReadOnlyList<UploadFile>? images = null)
+    /// <param name="team">The people an @name in the description mentions (Jira notifies them); none without it.</param>
+    public async Task<CreatedIssue> CreateAsync(IssueDraft d, CancellationToken ct, TaskPlan? plan = null, IReadOnlyList<UploadFile>? images = null,
+        IReadOnlyList<TeamMember>? team = null)
     {
+        team ??= [];
         images ??= [];
         if (images.FirstOrDefault(i => i.Data.LongLength > CommentService.MaxImageBytes) is { } big)
             throw new JiraException(400, $"{big.FileName} is larger than {CommentService.MaxImageBytes / 1024 / 1024} MB.");
@@ -300,7 +303,7 @@ public class QuickIssueService(IJiraClient jira, IRelay relay, IModelHealth? hea
         var types = await jira.IssueTypesAsync(d.ProjectKey, ct);
         var type = types.FirstOrDefault(t => !t.Subtask && t.Name.Equals(d.Type, StringComparison.OrdinalIgnoreCase))
             ?? throw new JiraException(400, $"Project {d.ProjectKey} has no \"{d.Type}\" issue type. It has: {string.Join(", ", types.Where(t => !t.Subtask).Select(t => t.Name))}.");
-        var issue = new NewIssue(d.ProjectKey, type.Id, Clip(d.Summary, CreateMax), d.Description, d.Assignee?.AccountId, d.Labels, d.Parent);
+        var issue = new NewIssue(d.ProjectKey, type.Id, Clip(d.Summary, CreateMax), d.Description, d.Assignee?.AccountId, d.Labels, d.Parent, CommentService.Mentions(team));
         CreatedIssue created;
         try { created = await jira.CreateIssueAsync(issue, ct); }
         catch (JiraException ex) when (issue.Labels is { Count: > 0 } && ex.Status == 400 && ex.Message.Contains("labels", StringComparison.OrdinalIgnoreCase))
@@ -316,7 +319,7 @@ public class QuickIssueService(IJiraClient jira, IRelay relay, IModelHealth? hea
                 var named = images.Select((f, i) => f with { FileName = CommentService.UploadName(f.FileName, stamp, i) }).ToList();
                 var uploaded = await jira.AddAttachmentsAsync(created.Key, named, ct);
                 var names = uploaded.Count == named.Count ? uploaded.Select(a => a.FileName).ToList() : named.Select(f => f.FileName).ToList();
-                await jira.SetWikiDescriptionAsync(created.Key, CommentService.WikiBody(d.Description, [], names), ct);
+                await jira.SetWikiDescriptionAsync(created.Key, CommentService.WikiBody(d.Description, team, names), ct);
             }
             catch (JiraException ex) { throw new JiraException(ex.Status, $"Created {created.Key}, but couldn't add the images: {ex.Message}"); }
         }

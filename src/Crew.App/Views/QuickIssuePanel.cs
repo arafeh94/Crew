@@ -75,7 +75,7 @@ public sealed class QuickIssuePanel
     // ---- Step 2: the draft.
     private readonly StackPanel _step2 = new() { Spacing = 12, Visibility = Visibility.Collapsed };
     private readonly TextBlock _sourceLabel = new() { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _sourceNote = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _sourceNote = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap, MaxLines = 1, VerticalAlignment = VerticalAlignment.Center };
     private readonly HyperlinkButton _editNote = new() { Content = "Edit note", Padding = new Thickness(4, 0, 4, 0), MinHeight = 0, FontSize = 12.5 };
     private readonly Border _strip = new() { Visibility = Visibility.Collapsed, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Padding = new Thickness(12, 7, 6, 7) };
     private readonly TextBlock _stripText = new() { FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
@@ -285,7 +285,7 @@ public sealed class QuickIssuePanel
         _composeIcon.Glyph = Glyphs.Type(type);
         var label = KindLabel(type).ToLowerInvariant();
         _composeTitle.Text = "New " + label;
-        _input.PlaceholderText = $"Describe the {label}: what to do and why. @ adds a person, difficulty, a date or an epic.";
+        _input.PlaceholderText = $"Describe the {label}: what to do and why. @ tags a person, sets difficulty, a date or an epic.";
         _kinds.Visibility = Visibility.Collapsed;
         _compose.Visibility = Visibility.Visible;
         _ = LoadPoolAsync();
@@ -382,7 +382,8 @@ public sealed class QuickIssuePanel
         var start = caret - 2;
         while (start > 0 && !char.IsWhiteSpace(text[start - 1])) start--;
         if (text[start] != '@') return;
-        if (NoteTokens.Resolve(text[(start + 1)..(caret - 1)], Ctx()) is not { } token) return;
+        // An @person stays text: it tags them (a mention in Jira), it doesn't assign.
+        if (NoteTokens.Resolve(text[(start + 1)..(caret - 1)], Ctx()) is not { } token || token.Kind == TokenKind.Person) return;
         AddChip(token);
         SetInput(text.Remove(start, caret - start), start);
     }
@@ -498,7 +499,7 @@ public sealed class QuickIssuePanel
                     Id: $"{kind}|{s.Insert}",
                     Label: s.Token.Kind == TokenKind.Parent ? s.Token.Label : s.Token.Label,
                     Detail: s.Detail,
-                    Run: (Action)(() => PickToken(active, s.Token)),
+                    Run: s.Token.Kind == TokenKind.Person ? (Action)(() => PickText(active, s.Insert)) : () => PickToken(active, s.Token), // a person: an @tag in the text
                     Lead: (Func<UIElement>)(() => LeadFor(s.Token)))).ToList();
                 if (rows.Count > 0) groups.Add((KindHead(kind), rows));
             }
@@ -582,7 +583,7 @@ public sealed class QuickIssuePanel
 
     private static string KindHead(TokenKind kind) => kind switch
     {
-        TokenKind.Person => "ASSIGN TO",
+        TokenKind.Person => "TAG",
         TokenKind.Type => "TYPE",
         TokenKind.Points => "DIFFICULTY",
         TokenKind.Due => "EXPECTED BY",
@@ -753,10 +754,12 @@ public sealed class QuickIssuePanel
     }
 
     /// <summary>Opens the description box (a Task unless the text has an @type) with text in it, focused at the end.</summary>
-    public void Prefill(string text)
+    /// <param name="assignTo">Someone the new issue is for: their assignee chip is set (an @name in the text only tags).</param>
+    public void Prefill(string text, TeamMember? assignTo = null)
     {
         ResetAll();
         ShowCompose("Task");
+        if (assignTo is not null && NoteTokens.Resolve(NoteTokens.HandleOf(assignTo, Ctx()), Ctx()) is { Kind: TokenKind.Person } person) AddChip(person);
         _input.Text = text;
         _input.Focus(FocusState.Programmatic);
         _input.SelectionStart = _input.Text.Length;
@@ -1052,9 +1055,13 @@ public sealed class QuickIssuePanel
         var s = _host.Settings;
         var channels = s.DiscordChannels;
         var invites = CommentService.Invited(free, channels);
-        var note = CommentService.ExpandBranches(CommentService.WithoutInvites(free, channels), s.BaseBranches).Trim();
+        // @people tag them: their names read as words in the note, and a "cc @sara" line in the description mentions
+        // them in Jira. They aren't assigned (the assignee stays as picked, Unassigned by default).
+        var tagged = NoteTokens.Tagged(free, ctx);
+        var ccLine = tagged.Count > 0 ? "cc " + string.Join(' ', tagged.Select(m => "@" + NoteTokens.HandleOf(m, ctx))) : "";
+        var note = CommentService.ExpandBranches(CommentService.WithoutInvites(NoteTokens.Untagged(free, ctx), channels), s.BaseBranches).Trim();
         _freeText = string.Join(' ', note.Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => !w.StartsWith('@')));
-        var invitesText = invites.Count > 0 ? CommentService.InviteLines(invites) : "";
+        var invitesText = string.Join("\n\n", new[] { invites.Count > 0 ? CommentService.InviteLines(invites) : "", ccLine }.Where(t => t.Length > 0));
 
         var type = tokens.FirstOrDefault(t => t.Kind == TokenKind.Type)?.Value ?? _kind ?? _types.FirstOrDefault(t => t.Equals("Task", StringComparison.OrdinalIgnoreCase)) ?? "Task";
         var today = DateOnly.FromDateTime(DateTime.Today);
@@ -1124,7 +1131,7 @@ public sealed class QuickIssuePanel
         var s = _host.Settings;
         ShowProject();
         _sourceLabel.Text = source;
-        _sourceNote.Text = noteShown;
+        _sourceNote.Text = string.Join(' ', noteShown.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)); // one line
         _stripDismissed = null;
         _strip.Visibility = Visibility.Collapsed;
         HideError();

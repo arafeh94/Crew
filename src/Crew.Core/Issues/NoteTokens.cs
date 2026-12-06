@@ -64,19 +64,47 @@ public static partial class NoteTokens
         return new ActiveToken(start, end, text[(start + 1)..caret]);
     }
 
-    /// <summary>The text without its recognised tokens (spaces tidied), and the tokens, in order; the last of a kind wins.</summary>
+    /// <summary>
+    /// The text without its recognised tokens (spaces tidied), and the tokens, in order; the last of a kind wins.
+    /// An @person isn't a token here: it tags them, so it stays in the text (see <see cref="Tagged"/>).
+    /// </summary>
     public static (string FreeText, IReadOnlyList<NoteToken> Tokens) Parse(string text, NoteContext ctx)
     {
         var tokens = new List<NoteToken>();
         var free = Handle().Replace(text, m =>
         {
-            if (Resolve(m.Groups[1].Value.TrimEnd(',', ';', ':', '.'), ctx) is not { } t) return m.Value;
+            if (Resolve(m.Groups[1].Value.TrimEnd(',', ';', ':', '.'), ctx) is not { } t || t.Kind == TokenKind.Person) return m.Value;
             tokens.RemoveAll(x => x.Kind == t.Kind);
             tokens.Add(t);
             return "";
         });
         return (Spaces().Replace(free, " ").Trim(), tokens);
     }
+
+    /// <summary>The people the text tags with @, once each, in order (@me included).</summary>
+    public static IReadOnlyList<TeamMember> Tagged(string text, NoteContext ctx)
+    {
+        var people = new List<TeamMember>();
+        foreach (Match m in Handle().Matches(text))
+            if (Resolve(m.Groups[1].Value.TrimEnd(',', ';', ':', '.'), ctx) is { Kind: TokenKind.Person } t && people.All(p => p.AccountId != t.Value))
+                people.Add(ctx.Team.FirstOrDefault(p => p.AccountId == t.Value) ?? (ctx.Me is { } me && me.AccountId == t.Value ? me : new TeamMember(t.Value, t.Label)));
+        return people;
+    }
+
+    /// <summary>"ask @sara about it" becomes "ask Sara about it": each @tag reads as the person's first name (for a title).</summary>
+    public static string Untagged(string text, NoteContext ctx) => Handle().Replace(text, m =>
+    {
+        var word = m.Groups[1].Value;
+        var bare = word.TrimEnd(',', ';', ':', '.');
+        if (Resolve(bare, ctx) is not { Kind: TokenKind.Person } t) return m.Value;
+        var first = t.Label.Split([' ', '.', '_'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? bare;
+        return char.ToUpperInvariant(first[0]) + first[1..] + word[bare.Length..];
+    });
+
+    /// <summary>The handle an @tag for <paramref name="person"/> uses ("sara", or "me" for you).</summary>
+    public static string HandleOf(TeamMember person, NoteContext ctx) =>
+        Handles.For(ctx.Team).FirstOrDefault(kv => kv.Value.AccountId == person.AccountId).Key
+        ?? (ctx.Me?.AccountId == person.AccountId ? Handles.MeHandle : Handles.Normalize(person.DisplayName));
 
     /// <summary>The token a whole word (without @) stands for, or null when it names nothing (or more than one person).</summary>
     public static NoteToken? Resolve(string word, NoteContext ctx)

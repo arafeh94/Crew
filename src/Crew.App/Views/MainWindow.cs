@@ -1251,6 +1251,24 @@ public sealed partial class MainWindow : Window
         _ => "\uE81C",                   // history: last update
     };
 
+    /// <summary>Clear filters and Reset to default together in one box, as tall as the pickers beside it.</summary>
+    private Border FilterResets()
+    {
+        foreach (var b in new[] { _clearFilters, _defaults }) b.Width = b.Height = PickerHeight - 6;
+        return _resets = new Border
+        {
+            Height = PickerHeight,
+            Padding = new Thickness(2),
+            BorderThickness = new Thickness(1),
+            BorderBrush = Theme.B(Theme.Current.Border),
+            CornerRadius = new CornerRadius(8),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { _clearFilters, _defaults } },
+        };
+    }
+
+    private Border? _resets;
+
     private void ShowDefaults()
     {
         var s = _host.Settings;
@@ -1262,6 +1280,7 @@ public sealed partial class MainWindow : Window
             && !s.BoardMineOnly && !s.BoardUnassigned && s.BoardMember is null && s.BoardGroup is null
             && BoardGrouping.Current(s) == BoardGrouping.None && BoardSort.Of(s.BoardSort) == BoardSort.Updated;
         _clearFilters.Visibility = isClear ? Visibility.Collapsed : Visibility.Visible;
+        if (_resets is not null) _resets.Visibility = isDefault && isClear ? Visibility.Collapsed : Visibility.Visible; // no empty box
     }
 
     private void RenderSortPicker() =>
@@ -1354,7 +1373,8 @@ public sealed partial class MainWindow : Window
         _foundJql = jql;
         try
         {
-            var list = await _host.Jira.SearchAsync(jql, CancellationToken.None, max: 300);
+            // Off the UI thread: reading 300 issues (descriptions included) froze the window for half a second a page.
+            var list = await Task.Run(() => _host.Jira.SearchAsync(jql, CancellationToken.None, max: 300));
             if (run != _searchRun) return;
             _found = list;
             _foundError = null;
@@ -1543,7 +1563,7 @@ public sealed partial class MainWindow : Window
             RenderSortPicker();
             RenderViewFilter();
         };
-        var filters = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _clearFilters, _defaults, _typeFilter.Root, _statusFilter.Root, _view.Root, _groupPicker.Root, _sortPicker.Root } };
+        var filters = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { FilterResets(), _typeFilter.Root, _statusFilter.Root, _view.Root, _groupPicker.Root, _sortPicker.Root } };
         Grid.SetColumn(filters, 1);
         boardHeader.Children.Add(filters);
         // The title on one line; when it and the filters don't fit side by side, the filters go under it (squeezed
@@ -1784,8 +1804,59 @@ public sealed partial class MainWindow : Window
     /// <summary>Highlight layers by issue key, rebuilt on every render.</summary>
     private readonly Dictionary<string, Border> _flashLayers = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// A board row, built now while the board's first rows are being drawn, else queued and built a batch at a time
+    /// once the board shows (Clear filters' 300 rows built at once froze the window). Appended in order to its card.
+    /// </summary>
+    private void AddRow(StackPanel panel, TaskRow t, List<(string Key, UIElement View)> views)
+    {
+        if (_rowsBuilt < RowsAtOnce)
+        {
+            _rowsBuilt++;
+            var view = TaskView(t);
+            panel.Children.Add(view);
+            views.Add((t.Key, view));
+        }
+        else _pendingRows.Enqueue((panel, t, views));
+    }
+
+    private const int RowsAtOnce = 40, RowsPerBatch = 30;
+    private readonly Queue<(StackPanel Panel, TaskRow Row, List<(string Key, UIElement View)> Views)> _pendingRows = new();
+    private int _rowsBuilt;
+    private int _rowsRun; // a newer draw drops the batches still queued
+
+    /// <summary>Builds the queued rows a batch at a time, at low priority so clicks and typing go first.</summary>
+    private void BuildPendingRows()
+    {
+        if (_pendingRows.Count == 0) return;
+        var run = _rowsRun;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var total = _pendingRows.Count;
+        void Batch()
+        {
+            if (run != _rowsRun) return;
+            for (var n = 0; n < RowsPerBatch && _pendingRows.TryDequeue(out var r); n++)
+            {
+                var view = TaskView(r.Row);
+                r.Panel.Children.Add(view);
+                r.Views.Add((r.Row.Key, view));
+            }
+            if (_search.Text.Trim().Length > 0) ApplySearch(raise: false); // the new rows follow the search
+            if (_pendingRows.Count > 0) DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, Batch);
+            else
+            {
+                CarryFlash(); // its row may have been in a batch
+                Log.Write($"timing: board rows, {total} after the first {RowsAtOnce}, in {watch.ElapsedMilliseconds} ms");
+            }
+        }
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, Batch);
+    }
+
     private void RenderBoard()
     {
+        _rowsRun++;
+        _pendingRows.Clear();
+        _rowsBuilt = 0;
         CancelReveal(); // its row is about to go
         _members.Children.Clear();
         _taskViews.Clear();
@@ -1851,7 +1922,7 @@ public sealed partial class MainWindow : Window
         // it is still drawn again.
         var inPlace = !string.Equals(s.BoardLayout, "grid", StringComparison.OrdinalIgnoreCase);
         var searching = _search.Text.Trim().Length > 0;
-        var rows = BoardView.Build(inPlace ? typed : issues, s, DateTimeOffset.UtcNow);
+        var rows = BoardView.Build(inPlace ? typed : issues, s, DateTimeOffset.UtcNow, PeopleNames.Of);
         var cards = new List<(UIElement Card, int Weight)>();
         if (s.BoardMember is not null || s.BoardGroup is not null)
         {
@@ -1876,7 +1947,7 @@ public sealed partial class MainWindow : Window
             var head = new Grid();
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var name = Text(row.Member.DisplayName, "BodyStrongTextBlockStyle");
+            var name = Text(PeopleNames.Of(row.Member), "BodyStrongTextBlockStyle");
             name.VerticalAlignment = VerticalAlignment.Center;
             head.Children.Add(name);
             var count = Text(row.Tasks.Count.ToString(), "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
@@ -1889,7 +1960,7 @@ public sealed partial class MainWindow : Window
             else if (row.Tasks.Count == 0)
             {
                 panel.Children.Add(Text("Nothing in progress", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
-                var first = row.Member.DisplayName.Split(' ', '.', '_')[0];
+                var first = PeopleNames.Of(row.Member).Split(' ', '.', '_')[0];
                 var member = row.Member;
                 var picker = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
                 var give = new HyperlinkButton
@@ -1912,12 +1983,7 @@ public sealed partial class MainWindow : Window
                 panel.Children.Add(picker);
             }
             var views = new List<(string Key, UIElement View)>();
-            foreach (var t in row.Tasks)
-            {
-                var view = TaskView(t);
-                panel.Children.Add(view);
-                views.Add((t.Key, view));
-            }
+            foreach (var t in row.Tasks) AddRow(panel, t, views);
             var card = Card(panel);
             cards.Add((card, row.Tasks.Count + 2));
             if (inPlace) _searchCards.Add(new SearchCard(card, count, views));
@@ -1930,6 +1996,7 @@ public sealed partial class MainWindow : Window
             ApplySearch(raise: false); // BoardShown above already has the matches
         }
         CarryFlash();
+        BuildPendingRows();
     }
 
     /// <summary>
@@ -1963,12 +2030,7 @@ public sealed partial class MainWindow : Window
             if (group.Issues.Count == 0)
                 panel.Children.Add(Text("No issues match the filters", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
             var views = new List<(string Key, UIElement View)>();
-            foreach (var t in BoardView.Rows(group.Issues, _host.Settings, now))
-            {
-                var view = TaskView(t);
-                panel.Children.Add(view);
-                views.Add((t.Key, view));
-            }
+            foreach (var t in BoardView.Rows(group.Issues, _host.Settings, now, PeopleNames.Of)) AddRow(panel, t, views);
             var card = Card(panel);
             cards.Add((card, group.Issues.Count + 2));
             _searchCards.Add(new SearchCard(card, count, views));
@@ -1978,6 +2040,7 @@ public sealed partial class MainWindow : Window
         _searchInPlace = true;
         ApplySearch(raise: false); // RenderBoard already told the widgets what is shown
         CarryFlash();
+        BuildPendingRows();
     }
 
     /// <summary>A member's card as the search box filters it: its count, and its rows by issue key.</summary>
@@ -2081,7 +2144,7 @@ public sealed partial class MainWindow : Window
         panel.Children.Add(head);
         if (issues.Count == 0)
             panel.Children.Add(Text("No issues match the filters", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
-        foreach (var t in BoardView.Rows(issues, _host.Settings, DateTimeOffset.UtcNow)) panel.Children.Add(TaskView(t, highlight));
+        foreach (var t in BoardView.Rows(issues, _host.Settings, DateTimeOffset.UtcNow, PeopleNames.Of)) panel.Children.Add(TaskView(t, highlight));
         _members.Children.Add(Card(panel));
         CarryFlash();
     }

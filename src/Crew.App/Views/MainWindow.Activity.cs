@@ -49,7 +49,6 @@ public sealed partial class MainWindow
     private double _activityChangeWidth = 300;
     private bool _activityDrawnOnce;
 
-    private const double ActivityRowHeight = 44;
 
     /// <summary>The framed panel: header (title, All / Status, people), the list, then More. Also the Activity jump target.</summary>
     private Border ActivityPanel()
@@ -87,21 +86,16 @@ public sealed partial class MainWindow
         // Skeleton rows until the first events are read.
         _feed.Children.Clear();
         for (var i = 0; i < 4; i++)
-            _feed.Children.Add(new Grid { Height = ActivityRowHeight, Children = { Bone(i % 2 == 0 ? 220 : 160, 12, 4) } });
+            _feed.Children.Add(new Grid { Height = FeedRow.Height, Children = { Bone(i % 2 == 0 ? 220 : 160, 12, 4) } });
         var list = new StackPanel { Padding = new Thickness(4, 0, 4, 16), Children = { _feed, _activityEmpty, _activityList, _activityMore } };
         // A narrow column: the name gives up room before the change does; then the change's pills shorten their text.
         list.SizeChanged += (_, e) =>
         {
-            var name = Math.Clamp(Math.Round(e.NewSize.Width - 16 - 32 - 56 - 300), 90, 170);
-            var change = Math.Max(120, Math.Round(e.NewSize.Width - 16 - 32 - 56 - name));
+            var (name, change) = FeedRow.Widths(e.NewSize.Width, 8);
             if (name == _activityNameWidth && change == _activityChangeWidth) return;
             _activityNameWidth = name;
             _activityChangeWidth = change;
-            foreach (var row in _activityRows.Values)
-            {
-                row.Grid.ColumnDefinitions[1].Width = new GridLength(name);
-                if (ChangeCell(row.Grid)?.Tag is Action<double> fit) fit(change);
-            }
+            foreach (var row in _activityRows.Values) FeedRow.Resize(row.Grid, name, change);
         };
         return new Border
         {
@@ -175,8 +169,7 @@ public sealed partial class MainWindow
         {
             if (!_activityDays.TryGetValue(d.Date, out var head))
             {
-                head = DescriptionView.Caps(d.Label, Theme.Current.Text3);
-                head.Margin = new Thickness(0, 16, 0, 6);
+                head = FeedRow.DayHead(d.Label);
                 _activityDays[d.Date] = head;
             }
             return head;
@@ -193,50 +186,18 @@ public sealed partial class MainWindow
 
     private ActivityRowView BuildActivityRow(ActivityItem item, DateTimeOffset now)
     {
-        var p = Theme.Current;
         var e = item.Latest;
-        var grid = new Grid { Height = ActivityRowHeight - 6 }; // inside the hover tile, 3 px from the dividers
-        // Avatar, name, the change, time: no issue number (the row opens the issue).
-        foreach (var w in new[] { 32.0, _activityNameWidth })
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(w) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(56) }); // the time, 8 px in from the edge
-        var time = new TextBlock { Text = ActivityFeed.Time(e.At, now), FontSize = 12, Foreground = Theme.B(p.Text3), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
-        Grid.SetColumn(time, 3);
-
-        if (e.Kind == EventKind.Notice)
-        {
-            // Crew's own notice: no issue or person, its text across the row.
-            var text = new TextBlock { Text = e.Summary, FontSize = 13, Foreground = Theme.B(p.Text2), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumnSpan(text, 3);
-            grid.Children.Add(text);
-        }
-        else
-        {
-            var avatar = Avatar(e.Member.DisplayName, 22);
-            avatar.HorizontalAlignment = HorizontalAlignment.Left;
-            avatar.VerticalAlignment = VerticalAlignment.Center;
-            var name = new TextBlock { Text = e.Member.DisplayName, FontSize = 13, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
-            Grid.SetColumn(name, 1);
-            grid.Children.Add(avatar);
-            grid.Children.Add(name);
-            grid.Children.Add(ActivityChange(item));
-        }
-        grid.Children.Add(time);
-
-        // Hover lights a rounded tile set in from the dividers, with room around the avatar and the time; the divider
-        // line itself stays full width on the row under it.
-        var tile = new Border { Child = grid, Background = Theme.B(p.Page), CornerRadius = new CornerRadius(8), Padding = new Thickness(8, 0, 0, 0), Margin = new Thickness(0, 3, 0, 3) };
+        var notice = e.Kind == EventKind.Notice; // Crew's own notice: no issue or person, its text across the row
         var key = e.IssueKey;
-        if (key.Length > 0)
-        {
-            // The quote pill is its own target: listed, so the row doesn't light up under it.
-            var own = grid.Children.OfType<StackPanel>().SelectMany(s => s.Children.OfType<Button>()).Cast<FrameworkElement>().ToArray();
-            tile = Pressable(tile, () => OpenIssueTab(key), own);
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tile, $"{key} {e.Member.DisplayName} {item.Verb}".Trim());
-        }
-        var root = new Border { Child = tile, BorderBrush = Theme.B(p.Border) };
-        return new ActivityRowView(root, grid, time) { LatestId = e.HistoryId, Count = item.Count };
+        var parts = FeedRow.Build(
+            notice ? null : PeopleNames.Of(e.Member),
+            notice ? e.Summary : PeopleNames.Of(e.Member),
+            notice ? null : ActivityChange(item),
+            ActivityFeed.Time(e.At, now),
+            _activityNameWidth,
+            key.Length > 0 ? () => OpenIssueTab(key) : null, // avatar, name, the change, time: the row opens the issue
+            key.Length > 0 ? $"{key} {PeopleNames.Of(e.Member)} {item.Verb}".Trim() : null);
+        return new ActivityRowView(parts.Root, parts.Grid, parts.Time) { LatestId = e.HistoryId, Count = item.Count };
     }
 
     /// <summary>A kept row brought up to date: its time, and its change cell when a reply folded in.</summary>
@@ -247,29 +208,8 @@ public sealed partial class MainWindow
         if (row.LatestId == item.Latest.HistoryId && row.Count == item.Count) return;
         row.LatestId = item.Latest.HistoryId;
         row.Count = item.Count;
-        if (ChangeCell(row.Grid) is { } old) row.Grid.Children.Remove(old);
+        if (FeedRow.ChangeCell(row.Grid) is { } old) row.Grid.Children.Remove(old);
         row.Grid.Children.Add(ActivityChange(item));
-    }
-
-    private static StackPanel? ChangeCell(Grid row) => row.Children.OfType<StackPanel>().FirstOrDefault(s => Grid.GetColumn(s) == 2);
-
-    private static double MeasuredWidth(UIElement element)
-    {
-        element.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-        return element.DesiredSize.Width;
-    }
-
-    /// <summary>Caps a pill's text at <paramref name="max"/> pixels (it ends in … past that).</summary>
-    private static void FitPill(FrameworkElement pill, double max)
-    {
-        var inner = pill is Button { Content: FrameworkElement c } ? c : pill;
-        var text = inner switch
-        {
-            Border { Child: TextBlock t } => t,
-            Border { Child: Panel panel } => panel.Children.OfType<TextBlock>().LastOrDefault(),
-            _ => null,
-        };
-        if (text is not null) text.MaxWidth = Math.Max(36, Math.Floor(max));
     }
 
     /// <summary>
@@ -278,30 +218,11 @@ public sealed partial class MainWindow
     /// </summary>
     private StackPanel ActivityChange(ActivityItem item)
     {
-        var p = Theme.Current;
         var e = item.Latest;
-        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        Grid.SetColumn(panel, 2);
-        TextBlock Verb(string text) => new() { Text = text, FontSize = 13, Foreground = Theme.B(p.Text2), VerticalAlignment = VerticalAlignment.Center };
+        var panel = FeedRow.Change();
+        TextBlock Verb(string text) => FeedRow.Verb(text);
 
-        if (item.IsStatus)
-        {
-            if (e.From is { Length: > 0 } from)
-            {
-                panel.Children.Add(StatusPill(from));
-                panel.Children.Add(new FontIcon { Glyph = "", FontSize = 10, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center });
-            }
-            else panel.Children.Add(Verb(item.Verb));
-            var to = StatusPill(e.To ?? "?");
-            panel.Children.Add(to);
-            // Both pills share the room: each up to half of it, less the arrow, the gaps and its own padding.
-            var pills = panel.Children.OfType<Border>().ToList();
-            var other = e.From is { Length: > 0 } ? 26.0 : MeasuredWidth(panel.Children[0]) + 8;
-            panel.Tag = (Action<double>)(width =>
-            {
-                foreach (var pill in pills) FitPill(pill, Math.Min(140, (width - other) / pills.Count - 20));
-            });
-        }
+        if (item.IsStatus) FeedRow.Status(panel, e.From, e.To ?? "?", item.Verb);
         else if (e.Kind is EventKind.Assigned or EventKind.Unassigned)
             panel.Children.Add(NeutralPill("", item.Verb)); // contact
         else if (item.IsMessage)
@@ -327,11 +248,11 @@ public sealed partial class MainWindow
                 var fold = ActivityFeed.FoldLabel(item) is { } more ? NeutralPill(null, more) : null;
                 if (fold is not null) panel.Children.Add(fold);
                 // The quote takes what the verb and the "+N" leave, less its icon and padding.
-                var verbWidth = MeasuredWidth(panel.Children[0]) + 8 + (fold is null ? 0 : MeasuredWidth(fold) + 8);
-                panel.Tag = (Action<double>)(width => FitPill(pill, width - verbWidth - 37));
+                var verbWidth = FeedRow.MeasuredWidth(panel.Children[0]) + 8 + (fold is null ? 0 : FeedRow.MeasuredWidth(fold) + 8);
+                panel.Tag = (Action<double>)(width => FeedRow.FitPill(pill, width - verbWidth - 37));
             }
         }
-        (panel.Tag as Action<double>)?.Invoke(_activityChangeWidth);
+        FeedRow.Fit(panel, _activityChangeWidth);
         return panel;
     }
 }

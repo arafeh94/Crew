@@ -28,7 +28,7 @@ public static class ActionControls
     /// Just the controls, without the card or its title row: for a place that already has its own card and
     /// heading (the issue's comment box), so it isn't a card inside a card.
     /// </param>
-    public static UIElement Build(ActionSpec a, string? issueKey, TeamMember? person, Action<string> onDone, Action<string>? newTaskFor, bool primary, bool bare = false)
+    public static UIElement Build(ActionSpec a, string? issueKey, TeamMember? person, Action<string> onDone, Action<string, TeamMember?>? newTaskFor, bool primary, bool bare = false)
     {
         var host = AppHost.Instance;
         var (glyph, tag, verb) = Look(a.Type);
@@ -134,7 +134,7 @@ public static class ActionControls
                     if (who.Count > 0)
                     {
                         chips.Children.Add(Label("Notifies", "TextFillColorSecondaryBrush"));
-                        foreach (var m in who) chips.Children.Add(Chip(m.DisplayName));
+                        foreach (var m in who) chips.Children.Add(Chip(PeopleNames.Of(m)));
                     }
                     if (invites.Count > 0)
                     {
@@ -247,9 +247,9 @@ public static class ActionControls
                 button.Click += async (_, _) => await Run(async () =>
                 {
                     await host.AssignAsync(issueKey, member, CancellationToken.None);
-                    return $"{issueKey} assigned to {member.DisplayName}.";
+                    return $"{issueKey} assigned to {PeopleNames.Of(member)}.";
                 });
-                footerLeft = Chip(member.DisplayName);
+                footerLeft = Chip(PeopleNames.Of(member));
                 break;
             case SupportedActions.Unassign when issueKey is not null:
                 button.Click += async (_, _) => await Run(async () =>
@@ -355,24 +355,22 @@ public static class ActionControls
                     await Run(async () =>
                     {
                         await host.AssignAsync(key, person, CancellationToken.None, p);
-                        return $"{key} assigned to {person.DisplayName} · {p.Points} pts · due {p.Due:ddd d MMM}.";
+                        return $"{key} assigned to {PeopleNames.Of(person)} · {p.Points} pts · due {p.Due:ddd d MMM}.";
                     });
                 };
                 body.Children.Add(pick);
                 body.Children.Add(plan.Root);
-                footerLeft = Chip(person.DisplayName);
+                footerLeft = Chip(PeopleNames.Of(person));
                 break;
             }
             case SupportedActions.NewTask when person is not null:
             {
-                var handle = Handles.For(host.Settings.Team).FirstOrDefault(kv => kv.Value.AccountId == person.AccountId).Key
-                             ?? person.DisplayName.Split(' ', '.', '_')[0].ToLowerInvariant();
                 button.Click += (_, _) =>
                 {
-                    newTaskFor?.Invoke($"@task @{handle} \"");
-                    onDone($"Describe the task for {person.DisplayName} in the New issue box.");
+                    newTaskFor?.Invoke("@task \"", person);
+                    onDone($"Describe the task for {PeopleNames.Of(person)} in the New issue box.");
                 };
-                footerLeft = Text($"Starts @task @{handle} in the New issue box", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+                footerLeft = Text($"Starts a task for {PeopleNames.Of(person)} in the New issue box", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
                 break;
             }
             default:

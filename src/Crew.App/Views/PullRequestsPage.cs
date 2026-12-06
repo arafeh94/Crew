@@ -51,11 +51,9 @@ public sealed partial class PullRequestsPage
     private readonly ScrollViewer _rowsScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalScrollMode = ScrollMode.Disabled };
     private readonly Button _refresh = IconButton("\uE72C", "Refresh");
     private readonly Button _clearFilters = CrewButton("\uE894", "Clear filters", text: true);
-    /// <summary>The side panel with a PR's diff, over the table's right side; in the page only while it's open.</summary>
-    private readonly Grid _panel = new();
+    /// <summary>The side panel with a diff (a PR's, two branches' or an issue's), over the table's right side.</summary>
+    private DiffPanel _diffPanel = null!;
     private PrDetails? _panelPr;
-    /// <summary>What the side panel shows (a pull request, two branches or an issue's branches), null when closed.</summary>
-    private string? _panelKey;
 
     private readonly GridPicker _view = new(columns: 2) { Placeholder = "View" };
     private readonly SearchPicker _repo = new("\uE8B7", "Search repos") { Placeholder = "Repo" };
@@ -665,7 +663,6 @@ public sealed partial class PullRequestsPage
     /// <summary>Hides the Diff column (and shortens the labels) on a narrow page, and the sidebar on a narrower one (no sideways scroll).</summary>
     private void Fit(double width)
     {
-        _panel.Width = PanelWidth(width);
         var wide = width >= WideWidth;
         var withSide = width >= SideWidth;
         if (wide == _wide && withSide == _withSide) return;

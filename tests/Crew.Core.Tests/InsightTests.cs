@@ -21,6 +21,42 @@ public class InsightTests
         [new ChangeHistory("h1", new JiraUser("a1", "Sara J"), T0.AddDays(-28), [new ChangeItem("status", "1", "To Do", "3", "In Progress"), new ChangeItem("summary", null, "a", null, "b")])],
         [new Transition("31", "Done", "Done", "done"), new Transition("21", "Review", "In Review", "indeterminate")]);
 
+    private static IssueContext Merged(string into, string status = "In Progress") =>
+        Ctx() with
+        {
+            Issue = Ctx().Issue with { Status = status },
+            Git = new Crew.Core.Git.GitFacts("PROJ-836", [new Crew.Core.Git.GitBranch("web", "PROJ-836-sync", T0, [into])], [], []),
+        };
+
+    private static readonly IssueInsight NoActions = new("s", "ok", [], "m", null);
+
+    [Fact]
+    public void ReviewRule_MergedIntoDev_SuggestsInReviewFirst()
+    {
+        var ask = new SuggestedAction(SupportedActions.Comment, "Ask", "r", "hi", null, null);
+        var r = InsightService.WithReviewRule(NoActions with { Actions = [ask] }, Merged("dev"));
+        Assert.Equal(["Move to In Review", "Ask"], r.Actions.Select(a => a.Label).ToArray());
+        Assert.Equal("21", r.Actions[0].Transition?.Id);
+    }
+
+    [Fact]
+    public void ReviewRule_MovesTheAisOwnReviewPickUp_WithoutADuplicate()
+    {
+        var ask = new SuggestedAction(SupportedActions.Comment, "Ask", "r", "hi", null, null);
+        var review = new SuggestedAction(SupportedActions.Transition, "Ready for review", "r", null, new Transition("21", "Review", "In Review", "indeterminate"), null);
+        var r = InsightService.WithReviewRule(NoActions with { Actions = [ask, review] }, Merged("dev"));
+        Assert.Equal(["Ready for review", "Ask"], r.Actions.Select(a => a.Label).ToArray());
+    }
+
+    [Fact]
+    public void ReviewRule_LeavesIt_WhenNotMergedIntoDev_OrAlreadyInReview()
+    {
+        Assert.Empty(InsightService.WithReviewRule(NoActions, Merged("uat")).Actions);
+        Assert.Empty(InsightService.WithReviewRule(NoActions, Merged("dev", "In Review")).Actions);
+        Assert.Empty(InsightService.WithReviewRule(NoActions, Merged("dev", "QA")).Actions);
+        Assert.Empty(InsightService.WithReviewRule(NoActions, Ctx()).Actions);
+    }
+
     private static AskResult Answer(string json) => new(null, JsonDocument.Parse(json).RootElement.Clone(), "opencode", "beam-free", null, 1);
 
     [Fact]

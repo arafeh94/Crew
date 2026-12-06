@@ -104,6 +104,10 @@ public sealed partial class SettingsPage
     private readonly ToggleSwitch _apiOn = new() { Header = "Local API for other programs on this PC (127.0.0.1, no key)" };
     private readonly NumberBox _apiPort = new() { Header = "Local API port", Minimum = 1024, Maximum = 65535, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline };
     private readonly TextBlock _extensionResult = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+    /// <summary>The extension's folder under the steps, in the accent colour and selectable, with a copy button.</summary>
+    private readonly TextBlock _extensionPathText = new() { FontSize = 12.5, IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Grid _extensionPath = new() { ColumnSpacing = 6, Margin = new Thickness(0, 4, 0, 0), Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Left, // the button right after the path; a long path wraps
+        ColumnDefinitions = { new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }, new ColumnDefinition { Width = GridLength.Auto } } };
     private readonly TextBlock _apiStatus = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
 
     private readonly TextBlock _saveResult = Text("", "CaptionTextBlockStyle", "SystemFillColorCriticalBrush");
@@ -615,6 +619,7 @@ public sealed partial class SettingsPage
         catch (Exception ex)
         {
             _extensionResult.Text = "Couldn't copy the extension: " + ex.Message;
+            _extensionPath.Visibility = Visibility.Collapsed;
             return;
         }
         var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
@@ -623,10 +628,12 @@ public sealed partial class SettingsPage
         var browser = BrowserExtension.OpenExtensionsPage();
         _extensionResult.Text = browser switch
         {
-            null => $"Couldn't open your default browser. Open its extensions page, then load the folder below (the path is on the clipboard):\n{BrowserExtension.Folder}",
-            { IsFirefox: true } => $"In the Firefox page that just opened: click Load Temporary Add-on…, paste the folder path (it's on the clipboard) and pick manifest.json. Firefox drops add-ons loaded this way when it restarts; click this button again after a restart.\n{BrowserExtension.Folder}",
-            _ => $"In the {browser.Name} extensions page that just opened: turn on Developer mode, click Load unpacked and paste the folder path (it's on the clipboard):\n{BrowserExtension.Folder}",
+            null => "Couldn't open your default browser. Open its extensions page, then load the folder below (the path is on the clipboard).",
+            { IsFirefox: true } => "In the Firefox page that just opened: click Load Temporary Add-on…, paste the folder path below (it's on the clipboard) and pick manifest.json. Firefox drops add-ons loaded this way when it restarts; click this button again after a restart.",
+            _ => $"In the {browser.Name} extensions page that just opened: turn on Developer mode, click Load unpacked and paste the folder path below (it's on the clipboard).",
         };
+        _extensionPathText.Text = BrowserExtension.Folder;
+        _extensionPath.Visibility = Visibility.Visible;
     }
 
     /// <param name="close">Close the page after saving (not between onboarding steps).</param>
@@ -952,8 +959,10 @@ public sealed partial class SettingsPage
         // A table: the column names once above the rows, every row on the same columns.
         if (_commandRows.Children.Count == 0)
             _commandRows.Children.Add(CommandGrid(
-                ColumnHead("Program"), ColumnHead("Project"), ColumnHead("Title"), ColumnHead("Command"), ColumnHead("Merge"), new Border()));
-        var row = CommandGrid(program, project, title, command, merge, remove);
+                ColumnHead("Program"), ColumnHead("Project"), ColumnHead("Title"), ColumnHead("Command"), EndHead("Merge, Delete")));
+        // Merge and Delete share the last column: the tick, then the bin.
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Children = { merge, remove } };
+        var row = CommandGrid(program, project, title, command, actions);
         var entry = (program, project, title, command, merge, (UIElement)row);
         _commands.Add(entry);
         _commandRows.Children.Add(row);
@@ -994,8 +1003,16 @@ public sealed partial class SettingsPage
         ("hours", "their hours on the Teams time clock"),
     ];
 
+    /// <summary>The last column's name, centred over its controls.</summary>
+    private static TextBlock EndHead(string text)
+    {
+        var t = ColumnHead(text);
+        t.HorizontalAlignment = HorizontalAlignment.Center;
+        return t;
+    }
+
     private static Grid CommandGrid(params FrameworkElement[] cells) =>
-        TableRow([new GridLength(170), new GridLength(170), new GridLength(200), new GridLength(1, GridUnitType.Star), new GridLength(60), new GridLength(40)], cells);
+        TableRow([new GridLength(120), new GridLength(155), new GridLength(120), new GridLength(1, GridUnitType.Star), new GridLength(96)], cells); // the command gets the room
 
     /// <summary>One row of a settings table (Commands, Terminals): fixed columns, cells centred vertically.</summary>
     private static Grid TableRow(GridLength[] widths, FrameworkElement[] cells)

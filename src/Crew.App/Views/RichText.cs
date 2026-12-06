@@ -401,7 +401,7 @@ public static class RichText
 
     /// <summary>Largest image previewed; bigger ones show a file card (click opens them all the same).</summary>
     private const long PreviewMaxBytes = 15_000_000;
-    private const double CardWidth = 180, CardHeight = 150, ThumbHeight = 110;
+    private const double CardWidth = 144, CardHeight = 120, ThumbHeight = 88;
 
     /// <summary>A card like Jira's attachment strip: the preview area on top, the file name under it; a click opens it.</summary>
     private static Border AttachmentCard(UIElement preview, string name, Action<string>? onError, Crew.Core.Jira.JiraAttachment? file, Action? open = null)

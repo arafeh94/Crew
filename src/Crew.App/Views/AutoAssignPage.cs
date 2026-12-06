@@ -28,7 +28,7 @@ internal static class AutoAssignPage
         // The pick.
         page.Children.Add(SectionLabel("Jeff's pick"));
         page.Children.Add(Group(run.Pick is { } pick
-            ? Line(pick.Member.DisplayName, $"{pick.Fit} · {Percent(pick.Confidence)}", accent: true)
+            ? Line(PeopleNames.Of(pick.Member), $"{pick.Fit} · {Percent(pick.Confidence)}", accent: true)
             : Line("Nobody", "Jeff didn't name anyone on the team", accent: false)));
 
         // Everyone, ranked.
@@ -98,7 +98,7 @@ internal static class AutoAssignPage
 
     /// <summary>One person: their score row, and the issue titles Jeff was told about them behind a toggle.</summary>
     private static UIElement Person(AutoAssign.Candidate c, double probability, double top, bool picked) =>
-        Bar(c.Member.DisplayName, probability, top, picked, c.Recent.Select(i => (i.Key, i.Summary.Trim())).ToList());
+        Bar(PeopleNames.Of(c.Member), probability, top, picked, c.Recent.Select(i => (i.Key, i.Summary.Trim())).ToList());
 
     /// <summary>
     /// A scored row: the name (the pick's with the lightning), a bar for the score (the pick's in the accent), the score;

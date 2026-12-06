@@ -66,6 +66,9 @@ public partial class CommentService(IJiraClient jira)
 
     public static bool IsImage(string fileName) => ImageExtensions.Contains(System.IO.Path.GetExtension(fileName));
 
+    /// <summary>The mention an @word stands for among <paramref name="team"/>, for <see cref="Markup.ToAdf"/>.</summary>
+    public static Func<string, Adf.Mention?> Mentions(IReadOnlyList<TeamMember> team) => word => Resolve(word, team);
+
     private static Adf.Mention? Resolve(string word, IReadOnlyList<TeamMember> team) =>
         Handles.Resolve(word, team).Member is { } m ? new Adf.Mention(m.AccountId, m.DisplayName) : null;
 

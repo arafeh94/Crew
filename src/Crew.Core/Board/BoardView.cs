@@ -26,12 +26,13 @@ public record MemberRow(TeamMember Member, IReadOnlyList<TaskRow> Tasks);
 
 public static class BoardView
 {
-    public static IReadOnlyList<MemberRow> Build(IReadOnlyList<JiraIssue> board, CrewSettings s, DateTimeOffset now) =>
-        s.Team.Select(m => new MemberRow(m, Rows(board.Where(i => i.Assignee?.AccountId == m.AccountId), s, now)))
+    /// <param name="name">How a person is named on the rows (the app's Teams names); their Jira name without it.</param>
+    public static IReadOnlyList<MemberRow> Build(IReadOnlyList<JiraIssue> board, CrewSettings s, DateTimeOffset now, Func<JiraUser, string>? name = null) =>
+        s.Team.Select(m => new MemberRow(m, Rows(board.Where(i => i.Assignee?.AccountId == m.AccountId), s, now, name)))
             .ToList();
 
     /// <summary>Board rows for any set of issues, in the board's sort order (newest update first by default).</summary>
-    public static IReadOnlyList<TaskRow> Rows(IEnumerable<JiraIssue> issues, CrewSettings s, DateTimeOffset now) =>
+    public static IReadOnlyList<TaskRow> Rows(IEnumerable<JiraIssue> issues, CrewSettings s, DateTimeOffset now, Func<JiraUser, string>? name = null) =>
         BoardSort.Apply(issues, s.BoardSort)
             .Select(i => new TaskRow(
                 i.Key, i.Summary, i.Status, i.Priority,
@@ -40,8 +41,8 @@ public static class BoardView
                 now - i.Updated > TimeSpan.FromDays(s.StaleDays),
                 s.IssueUrl(i.Key),
                 i.Type,
-                i.Reporter?.DisplayName,
-                i.Assignee?.DisplayName))
+                i.Reporter is { } r ? name?.Invoke(r) ?? r.DisplayName : null,
+                i.Assignee is { } a ? name?.Invoke(a) ?? a.DisplayName : null))
             .ToList();
 
     public static string FormatDuration(TimeSpan t)

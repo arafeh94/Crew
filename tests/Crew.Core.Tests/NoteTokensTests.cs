@@ -37,15 +37,30 @@ public class NoteTokensTests
     }
 
     [Fact]
-    public void Parse_takes_the_tokens_out_and_keeps_unknown_ones()
+    public void Parse_takes_the_tokens_out_and_keeps_people_and_unknown_ones()
     {
+        // An @person tags them: it stays in the text and isn't a token (it doesn't assign).
         var (free, tokens) = NoteTokens.Parse("@task classroom data for reports @souheir @5 @fri @nobody", Ctx);
-        Assert.Equal("classroom data for reports @nobody", free);
-        Assert.Equal([TokenKind.Type, TokenKind.Person, TokenKind.Points, TokenKind.Due], tokens.Select(t => t.Kind).ToArray());
+        Assert.Equal("classroom data for reports @souheir @nobody", free);
+        Assert.Equal([TokenKind.Type, TokenKind.Points, TokenKind.Due], tokens.Select(t => t.Kind).ToArray());
         Assert.Equal("Task", tokens[0].Value);
-        Assert.Equal("s1", tokens[1].Value);
-        Assert.Equal(5, tokens[2].Points);
-        Assert.Equal(new DateOnly(2026, 12, 11), tokens[3].Due);
+        Assert.Equal(5, tokens[1].Points);
+        Assert.Equal(new DateOnly(2026, 12, 11), tokens[2].Due);
+    }
+
+    [Fact]
+    public void Tagged_lists_the_people_once_each_in_order()
+    {
+        var tagged = NoteTokens.Tagged("ask @layla, then @souheir and @me; @layla again @nobody", Ctx);
+        Assert.Equal(["l1", "s1", "me1"], tagged.Select(m => m.AccountId).ToArray());
+        Assert.Equal("layla", NoteTokens.HandleOf(tagged[0], Ctx));
+        Assert.Equal("me", NoteTokens.HandleOf(tagged[2], Ctx));
+    }
+
+    [Fact]
+    public void Untagged_reads_each_tag_as_a_first_name()
+    {
+        Assert.Equal("ask Layla, then Said about @nobody", NoteTokens.Untagged("ask @layla, then @said about @nobody", Ctx));
     }
 
     [Fact]
