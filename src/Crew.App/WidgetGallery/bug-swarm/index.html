@@ -31,6 +31,17 @@
     box-shadow: 0 12px 40px rgba(0,0,0,.3); display: flex; flex-direction: column; gap: 14px; }
   .card.side { width: min(320px, 100%); }
   .pair { display: flex; gap: 16px; align-items: stretch; justify-content: center; flex-wrap: wrap; margin: auto; max-width: 100%; }
+  /* side by side: the two cards fit the window and match in height; what doesn't fit scrolls inside its card. The side
+     card takes the height of the main one (contain: size keeps its own content out of the sum). */
+  @media (min-width: 840px) {
+    .screen { overflow: hidden; }
+    .pair { flex-wrap: nowrap; max-height: 100%; }
+    .pair > .card { flex: none; width: 460px; min-height: 0; overflow-x: hidden; overflow-y: auto; }
+    .pair > .card.side { width: 320px; contain: size; }
+    #side { overflow: hidden; }
+    #side > [id$="Body"] { flex: 1 1 0; min-height: 0; max-height: none; }
+    #lobby { max-height: 100%; overflow-y: auto; }
+  }
   .card h1 { margin: 0; font-size: 34px; font-weight: 700; letter-spacing: -.01em; display: flex; align-items: center; gap: 10px; }
   .card h2 { margin: 0; font-size: 22px; font-weight: 700; }
   .card p { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.45; }
@@ -219,7 +230,7 @@
   .qlist .qrow .tx { white-space: normal; }
   .qlist .qrow .sub { grid-column: 2 / 4; font-size: 11.5px; color: var(--faint); }
   .tabs { display: flex; }
-  .tabs button { flex: 1; text-align: center; white-space: nowrap; padding-inline: 10px; }
+  .tabs button { flex: 1; text-align: center; white-space: nowrap; padding-inline: 8px; }
   #sideBody, #questBody, #powerBody, #careerBody { display: flex; flex-direction: column; gap: 12px; }
   #sideBody, #questBody, #powerBody, #careerBody { max-height: 540px; overflow-y: auto; scrollbar-gutter: stable; padding-right: 4px; }
   .pu { display: grid; grid-template-columns: 30px 1fr; column-gap: 10px; row-gap: 2px; padding: 7px 10px; border-radius: 8px; background: var(--panel2); }
@@ -275,7 +286,6 @@
 <div class="screen" id="start"><div class="pair">
   <div class="card">
     <h1><canvas id="logo" width="80" height="80" style="position:static;width:40px;height:40px"></canvas>Bug Swarm<span class="ver" id="crewVer" hidden></span></h1>
-    <p>The bugs are coming from every side. Your tools fire by themselves: you move, pick up story points and choose upgrades. Survive until the release, then beat the last epic.</p>
     <div class="sec">Developer</div>
     <div class="devs" id="devs"></div>
     <div class="row" style="justify-content:space-between">
