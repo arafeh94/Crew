@@ -1,6 +1,6 @@
 {
   "name": "Bug Swarm",
-  "version": "2.0",
+  "version": "2.1",
   "type": "game",
   "icon": "\uEBE8",
   "description": "Survive the swarm: your tools fire by themselves while you move, collect story points and pick upgrades without pausing. Your team's open Jira issues are the enemies (epics are bosses, tasks mini-bosses, bugs the swarm), and nothing in Jira changes. Ten kinds of bug, from race conditions that dash to null pointers that shoot back, on a map of forests, meadows and mountains. Play solo or with up to three teammates on one shared map, revive each other, and post your run to the team's Bug Swarm task."

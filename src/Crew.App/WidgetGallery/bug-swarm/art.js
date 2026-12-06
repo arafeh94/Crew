@@ -245,7 +245,8 @@
     }
     const s = sprite(`b|${b.kind}|${r}|${frame}|${hit}`, -r * 1.7, -r * 1.75, r * 1.7, r * 1.65, cc => {
       bugBody(cc, b.kind, r, frame, col);
-      if (hit) { cc.globalCompositeOperation = "source-atop"; cc.fillStyle = alpha(P.light, 0.75); cc.fillRect(-r * 2, -r * 2, r * 4, r * 4); cc.globalCompositeOperation = "source-over"; }
+      // big ones are hit all the time: a lighter flash, so their colour still shows
+      if (hit) { cc.globalCompositeOperation = "source-atop"; cc.fillStyle = alpha(P.light, big ? 0.28 : 0.55); cc.fillRect(-r * 2, -r * 2, r * 4, r * 4); cc.globalCompositeOperation = "source-over"; }
     });
     put(c, s, b.x, b.y, a + Math.PI / 2, b.blink ? 0.28 : undefined);
     if (b.slow) { c.strokeStyle = alpha(P.info, 0.7); c.lineWidth = 1.5; c.setLineDash([3, 3]); c.beginPath(); c.arc(b.x, b.y, r * 1.3, 0, Math.PI * 2); c.stroke(); c.setLineDash([]); }
@@ -392,11 +393,12 @@
     c.stroke();
   }
   function flowerShape(c, s, v) {
-    const petals = [P.accent, P.review, P.warn, P.info, P.light][Math.floor(v * 5)];
+    // not the story points' colours (accent, ok, warn), so a flower never looks like one
+    const petals = [P.review, P.info, P.light, mix(P.review, P.light, 0.5)][Math.floor(v * 4)];
     c.strokeStyle = alpha(P.leaf[1], 0.8); c.lineWidth = Math.max(1, s * 0.25); c.beginPath(); c.moveTo(0, s * 1.2); c.lineTo(0, 0); c.stroke();
     c.fillStyle = petals;
     for (let i = 0; i < 5; i++) { const a = (i / 5) * Math.PI * 2; c.beginPath(); c.arc(Math.cos(a) * s * 0.55, Math.sin(a) * s * 0.55, s * 0.45, 0, 7); c.fill(); }
-    c.fillStyle = petals === P.warn ? P.light : P.warn; c.beginPath(); c.arc(0, 0, s * 0.35, 0, 7); c.fill();
+    c.fillStyle = petals === P.light ? P.info : P.light; c.beginPath(); c.arc(0, 0, s * 0.35, 0, 7); c.fill();
   }
   function pondShape(c, s, v) {
     const R = rnd(Math.floor(v * 1000) + 13), pts = [];
@@ -466,7 +468,8 @@
 
   // ---------- story points, shots, enemy fire, decals
   function gem(c, g, t) {
-    const y = g.y + Math.sin(t * 3 + g.id) * 1.6;
+    // snapshots carry no id for story points: the bob's phase comes from where it lies
+    const y = g.y + Math.sin(t * 3 + g.x * 0.13 + g.y * 0.07) * 1.6;
     if (g.chest) {
       const s = sprite("chest", -22, -22, 22, 22, cc => {
         if (!reduce) glow(cc, 0, 0, 22, P.review, 0.45);
@@ -478,12 +481,14 @@
       put(c, s, g.x, y + Math.sin(t * 4) * 1.5);
       return;
     }
-    const tier = g.xp >= 5 ? 2 : g.xp >= 2 ? 1 : 0, col = [P.accent, P.ok, P.warn][tier], sz = [4.2, 5.5, 7][tier];
-    const s = sprite(`g|${tier}|${reduce ? 1 : 0}`, -sz * 2.6, -sz * 2.6, sz * 2.6, sz * 2.6, cc => {
-      if (!reduce) glow(cc, 0, 0, sz * 2.6, col, isDark ? 0.4 : 0.25);
+    const tier = g.xp >= 5 ? 2 : g.xp >= 2 ? 1 : 0, col = [P.accent, P.ok, P.warn][tier], sz = [5.5, 7, 9][tier];
+    const s = sprite(`g|${tier}|${reduce ? 1 : 0}`, -sz * 2.8, -sz * 2.8, sz * 2.8, sz * 2.8, cc => {
+      if (!reduce) glow(cc, 0, 0, sz * 2.8, col, isDark ? 0.6 : 0.35);
       cc.fillStyle = mix(col, P.dark, 0.25); cc.beginPath(); cc.moveTo(0, -sz * 1.35); cc.lineTo(sz, 0); cc.lineTo(0, sz * 1.35); cc.lineTo(-sz, 0); cc.closePath(); cc.fill();
       cc.fillStyle = col; cc.beginPath(); cc.moveTo(0, -sz * 1.35); cc.lineTo(sz, 0); cc.lineTo(0, sz * 0.3); cc.lineTo(-sz, 0); cc.closePath(); cc.fill();
       cc.fillStyle = mix(col, P.light, 0.5); cc.beginPath(); cc.moveTo(0, -sz * 1.35); cc.lineTo(-sz, 0); cc.lineTo(-sz * 0.2, -sz * 0.1); cc.closePath(); cc.fill();
+      cc.strokeStyle = alpha(P.light, 0.85); cc.lineWidth = 1.3; cc.lineJoin = "round";
+      cc.beginPath(); cc.moveTo(0, -sz * 1.35); cc.lineTo(sz, 0); cc.lineTo(0, sz * 1.35); cc.lineTo(-sz, 0); cc.closePath(); cc.stroke();
     });
     put(c, s, g.x, y);
   }

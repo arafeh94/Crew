@@ -303,7 +303,6 @@
     flat.sort((a, b) => (b.type === "pond") - (a.type === "pond") || a.y - b.y);
     for (const o of flat) A.thing(ctx, o);
     A.drawDecals(ctx, run && run.paused ? 0 : dt, seen);
-    for (const g of v.gems) if (seen(g)) A.gem(ctx, g, t);
     for (const p of v.players) {
       if (!p.alive || !p.weapons.review) continue;
       A.aura(ctx, p, G.weaponStats("review", p.weapons.review, p).radius, C.dev[p.character], t);
@@ -347,7 +346,8 @@
       }
     }
 
-    // on top: tests orbiting, what developers throw, enemy fire
+    // on top: story points (never hidden behind a tree), tests orbiting, what developers throw, enemy fire
+    for (const g of v.gems) if (seen(g)) A.gem(ctx, g, t);
     for (const p of v.players) if (p.alive) for (const o of G.orbiters(p, v.t)) if (seen(o)) A.orbiter(ctx, o, t);
     for (const sh of v.shots) if (sh.kind !== "migration" && seen(sh)) A.shot(ctx, sh, t);
     for (const f of v.foes || []) if (seen(f)) A.foe(ctx, f, t);
