@@ -1197,16 +1197,17 @@ public sealed partial class MainWindow : Window
         Grid.SetColumn(clear, 1);
         head.Children.Add(about);
         head.Children.Add(clear);
-        _members.Children.Add(head);
-        if (ai.Busy) { _members.Children.Add(Card(SkeletonLines(4))); return; }
+        var top = new List<UIElement> { head };
+        if (ai.Busy) { top.Add(Card(SkeletonLines(4))); Sync(_members, top); return; }
         if (ai.Error is { } err)
         {
             var t = Text("AI search failed: " + err, "BodyTextBlockStyle", "SystemFillColorCriticalBrush");
             t.TextWrapping = TextWrapping.Wrap;
-            _members.Children.Add(Card(t));
+            top.Add(Card(t));
+            Sync(_members, top);
             return;
         }
-        RenderList(ai.Issues!.Count >= Crew.Core.Board.JqlWriter.MaxResults ? $"First {ai.Issues.Count} results" : "Results", ai.Issues,
+        RenderList(top, ai.Issues!.Count >= Crew.Core.Board.JqlWriter.MaxResults ? $"First {ai.Issues.Count} results" : "Results", ai.Issues,
             highlight: SearchedWords(ai.Jql));
     }
 
@@ -1829,25 +1830,24 @@ public sealed partial class MainWindow : Window
     private readonly Dictionary<string, Border> _flashLayers = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// A board row, built now while the board's first rows are being drawn, else queued and built a batch at a time
-    /// once the board shows (Clear filters' 300 rows built at once froze the window). Appended in order to its card.
+    /// A board row for a card: the kept row when its data is the same (put in at once, it costs nothing), else a new
+    /// one, built now while the board's first rows are drawn, or held by a row-height skeleton and built a batch at a
+    /// time once the board shows (300 new rows at once froze the window). Returns what goes in the card.
     /// </summary>
-    private void AddRow(StackPanel panel, TaskRow t, List<(string Key, UIElement View)> views)
+    private UIElement AddRow(StackPanel panel, TaskRow t, List<(string Key, UIElement View)> views)
     {
-        // A kept row costs nothing to put back: in at once, so a redraw keeps the board's height (and its scrollbar).
         var keep = CanKeep(t);
         if (keep || _rowsBuilt < RowsAtOnce)
         {
             if (!keep) _rowsBuilt++;
-            var view = PlaceRow(panel, t);
+            var view = KeptRow(t);
             views.Add((t.Key, view));
-            return;
+            return view;
         }
-        // A new row past the first ones: a skeleton of a row's height holds its place until its batch builds it.
         var hold = Bone(double.NaN, _rowHeight, 6);
         hold.HorizontalAlignment = HorizontalAlignment.Stretch;
-        panel.Children.Add(hold);
         _pendingRows.Enqueue((panel, t, views, hold));
+        return hold;
     }
 
     private double _rowHeight = 58; // a board row's height, measured from a kept row: what a skeleton row takes
@@ -1859,7 +1859,7 @@ public sealed partial class MainWindow : Window
     private int _rowsBuilt;
     private int _rowsRun; // a newer draw drops the batches still queued
 
-    /// <summary>Builds the queued rows a batch at a time, at low priority so clicks and typing go first.</summary>
+    /// <summary>Builds the held rows a batch at a time, at low priority so clicks and typing go first: each takes its skeleton's place.</summary>
     private void BuildPendingRows()
     {
         if (_pendingRows.Count == 0) return;
@@ -1873,8 +1873,12 @@ public sealed partial class MainWindow : Window
             {
                 var at = r.Panel.Children.IndexOf(r.Hold);
                 if (at < 0) continue;
+                var view = KeptRow(r.Row);
+                if (_placedIn.TryGetValue(view, out var old) && old != r.Panel) old.Children.Remove(view);
                 r.Panel.Children.RemoveAt(at);
-                var view = PlaceRow(r.Panel, r.Row, at);
+                r.Panel.Children.Insert(at, view);
+                _placedIn.Remove(r.Hold);
+                _placedIn[view] = r.Panel;
                 r.Views.Add((r.Row.Key, view));
             }
             if (_search.Text.Trim().Length > 0) ApplySearch(raise: false); // the new rows follow the search
@@ -1882,7 +1886,7 @@ public sealed partial class MainWindow : Window
             else
             {
                 CarryFlash(); // its row may have been in a batch
-                Log.Write($"timing: board rows, {total} after the first {RowsAtOnce}, in {watch.ElapsedMilliseconds} ms");
+                Log.Write($"timing: board rows, {total} new ones after the first {RowsAtOnce}, in {watch.ElapsedMilliseconds} ms");
             }
         }
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, Batch);
@@ -1893,22 +1897,45 @@ public sealed partial class MainWindow : Window
     /// only new or changed ones (a move builds one row, not the whole board). <see cref="KeptRow"/>.
     /// </summary>
     private readonly Dictionary<string, (TaskRow Row, UIElement View, Border Layer, Border Open)> _keptRows = new(StringComparer.OrdinalIgnoreCase);
-    // The panel each kept row was put in. WinUI's Parent is null once that panel's card has left the window, yet the
-    // row is still its child, and adding it elsewhere throws (0x800F1000): so the row is taken out of this one.
-    private readonly Dictionary<UIElement, Panel> _rowPanels = [];
     private readonly HashSet<string> _rowsThisDraw = new(StringComparer.OrdinalIgnoreCase);
     private int _rowsKept, _rowsMade;
-    private string? _drawnBoard; // BoardStamp of the in-progress board last drawn; null for a searched or AI board
+    private string? _drawnBoard; // BoardStamp of the board last drawn; null for an AI search
 
-    /// <summary>Puts a board row in <paramref name="panel"/>: the kept one if its data is the same, else a new one.</summary>
-    private UIElement PlaceRow(Panel panel, TaskRow t, int at = -1)
+    /// <summary>
+    /// The panel Crew put each kept board element in (rows, cards). WinUI's Parent is null once that panel has left
+    /// the window, yet the element is still its child and adding it elsewhere throws (0x800F1000): <see cref="Sync"/>
+    /// takes it out of this one.
+    /// </summary>
+    private readonly Dictionary<UIElement, Panel> _placedIn = [];
+
+    /// <summary>
+    /// Makes the panel's children exactly <paramref name="want"/>, in order, touching only what differs: what is
+    /// already in its place stays, a missing element is put in (taken out of the panel it was in), the rest goes.
+    /// The board draws through this, so a move changes one row and two counts, not the whole board.
+    /// </summary>
+    private void Sync(Panel panel, IReadOnlyList<UIElement> want)
     {
-        var view = KeptRow(t);
-        if (at >= 0) panel.Children.Insert(at, view);
-        else panel.Children.Add(view);
-        _rowPanels[view] = panel;
-        return view;
+        var wanted = new HashSet<UIElement>(want);
+        for (var i = panel.Children.Count - 1; i >= 0; i--)
+        {
+            var c = panel.Children[i];
+            if (wanted.Contains(c)) continue;
+            panel.Children.RemoveAt(i);
+            if (_placedIn.TryGetValue(c, out var p) && p == panel) _placedIn.Remove(c);
+        }
+        for (var i = 0; i < want.Count; i++)
+        {
+            var e = want[i];
+            if (i < panel.Children.Count && ReferenceEquals(panel.Children[i], e)) continue;
+            var at = panel.Children.IndexOf(e);
+            if (at >= 0) panel.Children.RemoveAt(at);
+            else if (_placedIn.TryGetValue(e, out var old) && old != panel) old.Children.Remove(e);
+            panel.Children.Insert(i, e);
+            _placedIn[e] = panel;
+        }
     }
+
+    private static void SetText(TextBlock t, string text) { if (t.Text != text) t.Text = text; }
 
     /// <summary>The issue's row: the kept one if its data is the same (time in status shown the same), else a new one.</summary>
     private UIElement KeptRow(TaskRow t)
@@ -1916,7 +1943,6 @@ public sealed partial class MainWindow : Window
         var first = _rowsThisDraw.Add(t.Key); // an issue shown twice in one draw gets a second, unkept row
         if (first && _keptRows.TryGetValue(t.Key, out var k) && SameRow(k.Row, t))
         {
-            if (_rowPanels.Remove(k.View, out var old)) old.Children.Remove(k.View);
             _taskViews[t.Key] = (FrameworkElement)k.View;
             _flashLayers[t.Key] = k.Layer;
             _openMarks[t.Key] = k.Open;
@@ -1926,16 +1952,77 @@ public sealed partial class MainWindow : Window
             return k.View;
         }
         var view = TaskView(t);
-        if (first)
-        {
-            if (_keptRows.TryGetValue(t.Key, out var replaced)) _rowPanels.Remove(replaced.View);
-            _keptRows[t.Key] = (t, view, _flashLayers[t.Key], _openMarks[t.Key]);
-        }
+        if (first) _keptRows[t.Key] = (t, view, _flashLayers[t.Key], _openMarks[t.Key]);
         _rowsMade++;
         return view;
     }
 
     private static bool SameRow(TaskRow a, TaskRow b) => a with { InStatus = default } == b with { InStatus = default } && a.Meta() == b.Meta();
+
+    /// <summary>A board card (a person, an epic group, a list), kept by id and filled again only where it differs.</summary>
+    private sealed class BoardCard
+    {
+        public required Border Card { get; init; }
+        public required StackPanel Panel { get; init; }
+        public required Grid Head { get; init; }
+        public required TextBlock Title { get; init; }
+        public required TextBlock Count { get; init; }
+        public UIElement? NoIssues { get; set; }      // "No issues match the filters"
+        public UIElement[]? GiveTask { get; set; }    // "Nothing in progress" and its "Give … a task" (a person's card)
+        public bool Drawn { get; set; }               // shown in the last draw: the others are let go
+    }
+
+    private readonly Dictionary<string, BoardCard> _boardCards = [];
+
+    private BoardCard KeptCard(string id)
+    {
+        if (_boardCards.TryGetValue(id, out var kept)) { kept.Drawn = true; return kept; }
+        var panel = new StackPanel { Spacing = 6 };
+        var head = new Grid();
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var title = Text("", "BodyStrongTextBlockStyle");
+        title.Inlines.Clear();
+        title.VerticalAlignment = VerticalAlignment.Center;
+        title.TextTrimming = TextTrimming.CharacterEllipsis;
+        head.Children.Add(title);
+        var count = Text("", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
+        count.Inlines.Clear();
+        count.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(count, 1);
+        head.Children.Add(count);
+        var card = new BoardCard { Card = Card(panel), Panel = panel, Head = head, Title = title, Count = count, Drawn = true };
+        _boardCards[id] = card;
+        return card;
+    }
+
+    private UIElement NoIssues(BoardCard c) =>
+        c.NoIssues ??= Text("No issues match the filters", "BodyTextBlockStyle", "TextFillColorTertiaryBrush");
+
+    /// <summary>A person with nothing in progress: the note and "Give … a task", whose picker opens below it.</summary>
+    private UIElement[] GiveTask(BoardCard c, Crew.Core.Settings.TeamMember member)
+    {
+        if (c.GiveTask is { } kept) return kept;
+        var first = PeopleNames.Of(member).Split(' ', '.', '_')[0];
+        var picker = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        var give = new HyperlinkButton
+        {
+            Padding = new Thickness(0),
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                Children = { new FontIcon { Glyph = "", FontSize = 12 }, new TextBlock { Text = $"Give {first} a task" } },
+            },
+        };
+        // The picker stays hidden until asked for; click again to close it.
+        give.Click += (_, _) => picker.Content = picker.Content is null
+            ? ActionControls.Build(
+                new ActionSpec(Crew.Core.Issues.SupportedActions.AssignWork, $"Give {first} a task", null, null, null, null),
+                null, member, msg => { _status.Text = msg; picker.Content = null; }, _quick.Prefill, primary: true)
+            : null;
+        return c.GiveTask = [Text("Nothing in progress", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"), give, picker];
+    }
 
     /// <summary>A searched board's issues as shown: the search's results with the moves made here, those still matching.</summary>
     private IReadOnlyList<Crew.Core.Jira.JiraIssue>? SearchedIssues() =>
@@ -1970,7 +2057,7 @@ public sealed partial class MainWindow : Window
         if (_keptRows.Count > 2 * _rowsThisDraw.Count + 100)
             foreach (var gone in _keptRows.Keys.Where(k => !_rowsThisDraw.Contains(k)).ToList())
             {
-                _rowPanels.Remove(_keptRows[gone].View);
+                _placedIn.Remove(_keptRows[gone].View);
                 _keptRows.Remove(gone);
             }
         _rowsThisDraw.Clear();
@@ -1981,25 +2068,43 @@ public sealed partial class MainWindow : Window
             Log.Write($"timing: board draw, {_rowsMade} rows built, {_rowsKept} kept, in {watch.ElapsedMilliseconds} ms");
     }
 
+    /// <summary>
+    /// Works out what the board shows and changes only what differs from what's on screen (<see cref="Sync"/>):
+    /// cards and rows are kept by id, so a move changes one row and the counts, and nothing is emptied and refilled.
+    /// </summary>
     private void DrawBoard()
     {
         _rowsRun++;
         _pendingRows.Clear();
         _rowsBuilt = 0;
-        CancelReveal(); // its row is about to go
-        _members.Children.Clear();
+        CancelReveal(); // its row may move
         _taskViews.Clear();
         _flashLayers.Clear();
         _searchCards.Clear();
         _searchInPlace = false;
-        _noMatch = null;
+        _noMatchOn = false;
+        foreach (var c in _boardCards.Values) c.Drawn = false;
+        try { DrawBoardParts(); }
+        finally
+        {
+            // Cards not shown this time are let go (a person who left the team, an epic with no issues left).
+            foreach (var gone in _boardCards.Where(c => !c.Value.Drawn).Select(c => c.Key).ToList())
+            {
+                _placedIn.Remove(_boardCards[gone].Card);
+                _boardCards.Remove(gone);
+            }
+        }
+    }
+
+    private void DrawBoardParts()
+    {
         _groupingDrawn = BoardGrouping.Current(_host.Settings);
         if (_aiSearch is { } aiSearch) { RenderAiSearch(aiSearch); CarryFlash(); return; }
         var s = _host.Settings;
         if (!s.BoardMineOnly && !BoardFilter.Unassigned(s) && s.Team.Count == 0)
         {
             RenderTypeFilter([]);
-            _members.Children.Add(Card(Text("No team yet. Open Settings → Jira → Team → Load team.")));
+            Sync(_members, [Card(Text("No team yet. Open Settings → Jira → Team → Load team."))]);
             return;
         }
         IReadOnlyList<Crew.Core.Jira.JiraIssue>? all;
@@ -2008,22 +2113,23 @@ public sealed partial class MainWindow : Window
             if (_foundJql != BoardFilter.Jql(s)) _ = SearchBoardAsync(keepOld: false); // filters changed: clears _found first
             // Moves made here show at once; then results that no longer match go (Jira's index can lag a move).
             all = SearchedIssues();
-            if (all is not null && _aiSearch is null && _foundError is null) _drawnBoard = BoardStamp(all);
+            if (all is not null && _foundError is null) _drawnBoard = BoardStamp(all);
         }
         else
         {
             // The in-progress snapshot: an issue just moved out of the in-progress statuses leaves it now, not at the next poll.
             all = InProgressIssues();
-            if (_aiSearch is null) _drawnBoard = BoardStamp(all);
+            _drawnBoard = BoardStamp(all);
         }
         RenderTypeFilter(all ?? []);
         if (all is null)
         {
-            _members.Children.Add(Card(SkeletonLines(4)));
+            Sync(_members, [_boardSkeleton ??= Card(SkeletonLines(4))]);
             return;
         }
+        var top = new List<UIElement>();
         if (_foundError is not null && BoardFilter.NeedsSearch(s))
-            _members.Children.Add(Text(_foundError, "CaptionTextBlockStyle", "SystemFillColorCriticalBrush"));
+            top.Add(Text(_foundError, "CaptionTextBlockStyle", "SystemFillColorCriticalBrush"));
         var typed = BoardFilter.ByType(all, s.BoardType);
         var listView = s.BoardMineOnly || BoardFilter.Unassigned(s);
         var grouping = BoardGrouping.Current(s);
@@ -2038,134 +2144,87 @@ public sealed partial class MainWindow : Window
         if (grouping != BoardGrouping.Users)
         {
             var title = s.BoardMineOnly ? "Assigned to me" : BoardFilter.Unassigned(s) ? "Unassigned" : "All issues";
-            RenderGroups(grouping == BoardGrouping.Epic ? BoardGrouping.ByEpic(typed) : [new BoardGrouping.Group("", title, typed)], typed);
+            RenderGroups(top, grouping == BoardGrouping.Epic ? BoardGrouping.ByEpic(typed) : [new BoardGrouping.Group("", title, typed)], typed);
             return;
         }
         if (listView)
         {
-            RenderList(s.BoardMineOnly ? "Assigned to me" : "Unassigned", issues);
+            RenderList(top, s.BoardMineOnly ? "Assigned to me" : "Unassigned", issues);
             return;
         }
         var working = !BoardFilter.NeedsSearch(s); // the live snapshot of who is working
-        // The list layout draws every row once and the search box only shows or hides them (ApplySearch): rebuilding
-        // up to 300 rows on each typing pause was the board's lag. The grid's columns are balanced by row count, so
-        // it is still drawn again.
+        // The list layout keeps every row and the search box only shows or hides them (ApplySearch): rebuilding up to
+        // 300 rows on each typing pause was the board's lag. The grid's columns are balanced by row count, so a search
+        // there draws the matches (still through the kept cards and rows).
         var inPlace = !string.Equals(s.BoardLayout, "grid", StringComparison.OrdinalIgnoreCase);
         var searching = _search.Text.Trim().Length > 0;
         var rows = BoardView.Build(inPlace ? typed : issues, s, DateTimeOffset.UtcNow, PeopleNames.Of);
-        var cards = new List<(UIElement Card, int Weight)>();
         if (s.BoardMember is not null || s.BoardGroup is not null)
         {
             var shown = BoardFilter.Shown(s).Select(m => m.AccountId).ToHashSet();
             var only = rows.Where(r => shown.Contains(r.Member.AccountId)).ToList();
             if (only.Count > 0) rows = only;
         }
-        if (inPlace)
-        {
-            _noMatch = Card(Text("No issues match the search", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
-            _noMatch.Visibility = Visibility.Collapsed;
-            _members.Children.Add(_noMatch);
-        }
+        if (inPlace) top.Add(NoMatchCard());
         else if (searching)
         {
             rows = rows.Where(r => r.Tasks.Count > 0).ToList(); // searching: only people with matches
-            if (rows.Count == 0) _members.Children.Add(Card(Text("No issues match the search", "BodyTextBlockStyle", "TextFillColorTertiaryBrush")));
+            if (rows.Count == 0) { _noMatchOn = true; top.Add(NoMatchCard()); }
         }
+        var cards = new List<(UIElement Card, int Weight)>();
         foreach (var row in rows)
         {
-            var panel = new StackPanel { Spacing = 6 };
-            var head = new Grid();
-            head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var name = Text(PeopleNames.Of(row.Member), "BodyStrongTextBlockStyle");
-            name.VerticalAlignment = VerticalAlignment.Center;
-            head.Children.Add(name);
-            var count = Text(row.Tasks.Count.ToString(), "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
-            count.VerticalAlignment = VerticalAlignment.Center;
-            Grid.SetColumn(count, 1);
-            head.Children.Add(count);
-            panel.Children.Add(head);
-            if (row.Tasks.Count == 0 && !working)
-                panel.Children.Add(Text("No issues match the filters", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
-            else if (row.Tasks.Count == 0)
-            {
-                panel.Children.Add(Text("Nothing in progress", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
-                var first = PeopleNames.Of(row.Member).Split(' ', '.', '_')[0];
-                var member = row.Member;
-                var picker = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
-                var give = new HyperlinkButton
-                {
-                    Padding = new Thickness(0),
-                    Content = new StackPanel
-                    {
-                        Orientation = Orientation.Horizontal,
-                        Spacing = 6,
-                        Children = { new FontIcon { Glyph = "\uE710", FontSize = 12 }, new TextBlock { Text = $"Give {first} a task" } },
-                    },
-                };
-                // The picker stays hidden until asked for; click again to close it.
-                give.Click += (_, _) => picker.Content = picker.Content is null
-                    ? ActionControls.Build(
-                        new ActionSpec(Crew.Core.Issues.SupportedActions.AssignWork, $"Give {first} a task", null, null, null, null),
-                        null, member, msg => { _status.Text = msg; picker.Content = null; }, _quick.Prefill, primary: true)
-                    : null;
-                panel.Children.Add(give);
-                panel.Children.Add(picker);
-            }
+            var c = KeptCard("person:" + row.Member.AccountId);
+            SetText(c.Title, PeopleNames.Of(row.Member));
+            SetText(c.Count, row.Tasks.Count.ToString(System.Globalization.CultureInfo.CurrentCulture));
+            var want = new List<UIElement> { c.Head };
+            if (row.Tasks.Count == 0) want.AddRange(working ? GiveTask(c, row.Member) : [NoIssues(c)]);
             var views = new List<(string Key, UIElement View)>();
-            foreach (var t in row.Tasks) AddRow(panel, t, views);
-            var card = Card(panel);
-            cards.Add((card, row.Tasks.Count + 2));
-            if (inPlace) _searchCards.Add(new SearchCard(card, count, views));
+            foreach (var t in row.Tasks) want.Add(AddRow(c.Panel, t, views));
+            Sync(c.Panel, want);
+            cards.Add((c.Card, row.Tasks.Count + 2));
+            if (inPlace) _searchCards.Add(new SearchCard(c.Card, c.Count, views, row.Tasks.Select(t => t.Key).ToList()));
         }
-        AddMemberCards(cards);
+        PlaceCards(top, cards);
         if (inPlace)
         {
             _searchBase = typed;
             _searchInPlace = true;
             ApplySearch(raise: false); // BoardShown above already has the matches
         }
+        else ShowNoMatch();
         CarryFlash();
         BuildPendingRows();
     }
 
+    private UIElement? _boardSkeleton;
+
     /// <summary>
-    /// The board grouped by epic, or not at all (Group by): one card per group, every row drawn once. The search box
-    /// then shows or hides rows and cards in place (ApplySearch), as it does for the cards per person.
+    /// The board grouped by epic, or not at all (Group by): one card per group, every row kept. The search box then
+    /// shows or hides rows and cards in place (ApplySearch), as it does for the cards per person.
     /// </summary>
-    private void RenderGroups(IReadOnlyList<BoardGrouping.Group> groups, IReadOnlyList<Crew.Core.Jira.JiraIssue> all)
+    private void RenderGroups(List<UIElement> top, IReadOnlyList<BoardGrouping.Group> groups, IReadOnlyList<Crew.Core.Jira.JiraIssue> all)
     {
         var now = DateTimeOffset.UtcNow;
-        _noMatch = Card(Text("No issues match the search", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
-        _noMatch.Visibility = Visibility.Collapsed;
-        _members.Children.Add(_noMatch);
-        if (groups.Count == 0) _members.Children.Add(Card(Text("No issues match the filters", "BodyTextBlockStyle", "TextFillColorTertiaryBrush")));
+        top.Add(NoMatchCard());
+        if (groups.Count == 0) top.Add(_noGroups ??= Card(Text("No issues match the filters", "BodyTextBlockStyle", "TextFillColorTertiaryBrush")));
         var cards = new List<(UIElement Card, int Weight)>();
         foreach (var group in groups)
         {
-            var panel = new StackPanel { Spacing = 6 };
-            var head = new Grid();
-            head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var title = Text(group.Title, "BodyStrongTextBlockStyle");
-            title.VerticalAlignment = VerticalAlignment.Center;
-            title.TextTrimming = TextTrimming.CharacterEllipsis;
-            if (group.Key.Length == 0 && group.Title == BoardGrouping.NoEpic) title.Foreground = Theme.B(Theme.Current.Text3);
-            head.Children.Add(title);
-            var count = Text(group.Issues.Count.ToString(System.Globalization.CultureInfo.CurrentCulture), "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
-            count.VerticalAlignment = VerticalAlignment.Center;
-            Grid.SetColumn(count, 1);
-            head.Children.Add(count);
-            panel.Children.Add(head);
-            if (group.Issues.Count == 0)
-                panel.Children.Add(Text("No issues match the filters", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+            var c = KeptCard("group:" + group.Key + "|" + group.Title);
+            SetText(c.Title, group.Title);
+            if (group.Key.Length == 0 && group.Title == BoardGrouping.NoEpic) c.Title.Foreground = Theme.B(Theme.Current.Text3);
+            SetText(c.Count, group.Issues.Count.ToString(System.Globalization.CultureInfo.CurrentCulture));
+            var want = new List<UIElement> { c.Head };
+            if (group.Issues.Count == 0) want.Add(NoIssues(c));
             var views = new List<(string Key, UIElement View)>();
-            foreach (var t in BoardView.Rows(group.Issues, _host.Settings, now, PeopleNames.Of)) AddRow(panel, t, views);
-            var card = Card(panel);
-            cards.Add((card, group.Issues.Count + 2));
-            _searchCards.Add(new SearchCard(card, count, views));
+            var rows = BoardView.Rows(group.Issues, _host.Settings, now, PeopleNames.Of);
+            foreach (var t in rows) want.Add(AddRow(c.Panel, t, views));
+            Sync(c.Panel, want);
+            cards.Add((c.Card, group.Issues.Count + 2));
+            _searchCards.Add(new SearchCard(c.Card, c.Count, views, rows.Select(t => t.Key).ToList()));
         }
-        AddMemberCards(cards);
+        PlaceCards(top, cards);
         _searchBase = all;
         _searchInPlace = true;
         ApplySearch(raise: false); // RenderBoard already told the widgets what is shown
@@ -2173,15 +2232,26 @@ public sealed partial class MainWindow : Window
         BuildPendingRows();
     }
 
-    /// <summary>A member's card as the search box filters it: its count, and its rows by issue key.</summary>
-    private sealed record SearchCard(UIElement Card, TextBlock Count, IReadOnlyList<(string Key, UIElement View)> Rows);
+    private UIElement? _noGroups;
+
+    /// <summary>
+    /// A card as the search box filters it: its count, its rows built so far by issue key, and every issue key it
+    /// holds (rows still held by a skeleton count too: the count is the card's issues, not the rows built yet).
+    /// </summary>
+    private sealed record SearchCard(UIElement Card, TextBlock Count, List<(string Key, UIElement View)> Rows, IReadOnlyList<string> Keys);
     private readonly List<SearchCard> _searchCards = [];
     private IReadOnlyList<Crew.Core.Jira.JiraIssue> _searchBase = [];
     private bool _searchInPlace;
     private UIElement? _noMatch;
+    private bool _noMatchOn; // "No issues match the search" shown (the grid's search draws only matches)
+
+    private UIElement NoMatchCard() =>
+        _noMatch ??= Card(Text("No issues match the search", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+
+    private void ShowNoMatch() { if (_noMatch is not null) _noMatch.Visibility = _noMatchOn ? Visibility.Visible : Visibility.Collapsed; }
 
     /// <summary>
-    /// Shows the rows matching the search box and hides the rest (and the people without any), without drawing the
+    /// Shows the rows matching the search box and hides the rest (and the cards without any), without drawing the
     /// board again. Empty box: everyone and everything, as drawn.
     /// </summary>
     private void ApplySearch(bool raise = true)
@@ -2191,94 +2261,88 @@ public sealed partial class MainWindow : Window
         var cardsShown = 0;
         foreach (var c in _searchCards)
         {
-            var n = 0;
             foreach (var (key, view) in c.Rows)
-            {
-                var on = hits is null || hits.Contains(key);
-                view.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-                if (on) n++;
-            }
-            c.Count.Text = n.ToString(System.Globalization.CultureInfo.CurrentCulture);
+                view.Visibility = hits is null || hits.Contains(key) ? Visibility.Visible : Visibility.Collapsed;
+            var n = hits is null ? c.Keys.Count : c.Keys.Count(hits.Contains);
+            if (c.Count is { } count) SetText(count, n.ToString(System.Globalization.CultureInfo.CurrentCulture));
             var cardOn = hits is null || n > 0;
             c.Card.Visibility = cardOn ? Visibility.Visible : Visibility.Collapsed;
             if (cardOn) cardsShown++;
         }
-        if (_noMatch is not null) _noMatch.Visibility = searching && cardsShown == 0 ? Visibility.Visible : Visibility.Collapsed;
+        _noMatchOn = searching && cardsShown == 0;
+        ShowNoMatch();
         if (raise) BoardShown(hits is null ? _searchBase : _searchBase.Where(i => hits.Contains(i.Key)).ToList());
     }
 
-    // Grid view: the member cards in masonry columns (each card goes to the shortest column).
+    // Grid view: the cards in masonry columns (each card goes to the shortest column).
     private const double GridCardWidth = 440;
     private readonly List<StackPanel> _gridColumns = [];
     private List<(UIElement Card, int Weight)> _gridCards = [];
     private Grid? _grid;
 
-    /// <summary>Adds the member cards as a list, or in columns when Settings → General → Board view is Grid.</summary>
-    private void AddMemberCards(List<(UIElement Card, int Weight)> cards)
+    /// <summary>Puts the board's top (notes) and its cards in: a list, or columns when Settings → General → Board view is Grid.</summary>
+    private void PlaceCards(List<UIElement> top, List<(UIElement Card, int Weight)> cards)
     {
-        foreach (var c in _gridColumns) c.Children.Clear();
-        _gridColumns.Clear();
-        _grid = null;
         if (!string.Equals(_host.Settings.BoardLayout, "grid", StringComparison.OrdinalIgnoreCase))
         {
-            foreach (var (card, _) in cards) _members.Children.Add(card);
+            _grid = null;
+            _gridColumns.Clear();
+            Sync(_members, [.. top, .. cards.Select(c => c.Card)]);
             return;
         }
         _gridCards = cards;
-        _grid = new Grid { ColumnSpacing = 12 };
-        _members.Children.Add(_grid);
+        _grid ??= new Grid { ColumnSpacing = 12 };
+        Sync(_members, [.. top, _grid]);
         LayoutGrid(force: true);
     }
 
-    /// <summary>Lays the cards out again when the number of columns that fit changes.</summary>
+    /// <summary>Puts each card in its column (the shortest so far); the columns are made again only when how many fit changes.</summary>
     private void LayoutGrid(bool force)
     {
         if (_grid is null) return;
         var width = _members.ActualWidth > 0 ? _members.ActualWidth : 1200;
         var count = Math.Max(1, (int)((width + 12) / (GridCardWidth + 12)));
         if (!force && count == _gridColumns.Count) return;
-        foreach (var c in _gridColumns) c.Children.Clear(); // cards can only have one parent
-        _gridColumns.Clear();
-        _grid.Children.Clear();
-        _grid.ColumnDefinitions.Clear();
-        var heights = new int[count];
-        for (var i = 0; i < count; i++)
+        if (count != _gridColumns.Count)
         {
-            _grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var column = new StackPanel { Spacing = 12 };
-            Grid.SetColumn(column, i);
-            _grid.Children.Add(column);
-            _gridColumns.Add(column);
+            _grid.ColumnDefinitions.Clear();
+            _gridColumns.Clear();
+            for (var i = 0; i < count; i++)
+            {
+                _grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                var column = new StackPanel { Spacing = 12 };
+                Grid.SetColumn(column, i);
+                _gridColumns.Add(column);
+            }
+            Sync(_grid, [.. _gridColumns]);
         }
+        var heights = new int[count];
+        var want = _gridColumns.Select(_ => new List<UIElement>()).ToList();
         foreach (var (card, weight) in _gridCards)
         {
             var shortest = Array.IndexOf(heights, heights.Min());
-            _gridColumns[shortest].Children.Add(card);
+            want[shortest].Add(card);
             heights[shortest] += weight;
         }
+        for (var i = 0; i < count; i++) Sync(_gridColumns[i], want[i]);
     }
 
-    /// <summary>The "Assigned to me" board: one card of your issues that match the filters.</summary>
     /// <summary>One card listing the issues, for views that aren't per person ("Assigned to me", "Unassigned").</summary>
-    private void RenderList(string title, IReadOnlyList<Crew.Core.Jira.JiraIssue> issues, IReadOnlyList<string>? highlight = null)
+    private void RenderList(List<UIElement> top, string title, IReadOnlyList<Crew.Core.Jira.JiraIssue> issues, IReadOnlyList<string>? highlight = null)
     {
-        var panel = new StackPanel { Spacing = 6 };
-        var head = new Grid();
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.Children.Add(Text(title, "BodyStrongTextBlockStyle"));
-        var count = Text(issues.Count.ToString(), "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
-        count.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(count, 1);
-        head.Children.Add(count);
-        panel.Children.Add(head);
-        if (issues.Count == 0)
-            panel.Children.Add(Text("No issues match the filters", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+        var c = KeptCard("list:" + title);
+        SetText(c.Title, title);
+        SetText(c.Count, issues.Count.ToString(System.Globalization.CultureInfo.CurrentCulture));
+        var want = new List<UIElement> { c.Head };
+        if (issues.Count == 0) want.Add(NoIssues(c));
+        var views = new List<(string Key, UIElement View)>();
         foreach (var t in BoardView.Rows(issues, _host.Settings, DateTimeOffset.UtcNow, PeopleNames.Of))
-            if (highlight is { Count: > 0 }) panel.Children.Add(TaskView(t, highlight));
-            else PlaceRow(panel, t);
-        _members.Children.Add(Card(panel));
+            want.Add(highlight is { Count: > 0 } ? TaskView(t, highlight) : AddRow(c.Panel, t, views));
+        Sync(c.Panel, want);
+        top.Add(c.Card);
+        Sync(_members, top);
         CarryFlash();
+        BuildPendingRows();
     }
 
     /// <summary>The words an AI search looked for in text: those in its JQL's <c>text ~ "…"</c> and <c>summary ~ "…"</c> clauses.</summary>
