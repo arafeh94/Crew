@@ -2256,8 +2256,8 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// The row's ">>": the statuses the task can move forward to, as status tiles with the next one first,
-    /// plus "back to In Progress" from review/QA.
+    /// The row's ">>": every status the task can move to, as status tiles, the same as the issue's Status tile
+    /// (Workflow.Moves: forward first, the next one first, then back to work, then the rest).
     /// Picking one moves it in Jira (the board refreshes). Nothing moves without that second click.
     /// </summary>
     private async Task ForwardAsync(TaskRow t, Button anchor)
@@ -2274,13 +2274,11 @@ public sealed partial class MainWindow : Window
             anchor.IsEnabled = true;
         }
         else _ = _host.MovesAsync(t.Key, t.Status, CancellationToken.None).ContinueWith(_ => { }, TaskScheduler.Default);
-        List<Crew.Core.Jira.Transition> moves = [.. Crew.Core.Issues.Workflow.Forward(t.Status, all)];
-        // From review/QA: also offer going back to work, after the forward moves.
-        if (Crew.Core.Issues.Workflow.Back(t.Status, all) is { } back) moves.Add(back);
+        List<Crew.Core.Jira.Transition> moves = [.. Crew.Core.Issues.Workflow.Moves(t.Status, all)];
         if (moves.Count == 0) { Say($"{t.Key} has no status after {t.Status}."); return; }
 
         var pick = new GridPicker { Header = $"Move {t.Key} from {t.Status} to", Command = true };
-        pick.Set(moves.Select(x => (x.Name, x.ToStatus, Glyphs.Status(x.ToStatus, x.ToCategory))).ToList(), moves[0].Name);
+        pick.Set(Glyphs.Moves(moves), moves[0].Name);
         pick.Changed += async name =>
         {
             anchor.IsEnabled = false;

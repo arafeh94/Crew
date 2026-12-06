@@ -739,9 +739,8 @@ public sealed partial class IssuePage
     private GridPicker StatusPicker(IssueDetail i, IReadOnlyList<Transition> moves)
     {
         var status = _statusPicker = new GridPicker();
-        bool Shared(Transition t) => moves.Count(x => x.ToStatus.Equals(t.ToStatus, StringComparison.OrdinalIgnoreCase)) > 1;
-        var choices = moves.Where(t => !t.ToStatus.Equals(i.Status, StringComparison.OrdinalIgnoreCase))
-            .Select(t => (t.Name, Shared(t) ? t.Name : t.ToStatus, Glyphs.Status(t.ToStatus, t.ToCategory))).ToList();
+        // The same moves, in the same order, as the board's ⏩ (Workflow.Moves), after the current status.
+        var choices = Glyphs.Moves(Crew.Core.Issues.Workflow.Moves(i.Status, moves));
         choices.Insert(0, ("", i.Status, Glyphs.Status(i.Status, i.StatusCategory)));
         status.Set(choices, "");
         var moved = ""; // the tile Jira took last ("" = the current status): a refused move goes back to it

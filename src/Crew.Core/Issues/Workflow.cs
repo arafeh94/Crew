@@ -35,6 +35,20 @@ public static class Workflow
     }
 
     /// <summary>
+    /// Every move Jira allows from the status, the same for every move picker (the board's ⏩ and the issue's Status
+    /// tile): forward first (the next stage first), then back to work, then the rest (paused, cancelled…) in Jira's
+    /// order. The current status isn't among them; one move per status.
+    /// </summary>
+    public static IReadOnlyList<Transition> Moves(string currentStatus, IReadOnlyList<Transition> transitions)
+    {
+        var list = new List<Transition>(Forward(currentStatus, transitions));
+        if (Back(currentStatus, transitions) is { } back) list.Add(back);
+        list.AddRange(transitions);
+        return list.Where(t => !t.ToStatus.Equals(currentStatus, StringComparison.OrdinalIgnoreCase))
+            .DistinctBy(t => t.ToStatus, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>
     /// After its pull request is merged: the move to QA ("Ready For QA", "QA", "Testing"), a QA status first.
     /// Null when the task is in QA or later already, or Jira offers no such move.
     /// </summary>
