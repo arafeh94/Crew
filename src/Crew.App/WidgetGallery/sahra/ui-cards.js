@@ -111,7 +111,10 @@
       const maxW = G.roomy ? W - 2 * 200 : W * 0.94;
       const step = n > 1 ? Math.min(cw * 0.66, (maxW - cw) / (n - 1)) : 0;
       const mid = (n - 1) / 2, tilt = Math.min(2.4, 26 / Math.max(n, 1)), R = cw * 9;
-      const baseY = H - ch * 0.6 - 12;
+      // Lift the fan so its lowest point (the outer cards' turned corners) stays above the bottom edge.
+      const ea = mid * tilt * Math.PI / 180;
+      const low = R * (1 - Math.cos(ea)) + (ch / 2) * Math.cos(ea) + (cw / 2) * Math.sin(ea);
+      const baseY = H - 12 - low;
       const out = [];
       for (let i = 0; i < n; i++) {
         const a = (i - mid) * tilt, rad = a * Math.PI / 180;

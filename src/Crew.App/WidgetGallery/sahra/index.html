@@ -135,17 +135,18 @@
       linear-gradient(160deg, var(--back-1), var(--back-2)); }
   .card .back::before, .card .back::after { content: ""; position: absolute; left: 50%; top: 50%; width: calc(var(--cw) * .34); height: calc(var(--cw) * .34); margin: calc(var(--cw) * -.17) 0 0 calc(var(--cw) * -.17); border: 2px solid var(--gold); opacity: .85; }
   .card .back::after { transform: rotate(45deg); }
-  .card .corner { position: absolute; z-index: 1; display: flex; flex-direction: column; align-items: center; line-height: 1; width: calc(var(--cw) * .2); }
-  .card .corner.tl { left: calc(var(--cw) * .05); top: calc(var(--cw) * .06); }
-  .card .corner.br { right: calc(var(--cw) * .05); bottom: calc(var(--cw) * .06); transform: rotate(180deg); }
-  .card .rk { font: 700 calc(var(--cw) * .22) var(--display); letter-spacing: -.04em; }
-  .card .rk.ten { letter-spacing: -.1em; margin-left: -.08em; }
-  .card .corner svg { width: calc(var(--cw) * .15); height: calc(var(--cw) * .15); margin-top: 1px; }
-  .card .pips { position: absolute; left: 22%; right: 22%; top: 12%; bottom: 12%; }
-  .card .pips svg { position: absolute; width: calc(var(--cw) * .19); height: calc(var(--cw) * .19); transform: translate(-50%, -50%); }
+  /* The corner index stays in the card's outer strip (to ~22% of its width); the pips start past it, at a third. */
+  .card .corner { position: absolute; z-index: 1; display: flex; flex-direction: column; align-items: center; line-height: 1; width: calc(var(--cw) * .18); }
+  .card .corner.tl { left: calc(var(--cw) * .035); top: calc(var(--cw) * .05); }
+  .card .corner.br { right: calc(var(--cw) * .035); bottom: calc(var(--cw) * .05); transform: rotate(180deg); }
+  .card .rk { font: 700 calc(var(--cw) * .2) var(--display); letter-spacing: -.04em; }
+  .card .rk.ten { letter-spacing: -.12em; margin-left: -.1em; font-size: calc(var(--cw) * .18); }
+  .card .corner svg { width: calc(var(--cw) * .13); height: calc(var(--cw) * .13); margin-top: 2px; }
+  .card .pips { position: absolute; left: 33%; right: 33%; top: 15%; bottom: 15%; }
+  .card .pips svg { position: absolute; width: calc(var(--cw) * .16); height: calc(var(--cw) * .16); transform: translate(-50%, -50%); }
   .card .pips svg.flip { transform: translate(-50%, -50%) rotate(180deg); }
   .card .ace { position: absolute; left: 50%; top: 50%; width: calc(var(--cw) * .5); height: calc(var(--cw) * .5); transform: translate(-50%, -50%); filter: drop-shadow(0 1px 1px rgba(0,0,0,.15)); }
-  .card .court { position: absolute; left: 25%; right: 25%; top: 16%; bottom: 16%; border-radius: calc(var(--cw) * .05); display: grid; place-items: center; overflow: hidden;
+  .card .court { position: absolute; left: 25%; right: 25%; top: 14%; bottom: 14%; border-radius: calc(var(--cw) * .05); display: grid; place-items: center; overflow: hidden;
     border: 1.5px solid currentColor; box-shadow: inset 0 0 0 2px var(--paper), inset 0 0 0 3px rgba(0,0,0,.1); }
   .card .court.H, .card .court.D { background: linear-gradient(160deg, #fbe7d6, #f4d0b6); }
   .card .court.S, .card .court.C { background: linear-gradient(160deg, #e3e9f4, #c9d3e6); }
