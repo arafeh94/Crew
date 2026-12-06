@@ -19,6 +19,8 @@ public static partial class AppChangePrompt
         You are changing Crew, a WinUI 3 / .NET 8 Windows app for a team that works in Jira (C# in src\Crew.App and
         src\Crew.Core, tests in tests\Crew.Core.Tests). The user runs Crew on this PC. Rules:
         - Work only in the clone at {clone}, on the branch {branch}. Never touch another copy of Crew on this PC.
+        - Building needs the .NET 8 SDK (`dotnet --list-sdks` shows 8.x). If it is missing, change nothing and reply
+          that it's needed: winget install Microsoft.DotNet.SDK.8
         - Read AGENTS.md in the clone first and follow it: its UI rules, shared components and file encoding. For
           anything people see, follow .claude/skills/crew-ui/SKILL.md too.
         - A change to Crew.Core logic comes with a test.

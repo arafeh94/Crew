@@ -38,10 +38,6 @@ public static class AppChanges
     /// <summary>A running round's agent took a step: the change's id and the step. On the UI thread.</summary>
     public static event Action<string, AgentStep>? Step;
 
-    /// <summary>Why changes can't run here, or null: Restart installs from a clone, so Crew must be installed from one.</summary>
-    public static string? Unavailable =>
-        Updates.Source is null ? "Self heal and Idea! need Crew installed from its code (build\\package.ps1 -Install), not from a release." : null;
-
     private static AppChangeRunner Runner() => new(Store,
         AppHost.Instance.RelayTasks ?? throw new RelayTaskException("Relay key not set — open Settings → Relay"),
         Root, Origin, Path.Combine(Paths.LocalState, "crew.log"), () => AppHost.Instance.Settings.WidgetBuilder);
@@ -92,18 +88,18 @@ public static class AppChanges
 
     /// <summary>
     /// Restart: writes app-change-install.ps1 and runs it as a one-time scheduled task (outside Crew's package, since
-    /// installing closes Crew). It builds and installs the clone, then starts Crew. Crew keeps running while it builds;
-    /// a failed build is reported here. Returns why it can't start, or null.
+    /// installing closes Crew). It builds and installs the clone, then starts Crew; on a release install it first makes a
+    /// signing certificate on this PC and has Windows trust it (one permission prompt). Crew keeps running while it
+    /// builds; a failed build is reported here. Returns why it can't start, or null.
     /// </summary>
     public static string? Restart(string id)
     {
         if (Store.Get(id) is not { Phase: AppChangePhase.Ready or AppChangePhase.Checking } change) return "There's nothing new to install.";
-        if (Updates.Source is not { } source) return Unavailable;
         if (!File.Exists(Path.Combine(Clone, "build", "package.ps1"))) return $"{Clone} is missing.";
         try
         {
             File.Delete(ResultPath);
-            File.WriteAllText(ScriptPath, AppChangeInstall.Script(Clone, source.Repo, Path.Combine(Paths.LocalState, "source.json"), ResultPath),
+            File.WriteAllText(ScriptPath, AppChangeInstall.Script(Clone, Updates.Source?.Repo, Path.Combine(Paths.LocalState, "source.json"), ResultPath),
                 new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
             Store.Put(change with { Phase = AppChangePhase.Installing, Error = null });
             Updates.Schtasks("/create", "/tn", AppChangeInstall.TaskName, "/sc", "once", "/st", "00:00", "/f",

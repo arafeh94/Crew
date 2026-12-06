@@ -247,6 +247,22 @@ public sealed class AppChangeTests : IDisposable
     }
 
     [Fact]
+    public void Install_script_on_a_release_signs_on_this_PC_and_keeps_release_updates()
+    {
+        var s = AppChangeInstall.Script(@"C:\u\CrewChanges\Crew", null, @"C:\state\source.json", @"C:\state\r.txt");
+        foreach (var x in new[] { "$source = $null", "build\\make-cert.ps1", "Cert:\\LocalMachine\\TrustedPeople", "-Verb RunAs",
+                     "-EncodedCommand", "build\\package.ps1') -Install -NoTests", "elseif (Test-Path $sourceJson) { Remove-Item $sourceJson -Force }" })
+            Assert.Contains(x, s);
+    }
+
+    [Fact]
+    public void Prompt_says_what_to_install_when_the_sdk_is_missing()
+    {
+        var p = AppChangePrompt.First(AppChangeKind.Idea, "x", @"C:\c\Crew", "b", Origin, Log);
+        Assert.Contains("winget install Microsoft.DotNet.SDK.8", p);
+    }
+
+    [Fact]
     public void Install_result_reads_ok_failed_or_nothing_yet()
     {
         var path = Path.Combine(_root, "result.txt");
