@@ -40,6 +40,7 @@ public sealed class PeoplePicker : IPicker
         _pickGroups = pickGroups;
         _button = PickerButton(_lead, _label);
         _button.Flyout = _flyout;
+        _button.Click += (_, _) => _openInstead?.Invoke();
 
         _flyout.Content = new StackPanel { Spacing = 6, Children = { _search, _list } };
         _flyout.FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
@@ -88,6 +89,17 @@ public sealed class PeoplePicker : IPicker
     /// names the pick with a More button.
     /// </summary>
     public Func<CancellationToken, Task<AutoAnswer>>? Auto { get; set; }
+
+    /// <summary>
+    /// Set: the button keeps its look and label but a click runs this instead of opening the list (New issue's assignee
+    /// pill opens a row per people field, <see cref="AssignmentsPicker"/>). Null: the list, as usual.
+    /// </summary>
+    public Action? OpenInstead
+    {
+        get => _openInstead;
+        set { _openInstead = value; _button.Flyout = value is null ? _flyout : null; }
+    }
+    private Action? _openInstead;
 
     public void Open() => _flyout.ShowAt(_button);
 

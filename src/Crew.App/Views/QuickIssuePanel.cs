@@ -104,6 +104,12 @@ public sealed class QuickIssuePanel
     private string? _assigneeAskedFor;
     private Crew.Core.Ai.AutoAssign.Pick? _assigneePick;
     private IReadOnlyList<(string Tag, string Label)> _assigneeFixed = [];
+    // The other people fields (QA, Dev, Lead…) of the issue type, read from Jira's create screen (kept per project and
+    // type): the assignee pill opens a row for each, and the people chosen go into the new issue.
+    private IReadOnlyList<AssignmentField> _roleFields = [];
+    private readonly Dictionary<string, string> _roleChosen = [];
+    private AssignmentsPicker? _roles;
+    private static readonly Dictionary<string, IReadOnlyList<AssignmentField>> RoleFieldsByType = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The note behind the draft, for Edit note: its text and chips.</summary>
     private (string Text, List<NoteToken> Tokens, string? Kind)? _note;
@@ -865,6 +871,7 @@ public sealed class QuickIssuePanel
         // And without a click: with Jeff set up, its pick shows as a suggestion once typing stops.
         _assignee.Changed += _ => ShowAssigneeSuggestion();
         _type.Changed += _ => SuggestAssigneeSoon();
+        _type.Changed += t => _ = LoadRoleFieldsAsync();
         _assigneeSuggest.Click += () =>
         {
             if (_assigneePick is not { } pick) return;
@@ -1165,6 +1172,8 @@ public sealed class QuickIssuePanel
         _assigneeFixed = fixedChoices;
         _assignee.Set(fixedChoices, s.Team, personId ?? "");
         ResetAssigneeSuggestion();
+        _roleChosen.Clear();
+        _ = LoadRoleFieldsAsync();
         _plan.Set(points, due);
         _parent.Reset();
         if (parent is not null) _parent.For("", null, parent);
@@ -1174,6 +1183,48 @@ public sealed class QuickIssuePanel
         _drop.Visibility = Visibility.Collapsed;
         _step1.Visibility = Visibility.Collapsed;
         _step2.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>The people fields Jira's create screen has for the chosen type; with more than Assignee, the pill opens them.</summary>
+    private async Task LoadRoleFieldsAsync()
+    {
+        var type = _type.Selected;
+        var cacheKey = Project + "|" + type;
+        try
+        {
+            if (!RoleFieldsByType.TryGetValue(cacheKey, out var fields))
+                RoleFieldsByType[cacheKey] = fields = await _host.Jira.AssignmentFieldsAsync(Project, type, CancellationToken.None);
+            if (_type.Selected != type) return; // another type picked meanwhile
+            _roleFields = fields;
+            foreach (var id in _roleChosen.Keys.Where(id => fields.All(f => f.Id != id)).ToList()) _roleChosen.Remove(id);
+            _assignee.OpenInstead = fields.Any(f => f.Id != AssignmentFields.Assignee) ? OpenRoles : null; // only Assignee: its list, as before
+        }
+        catch (Exception ex) { Log.Write($"new issue: people fields of {type}: {ex.Message}"); }
+    }
+
+    /// <summary>The pill's click: a row per people field, the assignee's being the pill's own choice.</summary>
+    private void OpenRoles()
+    {
+        var team = _host.Settings.Team;
+        IReadOnlyList<JiraUser> me = _host.Settings.Me() is { } m ? [new JiraUser(m.AccountId, m.DisplayName + " (me)")] : [];
+        _roles ??= NewRoles();
+        _roles.Set(_roleFields.Select(f => new AssignmentsPicker.Row(f,
+            f.Id == AssignmentFields.Assignee ? _assignee.Selected : _roleChosen.GetValueOrDefault(f.Id, ""),
+            AssignmentsPicker.Fixed(f, me, team, _assigneeFixed))).ToList(), team);
+        _roles.ShowAt((FrameworkElement)_assignee.Root);
+    }
+
+    private AssignmentsPicker NewRoles()
+    {
+        var roles = new AssignmentsPicker(f => f.Id == AssignmentFields.Assignee && _assignee.Auto is { } auto ? auto
+            : _host.AutoAssigner.For(() => new Crew.Core.Ai.AutoAssign.Issue(null, _title.Text, _description.Text, _type.Selected, Role: f.Name)));
+        roles.Changed += (f, id) =>
+        {
+            if (f.Id != AssignmentFields.Assignee) { _roleChosen[f.Id] = id; return; }
+            _assignee.Set(_assigneeFixed, _host.Settings.Team, id);
+            ShowAssigneeSuggestion();
+        };
+        return roles;
     }
 
     private TeamMember? ChosenAssignee()
@@ -1208,6 +1259,8 @@ public sealed class QuickIssuePanel
             Description = _description.Text.Trim(),
             Parent = _parent.Selected.Length > 0 ? _parent.Selected : null,
             Points = _plan.Points,
+            Roles = _roleFields.Where(f => f.Id != AssignmentFields.Assignee && _roleChosen.GetValueOrDefault(f.Id, "").Length > 0)
+                .Select(f => (f, _roleChosen[f.Id])).ToList(),
         };
         _create.IsEnabled = false;
         HideError();

@@ -33,8 +33,10 @@ public record JiraStatus(string Name, string? Category);
 /// </summary>
 /// <param name="ParentKey">The issue it belongs to (Jira's parent: an epic, or the task of a subtask); null for none.</param>
 /// <param name="Mentions">Turns an @word of the description into a Jira mention (null: not a person); none without it.</param>
+/// <param name="Fields">More fields by id, as Jira takes them (the people chosen for QA, Dev, Lead…).</param>
 public record NewIssue(string ProjectKey, string IssueTypeId, string Summary, string Description, string? AssigneeAccountId,
-    IReadOnlyList<string>? Labels = null, string? ParentKey = null, Func<string, Adf.Mention?>? Mentions = null);
+    IReadOnlyList<string>? Labels = null, string? ParentKey = null, Func<string, Adf.Mention?>? Mentions = null,
+    IReadOnlyDictionary<string, object?>? Fields = null);
 
 public record CreatedIssue(string Key, string Url);
 
@@ -68,6 +70,42 @@ public interface IJiraClient
                 && u.ValueKind == System.Text.Json.JsonValueKind.String && u.GetString() is { Length: > 0 } s ? JiraClient.ParseDate(s) : null;
         }
         catch (Exception e) when (e is System.Text.Json.JsonException or FormatException) { return null; }
+    }
+
+    /// <summary>The assignment fields (<see cref="AssignmentFields"/>) Jira's create screen has for a project's issue type.</summary>
+    async Task<IReadOnlyList<AssignmentField>> AssignmentFieldsAsync(string projectKey, string issueType, CancellationToken ct)
+    {
+        var type = (await IssueTypesAsync(projectKey, ct)).FirstOrDefault(t => t.Name.Equals(issueType, StringComparison.OrdinalIgnoreCase));
+        if (type is null) return [];
+        var (status, body) = await RawAsync("GET", $"/rest/api/3/issue/createmeta/{Uri.EscapeDataString(projectKey)}/issuetypes/{Uri.EscapeDataString(type.Id)}?maxResults=200", null, ct);
+        if (status != 200) throw new JiraException(status, AssignmentFields.Errors(status, body));
+        using var doc = System.Text.Json.JsonDocument.Parse(body);
+        return AssignmentFields.Read(doc.RootElement);
+    }
+
+    /// <summary>An issue's assignment fields (its edit screen) and who is in each now.</summary>
+    async Task<IReadOnlyList<(AssignmentField Field, IReadOnlyList<JiraUser> People)>> AssignmentsAsync(string issueKey, CancellationToken ct)
+    {
+        var key = Uri.EscapeDataString(issueKey);
+        var (status, body) = await RawAsync("GET", $"/rest/api/3/issue/{key}/editmeta", null, ct);
+        if (status != 200) throw new JiraException(status, AssignmentFields.Errors(status, body));
+        IReadOnlyList<AssignmentField> fields;
+        using (var meta = System.Text.Json.JsonDocument.Parse(body)) fields = AssignmentFields.Read(meta.RootElement);
+        if (fields.Count == 0) return [];
+        (status, body) = await RawAsync("GET", $"/rest/api/3/issue/{key}?fields={string.Join(',', fields.Select(f => f.Id))}", null, ct);
+        if (status != 200) throw new JiraException(status, AssignmentFields.Errors(status, body));
+        using var doc = System.Text.Json.JsonDocument.Parse(body);
+        var values = doc.RootElement.TryGetProperty("fields", out var v) && v.ValueKind == System.Text.Json.JsonValueKind.Object ? v : default;
+        return fields.Select(f => (f, values.ValueKind == System.Text.Json.JsonValueKind.Object && values.TryGetProperty(f.Id, out var x)
+            ? AssignmentFields.People(x) : (IReadOnlyList<JiraUser>)[])).ToList();
+    }
+
+    /// <summary>Puts one person in an assignment field (null clears it). Assignee has its own call (AssignAsync).</summary>
+    async Task SetAssignmentAsync(string issueKey, AssignmentField field, string? accountId, CancellationToken ct)
+    {
+        var body = System.Text.Json.JsonSerializer.Serialize(new { fields = new Dictionary<string, object?> { [field.Id] = AssignmentFields.Value(field, accountId) } });
+        var (status, text) = await RawAsync("PUT", $"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}", body, ct);
+        if (status is < 200 or >= 300) throw new JiraException(status, AssignmentFields.Errors(status, text));
     }
     Task<IReadOnlyList<JiraIssue>> SearchAsync(string jql, CancellationToken ct, int max = int.MaxValue);
     Task<IReadOnlyList<ChangeHistory>> ChangelogAsync(string issueKey, CancellationToken ct);

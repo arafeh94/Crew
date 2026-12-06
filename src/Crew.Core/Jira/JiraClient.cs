@@ -165,6 +165,8 @@ public partial class JiraClient : IJiraClient
         if (issue.AssigneeAccountId is { } a) fields["assignee"] = new { accountId = a };
         if (issue.Labels is { Count: > 0 } labels) fields["labels"] = labels;
         if (issue.ParentKey is { Length: > 0 } parent) fields["parent"] = new { key = parent };
+        foreach (var (id, value) in issue.Fields ?? new Dictionary<string, object?>())
+            if (value is not null) fields[id] = value;
         var body = JsonSerializer.Serialize(new { fields });
         using var doc = await SendAsync(HttpMethod.Post, "/rest/api/3/issue", body, ct);
         var key = Str(doc.RootElement, "key") ?? throw new JiraException(500, "Jira created the issue but returned no key");

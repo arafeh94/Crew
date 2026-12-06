@@ -27,7 +27,8 @@ public static class AutoAssign
     public static readonly TimeSpan ActiveWithin = TimeSpan.FromDays(30);
 
     /// <summary>The issue to assign: an existing one (with its key) or one being written.</summary>
-    public sealed record Issue(string? Key, string Title, string Description, string? Type);
+    /// <param name="Role">The people field being filled (QA, Dev, Lead…); null for the assignee.</param>
+    public sealed record Issue(string? Key, string Title, string Description, string? Type, string? Role = null);
 
     /// <summary>A dev Jeff may pick, with their latest issues (newest first).</summary>
     public sealed record Candidate(TeamMember Member, IReadOnlyList<JiraIssue> Recent);
@@ -133,11 +134,14 @@ public static class AutoAssign
                 number = issue.Key ?? "new",
                 title = issue.Title.Trim(),
                 body = Short(issue.Description.Trim(), 3000),
+                // Filling a people field other than the assignee: who should take that part of the work.
+                role = issue.Role is { Length: > 0 } r ? $"Pick who should be the {r} on this issue (Jira's \"{r}\" field), not its owner." : null,
             },
             context = new { project = project.Trim(), open_issues = OpenLines(issue, openIssues) },
             labels,
         };
-        return JsonSerializer.Serialize(prompt);
+        // No "role": null for the assignee: its prompt stays as it was.
+        return JsonSerializer.Serialize(prompt, new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull });
     }
 
     /// <summary>The open issues as Jeff reads them ("#KEY [Type] title"), without the one being assigned.</summary>

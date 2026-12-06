@@ -662,7 +662,7 @@ public sealed partial class IssuePage
         // Assignee: one person (the shared people picker).
         var assignTile = Tile("Assignee", Value(Avatar(i.Assignee is { } who ? PeopleNames.Of(who) : null, 20), new TextBlock { Text = PeopleNames.Of(i.Assignee, "Unassigned") }, i.Assignee is null ? P.Text3 : null));
         var assign = AssignPicker(i);
-        Place(Pressable(assignTile, () => { if (!_assigning) assign.OpenAt(assignTile); }), 1, 0);
+        Place(Pressable(assignTile, () => { if (!_assigning) _ = OpenAssignmentsAsync(assignTile, assign); }), 1, 0);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(assignTile, $"Assignee: {PeopleNames.Of(i.Assignee, "unassigned")}. Change");
 
         // Reporter: shown, not changed here.
@@ -781,6 +781,85 @@ public sealed partial class IssuePage
         picker.Set(choices, _host.Settings.Team, i.Assignee?.AccountId ?? "");
         picker.Changed += id => _ = AssignToAsync(id, () => picker.Set(choices, _host.Settings.Team, i.Assignee?.AccountId ?? ""));
         return picker;
+    }
+
+    private AssignmentsPicker? _roles;
+    private List<AssignmentsPicker.Row> _roleRows = [];
+    /// <summary>The people fields and who is in each, as last read (null: read again at the next click).</summary>
+    private IReadOnlyList<(AssignmentField Field, IReadOnlyList<JiraUser> People)>? _assignments;
+
+    /// <summary>
+    /// The Assignee tile's click: with more people fields than Assignee (QA, Dev, Lead…), a row for each; else the
+    /// people picker as before. What was read last shows at once (a skeleton the first time); then what Jira says now.
+    /// </summary>
+    private async Task OpenAssignmentsAsync(FrameworkElement tile, PeoplePicker assign)
+    {
+        if (_assignments is { } known && known.All(a => a.Field.Id == AssignmentFields.Assignee)) { assign.OpenAt(tile); return; }
+        var roles = _roles ??= NewRoles();
+        if (_assignments is { } shown) roles.Set(RoleRows(shown), _host.Settings.Team);
+        else roles.Loading();
+        roles.ShowAt(tile);
+        try
+        {
+            var fresh = _assignments = await _host.Jira.AssignmentsAsync(_key, CancellationToken.None);
+            if (fresh.All(a => a.Field.Id == AssignmentFields.Assignee))
+            {
+                roles.Hide();
+                assign.OpenAt(tile);
+            }
+            else if (roles.IsOpen) roles.Set(RoleRows(fresh), _host.Settings.Team);
+        }
+        catch (Exception ex)
+        {
+            roles.Hide();
+            Failed("Couldn't read who works on the issue: " + ex.Message);
+        }
+    }
+
+    private List<AssignmentsPicker.Row> RoleRows(IReadOnlyList<(AssignmentField Field, IReadOnlyList<JiraUser> People)> all)
+    {
+        var team = _host.Settings.Team;
+        return _roleRows = all.Select(a => new AssignmentsPicker.Row(a.Field, a.People.FirstOrDefault()?.AccountId ?? "",
+            AssignmentsPicker.Fixed(a.Field, a.People, team, [("", "Unassigned")]))).ToList();
+    }
+
+    private AssignmentsPicker NewRoles()
+    {
+        // Jeff reads the issue as it is at the click, told which field it fills.
+        var roles = new AssignmentsPicker(f => _host.AutoAssigner.For(() => _ctx?.Issue is { } cur
+            ? new Crew.Core.Ai.AutoAssign.Issue(cur.Key, cur.Summary, cur.Description, cur.Type, Role: f.Id == AssignmentFields.Assignee ? null : f.Name)
+            : null));
+        roles.Changed += (f, id) => _ = SetRoleAsync(f, id);
+        return roles;
+    }
+
+    /// <summary>A row's pick written to Jira at once; the row goes back to who it was when Jira refuses.</summary>
+    private async Task SetRoleAsync(AssignmentField field, string id)
+    {
+        var row = _roleRows.FirstOrDefault(r => r.Field.Id == field.Id);
+        void Revert() { if (row is not null) _roles?.Revert(row, _host.Settings.Team); }
+        if (field.Id == AssignmentFields.Assignee)
+        {
+            await AssignToAsync(id, Revert);
+            _assignments = null;
+            return;
+        }
+        if (_assigning) { Revert(); return; } // one change at a time
+        _assigning = true;
+        try
+        {
+            await _host.Jira.SetAssignmentAsync(_key, field, id.Length > 0 ? id : null, CancellationToken.None);
+            var who = _host.Settings.Team.FirstOrDefault(m => m.AccountId == id) is { } member ? PeopleNames.Of(member)
+                : row?.Fixed.FirstOrDefault(c => c.Tag == id).Label ?? "";
+            Done(id.Length > 0 ? $"{_key}: {field.Name} is {who}." : $"{_key}: {field.Name} cleared.");
+            _assignments = null; // read again at the next click
+        }
+        catch (Exception ex)
+        {
+            Revert();
+            Failed($"Couldn't change {field.Name}: " + ex.Message);
+        }
+        finally { _assigning = false; }
     }
 
     /// <summary>Assigns the issue ("" = unassign); <paramref name="revert"/> puts the picker back when Jira refuses.</summary>

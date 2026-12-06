@@ -218,7 +218,8 @@ public record IssueDraft(
     int? Points = null,
     int? Days = null,
     IReadOnlyList<string>? Labels = null,
-    string? Parent = null);
+    string? Parent = null,
+    IReadOnlyList<(AssignmentField Field, string AccountId)>? Roles = null);
 
 /// <summary>The AI's part of a draft: title, description, estimate (calendar days), and which model wrote it (null: no AI).</summary>
 public record DraftedText(string Summary, string Description, int? Points, int? Days, string? By);
@@ -345,7 +346,11 @@ public class QuickIssueService(IJiraClient jira, IRelay relay, IModelHealth? hea
         var types = await jira.IssueTypesAsync(d.ProjectKey, ct);
         var type = types.FirstOrDefault(t => !t.Subtask && t.Name.Equals(d.Type, StringComparison.OrdinalIgnoreCase))
             ?? throw new JiraException(400, $"Project {d.ProjectKey} has no \"{d.Type}\" issue type. It has: {string.Join(", ", types.Where(t => !t.Subtask).Select(t => t.Name))}.");
-        var issue = new NewIssue(d.ProjectKey, type.Id, Clip(d.Summary, CreateMax), d.Description, d.Assignee?.AccountId, d.Labels, d.Parent, CommentService.Mentions(team));
+        // The other people fields (QA, Dev, Lead…), as Jira takes each.
+        var roles = d.Roles?.Where(r => r.Field.Id != AssignmentFields.Assignee && r.AccountId.Length > 0)
+            .ToDictionary(r => r.Field.Id, r => AssignmentFields.Value(r.Field, r.AccountId));
+        var issue = new NewIssue(d.ProjectKey, type.Id, Clip(d.Summary, CreateMax), d.Description, d.Assignee?.AccountId, d.Labels, d.Parent, CommentService.Mentions(team),
+            roles is { Count: > 0 } ? roles : null);
         CreatedIssue created;
         try { created = await jira.CreateIssueAsync(issue, ct); }
         catch (JiraException ex) when (issue.Labels is { Count: > 0 } && ex.Status == 400 && ex.Message.Contains("labels", StringComparison.OrdinalIgnoreCase))
