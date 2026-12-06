@@ -281,6 +281,8 @@ public sealed partial class WidgetWindow : Window
             EventKind.Unassigned => "unassigned",
             _ => "new",
         };
+        // Not the shared WindowHelpers.StatusPill: the Glance tile's rows are 20 px high, so its tag is smaller and also
+        // carries "assigned" / "new"; it takes the same colours (Theme.StatusPill).
         var (back, fore) = Theme.StatusPill(moved ? e.To : null);
 
         var grid = new Grid { ColumnSpacing = 6, Padding = new Thickness(4, 1, 2, 1), Height = 20, CornerRadius = new CornerRadius(4) };

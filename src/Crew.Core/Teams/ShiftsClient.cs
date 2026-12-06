@@ -18,7 +18,7 @@ public enum ClockState { In, Break, Out }
 public record Profile(string Id, string Name);
 
 /// <summary>A member of a team: user id and display name.</summary>
-public record Member(string UserId, string Name);
+public record Member(string UserId, string Name, string? Email = null);
 
 /// <summary>A teammate on the time clock today: in (since clock-in), on a break (since it started) or out (since clock-out).</summary>
 public record TeamClock(string UserId, string Name, ClockState State, DateTimeOffset Since);
@@ -39,7 +39,8 @@ public class ShiftsException(int status, string message, string? code = null) : 
 /// </summary>
 /// <param name="membersToken">A token with TeamMember.Read.All, for the team's members and their names (a time card
 /// carries only a user id). Kept apart so that a missing consent costs only the names, never the clock.</param>
-public class ShiftsClient(HttpClient http, Func<CancellationToken, Task<string>> token, Func<CancellationToken, Task<string>>? membersToken = null)
+public class ShiftsClient(HttpClient http, Func<CancellationToken, Task<string>> token, Func<CancellationToken, Task<string>>? membersToken = null,
+    Func<CancellationToken, Task<string>>? namesToken = null)
 {
     public const string Graph = "https://graph.microsoft.com/v1.0";
     private static readonly string[] OpenStates = ["clockedIn", "onBreak"];
@@ -105,10 +106,36 @@ public class ShiftsClient(HttpClient http, Func<CancellationToken, Task<string>>
         {
             var json = await SendAsync(HttpMethod.Get, url, null, ct, membersToken ?? token);
             foreach (var m in json?["value"]?.AsArray() ?? [])
-                if (Str(m?["userId"]) is { } id) members.Add(new Member(id, Str(m?["displayName"]) ?? ""));
+                if (Str(m?["userId"]) is { } id) members.Add(new Member(id, Str(m?["displayName"]) ?? "", Str(m?["email"])));
             url = Str(json?["@odata.nextLink"]);
         }
         return members;
+    }
+
+    /// <summary>
+    /// The members as the directory has them: first and last name, mail and sign-in name (User.ReadBasic.All, through
+    /// the names token), 20 people per Graph batch. A person the directory doesn't return keeps the member's own name
+    /// and email.
+    /// </summary>
+    public async Task<IReadOnlyList<TeamsPerson>> PeopleAsync(IReadOnlyList<Member> members, CancellationToken ct)
+    {
+        var found = new Dictionary<string, JsonNode>();
+        foreach (var chunk in members.Select(m => m.UserId).Distinct().Chunk(20))
+        {
+            var requests = new JsonArray();
+            for (var i = 0; i < chunk.Length; i++)
+                requests.Add(new JsonObject { ["id"] = i.ToString(CultureInfo.InvariantCulture), ["method"] = "GET", ["url"] = $"/users/{Esc(chunk[i])}?$select=id,givenName,surname,mail,userPrincipalName" });
+            var json = await SendAsync(HttpMethod.Post, Graph + "/$batch", new JsonObject { ["requests"] = requests }, ct, namesToken ?? membersToken ?? token);
+            foreach (var r in json?["responses"]?.AsArray() ?? [])
+                if (r?["status"]?.GetValue<int>() == 200 && r["body"] is { } body && Str(body["id"]) is { } id) found[id] = body;
+        }
+        return members.GroupBy(m => m.UserId).Select(g =>
+        {
+            var m = g.First();
+            found.TryGetValue(m.UserId, out var u);
+            var emails = new[] { m.Email, Str(u?["mail"]), Str(u?["userPrincipalName"]) }.OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            return new TeamsPerson(m.UserId, m.Name, emails, Str(u?["givenName"]), Str(u?["surname"]));
+        }).ToList();
     }
 
     /// <summary>

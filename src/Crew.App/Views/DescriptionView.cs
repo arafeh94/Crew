@@ -19,7 +19,12 @@ public static class DescriptionView
     /// <param name="Text">Draws Jira text (a paragraph, a list, a code block, an item's note).</param>
     /// <param name="OpenIssue">Opens an issue named in a links block.</param>
     /// <param name="Status">An empty pill for a linked issue's status, filled when its status arrives.</param>
-    public sealed record Context(Func<string, UIElement> Text, Action<string> OpenIssue, Func<string, Border> Status);
+    /// <param name="Check">
+    /// Ticks or clears the checklist item on a line of the text (<see cref="B.Check.Line"/>) and saves it; true once
+    /// saved. Null: the boxes can't be clicked.
+    /// </param>
+    public sealed record Context(Func<string, UIElement> Text, Action<string> OpenIssue, Func<string, Border> Status,
+        Func<int, bool, Task<bool>>? Check = null);
 
     public static StackPanel Build(IReadOnlyList<B.Block> blocks, Context ctx)
     {
@@ -160,24 +165,66 @@ public static class DescriptionView
 
     // ---- Blocks.
 
+    /// <summary>
+    /// A checklist. With <see cref="Context.Check"/>, a click on a box ticks or clears it at once and saves it to
+    /// Jira; if the save fails the box goes back.
+    /// </summary>
     private static UIElement Checklist(B.Checklist c, Context ctx)
     {
         var list = new StackPanel { Spacing = 6 };
-        foreach (var item in c.Items)
+        var done = c.Items.Select(i => i.Done).ToArray();
+        TextBlock? count = null;
+        string Count() => $"{done.Count(d => d)} of {done.Length} done";
+        for (var k = 0; k < c.Items.Count; k++)
         {
-            var icon = new FontIcon
-            {
-                Glyph = item.Done ? "\uE73A" : "\uE739",
-                FontSize = 15,
-                Foreground = Theme.B(item.Done ? Theme.TextOn(P.Success) : P.Text3),
-                VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(0, 2, 0, 0),
-            };
+            var item = c.Items[k];
+            var at = k;
+            var icon = new FontIcon { FontSize = 15, VerticalAlignment = VerticalAlignment.Center };
             var text = ctx.Text(item.Text);
-            if (item.Done) Muted(text);
-            list.Children.Add(Row(icon, text));
+            void Show(bool on, bool hover = false)
+            {
+                icon.Glyph = on ? "\uE73A" : "\uE739";
+                icon.Foreground = Theme.B(on ? Theme.TextOn(P.Success) : hover ? P.Text1 : P.Text3);
+                if (text is FrameworkElement fe) fe.Opacity = on ? 0.82 : 1;
+            }
+            Show(item.Done);
+            if (ctx.Check is not { } check || item.Line < 0)
+            {
+                icon.VerticalAlignment = VerticalAlignment.Top;
+                icon.Margin = new Thickness(0, 2, 0, 0);
+                list.Children.Add(Row(icon, text));
+                continue;
+            }
+            // A see-through background so the whole square takes the click, not only the glyph's strokes.
+            var box = new Border
+            {
+                Child = icon,
+                Background = Theme.B(P.Card2, 0),
+                CornerRadius = new CornerRadius(4),
+                Width = 22,
+                Height = 22,
+                Margin = new Thickness(-3, -1, -3, 0),
+                VerticalAlignment = VerticalAlignment.Top,
+            };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, item.Text);
+            WindowHelpers.Hover(box, () => Show(done[at], hover: true), () => Show(done[at]));
+            box.Tapped += async (_, e) =>
+            {
+                e.Handled = true;
+                var now = !done[at];
+                done[at] = now;
+                Show(now);
+                if (count is not null) count.Text = Count();
+                if (await check(item.Line, now)) return;
+                done[at] = !now;
+                Show(!now);
+                if (count is not null) count.Text = Count();
+            };
+            list.Children.Add(Row(box, text));
         }
-        return Frame(c.Title ?? "Checklist", "\uE73E", list, extra: $"{c.DoneCount} of {c.Items.Count} done");
+        var frame = Frame(c.Title ?? "Checklist", "\uE73E", list, extra: Count());
+        count = ((StackPanel)((StackPanel)frame.Child).Children[0]).Children.OfType<TextBlock>().LastOrDefault();
+        return frame;
     }
 
     private static UIElement Parts(B.Parts p, Context ctx)

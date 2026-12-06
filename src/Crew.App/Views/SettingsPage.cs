@@ -89,6 +89,8 @@ public sealed partial class SettingsPage
     private readonly ToggleSwitch _startup = new() { Header = "Start with Windows" };
     private readonly ComboBox _theme = new() { Header = "Theme", MinWidth = 260 };
     private readonly ComboBox _boardLayout = new() { Header = "Board view", MinWidth = 260 };
+    /// <summary>Settings → Jira → Board: the board's default grouping (BoardGrouping tag).</summary>
+    private string _groupByDefault = Crew.Core.Board.BoardGrouping.Users;
     private readonly TextBox _reportPrompt = new()
     {
         Header = "Report prompt",
@@ -232,6 +234,7 @@ public sealed partial class SettingsPage
             if (string.Equals(key, _s.BoardLayout, StringComparison.OrdinalIgnoreCase)) _boardLayout.SelectedItem = item;
         }
         _boardLayout.SelectedItem ??= _boardLayout.Items[0];
+        _groupByDefault = Crew.Core.Board.BoardGrouping.Default(_s);
         foreach (var sf in _s.CustomStatusFilters) AddFilterRow(sf);
         _reportPrompt.Text = _s.ReportPrompt.Replace("\r\n", "\r").Replace("\n", "\r");
         foreach (var (id, label) in ClaudeLauncher.Providers)
@@ -299,9 +302,13 @@ public sealed partial class SettingsPage
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(name, "Short name for " + jiraName);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(groupBox, "Group of " + jiraName);
         name.Width = double.NaN;
-        name.MaxWidth = 300;
         name.HorizontalAlignment = HorizontalAlignment.Stretch;
-        var grid = TeamGrid(check, Avatar(displayName, 28), name, jira, groupBox);
+        // Up to 300 px wide, against the avatar: a box with a MaxWidth of its own is centred in its column instead.
+        var nameCell = new Grid();
+        nameCell.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MaxWidth = 300 });
+        nameCell.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        nameCell.Children.Add(name);
+        var grid = TeamGrid(check, Avatar(displayName, 28), nameCell, jira, groupBox);
         grid.Padding = new Thickness(18, 7, 18, 7);
         var root = SettingsKit.Divided(grid);
         _teamRows.Children.Add(root);
@@ -645,6 +652,7 @@ public sealed partial class SettingsPage
         _s.ReportPrompt = _reportPrompt.Text.Replace("\r", "\n").Trim();
         _s.ReportAnchors = _host.SettingsStore.Load().ReportAnchors; // set from reports, not this page
         _s.BoardLayout = (_boardLayout.SelectedItem as ComboBoxItem)?.Tag as string ?? "list";
+        _s.BoardGroupByDefault = _groupByDefault == Crew.Core.Board.BoardGrouping.Users ? null : _groupByDefault;
         _s.Team = TeamNow();
         _s.StaleDays = double.IsNaN(_staleDays.Value) ? 3 : (int)_staleDays.Value;
         _s.PollSeconds = double.IsNaN(_poll.Value) ? 60 : Math.Max(30, (int)_poll.Value);
@@ -694,13 +702,13 @@ public sealed partial class SettingsPage
 
         // Changed from the main window since this page opened: keep what is on disk.
         var onDisk = _host.SettingsStore.Load();
-        _s.FeedColumns = onDisk.FeedColumns;
         _s.BoardMineOnly = onDisk.BoardMineOnly;
         _s.BoardUnassigned = onDisk.BoardUnassigned;
         _s.BoardMember = onDisk.BoardMember;
         _s.BoardGroup = onDisk.BoardGroup;
         _s.BoardStatus = onDisk.BoardStatus;
         _s.BoardType = onDisk.BoardType;
+        _s.BoardGroupBy = onDisk.BoardGroupBy;
         _s.IssueBranches = onDisk.IssueBranches;
         _s.MergeMethod = onDisk.MergeMethod;
         _s.PinnedTabs = onDisk.PinnedTabs;

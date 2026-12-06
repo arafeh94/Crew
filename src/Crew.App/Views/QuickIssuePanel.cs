@@ -96,6 +96,15 @@ public sealed class QuickIssuePanel
     private readonly StackPanel _attached = new() { Spacing = 2, Visibility = Visibility.Collapsed };
     private DispatcherQueueTimer? _draftSoon;
 
+    /// <summary>Jeff's assignee suggestion beside the assignee pill: the dashed chip, like the epic's.</summary>
+    private readonly SuggestionChip _assigneeSuggest = new();
+    private DispatcherQueueTimer? _assigneeSoon;
+    private CancellationTokenSource? _assigneeAsk;
+    /// <summary>The type, title and description Jeff was last asked about (it isn't asked twice for the same).</summary>
+    private string? _assigneeAskedFor;
+    private Crew.Core.Ai.AutoAssign.Pick? _assigneePick;
+    private IReadOnlyList<(string Tag, string Label)> _assigneeFixed = [];
+
     /// <summary>The note behind the draft, for Edit note: its text and chips.</summary>
     private (string Text, List<NoteToken> Tokens, string? Kind)? _note;
     /// <summary>The draft's base: a widget's report keeps its labels; null for a draft from the note.</summary>
@@ -842,13 +851,22 @@ public sealed class QuickIssuePanel
             catch (Exception ex) { ShowError("Couldn't paste: " + ex.Message); }
         };
 
-        // Pills, one wrapping row: type, assignee, difficulty, expected by, parent (with its suggestion).
+        // Pills, one wrapping row: type, difficulty, expected by, assignee and epic (each with its suggestion).
         var pills = new PullRequestsPage.WrapRow { Spacing = 6, LineSpacing = 6 };
         pills.Children.Add(_type.Root);
+        pills.Children.Add(_plan.Root);
         // Auto: Jeff picks the dev who fits the issue as typed so far.
         _assignee.Auto = _host.AutoAssigner.For(() => new Crew.Core.Ai.AutoAssign.Issue(null, _title.Text, _description.Text, _type.Selected));
-        pills.Children.Add(_assignee.Root);
-        pills.Children.Add(_plan.Root);
+        // And without a click: with Jeff set up, its pick shows as a suggestion once typing stops.
+        _assignee.Changed += _ => ShowAssigneeSuggestion();
+        _type.Changed += _ => SuggestAssigneeSoon();
+        _assigneeSuggest.Click += () =>
+        {
+            if (_assigneePick is not { } pick) return;
+            _assignee.Set(_assigneeFixed, _host.Settings.Team, pick.Member.AccountId);
+            ShowAssigneeSuggestion();
+        };
+        pills.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _assignee.Root, _assigneeSuggest.Root } });
         // Auto: Jeff picks the epic the issue belongs under, from the active sprint's epics.
         _parent.Picker.Auto = _host.AutoAssigner.ForParent(() => new Crew.Core.Ai.AutoAssign.Issue(null, _title.Text, _description.Text, _type.Selected));
         pills.Children.Add(_parent.Root);
@@ -936,6 +954,62 @@ public sealed class QuickIssuePanel
         _draftSoon ??= CreateTimer(400, () => { SuggestParent(); ShowSimilarStrip(); });
         _draftSoon.Stop();
         _draftSoon.Start();
+        SuggestAssigneeSoon();
+    }
+
+    /// <summary>Asks Jeff who fits, a while after typing stops (longer than the epic: each ask reads Jira and calls Jeff).</summary>
+    private void SuggestAssigneeSoon()
+    {
+        if (_step2.Visibility != Visibility.Visible || !_host.Jeff.Configured) return;
+        _assigneeSoon ??= CreateTimer(1200, () => _ = SuggestAssigneeAsync());
+        _assigneeSoon.Stop();
+        _assigneeSoon.Start();
+    }
+
+    /// <summary>
+    /// Jeff's pick for the issue as typed, shown as the suggestion while no one is assigned. Only with Jeff set up and
+    /// a title; nothing shows when it can't pick (the Auto row in the list says why when asked).
+    /// </summary>
+    private async Task SuggestAssigneeAsync()
+    {
+        if (_step2.Visibility != Visibility.Visible || _drafting || !_host.Jeff.Configured) return;
+        if (_assignee.Selected.Length > 0) { ShowAssigneeSuggestion(); return; }
+        var issue = new Crew.Core.Ai.AutoAssign.Issue(null, _title.Text.Trim(), _description.Text.Trim(), _type.Selected);
+        if (issue.Title.Length == 0) { _assigneePick = null; _assigneeAskedFor = null; ShowAssigneeSuggestion(); return; }
+        var askFor = issue.Type + "\n" + issue.Title + "\n" + issue.Description;
+        if (askFor == _assigneeAskedFor) return;
+        _assigneeAskedFor = askFor;
+        _assigneeAsk?.Cancel();
+        var ask = _assigneeAsk = new CancellationTokenSource();
+        var run = _run;
+        try
+        {
+            var (result, problem) = await _host.AutoAssigner.RunAsync(issue, ask.Token);
+            if (ask.IsCancellationRequested || run != _run) return;
+            _assigneePick = result?.Pick;
+            if (problem is not null) Crew.App.Services.Log.Write("assignee suggestion: " + problem);
+            ShowAssigneeSuggestion();
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    /// <summary>The chip shows Jeff's pick while no one is assigned; choosing anyone hides it.</summary>
+    private void ShowAssigneeSuggestion()
+    {
+        if (_assigneePick is not { } pick || _assignee.Selected.Length > 0 || _step2.Visibility != Visibility.Visible) { _assigneeSuggest.Hide(); return; }
+        var name = Crew.App.Services.PeopleNames.Of(pick.Member.AccountId, pick.Member.DisplayName); // as the dropdown names them
+        _assigneeSuggest.Show(Avatar(name, 18), name, pick.Fit, $"Assign to the suggested {name}, {pick.Fit}");
+    }
+
+    /// <summary>A new draft or none: no suggestion, and no ask still running.</summary>
+    private void ResetAssigneeSuggestion()
+    {
+        _assigneeSoon?.Stop();
+        _assigneeAsk?.Cancel();
+        _assigneeAsk = null;
+        _assigneeAskedFor = null;
+        _assigneePick = null;
+        _assigneeSuggest.Hide();
     }
 
     /// <summary>From the title, the description and the note's words (all the AI hasn't written yet is the note).</summary>
@@ -1033,6 +1107,7 @@ public sealed class QuickIssuePanel
         SuggestParent();
         _ = _parent.LoadAsync();
         ShowSimilarStrip();
+        SuggestAssigneeSoon();
     }
 
     private void SetText(TextBox box, string text)
@@ -1057,7 +1132,9 @@ public sealed class QuickIssuePanel
         _type.Set(types.Select(t => (t, t, Glyphs.Type(t.ToLowerInvariant()))).ToList(), types.First(t => t.Equals(type, StringComparison.OrdinalIgnoreCase)));
         List<(string Tag, string Label)> fixedChoices = [("", "Unassigned")];
         if (s.Me() is { } me && s.Team.All(m => m.AccountId != me.AccountId)) fixedChoices.Add((me.AccountId, me.DisplayName + " (me)"));
+        _assigneeFixed = fixedChoices;
         _assignee.Set(fixedChoices, s.Team, personId ?? "");
+        ResetAssigneeSuggestion();
         _plan.Set(points, due);
         _parent.Reset();
         if (parent is not null) _parent.For("", null, parent);
@@ -1160,6 +1237,7 @@ public sealed class QuickIssuePanel
         HideError();
         _step2.Visibility = Visibility.Collapsed;
         _step1.Visibility = Visibility.Visible;
+        ResetAssigneeSuggestion();
         ShowKinds();
         _titleTyped = _descTyped = false;
     }

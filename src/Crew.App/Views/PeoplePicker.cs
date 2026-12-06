@@ -49,6 +49,7 @@ public sealed class PeoplePicker : IPicker
         };
         _flyout.Opening += (_, _) =>
         {
+            Crew.App.Services.PeopleNames.RefreshSoon(); // Teams' names, for the next opening if not read yet
             _search.Text = "";
             Unmark();
             Fill("");
@@ -138,7 +139,7 @@ public sealed class PeoplePicker : IPicker
                 CrewToast.ShowInCorner(_button, problem ?? "No pick.", buttons.Count == 0, moreButton);
                 return;
             }
-            var name = _team.FirstOrDefault(m => m.AccountId == id)?.DisplayName ?? _fixed.FirstOrDefault(f => f.Tag == id).Label ?? id;
+            var name = _team.FirstOrDefault(m => m.AccountId == id) is { } who ? Crew.App.Services.PeopleNames.Of(who.AccountId, who.DisplayName) : _fixed.FirstOrDefault(f => f.Tag == id).Label ?? id;
             if (!_flyout.IsOpen)
             {
                 // Closed while Jeff was thinking: offer the pick instead.
@@ -229,25 +230,31 @@ public sealed class PeoplePicker : IPicker
         bool Hit(string s) => q.Length == 0 || s.Contains(q, StringComparison.CurrentCultureIgnoreCase);
         var result = _fixed.Where(f => Hit(f.Label)).Select(f => new Entry(f.Tag, f.Label, 0)).ToList();
         if (Auto is not null && Hit("Auto")) result.Insert(0, new Entry(AutoTag, "Auto", 4));
+        // People by their Microsoft Teams name ("Layla Ham."), in that order; typing finds the Teams or the Jira name.
+        string Name(TeamMember m) => Crew.App.Services.PeopleNames.Of(m.AccountId, m.DisplayName);
+        bool HitPerson(TeamMember m) => Hit(Name(m)) || Hit(m.DisplayName);
+        IEnumerable<Entry> People(IEnumerable<TeamMember> list) => list
+            .Select(m => new Entry(m.AccountId, Name(m), 2))
+            .OrderBy(e => e.Text, StringComparer.CurrentCultureIgnoreCase);
         var groups = TeamGroups.Names(_team);
         if (groups.Count == 0)
         {
-            result.AddRange(_team.Where(m => Hit(m.DisplayName)).Select(m => new Entry(m.AccountId, m.DisplayName, 2)));
+            result.AddRange(People(_team.Where(HitPerson)));
             return result;
         }
         foreach (var g in groups)
         {
             var members = TeamGroups.Members(_team, g);
-            var shown = Hit(g) ? members : members.Where(m => Hit(m.DisplayName)).ToList();
+            var shown = Hit(g) ? members : members.Where(HitPerson).ToList();
             if (shown.Count == 0 && !Hit(g)) continue;
             result.Add(new Entry(_pickGroups ? GroupTag + g : null, g, 1, members.Count));
-            result.AddRange(shown.Select(m => new Entry(m.AccountId, m.DisplayName, 2)));
+            result.AddRange(People(shown));
         }
-        var rest = _team.Where(m => string.IsNullOrWhiteSpace(m.Group) && Hit(m.DisplayName)).ToList();
+        var rest = _team.Where(m => string.IsNullOrWhiteSpace(m.Group) && HitPerson(m)).ToList();
         if (rest.Count > 0)
         {
             result.Add(new Entry(null, "No group", 3));
-            result.AddRange(rest.Select(m => new Entry(m.AccountId, m.DisplayName, 2)));
+            result.AddRange(People(rest));
         }
         return result;
     }
@@ -261,7 +268,7 @@ public sealed class PeoplePicker : IPicker
 
     private void Fill(string query)
     {
-        var signature = (Auto is null ? "" : "auto\n") + string.Join("\n", _fixed.Select(f => f.Tag + "=" + f.Label)) + "\n#" + string.Join("\n", _team.Select(m => m.AccountId + "=" + m.DisplayName + "=" + m.Group));
+        var signature = $"names {Crew.App.Services.PeopleNames.Version}\n" + (Auto is null ? "" : "auto\n") + string.Join("\n", _fixed.Select(f => f.Tag + "=" + f.Label)) + "\n#" + string.Join("\n", _team.Select(m => m.AccountId + "=" + m.DisplayName + "=" + m.Group));
         if (_builtFor != signature) Build(signature);
         var shown = Entries(query).Select(KeyOf).ToHashSet();
         foreach (var (key, item) in _rows) item.Visibility = shown.Contains(key) ? Visibility.Visible : Visibility.Collapsed;

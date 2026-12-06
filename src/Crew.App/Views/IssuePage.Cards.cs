@@ -95,6 +95,7 @@ public sealed partial class IssuePage
         _drawnPartial = partial;
         _secDetails = _secComments = _secGit = _secHistory = null;
         _composerSlots.Clear();
+        _commentRows.Clear();
         _subtaskSlots.Clear();
         _linkPills.Clear();
         _statusTile = null;
@@ -108,7 +109,50 @@ public sealed partial class IssuePage
             tabs.SetLabel(TabHistory, partial ? "History" : HistoryItems(ctx) is { Count: > 0 } h ? $"History ({h.Count})" : "History");
         }
         ShowOverview();
+        ShowFocusedComment();
         Log.Write($"timing: issue {_key} drew in {started.ElapsedMilliseconds} ms{(partial ? " (partial)" : "")}");
+    }
+
+    /// <summary>The comments drawn now, by Jira comment id (each in its frame).</summary>
+    private readonly Dictionary<string, Border> _commentRows = [];
+    /// <summary>The comment to scroll to once it's drawn, and how many more draws to wait for it.</summary>
+    private string? _focusComment;
+    private int _focusDraws;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _focusTimer;
+
+    /// <summary>
+    /// Scrolls to a comment and tints it for a moment (an Activity quote pill). If it isn't drawn yet (the page is
+    /// still loading, or its copy is older than the comment), the next draws try again; failing that, the comments card.
+    /// </summary>
+    public void FocusComment(string commentId)
+    {
+        _focusComment = commentId;
+        _focusDraws = 3;
+        ShowFocusedComment();
+        if (_focusComment is not null && _drawn is not null) Refresh(); // an open page from before the comment: load it
+    }
+
+    private void ShowFocusedComment()
+    {
+        if (_focusComment is not { } id || _drawn is null) return;
+        var found = _commentRows.TryGetValue(id, out var row);
+        if (!found && --_focusDraws > 0) return; // a later draw may have it
+        _focusComment = null;
+        if (((FrameworkElement?)row ?? _secComments) is not { } target) return;
+        var queue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+        // After layout: the new draw has no size yet.
+        queue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            target.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true, VerticalAlignmentRatio = 0.3 });
+            if (row is null) return;
+            row.Background = Theme.Soft(P.Accent);
+            _focusTimer?.Stop();
+            var timer = _focusTimer = queue.CreateTimer(); // kept in a field: a timer nothing holds can be collected
+            timer.Interval = TimeSpan.FromSeconds(2.5);
+            timer.IsRepeating = false;
+            timer.Tick += (_, _) => row.Background = Theme.B(P.Card, 0);
+            timer.Start();
+        });
     }
 
     /// <summary>Overview: everything at a glance. Full page: two columns (3:2), stacked below 760 px. Side panel: one column.</summary>
@@ -135,16 +179,17 @@ public sealed partial class IssuePage
         }
 
         // The AI's cards are made once and moved into each draw (an element has one place): its suggested actions right
-        // under the description, its summary at the top of the right column.
-        // The Plan card sits over the description only (the right column starts with the AI summary beside it).
+        // under the description, its summary in the right column under Details.
+        // The Plan card sits over the description only (the right column starts with Details beside it).
         var left = new StackPanel { Spacing = 16, VerticalAlignment = VerticalAlignment.Top };
         left.Children.Add(PlanCard());
         left.Children.Add(desc);
         Put(_suggestedCard ??= Card(new StackPanel { Spacing = 10, Children = { DescriptionView.Caps("Suggested actions", P.Text2), _suggested } }), left);
         left.Children.Add(comments);
         var right = new StackPanel { Spacing = 16, VerticalAlignment = VerticalAlignment.Top };
+        right.Children.Add(details);
         Put(_aiCard ??= Card(new StackPanel { Spacing = 10, Children = { DescriptionView.Caps("AI summary", P.Text2), _ai } }), right);
-        foreach (var e in new UIElement?[] { details, git, history })
+        foreach (var e in new UIElement?[] { git, history })
             if (e is not null) right.Children.Add(e);
         return Columns(left, right);
     }
@@ -205,23 +250,6 @@ public sealed partial class IssuePage
     }
 
     private static Border Divider() => new() { Height = 1, Background = Theme.B(P.Border) };
-
-    /// <summary>A status as a pill in its colour.</summary>
-    private static Border StatusPill(string? status)
-    {
-        var pill = new Border { CornerRadius = new CornerRadius(10), Padding = new Thickness(8, 2, 8, 3), VerticalAlignment = VerticalAlignment.Center };
-        PaintPill(pill, status);
-        return pill;
-    }
-
-    private static void PaintPill(Border pill, string? status)
-    {
-        if (status is null) { pill.Visibility = Visibility.Collapsed; return; }
-        var (back, fore) = Theme.StatusPill(status);
-        pill.Background = back;
-        pill.Child = new TextBlock { Text = status, FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = fore, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 140 };
-        pill.Visibility = Visibility.Visible;
-    }
 
     // ---------------------------------------------------------------- Plan card
 
@@ -310,10 +338,10 @@ public sealed partial class IssuePage
     /// <summary>A linked issue's status pill: filled now if known, else when Jira answers.</summary>
     private Border LinkPill(string key)
     {
-        var pill = new Border { CornerRadius = new CornerRadius(10), Padding = new Thickness(8, 2, 8, 3), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+        var pill = WindowHelpers.StatusPill(null); // hidden until its status is known
         if (!_linkPills.TryGetValue(key, out var list)) _linkPills[key] = list = [];
         list.Add(pill);
-        if (_linkStatus.TryGetValue(key, out var status)) PaintPill(pill, status);
+        if (_linkStatus.TryGetValue(key, out var status)) WindowHelpers.PaintStatusPill(pill, status);
         else if (!_linkFetchQueued)
         {
             _linkFetchQueued = true;
@@ -335,7 +363,7 @@ public sealed partial class IssuePage
         catch (Exception ex) { Log.Write("linked issues: " + ex.Message); return; }
         foreach (var (k, pills) in _linkPills)
             if (_linkStatus.TryGetValue(k, out var s))
-                foreach (var p in pills) PaintPill(p, s);
+                foreach (var p in pills) WindowHelpers.PaintStatusPill(p, s);
     }
 
     // ---------------------------------------------------------------- Sub-tasks
@@ -448,7 +476,7 @@ public sealed partial class IssuePage
             Foreground = Theme.B(done ? P.Text3 : P.Text1),
             TextDecorations = done ? Windows.UI.Text.TextDecorations.Strikethrough : Windows.UI.Text.TextDecorations.None,
         };
-        var pill = StatusPill(s.Status);
+        var pill = WindowHelpers.StatusPill(s.Status);
         Grid.SetColumn(key, 1);
         Grid.SetColumn(title, 2);
         Grid.SetColumn(pill, 3);
@@ -923,7 +951,10 @@ public sealed partial class IssuePage
             Grid.SetColumn(right, 1);
             g.Children.Add(avatar);
             g.Children.Add(right);
-            body.Children.Add(g);
+            // In a see-through frame that FocusComment tints for a moment.
+            var frame = new Border { Child = g, CornerRadius = new CornerRadius(8), Padding = new Thickness(8, 6, 8, 6), Margin = new Thickness(-8, -6, -8, -6), Background = Theme.B(P.Card, 0) };
+            if (c.Id is { } id) _commentRows[id] = frame;
+            body.Children.Add(frame);
         }
         body.Children.Add(Divider());
         var slot = new StackPanel();

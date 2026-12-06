@@ -34,6 +34,11 @@ public sealed partial class MainWindow : Window
     /// <summary>The board's sort order, last after the filters.</summary>
     /// <summary>The board's order: a filter icon badged with the chosen order's icon (no label).</summary>
     private readonly GridPicker _sortPicker = new() { Badged = "" };
+    /// <summary>
+    /// The board's grouping (BoardGrouping): by user, by epic or none; between the people filter and the sort. Icon only,
+    /// like the sort: a grid icon badged with the chosen grouping's icon.
+    /// </summary>
+    private readonly GridPicker _groupPicker = new() { Badged = "" }; // all apps: a grid of squares
     private IReadOnlyList<Crew.Core.Jira.JiraIssue>? _found; // board search result (BoardFilter.NeedsSearch); null while loading
     private string? _foundJql; // the search _found answers
     private string? _foundError;
@@ -43,6 +48,7 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         Setup(this, "Crew", 1180, 780);
+        KeepMinimumSize(this, 1180, 780); // the size it opens at is the smallest it goes
         AppWindow.Closing += (w, e) =>
         {
             if (_allowClose) return;
@@ -894,7 +900,8 @@ public sealed partial class MainWindow : Window
 
     /// <summary>Opens the issue in a tab, or switches to it if it is already open.</summary>
     /// <param name="select">False = open in the background (middle click); the AI analysis starts either way.</param>
-    public void OpenIssueTab(string issueKey, bool select = true)
+    /// <param name="focusComment">A Jira comment id: the page scrolls to that comment and marks it (an Activity quote pill).</param>
+    public void OpenIssueTab(string issueKey, bool select = true, string? focusComment = null)
     {
         var key = issueKey.ToUpperInvariant();
         var existing = _tabs.TabItems.OfType<TabViewItem>().FirstOrDefault(t => t.Tag as string == key);
@@ -925,6 +932,7 @@ public sealed partial class MainWindow : Window
             _tabs.TabItems.Add(existing);
         }
         if (select) _tabs.SelectedItem = existing;
+        if (focusComment is not null && _issuePages.TryGetValue(key, out var shown)) shown.FocusComment(focusComment);
     }
 
     /// <summary>Opens the issue's Diff tab (files its branches change, side by side), or switches to it.</summary>
@@ -1196,8 +1204,14 @@ public sealed partial class MainWindow : Window
         RenderBoard();
     }
 
-    /// <summary>Resets the board filters to All types, In Progress, Everyone; shown only when they differ.</summary>
+    /// <summary>Resets the board filters to All types, In Progress, Everyone and the default grouping; shown only when they differ.</summary>
     private readonly Button _defaults = PickerIconButton(ResetIcon(), "Reset filters to default");
+
+    /// <summary>
+    /// Shows everything: All types, All statuses, Everyone, No grouping, sorted by last update. Shown only when
+    /// something is narrower than that. A filter with an × badge, drawn like the sort and group buttons' icons.
+    /// </summary>
+    private readonly Button _clearFilters = PickerIconButton(GridPicker.Badge("", "", 15), "Clear filters");
 
     private static string SortGlyph(string sort) => sort switch
     {
@@ -1212,9 +1226,17 @@ public sealed partial class MainWindow : Window
     {
         var s = _host.Settings;
         var isDefault = s.BoardType is null && BoardFilter.Status(s) == BoardFilter.DefaultStatus
-            && !s.BoardMineOnly && !s.BoardUnassigned && s.BoardMember is null && s.BoardGroup is null;
+            && !s.BoardMineOnly && !s.BoardUnassigned && s.BoardMember is null && s.BoardGroup is null
+            && BoardGrouping.Current(s) == BoardGrouping.Default(s);
         _defaults.Visibility = isDefault ? Visibility.Collapsed : Visibility.Visible;
+        var isClear = s.BoardType is null && BoardFilter.Status(s) == BoardFilter.All
+            && !s.BoardMineOnly && !s.BoardUnassigned && s.BoardMember is null && s.BoardGroup is null
+            && BoardGrouping.Current(s) == BoardGrouping.None && BoardSort.Of(s.BoardSort) == BoardSort.Updated;
+        _clearFilters.Visibility = isClear ? Visibility.Collapsed : Visibility.Visible;
     }
+
+    private void RenderSortPicker() =>
+        _sortPicker.Set(BoardSort.All.Select(a => (a.Tag, a.Label, SortGlyph(a.Tag))).ToList(), BoardSort.Of(_host.Settings.BoardSort));
 
     /// <summary>Applies a filter change to the live settings and the settings file, then redraws the board from the top.</summary>
     private void SaveBoardFilters(Action<CrewSettings> change)
@@ -1272,12 +1294,26 @@ public sealed partial class MainWindow : Window
         });
     }
 
-    /// <summary>"All types" plus the types on the board (and the chosen one, so it stays selectable).</summary>
+    /// <summary>The Group by choices, with the board's grouping now (the default from Settings when none is picked).</summary>
+    private void RenderGroupPicker() =>
+        _groupPicker.Set(BoardGrouping.All.Select(g => (g.Tag, g.Label, GroupGlyph(g.Tag))).ToList(), BoardGrouping.Current(_host.Settings));
+
+    private static string GroupGlyph(string grouping) => grouping switch
+    {
+        BoardGrouping.Epic => Glyphs.Type("Epic"),
+        BoardGrouping.None => "", // list
+        _ => "",                  // people
+    };
+
+    /// <summary>The grouping the board was last drawn with: a new default in Settings redraws it only when this changes.</summary>
+    private string _groupingDrawn = BoardGrouping.Users;
+
+    /// <summary>"All" plus the types on the board (and the chosen one, so it stays selectable).</summary>
     private void RenderTypeFilter(IReadOnlyList<Crew.Core.Jira.JiraIssue> issues)
     {
         var chosen = _host.Settings.BoardType ?? "";
         var types = BoardFilter.Types(issues, _host.Settings.BoardType).Select(t => (t, t, Glyphs.Type(t)));
-        _typeFilter.Set(types.Prepend(("", "All types", Glyphs.Type(""))).ToList(), chosen);
+        _typeFilter.Set(types.Prepend(("", "All", Glyphs.Type(""))).ToList(), chosen);
     }
 
     /// <summary>Runs the board's Jira search for the current filters and redraws when it answers.</summary>
@@ -1361,7 +1397,7 @@ public sealed partial class MainWindow : Window
         {
             if (v != BoardFilter.Status(_host.Settings)) SaveBoardFilters(x => x.BoardStatus = v);
         };
-        _sortPicker.Set(BoardSort.All.Select(a => (a.Tag, a.Label, SortGlyph(a.Tag))).ToList(), BoardSort.Of(_host.Settings.BoardSort));
+        RenderSortPicker();
         _sortPicker.Changed += v =>
         {
             var sort = v == BoardSort.Updated ? null : v; // the default is kept as none
@@ -1372,6 +1408,21 @@ public sealed partial class MainWindow : Window
             var type = v.Length == 0 ? null : v;
             if (type != _host.Settings.BoardType) SaveBoardFilters(x => x.BoardType = type);
         };
+        RenderGroupPicker();
+        _groupPicker.Changed += v =>
+        {
+            if (v == BoardGrouping.Current(_host.Settings)) return;
+            // The default (Settings → Jira → Board) is kept as none, so changing the default there moves the board too.
+            SaveBoardFilters(x => x.BoardGroupBy = v == BoardGrouping.Default(x) ? null : v);
+        };
+        // A new default in Settings: the picker, the reset button, and the board if its grouping is now another.
+        Action groupDefault = () => App.RunOnUi(() =>
+        {
+            RenderGroupPicker();
+            ShowDefaults();
+            if (BoardGrouping.Current(_host.Settings) != _groupingDrawn) RenderBoard();
+        });
+        Hook(() => _host.SettingsReloaded += groupDefault, () => _host.SettingsReloaded -= groupDefault);
         _refresh.Click += async (_, _) =>
         {
             _refresh.IsEnabled = false;
@@ -1385,7 +1436,7 @@ public sealed partial class MainWindow : Window
             }
             finally { _refresh.IsEnabled = true; Render(); }
         };
-        _filter.Changed += _ => RenderFeed();
+        _filter.Changed += _ => { _activityShown = Crew.Core.Activity.ActivityFeed.PageSize; RenderFeed(read: false); };
 
         var header = new Grid { Padding = new Thickness(24, 16, 24, 8), ColumnSpacing = 12 };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -1419,8 +1470,16 @@ public sealed partial class MainWindow : Window
         var boardHeader = new Grid { ColumnSpacing = 8 };
         boardHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         boardHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var boardTitle = Text("Jira Dashboard", "SubtitleTextBlockStyle");
-        boardTitle.VerticalAlignment = VerticalAlignment.Center;
+        // An icon in place of the "Jira Dashboard" title: the board needs no heading, and the filters get the room.
+        var boardTitle = new FontIcon
+        {
+            Glyph = "", // tiles: the board
+            FontSize = 22,
+            Foreground = Theme.B(Theme.Current.AccentText),
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Left,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(boardTitle, "Jira Dashboard");
         boardHeader.Children.Add(boardTitle);
         _defaults.Click += (_, _) =>
         {
@@ -1432,12 +1491,54 @@ public sealed partial class MainWindow : Window
                 x.BoardUnassigned = false;
                 x.BoardMember = null;
                 x.BoardGroup = null;
+                x.BoardGroupBy = null; // the default from Settings → Jira → Board
             });
+            RenderGroupPicker();
             RenderViewFilter();
         };
-        var filters = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _defaults, _typeFilter.Root, _statusFilter.Root, _view.Root, _sortPicker.Root } };
+        _clearFilters.Click += (_, _) =>
+        {
+            SaveBoardFilters(x =>
+            {
+                x.BoardType = null;
+                x.BoardStatus = BoardFilter.All;
+                x.BoardMineOnly = false;
+                x.BoardUnassigned = false;
+                x.BoardMember = null;
+                x.BoardGroup = null;
+                // No grouping, kept as none when that is already the default (Settings → Jira → Board).
+                x.BoardGroupBy = BoardGrouping.Default(x) == BoardGrouping.None ? null : BoardGrouping.None;
+                x.BoardSort = null; // last update
+            });
+            RenderGroupPicker();
+            RenderSortPicker();
+            RenderViewFilter();
+        };
+        var filters = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _clearFilters, _defaults, _typeFilter.Root, _statusFilter.Root, _view.Root, _groupPicker.Root, _sortPicker.Root } };
         Grid.SetColumn(filters, 1);
         boardHeader.Children.Add(filters);
+        // The title on one line; when it and the filters don't fit side by side, the filters go under it (squeezed
+        // beside them, the title broke into a letter or two per line).
+        boardHeader.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        boardHeader.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        bool? stacked = null;
+        void FitBoardHeader()
+        {
+            if (boardHeader.ActualWidth <= 0) return;
+            var shown = filters.Children.OfType<FrameworkElement>().Where(c => c.Visibility == Visibility.Visible).ToList();
+            var natural = shown.Sum(c => c.DesiredSize.Width) + filters.Spacing * Math.Max(0, shown.Count - 1);
+            boardTitle.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+            var stack = boardTitle.DesiredSize.Width + boardHeader.ColumnSpacing + natural > boardHeader.ActualWidth;
+            if (stacked == stack) return;
+            stacked = stack;
+            Grid.SetRow(filters, stack ? 1 : 0);
+            Grid.SetColumn(filters, stack ? 0 : 1);
+            Grid.SetColumnSpan(filters, stack ? 2 : 1);
+            filters.HorizontalAlignment = stack ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+            boardHeader.RowSpacing = stack ? 10 : 0;
+        }
+        boardHeader.SizeChanged += (_, _) => FitBoardHeader();
+        filters.SizeChanged += (_, _) => FitBoardHeader(); // a longer label (a person's name) or the reset button showing
         // The space under each column is inside what scrolls: as padding it stayed below the scrolling area, so cards
         // were cut off above a blank band (plain to see over the bottom panel).
         var left = _boardScroll = new ScrollViewer
@@ -1447,14 +1548,9 @@ public sealed partial class MainWindow : Window
         };
 
 
-        var feedHeader = new Grid { ColumnSpacing = 8 };
-        feedHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        feedHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        feedHeader.Children.Add(Text("Activity", "SubtitleTextBlockStyle"));
-        Grid.SetColumn((FrameworkElement)_filter.Root, 1);
-        feedHeader.Children.Add(_filter.Root);
+        var feedHeader = ActivityPanel(); // the Activity panel (MainWindow.Activity.cs), also the Activity tab's target
 
-        var rightStack = new StackPanel { Spacing = 16, Margin = new Thickness(0, 0, 0, 24), Children = { _quick.Root, _actions.Root, feedHeader, _feed } };
+        var rightStack = new StackPanel { Spacing = 16, Margin = new Thickness(0, 0, 0, 24), Children = { _quick.Root, _actions.Root, feedHeader } };
         var rightScroll = new ScrollViewer { Padding = new Thickness(12, 8, 24, 0), Content = rightStack };
         var right = _right;
         right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -1668,6 +1764,7 @@ public sealed partial class MainWindow : Window
         _searchCards.Clear();
         _searchInPlace = false;
         _noMatch = null;
+        _groupingDrawn = BoardGrouping.Current(_host.Settings);
         if (_aiSearch is { } aiSearch) { RenderAiSearch(aiSearch); CarryFlash(); return; }
         var s = _host.Settings;
         if (!s.BoardMineOnly && !BoardFilter.Unassigned(s) && s.Team.Count == 0)
@@ -1698,9 +1795,23 @@ public sealed partial class MainWindow : Window
         if (_foundError is not null && BoardFilter.NeedsSearch(s))
             _members.Children.Add(Text(_foundError, "CaptionTextBlockStyle", "SystemFillColorCriticalBrush"));
         var typed = BoardFilter.ByType(all, s.BoardType);
+        var listView = s.BoardMineOnly || BoardFilter.Unassigned(s);
+        var grouping = BoardGrouping.Current(s);
+        if (grouping != BoardGrouping.Users && !listView)
+        {
+            // Without a card per person, only the shown people's issues (the chosen member, group or whole team).
+            var ids = BoardFilter.Shown(s).Select(m => m.AccountId).ToHashSet();
+            typed = typed.Where(i => i.Assignee is { } a && ids.Contains(a.AccountId)).ToList();
+        }
         var issues = BoardFilter.BySearch(typed, _search.Text);
         BoardShown(issues);
-        if (s.BoardMineOnly || BoardFilter.Unassigned(s))
+        if (grouping != BoardGrouping.Users)
+        {
+            var title = s.BoardMineOnly ? "Assigned to me" : BoardFilter.Unassigned(s) ? "Unassigned" : "All issues";
+            RenderGroups(grouping == BoardGrouping.Epic ? BoardGrouping.ByEpic(typed) : [new BoardGrouping.Group("", title, typed)], typed);
+            return;
+        }
+        if (listView)
         {
             RenderList(s.BoardMineOnly ? "Assigned to me" : "Unassigned", issues);
             return;
@@ -1789,6 +1900,54 @@ public sealed partial class MainWindow : Window
             _searchInPlace = true;
             ApplySearch(raise: false); // BoardShown above already has the matches
         }
+        CarryFlash();
+    }
+
+    /// <summary>
+    /// The board grouped by epic, or not at all (Group by): one card per group, every row drawn once. The search box
+    /// then shows or hides rows and cards in place (ApplySearch), as it does for the cards per person.
+    /// </summary>
+    private void RenderGroups(IReadOnlyList<BoardGrouping.Group> groups, IReadOnlyList<Crew.Core.Jira.JiraIssue> all)
+    {
+        var now = DateTimeOffset.UtcNow;
+        _noMatch = Card(Text("No issues match the search", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+        _noMatch.Visibility = Visibility.Collapsed;
+        _members.Children.Add(_noMatch);
+        if (groups.Count == 0) _members.Children.Add(Card(Text("No issues match the filters", "BodyTextBlockStyle", "TextFillColorTertiaryBrush")));
+        var cards = new List<(UIElement Card, int Weight)>();
+        foreach (var group in groups)
+        {
+            var panel = new StackPanel { Spacing = 6 };
+            var head = new Grid();
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var title = Text(group.Title, "BodyStrongTextBlockStyle");
+            title.VerticalAlignment = VerticalAlignment.Center;
+            title.TextTrimming = TextTrimming.CharacterEllipsis;
+            if (group.Key.Length == 0 && group.Title == BoardGrouping.NoEpic) title.Foreground = Theme.B(Theme.Current.Text3);
+            head.Children.Add(title);
+            var count = Text(group.Issues.Count.ToString(System.Globalization.CultureInfo.CurrentCulture), "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
+            count.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(count, 1);
+            head.Children.Add(count);
+            panel.Children.Add(head);
+            if (group.Issues.Count == 0)
+                panel.Children.Add(Text("No issues match the filters", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+            var views = new List<(string Key, UIElement View)>();
+            foreach (var t in BoardView.Rows(group.Issues, _host.Settings, now))
+            {
+                var view = TaskView(t);
+                panel.Children.Add(view);
+                views.Add((t.Key, view));
+            }
+            var card = Card(panel);
+            cards.Add((card, group.Issues.Count + 2));
+            _searchCards.Add(new SearchCard(card, count, views));
+        }
+        AddMemberCards(cards);
+        _searchBase = all;
+        _searchInPlace = true;
+        ApplySearch(raise: false); // RenderBoard already told the widgets what is shown
         CarryFlash();
     }
 
@@ -1943,11 +2102,8 @@ public sealed partial class MainWindow : Window
         Grid.SetColumn(summaryText, 2);
         line1.Children.Add(summaryText);
 
-        var meta = new List<string> { t.Status, BoardView.FormatDuration(t.InStatus) + " in status" };
-        if (t.Type is { } type) meta.Insert(0, type);
-        if (t.SubtasksTotal > 0) meta.Add($"subtasks {t.SubtasksDone}/{t.SubtasksTotal}");
         var line2 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        line2.Children.Add(Text(string.Join(" · ", meta), "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"));
+        line2.Children.Add(Text(t.Meta(), "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"));
         if (t.Stale)
             line2.Children.Add(new Border
             {
@@ -2063,246 +2219,6 @@ public sealed partial class MainWindow : Window
     {
         _filter.Set([(Everyone, "Everyone")], _host.Settings.Team, _filter.Selected);
     }
-
-    private void RenderFeed()
-    {
-        _feed.Children.Clear();
-        _feedRows.Clear();
-        if (!_feedMenuHooked)
-        {
-            _feedMenuHooked = true;
-            _feed.RightTapped += (_, e) => { ColumnMenu().ShowAt(_feed, e.GetPosition(_feed)); e.Handled = true; };
-        }
-        var who = _filter.Selected;
-        var groupIds = who.StartsWith(GroupTag, StringComparison.Ordinal)
-            ? TeamGroups.Members(_host.Settings.Team, who[GroupTag.Length..]).Select(m => m.AccountId).ToHashSet()
-            : null;
-        var now = DateTimeOffset.UtcNow;
-        // Only the team ticked in Settings: events stored for people since removed from the team stay hidden.
-        var team = _host.Settings.Team.Select(m => m.AccountId).ToHashSet();
-        var events = _host.State.RecentEvents(StateStore.FeedLimit)
-            .Where(e => e.Kind == EventKind.Notice || team.Contains(e.Member.AccountId))
-            .Where(e => who == Everyone || e.Kind == EventKind.Notice || (who.StartsWith(GroupTag, StringComparison.Ordinal)
-                ? groupIds!.Contains(e.Member.AccountId)
-                : e.Member.AccountId == who))
-            .ToList();
-        if (events.Count == 0)
-        {
-            _feed.Children.Add(Text("No activity yet.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
-            return;
-        }
-        var cols = _host.Settings.EffectiveFeedColumns().Where(c => c.Visible).ToList();
-        _feed.Children.Add(HeaderRow(cols));
-        // Up to FeedLimit (500) rows: built only as they scroll into view, so showing the Crew tab again
-        // lays out a screenful instead of thousands of cells.
-        _feed.Children.Add(new ItemsRepeater
-        {
-            ItemsSource = events.Cast<object>().ToList(),
-            ItemTemplate = new RowFactory(o => FeedItem((CrewEvent)o, cols, now)),
-        });
-    }
-
-    private UIElement FeedItem(CrewEvent e, List<FeedColumn> cols, DateTimeOffset now)
-    {
-        if (e.Kind == EventKind.Notice)
-        {
-            var notice = FeedRow(cols);
-            var first = 0;
-            if (cols[0].Id == "When")
-            {
-                notice.Children.Add(Cell(BoardView.Ago(e.At, now), "TextFillColorTertiaryBrush"));
-                first = 1;
-            }
-            var text = Cell(e.Summary, "TextFillColorSecondaryBrush");
-            Grid.SetColumn(text, first);
-            Grid.SetColumnSpan(text, cols.Count + 1 - first);
-            notice.Children.Add(text);
-            return notice;
-        }
-        var row = FeedRow(cols);
-        for (var i = 0; i < cols.Count; i++)
-        {
-            var cell = EventCell(cols[i].Id, e, now);
-            Grid.SetColumn(cell, i);
-            row.Children.Add(cell);
-        }
-        var key = e.IssueKey;
-        var link = new HyperlinkButton
-        {
-            Padding = new Thickness(0),
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Foreground = Brush("TextFillColorPrimaryBrush"),
-            Content = row,
-        };
-        link.Click += (_, _) => OpenIssueTab(key);
-        return link;
-    }
-
-    private static readonly Dictionary<string, string> ColumnTitles = new()
-    {
-        ["When"] = "When", ["Issue"] = "Issue", ["Person"] = "Person",
-        ["Change"] = "Change", ["By"] = "By", ["Summary"] = "Summary",
-    };
-
-    private static TextBlock EventCell(string column, CrewEvent e, DateTimeOffset now)
-    {
-        var (person, change, by) = Columns(e);
-        return column switch
-        {
-            "When" => Cell(BoardView.Ago(e.At, now), "TextFillColorTertiaryBrush"),
-            "Issue" => Cell(IssueNumber(e.IssueKey), weight: FontWeights.SemiBold),
-            "Person" => Cell(person),
-            "Change" => Cell(change),
-            "By" => Cell(e.ByMe ? "you" : by, "TextFillColorSecondaryBrush"),
-            "Summary" => Cell(e.Summary, "TextFillColorSecondaryBrush"),
-            _ => Cell(""),
-        };
-    }
-
-    /// <summary>Who the event is about, what changed, and who did it.</summary>
-    private static (string Person, string Change, string By) Columns(CrewEvent e)
-    {
-        var member = e.Member.DisplayName;
-        var actor = e.Actor?.DisplayName ?? "Jira";
-        return e.Kind switch
-        {
-            EventKind.Started => (member, "Started", member),
-            EventKind.StatusChanged => (member, $"{e.From} → {e.To}", actor),
-            EventKind.Assigned => (member, "Assigned", actor),
-            EventKind.Unassigned => (member, "Unassigned", actor),
-            EventKind.Commented => (member, "Commented: “" + e.To + "”", actor),
-            EventKind.Replied => (member, "Replied: “" + e.To + "”", actor),
-            _ => (member, "", actor),
-        };
-    }
-
-    /// <summary>"INSTRUCT-1065" becomes "1065".</summary>
-    private static string IssueNumber(string key) => key[(key.LastIndexOf('-') + 1)..];
-
-    // Every row of the table (header included), so a column drag resizes them all at once.
-    private readonly List<Grid> _feedRows = [];
-    private bool _feedMenuHooked;
-    private const double MinColumnWidth = 28;
-    private const double CellGap = 10; // space between a cell's text and the next column
-
-    /// <summary>A row with one fixed-width column per visible table column, then a filler.</summary>
-    private Grid FeedRow(List<FeedColumn> cols)
-    {
-        var g = new Grid { Padding = new Thickness(6, 5, 6, 5) };
-        foreach (var c in cols) g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(c.Width) });
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        _feedRows.Add(g);
-        return g;
-    }
-
-    /// <summary>Column titles with a drag handle on each right edge.</summary>
-    private Grid HeaderRow(List<FeedColumn> cols)
-    {
-        var row = FeedRow(cols);
-        for (var i = 0; i < cols.Count; i++)
-        {
-            var title = Header(ColumnTitles[cols[i].Id]);
-            title.VerticalAlignment = VerticalAlignment.Center;
-            Grid.SetColumn(title, i);
-            row.Children.Add(title);
-
-            var grip = new ResizeGrip();
-            Grid.SetColumn(grip, i);
-            row.Children.Add(grip);
-            var index = i;
-            double startX = 0, startWidth = 0;
-            var dragging = false;
-            grip.PointerPressed += (_, e) =>
-            {
-                if (!e.GetCurrentPoint(grip).Properties.IsLeftButtonPressed) return;
-                dragging = grip.CapturePointer(e.Pointer);
-                startX = e.GetCurrentPoint(_feed).Position.X;
-                startWidth = row.ColumnDefinitions[index].Width.Value;
-                e.Handled = true;
-            };
-            grip.PointerMoved += (_, e) =>
-            {
-                if (!dragging) return;
-                var w = Math.Max(MinColumnWidth, Math.Round(startWidth + e.GetCurrentPoint(_feed).Position.X - startX));
-                foreach (var r in _feedRows)
-                    if (r.ColumnDefinitions.Count > index) r.ColumnDefinitions[index].Width = new GridLength(w);
-                e.Handled = true;
-            };
-            grip.PointerReleased += (_, e) =>
-            {
-                if (!dragging) return;
-                dragging = false;
-                grip.ReleasePointerCapture(e.Pointer);
-                var id = cols[index].Id;
-                var width = row.ColumnDefinitions[index].Width.Value;
-                SaveColumns(list => list.Select(c => c.Id == id ? c with { Width = width } : c).ToList());
-                e.Handled = true;
-            };
-            grip.PointerCaptureLost += (_, _) => dragging = false;
-        }
-        return row;
-    }
-
-    /// <summary>A checkmark per column, like Task Manager. The last visible column can't be turned off.</summary>
-    private MenuFlyout ColumnMenu()
-    {
-        var menu = new MenuFlyout();
-        var cols = _host.Settings.EffectiveFeedColumns();
-        var visible = cols.Count(c => c.Visible);
-        foreach (var c in cols)
-        {
-            var item = new ToggleMenuFlyoutItem
-            {
-                Text = ColumnTitles[c.Id],
-                IsChecked = c.Visible,
-                IsEnabled = !(c.Visible && visible == 1),
-            };
-            var id = c.Id;
-            item.Click += (_, _) =>
-            {
-                SaveColumns(list => list.Select(x => x.Id == id ? x with { Visible = !x.Visible } : x).ToList());
-                RenderFeed();
-            };
-            menu.Items.Add(item);
-        }
-        menu.Items.Add(new MenuFlyoutSeparator());
-        var reset = new MenuFlyoutItem { Text = "Reset columns" };
-        reset.Click += (_, _) => { SaveColumns(_ => CrewSettings.DefaultFeedColumns()); RenderFeed(); };
-        menu.Items.Add(reset);
-        return menu;
-    }
-
-    /// <summary>Changes the column layout and saves it to the settings file straight away.</summary>
-    private void SaveColumns(Func<List<FeedColumn>, List<FeedColumn>> change)
-    {
-        var cols = change(_host.Settings.EffectiveFeedColumns());
-        _host.Settings.FeedColumns = cols;
-        var s = _host.SettingsStore.Load();
-        s.FeedColumns = cols;
-        _host.SettingsStore.Save(s);
-    }
-
-    private static TextBlock Cell(string text, string? brush = null, Windows.UI.Text.FontWeight? weight = null)
-    {
-        var t = Text(text, "CaptionTextBlockStyle", brush);
-        t.TextWrapping = TextWrapping.NoWrap;
-        t.TextTrimming = TextTrimming.CharacterEllipsis;
-        t.Margin = new Thickness(0, 0, CellGap, 0);
-        if (weight is { } w) t.FontWeight = w;
-        return t;
-    }
-
-    private static TextBlock Header(string text) => new()
-    {
-        Text = text.ToUpperInvariant(),
-        FontSize = 10,
-        FontWeight = FontWeights.SemiBold,
-        CharacterSpacing = 80,
-        Foreground = Brush("TextFillColorTertiaryBrush"),
-        TextTrimming = TextTrimming.Clip,
-        Margin = new Thickness(0, 0, CellGap, 0),
-    };
 }
 
 /// <summary>The drag handle on a header cell's right edge: invisible, shown only by the resize cursor.</summary>

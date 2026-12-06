@@ -7,6 +7,17 @@ namespace Crew.Core.Tests;
 public class BoardViewTests
 {
     [Fact]
+    public void Rows_Meta_EndsWithReporterThenAssignee()
+    {
+        var issue = Issue(Sara) with { Type = "Bug", Reporter = new JiraUser("r1", "Hani Sami"), StatusCategoryChanged = T0.AddHours(-4) };
+        var row = BoardView.Rows([issue], TestSettings(), T0).Single();
+        Assert.EndsWith("4h in status · Hani Sami · " + Sara.DisplayName, row.Meta());
+        Assert.StartsWith("Bug · ", row.Meta());
+        var nobody = BoardView.Rows([issue with { Assignee = null, Reporter = null }], TestSettings(), T0).Single();
+        Assert.EndsWith("in status · Unassigned", nobody.Meta());
+    }
+
+    [Fact]
     public void Build_IncludesMembersWithoutTasks()
     {
         var rows = BoardView.Build([Issue(Sara)], TestSettings(), T0);

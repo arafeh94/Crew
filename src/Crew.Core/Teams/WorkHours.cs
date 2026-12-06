@@ -74,7 +74,8 @@ public static class WorkHours
         : work is null ? "none: no time clocked in on Teams this month"
         : $"{work.Hours.ToString("0.#", CultureInfo.InvariantCulture)} hours clocked in over {work.Days} day{(work.Days == 1 ? "" : "s")} (Teams time clock, breaks excluded)";
 
-    private static string[] Words(string name)
+    /// <summary>A name's words, lower case, without accents; any other character splits ("aya.shahal" → aya, shahal).</summary>
+    internal static string[] Words(string name)
     {
         var plain = new StringBuilder();
         foreach (var c in name.Normalize(NormalizationForm.FormD))

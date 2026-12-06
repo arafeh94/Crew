@@ -39,7 +39,8 @@ public static partial class DescriptionBlocks
 
     // ---- Shared pieces.
     public sealed record Item(string Title, string? Note);
-    public sealed record Check(bool Done, string Text);
+    /// <summary>A checklist item; <paramref name="Line"/> is its line in the text (from 0, lines split as <see cref="Parse"/> does), -1 when unknown.</summary>
+    public sealed record Check(bool Done, string Text, int Line = -1);
 
     /// <summary>"- [ ]" lines, plain or in a checklist block (with its title).</summary>
     public sealed record Checklist(string? Title, IReadOnlyList<Check> Items) : Block
@@ -112,8 +113,9 @@ public static partial class DescriptionBlocks
             {
                 Flush();
                 var body = new List<string>();
+                var start = i + 1;
                 for (i++; i < lines.Length && lines[i].Trim() != ":::"; i++) body.Add(lines[i]);
-                blocks.Add(CrewBlock(open.Groups["type"].Value.ToLowerInvariant(), Attributes(open.Groups["attrs"].Value), body));
+                blocks.Add(CrewBlock(open.Groups["type"].Value.ToLowerInvariant(), Attributes(open.Groups["attrs"].Value), body, start));
                 continue;
             }
             if (trimmed.StartsWith("```", StringComparison.Ordinal))
@@ -138,7 +140,7 @@ public static partial class DescriptionBlocks
             if (CheckLine().Match(trimmed) is { Success: true } c)
             {
                 if (checks is null) Flush();
-                (checks ??= []).Add(new Check(c.Groups[1].Value.Trim().Length > 0, c.Groups[2].Value.Trim()));
+                (checks ??= []).Add(new Check(c.Groups[1].Value.Trim().Length > 0, c.Groups[2].Value.Trim(), i));
                 continue;
             }
             if (BulletLine().Match(trimmed) is { Success: true } b)
@@ -174,7 +176,8 @@ public static partial class DescriptionBlocks
         return attrs;
     }
 
-    private static Block CrewBlock(string type, Dictionary<string, string> attrs, List<string> body)
+    /// <param name="start">The line of the text <paramref name="body"/> starts at (checklist items keep their lines).</param>
+    private static Block CrewBlock(string type, Dictionary<string, string> attrs, List<string> body, int start)
     {
         // Lines with words; blank ones only part a callout's paragraphs.
         var lines = body.Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
@@ -186,9 +189,10 @@ public static partial class DescriptionBlocks
             case "steps":
                 return new Steps(lines.Select(l => SplitNote(StripMarker(l))).ToList());
             case "checklist":
-                return new Checklist(Attr("title"), lines.Select(l => CheckLine().Match(l) is { Success: true } c
-                    ? new Check(c.Groups[1].Value.Trim().Length > 0, c.Groups[2].Value.Trim())
-                    : new Check(false, StripMarker(l))).ToList());
+                return new Checklist(Attr("title"), body.Select((l, k) => (Text: l.Trim(), Line: start + k)).Where(l => l.Text.Length > 0)
+                    .Select(l => CheckLine().Match(l.Text) is { Success: true } c
+                        ? new Check(c.Groups[1].Value.Trim().Length > 0, c.Groups[2].Value.Trim(), l.Line)
+                        : new Check(false, StripMarker(l.Text), l.Line)).ToList());
             case "callout":
             {
                 var tone = Attr("tone")?.ToLowerInvariant() switch
@@ -260,6 +264,26 @@ public static partial class DescriptionBlocks
             default:
                 return new Unknown(type, string.Join("\n", body).Trim());
         }
+    }
+
+    /// <summary>
+    /// <paramref name="text"/> with the checklist item on <paramref name="line"/> (<see cref="Check.Line"/>) ticked or
+    /// cleared: "- [ ] x" ↔ "- [x] x", and an item written without a box ("- x" in a checklist block) gets one. Lines end
+    /// in "\n" after. Null when there is no such line, or it is blank or a block's ":::" line (the text changed since it was read).
+    /// </summary>
+    public static string? SetCheck(string text, int line, bool done)
+    {
+        var lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+        if (line < 0 || line >= lines.Length) return null;
+        var l = lines[line];
+        var trimmed = l.Trim();
+        if (trimmed.Length == 0 || trimmed == ":::" || Opening().IsMatch(trimmed)) return null;
+        var indent = l[..(l.Length - l.TrimStart().Length)];
+        var box = done ? "[x]" : "[ ]";
+        lines[line] = CheckLine().Match(trimmed) is { Success: true } c
+            ? $"{indent}{trimmed[0]} {box} {c.Groups[2].Value.Trim()}"
+            : $"{indent}- {box} {StripMarker(trimmed)}";
+        return string.Join("\n", lines);
     }
 
     /// <summary>"Title — note" (an em or en dash, or a hyphen with spaces around it); the note is null when there's none.</summary>
