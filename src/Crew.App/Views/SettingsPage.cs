@@ -914,7 +914,7 @@ public sealed partial class SettingsPage
     }
 
     /// <summary>A terminal's first folder choice: no project, the user's own folder.</summary>
-    private static readonly (string Label, string Tag) UserFolder = ("Your user folder", "");
+    private static readonly (string Label, string Tag) UserFolder = ("Contextual", "");
 
     /// <param name="first">
     /// The choice before the projects: by default "Current project" (a command runs in the project at hand); a

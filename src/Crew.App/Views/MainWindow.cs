@@ -1115,7 +1115,7 @@ public sealed partial class MainWindow : Window
     private readonly TextBox _search = new()
     {
         PlaceholderText = "Search the board: key, words, status, type, priority, person",
-        Padding = new Thickness(36, 6, 130, 6), // room for the search icon, and for the "Enter · ask AI" hint left of the box's clear (×)
+        Padding = new Thickness(0, 6, 130, 6), // room for the "Enter · ask AI" hint left of the box's clear (×); SearchField adds the icon's
     };
     private DispatcherTimer? _searchDelay;
 
@@ -1186,16 +1186,6 @@ public sealed partial class MainWindow : Window
     /// <summary>The board's search box: filters the loaded issues as you type (every word must match). Esc clears it.</summary>
     private UIElement BoardSearch()
     {
-        var icon = new FontIcon
-        {
-            Glyph = "\uE721",
-            FontSize = 14,
-            Margin = new Thickness(12, 0, 0, 0),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Center,
-            Foreground = Brush("TextFillColorTertiaryBrush"),
-            IsHitTestVisible = false,
-        };
         _search.TextChanged += (_, _) =>
         {
             // Redraw once typing pauses, not on every key.
@@ -1218,7 +1208,7 @@ public sealed partial class MainWindow : Window
         hint.IsHitTestVisible = false;
         hint.Visibility = Visibility.Collapsed;
         _search.TextChanged += (_, _) => hint.Visibility = _search.Text.Trim().Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        return new Grid { Children = { _search, icon, hint } };
+        return SearchField(_search, hint);
     }
 
     private void OnSearchPause(object? sender, object e)

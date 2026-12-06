@@ -96,7 +96,6 @@ public sealed partial class SettingsPage
         // ---- Sidebar: search, then the tabs under their group names.
         _search.Resources["TextControlBorderBrush"] = Theme.B(p.Border);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_search, "Search settings");
-        var searchIcon = new FontIcon { Glyph = "\uE721", FontSize = 13, Foreground = Theme.B(p.Text2), Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
         var hint = new Border
         {
             BorderBrush = Theme.B(p.Border),
@@ -109,14 +108,15 @@ public sealed partial class SettingsPage
             IsHitTestVisible = false,
             Child = new TextBlock { Text = "Ctrl F", FontSize = 11, Foreground = Theme.B(p.Text2) },
         };
-        _search.Padding = new Thickness(34, 6, 56, 6);
+        _search.Padding = new Thickness(0, 6, 56, 6); // SearchField adds the icon's room
         _search.TextChanged += (_, _) => ApplySearch();
         _search.KeyDown += (_, e) =>
         {
             if (e.Key == Windows.System.VirtualKey.Escape) { _search.Text = ""; e.Handled = true; }
             else if (e.Key == Windows.System.VirtualKey.Enter) { JumpToFirstMatch(); e.Handled = true; }
         };
-        var searchBox = new Grid { Margin = new Thickness(12, 14, 12, 8), Children = { _search, searchIcon, hint } };
+        var searchBox = SearchField(_search, hint);
+        searchBox.Margin = new Thickness(12, 14, 12, 8);
 
         var nav = new StackPanel { Spacing = 2, Padding = new Thickness(12, 0, 12, 16) };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetLandmarkType(nav, Microsoft.UI.Xaml.Automation.Peers.AutomationLandmarkType.Navigation);

@@ -667,6 +667,29 @@ internal static partial class WindowHelpers
     // ---- Skeleton loading: grey shapes in the layout of what is coming, gently pulsing. ----
 
     /// <summary>One pulsing placeholder block.</summary>
+    /// <summary>
+    /// A search box with its magnifier inside at the left (the board, Pull Requests, Settings): one look everywhere.
+    /// The box's text starts after the icon; <paramref name="over"/> lie over the box too (a key hint at the right).
+    /// </summary>
+    public static Grid SearchField(TextBox box, params UIElement[] over)
+    {
+        var icon = new FontIcon
+        {
+            Glyph = "\uE721",
+            FontSize = 13,
+            Margin = new Thickness(12, 0, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = Theme.B(Theme.Current.Text2),
+            IsHitTestVisible = false,
+        };
+        var pad = box.Padding;
+        box.Padding = new Thickness(34, pad.Top, pad.Right, pad.Bottom);
+        var grid = new Grid { Children = { box, icon } };
+        foreach (var e in over) grid.Children.Add(e);
+        return grid;
+    }
+
     public static Border Bone(double width, double height, double radius = 4)
     {
         var p = Crew.App.Services.Theme.Current;

@@ -45,6 +45,7 @@ public sealed partial class PullRequestsPage
         Padding = new Thickness(32, 4, 8, 0),
         VerticalAlignment = VerticalAlignment.Center,
     };
+    private Grid? _searchField; // built once: the filter row is redrawn
     private readonly Grid _tableHead = new();
     private readonly Grid _body = new();
     private readonly ItemsRepeater _rows = new();
@@ -568,8 +569,7 @@ public sealed partial class PullRequestsPage
         // The pickers are kept between redraws: take them out of last time's wrappers first.
         foreach (var panel in _filters.Children.OfType<Panel>()) panel.Children.Clear();
         _filters.Children.Clear();
-        var searchIcon = new FontIcon { Glyph = "\uE721", FontSize = 13, Margin = new Thickness(11, 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false, Foreground = Theme.B(Theme.Current.Text2) };
-        _filters.Children.Add(new Grid { Children = { _search, searchIcon } });
+        _filters.Children.Add(_searchField ??= SearchField(_search));
 
         if (!_withSide)
         {
