@@ -1083,6 +1083,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         var r = await Poller.PollAsync(ct);
         Last = r;
         Polled?.Invoke(r);
+        if (r.Ok) _ = StatusIconStore.FillAsync(this); // icons for statuses the AI hasn't seen yet (once each)
         return r;
     }
 

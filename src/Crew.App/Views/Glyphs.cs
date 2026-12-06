@@ -3,17 +3,32 @@ namespace Crew.App.Views;
 /// <summary>Icons shared by every status and issue-type choice, so the same thing always has the same icon.</summary>
 public static class Glyphs
 {
-    /// <summary>A Jira status, by its category when known (new / indeterminate / done), else by its name.</summary>
-    public static string Status(string name, string? category = null)
+    /// <summary>
+    /// A Jira status's icon, from what its name means (<see cref="Crew.Core.Board.StatusIcons"/>): the AI's pick for
+    /// the name, else the name's words, else Jira's category. Cancelled isn't Done's check; Paused isn't In Progress.
+    /// </summary>
+    public static string Status(string name, string? category = null) =>
+        Icon(Crew.Core.Board.StatusIcons.For(name, category, Crew.App.Services.StatusIconStore.Pick(name)));
+
+    private static string Icon(string id) => id switch
     {
-        var n = name.ToLowerInvariant();
-        if (category?.ToLowerInvariant() is "done" || n.Contains("done") || n.Contains("closed") || n.Contains("resolved")) return "";
-        if (n.Contains("review") || n.Contains("qa") || n.Contains("test")) return ""; // eye
-        if (n.Contains("block") || n.Contains("hold")) return ""; // pause
-        if (n.Contains("progress") || category?.ToLowerInvariant() is "indeterminate") return "";
-        if (category?.ToLowerInvariant() is "new" || n.Contains("to do") || n.Contains("todo") || n.Contains("open") || n.Contains("backlog")) return "";
-        return ""; // forward
-    }
+        "cancelled" => "\uE711",   // x
+        "duplicate" => "\uE8C8",   // copy
+        "paused" => "\uE769",      // pause
+        "blocked" => "\uE733",     // no entry
+        "reopened" => "\uE72C",    // refresh
+        "done" => "\uE930",        // check in a circle
+        "released" => "\uE898",    // upload
+        "approved" => "\uE8E1",    // thumbs up
+        "review" => "\uE7B3",      // eye
+        "testing" => "\uE9D5",     // checklist
+        "waiting" => "\uE823",     // clock
+        "design" => "\uE70F",      // pencil
+        "in-progress" => "\uE768", // play
+        "backlog" => "\uE8FD",     // list
+        "to-do" => "\uE739",       // empty box
+        _ => "\uE72A",             // forward
+    };
 
     /// <summary>A Jira issue type.</summary>
     public static string Type(string type) => type.ToLowerInvariant() switch
