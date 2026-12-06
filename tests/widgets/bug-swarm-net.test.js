@@ -157,8 +157,8 @@ test("quests, bounties and four cards reach guests; the profile and start carry 
 });
 
 test("pickups, a freeze and an unlimited run reach the guests", () => {
-  const s = G.create({ seed: 3, length: 0, endless: true, players: [{ id: "acc-a", name: "Ana", character: "frontend" }], issues: ISSUES });
-  s.gems.push({ id: 1, x: 10, y: 20, xp: 0, chest: false, item: "sync", until: 40 });
+  const s = G.create({ seed: 3, length: 0, endless: true, pickups: false, players: [{ id: "acc-a", name: "Ana", character: "frontend" }], issues: ISSUES });
+  s.gems.push({ id: 1, x: 10, y: 20, xp: 0, chest: false, item: "sync", until: Infinity });
   s.frozenUntil = 3;
   s.events.push({ k: "item", id: "acc-a", item: "hotfix", x: 5, y: 6 });
   const back = N.unpack(R.read(JSON.stringify(N.pack(N.view(s, [])))).raw, {});

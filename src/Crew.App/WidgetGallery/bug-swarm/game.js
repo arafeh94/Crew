@@ -16,10 +16,18 @@
   const MAX_FOES = 220, WAVES = [0.3, 0.75];
   // unlimited runs: they ramp like a 20-minute run and keep getting harder up to three times that (an hour);
   // an epic every 10 minutes, a sprint review every 9 after the first
-  // pickups: one every PICKUP_EVERY..+PICKUP_SPREAD seconds, at most MAX_PICKUPS lying about, each gone after PICKUP_LIFE
-  const PICKUP_EVERY = 24, PICKUP_SPREAD = 14, PICKUP_LIFE = 45, MAX_PICKUPS = 4, PICKUP_REACH = 30, HOTFIX_RANGE = 760, FREEZE = 4;
+  // pickups lie about the map: the map is cut into squares of PICKUP_SQUARE, and each holds one with PICKUP_CHANCE (the
+  // seed decides, so a square always holds the same), none within PICKUP_CLEAR of the start; a square is laid out when a
+  // player comes within PICKUP_SIGHT of it. They stay until someone walks over them.
+  const PICKUP_SQUARE = 900, PICKUP_CHANCE = 0.33, PICKUP_CLEAR = 320, PICKUP_SIGHT = 1100;
+  const PICKUP_REACH = 30, HOTFIX_RANGE = 760, FREEZE = 4;
+  // a level-up: at most one from one pickup, and what's left over is at most this share of the next level
+  const XP_CARRY = 0.5;
   // lasting upgrades: a critical hit's damage, the barrier's wait, Panic button (under this share of health: safe
   // this long, bugs this close pushed this far), Thorns' beat, Momentum's length, Finisher's line
+  // standing still: staying within CAMP_RANGE for more than CAMP_AFTER seconds builds up over CAMP_RAMP; at full, the
+  // swarm comes CAMP_SPAWN more often (most of it for you) and bites CAMP_BITE harder
+  const CAMP_RANGE = 180, CAMP_AFTER = 6, CAMP_RAMP = 12, CAMP_SPAWN = 1.5, CAMP_BITE = 0.8;
   const CRIT = 1.5, BARRIER_WAIT = 8, MERCY_AT = 0.2, MERCY_SAFE = 2, MERCY_RANGE = 170, MERCY_PUSH = 130, THORNS_TICK = 0.5, RUSH = 3, LOW = 0.3;
   const ENDLESS_RAMP = 1200, ENDLESS_TOP = 3, ENDLESS_BOSS = 600, ENDLESS_WAVE = 540;
   // Without Jira (or no open epics/tasks), the bosses still come, with made-up names and no key.
@@ -57,7 +65,7 @@
       // endless: no release; length is then only the pace (it ramps like a run of that length, then keeps going)
       t: 0, rng: (o.seed >>> 0) || 1, seed: (o.seed >>> 0) || 1, length: o.endless ? ENDLESS_RAMP : Math.max(60, Number(o.length) || 600), endless: !!o.endless, nextId: 1,
       tier: Math.max(0, Math.min(D.PRIORITIES.length - 1, Math.floor(Number(o.tier)) || 0)),
-      players: [], bugs: [], shots: [], foes: [], gems: [], events: [], issues: issuesOf(o.issues), waves: 0, nextPickup: 20, frozenUntil: -1,
+      players: [], bugs: [], shots: [], foes: [], gems: [], events: [], issues: issuesOf(o.issues), waves: 0, squares: o.pickups === false ? null : new Set(), frozenUntil: -1,
       unlocked: { deploy: !!(o.unlocked && o.unlocked.deploy) }, world: null,
       spawnDebt: 0, nextMiniboss: MINIBOSS_FIRST, bossesSpawned: 0, named: 0,
       kills: 0, bossKills: 0, minibossKills: 0, over: false, won: false, grid: null,
@@ -84,6 +92,7 @@
       s.players.push(player);
     });
     s.world = W.make(s.seed);
+    mapPickups(s);
     Q.setup(s, o);
     return s;
   }
@@ -184,9 +193,9 @@
   function spawn(s, kind, at, label) {
     const k = D.BUGS[kind], f = progress(s), n = playerCount(s);
     const T = D.PRIORITIES[s.tier] || D.PRIORITIES[0];
-    const scale = (k.boss ? (1 + 0.4 * (n - 1)) * (1 + f) : k.big ? (1 + 0.3 * (n - 1)) * (1 + 2 * f) : 1 + 2.2 * f ** 1.3) * (1 + T.hp);
+    const scale = (k.boss ? (1 + 0.4 * (n - 1)) * (1 + f) : k.big ? (1 + 0.3 * (n - 1)) * (1 + 2.4 * f) : 1 + 2.8 * f ** 1.25) * (1 + T.hp);
     const b = {
-      id: s.nextId++, kind, x: at.x, y: at.y, r: k.r, hp: k.hp * scale, maxHp: k.hp * scale, dmg: k.dmg * (1 + f) * (1 + T.dmg),
+      id: s.nextId++, kind, x: at.x, y: at.y, r: k.r, hp: k.hp * scale, maxHp: k.hp * scale, dmg: k.dmg * (1 + 1.4 * f) * (1 + T.dmg),
       speed: k.speed * (k.big ? 1 : 0.9 + rand(s) * 0.25) * (1 + T.speed), xp: k.xp, slow: 0, blink: false, born: s.t, dead: false, cd: {},
       key: label ? label.key || label.summary : null, summary: label ? label.summary : null,
       timer: (k.charge ? 3 : k.rings ? 2.5 : 0.5) + rand(s) * 2, timer2: 6, hitAt: -9, tpAt: -9, charge: false, dashing: 0, dir: null, spin: rand(s) < 0.5 ? 1 : -1, ring: 0,
@@ -197,9 +206,13 @@
   }
 
   /** A spot just off screen around a living player (or the middle). */
+  /** How long player p has stood still, 0 (moving) to 1 (long enough for the swarm to gather). */
+  const camping = p => Math.max(0, Math.min(1, (p.campFor || 0) / CAMP_RAMP));
+
   function edge(s) {
-    const alive = s.players.filter(p => p.alive);
-    const p = alive.length ? pickOf(s, alive) : { x: 0, y: 0 };
+    const alive = s.players.filter(p => p.alive), still = alive.filter(p => camping(p) > 0);
+    // the swarm heads mostly for whoever stands still
+    const p = still.length && rand(s) < 0.6 ? pickOf(s, still) : alive.length ? pickOf(s, alive) : { x: 0, y: 0 };
     const a = rand(s) * Math.PI * 2, d = SPAWN_MIN + rand(s) * (SPAWN_MAX - SPAWN_MIN);
     return { x: p.x + Math.cos(a) * d, y: p.y + Math.sin(a) * d };
   }
@@ -208,7 +221,8 @@
     const f = progress(s), n = playerCount(s);
     const final = !s.endless && s.length - s.t <= 60 && s.t < s.length;
     const T = D.PRIORITIES[s.tier] || D.PRIORITIES[0];
-    const rate = (1.5 + 14 * f ** 1.4) * (1 + 0.6 * (n - 1)) * (final ? 2 : 1) * (1 + T.spawn);
+    const camp = Math.max(0, ...s.players.filter(p => p.alive).map(camping));
+    const rate = (2 + 17 * f ** 1.35) * (1 + 0.6 * (n - 1)) * (final ? 2 : 1) * (1 + T.spawn) * (1 + CAMP_SPAWN * camp);
     s.spawnDebt += rate * DT;
     const kinds = D.SWARM.filter(k => (D.BUGS[k].after || 0) <= f + 0.08 * s.tier);
     const total = kinds.reduce((t, k) => t + (D.BUGS[k].weight || 1), 0);
@@ -412,7 +426,7 @@
     s.events.push({ k: "kill", x: b.x, y: b.y, kind: b.kind, key: b.key });
     Q.onKill(s, b, p);
     if (k.split) for (let i = 0; i < 2; i++) spawn(s, "shard", { x: b.x + (i ? 8 : -8), y: b.y + (i ? -6 : 6) });
-    if (b.kind === "miniboss") { s.minibossKills++; drop(s, b.x, b.y, 0, true); if (rand(s) < 0.5) placePickup(s, b.x + 26, b.y); }
+    if (b.kind === "miniboss") { s.minibossKills++; drop(s, b.x, b.y, 0, true); if (rand(s) < 0.5) placePickup(s, b.x + 26, b.y, rand(s)); }
     else drop(s, b.x, b.y, k.xp, false);
     if (k.big && meta(p, "spoils")) drop(s, b.x - 14, b.y + 10, Math.round(k.xp * meta(p, "spoils")), false);
     if (b.kind === "boss") {
@@ -422,7 +436,7 @@
   }
 
   function drop(s, x, y, xp, chest) {
-    if (!chest && s.gems.length >= MAX_GEMS) {
+    if (!chest && s.gems.length >= MAX_GEMS && s.gems.filter(g => !g.item).length >= MAX_GEMS) {
       // Too many on the ground: this one's points go to the nearest.
       let best = null, bd = Infinity;
       for (const g of s.gems) if (!g.chest && !g.item) { const d = (g.x - x) ** 2 + (g.y - y) ** 2; if (d < bd) { bd = d; best = g; } }
@@ -435,22 +449,39 @@
 
   // ---------- pickups
   const PICKUP_IDS = Object.keys(D.PICKUPS);
-  function placePickup(s, x, y) {
+  /** A pickup at (x, y); roll in [0, 1) picks which, by their weights. */
+  function placePickup(s, x, y, roll) {
     const total = PICKUP_IDS.reduce((t, id) => t + D.PICKUPS[id].weight, 0);
-    let r = rand(s) * total, item = PICKUP_IDS[0];
+    let r = roll * total, item = PICKUP_IDS[0];
     for (const id of PICKUP_IDS) { r -= D.PICKUPS[id].weight; if (r < 0) { item = id; break; } }
-    const g = { id: s.nextId++, x, y, xp: 0, chest: false, item, until: s.t + PICKUP_LIFE };
+    const g = { id: s.nextId++, x, y, xp: 0, chest: false, item, until: Infinity };
     s.world.push(g, 12);
     s.gems.push(g);
   }
-  /** Now and then a pickup turns up a short walk from someone. */
-  function spawnPickups(s) {
-    if (s.t < s.nextPickup) return;
-    const alive = s.players.filter(p => p.alive);
-    s.nextPickup = s.t + (PICKUP_EVERY + rand(s) * PICKUP_SPREAD) / (1 + Math.max(0, ...alive.map(p => meta(p, "forage"))));
-    if (!alive.length || s.gems.filter(g => g.item).length >= MAX_PICKUPS) return;
-    const p = pickOf(s, alive), a = rand(s) * Math.PI * 2, d = 240 + rand(s) * 200;
-    placePickup(s, p.x + Math.cos(a) * d, p.y + Math.sin(a) * d);
+  /** Four numbers in [0, 1) for square (i, j) of this run's map: the same every time. */
+  function squareRolls(s, i, j) {
+    const r = { rng: (s.seed ^ Math.imul(i, 0x27d4eb2d) ^ Math.imul(j, 0x165667b1)) >>> 0 };
+    return [rand(r), rand(r), rand(r), rand(r)];
+  }
+  /** Lays out the pickups of the squares players are coming near (each square once). */
+  function mapPickups(s) {
+    if (!s.squares) return;
+    const more = 1 + Math.max(0, ...s.players.map(p => meta(p, "forage")));
+    const around = s.players.length ? s.players : [{ x: 0, y: 0 }];
+    for (const p of around) {
+      const i0 = Math.floor((p.x - PICKUP_SIGHT) / PICKUP_SQUARE), i1 = Math.floor((p.x + PICKUP_SIGHT) / PICKUP_SQUARE);
+      const j0 = Math.floor((p.y - PICKUP_SIGHT) / PICKUP_SQUARE), j1 = Math.floor((p.y + PICKUP_SIGHT) / PICKUP_SQUARE);
+      for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+        const key = i + "," + j;
+        if (s.squares.has(key)) continue;
+        s.squares.add(key);
+        const [has, fx, fy, which] = squareRolls(s, i, j);
+        if (has >= PICKUP_CHANCE * more) continue;
+        const x = (i + 0.15 + fx * 0.7) * PICKUP_SQUARE, y = (j + 0.15 + fy * 0.7) * PICKUP_SQUARE;
+        if (x * x + y * y < PICKUP_CLEAR * PICKUP_CLEAR) continue;
+        placePickup(s, x, y, which);
+      }
+    }
   }
   /** Player p walked over pickup g. */
   function usePickup(s, p, g) {
@@ -649,6 +680,9 @@
         if (Math.abs(p.dx) > 0.01) p.face = Math.sign(p.dx);
         s.world.push(p, PLAYER_R);
       }
+      // standing still (or pacing on the spot) builds up after CAMP_AFTER seconds
+      if (!p.anchor || dist2(p, p.anchor) > CAMP_RANGE * CAMP_RANGE) { p.anchor = { x: p.x, y: p.y, t: s.t }; p.campFor = 0; }
+      else p.campFor = Math.max(0, s.t - p.anchor.t - CAMP_AFTER);
     }
   }
 
@@ -698,7 +732,7 @@
         // Thorns: a touching bug gets hurt back, on a beat
         if (thorns && (b.cd[key] || 0) <= s.t) { b.cd[key] = s.t + THORNS_TICK; hurt(s, b, thorns * THORNS_TICK, p.id); }
       });
-      if (dmg > 0) damage(s, p, dmg * DT, false);
+      if (dmg > 0) damage(s, p, dmg * DT * (1 + CAMP_BITE * camping(p)), false);
     }
     // A downed player gets back up after a teammate stands beside them for 3 seconds.
     for (const p of s.players) {
@@ -767,10 +801,12 @@
 
   function gainXp(s, p, xp) {
     p.xp += xp;
-    while (p.xp >= xpNeeded(p.level)) {
+    if (p.xp >= xpNeeded(p.level)) {
       p.xp -= xpNeeded(p.level);
       p.level++;
       p.pending++;
+      // one level at a time: a big pile doesn't bring a run of cards
+      p.xp = Math.min(p.xp, xpNeeded(p.level) * XP_CARRY);
       if (p.meta.vitalize) p.hp = Math.min(stats(p).maxHp, p.hp + meta(p, "vitalize"));
       s.events.push({ k: "level", id: p.id, level: p.level });
     }
@@ -860,7 +896,7 @@
     spawnSwarm(s);
     spawnBosses(s);
     spawnWaves(s);
-    spawnPickups(s);
+    mapPickups(s);
     movePlayers(s);
     moveBugs(s);
     for (const p of s.players) if (p.alive) fire(s, p);
@@ -889,5 +925,5 @@
     };
   }
 
-  return { DT, PLAYER_R, Q, hurt, create, step, input, place, pick, options, weaponStats, stats, orbiters, xpNeeded, score, summary, issuesOf, rand, reroll };
+  return { DT, PLAYER_R, Q, hurt, create, step, input, place, pick, options, weaponStats, stats, orbiters, xpNeeded, score, summary, issuesOf, rand, reroll, camping };
 });

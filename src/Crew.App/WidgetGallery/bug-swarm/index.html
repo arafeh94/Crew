@@ -184,10 +184,12 @@
     background: color-mix(in srgb, var(--bg) 55%, transparent); backdrop-filter: blur(3px); animation: fade .15s ease-out; }
   #menu[hidden] { display: none; }
   @keyframes fade { from { opacity: 0; } }
-  .pausecard { width: min(640px, 100%); max-height: calc(100vh - 32px); overflow: auto; display: flex; flex-direction: column; gap: 16px; }
+  .pausecard { width: min(640px, 100%); max-height: calc(100vh - 32px); overflow: hidden; display: flex; flex-direction: column; gap: 16px; }
+  .pausecard > :not(.pcols) { flex: none; }
   .phead { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
   .phead .muted { display: block; margin-top: 4px; }
-  .pcols { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; }
+  .pcols { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; align-content: start;
+    flex: 1 1 auto; min-height: 0; overflow-y: auto; margin-right: -12px; padding-right: 12px; }
   .pcols > div { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
   .build { display: flex; flex-direction: column; gap: 4px; }
   .bchip { display: flex; align-items: center; gap: 9px; padding: 5px 10px 5px 6px; border-radius: 8px; background: var(--panel2); font-size: 12.5px; min-height: 38px; }
@@ -526,6 +528,11 @@
     }
     for (const p of v.players) {
       if (!seen(p)) continue;
+      if (p.camp > 0) {
+        // standing still: a red ring closing in, stronger the longer you stay
+        uctx.strokeStyle = A.alpha(C.bad, 0.25 + 0.5 * p.camp); uctx.lineWidth = 2; uctx.setLineDash([5, 5]);
+        uctx.beginPath(); uctx.arc(p.x, p.y, 34 - 8 * p.camp, 0, Math.PI * 2); uctx.stroke(); uctx.setLineDash([]);
+      }
       if (p.shield || p.safe) {
         uctx.strokeStyle = A.alpha(p.safe ? C.warn : C.ok, p.safe ? 0.85 : 0.5); uctx.lineWidth = p.safe ? 3 : 2;
         uctx.beginPath(); uctx.arc(p.x, p.y, 20, 0, Math.PI * 2); uctx.stroke();
@@ -675,47 +682,36 @@
       else if (e.k === "tp") { burst(e.x, e.y, C.bug.heisen, 8, 90, 2.6, 0.45); burst(e.x2, e.y2, C.bug.heisen, 8, 90, 2.6, 0.45); fx.lines.push({ x: e.x, y: e.y, x2: e.x2, y2: e.y2, life: 0.35, max: 0.35, color: C.bug.heisen }); }
       else if (e.k === "summon") { wave(e.x, e.y, 170, 5, 0.5); fx.rings.push({ x: e.x, y: e.y, r: 90, life: 0.6, max: 0.6, color: C.bad, w: 4 }); }
       else if (e.k === "wave") { banner("Sprint review", "A ring of bugs closes in. Break through it."); beep(220, 0.4); }
-      else if (e.k === "quest" && e.id === id) { const q = Q.QUESTS[e.q]; note(`Quest done: ${q ? q.name : e.q}. An extra upgrade.`); beep(880, 0.15); questDone(e.q, e.daily); }
+      else if (e.k === "quest" && e.id === id) { beep(880, 0.15); questDone(e.q, e.daily); }
       else if (e.k === "bounty" && e.id === id) {
         if (e.state === 0) { banner("Bounty", `${e.key ? e.key + " · " : ""}${e.summary}. Squash it within ${Q.BOUNTY_TIME} seconds.`); beep(520, 0.3); }
-        else if (e.state === 1) note("Bounty squashed: an extra upgrade.");
-        else note("The bounty got away.", "warn");
       }
       else if (e.k === "boss") { banner(e.final ? "The release blocker" : "Epic incoming", e.key ? `${e.key} · ${e.summary}` : e.summary); beep(160, 0.5); if (e.key && run) run.fought.add(e.key); }
-      else if (e.k === "miniboss") { note(e.key ? `Task ${e.key} joins the swarm: ${e.summary}` : `${e.summary} joins the swarm`); if (e.key && run) run.fought.add(e.key); }
+      else if (e.k === "miniboss") { if (e.key && run) run.fought.add(e.key); }
       else if (e.k === "level") {
         const p = at(e.id);
         if (p) { wave(p.x, p.y, 220, 6, 0.55); fx.rings.push({ x: p.x, y: p.y, r: 46, life: 0.5, max: 0.5, color: C.dev[p.character] || C.accent, w: 3 }); burst(p.x, p.y, C.dev[p.character] || C.accent, 10, 120, 2.2, 0.6); }
         if (e.id === id) beep(660, 0.12);
       }
-      else if (e.k === "down") { if (e.id === id) beep(90, 0.5); else note(`${nameOf(e.id)} is down. Stand beside them for 3 seconds to revive.`, "warn"); }
+      else if (e.k === "down") { if (e.id === id) beep(90, 0.5); }
       else if (e.k === "revive") { const p = at(e.id); if (p) { wave(p.x, p.y, 180, 5, 0.55); fx.rings.push({ x: p.x, y: p.y, r: 50, life: 0.6, max: 0.6, color: C.ok, w: 4 }); } }
-      if (e.k === "revive") note(e.id === id ? "You're back up." : `${nameOf(e.id)} is back up.`);
-      else if (e.k === "evolve") note(`${e.id === id ? "You" : nameOf(e.id)} combined: ${e.name}`);
-      else if (e.k === "chest" && e.id === id) note(e.level === 2 ? "Jackpot: a merged PR worth two upgrades." : "Merged PR: an extra upgrade.");
       else if (e.k === "mercy") {
         const p = at(e.id);
         if (p) { wave(p.x, p.y, 220, 14, 0.6); fx.rings.push({ x: p.x, y: p.y, r: 170, life: 0.5, max: 0.5, color: C.warn, w: 4 }); }
-        if (e.id === id) note("Panic button: bugs pushed back, you're safe for 2 seconds.");
       }
       else if (e.k === "dodge") { const p = at(e.id); if (p && !reduce && fx.nums.length < 60) fx.nums.push({ x: p.x, y: p.y - 24, n: "Dodged", life: 0.7 }); }
       else if (e.k === "rollback") {
         const p = at(e.id);
         if (p) { wave(p.x, p.y, 200, 6, 0.55); fx.rings.push({ x: p.x, y: p.y, r: 50, life: 0.6, max: 0.6, color: C.ok, w: 4 }); }
-        note(e.id === id ? "Rollback: you're back up at half health." : `${nameOf(e.id)} rolled back.`);
       }
       else if (e.k === "item") {
-        const col = A.powerColor(e.item), who = e.id === id ? "You" : nameOf(e.id);
+        const col = A.powerColor(e.item);
         fx.rings.push({ x: e.x, y: e.y, r: 40, life: 0.5, max: 0.5, color: col, w: 4 }); burst(e.x, e.y, col, 14, 160, 2.4, 0.6);
         if (e.item === "hotfix") { const p = at(e.id); if (p) { wave(p.x, p.y, 760, 10, 0.8); fx.rings.push({ x: p.x, y: p.y, r: 700, life: 0.6, max: 0.6, color: col, w: 6 }); } beep(120, 0.35); }
         else beep(e.item === "freeze" ? 980 : 760, 0.14);
-        note(e.item === "pizza" ? (e.id === id ? "Pizza: health back." : `${who} had a pizza.`)
-          : e.item === "sync" ? `Sync: every story point is on its way to ${e.id === id ? "you" : who}.`
-          : e.item === "hotfix" ? `${who} shipped a hotfix.` : `${who} called a code freeze: 4 seconds.`);
       }
     }
   }
-  const nameOf = id => (run && run.people[id] && run.people[id].name || "Someone").split(" ")[0];
 
   function banner(kind, text) {
     const box = $("bannerBox");
@@ -726,6 +722,7 @@
     setTimeout(() => b.remove(), 2700);
   }
 
+  /** A failure the player should know about (a post or a room that didn't work), bottom left for a few seconds. */
   function note(text, kind) {
     const box = $("notes");
     while (box.children.length >= 3) box.firstElementChild.remove();
@@ -1080,11 +1077,6 @@
     if (unlocks[what]) return;
     unlocks[what] = true;
     if (crew) crew.storage.set("unlocks", unlocks).catch(() => { });
-    if (what === "qa") note("Unlocked: QA, who starts with unit tests.");
-    if (what === "devops") note("Unlocked: DevOps, who starts with deploy strikes.");
-    if (what === "deploy") note("Unlocked: deploy strikes can turn up as an upgrade.");
-    if (what === "pager") note("Unlocked: the Pager can turn up as an upgrade.");
-    if (what === "lead") note("Unlocked: Tech lead, who picks from four upgrades.");
     renderDevs(); renderSideLists();
   }
 
@@ -1711,7 +1703,7 @@
     else if (m.t === "input" && net.role === "host" && run && run.s) G.place(run.s, m.from, m.x, m.y, m.dx, m.dy);
     else if (m.t === "pick" && net.role === "host" && run && run.s) G.pick(run.s, m.from, m.i);
     else if (m.t === "reroll" && net.role === "host" && run && run.s) G.reroll(run.s, m.from);
-    else if (m.t === "leave" && net.role === "host" && run && run.s) { const p = run.s.players.find(x => x.id === m.from); if (p) { p.alive = false; p.hp = 0; p.left = true; } note(`${nameOf(m.from)} left the run.`); }
+    else if (m.t === "leave" && net.role === "host" && run && run.s) { const p = run.s.players.find(x => x.id === m.from); if (p) { p.alive = false; p.hp = 0; p.left = true; } }
     else if (m.t === "back" && net.role === "guest") backToLobby();
   }
 
@@ -1858,7 +1850,7 @@
   }
   async function checkInvites() {
     if (!looking || checking || net || screen !== "start" || document.hidden) return;
-    if (Date.now() > looking.until) { stopLooking(); note("No room invites you yet. Ask the host to invite you, then press Join room."); return; }
+    if (Date.now() > looking.until) { stopLooking(); note("No room invites you yet. Ask the host to invite you, then press Join room.", "warn"); return; }
     checking = true;
     try { invites = await CrewParty.invites(crew, lb.key, me.accountId, BugSwarmRoom); } catch { }
     finally { checking = false; }

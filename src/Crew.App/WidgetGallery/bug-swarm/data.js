@@ -197,7 +197,7 @@
     haste: { group: "Movement and pickups", name: "Speed", note: "Move 3% faster a rank.", ranks: 3, cost: 140, per: 0.03, icon: "desk" },
     impulse: { group: "Movement and pickups", name: "Momentum", note: "Each story point you pick up: 2% faster a rank for 3 seconds.", ranks: 5, cost: 150, per: 0.02, icon: "impulse" },
     reach: { group: "Movement and pickups", name: "Magnet", note: "Pull story points from 15% further a rank.", ranks: 3, cost: 100, per: 0.15, icon: "sync" },
-    forage: { group: "Movement and pickups", name: "Forage", note: "Pickups turn up 15% more often a rank.", ranks: 3, cost: 200, per: 0.15, icon: "pizza" },
+    forage: { group: "Movement and pickups", name: "Forage", note: "15% more pickups lie about the map a rank.", ranks: 3, cost: 200, per: 0.15, icon: "pizza" },
     spoils: { group: "Movement and pickups", name: "Spoils", note: "Tasks and epics drop 20% more story points a rank.", ranks: 5, cost: 220, per: 0.2, icon: "spoils" },
     jackpot: { group: "Movement and pickups", name: "Jackpot", note: "5% chance a rank that a merged PR gives two upgrades.", ranks: 5, cost: 300, per: 0.05, needs: 1, icon: "jackpot" },
     // level-ups

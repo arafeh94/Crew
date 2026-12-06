@@ -197,21 +197,45 @@ test("an unlimited run: no release, an epic every 10 minutes that never ends it,
   assert.equal(sum.won, false);
 });
 
-test("pickups turn up near players now and then, wait to be walked over, and run out", () => {
-  const s = run();
-  steps(s, 120, bot);
-  const items = s.gems.filter(g => g.item);
-  assert.ok(items.length >= 1 && items.length <= 4, `${items.length} pickups lying about`);
-  assert.ok(items.every(g => D.PICKUPS[g.item]));
-  // out of reach, it stays put however long the magnet is; after 45 seconds it's gone
-  const g = items[0], p = s.players[0];
-  p.x = g.x + 200; p.y = g.y;
-  const at = [g.x, g.y];
-  s.nextPickup = 1e9; G.input(s, p.id, 0, 0);
-  for (let i = 0; i < 30; i++) { p.x = g.x + 200; p.y = g.y; G.step(s); s.events = []; }
+test("pickups lie about the map from the start, more as you explore, none at the start, and they stay", () => {
+  const s = run(), items = () => s.gems.filter(g => g.item);
+  const first = items();
+  assert.ok(first.length >= 1 && first.length <= 12, `${first.length} pickups around the start`);
+  assert.ok(first.every(g => D.PICKUPS[g.item] && Math.hypot(g.x, g.y) >= 320));
+  // the same seed lays out the same map
+  assert.deepEqual(run().gems.filter(g => g.item).map(g => [g.x, g.y, g.item]), first.map(g => [g.x, g.y, g.item]));
+  // walking off far away finds more
+  const p = s.players[0];
+  for (let i = 0; i < 40; i++) { p.x += 120; p.hp = p.maxHp; G.step(s); s.events = []; }
+  assert.ok(items().length > first.length);
+  // out of reach, one stays put however long you wait
+  const g = first[0], at = [g.x, g.y];
+  for (let i = 0; i < 30 * 60; i++) { p.hp = p.maxHp; G.input(s, p.id, 0, 0); G.step(s); s.events = []; }
   assert.deepEqual([g.x, g.y], at);
-  s.t = g.until; G.step(s);
-  assert.ok(!s.gems.includes(g));
+  assert.ok(s.gems.includes(g));
+  assert.equal(G.create({ seed: 42, length: 300, pickups: false, players: [{ id: "a", name: "A", character: "frontend" }], issues: ISSUES }).gems.length, 0);
+});
+
+test("a big pile of story points brings one level at a time, not a run of cards", () => {
+  const s = run({ pickups: false }), p = s.players[0];
+  s.gems.push({ id: 9000, x: p.x, y: p.y, xp: 500, chest: false, pull: false });
+  G.input(s, p.id, 0, 0); G.step(s);
+  assert.equal(p.level, 2);
+  assert.equal(p.pending, 1);
+  assert.ok(p.xp <= G.xpNeeded(2) / 2);
+});
+
+test("standing still: after a few seconds the swarm gathers and bites harder; moving clears it", () => {
+  const s = run({ pickups: false }), p = s.players[0];
+  for (let i = 0; i < 30 * 5; i++) { p.hp = p.maxHp; G.input(s, p.id, 0, 0); G.step(s); }
+  assert.equal(G.camping(p), 0, "not yet");
+  for (let i = 0; i < 30 * 20; i++) { p.hp = p.maxHp; G.input(s, p.id, 0, 0); G.step(s); }
+  assert.equal(G.camping(p), 1);
+  // pacing on the spot doesn't count as moving
+  for (let i = 0; i < 30 * 2; i++) { p.hp = p.maxHp; G.input(s, p.id, i % 30 < 15 ? 1 : -1, 0); G.step(s); }
+  assert.equal(G.camping(p), 1);
+  for (let i = 0; i < 30 * 3; i++) { p.hp = p.maxHp; G.input(s, p.id, 1, 0); G.step(s); }
+  assert.equal(G.camping(p), 0);
 });
 
 const pickup = (s, item) => { const p = s.players[0]; const g = { id: 9999, x: p.x + 5, y: p.y, xp: 0, chest: false, item, until: s.t + 45 }; s.gems.push(g); return g; };
@@ -220,8 +244,7 @@ test("pizza heals, sync pulls every story point in, hotfix clears the screen, a 
   const s = run();
   steps(s, 60, bot);
   const p = s.players[0];
-  s.nextPickup = 1e9;
-  for (const g of s.gems.filter(x => x.item)) g.until = 0;
+  s.gems = s.gems.filter(x => !x.item); s.squares = null;
   // pizza
   p.hp = p.maxHp * 0.3; pickup(s, "pizza"); G.input(s, p.id, 0, 0); G.step(s);
   assert.ok(p.hp >= p.maxHp * 0.68, "40% back");
@@ -255,7 +278,7 @@ test("pizza heals, sync pulls every story point in, hotfix clears the screen, a 
 
 /** A run with one bug standing still at (dx, 0) from the player, and only the given weapons. */
 function range(weapons, dx = 150, hp = 400) {
-  const s = run(); s.nextPickup = 1e9; s.nextMiniboss = 1e9;
+  const s = run({ pickups: false }); s.nextMiniboss = 1e9;
   const p = s.players[0]; p.weapons = weapons; p.timers = {};
   s.bugs = [{ id: 1, kind: "swarm", x: p.x + dx, y: p.y, r: 8, hp, maxHp: hp, dmg: 0, speed: 0, xp: 1, slow: 0, blink: false, born: 0, dead: false, cd: {}, hitAt: -9, timer: 99, timer2: 99 }];
   return { s, p, b: s.bugs[0] };
