@@ -621,7 +621,7 @@
   }
 
   return {
-    theme, begin, world, mix, alpha, get P() { return P; }, get dark() { return isDark; },
+    theme, begin, world, mix, alpha, rgb, get P() { return P; }, get dark() { return isDark; },
     bug, bugAt, shadows, dev, thing, behind, depth, ground, gem, foe, shot, aura, orbiter, glow, splat, drawDecals, clearDecals, vignette,
   };
 });

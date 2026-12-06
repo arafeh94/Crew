@@ -62,7 +62,7 @@ test("the gallery files: a valid meta, every script the page loads is there", ()
   assert.equal(meta.icon.length, 1);
   const html = fs.readFileSync(path.join(dir, "index.html"), "utf8");
   const scripts = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => m[1]);
-  assert.deepEqual(scripts, ["data.js", "world.js", "quests.js", "game.js", "net.js", "art.js", "crew-room.js", "room.js", "crew-party.js", "scores.js"]);
+  assert.deepEqual(scripts, ["data.js", "world.js", "quests.js", "game.js", "net.js", "art.js", "screenfx.js", "crew-room.js", "room.js", "crew-party.js", "scores.js"]);
   for (const s of scripts) assert.ok(fs.existsSync(path.join(dir, s)), s);
   const hex = html.replace(/var\(--crew-[a-z0-9-]+, #[0-9a-fA-F]{3,6}\)/g, "").match(/#[0-9a-fA-F]{3,6}\b/g);
   assert.equal(hex, null, "colours come from Crew's theme (a fallback inside var(--crew-…) only)");

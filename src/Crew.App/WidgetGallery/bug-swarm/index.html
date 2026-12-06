@@ -19,6 +19,8 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: var(--sans); overflow: hidden; user-select: none; }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #fxc, #ui { pointer-events: none; }
+  #fxc[hidden] { display: none; }
   [hidden] { display: none !important; }
   button { font: 600 13px var(--sans); }
   button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -181,6 +183,8 @@
 </head>
 <body>
 <canvas id="cv" aria-label="Bug Swarm"></canvas>
+<canvas id="fxc" aria-hidden="true" hidden></canvas>
+<canvas id="ui" aria-hidden="true"></canvas>
 
 <div id="hud" hidden>
   <div class="xp"><i id="xpFill"></i></div>
@@ -255,6 +259,7 @@
 <script src="game.js"></script>
 <script src="net.js"></script>
 <script src="art.js"></script>
+<script src="screenfx.js"></script>
 <script src="crew-room.js"></script>
 <script src="room.js"></script>
 <script src="crew-party.js"></script>
@@ -303,12 +308,20 @@
 
   // ---------- canvas
   const cv = $("cv"), ctx = cv.getContext("2d");
+  // on top of the world: names, health bars, numbers, arrows (the screen effects never dim or blur them)
+  const ui = $("ui"), uctx = ui.getContext("2d");
+  // what shines, drawn at a quarter size, and the WebGL screen effects (screenfx.js) when there's WebGL
+  const glowCv = document.createElement("canvas"), gctx = glowCv.getContext("2d"), fxc = $("fxc"), SFX = window.BugSwarmScreen;
+  let screenFx = null;
+  try { screenFx = SFX.create(fxc); } catch { screenFx = null; }
+  const waves = []; // shock waves: {x, y, r (how far it goes), push, life, max}
   let W = 0, H = 0, DPR = 1, SCALE = 1;
   const cam = { x: 0, y: 0 };
   function fit() {
     DPR = Math.min(2, window.devicePixelRatio || 1);
     W = innerWidth; H = innerHeight;
-    cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+    cv.width = ui.width = Math.round(W * DPR); cv.height = ui.height = Math.round(H * DPR);
+    glowCv.width = Math.max(1, Math.round(cv.width / 4)); glowCv.height = Math.max(1, Math.round(cv.height / 4));
     // Bugs arrive from 620 px out: the view always ends before that, so they walk in from off screen.
     SCALE = Math.max(0.5, Math.max(W / 1100, H / 700));
   }
@@ -325,7 +338,8 @@
   function draw(v, t, dt) {
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     ctx.fillStyle = C.page; ctx.fillRect(0, 0, W, H);
-    if (!v) return;
+    uctx.setTransform(1, 0, 0, 1, 0, 0); uctx.clearRect(0, 0, ui.width, ui.height);
+    if (!v) { present(null, t, dt, null, 0); return; }
     const mine = v.players.find(p => p.id === myId());
     if (mine) { const k = 1 - Math.exp(-dt * 12); cam.x += (mine.x - cam.x) * k; cam.y += (mine.y - cam.y) * k; }
     const sx = fx.shake > 0 && !reduce ? (Math.random() - 0.5) * fx.shake : 0, sy = fx.shake > 0 && !reduce ? (Math.random() - 0.5) * fx.shake : 0;
@@ -394,33 +408,34 @@
     for (const sh of v.shots) if (sh.kind !== "migration" && seen(sh)) A.shot(ctx, sh, t);
     for (const f of v.foes || []) if (seen(f)) A.foe(ctx, f, t);
 
-    // names, keys and health bars
+    // names, keys and health bars: on the overlay, in the same place
+    A.world(uctx);
     for (const b of bugs) {
       const color = C.bug[b.kind] || C.bad, big = b.kind === "miniboss" || b.kind === "boss";
       if (b.label && (big || !reduce)) {
         const l = run.labels[b.label - 1];
         if (l) {
-          ctx.font = `${big ? 700 : 600} ${big ? 13 : 10}px "Cascadia Mono", Consolas, monospace`;
-          const tag = l.key || l.summary, w = ctx.measureText(tag).width + 10, y = b.y - b.r * 1.6 - (big ? 14 : 8);
-          ctx.fillStyle = A.alpha(C.panel, 0.92); ctx.beginPath(); ctx.roundRect(b.x - w / 2, y - (big ? 9 : 7), w, big ? 18 : 14, 4); ctx.fill();
-          ctx.fillStyle = color; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(tag, b.x, y + 0.5);
+          uctx.font = `${big ? 700 : 600} ${big ? 13 : 10}px "Cascadia Mono", Consolas, monospace`;
+          const tag = l.key || l.summary, w = uctx.measureText(tag).width + 10, y = b.y - b.r * 1.6 - (big ? 14 : 8);
+          uctx.fillStyle = A.alpha(C.panel, 0.92); uctx.beginPath(); uctx.roundRect(b.x - w / 2, y - (big ? 9 : 7), w, big ? 18 : 14, 4); uctx.fill();
+          uctx.fillStyle = color; uctx.textAlign = "center"; uctx.textBaseline = "middle"; uctx.fillText(tag, b.x, y + 0.5);
         }
       }
       if (big) {
         const w = b.r * 1.8, y = b.y + b.r * 1.2;
-        ctx.fillStyle = A.alpha(C.panel, 0.9); ctx.beginPath(); ctx.roundRect(b.x - w / 2 - 1, y - 1, w + 2, 7, 3); ctx.fill();
-        ctx.fillStyle = color; ctx.beginPath(); ctx.roundRect(b.x - w / 2, y, Math.max(0, w * b.hp), 5, 2.5); ctx.fill();
+        uctx.fillStyle = A.alpha(C.panel, 0.9); uctx.beginPath(); uctx.roundRect(b.x - w / 2 - 1, y - 1, w + 2, 7, 3); uctx.fill();
+        uctx.fillStyle = color; uctx.beginPath(); uctx.roundRect(b.x - w / 2, y, Math.max(0, w * b.hp), 5, 2.5); uctx.fill();
       }
     }
     for (const p of v.players) {
       if (!seen(p)) continue;
       const w = 30, f = Math.max(0, p.hp / p.maxHp);
-      ctx.fillStyle = A.alpha(C.panel, 0.9); ctx.beginPath(); ctx.roundRect(p.x - w / 2 - 1, p.y + 21, w + 2, 6, 3); ctx.fill();
-      ctx.fillStyle = f > 0.35 ? C.ok : C.bad; ctx.beginPath(); ctx.roundRect(p.x - w / 2, p.y + 22, w * f, 4, 2); ctx.fill();
+      uctx.fillStyle = A.alpha(C.panel, 0.9); uctx.beginPath(); uctx.roundRect(p.x - w / 2 - 1, p.y + 21, w + 2, 6, 3); uctx.fill();
+      uctx.fillStyle = f > 0.35 ? C.ok : C.bad; uctx.beginPath(); uctx.roundRect(p.x - w / 2, p.y + 22, w * f, 4, 2); uctx.fill();
       if (p.id !== myId()) {
-        ctx.font = "600 11px 'Segoe UI', system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
-        ctx.lineWidth = 3; ctx.strokeStyle = A.alpha(C.page, 0.8); ctx.strokeText(p.name.split(" ")[0], p.x, p.y - 26);
-        ctx.fillStyle = C.text; ctx.fillText(p.name.split(" ")[0], p.x, p.y - 26);
+        uctx.font = "600 11px 'Segoe UI', system-ui, sans-serif"; uctx.textAlign = "center"; uctx.textBaseline = "alphabetic";
+        uctx.lineWidth = 3; uctx.strokeStyle = A.alpha(C.page, 0.8); uctx.strokeText(p.name.split(" ")[0], p.x, p.y - 26);
+        uctx.fillStyle = C.text; uctx.fillText(p.name.split(" ")[0], p.x, p.y - 26);
       }
     }
 
@@ -438,17 +453,17 @@
       ctx.strokeStyle = A.alpha(l.color, Math.max(0, l.life / l.max) * 0.7); ctx.lineWidth = 2; ctx.setLineDash([4, 5]);
       ctx.beginPath(); ctx.moveTo(l.x, l.y); ctx.lineTo(l.x2, l.y2); ctx.stroke(); ctx.setLineDash([]);
     }
-    ctx.font = "800 12px 'Cascadia Mono', Consolas, monospace"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineWidth = 3;
+    uctx.font = "800 12px 'Cascadia Mono', Consolas, monospace"; uctx.textAlign = "center"; uctx.textBaseline = "middle"; uctx.lineWidth = 3;
     for (const n of fx.nums) {
       const k = Math.min(1, n.life / 0.3);
-      ctx.strokeStyle = A.alpha(C.page, k * 0.8); ctx.strokeText(n.n, n.x, n.y);
-      ctx.fillStyle = A.alpha(C.text, k); ctx.fillText(n.n, n.x, n.y);
+      uctx.strokeStyle = A.alpha(C.page, k * 0.8); uctx.strokeText(n.n, n.x, n.y);
+      uctx.fillStyle = A.alpha(C.text, k); uctx.fillText(n.n, n.x, n.y);
     }
 
     // the screen: darker edges, red when you're nearly down
-    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    uctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     const low = mine && mine.alive ? Math.max(0, Math.min(1, (0.35 - mine.hp / mine.maxHp) / 0.35)) + (mine.hurt ? 0.35 : 0) : 0;
-    A.vignette(ctx, W, H, Math.min(1, low), t);
+    if (!fxOn()) A.vignette(uctx, W, H, Math.min(1, low), t);
 
     // off screen: teammates always; bosses always; QA also sees the swarm coming
     const edge = (x, y, color, size) => {
@@ -456,8 +471,8 @@
       if (Math.abs(dx) < hw && Math.abs(dy) < hh) return;
       const k = Math.min(hw / Math.abs(dx || 1e-6), hh / Math.abs(dy || 1e-6));
       const px = W / 2 + dx * k, py = H / 2 + dy * k, a = Math.atan2(dy, dx);
-      ctx.save(); ctx.translate(px, py); ctx.rotate(a); ctx.fillStyle = color;
-      ctx.beginPath(); ctx.moveTo(size, 0); ctx.lineTo(-size, -size * 0.8); ctx.lineTo(-size, size * 0.8); ctx.closePath(); ctx.fill(); ctx.restore();
+      uctx.save(); uctx.translate(px, py); uctx.rotate(a); uctx.fillStyle = color;
+      uctx.beginPath(); uctx.moveTo(size, 0); uctx.lineTo(-size, -size * 0.8); uctx.lineTo(-size, size * 0.8); uctx.closePath(); uctx.fill(); uctx.restore();
     };
     for (const p of v.players) if (p.id !== myId()) edge(p.x, p.y, C.dev[p.character], 9);
     const prey = mine && mine.bounty && v.bugs.find(b => b.id === mine.bounty.id);
@@ -466,6 +481,81 @@
       if (b.kind === "boss" || b.kind === "miniboss") edge(b.x, b.y, C.bug[b.kind], b.kind === "boss" ? 12 : 9);
       else if (mine && mine.character === "qa") edge(b.x, b.y, A.alpha(C.bad, 0.55), 4);
     }
+    present(v, t, dt, mine, Math.min(1, low));
+  }
+
+  // ---------- the screen effects (screenfx.js): glow, light and night, shock waves, a tint per area
+  let fxShown = null, grade = { tint: [1, 1, 1], k: 0 };
+  const fxOn = () => !!screenFx && !screenFx.lost && !reduce;
+  const unit = col => A.rgb(col).map(x => x / 255);
+  /** A colour as a gentle multiplier: its hue, kept near white. */
+  const hue = (col, keep) => { const c = unit(col), m = Math.max(...c, 0.001); return c.map(x => keep + (1 - keep) * x / m); };
+  function wave(x, y, r, push, life) { if (!reduce && screenFx) waves.push({ x, y, r, push, life: life || 0.6, max: life || 0.6 }); }
+
+  /** The world through the screen effects, or the 2D canvas as it is (no WebGL, or fewer effects). */
+  function present(v, t, dt, mine, low) {
+    const on = fxOn();
+    if (on !== fxShown) { fxShown = on; fxc.hidden = !on; cv.style.visibility = on ? "hidden" : ""; }
+    if (!on) return;
+    const dark = A.dark;
+    drawGlow(v);
+    // the tint for where you stand: cool in a forest, warm on rock, a little green in a meadow; it changes slowly
+    const biome = v && run && run.world ? run.world.biome(cam.x, cam.y) : null;
+    const [col, k] = biome === "forest" ? [C.info, 0.16] : biome === "rocky" ? [C.warn, 0.15] : biome === "meadow" ? [C.ok, 0.07] : [C.text, 0];
+    const target = hue(col, 0.55), ease = 1 - Math.exp(-(dt || 0) * 1.5);
+    grade.tint = grade.tint.map((x, i) => x + (target[i] - x) * ease); grade.k += (k - grade.k) * ease;
+    // the lights, in the canvas's pixels: developers carry one; explosions and rings flash; bosses smoulder
+    const S = (x, y) => [DPR * ((x - cam.x) * SCALE + W / 2), DPR * ((y - cam.y) * SCALE + H / 2)], px = DPR * SCALE;
+    const lights = [], wv = [];
+    if (v) {
+      for (const p of v.players) if (p.alive) lights.push([...S(p.x, p.y), px * 300, dark ? 0.5 : 0.16]);
+      for (const b of v.bugs) if (b.kind === "boss" || b.kind === "miniboss") lights.push([...S(b.x, b.y), px * b.r * 5, dark ? 0.22 : 0.06]);
+      for (const r of fx.rings) lights.push([...S(r.x, r.y), px * r.r * 2.2, (r.life / r.max) * (dark ? 0.6 : 0.2)]);
+    }
+    for (const w of waves) { const k2 = 1 - w.life / w.max; wv.push([...S(w.x, w.y), px * w.r * k2, DPR * w.push * (1 - k2)]); }
+    const ok = screenFx.render(cv, glowCv, {
+      amb: v ? SFX.ambient(v.t, v.length, dark) : 1, dark, glowK: dark ? 0.55 : 0.7, vig: dark ? 0.55 : 0.18, low, hurt: mine && mine.alive && mine.hurt ? 1 : 0,
+      tint: grade.tint, tintK: grade.k, night: hue(C.info, 0.55), lowColor: unit(C.bad), time: t, lights, waves: wv,
+    });
+    if (!ok) fxShown = null;
+  }
+
+  /** What shines, at a quarter size: story points, shots, enemy fire, rings and sparks, bosses and bounties. */
+  function drawGlow(v) {
+    const g = gctx, q = glowCv.width / cv.width;
+    g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = "source-over"; g.clearRect(0, 0, glowCv.width, glowCv.height);
+    if (!v) return;
+    const kk = DPR * SCALE * q;
+    g.setTransform(kk, 0, 0, kk, q * DPR * (W / 2 - cam.x * SCALE), q * DPR * (H / 2 - cam.y * SCALE));
+    g.globalCompositeOperation = "lighter";
+    const vw = W / SCALE / 2 + 60, vh = H / SCALE / 2 + 60, seen = o => Math.abs(o.x - cam.x) < vw + (o.r || 0) && Math.abs(o.y - cam.y) < vh + (o.r || 0);
+    const dot = (x, y, r, col, a) => { g.fillStyle = A.alpha(col, a); g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); };
+    const ring = (x, y, r, col, a, w) => { g.strokeStyle = A.alpha(col, a); g.lineWidth = w; g.beginPath(); g.arc(x, y, Math.max(1, r), 0, Math.PI * 2); g.stroke(); };
+    for (const gm of v.gems) if (seen(gm)) { const tier = gm.xp >= 5 ? 2 : gm.xp >= 2 ? 1 : 0; dot(gm.x, gm.y, [7, 9, 12][tier], [C.accent, C.ok, C.warn][tier], 0.6); }
+    for (const p of v.players) {
+      if (!p.alive || !seen(p)) continue;
+      dot(p.x, p.y, 18, C.dev[p.character], 0.14);
+      for (const o of G.orbiters(p, v.t)) dot(o.x, o.y, o.size * 1.2, C.ok, 0.4);
+      if (p.weapons.review) ring(p.x, p.y, G.weaponStats("review", p.weapons.review, p).radius, C.dev[p.character], 0.22, 4);
+    }
+    for (const sh of v.shots) {
+      if (sh.kind === "migration") ring(sh.x, sh.y, sh.r, C.ok, 0.5, 7);
+      else if (sh.kind === "deploy") ring(sh.x, sh.y, sh.r, C.warn, 0.35 + 0.4 * (1 - Math.min(1, sh.delay / 0.6)), 4);
+      else if (sh.kind === "pager") { g.strokeStyle = A.alpha(C.info, 0.95); g.lineWidth = 6; g.beginPath(); g.moveTo(sh.x, sh.y); g.lineTo(sh.x + Math.cos(sh.a) * sh.r, sh.y + Math.sin(sh.a) * sh.r); g.stroke(); }
+      else if (sh.kind === "linter" && seen(sh)) dot(sh.x, sh.y, 6, C.accent, 0.65);
+    }
+    for (const f of v.foes || []) if (seen(f)) dot(f.x, f.y, 8, C.bad, 0.65);
+    for (const b of v.bugs) {
+      if (!seen(b)) continue;
+      const big = b.kind === "boss" || b.kind === "miniboss";
+      if (big) dot(b.x, b.y, b.r * 1.5, b.charge ? C.bad : C.bug[b.kind], 0.35);
+      if (b.bounty) ring(b.x, b.y, b.r * 1.6, C.warn, 0.9, 4);
+      else if (b.charge) ring(b.x, b.y, b.r * 1.4, C.bad, 0.7, 3);
+    }
+    for (const r of fx.rings) { const k = Math.max(0, r.life / r.max); ring(r.x, r.y, r.r * (1.15 - k * 0.4), r.color, k, (r.w || 3) * 2); }
+    for (const p of fx.parts) { const k = Math.max(0, p.life / p.max); dot(p.x, p.y, p.size * 1.6, p.color, k * 0.7); }
+    for (const l of fx.lines) { g.strokeStyle = A.alpha(l.color, Math.max(0, l.life / l.max)); g.lineWidth = 4; g.beginPath(); g.moveTo(l.x, l.y); g.lineTo(l.x2, l.y2); g.stroke(); }
+    g.globalCompositeOperation = "source-over";
   }
 
   function effects(dt) {
@@ -474,6 +564,7 @@
     for (const n of fx.nums) { n.y -= 30 * dt; n.life -= dt; }
     for (const r of fx.rings) r.life -= dt;
     for (const l of fx.lines) l.life -= dt;
+    for (let i = waves.length; i--;) if ((waves[i].life -= dt) <= 0) waves.splice(i, 1);
     fx.parts = fx.parts.filter(p => p.life > 0); fx.nums = fx.nums.filter(n => n.life > 0); fx.rings = fx.rings.filter(r => r.life > 0); fx.lines = fx.lines.filter(l => l.life > 0);
   }
   /** A burst of bits: n of them, flying out at up to speed. */
@@ -495,12 +586,12 @@
         const k = D.BUGS[e.kind] || D.BUGS.swarm, col = C.bug[e.kind] || C.bad;
         A.splat(e.x, e.y, k.r, col);
         burst(e.x, e.y, col, k.big ? 22 : 7, k.big ? 260 : 150, k.big ? 4 : 2.4, 0.55);
-        if (e.kind === "boss") { fx.shake = 16; burst(e.x, e.y, C.warn, 40, 380, 4.5, 0.9); fx.rings.push({ x: e.x, y: e.y, r: 160, life: 0.7, max: 0.7, color: C.bad, w: 6 }); beep(110, 0.4); unlock("devops"); unlock("deploy"); }
-        else if (e.kind === "miniboss") { fx.shake = Math.max(fx.shake, 6); fx.rings.push({ x: e.x, y: e.y, r: 70, life: 0.45, max: 0.45, color: col, w: 4 }); }
+        if (e.kind === "boss") { wave(e.x, e.y, 560, 16, 1); fx.shake = 16; burst(e.x, e.y, C.warn, 40, 380, 4.5, 0.9); fx.rings.push({ x: e.x, y: e.y, r: 160, life: 0.7, max: 0.7, color: C.bad, w: 6 }); beep(110, 0.4); unlock("devops"); unlock("deploy"); }
+        else if (e.kind === "miniboss") { wave(e.x, e.y, 280, 9, 0.7); fx.shake = Math.max(fx.shake, 6); fx.rings.push({ x: e.x, y: e.y, r: 70, life: 0.45, max: 0.45, color: col, w: 4 }); }
       }
-      else if (e.k === "boom") { fx.rings.push({ x: e.x, y: e.y, r: e.r, life: 0.35, max: 0.35, color: C.warn, w: 5 }); A.splat(e.x, e.y, e.r * 0.55, C.warn, true); burst(e.x, e.y, C.warn, 12, 220, 3, 0.45); fx.shake = Math.max(fx.shake, 4); }
+      else if (e.k === "boom") { wave(e.x, e.y, e.r * 2.2, 6, 0.45); fx.rings.push({ x: e.x, y: e.y, r: e.r, life: 0.35, max: 0.35, color: C.warn, w: 5 }); A.splat(e.x, e.y, e.r * 0.55, C.warn, true); burst(e.x, e.y, C.warn, 12, 220, 3, 0.45); fx.shake = Math.max(fx.shake, 4); }
       else if (e.k === "tp") { burst(e.x, e.y, C.bug.heisen, 8, 90, 2.6, 0.45); burst(e.x2, e.y2, C.bug.heisen, 8, 90, 2.6, 0.45); fx.lines.push({ x: e.x, y: e.y, x2: e.x2, y2: e.y2, life: 0.35, max: 0.35, color: C.bug.heisen }); }
-      else if (e.k === "summon") fx.rings.push({ x: e.x, y: e.y, r: 90, life: 0.6, max: 0.6, color: C.bad, w: 4 });
+      else if (e.k === "summon") { wave(e.x, e.y, 170, 5, 0.5); fx.rings.push({ x: e.x, y: e.y, r: 90, life: 0.6, max: 0.6, color: C.bad, w: 4 }); }
       else if (e.k === "wave") { banner("Sprint review", "A ring of bugs closes in. Break through it."); beep(220, 0.4); }
       else if (e.k === "quest" && e.id === id) { const q = Q.QUESTS[e.q]; note(`Quest done: ${q ? q.name : e.q}. An extra upgrade.`); beep(880, 0.15); questDone(e.q, e.daily); }
       else if (e.k === "bounty" && e.id === id) {
@@ -512,11 +603,11 @@
       else if (e.k === "miniboss") { note(e.key ? `Task ${e.key} joins the swarm: ${e.summary}` : `${e.summary} joins the swarm`); if (e.key && run) run.fought.add(e.key); }
       else if (e.k === "level") {
         const p = at(e.id);
-        if (p) { fx.rings.push({ x: p.x, y: p.y, r: 46, life: 0.5, max: 0.5, color: C.dev[p.character] || C.accent, w: 3 }); burst(p.x, p.y, C.dev[p.character] || C.accent, 10, 120, 2.2, 0.6); }
+        if (p) { wave(p.x, p.y, 220, 6, 0.55); fx.rings.push({ x: p.x, y: p.y, r: 46, life: 0.5, max: 0.5, color: C.dev[p.character] || C.accent, w: 3 }); burst(p.x, p.y, C.dev[p.character] || C.accent, 10, 120, 2.2, 0.6); }
         if (e.id === id) beep(660, 0.12);
       }
       else if (e.k === "down") { if (e.id === id) beep(90, 0.5); else note(`${nameOf(e.id)} is down. Stand beside them for 3 seconds to revive.`, "warn"); }
-      else if (e.k === "revive") { const p = at(e.id); if (p) fx.rings.push({ x: p.x, y: p.y, r: 50, life: 0.6, max: 0.6, color: C.ok, w: 4 }); }
+      else if (e.k === "revive") { const p = at(e.id); if (p) { wave(p.x, p.y, 180, 5, 0.55); fx.rings.push({ x: p.x, y: p.y, r: 50, life: 0.6, max: 0.6, color: C.ok, w: 4 }); } }
       if (e.k === "revive") note(e.id === id ? "You're back up." : `${nameOf(e.id)} is back up.`);
       else if (e.k === "evolve") note(`${e.id === id ? "You" : nameOf(e.id)} combined: ${e.name}`);
       else if (e.k === "chest" && e.id === id) note("Merged PR: an extra upgrade.");
@@ -848,7 +939,7 @@
     };
     fx.parts = []; fx.nums = []; fx.rings = []; fx.lines = []; lastAngles = new Map(); lastPos = new Map(); cardSig = ""; A.clearDecals();
     mateRows.forEach(r => r.row.remove()); mateRows.clear();
-    $("quests").replaceChildren(); questRows = []; bountyRow = null;
+    $("quests").replaceChildren(); questRows = []; bountyRow = null; waves.length = 0;
   }
 
   async function startSolo() {
@@ -1521,13 +1612,14 @@
   // Behind the start screen: a few bugs wander across the floor.
   const wander = [];
   function idle(t, dt) {
+    uctx.setTransform(1, 0, 0, 1, 0, 0); uctx.clearRect(0, 0, ui.width, ui.height);
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     ctx.fillStyle = C.page; ctx.fillRect(0, 0, W, H);
     A.begin({ k: DPR, ox: -DPR * t * 12, oy: 0, reduce });
     A.world(ctx);
     A.ground(ctx, null, t * 12 - 20, -20, t * 12 + W + 20, H + 20);
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-    if (reduce) return;
+    if (reduce) { present(null, t, dt, null, 0); return; }
     while (wander.length < 14) wander.push({ x: Math.random() * W, y: Math.random() * H, a: Math.random() * 6.28, r: 7 + Math.random() * 6, k: D.SWARM[Math.floor(Math.random() * D.SWARM.length)], id: Math.random() * 100 });
     ctx.globalAlpha = 0.35;
     for (const b of wander) {
@@ -1537,6 +1629,7 @@
       A.bugAt(ctx, b.k, b.x, b.y, b.r, b.a, Math.floor(t * 10 + b.id));
     }
     ctx.globalAlpha = 1;
+    present(null, t, dt, null, 0);
   }
 
   // ---------- start
