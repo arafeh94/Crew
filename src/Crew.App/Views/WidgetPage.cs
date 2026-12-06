@@ -355,7 +355,6 @@ public sealed partial class WidgetPage
     /// </summary>
     private async Task ChangeCrewAsync(Crew.Core.AppChanges.AppChangeKind kind)
     {
-        if (AppChanges.Unavailable is { } why) { Toast(_root, why, error: true); return; }
         var change = AppChanges.New(kind, _composer.ChangeRequest(), out var started);
         if (!started)
         {
