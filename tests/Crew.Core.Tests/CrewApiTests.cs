@@ -276,7 +276,7 @@ public sealed class CrewApiTests : IDisposable
     private static readonly string[] McpTools =
     [
         "open_issue", "open_diff", "open_tab", "current_tab",
-        "search_issues", "get_issue", "get_transitions", "get_editable_fields",
+        "search_issues", "get_issue", "get_changelog", "get_workflow", "get_transitions", "get_editable_fields",
         "create_issue", "update_issue", "add_comment", "edit_comment", "delete_comment", "transition", "assign", "delete_issue",
         "team", "board", "activity", "projects",
         "list_prs", "merge_pr",
@@ -340,6 +340,12 @@ public sealed class CrewApiTests : IDisposable
         var settings = await Post("secret-key", """{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"current_tab","arguments":{}}}""");
         Assert.DoesNotContain("token-like text", settings.Body);
         Assert.Contains("shared with agents", settings.Body);
+
+        // A failure carries Jira's own words, not the SDK's "An error occurred invoking".
+        ((Fakes.FakeJira)_host.Jira).RawAnswer = (400, """{"errorMessages":[],"errors":{"customfield_10050":"Specify a valid value for QA"}}""");
+        var refused = await Post("secret-key", """{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"get_editable_fields","arguments":{"key":"proj-1"}}}""");
+        Assert.Contains("Specify a valid value for QA", refused.Body);
+        ((Fakes.FakeJira)_host.Jira).RawAnswer = (200, "{}");
 
         var projects = await Post("secret-key", """{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"projects","arguments":{}}}""");
         Assert.Contains("PROJ", projects.Body); // the Jira projects Crew watches (the fake Jira gives the key as the name)

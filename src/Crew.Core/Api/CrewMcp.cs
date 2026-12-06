@@ -44,9 +44,11 @@ public interface ICrewMcpHost : ICrewApiHost
 public sealed record CrewTab(string Kind, string Title, string Place, string? IssueKey = null, string? Text = null, bool Cut = false, object? Details = null);
 
 /// <summary>
-/// Crew's tools for agents, served as MCP at /mcp on the local API (ApiServer), for the agents Crew starts. 20 tools,
-/// kept few on purpose (each one's schema costs context in every session): show in Crew, Jira read and write (full
-/// rights, as the user Crew signs in as), what Crew knows, pull requests. Stateless: each POST gets its own server.
+/// Crew's tools for agents, served as MCP at /mcp on the local API (ApiServer), for the agents Crew starts. 24 tools,
+/// kept few on purpose (each one's schema costs context in every session; a new need is an option on a tool before it
+/// is a tool): show in Crew, Jira read and write (full rights, as the user Crew signs in as; history, workflow, many
+/// issues at once), what Crew knows, pull requests. A failure answers with its own text (Jira's words), not the SDK's
+/// "An error occurred invoking". Stateless: each POST gets its own server.
 /// </summary>
 public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
 {
@@ -98,7 +100,23 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
     public IReadOnlyList<string> ToolNames => [.. Tools().Select(t => t.ProtocolTool.Name)];
 
     private static McpServerTool Tool(string name, string description, Delegate run) =>
-        McpServerTool.Create(run, new McpServerToolCreateOptions { Name = name, Description = description });
+        new SaysWhy(McpServerTool.Create(run, new McpServerToolCreateOptions { Name = name, Description = description }));
+
+    /// <summary>
+    /// A tool whose failure tells the agent why (Jira's error text, a missing argument): the SDK answers any other
+    /// exception with only "An error occurred invoking 'tool'", which left agents guessing.
+    /// </summary>
+    private sealed class SaysWhy(McpServerTool inner) : DelegatingMcpServerTool(inner)
+    {
+        public override async ValueTask<CallToolResult> InvokeAsync(RequestContext<CallToolRequestParams> request, CancellationToken cancellationToken = default)
+        {
+            try { return await base.InvokeAsync(request, cancellationToken); }
+            catch (Exception ex) when (ex is not OperationCanceledException and not ModelContextProtocol.McpException)
+            {
+                throw new ModelContextProtocol.McpException(ex.Message, ex);
+            }
+        }
+    }
 
     private IEnumerable<McpServerTool> Tools()
     {
@@ -133,16 +151,40 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
             async (CancellationToken ct = default) => await CurrentTabAsync(ct));
 
         // Jira read
-        yield return Tool("search_issues", "Search Jira with JQL. Returns key, summary, status, assignee, type.",
-            async ([Description("JQL, e.g. project = PROJ AND status = \"In Progress\"")] string jql, [Description("At most this many (default 50)")] int max = 50, CancellationToken ct = default) =>
-                (object)await jira().SearchAsync(jql, ct, Math.Clamp(max, 1, 500)));
-        yield return Tool("get_issue", "An issue: its fields, description, status, assignee, and its comments with their ids.",
-            async ([Description("Issue key")] string key, CancellationToken ct = default) =>
-                (object)new { issue = await jira().GetIssueAsync(Key(key), ct), comments = await jira().CommentsAsync(Key(key), ct) });
+        yield return Tool("search_issues", "Search Jira with JQL, one page at a time. Returns each issue's key and the fields asked " +
+            "(default: summary, status, assignee, issuetype), values made short, and next_page_token while there are more. " +
+            "count_only: only how many issues match.",
+            async ([Description("JQL, e.g. project = PROJ AND status = \"In Progress\"")] string jql,
+                   [Description("Field ids to return, e.g. [\"status\", \"assignee\", \"customfield_10050\"]")] string[]? fields = null,
+                   [Description("Issues per page, at most 100 (default 50)")] int max = 50,
+                   [Description("next_page_token from the page before")] string? page_token = null,
+                   [Description("Only count the matching issues")] bool count_only = false, CancellationToken ct = default) =>
+                await JiraTools.SearchAsync(jira(), jql, fields, max, page_token, count_only, ct));
+        yield return Tool("get_issue", "An issue: its fields, description, status, assignee, and its comments with their ids. " +
+            "properties: issue properties to read too (values apps and automations keep on it, e.g. statusBeforePause; \"*\" for all).",
+            async ([Description("Issue key")] string key, [Description("Issue property names, or [\"*\"] for every one")] string[]? properties = null,
+                   CancellationToken ct = default) =>
+                (object)new
+                {
+                    issue = await jira().GetIssueAsync(Key(key), ct),
+                    comments = await jira().CommentsAsync(Key(key), ct),
+                    properties = properties is { Length: > 0 } names ? await JiraTools.PropertiesAsync(jira(), Key(key), names, ct) : null,
+                });
+        yield return Tool("get_changelog", "An issue's change history, oldest first: when, who (name and account id), and each field's " +
+            "change from → to (status moves, assignee and people fields, any edit).",
+            async ([Description("Issue key")] string key, [Description("Only these fields, e.g. [\"status\", \"assignee\"]")] string[]? fields = null,
+                   CancellationToken ct = default) =>
+                await JiraTools.ChangelogAsync(jira(), Key(key), fields, ct));
+        yield return Tool("get_workflow", "A project's whole workflow, per workflow its issue types use: every status (with its category) " +
+            "and every move with the statuses it starts from (\"any status\" for a global move). Needs Jira admin rights.",
+            async ([Description("Project key, e.g. PROJ")] string project, [Description("Only this issue type's workflow, e.g. Task")] string? issue_type = null,
+                   CancellationToken ct = default) =>
+                await JiraTools.WorkflowAsync(jira(), project, issue_type, ct));
         yield return Tool("get_transitions", "The moves the issue allows now: each transition's name and the status it leads to.",
             async ([Description("Issue key")] string key, CancellationToken ct = default) => (object)await jira().TransitionsAsync(Key(key), ct));
-        yield return Tool("get_editable_fields", "The fields update_issue may change on this issue: field id to name.",
-            async ([Description("Issue key")] string key, CancellationToken ct = default) => (object)await jira().EditableFieldsAsync(Key(key), ct));
+        yield return Tool("get_editable_fields", "The fields update_issue may change on this issue, by field id: name, type (e.g. " +
+            "\"array of user\"), allowed values, and set_as: the value shape update_issue takes (e.g. [{\"accountId\": \"…\"}]).",
+            async ([Description("Issue key")] string key, CancellationToken ct = default) => await JiraTools.EditableFieldsAsync(jira(), Key(key), ct));
 
         // Jira write
         yield return Tool("create_issue", "Create a Jira issue. Returns its key.",
@@ -159,14 +201,20 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
                 if (assignee is not null) f["assignee"] = new { accountId = assignee };
                 return await RawAsync("POST", "/rest/api/2/issue", new { fields = f }, ct);
             });
-        yield return Tool("update_issue", "Edit an issue's fields (by field id, as Jira's REST API takes them) and/or its description (wiki markup).",
-            async ([Description("Issue key")] string key, [Description("Fields to set, e.g. {\"summary\": \"…\", \"priority\": {\"name\": \"High\"}}")] JsonElement? fields = null,
+        yield return Tool("update_issue", "Edit an issue's fields (by field id, as Jira's REST API takes them; see get_editable_fields for " +
+            "each one's shape) and/or its description (wiki markup). keys: the same change on many issues (up to 100), a result each.",
+            async ([Description("Issue key")] string? key = null, [Description("Many issue keys: the same change on each")] string[]? keys = null,
+                   [Description("Fields to set, e.g. {\"summary\": \"…\", \"priority\": {\"name\": \"High\"}}")] JsonElement? fields = null,
                    [Description("New description, Jira wiki markup")] string? description = null, CancellationToken ct = default) =>
             {
                 var f = Fields(fields);
-                if (f.Count > 0) await jira().UpdateFieldsAsync(Key(key), f, ct);
-                if (description is not null) await jira().SetWikiDescriptionAsync(Key(key), description, ct);
-                return f.Count == 0 && description is null ? "Nothing to change: give fields or description." : "updated " + Key(key);
+                if (f.Count == 0 && description is null) return "Nothing to change: give fields or description.";
+                return await JiraTools.EachAsync(key, keys, async k =>
+                {
+                    if (f.Count > 0) await jira().UpdateFieldsAsync(k, f, ct);
+                    if (description is not null) await jira().SetWikiDescriptionAsync(k, description, ct);
+                    return "updated " + k;
+                });
             });
         yield return Tool("add_comment", "Comment on an issue as the user. @handle of a team member becomes a real mention.",
             async ([Description("Issue key")] string key, string text, CancellationToken ct = default) => (object)await host.PostCommentAsync(Key(key), text, ct));
@@ -176,9 +224,11 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
         yield return Tool("delete_comment", "Delete a comment. Ids come from get_issue.",
             async ([Description("Issue key")] string key, [Description("Comment id")] string id, CancellationToken ct = default) =>
                 await RawAsync("DELETE", $"/rest/api/3/issue/{Uri.EscapeDataString(Key(key))}/comment/{Uri.EscapeDataString(id)}", null, ct));
-        yield return Tool("transition", "Move an issue: a transition name or the status to reach (see get_transitions).",
-            async ([Description("Issue key")] string key, [Description("Transition or target status, e.g. In Review")] string status, CancellationToken ct = default) =>
-                (object)await host.TransitionAsync(Key(key), status, ct));
+        yield return Tool("transition", "Move an issue: a transition name or the status to reach (see get_transitions). keys: move many " +
+            "issues the same way (up to 100), a result each.",
+            async ([Description("Transition or target status, e.g. In Review")] string status, [Description("Issue key")] string? key = null,
+                   [Description("Many issue keys, each moved the same way")] string[]? keys = null, CancellationToken ct = default) =>
+                await JiraTools.EachAsync(key, keys, async k => (object)await host.TransitionAsync(k, status, ct)));
         yield return Tool("assign", "Assign an issue to an account id (see team); null unassigns.",
             async ([Description("Issue key")] string key, [Description("Account id, or null to unassign")] string? account_id, CancellationToken ct = default) =>
             {

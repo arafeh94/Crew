@@ -65,6 +65,14 @@ assignable users, attachments, AI issue drafting, action cards, unassigned, refr
 Edit comment, delete comment, delete issue and create issue go through the Jira client's `RawAsync` (no new client
 methods).
 
+**Added 2026-12-06 (24 tools), from an agent's report of what it missed** (`JiraTools` in `src/Crew.Core/Api`):
+`get_changelog(key, fields?)` (who changed what, oldest first); `get_workflow(project, issue_type?)` (every status and
+move per workflow, Jira admins only); `get_editable_fields` gives each field's type, allowed values and `set_as` (the
+value shape `update_issue` takes); `search_issues(jql, fields?, max?, page_token?, count_only?)` (picked fields made
+short, at most 100 a page); `transition` and `update_issue` take `keys` (up to 100, a result each); `get_issue(key,
+properties?)` reads issue properties ("*" for all). Every tool's failure carries its own text (Jira's words), not the
+SDK's "An error occurred invoking".
+
 **Where the code is (as built).** `Crew.Core/Api/CrewMcp.cs`: the 20 tools, the instructions, and `ICrewMcpHost`
 (Jira, open diff / PR diff / page, list and merge pull requests), which `AppHost` implements. `ApiServer` serves `/mcp`
 (stateless streamable HTTP: POST only, answered as server-sent events; key compared in constant time). `LocalApi`

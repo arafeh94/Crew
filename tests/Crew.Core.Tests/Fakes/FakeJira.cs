@@ -21,11 +21,13 @@ public class FakeJira : IJiraClient
 
     public List<(string Method, string Path, string? Body)> RawCalls { get; } = [];
     public (int Status, string Body) RawAnswer { get; set; } = (200, "{}");
+    /// <summary>An answer by method and path; null falls back to <see cref="RawAnswer"/>.</summary>
+    public Func<string, string, (int Status, string Body)?>? RawRoute { get; set; }
 
     public Task<(int Status, string Body)> RawAsync(string method, string path, string? jsonBody, CancellationToken ct)
     {
         RawCalls.Add((method, path, jsonBody));
-        return Task.FromResult(RawAnswer);
+        return Task.FromResult(RawRoute?.Invoke(method, path) ?? RawAnswer);
     }
 
     public Task<JiraUser> MyselfAsync(CancellationToken ct)
