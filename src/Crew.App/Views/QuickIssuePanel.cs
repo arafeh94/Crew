@@ -362,7 +362,7 @@ public sealed class QuickIssuePanel
     {
         var s = _host.Settings;
         var reserved = s.DiscordChannels.Select(c => c.Handle).Concat(s.BaseBranches).ToList();
-        return new NoteContext(s.Team, s.Me(), _types, _open, DateOnly.FromDateTime(DateTime.Today), reserved);
+        return new NoteContext(s.Team, s.Me(), _types, _open, DateOnly.FromDateTime(DateTime.Today), reserved, s.ClaudeTasks);
     }
 
     private void OnInput()
@@ -493,7 +493,7 @@ public sealed class QuickIssuePanel
         if (active is not null)
         {
             var sugs = NoteTokens.Suggest(active.Partial, ctx);
-            foreach (var kind in new[] { TokenKind.Person, TokenKind.Type, TokenKind.Points, TokenKind.Due, TokenKind.Parent })
+            foreach (var kind in new[] { TokenKind.Watcher, TokenKind.Person, TokenKind.Type, TokenKind.Points, TokenKind.Due, TokenKind.Parent })
             {
                 var rows = sugs.Where(s => s.Token.Kind == kind).Select(s => (
                     Id: $"{kind}|{s.Insert}",
@@ -587,6 +587,7 @@ public sealed class QuickIssuePanel
         TokenKind.Type => "TYPE",
         TokenKind.Points => "DIFFICULTY",
         TokenKind.Due => "EXPECTED BY",
+        TokenKind.Watcher => "AGENT",
         _ => "PARENT",
     };
 
@@ -618,6 +619,7 @@ public sealed class QuickIssuePanel
         TokenKind.Type => Glyph(Glyphs.Type(t.Value.ToLowerInvariant())),
         TokenKind.Points => Glyph("\uE7B8"),
         TokenKind.Due => Glyph("\uE787"),
+        TokenKind.Watcher => Glyph("\uE99A"),
         _ => Glyph(Glyphs.Type("epic")),
     };
 
@@ -1068,7 +1070,11 @@ public sealed class QuickIssuePanel
         _defaults = (1, today.AddDays(QuickIssueService.CalendarDays(today, 2)));
         var points = tokens.FirstOrDefault(t => t.Kind == TokenKind.Points)?.Points ?? _defaults.Points;
         var due = tokens.FirstOrDefault(t => t.Kind == TokenKind.Due)?.Due ?? _defaults.Due;
-        var person = tokens.FirstOrDefault(t => t.Kind == TokenKind.Person)?.Value;
+        // @claude: a task for your own Jira watcher. It's yours (the watcher only picks up your tasks), and only the AI can
+        // pick its projects and branches, so it's always drafted with AI.
+        var watcher = tokens.Any(t => t.Kind == TokenKind.Watcher);
+        if (watcher) ai = true;
+        var person = tokens.FirstOrDefault(t => t.Kind == TokenKind.Person)?.Value ?? (watcher ? s.Me()?.AccountId : null);
         var parent = tokens.FirstOrDefault(t => t.Kind == TokenKind.Parent);
 
         _base = null;
@@ -1092,20 +1098,30 @@ public sealed class QuickIssuePanel
         ShowBones();
         var run = ++_run;
         DraftedText? d = null;
-        try { d = await _host.DraftTextAsync(note.Length > 0 ? note : type, type, CancellationToken.None); }
+        ClaudePicks? picks = null;
+        string? watcherError = null;
+        try
+        {
+            if (watcher) (d, picks, watcherError) = await _host.WatcherDraftAsync(note.Length > 0 ? note : type, type, CancellationToken.None);
+            else d = await _host.DraftTextAsync(note.Length > 0 ? note : type, type, CancellationToken.None);
+        }
         catch (Exception ex) { Log.Write("new issue: draft: " + ex.Message); }
         if (run != _run) return; // Edit note, Cancel or another draft since
         _drafting = false;
-        d ??= new DraftedText(QuickIssueService.Fallback(note), note, null, null, null);
+        d ??= new DraftedText(watcher ? WatcherTask.Title(QuickIssueService.Fallback(note)) : QuickIssueService.Fallback(note), note, null, null, null);
+        if (watcher && d.By is null) watcherError ??= "The AI didn't answer, so no projects or branches were picked. Try again, or add the projects: and bases: lines by hand.";
         _draftedBy = d.By;
         if (!_titleTyped) SetText(_title, d.Summary);
-        if (!_descTyped) SetText(_description, (d.Description.TrimEnd() + (invitesText.Length > 0 ? "\n\n" + invitesText : "")).Trim());
+        var description = (d.Description.TrimEnd() + (invitesText.Length > 0 ? "\n\n" + invitesText : "")).Trim();
+        if (picks is not null) description = WatcherTask.WithLines(description, picks); // the watcher's lines stay last
+        if (!_descTyped) SetText(_description, description);
         // The AI's estimate only where no token and no pick set one.
         var setPoints = tokens.Any(t => t.Kind == TokenKind.Points) || _plan.Points != _defaults.Points;
         var setDue = tokens.Any(t => t.Kind == TokenKind.Due) || _plan.Due != _defaults.Due;
         _plan.Set(setPoints ? _plan.Points : d.Points ?? _defaults.Points, setDue ? _plan.Due : d.Days is { } n ? today.AddDays(n) : _defaults.Due);
         _sourceLabel.Text = d.By is null ? "AI unavailable · from" : "Drafted from";
         Drafted();
+        if (watcherError is not null) ShowError(watcherError);
     }
 
     private void Drafted()
@@ -1168,6 +1184,15 @@ public sealed class QuickIssuePanel
         if (title.Length == 0) { ShowError(_drafting ? "The AI is still writing the title: wait a moment or type one." : "Add a title."); return; }
         if (_plan.Problem is { } problem) { ShowError(problem); return; }
         var assignee = ChosenAssignee();
+        // An @claude task must be what the watcher reads: assigned to you, with valid projects: and bases: lines.
+        var watcherTask = _host.Settings.ClaudeTasks && WatcherTask.IsTitle(title);
+        if (watcherTask)
+        {
+            var s = _host.Settings;
+            var (_, why) = WatcherTask.Read(_description.Text, WatcherTask.Projects(s.ProjectPaths), s.BaseBranches);
+            if (why is not null) { ShowError(why); return; }
+            if (s.Me() is not { } me || assignee?.AccountId != me.AccountId) { ShowError("An @claude task must be assigned to you: your watcher only picks up your own tasks."); return; }
+        }
         var draft = (_base ?? new IssueDraft(Project, _type.Selected, null, "", "", _note?.Text ?? "", _draftedBy)) with
         {
             Type = _type.Selected,
@@ -1183,6 +1208,7 @@ public sealed class QuickIssuePanel
         {
             var created = await _host.CreateIssueAsync(draft, CancellationToken.None, _plan.Plan, _images.ToList());
             Done(created);
+            if (watcherTask) _ = CheckWatcherTitleAsync(created.Key);
         }
         catch (JiraException ex) when (ex.Message.StartsWith("Created ", StringComparison.Ordinal))
         {
@@ -1194,6 +1220,23 @@ public sealed class QuickIssuePanel
         catch (JiraException ex) { ShowError(ex.Message); }
         catch (HttpRequestException ex) { ShowError("Can't reach Jira: " + ex.Message); }
         finally { _create.IsEnabled = true; }
+    }
+
+    /// <summary>
+    /// A Jira automation can rewrite a new issue's title (INSTRUCT does, for bugs) a little after it's created. Without
+    /// "@claude" at its start the watcher never picks the task up, so check once and say so.
+    /// </summary>
+    private async Task CheckWatcherTitleAsync(string key)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(20));
+        try
+        {
+            var issue = await _host.Jira.GetIssueAsync(key, CancellationToken.None);
+            if (!WatcherTask.IsTitle(issue.Summary))
+                Toast((FrameworkElement)Root, $"{key}'s title no longer starts with @claude, so your watcher won't pick it up.", error: true,
+                    action: ("Open", () => App.OpenIssue(key)));
+        }
+        catch (Exception ex) { Log.Write($"new issue: {key}: title check: {ex.Message}"); }
     }
 
     private void Done(CreatedIssue created)

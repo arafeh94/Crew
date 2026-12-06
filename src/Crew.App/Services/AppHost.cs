@@ -522,6 +522,10 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     public Task<DraftedText> DraftTextAsync(string note, string type, CancellationToken ct) =>
         QuickIssues.DraftTextAsync(note, type, Settings, ct);
 
+    /// <summary>An @claude note's draft: the text, plus the projects and branches the AI picked (or why not).</summary>
+    public Task<(DraftedText Text, Crew.Core.Issues.ClaudePicks? Picks, string? Error)> WatcherDraftAsync(string note, string type, CancellationToken ct) =>
+        QuickIssues.WatcherDraftAsync(note, type, Settings, ct);
+
     private IReadOnlyList<string>? _types;
 
     /// <summary>The first project's issue types that aren't subtasks (Task, Bug, Story, Epic…); read once, again after Home's refresh.</summary>

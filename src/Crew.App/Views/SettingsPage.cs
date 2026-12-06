@@ -37,6 +37,7 @@ public sealed partial class SettingsPage
     // Alerts
     private readonly NumberBox _poll = new() { Header = "Poll every (seconds, min 30)", Minimum = 30, Maximum = 3600, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline };
     private readonly ToggleSwitch _ownChanges = new() { Header = "Alert me about my own changes" };
+    private readonly ToggleSwitch _claudeTasks = new() { Header = "Claude tasks (@claude in New issue)" };
 
     // AI
     private readonly PasswordBox _relayKey = new() { Header = "Relay key (from: relay key add crew)" };
@@ -192,6 +193,7 @@ public sealed partial class SettingsPage
         _staleDays.Value = _s.StaleDays;
         _poll.Value = _s.EffectivePollSeconds;
         _ownChanges.IsOn = _s.AlertOnMyChanges;
+        _claudeTasks.IsOn = _s.ClaudeTasks;
         if (_host.Secrets.Get(SecretNames.Relay) != null) _relayKey.PlaceholderText = StoredSecret;
         _fallback.IsOn = _s.AiFallbackToAuto;
         _chain = _s.AiChain.Count > 0 ? _s.AiChain.ToList()
@@ -664,6 +666,7 @@ public sealed partial class SettingsPage
         _s.StaleDays = double.IsNaN(_staleDays.Value) ? 3 : (int)_staleDays.Value;
         _s.PollSeconds = double.IsNaN(_poll.Value) ? 60 : Math.Max(30, (int)_poll.Value);
         _s.AlertOnMyChanges = _ownChanges.IsOn;
+        _s.ClaudeTasks = _claudeTasks.IsOn;
         _s.AiChain = ai.AiChain;
         _s.AiProvider = null; // replaced by the chain
         _s.AiModel = null;

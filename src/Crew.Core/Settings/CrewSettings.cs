@@ -309,6 +309,12 @@ public class CrewSettings
     /// </summary>
     public List<string> BaseBranches { get; set; } = ["main"];
 
+    /// <summary>
+    /// @claude in the New issue note: a task for your own Jira watcher, assigned to you, titled "@claude …", with the
+    /// projects and branches the AI picks (see <see cref="Issues.WatcherTask"/>). Off: @claude means nothing.
+    /// </summary>
+    public bool ClaudeTasks { get; set; }
+
     /// <summary>Work branches created from Crew, by issue key: where Claude opens and which branch it works on.</summary>
     /// <summary>The merge button's method (merge, squash, rebase): the last one picked from its arrow.</summary>
     public string MergeMethod { get; set; } = "merge";
