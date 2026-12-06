@@ -155,7 +155,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         lock (_moveCache)
         {
             _moveCache[key + "|" + status] = moves;
-            _moveCache[ProjectOf(key) + "|" + status] = moves;
+            _moveCache[key[..key.IndexOf('_')] + "|" + status] = moves;
         }
     }
 
