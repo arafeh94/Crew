@@ -20,7 +20,11 @@
     const opts = o.opts || {};
     const s = E.create({ seed: o.seed, target: opts.target, partners: opts.partners, dealer: o.dealer });
     const seats = o.seats.slice();
-    const names = seats.map((id, i) => id ? (o.players[id] || "Someone") : (o.botNames || BOT_NAMES)[i]);
+    // Bots take names nobody at the table has (a bot "Lina" beside Lina Saleh would confuse everyone).
+    const taken = new Set(seats.filter(Boolean).map(id => String(o.players[id] || "").split(" ")[0].toLowerCase()));
+    const spare = (o.botNames || BOT_NAMES).filter(n => !taken.has(n.toLowerCase()));
+    let nextBot = 0;
+    const names = seats.map(id => id ? (o.players[id] || "Someone") : spare[nextBot++ % spare.length]);
     let pending = null, endTimer = null, closed = false, watchers = o.watchers || [];
 
     const isBot = i => !seats[i];
@@ -30,6 +34,8 @@
       const v = E.view(s, seat);
       v.players = roster();
       v.opts = opts;
+      v.table = s.seed; // which game this is: a new game at the same table starts over on screen
+      v.room = !!o.room;
       return v;
     }
 

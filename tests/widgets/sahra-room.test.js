@@ -105,6 +105,14 @@ test("the table host plays a whole Tarneeb game: the person gets only their own 
   assert.ok(shown.every(seat => seat === 0), "only the person's seat is sent anything");
 });
 
+test("bots take names nobody at the table has", () => {
+  const t = Table.create({ engine: L, seed: 1, seats: ["a", "b", null, null], players: { a: "Rami Haddad", b: "Lina Saleh" }, pace: 0, timer: () => 0, clear: () => { }, show: () => { } });
+  const names = t.view(0).players.map(p => p.name);
+  assert.deepEqual(names.slice(0, 2), ["Rami Haddad", "Lina Saleh"]);
+  assert.ok(!names.slice(2).includes("Lina"));
+  assert.equal(new Set(names).size, 4);
+});
+
 test("a move out of turn is refused and the person's view is sent again", () => {
   const c = clock(), got = [];
   const t = Table.create({ engine: L, seed: 3, seats: ["a", "b", null, null], players: { a: "A", b: "B" }, pace: 0, timer: c.timer, clear: c.clear, show: (seat) => got.push(seat) });
