@@ -39,11 +39,13 @@ public sealed class AppChangeTests : IDisposable
     private AppChange Idea(string request = "A dark mode toggle in the title bar") => _store.Create(AppChangeKind.Idea, request, At);
 
     [Fact]
-    public void Branch_is_the_kind_a_few_safe_words_and_the_ids_tail()
+    public void Branch_is_the_kind_and_the_id_never_the_request()
     {
-        Assert.Equal("crew-idea/a-dark-mode-toggle-in-ab12", AppChangeStore.BranchFor(AppChangeKind.Idea, "A dark mode toggle in the title bar!", "20261205-ab12"));
-        Assert.Equal("crew-heal/log-ab12", AppChangeStore.BranchFor(AppChangeKind.Heal, "", "20261205-ab12"));
-        Assert.Equal("crew-idea/ab12", AppChangeStore.BranchFor(AppChangeKind.Idea, "¿¿", "20261205-ab12"));
+        // A request can start with anything (a pasted path): the branch doesn't use its words.
+        Assert.Equal("crew-idea/20261205-210959-ab12", AppChangeStore.BranchFor(AppChangeKind.Idea, "20261205-210959-ab12"));
+        Assert.Equal("crew-heal/20261205-210959-ab12", AppChangeStore.BranchFor(AppChangeKind.Heal, "20261205-210959-ab12"));
+        var change = _store.Create(AppChangeKind.Heal, @"C:\Users\me\AppData\Local\shot.png, copy not working", At);
+        Assert.Equal("crew-heal/" + change.Id, change.Branch);
     }
 
     [Fact]
@@ -58,16 +60,6 @@ public sealed class AppChangeTests : IDisposable
         Assert.Equal(b.Id, _store.Active()!.Id);
         _store.Put(b with { Phase = AppChangePhase.Nothing });
         Assert.Null(_store.Active());
-    }
-
-    [Fact]
-    public void Title_is_the_first_line_cut_short_or_what_heal_does()
-    {
-        Assert.Equal("Short", Idea("Short\nmore detail").Title);
-        Assert.Equal("Fix what Crew's log shows", Heal().Title);
-        var title = Idea(new string('x', 80)).Title;
-        Assert.Equal(58, title.Length);
-        Assert.EndsWith("…", title);
     }
 
     [Fact]

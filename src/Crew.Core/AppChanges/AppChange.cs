@@ -62,17 +62,6 @@ public sealed record AppChange(
 
     /// <summary>An agent round runs now.</summary>
     public bool Busy => Phase is AppChangePhase.Working or AppChangePhase.Opening;
-
-    /// <summary>A short title: the request's first line cut at 60 characters, or what Self heal does without one.</summary>
-    public string Title
-    {
-        get
-        {
-            var line = Request.Trim().Split('\n')[0].Trim();
-            if (line.Length == 0) return Kind == AppChangeKind.Heal ? "Fix what Crew's log shows" : "An idea";
-            return line.Length <= 60 ? line : line[..57].TrimEnd() + "…";
-        }
-    }
 }
 
 /// <summary>Changes, one JSON file each in a folder (Crew's LocalState\app-changes).</summary>
@@ -88,7 +77,7 @@ public sealed class AppChangeStore(string dir)
     public AppChange Create(AppChangeKind kind, string request, DateTimeOffset now)
     {
         var id = now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..4];
-        var change = new AppChange(id, kind, request.Trim(), now, AppChangePhase.Working, BranchFor(kind, request, id));
+        var change = new AppChange(id, kind, request.Trim(), now, AppChangePhase.Working, BranchFor(kind, id));
         Put(change);
         return change;
     }
@@ -127,17 +116,8 @@ public sealed class AppChangeStore(string dir)
     /// <summary>The change still going, if any: the newest open one. Changes share one clone, so one runs at a time.</summary>
     public AppChange? Active() => All().FirstOrDefault(c => c.Open);
 
-    /// <summary>crew-heal/ or crew-idea/, a few words of the request made safe for git, then the id's tail so it is unique.</summary>
-    public static string BranchFor(AppChangeKind kind, string request, string id)
-    {
-        var words = new string(request.ToLowerInvariant().Select(c => c is >= 'a' and <= 'z' or >= '0' and <= '9' ? c : ' ').ToArray())
-            .Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(5);
-        var slug = string.Join('-', words);
-        if (slug.Length > 40) slug = slug[..40].TrimEnd('-');
-        if (slug.Length == 0 && kind == AppChangeKind.Heal) slug = "log";
-        var tail = id[^4..];
-        return (kind == AppChangeKind.Heal ? "crew-heal/" : "crew-idea/") + (slug.Length > 0 ? slug + "-" + tail : tail);
-    }
+    /// <summary>crew-heal/ or crew-idea/ and the change's id: unique, and never made from the request (it can start with anything).</summary>
+    public static string BranchFor(AppChangeKind kind, string id) => (kind == AppChangeKind.Heal ? "crew-heal/" : "crew-idea/") + id;
 
     private string PathOf(string id) => Path.Combine(dir, id + ".json");
 }
