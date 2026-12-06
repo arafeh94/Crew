@@ -127,8 +127,8 @@
   /** What the swarm is made of: the kinds come in as the run goes on (after: the share of the run). */
   const SWARM = ["swarm", "race", "flaky", "loop", "conflict", "nullptr", "heisen", "leak", "deadlock", "creep"];
 
-  /** Run lengths the host can pick, in minutes. */
-  const LENGTHS = [5, 10, 15, 20];
+  /** Run lengths the host can pick, in minutes. 0: unlimited, no release; the run lasts until everyone is down. */
+  const LENGTHS = [5, 10, 15, 20, 0];
 
   return { CHARACTERS, UNLOCKS, QUEST_UNLOCKS, WEAPONS, PASSIVES, MAX_WEAPON, MAX_PASSIVE, EVOLUTIONS, BUGS, SWARM, LENGTHS };
 });

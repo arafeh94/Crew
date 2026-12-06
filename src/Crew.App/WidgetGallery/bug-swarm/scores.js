@@ -8,7 +8,7 @@
   else root.BugSwarmScores = make();
 })(typeof self !== "undefined" ? self : this, function () {
   const MARKER = "[[bugswarm v1]]";
-  const LINE = /\[\[bugswarm v1\]\][ \t]+score=(\d{1,9})[ \t]+minutes=(5|10|15|20)[ \t]+won=([01])[ \t]+time=(\d{1,5})[ \t]+kills=(\d{1,8})[ \t]+team=([1-4])[ \t]+character=([a-z]{1,12})[ \t]+level=(\d{1,3})/;
+  const LINE = /\[\[bugswarm v1\]\][ \t]+score=(\d{1,9})[ \t]+minutes=(0|5|10|15|20)[ \t]+won=([01])[ \t]+time=(\d{1,5})[ \t]+kills=(\d{1,8})[ \t]+team=([1-4])[ \t]+character=([a-z]{1,12})[ \t]+level=(\d{1,3})/;
   const KEY = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
   const n = v => Math.max(0, Math.floor(Number(v) || 0));
 
@@ -24,7 +24,7 @@
 
   /** The marker line: run {score, minutes, won, time, kills, team (players), character, level}. */
   function line(r) {
-    const minutes = [5, 10, 15, 20].includes(Number(r.minutes)) ? Number(r.minutes) : 10;
+    const minutes = [0, 5, 10, 15, 20].includes(Number(r.minutes)) ? Number(r.minutes) : 10;
     const character = String(r.character || "frontend").replace(/[^a-z]/g, "").slice(0, 12) || "frontend";
     return `${MARKER} score=${n(r.score)} minutes=${minutes} won=${r.won ? 1 : 0} time=${n(r.time)} kills=${n(r.kills)} team=${Math.min(4, Math.max(1, n(r.team)))} character=${character} level=${Math.min(999, Math.max(1, n(r.level)))}`;
   }
@@ -32,7 +32,8 @@
   /** The friendly line under it. name: the developer's name ("QA"). */
   function friendly(r, name) {
     const team = n(r.team) > 1 ? ` with ${n(r.team) - 1} teammate${n(r.team) === 2 ? "" : "s"}` : "";
-    const how = r.won ? `Shipped the ${r.minutes}-minute release` : `Held off the swarm for ${clock(r.time)} of ${r.minutes} minutes`;
+    const how = r.won ? `Shipped the ${r.minutes}-minute release` : Number(r.minutes) === 0 ? `Held off the swarm for ${clock(r.time)} in an unlimited run`
+      : `Held off the swarm for ${clock(r.time)} of ${r.minutes} minutes`;
     return `\u{1FAB2} ${how} as ${name || r.character}${team}: ${n(r.kills)} bugs squashed, ${n(r.score)} points`;
   }
 

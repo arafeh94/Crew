@@ -190,7 +190,7 @@
   .tabs { display: flex; }
   .tabs button { flex: 1; text-align: center; white-space: nowrap; padding-inline: 10px; }
   #sideBody, #questBody, #powerBody { display: flex; flex-direction: column; gap: 12px; }
-  #questBody, #powerBody { max-height: 540px; overflow: auto; padding-right: 4px; }
+  #sideBody, #questBody, #powerBody { max-height: 540px; overflow-y: auto; scrollbar-gutter: stable; padding-right: 4px; }
   .pu { display: grid; grid-template-columns: 30px 1fr; column-gap: 10px; row-gap: 2px; padding: 7px 10px; border-radius: 8px; background: var(--panel2); }
   .pu > :not(.ico) { grid-column: 2; }
   .pu .ico { grid-row: 1 / span 4; align-self: start; margin-top: 2px; }
@@ -678,8 +678,8 @@
       $("downMsg").hidden = p.alive || v.over || v.players.length < 2;
     }
     const left = v.t < v.length ? v.length - v.t : v.t - v.length;
-    setText($("clock"), v.t < v.length ? clock(left) : "+" + clock(left));
-    $("clock").classList.toggle("final", v.t >= v.length - 60);
+    setText($("clock"), v.endless ? clock(v.t) : v.t < v.length ? clock(left) : "+" + clock(left));
+    $("clock").classList.toggle("final", !v.endless && v.t >= v.length - 60);
     setText($("kills").querySelector("b"), fmt(v.kills));
 
     // teammates: one row each, kept
@@ -835,9 +835,10 @@
   function menuStats(v, p) {
     const box = $("menuStats");
     if (!box.children.length) for (const [k, label] of [["time", "Left"], ["level", "Level"], ["kills", "Squashed"], ["hp", "Health"]]) {
-      const s = el("div", "stat"), b = el("b"); s.append(b, el("span", null, label)); box.append(s); menuStat[k] = b;
+      const s = el("div", "stat"), b = el("b"), l = el("span", null, label); s.append(b, l); box.append(s); menuStat[k] = b; menuStat[k + "Label"] = l;
     }
-    setText(menuStat.time, v.t < v.length ? clock(v.length - v.t) : "+" + clock(v.t - v.length));
+    setText(menuStat.timeLabel, v.endless ? "Time" : "Left");
+    setText(menuStat.time, v.endless ? clock(v.t) : v.t < v.length ? clock(v.length - v.t) : "+" + clock(v.t - v.length));
     setText(menuStat.level, String(p ? p.level : 1));
     setText(menuStat.kills, fmt(p ? p.kills : v.kills));
     setText(menuStat.hp, p ? `${Math.max(0, Math.ceil(p.hp))}/${Math.round(p.maxHp)}` : "–");
@@ -914,9 +915,10 @@
     }
   }
 
+  const lengthName = m => m ? `${m} min` : "Unlimited";
   function buildLengths(box, onPick, enabled) {
     box.replaceChildren(...D.LENGTHS.map(m => {
-      const b = el("button", m === minutes ? "on" : "", `${m} min`);
+      const b = el("button", m === minutes ? "on" : "", lengthName(m));
       b.type = "button"; b.disabled = !enabled; b.setAttribute("aria-pressed", m === minutes ? "true" : "false");
       b.onclick = () => onPick(m);
       return b;
@@ -1024,7 +1026,7 @@
     const labels = N.labelsOf(issues);
     const people = { [myId()]: { name: (me && me.name) || "You", character } };
     newRun("solo", { labels, people });
-    run.s = G.create({ seed: (Math.random() * 4294967295) >>> 0, length: minutes * 60, issues, daily: dailyIds(), players: [{ id: myId(), name: people[myId()].name, character, unlocked: { deploy: unlocks.deploy, pager: unlocks.pager }, done: doneToday() }] });
+    run.s = G.create({ seed: (Math.random() * 4294967295) >>> 0, length: minutes * 60, endless: !minutes, issues, daily: dailyIds(), players: [{ id: myId(), name: people[myId()].name, character, unlocked: { deploy: unlocks.deploy, pager: unlocks.pager }, done: doneToday() }] });
     run.world = run.s.world;
     run.cur = N.view(run.s, labels);
     cam.x = cam.y = 0;
@@ -1037,7 +1039,7 @@
     const list = net.players().filter(p => p.state === "open");
     for (const p of list) people[p.id] = { name: p.name, character: p.character };
     newRun("host", { labels, people, at });
-    run.s = G.create({ seed, length: minutes * 60, issues, daily, players: list.map(p => p.id === myId()
+    run.s = G.create({ seed, length: minutes * 60, endless: !minutes, issues, daily, players: list.map(p => p.id === myId()
       ? { id: p.id, name: p.name, character: p.character, unlocked: { deploy: unlocks.deploy, pager: unlocks.pager }, done: doneToday() }
       : { id: p.id, name: p.name, character: p.character, unlocked: { deploy: !!p.deploy, pager: !!p.pager }, done: p.done || [] }) });
     run.world = run.s.world;
@@ -1139,7 +1141,7 @@
     const mine = sum.players.find(p => p.id === myId()) || sum.players[0] || { level: 1, character };
     if (sum.time >= 300 && (sum.won || mine)) unlock("qa");
     if (sum.bosses > 0) { unlock("devops"); unlock("deploy"); }
-    const m = Math.round(sum.length / 60);
+    const m = sum.endless ? 0 : Math.round(sum.length / 60);
     lastRun = { score: sum.score, minutes: D.LENGTHS.includes(m) ? m : minutes, won: sum.won, time: sum.time, kills: sum.kills, team: sum.players.length, character: mine.character || character, level: mine.level || 1 };
     postState = "idle";
     const key = String(lastRun.minutes), isBest = sum.score > (best[key] || 0);
@@ -1156,9 +1158,10 @@
   function renderOver(sum, fought, isBest, hosting, team) {
     const card = $("overCard");
     card.replaceChildren();
-    card.append(el("h2", null, sum.won ? "Release shipped" : sum.time < sum.length ? "The swarm got through" : "The release blocker held"));
+    card.append(el("h2", null, sum.won ? "Release shipped" : sum.endless || sum.time < sum.length ? "The swarm got through" : "The release blocker held"));
     card.append(el("p", null, sum.won
       ? `You held off the bugs for ${clock(sum.length)} and beat the last epic.`
+      : sum.endless ? `You held off the swarm for ${clock(sum.time)}.${isBest ? " Your best unlimited run." : ""}`
       : `${clock(sum.time)} of the ${Math.round(sum.length / 60)}-minute run.${isBest ? " Your best on this length." : ""}`));
     const stats = el("div", "stats");
     for (const [label, value] of [["Score", fmt(sum.score)], ["Time", clock(sum.time)], ["Squashed", fmt(sum.kills)], ["Epics", String(sum.bosses)]]) {
@@ -1310,12 +1313,12 @@
   function renderBoard(box, titled) {
     const focused = box.contains(document.activeElement) && document.activeElement.tagName === "INPUT";
     box.replaceChildren();
-    const tab = lb.tab || minutes;
+    const tab = lb.tab ?? minutes;
     const head = el("div", "row"); head.style.justifyContent = "space-between";
     if (titled) head.append(el("div", "sec", "Leaderboard"));
     const seg = el("div", "seg");
     for (const m of D.LENGTHS) {
-      const b = el("button", m === tab ? "on" : "", `${m}m`); b.type = "button"; b.setAttribute("aria-pressed", m === tab ? "true" : "false");
+      const b = el("button", m === tab ? "on" : "", m ? `${m}m` : "∞"); if (!m) b.setAttribute("aria-label", "Unlimited"); b.type = "button"; b.setAttribute("aria-pressed", m === tab ? "true" : "false");
       b.onclick = () => { lb.tab = m; renderBoards(); };
       seg.append(b);
     }
@@ -1340,7 +1343,7 @@
     }
     if (ol.children.length) box.append(ol);
     if (lb.error) box.append(el("div", "muted bad", lb.error));
-    if (best[String(tab)]) box.append(el("div", "muted", `Your best on ${tab} minutes: ${fmt(best[String(tab)])}`));
+    if (best[String(tab)]) box.append(el("div", "muted", `${tab ? `Your best on ${tab} minutes` : "Your best unlimited run"}: ${fmt(best[String(tab)])}`));
     const foot = el("div", "foot");
     foot.append(el("span", null, "On"), link(lb.key, () => crew.openIssue(lb.key)), el("span", null, "·"));
     if (lb.error) foot.append(link("Try again", () => loadBoard(true)), el("span", null, "·"));
@@ -1386,7 +1389,7 @@
   }
   /** The Quests and Power-ups tabs: built again only when quests or unlocks change. */
   function renderSideLists() {
-    const qb = $("questBody"), done = new Set(doneToday()), m = minutes;
+    const qb = $("questBody"), done = new Set(doneToday()), m = minutes || 20;
     qb.replaceChildren(
       el("div", "sec", "Today's quests"),
       el("p", null, "The same three for your whole team today. Each run gives you the next one you haven't finished."),
@@ -1541,7 +1544,7 @@
       const left = Math.ceil((at - Date.now()) / 1000);
       if (left <= 0) { race.phase = "play"; if (run && run.mode === "host") setScreen("play"); else if (run && run.cur) setScreen("play"); renderLobby(); return; }
       const box = $("lobby");
-      box.replaceChildren(el("div", "sec", "Starting"), el("h1", null, String(left)), el("p", null, `${minutes}-minute run · stay close: a teammate standing beside you for 3 seconds gets you back up.`));
+      box.replaceChildren(el("div", "sec", "Starting"), el("h1", null, String(left)), el("p", null, `${minutes ? `${minutes}-minute run` : "Unlimited run"} · stay close: a teammate standing beside you for 3 seconds gets you back up.`));
       setTimeout(tick, 200);
     };
     tick();

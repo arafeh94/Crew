@@ -173,3 +173,26 @@ test("bugs never pile past the cap, and a long run stays quick", () => {
   steps(s, 300, st => { bot(st); st.players.forEach(p => p.hp = p.maxHp); assert.ok(st.bugs.length <= 390); });
   assert.ok(Date.now() - t0 < 15000, "5 minutes of play took " + (Date.now() - t0) + " ms");
 });
+
+test("an unlimited run: no release, an epic every 10 minutes that never ends it, and it keeps getting harder", () => {
+  assert.ok(D.LENGTHS.includes(0));
+  const s = run({ endless: true, length: 0 });
+  assert.equal(s.endless, true);
+  const keep = x => { const p = x.players[0]; p.hp = p.maxHp; p.alive = true; bot(x); };
+  steps(s, 1260, keep);
+  assert.equal(s.over, false);
+  const bosses = s.log.filter(e => e.k === "boss");
+  assert.equal(bosses.length, 2);
+  assert.ok(bosses.every(e => !e.final));
+  assert.ok(s.log.filter(e => e.k === "wave").length >= 2, "sprint reviews keep coming");
+  // killing the bosses doesn't end it
+  for (const b of s.bugs) if (b.kind === "boss") b.hp = 0;
+  steps(s, 5, keep);
+  assert.equal(s.over, false);
+  // the same new bug, at 20 minutes and at 40: tougher later (a 20-minute run would stop climbing)
+  const swarmAt = t => { const x = run({ endless: true }); x.t = t; steps(x, 2, keep); return Math.max(...x.bugs.filter(q => q.kind === "swarm").map(q => q.maxHp)); };
+  assert.ok(swarmAt(2400) > swarmAt(1200) * 1.3, "bugs are tougher at 40 minutes than at 20");
+  const sum = G.summary(s);
+  assert.equal(sum.endless, true);
+  assert.equal(sum.won, false);
+});

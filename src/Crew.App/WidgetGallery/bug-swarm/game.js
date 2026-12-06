@@ -14,6 +14,9 @@
   const SPAWN_MIN = 620, SPAWN_MAX = 720, FAR = 1150, MAX_BUGS = 320, MAX_GEMS = 260, CELL = 80;
   const REVIVE_TIME = 3, REVIVE_RANGE = 48, MINIBOSS_EVERY = 60, MINIBOSS_FIRST = 45, PLAYER_R = 12;
   const MAX_FOES = 220, WAVES = [0.3, 0.75];
+  // unlimited runs: they ramp like a 20-minute run and keep getting harder up to three times that (an hour);
+  // an epic every 10 minutes, a sprint review every 9 after the first
+  const ENDLESS_RAMP = 1200, ENDLESS_TOP = 3, ENDLESS_BOSS = 600, ENDLESS_WAVE = 540;
   // Without Jira (or no open epics/tasks), the bosses still come, with made-up names and no key.
   const FALLBACK = { epics: [{ key: "", summary: "Legacy monolith" }, { key: "", summary: "Big rewrite" }], tasks: [{ key: "", summary: "Prod incident" }], bugs: [] };
 
@@ -45,7 +48,8 @@
    */
   function create(o) {
     const s = {
-      t: 0, rng: (o.seed >>> 0) || 1, seed: (o.seed >>> 0) || 1, length: Math.max(60, Number(o.length) || 600), nextId: 1,
+      // endless: no release; length is then only the pace (it ramps like a run of that length, then keeps going)
+      t: 0, rng: (o.seed >>> 0) || 1, seed: (o.seed >>> 0) || 1, length: o.endless ? ENDLESS_RAMP : Math.max(60, Number(o.length) || 600), endless: !!o.endless, nextId: 1,
       players: [], bugs: [], shots: [], foes: [], gems: [], events: [], issues: issuesOf(o.issues), waves: 0,
       unlocked: { deploy: !!(o.unlocked && o.unlocked.deploy) }, world: null,
       spawnDebt: 0, nextMiniboss: MINIBOSS_FIRST, bossesSpawned: 0, named: 0,
@@ -69,7 +73,8 @@
   }
 
   const playerCount = s => Math.max(1, s.players.length);
-  const progress = s => Math.min(1, s.t / s.length);
+  /** How far into the run, 0..1; an unlimited run keeps climbing after its ramp, up to ENDLESS_TOP. */
+  const progress = s => Math.min(s.endless ? ENDLESS_TOP : 1, s.t / s.length);
   const xpNeeded = level => 4 + (level - 1) * 6 + Math.floor(level ** 1.65);
 
   /** A player's stats with their upgrades. */
@@ -163,7 +168,7 @@
 
   function spawnSwarm(s) {
     const f = progress(s), n = playerCount(s);
-    const final = s.length - s.t <= 60 && s.t < s.length;
+    const final = !s.endless && s.length - s.t <= 60 && s.t < s.length;
     const rate = (1.5 + 14 * f ** 1.4) * (1 + 0.6 * (n - 1)) * (final ? 2 : 1);
     s.spawnDebt += rate * DT;
     const kinds = D.SWARM.filter(k => (D.BUGS[k].after || 0) <= f);
@@ -179,11 +184,20 @@
   }
 
   function spawnBosses(s) {
-    if (s.t >= s.nextMiniboss && s.t < s.length) {
+    if (s.t >= s.nextMiniboss && (s.endless || s.t < s.length)) {
       s.nextMiniboss += MINIBOSS_EVERY;
       const task = s.issues.tasks[s.minibossKills % s.issues.tasks.length];
       spawn(s, "miniboss", edge(s), task);
       s.events.push({ k: "miniboss", key: task.key, summary: task.summary });
+    }
+    if (s.endless) {
+      while (s.t >= (s.bossesSpawned + 1) * ENDLESS_BOSS) {
+        const epic = s.issues.epics[s.bossesSpawned % s.issues.epics.length];
+        spawn(s, "boss", edge(s), epic);
+        s.bossesSpawned++;
+        s.events.push({ k: "boss", key: epic.key, summary: epic.summary, final: false });
+      }
+      return;
     }
     const due = [s.length / 2, s.length];
     while (s.bossesSpawned < 2 && s.t >= due[s.bossesSpawned]) {
@@ -197,7 +211,7 @@
 
   /** Sprint review: twice a run, a ring of bugs closes in round every player. */
   function spawnWaves(s) {
-    if (s.waves >= WAVES.length || progress(s) < WAVES[s.waves] || s.t >= s.length) return;
+    if (s.endless ? s.t < WAVES[0] * ENDLESS_RAMP + s.waves * ENDLESS_WAVE : s.waves >= WAVES.length || progress(s) < WAVES[s.waves] || s.t >= s.length) return;
     s.waves++;
     s.lastWave = s.t;
     const n = playerCount(s);
@@ -665,7 +679,7 @@
   /** How the run went, for the end screen and the leaderboard. */
   function summary(s) {
     return {
-      score: score(s), won: s.won, time: Math.floor(s.t), length: s.length, kills: s.kills, bosses: s.bossKills,
+      score: score(s), won: s.won, time: Math.floor(s.t), length: s.length, endless: s.endless, kills: s.kills, bosses: s.bossKills,
       players: s.players.map(p => ({ id: p.id, name: p.name, character: p.character, level: p.level, kills: p.kills, damage: Math.round(p.damage),
         quests: (p.quests || []).map(e => ({ id: e.id, n: e.n, goal: e.goal, state: e.state, daily: e.daily })) })),
     };

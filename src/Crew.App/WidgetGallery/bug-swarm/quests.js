@@ -25,7 +25,7 @@
     dod: { name: "Definition of done", kind: "skill", goal: () => 1, text: () => "Beat a task within 30 seconds of it arriving" },
     noreg: { name: "No regressions", kind: "skill", secs: true, goal: m => m <= 5 ? 45 : 60, text: n => `Go ${n} seconds without taking damage` },
     nullsafe: { name: "Null-safe", kind: "skill", secs: true, goal: m => m <= 5 ? 60 : 120, text: n => `Take no enemy shot for ${n} seconds once they start shooting` },
-    early: { name: "Ship it early", kind: "skill", goal: () => 1, text: () => "Combine a weapon before half time", needs: s => s.length >= 600 },
+    early: { name: "Ship it early", kind: "skill", goal: () => 1, text: () => "Combine a weapon before half time", needs: s => !s.endless && s.length >= 600 },
     review: { name: "Survive the review", kind: "skill", goal: () => 1, text: () => "Get through a Sprint review ring without going down" },
     fullstack: { name: "Full stack", kind: "skill", goal: m => m <= 5 ? 3 : 4, text: n => `Hold ${n} different weapons` },
     offsite: { name: "Offsite", kind: "place", goal: () => 3, text: () => "Visit a forest, a meadow and a rocky area" },

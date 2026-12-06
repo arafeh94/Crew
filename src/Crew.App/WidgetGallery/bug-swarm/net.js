@@ -27,7 +27,7 @@
   function view(s, labels) {
     const index = labelIndex(labels);
     return {
-      t: s.t, length: s.length, over: s.over, won: s.won, kills: s.kills,
+      t: s.t, length: s.length, endless: !!s.endless, over: s.over, won: s.won, kills: s.kills,
       players: s.players.map(p => ({
         id: p.id, name: p.name, character: p.character, x: p.x, y: p.y, face: p.face, hp: p.hp, maxHp: p.maxHp, alive: p.alive,
         revive: p.revive, level: p.level, xp: p.xp, xpNeed: G.xpNeeded(p.level), kills: p.kills, pending: p.pending, hurt: s.t - (p.hurtAt ?? -9) < 0.15,
@@ -74,7 +74,7 @@
       else events.push([k, e.id, e.level || 0]);
     }
     return {
-      t: "snap", s: r10(v.t), l: v.length, o: v.over ? (v.won ? 2 : 1) : 0, k: v.kills,
+      t: "snap", s: r10(v.t), l: v.length, e: v.endless ? 1 : 0, o: v.over ? (v.won ? 2 : 1) : 0, k: v.kills,
       p: v.players.map(p => [p.id, r1(p.x), r1(p.y), p.face < 0 ? -1 : 1, r1(p.hp), r1(p.maxHp), p.alive ? 1 : 0, r10(p.revive), p.level, r1(p.xp), p.xpNeed, p.kills, p.pending,
         lv(p.weapons, WEAPONS), lv(p.passives, PASSIVES), EVOS.map(id => p.evolved[id] ? 1 : 0),
         p.choices ? p.choices.map(c => [CARD.indexOf(c.type), c.id, c.level]) : 0, p.hurt ? 1 : 0,
@@ -142,7 +142,7 @@
       return null;
     }).filter(Boolean);
     const o = int(m.o, 0, 2);
-    return { t: int(m.s, 0, 1e7) / 10, length: int(m.l, 60, 7200), over: o > 0, won: o === 2, kills: int(m.k, 0, 1e8), players, bugs, shots, foes, gems, events };
+    return { t: int(m.s, 0, 1e7) / 10, length: int(m.l, 60, 7200), endless: m.e === 1, over: o > 0, won: o === 2, kills: int(m.k, 0, 1e8), players, bugs, shots, foes, gems, events };
   }
 
   /** The view between snapshot a (older) and b at f (0..1): bugs and players slide; everything else is b's. */

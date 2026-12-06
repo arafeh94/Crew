@@ -67,3 +67,11 @@ test("the gallery files: a valid meta, every script the page loads is there", ()
   const hex = html.replace(/var\(--crew-[a-z0-9-]+, #[0-9a-fA-F]{3,6}\)/g, "").match(/#[0-9a-fA-F]{3,6}\b/g);
   assert.equal(hex, null, "colours come from Crew's theme (a fallback inside var(--crew-…) only)");
 });
+
+test("an unlimited run posts as minutes=0, reads back, and has its own board", () => {
+  const r = { ...run, minutes: 0, won: false, time: 1834 };
+  const l = S.line(r);
+  assert.match(l, / minutes=0 won=0 time=1834 /);
+  assert.deepEqual(S.parse(l), { ...r });
+  assert.match(S.friendly(r, "QA"), /Held off the swarm for 30:34 in an unlimited run as QA/);
+});
