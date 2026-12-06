@@ -904,7 +904,10 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         _ = LoadSubtasksAsync();
         if (redraw || Stamp(fresh) != shown)
         {
-            RenderFacts(fresh);
+            // The people dropdown is open on the Assignee tile: a redraw would take the tile away and close it after
+            // every pick. Redraw once it closes.
+            if (_roles is { IsOpen: true }) _redrawWhenClosed = true;
+            else RenderFacts(fresh);
         }
         if (!analyze) return;
 

@@ -28,11 +28,15 @@ internal sealed class AssignmentsPicker
     /// <summary>A person picked in a row ("" for nobody).</summary>
     public event Action<AssignmentField, string>? Changed;
 
+    /// <summary>The dropdown closed (the page can redraw what it held back while it was open).</summary>
+    public event Action? Closed;
+
     /// <param name="auto">Jeff's Auto for a field: told the field's name, so it picks the QA for QA, not the owner.</param>
     public AssignmentsPicker(Func<AssignmentField, Func<CancellationToken, Task<AutoAnswer>>> auto)
     {
         _auto = auto;
         _flyout.Content = new StackPanel { MinWidth = 340, Children = { _loading, _rows } };
+        _flyout.Closed += (_, _) => Closed?.Invoke();
         _flyout.FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
         {
             BasedOn = FlyoutBase(),

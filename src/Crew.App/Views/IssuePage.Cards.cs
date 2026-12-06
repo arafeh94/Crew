@@ -783,6 +783,7 @@ public sealed partial class IssuePage
     }
 
     private AssignmentsPicker? _roles;
+    private bool _redrawWhenClosed;
     private List<AssignmentsPicker.Row> _roleRows = [];
     /// <summary>The people fields and who is in each, as last read (null: read again at the next click).</summary>
     private IReadOnlyList<(AssignmentField Field, IReadOnlyList<JiraUser> People)>? _assignments;
@@ -829,6 +830,12 @@ public sealed partial class IssuePage
             ? new Crew.Core.Ai.AutoAssign.Issue(cur.Key, cur.Summary, cur.Description, cur.Type, Role: f.Id == AssignmentFields.Assignee ? null : f.Name)
             : null));
         roles.Changed += (f, id) => _ = SetRoleAsync(f, id);
+        roles.Closed += () =>
+        {
+            if (!_redrawWhenClosed || _ctx is not { } c) return;
+            _redrawWhenClosed = false;
+            RenderFacts(c);
+        };
         return roles;
     }
 
