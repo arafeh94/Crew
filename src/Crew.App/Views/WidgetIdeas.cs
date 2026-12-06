@@ -9,7 +9,13 @@ internal static class WidgetIdeas
 {
     /// <param name="Label">On the chip: a few words.</param>
     /// <param name="Prompt">In the box after a click: what to build, from which data, and how it behaves.</param>
-    public sealed record Idea(string Label, string Prompt);
+    public sealed record Idea(string Label, string Prompt)
+    {
+        /// <summary>Works on AWS logs: its request names the + AWS logs chip, which a click on it turns on.</summary>
+        public bool NeedsAws => Prompt.Contains("+ AWS logs", StringComparison.Ordinal);
+        /// <summary>Works on a folder: its request names the + Local folder chip, which a click on it asks for.</summary>
+        public bool NeedsFolder => Prompt.Contains("+ Local folder", StringComparison.Ordinal);
+    }
 
     public static readonly IReadOnlyList<Idea> All =
     [

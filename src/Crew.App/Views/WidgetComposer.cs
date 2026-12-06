@@ -14,7 +14,7 @@ namespace Crew.App.Views;
 /// The widget builder's start ("What should your next widget do?"): a prompt box that grows from 2 to 6 lines, context
 /// chips that say what the widget works with (+ Jira: a project or issue, + AWS logs: one of Connect's log groups,
 /// + Local folder: a folder given to the widget), Ctrl+Enter or Build it, and three example chips that roll through
-/// <see cref="WidgetIdeas"/>: a click puts the idea's full request in the box (it doesn't send it). <see cref="WidgetPage"/> runs the request as an agent round, as before.
+/// <see cref="WidgetIdeas"/>: a click puts the idea's full request in the box (it doesn't send it) and turns on the chips it needs (+ AWS logs, + Local folder). <see cref="WidgetPage"/> runs the request as an agent round, as before.
 /// Self heal and Idea! switch the box from a widget to a change of Crew's own code (<see cref="AppChanges"/>): Self heal
 /// reads Crew's log and fixes what it shows (the box is optional: extra instructions or a problem to fix), Idea! builds
 /// the feature the box describes. The page stays as it is: only the picked chip lights, and the box's hint and the
@@ -24,7 +24,9 @@ internal sealed class WidgetComposer
 {
     /// <summary>What a chip added: its label on the chip, and the line the agent reads.</summary>
     /// <param name="WidgetOnly">Only means something to a widget (AWS logs): left out of a Self heal or Idea! request.</param>
-    private sealed record Context(string Label, string Text, string? Folder = null, bool WidgetOnly = false);
+    /// <param name="Kind">"jira", "aws" or "folder": which + chip added it.</param>
+    /// <param name="FromIdea">Turned on by an example chip, not by hand: the next example drops it if it doesn't need it.</param>
+    private sealed record Context(string Label, string Text, string? Folder = null, bool WidgetOnly = false, string Kind = "", bool FromIdea = false);
 
     private const double LineHeight = 22;
 
@@ -47,6 +49,8 @@ internal sealed class WidgetComposer
     private readonly SearchPicker _jira = new("", "Find a project or issue") { Command = true };
     private readonly SearchPicker _aws = new("", "Find a log group") { Command = true };
     private bool _issuesLoaded;
+    // The log-group list was opened by an example chip: what's picked there counts as the example's.
+    private bool _awsForIdea;
 
     // What a mode changes: the box's hint and the Build button.
     private readonly string _buildGlyph, _placeholder;
@@ -132,8 +136,8 @@ internal sealed class WidgetComposer
         _addFolder.Click += async (_, _) => await PickFolderAsync();
         _jira.Changed += tag => Add(new Context(tag.StartsWith("issue:") ? tag[6..] : "Project " + tag[8..], tag.StartsWith("issue:")
             ? $"Jira issue {tag[6..]}: read it with crew.jira (GET /rest/api/3/issue/{tag[6..]})."
-            : $"Jira project {tag[8..]}: search it with crew.jira (JQL project = {tag[8..]}).", null));
-        _aws.Changed += tag => AwsPicked(tag);
+            : $"Jira project {tag[8..]}: search it with crew.jira (JQL project = {tag[8..]}).", null, Kind: "jira"));
+        _aws.Changed += tag => { AwsPicked(tag, _awsForIdea); _awsForIdea = false; };
         ShowChips();
 
         var hint = new TextBlock { Text = "Ctrl + Enter", FontSize = 12, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
@@ -218,10 +222,11 @@ internal sealed class WidgetComposer
             ShowIdea(slot, NextIdea());
             chip.Click += (_, _) =>
             {
-                var prompt = _ideas[slot].Prompt;
-                Input.Text = prompt;
+                var idea = _ideas[slot];
+                Input.Text = idea.Prompt;
                 Input.Focus(FocusState.Programmatic);
-                Input.SelectionStart = prompt.Length;
+                Input.SelectionStart = idea.Prompt.Length;
+                UseIdeaChips(idea);
             };
             examples.Children.Add(chip);
         }
@@ -410,9 +415,31 @@ internal sealed class WidgetComposer
         catch (Exception ex) { Log.Write($"widget builder: my issues: {ex.Message}"); }
     }
 
-    /// <summary>Connect's log groups (environment, region, group), never its keys: the widget asks for its own.</summary>
-    private void OpenAws()
+    /// <summary>
+    /// An example picked: the chips its request needs come on (AWS logs: Connect's only log group straight away, the list
+    /// to pick from when there are several; a folder: the folder picker), and chips an earlier example turned on that this
+    /// one doesn't need go. Chips added by hand stay.
+    /// </summary>
+    private async void UseIdeaChips(WidgetIdeas.Idea idea)
     {
+        try
+        {
+            if (_contexts.RemoveAll(c => c.FromIdea && !(c.Kind == "aws" && idea.NeedsAws || c.Kind == "folder" && idea.NeedsFolder)) > 0) ShowChips();
+            if (idea.NeedsAws && !_contexts.Any(c => c.Kind == "aws"))
+            {
+                var groups = ConnectProfiles().ToList();
+                if (groups.Count > 1) { OpenAws(forIdea: true); return; }
+                AwsPicked(groups.Count == 1 ? $"aws:{groups[0].Region}|{groups[0].Group}|{groups[0].Env}" : "aws:any", fromIdea: true);
+            }
+            if (idea.NeedsFolder && !_contexts.Any(c => c.Kind == "folder")) await PickFolderAsync(fromIdea: true);
+        }
+        catch (Exception ex) { Log.Write($"widget builder: example chips: {ex.Message}"); }
+    }
+
+    /// <summary>Connect's log groups (environment, region, group), never its keys: the widget asks for its own.</summary>
+    private void OpenAws(bool forIdea = false)
+    {
+        _awsForIdea = forIdea;
         var choices = new List<SearchPicker.Choice>();
         foreach (var (env, region, group) in ConnectProfiles())
             choices.Add(new SearchPicker.Choice($"aws:{region}|{group}|{env}", env.Length > 0 ? $"{env} · {group}" : group, "Connect's log groups", region));
@@ -421,15 +448,16 @@ internal sealed class WidgetComposer
         _aws.OpenAt(_addAws);
     }
 
-    private void AwsPicked(string tag)
+    private void AwsPicked(string tag, bool fromIdea = false)
     {
         const string how = "Sign AWS requests the way the Connect widget does (copy its aws.js from Crew's widget gallery folder, " +
                            "WidgetGallery\\connect next to Crew.App.exe) and ask the user for an AWS access key in the widget's own settings, " +
                            "kept with crew.storage: never put a key in the code.";
-        if (tag == "aws:any") { Add(new Context("AWS logs", "AWS CloudWatch logs; the user picks the log group. " + how, WidgetOnly: true)); return; }
+        if (tag == "aws:any") { Add(new Context("AWS logs", "AWS CloudWatch logs; the user picks the log group. " + how, WidgetOnly: true, Kind: "aws", FromIdea: fromIdea)); return; }
         var parts = tag[4..].Split('|');
         var (region, group, env) = (parts[0], parts[1], parts.Length > 2 ? parts[2] : "");
-        Add(new Context(env.Length > 0 ? $"AWS · {env}" : "AWS logs", $"AWS CloudWatch logs: log group {group} in {region}{(env.Length > 0 ? $" ({env})" : "")}. " + how, WidgetOnly: true));
+        Add(new Context(env.Length > 0 ? $"AWS · {env}" : "AWS logs", $"AWS CloudWatch logs: log group {group} in {region}{(env.Length > 0 ? $" ({env})" : "")}. " + how,
+            WidgetOnly: true, Kind: "aws", FromIdea: fromIdea));
     }
 
     private static IEnumerable<(string Env, string Region, string Group)> ConnectProfiles()
@@ -445,13 +473,13 @@ internal sealed class WidgetComposer
         }
     }
 
-    private async Task PickFolderAsync()
+    private async Task PickFolderAsync(bool fromIdea = false)
     {
         var picker = new Windows.Storage.Pickers.FolderPicker();
         picker.FileTypeFilter.Add("*");
         WinRT.Interop.InitializeWithWindow.Initialize(picker, App.MainHwnd);
         if (await picker.PickSingleFolderAsync() is not { } folder) return;
-        Add(new Context("Folder · " + folder.Name, "", folder.Path));
+        Add(new Context("Folder · " + folder.Name, "", folder.Path, Kind: "folder", FromIdea: fromIdea));
     }
 
     private void Add(Context c)
