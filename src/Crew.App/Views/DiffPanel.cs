@@ -24,6 +24,8 @@ internal sealed class DiffPanel
 
     public bool IsOpen => _host.Children.Contains(_panel);
 
+    private long _shownAt;
+
     /// <summary>The panel closed (by any means).</summary>
     public event Action? Closed;
 
@@ -51,7 +53,8 @@ internal sealed class DiffPanel
         host.Background ??= new SolidColorBrush(Microsoft.UI.Colors.Transparent); // the page's empty space takes clicks too
         host.AddHandler(UIElement.TappedEvent, new TappedEventHandler((_, e) =>
         {
-            if (Key is null) return;
+            // The tap of the button that opened it (outside the panel) comes after its click: not a click outside.
+            if (Key is null || Environment.TickCount64 - _shownAt < 400) return;
             for (var d = e.OriginalSource as DependencyObject; d is not null; d = VisualTreeHelper.GetParent(d))
                 if (d == _panel || keepsOpen?.Invoke(d) == true) return;
             Close();
@@ -68,6 +71,7 @@ internal sealed class DiffPanel
         var open = IsOpen;
         if (open && string.Equals(Key, key, StringComparison.OrdinalIgnoreCase)) return false;
         Key = key;
+        _shownAt = Environment.TickCount64;
         _panel.Children.Clear();
         _panel.Children.Add(make(() => { if (string.Equals(Key, key, StringComparison.OrdinalIgnoreCase)) Close(); }).Root);
         _panel.Children.Add(Grip());

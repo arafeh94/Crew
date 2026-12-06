@@ -860,6 +860,7 @@ public sealed partial class MainWindow : Window
     private readonly Grid _right = new();
     private UIElement[] _rightNormal = [];
     private (string Key, UIElement Root)? _panel;
+    private DiffPanel? _homeDiff;
 
     /// <summary>
     /// Shows the task in the right column instead of New issue / Actions / Activity: description, add comment,
@@ -870,7 +871,7 @@ public sealed partial class MainWindow : Window
         var key = issueKey.ToUpperInvariant();
         if (_panel is { } open && open.Key == key) return;
         CloseTaskPanel();
-        var page = new IssuePage(key, CloseTaskPanel, panel: true, openTab: () => { CloseTaskPanel(); OpenIssueTab(key); }, preview: preview);
+        var page = new IssuePage(key, CloseTaskPanel, panel: true, openTab: () => { CloseTaskPanel(); OpenIssueTab(key); }, preview: preview, diffPanel: _homeDiff);
         var root = Opening(page.Root);
         Grid.SetRowSpan((FrameworkElement)root, 2);
         foreach (var e in _rightNormal) e.Visibility = Visibility.Collapsed;
@@ -918,6 +919,7 @@ public sealed partial class MainWindow : Window
 
     private void CloseTaskPanel()
     {
+        _homeDiff?.Close(); // a diff belongs to the issue in the side panel
         if (_panel is not { } open) return;
         _right.Children.Remove(open.Root);
         _panel = null;
@@ -1616,6 +1618,8 @@ public sealed partial class MainWindow : Window
         Grid.SetColumn(right, 1);
         body.Children.Add(left);
         body.Children.Add(right);
+        // The side panel's Diff slides in over Home's right side (the same diff panel as the issue page and Pull Requests).
+        _homeDiff = new DiffPanel(body, new Thickness(0));
 
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });

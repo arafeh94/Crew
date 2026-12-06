@@ -94,8 +94,10 @@ public sealed partial class IssuePage
     /// opens the full issue tab.
     /// </param>
     /// <param name="preview">What the board row already shows, so the header is filled before Jira answers.</param>
-    public IssuePage(string key, Action back, bool panel = false, Action? openTab = null, IssuePreview? preview = null)
+    /// <param name="diffPanel">The side panel's host page's diff panel (Home's): Diff opens there, not in a tab.</param>
+    internal IssuePage(string key, Action back, bool panel = false, Action? openTab = null, IssuePreview? preview = null, DiffPanel? diffPanel = null)
     {
+        _diffPanel = diffPanel;
         _key = key.ToUpperInvariant();
         _back = back;
         _panel = panel;
@@ -358,7 +360,7 @@ public sealed partial class IssuePage
         return root;
     }
 
-    /// <summary>The full page's diff side panel; null in the board's side panel (Diff opens a tab there).</summary>
+    /// <summary>The diff side panel: the full page's own, or the host page's (Home) for the side panel; null opens a tab.</summary>
     private DiffPanel? _diffPanel;
 
     /// <summary>The issue's branches in the diff side panel (a tab when there's no room for one).</summary>
