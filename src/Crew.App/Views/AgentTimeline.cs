@@ -64,7 +64,11 @@ public sealed class AgentTimeline : Grid
 
         _rows.RenderTransform = _shift;
         // Room inside the clip, around the rows, for the active dot's pulse: it grows past the node's left and top edges.
-        _viewport = new Grid { Height = RowHeight * Visible + PulseRoom, Padding = new Thickness(PulseRoom, PulseRoom, PulseRoom, 0), HorizontalAlignment = HorizontalAlignment.Center, Children = { _rows } };
+        // The rows sit on a Canvas, which never clips: in a panel, more rows than fit made the rows taller than their
+        // slot, and WinUI clipped them to it, cutting the pulse at the rows' left edge. The viewport's own clip is the
+        // only one.
+        var canvas = new Canvas { Children = { _rows } };
+        _viewport = new Grid { Height = RowHeight * Visible + PulseRoom, Padding = new Thickness(PulseRoom, PulseRoom, PulseRoom, 0), HorizontalAlignment = HorizontalAlignment.Center, Children = { canvas } };
         SetColumnWidth(Column);
 
         var stack = new StackPanel { Spacing = 36 - PulseRoom };
@@ -208,6 +212,7 @@ public sealed class AgentTimeline : Grid
     private void SetColumnWidth(double width)
     {
         _viewport.Width = width + 2 * PulseRoom;
+        _rows.Width = width; // on the Canvas, the rows don't stretch to the column by themselves
         _viewport.Clip = new RectangleGeometry { Rect = new Rect(0, 0, width + 2 * PulseRoom, RowHeight * Visible + PulseRoom) };
     }
 
@@ -360,8 +365,10 @@ public sealed class AgentTimeline : Grid
             };
             var words = new StackPanel { Spacing = 3 };
             // The title, then how long this step has taken: a long step visibly ticks instead of looking frozen.
-            var heading = new Grid();
-            heading.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Auto) });
+            // The title takes what is left beside the time (a long one ends in "…"): sized to its text, it made the row
+            // wider than the column, and WinUI clips an overflowing row to its bounds, cutting the dot's pulse on the left.
+            var heading = new Grid { HorizontalAlignment = HorizontalAlignment.Left };
+            heading.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             heading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             SetColumn(_time, 1);
             heading.Children.Add(_title);
