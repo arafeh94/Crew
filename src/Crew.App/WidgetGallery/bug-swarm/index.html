@@ -212,8 +212,10 @@
 <div id="notes" aria-live="polite"></div>
 
 <script src="data.js"></script>
+<script src="world.js"></script>
 <script src="game.js"></script>
 <script src="net.js"></script>
+<script src="art.js"></script>
 <script src="crew-room.js"></script>
 <script src="room.js"></script>
 <script src="crew-party.js"></script>
@@ -243,7 +245,7 @@
    * sentAt, picked. Both: labels, people (id → {name, character}), paused, fought (issue keys), over.
    */
   let run = null;
-  const fx = { parts: [], nums: [], rings: [], shake: 0 };
+  const fx = { parts: [], nums: [], rings: [], lines: [], shake: 0 };
   const keys = new Set();
 
   // ---------- theme: the canvas uses Crew's colours
@@ -252,8 +254,8 @@
     const cs = getComputedStyle(document.documentElement), v = n => cs.getPropertyValue(n).trim();
     C = { page: v("--bg"), panel: v("--panel"), panel2: v("--panel2"), line: v("--line"), text: v("--text"), muted: v("--muted"), faint: v("--faint"),
       accent: v("--accent"), ok: v("--ok"), bad: v("--bad"), warn: v("--warn"), info: v("--info"), review: v("--review"), onAccent: v("--on-accent") };
-    C.dev = { frontend: C.accent, backend: C.ok, qa: C.review, devops: C.warn };
-    C.bug = { swarm: C.bad, flaky: C.warn, conflict: C.review, leak: C.info, shard: C.review, miniboss: C.warn, boss: C.bad };
+    A.theme(C);
+    C.dev = A.P.dev; C.bug = A.P.bug;
     drawLogo(); devCards.forEach((c, id) => drawDev(c.icon, id));
   }
 
@@ -269,81 +271,15 @@
     SCALE = Math.max(0.5, Math.max(W / 1100, H / 700));
   }
 
-  function shade(color, a) {
-    if (!color) return `rgba(128,128,128,${a})`;
-    if (color.startsWith("#")) {
-      const h = color.length === 4 ? color.slice(1).split("").map(c => c + c).join("") : color.slice(1, 7);
-      return `rgba(${parseInt(h.slice(0, 2), 16)},${parseInt(h.slice(2, 4), 16)},${parseInt(h.slice(4, 6), 16)},${a})`;
-    }
-    return `color-mix(in srgb, ${color} ${Math.round(a * 100)}%, transparent)`;
-  }
-
-  /** A bug: body, head, six legs and feelers, facing its heading. */
-  function bugShape(c, x, y, r, color, phase, a, blink) {
-    c.save();
-    c.translate(x, y); c.rotate(a + Math.PI / 2);
-    c.globalAlpha = blink ? 0.35 : 1;
-    const legs = Math.sin(phase) * r * 0.25;
-    c.strokeStyle = color; c.lineWidth = Math.max(1.2, r * 0.13); c.lineCap = "round";
-    c.beginPath();
-    for (let i = -1; i <= 1; i++) {
-      const ly = i * r * 0.45, sw = (i % 2 ? legs : -legs);
-      c.moveTo(-r * 0.4, ly); c.lineTo(-r * 1.05, ly + sw - r * 0.15);
-      c.moveTo(r * 0.4, ly); c.lineTo(r * 1.05, ly - sw - r * 0.15);
-    }
-    c.moveTo(-r * 0.2, -r * 0.95); c.lineTo(-r * 0.5, -r * 1.45);
-    c.moveTo(r * 0.2, -r * 0.95); c.lineTo(r * 0.5, -r * 1.45);
-    c.stroke();
-    c.fillStyle = color;
-    c.beginPath(); c.ellipse(0, r * 0.15, r * 0.62, r * 0.82, 0, 0, Math.PI * 2); c.fill();
-    c.fillStyle = shade(C.page, 0.55);
-    c.beginPath(); c.ellipse(0, -r * 0.72, r * 0.4, r * 0.32, 0, 0, Math.PI * 2); c.fill();
-    c.strokeStyle = shade(C.page, 0.45); c.lineWidth = Math.max(1, r * 0.08);
-    c.beginPath(); c.moveTo(0, -r * 0.35); c.lineTo(0, r * 0.9); c.stroke();
-    if (blink) { c.setLineDash([3, 3]); c.strokeStyle = color; c.beginPath(); c.ellipse(0, r * 0.15, r * 0.8, r, 0, 0, Math.PI * 2); c.stroke(); }
-    c.restore();
-  }
-
-  /** A developer: a round body in their colour, a laptop-glow visor looking the way they face. */
-  function devShape(c, x, y, r, id, face, down) {
-    const col = down ? C.faint : C.dev[id] || C.accent;
-    c.save(); c.translate(x, y);
-    c.fillStyle = shade(C.page, 0.5); c.beginPath(); c.ellipse(0, r * 0.95, r * 0.9, r * 0.3, 0, 0, Math.PI * 2); c.fill();
-    c.fillStyle = col; c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2); c.fill();
-    c.fillStyle = C.page; c.beginPath(); c.roundRect(face * r * 0.15 - r * 0.6, -r * 0.42, r * 1.2, r * 0.5, r * 0.25); c.fill();
-    c.fillStyle = col;
-    c.beginPath(); c.arc(face * r * 0.32 - r * 0.22, -r * 0.17, r * 0.12, 0, Math.PI * 2); c.arc(face * r * 0.32 + r * 0.22, -r * 0.17, r * 0.12, 0, Math.PI * 2); c.fill();
-    // what they carry: a mark per developer
-    c.strokeStyle = C.page; c.lineWidth = r * 0.14; c.lineCap = "round"; c.lineJoin = "round";
-    c.beginPath();
-    if (id === "frontend") { c.moveTo(-r * 0.3, r * 0.3); c.lineTo(-r * 0.5, r * 0.5); c.lineTo(-r * 0.3, r * 0.7); c.moveTo(r * 0.3, r * 0.3); c.lineTo(r * 0.5, r * 0.5); c.lineTo(r * 0.3, r * 0.7); }
-    else if (id === "backend") { c.ellipse(0, r * 0.38, r * 0.35, r * 0.12, 0, 0, Math.PI * 2); c.moveTo(-r * 0.35, r * 0.38); c.lineTo(-r * 0.35, r * 0.62); c.moveTo(r * 0.35, r * 0.38); c.lineTo(r * 0.35, r * 0.62); }
-    else if (id === "qa") { c.moveTo(-r * 0.3, r * 0.5); c.lineTo(-r * 0.05, r * 0.72); c.lineTo(r * 0.38, r * 0.3); }
-    else { c.moveTo(0, r * 0.25); c.lineTo(0, r * 0.75); c.moveTo(-r * 0.22, r * 0.45); c.lineTo(0, r * 0.25); c.lineTo(r * 0.22, r * 0.45); }
-    c.stroke();
-    c.restore();
-  }
-
+  // The drawing itself is art.js: here the scene is put together, back to front.
+  const A = window.BugSwarmArt;
   function drawLogo() {
     const c = $("logo").getContext("2d");
-    c.clearRect(0, 0, 80, 80);
-    bugShape(c, 40, 44, 22, C.bad, 0.6, -Math.PI / 2, false);
+    c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, 80, 80);
+    A.bugAt(c, "swarm", 40, 44, 22, -Math.PI / 2, 1);
   }
 
-  /** A story point: a diamond, bigger and warmer the more it's worth; a merged PR (chest) is a box. */
-  function gemShape(c, g, t) {
-    if (g.chest) {
-      const s = 11 + Math.sin(t * 4) * 1.5;
-      c.fillStyle = C.warn; c.beginPath(); c.roundRect(g.x - s, g.y - s * 0.8, s * 2, s * 1.6, 3); c.fill();
-      c.strokeStyle = C.page; c.lineWidth = 2; c.beginPath(); c.moveTo(g.x - s, g.y - s * 0.15); c.lineTo(g.x + s, g.y - s * 0.15); c.stroke();
-      return;
-    }
-    const s = g.xp >= 5 ? 7 : g.xp >= 2 ? 5.5 : 4.2;
-    c.fillStyle = g.xp >= 5 ? C.warn : g.xp >= 2 ? C.ok : C.accent;
-    c.beginPath(); c.moveTo(g.x, g.y - s * 1.3); c.lineTo(g.x + s, g.y); c.lineTo(g.x, g.y + s * 1.3); c.lineTo(g.x - s, g.y); c.closePath(); c.fill();
-  }
-
-  let lastAngles = new Map();
+  let lastAngles = new Map(), lastPos = new Map();
   function draw(v, t, dt) {
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     ctx.fillStyle = C.page; ctx.fillRect(0, 0, W, H);
@@ -352,107 +288,127 @@
     if (mine) { const k = 1 - Math.exp(-dt * 12); cam.x += (mine.x - cam.x) * k; cam.y += (mine.y - cam.y) * k; }
     const sx = fx.shake > 0 && !reduce ? (Math.random() - 0.5) * fx.shake : 0, sy = fx.shake > 0 && !reduce ? (Math.random() - 0.5) * fx.shake : 0;
     fx.shake = Math.max(0, fx.shake - dt * 30);
-
-    // the floor: a dot grid that moves with you
-    const step = 64 * SCALE, ox = (W / 2 - cam.x * SCALE) % step, oy = (H / 2 - cam.y * SCALE) % step;
-    ctx.fillStyle = shade(C.text, 0.07);
-    for (let x = ox - step; x < W + step; x += step) for (let y = oy - step; y < H + step; y += step) ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
-
-    ctx.setTransform(DPR * SCALE, 0, 0, DPR * SCALE, DPR * (W / 2 - cam.x * SCALE + sx), DPR * (H / 2 - cam.y * SCALE + sy));
+    A.begin({ k: DPR * SCALE, ox: DPR * (W / 2 - cam.x * SCALE + sx), oy: DPR * (H / 2 - cam.y * SCALE + sy), reduce });
+    A.world(ctx);
     const vw = W / SCALE / 2 + 80, vh = H / SCALE / 2 + 80;
     const seen = o => Math.abs(o.x - cam.x) < vw + (o.r || 0) && Math.abs(o.y - cam.y) < vh + (o.r || 0);
+    const x0 = cam.x - vw, x1 = cam.x + vw, y0 = cam.y - vh, y1 = cam.y + vh;
 
-    for (const g of v.gems) if (seen(g)) gemShape(ctx, g, t);
-
-    // code review: a soft circle around whoever has it
+    // the ground, then what lies flat on it: ponds, grass, flowers, bushes; splats; story points
+    A.ground(ctx, run && run.world, x0 - 100, y0 - 100, x1 + 100, y1 + 100);
+    const flat = [], order = [];
+    for (const o of run && run.world ? run.world.inView(x0, y0, x1, y1 + 160) : []) {
+      if (o.solid) order.push({ y: A.depth(o), o }); else flat.push(o);
+    }
+    flat.sort((a, b) => (b.type === "pond") - (a.type === "pond") || a.y - b.y);
+    for (const o of flat) A.thing(ctx, o);
+    A.drawDecals(ctx, run && run.paused ? 0 : dt, seen);
+    for (const g of v.gems) if (seen(g)) A.gem(ctx, g, t);
     for (const p of v.players) {
       if (!p.alive || !p.weapons.review) continue;
-      const st = G.weaponStats("review", p.weapons.review, p);
-      ctx.fillStyle = shade(C.dev[p.character], 0.08); ctx.strokeStyle = shade(C.dev[p.character], 0.25); ctx.lineWidth = 1.5;
-      ctx.beginPath(); ctx.arc(p.x, p.y, st.radius, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      A.aura(ctx, p, G.weaponStats("review", p.weapons.review, p).radius, C.dev[p.character], t);
     }
-    for (const sh of v.shots) {
-      if (sh.kind === "migration") {
-        ctx.strokeStyle = shade(C.ok, 0.55); ctx.lineWidth = 6;
-        ctx.beginPath(); ctx.arc(sh.x, sh.y, sh.r, 0, Math.PI * 2); ctx.stroke();
-      } else if (sh.kind === "deploy") {
-        ctx.strokeStyle = shade(C.warn, 0.8); ctx.lineWidth = 2; ctx.setLineDash([6, 5]);
-        ctx.beginPath(); ctx.arc(sh.x, sh.y, sh.r, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
-        ctx.fillStyle = shade(C.warn, 0.18 + 0.3 * (1 - Math.min(1, sh.delay / 0.6)));
-        ctx.beginPath(); ctx.arc(sh.x, sh.y, sh.r * (1 - Math.min(1, sh.delay / 0.6)), 0, Math.PI * 2); ctx.fill();
-      }
-    }
+    for (const sh of v.shots) if (sh.kind === "migration") A.shot(ctx, sh, t);
 
-    // bugs: they face where they're going (from the last frame), legs scuttling
-    const angles = new Map();
+    // bugs face where they're going (from the last frame)
+    const angles = new Map(), bugs = [];
     for (const b of v.bugs) {
       if (!seen(b)) continue;
       const was = lastAngles.get(b.id);
       let a = was ? was.a : Math.atan2((mine ? mine.y : 0) - b.y, (mine ? mine.x : 0) - b.x);
       if (was && (b.x !== was.x || b.y !== was.y)) { const na = Math.atan2(b.y - was.y, b.x - was.x); let d = na - a; d = Math.atan2(Math.sin(d), Math.cos(d)); a += d * 0.3; }
       angles.set(b.id, { a, x: b.x, y: b.y });
-      const color = C.bug[b.kind] || C.bad;
-      bugShape(ctx, b.x, b.y, b.r, color, t * 18 + b.id, a, b.blink);
-      if (b.slow) { ctx.strokeStyle = shade(C.info, 0.7); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(b.x, b.y, b.r * 1.3, 0, Math.PI * 2); ctx.stroke(); }
-      if (b.label && (b.kind === "miniboss" || b.kind === "boss" || !reduce)) {
+      bugs.push(b);
+      order.push({ y: b.y, b });
+    }
+    lastAngles = angles;
+    A.shadows(ctx, bugs);
+
+    // trees, rocks, mountains, bugs and developers, back to front: lower on screen is in front
+    const moved = new Map();
+    for (const p of v.players) {
+      const was = lastPos.get(p.id);
+      moved.set(p.id, !!was && dt > 0 && Math.hypot(p.x - was.x, p.y - was.y) / dt > 25);
+      if (seen(p)) order.push({ y: p.y, p });
+    }
+    lastPos = new Map(v.players.map(p => [p.id, { x: p.x, y: p.y }]));
+    order.sort((a, b) => a.y - b.y);
+    const look = mine && mine.alive ? mine : null;
+    for (const it of order) {
+      if (it.o) A.thing(ctx, it.o, look && A.behind(it.o, look.x, look.y - 10) ? 0.42 : undefined);
+      else if (it.b) A.bug(ctx, it.b, angles.get(it.b.id).a, t);
+      else {
+        const p = it.p;
+        A.dev(ctx, p.x, p.y, 14, p.character, { t, face: p.face, down: !p.alive, hurt: p.hurt, moving: moved.get(p.id) });
+        if (!p.alive) {
+          ctx.strokeStyle = C.ok; ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.arc(p.x, p.y, 22, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, p.revive / 3)); ctx.stroke();
+        }
+      }
+    }
+
+    // on top: tests orbiting, what developers throw, enemy fire
+    for (const p of v.players) if (p.alive) for (const o of G.orbiters(p, v.t)) if (seen(o)) A.orbiter(ctx, o, t);
+    for (const sh of v.shots) if (sh.kind !== "migration" && seen(sh)) A.shot(ctx, sh, t);
+    for (const f of v.foes || []) if (seen(f)) A.foe(ctx, f, t);
+
+    // names, keys and health bars
+    for (const b of bugs) {
+      const color = C.bug[b.kind] || C.bad, big = b.kind === "miniboss" || b.kind === "boss";
+      if (b.label && (big || !reduce)) {
         const l = run.labels[b.label - 1];
         if (l) {
-          const big = b.kind === "miniboss" || b.kind === "boss";
           ctx.font = `${big ? 700 : 600} ${big ? 13 : 10}px "Cascadia Mono", Consolas, monospace`;
           const tag = l.key || l.summary, w = ctx.measureText(tag).width + 10, y = b.y - b.r * 1.6 - (big ? 14 : 8);
-          ctx.fillStyle = shade(C.panel, 0.92); ctx.beginPath(); ctx.roundRect(b.x - w / 2, y - (big ? 9 : 7), w, big ? 18 : 14, 4); ctx.fill();
+          ctx.fillStyle = A.alpha(C.panel, 0.92); ctx.beginPath(); ctx.roundRect(b.x - w / 2, y - (big ? 9 : 7), w, big ? 18 : 14, 4); ctx.fill();
           ctx.fillStyle = color; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(tag, b.x, y + 0.5);
         }
       }
-      if (b.kind === "miniboss" || b.kind === "boss") {
-        const w = b.r * 1.8;
-        ctx.fillStyle = shade(C.panel, 0.9); ctx.fillRect(b.x - w / 2, b.y + b.r * 1.15, w, 5);
-        ctx.fillStyle = color; ctx.fillRect(b.x - w / 2, b.y + b.r * 1.15, w * b.hp, 5);
+      if (big) {
+        const w = b.r * 1.8, y = b.y + b.r * 1.2;
+        ctx.fillStyle = A.alpha(C.panel, 0.9); ctx.beginPath(); ctx.roundRect(b.x - w / 2 - 1, y - 1, w + 2, 7, 3); ctx.fill();
+        ctx.fillStyle = color; ctx.beginPath(); ctx.roundRect(b.x - w / 2, y, Math.max(0, w * b.hp), 5, 2.5); ctx.fill();
       }
     }
-    lastAngles = angles;
-
-    // developers, their orbiting tests, then what they throw
     for (const p of v.players) {
       if (!seen(p)) continue;
-      devShape(ctx, p.x, p.y, 14, p.character, p.face, !p.alive);
-      if (!p.alive) {
-        ctx.strokeStyle = C.ok; ctx.lineWidth = 3;
-        ctx.beginPath(); ctx.arc(p.x, p.y, 22, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, p.revive / 3)); ctx.stroke();
-      }
-      const w = 30;
-      ctx.fillStyle = shade(C.panel, 0.9); ctx.fillRect(p.x - w / 2, p.y + 19, w, 4);
-      ctx.fillStyle = p.hp / p.maxHp > 0.35 ? C.ok : C.bad; ctx.fillRect(p.x - w / 2, p.y + 19, w * Math.max(0, p.hp / p.maxHp), 4);
+      const w = 30, f = Math.max(0, p.hp / p.maxHp);
+      ctx.fillStyle = A.alpha(C.panel, 0.9); ctx.beginPath(); ctx.roundRect(p.x - w / 2 - 1, p.y + 21, w + 2, 6, 3); ctx.fill();
+      ctx.fillStyle = f > 0.35 ? C.ok : C.bad; ctx.beginPath(); ctx.roundRect(p.x - w / 2, p.y + 22, w * f, 4, 2); ctx.fill();
       if (p.id !== myId()) {
         ctx.font = "600 11px 'Segoe UI', system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
-        ctx.fillStyle = C.text; ctx.fillText(p.name.split(" ")[0], p.x, p.y - 22);
-      }
-      for (const o of G.orbiters(p, v.t)) {
-        ctx.fillStyle = C.ok; ctx.beginPath(); ctx.roundRect(o.x - o.size / 2 - 2, o.y - o.size / 2 - 2, o.size + 4, o.size + 4, 3); ctx.fill();
-        ctx.strokeStyle = C.page; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(o.x - 3.5, o.y); ctx.lineTo(o.x - 1, o.y + 3); ctx.lineTo(o.x + 4, o.y - 3); ctx.stroke();
-      }
-    }
-    for (const sh of v.shots) {
-      if (sh.kind === "linter") {
-        ctx.strokeStyle = C.accent; ctx.lineWidth = 4; ctx.lineCap = "round";
-        ctx.beginPath(); ctx.moveTo(sh.x - Math.cos(sh.a) * 12, sh.y - Math.sin(sh.a) * 12); ctx.lineTo(sh.x, sh.y); ctx.stroke();
-      } else if (sh.kind === "duck") {
-        ctx.fillStyle = C.warn; ctx.beginPath(); ctx.arc(sh.x, sh.y, 7, 0, Math.PI * 2); ctx.arc(sh.x + 5, sh.y - 6, 4.5, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = C.bad; ctx.beginPath(); ctx.moveTo(sh.x + 9, sh.y - 7); ctx.lineTo(sh.x + 13, sh.y - 5); ctx.lineTo(sh.x + 9, sh.y - 4); ctx.fill();
+        ctx.lineWidth = 3; ctx.strokeStyle = A.alpha(C.page, 0.8); ctx.strokeText(p.name.split(" ")[0], p.x, p.y - 26);
+        ctx.fillStyle = C.text; ctx.fillText(p.name.split(" ")[0], p.x, p.y - 26);
       }
     }
 
     // effects
     for (const r of fx.rings) {
-      ctx.strokeStyle = shade(r.color, Math.max(0, r.life / r.max) * 0.8); ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.arc(r.x, r.y, r.r * (1.15 - r.life / r.max * 0.4), 0, Math.PI * 2); ctx.stroke();
+      const k = Math.max(0, r.life / r.max);
+      ctx.strokeStyle = A.alpha(r.color, k * 0.85); ctx.lineWidth = r.w || 3;
+      ctx.beginPath(); ctx.arc(r.x, r.y, r.r * (1.15 - k * 0.4), 0, Math.PI * 2); ctx.stroke();
     }
-    for (const p of fx.parts) { ctx.fillStyle = shade(p.color, Math.max(0, p.life / 0.5)); ctx.fillRect(p.x - 2, p.y - 2, 4, 4); }
-    ctx.font = "700 12px 'Cascadia Mono', Consolas, monospace"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    for (const n of fx.nums) { ctx.fillStyle = shade(C.text, Math.min(1, n.life / 0.3)); ctx.fillText(n.n, n.x, n.y); }
+    for (const p of fx.parts) {
+      const k = Math.max(0, p.life / p.max);
+      ctx.fillStyle = A.alpha(p.color, k); ctx.beginPath(); ctx.arc(p.x, p.y, p.size * (0.4 + 0.6 * k), 0, Math.PI * 2); ctx.fill();
+    }
+    for (const l of fx.lines) {
+      ctx.strokeStyle = A.alpha(l.color, Math.max(0, l.life / l.max) * 0.7); ctx.lineWidth = 2; ctx.setLineDash([4, 5]);
+      ctx.beginPath(); ctx.moveTo(l.x, l.y); ctx.lineTo(l.x2, l.y2); ctx.stroke(); ctx.setLineDash([]);
+    }
+    ctx.font = "800 12px 'Cascadia Mono', Consolas, monospace"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineWidth = 3;
+    for (const n of fx.nums) {
+      const k = Math.min(1, n.life / 0.3);
+      ctx.strokeStyle = A.alpha(C.page, k * 0.8); ctx.strokeText(n.n, n.x, n.y);
+      ctx.fillStyle = A.alpha(C.text, k); ctx.fillText(n.n, n.x, n.y);
+    }
+
+    // the screen: darker edges, red when you're nearly down
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    const low = mine && mine.alive ? Math.max(0, Math.min(1, (0.35 - mine.hp / mine.maxHp) / 0.35)) + (mine.hurt ? 0.35 : 0) : 0;
+    A.vignette(ctx, W, H, Math.min(1, low), t);
 
     // off screen: teammates always; bosses always; QA also sees the swarm coming
-    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     const edge = (x, y, color, size) => {
       const dx = (x - cam.x) * SCALE, dy = (y - cam.y) * SCALE, hw = W / 2 - 18, hh = H / 2 - 18;
       if (Math.abs(dx) < hw && Math.abs(dy) < hh) return;
@@ -464,16 +420,27 @@
     for (const p of v.players) if (p.id !== myId()) edge(p.x, p.y, C.dev[p.character], 9);
     for (const b of v.bugs) {
       if (b.kind === "boss" || b.kind === "miniboss") edge(b.x, b.y, C.bug[b.kind], b.kind === "boss" ? 12 : 9);
-      else if (mine && mine.character === "qa") edge(b.x, b.y, shade(C.bad, 0.55), 4);
+      else if (mine && mine.character === "qa") edge(b.x, b.y, A.alpha(C.bad, 0.55), 4);
     }
   }
 
   function effects(dt) {
-    for (const p of fx.parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt; }
+    const drag = Math.exp(-dt * 3);
+    for (const p of fx.parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= drag; p.vy *= drag; p.life -= dt; }
     for (const n of fx.nums) { n.y -= 30 * dt; n.life -= dt; }
     for (const r of fx.rings) r.life -= dt;
-    fx.parts = fx.parts.filter(p => p.life > 0); fx.nums = fx.nums.filter(n => n.life > 0); fx.rings = fx.rings.filter(r => r.life > 0);
+    for (const l of fx.lines) l.life -= dt;
+    fx.parts = fx.parts.filter(p => p.life > 0); fx.nums = fx.nums.filter(n => n.life > 0); fx.rings = fx.rings.filter(r => r.life > 0); fx.lines = fx.lines.filter(l => l.life > 0);
   }
+  /** A burst of bits: n of them, flying out at up to speed. */
+  function burst(x, y, color, n, speed, size, life) {
+    if (reduce) n = Math.min(n, 3);
+    for (let i = 0; i < n && fx.parts.length < 400; i++) {
+      const a = Math.random() * 6.28, s = speed * (0.35 + Math.random() * 0.65), l = life * (0.6 + Math.random() * 0.4);
+      fx.parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: l, max: l, color, size: size * (0.6 + Math.random() * 0.6) });
+    }
+  }
+  const at = id => run && run.cur && run.cur.players.find(p => p.id === id);
 
   // ---------- events: effects and messages
   function onEvents(list) {
@@ -481,15 +448,26 @@
     for (const e of list) {
       if (e.k === "hit") { if (!reduce && fx.nums.length < 60) fx.nums.push({ x: e.x + (Math.random() - 0.5) * 10, y: e.y - 10, n: e.n, life: 0.6 }); }
       else if (e.k === "kill") {
-        if (!reduce && fx.parts.length < 300) for (let i = 0; i < 5; i++) { const a = Math.random() * 6.28, s = 40 + Math.random() * 80; fx.parts.push({ x: e.x, y: e.y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0.5, color: C.bug[e.kind] || C.bad }); }
-        if (e.kind === "boss") { fx.shake = 14; beep(110, 0.4); unlock("devops"); unlock("deploy"); }
+        const k = D.BUGS[e.kind] || D.BUGS.swarm, col = C.bug[e.kind] || C.bad;
+        A.splat(e.x, e.y, k.r, col);
+        burst(e.x, e.y, col, k.big ? 22 : 7, k.big ? 260 : 150, k.big ? 4 : 2.4, 0.55);
+        if (e.kind === "boss") { fx.shake = 16; burst(e.x, e.y, C.warn, 40, 380, 4.5, 0.9); fx.rings.push({ x: e.x, y: e.y, r: 160, life: 0.7, max: 0.7, color: C.bad, w: 6 }); beep(110, 0.4); unlock("devops"); unlock("deploy"); }
+        else if (e.kind === "miniboss") { fx.shake = Math.max(fx.shake, 6); fx.rings.push({ x: e.x, y: e.y, r: 70, life: 0.45, max: 0.45, color: col, w: 4 }); }
       }
-      else if (e.k === "boom") { fx.rings.push({ x: e.x, y: e.y, r: e.r, life: 0.35, max: 0.35, color: C.warn }); fx.shake = Math.max(fx.shake, 4); }
+      else if (e.k === "boom") { fx.rings.push({ x: e.x, y: e.y, r: e.r, life: 0.35, max: 0.35, color: C.warn, w: 5 }); A.splat(e.x, e.y, e.r * 0.55, C.warn, true); burst(e.x, e.y, C.warn, 12, 220, 3, 0.45); fx.shake = Math.max(fx.shake, 4); }
+      else if (e.k === "tp") { burst(e.x, e.y, C.bug.heisen, 8, 90, 2.6, 0.45); burst(e.x2, e.y2, C.bug.heisen, 8, 90, 2.6, 0.45); fx.lines.push({ x: e.x, y: e.y, x2: e.x2, y2: e.y2, life: 0.35, max: 0.35, color: C.bug.heisen }); }
+      else if (e.k === "summon") fx.rings.push({ x: e.x, y: e.y, r: 90, life: 0.6, max: 0.6, color: C.bad, w: 4 });
+      else if (e.k === "wave") { banner("Sprint review", "A ring of bugs closes in. Break through it."); beep(220, 0.4); }
       else if (e.k === "boss") { banner(e.final ? "The release blocker" : "Epic incoming", e.key ? `${e.key} · ${e.summary}` : e.summary); beep(160, 0.5); if (e.key && run) run.fought.add(e.key); }
       else if (e.k === "miniboss") { note(e.key ? `Task ${e.key} joins the swarm: ${e.summary}` : `${e.summary} joins the swarm`); if (e.key && run) run.fought.add(e.key); }
-      else if (e.k === "level" && e.id === id) beep(660, 0.12);
+      else if (e.k === "level") {
+        const p = at(e.id);
+        if (p) { fx.rings.push({ x: p.x, y: p.y, r: 46, life: 0.5, max: 0.5, color: C.dev[p.character] || C.accent, w: 3 }); burst(p.x, p.y, C.dev[p.character] || C.accent, 10, 120, 2.2, 0.6); }
+        if (e.id === id) beep(660, 0.12);
+      }
       else if (e.k === "down") { if (e.id === id) beep(90, 0.5); else note(`${nameOf(e.id)} is down. Stand beside them for 3 seconds to revive.`, "warn"); }
-      else if (e.k === "revive") note(e.id === id ? "You're back up." : `${nameOf(e.id)} is back up.`);
+      else if (e.k === "revive") { const p = at(e.id); if (p) fx.rings.push({ x: p.x, y: p.y, r: 50, life: 0.6, max: 0.6, color: C.ok, w: 4 }); }
+      if (e.k === "revive") note(e.id === id ? "You're back up." : `${nameOf(e.id)} is back up.`);
       else if (e.k === "evolve") note(`${e.id === id ? "You" : nameOf(e.id)} combined: ${e.name}`);
       else if (e.k === "chest" && e.id === id) note("Merged PR: an extra upgrade.");
     }
@@ -649,7 +627,7 @@
   function drawDev(cvs, id) {
     const c = cvs.getContext("2d");
     c.setTransform(2, 0, 0, 2, 0, 0); c.clearRect(0, 0, 34, 34);
-    devShape(c, 17, 16, 12, id, 1, false);
+    A.dev(c, 17, 18, 11, id, { face: 1 });
   }
   function buildDevs() {
     const box = $("devs");
@@ -755,9 +733,9 @@
   function newRun(mode, o) {
     run = {
       mode, labels: o.labels || [], people: o.people || {}, paused: false, over: false, fought: new Set(), picked: null,
-      s: null, acc: 0, prev: null, cur: null, netEvents: [], snapAcc: 0, prevAt: 0, curAt: 0, pos: null, sentAt: 0, summary: null, startAt: o.at || 0,
+      s: null, world: null, acc: 0, prev: null, cur: null, netEvents: [], snapAcc: 0, prevAt: 0, curAt: 0, pos: null, sentAt: 0, summary: null, startAt: o.at || 0,
     };
-    fx.parts = []; fx.nums = []; fx.rings = []; lastAngles = new Map(); cardSig = "";
+    fx.parts = []; fx.nums = []; fx.rings = []; fx.lines = []; lastAngles = new Map(); lastPos = new Map(); cardSig = ""; A.clearDecals();
     mateRows.forEach(r => r.row.remove()); mateRows.clear();
   }
 
@@ -770,6 +748,7 @@
     const people = { [myId()]: { name: (me && me.name) || "You", character } };
     newRun("solo", { labels, people });
     run.s = G.create({ seed: (Math.random() * 4294967295) >>> 0, length: minutes * 60, issues, players: [{ id: myId(), name: people[myId()].name, character, unlocked: { deploy: unlocks.deploy } }] });
+    run.world = run.s.world;
     run.cur = N.view(run.s, labels);
     cam.x = cam.y = 0;
     setScreen("play");
@@ -782,6 +761,7 @@
     for (const p of list) people[p.id] = { name: p.name, character: p.character };
     newRun("host", { labels, people, at });
     run.s = G.create({ seed, length: minutes * 60, issues, players: list.map(p => ({ id: p.id, name: p.name, character: p.character, unlocked: { deploy: p.id === myId() ? unlocks.deploy : !!p.deploy } })) });
+    run.world = run.s.world;
     run.cur = N.view(run.s, labels);
     const mine = run.s.players.find(p => p.id === myId());
     cam.x = mine ? mine.x : 0; cam.y = mine ? mine.y : 0;
@@ -791,6 +771,7 @@
     const people = {};
     for (const p of net.players()) people[p.id] = { name: p.name, character: p.character };
     newRun("guest", { labels: m.labels, people, at: m.at - net.hostNow() + Date.now() });
+    run.world = BugSwarmWorld.make(m.seed);
     minutes = m.minutes;
   }
 
@@ -831,6 +812,7 @@
     if (mine.alive && !run.over && (h.dx || h.dy)) {
       const sp = G.stats({ ...mine, character: run.people[myId()] ? run.people[myId()].character : mine.character }).speed, len = Math.hypot(h.dx, h.dy);
       run.pos.x += h.dx / len * sp * dt; run.pos.y += h.dy / len * sp * dt;
+      if (run.world) run.world.push(run.pos, G.PLAYER_R);
       if (h.dx) run.face = h.dx;
     }
     if (now - run.sentAt > 50 && net) { run.sentAt = now; net.broadcast({ t: "input", x: Math.round(run.pos.x * 10) / 10, y: Math.round(run.pos.y * 10) / 10, dx: h.dx, dy: h.dy }); }
@@ -1351,17 +1333,18 @@
   function idle(t, dt) {
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     ctx.fillStyle = C.page; ctx.fillRect(0, 0, W, H);
-    const step = 64, ox = (-t * 12) % step;
-    ctx.fillStyle = shade(C.text, 0.06);
-    for (let x = ox - step; x < W + step; x += step) for (let y = 0; y < H + step; y += step) ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
+    A.begin({ k: DPR, ox: -DPR * t * 12, oy: 0, reduce });
+    A.world(ctx);
+    A.ground(ctx, null, t * 12 - 20, -20, t * 12 + W + 20, H + 20);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     if (reduce) return;
-    while (wander.length < 14) wander.push({ x: Math.random() * W, y: Math.random() * H, a: Math.random() * 6.28, r: 6 + Math.random() * 6, k: D.SWARM[Math.floor(Math.random() * 4)], id: Math.random() * 100 });
+    while (wander.length < 14) wander.push({ x: Math.random() * W, y: Math.random() * H, a: Math.random() * 6.28, r: 7 + Math.random() * 6, k: D.SWARM[Math.floor(Math.random() * D.SWARM.length)], id: Math.random() * 100 });
     ctx.globalAlpha = 0.35;
     for (const b of wander) {
       b.a += Math.sin(t + b.id) * dt * 0.8;
       b.x += Math.cos(b.a) * 30 * dt; b.y += Math.sin(b.a) * 30 * dt;
       if (b.x < -30) b.x = W + 20; if (b.x > W + 30) b.x = -20; if (b.y < -30) b.y = H + 20; if (b.y > H + 30) b.y = -20;
-      bugShape(ctx, b.x, b.y, b.r, C.bug[b.k], t * 14 + b.id, b.a, false);
+      A.bugAt(ctx, b.k, b.x, b.y, b.r, b.a, Math.floor(t * 10 + b.id));
     }
     ctx.globalAlpha = 1;
   }

@@ -3,15 +3,17 @@
 // replayed in the node tests. In a team run only the host's Crew runs it (guests send where they're heading and
 // draw what the host sends: net.js). Your team's Jira issues are the enemies: an epic is a boss, a task a
 // mini-boss, a bug (or anything else) one of the swarm. Nothing here writes to Jira.
-// Loaded by index.html (window.BugSwarm, after data.js) and by the node tests (module.exports).
+// The map (world.js) has trees, rocks and mountains that players and most bugs go round; bosses walk through.
+// Loaded by index.html (window.BugSwarm, after data.js and world.js) and by the node tests (module.exports).
 (function (root, make) {
-  if (typeof module === "object" && module.exports) module.exports = make(require("./data.js"));
-  else root.BugSwarm = make(root.BugSwarmData);
-})(typeof self !== "undefined" ? self : this, function (D) {
+  if (typeof module === "object" && module.exports) module.exports = make(require("./data.js"), require("./world.js"));
+  else root.BugSwarm = make(root.BugSwarmData, root.BugSwarmWorld);
+})(typeof self !== "undefined" ? self : this, function (D, W) {
   const DT = 1 / 30;
   const BASE_SPEED = 140, BASE_MAGNET = 60, PICKUP = 18, TOUCH = 14;
   const SPAWN_MIN = 620, SPAWN_MAX = 720, FAR = 1150, MAX_BUGS = 320, MAX_GEMS = 260, CELL = 80;
-  const REVIVE_TIME = 3, REVIVE_RANGE = 48, MINIBOSS_EVERY = 60, MINIBOSS_FIRST = 45;
+  const REVIVE_TIME = 3, REVIVE_RANGE = 48, MINIBOSS_EVERY = 60, MINIBOSS_FIRST = 45, PLAYER_R = 12;
+  const MAX_FOES = 220, WAVES = [0.3, 0.75];
   // Without Jira (or no open epics/tasks), the bosses still come, with made-up names and no key.
   const FALLBACK = { epics: [{ key: "", summary: "Legacy monolith" }, { key: "", summary: "Big rewrite" }], tasks: [{ key: "", summary: "Prod incident" }], bugs: [] };
 
@@ -42,9 +44,9 @@
    */
   function create(o) {
     const s = {
-      t: 0, rng: (o.seed >>> 0) || 1, length: Math.max(60, Number(o.length) || 600), nextId: 1,
-      players: [], bugs: [], shots: [], gems: [], events: [], issues: issuesOf(o.issues),
-      unlocked: { deploy: !!(o.unlocked && o.unlocked.deploy) },
+      t: 0, rng: (o.seed >>> 0) || 1, seed: (o.seed >>> 0) || 1, length: Math.max(60, Number(o.length) || 600), nextId: 1,
+      players: [], bugs: [], shots: [], foes: [], gems: [], events: [], issues: issuesOf(o.issues), waves: 0,
+      unlocked: { deploy: !!(o.unlocked && o.unlocked.deploy) }, world: null,
       spawnDebt: 0, nextMiniboss: MINIBOSS_FIRST, bossesSpawned: 0, named: 0,
       kills: 0, bossKills: 0, minibossKills: 0, over: false, won: false, grid: null,
     };
@@ -54,12 +56,13 @@
       const player = {
         id: p.id, name: String(p.name || "Player").slice(0, 40), character: D.CHARACTERS[p.character] ? p.character : "frontend",
         x: all.length > 1 ? Math.cos(a) * 40 : 0, y: all.length > 1 ? Math.sin(a) * 40 : 0, dx: 0, dy: 0, face: 1,
-        hp: c.hp, maxHp: c.hp, alive: true, revive: 0, xp: 0, level: 1, pending: 0, choices: null,
+        hp: c.hp, maxHp: c.hp, alive: true, revive: 0, hurtAt: -9, xp: 0, level: 1, pending: 0, choices: null,
         weapons: { [c.start]: 1 }, passives: {}, evolved: {}, timers: {}, kills: 0, damage: 0,
         unlocked: { deploy: s.unlocked.deploy || !!(p.unlocked && p.unlocked.deploy) },
       };
       s.players.push(player);
     });
+    s.world = W.make(s.seed);
     return s;
   }
 
@@ -140,7 +143,9 @@
       id: s.nextId++, kind, x: at.x, y: at.y, r: k.r, hp: k.hp * scale, maxHp: k.hp * scale, dmg: k.dmg * (1 + f),
       speed: k.speed * (k.big ? 1 : 0.9 + rand(s) * 0.25), xp: k.xp, slow: 0, blink: false, born: s.t, dead: false, cd: {},
       key: label ? label.key || label.summary : null, summary: label ? label.summary : null,
+      timer: (k.charge ? 3 : k.rings ? 2.5 : 0.5) + rand(s) * 2, timer2: 6, hitAt: -9, tpAt: -9, charge: false, dashing: 0, dir: null, spin: rand(s) < 0.5 ? 1 : -1, ring: 0,
     };
+    if (!k.boss) s.world.push(b, b.r);
     s.bugs.push(b);
     return b;
   }
@@ -159,12 +164,14 @@
     const rate = (1.5 + 14 * f ** 1.4) * (1 + 0.6 * (n - 1)) * (final ? 2 : 1);
     s.spawnDebt += rate * DT;
     const kinds = D.SWARM.filter(k => (D.BUGS[k].after || 0) <= f);
+    const total = kinds.reduce((t, k) => t + (D.BUGS[k].weight || 1), 0);
+    const pickKind = () => { let r = rand(s) * total; for (const k of kinds) { r -= D.BUGS[k].weight || 1; if (r < 0) return k; } return kinds[0]; };
     while (s.spawnDebt >= 1) {
       s.spawnDebt -= 1;
       if (s.bugs.length >= MAX_BUGS) { s.spawnDebt = 0; break; }
       // Every 12th bug carries one of the team's real bug keys.
       const named = s.issues.bugs.length && ++s.named % 12 === 0 ? s.issues.bugs[(s.named / 12) % s.issues.bugs.length] : null;
-      spawn(s, pickOf(s, kinds), edge(s), named);
+      spawn(s, pickKind(), edge(s), named);
     }
   }
 
@@ -185,6 +192,27 @@
     }
   }
 
+  /** Sprint review: twice a run, a ring of bugs closes in round every player. */
+  function spawnWaves(s) {
+    if (s.waves >= WAVES.length || progress(s) < WAVES[s.waves] || s.t >= s.length) return;
+    s.waves++;
+    const n = playerCount(s);
+    for (const p of s.players.filter(q => q.alive)) {
+      const count = Math.min(30 + 6 * (n - 1), MAX_BUGS + 60 - s.bugs.length);
+      for (let i = 0; i < count; i++) {
+        const a = (i / count) * Math.PI * 2;
+        spawn(s, i % 6 === 0 && progress(s) > 0.5 ? "deadlock" : "swarm", { x: p.x + Math.cos(a) * 540, y: p.y + Math.sin(a) * 540 });
+      }
+    }
+    s.events.push({ k: "wave" });
+  }
+
+  /** An enemy shot from bug b toward angle a. */
+  function foe(s, b, a, speed, dmg) {
+    if (s.foes.length >= MAX_FOES) return;
+    s.foes.push({ id: s.nextId++, x: b.x + Math.cos(a) * b.r, y: b.y + Math.sin(a) * b.r, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, r: 6, dmg, life: 4.5 });
+  }
+
   function moveBugs(s) {
     const alive = s.players.filter(p => p.alive);
     for (const b of s.bugs) {
@@ -197,9 +225,62 @@
       if (!target) continue;
       // Far behind everyone: comes back in from the edge instead of walking all the way.
       if (bd > FAR * FAR && !k.big) { Object.assign(b, edge(s)); continue; }
-      const d = Math.sqrt(bd) || 1, sp = b.speed * (b.slow > 0 ? 0.5 : 1);
-      b.x += (target.x - b.x) / d * sp * DT;
-      b.y += (target.y - b.y) / d * sp * DT;
+      const d = Math.sqrt(bd) || 1, f = progress(s);
+      let vx = (target.x - b.x) / d, vy = (target.y - b.y) / d, sp = b.speed * (b.slow > 0 ? 0.5 : 1);
+      if (k.dash) {
+        // a race condition waits a beat, then rushes
+        b.timer -= DT;
+        if (b.dashing > 0) { b.dashing -= DT; sp *= 3.2; }
+        else if (b.timer <= 0) { b.dashing = 0.45; b.timer = 1.8 + rand(s) * 1.2; }
+        b.charge = b.dashing <= 0 && b.timer < 0.35;
+        if (b.charge) sp *= 0.25;
+      }
+      if (k.orbit) {
+        // an infinite loop circles in
+        const tx = -vy * b.spin, ty = vx * b.spin;
+        vx = tx * 0.9 + vx * 0.45; vy = ty * 0.9 + vy * 0.45;
+        const l = Math.hypot(vx, vy) || 1; vx /= l; vy /= l;
+      }
+      if (k.ranged) {
+        // a null pointer keeps its distance and shoots
+        if (d < 230) { vx = -vx; vy = -vy; } else if (d < 320) sp *= 0.1;
+        b.timer -= DT;
+        if (b.timer <= 0 && d < 560) { b.timer = 3.4 + rand(s) * 1.2; foe(s, b, Math.atan2(target.y - b.y, target.x - b.x), 170, k.shot * (1 + f)); b.charge = false; }
+        else b.charge = b.timer < 0.4;
+      }
+      if (k.spawn) {
+        // scope creep keeps adding more
+        b.timer -= DT;
+        if (b.timer <= 0) {
+          b.timer = 4;
+          for (let i = 0; i < 2 && s.bugs.length < MAX_BUGS + 40; i++) spawn(s, "swarm", { x: b.x + (rand(s) - 0.5) * 40, y: b.y + (rand(s) - 0.5) * 40 });
+        }
+      }
+      if (k.charge) {
+        // a task winds up for a moment, then rushes in a straight line
+        b.timer -= DT;
+        if (b.dashing > 0) { b.dashing -= DT; sp *= 3.4; vx = b.dir.x; vy = b.dir.y; }
+        else if (b.timer <= 0) { b.dashing = 0.7; b.dir = { x: vx, y: vy }; b.timer = 5; b.charge = false; }
+        else if (b.timer < 0.8) { b.charge = true; sp = 0; }
+      }
+      if (k.rings) {
+        // an epic shoots rings of shots and calls in bugs
+        b.timer -= DT; b.timer2 -= DT;
+        if (b.timer <= 0) {
+          b.timer = b.final ? 3.2 : 4.5;
+          const count = b.final ? 18 : 12;
+          b.ring += 0.26;
+          for (let i = 0; i < count; i++) foe(s, b, b.ring + (i / count) * Math.PI * 2, 150, k.shot * (1 + f));
+        }
+        if (b.timer2 <= 0) {
+          b.timer2 = b.final ? 7 : 9;
+          for (let i = 0; i < 6 && s.bugs.length < MAX_BUGS + 60; i++) { const a = (i / 6) * Math.PI * 2; spawn(s, "swarm", { x: b.x + Math.cos(a) * 70, y: b.y + Math.sin(a) * 70 }); }
+          s.events.push({ k: "summon", x: b.x, y: b.y });
+        }
+        b.charge = b.timer < 0.6;
+      }
+      b.x += vx * sp * DT;
+      b.y += vy * sp * DT;
       if (b.slow > 0) b.slow -= DT;
     }
     // Bugs push each other apart a little, so the swarm spreads out instead of piling into one dot.
@@ -211,16 +292,45 @@
         const dx = b.x - o.x, dy = b.y - o.y, d = Math.sqrt(dx * dx + dy * dy) || 0.01, overlap = b.r + o.r - d;
         if (overlap > 0) { b.x += dx / d * overlap * 0.25; b.y += dy / d * overlap * 0.25; }
       });
+      // round trees, rocks and mountains (only bosses walk through)
+      s.world.push(b, b.r);
     }
+  }
+
+  function moveFoes(s) {
+    for (const f of s.foes) {
+      f.x += f.vx * DT; f.y += f.vy * DT; f.life -= DT;
+      if (f.life <= 0) continue;
+      for (const p of s.players) {
+        if (!p.alive || (p.x - f.x) ** 2 + (p.y - f.y) ** 2 > (f.r + PLAYER_R) ** 2) continue;
+        f.life = 0;
+        if (s.t - (p.shotAt || -9) < 0.3) break; // one shot at a time: a ring doesn't land all at once
+        p.hp -= f.dmg; p.hurtAt = p.shotAt = s.t;
+        if (p.hp <= 0) down(s, p);
+        break;
+      }
+    }
+    s.foes = s.foes.filter(f => f.life > 0);
   }
 
   function hurt(s, b, dmg, owner) {
     if (b.dead || b.blink) return false;
+    const k = D.BUGS[b.kind];
+    if (k.armor) dmg = Math.max(1, dmg - k.armor);
     b.hp -= dmg;
+    b.hitAt = s.t;
     const p = s.players.find(x => x.id === owner);
     if (p) p.damage += dmg;
     s.events.push({ k: "hit", x: b.x, y: b.y, n: Math.round(dmg) });
     if (b.hp <= 0) kill(s, b, p);
+    else if (k.teleport && s.t - b.tpAt > 1.5) {
+      // a Heisenbug isn't where you looked
+      b.tpAt = s.t;
+      const a = rand(s) * Math.PI * 2, d = 90 + rand(s) * 60, from = { x: b.x, y: b.y };
+      b.x += Math.cos(a) * d; b.y += Math.sin(a) * d;
+      s.world.push(b, b.r);
+      s.events.push({ k: "tp", x: from.x, y: from.y, x2: b.x, y2: b.y });
+    }
     return true;
   }
 
@@ -246,7 +356,9 @@
       for (const g of s.gems) if (!g.chest) { const d = (g.x - x) ** 2 + (g.y - y) ** 2; if (d < bd) { bd = d; best = g; } }
       if (best) { best.xp += xp; return; }
     }
-    s.gems.push({ id: s.nextId++, x, y, xp, chest, pull: false });
+    const g = { id: s.nextId++, x, y, xp, chest, pull: false };
+    s.world.push(g, 6);
+    s.gems.push(g);
   }
 
   // ---------- weapons
@@ -337,7 +449,7 @@
           if (d < sh.r - 24) return; // only the ring's edge hits
           sh.hits.add(b.id);
           hurt(s, b, sh.dmg, sh.owner);
-          if (!D.BUGS[b.kind].big) { b.x += (b.x - sh.x) / d * sh.push; b.y += (b.y - sh.y) / d * sh.push; }
+          if (!D.BUGS[b.kind].big && !D.BUGS[b.kind].armor) { b.x += (b.x - sh.x) / d * sh.push; b.y += (b.y - sh.y) / d * sh.push; }
         });
         continue;
       }
@@ -369,8 +481,15 @@
         p.x += p.dx / len * st.speed * DT;
         p.y += p.dy / len * st.speed * DT;
         if (Math.abs(p.dx) > 0.01) p.face = Math.sign(p.dx);
+        s.world.push(p, PLAYER_R);
       }
     }
+  }
+
+  function down(s, p) {
+    if (!p.alive) return;
+    p.hp = 0; p.alive = false; p.revive = 0; p.choices = null;
+    s.events.push({ k: "down", id: p.id });
   }
 
   function touchPlayers(s) {
@@ -380,10 +499,8 @@
       near(s, p.x, p.y, TOUCH, b => { if (!b.blink) dmg += b.dmg; });
       if (dmg <= 0) continue;
       p.hp -= dmg * DT;
-      if (p.hp <= 0) {
-        p.hp = 0; p.alive = false; p.revive = 0; p.choices = null;
-        s.events.push({ k: "down", id: p.id });
-      }
+      p.hurtAt = s.t;
+      if (p.hp <= 0) down(s, p);
     }
     // A downed player gets back up after a teammate stands beside them for 3 seconds.
     for (const p of s.players) {
@@ -496,6 +613,7 @@
     const ddx = x - p.x, ddy = y - p.y, d = Math.hypot(ddx, ddy), max = stats(p).speed * 0.6;
     const k = d > max ? max / d : 1;
     p.x += ddx * k; p.y += ddy * k;
+    s.world.push(p, PLAYER_R);
   }
 
   /** One step (1/30 s). The events it raised are added to s.events: the caller takes them (s.events = []). */
@@ -504,10 +622,12 @@
     s.t += DT;
     spawnSwarm(s);
     spawnBosses(s);
+    spawnWaves(s);
     movePlayers(s);
     moveBugs(s);
     for (const p of s.players) if (p.alive) fire(s, p);
     moveShots(s);
+    moveFoes(s);
     s.bugs = s.bugs.filter(b => !b.dead);
     buildGrid(s);
     touchPlayers(s);
@@ -528,5 +648,5 @@
     };
   }
 
-  return { DT, create, step, input, place, pick, options, weaponStats, stats, orbiters, xpNeeded, score, summary, issuesOf, rand };
+  return { DT, PLAYER_R, create, step, input, place, pick, options, weaponStats, stats, orbiters, xpNeeded, score, summary, issuesOf, rand };
 });

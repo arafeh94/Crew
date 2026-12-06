@@ -88,21 +88,31 @@
   /**
    * Bugs. From Jira: an epic is a boss, a task a mini-boss, a bug (and anything else) one of the swarm.
    * hp and dmg grow with the run (game.js); r is the size, speed in pixels a second, xp what it drops.
+   * after: the share of the run before it turns up · weight: how often it comes once it does.
    * flaky: blinks out (can't be hit) part of the time · split: becomes two small ones when killed · grow: gets
-   * bigger and tougher while it lives.
+   * bigger and tougher while it lives · dash: rushes in short bursts · ranged: keeps its distance and shoots ·
+   * armor: takes that much less from every hit, and can't be pushed · orbit: circles in on you · spawn: drops more
+   * bugs as it goes · teleport: jumps away when hit · charge: winds up, then rushes · rings: shoots rings of shots and
+   * calls in bugs.
    */
   const BUGS = {
-    swarm: { name: "Bug", hp: 10, dmg: 8, speed: 62, r: 9, xp: 1 },
-    flaky: { name: "Flaky test", hp: 14, dmg: 8, speed: 70, r: 9, xp: 2, flaky: true, after: 0.12 },
-    conflict: { name: "Merge conflict", hp: 26, dmg: 10, speed: 54, r: 12, xp: 3, split: true, after: 0.25 },
-    leak: { name: "Memory leak", hp: 40, dmg: 12, speed: 40, r: 11, xp: 4, grow: true, after: 0.45 },
+    swarm: { name: "Bug", hp: 10, dmg: 8, speed: 62, r: 9, xp: 1, weight: 6 },
+    race: { name: "Race condition", hp: 9, dmg: 7, speed: 66, r: 8, xp: 2, dash: true, after: 0.08, weight: 2 },
+    flaky: { name: "Flaky test", hp: 14, dmg: 8, speed: 70, r: 9, xp: 2, flaky: true, after: 0.12, weight: 2 },
+    loop: { name: "Infinite loop", hp: 16, dmg: 8, speed: 82, r: 9, xp: 2, orbit: true, after: 0.18, weight: 2 },
+    conflict: { name: "Merge conflict", hp: 26, dmg: 10, speed: 54, r: 12, xp: 3, split: true, after: 0.25, weight: 2 },
+    nullptr: { name: "Null pointer", hp: 22, dmg: 6, speed: 58, r: 10, xp: 3, ranged: true, shot: 5, after: 0.3, weight: 1 },
+    heisen: { name: "Heisenbug", hp: 24, dmg: 9, speed: 64, r: 10, xp: 3, teleport: true, after: 0.38, weight: 1.4 },
+    leak: { name: "Memory leak", hp: 40, dmg: 12, speed: 40, r: 11, xp: 4, grow: true, after: 0.45, weight: 1.4 },
+    deadlock: { name: "Deadlock", hp: 90, dmg: 14, speed: 34, r: 15, xp: 6, armor: 4, after: 0.5, weight: 1 },
+    creep: { name: "Scope creep", hp: 70, dmg: 10, speed: 36, r: 14, xp: 6, spawn: true, after: 0.58, weight: 0.7 },
     shard: { name: "Conflict half", hp: 9, dmg: 6, speed: 80, r: 7, xp: 1 },
-    miniboss: { name: "Task", hp: 320, dmg: 16, speed: 50, r: 22, xp: 25, big: true },
-    boss: { name: "Epic", hp: 3600, dmg: 28, speed: 44, r: 42, xp: 120, big: true, boss: true },
+    miniboss: { name: "Task", hp: 320, dmg: 16, speed: 50, r: 22, xp: 25, big: true, charge: true },
+    boss: { name: "Epic", hp: 3600, dmg: 28, speed: 44, r: 42, xp: 120, big: true, boss: true, rings: true, shot: 10 },
   };
 
   /** What the swarm is made of: the kinds come in as the run goes on (after: the share of the run). */
-  const SWARM = ["swarm", "flaky", "conflict", "leak"];
+  const SWARM = ["swarm", "race", "flaky", "loop", "conflict", "nullptr", "heisen", "leak", "deadlock", "creep"];
 
   /** Run lengths the host can pick, in minutes. */
   const LENGTHS = [5, 10, 15, 20];

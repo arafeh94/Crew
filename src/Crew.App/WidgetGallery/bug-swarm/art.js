@@ -1,0 +1,602 @@
+// Bug Swarm's drawing: every bug kind, the developers, the map's trees, rocks, mountains, bushes, grass, flowers and
+// ponds, the ground, story points, shots, enemy fire, splats and the vignette. Every colour comes from Crew's theme
+// (theme(C) with the page's --crew-* colours), mixed here: nothing is a fixed colour. What doesn't change from frame
+// to frame (a bug kind at a size and leg step, a tree, a gem) is drawn once into a small canvas and reused.
+// Loaded by index.html (window.BugSwarmArt).
+(function (root, make) { root.BugSwarmArt = make(); })(self, function () {
+  let P = {}, isDark = true, res = 1, K = 1, OX = 0, OY = 0, reduce = false;
+  const cache = new Map();
+
+  // ---------- colours: read any CSS colour once, mix them as numbers
+  const norm = document.createElement("canvas").getContext("2d");
+  const rgbs = new Map();
+  function rgb(c) {
+    let v = rgbs.get(c);
+    if (v) return v;
+    norm.fillStyle = "rgb(128,128,128)"; norm.fillStyle = c || "gray";
+    const s = String(norm.fillStyle);
+    if (s[0] === "#") v = [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16)];
+    else { const m = s.match(/[\d.]+/g) || [128, 128, 128]; v = [+m[0], +m[1], +m[2]]; }
+    rgbs.set(c, v);
+    return v;
+  }
+  /** a mixed toward b by t (0..1). */
+  function mix(a, b, t) { const A = rgb(a), B = rgb(b); return `rgb(${Math.round(A[0] + (B[0] - A[0]) * t)},${Math.round(A[1] + (B[1] - A[1]) * t)},${Math.round(A[2] + (B[2] - A[2]) * t)})`; }
+  function alpha(c, a) { const A = rgb(c); return `rgba(${A[0]},${A[1]},${A[2]},${Math.max(0, Math.min(1, a))})`; }
+  const lum = c => { const A = rgb(c); return (0.299 * A[0] + 0.587 * A[1] + 0.114 * A[2]) / 255; };
+
+  /** Takes the page's colours (index.html readTheme) and makes the game's palette from them. */
+  function theme(C) {
+    rgbs.clear(); cache.clear(); pattern = null; vig = null;
+    isDark = lum(C.page || "black") < 0.5;
+    const light = isDark ? C.text : C.page, dark = isDark ? C.page : C.text;
+    const brown = mix(mix(C.warn, C.bad, 0.35), dark, isDark ? 0.5 : 0.45);
+    P = {
+      ...C, light, dark, brown,
+      shadow: alpha(dark, isDark ? 0.4 : 0.1),
+      leaf: [mix(C.ok, dark, 0.5), mix(C.ok, dark, 0.25), C.ok, mix(C.ok, light, 0.32)],
+      autumn: [mix(mix(C.warn, C.ok, 0.3), dark, 0.55), mix(mix(C.warn, C.ok, 0.3), dark, 0.35), mix(mix(C.warn, C.ok, 0.25), dark, 0.15), mix(C.warn, light, 0.2)],
+      pine: [mix(mix(C.ok, C.info, 0.3), dark, 0.58), mix(mix(C.ok, C.info, 0.3), dark, 0.36), mix(mix(C.ok, C.info, 0.3), dark, 0.12)],
+      stone: [mix(C.muted, dark, 0.45), mix(C.muted, dark, 0.15), mix(C.muted, light, 0.25), mix(C.muted, light, 0.55)],
+      snow: mix(light, C.info, 0.08),
+      water: [mix(C.info, dark, 0.35), mix(C.info, isDark ? dark : light, 0.5), mix(C.info, light, 0.5)],
+    };
+    P.bug = {
+      swarm: C.bad, race: mix(C.warn, C.bad, 0.5), flaky: C.warn, loop: C.info, conflict: C.review, nullptr: mix(C.muted, C.text, 0.35),
+      heisen: mix(C.info, C.review, 0.5), leak: C.info, deadlock: mix(C.muted, C.text, 0.15), creep: C.ok, shard: C.review, miniboss: C.warn, boss: C.bad,
+    };
+    P.dev = { frontend: C.accent, backend: C.ok, qa: C.review, devops: C.warn };
+  }
+
+  /** The frame's transform (world → screen: x · k + ox) and settings. */
+  function begin(o) { K = o.k; OX = o.ox; OY = o.oy; reduce = !!o.reduce; res = Math.max(1, Math.ceil(K * 4) / 4); }
+  function world(c) { c.setTransform(K, 0, 0, K, OX, OY); }
+
+  /** A cached drawing: box (x0, y0, x1, y1) in world units around its anchor, drawn once by fn at this zoom. */
+  function sprite(key, x0, y0, x1, y1, fn) {
+    const id = key + "|" + res;
+    let s = cache.get(id);
+    if (!s) {
+      if (cache.size > 2500) cache.clear();
+      const w = Math.max(2, Math.ceil((x1 - x0) * res)), h = Math.max(2, Math.ceil((y1 - y0) * res));
+      const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+      const c = cv.getContext("2d");
+      c.setTransform(res, 0, 0, res, -x0 * res, -y0 * res);
+      fn(c);
+      s = { cv, x0, y0, w: x1 - x0, h: y1 - y0 };
+      cache.set(id, s);
+    }
+    return s;
+  }
+  function put(c, s, x, y, rot, a) {
+    if (a !== undefined) c.globalAlpha = a;
+    if (rot) {
+      const co = Math.cos(rot) * K, si = Math.sin(rot) * K;
+      c.setTransform(co, si, -si, co, OX + K * x, OY + K * y);
+      c.drawImage(s.cv, s.x0, s.y0, s.w, s.h);
+      world(c);
+    } else c.drawImage(s.cv, x + s.x0, y + s.y0, s.w, s.h);
+    if (a !== undefined) c.globalAlpha = 1;
+  }
+  const glow = (c, x, y, r, col, a) => {
+    const g = c.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, alpha(col, a)); g.addColorStop(1, alpha(col, 0));
+    c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill();
+  };
+  // a small seeded random for shapes that vary by a number
+  const rnd = seed => { let s = (seed * 2654435761) >>> 0 || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; };
+
+  // ---------- bugs (drawn facing up: the caller turns them)
+  function legs(c, r, frame, col, pairs, reach) {
+    const sw = [0, 1, 0, -1][frame] * r * 0.24;
+    c.strokeStyle = col; c.lineWidth = Math.max(1.1, r * 0.12); c.lineCap = "round"; c.lineJoin = "round";
+    c.beginPath();
+    for (let i = 0; i < pairs; i++) {
+      const ly = (i - (pairs - 1) / 2) * r * (pairs > 3 ? 0.4 : 0.5), s = i % 2 ? sw : -sw;
+      c.moveTo(-r * 0.3, ly); c.lineTo(-r * 0.78, ly + s - r * 0.12); c.lineTo(-r * reach, ly + s + r * 0.14);
+      c.moveTo(r * 0.3, ly); c.lineTo(r * 0.78, ly - s - r * 0.12); c.lineTo(r * reach, ly - s + r * 0.14);
+    }
+    c.stroke();
+  }
+  function feelers(c, r, col, len, spread) {
+    c.strokeStyle = col; c.lineWidth = Math.max(1, r * 0.08); c.lineCap = "round";
+    c.beginPath();
+    c.moveTo(-r * 0.15, -r * 0.9); c.quadraticCurveTo(-r * spread * 0.5, -r * (0.9 + len * 0.6), -r * spread, -r * (0.9 + len));
+    c.moveTo(r * 0.15, -r * 0.9); c.quadraticCurveTo(r * spread * 0.5, -r * (0.9 + len * 0.6), r * spread, -r * (0.9 + len));
+    c.stroke();
+  }
+  function shell(c, rx, ry, cy, col) {
+    const g = c.createRadialGradient(-rx * 0.35, cy - ry * 0.45, rx * 0.05, 0, cy, Math.max(rx, ry) * 1.1);
+    g.addColorStop(0, mix(col, P.light, 0.4)); g.addColorStop(0.45, col); g.addColorStop(1, mix(col, P.dark, 0.4));
+    c.fillStyle = g; c.beginPath(); c.ellipse(0, cy, rx, ry, 0, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = mix(col, P.dark, 0.55); c.lineWidth = Math.max(0.8, rx * 0.09); c.stroke();
+  }
+  function head(c, r, col, y, w, h) {
+    c.fillStyle = mix(col, P.dark, 0.55); c.beginPath(); c.ellipse(0, y, r * w, r * h, 0, 0, Math.PI * 2); c.fill();
+  }
+  function eyes(c, r, y, gap, size, col) {
+    c.fillStyle = col || P.light;
+    c.beginPath(); c.arc(-r * gap, y, r * size, 0, Math.PI * 2); c.arc(r * gap, y, r * size, 0, Math.PI * 2); c.fill();
+  }
+  function seam(c, r, y0, y1, col) { c.strokeStyle = mix(col, P.dark, 0.5); c.lineWidth = Math.max(0.8, r * 0.07); c.beginPath(); c.moveTo(0, r * y0); c.lineTo(0, r * y1); c.stroke(); }
+  function halves(c, rx, ry, cy, left, right) {
+    shell(c, rx, ry, cy, left);
+    c.save(); c.beginPath(); c.rect(0, cy - ry - 2, rx + 2, ry * 2 + 4); c.clip(); shell(c, rx, ry, cy, right); c.restore();
+  }
+
+  function bugBody(c, kind, r, frame, col) {
+    const dk = mix(col, P.dark, 0.6);
+    if (kind === "swarm" || kind === "shard") {
+      legs(c, r, frame, dk, 3, 1.05); feelers(c, r, dk, 0.5, 0.55);
+      shell(c, r * 0.62, r * 0.8, r * 0.15, col); seam(c, r, -0.4, 0.92, col);
+      c.fillStyle = mix(col, P.dark, 0.3); c.beginPath(); c.arc(-r * 0.3, r * 0.3, r * 0.12, 0, 7); c.arc(r * 0.28, r * 0.05, r * 0.1, 0, 7); c.fill();
+      head(c, r, col, -r * 0.72, 0.38, 0.3); eyes(c, r, -r * 0.8, 0.17, 0.08);
+      if (kind === "shard") { c.strokeStyle = P.light; c.lineWidth = r * 0.1; c.beginPath(); c.moveTo(-r * 0.4, r * 0.5); c.lineTo(-r * 0.1, r * 0.25); c.lineTo(r * 0.2, r * 0.55); c.stroke(); }
+    } else if (kind === "race") {
+      legs(c, r, frame, dk, 3, 0.95);
+      c.strokeStyle = dk; c.lineWidth = Math.max(1, r * 0.08); c.beginPath();
+      c.moveTo(-r * 0.12, -r * 1.1); c.quadraticCurveTo(-r * 0.6, -r * 1.3, -r * 0.95, -r * 0.6);
+      c.moveTo(r * 0.12, -r * 1.1); c.quadraticCurveTo(r * 0.6, -r * 1.3, r * 0.95, -r * 0.6); c.stroke();
+      shell(c, r * 0.45, r * 1.02, r * 0.1, col);
+      c.strokeStyle = alpha(P.light, 0.75); c.lineWidth = r * 0.13; c.lineCap = "round"; c.beginPath();
+      for (let i = 0; i < 3; i++) { const y = r * (0.0 + i * 0.32); c.moveTo(-r * 0.3, y + r * 0.12); c.lineTo(0, y - r * 0.05); c.lineTo(r * 0.3, y + r * 0.12); }
+      c.stroke();
+      c.fillStyle = mix(col, P.dark, 0.55); c.beginPath(); c.moveTo(0, -r * 1.25); c.lineTo(r * 0.3, -r * 0.8); c.lineTo(-r * 0.3, -r * 0.8); c.closePath(); c.fill();
+      eyes(c, r, -r * 0.9, 0.12, 0.07);
+    } else if (kind === "flaky") {
+      legs(c, r, frame, dk, 3, 1.05); feelers(c, r, dk, 0.5, 0.55);
+      halves(c, r * 0.64, r * 0.8, r * 0.15, P.ok, P.bad);
+      c.strokeStyle = col; c.lineWidth = r * 0.14; c.beginPath(); c.ellipse(0, r * 0.15, r * 0.68, r * 0.84, 0, 0, 7); c.stroke();
+      c.strokeStyle = P.light; c.lineWidth = r * 0.11; c.lineCap = "round"; c.beginPath();
+      c.moveTo(-r * 0.42, r * 0.15); c.lineTo(-r * 0.28, r * 0.32); c.lineTo(-r * 0.1, r * 0.0);
+      c.moveTo(r * 0.12, r * 0.02); c.lineTo(r * 0.38, r * 0.3); c.moveTo(r * 0.38, r * 0.02); c.lineTo(r * 0.12, r * 0.3); c.stroke();
+      head(c, r, col, -r * 0.72, 0.36, 0.28); eyes(c, r, -r * 0.8, 0.16, 0.07);
+    } else if (kind === "loop") {
+      c.fillStyle = mix(col, P.dark, 0.35); c.beginPath(); c.ellipse(0, r * 0.05, r * 0.55, r * 1.0, 0, 0, 7); c.fill();
+      c.strokeStyle = dk; c.lineWidth = Math.max(1, r * 0.08); c.beginPath(); c.moveTo(-r * 0.15, -r * 0.85); c.lineTo(-r * 0.3, -r * 1.25); c.moveTo(r * 0.15, -r * 0.85); c.lineTo(r * 0.3, -r * 1.25); c.stroke();
+      eyes(c, r, -r * 1.25, 0.3, 0.1);
+      shell(c, r * 0.78, r * 0.78, r * 0.18, col);
+      c.strokeStyle = mix(col, P.dark, 0.55); c.lineWidth = Math.max(1, r * 0.12); c.lineCap = "round"; c.beginPath();
+      for (let a = 0; a <= Math.PI * 4.2; a += 0.2) { const d = r * (0.08 + a / (Math.PI * 4.2) * 0.6), x = Math.cos(a) * d, y = r * 0.18 + Math.sin(a) * d; a ? c.lineTo(x, y) : c.moveTo(x, y); }
+      c.stroke();
+    } else if (kind === "conflict") {
+      legs(c, r, frame, mix(P.review, P.dark, 0.6), 3, 1.05); feelers(c, r, mix(P.review, P.dark, 0.6), 0.45, 0.6);
+      halves(c, r * 0.66, r * 0.82, r * 0.15, P.review, P.bad);
+      c.strokeStyle = P.light; c.lineWidth = r * 0.1; c.lineJoin = "round"; c.beginPath();
+      for (let i = 0; i <= 6; i++) { const y = r * (-0.55 + i * 0.25), x = i % 2 ? r * 0.1 : -r * 0.1; i ? c.lineTo(x, y) : c.moveTo(x, y); }
+      c.stroke();
+      head(c, r, P.review, -r * 0.75, 0.38, 0.28); eyes(c, r, -r * 0.82, 0.17, 0.08);
+    } else if (kind === "nullptr") {
+      legs(c, r, frame, dk, 3, 1.0);
+      shell(c, r * 0.72, r * 0.75, r * 0.12, col);
+      c.fillStyle = P.dark; c.beginPath(); c.arc(0, -r * 0.2, r * 0.42, 0, 7); c.fill();
+      c.strokeStyle = P.light; c.lineWidth = r * 0.1; c.beginPath(); c.arc(0, -r * 0.2, r * 0.3, 0, 7); c.stroke();
+      c.strokeStyle = P.bad; c.lineWidth = r * 0.11; c.lineCap = "round"; c.beginPath(); c.moveTo(-r * 0.32, r * 0.1); c.lineTo(r * 0.32, -r * 0.5); c.stroke();
+      c.fillStyle = mix(col, P.dark, 0.5); c.fillRect(-r * 0.1, -r * 1.05, r * 0.2, r * 0.45);
+    } else if (kind === "heisen") {
+      legs(c, r, frame, alpha(dk, 0.7), 3, 1.05);
+      c.globalAlpha = 0.3; shell(c, r * 0.62, r * 0.8, r * 0.15 - r * 0.25, col); shell(c, r * 0.62, r * 0.8, r * 0.15 + r * 0.25, col);
+      c.globalAlpha = 0.85; shell(c, r * 0.62, r * 0.8, r * 0.15, col); c.globalAlpha = 1;
+      c.fillStyle = P.light; c.font = `800 ${Math.round(r * 1.05)}px "Segoe UI", system-ui, sans-serif`; c.textAlign = "center"; c.textBaseline = "middle";
+      c.save(); c.translate(0, r * 0.18); c.rotate(Math.PI / 2); c.fillText("?", 0, 0); c.restore();
+      head(c, r, col, -r * 0.72, 0.36, 0.28); eyes(c, r, -r * 0.8, 0.16, 0.08);
+    } else if (kind === "leak") {
+      const wob = 1 + [0, 0.05, 0, -0.05][frame];
+      c.save(); c.scale(wob, 2 - wob);
+      const g = c.createRadialGradient(-r * 0.25, -r * 0.3, r * 0.1, 0, 0, r * 1.1);
+      g.addColorStop(0, mix(col, P.light, 0.45)); g.addColorStop(0.5, col); g.addColorStop(1, mix(col, P.dark, 0.35));
+      c.fillStyle = g; c.beginPath();
+      c.moveTo(0, r * 1.15); c.bezierCurveTo(r * 0.55, r * 0.75, r * 0.85, r * 0.25, r * 0.78, -r * 0.2);
+      c.arc(0, -r * 0.2, r * 0.78, 0, Math.PI, true); c.bezierCurveTo(-r * 0.85, r * 0.25, -r * 0.55, r * 0.75, 0, r * 1.15); c.fill();
+      c.strokeStyle = mix(col, P.dark, 0.5); c.lineWidth = r * 0.08; c.stroke();
+      c.fillStyle = alpha(P.light, 0.55); c.beginPath(); c.arc(r * 0.25, r * 0.15, r * 0.14, 0, 7); c.arc(-r * 0.15, r * 0.45, r * 0.09, 0, 7); c.arc(r * 0.05, -r * 0.05, r * 0.07, 0, 7); c.fill();
+      c.restore();
+      eyes(c, r, -r * 0.55, 0.22, 0.11, P.dark); eyes(c, r, -r * 0.58, 0.22, 0.045, P.light);
+    } else if (kind === "deadlock") {
+      legs(c, r, frame, dk, 3, 0.9);
+      const g = c.createLinearGradient(-r, -r, r, r); g.addColorStop(0, mix(col, P.light, 0.3)); g.addColorStop(1, mix(col, P.dark, 0.45));
+      c.fillStyle = g; c.beginPath();
+      for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2 + Math.PI / 8; c.lineTo(Math.cos(a) * r * 0.82, r * 0.08 + Math.sin(a) * r * 0.9); }
+      c.closePath(); c.fill(); c.strokeStyle = mix(col, P.dark, 0.6); c.lineWidth = r * 0.09; c.stroke();
+      c.beginPath(); c.moveTo(-r * 0.75, -r * 0.2); c.lineTo(r * 0.75, -r * 0.2); c.moveTo(-r * 0.75, r * 0.45); c.lineTo(r * 0.75, r * 0.45); c.lineWidth = r * 0.06; c.stroke();
+      c.strokeStyle = P.warn; c.lineWidth = r * 0.11; c.beginPath(); c.arc(0, r * 0.05, r * 0.2, Math.PI, 0); c.stroke();
+      c.fillStyle = P.warn; c.beginPath(); c.roundRect(-r * 0.3, r * 0.05, r * 0.6, r * 0.42, r * 0.08); c.fill();
+      c.fillStyle = P.dark; c.beginPath(); c.arc(0, r * 0.22, r * 0.07, 0, 7); c.fill();
+      head(c, r, col, -r * 0.88, 0.32, 0.2); eyes(c, r, -r * 0.92, 0.14, 0.06, P.bad);
+    } else if (kind === "creep") {
+      legs(c, r, frame, dk, 4, 1.0); feelers(c, r, dk, 0.4, 0.5);
+      shell(c, r * 0.6, r * 0.42, r * 0.62, col); shell(c, r * 0.72, r * 0.45, r * 0.12, col); shell(c, r * 0.55, r * 0.35, -r * 0.42, col);
+      c.fillStyle = mix(col, P.light, 0.5); c.strokeStyle = mix(col, P.dark, 0.4); c.lineWidth = r * 0.05;
+      for (const [x, y, s] of [[-0.3, 0.1, 0.18], [0.28, 0.2, 0.16], [0, 0.6, 0.15], [0.05, -0.15, 0.12]]) { c.beginPath(); c.arc(r * x, r * y, r * s, 0, 7); c.fill(); c.stroke(); }
+      head(c, r, col, -r * 0.82, 0.3, 0.22); eyes(c, r, -r * 0.88, 0.14, 0.06);
+    } else if (kind === "miniboss") {
+      legs(c, r, frame, dk, 3, 1.1);
+      c.strokeStyle = mix(col, P.dark, 0.5); c.lineWidth = r * 0.12; c.lineCap = "round"; c.beginPath();
+      c.moveTo(-r * 0.2, -r * 0.95); c.quadraticCurveTo(-r * 0.55, -r * 1.25, -r * 0.2, -r * 1.45);
+      c.moveTo(r * 0.2, -r * 0.95); c.quadraticCurveTo(r * 0.55, -r * 1.25, r * 0.2, -r * 1.45); c.stroke();
+      shell(c, r * 0.7, r * 0.86, r * 0.12, col); seam(c, r, -0.3, 0.95, col);
+      c.strokeStyle = mix(col, P.dark, 0.4); c.lineWidth = r * 0.05; c.beginPath(); c.ellipse(0, r * 0.12, r * 0.55, r * 0.7, 0, 0.3, Math.PI - 0.3); c.stroke();
+      c.fillStyle = alpha(P.dark, 0.55); c.beginPath(); c.roundRect(-r * 0.3, -r * 0.05, r * 0.6, r * 0.6, r * 0.12); c.fill();
+      c.strokeStyle = P.light; c.lineWidth = r * 0.09; c.lineJoin = "round"; c.beginPath(); c.moveTo(-r * 0.15, r * 0.25); c.lineTo(-r * 0.02, r * 0.4); c.lineTo(r * 0.18, r * 0.1); c.stroke();
+      head(c, r, col, -r * 0.8, 0.4, 0.28); eyes(c, r, -r * 0.86, 0.18, 0.08, P.bad);
+    } else if (kind === "boss") {
+      legs(c, r, frame, dk, 4, 1.12);
+      c.fillStyle = mix(col, P.dark, 0.45);
+      for (let i = 0; i < 5; i++) { const a = -Math.PI / 2 + (i - 2) * 0.42, x = Math.cos(a) * r * 0.55, y = -r * 0.62 + Math.sin(a) * r * 0.32; c.beginPath(); c.moveTo(x - r * 0.1, y); c.lineTo(x + Math.cos(a) * r * 0.35, y + Math.sin(a) * r * 0.45); c.lineTo(x + r * 0.1, y); c.fill(); }
+      shell(c, r * 0.74, r * 0.86, r * 0.15, col);
+      c.strokeStyle = mix(col, P.dark, 0.45); c.lineWidth = r * 0.04;
+      for (let i = 1; i <= 2; i++) { c.beginPath(); c.ellipse(0, r * 0.15, r * 0.74 * i / 3, r * 0.86 * i / 3 + r * 0.25, 0, 0, 7); c.stroke(); }
+      c.fillStyle = P.review; c.strokeStyle = P.light; c.lineWidth = r * 0.05; c.lineJoin = "round"; c.beginPath();
+      c.moveTo(r * 0.08, -r * 0.3); c.lineTo(-r * 0.25, r * 0.22); c.lineTo(-r * 0.02, r * 0.22); c.lineTo(-r * 0.1, r * 0.62); c.lineTo(r * 0.25, r * 0.05); c.lineTo(r * 0.02, r * 0.05); c.closePath(); c.fill(); c.stroke();
+      head(c, r, col, -r * 0.72, 0.42, 0.26);
+      eyes(c, r, -r * 0.78, 0.15, 0.06, P.warn); eyes(c, r, -r * 0.68, 0.28, 0.05, P.warn);
+    } else bugBody(c, "swarm", r, frame, col);
+  }
+
+  /** A bug of the swarm, facing a (radians), cached by kind, size and leg step; hit flashes it, blink fades it. */
+  function bug(c, b, a, t) {
+    const col = P.bug[b.kind] || P.bad, r = Math.max(4, Math.round(b.r)), frame = Math.floor((t * (b.kind === "race" ? 16 : 10) + b.id * 0.37) % 4);
+    const hit = b.hit && !reduce ? 1 : 0, big = b.kind === "boss" || b.kind === "miniboss";
+    if (big && !reduce) glow(c, b.x, b.y, r * (2 + Math.sin(t * 3) * 0.15), b.charge ? P.bad : col, isDark ? 0.22 : 0.16);
+    if (b.charge) {
+      const pulse = 0.5 + 0.5 * Math.sin(t * 22);
+      c.strokeStyle = alpha(P.bad, 0.35 + 0.5 * pulse); c.lineWidth = big ? 3 : 1.6;
+      c.beginPath(); c.arc(b.x, b.y, r * (1.35 + pulse * 0.12), 0, Math.PI * 2); c.stroke();
+    }
+    const s = sprite(`b|${b.kind}|${r}|${frame}|${hit}`, -r * 1.7, -r * 1.75, r * 1.7, r * 1.65, cc => {
+      bugBody(cc, b.kind, r, frame, col);
+      if (hit) { cc.globalCompositeOperation = "source-atop"; cc.fillStyle = alpha(P.light, 0.75); cc.fillRect(-r * 2, -r * 2, r * 4, r * 4); cc.globalCompositeOperation = "source-over"; }
+    });
+    put(c, s, b.x, b.y, a + Math.PI / 2, b.blink ? 0.28 : undefined);
+    if (b.slow) { c.strokeStyle = alpha(P.info, 0.7); c.lineWidth = 1.5; c.setLineDash([3, 3]); c.beginPath(); c.arc(b.x, b.y, r * 1.3, 0, Math.PI * 2); c.stroke(); c.setLineDash([]); }
+  }
+  /** One bug drawn straight (the logo, the start screen). */
+  function bugAt(c, kind, x, y, r, a, frame) {
+    c.save(); c.translate(x, y); c.rotate(a + Math.PI / 2); bugBody(c, kind, r, frame & 3, P.bug[kind] || P.bad); c.restore();
+  }
+  /** The shadows under the bugs, one fill. */
+  function shadows(c, list) {
+    c.fillStyle = P.shadow; c.beginPath();
+    for (const b of list) { const r = b.r; c.moveTo(b.x + r * 0.85, b.y + r * 0.7); c.ellipse(b.x + r * 0.1, b.y + r * 0.7, r * 0.75, r * 0.3, 0, 0, Math.PI * 2); }
+    c.fill();
+  }
+
+  // ---------- developers
+  /** A developer at x, y (r: size), with their one item: headphones, a database backpack, a magnifier, a hard hat. */
+  function dev(c, x, y, r, id, o) {
+    o = o || {};
+    const t = o.t || 0, face = o.face || 1, col = o.down ? P.faint : P.dev[id] || P.accent;
+    const bob = o.moving ? Math.abs(Math.sin(t * 11)) * r * 0.14 : Math.sin(t * 2.5) * r * 0.03;
+    const step = o.moving ? Math.sin(t * 11) * r * 0.16 : 0, darkc = mix(col, P.dark, 0.5);
+    c.save(); c.translate(x, y);
+    if (o.down) c.rotate(face * Math.PI / 2);
+    if (!o.down) { c.fillStyle = P.shadow; c.beginPath(); c.ellipse(0, r * 1.02, r * 0.85, r * 0.28, 0, 0, Math.PI * 2); c.fill(); }
+    if (o.hurt && !reduce) glow(c, 0, -r * 0.2, r * 1.8, P.bad, 0.45);
+    // feet
+    c.fillStyle = mix(col, P.dark, 0.6);
+    c.beginPath(); c.ellipse(-r * 0.32, r * 0.88 + step * 0.4, r * 0.24, r * 0.15, 0, 0, 7); c.ellipse(r * 0.32, r * 0.88 - step * 0.4, r * 0.24, r * 0.15, 0, 0, 7); c.fill();
+    c.translate(0, -bob);
+    if (id === "backend") {
+      const bx = -face * r * 0.72;
+      c.fillStyle = mix(P.ok, P.dark, 0.3); c.beginPath(); c.roundRect(bx - r * 0.3, -r * 0.35, r * 0.6, r * 0.85, r * 0.12); c.fill();
+      c.fillStyle = mix(P.ok, P.light, 0.25); c.beginPath(); c.ellipse(bx, -r * 0.35, r * 0.3, r * 0.12, 0, 0, 7); c.fill();
+      c.strokeStyle = alpha(P.dark, 0.6); c.lineWidth = r * 0.06; c.beginPath(); c.moveTo(bx - r * 0.3, -r * 0.05); c.lineTo(bx + r * 0.3, -r * 0.05); c.moveTo(bx - r * 0.3, r * 0.2); c.lineTo(bx + r * 0.3, r * 0.2); c.stroke();
+    }
+    // body: a hoodie
+    const g = c.createLinearGradient(-r, -r * 0.3, r, r * 0.9);
+    g.addColorStop(0, mix(col, P.light, 0.22)); g.addColorStop(1, mix(col, P.dark, 0.32));
+    c.fillStyle = g; c.beginPath(); c.roundRect(-r * 0.68, -r * 0.28, r * 1.36, r * 1.12, r * 0.42); c.fill();
+    c.strokeStyle = darkc; c.lineWidth = r * 0.07; c.stroke();
+    c.strokeStyle = alpha(P.dark, 0.35); c.lineWidth = r * 0.06; c.beginPath(); c.moveTo(-r * 0.3, r * 0.42); c.lineTo(r * 0.3, r * 0.42); c.stroke();
+    // head
+    const hy = -r * 0.62, hg = c.createRadialGradient(-r * 0.2, hy - r * 0.25, r * 0.05, 0, hy, r * 0.7);
+    hg.addColorStop(0, mix(col, P.light, 0.4)); hg.addColorStop(1, mix(col, P.dark, 0.15));
+    c.fillStyle = hg; c.beginPath(); c.arc(0, hy, r * 0.6, 0, Math.PI * 2); c.fill(); c.strokeStyle = darkc; c.lineWidth = r * 0.07; c.stroke();
+    // visor and eyes (a blink now and then)
+    c.fillStyle = alpha(P.dark, 0.9); c.beginPath(); c.roundRect(face * r * 0.12 - r * 0.44, hy - r * 0.2, r * 0.88, r * 0.36, r * 0.17); c.fill();
+    const blink = !o.down && ((t + (id.length * 0.7)) % 3.7) < 0.12;
+    c.fillStyle = o.down ? P.faint : mix(col, P.light, 0.55);
+    for (const ex of [-0.18, 0.2]) {
+      const px = face * r * 0.14 + ex * r;
+      c.beginPath(); blink ? c.rect(px - r * 0.09, hy - r * 0.03, r * 0.18, r * 0.05) : c.ellipse(px, hy - r * 0.02, r * 0.075, r * 0.1, 0, 0, 7); c.fill();
+    }
+    if (id === "frontend") {
+      c.strokeStyle = mix(P.dark, col, 0.25); c.lineWidth = r * 0.15; c.lineCap = "round";
+      c.beginPath(); c.arc(0, hy, r * 0.7, Math.PI * 1.08, Math.PI * 1.92); c.stroke();
+      c.fillStyle = mix(col, P.dark, 0.45);
+      c.beginPath(); c.roundRect(-r * 0.8, hy - r * 0.18, r * 0.24, r * 0.4, r * 0.1); c.roundRect(r * 0.56, hy - r * 0.18, r * 0.24, r * 0.4, r * 0.1); c.fill();
+    } else if (id === "devops") {
+      const hg2 = c.createLinearGradient(0, hy - r * 0.7, 0, hy - r * 0.1); hg2.addColorStop(0, mix(P.warn, P.light, 0.3)); hg2.addColorStop(1, mix(P.warn, P.dark, 0.2));
+      c.fillStyle = hg2; c.beginPath(); c.arc(0, hy - r * 0.1, r * 0.62, Math.PI, 0); c.fill();
+      c.fillStyle = mix(P.warn, P.dark, 0.3); c.beginPath(); c.roundRect(-r * 0.82, hy - r * 0.16, r * 1.64, r * 0.16, r * 0.08); c.fill();
+      c.fillStyle = alpha(P.light, 0.6); c.fillRect(-r * 0.06, hy - r * 0.7, r * 0.12, r * 0.55);
+    } else if (id === "qa") {
+      const mx = face * r * 0.95, my = r * 0.12;
+      c.strokeStyle = mix(P.dark, col, 0.2); c.lineWidth = r * 0.14; c.lineCap = "round"; c.beginPath(); c.moveTo(mx - face * r * 0.2, my + r * 0.22); c.lineTo(mx - face * r * 0.42, my + r * 0.5); c.stroke();
+      c.fillStyle = alpha(P.info, 0.35); c.beginPath(); c.arc(mx, my, r * 0.3, 0, 7); c.fill();
+      c.strokeStyle = P.light; c.lineWidth = r * 0.1; c.stroke();
+      c.fillStyle = alpha(P.light, 0.7); c.beginPath(); c.arc(mx - r * 0.1, my - r * 0.1, r * 0.07, 0, 7); c.fill();
+    }
+    c.restore();
+  }
+
+  // ---------- the map
+  const TREE_X = 1.0, TREE_UP = 2.0;
+  function treeShape(c, s, v) {
+    const L = v > 0.86 ? P.autumn : P.leaf;
+    c.fillStyle = P.shadow; c.beginPath(); c.ellipse(s * 0.18, s * 0.05, s * 0.8, s * 0.3, 0, 0, 7); c.fill();
+    const tg = c.createLinearGradient(-s * 0.12, 0, s * 0.12, 0); tg.addColorStop(0, mix(P.brown, P.light, 0.15)); tg.addColorStop(1, mix(P.brown, P.dark, 0.35));
+    c.fillStyle = tg; c.beginPath(); c.moveTo(-s * 0.13, 0); c.lineTo(-s * 0.08, -s * 0.7); c.lineTo(s * 0.08, -s * 0.7); c.lineTo(s * 0.13, 0); c.quadraticCurveTo(0, s * 0.06, -s * 0.13, 0); c.fill();
+    const R = rnd(Math.floor(v * 1000) + 7);
+    const blobs = [[-0.42, -0.95, 0.46], [0.42, -1.0, 0.46], [0, -1.32, 0.52], [-0.12, -0.78, 0.48], [0.2, -0.75, 0.42]].map(([x, y, r]) => [s * (x + (R() - 0.5) * 0.12), s * (y + (R() - 0.5) * 0.1), s * r * (0.9 + R() * 0.2)]);
+    c.fillStyle = L[0]; for (const [x, y, r] of blobs) { c.beginPath(); c.arc(x + s * 0.06, y + s * 0.08, r, 0, 7); c.fill(); }
+    c.fillStyle = L[1]; for (const [x, y, r] of blobs) { c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); }
+    c.fillStyle = L[2]; for (const [x, y, r] of blobs) { c.beginPath(); c.arc(x - r * 0.18, y - r * 0.2, r * 0.68, 0, 7); c.fill(); }
+    c.fillStyle = L[3]; for (const [x, y, r] of blobs.slice(0, 3)) { c.beginPath(); c.arc(x - r * 0.32, y - r * 0.38, r * 0.25, 0, 7); c.fill(); }
+    if (v > 0.6 && v <= 0.86) { c.fillStyle = P.bad; for (let i = 0; i < 4; i++) { const [x, y, r] = blobs[i]; c.beginPath(); c.arc(x + r * 0.3, y + r * 0.2, s * 0.045, 0, 7); c.fill(); } }
+  }
+  function pineShape(c, s, v) {
+    c.fillStyle = P.shadow; c.beginPath(); c.ellipse(s * 0.2, s * 0.05, s * 0.65, s * 0.24, 0, 0, 7); c.fill();
+    c.fillStyle = mix(P.brown, P.dark, 0.2); c.fillRect(-s * 0.08, -s * 0.45, s * 0.16, s * 0.48);
+    const tiers = 3 + (v > 0.5 ? 1 : 0);
+    for (let i = 0; i < tiers; i++) {
+      const base = -s * (0.3 + i * 0.42), top = base - s * 0.85, w = s * (0.72 - i * 0.13);
+      c.fillStyle = P.pine[1]; c.beginPath(); c.moveTo(-w, base); c.lineTo(0, top); c.lineTo(w, base); c.quadraticCurveTo(0, base + s * 0.12, -w, base); c.fill();
+      c.fillStyle = P.pine[0]; c.beginPath(); c.moveTo(0, top); c.lineTo(w, base); c.quadraticCurveTo(w * 0.5, base + s * 0.09, 0, base + s * 0.1); c.fill();
+      c.fillStyle = P.pine[2]; c.beginPath(); c.moveTo(0, top); c.lineTo(-w * 0.55, base - s * 0.1); c.lineTo(-w * 0.15, base - s * 0.08); c.fill();
+    }
+  }
+  function rockShape(c, s, v) {
+    const R = rnd(Math.floor(v * 1000) + 3), pts = [];
+    for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2, d = s * (0.8 + R() * 0.3); pts.push([Math.cos(a) * d, -s * 0.35 + Math.sin(a) * d * 0.72]); }
+    c.fillStyle = P.shadow; c.beginPath(); c.ellipse(s * 0.15, s * 0.1, s * 1.05, s * 0.38, 0, 0, 7); c.fill();
+    const g = c.createLinearGradient(-s, -s, s, s * 0.4); g.addColorStop(0, P.stone[2]); g.addColorStop(0.55, P.stone[1]); g.addColorStop(1, P.stone[0]);
+    c.fillStyle = g; c.beginPath(); pts.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.closePath(); c.fill();
+    c.strokeStyle = P.stone[0]; c.lineWidth = Math.max(1, s * 0.07); c.lineJoin = "round"; c.stroke();
+    c.fillStyle = alpha(P.stone[3], 0.55); c.beginPath(); c.moveTo(pts[4][0] * 0.7, pts[4][1] * 0.7 - s * 0.1); c.lineTo(pts[5][0] * 0.8, pts[5][1] * 0.85); c.lineTo(pts[6][0] * 0.6, pts[6][1] * 0.7); c.lineTo(0, -s * 0.35); c.fill();
+    c.strokeStyle = alpha(P.stone[0], 0.8); c.lineWidth = Math.max(0.8, s * 0.05); c.beginPath(); c.moveTo(s * 0.1, -s * 0.5); c.lineTo(s * 0.25, -s * 0.25); c.lineTo(s * 0.15, -s * 0.05); c.stroke();
+  }
+  function mountainShape(c, s, v) {
+    c.fillStyle = P.shadow; c.beginPath(); c.ellipse(s * 0.12, s * 0.15, s * 1.15, s * 0.42, 0, 0, 7); c.fill();
+    const R = rnd(Math.floor(v * 1000) + 11), mid = (R() - 0.5) * 0.3;
+    const peaks = [[-0.55 + R() * 0.1, -0.75 - R() * 0.2], [mid, -1.25 - R() * 0.25], [0.5 + R() * 0.1, -0.85 - R() * 0.2]].map(([x, y]) => [x * s, y * s]);
+    const outline = [[-s * 1.08, s * 0.1], [-s * 0.82, -s * 0.35], peaks[0], [-s * 0.25, -s * 0.6], peaks[1], [s * 0.28, -s * 0.66], peaks[2], [s * 0.85, -s * 0.32], [s * 1.08, s * 0.1]];
+    const path = () => { c.beginPath(); outline.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.quadraticCurveTo(0, s * 0.42, -s * 1.08, s * 0.1); c.closePath(); };
+    const g = c.createLinearGradient(-s, -s, s, s * 0.3); g.addColorStop(0, P.stone[2]); g.addColorStop(0.5, P.stone[1]); g.addColorStop(1, P.stone[0]);
+    c.fillStyle = g; path(); c.fill();
+    c.save(); path(); c.clip();
+    c.fillStyle = alpha(P.stone[0], 0.75);
+    for (const [px, py] of peaks) { c.beginPath(); c.moveTo(px, py); c.lineTo(px + s * 0.55, s * 0.4); c.lineTo(px + s * 0.05, s * 0.4); c.closePath(); c.fill(); }
+    c.fillStyle = P.snow;
+    for (const [px, py] of peaks) {
+      const d = s * 0.22 * (py / (-1.25 * s));
+      c.beginPath(); c.moveTo(px, py); c.lineTo(px + d, py + d * 1.25); c.lineTo(px + d * 0.4, py + d * 1.05); c.lineTo(px, py + d * 1.35); c.lineTo(px - d * 0.45, py + d * 1.0); c.lineTo(px - d * 0.95, py + d * 1.3); c.closePath(); c.fill();
+    }
+    c.fillStyle = alpha(P.leaf[1], isDark ? 0.35 : 0.22); c.beginPath(); c.ellipse(0, s * 0.34, s * 1.15, s * 0.24, 0, 0, 7); c.fill();
+    c.restore();
+    c.strokeStyle = P.stone[0]; c.lineWidth = Math.max(1.2, s * 0.025); c.lineJoin = "round"; path(); c.stroke();
+    for (let i = 0; i < 4; i++) { const x = (R() - 0.5) * s * 1.6, r = s * (0.05 + R() * 0.05); c.fillStyle = P.stone[1]; c.beginPath(); c.ellipse(x, s * 0.2 + R() * s * 0.1, r * 1.3, r, 0, 0, 7); c.fill(); }
+  }
+  function bushShape(c, s, v) {
+    const R = rnd(Math.floor(v * 1000) + 5), L = P.leaf;
+    c.fillStyle = P.shadow; c.beginPath(); c.ellipse(s * 0.1, s * 0.1, s * 0.85, s * 0.3, 0, 0, 7); c.fill();
+    const bl = [[-0.4, -0.25, 0.45], [0.4, -0.25, 0.45], [0, -0.45, 0.5]].map(([x, y, r]) => [s * (x + (R() - 0.5) * 0.15), s * y, s * r]);
+    c.fillStyle = L[1]; for (const [x, y, r] of bl) { c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); }
+    c.fillStyle = L[2]; for (const [x, y, r] of bl) { c.beginPath(); c.arc(x - r * 0.2, y - r * 0.22, r * 0.62, 0, 7); c.fill(); }
+    if (v > 0.55) { c.fillStyle = v > 0.8 ? P.review : P.bad; for (let i = 0; i < 5; i++) { c.beginPath(); c.arc((R() - 0.5) * s * 1.1, -s * (0.15 + R() * 0.45), s * 0.07, 0, 7); c.fill(); } }
+  }
+  function grassShape(c, s, v) {
+    const R = rnd(Math.floor(v * 1000) + 9);
+    c.strokeStyle = alpha(v > 0.5 ? P.leaf[2] : P.leaf[1], isDark ? 0.6 : 0.7); c.lineWidth = Math.max(1, s * 0.12); c.lineCap = "round"; c.beginPath();
+    for (let i = 0; i < 5; i++) { const x = (i - 2) * s * 0.22 + (R() - 0.5) * s * 0.1, h = s * (0.6 + R() * 0.6); c.moveTo(x, 0); c.quadraticCurveTo(x + (R() - 0.5) * s * 0.3, -h * 0.6, x + (R() - 0.5) * s * 0.5, -h); }
+    c.stroke();
+  }
+  function flowerShape(c, s, v) {
+    const petals = [P.accent, P.review, P.warn, P.info, P.light][Math.floor(v * 5)];
+    c.strokeStyle = alpha(P.leaf[1], 0.8); c.lineWidth = Math.max(1, s * 0.25); c.beginPath(); c.moveTo(0, s * 1.2); c.lineTo(0, 0); c.stroke();
+    c.fillStyle = petals;
+    for (let i = 0; i < 5; i++) { const a = (i / 5) * Math.PI * 2; c.beginPath(); c.arc(Math.cos(a) * s * 0.55, Math.sin(a) * s * 0.55, s * 0.45, 0, 7); c.fill(); }
+    c.fillStyle = petals === P.warn ? P.light : P.warn; c.beginPath(); c.arc(0, 0, s * 0.35, 0, 7); c.fill();
+  }
+  function pondShape(c, s, v) {
+    const R = rnd(Math.floor(v * 1000) + 13), pts = [];
+    for (let i = 0; i < 12; i++) { const a = (i / 12) * Math.PI * 2, d = s * (0.85 + R() * 0.2); pts.push([Math.cos(a) * d, Math.sin(a) * d * 0.6]); }
+    const loop = scale => { c.beginPath(); pts.forEach(([x, y], i) => { const nx = pts[(i + 1) % 12]; const mx = (x + nx[0]) / 2 * scale, my = (y + nx[1]) / 2 * scale; i ? c.quadraticCurveTo(x * scale, y * scale, mx, my) : c.moveTo(mx, my); }); c.quadraticCurveTo(pts[0][0] * scale, pts[0][1] * scale, (pts[0][0] + pts[1][0]) / 2 * scale, (pts[0][1] + pts[1][1]) / 2 * scale); c.closePath(); };
+    c.fillStyle = alpha(P.stone[1], 0.8); loop(1.08); c.fill();
+    const g = c.createRadialGradient(-s * 0.3, -s * 0.2, s * 0.1, 0, 0, s); g.addColorStop(0, P.water[2]); g.addColorStop(0.6, P.water[1]); g.addColorStop(1, P.water[0]);
+    c.fillStyle = g; loop(1); c.fill();
+    c.strokeStyle = alpha(P.light, 0.35); c.lineWidth = Math.max(1, s * 0.03);
+    for (let i = 0; i < 3; i++) { const x = (R() - 0.5) * s, y = (R() - 0.5) * s * 0.5, w = s * (0.12 + R() * 0.15); c.beginPath(); c.ellipse(x, y, w, w * 0.4, 0, Math.PI * 1.1, Math.PI * 1.9); c.stroke(); }
+    c.fillStyle = P.leaf[2];
+    for (let i = 0; i < 2; i++) { const x = (R() - 0.5) * s * 0.9, y = (R() - 0.5) * s * 0.5, r = s * 0.09; c.beginPath(); c.arc(x, y, r, 0.4, Math.PI * 2 - 0.4 + Math.PI * 0); c.lineTo(x, y); c.fill(); }
+    c.strokeStyle = P.leaf[1]; c.lineWidth = Math.max(1, s * 0.035); c.lineCap = "round"; c.beginPath();
+    for (let i = 0; i < 5; i++) { const x = s * (0.6 + R() * 0.3) * (i % 2 ? 1 : -1), y = s * 0.3 + R() * s * 0.15; c.moveTo(x, y); c.lineTo(x + (R() - 0.5) * s * 0.1, y - s * (0.25 + R() * 0.2)); }
+    c.stroke();
+  }
+  const THINGS = {
+    tree: { box: s => [-s * TREE_X, -s * TREE_UP, s * TREE_X + s * 0.2, s * 0.4], draw: treeShape },
+    pine: { box: s => [-s * 0.85, -s * 2.0, s * 0.9, s * 0.3], draw: pineShape },
+    rock: { box: s => [-s * 1.25, -s * 1.15, s * 1.3, s * 0.55], draw: rockShape },
+    mountain: { box: s => [-s * 1.3, -s * 1.65, s * 1.35, s * 0.6], draw: mountainShape },
+    bush: { box: s => [-s * 1.0, -s * 1.05, s * 1.0, s * 0.45], draw: bushShape },
+    grass: { box: s => [-s * 0.9, -s * 1.5, s * 0.9, s * 0.2], draw: grassShape },
+    flower: { box: s => [-s * 1.2, -s * 1.2, s * 1.2, s * 1.4], draw: flowerShape },
+    pond: { box: s => [-s * 1.15, -s * 0.8, s * 1.15, s * 0.8], draw: pondShape },
+  };
+  /** One thing on the map at its spot (a fade when something stands behind it). */
+  function thing(c, o, a) {
+    const T = THINGS[o.type];
+    if (!T) return;
+    const size = Math.round(o.size / 2) * 2, v = Math.floor(o.v * 8) / 8 + 0.01;
+    const s = sprite(`t|${o.type}|${size}|${v}`, ...T.box(size), cc => T.draw(cc, size, v));
+    put(c, s, o.x, o.y, 0, a);
+  }
+  /** Whether the point is hidden behind thing o (its top reaches over it). */
+  function behind(o, x, y) {
+    if (!o.solid || y >= o.y) return false;
+    const T = THINGS[o.type], [x0, y0, x1] = T.box(o.size);
+    return x > o.x + x0 * 0.75 && x < o.x + x1 * 0.75 && y > o.y + y0 * 0.75;
+  }
+  /** The y things sort by: lower on screen is drawn later (in front). */
+  const depth = o => o.y;
+
+  // ---------- ground
+  let pattern = null;
+  function ground(c, w, x0, y0, x1, y1) {
+    const CH = 512;
+    if (!reduce && w) {
+      for (let cx = Math.floor(x0 / CH) - 1; cx <= Math.floor(x1 / CH) + 1; cx++) for (let cy = Math.floor(y0 / CH) - 1; cy <= Math.floor(y1 / CH) + 1; cy++) {
+        const kind = w.biome(cx * CH + 1, cy * CH + 1), R = rnd((cx * 73856093) ^ (cy * 19349663)), x = (cx + 0.3 + R() * 0.4) * CH, y = (cy + 0.3 + R() * 0.4) * CH;
+        const col = kind === "forest" ? P.ok : kind === "rocky" ? P.muted : P.warn, a = kind === "forest" ? (isDark ? 0.07 : 0.08) : kind === "rocky" ? (isDark ? 0.09 : 0.1) : 0.03;
+        glow(c, x, y, CH * 0.85, col, a);
+      }
+    }
+    if (!pattern) {
+      const S = 256, cv = document.createElement("canvas"); cv.width = cv.height = S;
+      const g = cv.getContext("2d"), R = rnd(42);
+      for (let i = 0; i < 70; i++) { g.fillStyle = alpha(P.text, isDark ? 0.05 + R() * 0.05 : 0.05 + R() * 0.05); const r = 0.8 + R() * 1.4; g.beginPath(); g.arc(R() * S, R() * S, r, 0, 7); g.fill(); }
+      g.strokeStyle = alpha(P.ok, isDark ? 0.14 : 0.2); g.lineWidth = 1.2; g.lineCap = "round"; g.beginPath();
+      for (let i = 0; i < 26; i++) { const x = R() * S, y = R() * S; g.moveTo(x, y); g.lineTo(x - 2, y - 5); g.moveTo(x + 2, y); g.lineTo(x + 3, y - 6); }
+      g.stroke();
+      for (let i = 0; i < 10; i++) { g.fillStyle = alpha(P.muted, isDark ? 0.14 : 0.18); g.beginPath(); g.ellipse(R() * S, R() * S, 2 + R() * 2, 1.5 + R() * 1.2, R() * 3, 0, 7); g.fill(); }
+      pattern = c.createPattern(cv, "repeat");
+    }
+    c.fillStyle = pattern; c.fillRect(x0, y0, x1 - x0, y1 - y0);
+  }
+
+  // ---------- story points, shots, enemy fire, decals
+  function gem(c, g, t) {
+    const y = g.y + Math.sin(t * 3 + g.id) * 1.6;
+    if (g.chest) {
+      const s = sprite("chest", -22, -22, 22, 22, cc => {
+        if (!reduce) glow(cc, 0, 0, 22, P.review, 0.45);
+        const gr = cc.createLinearGradient(0, -10, 0, 10); gr.addColorStop(0, mix(P.review, P.light, 0.25)); gr.addColorStop(1, mix(P.review, P.dark, 0.3));
+        cc.fillStyle = gr; cc.beginPath(); cc.roundRect(-11, -9, 22, 18, 4); cc.fill(); cc.strokeStyle = mix(P.review, P.dark, 0.5); cc.lineWidth = 1.5; cc.stroke();
+        cc.strokeStyle = P.light; cc.lineWidth = 2; cc.lineCap = "round"; cc.beginPath(); cc.moveTo(-4, -5); cc.lineTo(-4, 5); cc.moveTo(-4, -1); cc.quadraticCurveTo(4, -1, 4, 4); cc.stroke();
+        cc.fillStyle = P.light; cc.beginPath(); cc.arc(-4, -5, 2, 0, 7); cc.arc(-4, 5, 2, 0, 7); cc.arc(4, 4, 2, 0, 7); cc.fill();
+      });
+      put(c, s, g.x, y + Math.sin(t * 4) * 1.5);
+      return;
+    }
+    const tier = g.xp >= 5 ? 2 : g.xp >= 2 ? 1 : 0, col = [P.accent, P.ok, P.warn][tier], sz = [4.2, 5.5, 7][tier];
+    const s = sprite(`g|${tier}|${reduce ? 1 : 0}`, -sz * 2.6, -sz * 2.6, sz * 2.6, sz * 2.6, cc => {
+      if (!reduce) glow(cc, 0, 0, sz * 2.6, col, isDark ? 0.4 : 0.25);
+      cc.fillStyle = mix(col, P.dark, 0.25); cc.beginPath(); cc.moveTo(0, -sz * 1.35); cc.lineTo(sz, 0); cc.lineTo(0, sz * 1.35); cc.lineTo(-sz, 0); cc.closePath(); cc.fill();
+      cc.fillStyle = col; cc.beginPath(); cc.moveTo(0, -sz * 1.35); cc.lineTo(sz, 0); cc.lineTo(0, sz * 0.3); cc.lineTo(-sz, 0); cc.closePath(); cc.fill();
+      cc.fillStyle = mix(col, P.light, 0.5); cc.beginPath(); cc.moveTo(0, -sz * 1.35); cc.lineTo(-sz, 0); cc.lineTo(-sz * 0.2, -sz * 0.1); cc.closePath(); cc.fill();
+    });
+    put(c, s, g.x, y);
+  }
+  function foe(c, f, t) {
+    const s = sprite(`f|${reduce ? 1 : 0}`, -14, -14, 14, 14, cc => {
+      if (!reduce) glow(cc, 0, 0, 14, P.bad, isDark ? 0.55 : 0.4);
+      cc.fillStyle = P.bad; cc.beginPath(); cc.arc(0, 0, 6, 0, 7); cc.fill();
+      cc.strokeStyle = mix(P.bad, P.dark, 0.5); cc.lineWidth = 1.5; cc.stroke();
+      cc.fillStyle = mix(P.bad, P.light, 0.7); cc.beginPath(); cc.arc(-1.5, -1.5, 2.2, 0, 7); cc.fill();
+    });
+    put(c, s, f.x, f.y, (t * 6) % 6.28);
+  }
+  function shot(c, sh, t) {
+    if (sh.kind === "linter") {
+      const s = sprite(`sh|linter|${reduce ? 1 : 0}`, -26, -8, 8, 8, cc => {
+        const g = cc.createLinearGradient(-26, 0, 4, 0); g.addColorStop(0, alpha(P.accent, 0)); g.addColorStop(1, P.accent);
+        if (!reduce) glow(cc, 2, 0, 8, P.accent, 0.5);
+        cc.strokeStyle = g; cc.lineWidth = 4; cc.lineCap = "round"; cc.beginPath(); cc.moveTo(-24, 0); cc.lineTo(2, 0); cc.stroke();
+        cc.fillStyle = mix(P.accent, P.light, 0.6); cc.beginPath(); cc.arc(2, 0, 2.4, 0, 7); cc.fill();
+      });
+      put(c, s, sh.x, sh.y, sh.a);
+    } else if (sh.kind === "duck") {
+      const s = sprite("sh|duck", -12, -14, 16, 11, cc => {
+        cc.fillStyle = P.shadow; cc.beginPath(); cc.ellipse(1, 9, 9, 2.5, 0, 0, 7); cc.fill();
+        const g = cc.createRadialGradient(-3, -2, 1, 0, 0, 10); g.addColorStop(0, mix(P.warn, P.light, 0.45)); g.addColorStop(1, mix(P.warn, P.dark, 0.15));
+        cc.fillStyle = g; cc.beginPath(); cc.ellipse(0, 2, 9, 6.5, 0, 0, 7); cc.arc(5, -5, 5, 0, 7); cc.fill();
+        cc.strokeStyle = mix(P.warn, P.dark, 0.4); cc.lineWidth = 1.2; cc.beginPath(); cc.ellipse(-1, 2, 4.5, 3, -0.3, 0, Math.PI); cc.stroke();
+        cc.fillStyle = mix(P.warn, P.bad, 0.6); cc.beginPath(); cc.moveTo(9, -6); cc.lineTo(14.5, -4); cc.lineTo(9, -2.5); cc.closePath(); cc.fill();
+        cc.fillStyle = P.dark; cc.beginPath(); cc.arc(6, -6.3, 1.3, 0, 7); cc.fill();
+      });
+      put(c, s, sh.x, sh.y, Math.sin(t * 9 + sh.x * 0.05) * 0.35);
+    } else if (sh.kind === "deploy") {
+      const d = Math.min(1, Math.max(0, sh.delay / 0.6)), k = 1 - d;
+      c.fillStyle = alpha(P.warn, 0.1 + 0.25 * k); c.beginPath(); c.arc(sh.x, sh.y, sh.r * (0.3 + 0.7 * k), 0, Math.PI * 2); c.fill();
+      c.strokeStyle = alpha(P.warn, 0.85); c.lineWidth = 2; c.setLineDash([7, 5]); c.lineDashOffset = -t * 40;
+      c.beginPath(); c.arc(sh.x, sh.y, sh.r, 0, Math.PI * 2); c.stroke(); c.setLineDash([]);
+      c.beginPath(); c.moveTo(sh.x - 8, sh.y); c.lineTo(sh.x + 8, sh.y); c.moveTo(sh.x, sh.y - 8); c.lineTo(sh.x, sh.y + 8); c.stroke();
+      if (d > 0) {
+        c.fillStyle = alpha(P.dark, 0.3 * k); c.beginPath(); c.ellipse(sh.x, sh.y, 10 * (0.4 + k * 0.6), 4 * (0.4 + k * 0.6), 0, 0, 7); c.fill();
+        const s = sprite("sh|box", -11, -11, 11, 11, cc => {
+          const g = cc.createLinearGradient(-9, -9, 9, 9); g.addColorStop(0, mix(P.brown, P.light, 0.35)); g.addColorStop(1, P.brown);
+          cc.fillStyle = g; cc.beginPath(); cc.roundRect(-9, -9, 18, 18, 2.5); cc.fill(); cc.strokeStyle = mix(P.brown, P.dark, 0.4); cc.lineWidth = 1.4; cc.stroke();
+          cc.fillStyle = alpha(P.warn, 0.9); cc.fillRect(-2, -9, 4, 18);
+          cc.strokeStyle = P.light; cc.lineWidth = 1.6; cc.lineCap = "round"; cc.beginPath(); cc.moveTo(-5, 3); cc.lineTo(-5, -4); cc.moveTo(-7, -2); cc.lineTo(-5, -4.5); cc.lineTo(-3, -2); cc.stroke();
+        });
+        put(c, s, sh.x, sh.y - d * 360, d * 3);
+      }
+    } else if (sh.kind === "migration") {
+      if (!reduce) { c.strokeStyle = alpha(P.ok, 0.18); c.lineWidth = 12; c.beginPath(); c.arc(sh.x, sh.y, sh.r, 0, Math.PI * 2); c.stroke(); }
+      c.strokeStyle = alpha(P.ok, 0.85); c.lineWidth = 3; c.beginPath(); c.arc(sh.x, sh.y, sh.r, 0, Math.PI * 2); c.stroke();
+      c.strokeStyle = alpha(P.light, 0.45); c.lineWidth = 1.2; c.beginPath(); c.arc(sh.x, sh.y, sh.r - 4, 0, Math.PI * 2); c.stroke();
+    }
+  }
+  function aura(c, p, radius, col, t) {
+    const g = c.createRadialGradient(p.x, p.y, radius * 0.2, p.x, p.y, radius);
+    g.addColorStop(0, alpha(col, 0.02)); g.addColorStop(1, alpha(col, isDark ? 0.12 : 0.1));
+    c.fillStyle = g; c.beginPath(); c.arc(p.x, p.y, radius, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = alpha(col, 0.5); c.lineWidth = 1.6; c.setLineDash([10, 8]); c.lineDashOffset = -t * 24;
+    c.beginPath(); c.arc(p.x, p.y, radius, 0, Math.PI * 2); c.stroke(); c.setLineDash([]);
+  }
+  function orbiter(c, o, t) {
+    const sz = Math.round(o.size);
+    const s = sprite(`o|${sz}|${reduce ? 1 : 0}`, -sz * 1.6, -sz * 1.6, sz * 1.6, sz * 1.6, cc => {
+      if (!reduce) glow(cc, 0, 0, sz * 1.6, P.ok, 0.45);
+      const g = cc.createLinearGradient(-sz, -sz, sz, sz); g.addColorStop(0, mix(P.ok, P.light, 0.35)); g.addColorStop(1, mix(P.ok, P.dark, 0.2));
+      cc.fillStyle = g; cc.beginPath(); cc.roundRect(-sz / 2 - 2, -sz / 2 - 2, sz + 4, sz + 4, 4); cc.fill();
+      cc.strokeStyle = P.light; cc.lineWidth = 2; cc.lineCap = "round"; cc.lineJoin = "round"; cc.beginPath(); cc.moveTo(-3.5, 0); cc.lineTo(-1, 3); cc.lineTo(4, -3); cc.stroke();
+    });
+    put(c, s, o.x, o.y, Math.sin(t * 4 + o.x * 0.01) * 0.3);
+  }
+
+  // splats where bugs died, and scorch where deploys landed: they fade out
+  const decals = [];
+  function splat(x, y, r, col, scorch) {
+    if (reduce) return;
+    if (decals.length >= 160) decals.shift();
+    decals.push({ x, y, r: Math.max(5, r), col, scorch: !!scorch, v: Math.floor(Math.random() * 4), rot: Math.random() * 6.28, life: scorch ? 5 : 7, max: scorch ? 5 : 7 });
+  }
+  function drawDecals(c, dt, seen) {
+    for (let i = decals.length - 1; i >= 0; i--) { decals[i].life -= dt; if (decals[i].life <= 0) decals.splice(i, 1); }
+    for (const d of decals) {
+      if (!seen(d)) continue;
+      const rr = Math.round(d.r / 3) * 3, key = d.scorch ? "scorch" : rgb(d.col).join(",");
+      const s = sprite(`d|${key}|${rr}|${d.v}`, -rr * 1.8, -rr * 1.8, rr * 1.8, rr * 1.8, cc => {
+        const R = rnd(d.v + rr * 7 + 1);
+        cc.fillStyle = d.scorch ? alpha(P.dark, 0.5) : alpha(mix(d.col, P.dark, 0.35), 0.55);
+        cc.beginPath(); cc.arc(0, 0, rr * 0.75, 0, 7); cc.fill();
+        for (let i = 0; i < 7; i++) { const a = R() * 6.28, dd = rr * (0.6 + R() * 0.9), r2 = rr * (0.12 + R() * 0.25); cc.beginPath(); cc.arc(Math.cos(a) * dd, Math.sin(a) * dd, r2, 0, 7); cc.fill(); }
+      });
+      put(c, s, d.x, d.y, d.rot, Math.min(1, d.life / d.max * 1.5) * (isDark ? 0.55 : 0.4));
+    }
+  }
+  const clearDecals = () => { decals.length = 0; };
+
+  // ---------- on screen: vignette, low health
+  let vig = null;
+  function vignette(c, W, H, low, t) {
+    if (reduce) return;
+    if (!vig || vig.W !== W || vig.H !== H) {
+      const g = c.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.hypot(W, H) * 0.6);
+      g.addColorStop(0, alpha(P.dark, 0)); g.addColorStop(1, alpha(P.dark, isDark ? 0.55 : 0.18));
+      vig = { W, H, g };
+    }
+    c.fillStyle = vig.g; c.fillRect(0, 0, W, H);
+    if (low > 0) {
+      const g = c.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3, W / 2, H / 2, Math.hypot(W, H) * 0.6);
+      g.addColorStop(0, alpha(P.bad, 0)); g.addColorStop(1, alpha(P.bad, low * (0.25 + 0.12 * Math.sin(t * 6))));
+      c.fillStyle = g; c.fillRect(0, 0, W, H);
+    }
+  }
+
+  return {
+    theme, begin, world, mix, alpha, get P() { return P; }, get dark() { return isDark; },
+    bug, bugAt, shadows, dev, thing, behind, depth, ground, gem, foe, shot, aura, orbiter, glow, splat, drawDecals, clearDecals, vignette,
+  };
+});

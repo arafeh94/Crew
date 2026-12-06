@@ -116,3 +116,17 @@ test("the invite says it's a Bug Swarm run", () => {
   const parts = R.inviteComment("Ana", [{ accountId: "acc-b", name: "Bo" }]).body.content[0].content;
   assert.equal(parts.at(-1).text, " to a Bug Swarm run. Open Bug Swarm in Crew and press Join room.");
 });
+
+test("enemy shots, hit flashes, wind-ups, a hurt player and the new events reach guests", () => {
+  const s = G.create({ seed: 5, length: 300, players, issues: ISSUES });
+  s.t = 10;
+  s.bugs.push({ id: 7, kind: "nullptr", x: 100, y: 50, r: 10, hp: 5, maxHp: 10, blink: false, slow: 0, hitAt: 9.95, charge: true, key: null });
+  s.foes.push({ id: 8, x: 40.4, y: -12.6, vx: 0, vy: 0, r: 6, dmg: 5, life: 2 });
+  s.players[0].hurtAt = 9.9;
+  s.events = [{ k: "tp", x: 1, y: 2, x2: 30, y2: 40 }, { k: "wave" }, { k: "summon", x: 5, y: 6 }];
+  const back = N.unpack(R.read(JSON.stringify(N.pack(N.view(s, [])))).raw, {});
+  assert.deepEqual([back.bugs[0].kind, back.bugs[0].hit, back.bugs[0].charge], ["nullptr", true, true]);
+  assert.deepEqual(back.foes, [{ x: 40, y: -13, r: 6 }]);
+  assert.deepEqual(back.players.map(p => p.hurt), [true, false]);
+  assert.deepEqual(back.events, [{ k: "tp", x: 1, y: 2, x2: 30, y2: 40 }, { k: "wave" }, { k: "summon", x: 5, y: 6 }]);
+});

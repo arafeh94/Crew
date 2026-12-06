@@ -170,6 +170,6 @@ test("a bot survives the opening minutes with every developer", () => {
 test("bugs never pile past the cap, and a long run stays quick", () => {
   const s = run({ length: 300 });
   const t0 = Date.now();
-  steps(s, 300, st => { bot(st); st.players.forEach(p => p.hp = p.maxHp); assert.ok(st.bugs.length <= 340); });
+  steps(s, 300, st => { bot(st); st.players.forEach(p => p.hp = p.maxHp); assert.ok(st.bugs.length <= 390); });
   assert.ok(Date.now() - t0 < 15000, "5 minutes of play took " + (Date.now() - t0) + " ms");
 });
