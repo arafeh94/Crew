@@ -130,10 +130,14 @@ public sealed partial class IssuePage
                 _ = LoadAsync(analyze: false);
             });
         }
+        // While shown (a hidden tab is unloaded) and Crew is in front: every WatchEvery, ask Jira only when the issue
+        // last changed, and read it again only when that moved. LoadAsync redraws only if what's drawn differs.
+        var watch = new DispatcherTimer { Interval = WatchEvery };
+        watch.Tick += (_, _) => _ = WatchAsync();
         if (Root is FrameworkElement fe)
         {
-            fe.Loaded += (_, _) => { _host.IssueChanged -= OnChanged; _host.IssueChanged += OnChanged; };
-            fe.Unloaded += (_, _) => _host.IssueChanged -= OnChanged;
+            fe.Loaded += (_, _) => { _host.IssueChanged -= OnChanged; _host.IssueChanged += OnChanged; watch.Start(); };
+            fe.Unloaded += (_, _) => { _host.IssueChanged -= OnChanged; watch.Stop(); };
         }
     }
 
@@ -843,6 +847,26 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         foreach (var (name, path) in results)
             if (path is not null) local[name] = path;
         return local;
+    }
+
+    private static readonly TimeSpan WatchEvery = TimeSpan.FromSeconds(10);
+    private bool _watching;
+
+    /// <summary>One look at Jira for a change made elsewhere (a comment, an edit, a move); a read and redraw only if there is one.</summary>
+    private async Task WatchAsync()
+    {
+        if (_watching || !CrewInFront || _ctx is not { } shown || !_host.IsConfigured) return;
+        _watching = true;
+        try
+        {
+            if (await _host.Jira.UpdatedAsync(_key, CancellationToken.None) is { } updated && updated != shown.Issue.Updated)
+            {
+                Log.Write($"issue {_key}: changed in Jira, reading it again");
+                await LoadAsync(analyze: false);
+            }
+        }
+        catch (Exception ex) { Log.Write($"issue {_key}: watch: {ex.Message}"); }
+        finally { _watching = false; }
     }
 
     /// <param name="force">Ask the AI even if the issue is unchanged since the saved answer ("Ask AI again").</param>

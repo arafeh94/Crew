@@ -8,6 +8,19 @@ namespace Crew.Core.Tests;
 /// Crew's Markup, drawn as blocks, and written back to Jira without loss.</summary>
 public class JiraFormatsTests
 {
+    [Fact]
+    public async Task Updated_is_one_small_read_of_the_issue()
+    {
+        var jira = new Fakes.FakeJira { RawAnswer = (200, """{"key":"PROJ-1","fields":{"updated":"2026-12-06T10:16:48.233+0200"}}""") };
+        IJiraClient client = jira;
+        Assert.Equal(new DateTimeOffset(2026, 12, 6, 8, 16, 48, 233, TimeSpan.Zero), await client.UpdatedAsync("PROJ-1", CancellationToken.None));
+        Assert.Equal(("GET", "/rest/api/3/issue/PROJ-1?fields=updated", (string?)null), jira.RawCalls.Single());
+        jira.RawAnswer = (404, """{"errorMessages":["Issue does not exist"]}""");
+        Assert.Null(await client.UpdatedAsync("PROJ-1", CancellationToken.None));
+        jira.RawAnswer = (200, "not json");
+        Assert.Null(await client.UpdatedAsync("PROJ-1", CancellationToken.None));
+    }
+
     private static Adf.Mention? None(string _) => null;
 
     private static JsonElement Json(string s) => JsonDocument.Parse(s).RootElement;

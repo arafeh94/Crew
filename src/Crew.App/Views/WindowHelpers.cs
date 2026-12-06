@@ -11,9 +11,14 @@ namespace Crew.App.Views;
 
 internal static partial class WindowHelpers
 {
+    /// <summary>A Crew window is the one in front (the user is looking at Crew): open issues keep up with Jira only then.</summary>
+    public static bool CrewInFront { get; private set; } = true;
+
     public static void Setup(Window w, string title, int width, int height)
     {
         w.Title = title;
+        // Another Crew window taking over is a deactivate then an activate: the flag ends true.
+        w.Activated += (_, e) => CrewInFront = e.WindowActivationState != WindowActivationState.Deactivated;
         // Themes use solid colours; no see-through backdrop.
         w.AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "crew.ico"));
         var scale = GetDpiForWindow(WindowNative.GetWindowHandle(w)) / 96.0;

@@ -52,6 +52,23 @@ public interface IJiraClient
 
     /// <summary>Any REST call on the site as the user (widgets' crew.jira). Never throws on an error status; path starts with /rest/.</summary>
     Task<(int Status, string Body)> RawAsync(string method, string path, string? jsonBody, CancellationToken ct);
+
+    /// <summary>
+    /// When the issue last changed (an edit, a comment, a move): one small read, so an open issue notices a change
+    /// without reading the whole issue. Null when Jira doesn't say.
+    /// </summary>
+    async Task<DateTimeOffset?> UpdatedAsync(string issueKey, CancellationToken ct)
+    {
+        var (status, body) = await RawAsync("GET", $"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}?fields=updated", null, ct);
+        if (status != 200) return null;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(body);
+            return doc.RootElement.TryGetProperty("fields", out var f) && f.TryGetProperty("updated", out var u)
+                && u.ValueKind == System.Text.Json.JsonValueKind.String && u.GetString() is { Length: > 0 } s ? JiraClient.ParseDate(s) : null;
+        }
+        catch (Exception e) when (e is System.Text.Json.JsonException or FormatException) { return null; }
+    }
     Task<IReadOnlyList<JiraIssue>> SearchAsync(string jql, CancellationToken ct, int max = int.MaxValue);
     Task<IReadOnlyList<ChangeHistory>> ChangelogAsync(string issueKey, CancellationToken ct);
     Task<IReadOnlyList<JiraUser>> AssignableUsersAsync(string projectKey, CancellationToken ct);
