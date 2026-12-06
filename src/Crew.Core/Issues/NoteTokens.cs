@@ -6,7 +6,7 @@ using Crew.Core.Settings;
 namespace Crew.Core.Issues;
 
 /// <summary>What an @token in the New issue note sets.</summary>
-public enum TokenKind { Person, Type, Points, Due, Parent }
+public enum TokenKind { Person, Type, Points, Due, Parent, Watcher }
 
 /// <summary>
 /// A recognised @token. <paramref name="Value"/>: the person's account id, the type name, the tier, the date
@@ -28,8 +28,9 @@ public record ActiveToken(int Start, int End, string Partial);
 /// What the tokens can name: the team, you, the project's issue types, the issues a task can belong to, today.
 /// <paramref name="Reserved"/>: handles that mean something else and stay text (Discord channels, base branches).
 /// </summary>
+/// <param name="Watcher">@claude is on (Settings → "Claude tasks"): it marks a task for your Jira watcher.</param>
 public record NoteContext(IReadOnlyList<TeamMember> Team, TeamMember? Me, IReadOnlyList<string> Types, IReadOnlyList<JiraIssue> Parents, DateOnly Today,
-    IReadOnlyCollection<string>? Reserved = null);
+    IReadOnlyCollection<string>? Reserved = null, bool Watcher = false);
 
 /// <summary>
 /// The New issue note's @tokens: @me or a name (assignee), @task @bug @story @epic (type), @3pt or @3 (difficulty,
@@ -112,6 +113,7 @@ public static partial class NoteTokens
         var w = word.Trim();
         if (w.Length == 0 || ctx.Reserved?.Contains(w, StringComparer.OrdinalIgnoreCase) == true) return null;
         var low = w.ToLowerInvariant();
+        if (ctx.Watcher && low == WatcherTask.Handle) return WatcherToken;
         if (low == Handles.MeHandle && ctx.Me is { } me) return Person(me);
         if (ctx.Types.FirstOrDefault(t => Squash(t) == Squash(low)) is { } type) return Type(type);
         if (PointsWord().Match(low) is { Success: true } p) return PointsToken(TaskPlan.RoundDown(int.Parse(p.Groups[1].Value, CultureInfo.InvariantCulture)));
@@ -131,6 +133,10 @@ public static partial class NoteTokens
     {
         var p = partial.Trim().ToLowerInvariant();
         var result = new List<TokenSuggestion>();
+
+        // @claude: a task for your Jira watcher (only when it's on in Settings).
+        if (ctx.Watcher && p.Length > 0 && WatcherTask.Handle.StartsWith(p, StringComparison.Ordinal))
+            result.Add(new TokenSuggestion(WatcherToken, WatcherTask.Handle, "task for your Jira watcher"));
 
         // People: you, then the team, on the start of any word of the name.
         var handles = Handles.For(ctx.Team).ToDictionary(kv => kv.Value.AccountId, kv => kv.Key);
@@ -211,6 +217,9 @@ public static partial class NoteTokens
     /// <summary>A word of the name starts with <paramref name="p"/> ("so" → Souheir Jammal, "as" → said.asfour).</summary>
     private static bool NameStarts(string name, string p) =>
         Regex.Split(name, @"[\s._\-]+").Any(part => Handles.Normalize(part).StartsWith(Handles.Normalize(p), StringComparison.Ordinal));
+
+    /// <summary>The @claude token: the task is for your Jira watcher.</summary>
+    public static readonly NoteToken WatcherToken = new(TokenKind.Watcher, WatcherTask.Handle, "Claude");
 
     private static NoteToken Person(TeamMember m) => new(TokenKind.Person, m.AccountId, m.DisplayName);
     private static NoteToken Type(string t) => new(TokenKind.Type, t, t);

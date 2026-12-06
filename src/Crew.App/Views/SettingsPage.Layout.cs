@@ -775,7 +775,8 @@ public sealed partial class SettingsPage
         _agentRunner.Width = 220;
         var agent = Group(
             SRow("Agent", "What Open with Claude starts, in a terminal or its own app", _agentProvider).Root,
-            SRow("Runner", "What you type to start it, when that isn't just its name: a program, a PowerShell profile command or a launcher (e.g. claude-work)", _agentRunner).Root);
+            SRow("Runner", "What you type to start it, when that isn't just its name: a program, a PowerShell profile command or a launcher (e.g. claude-work)", _agentRunner).Root,
+            SRow("Claude tasks", "@claude in New issue writes a task for your own Jira watcher: assigned to you, titled \"@claude …\", with the projects and branches the AI picks", Switch(_claudeTasks, "Claude tasks")).Root);
         _buildSection = "Commands";
         _rows.Add(new SettingRow("Commands", "Run button, merge method, program, project") { Tab = _buildTab, Section = "Commands" });
         var commands = GroupCard(new StackPanel { Padding = new Thickness(18, 14, 18, 14), Children = { _commandRows } });
@@ -789,6 +790,7 @@ public sealed partial class SettingsPage
         Track(() => _baseBranches.Text, v => _baseBranches.Text = v);
         Track(() => _agentProvider.SelectedIndex, v => _agentProvider.SelectedIndex = v);
         Track(() => _agentRunner.Text, v => _agentRunner.Text = v);
+        Track(() => _claudeTasks.IsOn, v => _claudeTasks.IsOn = v);
         Track(() => System.Text.Json.JsonSerializer.Serialize(CommandsNow()), () =>
         {
             var was = CommandsNow();

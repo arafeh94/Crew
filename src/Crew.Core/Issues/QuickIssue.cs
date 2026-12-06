@@ -277,6 +277,48 @@ public class QuickIssueService(IJiraClient jira, IRelay relay, IModelHealth? hea
         return new DraftedText(Clip(a.Parsed.Summary), a.Parsed.Description.Trim(), points, days, $"{a.Result.Provider}/{a.Result.Model}");
     }
 
+    private record WatcherDraftText(string Summary, string Description, int? Points = null, int? Days = null,
+        List<string>? Projects = null, List<string>? Bases = null);
+
+    /// <summary>
+    /// An @claude task's draft: like <see cref="DraftTextAsync"/>, plus the projects and base branches the AI picks,
+    /// checked against settings. The title gets "@claude " and the description the watcher's lines. Error: why the
+    /// picks can't be used (no AI answer, an unknown name); the text is still filled so the user can fix it by hand.
+    /// </summary>
+    public async Task<(DraftedText Text, ClaudePicks? Picks, string? Error)> WatcherDraftAsync(string note, string type, CrewSettings s, CancellationToken ct)
+    {
+        var known = WatcherTask.Projects(s.ProjectPaths);
+        if (known.Count == 0 || s.BaseBranches.Count == 0)
+        {
+            var (_, why) = WatcherTask.Check(null, null, known, s.BaseBranches);
+            return (new DraftedText(WatcherTask.Title(Fallback(note)), note.Trim(), null, null, null), null, why);
+        }
+        var cmd = new QuickCommand(type.ToLowerInvariant(), null, note.Trim());
+        var prompt = Prompt(cmd, WatcherTask.PromptPart(known, s.BaseBranches));
+        var (ok, _) = await RelayTargets.AskFirstAsync<WatcherDraftText>(relay, prompt, WatcherTask.Schema, s, TryParseWatcher, ct, health);
+        if (ok is not { } a)
+            return (new DraftedText(WatcherTask.Title(Fallback(cmd.Text)), cmd.Text, null, null, null), null,
+                "The AI didn't answer, so no projects or branches were picked. Try again, or add the projects: and bases: lines by hand.");
+        var points = a.Parsed.Points is { } p ? TaskPlan.RoundDown(p) : (int?)null;
+        var days = a.Parsed.Days is { } w and > 0 ? CalendarDays(DateOnly.FromDateTime(DateTime.Today), Math.Min(w, 30)) : (int?)null;
+        var (picks, error) = WatcherTask.Check(a.Parsed.Projects, a.Parsed.Bases, known, s.BaseBranches);
+        var description = a.Parsed.Description.Trim();
+        if (picks is not null) description = WatcherTask.WithLines(description, picks);
+        return (new DraftedText(WatcherTask.Title(Clip(a.Parsed.Summary)), description, points, days, $"{a.Result.Provider}/{a.Result.Model}"), picks, error);
+    }
+
+    private static bool TryParseWatcher(AskResult r, out WatcherDraftText? d)
+    {
+        d = null;
+        try
+        {
+            if (r.Json is { } j) d = j.Deserialize<WatcherDraftText>(BriefService.Json);
+            else if (!string.IsNullOrWhiteSpace(r.Answer)) d = JsonSerializer.Deserialize<WatcherDraftText>(RelayTargets.StripFence(r.Answer), BriefService.Json);
+        }
+        catch (JsonException) { return false; }
+        return d is { Summary.Length: > 0, Description: not null };
+    }
+
     /// <summary>Calendar days from today to the date <paramref name="workdays"/> working days ahead (Saturday and Sunday off).</summary>
     public static int CalendarDays(DateOnly today, int workdays)
     {
@@ -329,7 +371,8 @@ public class QuickIssueService(IJiraClient jira, IRelay relay, IModelHealth? hea
         return created;
     }
 
-    public static string Prompt(QuickCommand c)
+    /// <param name="extra">More instructions, added just before the note (an @claude task's projects and branches).</param>
+    public static string Prompt(QuickCommand c, string? extra = null)
     {
         var sb = new StringBuilder();
         sb.AppendLine($"Turn this quick note from a team lead into a Jira {c.Type} for the person doing the work.");
@@ -351,6 +394,11 @@ public class QuickIssueService(IJiraClient jira, IRelay relay, IModelHealth? hea
         sb.AppendLine("- points: the difficulty tier, one of 1, 2, 3, 5, 8, 13, 21, judged for someone working with an agent: 1 a one-line or config change, 2 a small fix in one place, 3 a change across a few files with tests, 5 a feature touching several parts, 8 a large feature or a tricky migration, 13 and 21 only for work that should really be split.");
         sb.AppendLine("- days: working days until it can be done, with an agent doing most of the typing and the first review: most tier 1 to 3 work is 1 day, tier 5 is 2 to 3, tier 8 is about a week. Count waiting on others only when the note says so.");
         sb.AppendLine();
+        if (extra is { Length: > 0 })
+        {
+            sb.AppendLine(extra);
+            sb.AppendLine();
+        }
         sb.AppendLine("NOTE:");
         sb.AppendLine(c.Text);
         return sb.ToString();
