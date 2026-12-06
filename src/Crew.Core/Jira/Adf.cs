@@ -125,8 +125,9 @@ public static class Adf
     }
 
     /// <summary>
-    /// The ADF document as Crew's <see cref="Markup"/> text: `code`, **bold**, "- "/"1. " lists, ```lang code blocks```,
-    /// image tokens, blank lines between blocks. Used to show Jira formatting in Crew.
+    /// The ADF document as Crew's <see cref="Markup"/> text, so Crew shows (and edits) Jira's formatting: headings,
+    /// lists, task lists, quotes, rules, tables, panels, expands, code blocks, the inline marks (bold, italic, strike,
+    /// underline, code, links), dates, image and file tokens, blank lines between blocks.
     /// </summary>
     public static string ToMarkup(JsonElement node)
     {
@@ -144,9 +145,54 @@ public static class Adf
         var content = n.TryGetProperty("content", out var c0) ? c0 : default;
         switch (type)
         {
-            case "paragraph" or "heading":
+            case "paragraph":
                 if (content.ValueKind == JsonValueKind.Array) MarkupInline(content, sb);
                 sb.Append("\n\n");
+                return;
+            case "heading":
+                var level = n.TryGetProperty("attrs", out var ha) && ha.TryGetProperty("level", out var hl) && hl.TryGetInt32(out var lv) ? Math.Clamp(lv, 1, 6) : 2;
+                sb.Append('#', level).Append(' ');
+                if (content.ValueKind == JsonValueKind.Array) MarkupInline(content, sb);
+                sb.Append("\n\n");
+                return;
+            case "blockquote":
+                foreach (var line in Inner(content).Split('\n')) sb.Append("> ").Append(line).Append('\n');
+                sb.Append('\n');
+                return;
+            case "panel":
+                var panelType = n.TryGetProperty("attrs", out var pa) && pa.TryGetProperty("panelType", out var ptype) && ptype.ValueKind == JsonValueKind.String ? ptype.GetString() : "info";
+                sb.Append(":::panel ").Append(panelType).Append('\n').Append(Inner(content)).Append("\n:::\n\n");
+                return;
+            case "expand" or "nestedExpand":
+                var title = n.TryGetProperty("attrs", out var ea) && ea.TryGetProperty("title", out var et) && et.ValueKind == JsonValueKind.String ? et.GetString() : "";
+                sb.Append(":::expand ").Append(title).Append('\n').Append(Inner(content)).Append("\n:::\n\n");
+                return;
+            case "taskList" or "decisionList":
+                if (content.ValueKind == JsonValueKind.Array)
+                    foreach (var item in content.EnumerateArray())
+                    {
+                        var it = item.TryGetProperty("type", out var itt) ? itt.GetString() : null;
+                        if (it is "taskList" or "decisionList") { MarkupBlocks(item, sb, depth + 1); TrimBlank(sb); sb.Append('\n'); continue; }
+                        var done = item.TryGetProperty("attrs", out var ia) && ia.TryGetProperty("state", out var st) && st.GetString() is "DONE" or "DECIDED";
+                        sb.Append(new string(' ', depth * 2)).Append(type == "taskList" ? (done ? "- [x] " : "- [ ] ") : "- ");
+                        if (item.TryGetProperty("content", out var ic) && ic.ValueKind == JsonValueKind.Array) MarkupInline(ic, sb);
+                        sb.Append('\n');
+                    }
+                if (depth == 0) sb.Append('\n');
+                return;
+            case "table":
+                if (content.ValueKind != JsonValueKind.Array) return;
+                var first = true;
+                foreach (var row in content.EnumerateArray())
+                {
+                    if (!row.TryGetProperty("content", out var cells) || cells.ValueKind != JsonValueKind.Array) continue;
+                    var texts = cells.EnumerateArray().Select(c => Markup.Cell(c.TryGetProperty("content", out var cc) ? Inner(cc) : "")).ToList();
+                    sb.Append("| ").Append(string.Join(" | ", texts)).Append(" |\n");
+                    // Under the first row: the header line (Markdown tables need one), as wide as the row.
+                    if (first) sb.Append('|').Append(string.Concat(texts.Select(_ => " --- |"))).Append('\n');
+                    first = false;
+                }
+                sb.Append('\n');
                 return;
             case "bulletList" or "orderedList":
                 var k = 0;
@@ -181,10 +227,19 @@ public static class Adf
                 sb.Append("\n\n");
                 return;
             case "rule":
-                sb.Append("\n\n");
+                sb.Append("---\n\n");
                 return;
         }
         if (content.ValueKind == JsonValueKind.Array) MarkupBlocks(content, sb, depth);
+    }
+
+    /// <summary>Blocks inside a quote, panel, expand or table cell, as Markup without the blank lines around them.</summary>
+    private static string Inner(JsonElement content)
+    {
+        if (content.ValueKind != JsonValueKind.Array) return "";
+        var inner = new System.Text.StringBuilder();
+        MarkupBlocks(content, inner, 0);
+        return System.Text.RegularExpressions.Regex.Replace(inner.ToString(), @"\n{3,}", "\n\n").Trim('\n');
     }
 
     private static void TrimBlank(System.Text.StringBuilder sb)
@@ -205,13 +260,28 @@ public static class Adf
                     var marks = n.TryGetProperty("marks", out var m) && m.ValueKind == JsonValueKind.Array
                         ? m.EnumerateArray().Select(x => x.TryGetProperty("type", out var mt) ? mt.GetString() : null).ToList()
                         : [];
-                    sb.Append(marks.Contains("code") ? "`" + text + "`" : marks.Contains("strong") ? "**" + text + "**" : text);
-                    // A link whose text isn't its address keeps the address, so editing the text doesn't lose it.
-                    if (LinkHref(n) is { } href && href != text.Trim()) sb.Append(" (").Append(href).Append(')');
+                    var shown = text;
+                    if (marks.Contains("code")) shown = Markup.Wrap(shown, "`", "`");
+                    else
+                    {
+                        if (marks.Contains("em")) shown = Markup.Wrap(shown, "_", "_");
+                        if (marks.Contains("strike")) shown = Markup.Wrap(shown, "~~", "~~");
+                        if (marks.Contains("underline")) shown = Markup.Wrap(shown, "++", "++");
+                        if (marks.Contains("strong")) shown = Markup.Wrap(shown, "**", "**");
+                    }
+                    // A link whose text isn't its address keeps the address: [text](address).
+                    if (LinkHref(n) is { } href && href != text.Trim()) shown = "[" + shown.Trim() + "](" + href + ")";
+                    sb.Append(shown);
                     break;
                 case "hardBreak": sb.Append('\n'); break;
                 case "media":
                     sb.Append(ImageToken(Alt(n)));
+                    break;
+                case "date":
+                    // Jira keeps the day as milliseconds since 1970 (UTC).
+                    if (n.TryGetProperty("attrs", out var da) && da.TryGetProperty("timestamp", out var ts)
+                        && long.TryParse(ts.ValueKind == JsonValueKind.String ? ts.GetString() : ts.GetRawText(), out var ms))
+                        sb.Append(DateTimeOffset.FromUnixTimeMilliseconds(ms).UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
                     break;
                 default:
                     // mentions, emoji, dates, cards: same text as the plain view

@@ -89,7 +89,8 @@ public class CommentImageTests
     public void WikiBody_EscapesFormatting_KeepsUnknownMentionsAsText()
     {
         var body = CommentService.WikiBody("a *b* _c_ [d] {e} @nobody @lena!\n# x", Team, []);
-        Assert.Equal("a \\*b\\* \\_c\\_ \\[d\\] \\{e\\} @nobody [~accountid:l1]\\!\n\\# x", body);
+        // _c_ is italic and "# x" a heading now (Jira formats); the rest stays escaped text.
+        Assert.Equal("a \\*b\\* _c_ \\[d\\] \\{e\\} @nobody [~accountid:l1]\\!\n\nh1. x", body);
     }
 
     [Theory]

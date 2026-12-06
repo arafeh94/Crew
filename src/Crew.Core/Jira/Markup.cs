@@ -4,9 +4,16 @@ using System.Text.RegularExpressions;
 namespace Crew.Core.Jira;
 
 /// <summary>
-/// The small Markdown set the comment box understands, turned into real Jira formatting when posted:
-/// ```lang fenced code blocks```, `inline code`, **bold**, "- " bullets and "1. " numbered lists.
-/// Blank lines separate paragraphs; single newlines are line breaks. "@word" mentions work outside code.
+/// Crew's text form of Jira formatting, a small Markdown set: what the comment box and the description editor
+/// understand, and what <see cref="Adf.ToMarkup"/> turns Jira's formatting into, so it round-trips.
+/// <list type="bullet">
+/// <item>Blocks: blank lines separate paragraphs (single newlines are line breaks); "# ".."###### " headings; "- " bullets
+/// and "1. " numbered lists; "- [ ] " / "- [x] " task lists; "> " quotes; "---" a rule; ```lang fenced code```;
+/// "| a | b |" tables (a "| --- |" line under the first row makes it the header row); ":::panel info" … ":::" panels
+/// (info, note, warning, success, error) and ":::expand Title" … ":::" expands, which may hold any of these.</item>
+/// <item>Inline: `code`, **bold**, _italic_, ~~strike~~, ++underline++, [text](https://link), nested as they're written
+/// ("**_both_**"). "@word" mentions work outside code.</item>
+/// </list>
 /// </summary>
 public static partial class Markup
 {
@@ -15,22 +22,53 @@ public static partial class Markup
     public sealed record BulletList(IReadOnlyList<string> Items) : Block;
     public sealed record OrderedList(IReadOnlyList<string> Items) : Block;
     public sealed record CodeBlock(string? Language, string Text) : Block;
+    public sealed record Heading(int Level, string Text) : Block;
+    public sealed record Quote(IReadOnlyList<string> Lines) : Block;
+    public sealed record Rule : Block;
+    public sealed record TaskItem(bool Done, string Text);
+    public sealed record TaskList(IReadOnlyList<TaskItem> Items) : Block;
+    /// <param name="Header">The first row is the header row.</param>
+    public sealed record Table(IReadOnlyList<IReadOnlyList<string>> Rows, bool Header) : Block;
+    /// <summary>A tinted box; <paramref name="Type"/> is Jira's panel type (info, note, warning, success, error).</summary>
+    public sealed record Panel(string Type, string Text) : Block;
+    /// <summary>A collapsed section with a title; its <paramref name="Text"/> is Markup again.</summary>
+    public sealed record Expand(string Title, string Text) : Block;
+
+    /// <summary>Inline styles; a piece of text can have several.</summary>
+    [Flags]
+    public enum Style { None = 0, Bold = 1, Italic = 2, Strike = 4, Underline = 8, Code = 16 }
 
     public enum InlineKind { Text, Code, Bold }
-    public sealed record Inline(InlineKind Kind, string Text);
+
+    /// <summary>A run of text with its styles, and the address when it's a link.</summary>
+    public sealed record Inline(string Text, Style Style = Style.None, string? Href = null)
+    {
+        /// <summary>The run's main look: code, bold or plain.</summary>
+        public InlineKind Kind => Style.HasFlag(Style.Code) ? InlineKind.Code : Style.HasFlag(Style.Bold) ? InlineKind.Bold : InlineKind.Text;
+        public bool Has(Style s) => Style.HasFlag(s);
+    }
+
+    /// <summary>The panel types Jira has; any other name is read as info.</summary>
+    public static readonly IReadOnlyList<string> PanelTypes = ["info", "note", "warning", "success", "error"];
 
     public static IReadOnlyList<Block> Parse(string text)
     {
         var blocks = new List<Block>();
         var lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'); // WinUI TextBox lines end in a lone \r
         var para = new List<string>();
-        List<string>? bullets = null, numbers = null;
+        List<string>? bullets = null, numbers = null, quote = null;
+        List<TaskItem>? tasks = null;
+        List<IReadOnlyList<string>>? rows = null;
+        var header = false;
 
         void Flush()
         {
             if (para.Count > 0) { blocks.Add(new Paragraph(para.ToList())); para.Clear(); }
             if (bullets is not null) { blocks.Add(new BulletList(bullets)); bullets = null; }
             if (numbers is not null) { blocks.Add(new OrderedList(numbers)); numbers = null; }
+            if (quote is not null) { blocks.Add(new Quote(quote)); quote = null; }
+            if (tasks is not null) { blocks.Add(new TaskList(tasks)); tasks = null; }
+            if (rows is not null) { blocks.Add(new Table(rows, header)); rows = null; header = false; }
         }
 
         for (var i = 0; i < lines.Length; i++)
@@ -46,7 +84,54 @@ public static partial class Markup
                 blocks.Add(new CodeBlock(lang.Length == 0 ? null : lang.ToLowerInvariant(), string.Join("\n", code).TrimEnd()));
                 continue;
             }
+            if (BoxOpening().Match(trimmed) is { Success: true } box)
+            {
+                // Up to its own ":::" (a panel inside an expand closes first).
+                Flush();
+                var inner = new List<string>();
+                var depth = 1;
+                for (i++; i < lines.Length; i++)
+                {
+                    var t = lines[i].Trim();
+                    if (BoxOpening().IsMatch(t)) depth++;
+                    else if (t == ":::" && --depth == 0) break;
+                    inner.Add(lines[i]);
+                }
+                var body = string.Join("\n", inner).Trim('\n');
+                var arg = box.Groups["arg"].Value.Trim();
+                blocks.Add(box.Groups["kind"].Value == "panel"
+                    ? new Panel(PanelTypes.Contains(arg.ToLowerInvariant()) ? arg.ToLowerInvariant() : "info", body)
+                    : new Expand(arg, body));
+                continue;
+            }
             if (trimmed.Length == 0) { Flush(); continue; }
+            if (HeadingLine().Match(trimmed) is { Success: true } h)
+            {
+                Flush();
+                blocks.Add(new Heading(h.Groups[1].Length, h.Groups[2].Value.Trim()));
+                continue;
+            }
+            if (RuleLine().IsMatch(trimmed)) { Flush(); blocks.Add(new Rule()); continue; }
+            if (QuoteLine().Match(line) is { Success: true } q)
+            {
+                if (quote is null) Flush();
+                (quote ??= []).Add(q.Groups[1].Value.TrimEnd());
+                continue;
+            }
+            if (TaskLine().Match(line) is { Success: true } task)
+            {
+                if (tasks is null) Flush();
+                (tasks ??= []).Add(new TaskItem(task.Groups[1].Value.Trim().Length > 0, task.Groups[2].Value.Trim()));
+                continue;
+            }
+            if (trimmed.StartsWith('|') && trimmed.Length > 1)
+            {
+                if (rows is null) Flush();
+                rows ??= [];
+                if (SeparatorRow().IsMatch(trimmed)) { if (rows.Count == 1) header = true; continue; }
+                rows.Add(Cells(trimmed));
+                continue;
+            }
             if (BulletItem().Match(line) is { Success: true } b)
             {
                 if (bullets is null) Flush();
@@ -59,26 +144,72 @@ public static partial class Markup
                 (numbers ??= []).Add(n.Groups[1].Value.Trim());
                 continue;
             }
-            if (bullets is not null || numbers is not null) Flush();
+            if (bullets is not null || numbers is not null || quote is not null || tasks is not null || rows is not null) Flush();
             para.Add(trimmed);
         }
         Flush();
         return blocks;
     }
 
-    /// <summary>`code` and **bold** within one line; everything else is text.</summary>
+    /// <summary>"| a | b \| c |" → ["a", "b | c"].</summary>
+    private static IReadOnlyList<string> Cells(string row)
+    {
+        var inner = row.Trim();
+        if (inner.StartsWith('|')) inner = inner[1..];
+        if (inner.EndsWith('|') && !inner.EndsWith("\\|")) inner = inner[..^1];
+        var cells = new List<string>();
+        var cell = new StringBuilder();
+        for (var i = 0; i < inner.Length; i++)
+        {
+            if (inner[i] == '\\' && i + 1 < inner.Length && inner[i + 1] == '|') { cell.Append('|'); i++; continue; }
+            if (inner[i] == '|') { cells.Add(cell.ToString().Trim()); cell.Clear(); continue; }
+            cell.Append(inner[i]);
+        }
+        cells.Add(cell.ToString().Trim());
+        return cells;
+    }
+
+    /// <summary>A table cell as Markup writes it: one line, "|" escaped.</summary>
+    public static string Cell(string text) => Regex.Replace(text.Trim(), @"\s*\n\s*", " ").Replace("|", "\\|");
+
+    /// <summary>The styled runs of one line, in order; plain text outside any mark.</summary>
     public static IReadOnlyList<Inline> Inlines(string line)
     {
         var result = new List<Inline>();
+        InlinesInto(line, Style.None, null, result);
+        return result;
+    }
+
+    private static void InlinesInto(string s, Style style, string? href, List<Inline> into)
+    {
         var last = 0;
-        foreach (Match m in InlineMarks().Matches(line))
+        foreach (Match m in InlineMarks().Matches(s))
         {
-            if (m.Index > last) result.Add(new Inline(InlineKind.Text, line[last..m.Index]));
-            result.Add(m.Groups["code"].Success ? new Inline(InlineKind.Code, m.Groups["code"].Value) : new Inline(InlineKind.Bold, m.Groups["bold"].Value));
+            if (m.Index > last) into.Add(new Inline(s[last..m.Index], style, href));
+            if (m.Groups["code"].Success) into.Add(new Inline(m.Groups["code"].Value, style | Style.Code, href));
+            else if (m.Groups["lt"].Success) InlinesInto(m.Groups["lt"].Value, style, m.Groups["lu"].Value, into);
+            else if (m.Groups["b"].Success) InlinesInto(m.Groups["b"].Value, style | Style.Bold, href, into);
+            else if (m.Groups["s"].Success) InlinesInto(m.Groups["s"].Value, style | Style.Strike, href, into);
+            else if (m.Groups["u"].Success) InlinesInto(m.Groups["u"].Value, style | Style.Underline, href, into);
+            else if (m.Groups["i"].Success) InlinesInto(m.Groups["i"].Value, style | Style.Italic, href, into);
             last = m.Index + m.Length;
         }
-        if (last < line.Length) result.Add(new Inline(InlineKind.Text, line[last..]));
-        return result;
+        if (last < s.Length) into.Add(new Inline(s[last..], style, href));
+    }
+
+    /// <summary>A line's text without its marks ("**Expected**" → "Expected").</summary>
+    public static string PlainText(string line) => string.Concat(Inlines(line).Select(i => i.Text));
+
+    /// <summary>
+    /// <paramref name="text"/> in a mark ("**", "_"…), spaces kept outside it: "**Done **" wouldn't read as bold.
+    /// </summary>
+    public static string Wrap(string text, string open, string close)
+    {
+        var core = text.Trim();
+        if (core.Length == 0) return text;
+        var lead = text[..(text.Length - text.TrimStart().Length)];
+        var trail = text[text.TrimEnd().Length..];
+        return lead + open + core + close + trail;
     }
 
     /// <summary>Splits text into plain runs and resolved "@word" mentions (unresolved ones stay text).</summary>
@@ -109,7 +240,10 @@ public static partial class Markup
 
     // ---------- ADF (REST v3) ----------
 
-    public static object ToAdf(string text, Func<string, Adf.Mention?> resolve)
+    public static object ToAdf(string text, Func<string, Adf.Mention?> resolve) =>
+        new { type = "doc", version = 1, content = AdfBlocks(text, resolve) };
+
+    private static List<object> AdfBlocks(string text, Func<string, Adf.Mention?> resolve)
     {
         var content = new List<object>();
         foreach (var block in Parse(text))
@@ -117,13 +251,7 @@ public static partial class Markup
             switch (block)
             {
                 case Paragraph p:
-                    var inline = new List<object>();
-                    for (var i = 0; i < p.Lines.Count; i++)
-                    {
-                        if (i > 0) inline.Add(new { type = "hardBreak" });
-                        inline.AddRange(AdfInline(p.Lines[i], resolve));
-                    }
-                    content.Add(new { type = "paragraph", content = inline });
+                    content.Add(new { type = "paragraph", content = AdfLines(p.Lines, resolve) });
                     break;
                 case BulletList l:
                     content.Add(new { type = "bulletList", content = l.Items.Select(item => AdfItem(item, resolve)).ToList() });
@@ -137,9 +265,63 @@ public static partial class Markup
                         ? new { type = "codeBlock", attrs = new { language = lang }, content = code }
                         : (object)new { type = "codeBlock", content = code });
                     break;
+                case Heading h:
+                    content.Add(new { type = "heading", attrs = new { level = Math.Clamp(h.Level, 1, 6) }, content = AdfInline(h.Text, resolve).ToList() });
+                    break;
+                case Quote q:
+                    content.Add(new { type = "blockquote", content = new List<object> { new { type = "paragraph", content = AdfLines(q.Lines, resolve) } } });
+                    break;
+                case Rule:
+                    content.Add(new { type = "rule" });
+                    break;
+                case TaskList t:
+                    content.Add(new
+                    {
+                        type = "taskList",
+                        attrs = new { localId = Guid.NewGuid().ToString() },
+                        content = t.Items.Select(item => (object)new
+                        {
+                            type = "taskItem",
+                            attrs = new { localId = Guid.NewGuid().ToString(), state = item.Done ? "DONE" : "TODO" },
+                            content = AdfInline(item.Text, resolve).ToList(),
+                        }).ToList(),
+                    });
+                    break;
+                case Table t:
+                    content.Add(new
+                    {
+                        type = "table",
+                        content = t.Rows.Select((row, r) => (object)new
+                        {
+                            type = "tableRow",
+                            content = row.Select(cell => (object)new
+                            {
+                                type = t.Header && r == 0 ? "tableHeader" : "tableCell",
+                                content = new List<object> { new { type = "paragraph", content = AdfInline(cell, resolve).ToList() } },
+                            }).ToList(),
+                        }).ToList(),
+                    });
+                    break;
+                case Panel p:
+                    content.Add(new { type = "panel", attrs = new { panelType = p.Type }, content = AdfBlocks(p.Text, resolve) });
+                    break;
+                case Expand e:
+                    content.Add(new { type = "expand", attrs = new { title = e.Title }, content = AdfBlocks(e.Text, resolve) });
+                    break;
             }
         }
-        return new { type = "doc", version = 1, content };
+        return content;
+    }
+
+    private static List<object> AdfLines(IReadOnlyList<string> lines, Func<string, Adf.Mention?> resolve)
+    {
+        var inline = new List<object>();
+        for (var i = 0; i < lines.Count; i++)
+        {
+            if (i > 0) inline.Add(new { type = "hardBreak" });
+            inline.AddRange(AdfInline(lines[i], resolve));
+        }
+        return inline;
     }
 
     private static object AdfItem(string item, Func<string, Adf.Mention?> resolve) =>
@@ -149,9 +331,11 @@ public static partial class Markup
     {
         foreach (var part in Inlines(line))
         {
-            if (part.Kind == InlineKind.Code)
+            if (part.Has(Style.Code))
             {
-                yield return new { type = "text", text = part.Text, marks = new[] { new { type = "code" } } };
+                var marks = new List<object> { new { type = "code" } };
+                if (part.Href is { } h) marks.Add(new { type = "link", attrs = new { href = h } });
+                yield return new { type = "text", text = part.Text, marks };
                 continue;
             }
             foreach (var (text, mention) in Mentions(part.Text, resolve))
@@ -159,21 +343,25 @@ public static partial class Markup
                 if (mention is { } m)
                     yield return new { type = "mention", attrs = new { id = m.AccountId, text = "@" + m.DisplayName, accessLevel = "" } };
                 else
-                    foreach (var node in AdfText(text!, part.Kind == InlineKind.Bold)) yield return node;
+                    foreach (var node in AdfText(text!, part.Style, part.Href)) yield return node;
             }
         }
     }
 
-    /// <summary>Text nodes; web addresses get a link mark so they're clickable in Jira (ADF doesn't link bare URLs).</summary>
-    private static IEnumerable<object> AdfText(string text, bool bold)
+    /// <summary>Text nodes with their marks; bare web addresses get a link mark so they're clickable in Jira.</summary>
+    private static IEnumerable<object> AdfText(string text, Style style, string? href)
     {
-        object Node(string t, string? href)
+        object Node(string t, string? link)
         {
             var marks = new List<object>();
-            if (bold) marks.Add(new { type = "strong" });
-            if (href is not null) marks.Add(new { type = "link", attrs = new { href } });
+            if (style.HasFlag(Style.Bold)) marks.Add(new { type = "strong" });
+            if (style.HasFlag(Style.Italic)) marks.Add(new { type = "em" });
+            if (style.HasFlag(Style.Strike)) marks.Add(new { type = "strike" });
+            if (style.HasFlag(Style.Underline)) marks.Add(new { type = "underline" });
+            if (link is not null) marks.Add(new { type = "link", attrs = new { href = link } });
             return marks.Count == 0 ? new { type = "text", text = t } : new { type = "text", text = t, marks };
         }
+        if (href is not null) { yield return Node(text, href); yield break; }
         var last = 0;
         foreach (Match u in Url().Matches(text))
         {
@@ -203,6 +391,15 @@ public static partial class Markup
         ["csharp"] = "c#", ["cs"] = "c#", ["yml"] = "yaml", ["rb"] = "ruby", ["kt"] = "kotlin",
     };
 
+    /// <summary>Panel types as wiki macros ({info}, {note}, {warning}, {tip}).</summary>
+    private static string WikiPanel(string type) => type switch
+    {
+        "note" => "note",
+        "warning" or "error" => "warning",
+        "success" => "tip",
+        _ => "info",
+    };
+
     public static string ToWiki(string text, Func<string, Adf.Mention?> resolve)
     {
         var parts = new List<string>();
@@ -214,6 +411,17 @@ public static partial class Markup
                 BulletList l => string.Join("\n", l.Items.Select(i => "* " + WikiInline(i, resolve, lineStart: false))),
                 OrderedList l => string.Join("\n", l.Items.Select(i => "# " + WikiInline(i, resolve, lineStart: false))),
                 CodeBlock c => WikiCode(c),
+                Heading h => $"h{Math.Clamp(h.Level, 1, 6)}. " + WikiInline(h.Text, resolve, lineStart: false),
+                Quote q => "{quote}\n" + string.Join("\n", q.Lines.Select(l => WikiInline(l, resolve, lineStart: true))) + "\n{quote}",
+                Rule => "----",
+                TaskList t => string.Join("\n", t.Items.Select(i => (i.Done ? "* (/) " : "* (?) ") + WikiInline(i.Text, resolve, lineStart: false))),
+                Table t => string.Join("\n", t.Rows.Select((row, r) =>
+                {
+                    var bar = t.Header && r == 0 ? "||" : "|";
+                    return bar + string.Join(bar, row.Select(c => WikiInline(c, resolve, lineStart: false))) + bar;
+                })),
+                Panel p => $"{{{WikiPanel(p.Type)}}}\n{ToWiki(p.Text, resolve)}\n{{{WikiPanel(p.Type)}}}",
+                Expand e => $"*{WikiEscape(e.Title, atLineStart: false)}*\n{ToWiki(e.Text, resolve)}",
                 _ => "",
             });
         }
@@ -232,26 +440,32 @@ public static partial class Markup
         var sb = new StringBuilder();
         foreach (var part in Inlines(line))
         {
-            if (part.Kind == InlineKind.Code)
+            string piece;
+            if (part.Has(Style.Code)) piece = "{{" + part.Text + "}}";
+            else
             {
-                sb.Append("{{").Append(part.Text).Append("}}");
-                continue;
-            }
-            var inner = new StringBuilder();
-            foreach (var (t, mention) in Mentions(part.Text, resolve))
-            {
-                if (mention is { } m) { inner.Append("[~accountid:" + m.AccountId + "]"); continue; }
-                // URLs stay as typed (escaping "_" or "~" would break them); Jira links bare URLs itself.
-                var last = 0;
-                foreach (Match u in Url().Matches(t!))
+                var inner = new StringBuilder();
+                foreach (var (t, mention) in Mentions(part.Text, resolve))
                 {
-                    inner.Append(WikiEscape(t![last..u.Index], lineStart && sb.Length == 0 && inner.Length == 0));
-                    inner.Append(u.Value);
-                    last = u.Index + u.Length;
+                    if (mention is { } m) { inner.Append("[~accountid:" + m.AccountId + "]"); continue; }
+                    // URLs stay as typed (escaping "_" or "~" would break them); Jira links bare URLs itself.
+                    var last = 0;
+                    foreach (Match u in Url().Matches(t!))
+                    {
+                        inner.Append(WikiEscape(t![last..u.Index], lineStart && sb.Length == 0 && inner.Length == 0));
+                        inner.Append(u.Value);
+                        last = u.Index + u.Length;
+                    }
+                    inner.Append(WikiEscape(t![last..], lineStart && sb.Length == 0 && inner.Length == 0));
                 }
-                inner.Append(WikiEscape(t![last..], lineStart && sb.Length == 0 && inner.Length == 0));
+                piece = inner.ToString();
+                if (part.Has(Style.Italic)) piece = Wrap(piece, "_", "_");
+                if (part.Has(Style.Strike)) piece = Wrap(piece, "-", "-");
+                if (part.Has(Style.Underline)) piece = Wrap(piece, "+", "+");
+                if (part.Has(Style.Bold)) piece = Wrap(piece, "*", "*");
             }
-            sb.Append(part.Kind == InlineKind.Bold ? "*" + inner + "*" : inner.ToString());
+            if (part.Href is { } href) piece = "[" + piece + "|" + href + "]";
+            sb.Append(piece);
         }
         return sb.ToString();
     }
@@ -279,6 +493,31 @@ public static partial class Markup
     [GeneratedRegex(@"^\s*\d+[.)]\s+(.+)$")]
     private static partial Regex NumberedItem();
 
-    [GeneratedRegex(@"`(?<code>[^`\n]+)`|\*\*(?<bold>[^*\n]+)\*\*")]
+    [GeneratedRegex(@"^(#{1,6})\s+(.+)$")]
+    private static partial Regex HeadingLine();
+
+    [GeneratedRegex(@"^(?:-{3,}|\*{3,}|_{3,})$")]
+    private static partial Regex RuleLine();
+
+    [GeneratedRegex(@"^\s*>\s?(.*)$")]
+    private static partial Regex QuoteLine();
+
+    [GeneratedRegex(@"^\s*[-*]\s+\[([ xX])\]\s+(.*)$")]
+    private static partial Regex TaskLine();
+
+    [GeneratedRegex(@"^\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?$")]
+    private static partial Regex SeparatorRow();
+
+    [GeneratedRegex(@"^:::(?<kind>panel|expand)(?:\s+(?<arg>.*))?$")]
+    private static partial Regex BoxOpening();
+
+    // Code first (nothing inside it is a mark), then links, then the marks; bold/strike/underline/italic nest.
+    // ++underline++ and _italic_ need a non-word character outside them, so "C++ and C++" and snake_case stay text.
+    [GeneratedRegex(@"`(?<code>[^`\n]+)`"
+        + @"|\[(?<lt>[^\]\n]+)\]\((?<lu>https?://[^\s)]+)\)"
+        + @"|\*\*(?<b>(?:(?!\*\*)[^\n])+)\*\*"
+        + @"|~~(?<s>(?:(?!~~)[^\n])+)~~"
+        + @"|(?<![\w+])\+\+(?=\S)(?<u>(?:(?!\+\+)[^\n])+?)(?<=\S)\+\+(?![\w+])"
+        + @"|(?<![\w*_])_(?=\S)(?<i>[^_\n]+?)(?<=\S)_(?![\w_])")]
     private static partial Regex InlineMarks();
 }
