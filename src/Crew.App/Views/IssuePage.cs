@@ -122,10 +122,11 @@ public sealed partial class IssuePage
             if (changed != _key) return;
             App.RunOnUi(() =>
             {
-                if (status is not null && _ctx is { } c && c.Issue.Status != status)
+                // A move made in Crew: the tab takes the new status as it is, without asking Jira (see MovedHere).
+                if (status is not null && _ctx is { } c)
                 {
-                    _ctx = c with { Issue = c.Issue with { Status = status, StatusCategoryChanged = DateTimeOffset.UtcNow } };
-                    ShowStatus(status);
+                    if (!c.Issue.Status.Equals(status, StringComparison.OrdinalIgnoreCase)) MovedHere(c, status);
+                    return;
                 }
                 _ = LoadAsync(analyze: false);
             });
@@ -849,6 +850,53 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         return local;
     }
 
+    /// <summary>
+    /// A move made in Crew, shown without reading the issue again: Crew knows the new status, who moved it (you) and
+    /// when, so the status, "since now · from …" and the history take it in place. The next moves come from Crew's
+    /// moves per status (read when the menu opens if Crew hasn't met that status yet). For a minute after, a change
+    /// the 10 s check sees (Jira's automations: the QA assigned, the status before the pause saved) reads the issue
+    /// alone, not its history, moves and sub-tasks (<see cref="LightAsync"/>).
+    /// </summary>
+    private void MovedHere(IssueContext c, string status)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var s = _host.Settings;
+        var me = new JiraUser(s.MyAccountId ?? "", s.MyDisplayName ?? "You");
+        var category = c.Transitions.FirstOrDefault(t => t.ToStatus.Equals(status, StringComparison.OrdinalIgnoreCase))?.ToCategory ?? c.Issue.StatusCategory;
+        var step = new ChangeHistory("crew-" + now.ToUnixTimeMilliseconds(), me, now, [new ChangeItem("status", null, c.Issue.Status, null, status)]);
+        _ctx = c with
+        {
+            Issue = c.Issue with { Status = status, StatusCategory = category, StatusCategoryChanged = now },
+            History = [.. c.History, step],
+            Transitions = _host.KnownMoves(_key, status) ?? [],
+        };
+        _lightUntil = now + TimeSpan.FromMinutes(1);
+        Log.Write($"issue {_key}: moved to {status} here, shown without reading Jira");
+        RenderFacts(_ctx);
+    }
+
+    private DateTimeOffset _lightUntil;
+
+    /// <summary>
+    /// After a move made here: the issue alone, read again (1 call), when its status is still the one shown. False
+    /// when someone moved it meanwhile: then it is read whole.
+    /// </summary>
+    private async Task<bool> LightAsync(IssueContext shown)
+    {
+        var fresh = await _host.Jira.GetIssueAsync(_key, CancellationToken.None);
+        if (!fresh.Status.Equals(shown.Issue.Status, StringComparison.OrdinalIgnoreCase)) return false;
+        _ctx = shown with { Issue = fresh };
+        Log.Write($"issue {_key}: changed after a move made here, read the issue alone");
+        if (Seen(fresh) == Seen(shown.Issue)) return true; // only its update time moved
+        if (_roles is { IsOpen: true }) _redrawWhenClosed = true;
+        else RenderFacts(_ctx);
+        return true;
+    }
+
+    /// <summary>What the cards show of the issue itself (not when it was last updated).</summary>
+    private static string Seen(IssueDetail i) =>
+        $"{i.Summary}|{i.Status}|{i.Priority}|{i.Type}|{i.Assignee?.AccountId}|{i.Reporter?.AccountId}|{i.Description.Length}|{i.Description.GetHashCode()}|{i.Comments.Count}|{i.CommentTotal}|{i.Attachments?.Count}|{i.Parent?.Key}";
+
     private static readonly TimeSpan WatchEvery = TimeSpan.FromSeconds(10);
     private bool _watching;
 
@@ -861,6 +909,7 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         {
             if (await _host.Jira.UpdatedAsync(_key, CancellationToken.None) is { } updated && updated != shown.Issue.Updated)
             {
+                if (DateTimeOffset.UtcNow < _lightUntil && await LightAsync(shown)) return;
                 Log.Write($"issue {_key}: changed in Jira, reading it again");
                 await LoadAsync(analyze: false);
             }

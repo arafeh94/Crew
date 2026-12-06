@@ -1095,9 +1095,11 @@ public sealed partial class MainWindow : Window
     /// One issue was read again after a change made here: the board draws again, which builds only that issue's row
     /// (every other row is kept). A searched board patches its results with that one issue, asked with its own query.
     /// </summary>
-    private void OnBoardIssueChanged(string key) => App.RunOnUi(async () =>
+    private void OnBoardIssueChanged(string key, Crew.Core.Jira.Transition? move) => App.RunOnUi(async () =>
     {
-        if (BoardFilter.NeedsSearch(_host.Settings) && _found is not null && _foundJql is { } jql)
+        // A move made here: the searched board takes the new status as it is, no Jira call (its filters apply locally).
+        if (move is not null && _found is { } shown) _found = Crew.Core.Board.BoardPatch.Moved(shown, key, move, DateTimeOffset.UtcNow).Board;
+        else if (BoardFilter.NeedsSearch(_host.Settings) && _found is not null && _foundJql is { } jql)
         {
             var run = _searchRun;
             try

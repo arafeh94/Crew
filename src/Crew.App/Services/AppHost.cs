@@ -432,7 +432,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         State.RecordAction(key, "moved", t.ToStatus, Settings.IssueUrl(key), DateTimeOffset.UtcNow);
         ActionTaken?.Invoke();
         Changed(key, t.ToStatus, $"moved to {t.ToStatus}");
-        _ = RefreshIssueAsync(key);
+        PatchMoved(key, t);
         return t;
     }
 
@@ -989,8 +989,23 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     /// </summary>
     public event Action<string, string?>? IssueChanged;
 
-    /// <summary>One issue on the saved board was read again (a change made from Crew): the board redraws that row only.</summary>
-    public event Action<string>? BoardIssueChanged;
+    /// <summary>
+    /// One issue on the saved board changed from Crew: read again (move null), or moved (the move made, nothing read).
+    /// The board redraws that row only.
+    /// </summary>
+    public event Action<string, Transition?>? BoardIssueChanged;
+
+    /// <summary>
+    /// A move made here: the saved board takes the new status without asking Jira (Crew knows it from the move). Only
+    /// an issue that moved onto the in-progress board, of which Crew has no copy, is read (that one issue).
+    /// </summary>
+    private void PatchMoved(string key, Transition move)
+    {
+        var (board, ask) = Crew.Core.Board.BoardPatch.Moved(State.LoadBoard(), key, move, DateTimeOffset.UtcNow, Settings.InProgressStatuses);
+        if (ask) { _ = RefreshIssueAsync(key); return; }
+        State.SaveBoard(board);
+        BoardIssueChanged?.Invoke(key, move);
+    }
 
     /// <summary>
     /// After a change made from Crew: read that issue alone from Jira (the board's query narrowed to its key) and
@@ -1003,7 +1018,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         try
         {
             await Poller.RefreshIssueAsync(key, CancellationToken.None);
-            BoardIssueChanged?.Invoke(key);
+            BoardIssueChanged?.Invoke(key, null);
         }
         catch (Exception ex) { Log.Write($"board: couldn't read {key} again: {ex.Message}"); }
     }

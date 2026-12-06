@@ -643,7 +643,7 @@ public sealed partial class IssuePage
         var statusTile = Tile("Status", Value(dot, statusText),
             $"since {since.ToLocalTime().ToString("MMM d", System.Globalization.CultureInfo.CurrentCulture)}{(from is null ? "" : " · from " + from)}");
         _statusTile = (dot, statusText);
-        Place(Pressable(statusTile, () => _ = OpenStatusAsync(i, ctx.Transitions, statusTile)), 0, 0);
+        Place(Pressable(statusTile, () => _ = OpenStatusAsync(i, statusTile)), 0, 0);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(statusTile, $"Status: {i.Status}. Change");
 
         // Priority: the meter and the name; Jira's priorities in the tile picker.
@@ -742,12 +742,16 @@ public sealed partial class IssuePage
     /// Opens the move menu. Paused: the status it was paused from is read now, when the menu opens, not when the card
     /// was drawn: Jira's automation saves it a moment after the move to Paused, so a read at draw time found nothing.
     /// </summary>
-    private async Task OpenStatusAsync(IssueDetail i, IReadOnlyList<Transition> transitions, FrameworkElement at)
+    private async Task OpenStatusAsync(IssueDetail i, FrameworkElement at)
     {
         if (_statusBusy || _statusOpening) return;
         _statusOpening = true;
         try
         {
+            // The moves from the status shown now: after a move made here they come from Crew's moves per status, and
+            // are read from Jira only when Crew hasn't met that status yet.
+            var transitions = _ctx?.Transitions is { Count: > 0 } known ? known : await _host.MovesAsync(_key, i.Status, CancellationToken.None);
+            if (_ctx is { } c && c.Transitions.Count == 0) _ctx = c with { Transitions = transitions };
             var resume = await MovePicker.ResumeAsync(_key, i.Status, transitions);
             if (StatusPicker(i, transitions, resume) is { } picker) picker.OpenAt(at);
             else Done(MovePicker.Nowhere(_key, i.Status));

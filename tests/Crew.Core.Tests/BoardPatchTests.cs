@@ -51,6 +51,30 @@ public sealed class BoardPatchTests : IDisposable
     }
 
     [Fact]
+    public void A_move_made_in_crew_patches_the_board_without_asking_jira()
+    {
+        var at = T0.AddHours(1);
+        var board = new[] { Issue(Sara), Issue(Sara) with { Key = "PROJ-2" } };
+        string[] working = ["In Progress", "In Review"];
+
+        var (moved, ask) = BoardPatch.Moved(board, "proj-1", new("5", "Review", "In Review", "indeterminate"), at, working);
+        Assert.False(ask);
+        Assert.Equal(("In Review", (DateTimeOffset?)at), (moved[0].Status, moved[0].StatusCategoryChanged));
+        Assert.Equal(board[1], moved[1]);
+
+        (moved, ask) = BoardPatch.Moved(board, "PROJ-1", new("6", "Pause", "Paused", "indeterminate"), at, working);
+        Assert.Equal(["PROJ-2"], moved.Select(i => i.Key)); // left the in-progress board
+        Assert.False(ask);
+
+        (_, ask) = BoardPatch.Moved(board, "PROJ-9", new("7", "Start", "In Progress", "indeterminate"), at, working);
+        Assert.True(ask); // moved onto the board and Crew has no copy: the one case that reads Jira
+
+        (moved, ask) = BoardPatch.Moved(board, "PROJ-1", new("6", "Pause", "Paused", "indeterminate"), at); // a searched board
+        Assert.Equal("Paused", moved[0].Status);
+        Assert.False(ask);
+    }
+
+    [Fact]
     public void A_new_issue_goes_at_the_end_and_the_query_drops_its_order()
     {
         var board = BoardPatch.With([Issue(Sara)], "PROJ-9", Issue(Sara) with { Key = "PROJ-9" });

@@ -17,6 +17,23 @@ public static class BoardPatch
     }
 
     /// <summary>
+    /// A move made in Crew, applied to a board without asking Jira: Crew knows the new status from the move. The issue
+    /// takes it (and "0m in status"); on the in-progress board (<paramref name="inProgress"/> given) it leaves when the
+    /// status isn't one of those. Ask is true only when the issue moved onto that board and Crew has no copy of it.
+    /// </summary>
+    public static (IReadOnlyList<JiraIssue> Board, bool Ask) Moved(IReadOnlyList<JiraIssue> board, string key, Transition move,
+        DateTimeOffset at, IReadOnlyCollection<string>? inProgress = null)
+    {
+        var stays = inProgress is null || inProgress.Contains(move.ToStatus, StringComparer.OrdinalIgnoreCase);
+        var list = board.ToList();
+        var i = list.FindIndex(x => x.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
+        if (i < 0) return (board, stays && inProgress is not null);
+        if (stays) list[i] = list[i] with { Status = move.ToStatus, StatusCategory = move.ToCategory ?? list[i].StatusCategory, StatusCategoryChanged = at };
+        else list.RemoveAt(i);
+        return (list, false);
+    }
+
+    /// <summary>
     /// The board with the issue's fresh copy in its place, added at the end when it is new, or taken off when Jira no
     /// longer returns it for the board's query (null). The other issues stay as they are, in their order.
     /// </summary>
