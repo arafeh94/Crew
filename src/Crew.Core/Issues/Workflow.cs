@@ -49,6 +49,28 @@ public static class Workflow
     }
 
     /// <summary>
+    /// The issue property a Jira automation ("Remember status before pause") writes when a task is moved to Paused:
+    /// the name of the status it came from. Crew only reads it.
+    /// </summary>
+    public const string StatusBeforePause = "statusBeforePause";
+
+    /// <summary>A paused status (Paused, On Hold…): the menu offers Resume back to the status saved before the pause.</summary>
+    public static bool IsPaused(string status) => Crew.Core.Board.StatusIcons.ByWords(status) == "paused";
+
+    /// <summary>
+    /// The move back to the status the task was in before it was paused (<paramref name="saved"/>, read from
+    /// <see cref="StatusBeforePause"/>): the move out of the paused status whose target is that status. Null when the
+    /// task isn't paused, nothing was saved (paused before the automation), or no move goes there.
+    /// </summary>
+    public static Transition? Resume(string currentStatus, IReadOnlyList<Transition> transitions, string? saved)
+    {
+        if (!IsPaused(currentStatus) || string.IsNullOrWhiteSpace(saved)) return null;
+        var to = saved.Trim();
+        if (to.Equals(currentStatus, StringComparison.OrdinalIgnoreCase)) return null;
+        return transitions.FirstOrDefault(t => t.ToStatus.Equals(to, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
     /// After its pull request is merged: the move to QA ("Ready For QA", "QA", "Testing"), a QA status first.
     /// Null when the task is in QA or later already, or Jira offers no such move.
     /// </summary>

@@ -10,9 +10,12 @@ public static class Glyphs
     public static string Status(string name, string? category = null) =>
         Icon(Crew.Core.Board.StatusIcons.For(name, category, Crew.App.Services.StatusIconStore.Pick(name)));
 
-    /// <summary>A move picker's tiles (the board's ⏩, the Status tile): the status, or the move's own name when two moves go there.</summary>
+    /// <summary>
+    /// A move picker's tiles (the board's ⏩, the Status tile): tagged by the move's ID (several moves can share a
+    /// name: every move out of Paused is "Resume"), labelled with the status, or the move's name when two go there.
+    /// </summary>
     public static List<(string Tag, string Label, string Glyph)> Moves(IReadOnlyList<Crew.Core.Jira.Transition> moves) =>
-        moves.Select(t => (t.Name, moves.Count(x => x.ToStatus.Equals(t.ToStatus, StringComparison.OrdinalIgnoreCase)) > 1 ? t.Name : t.ToStatus,
+        moves.Select(t => (t.Id, moves.Count(x => x.ToStatus.Equals(t.ToStatus, StringComparison.OrdinalIgnoreCase)) > 1 ? t.Name : t.ToStatus,
             Status(t.ToStatus, t.ToCategory))).ToList();
 
     private static string Icon(string id) => id switch

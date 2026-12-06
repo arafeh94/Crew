@@ -2477,11 +2477,18 @@ public sealed partial class MainWindow : Window
         }
         else _ = _host.MovesAsync(t.Key, t.Status, CancellationToken.None).ContinueWith(_ => { }, TaskScheduler.Default);
         var moves = MovePicker.Moves(t.Status, all);
-        if (MovePicker.Build(t.Key, t.Status, moves) is not { } pick) { Say(MovePicker.Nowhere(t.Key, t.Status)); return; }
-        pick.Changed += async name =>
+        Crew.Core.Jira.Transition? resume = null;
+        if (Crew.Core.Issues.Workflow.IsPaused(t.Status))
+        {
+            anchor.IsEnabled = false; // reading the status it was paused from
+            resume = await MovePicker.ResumeAsync(t.Key, t.Status, all);
+            anchor.IsEnabled = true;
+        }
+        if (MovePicker.Build(t.Key, t.Status, moves, resume) is not { } pick) { Say(MovePicker.Nowhere(t.Key, t.Status)); return; }
+        pick.Changed += async id =>
         {
             anchor.IsEnabled = false;
-            try { await _host.TransitionAsync(t.Key, name, CancellationToken.None, moves); }
+            try { await _host.TransitionAsync(t.Key, id, CancellationToken.None, all); } // by the move's ID: Jira's every move
             catch (Exception ex) { Say($"Couldn't move {t.Key}: {ex.Message}"); }
             finally { anchor.IsEnabled = true; }
         };

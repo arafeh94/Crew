@@ -72,6 +72,24 @@ public interface IJiraClient
         catch (Exception e) when (e is System.Text.Json.JsonException or FormatException) { return null; }
     }
 
+    /// <summary>
+    /// An issue property's text value (<c>GET /rest/api/3/issue/{key}/properties/{property}</c>, answered as
+    /// <c>{"key":…,"value":"…"}</c>). Null when the issue has none (404), or it is empty or not text.
+    /// </summary>
+    async Task<string?> IssuePropertyAsync(string issueKey, string property, CancellationToken ct)
+    {
+        var (status, body) = await RawAsync("GET",
+            $"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}/properties/{Uri.EscapeDataString(property)}", null, ct);
+        if (status != 200) return null;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(body);
+            return doc.RootElement.TryGetProperty("value", out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String
+                && v.GetString()?.Trim() is { Length: > 0 } text ? text : null;
+        }
+        catch (System.Text.Json.JsonException) { return null; }
+    }
+
     /// <summary>The assignment fields (<see cref="AssignmentFields"/>) Jira's create screen has for a project's issue type.</summary>
     async Task<IReadOnlyList<AssignmentField>> AssignmentFieldsAsync(string projectKey, string issueType, CancellationToken ct)
     {

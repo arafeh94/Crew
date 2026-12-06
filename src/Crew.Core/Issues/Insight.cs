@@ -151,7 +151,9 @@ public class InsightService(IJiraClient jira, IRelay relay, IModelHealth? health
     {
         if (string.IsNullOrWhiteSpace(name)) return null;
         name = name.Trim();
-        return transitions.FirstOrDefault(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+        // A move's ID first: it is unique, and several moves can share a name (every move out of Paused is "Resume").
+        return transitions.FirstOrDefault(t => t.Id == name)
+            ?? transitions.FirstOrDefault(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
             ?? transitions.FirstOrDefault(t => t.ToStatus.Equals(name, StringComparison.OrdinalIgnoreCase));
     }
 
