@@ -150,8 +150,9 @@
 <div id="notes" aria-live="polite"></div>
 
 <script src="game.js"></script>
+<script src="crew-room.js"></script>
 <script src="room.js"></script>
-<script src="party.js"></script>
+<script src="crew-party.js"></script>
 <script src="scores.js"></script>
 <script>
 (() => {
@@ -552,8 +553,9 @@
   const dismissed = new Set();
 
   function newParty() {
-    return BacklogParty.create({
-      crew, issue: task, me: { id: me.accountId, name: me.name || "Someone" },
+    return CrewParty.create({
+      crew, issue: task, room: BacklogRoom, relay: ["snap", "debt", "out"],
+      me: { id: me.accountId, name: me.name || "Someone" },
       on: (e, d) => {
         if (e === "change") renderLobby();
         else if (e === "message") onRace(d);
@@ -739,7 +741,7 @@
     if (!looking || checking || net || screen !== "start" || document.hidden) return;
     if (Date.now() > looking.until) { stopLooking(); note("No room invites you yet. Ask the host to invite you, then press Join room.", "warn"); return; }
     checking = true;
-    try { invites = await BacklogParty.invites(crew, task, me.accountId); } catch { }
+    try { invites = await CrewParty.invites(crew, task, me.accountId, BacklogRoom); } catch { }
     finally { checking = false; }
     if (!looking) return;
     if (invites.some(r => !dismissed.has(r.id))) stopLooking();

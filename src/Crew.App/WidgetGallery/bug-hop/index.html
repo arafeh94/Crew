@@ -284,8 +284,9 @@
 <script src="characters.js"></script>
 <script src="game.js"></script>
 <script src="scores.js"></script>
+<script src="crew-room.js"></script>
 <script src="room.js"></script>
-<script src="party.js"></script>
+<script src="crew-party.js"></script>
 <script>
 (() => {
   const G = window.BugHop, L = window.BugHopScores, CH = window.BugHopCharacters, R = window.BugHopRoom, crew = window.crew || null;
@@ -1152,8 +1153,9 @@
   const dismissed = new Set();
 
   function newParty() {
-    return BugHopParty.create({
-      crew, issue: lb.key, me: { id: me.accountId, name: me.name || "Someone" }, character: () => character,
+    return CrewParty.create({
+      crew, issue: lb.key, room: BugHopRoom, relay: ["snap", "drop", "out"], profile: () => ({ character }),
+      me: { id: me.accountId, name: me.name || "Someone" },
       on: (e, d) => {
         if (e === "change") renderLobby();
         else if (e === "message") onRace(d);
@@ -1326,7 +1328,7 @@
     if (!looking || checking || net || screen !== "start" || document.hidden) return;
     if (Date.now() > looking.until) { stopLooking(); note("No room invites you yet. Ask the host to invite you, then press Join room."); return; }
     checking = true;
-    try { invites = await BugHopParty.invites(crew, lb.key, me.accountId); } catch { }
+    try { invites = await CrewParty.invites(crew, lb.key, me.accountId, BugHopRoom); } catch { }
     finally { checking = false; }
     if (!looking) return;
     if (invites.some(r => !dismissed.has(r.id))) stopLooking();

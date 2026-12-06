@@ -1,6 +1,6 @@
 {
   "name": "Backlog",
-  "version": "1.0",
+  "version": "1.1",
   "icon": "\uE80A",
   "description": "Tickets fall into the sprint board: fill a row to ship it. Hold a ticket for later, squash bugs that block a row, keep one hotfix for emergencies. Race up to three teammates live: everyone gets the same tickets, releases send tech debt to the leader, and the last board standing wins."
 }
