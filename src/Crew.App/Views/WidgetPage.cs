@@ -343,9 +343,29 @@ public sealed partial class WidgetPage
     /// <summary>The builder's Build it: the box's request with its chips' context (a folder is given to the widget now).</summary>
     private Task BuildAsync()
     {
+        if (_composer.Mode is { } kind) return ChangeCrewAsync(kind);
         if (_mode == Mode.Working || _composer.Input.Text.Trim().Length == 0) return Task.CompletedTask;
         var request = _composer.Request(path => { var f = _host.Store.AddFolder(Id, path); _view.MapFolders(); return f; });
         return SendAsync(request, _composer.Clear);
+    }
+
+    /// <summary>
+    /// Self heal or Idea!: the change runs in its own tab (<see cref="AppChanges"/>), and this still-empty builder tab
+    /// closes. One change runs at a time: with one still open, that one's tab comes up instead.
+    /// </summary>
+    private async Task ChangeCrewAsync(Crew.Core.AppChanges.AppChangeKind kind)
+    {
+        if (AppChanges.Unavailable is { } why) { Toast(_root, why, error: true); return; }
+        var change = AppChanges.New(kind, _composer.ChangeRequest(), out var started);
+        if (!started)
+        {
+            Toast(_root, "Finish or drop the open one first.", error: true);
+            App.OpenChange(change.Id);
+            return;
+        }
+        _composer.Clear();
+        App.OpenChange(change.Id);
+        if (!Saved) await CancelAsync();
     }
 
     private Task SendAsync(TextBox input) => SendAsync(input.Text.Trim(), () => input.Text = "");
@@ -464,7 +484,8 @@ public sealed partial class WidgetPage
         Toasts.ShowWidget(title, body, Id);
     }
 
-    private static partial class Foreground
+    /// <summary>Whether Crew's window is the one in front (also asked by the Fix tab).</summary>
+    internal static partial class Foreground
     {
         public static bool IsOurs()
         {

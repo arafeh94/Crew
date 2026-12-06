@@ -180,7 +180,8 @@ public static class Updates
         if (-not $ok) { Read-Host 'Crew was not updated. Press Enter to close' }
         """;
 
-    private static void Schtasks(params string[] args)
+    /// <summary>Runs schtasks.exe (a one-time task outside Crew's package: also Fix issue's Restart).</summary>
+    internal static void Schtasks(params string[] args)
     {
         var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe"))
         {
