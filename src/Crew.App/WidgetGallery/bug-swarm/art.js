@@ -264,7 +264,6 @@
   function bug(c, b, a, t) {
     const col = P.bug[b.kind] || P.bad, r = Math.max(4, Math.round(b.r)), frame = Math.floor((t * (b.kind === "race" ? 16 : 10) + b.id * 0.37) % 4);
     const hit = b.hit && !reduce ? 1 : 0, big = b.kind === "boss" || b.kind === "miniboss";
-    if (big && !reduce) glow(c, b.x, b.y, r * (2 + Math.sin(t * 3) * 0.15), b.charge ? P.bad : col, isDark ? 0.22 : 0.16);
     if (b.charge) {
       const pulse = 0.5 + 0.5 * Math.sin(t * 22);
       c.strokeStyle = alpha(P.bad, 0.35 + 0.5 * pulse); c.lineWidth = big ? 3 : 1.6;
@@ -525,7 +524,7 @@
     }
     const tier = g.xp >= 5 ? 2 : g.xp >= 2 ? 1 : 0, col = P.gems[tier], sz = [5.5, 7, 9][tier];
     const s = sprite(`g|${tier}|${reduce ? 1 : 0}`, -sz * 2.8, -sz * 2.8, sz * 2.8, sz * 2.8, cc => {
-      if (!reduce) glow(cc, 0, 0, sz * 2.8, col, isDark ? 0.6 : 0.35);
+      if (!reduce) glow(cc, 0, 0, sz * 2, col, isDark ? 0.28 : 0.18);
       cc.fillStyle = mix(col, P.dark, 0.25); cc.beginPath(); cc.moveTo(0, -sz * 1.35); cc.lineTo(sz, 0); cc.lineTo(0, sz * 1.35); cc.lineTo(-sz, 0); cc.closePath(); cc.fill();
       cc.fillStyle = col; cc.beginPath(); cc.moveTo(0, -sz * 1.35); cc.lineTo(sz, 0); cc.lineTo(0, sz * 0.3); cc.lineTo(-sz, 0); cc.closePath(); cc.fill();
       cc.fillStyle = mix(col, P.light, 0.5); cc.beginPath(); cc.moveTo(0, -sz * 1.35); cc.lineTo(-sz, 0); cc.lineTo(-sz * 0.2, -sz * 0.1); cc.closePath(); cc.fill();
@@ -602,7 +601,6 @@
   function orbiter(c, o, t) {
     const sz = Math.round(o.size);
     const s = sprite(`o|${sz}|${reduce ? 1 : 0}`, -sz * 1.6, -sz * 1.6, sz * 1.6, sz * 1.6, cc => {
-      if (!reduce) glow(cc, 0, 0, sz * 1.6, P.ok, 0.45);
       const g = cc.createLinearGradient(-sz, -sz, sz, sz); g.addColorStop(0, mix(P.ok, P.light, 0.35)); g.addColorStop(1, mix(P.ok, P.dark, 0.2));
       cc.fillStyle = g; cc.beginPath(); cc.roundRect(-sz / 2 - 2, -sz / 2 - 2, sz + 4, sz + 4, 4); cc.fill();
       cc.strokeStyle = P.light; cc.lineWidth = 2; cc.lineCap = "round"; cc.lineJoin = "round"; cc.beginPath(); cc.moveTo(-3.5, 0); cc.lineTo(-1, 3); cc.lineTo(4, -3); cc.stroke();

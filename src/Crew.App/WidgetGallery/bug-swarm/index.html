@@ -548,7 +548,7 @@
     const S = (x, y) => [DPR * ((x - cam.x) * SCALE + W / 2), DPR * ((y - cam.y) * SCALE + H / 2)], px = DPR * SCALE;
     const wv = waves.map(w => { const k = 1 - w.life / w.max; return [...S(w.x, w.y), px * w.r * k, DPR * w.push * (1 - k)]; });
     const ok = screenFx.render(cv, dark ? glowCv : null, {
-      dark, glowK: 0.55, vig: dark ? 0.3 : 0.06, low, hurt: mine && mine.alive && mine.hurt ? 1 : 0, lowColor: unit(C.bad), time: t, waves: wv,
+      dark, glowK: 0.45, vig: dark ? 0.3 : 0.06, low, hurt: mine && mine.alive && mine.hurt ? 1 : 0, lowColor: unit(C.bad), time: t, waves: wv,
     });
     if (!ok) fxShown = null;
   }
@@ -564,24 +564,14 @@
     const vw = W / SCALE / 2 + 60, vh = H / SCALE / 2 + 60, seen = o => Math.abs(o.x - cam.x) < vw + (o.r || 0) && Math.abs(o.y - cam.y) < vh + (o.r || 0);
     const dot = (x, y, r, col, a) => { g.fillStyle = A.alpha(col, a); g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); };
     const ring = (x, y, r, col, a, w) => { g.strokeStyle = A.alpha(col, a); g.lineWidth = w; g.beginPath(); g.arc(x, y, Math.max(1, r), 0, Math.PI * 2); g.stroke(); };
-    for (const gm of v.gems) if (seen(gm)) { const tier = gm.xp >= 5 ? 2 : gm.xp >= 2 ? 1 : 0; dot(gm.x, gm.y, [7, 9, 12][tier], A.P.gems[tier], 0.6); }
-    for (const p of v.players) {
-      if (!p.alive || !seen(p)) continue;
-      dot(p.x, p.y, 18, C.dev[p.character], 0.14);
-      for (const o of G.orbiters(p, v.t)) dot(o.x, o.y, o.size * 1.2, C.ok, 0.4);
-      if (p.weapons.review) ring(p.x, p.y, G.weaponStats("review", p.weapons.review, p).radius, C.dev[p.character], 0.22, 4);
-    }
+    // only what moves fast or matters glows: your shots, enemy fire, warnings, explosions
     for (const sh of v.shots) {
-      if (sh.kind === "migration") ring(sh.x, sh.y, sh.r, C.ok, 0.5, 7);
-      else if (sh.kind === "deploy") ring(sh.x, sh.y, sh.r, C.warn, 0.35 + 0.4 * (1 - Math.min(1, sh.delay / 0.6)), 4);
-      else if (sh.kind === "pager") { g.strokeStyle = A.alpha(C.info, 0.95); g.lineWidth = 6; g.beginPath(); g.moveTo(sh.x, sh.y); g.lineTo(sh.x + Math.cos(sh.a) * sh.r, sh.y + Math.sin(sh.a) * sh.r); g.stroke(); }
+      if (sh.kind === "pager") { g.strokeStyle = A.alpha(C.info, 0.95); g.lineWidth = 6; g.beginPath(); g.moveTo(sh.x, sh.y); g.lineTo(sh.x + Math.cos(sh.a) * sh.r, sh.y + Math.sin(sh.a) * sh.r); g.stroke(); }
       else if (sh.kind === "linter" && seen(sh)) dot(sh.x, sh.y, 6, C.accent, 0.65);
     }
     for (const f of v.foes || []) if (seen(f)) dot(f.x, f.y, 8, C.bad, 0.65);
     for (const b of v.bugs) {
       if (!seen(b)) continue;
-      const big = b.kind === "boss" || b.kind === "miniboss";
-      if (big) dot(b.x, b.y, b.r * 1.5, b.charge ? C.bad : C.bug[b.kind], 0.35);
       if (b.bounty) ring(b.x, b.y, b.r * 1.6, C.warn, 0.9, 4);
       else if (b.charge) ring(b.x, b.y, b.r * 1.4, C.bad, 0.7, 3);
     }
