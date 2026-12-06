@@ -6,9 +6,9 @@
 // The map (world.js) has trees, rocks and mountains that players and most bugs go round; bosses walk through.
 // Loaded by index.html (window.BugSwarm, after data.js and world.js) and by the node tests (module.exports).
 (function (root, make) {
-  if (typeof module === "object" && module.exports) module.exports = make(require("./data.js"), require("./world.js"));
-  else root.BugSwarm = make(root.BugSwarmData, root.BugSwarmWorld);
-})(typeof self !== "undefined" ? self : this, function (D, W) {
+  if (typeof module === "object" && module.exports) module.exports = make(require("./data.js"), require("./world.js"), require("./quests.js"));
+  else root.BugSwarm = make(root.BugSwarmData, root.BugSwarmWorld, root.BugSwarmQuests);
+})(typeof self !== "undefined" ? self : this, function (D, W, Q) {
   const DT = 1 / 30;
   const BASE_SPEED = 140, BASE_MAGNET = 60, PICKUP = 18, TOUCH = 14;
   const SPAWN_MIN = 620, SPAWN_MAX = 720, FAR = 1150, MAX_BUGS = 320, MAX_GEMS = 260, CELL = 80;
@@ -39,8 +39,9 @@
   }
 
   /**
-   * A new run. o: {seed, length (seconds), players: [{id, name, character, unlocked: {deploy}}], issues: {epics,
-   * tasks, bugs}, unlocked: {deploy} (for everyone)}. The players stand around the middle.
+   * A new run. o: {seed, length (seconds), players: [{id, name, character, unlocked: {deploy, pager}, done: the
+   * day's quests they already finished}], issues: {epics, tasks, bugs}, unlocked: {deploy} (for everyone), daily:
+   * the day's quest ids (quests.js)}. The players stand around the middle.
    */
   function create(o) {
     const s = {
@@ -58,11 +59,12 @@
         x: all.length > 1 ? Math.cos(a) * 40 : 0, y: all.length > 1 ? Math.sin(a) * 40 : 0, dx: 0, dy: 0, face: 1,
         hp: c.hp, maxHp: c.hp, alive: true, revive: 0, hurtAt: -9, xp: 0, level: 1, pending: 0, choices: null,
         weapons: { [c.start]: 1 }, passives: {}, evolved: {}, timers: {}, kills: 0, damage: 0,
-        unlocked: { deploy: s.unlocked.deploy || !!(p.unlocked && p.unlocked.deploy) },
+        unlocked: { deploy: s.unlocked.deploy || !!(p.unlocked && p.unlocked.deploy), pager: !!(p.unlocked && p.unlocked.pager) },
       };
       s.players.push(player);
     });
     s.world = W.make(s.seed);
+    Q.setup(s, o);
     return s;
   }
 
@@ -99,6 +101,7 @@
     if (id === "duck" && ev.army) { out.bounces = 30; out.count += 1; }
     if (id === "deploy" && ev.bluegreen) { out.count *= 2; out.radius *= 2; }
     if (id === "migration" && ev.bigbang) { out.radius *= 2.5; }
+    if (id === "pager" && ev.incident) { out.jumps *= 2; out.hop *= 1.4; }
     return out;
   }
 
@@ -196,6 +199,7 @@
   function spawnWaves(s) {
     if (s.waves >= WAVES.length || progress(s) < WAVES[s.waves] || s.t >= s.length) return;
     s.waves++;
+    s.lastWave = s.t;
     const n = playerCount(s);
     for (const p of s.players.filter(q => q.alive)) {
       const count = Math.min(30 + 6 * (n - 1), MAX_BUGS + 60 - s.bugs.length);
@@ -210,6 +214,7 @@
   /** An enemy shot from bug b toward angle a. */
   function foe(s, b, a, speed, dmg) {
     if (s.foes.length >= MAX_FOES) return;
+    if (s.firstFoe == null) s.firstFoe = s.t;
     s.foes.push({ id: s.nextId++, x: b.x + Math.cos(a) * b.r, y: b.y + Math.sin(a) * b.r, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, r: 6, dmg, life: 4.5 });
   }
 
@@ -253,6 +258,7 @@
         b.timer -= DT;
         if (b.timer <= 0) {
           b.timer = 4;
+          b.batches = (b.batches || 0) + 1;
           for (let i = 0; i < 2 && s.bugs.length < MAX_BUGS + 40; i++) spawn(s, "swarm", { x: b.x + (rand(s) - 0.5) * 40, y: b.y + (rand(s) - 0.5) * 40 });
         }
       }
@@ -340,6 +346,7 @@
     if (p) p.kills++;
     const k = D.BUGS[b.kind];
     s.events.push({ k: "kill", x: b.x, y: b.y, kind: b.kind, key: b.key });
+    Q.onKill(s, b, p);
     if (k.split) for (let i = 0; i < 2; i++) spawn(s, "shard", { x: b.x + (i ? 8 : -8), y: b.y + (i ? -6 : 6) });
     if (b.kind === "miniboss") { s.minibossKills++; drop(s, b.x, b.y, 0, true); }
     else drop(s, b.x, b.y, k.xp, false);
@@ -398,6 +405,18 @@
           const x = at ? at.x : p.x + Math.cos(a) * 160, y = at ? at.y : p.y + Math.sin(a) * 160;
           s.shots.push({ id: s.nextId++, kind: id, owner: p.id, x, y, vx: 0, vy: 0, dmg: st.dmg, radius: st.radius, delay: st.delay, life: st.delay + 0.05, r: st.radius, hits: new Set() });
         }
+      } else if (w.kind === "chain") {
+        // the pager: a zap hits the nearest bug, then jumps to the next nearest it hasn't hit
+        let from = { x: p.x, y: p.y }, target = nearestBug(s, p.x, p.y, st.range);
+        const hit = new Set();
+        for (let j = 0; target && j <= st.jumps; j++) {
+          hit.add(target.id);
+          const a = Math.atan2(target.y - from.y, target.x - from.x), len = Math.hypot(target.x - from.x, target.y - from.y);
+          s.shots.push({ id: s.nextId++, kind: id, owner: p.id, x: from.x, y: from.y, vx: Math.cos(a), vy: Math.sin(a), r: len, life: 0.18, zap: true });
+          hurt(s, target, st.dmg, p.id);
+          from = { x: target.x, y: target.y };
+          target = nearestBug(s, from.x, from.y, st.hop, hit);
+        }
       } else if (w.kind === "pulse") {
         s.shots.push({ id: s.nextId++, kind: id, owner: p.id, x: p.x, y: p.y, vx: 0, vy: 0, dmg: st.dmg, radius: st.radius, push: st.push, grow: st.speed, r: 10, life: st.radius / st.speed + 0.1, hits: new Set() });
         s.events.push({ k: "pulse", id: p.id });
@@ -429,6 +448,7 @@
   function moveShots(s) {
     for (const sh of s.shots) {
       sh.life -= DT;
+      if (sh.zap) continue; // the pager's zap already hit: it's only drawn for a moment
       if (sh.kind === "deploy") {
         sh.delay -= DT;
         if (sh.delay <= 0 && !sh.done) {
@@ -488,7 +508,7 @@
 
   function down(s, p) {
     if (!p.alive) return;
-    p.hp = 0; p.alive = false; p.revive = 0; p.choices = null;
+    p.hp = 0; p.alive = false; p.revive = 0; p.choices = null; p.downAt = s.t;
     s.events.push({ k: "down", id: p.id });
   }
 
@@ -510,6 +530,7 @@
       if (p.revive >= REVIVE_TIME) {
         p.alive = true; p.hp = p.maxHp / 2; p.revive = 0;
         s.events.push({ k: "revive", id: p.id });
+        Q.onRevive(s, p);
       }
     }
     if (!s.over && s.players.length && s.players.every(p => !p.alive)) { s.over = true; s.won = false; s.events.push({ k: "over", won: false }); }
@@ -571,8 +592,8 @@
 
   function offer(s, p) {
     const { evolve, out } = options(s, p);
-    const cards = evolve.slice(0, 1);
-    while (cards.length < 3 && out.length) cards.push(out.splice(Math.floor(rand(s) * out.length), 1)[0]);
+    const cards = evolve.slice(0, 1), count = D.CHARACTERS[p.character].cards || 3;
+    while (cards.length < count && out.length) cards.push(out.splice(Math.floor(rand(s) * out.length), 1)[0]);
     if (!cards.length) cards.push({ type: "heal", id: "heal", level: 1 });
     p.choices = cards;
   }
@@ -632,6 +653,7 @@
     buildGrid(s);
     touchPlayers(s);
     collect(s);
+    Q.tick(s, { spawn, DT });
     for (const p of s.players) if (p.alive && p.pending > 0 && !p.choices) offer(s, p);
   }
 
@@ -644,9 +666,10 @@
   function summary(s) {
     return {
       score: score(s), won: s.won, time: Math.floor(s.t), length: s.length, kills: s.kills, bosses: s.bossKills,
-      players: s.players.map(p => ({ id: p.id, name: p.name, character: p.character, level: p.level, kills: p.kills, damage: Math.round(p.damage) })),
+      players: s.players.map(p => ({ id: p.id, name: p.name, character: p.character, level: p.level, kills: p.kills, damage: Math.round(p.damage),
+        quests: (p.quests || []).map(e => ({ id: e.id, n: e.n, goal: e.goal, state: e.state, daily: e.daily })) })),
     };
   }
 
-  return { DT, PLAYER_R, create, step, input, place, pick, options, weaponStats, stats, orbiters, xpNeeded, score, summary, issuesOf, rand };
+  return { DT, PLAYER_R, Q, hurt, create, step, input, place, pick, options, weaponStats, stats, orbiters, xpNeeded, score, summary, issuesOf, rand };
 });

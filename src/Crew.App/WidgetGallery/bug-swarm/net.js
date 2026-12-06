@@ -6,11 +6,12 @@
   if (typeof module === "object" && module.exports) module.exports = make(require("./data.js"), require("./game.js"));
   else root.BugSwarmNet = make(root.BugSwarmData, root.BugSwarm);
 })(typeof self !== "undefined" ? self : this, function (D, G) {
-  const KINDS = Object.keys(D.BUGS), WEAPONS = Object.keys(D.WEAPONS), PASSIVES = Object.keys(D.PASSIVES), EVOS = Object.keys(D.EVOLUTIONS);
+  const KINDS = Object.keys(D.BUGS), WEAPONS = Object.keys(D.WEAPONS), PASSIVES = Object.keys(D.PASSIVES), EVOS = Object.keys(D.EVOLUTIONS), QUESTS = G.Q.IDS;
   const CARD = ["weapon", "passive", "evolve", "heal"];
-  const EVENTS = ["kill", "boom", "hit", "boss", "miniboss", "level", "down", "revive", "evolve", "pulse", "chest", "over", "tp", "wave", "summon"];
-  // a bug's state on the wire: kind * 16 + these
-  const BLINK = 1, SLOW = 2, HIT = 4, CHARGE = 8;
+  const EVENTS = ["kill", "boom", "hit", "boss", "miniboss", "level", "down", "revive", "evolve", "pulse", "chest", "over", "tp", "wave", "summon", "quest", "bounty"];
+  // a bug's state on the wire: kind * 32 + these
+  const BLINK = 1, SLOW = 2, HIT = 4, CHARGE = 8, BOUNTY = 16, FLAGS = 32;
+  const MAX_CARDS = 4;
   const MAX_EVENTS = 60, MAX_HITS = 24;
   const r1 = v => Math.round(v), r10 = v => Math.round(v * 10);
   const int = (v, lo, hi) => { const x = Math.round(Number(v)); return Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : lo; };
@@ -31,8 +32,10 @@
         id: p.id, name: p.name, character: p.character, x: p.x, y: p.y, face: p.face, hp: p.hp, maxHp: p.maxHp, alive: p.alive,
         revive: p.revive, level: p.level, xp: p.xp, xpNeed: G.xpNeeded(p.level), kills: p.kills, pending: p.pending, hurt: s.t - (p.hurtAt ?? -9) < 0.15,
         weapons: p.weapons, passives: p.passives, evolved: p.evolved, choices: p.choices,
+        quests: (p.quests || []).map(e => ({ id: e.id, n: e.n, goal: e.goal, state: e.state, daily: e.daily })),
+        bounty: p.bounty ? { id: p.bounty.id, left: Math.max(0, p.bounty.until - s.t) } : null,
       })),
-      bugs: s.bugs.map(b => ({ id: b.id, kind: b.kind, x: b.x, y: b.y, r: b.r, hp: Math.max(0, b.hp / b.maxHp), blink: b.blink, slow: b.slow > 0, hit: s.t - (b.hitAt ?? -9) < 0.12, charge: !!b.charge, label: b.key ? index(b.key) : 0, final: !!b.final })),
+      bugs: s.bugs.map(b => ({ id: b.id, kind: b.kind, x: b.x, y: b.y, r: b.r, hp: Math.max(0, b.hp / b.maxHp), blink: b.blink, slow: b.slow > 0, hit: s.t - (b.hitAt ?? -9) < 0.12, charge: !!b.charge, bounty: !!b.bounty, label: b.key ? index(b.key) : 0, final: !!b.final })),
       foes: (s.foes || []).map(f => ({ x: f.x, y: f.y, r: f.r })),
       shots: s.shots.map(sh => ({ kind: sh.kind, x: sh.x, y: sh.y, r: sh.r, a: Math.atan2(sh.vy, sh.vx), delay: sh.delay || 0 })),
       gems: s.gems.map(g => ({ x: g.x, y: g.y, xp: g.xp, chest: g.chest })),
@@ -66,14 +69,17 @@
       else if (e.k === "tp") events.push([k, r1(e.x), r1(e.y), r1(e.x2), r1(e.y2)]);
       else if (e.k === "wave") events.push([k]);
       else if (e.k === "summon") events.push([k, r1(e.x), r1(e.y)]);
+      else if (e.k === "quest") events.push([k, e.id, QUESTS.indexOf(e.q), e.daily ? 1 : 0]);
+      else if (e.k === "bounty") events.push([k, e.id, int(e.state, 0, 2), String(e.key || ""), String(e.summary || "").slice(0, 80)]);
       else events.push([k, e.id, e.level || 0]);
     }
     return {
       t: "snap", s: r10(v.t), l: v.length, o: v.over ? (v.won ? 2 : 1) : 0, k: v.kills,
       p: v.players.map(p => [p.id, r1(p.x), r1(p.y), p.face < 0 ? -1 : 1, r1(p.hp), r1(p.maxHp), p.alive ? 1 : 0, r10(p.revive), p.level, r1(p.xp), p.xpNeed, p.kills, p.pending,
         lv(p.weapons, WEAPONS), lv(p.passives, PASSIVES), EVOS.map(id => p.evolved[id] ? 1 : 0),
-        p.choices ? p.choices.map(c => [CARD.indexOf(c.type), c.id, c.level]) : 0, p.hurt ? 1 : 0]),
-      b: v.bugs.flatMap(b => [b.id, KINDS.indexOf(b.kind) * 16 + (b.blink ? BLINK : 0) + (b.slow ? SLOW : 0) + (b.hit ? HIT : 0) + (b.charge ? CHARGE : 0), r1(b.x), r1(b.y), r1(b.r), Math.ceil(b.hp * 100), b.label + (b.final ? 1000 : 0)]),
+        p.choices ? p.choices.map(c => [CARD.indexOf(c.type), c.id, c.level]) : 0, p.hurt ? 1 : 0,
+        (p.quests || []).map(e => [QUESTS.indexOf(e.id), r1(e.n), e.goal, e.state + (e.daily ? 4 : 0)]), p.bounty ? [p.bounty.id, r10(p.bounty.left)] : 0]),
+      b: v.bugs.flatMap(b => [b.id, KINDS.indexOf(b.kind) * FLAGS + (b.blink ? BLINK : 0) + (b.slow ? SLOW : 0) + (b.hit ? HIT : 0) + (b.charge ? CHARGE : 0) + (b.bounty ? BOUNTY : 0), r1(b.x), r1(b.y), r1(b.r), Math.ceil(b.hp * 100), b.label + (b.final ? 1000 : 0)]),
       f: (v.foes || []).flatMap(f => [r1(f.x), r1(f.y)]),
       x: v.shots.flatMap(sh => [WEAPONS.indexOf(sh.kind), r1(sh.x), r1(sh.y), r1(sh.r), Math.round(sh.a * 100), Math.round(sh.delay * 100)]),
       g: v.gems.flatMap(g => [r1(g.x), r1(g.y), g.chest ? 3 : g.xp >= 5 ? 2 : g.xp >= 2 ? 1 : 0]),
@@ -92,19 +98,22 @@
       if (!Array.isArray(p) || typeof p[0] !== "string") return null;
       const weapons = fromLv(arr(p[13]), WEAPONS), passives = fromLv(arr(p[14]), PASSIVES), evolved = {};
       EVOS.forEach((id, i) => { if (arr(p[15])[i]) evolved[id] = true; });
-      const choices = Array.isArray(p[16]) ? p[16].slice(0, 3).map(c => Array.isArray(c) && CARD[c[0]] ? { type: CARD[c[0]], id: String(c[1]), level: int(c[2], 1, 8) } : null).filter(c => c && (c.type === "heal" || D.WEAPONS[c.id] || D.PASSIVES[c.id] || D.EVOLUTIONS[c.id])) : null;
+      const choices = Array.isArray(p[16]) ? p[16].slice(0, MAX_CARDS).map(c => Array.isArray(c) && CARD[c[0]] ? { type: CARD[c[0]], id: String(c[1]), level: int(c[2], 1, 8) } : null).filter(c => c && (c.type === "heal" || D.WEAPONS[c.id] || D.PASSIVES[c.id] || D.EVOLUTIONS[c.id])) : null;
+      const quests = arr(p[18]).slice(0, 8).map(e => Array.isArray(e) && QUESTS[e[0]]
+        ? { id: QUESTS[e[0]], n: int(e[1], 0, 1e6), goal: int(e[2], 1, 1e6), state: int(e[3], 0, 7) & 3, daily: !!(int(e[3], 0, 7) & 4) } : null).filter(Boolean);
+      const bounty = Array.isArray(p[19]) ? { id: int(p[19][0], 0, 1e9), left: int(p[19][1], 0, 9999) / 10 } : null;
       return {
         id: p[0], name: who(p[0]).name || "Player", character: D.CHARACTERS[who(p[0]).character] ? who(p[0]).character : "frontend", x: int(p[1], -1e7, 1e7), y: int(p[2], -1e7, 1e7), face: p[3] < 0 ? -1 : 1,
         hp: int(p[4], 0, 9999), maxHp: int(p[5], 1, 9999), alive: !!p[6], revive: int(p[7], 0, 100) / 10, level: int(p[8], 1, 999), xp: int(p[9], 0, 1e7),
-        xpNeed: int(p[10], 1, 1e7), kills: int(p[11], 0, 1e7), pending: int(p[12], 0, 99), weapons, passives, evolved, choices: choices && choices.length ? choices : null, hurt: !!p[17],
+        xpNeed: int(p[10], 1, 1e7), kills: int(p[11], 0, 1e7), pending: int(p[12], 0, 99), weapons, passives, evolved, choices: choices && choices.length ? choices : null, hurt: !!p[17], quests, bounty,
       };
     }).filter(Boolean);
     const bugs = [], b = arr(m.b);
     for (let i = 0; i + 6 < b.length && bugs.length < 400; i += 7) {
-      const kind = KINDS[Math.floor(b[i + 1] / 16)];
+      const kind = KINDS[Math.floor(b[i + 1] / FLAGS)];
       if (!kind) continue;
       const label = int(b[i + 6], 0, 2000);
-      bugs.push({ id: b[i], kind, blink: !!(b[i + 1] & BLINK), slow: !!(b[i + 1] & SLOW), hit: !!(b[i + 1] & HIT), charge: !!(b[i + 1] & CHARGE), x: int(b[i + 2], -1e7, 1e7), y: int(b[i + 3], -1e7, 1e7), r: int(b[i + 4], 1, 80), hp: int(b[i + 5], 0, 100) / 100, label: label % 1000, final: label >= 1000 });
+      bugs.push({ id: b[i], kind, blink: !!(b[i + 1] & BLINK), slow: !!(b[i + 1] & SLOW), hit: !!(b[i + 1] & HIT), charge: !!(b[i + 1] & CHARGE), bounty: !!(b[i + 1] & BOUNTY), x: int(b[i + 2], -1e7, 1e7), y: int(b[i + 3], -1e7, 1e7), r: int(b[i + 4], 1, 80), hp: int(b[i + 5], 0, 100) / 100, label: label % 1000, final: label >= 1000 });
     }
     const shots = [], x = arr(m.x);
     for (let i = 0; i + 5 < x.length && shots.length < 400; i += 6) {
@@ -127,6 +136,8 @@
       if (k === "tp") return { k, x: int(e[1], -1e7, 1e7), y: int(e[2], -1e7, 1e7), x2: int(e[3], -1e7, 1e7), y2: int(e[4], -1e7, 1e7) };
       if (k === "wave") return { k };
       if (k === "summon") return { k, x: int(e[1], -1e7, 1e7), y: int(e[2], -1e7, 1e7) };
+      if (k === "quest") return QUESTS[e[2]] ? { k, id: String(e[1]), q: QUESTS[e[2]], daily: !!e[3] } : null;
+      if (k === "bounty") return { k, id: String(e[1]), state: int(e[2], 0, 2), key: String(e[3] || "").slice(0, 20), summary: String(e[4] || "").slice(0, 80) };
       if (k) return { k, id: String(e[1]), level: int(e[2], 0, 999) };
       return null;
     }).filter(Boolean);

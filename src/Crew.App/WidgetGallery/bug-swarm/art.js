@@ -45,7 +45,7 @@
       swarm: C.bad, race: mix(C.warn, C.bad, 0.5), flaky: C.warn, loop: C.info, conflict: C.review, nullptr: mix(C.muted, C.text, 0.35),
       heisen: mix(C.info, C.review, 0.5), leak: C.info, deadlock: mix(C.muted, C.text, 0.15), creep: C.ok, shard: C.review, miniboss: C.warn, boss: C.bad,
     };
-    P.dev = { frontend: C.accent, backend: C.ok, qa: C.review, devops: C.warn };
+    P.dev = { frontend: C.accent, backend: C.ok, qa: C.review, devops: C.warn, lead: mix(C.bad, C.review, 0.4) }; // the lead: rose, apart from the frontend's blue
   }
 
   /** The frame's transform (world → screen: x · k + ox) and settings. */
@@ -248,6 +248,12 @@
       // big ones are hit all the time: a lighter flash, so their colour still shows
       if (hit) { cc.globalCompositeOperation = "source-atop"; cc.fillStyle = alpha(P.light, big ? 0.28 : 0.55); cc.fillRect(-r * 2, -r * 2, r * 4, r * 4); cc.globalCompositeOperation = "source-over"; }
     });
+    if (b.bounty) {
+      // a bounty: a gold ring turning round it, and a glow
+      if (!reduce) glow(c, b.x, b.y, r * 2.4, P.warn, isDark ? 0.35 : 0.25);
+      c.strokeStyle = P.warn; c.lineWidth = 2.5; c.setLineDash([8, 6]); c.lineDashOffset = -t * 30;
+      c.beginPath(); c.arc(b.x, b.y, r * 1.6, 0, Math.PI * 2); c.stroke(); c.setLineDash([]);
+    }
     put(c, s, b.x, b.y, a + Math.PI / 2, b.blink ? 0.28 : undefined);
     if (b.slow) { c.strokeStyle = alpha(P.info, 0.7); c.lineWidth = 1.5; c.setLineDash([3, 3]); c.beginPath(); c.arc(b.x, b.y, r * 1.3, 0, Math.PI * 2); c.stroke(); c.setLineDash([]); }
   }
@@ -311,6 +317,12 @@
       c.fillStyle = hg2; c.beginPath(); c.arc(0, hy - r * 0.1, r * 0.62, Math.PI, 0); c.fill();
       c.fillStyle = mix(P.warn, P.dark, 0.3); c.beginPath(); c.roundRect(-r * 0.82, hy - r * 0.16, r * 1.64, r * 0.16, r * 0.08); c.fill();
       c.fillStyle = alpha(P.light, 0.6); c.fillRect(-r * 0.06, hy - r * 0.7, r * 0.12, r * 0.55);
+    } else if (id === "lead") {
+      // a tie and a lanyard badge
+      c.fillStyle = mix(P.dev.lead, P.dark, 0.45);
+      c.beginPath(); c.moveTo(-r * 0.1, -r * 0.24); c.lineTo(r * 0.1, -r * 0.24); c.lineTo(r * 0.13, r * 0.42); c.lineTo(0, r * 0.58); c.lineTo(-r * 0.13, r * 0.42); c.closePath(); c.fill();
+      c.strokeStyle = alpha(P.light, 0.7); c.lineWidth = r * 0.06; c.beginPath(); c.moveTo(-face * r * 0.45, -r * 0.2); c.lineTo(-face * r * 0.35, r * 0.25); c.stroke();
+      c.fillStyle = P.light; c.beginPath(); c.roundRect(-face * r * 0.5, r * 0.22, r * 0.3, r * 0.22, r * 0.05); c.fill();
     } else if (id === "qa") {
       const mx = face * r * 0.95, my = r * 0.12;
       c.strokeStyle = mix(P.dark, col, 0.2); c.lineWidth = r * 0.14; c.lineCap = "round"; c.beginPath(); c.moveTo(mx - face * r * 0.2, my + r * 0.22); c.lineTo(mx - face * r * 0.42, my + r * 0.5); c.stroke();
@@ -510,6 +522,14 @@
         cc.fillStyle = mix(P.accent, P.light, 0.6); cc.beginPath(); cc.arc(2, 0, 2.4, 0, 7); cc.fill();
       });
       put(c, s, sh.x, sh.y, sh.a);
+    } else if (sh.kind === "pager") {
+      // the pager's zap: a jagged line from where it came to the bug it hit
+      const x2 = sh.x + Math.cos(sh.a) * sh.r, y2 = sh.y + Math.sin(sh.a) * sh.r, n = Math.max(3, Math.round(sh.r / 22));
+      const nx = -Math.sin(sh.a), ny = Math.cos(sh.a), R = rnd(Math.floor(t * 30) + Math.round(sh.x));
+      const line = w => { c.beginPath(); c.moveTo(sh.x, sh.y); for (let i = 1; i < n; i++) { const k = i / n, off = (R() - 0.5) * 16; c.lineTo(sh.x + (x2 - sh.x) * k + nx * off, sh.y + (y2 - sh.y) * k + ny * off); } c.lineTo(x2, y2); c.lineWidth = w; c.stroke(); };
+      if (!reduce) { c.strokeStyle = alpha(P.info, 0.35); line(7); }
+      c.strokeStyle = mix(P.info, P.light, 0.55); line(2.2);
+      if (!reduce) glow(c, x2, y2, 12, P.info, 0.6);
     } else if (sh.kind === "duck") {
       const s = sprite("sh|duck", -12, -14, 16, 11, cc => {
         cc.fillStyle = P.shadow; cc.beginPath(); cc.ellipse(1, 9, 9, 2.5, 0, 0, 7); cc.fill();

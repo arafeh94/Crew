@@ -11,13 +11,17 @@
     backend: { name: "Backend dev", start: "migration", hp: 130, speed: 1, magnet: 1, unlock: null, note: "Starts with the migration wave. More health." },
     qa: { name: "QA", start: "tests", hp: 100, speed: 1, magnet: 1, unlock: "survive5", note: "Starts with unit tests. Sees bugs coming from off screen." },
     devops: { name: "DevOps", start: "deploy", hp: 100, speed: 1, magnet: 1.6, unlock: "boss", note: "Starts with deploy strikes. Pulls story points from further away." },
+    lead: { name: "Tech lead", start: "review", hp: 110, speed: 1, magnet: 1.2, cards: 4, unlock: "quests20", note: "Starts with code review. Picks from four upgrades instead of three." },
   };
-  const UNLOCKS = { survive5: "Survive 5 minutes in a run", boss: "Beat a boss" };
+  /** What unlocks a developer or weapon. quests: how many finished quests it takes (counted across runs). */
+  const UNLOCKS = { survive5: "Survive 5 minutes in a run", boss: "Beat a boss", quests8: "Finish 8 quests", quests20: "Finish 20 quests" };
+  const QUEST_UNLOCKS = { quests8: 8, quests20: 20 };
 
   /**
    * Weapons, levels 1 to 8: each level's numbers are the base times the level's step. kind says how it fights:
    * shot (aimed at the nearest bug), orbit (circles you), aura (hurts what's near), bounce (thrown, bounces between
-   * bugs), strike (lands on a spot after a moment), pulse (a ring that grows from you and pushes bugs back).
+   * bugs), strike (lands on a spot after a moment), pulse (a ring that grows from you and pushes bugs back), chain
+   * (a zap that jumps from bug to bug).
    */
   const WEAPONS = {
     linter: {
@@ -63,6 +67,14 @@
         { dmg: 15 }, { radius: 150 }, { cd: 2.1 }, { push: 80 }, { dmg: 20 }, { radius: 170 }, { dmg: 27, cd: 1.8 },
       ],
     },
+    pager: {
+      name: "Pager", kind: "chain", note: "A zap hits the nearest bug and jumps on to the next ones.",
+      levels: [
+        { dmg: 14, cd: 1.5, jumps: 2, range: 320, hop: 120 },
+        { jumps: 3 }, { dmg: 18 }, { cd: 1.3 }, { jumps: 4 }, { dmg: 24 }, { hop: 150 }, { jumps: 6, dmg: 30 },
+      ],
+      unlock: "quests8",
+    },
   };
 
   /** Upgrades you carry, levels 1 to 5: each level adds `per` to the stat. */
@@ -83,6 +95,7 @@
     army: { name: "Duck army", from: "duck", with: "desk", note: "Ducks that never stop bouncing." },
     bluegreen: { name: "Blue-green deploy", from: "deploy", with: "owners", note: "Strikes land in pairs, twice as wide." },
     bigbang: { name: "Big-bang migration", from: "migration", with: "monitor", note: "A ring that fills the screen." },
+    incident: { name: "Incident bridge", from: "pager", with: "coffee", note: "Zaps jump twice as many times, further." },
   };
 
   /**
@@ -117,5 +130,5 @@
   /** Run lengths the host can pick, in minutes. */
   const LENGTHS = [5, 10, 15, 20];
 
-  return { CHARACTERS, UNLOCKS, WEAPONS, PASSIVES, MAX_WEAPON, MAX_PASSIVE, EVOLUTIONS, BUGS, SWARM, LENGTHS };
+  return { CHARACTERS, UNLOCKS, QUEST_UNLOCKS, WEAPONS, PASSIVES, MAX_WEAPON, MAX_PASSIVE, EVOLUTIONS, BUGS, SWARM, LENGTHS };
 });

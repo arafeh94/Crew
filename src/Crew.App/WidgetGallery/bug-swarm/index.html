@@ -132,6 +132,38 @@
   .toggle input { width: 18px; height: 18px; accent-color: var(--accent); }
 
   .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  /* quests: the checklist in a run (keyed rows), and the lists on the start and end screens */
+  #quests { position: absolute; top: 58px; right: 16px; width: 270px; display: flex; flex-direction: column; gap: 4px; }
+  .qhead { font: 600 10.5px var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--faint); margin: 4px 2px 0; text-shadow: 0 1px 2px var(--bg); }
+  .qrow { display: grid; grid-template-columns: 14px 1fr auto; gap: 2px 7px; align-items: center; padding: 5px 9px; border-radius: 8px;
+    background: color-mix(in srgb, var(--panel) 88%, transparent); border: 1px solid var(--line); font-size: 12px; }
+  .qrow .mk { width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid var(--faint); box-sizing: border-box; display: grid; place-items: center; font-size: 10px; line-height: 1; }
+  .qrow .tx { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .qrow .ct { font: 700 11.5px var(--mono); color: var(--muted); }
+  .qrow .bar { grid-column: 2 / 4; height: 3px; border-radius: 2px; background: var(--line); overflow: hidden; }
+  .qrow .bar i { display: block; height: 100%; background: var(--accent); transition: width .2s; }
+  .qrow.done .mk { background: var(--ok); border-color: var(--ok); color: var(--on-accent); }
+  .qrow.done .tx { color: var(--muted); }
+  .qrow.done .bar i { background: var(--ok); }
+  .qrow.failed .tx { text-decoration: line-through; color: var(--faint); }
+  .qrow.failed .mk { border-color: var(--bad); }
+  .qrow.bounty { border-color: var(--warn); }
+  .qrow.bounty .mk { border-color: var(--warn); background: var(--warn); }
+  .qrow.bounty .ct { color: var(--warn); }
+  .qlist { display: flex; flex-direction: column; gap: 4px; }
+  .qlist .qrow { background: var(--panel2); font-size: 12.5px; }
+  .qlist .qrow .tx { white-space: normal; }
+  .qlist .qrow .sub { grid-column: 2 / 4; font-size: 11.5px; color: var(--faint); }
+  .tabs { display: flex; }
+  .tabs button { flex: 1; text-align: center; white-space: nowrap; padding-inline: 10px; }
+  #sideBody, #questBody, #powerBody { display: flex; flex-direction: column; gap: 12px; }
+  #questBody, #powerBody { max-height: 540px; overflow: auto; padding-right: 4px; }
+  .pu { display: flex; flex-direction: column; gap: 2px; padding: 7px 10px; border-radius: 8px; background: var(--panel2); }
+  .pu b { font-size: 13px; }
+  .pu span { font-size: 12px; color: var(--muted); line-height: 1.35; }
+  .pu .lock { color: var(--faint); font-size: 11.5px; }
+  .pu.locked b { color: var(--muted); }
+  .pu .from { font: 600 11px var(--mono); color: var(--faint); }
   .stat { padding: 8px 10px; border-radius: 8px; background: var(--panel2); display: flex; flex-direction: column; gap: 2px; font-size: 11.5px; color: var(--faint); }
   .stat b { font: 700 17px var(--mono); color: var(--text); }
   .issues { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -158,6 +190,7 @@
     <div class="pill" id="kills"><b>0</b> squashed</div>
   </div>
   <div class="mates" id="mates"></div>
+  <div id="quests"></div>
   <div id="bossbar" hidden><div class="who" id="bossWho"></div><div class="bar"><i id="bossFill"></i></div></div>
   <div class="down-msg" id="downMsg" hidden>You're down. Stand still: a teammate beside you for 3 seconds gets you back up.</div>
 </div>
@@ -186,10 +219,15 @@
       <button class="btn" id="hostBtn" type="button">Open room</button>
       <button class="btn" id="joinBtn" type="button" aria-pressed="false">Join room</button>
     </div>
-    <div class="keys"><span><kbd>WASD</kbd> or <kbd>Arrows</kbd> move</span><span><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> upgrade</span><span><kbd>Esc</kbd> menu</span></div>
+    <div class="keys"><span><kbd>WASD</kbd> or <kbd>Arrows</kbd> move</span><span><kbd>1</kbd>–<kbd>4</kbd> upgrade</span><span><kbd>Esc</kbd> menu</span></div>
     <div class="muted" id="enemyNote">Your team's open Jira issues come as the enemies: epics are bosses, tasks mini-bosses, bugs and the rest the swarm. Nothing in Jira changes.</div>
   </div>
-  <div class="card side" id="side"></div>
+  <div class="card side" id="side">
+    <div class="seg tabs" id="sideTabs" role="tablist" aria-label="Start screen"></div>
+    <div id="sideBody"></div>
+    <div id="questBody" hidden></div>
+    <div id="powerBody" hidden></div>
+  </div>
 </div></div>
 
 <div class="screen" id="lobbyScreen" hidden><div class="card" id="lobby"></div></div>
@@ -213,6 +251,7 @@
 
 <script src="data.js"></script>
 <script src="world.js"></script>
+<script src="quests.js"></script>
 <script src="game.js"></script>
 <script src="net.js"></script>
 <script src="art.js"></script>
@@ -237,7 +276,10 @@
 
   // ---------- state
   let screen = "start", me = null, character = "frontend", minutes = 10;
-  let unlocks = { qa: false, devops: false, deploy: false }, best = {}, reduce = false, sound = false;
+  let unlocks = { qa: false, devops: false, deploy: false, pager: false, lead: false }, best = {}, reduce = false, sound = false;
+  // finished quests: how many in all (for unlocks), and the day's ones finished, by date
+  let qstore = { total: 0, days: {} };
+  const Q = window.BugSwarmQuests;
   let enemies = null, enemiesAt = 0;
   /**
    * The run on screen. mode: "solo" | "host" | "guest". solo/host: s (the simulation), acc, prev/cur (views a step
@@ -418,6 +460,8 @@
       ctx.beginPath(); ctx.moveTo(size, 0); ctx.lineTo(-size, -size * 0.8); ctx.lineTo(-size, size * 0.8); ctx.closePath(); ctx.fill(); ctx.restore();
     };
     for (const p of v.players) if (p.id !== myId()) edge(p.x, p.y, C.dev[p.character], 9);
+    const prey = mine && mine.bounty && v.bugs.find(b => b.id === mine.bounty.id);
+    if (prey) edge(prey.x, prey.y, C.warn, 11);
     for (const b of v.bugs) {
       if (b.kind === "boss" || b.kind === "miniboss") edge(b.x, b.y, C.bug[b.kind], b.kind === "boss" ? 12 : 9);
       else if (mine && mine.character === "qa") edge(b.x, b.y, A.alpha(C.bad, 0.55), 4);
@@ -458,6 +502,12 @@
       else if (e.k === "tp") { burst(e.x, e.y, C.bug.heisen, 8, 90, 2.6, 0.45); burst(e.x2, e.y2, C.bug.heisen, 8, 90, 2.6, 0.45); fx.lines.push({ x: e.x, y: e.y, x2: e.x2, y2: e.y2, life: 0.35, max: 0.35, color: C.bug.heisen }); }
       else if (e.k === "summon") fx.rings.push({ x: e.x, y: e.y, r: 90, life: 0.6, max: 0.6, color: C.bad, w: 4 });
       else if (e.k === "wave") { banner("Sprint review", "A ring of bugs closes in. Break through it."); beep(220, 0.4); }
+      else if (e.k === "quest" && e.id === id) { const q = Q.QUESTS[e.q]; note(`Quest done: ${q ? q.name : e.q}. An extra upgrade.`); beep(880, 0.15); questDone(e.q, e.daily); }
+      else if (e.k === "bounty" && e.id === id) {
+        if (e.state === 0) { banner("Bounty", `${e.key ? e.key + " · " : ""}${e.summary}. Squash it within ${Q.BOUNTY_TIME} seconds.`); beep(520, 0.3); }
+        else if (e.state === 1) note("Bounty squashed: an extra upgrade.");
+        else note("The bounty got away.", "warn");
+      }
       else if (e.k === "boss") { banner(e.final ? "The release blocker" : "Epic incoming", e.key ? `${e.key} · ${e.summary}` : e.summary); beep(160, 0.5); if (e.key && run) run.fought.add(e.key); }
       else if (e.k === "miniboss") { note(e.key ? `Task ${e.key} joins the swarm: ${e.summary}` : `${e.summary} joins the swarm`); if (e.key && run) run.fought.add(e.key); }
       else if (e.k === "level") {
@@ -543,7 +593,46 @@
       if (who.dataset.t !== text) { who.dataset.t = text; who.replaceChildren(el("b", null, l && l.key ? l.key : "Epic"), document.createTextNode(" " + (l ? l.summary : ""))); }
       $("bossFill").style.width = `${boss.hp * 100}%`;
     }
+    renderQuests(p);
     renderCards(p);
+  }
+
+  // the quest checklist: one row per quest, built when the run's first view shows, then changed in place
+  let questRows = [], bountyRow = null;
+  function renderQuests(p) {
+    const box = $("quests");
+    if (!p || !p.quests) { box.hidden = true; return; }
+    box.hidden = false;
+    if (questRows.length !== p.quests.length) {
+      box.replaceChildren(); questRows = [];
+      bountyRow = qrow(); bountyRow.row.classList.add("bounty"); bountyRow.mk.textContent = "!";
+      box.append(bountyRow.row);
+      p.quests.forEach((e, i) => {
+        if (e.daily && (i === 0 || !p.quests[i - 1].daily)) box.append(el("div", "qhead", "Today"));
+        const r = qrow(); questRows.push(r); box.append(r.row);
+      });
+    }
+    p.quests.forEach((e, i) => {
+      const r = questRows[i], q = Q.QUESTS[e.id];
+      setText(r.tx, Q.describe(e));
+      setText(r.ct, e.state === 1 ? "" : q && q.secs ? `${e.n}s` : `${e.n}/${e.goal}`);
+      setText(r.mk, e.state === 1 ? "✓" : "");
+      r.row.classList.toggle("done", e.state === 1);
+      r.row.classList.toggle("failed", e.state === 2);
+      r.fill.style.width = `${Math.min(100, e.n / e.goal * 100)}%`;
+    });
+    bountyRow.row.hidden = !p.bounty;
+    if (p.bounty) {
+      const b = run.cur && run.cur.bugs.find(x => x.id === p.bounty.id), l = b && b.label ? run.labels[b.label - 1] : null;
+      setText(bountyRow.tx, `Bounty: ${l ? l.key || l.summary : "the marked bug"}`);
+      setText(bountyRow.ct, clock(p.bounty.left));
+      bountyRow.fill.style.width = `${Math.min(100, p.bounty.left / Q.BOUNTY_TIME * 100)}%`;
+    }
+  }
+  function qrow() {
+    const row = el("div", "qrow"), mk = el("span", "mk"), tx = el("span", "tx"), ct = el("span", "ct"), bar = el("div", "bar"), fill = el("i");
+    bar.append(fill); row.append(mk, tx, ct, bar);
+    return { row, mk, tx, ct, fill };
   }
 
   function cardText(c) {
@@ -553,7 +642,7 @@
     const p = D.PASSIVES[c.id]; return { kind: c.level === 1 ? "New perk" : `Level ${c.level}`, name: p.name, note: p.note };
   }
   function levelNote(w, level) {
-    const d = w.levels[level - 1], words = { dmg: "damage", cd: "fires faster", count: "more at once", pierce: "goes through more", radius: "wider", spin: "spins faster", tick: "hits more often", bounces: "more bounces", push: "pushes harder" };
+    const d = w.levels[level - 1], words = { dmg: "damage", cd: "fires faster", count: "more at once", pierce: "goes through more", radius: "wider", spin: "spins faster", tick: "hits more often", bounces: "more bounces", push: "pushes harder", jumps: "jumps", hop: "jumps further" };
     return Object.keys(d).map(k => k === "cd" || k === "tick" || k === "spin" ? words[k] : `${words[k] || k} ${d[k]}`).join(", ").replace(/^./, s => s.toUpperCase()) + ".";
   }
 
@@ -600,7 +689,7 @@
     if (e.target && e.target.tagName === "INPUT" && e.target.type !== "checkbox") return;
     if (screen === "play") {
       if (DIRS[e.code]) { keys.add(e.code); e.preventDefault(); }
-      else if (/^Digit[123]$|^Numpad[123]$/.test(e.code)) choose(Number(e.code.slice(-1)) - 1);
+      else if (/^Digit[1-4]$|^Numpad[1-4]$/.test(e.code)) choose(Number(e.code.slice(-1)) - 1);
       else if (e.code === "Escape") toggleMenu();
     }
   });
@@ -642,7 +731,11 @@
     }
     renderDevs();
   }
-  const locked = id => { const u = D.CHARACTERS[id].unlock; return !!u && !(u === "survive5" ? unlocks.qa : unlocks.devops); };
+  // what each unlock opens, as kept in unlocks
+  const UNLOCKED_BY = { survive5: "qa", boss: "devops", quests20: "lead", quests8: "pager" };
+  const locked = id => { const u = D.CHARACTERS[id].unlock; return !!u && !unlocks[UNLOCKED_BY[u]]; };
+  /** "Finish 20 quests (7/20)": an unlock's words, with the count for quest ones. */
+  const unlockText = u => D.QUEST_UNLOCKS[u] ? `${D.UNLOCKS[u]} (${Math.min(qstore.total, D.QUEST_UNLOCKS[u])}/${D.QUEST_UNLOCKS[u]})` : D.UNLOCKS[u];
   function renderDevs() {
     if (locked(character)) character = "frontend";
     for (const [id, c] of devCards) {
@@ -651,7 +744,7 @@
       c.b.classList.toggle("locked", lock);
       c.b.setAttribute("aria-pressed", id === character ? "true" : "false");
       c.b.setAttribute("aria-disabled", lock ? "true" : "false");
-      setText(c.info, lock ? `Locked: ${D.UNLOCKS[D.CHARACTERS[id].unlock]}` : D.CHARACTERS[id].note);
+      setText(c.info, lock ? `Locked: ${unlockText(D.CHARACTERS[id].unlock)}` : D.CHARACTERS[id].note);
       drawDev(c.icon, id);
     }
   }
@@ -686,7 +779,11 @@
       if (D.LENGTHS.includes(s.minutes)) minutes = s.minutes;
       reduce = !!s.reduce; sound = !!s.sound;
       const u = (await crew.storage.get("unlocks")) || {};
-      unlocks = { qa: !!u.qa, devops: !!u.devops, deploy: !!u.deploy };
+      unlocks = { qa: !!u.qa, devops: !!u.devops, deploy: !!u.deploy, pager: !!u.pager, lead: !!u.lead };
+      const q = (await crew.storage.get("quests")) || {};
+      const days = {};
+      for (const d of Object.keys(q.days || {}).sort().slice(-7)) if (Array.isArray(q.days[d])) days[d] = q.days[d].filter(id => Q.QUESTS[id]);
+      qstore = { total: Math.max(0, Math.floor(Number(q.total) || 0)), days };
       best = (await crew.storage.get("best")) || {};
     } catch { }
   }
@@ -698,7 +795,21 @@
     if (what === "qa") note("Unlocked: QA, who starts with unit tests.");
     if (what === "devops") note("Unlocked: DevOps, who starts with deploy strikes.");
     if (what === "deploy") note("Unlocked: deploy strikes can turn up as an upgrade.");
-    renderDevs();
+    if (what === "pager") note("Unlocked: the Pager can turn up as an upgrade.");
+    if (what === "lead") note("Unlocked: Tech lead, who picks from four upgrades.");
+    renderDevs(); renderSideLists();
+  }
+
+  // ---------- quests: the day's three, and finished ones counted for unlocks
+  const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+  const doneToday = () => qstore.days[today()] || [];
+  const dailyIds = () => Q.daily(today(), lb.key || DEFAULT_BOARD);
+  function questDone(id, daily) {
+    qstore.total++;
+    if (daily) { const d = today(); qstore.days[d] = [...new Set([...(qstore.days[d] || []), id])]; }
+    if (crew) crew.storage.set("quests", qstore).catch(() => { });
+    for (const [u, n] of Object.entries(D.QUEST_UNLOCKS)) if (qstore.total >= n) unlock(UNLOCKED_BY[u]);
+    renderSideLists();
   }
 
   // ---------- your team's Jira issues as the enemies (read only: nothing here changes Jira)
@@ -737,6 +848,7 @@
     };
     fx.parts = []; fx.nums = []; fx.rings = []; fx.lines = []; lastAngles = new Map(); lastPos = new Map(); cardSig = ""; A.clearDecals();
     mateRows.forEach(r => r.row.remove()); mateRows.clear();
+    $("quests").replaceChildren(); questRows = []; bountyRow = null;
   }
 
   async function startSolo() {
@@ -747,7 +859,7 @@
     const labels = N.labelsOf(issues);
     const people = { [myId()]: { name: (me && me.name) || "You", character } };
     newRun("solo", { labels, people });
-    run.s = G.create({ seed: (Math.random() * 4294967295) >>> 0, length: minutes * 60, issues, players: [{ id: myId(), name: people[myId()].name, character, unlocked: { deploy: unlocks.deploy } }] });
+    run.s = G.create({ seed: (Math.random() * 4294967295) >>> 0, length: minutes * 60, issues, daily: dailyIds(), players: [{ id: myId(), name: people[myId()].name, character, unlocked: { deploy: unlocks.deploy, pager: unlocks.pager }, done: doneToday() }] });
     run.world = run.s.world;
     run.cur = N.view(run.s, labels);
     cam.x = cam.y = 0;
@@ -755,12 +867,14 @@
   }
 
   /** The host starts the team run (at: its own clock). */
-  function startHosted(at, seed, labels, issues) {
+  function startHosted(at, seed, labels, issues, daily) {
     const people = {};
     const list = net.players().filter(p => p.state === "open");
     for (const p of list) people[p.id] = { name: p.name, character: p.character };
     newRun("host", { labels, people, at });
-    run.s = G.create({ seed, length: minutes * 60, issues, players: list.map(p => ({ id: p.id, name: p.name, character: p.character, unlocked: { deploy: p.id === myId() ? unlocks.deploy : !!p.deploy } })) });
+    run.s = G.create({ seed, length: minutes * 60, issues, daily, players: list.map(p => p.id === myId()
+      ? { id: p.id, name: p.name, character: p.character, unlocked: { deploy: unlocks.deploy, pager: unlocks.pager }, done: doneToday() }
+      : { id: p.id, name: p.name, character: p.character, unlocked: { deploy: !!p.deploy, pager: !!p.pager }, done: p.done || [] }) });
     run.world = run.s.world;
     run.cur = N.view(run.s, labels);
     const mine = run.s.players.find(p => p.id === myId());
@@ -897,6 +1011,12 @@
       }
       card.append(ol);
     }
+    const mine = sum.players.find(p => p.id === myId());
+    if (mine && mine.quests && mine.quests.length) {
+      const run3 = mine.quests.filter(e => !e.daily), day = mine.quests.filter(e => e.daily);
+      card.append(el("div", "sec", `Your quests · ${mine.quests.filter(e => e.state === 1).length} of ${mine.quests.length} done`));
+      card.append(questList(run3.concat(day), true));
+    }
     if (fought.length && crew) {
       card.append(el("div", "sec", "Issues you fought"));
       const box = el("div", "issues");
@@ -1022,12 +1142,12 @@
     if (lb.key) { const f = el("div", "foot"); f.append(link("Cancel", () => { lb.setup = false; renderBoards(); })); box.append(f); }
   }
 
-  function renderBoard(box) {
+  function renderBoard(box, titled) {
     const focused = box.contains(document.activeElement) && document.activeElement.tagName === "INPUT";
     box.replaceChildren();
     const tab = lb.tab || minutes;
     const head = el("div", "row"); head.style.justifyContent = "space-between";
-    head.append(el("div", "sec", "Leaderboard"));
+    if (titled) head.append(el("div", "sec", "Leaderboard"));
     const seg = el("div", "seg");
     for (const m of D.LENGTHS) {
       const b = el("button", m === tab ? "on" : "", `${m}m`); b.type = "button"; b.setAttribute("aria-pressed", m === tab ? "true" : "false");
@@ -1063,10 +1183,80 @@
     box.append(foot);
   }
   function renderBoards() {
-    renderBoard($("side"));
-    if (screen === "over") renderBoard($("overSide"));
+    renderBoard($("sideBody"), false);
+    if (screen === "over") renderBoard($("overSide"), true);
     $("hostBtn").disabled = $("joinBtn").disabled = !crew || !me || !lb.key;
     $("hostBtn").title = $("joinBtn").title = "";
+  }
+
+  // ---------- the start screen's side card: Leaderboard · Quests · Power-ups (each built once, shown by its tab)
+  const SIDE_TABS = [["board", "Leaderboard", "sideBody"], ["quests", "Quests", "questBody"], ["power", "Power-ups", "powerBody"]];
+  let sideTab = "board";
+  function buildSideTabs() {
+    $("sideTabs").replaceChildren(...SIDE_TABS.map(([id, label]) => {
+      const b = el("button", "", label); b.type = "button"; b.setAttribute("role", "tab"); b.dataset.tab = id;
+      b.onclick = () => { sideTab = id; showSideTab(); };
+      return b;
+    }));
+    showSideTab(); renderSideLists();
+  }
+  function showSideTab() {
+    for (const b of $("sideTabs").children) { const on = b.dataset.tab === sideTab; b.classList.toggle("on", on); b.setAttribute("aria-selected", on ? "true" : "false"); }
+    for (const [id, , body] of SIDE_TABS) $(body).hidden = id !== sideTab;
+  }
+  /** A list of quests: what to do, and done, failed or how far. withCount: show the count (the end screen). */
+  function questList(list, withCount) {
+    const box = el("div", "qlist");
+    for (const e of list) {
+      const r = qrow(), q = Q.QUESTS[e.id];
+      r.row.classList.toggle("done", e.state === 1); r.row.classList.toggle("failed", e.state === 2);
+      r.mk.textContent = e.state === 1 ? "✓" : "";
+      r.tx.textContent = q ? q.name : e.id;
+      r.ct.textContent = withCount && e.state !== 1 ? (q && q.secs ? `${e.n}s` : `${e.n}/${e.goal}`) : e.daily && withCount ? "Today" : "";
+      r.fill.parentElement.remove();
+      r.row.append(el("span", "sub", Q.describe(e)));
+      box.append(r.row);
+    }
+    return box;
+  }
+  /** The Quests and Power-ups tabs: built again only when quests or unlocks change. */
+  function renderSideLists() {
+    const qb = $("questBody"), done = new Set(doneToday()), m = minutes;
+    qb.replaceChildren(
+      el("div", "sec", "Today's quests"),
+      el("p", null, "The same three for your whole team today. Finish each in any run for an extra upgrade."),
+      questList(dailyIds().map(id => ({ id, n: 0, goal: Q.QUESTS[id].goal(m), state: done.has(id) ? 1 : 0, daily: true })), false),
+      el("div", "sec", "Every run"),
+      el("p", null, "Three more of your own each run, and a bounty every few minutes: a marked bug to squash within 45 seconds."),
+      el("div", "sec", `Unlocks · ${qstore.total} quests finished`));
+    const ul = el("div", "qlist");
+    for (const [u, n] of Object.entries(D.QUEST_UNLOCKS)) {
+      const what = UNLOCKED_BY[u], isDev = !!D.CHARACTERS[what], name = isDev ? D.CHARACTERS[what].name : D.WEAPONS[what].name;
+      const r = qrow(), open = !!unlocks[what];
+      r.row.classList.toggle("done", open); r.mk.textContent = open ? "✓" : "";
+      r.tx.textContent = `${name} · ${isDev ? "developer" : "weapon"}`;
+      r.ct.textContent = open ? "" : `${Math.min(qstore.total, n)}/${n}`;
+      r.fill.style.width = `${Math.min(100, qstore.total / n * 100)}%`;
+      r.row.append(el("span", "sub", isDev ? D.CHARACTERS[what].note : D.WEAPONS[what].note));
+      ul.append(r.row);
+    }
+    qb.append(ul);
+
+    const pb = $("powerBody");
+    const item = (name, note, lock, from) => {
+      const d = el("div", "pu" + (lock ? " locked" : ""));
+      if (from) d.append(el("span", "from", from));
+      d.append(el("b", null, name), el("span", null, note));
+      if (lock) d.append(el("span", "lock", `Locked: ${lock}`));
+      return d;
+    };
+    const weaponLock = id => { const u = D.WEAPONS[id].unlock; return u && !unlocks[id] ? unlockText(u) : null; };
+    pb.replaceChildren(
+      el("div", "sec", "Tools"), ...Object.entries(D.WEAPONS).map(([id, w]) => item(w.name, w.note, weaponLock(id))),
+      el("div", "sec", `Perks · up to level ${D.MAX_PASSIVE}`), ...Object.values(D.PASSIVES).map(p => item(p.name, p.note)),
+      el("div", "sec", "Combinations"),
+      el("p", null, `A tool at level ${D.MAX_WEAPON} with its perk turns up as a card that combines them.`),
+      ...Object.values(D.EVOLUTIONS).map(e => item(e.name, e.note, null, `${D.WEAPONS[e.from].name} ${D.MAX_WEAPON} + ${D.PASSIVES[e.with].name}`)));
   }
 
   // ---------- team runs: the room on the Bug Swarm task, then WebRTC (crew-party.js); the host runs the game
@@ -1076,7 +1266,7 @@
   function newParty() {
     return CrewParty.create({
       crew, issue: lb.key, room: BugSwarmRoom, relay: [], fast: ["snap", "input"],
-      profile: () => ({ character, deploy: unlocks.deploy }),
+      profile: () => ({ character, deploy: unlocks.deploy, pager: unlocks.pager, done: doneToday() }),
       me: { id: me.accountId, name: me.name || "Someone" },
       on: (e, d) => {
         if (e === "change") { if (net && net.role === "host") net.broadcast({ t: "setup", minutes }); renderLobby(); }
@@ -1135,7 +1325,7 @@
     else if (screen === "over") renderBoards();
   }
 
-  function sendReady() { if (net) { if (net.role === "host") net.refresh(); else net.broadcast({ t: "ready", name: me.name || "Someone", character, deploy: unlocks.deploy, ready: true }); renderLobby(); } }
+  function sendReady() { if (net) { if (net.role === "host") net.refresh(); else net.broadcast({ t: "ready", name: me.name || "Someone", character, deploy: unlocks.deploy, pager: unlocks.pager, done: doneToday(), ready: true }); renderLobby(); } }
 
   function onTeam(m) {
     if (!race || !net) return;
@@ -1170,9 +1360,9 @@
     loadEnemies().catch(() => null).then(issues => {
       if (!net || !race || race.phase !== "lobby") return;
       net.setState("playing");
-      const at = Date.now() + 3000, seed = (Math.random() * 4294967295) >>> 0, labels = N.labelsOf(issues);
-      net.broadcast({ t: "start", at, seed, minutes, labels });
-      startHosted(at, seed, labels, issues);
+      const at = Date.now() + 3000, seed = (Math.random() * 4294967295) >>> 0, labels = N.labelsOf(issues), daily = dailyIds();
+      net.broadcast({ t: "start", at, seed, minutes, labels, daily });
+      startHosted(at, seed, labels, issues, daily);
       countdown(at);
     });
   }
@@ -1351,7 +1541,7 @@
 
   // ---------- start
   async function init() {
-    fit(); readTheme(); buildDevs();
+    fit(); readTheme(); buildDevs(); buildSideTabs();
     addEventListener("resize", fit);
     $("soloBtn").onclick = startSolo;
     $("hostBtn").onclick = openRoom;
@@ -1366,7 +1556,7 @@
     await loadSettings();
     try { lb.key = SC.issueKey(await crew.storage.get("board")); } catch { }
     if (!lb.key) lb.key = DEFAULT_BOARD;
-    renderDevs(); renderLengths(); renderBoards();
+    renderDevs(); renderLengths(); renderBoards(); renderSideLists();
     loadBoard(true);
     crew.on("themeChanged", () => setTimeout(readTheme, 50));
     crew.on("hidden", () => { keys.clear(); if (run && run.mode === "solo" && !run.over && screen === "play") toggleMenu(true); stopLooking(); });

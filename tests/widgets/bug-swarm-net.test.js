@@ -104,7 +104,7 @@ test("room messages: the host's length, start with the issue names, inputs, pick
   const start = R.read(JSON.stringify({ t: "start", at: 5, seed: 77, minutes: 5, labels: [{ key: "CRW-1", summary: "x" }, { nope: 1 }] }));
   assert.deepEqual(start.labels, [{ key: "CRW-1", summary: "x" }]);
   assert.deepEqual(R.read(JSON.stringify({ t: "input", x: 3, y: 4, dx: 9, dy: -0.5 })), { t: "input", x: 3, y: 4, dx: 1, dy: -0.5 });
-  assert.equal(R.read(JSON.stringify({ t: "pick", i: 7 })).i, 2);
+  assert.equal(R.read(JSON.stringify({ t: "pick", i: 7 })).i, 3, "up to four cards (Tech lead)");
   const end = R.read(JSON.stringify({ t: "end", score: 1234, won: true, time: 300, length: 300, kills: 900, bosses: 2, players: [{ id: "acc-a", name: "Ana", character: "hacker", level: 20 }] }));
   assert.equal(end.players[0].character, "frontend");
   assert.equal(end.won, true);
@@ -129,4 +129,28 @@ test("enemy shots, hit flashes, wind-ups, a hurt player and the new events reach
   assert.deepEqual(back.foes, [{ x: 40, y: -13, r: 6 }]);
   assert.deepEqual(back.players.map(p => p.hurt), [true, false]);
   assert.deepEqual(back.events, [{ k: "tp", x: 1, y: 2, x2: 30, y2: 40 }, { k: "wave" }, { k: "summon", x: 5, y: 6 }]);
+});
+
+test("quests, bounties and four cards reach guests; the profile and start carry the day's quests", () => {
+  const s = G.create({ seed: 5, length: 600, players: [{ id: "acc-a", name: "Ana", character: "lead" }, { id: "acc-b", name: "Bo", character: "qa" }], issues: ISSUES, daily: ["ci", "noreg", "summit"] });
+  s.t = 120;
+  const a = s.players[0];
+  a.quests[0].n = 2; a.quests[1].state = 1;
+  a.choices = [{ type: "weapon", id: "linter", level: 2 }, { type: "passive", id: "coffee", level: 1 }, { type: "passive", id: "desk", level: 1 }, { type: "weapon", id: "pager", level: 1 }];
+  s.bugs.push({ id: 77, kind: "flaky", x: 1, y: 2, r: 13, hp: 50, maxHp: 50, blink: false, slow: 0, key: "CRW-20", bounty: "acc-a" });
+  a.bounty = { id: 77, until: 150.5 };
+  s.events = [{ k: "quest", id: "acc-a", q: "ci", daily: true }, { k: "bounty", id: "acc-a", state: 0, key: "CRW-20", summary: "Crash on save" }];
+  const back = N.unpack(R.read(JSON.stringify(N.pack(N.view(s, N.labelsOf(ISSUES))))).raw, {});
+  const p = back.players[0];
+  assert.deepEqual(p.quests, a.quests.map(e => ({ id: e.id, n: e.n, goal: e.goal, state: e.state, daily: e.daily })));
+  assert.deepEqual(p.bounty, { id: 77, left: 30.5 });
+  assert.equal(p.choices.length, 4);
+  assert.equal(back.players[1].bounty, null);
+  assert.deepEqual([back.bugs[0].kind, back.bugs[0].bounty], ["flaky", true]);
+  assert.deepEqual(back.events, s.events);
+  const hello = R.read(JSON.stringify({ t: "hello", name: "Bo", character: "lead", pager: true, done: ["ci", "DROP TABLE", 5] }));
+  assert.deepEqual([hello.character, hello.pager, hello.done], ["lead", true, ["ci"]]);
+  assert.deepEqual(R.read(JSON.stringify({ t: "start", at: 1, seed: 2, minutes: 5, labels: [], daily: ["ci", "noreg", "summit", "extra"] })).daily, ["ci", "noreg", "summit"]);
+  const end = R.read(JSON.stringify({ t: "end", score: 1, players: [{ id: "acc-a", name: "Ana", quests: [{ id: "ci", n: 30, goal: 30, state: 1, daily: true }, { id: 9 }] }] }));
+  assert.deepEqual(end.players[0].quests, [{ id: "ci", n: 30, goal: 30, state: 1, daily: true }]);
 });
