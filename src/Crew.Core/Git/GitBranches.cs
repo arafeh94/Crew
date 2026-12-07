@@ -6,7 +6,8 @@ namespace Crew.Core.Git;
 
 /// <summary>
 /// Creates a work branch for an issue: from the remote's copy of a base branch (e.g. origin/dev), pushed with
-/// tracking. The working copy is never switched or changed, so uncommitted work is safe.
+/// tracking. Creating it never touches the working copy; <see cref="SwitchAsync"/> (the user's OK in Create git
+/// branch) switches to it only when there is no uncommitted work, so that work is always safe.
 /// </summary>
 public sealed partial class GitBranches(IGitRunner git)
 {
@@ -154,5 +155,18 @@ public sealed partial class GitBranches(IGitRunner git)
             try { await git.RunAsync(repo, ["branch", "-D", name], CancellationToken.None); } catch (Exception) { }
             throw;
         }
+    }
+
+    /// <summary>
+    /// Switches the working copy to <paramref name="name"/>. Returns null when it did, or why it didn't: changed or
+    /// staged files stay where they are (they'd be carried onto the new branch, or block it), so it leaves them be.
+    /// </summary>
+    public async Task<string?> SwitchAsync(string repo, string name, CancellationToken ct)
+    {
+        if ((await git.RunAsync(repo, ["status", "--porcelain", "--untracked-files=no"], ct)).Trim().Length > 0)
+            return "you have uncommitted changes";
+        try { await git.RunAsync(repo, ["switch", "--quiet", name], ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { return ex.Message.Trim(); }
+        return null;
     }
 }

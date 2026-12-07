@@ -489,8 +489,9 @@ public sealed partial class IssuePage
 
     /// <summary>
     /// "Create git branch": the project on the left, the base branch on the right (the Settings list, those on the
-    /// remote), the new branch's name under them, then OK. Creates it locally and on the remote, notes it on Jira,
-    /// and remembers it so "Open with Claude" opens in that project on that branch.
+    /// remote), the new branch's name under them, then OK. Creates it locally and on the remote, switches the project
+    /// to it (not when it has uncommitted changes: the toast says so), notes it on Jira, and remembers it so "Open with
+    /// Claude" opens in that project on that branch.
     /// With <paramref name="plan"/> ("Plan with Claude"): a branch that already exists is used as it is, not created,
     /// then the coding agent from Settings opens in that project in plan mode with the planning prompt.
     /// </summary>
@@ -603,6 +604,18 @@ public sealed partial class IssuePage
                 if (plan) StartPlan(project); else StartClaude(project);
                 return;
             }
+            // The user's OK: switch the project's working copy to the new branch, unless that would move their work.
+            var switched = "";
+            if (!plan)
+            {
+                try
+                {
+                    var why = await Task.Run(() => Branches.SwitchAsync(project, branchName, CancellationToken.None));
+                    switched = why is null ? ", switched to it" : $". Not switched to it: {why}";
+                    if (why is not null) Log.Write($"branch: created {branchName} in {project}, not switched: {why}");
+                }
+                catch (Exception ex) { switched = ". Not switched to it: " + ex.Message; }
+            }
             string jira;
             try
             {
@@ -612,7 +625,7 @@ public sealed partial class IssuePage
             catch (Exception ex) { jira = "the Jira comment failed: " + ex.Message; }
             flyout.Hide();
             if (plan) { StartPlan(project); return; }
-            Done($"Branch {branchName} created from {from} in {FolderName(project)} and pushed; {jira}.");
+            Done($"Branch {branchName} created from {from} in {FolderName(project)} and pushed{switched}; {jira}.");
         };
 
         var panels = TwoPanels(PickerPanel("Project", projects, 0), PickerPanel("From branch", bases, 1));

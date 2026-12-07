@@ -109,6 +109,30 @@ public class GitBranchesTests : IDisposable
         await Assert.ThrowsAsync<InvalidOperationException>(() => new GitBranches(_git).CreateAsync(Clone, "origin", "PROJ-1-login", "dev", CancellationToken.None));
     }
 
+    [Fact]
+    public async Task Switch_moves_a_clean_working_copy_to_the_new_branch()
+    {
+        await SetUp();
+        var branches = new GitBranches(_git);
+        await branches.CreateAsync(Clone, "origin", "PROJ-2-x", "dev", CancellationToken.None);
+
+        Assert.Null(await branches.SwitchAsync(Clone, "PROJ-2-x", CancellationToken.None));
+        Assert.Equal("PROJ-2-x", (await Git(Clone, "branch", "--show-current")).Trim());
+    }
+
+    [Fact]
+    public async Task Switch_leaves_uncommitted_work_where_it_is()
+    {
+        await SetUp();
+        var branches = new GitBranches(_git);
+        await branches.CreateAsync(Clone, "origin", "PROJ-3-x", "dev", CancellationToken.None);
+        await File.WriteAllTextAsync(Path.Combine(Clone, "f.txt"), "changed");
+
+        Assert.Equal("you have uncommitted changes", await branches.SwitchAsync(Clone, "PROJ-3-x", CancellationToken.None));
+        Assert.Equal("main", (await Git(Clone, "branch", "--show-current")).Trim());
+        Assert.Equal("changed", await File.ReadAllTextAsync(Path.Combine(Clone, "f.txt")));
+    }
+
     /// <summary>Answers every command with "", except push, which throws the given exception.</summary>
     private sealed class PushFailsRunner(Exception pushFails) : IGitRunner
     {
