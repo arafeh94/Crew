@@ -23,6 +23,12 @@ public sealed class MergeButton
     private readonly Func<Task<IReadOnlyList<PrDetails>>> _prs;
     private readonly Action<IReadOnlyList<PrDetails>> _merged;
     private readonly Action<IReadOnlyList<PrDetails>> _closed;
+
+    /// <summary>
+    /// Work started elsewhere: a project command (Claude Merge) or Open with Claude opened its tab. A panel the button
+    /// sits in closes then (the issue page's Merge pull request), as it does after a merge.
+    /// </summary>
+    private readonly Action _started;
     private readonly Button _main, _arrow;
     private readonly MenuFlyout _menu = new() { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
     private string? _blocker;
@@ -41,8 +47,9 @@ public sealed class MergeButton
     /// <param name="merged">Called with the ones GitHub merged.</param>
     /// <param name="closed">Called with the ones GitHub closed (the menu's Close). Unset: the Pull Requests page reloads.</param>
     public MergeButton(Func<IReadOnlyList<string>> repos, Func<Task<IReadOnlyList<PrDetails>>> prs, Action<IReadOnlyList<PrDetails>> merged,
-        Action<IReadOnlyList<PrDetails>>? closed = null)
+        Action<IReadOnlyList<PrDetails>>? closed = null, Action? started = null)
     {
+        _started = started ?? (() => { });
         _repos = repos;
         _prs = prs;
         _merged = merged;
@@ -180,6 +187,7 @@ public sealed class MergeButton
                 Crew.Core.Issues.ClaudeTask.PrSystemPrompt(pr.Pr, PullRequests.IssueKeyOf(pr.Pr)), Crew.Core.Issues.ClaudeTask.PrPrompt(pr.Pr), plan: false);
             if (error is not null) { Toast(_main, error, error: true); return; }
         }
+        _started();
     }
 
     private async Task RunAsync()
@@ -213,6 +221,7 @@ public sealed class MergeButton
                 MergeWatch.Start(pr, label, _merged);
             }
             Toast(_main, $"{label} started for {string.Join(", ", prs.Select(p => "#" + p.Pr.Number))}");
+            _started();
             return null;
         }
         var inputs = MergeMethods.Inputs(command.Command);

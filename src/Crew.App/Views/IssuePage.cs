@@ -695,7 +695,8 @@ public sealed partial class IssuePage
             }
         }
         var merge = new MergeButton(() => (projects.SelectedItem as ListViewItem)?.Tag is string p ? [p] : [], SelectedAsync, Merged,
-            closed: done => { flyout.Hide(); Done($"Pull request {string.Join(", ", done.Select(d => "#" + d.Pr.Number))} closed."); });
+            closed: done => { flyout.Hide(); Done($"Pull request {string.Join(", ", done.Select(d => "#" + d.Pr.Number))} closed."); },
+            started: flyout.Hide); // Claude Merge, Open with Claude: their tab took over
         merge.IsEnabled = false;
         // AI review: Claude (Settings → Projects → agent) in the project, on the pull request's branch, with the task.
         var review = CrewButton("\uE99A", "AI review");
