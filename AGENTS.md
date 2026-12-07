@@ -1,4 +1,21 @@
-# Running Crew: instructions for coding agents
+# Crew: instructions for coding agents
+
+This file covers two different jobs. Do only the one you were given.
+
+- **Working on the code** (a feature, a fix, a review, a task from Jira, Relay or the Jira watcher): read
+  [Working on Crew](#working-on-crew-instructions-for-collaborators-and-their-agents) and skip the install section.
+  **Don't install, package or start Crew:** no `package.ps1`, no certificate, no Relay route, no `Add-AppxPackage`.
+  `dotnet build` and the tests are enough to check your work. Installing is the user's call: they ask for it ("reload",
+  "ship").
+- **Installing Crew on this PC:** only when the user asks for exactly that, in their own words. Follow
+  [Installing Crew](#installing-crew-only-when-the-user-asks).
+
+**Never install Crew inside a sandbox**, container, cloud session, CI job or another tool's task (a Relay task, the Jira
+watcher, a widget build). Crew is a Windows desktop app installed for the user on their own PC: its certificate needs
+their admin terminal, its Relay key and Jira token are theirs to type. If you are in a sandbox and the task seems to need
+an install, stop and say so instead.
+
+# Installing Crew (only when the user asks)
 
 **Goal:** get Crew built, installed and running on this Windows PC, connected to Relay, then hand the user the first-run settings. Do the steps in order and check each one before moving on. Stop and report if a check fails.
 
@@ -74,8 +91,11 @@ Crew is a WinUI 3 / .NET 8 app: `src/Crew.App` is the UI, `src/Crew.Core` the lo
 
 ## Dev loop
 
-- **Build, install, run:** `powershell -ExecutionPolicy Bypass -File build\package.ps1 -Install`, then start Crew
-  (step 7 above) and check `/api/health`.
+- **Build:** `dotnet build src\Crew.App\Crew.App.csproj -c Debug -p:Platform=x64`. That checks a change; it installs
+  nothing.
+- **Install and run, only when the user asks** ("reload", "ship"), on their PC, never in a sandbox:
+  `powershell -ExecutionPolicy Bypass -File build\package.ps1 -Install`, then start Crew (step 7 above) and check
+  `/api/health`.
 - **Open an issue without clicking:** `POST http://127.0.0.1:4792/api/open` with `{"key":"PROJ-123"}`.
 - **Log:** `crew.log` in `%LOCALAPPDATA%\Packages\Crew_<id>\LocalState`.
 - **Tests:** `dotnet test tests\Crew.Core.Tests` passes before every commit. A change to Crew.Core logic comes with a test.

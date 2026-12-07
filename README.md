@@ -130,7 +130,9 @@ Crew then lives in the tray (left-click opens it; right-click for Refresh now, S
 
 ### Installing with a coding agent
 
-If you are an AI coding agent (Claude Code or similar) asked to install Crew, do it in this order and verify each step:
+If you are an AI coding agent (Claude Code or similar) asked to install Crew, do it in this order and verify each step.
+Only when the user asked for an install, on their own Windows PC: an agent working on the code, or running in a sandbox,
+container or another tool's task, never installs Crew (see [AGENTS.md](AGENTS.md)).
 
 1. **Relay first.** Check `& "$env:LOCALAPPDATA\Relay\bin\relay.exe" --version`. If it is missing, install the latest Relay **release** with the download commands in "1. Relay" above, then follow the [Relay README](https://github.com/arafeh94/relay#installing-with-a-coding-agent) section "Installing with a coding agent" from its "Check it works" step until `relay key list` works and at least one provider passes `relay test`. Don't clone or build Relay, or install Rust or the C++ build tools, unless the user asks for a build from source.
 2. **Claude Code CLI (required).** Check `claude --version` prints a version. If it is missing, install it with `irm https://claude.ai/install.ps1 | iex`, open a new PowerShell (it installs to `%USERPROFILE%\.local\bin`) and check `claude --version` again. Then check `claude auth status`; if it isn't signed in, ask the user to run `claude auth login` in their own terminal (it opens the browser for their own Anthropic account) and wait for them to confirm. Don't sign in for them.
