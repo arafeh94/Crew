@@ -89,7 +89,9 @@ public static class MergeDialog
         var content = new StackPanel
         {
             Spacing = 12,
-            Width = 420,
+            // Wide enough for Cancel, Request changes and the method's button (Squash and merge) side by side: at 420
+            // the row overflowed and cut Request changes off on the left.
+            Width = 470,
             Children = { title, where, mergeParts, feedback, buttons },
         };
         var flyout = new Flyout
@@ -99,7 +101,7 @@ public static class MergeDialog
             FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
             {
                 BasedOn = FlyoutBase(),
-                Setters = { new Setter(FrameworkElement.MaxWidthProperty, 480), new Setter(Control.PaddingProperty, new Thickness(18, 16, 18, 16)) },
+                Setters = { new Setter(FrameworkElement.MaxWidthProperty, 510), new Setter(Control.PaddingProperty, new Thickness(18, 16, 18, 16)) },
             },
         };
         cancel.Click += (_, _) => flyout.Hide();
