@@ -21,7 +21,8 @@ public static class Toasts
     private const string PrArg = "pr"; // a pull request to open in the Pull Requests page's side panel ("pr:repo#number")
     private const string ActionsAction = "actions"; // Home's Actions panel (the daily brief's cards)
     private const string InboxAction = "inbox"; // the Inbox (the "while you were away" notification)
-    private const string GhAction = "install-gh"; // GitHub's CLI is missing: install it in a Terminal tab
+    private const string ToolsAction = "install-tools"; // Claude Code or GitHub's CLI is missing: install in a Terminal tab
+    private const string GhAction = "install-gh"; // older toasts still in Action Center: same as ToolsAction
     private const string AwayTag = "away"; // the one "while you were away" notification: each update replaces it
 
     /// <summary>Notifications while nobody is at the PC: one summary instead of a queue Windows plays back later.</summary>
@@ -163,16 +164,17 @@ public static class Toasts
             .AddButton(update), title, quiet: rules.Quiet);
     }
 
-    /// <summary>GitHub's CLI isn't installed: the button installs it in a Terminal tab, then Crew restarts.</summary>
-    public static void ShowGhMissing()
+    /// <summary>Tools Crew needs aren't installed: the button installs them in a Terminal tab, then Crew restarts.</summary>
+    public static void ShowMissingTools(IReadOnlyList<Requirements.Tool> tools)
     {
-        const string title = "GitHub CLI isn't installed";
-        const string body = "Pull requests, merging and reviews need it (gh). Install it now? Crew restarts when it's done.";
+        var title = tools.Count == 1 ? $"{tools[0].Name} isn't installed" : $"{string.Join(" and ", tools.Select(t => t.Name))} aren't installed";
+        var body = string.Join("; ", tools.Select(t => $"{t.Name} ({t.Command}): {t.Why}"))
+            + $". Install {(tools.Count == 1 ? "it" : "them")} now? Crew restarts when it's done.";
         var id = Keep(title, body, null);
-        var install = new AppNotificationButton("Install").AddArgument(ActionArg, GhAction);
+        var install = new AppNotificationButton("Install").AddArgument(ActionArg, ToolsAction);
         if (id is { } read) install.AddArgument(ReadArg, read.ToString());
         Send(new AppNotificationBuilder()
-            .AddArgument(ActionArg, GhAction)
+            .AddArgument(ActionArg, ToolsAction)
             .Reads([id])
             .AddText(title)
             .AddText(body)
@@ -262,11 +264,11 @@ public static class Toasts
             App.RunOnUi(App.ShowInbox);
         else if (a == ActionsAction)
             App.RunOnUi(App.ShowActions);
-        else if (a == GhAction)
+        else if (a == ToolsAction || a == GhAction)
             App.RunOnUi(() =>
             {
                 App.ShowMain();
-                if (GhSetup.Install() is { } why) ShowText("Couldn't install GitHub CLI", why);
+                if (Requirements.Install() is { } why) ShowText("Couldn't install", why);
             });
         else if (a == UpdateAction)
             App.RunOnUi(() =>
