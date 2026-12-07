@@ -568,11 +568,22 @@ public sealed partial class SettingsPage
         Track(() => _poll.Value, v => { _poll.Value = v; poll.Set(double.IsNaN(v) ? 60 : (int)v); });
         Track(() => _ownChanges.IsOn, v => _ownChanges.IsOn = v);
 
+        // Claude tasks live with the coding agent (Projects): here a way to it, not a second switch. The button follows
+        // the switch: Enable while it's off, Open once it's on.
+        var claudeGo = CrewButton("", _claudeTasks.IsOn ? "Open" : "Enable");
+        claudeGo.Click += (_, _) => Jump("claudetasks");
+        _claudeTasks.Toggled += (_, _) => Relabel(claudeGo, "", _claudeTasks.IsOn ? "Open" : "Enable");
+        _afterLoad.Add(() => Relabel(claudeGo, "", _claudeTasks.IsOn ? "Open" : "Enable"));
+        var claude = Group(SRow("Claude tasks",
+            "@claude in New issue writes a Jira task for your own watcher, assigned to you. Set up in Projects → Coding agent.",
+            claudeGo).Root);
+
         return Page(
             SectionTitle("Jira configuration", "The site, sign-in and projects Crew reads."),
             Label("Connection"), connection,
             Label("Board"), board,
             Label("Checking"), checking,
+            Label("Claude"), claude,
             peopleTitle, toolbar, Result(_teamResult), table,
             StatusMenuSection());
     }
