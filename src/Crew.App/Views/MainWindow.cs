@@ -404,34 +404,26 @@ public sealed partial class MainWindow : Window
     };
 
     /// <summary>
-    /// Header: Update, like the buttons next to it with a yellow dot, shown only while an update is ready (a newer
-    /// commit or release that nothing blocks). A click runs it at once, as Settings → General's Update does.
+    /// Header: a filled Update button, the one filled button among the header's icons so it's seen at once, shown only
+    /// while an update is ready (a newer commit or release that nothing blocks). The same icon and look as Settings'
+    /// Update (a download, not Refresh's circling arrows); a toast says when it waits for terminals. A click runs it at once, as Settings → General's Update does.
     /// </summary>
     private FrameworkElement UpdateButton()
     {
-        var button = IconButton("", "Update Crew");
-        var dot = new InfoBadge
-        {
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 6, 6, 0),
-            IsHitTestVisible = false,
-            Background = Theme.B(Theme.Current.Warning),
-        };
-        var holder = new Grid { Children = { button, dot } };
+        var button = CrewButton(Updates.Glyph, "Update", primary: true);
+        button.VerticalAlignment = VerticalAlignment.Center;
+        button.Margin = new Thickness(4, 0, 6, 0);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, "Update Crew");
         button.Click += (_, _) =>
         {
             if (Updates.Run() is { } why) Toast(button, why, error: !Updates.WaitingForTerminals);
         };
-        void Show()
-        {
-            holder.Visibility = Updates.Status is { Ready: true } && Updates.Error is null ? Visibility.Visible : Visibility.Collapsed;
-            ToolTipService.SetToolTip(button, Updates.WaitingForTerminals ? "Crew updates when the running terminals finish" : "Update Crew");
-        }
+        void Show() =>
+            button.Visibility = Updates.Status is { Ready: true } && Updates.Error is null ? Visibility.Visible : Visibility.Collapsed;
         Show();
         Action show = () => App.RunOnUi(Show);
         Hook(() => Updates.Changed += show, () => Updates.Changed -= show);
-        return holder;
+        return button;
     }
 
     private void UpdateBadge()

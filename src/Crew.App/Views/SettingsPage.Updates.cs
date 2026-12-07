@@ -14,8 +14,8 @@ public sealed partial class SettingsPage
     /// </summary>
     private SettingRow AboutRow(Button setup)
     {
-        var update = CrewButton("\uE777", "Update", primary: true);
-        var blocked = CrewButton("\uE777", "Update");
+        var update = CrewButton(Updates.Glyph, "Update", primary: true);
+        var blocked = CrewButton(Updates.Glyph, "Update");
         var check = CrewButton("\uE72C", "Check now");
         update.Click += (_, _) =>
         {

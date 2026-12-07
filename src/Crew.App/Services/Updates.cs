@@ -14,6 +14,9 @@ namespace Crew.App.Services;
 /// </summary>
 public static class Updates
 {
+    /// <summary>The Update buttons' icon (header and Settings → General): a download, not circling arrows like Refresh.</summary>
+    public const string Glyph = "";
+
     private static readonly TimeSpan Every = TimeSpan.FromHours(3);
     private const string TaskName = "Crew update";
     private static readonly UpdateChecker Checker = new(new ProcessGitRunner());
