@@ -215,6 +215,21 @@ public sealed class WidgetBuilderTests : IDisposable
     }
 
     [Fact]
+    public async Task Waiting_for_a_permission_answer_pauses_between_asks()
+    {
+        // Relay's task_result returns at once while the task is in needs_input: asking again straight away would spin.
+        _relay.TaskResults.Enqueue(new RelayTaskResult("", "needs_input", null, null, [], []));
+        _relay.TaskResults.Enqueue(new RelayTaskResult("", "needs_input", null, null, [], []));
+        _relay.TaskResults.Enqueue(new RelayTaskResult("", "done", "ok", null, [], []));
+        var agent = new AgentTask(_relay) { InputPause = TimeSpan.FromMilliseconds(60) };
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var result = await agent.WaitAsync("t1", null, null, CancellationToken.None);
+        Assert.Equal("done", result.State);
+        Assert.Empty(_relay.TaskResults);
+        Assert.True(watch.ElapsedMilliseconds >= 110, $"asked again after {watch.ElapsedMilliseconds} ms");
+    }
+
+    [Fact]
     public async Task Round_without_index_html_fails()
     {
         var id = _store.Create().Id;

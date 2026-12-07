@@ -11,6 +11,14 @@ public sealed class AgentTask(IRelayTasks relay)
     /// <summary>How often the agent's live log is read for new steps while the task runs.</summary>
     public TimeSpan PollEvery { get; init; } = TimeSpan.FromMilliseconds(700);
 
+    /// <summary>
+    /// The pause between asks while the agent waits for a permission answer ("needs_input"): Relay's task_result
+    /// returns at once in that state instead of waiting, so asking straight away again would loop without rest until
+    /// Relay denies the prompt (after 10 minutes). Relay lowers the "allow" Crew asks for to a provider's max ("auto"
+    /// for Claude), so this happens.
+    /// </summary>
+    public TimeSpan InputPause { get; init; } = TimeSpan.FromSeconds(3);
+
     /// <summary>A setting's "provider/model", a route name, or null/blank for Relay's default route.</summary>
     public static (string? Route, string? Provider, string? Model) Target(string? setting)
     {
@@ -30,8 +38,12 @@ public sealed class AgentTask(IRelayTasks relay)
         try
         {
             RelayTaskResult result;
-            do result = await relay.TaskResultAsync(taskId, WaitSeconds, ct);
-            while (result.State is not ("done" or "failed" or "cancelled"));
+            while (true)
+            {
+                result = await relay.TaskResultAsync(taskId, WaitSeconds, ct);
+                if (result.State is "done" or "failed" or "cancelled") break;
+                if (result.State == "needs_input") await Task.Delay(InputPause, ct); // queued/running: Relay waited already
+            }
             return result;
         }
         finally
