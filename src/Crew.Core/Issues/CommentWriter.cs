@@ -78,18 +78,8 @@ public static class CommentWriter
 
     public static bool TryParse(AskResult r, out string? text)
     {
-        text = null;
-        try
-        {
-            if (r.Json is { ValueKind: JsonValueKind.Object } j && j.TryGetProperty("comment", out var c) && c.ValueKind == JsonValueKind.String)
-                text = c.GetString();
-            else if (r.Answer is { } a)
-            {
-                using var doc = JsonDocument.Parse(RelayTargets.StripFence(a));
-                if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("comment", out var c2) && c2.ValueKind == JsonValueKind.String) text = c2.GetString();
-            }
-        }
-        catch (JsonException) { return false; }
+        try { text = RelayTargets.TextField(r, "comment"); }
+        catch (JsonException) { text = null; return false; }
         text = text?.Trim();
         if (string.IsNullOrEmpty(text)) { text = null; return false; }
         if (text.Length > CommentService.MaxLength) text = text[..CommentService.MaxLength];

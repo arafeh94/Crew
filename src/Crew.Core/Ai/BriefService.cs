@@ -179,6 +179,38 @@ public static class RelayTargets
             _ => "no model answered. " + string.Join(" · ", reasons) + ". Check Settings → Relay.",
         });
     }
+    /// <summary>
+    /// The text in <paramref name="field"/> of a JSON answer ({"comment": "..."}): from the structured JSON, else from
+    /// the answer's text. A model sometimes wraps its answer twice, putting {"comment": "..."} as text inside the field;
+    /// that is unwrapped, so the JSON never reaches the user (it was posted to Jira as a comment). Null when there is none.
+    /// </summary>
+    /// <exception cref="JsonException">The answer's text isn't JSON.</exception>
+    public static string? TextField(AskResult r, string field)
+    {
+        string? text = null;
+        if (r.Json is { ValueKind: JsonValueKind.Object } j && j.TryGetProperty(field, out var v) && v.ValueKind == JsonValueKind.String)
+            text = v.GetString();
+        else if (r.Answer is { } a)
+        {
+            using var doc = JsonDocument.Parse(StripFence(a));
+            if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty(field, out var v2) && v2.ValueKind == JsonValueKind.String)
+                text = v2.GetString();
+        }
+        for (var depth = 0; depth < 3 && text is not null; depth++)
+        {
+            var inner = StripFence(text).Trim();
+            if (!inner.StartsWith('{') || !inner.EndsWith('}')) break;
+            try
+            {
+                using var doc = JsonDocument.Parse(inner);
+                if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty(field, out var w) || w.ValueKind != JsonValueKind.String) break;
+                text = w.GetString();
+            }
+            catch (JsonException) { break; } // text that only looks like JSON: kept as it is
+        }
+        return text;
+    }
+
     public static string StripFence(string s)
     {
         s = s.Trim();

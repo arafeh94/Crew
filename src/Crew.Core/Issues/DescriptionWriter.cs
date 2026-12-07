@@ -74,18 +74,8 @@ public static class DescriptionWriter
 
     public static bool TryParse(AskResult r, out string? text)
     {
-        text = null;
-        try
-        {
-            if (r.Json is { ValueKind: JsonValueKind.Object } j && j.TryGetProperty("description", out var d) && d.ValueKind == JsonValueKind.String)
-                text = d.GetString();
-            else if (r.Answer is { } a)
-            {
-                using var doc = JsonDocument.Parse(RelayTargets.StripFence(a));
-                if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("description", out var d2) && d2.ValueKind == JsonValueKind.String) text = d2.GetString();
-            }
-        }
-        catch (JsonException) { return false; }
+        try { text = RelayTargets.TextField(r, "description"); }
+        catch (JsonException) { text = null; return false; }
         text = text?.Trim();
         if (string.IsNullOrEmpty(text)) { text = null; return false; }
         if (text.Length > DescriptionService.MaxLength) text = text[..DescriptionService.MaxLength];

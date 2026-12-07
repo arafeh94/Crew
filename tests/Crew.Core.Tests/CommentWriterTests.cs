@@ -71,6 +71,35 @@ public class CommentWriterTests
         Assert.Equal("Done?", text);
     }
 
+    // A model that wraps its answer twice ({"comment": "{\"comment\": ...}"}) gave the inner JSON as the comment, and
+    // it was posted to Jira like that.
+    [Fact]
+    public void TryParse_UnwrapsAnAnswerWrappedTwice()
+    {
+        var wrapped = JsonDocument.Parse("""{"comment":"{\"comment\": \"@ahmad Could you check **Part 3**?\"}"}""").RootElement.Clone();
+        Assert.True(CommentWriter.TryParse(new AskResult(null, wrapped, null, null, null, 0), out var text));
+        Assert.Equal("@ahmad Could you check **Part 3**?", text);
+
+        Assert.True(CommentWriter.TryParse(new AskResult("""{"comment":"```json\n{\"comment\":\"Done?\"}\n```"}""", null, null, null, null, 0), out text));
+        Assert.Equal("Done?", text);
+
+        var description = JsonDocument.Parse("""{"description":"{\"description\":\"Steps\"}"}""").RootElement.Clone();
+        Assert.True(DescriptionWriter.TryParse(new AskResult(null, description, null, null, null, 0), out text));
+        Assert.Equal("Steps", text);
+    }
+
+    // A comment that is about JSON, or only looks like it, stays as written.
+    [Theory]
+    [InlineData("""{"a": 1} is what the API returns""")]
+    [InlineData("""{"other": "x"}""")]
+    [InlineData("""{not json}""")]
+    public void TryParse_KeepsTextThatOnlyLooksLikeJson(string comment)
+    {
+        var json = JsonDocument.Parse(JsonSerializer.Serialize(new { comment })).RootElement.Clone();
+        Assert.True(CommentWriter.TryParse(new AskResult(null, json, null, null, null, 0), out var text));
+        Assert.Equal(comment, text);
+    }
+
     // Valid JSON that isn't an object is a bad answer (the next model is tried), not an exception that stops the chain.
     [Theory]
     [InlineData("\"just a string\"")]
