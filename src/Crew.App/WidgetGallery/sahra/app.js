@@ -19,7 +19,7 @@
     },
     leekha: {
       name: "Leekha", blurb: "Dodge hearts, the Q♠ and the 10♦. Double them.",
-      about: "Two teams. Pass <b>3 cards</b> each round (right, then left). Hearts cost 1, the <b>Q♠ 13</b> and the <b>10♦ 10</b>. Can't follow suit while holding one? You must play it. Whoever holds them may <b>double</b> them (26 and 20). When a team reaches the end, the team with fewer points wins.",
+      about: "Everyone for themself. Pass <b>3 cards</b> each round (right, then left). Hearts cost 1, the <b>Q♠ 13</b> and the <b>10♦ 10</b>. Can't follow suit while holding one? You must play it. Whoever holds them may <b>double</b> them (26 and 20). When someone reaches the end, whoever has the fewest points wins.",
       opts: [{ key: "target", label: "Ends at", values: [51, 101, 151], def: 101 }],
     },
     trix: {
@@ -316,7 +316,10 @@
     box.append(t);
     const line = (label, value, cls) => { const l = el("div", "line" + (cls ? " " + cls : "")); l.append(el("span", null, label), el("b", null, String(value))); box.append(l); };
     const seat = v.seat >= 0 ? v.seat : 0, us = seat % 2;
-    if (v.game === "tarneeb" || v.game === "leekha") {
+    if (v.game === "leekha") {
+      v.players.forEach((p, i) => line(i === v.seat ? "You" : first(p.name), v.scores[i], i === v.seat ? "us" : ""));
+      box.append(el("div", "sub", `Ends at ${v.target} · fewest wins`));
+    } else if (v.game === "tarneeb") {
       line("Us", v.scores[us], "us"); line("Them", v.scores[1 - us]);
       box.append(el("div", "sub", v.game === "tarneeb" ? `First to ${v.target}` : `Ends at ${v.target} · fewer wins`));
       if (v.game === "tarneeb" && v.trump) {
@@ -519,13 +522,13 @@
     };
     const s = v.summary || {}, w = new Set(v.winners || []);
     const seat = v.seat >= 0 ? v.seat : 0, us = seat % 2;
-    if (v.game === "tarneeb" || v.game === "leekha" || (v.game === "trix" && v.teams)) {
+    if (v.game === "tarneeb" || (v.game === "trix" && v.teams)) {
       const scores = v.game === "trix" ? v.teamScores : v.scores;
       const delta = v.game === "trix" ? (s.delta ? [s.delta[0] + s.delta[2], s.delta[1] + s.delta[3]] : [0, 0]) : (s.delta || [0, 0]);
       const names = t => `${first(v.players[t].name)} & ${first(v.players[t + 2].name)}`;
       for (const t of [us, 1 - us]) row((t === us ? "Us · " : "Them · ") + names(t), delta[t], scores[t], w.has(t));
     } else {
-      const order = [0, 1, 2, 3].sort((a, b) => v.scores[b] - v.scores[a]);
+      const order = [0, 1, 2, 3].sort((a, b) => bad ? v.scores[a] - v.scores[b] : v.scores[b] - v.scores[a]); // the best first
       for (const i of order) row(i === v.seat ? "You" : v.players[i].name, s.delta ? s.delta[i] : 0, v.scores[i], w.has(i));
     }
     return box;
@@ -644,6 +647,8 @@
     const players = net.players().filter(p => p.state === "open" || p.host);
     const g = room ? room.game : (net.room && net.room.game) || "tarneeb";
     const n = R.GAMES[g].seats;
+    // Partners sit across in Tarneeb, and in Trix played in partners; Leekha is everyone for themself.
+    const teams = n === 4 && (g === "tarneeb" || (g === "trix" && !!(room && room.opts.partners)));
 
     if (host) {
       const gs = el("div", "seg"); gs.setAttribute("role", "group"); gs.setAttribute("aria-label", "Game");
@@ -673,8 +678,7 @@
       const av = el("span", "av" + (p ? "" : " bot"), p ? CT.initials(p.name) : "B");
       if (p) av.style.background = AVATARS[CT.hash(p.id) % AVATARS.length];
       b.append(av, el("span", "nm", p ? (p.id === myId() ? `${first(p.name)} (you)` : p.name) : "Bot"));
-      if (n === 4 && g !== "trix") b.append(el("span", "tm", i % 2 === 0 ? "TEAM A" : "TEAM B"));
-      if (n === 4 && g === "trix" && room && room.opts.partners) b.append(el("span", "tm", i % 2 === 0 ? "TEAM A" : "TEAM B"));
+      if (teams) b.append(el("span", "tm", i % 2 === 0 ? "TEAM A" : "TEAM B"));
       b.setAttribute("aria-label", `Seat ${i + 1}: ${p ? p.name : "bot"}`);
       if (host) b.onclick = () => {
         if (picking == null) picking = i;
@@ -686,7 +690,7 @@
     box.append(t);
     const watching = players.filter(p => !seats.includes(p.id));
     if (watching.length) box.append(el("div", "watch", `Watching: ${watching.map(p => first(p.name)).join(", ")}`));
-    if (host) box.append(el("p", "muted", n === 4 ? "Click two seats to swap them. Partners sit across. Bots play the empty seats." : "Two play; anyone else watches. A bot plays an empty seat."));
+    if (host) box.append(el("p", "muted", n === 4 ? `Click two seats to swap them.${teams ? " Partners sit across." : ""} Bots play the empty seats.` : "Two play; anyone else watches. A bot plays an empty seat."));
 
     if (host) {
       const inRoom = new Set(net.players().map(p => p.id)), invited = new Set(net.room ? net.room.invited : []);

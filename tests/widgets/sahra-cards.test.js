@@ -203,7 +203,7 @@ test("leekha: after the pass the leekha holders decide to double, and a doubled 
   assert.equal(s.turn, C.next(s.dealer), "the dealer's right leads");
 });
 
-test("leekha: a round's points add up to 36, and the lower team wins at the end", () => {
+test("leekha: a round's points add up to 36, everyone scores their own, and the fewest wins at the end", () => {
   for (let seed = 1; seed <= 20; seed++) {
     const s = L.create({ seed });
     // bots play one round
@@ -212,12 +212,14 @@ test("leekha: a round's points add up to 36, and the lower team wins at the end"
       for (const seat of L.waiting(s)) { assert.equal(L.act(s, seat, L.bot(s, seat)), null); if (s.phase === "collect") break; }
     }
     const extra = Object.keys(s.summary.doubled).reduce((n, c) => n + L.points(c), 0);
-    assert.equal(s.summary.delta[0] + s.summary.delta[1], 36 + extra);
+    assert.equal(s.summary.delta.reduce((a, b) => a + b, 0), 36 + extra);
+    assert.deepEqual(s.summary.delta, s.summary.pts, "each player's own points, no teams");
   }
   for (let seed = 1; seed <= 15; seed++) {
     const { s } = playOut(L, L.create({ seed }));
-    const low = s.scores[0] < s.scores[1] ? [0, 2] : [1, 3];
-    assert.deepEqual(s.winners, low);
+    const low = Math.min(...s.scores);
+    assert.deepEqual(s.winners, [s.scores.indexOf(low)]);
+    assert.equal(s.scores.filter(x => x === low).length, 1, "a tie for the fewest plays on");
     assert.ok(Math.max(...s.scores) >= 101);
   }
 });

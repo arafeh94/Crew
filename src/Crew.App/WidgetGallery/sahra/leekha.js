@@ -1,11 +1,11 @@
-// Leekha, without the page: four players in two teams (seats 0 and 2 against 1 and 3), counter-clockwise, no trump.
+// Leekha, without the page: four players, each for themself, counter-clockwise, no trump.
 // Each round everyone passes three cards: to the right in even rounds, to the left in odd ones. Then whoever holds
 // the queen of spades or the ten of diamonds (the leekhas) may show it to double it. The player on the dealer's
 // right leads. You must follow suit; when you can't and you hold a leekha, you must play one (either, when you
 // hold both).
 // Points are bad: each heart 1, the queen of spades 13 (26 doubled), the ten of diamonds 10 (20 doubled), 36 a
-// round without doubles. A team's points are its two players' together. When a team reaches the end (101 by
-// default) at the end of a round, the team with fewer points wins.
+// round without doubles. Everyone keeps their own score. When someone reaches the end (101 by default) at the end of
+// a round, whoever has the fewest points wins (a tie for the fewest plays on).
 // Loaded by index.html (window.SahraLeekha) and by the node tests.
 (function (root, make) {
   if (typeof module === "object" && module.exports) module.exports = make(require("./cards.js"));
@@ -21,7 +21,7 @@
   function create(o = {}) {
     const s = {
       game: "leekha", seed: (o.seed >>> 0) || 1, target: TARGETS.includes(o.target) ? o.target : 101, round: -1,
-      dealer: Number.isInteger(o.dealer) ? o.dealer % 4 : 3, scores: [0, 0], over: false, winners: null, seq: 0,
+      dealer: Number.isInteger(o.dealer) ? o.dealer % 4 : 3, scores: [0, 0, 0, 0], over: false, winners: null, seq: 0,
       hands: [[], [], [], []], trick: [], last: null, tricks: [0, 0, 0, 0], ready: [false, false, false, false], summary: null,
     };
     newRound(s, true);
@@ -117,16 +117,17 @@
   }
 
   function score(s) {
-    const delta = [s.pts[0] + s.pts[2], s.pts[1] + s.pts[3]];
-    s.scores[0] += delta[0]; s.scores[1] += delta[1];
+    const delta = s.pts.slice();
+    for (let i = 0; i < 4; i++) s.scores[i] += delta[i];
     s.summary = { pts: s.pts.slice(), delta, doubled: { ...s.doubled }, leekhas: LEEKHAS.map(c => ({ card: c, seat: [0, 1, 2, 3].find(i => s.taken[i].includes(c)) })) };
-    if (Math.max(...s.scores) >= s.target && s.scores[0] !== s.scores[1]) { s.over = true; s.winners = s.scores[0] < s.scores[1] ? [0, 2] : [1, 3]; }
+    const low = Math.min(...s.scores), lowest = [0, 1, 2, 3].filter(i => s.scores[i] === low);
+    if (Math.max(...s.scores) >= s.target && lowest.length === 1) { s.over = true; s.winners = lowest; }
     s.phase = "end"; s.ready = [false, false, false, false];
   }
 
   function view(s, seat) {
     const v = C.baseView(s, seat);
-    v.target = s.target; v.teams = true; v.dir = s.dir; v.doubled = { ...s.doubled }; v.pts = s.pts.slice();
+    v.target = s.target; v.teams = false; v.dir = s.dir; v.doubled = { ...s.doubled }; v.pts = s.pts.slice();
     v.passed = s.given.map(Boolean);
     v.given = seat >= 0 && s.given[seat] ? s.given[seat].slice() : null;
     v.got = seat >= 0 && s.phase !== "pass" && s.got[seat] ? s.got[seat].slice() : null;
@@ -174,11 +175,10 @@
       return { type: "play", card: pool.slice().sort((a, b) => C.rank(a) - C.rank(b) || C.ofSuit(hand, C.suit(a)).length - C.ofSuit(hand, C.suit(b)).length)[0] };
     }
     const led = C.suit(s.trick[0].card), b = C.best(s.trick, null);
-    const partnerWins = b.seat === C.partner(seat);
-    if (cards.every(c => C.suit(c) !== led) && partnerWins) {
-      // Void and the partner is taking the trick: don't load it with points.
-      const calm = cards.slice().sort((x, y) => points(x, s.doubled) - points(y, s.doubled) || C.rank(y) - C.rank(x));
-      return { type: "play", card: calm[0] };
+    if (cards.every(c => C.suit(c) !== led) && b.seat !== seat) {
+      // Void and someone else takes the trick: everyone plays for themself, so give them the worst card.
+      const load = cards.slice().sort((x, y) => points(y, s.doubled) - points(x, s.doubled) || C.rank(y) - C.rank(x));
+      return { type: "play", card: load[0] };
     }
     return { type: "play", card: C.duck(cards, s.trick, null, c => danger(s, seat, c)) };
   }
