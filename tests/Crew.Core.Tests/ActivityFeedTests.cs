@@ -72,6 +72,21 @@ public class ActivityFeedTests
     }
 
     [Fact]
+    public void Fold_GivesEachRowItsOwnKey_WhenOneJiraChangeHoldsSeveralEvents()
+    {
+        // A reassignment: Marwa unassigned and Ahmad assigned under one history id, plus a status change in it.
+        var items = ActivityFeed.Fold([
+            Ev("22108", EventKind.Assigned, "P-1", Ahmad, 1),
+            Ev("22108", EventKind.Unassigned, "P-1", Marwa, 1),
+            Ev("22108", EventKind.StatusChanged, "P-1", Ahmad, 1, "In DEV QA", "In QA"),
+            Ev("22108", EventKind.Assigned, "P-2", Ahmad, 1),
+        ]);
+
+        Assert.Equal(["22108", "22108|Unassigned", "22108|StatusChanged", "22108|Assigned"], items.Select(i => i.Key));
+        Assert.Equal(items.Count, items.Select(i => i.Key).Distinct().Count());
+    }
+
+    [Fact]
     public void FoldLabel_CountsTimes_WhenTheNewestHasNoText()
     {
         var item = Assert.Single(ActivityFeed.Fold([

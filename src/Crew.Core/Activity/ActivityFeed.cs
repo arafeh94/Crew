@@ -11,8 +11,8 @@ public enum ActivityTab { All, Status }
 /// One row of the Activity feed. Several comments or replies in a row by the same person on the same issue fold into
 /// one item: <see cref="Latest"/> is the newest, <see cref="Count"/> how many it stands for.
 /// </summary>
-/// <param name="Key">Stable id for the row's element: the oldest event of the fold, so a new reply that folds in keeps
-/// the same key and only that row's "+N" changes.</param>
+/// <param name="Key">Stable id for the row's element, unique in the feed: the oldest event of the fold, so a new reply
+/// that folds in keeps the same key and only that row's "+N" changes ("|Kind" added when one Jira change holds several).</param>
 public sealed record ActivityItem(string Key, CrewEvent Latest, int Count)
 {
     public bool IsStatus => Latest.Kind is EventKind.Started or EventKind.StatusChanged;
@@ -69,6 +69,17 @@ public static class ActivityFeed
                 continue;
             }
             items.Add(new ActivityItem(e.HistoryId, e, 1));
+        }
+        // One Jira change can hold several events (a reassignment is "Unassigned" and "Assigned" under one history
+        // id). Each row needs its own key: two rows sharing one kept element showed one of them as a blank gap.
+        var used = new HashSet<string>();
+        for (var i = 0; i < items.Count; i++)
+        {
+            var key = items[i].Key;
+            if (used.Add(key)) continue;
+            var unique = $"{key}|{items[i].Latest.Kind}";
+            for (var n = 2; !used.Add(unique); n++) unique = $"{key}|{items[i].Latest.Kind}|{n}";
+            items[i] = items[i] with { Key = unique };
         }
         return items;
     }
