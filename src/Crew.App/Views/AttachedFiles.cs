@@ -16,7 +16,7 @@ namespace Crew.App.Views;
 internal sealed class AttachedFiles
 {
     /// <summary>The line before the attached files' paths in a request to an agent.</summary>
-    private const string Heading = "Attached files (open and read each one; images are screenshots from the user):";
+    private const string Heading = Crew.Core.Ai.AgentAttachments.Heading;
 
     private readonly List<UploadFile> _files = [];
     private readonly Dictionary<UploadFile, FrameworkElement> _rows = new(ReferenceEqualityComparer.Instance);
@@ -84,7 +84,7 @@ internal sealed class AttachedFiles
                 Spacing = 6,
                 Children =
                 {
-                    new FontIcon { Glyph = CommentService.IsImage(file.FileName) ? "" : "", FontSize = 12 },
+                    new FontIcon { Glyph = CommentService.IsImage(file.FileName) ? "\uEB9F" : "\uE8A5", FontSize = 12 },
                     new TextBlock { Text = file.FileName, FontSize = 12 },
                 },
             },
@@ -94,7 +94,7 @@ internal sealed class AttachedFiles
             try { await Images.OpenAsync(file.FileName, file.Data); }
             catch (Exception ex) { _error("Couldn't open the file: " + ex.Message); }
         };
-        var remove = IconButton("", "Remove " + file.FileName);
+        var remove = IconButton("\uE711", "Remove " + file.FileName);
         remove.Width = remove.Height = 24;
         ((FontIcon)remove.Content).FontSize = 10;
         remove.Click += (_, _) => Remove(file);
@@ -165,8 +165,6 @@ internal sealed class AttachedFiles
     {
         var at = request.IndexOf(Heading, StringComparison.Ordinal);
         if (at < 0) return (request, []);
-        var files = request[(at + Heading.Length)..].Split('\n')
-            .Select(l => l.Trim()).Where(l => l.StartsWith("- ")).Select(l => Path.GetFileName(l[2..].Trim())).ToList();
-        return (request[..at].Trim(), files);
+        return (request[..at].Trim(), [.. Crew.Core.Ai.AgentAttachments.Paths(request).Select(Path.GetFileName).OfType<string>()]);
     }
 }

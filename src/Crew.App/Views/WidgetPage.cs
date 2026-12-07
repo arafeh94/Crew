@@ -507,7 +507,12 @@ public sealed partial class WidgetPage
         _asking = true;
         Refresh();
         OpenChat();
-        try { await chat.AnswerAsync(Id, CancellationToken.None); }
+        try
+        {
+            // While it is being tried, the agent sees the widget as the user does: a screenshot and its text.
+            var screen = _mode == Mode.Editing && _loaded ? await _view.ScreenAsync() : null;
+            await chat.AnswerAsync(Id, CancellationToken.None, screen);
+        }
         catch (Exception ex) { Log.Write($"widget {Id}: answer: {ex.Message}"); }
         finally { _asking = false; }
         if (_closed) return;

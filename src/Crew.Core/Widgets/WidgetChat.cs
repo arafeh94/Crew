@@ -20,6 +20,9 @@ public sealed record ChatTurn(string Role, string Text, DateTimeOffset At, IRead
     public bool Built => IsBuild && Done && Error is null;
 }
 
+/// <summary>What a widget shows right now, for its builder agent to see: a screenshot (PNG path) and its visible text.</summary>
+public sealed record WidgetScreen(string? Image, string? Text);
+
 /// <summary>
 /// A widget's conversation with its builder agent. The user always chats (<see cref="AnswerAsync"/>: a read-only ask in
 /// the widget's folder, so it can read what is built but never change it). Build makes a plan from the chat
@@ -54,12 +57,17 @@ public sealed class WidgetChat(WidgetStore store, IRelay relay, Func<string?> bu
 
     /// <summary>
     /// The agent's reply to the conversation so far, kept as a <see cref="ChatTurn.Claude"/> turn (with
-    /// <see cref="ChatTurn.Error"/> when Relay couldn't answer).
+    /// <see cref="ChatTurn.Error"/> when Relay couldn't answer). It is handed the files attached to the user's last
+    /// message (a read-only agent can't open them where they are saved, outside the widget's folder) and, while the
+    /// widget is being tried, <paramref name="screen"/>: what it shows now, so it sees what the user sees.
     /// </summary>
-    public async Task<ChatTurn> AnswerAsync(string id, CancellationToken ct)
+    public async Task<ChatTurn> AnswerAsync(string id, CancellationToken ct, WidgetScreen? screen = null)
     {
         var turns = store.Chat(id);
-        var answer = await AskAsync(id, WidgetPrompt.Chat(turns, Built(id)), null, ct);
+        var files = new List<string>();
+        if (screen?.Image is { } shot && File.Exists(shot)) files.Add(shot);
+        if (turns.LastOrDefault(t => t.IsUser) is { } said) files.AddRange(AgentAttachments.ForModel(AgentAttachments.Paths(said.Text)));
+        var answer = await AskAsync(id, WidgetPrompt.Chat(turns, Built(id), screen), null, ct, files);
         var turn = answer.Error is { } error || string.IsNullOrWhiteSpace(answer.Answer)
             ? new ChatTurn(ChatTurn.Claude, "", DateTimeOffset.Now, Error: answer.Error ?? "No answer came back.")
             : new ChatTurn(ChatTurn.Claude, answer.Answer.Trim(), DateTimeOffset.Now);
@@ -115,7 +123,7 @@ public sealed class WidgetChat(WidgetStore store, IRelay relay, Func<string?> bu
 
     private bool Built(string id) => File.Exists(Path.Combine(store.CurrentDir(id), "index.html"));
 
-    private async Task<AskResult> AskAsync(string id, string prompt, JsonElement? schema, CancellationToken ct)
+    private async Task<AskResult> AskAsync(string id, string prompt, JsonElement? schema, CancellationToken ct, IReadOnlyList<string>? files = null)
     {
         // The crew API reference, for the agent to read (a build round writes it too). The ask runs from the widget's
         // folder, WIDGET.md beside current/: a read-only agent may read only inside its folder, so from current/ it
@@ -124,7 +132,7 @@ public sealed class WidgetChat(WidgetStore store, IRelay relay, Func<string?> bu
         var (route, provider, model) = AgentTask.Target(builderSetting());
         try
         {
-            return await relay.AskAsync(new AskRequest(prompt, route, provider, model, "readonly", schema, Cwd: store.Dir(id)), ct);
+            return await relay.AskAsync(new AskRequest(prompt, route, provider, model, "readonly", schema, files is { Count: > 0 } ? files : null, store.Dir(id)), ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

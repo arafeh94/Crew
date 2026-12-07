@@ -128,7 +128,7 @@ public sealed class WidgetView : Grid
         Id = id;
         _web.DefaultBackgroundColor = Theme.Parse(Theme.Current.Page);
         Children.Add(_web);
-        var reload = CrewButton("", "Reload");
+        var reload = CrewButton("\uE72C", "Reload");
         reload.HorizontalAlignment = HorizontalAlignment.Center;
         reload.Click += (_, _) => Reload();
         _stopped = new Grid
@@ -292,6 +292,36 @@ public sealed class WidgetView : Grid
     /// Chat's message box.
     /// </summary>
     public void FocusPage() => _web.Focus(FocusState.Programmatic);
+
+    /// <summary>
+    /// What the page shows now, for its builder agent: a screenshot (saved as a PNG under LocalState\attachments) and
+    /// its visible text. Null when the page isn't loaded; either part is null when it couldn't be read.
+    /// </summary>
+    public async Task<WidgetScreen?> ScreenAsync()
+    {
+        if (_web.CoreWebView2 is not { } core || !_navigated) return null;
+        string? image = null, text = null;
+        try
+        {
+            var folder = Path.Combine(Paths.LocalState, "attachments", "screens");
+            Directory.CreateDirectory(folder);
+            image = Path.Combine(folder, $"{Id}-{DateTime.Now:yyyyMMdd-HHmmss-fff}.png");
+            using (var file = File.Create(image))
+                await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, file.AsRandomAccessStream());
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"widget {Id}: screenshot: {ex.Message}");
+            image = null;
+        }
+        try
+        {
+            var json = await core.ExecuteScriptAsync("document.body ? document.body.innerText : ''");
+            text = JsonSerializer.Deserialize<string>(json);
+        }
+        catch (Exception ex) { Log.Write($"widget {Id}: page text: {ex.Message}"); }
+        return new WidgetScreen(image, text);
+    }
 
     public void Post(string json)
     {

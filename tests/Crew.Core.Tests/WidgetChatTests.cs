@@ -50,6 +50,45 @@ public sealed class WidgetChatTests : IDisposable
     }
 
     [Fact]
+    public async Task The_chat_is_handed_the_widget_on_screen_and_the_files_attached_to_the_last_message()
+    {
+        var id = _store.Create().Id;
+        var dir = Path.Combine(_root, "attachments");
+        Directory.CreateDirectory(dir);
+        string File_(string name, byte[] data) { var p = Path.Combine(dir, name); File.WriteAllBytes(p, data); return p; }
+        var old = File_("old.png", [1]);
+        var shot = File_("table.png", [0x89, 0x50, 0x4E, 0x47]);
+        var notes = File_("notes.txt", "hours look wrong"u8.ToArray());
+        var pdf = File_("spec.pdf", [0x25, 0x50, 0, 1]);
+        var screen = File_("screen.png", [0x89, 0x50]);
+        string Attached(string words, params string[] paths) => words + "\n\n" + AgentAttachments.Heading + "\n" + string.Join("\n", paths.Select(p => "- " + p));
+
+        _chat.Say(id, Attached("earlier", old));
+        _relay.Results.Enqueue(Answer("ok"));
+        _chat.Say(id, Attached("why is this cramped?", shot, notes, pdf, Path.Combine(dir, "gone.png")));
+        await _chat.AnswerAsync(id, CancellationToken.None, new WidgetScreen(screen, "Hours  Days\nSam  63.75h  7"));
+
+        var ask = Assert.Single(_relay.Requests);
+        // The widget's screenshot first, then the last message's images and text files; not a PDF (Relay can't hand
+        // it over and the ask would fail), not a file that's gone, not an earlier message's.
+        Assert.Equal([screen, shot, notes], ask.Attachments);
+        Assert.Contains("screenshot of the widget as the user sees it right now", ask.Prompt);
+        Assert.Contains("Sam  63.75h  7", ask.Prompt);
+        Assert.Contains("Don't try to open their paths", ask.Prompt);
+    }
+
+    [Fact]
+    public async Task Without_a_screen_or_files_the_chat_asks_with_no_attachments()
+    {
+        var id = _store.Create().Id;
+        _relay.Results.Enqueue(Answer("ok"));
+        _chat.Say(id, "hi");
+        await _chat.AnswerAsync(id, CancellationToken.None);
+        Assert.Null(_relay.Requests[0].Attachments);
+        Assert.DoesNotContain("screenshot of the widget", _relay.Requests[0].Prompt);
+    }
+
+    [Fact]
     public async Task With_a_widget_built_the_chat_may_read_its_files()
     {
         var id = _store.Create().Id;

@@ -32,12 +32,14 @@ public static class WidgetPrompt
     /// current/ and WIDGET.md, never change them): building waits for the user's Build. It runs from the widget's
     /// folder, so both are inside it.
     /// </summary>
-    public static string Chat(IReadOnlyList<ChatTurn> turns, bool built) => $"""
+    public static string Chat(IReadOnlyList<ChatTurn> turns, bool built, WidgetScreen? screen = null) => $"""
         You are helping the user plan a widget for Crew, a Windows app for a team that works in Jira. A widget is a web
         page (HTML, CSS and JavaScript) shown full-size in a Crew tab; WIDGET.md in this folder documents the `crew`
         object it can use (Jira, Microsoft Graph and Teams, AI, Crew's board, events and buttons). Read it before you
         say what Crew can or can't do, and answer from it, not from guesses.
         {(built ? "The widget built so far is in current/: read its files when the user asks about it." : "Nothing is built yet.")}
+        {Screen(screen)}Files the user attached to their last message come with it: images are shown to you, text files are
+        in this prompt. Don't try to open their paths.
         Talk it through with the user: answer their questions, suggest what would work well, and ask about anything
         unclear. Don't create or change any files: the user presses Build when they are ready, and the widget is built
         from this conversation then. Keep replies short: a few sentences of plain text, no headings.
@@ -47,6 +49,18 @@ public static class WidgetPrompt
 
         Reply to the user's last message.
         """;
+
+    /// <summary>What the widget shows now, for the chat: its screenshot (the first image) and its visible text.</summary>
+    private static string Screen(WidgetScreen? screen)
+    {
+        if (screen is null) return "";
+        var text = (screen.Text ?? "").Trim();
+        if (text.Length > 6000) text = text[..6000] + "\n…";
+        var lines = new List<string>();
+        if (screen.Image is not null) lines.Add("The first image with this message is a screenshot of the widget as the user sees it right now.");
+        if (text.Length > 0) lines.Add("The text the widget shows right now:\n<<<\n" + text + "\n>>>");
+        return lines.Count == 0 ? "" : string.Join("\n", lines) + "\n";
+    }
 
     /// <summary>Build was pressed: the plan for the next build, from the conversation, as a few one-line steps.</summary>
     public static string Plan(IReadOnlyList<ChatTurn> turns, bool built) => $"""
