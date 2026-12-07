@@ -387,6 +387,22 @@ public class ShiftsClient(HttpClient http, Func<CancellationToken, Task<string>>
 
     private static string Esc(string s) => Uri.EscapeDataString(s);
 
+    /// <summary>
+    /// Any Microsoft Graph call as the signed-in user (a widget's crew.graph): what Graph answers, status and body,
+    /// errors included, so a user without access to something gets Graph's own 403 and no more.
+    /// </summary>
+    /// <param name="path">From the version on: /v1.0/... or /beta/...</param>
+    public async Task<(int Status, string Body)> RawAsync(string method, string path, string? jsonBody, CancellationToken ct)
+    {
+        if (!path.StartsWith("/v1.0/", StringComparison.Ordinal) && !path.StartsWith("/beta/", StringComparison.Ordinal))
+            throw new ArgumentException("A Microsoft Graph path starts with /v1.0/ or /beta/", nameof(path));
+        using var request = new HttpRequestMessage(new HttpMethod(method.ToUpperInvariant()), "https://graph.microsoft.com" + path);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await token(ct));
+        if (jsonBody is not null) request.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
+        using var response = await http.SendAsync(request, ct);
+        return ((int)response.StatusCode, await response.Content.ReadAsStringAsync(ct));
+    }
+
     private async Task<JsonNode?> SendAsync(HttpMethod method, string url, JsonNode? body, CancellationToken ct,
         Func<CancellationToken, Task<string>>? withToken = null)
     {

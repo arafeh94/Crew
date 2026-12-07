@@ -28,14 +28,16 @@ public static class WidgetPrompt
     public static string First(string request) => Preamble + "\nBuild this widget:\n" + request.Trim();
 
     /// <summary>
-    /// A chat turn: the agent talks the widget through with the user, read-only (it may read the widget's files and
-    /// ../WIDGET.md, never change them): building waits for the user's Build.
+    /// A chat turn: the agent talks the widget through with the user, read-only (it may read the widget's files in
+    /// current/ and WIDGET.md, never change them): building waits for the user's Build. It runs from the widget's
+    /// folder, so both are inside it.
     /// </summary>
     public static string Chat(IReadOnlyList<ChatTurn> turns, bool built) => $"""
         You are helping the user plan a widget for Crew, a Windows app for a team that works in Jira. A widget is a web
-        page (HTML, CSS and JavaScript) shown full-size in a Crew tab; ../WIDGET.md documents the `crew` object it can
-        use (Jira, AI, the Teams clock, Crew's board, events and buttons).
-        {(built ? "The widget built so far is in this folder: read its files when the user asks about it." : "Nothing is built yet.")}
+        page (HTML, CSS and JavaScript) shown full-size in a Crew tab; WIDGET.md in this folder documents the `crew`
+        object it can use (Jira, Microsoft Graph and Teams, AI, Crew's board, events and buttons). Read it before you
+        say what Crew can or can't do, and answer from it, not from guesses.
+        {(built ? "The widget built so far is in current/: read its files when the user asks about it." : "Nothing is built yet.")}
         Talk it through with the user: answer their questions, suggest what would work well, and ask about anything
         unclear. Don't create or change any files: the user presses Build when they are ready, and the widget is built
         from this conversation then. Keep replies short: a few sentences of plain text, no headings.
@@ -49,7 +51,7 @@ public static class WidgetPrompt
     /// <summary>Build was pressed: the plan for the next build, from the conversation, as a few one-line steps.</summary>
     public static string Plan(IReadOnlyList<ChatTurn> turns, bool built) => $"""
         Below is a conversation between a user and you about a widget for Crew, a Windows app for a team that works in
-        Jira{(built ? " (the widget built so far is in this folder)" : "")}. The user pressed Build. Turn what they asked
+        Jira{(built ? " (the widget built so far is in current/, and WIDGET.md documents what Crew offers it)" : "")}. The user pressed Build. Turn what they asked
         for since the last build into the plan for this build: 1 to 6 short steps, one line each, concrete and in plain
         words. Leave out what is already built and anything the user turned down. Don't change any files.
 
@@ -142,6 +144,7 @@ public static class WidgetPrompt
         | Call | What |
         |---|---|
         | `crew.jira(method, path, body?)` | Any Jira Cloud REST call as the user, e.g. `crew.jira("GET", "/rest/api/3/search/jql?jql=assignee=currentUser()")`. Returns `{status, body}`; body is parsed JSON when it is JSON. Path starts with /rest/. This acts on the real Jira. |
+        | `crew.graph(method, path, body?)` | Any Microsoft Graph call as the user, through the Microsoft account they connected in Crew's Settings (no sign-in of the widget's own: never use MSAL or a popup). Returns `{status, body}` like `crew.jira`. Path starts with /v1.0/ or /beta/. The user's own access applies: a team owner or admin reads the whole team, e.g. `crew.graph("GET", "/v1.0/me/joinedTeams")`, then `/v1.0/teams/{id}/schedule/timeCards?$filter=clockInEvent/dateTime ge 2026-12-01T00:00:00Z` (every member's time cards with their breaks) and `/v1.0/teams/{id}/members` (their names); without access Graph answers 403 with its error, which the widget shows. It rejects (throws) when no Microsoft account is connected in Crew. Crew's account has User.Read, Team.ReadBasic.All, Schedule.ReadWrite.All, TeamMember.Read.All and User.ReadBasic.All. This acts on the real Teams. |
         | `crew.ask(prompt, {schema?, provider?, model?})` | Ask an AI model through Relay. Returns `{answer, json, error}`; give a JSON schema to get `json`. |
         | `crew.openIssue(key)` | Open the issue in a Crew tab. |
         | `crew.focusIssue(key)` | Show the issue in Home's side panel. |

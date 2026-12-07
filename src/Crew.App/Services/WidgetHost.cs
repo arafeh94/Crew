@@ -317,22 +317,33 @@ public sealed class WidgetHost
         {
             var a = call.Args;
             string Arg(int i) => a.GetArrayLength() > i && a[i].ValueKind == JsonValueKind.String ? a[i].GetString()! : "";
+            // A request body: a string as it is, an object or array as its JSON, none when null.
+            string? Body(int i) => a.GetArrayLength() > i ? a[i].ValueKind switch
+            {
+                JsonValueKind.Null or JsonValueKind.Undefined => null,
+                JsonValueKind.String => a[i].GetString(),
+                _ => a[i].GetRawText(),
+            } : null;
+            // A response body: parsed when it is JSON, else the text.
+            static object Parsed(string text)
+            {
+                try { if (text.Length > 0) return JsonDocument.Parse(text).RootElement.Clone(); } catch (JsonException) { }
+                return text;
+            }
             switch (call.Method)
             {
                 case "context":
                     var ctx = Snapshot?.Invoke() ?? throw new InvalidOperationException("Crew isn't ready yet");
                     return Bridge.Reply(call.Id, JsonSerializer.SerializeToElement(ctx, WidgetContext.Json));
                 case "jira":
-                    string? body = a.GetArrayLength() > 2 ? a[2].ValueKind switch
-                    {
-                        JsonValueKind.Null or JsonValueKind.Undefined => null,
-                        JsonValueKind.String => a[2].GetString(),
-                        _ => a[2].GetRawText(),
-                    } : null;
+                    var body = Body(2);
                     var (status, text) = await AppHost.Instance.Jira.RawAsync(Arg(0).Length > 0 ? Arg(0) : "GET", Arg(1), body, CancellationToken.None);
-                    object parsed = text;
-                    try { if (text.Length > 0) parsed = JsonDocument.Parse(text).RootElement.Clone(); } catch (JsonException) { }
-                    return Bridge.Reply(call.Id, new { status, body = parsed });
+                    return Bridge.Reply(call.Id, new { status, body = Parsed(text) });
+                case "graph":
+                    // As the user, with the Microsoft account Crew signed in with (no window: Settings connects it).
+                    if (!TeamsClock.Configured) throw new InvalidOperationException("Connect a Microsoft account in Crew's Settings first");
+                    var (graphStatus, graphText) = await TeamsClock.Instance.Client().RawAsync(Arg(0).Length > 0 ? Arg(0) : "GET", Arg(1), Body(2), CancellationToken.None);
+                    return Bridge.Reply(call.Id, new { status = graphStatus, body = Parsed(graphText) });
                 case "ask":
                     var options = a.GetArrayLength() > 1 && a[1].ValueKind == JsonValueKind.Object ? a[1] : default;
                     string? Opt(string n) => options.ValueKind == JsonValueKind.Object && options.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;

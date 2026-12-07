@@ -117,12 +117,14 @@ public sealed class WidgetChat(WidgetStore store, IRelay relay, Func<string?> bu
 
     private async Task<AskResult> AskAsync(string id, string prompt, JsonElement? schema, CancellationToken ct)
     {
-        // The crew API reference, for the agent to read (a build round writes it too).
+        // The crew API reference, for the agent to read (a build round writes it too). The ask runs from the widget's
+        // folder, WIDGET.md beside current/: a read-only agent may read only inside its folder, so from current/ it
+        // couldn't open ../WIDGET.md and guessed what Crew offers.
         await File.WriteAllTextAsync(Path.Combine(store.Dir(id), "WIDGET.md"), WidgetPrompt.Reference(), ct);
         var (route, provider, model) = AgentTask.Target(builderSetting());
         try
         {
-            return await relay.AskAsync(new AskRequest(prompt, route, provider, model, "readonly", schema, Cwd: store.CurrentDir(id)), ct);
+            return await relay.AskAsync(new AskRequest(prompt, route, provider, model, "readonly", schema, Cwd: store.Dir(id)), ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

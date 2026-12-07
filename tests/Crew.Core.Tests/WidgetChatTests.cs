@@ -37,7 +37,7 @@ public sealed class WidgetChatTests : IDisposable
         Assert.Equal("Which repos?", reply.Text);
         var ask = Assert.Single(_relay.Requests);
         Assert.Equal("readonly", ask.Mode);
-        Assert.Equal(_store.CurrentDir(id), ask.Cwd);
+        Assert.Equal(_store.Dir(id), ask.Cwd); // WIDGET.md and current/ are both inside it
         Assert.Equal(("claude", "opus"), (ask.Provider, ask.Model));
         Assert.Contains("User: a widget for my PRs", ask.Prompt);
         Assert.Contains("Nothing is built yet", ask.Prompt);

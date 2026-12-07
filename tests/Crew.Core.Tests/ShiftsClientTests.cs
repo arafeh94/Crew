@@ -21,6 +21,26 @@ public class ShiftsClientTests
         Assert.Contains("$select=id,givenName,surname,displayName", Uri.UnescapeDataString(http.Requests[0].RequestUri!.AbsoluteUri));
     }
 
+    [Fact]
+    public async Task A_widget_graph_call_goes_as_the_user_and_returns_what_graph_says_errors_included()
+    {
+        var (client, http) = Make();
+        http.Respond("""{"value":[]}""").Respond("""{"error":{"code":"Forbidden","message":"No access"}}""", HttpStatusCode.Forbidden);
+        var (status, body) = await client.RawAsync("get", "/v1.0/teams/t1/schedule/timeCards", null, CancellationToken.None);
+        Assert.Equal((200, """{"value":[]}"""), (status, body));
+        Assert.Equal("https://graph.microsoft.com/v1.0/teams/t1/schedule/timeCards", http.Requests[0].RequestUri!.AbsoluteUri);
+        Assert.Equal(HttpMethod.Get, http.Requests[0].Method);
+        Assert.Equal("Bearer tok", http.Requests[0].Headers.Authorization!.ToString());
+
+        (status, body) = await client.RawAsync("POST", "/beta/me/x", """{"a":1}""", CancellationToken.None);
+        Assert.Equal(403, status); // passed on, not thrown: the widget shows Graph's error
+        Assert.Contains("No access", body);
+        Assert.Equal("""{"a":1}""", http.Bodies[1]);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => client.RawAsync("GET", "https://evil.example/v1.0/me", null, CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => client.RawAsync("GET", "/me", null, CancellationToken.None));
+    }
+
     [Theory]
     [InlineData(" Rana ", "Khalil", "x", "Rana Khalil")]
     [InlineData("Rana", null, "Rana K.", "Rana K.")]

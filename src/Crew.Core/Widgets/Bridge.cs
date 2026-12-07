@@ -14,7 +14,7 @@ public static class Bridge
     public static readonly IReadOnlySet<string> Methods =
         new HashSet<string>
         {
-            "context", "jira", "ask", "openIssue", "focusIssue", "clock", "notify", "ready",
+            "context", "jira", "graph", "ask", "openIssue", "focusIssue", "clock", "notify", "ready",
             "pickFolder", "folders", "listFiles", "forgetFolder", "storageGet", "storageSet", "storageRemove", "storageKeys",
             "comment", "attachment", "download", "buttons", "tabButtons", "show", "jiraProjects", "reportBug",
             "filesList", "filesGet", "filesSave", "filesRemove", "filesDownload", "filesOpen", "filesReveal", "filesExport",
@@ -82,6 +82,7 @@ public static class Bridge
           window.crew = Object.freeze({
             context: () => call('context'),
             jira: (method, path, body) => call('jira', method, path, body === undefined ? null : body),
+            graph: (method, path, body) => call('graph', method, path, body === undefined ? null : body),
             ask: (prompt, options) => call('ask', prompt, options || {}),
             openIssue: key => call('openIssue', key),
             focusIssue: key => call('focusIssue', key),
