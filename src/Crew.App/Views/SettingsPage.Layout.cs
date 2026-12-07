@@ -930,6 +930,7 @@ public sealed partial class SettingsPage
 
         return Page(
             Label("About"), Group(about.Root, _startupRow.Root),
+            Label("Backup"), Group(ExportRow().Root),
             Label("Appearance"), appearance,
             Label("Glance tile"), glance,
             Label("Local API"), Group(_apiRow.Root, extRow.Root));
