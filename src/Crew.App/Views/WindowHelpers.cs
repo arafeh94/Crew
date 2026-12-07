@@ -738,6 +738,9 @@ internal static partial class WindowHelpers
         arrow.VerticalContentAlignment = VerticalAlignment.Center;
         arrow.Margin = new Thickness(1, 0, 0, 0);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(arrow, arrowName);
+        // One button: the chevron is off (and looks it) whenever the button is, e.g. Build with an empty box.
+        arrow.IsEnabled = main.IsEnabled;
+        main.IsEnabledChanged += (_, _) => arrow.IsEnabled = main.IsEnabled;
         var root = new Grid();
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = stretch ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
