@@ -252,6 +252,17 @@ public sealed class PullRequests(IGitRunner gh)
     }
 
     /// <summary>
+    /// Closes the pull request without merging, with a comment when one is given. Its branch is kept: gh's
+    /// --delete-branch, run inside the clone, would delete the local branch too, and Crew never changes someone's clone.
+    /// </summary>
+    public async Task CloseAsync(string repo, int number, string? comment, CancellationToken ct) =>
+        await gh.RunAsync(repo, CloseArgs(number, comment), ct);
+
+    /// <summary>gh's arguments to close a pull request; a blank comment adds none.</summary>
+    public static IReadOnlyList<string> CloseArgs(int number, string? comment) =>
+        string.IsNullOrWhiteSpace(comment) ? ["pr", "close", number.ToString()] : ["pr", "close", number.ToString(), "--comment", comment.Trim()];
+
+    /// <summary>
     /// Asks for changes on the pull request: a review with "request changes" and the reason (GitHub requires one).
     /// GitHub refuses it on your own pull request; gh's error says so.
     /// </summary>

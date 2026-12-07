@@ -136,6 +136,13 @@ public class PullRequestsTests
         Assert.Equal("draft", D("", "MERGEABLE", draft: true).MergeBlocker);
     }
 
+    [Fact] public void Close_args_add_a_comment_only_when_given()
+    {
+        Assert.Equal(["pr", "close", "843"], PullRequests.CloseArgs(843, null));
+        Assert.Equal(["pr", "close", "843"], PullRequests.CloseArgs(843, "  "));
+        Assert.Equal(["pr", "close", "843", "--comment", "Done in #850"], PullRequests.CloseArgs(843, " Done in #850 "));
+    }
+
     [Fact] public void Merge_args_add_delete_branch_and_subject()
     {
         Assert.Equal(["pr", "merge", "843", "--squash", "--delete-branch", "--subject", "T (#843)"], PullRequests.MergeArgs(843, "squash", true, "T (#843)"));

@@ -12,13 +12,17 @@ namespace Crew.App.Views;
 /// [merge glyph  METHOD | ▾]. The arrow lists GitHub's methods the repo allows, then the project's commands ticked
 /// Merge in Settings (MergeMethods); the pick is the button's action and is remembered. A click runs it: GitHub's
 /// methods through the merge dialog (MergeDialog), a command straight away (its "{…}" inputs asked first), after
-/// which MergeWatch waits for GitHub to show the pull request merged.
+/// which MergeWatch waits for GitHub to show the pull request merged. Under the methods the arrow also offers Open
+/// with Claude (the agent set in Settings → Projects, in the pull request's project) and Close (MergeDialog.ShowClose):
+/// actions, never the remembered method, so a click on the button itself only ever merges. They stay offered while
+/// GitHub won't merge (a draft, conflicts): only the button itself is greyed then.
 /// </summary>
 public sealed class MergeButton
 {
     private readonly Func<IReadOnlyList<string>> _repos;
     private readonly Func<Task<IReadOnlyList<PrDetails>>> _prs;
     private readonly Action<IReadOnlyList<PrDetails>> _merged;
+    private readonly Action<IReadOnlyList<PrDetails>> _closed;
     private readonly Button _main, _arrow;
     private readonly MenuFlyout _menu = new() { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
     private string? _blocker;
@@ -38,11 +42,14 @@ public sealed class MergeButton
     /// offers (and so its label) comes from these projects only.</param>
     /// <param name="prs">The pull requests it merges (one, or an issue's open ones), read when it's clicked.</param>
     /// <param name="merged">Called with the ones GitHub merged.</param>
-    public MergeButton(Func<IReadOnlyList<string>> repos, Func<Task<IReadOnlyList<PrDetails>>> prs, Action<IReadOnlyList<PrDetails>> merged)
+    /// <param name="closed">Called with the ones GitHub closed (the menu's Close). Unset: the Pull Requests page reloads.</param>
+    public MergeButton(Func<IReadOnlyList<string>> repos, Func<Task<IReadOnlyList<PrDetails>>> prs, Action<IReadOnlyList<PrDetails>> merged,
+        Action<IReadOnlyList<PrDetails>>? closed = null)
     {
         _repos = repos;
         _prs = prs;
         _merged = merged;
+        _closed = closed ?? (_ => App.RefreshPullRequests());
         _main = CrewButton(MergeDialog.Glyph, "Merge", primary: true);
         _main.CornerRadius = new CornerRadius(4, 0, 0, 4);
         // One fixed size everywhere, label only (no icon): the label scales to fill it, smaller for a long command
@@ -110,8 +117,7 @@ public sealed class MergeButton
         set
         {
             _blocker = value;
-            _main.Opacity = _arrow.Opacity = value is null ? 1 : 0.45;
-            _arrow.Flyout = value is null ? _menu : null;
+            _main.Opacity = value is null ? 1 : 0.45; // the arrow stays: Open with Claude and Close still work
         }
     }
 
@@ -169,7 +175,8 @@ public sealed class MergeButton
         _menu.Items.Clear();
         _menu.Items.Add(new MenuFlyoutItem { Text = "Loading…", IsEnabled = false });
         IReadOnlyList<MergeMethods.Option> options;
-        try { options = await OptionsAsync(await _prs()); }
+        IReadOnlyList<PrDetails> prs = [];
+        try { prs = await _prs(); options = await OptionsAsync(prs); }
         catch (Exception ex) { Log.Write("merge button: " + ex.Message); options = MergeMethods.Options(new HashSet<string> { "merge", "squash", "rebase" }, []); }
         var chosen = MergeMethods.Chosen(Settings.MergeMethod, options);
         _menu.Items.Clear();
@@ -187,6 +194,26 @@ public sealed class MergeButton
             _menu.Items.Add(item);
         }
         SetLabel(options.FirstOrDefault(o => o.Id == chosen)?.Label ?? "Merge");
+        if (prs.Count == 0) return;
+        _menu.Items.Add(new MenuFlyoutSeparator());
+        var claude = new MenuFlyoutItem { Text = "Open with Claude" };
+        claude.Click += (_, _) => OpenWithClaude(prs);
+        _menu.Items.Add(claude);
+        var close = new MenuFlyoutItem { Text = prs.Count == 1 ? "Close pull request" : "Close pull requests" };
+        close.Click += (_, _) => MergeDialog.ShowClose(_main, prs, _closed);
+        _menu.Items.Add(close);
+    }
+
+    /// <summary>Starts the agent set in Settings → Projects (its runner too) in each pull request's project, on it.</summary>
+    private void OpenWithClaude(IReadOnlyList<PrDetails> prs)
+    {
+        foreach (var pr in prs)
+        {
+            var repoName = System.IO.Path.GetFileName(pr.Repo.TrimEnd('\\', '/'));
+            var error = ClaudeLauncher.Open(Settings.AgentProvider, Settings.AgentRunner, pr.Repo, $"{repoName} #{pr.Pr.Number}",
+                Crew.Core.Issues.ClaudeTask.PrSystemPrompt(pr.Pr, PullRequests.IssueKeyOf(pr.Pr)), Crew.Core.Issues.ClaudeTask.PrPrompt(pr.Pr), plan: false);
+            if (error is not null) { Toast(_main, error, error: true); return; }
+        }
     }
 
     private async Task RunAsync()

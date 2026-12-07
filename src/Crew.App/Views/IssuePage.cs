@@ -681,7 +681,8 @@ public sealed partial class IssuePage
                 Done($"Pull request #{d.Pr.Number} merged into {d.Pr.Base}; {jira}.");
             }
         }
-        var merge = new MergeButton(() => (projects.SelectedItem as ListViewItem)?.Tag is string p ? [p] : [], SelectedAsync, Merged);
+        var merge = new MergeButton(() => (projects.SelectedItem as ListViewItem)?.Tag is string p ? [p] : [], SelectedAsync, Merged,
+            closed: done => { flyout.Hide(); Done($"Pull request {string.Join(", ", done.Select(d => "#" + d.Pr.Number))} closed."); });
         merge.IsEnabled = false;
         // AI review: Claude (Settings → Projects → agent) in the project, on the pull request's branch, with the task.
         var review = CrewButton("\uE99A", "AI review");

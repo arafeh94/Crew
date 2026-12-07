@@ -14,6 +14,20 @@ public class ClaudeTaskTests
         [new JiraAttachment("1", "mock.png", "image/png", 10)]);
 
     [Fact]
+    public void Pull_request_prompts_name_it_and_change_nothing_unasked()
+    {
+        var pr = new Crew.Core.Git.PullRequest(843, "Tutor rename", "INSTRUCT-1107-tutor", "dev", "https://github.com/o/r/pull/843", "ann", false);
+        var p = ClaudeTask.PrPrompt(pr);
+        Assert.Contains("#843: Tutor rename", p);
+        Assert.Contains("INSTRUCT-1107-tutor → dev", p);
+        Assert.Contains("gh pr diff 843", p);
+        var s = ClaudeTask.PrSystemPrompt(pr, "INSTRUCT-1107");
+        Assert.Contains("for Jira issue INSTRUCT-1107", s);
+        Assert.Contains("Don't merge, close, push", s);
+        Assert.DoesNotContain("Jira issue", ClaudeTask.PrSystemPrompt(pr, null));
+    }
+
+    [Fact]
     public void Review_prompt_has_the_task_and_the_pull_request()
     {
         var p = ClaudeTask.ReviewPrompt(Issue(), "https://x/browse/INSTRUCT-1107", new Dictionary<string, string> { ["mock.png"] = @"C:\t\mock.png" },

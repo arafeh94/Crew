@@ -194,6 +194,87 @@ public static class MergeDialog
         flyout.ShowAt(anchor);
     }
 
+    /// <summary>
+    /// "Close #n?": the merge button's Close, in the same flyout as a merge (repo, branch and target of each pull
+    /// request), with an optional comment for GitHub. Closed in the background; a Windows notification says how it went.
+    /// </summary>
+    public static void ShowClose(FrameworkElement anchor, IReadOnlyList<PrDetails> prs, Action<IReadOnlyList<PrDetails>> closed)
+    {
+        var p = Theme.Current;
+        if (prs.Count == 0) return;
+        var numbers = string.Join(", ", prs.Select(x => "#" + x.Pr.Number));
+        var comment = new TextBox
+        {
+            Header = "Comment (optional)",
+            PlaceholderText = "Why it's closed, posted on GitHub",
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            MinHeight = 64,
+            MaxHeight = 200,
+        };
+        var cancel = CrewButton("", "Cancel", text: true);
+        var confirm = CrewButton("", "Close", primary: true);
+        var buttons = new Grid
+        {
+            ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) } },
+            Children = { cancel, confirm },
+        };
+        Grid.SetColumn(confirm, 1);
+        confirm.HorizontalAlignment = HorizontalAlignment.Right;
+        var where = new StackPanel { Spacing = 6 };
+        foreach (var x in prs) where.Children.Add(Where(x, System.IO.Path.GetFileName(x.Repo.TrimEnd('\\', '/'))));
+        var content = new StackPanel
+        {
+            Spacing = 12,
+            Width = 420,
+            Children =
+            {
+                new TextBlock { Text = $"Close {numbers} without merging?", FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), TextWrapping = TextWrapping.Wrap },
+                where, comment, buttons,
+            },
+        };
+        var flyout = new Flyout
+        {
+            Content = content,
+            Placement = FlyoutPlacementMode.BottomEdgeAlignedRight,
+            FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
+            {
+                BasedOn = FlyoutBase(),
+                Setters = { new Setter(FrameworkElement.MaxWidthProperty, 480), new Setter(Control.PaddingProperty, new Thickness(18, 16, 18, 16)) },
+            },
+        };
+        cancel.Click += (_, _) => flyout.Hide();
+        var started = false; // a double click closes once
+        confirm.Click += async (_, _) =>
+        {
+            if (started) return;
+            started = true;
+            var text = comment.Text;
+            flyout.Hide();
+            Toast(anchor, $"Closing {numbers}…");
+            var done = new List<PrDetails>();
+            foreach (var x in prs)
+            {
+                var repoName = System.IO.Path.GetFileName(x.Repo.TrimEnd('\\', '/'));
+                try
+                {
+                    await Task.Run(() => Prs.CloseAsync(x.Repo, x.Pr.Number, text, CancellationToken.None));
+                    done.Add(x);
+                    Toasts.ShowText($"Closed #{x.Pr.Number}", $"{repoName} · {x.Pr.Title}");
+                }
+                catch (Exception ex)
+                {
+                    Log.Write($"close {repoName}#{x.Pr.Number}: {ex.Message}");
+                    Toasts.ShowMergeFailed($"Couldn't close #{x.Pr.Number}", $"{repoName}: {FirstLine(ex.Message)}", x);
+                }
+            }
+            if (done.Count > 0) closed(done);
+        };
+        flyout.Opened += (_, _) => confirm.Focus(FocusState.Programmatic);
+        IssueDialog.CloseWhenHidden(flyout, anchor);
+        flyout.ShowAt(anchor);
+    }
+
     /// <summary>repo chip · ⎇ head (trimmed) · → target pill.</summary>
     private static StackPanel Where(PrDetails pr, string repoName)
     {

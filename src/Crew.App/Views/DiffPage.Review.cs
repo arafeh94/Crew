@@ -110,7 +110,7 @@ public sealed partial class DiffPage
         _resolveAll.Padding = new Thickness(14, 8, 16, 8);
         _resolveAll.Click += async (_, _) => await ResolveAllAsync();
         // The shared merge button: the tab's pull request, or the issue's open ones.
-        _merge = new MergeButton(() => _pr is { } pr ? [pr.Repo] : OpenPrs().Select(x => x.RepoPath).ToList(), MergeTargetsAsync, MergedHere);
+        _merge = new MergeButton(() => _pr is { } pr ? [pr.Repo] : OpenPrs().Select(x => x.RepoPath).ToList(), MergeTargetsAsync, MergedHere, ClosedHere);
         _merge.Fill(); // as wide as Resolve all above it
         var footer = new StackPanel { Spacing = 8, Margin = new Thickness(0, 4, 0, 0), Children = { _resolveAll, _merge.Root } };
         UpdateFooter();
@@ -569,6 +569,21 @@ public sealed partial class DiffPage
     /// After a merge from this tab. The tab's pull request: the diff closes (side panel or tab), the work is done. The
     /// issue's pull requests: each is noted on Jira and fetched, then the diff loads again.
     /// </summary>
+    /// <summary>Closed from the merge button's menu: a pull request's tab or panel closes; an issue's diff drops its repo.</summary>
+    private async void ClosedHere(IReadOnlyList<PrDetails> closed)
+    {
+        App.RefreshPullRequests();
+        if (_pr is { } pr)
+        {
+            if (_inPanel is { } panel) panel.Close();
+            else CloseOwnTab(pr);
+            return;
+        }
+        foreach (var d in closed) Review.Repos.Remove(d.Repo);
+        await LoadAsync();
+        UpdateFooter();
+    }
+
     private async void MergedHere(IReadOnlyList<PrDetails> merged)
     {
         if (_pr is { } pr)
