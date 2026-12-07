@@ -837,7 +837,7 @@ public sealed partial class PullRequestsPage
                 c.Measure(new Size(available.Width, double.PositiveInfinity));
                 var d = c.DesiredSize;
                 if (d.Width == 0 && d.Height == 0) continue;
-                if (x > 0 && x + d.Width > available.Width) { y += line + LineSpacing; x = 0; line = 0; }
+                if (x > 0 && x + d.Width > available.Width + Slack) { y += line + LineSpacing; x = 0; line = 0; }
                 x += d.Width + Spacing;
                 line = Math.Max(line, d.Height);
                 width = Math.Max(width, x - Spacing);
@@ -845,20 +845,29 @@ public sealed partial class PullRequestsPage
             return new Size(double.IsInfinity(available.Width) ? width : Math.Min(width, available.Width), y + line);
         }
 
+        /// <summary>
+        /// Room to spare when deciding to wrap: layout rounding can hand Arrange a hair less than Measure asked for,
+        /// and the last item of a full line then wrapped alone (the widget launcher's example chips, off-centre).
+        /// </summary>
+        private const double Slack = 0.5;
+
         protected override Size ArrangeOverride(Size final)
         {
             double x = 0, y = 0, line = 0;
+            // A centred row centres each line too (a short last line sits in the middle, not on the left).
+            var centre = HorizontalAlignment == HorizontalAlignment.Center;
             var placed = new List<(UIElement C, double X)>();
             void Flush()
             {
-                foreach (var (c, cx) in placed) c.Arrange(new Rect(cx, y + (line - c.DesiredSize.Height) / 2, c.DesiredSize.Width, c.DesiredSize.Height));
+                var shift = centre && placed.Count > 0 ? Math.Max(0, (final.Width - (x - Spacing)) / 2) : 0;
+                foreach (var (c, cx) in placed) c.Arrange(new Rect(cx + shift, y + (line - c.DesiredSize.Height) / 2, c.DesiredSize.Width, c.DesiredSize.Height));
                 placed.Clear();
             }
             foreach (var c in Children)
             {
                 var d = c.DesiredSize;
                 if (d.Width == 0 && d.Height == 0) { c.Arrange(new Rect(0, 0, 0, 0)); continue; }
-                if (x > 0 && x + d.Width > final.Width) { Flush(); y += line + LineSpacing; x = 0; line = 0; }
+                if (x > 0 && x + d.Width > final.Width + Slack) { Flush(); y += line + LineSpacing; x = 0; line = 0; }
                 placed.Add((c, x));
                 x += d.Width + Spacing;
                 line = Math.Max(line, d.Height);
