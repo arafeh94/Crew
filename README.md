@@ -40,25 +40,23 @@ offers **Install**, which installs them in a Terminal tab, signs you in to each 
 
 ### 1. Relay (required, install it first)
 
-Download the latest [Relay release](https://github.com/arafeh94/relay/releases/latest), check it and install it
-(no Rust or build tools needed):
+Install the latest [Relay release](https://github.com/arafeh94/relay/releases/latest) with its installer (no Rust or
+build tools needed). It downloads the release, checks its checksum and installs it:
 
 ```powershell
-$dir = Join-Path $env:TEMP "relay-install"; New-Item -ItemType Directory -Force $dir | Out-Null
-$rel = Invoke-RestMethod https://api.github.com/repos/arafeh94/relay/releases/latest
-foreach ($a in $rel.assets) { Invoke-WebRequest $a.browser_download_url -OutFile (Join-Path $dir $a.name) }
-$zip = Get-ChildItem $dir -Filter *.zip | Select-Object -First 1
-$want = ((Get-Content "$($zip.FullName).sha256") -split '\s+')[0]
-if ((Get-FileHash $zip.FullName -Algorithm SHA256).Hash -ne $want) { throw "checksum mismatch: stop" }
-Expand-Archive $zip.FullName (Join-Path $dir "relay") -Force
-& (Join-Path $dir "relay\relay.exe") install
+irm https://raw.githubusercontent.com/arafeh94/relay/main/install.ps1 | iex
 ```
 
-To build it from source instead, see the [Relay README](https://github.com/arafeh94/relay#install).
+Relay comes in two runtimes and the installer picks one: **Rust** (lightest) normally, **Node.js** when Windows Smart
+App Control is on (it blocks the Rust `relay.exe` until releases are signed; Node.js runs). Both work the same for
+Crew. To choose yourself: `& ([scriptblock]::Create((irm https://raw.githubusercontent.com/arafeh94/relay/main/install.ps1))) -Runtime node`
+(or `rust`). See the [Relay README](https://github.com/arafeh94/relay#install) for details and building from source.
 
 `relay install` puts Relay in `%LOCALAPPDATA%\Relay`, starts it at login and serves it on `http://127.0.0.1:4791/mcp`. Then set up at least one provider (an LLM CLI or model server) as the Relay README describes.
 
-Check it before going on: `& "$env:LOCALAPPDATA\Relay\bin\relay.exe" --version` prints a version, and `relay key list` works.
+Check it before going on: `& "$env:LOCALAPPDATA\Relay\bin\relay.cmd" --version` prints a version and its runtime,
+and `& "$env:LOCALAPPDATA\Relay\bin\relay.cmd" key list` works. (Relay 0.1 has only `relay.exe` there; install the
+latest release.)
 
 ### 2. Crew from a release (no building)
 
@@ -134,7 +132,7 @@ If you are an AI coding agent (Claude Code or similar) asked to install Crew, do
 Only when the user asked for an install, on their own Windows PC: an agent working on the code, or running in a sandbox,
 container or another tool's task, never installs Crew (see [AGENTS.md](AGENTS.md)).
 
-1. **Relay first.** Check `& "$env:LOCALAPPDATA\Relay\bin\relay.exe" --version`. If it is missing, install the latest Relay **release** with the download commands in "1. Relay" above, then follow the [Relay README](https://github.com/arafeh94/relay#installing-with-a-coding-agent) section "Installing with a coding agent" from its "Check it works" step until `relay key list` works and at least one provider passes `relay test`. Don't clone or build Relay, or install Rust or the C++ build tools, unless the user asks for a build from source.
+1. **Relay first.** Check `& "$env:LOCALAPPDATA\Relay\bin\relay.cmd" --version`. If it is missing, install the latest Relay **release** with the installer line in "1. Relay" above (pass no runtime: it picks Node.js by itself when Smart App Control is on; if Windows still blocks it, stop and tell the user), then follow the [Relay README](https://github.com/arafeh94/relay#installing-with-a-coding-agent) section "Installing with a coding agent" from its "Check it works" step until `relay key list` works and at least one provider passes `relay test`. Don't clone or build Relay, or install Rust or the C++ build tools, unless the user asks for a build from source.
 2. **Claude Code CLI (required).** Check `claude --version` prints a version. If it is missing, install it with `irm https://claude.ai/install.ps1 | iex`, open a new PowerShell (it installs to `%USERPROFILE%\.local\bin`) and check `claude --version` again. Then check `claude auth status`; if it isn't signed in, ask the user to run `claude auth login` in their own terminal (it opens the browser for their own Anthropic account) and wait for them to confirm. Don't sign in for them.
 3. **Install Crew from the latest release** ("2. Crew from a release"), not from source, unless the user asks to build it or work on it. Check the runtimes (`dotnet --list-runtimes` shows `Microsoft.WindowsDesktop.App 8.x`; `Get-AppxPackage Microsoft.WindowsAppRuntime.1.8` returns a package) and install what's missing with `winget`. Download and check the release with the commands there; stop if the checksum doesn't match.
 4. **Certificate.** Trusting `crew-release.cer` needs an **admin** PowerShell: give the user the exact `Import-Certificate` command from step 3 there and wait for them to confirm. Don't try to elevate yourself.

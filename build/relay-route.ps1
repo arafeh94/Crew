@@ -3,8 +3,10 @@
 $ErrorActionPreference = 'Stop'
 $relayDir = Join-Path $env:LOCALAPPDATA 'Relay'
 $routes = Join-Path $relayDir 'routes.toml'
-$relay = Join-Path $relayDir 'bin\relay.exe'
-if (-not (Test-Path $relay)) { throw "Relay not found at $relay" }
+# relay.cmd works for both runtimes (Rust and Node.js); Relay 0.1 has only relay.exe.
+$relay = Join-Path $relayDir 'bin\relay.cmd'
+if (-not (Test-Path $relay)) { $relay = Join-Path $relayDir 'bin\relay.exe' }
+if (-not (Test-Path $relay)) { throw "Relay not found in $(Join-Path $relayDir 'bin')" }
 
 $existing = if (Test-Path $routes) { Get-Content $routes -Raw } else { '' }
 if ($existing -match '(?m)^\s*\[route\.team-watch\]') {

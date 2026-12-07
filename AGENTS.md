@@ -28,8 +28,11 @@ an install, stop and say so instead.
 ## Steps
 
 1. **Relay (required, first).**
-   Check: `& "$env:LOCALAPPDATA\Relay\bin\relay.exe" --version` prints a version.
-   If missing: clone https://github.com/arafeh94/relay and follow its README section **"Installing with a coding agent"** until `relay key list` works and at least one provider passes `relay test <name>`.
+   Check: `& "$env:LOCALAPPDATA\Relay\bin\relay.cmd" --version` prints a version and its runtime (rust or node).
+   If missing: `irm https://raw.githubusercontent.com/arafeh94/relay/main/install.ps1 | iex` (it picks the runtime:
+   Node.js when Windows Smart App Control is on, Rust otherwise; if Windows still blocks it, stop and tell the user),
+   then follow the Relay README section **"Installing with a coding agent"** until `relay.cmd key list` works and at
+   least one provider passes `relay.cmd test <name>`. Don't clone or build Relay unless the user asks.
 
 2. **Prerequisites.** All must pass:
    - `dotnet --list-sdks` shows `8.x`
