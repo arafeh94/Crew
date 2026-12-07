@@ -37,6 +37,8 @@ internal sealed class WidgetComposer
     private readonly WidgetIdeas.Idea[] _ideas = new WidgetIdeas.Idea[Rolling];
     private readonly TextBlock[] _ideaLabels = new TextBlock[Rolling];
     private readonly Button[] _ideaChips = new Button[Rolling];
+    /// <summary>The builder agent's list, opened from the ⌄ beside Build (its own button isn't shown).</summary>
+    private readonly SearchPicker _agents = BuilderAgents.Picker();
     private readonly Storyboard?[] _ideaMoves = new Storyboard?[Rolling];
     private readonly List<WidgetIdeas.Idea> _ideaOrder;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _roll;
@@ -147,7 +149,44 @@ internal sealed class WidgetComposer
         _buildGlyph = Build.Content is StackPanel { Children: [FontIcon g, ..] } ? g.Glyph : "";
         _placeholder = Input.PlaceholderText;
         Build.Click += (_, _) => Send();
-        var send = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, VerticalAlignment = VerticalAlignment.Bottom, Children = { hint, Build } };
+        // Build with …: the ⌄ beside it picks the agent that does the work (BuilderAgents, the same list as Settings →
+        // Widget builder), remembered as that setting; the button names it. A long name ends in "…".
+        if (Build.Content is StackPanel { Children: [_, TextBlock buildText] })
+        {
+            buildText.TextTrimming = TextTrimming.CharacterEllipsis;
+            Build.MaxWidth = 340;
+        }
+        var corner = Build.CornerRadius;
+        Build.CornerRadius = new CornerRadius(corner.TopLeft, 0, 0, corner.BottomLeft);
+        var agentArrow = CrewButton("", "", primary: true);
+        agentArrow.Content = new FontIcon { Glyph = "", FontSize = 10, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        agentArrow.CornerRadius = new CornerRadius(0, corner.TopRight, corner.BottomRight, 0);
+        agentArrow.Padding = new Thickness(0);
+        agentArrow.Width = 34;
+        agentArrow.MinHeight = Build.MinHeight;
+        agentArrow.VerticalAlignment = VerticalAlignment.Stretch;
+        agentArrow.Margin = new Thickness(1, 0, 0, 0);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(agentArrow, "Builder agent");
+        _agents.Changed += tag =>
+        {
+            MergeDialog.Remember(s => s.WidgetBuilder = tag.Length > 0 ? tag : null);
+            ShowBuildLabel();
+        };
+        agentArrow.Click += async (_, _) =>
+        {
+            var host = Services.AppHost.Instance;
+            var saved = host.Settings.WidgetBuilder ?? "";
+            var models = await BuilderAgents.ModelsAsync();
+            _agents.Set(BuilderAgents.Choices(models.Select(m => BuilderAgents.Model(m, host.Settings)), saved), saved);
+            _agents.OpenAt(agentArrow);
+        };
+        var buildRow = new Grid { VerticalAlignment = VerticalAlignment.Bottom };
+        buildRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        buildRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(agentArrow, 1);
+        buildRow.Children.Add(Build);
+        buildRow.Children.Add(agentArrow);
+        var send = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, VerticalAlignment = VerticalAlignment.Bottom, Children = { hint, buildRow } };
         var footer = new Grid { ColumnSpacing = 12 };
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -191,6 +230,8 @@ internal sealed class WidgetComposer
             }
             send.HorizontalAlignment = narrow ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
             Build.HorizontalAlignment = narrow ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
+            buildRow.ColumnDefinitions[0].Width = narrow ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
+            Build.MaxWidth = narrow ? double.PositiveInfinity : 340;
             hint.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
             if (narrow) { send.Orientation = Orientation.Vertical; } else send.Orientation = Orientation.Horizontal;
         };
@@ -255,7 +296,12 @@ internal sealed class WidgetComposer
                 Gap((FrameworkElement)readyMade, 44),
             },
         };
-        ((FrameworkElement)Root).Loaded += (_, _) => _roll.Start();
+        ((FrameworkElement)Root).Loaded += (_, _) =>
+        {
+            _roll.Start();
+            ShowBuildLabel(); // Settings may have changed the builder agent
+            _ = BuilderAgents.ModelsAsync(); // ready by the time the ⌄ is clicked
+        };
         ((FrameworkElement)Root).Unloaded += (_, _) => StopRolling();
     }
 
@@ -381,11 +427,23 @@ internal sealed class WidgetComposer
             _ when heal => "Optional: what's wrong. Empty: Claude reads Crew's log and fixes what it finds…",
             _ => "A feature for Crew: a button on each board card that copies the issue key…",
         };
-        Relabel(Build, mode is null ? _buildGlyph : heal ? "\uE95E" : "\uE82F", mode is null ? "Build it" : heal ? "Heal" : "Build");
+        ShowBuildLabel();
         Build.IsEnabled = CanSend;
         PaintChip(_selfHeal, selected: heal);
         PaintChip(_idea, selected: mode == Crew.Core.AppChanges.AppChangeKind.Idea);
         Input.Focus(FocusState.Programmatic);
+    }
+
+    /// <summary>
+    /// The Build button's word for the mode, with the builder agent it runs on: "Build with code", "Heal with
+    /// claude-opus-5-5"; just "Build it" / "Heal" / "Build" on Relay's default. Self heal and Idea! run on the same agent.
+    /// </summary>
+    private void ShowBuildLabel()
+    {
+        var heal = Mode == Crew.Core.AppChanges.AppChangeKind.Heal;
+        var agent = BuilderAgents.Name(Services.AppHost.Instance.Settings.WidgetBuilder);
+        var word = Mode is null ? (agent is null ? "Build it" : "Build") : heal ? "Heal" : "Build";
+        Relabel(Build, Mode is null ? _buildGlyph : heal ? "" : "", agent is null ? word : $"{word} with {agent}");
     }
 
     public void Focus() => Input.Focus(FocusState.Programmatic);

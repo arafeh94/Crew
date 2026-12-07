@@ -1,0 +1,74 @@
+using Crew.App.Services;
+using Crew.Core.Ai;
+using Crew.Core.Settings;
+
+namespace Crew.App.Views;
+
+/// <summary>
+/// The widget builder's agent (Settings' WidgetBuilder: "" for Relay's default route, a route name, or
+/// "provider/model"), chosen the same way everywhere: Settings → Widget builder, and the ⌄ beside the widget
+/// launcher's Build button. One searchable list: Relay default, Relay's routes on this PC (with their chain), then
+/// every model under its provider, marked free, paid or local.
+/// </summary>
+internal static class BuilderAgents
+{
+    /// <summary>A new picker for the builder agent; fill it with <see cref="Choices"/>.</summary>
+    public static SearchPicker Picker() => new("", "Search agents: route, provider or model") { Placeholder = "Relay default" };
+
+    /// <summary>One model as a choice: its model name under its provider, with free / paid / local on the right.</summary>
+    public static SearchPicker.Choice Model(ModelChoice c, CrewSettings s) =>
+        new(new ModelRef(c.Provider, c.Model).Id, c.IsAuto ? c.Label : c.Model ?? "", c.IsAuto ? null : c.Provider, c.IsAuto ? null : Kind(c, s));
+
+    public static string Kind(ModelChoice c, CrewSettings s)
+    {
+        var local = s.LocalProviders.Contains(c.Provider!, StringComparer.OrdinalIgnoreCase);
+        return (c.Decision ? "decision" : local ? "local" : c.Selectable ? "free" : "paid") + (c.Offline ? " · offline" : "");
+    }
+
+    /// <summary>
+    /// Relay default, Relay's routes, then <paramref name="models"/>. The <paramref name="saved"/> pick shows even when
+    /// it isn't listed (models not loaded yet, or Relay no longer has it).
+    /// </summary>
+    public static List<SearchPicker.Choice> Choices(IEnumerable<SearchPicker.Choice> models, string saved)
+    {
+        var list = new List<SearchPicker.Choice> { new("", "Relay default") };
+        list.AddRange(RelayRoutes.Read(RelayRoutes.DefaultDir).Select(r => new SearchPicker.Choice(r.Name, r.Name, "Routes", string.Join(" → ", r.Chain))));
+        list.AddRange(models.Where(m => m.Tag != "auto"));
+        if (saved.Length > 0 && list.All(c => c.Tag != saved)) list.Insert(1, new SearchPicker.Choice(saved, Name(saved) ?? saved));
+        return list;
+    }
+
+    /// <summary>What the Build button names: a route's name, a model's name without its provider; null for Relay default.</summary>
+    public static string? Name(string? setting)
+    {
+        if (string.IsNullOrWhiteSpace(setting)) return null;
+        var (route, _, model) = AgentTask.Target(setting);
+        return route ?? model;
+    }
+
+    private static Task<IReadOnlyList<ModelChoice>>? _models;
+
+    /// <summary>
+    /// Relay's models for the launcher's picker, asked once while Crew runs (Settings asks again on its own). Empty when
+    /// Relay can't be reached: the picker still offers Relay default and the routes.
+    /// </summary>
+    public static Task<IReadOnlyList<ModelChoice>> ModelsAsync()
+    {
+        return _models ??= Load();
+        static async Task<IReadOnlyList<ModelChoice>> Load()
+        {
+            try
+            {
+                var host = AppHost.Instance;
+                var list = await Task.Run(() => host.Relay.ModelsAsync(CancellationToken.None));
+                return ModelCatalog.Build(list, host.Settings.LocalProviders);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("builder agents: models: " + ex.Message);
+                _models = null; // ask again next time
+                return [];
+            }
+        }
+    }
+}
