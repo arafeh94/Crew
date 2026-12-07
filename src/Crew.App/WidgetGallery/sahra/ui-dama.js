@@ -17,12 +17,14 @@
       const s = el("div", "sq" + ((((i >> 3) + (i & 7)) % 2) ? " alt" : ""));
       s.append(el("span", "dot"));
       s.dataset.i = i;
-      s.addEventListener("click", () => clickSquare(Number(s.dataset.i)));
+      // The square on screen at i is board square disp(i): Black sees the board turned round.
+      s.addEventListener("click", () => clickSquare(disp(Number(s.dataset.i))));
       grid.append(s);
       squares.push(s);
     }
 
-    const disp = sq => flip ? 63 - sq : sq; // the square's place on screen
+    const disp = sq => flip ? 63 - sq : sq; // the square's place on screen (and back: turning round twice is none)
+    const at = sq => squares[disp(sq)]; // the square element showing board square sq
 
     function layout() {
       const W = board.parentElement.clientWidth || innerWidth, H = board.parentElement.clientHeight || innerHeight;
@@ -137,7 +139,7 @@
       }
 
       for (const s of squares) s.classList.remove("last", "target", "can");
-      if (v.last) for (const sq of [v.last.from, v.last.path[v.last.path.length - 1]]) squares[sq].classList.add("last");
+      if (v.last) for (const sq of [v.last.from, v.last.path[v.last.path.length - 1]]) at(sq).classList.add("last");
       busy = delay;
       setTimeout(() => marks(), animate ? delay : 0);
       badges2();
@@ -173,7 +175,7 @@
       }
       for (const s of squares) s.classList.remove("target", "can");
       if (picked != null) for (const m of ms.filter(x => x.from === picked)) {
-        const t = squares[m.path[m.path.length - 1]];
+        const t = at(m.path[m.path.length - 1]);
         t.classList.add("target", "can");
         t.querySelector(".dot").classList.toggle("cap", m.caps.length > 0);
       }
