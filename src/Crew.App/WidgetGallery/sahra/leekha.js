@@ -130,7 +130,8 @@
     v.passed = s.given.map(Boolean);
     v.given = seat >= 0 && s.given[seat] ? s.given[seat].slice() : null;
     v.got = seat >= 0 && s.phase !== "pass" && s.got[seat] ? s.got[seat].slice() : null;
-    v.asking = Object.keys(s.asked).map(Number);
+    // Only your own seat, if you're asked: who is asked to double would tell everyone who holds a leekha.
+    v.asking = seat >= 0 && s.asked[seat] ? [seat] : [];
     v.legal = seat >= 0 ? legal(s, seat) : [];
     return v;
   }

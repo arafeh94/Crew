@@ -205,7 +205,8 @@
     v.teams = s.partners; v.teamScores = teamScores(s);
     v.owner = s.owner; v.kingdom = s.kingdom; v.contract = s.contract;
     v.done = s.phase === "end" && s.summary && !s.done.length ? CONTRACTS.slice() : s.done.slice();
-    v.doubled = { ...s.doubled }; v.asking = Object.keys(s.asked).map(Number);
+    // Only your own seat, if you're asked: who is asked to double would tell everyone who holds the K♥ or a queen.
+    v.doubled = { ...s.doubled }; v.asking = seat >= 0 && s.asked[seat] ? [seat] : [];
     v.layout = { ...s.layout }; v.finish = s.finish.slice(); v.pts = points(s);
     v.takenBad = s.taken.map(t => t.filter(c => c === "KH" || QUEENS.includes(c) || C.suit(c) === "D"));
     v.legal = seat >= 0 ? legal(s, seat) : [];

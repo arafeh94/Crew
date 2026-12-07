@@ -412,7 +412,8 @@
         parts.push(q("Pick the cards to double"), hint("Everyone sees them. Whoever takes a doubled card loses double, and you gain its value."), row, go);
       }
     } else if (v.phase === "double") {
-      parts.push(hint(`${list((v.asking || []).map(i => first(v.players[i].name)))} may double`));
+      // No names: who may double would give away who holds the cards.
+      parts.push(hint("Waiting for doubles"));
     } else if (v.phase === "contract" && has("contract")) {
       const row = el("div", "opts2");
       for (const [k, c] of Object.entries(CONTRACTS)) {
