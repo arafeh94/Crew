@@ -421,7 +421,7 @@ public class TerminalProfile
 /// </summary>
 public class ProjectCommand
 {
-    /// <summary>Project for a command that runs in whichever project is at hand ("Current project").</summary>
+    /// <summary>Project for a command that runs in whichever project is at hand ("Any project").</summary>
     public const string CurrentProject = "*";
 
     public string Program { get; set; } = "terminal";

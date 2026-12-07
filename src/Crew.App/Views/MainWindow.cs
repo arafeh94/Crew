@@ -498,7 +498,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         static string Folder(string p) => System.IO.Path.GetFileName(p.TrimEnd('\\', '/')) is { Length: > 0 } n ? n : p;
-        // "Current project" commands show under every project; the project picked on the left is where they run.
+        // "Any project" commands show under every project; the project picked on the left is where they run.
         var anyCurrent = commands.Any(c => c.ForCurrentProject);
         var projects = commands.Where(c => !c.ForCurrentProject).Select(c => c.Project)
             .Concat(anyCurrent ? s.ProjectPaths : [])

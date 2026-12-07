@@ -26,7 +26,7 @@ public static partial class MergeMethods
     public static string Id(ProjectCommand c) => "cmd:" + c.Project + "|" + c.Title;
 
     /// <summary>The commands ticked as merge methods for the project in <paramref name="repo"/> (its own, and the
-    /// "Current project" ones), in Settings order.</summary>
+    /// "Any project" ones), in Settings order.</summary>
     public static IReadOnlyList<ProjectCommand> For(CrewSettings s, string repo) =>
         s.ProjectCommands.Where(c => c.Merge && !string.IsNullOrWhiteSpace(c.Command) && (c.ForCurrentProject || SameFolder(c.Project, repo))).ToList();
 

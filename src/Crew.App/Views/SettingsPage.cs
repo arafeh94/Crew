@@ -920,14 +920,14 @@ public sealed partial class SettingsPage
     private static readonly (string Label, string Tag) UserFolder = ("Contextual", "");
 
     /// <param name="first">
-    /// The choice before the projects: by default "Current project" (a command runs in the project at hand); a
+    /// The choice before the projects: by default "Any project" (a command runs in the project at hand); a
     /// terminal's is <see cref="UserFolder"/>, and a new one starts on it.
     /// </param>
     private void FillProjects(ComboBox box, string? selected, (string Label, string Tag)? first = null)
     {
         box.Items.Clear();
         // First: the project at hand when it runs (a merge's pull request, the project picked in Run a command).
-        var current = new ComboBoxItem { Content = (first ?? ("Current project", ProjectCommand.CurrentProject)).Label, Tag = (first ?? ("", ProjectCommand.CurrentProject)).Tag };
+        var current = new ComboBoxItem { Content = (first ?? ("Any project", ProjectCommand.CurrentProject)).Label, Tag = (first ?? ("", ProjectCommand.CurrentProject)).Tag };
         box.Items.Add(current);
         if (selected == (string)current.Tag) box.SelectedItem = current;
         foreach (var path in ProjectLines())
