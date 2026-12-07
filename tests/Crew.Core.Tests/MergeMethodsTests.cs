@@ -27,6 +27,16 @@ public class MergeMethodsTests
     }
 
     [Fact]
+    public void Runnable_AgentWithTitleNeedsNoCommand_ShellDoes()
+    {
+        Assert.True(new ProjectCommand { Program = "claude", Title = "Open with Claude", Command = "" }.Runnable);
+        Assert.False(new ProjectCommand { Program = "claude", Title = " ", Command = "" }.Runnable);
+        Assert.False(new ProjectCommand { Program = "powershell", Title = "Tests", Command = " " }.Runnable);
+        Assert.False(new ProjectCommand { Program = "terminal", Title = "Tests", Command = "" }.Runnable);
+        Assert.True(new ProjectCommand { Program = "terminal", Command = "pytest -q" }.Runnable);
+    }
+
+    [Fact]
     public void For_IncludesCurrentProjectCommands_ForEveryRepo()
     {
         var s = new CrewSettings

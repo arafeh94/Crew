@@ -482,7 +482,7 @@ public sealed partial class MainWindow : Window
     private void OpenRunCommand(Button anchor)
     {
         var s = _host.Settings;
-        var commands = s.ProjectCommands.Where(c => !string.IsNullOrWhiteSpace(c.Command)).ToList();
+        var commands = s.ProjectCommands.Where(c => c.Runnable).ToList();
         var flyout = IssuePage.PickerFlyout(Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight);
         if (commands.Count == 0)
         {
@@ -524,7 +524,7 @@ public sealed partial class MainWindow : Window
             for (var i = 0; i < shown.Count; i++)
             {
                 var c = shown[i];
-                commandList.Items.Add(IssuePage.PickerItem(string.IsNullOrWhiteSpace(c.Title) ? c.Command : c.Title, i.ToString(), CommandRunner.Label(c.Program) + " · " + c.Command));
+                commandList.Items.Add(IssuePage.PickerItem(string.IsNullOrWhiteSpace(c.Title) ? c.Command : c.Title, i.ToString(), CommandRunner.Label(c.Program) + (string.IsNullOrWhiteSpace(c.Command) ? "" : " · " + c.Command)));
             }
             if (commandList.Items.Count > 0) commandList.SelectedIndex = 0;
         }

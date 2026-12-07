@@ -28,7 +28,7 @@ public static partial class MergeMethods
     /// <summary>The commands ticked as merge methods for the project in <paramref name="repo"/> (its own, and the
     /// "Any project" ones), in Settings order.</summary>
     public static IReadOnlyList<ProjectCommand> For(CrewSettings s, string repo) =>
-        s.ProjectCommands.Where(c => c.Merge && !string.IsNullOrWhiteSpace(c.Command) && (c.ForCurrentProject || SameFolder(c.Project, repo))).ToList();
+        s.ProjectCommands.Where(c => c.Merge && c.Runnable && (c.ForCurrentProject || SameFolder(c.Project, repo))).ToList();
 
     public static IReadOnlyList<Option> Options(IReadOnlySet<string> allowed, IReadOnlyList<ProjectCommand> commands) =>
     [

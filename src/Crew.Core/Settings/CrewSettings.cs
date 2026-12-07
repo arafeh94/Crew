@@ -435,6 +435,19 @@ public class ProjectCommand
     [System.Text.Json.Serialization.JsonIgnore]
     public bool ForCurrentProject => Project == CurrentProject;
 
+    /// <summary>The programs that run the command text in a shell; every other program is an agent (claude, opencode…).</summary>
+    public static readonly IReadOnlyList<string> Shells = ["terminal", "powershell"];
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsAgent => !Shells.Contains(Program);
+
+    /// <summary>
+    /// Kept, listed and run: it has command text, or it's an agent with a title and no text ("Open with Claude":
+    /// the agent starts in the project with no first message). A shell needs its command.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool Runnable => !string.IsNullOrWhiteSpace(Command) || (IsAgent && !string.IsNullOrWhiteSpace(Title));
+
     /// <summary>This command run in <paramref name="folder"/>, with <paramref name="command"/> as its text when given.</summary>
     public ProjectCommand In(string folder, string? command = null) =>
         new() { Program = Program, Project = folder, Title = Title, Command = command ?? Command, Merge = Merge };

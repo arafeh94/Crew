@@ -21,7 +21,7 @@ public static class CommandRunner
     /// <summary>Runs it. Returns an error, or null.</summary>
     public static string? Run(ProjectCommand c, CrewSettings s)
     {
-        if (string.IsNullOrWhiteSpace(c.Command)) return "The command is empty. Fill it in Settings → Projects → Commands.";
+        if (!c.Runnable) return "The command is empty. Fill it in Settings → Projects → Commands.";
         if (!Directory.Exists(c.Project)) return $"The folder {c.Project} doesn't exist. Fix it in Settings → Projects.";
         var title = string.IsNullOrWhiteSpace(c.Title) ? c.Command : c.Title;
         if (IsAgent(c.Program))

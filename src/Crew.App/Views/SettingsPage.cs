@@ -767,7 +767,7 @@ public sealed partial class SettingsPage
             Command = c.Command.Text.Trim(),
             Merge = c.Merge.IsChecked == true,
         })
-        .Where(c => c.Command.Length > 0)
+        .Where(c => c.Runnable)
         .ToList();
 
     /// <summary>The terminals as saved, in the list's order (rows can be dragged).</summary>
@@ -955,7 +955,11 @@ public sealed partial class SettingsPage
         var project = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
         FillProjects(project, c?.Project);
         var title = new TextBox { PlaceholderText = "Run tests", Text = c?.Title ?? "" };
-        var command = new TextBox { PlaceholderText = "pytest -q", Text = c?.Command ?? "" };
+        var command = new TextBox { Text = c?.Command ?? "" };
+        // An agent's text is its first message, and can be left out (it then just starts); a shell's is required.
+        void Hint() => command.PlaceholderText = CommandRunner.IsAgent((program.SelectedItem as ComboBoxItem)?.Tag as string ?? "terminal") ? "First message (optional)" : "pytest -q";
+        Hint();
+        program.SelectionChanged += (_, _) => Hint();
         var merge = new CheckBox { IsChecked = c?.Merge == true, MinWidth = 0, Padding = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Center };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(merge, "Use as merge method");
         MentionPopup.AttachPlaceholders(command, () => CommandPlaceholders(merge.IsChecked == true));
