@@ -291,10 +291,10 @@ public sealed partial class IssuePage
         _ctx is { } c ? WidgetHost.Issue(c.Issue.Key, c.Issue.Summary, c.Issue.Status, c.Issue.Assignee?.DisplayName, c.Issue.Priority, c.Issue.Type) : WidgetHost.IssueOf(_key, _preview),
         _panel ? "panel" : "tab"), spacing: place == ButtonPlaces.Issue && !_panel ? 8 : 4);
 
-    /// <summary>Copies a crew:// link to this issue and says so in a quick toast.</summary>
     /// <summary>
     /// Share: a menu with the issue's Jira link (clickable anywhere) and its Crew link (opens straight in Crew). Each is
-    /// copied as a Markdown link, [url](url), and as an HTML link, so chat and mail apps paste it clickable.
+    /// copied as the bare address (chat apps link it; Discord shows a Markdown [url](url) as raw text) and as an HTML
+    /// link for apps that paste formatted text.
     /// </summary>
     private Button ShareButton()
     {
@@ -307,7 +307,7 @@ public sealed partial class IssuePage
             {
                 var link = url();
                 var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
-                data.SetText($"[{link}]({link})");
+                data.SetText(link);
                 var safe = System.Net.WebUtility.HtmlEncode(link);
                 data.SetHtmlFormat(Windows.ApplicationModel.DataTransfer.HtmlFormatHelper.CreateHtmlFormat($"<a href=\"{safe}\">{safe}</a>"));
                 Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
