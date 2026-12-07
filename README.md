@@ -27,10 +27,14 @@ Install these once (all from an ordinary PowerShell unless noted):
 | .NET 8 SDK | Build and test Crew | `winget install Microsoft.DotNet.SDK.8` |
 | .NET 8 Desktop Runtime | Run Crew | `winget install Microsoft.DotNet.DesktopRuntime.8` |
 | Windows App Runtime 1.8 | WinUI 3 / Windows App SDK runtime Crew is built against | `winget install Microsoft.WindowsAppRuntime.1.8` |
+| Claude Code CLI (`claude`) | Crew's coding agent: Open with Claude, `@claude` tasks, widgets, Self heal | `irm https://claude.ai/install.ps1 \| iex`, then `claude auth login` (your own account) |
 | Rust toolchain | Only to build Relay from source; the Relay release download needs nothing | `winget install Rustlang.Rustup`, then `rustup default stable` |
 | A Jira Cloud account + API token | Crew reads and updates Jira as you | id.atlassian.com → Security → **Create API token** (not "with scopes") |
 
 Visual Studio is optional: the MSIX packaging tools come from NuGet.
+
+Claude Code and the GitHub CLI (`gh`) are required by Crew itself: when either is missing at start, a notification
+offers **Install**, which installs them in a Terminal tab, signs you in to each and restarts Crew.
 
 ## Install
 
@@ -129,13 +133,14 @@ Crew then lives in the tray (left-click opens it; right-click for Refresh now, S
 If you are an AI coding agent (Claude Code or similar) asked to install Crew, do it in this order and verify each step:
 
 1. **Relay first.** Check `& "$env:LOCALAPPDATA\Relay\bin\relay.exe" --version`. If it is missing, install the latest Relay **release** with the download commands in "1. Relay" above, then follow the [Relay README](https://github.com/arafeh94/relay#installing-with-a-coding-agent) section "Installing with a coding agent" from its "Check it works" step until `relay key list` works and at least one provider passes `relay test`. Don't clone or build Relay, or install Rust or the C++ build tools, unless the user asks for a build from source.
-2. **Install Crew from the latest release** ("2. Crew from a release"), not from source, unless the user asks to build it or work on it. Check the runtimes (`dotnet --list-runtimes` shows `Microsoft.WindowsDesktop.App 8.x`; `Get-AppxPackage Microsoft.WindowsAppRuntime.1.8` returns a package) and install what's missing with `winget`. Download and check the release with the commands there; stop if the checksum doesn't match.
-3. **Certificate.** Trusting `crew-release.cer` needs an **admin** PowerShell: give the user the exact `Import-Certificate` command from step 3 there and wait for them to confirm. Don't try to elevate yourself.
-4. **Install** with `Add-AppxPackage`, then start Crew (`Start-Process "shell:AppsFolder\$((Get-AppxPackage Crew).PackageFamilyName)!App"`) and check `Invoke-RestMethod http://127.0.0.1:4792/api/health` answers (status `not-configured` is expected before Settings).
-5. **Relay route and key.** `relay-route.ps1` (from the release) restarts Relay and prints Crew's key once. Ask the user to run it in their own terminal (the key is a secret: don't capture it in logs or files). They paste it into Crew's Settings later. The route lists providers some PCs don't have (such as `claude-ollama-laptop`): Relay skips those on its own. **Don't install Ollama or download any model for Crew**; it uses whatever providers already pass `relay test`.
-6. **Hand over** the first-run steps to the user: the Jira API token and the Relay key are theirs to enter in Settings. Never put them in files, the repo or chat.
-7. If something fails, read `crew.log` in `%LOCALAPPDATA%\Packages\Crew_<id>\LocalState` and report the error. If Windows reports that part of an app was blocked ("can't confirm who published"), that is Smart App Control: stop and tell the user.
-8. **From source instead** (only when asked): follow "2b. Crew from source"; it also needs the .NET 8 SDK (`dotnet --list-sdks` shows 8.x). The first `package.ps1` downloads about 450 MB of NuGet packages and runs the tests: tell the user it takes a while; don't cancel and retry.
+2. **Claude Code CLI (required).** Check `claude --version` prints a version. If it is missing, install it with `irm https://claude.ai/install.ps1 | iex`, open a new PowerShell (it installs to `%USERPROFILE%\.local\bin`) and check `claude --version` again. Then check `claude auth status`; if it isn't signed in, ask the user to run `claude auth login` in their own terminal (it opens the browser for their own Anthropic account) and wait for them to confirm. Don't sign in for them.
+3. **Install Crew from the latest release** ("2. Crew from a release"), not from source, unless the user asks to build it or work on it. Check the runtimes (`dotnet --list-runtimes` shows `Microsoft.WindowsDesktop.App 8.x`; `Get-AppxPackage Microsoft.WindowsAppRuntime.1.8` returns a package) and install what's missing with `winget`. Download and check the release with the commands there; stop if the checksum doesn't match.
+4. **Certificate.** Trusting `crew-release.cer` needs an **admin** PowerShell: give the user the exact `Import-Certificate` command from step 3 there and wait for them to confirm. Don't try to elevate yourself.
+5. **Install** with `Add-AppxPackage`, then start Crew (`Start-Process "shell:AppsFolder\$((Get-AppxPackage Crew).PackageFamilyName)!App"`) and check `Invoke-RestMethod http://127.0.0.1:4792/api/health` answers (status `not-configured` is expected before Settings).
+6. **Relay route and key.** `relay-route.ps1` (from the release) restarts Relay and prints Crew's key once. Ask the user to run it in their own terminal (the key is a secret: don't capture it in logs or files). They paste it into Crew's Settings later. The route lists providers some PCs don't have (such as `claude-ollama-laptop`): Relay skips those on its own. **Don't install Ollama or download any model for Crew**; it uses whatever providers already pass `relay test`.
+7. **Hand over** the first-run steps to the user: the Jira API token and the Relay key are theirs to enter in Settings. Never put them in files, the repo or chat.
+8. If something fails, read `crew.log` in `%LOCALAPPDATA%\Packages\Crew_<id>\LocalState` and report the error. If Windows reports that part of an app was blocked ("can't confirm who published"), that is Smart App Control: stop and tell the user.
+9. **From source instead** (only when asked): follow "2b. Crew from source"; it also needs the .NET 8 SDK (`dotnet --list-sdks` shows 8.x). The first `package.ps1` downloads about 450 MB of NuGet packages and runs the tests: tell the user it takes a while; don't cancel and retry.
 
 ### Where things are stored
 

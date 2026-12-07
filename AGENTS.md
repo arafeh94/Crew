@@ -18,8 +18,10 @@
    - `dotnet --list-sdks` shows `8.x`
    - `dotnet --list-runtimes` shows `Microsoft.WindowsDesktop.App 8.x`
    - `Get-AppxPackage Microsoft.WindowsAppRuntime.1.8` returns a package
+   - `claude --version` prints a version (Claude Code CLI: Crew's coding agent, required)
 
-   Install what's missing: `winget install Microsoft.DotNet.SDK.8`, `winget install Microsoft.DotNet.DesktopRuntime.8`, `winget install Microsoft.WindowsAppRuntime.1.8`.
+   Install what's missing: `winget install Microsoft.DotNet.SDK.8`, `winget install Microsoft.DotNet.DesktopRuntime.8`, `winget install Microsoft.WindowsAppRuntime.1.8`, and Claude Code with `irm https://claude.ai/install.ps1 | iex` (then open a new PowerShell: it installs to `%USERPROFILE%\.local\bin`).
+   If `claude auth status` says it isn't signed in, ask the user to run `claude auth login` in **their own** terminal (their Anthropic account, in the browser) and wait for them to confirm.
 
 3. **Clone and test.**
    ```powershell
