@@ -1077,6 +1077,10 @@ public sealed partial class MainWindow : Window
     /// <summary>The issues as the board last showed them, by key: what a change is compared with.</summary>
     private Dictionary<string, Crew.Core.Jira.JiraIssue> _drawnIssues = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Pinned issues' own copies, by key: read from Jira when they aren't on the board (another status or person).</summary>
+    private readonly Dictionary<string, Crew.Core.Jira.JiraIssue> _pinnedHeld = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _pinsAsked = new(StringComparer.OrdinalIgnoreCase); // read once each; the board check keeps them fresh
+
     /// <summary>
     /// One issue changed: an edit made in Crew (no update time), or Jira's copy read by the board's check or by an
     /// open issue. Its row takes the change in place; the rows are placed again (kept elements moved, none built) only
@@ -1085,6 +1089,12 @@ public sealed partial class MainWindow : Window
     private void OnIssuePatched(IssuePatch p) => App.RunOnUi(() =>
     {
         if (_aiSearch is not null) return; // the AI's results are a snapshot of their own
+        if (_pinnedHeld.TryGetValue(p.Key, out var pin))
+        {
+            // A pinned issue keeps its own copy too: off the board, that copy is what the Pinned card shows.
+            _pinnedHeld[p.Key] = p.ApplyTo(pin);
+            if (ShownIssue(p.Key) is null) { PlaceBoardSoon(); return; }
+        }
         var before = _drawnIssues.GetValueOrDefault(p.Key);
         if (p.Updated is null)
         {
@@ -1219,6 +1229,10 @@ public sealed partial class MainWindow : Window
                 if (result.Fresh.FirstOrDefault(i => i.Key.Equals(key, StringComparison.OrdinalIgnoreCase)) is { } fresh) _host.Issues.Publish(IssuePatch.Of(fresh));
                 else ShowChanged(key, _drawnIssues.GetValueOrDefault(key), ShownIssue(key)); // left the board
             }
+            // Pinned issues off the board that changed: the board's query doesn't return them, so they're read by key.
+            var pins = result.Asked.Where(k => BoardPins.Has(s.PinnedIssues, k)
+                && !result.Fresh.Any(i => i.Key.Equals(k, StringComparison.OrdinalIgnoreCase))).ToList();
+            if (pins.Count > 0) await LoadPinsAsync(pins, publish: true);
         }
         catch (Exception ex) { Log.Write("board check: " + ex.Message); }
         finally { _checkingBoard = false; }
@@ -2257,6 +2271,11 @@ public sealed partial class MainWindow : Window
         var top = new List<UIElement>();
         if (_foundError is not null && BoardFilter.NeedsSearch(s))
             top.Add(Text(_foundError, "CaptionTextBlockStyle", "SystemFillColorCriticalBrush"));
+        // Pinned issues: in a card at the top whatever the filters, and out of their usual cards while pinned.
+        _ = LoadPinsAsync(BoardPins.Missing(s.PinnedIssues, all, _pinnedHeld));
+        var (pinned, others) = BoardPins.Split(all, s.PinnedIssues, _pinnedHeld);
+        all = others;
+        if (pinned.Count > 0) top.Add(PinnedCard(pinned));
         var typed = BoardFilter.ByType(all, s.BoardType);
         var listView = s.BoardMineOnly || BoardFilter.Unassigned(s);
         var grouping = BoardGrouping.Current(s);
@@ -2267,7 +2286,7 @@ public sealed partial class MainWindow : Window
             typed = typed.Where(i => i.Assignee is { } a && ids.Contains(a.AccountId)).ToList();
         }
         var issues = BoardFilter.BySearch(typed, _search.Text);
-        BoardShown(issues);
+        BoardShown([.. pinned, .. issues]); // the pinned ones show too
         if (grouping != BoardGrouping.Users)
         {
             var title = s.BoardMineOnly ? "Assigned to me" : BoardFilter.Unassigned(s) ? "Unassigned" : "All issues";
@@ -2360,6 +2379,81 @@ public sealed partial class MainWindow : Window
     }
 
     private UIElement? _noGroups;
+
+    /// <summary>The Pinned card at the top of the board: the pinned issues' kept rows, whatever the filters.</summary>
+    private UIElement PinnedCard(IReadOnlyList<Crew.Core.Jira.JiraIssue> pinned)
+    {
+        var c = KeptCard("pinned");
+        SetText(c.Title, "Pinned");
+        SetText(c.Count, pinned.Count.ToString(System.Globalization.CultureInfo.CurrentCulture));
+        var want = new List<UIElement> { c.Head };
+        var views = new List<(string Key, UIElement View)>();
+        foreach (var t in BoardView.Rows(pinned, _host.Settings, DateTimeOffset.UtcNow, PeopleNames.Of)) want.Add(AddRow(c.Panel, t, views));
+        Sync(c.Panel, want);
+        return c.Card;
+    }
+
+    /// <summary>A board row's right-click menu: Pin it to the top of the board, or Unpin (the tabs' pin icons).</summary>
+    private MenuFlyout PinMenu(string key)
+    {
+        var menu = new MenuFlyout();
+        menu.Opening += (_, _) =>
+        {
+            menu.Items.Clear();
+            var pinned = BoardPins.Has(_host.Settings.PinnedIssues, key);
+            var item = new MenuFlyoutItem { Text = pinned ? "Unpin" : "Pin", Icon = new FontIcon { Glyph = pinned ? "\uE77A" : "\uE718" } };
+            item.Click += (_, _) => TogglePin(key);
+            menu.Items.Add(item);
+        };
+        return menu;
+    }
+
+    /// <summary>Pins the issue to the top of the board, or unpins it: saved at once, its kept row moves (none is built).</summary>
+    private void TogglePin(string key)
+    {
+        if (_drawnIssues.TryGetValue(key, out var shown)) _pinnedHeld[key] = shown;
+        void Change(CrewSettings x) => x.PinnedIssues = BoardPins.Toggle(x.PinnedIssues, key);
+        Change(_host.Settings);
+        var onDisk = _host.SettingsStore.Load();
+        Change(onDisk);
+        _host.SettingsStore.Save(onDisk);
+        if (!BoardPins.Has(_host.Settings.PinnedIssues, key))
+        {
+            _pinnedHeld.Remove(key);
+            _pinsAsked.Remove(key);
+        }
+        Log.Write($"board: {(BoardPins.Has(_host.Settings.PinnedIssues, key) ? "pinned" : "unpinned")} {key}");
+        PlaceBoardSoon();
+    }
+
+    /// <summary>
+    /// Reads pinned issues the board doesn't hold (another status or person) by key, each once unless
+    /// <paramref name="publish"/> (the board check saw them change: every open view of the issue takes Jira's copy).
+    /// </summary>
+    private async Task LoadPinsAsync(IReadOnlyList<string> keys, bool publish = false)
+    {
+        var ask = publish ? [.. keys] : keys.Where(_pinsAsked.Add).ToList();
+        if (ask.Count == 0 || !_host.IsConfigured) return;
+        var found = new List<Crew.Core.Jira.JiraIssue>();
+        try { found.AddRange(await _host.Jira.SearchAsync(BoardPins.Jql(ask), CancellationToken.None)); }
+        catch (Exception ex) when (ask.Count > 1)
+        {
+            // One key Jira no longer knows (an issue deleted or moved) fails the whole query: ask one at a time.
+            Log.Write("board pins: " + ex.Message);
+            foreach (var key in ask)
+            {
+                try { found.AddRange(await _host.Jira.SearchAsync(BoardPins.Jql([key]), CancellationToken.None)); }
+                catch (Exception one) { Log.Write($"board pins: {key}: {one.Message}"); }
+            }
+        }
+        catch (Exception ex) { Log.Write("board pins: " + ex.Message); return; }
+        foreach (var i in found)
+        {
+            _pinnedHeld[i.Key] = i;
+            if (publish) _host.Issues.Publish(IssuePatch.Of(i));
+        }
+        if (found.Count > 0) PlaceBoardSoon();
+    }
 
     /// <summary>
     /// A card as the search box filters it: its count, its rows built so far by issue key, and every issue key it
@@ -2576,6 +2670,7 @@ public sealed partial class MainWindow : Window
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ContextFlyout = PinMenu(t.Key); // right-click (or Shift+F10): Pin / Unpin
         _taskViews[t.Key] = row;
         _flashLayers[t.Key] = layer;
         return row;
