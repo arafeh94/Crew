@@ -13,7 +13,30 @@ namespace Crew.App.Views;
 internal static class BuilderAgents
 {
     /// <summary>A new picker for the builder agent; fill it with <see cref="Choices"/>.</summary>
-    public static SearchPicker Picker() => new("", "Search agents: route, provider or model") { Placeholder = "Relay default" };
+    public static SearchPicker Picker() => new("\uE943", "Search agents: route, provider or model") { Placeholder = "Relay default" };
+
+    /// <summary>
+    /// The ⌄ beside a builder button (the launcher's Plan, the widget bar's Build): opens the agent list with the saved
+    /// choice marked, and remembers the pick as Settings → Widget builder; <paramref name="changed"/> runs after a pick.
+    /// </summary>
+    public static SearchPicker Arrow(Microsoft.UI.Xaml.Controls.Button arrow, Action? changed = null)
+    {
+        var picker = Picker();
+        picker.Changed += tag =>
+        {
+            MergeDialog.Remember(s => s.WidgetBuilder = tag.Length > 0 ? tag : null);
+            changed?.Invoke();
+        };
+        arrow.Click += async (_, _) =>
+        {
+            var host = AppHost.Instance;
+            var saved = host.Settings.WidgetBuilder ?? "";
+            var models = await ModelsAsync();
+            picker.Set(Choices(models.Select(m => Model(m, host.Settings)), saved), saved);
+            picker.OpenAt(arrow);
+        };
+        return picker;
+    }
 
     /// <summary>One model as a choice: its model name under its provider, with free / paid / local on the right.</summary>
     public static SearchPicker.Choice Model(ModelChoice c, CrewSettings s) =>

@@ -37,8 +37,6 @@ internal sealed class WidgetComposer
     private readonly WidgetIdeas.Idea[] _ideas = new WidgetIdeas.Idea[Rolling];
     private readonly TextBlock[] _ideaLabels = new TextBlock[Rolling];
     private readonly Button[] _ideaChips = new Button[Rolling];
-    /// <summary>The builder agent's list, opened from the ⌄ beside Build (its own button isn't shown).</summary>
-    private readonly SearchPicker _agents = BuilderAgents.Picker();
     private readonly Storyboard?[] _ideaMoves = new Storyboard?[Rolling];
     private readonly List<WidgetIdeas.Idea> _ideaOrder;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _roll;
@@ -52,8 +50,8 @@ internal sealed class WidgetComposer
     /// <summary>Fits the footer to one line: hides Ctrl + Enter when it would push the chips onto a second.</summary>
     private Action _fitFooter = () => { };
     private double _hintWidth;
-    private readonly SearchPicker _jira = new("", "Find a project or issue") { Command = true };
-    private readonly SearchPicker _aws = new("", "Find a log group") { Command = true };
+    private readonly SearchPicker _jira = new("\uE8A5", "Find a project or issue") { Command = true };
+    private readonly SearchPicker _aws = new("\uE9D9", "Find a log group") { Command = true };
     private bool _issuesLoaded;
     // The log-group list was opened by an example chip: what's picked there counts as the example's.
     private bool _awsForIdea;
@@ -101,7 +99,7 @@ internal sealed class WidgetComposer
         };
         var subline = new TextBlock
         {
-            Text = "Describe it in a sentence. Claude builds it, you try it, then keep it.",
+            Text = "Describe it, talk it through with Claude, then build it.",
             FontSize = 15,
             Foreground = Theme.B(p.Text2),
             TextWrapping = TextWrapping.Wrap,
@@ -145,14 +143,14 @@ internal sealed class WidgetComposer
         ShowChips();
 
         var hint = new TextBlock { Text = "Ctrl + Enter", FontSize = 12, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
-        Build = CrewButton("", "Build it", primary: true);
+        Build = CrewButton("\uE945", "Build it", primary: true);
         Build.MinHeight = 40;
         Build.IsEnabled = false;
         _buildGlyph = Build.Content is StackPanel { Children: [FontIcon g, ..] } ? g.Glyph : "";
         _placeholder = Input.PlaceholderText;
         Build.Click += (_, _) => Send();
-        // Build with …: the ⌄ beside it picks the agent that does the work (BuilderAgents, the same list as Settings →
-        // Widget builder), remembered as that setting; the button names it. A long name ends in "…".
+        // Plan, or Heal / Build with … for a change of Crew: the ⌄ beside it picks the agent that does the work
+        // (BuilderAgents, the same list as Settings → Widget builder), remembered as that setting. A long name ends in "…".
         if (Build.Content is StackPanel { Children: [_, TextBlock buildText] })
         {
             buildText.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -160,19 +158,7 @@ internal sealed class WidgetComposer
         }
         var (buildRow, agentArrow) = SplitButton(Build, "Builder agent", primary: true);
         buildRow.VerticalAlignment = VerticalAlignment.Bottom;
-        _agents.Changed += tag =>
-        {
-            MergeDialog.Remember(s => s.WidgetBuilder = tag.Length > 0 ? tag : null);
-            ShowBuildLabel();
-        };
-        agentArrow.Click += async (_, _) =>
-        {
-            var host = Services.AppHost.Instance;
-            var saved = host.Settings.WidgetBuilder ?? "";
-            var models = await BuilderAgents.ModelsAsync();
-            _agents.Set(BuilderAgents.Choices(models.Select(m => BuilderAgents.Model(m, host.Settings)), saved), saved);
-            _agents.OpenAt(agentArrow);
-        };
+        BuilderAgents.Arrow(agentArrow, ShowBuildLabel);
         var send = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, VerticalAlignment = VerticalAlignment.Bottom, Children = { hint, buildRow } };
         var footer = new Grid { ColumnSpacing = 12 };
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -457,16 +443,18 @@ internal sealed class WidgetComposer
     }
 
     /// <summary>
-    /// The Build button's word for the mode, with the builder agent it runs on: "Build with code", "Heal with
-    /// claude-opus-5-5"; just "Build it" / "Heal" / "Build" on Relay's default. Self heal and Idea! run on the same agent.
+    /// The button's word for the mode: Plan for a widget (it starts the conversation; <see cref="WidgetPage"/> builds
+    /// once Build is pressed there). Self heal and Idea! name the builder agent they run on: "Heal with
+    /// claude-opus-5-5", just "Heal" / "Build" on Relay's default.
     /// </summary>
     private void ShowBuildLabel()
     {
         var heal = Mode == Crew.Core.AppChanges.AppChangeKind.Heal;
         var agent = BuilderAgents.Name(Services.AppHost.Instance.Settings.WidgetBuilder);
-        var word = Mode is null ? (agent is null ? "Build it" : "Build") : heal ? "Heal" : "Build";
         _fitFooter();
-        Relabel(Build, Mode is null ? _buildGlyph : heal ? "" : "", agent is null ? word : $"{word} with {agent}");
+        if (Mode is null) { Relabel(Build, "\uE8BD", "Plan"); return; }
+        var word = heal ? "Heal" : "Build";
+        Relabel(Build, Mode is null ? _buildGlyph : heal ? "\uE95E" : "\uE82F", agent is null ? word : $"{word} with {agent}");
     }
 
     public void Focus() => Input.Focus(FocusState.Programmatic);

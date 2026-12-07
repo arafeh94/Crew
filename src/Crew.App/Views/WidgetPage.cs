@@ -8,10 +8,14 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// A widget's tab. New: the builder (animation, input, hint). Each request is an agent round, with the agent's steps
-/// and Stop over the page while it runs (<see cref="AgentOverlay"/>). Editing: the widget full page with the input,
-/// Undo, Cancel (asks first) and Save floating over it (<see cref="AgentBar"/>). Until it is saved, the steps (Build,
-/// Try it, Save) show over the page, the same as on a Self heal or Idea! tab. The widget's own tab buttons, Refresh, Edit (Save while editing), Pin and Uninstall are one
+/// A widget's tab. New: the launcher (<see cref="WidgetComposer"/>); its Plan starts a conversation with the builder
+/// agent (<see cref="WidgetChat"/>), and the tab becomes that chat, full page. The user always chats (answers never
+/// change the widget); Build turns the chat into a plan and builds it as an agent round, with the agent's steps and
+/// Stop over the widget's side while it runs (<see cref="AgentOverlay"/>) and the conversation beside it. Editing: the
+/// widget with the conversation in a panel on its right and the bar (<see cref="AgentBar"/>: the box, Build, Undo,
+/// Cancel, which asks first, and Save) floating over it. The conversation is kept with the widget, so it is there
+/// again the next time it is edited. Until it is saved, the steps (Plan, Build, Try it, Save) show over the page, the
+/// same as on a Self heal or Idea! tab. The widget's own tab buttons, Refresh, Edit (Save while editing), Pin and Uninstall are one
 /// menu on the tab: its ⋯ (<see cref="Actions"/>) and its right-click (<see cref="Menu"/>).
 /// The widget runs from Crew's start, unless paused: Pause closes its page (no CPU or memory) and it stays closed,
 /// across restarts, until Resume. A widget nobody has looked at for 10 minutes (its tab not picked) sleeps the same
@@ -19,7 +23,9 @@ namespace Crew.App.Views;
 /// </summary>
 public sealed partial class WidgetPage
 {
-    private enum Mode { Builder, Working, Editing, Saved, Loading, Paused, Asleep }
+    // Chat: the conversation full page, before anything is built. Working: a build round (the agent's steps over the
+    // widget's side, the conversation beside it).
+    private enum Mode { Builder, Chat, Working, Editing, Saved, Loading, Paused, Asleep }
 
     private static readonly TimeSpan SleepAfter = TimeSpan.FromMinutes(10);
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _idle;
@@ -34,14 +40,30 @@ public sealed partial class WidgetPage
     private readonly WidgetComposer _composer;
 
     private readonly AgentOverlay _overlay = new();
-    private readonly StepsBar _steps = new("Build", "Try it", "Save");
+    private readonly StepsBar _steps = new("Plan", "Build", "Try it", "Save");
+
+    // The conversation: full page in Chat (over the bar), else in the panel on the right (the bar floats over the widget).
+    private readonly AgentConversation _conversation = new("Ask anything about this widget, or describe a change and press Build.");
+    private readonly Grid _chatPage = new() { Background = Theme.B(Theme.Current.Page) };
+    private readonly Border _chatHost = new(), _chatBarHost = new();
+    private readonly Border _panel = new()
+    {
+        Width = 400,
+        Background = Theme.B(Theme.Current.Card),
+        BorderBrush = Theme.B(Theme.Current.Border),
+        BorderThickness = new Thickness(1, 0, 0, 0),
+        Padding = new Thickness(18, 16, 18, 8),
+    };
+    private readonly Border _panelHost = new();
+    private readonly Button _build = CrewButton("\uE945", "Build", primary: true);
+    private bool _asking; // an answer is on its way
 
     // While editing: the widget faded behind, the edit bar at the bottom centre.
     private readonly Grid _editBar = new() { Background = Theme.B(Theme.Current.Page, 0xB8) };
     private readonly AgentBar _bar;
     private readonly Button _undo = CrewButton("\uE7A7", "Undo");
     private readonly Button _cancel = CrewButton("\uE711", "Cancel");
-    private readonly Button _save = CrewButton("\uE74E", "Save", primary: true);
+    private readonly Button _save = CrewButton("\uE74E", "Save");
     private readonly Button _actions = IconButton("\uE712", "More");
     private readonly MenuFlyout _menu = new() { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
 
@@ -85,13 +107,43 @@ public sealed partial class WidgetPage
         _composer = new WidgetComposer(GalleryCards.Build(
             installed: id => { if (id != Id && _mode == Mode.Builder && !Saved) _ = CancelAsync(); },
             heading: "Or pick a ready-made one"));
-        _composer.Submit += () => _ = BuildAsync();
+        _composer.Submit += () => _ = PlanAsync();
         _builder.Content = _composer.Root;
 
         _overlay.Stop += StopRound;
 
-        _bar = new AgentBar("Ask for a change", _undo, _cancel, _save);
-        _bar.Send += () => _ = SendAsync(_bar.Request(), _bar.Clear);
+        // Build, with the ⌄ for the builder agent (the same list as the launcher's Plan and Settings).
+        var (buildRow, agentArrow) = SplitButton(_build, "Builder agent", primary: true);
+        BuilderAgents.Arrow(agentArrow);
+        _build.Click += (_, _) => _ = BuildAsync();
+        _bar = new AgentBar("Ask anything or describe a change", buildRow, _undo, _cancel, _save);
+        _bar.Send += () => _ = AskAsync(_bar.Request(), fromBar: true);
+        _bar.Input.TextChanged += (_, _) => UpdateBuild();
+        _bar.Files.Changed += UpdateBuild;
+
+        // Chat: the conversation in a centred column, the bar under it.
+        var chatColumn = new Grid { MaxWidth = 820, Padding = new Thickness(24, 8, 24, 0) };
+        chatColumn.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        chatColumn.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(_chatBarHost, 1);
+        chatColumn.Children.Add(_chatHost);
+        chatColumn.Children.Add(_chatBarHost);
+        _chatPage.Children.Add(chatColumn);
+        // The panel: its heading, then the conversation.
+        var panelGrid = new Grid { RowSpacing = 12 };
+        panelGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        panelGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        panelGrid.Children.Add(new TextBlock
+        {
+            Text = "CONVERSATION",
+            FontSize = 11,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            CharacterSpacing = 120,
+            Foreground = Theme.B(Theme.Current.Text3),
+        });
+        Grid.SetRow(_panelHost, 1);
+        panelGrid.Children.Add(_panelHost);
+        _panel.Child = panelGrid;
         _undo.Click += (_, _) => Undo();
         _cancel.Click += (_, _) => _ = ConfirmCancelAsync();
         _save.Click += (_, _) => Save();
@@ -119,15 +171,21 @@ public sealed partial class WidgetPage
             },
         });
 
-        // The steps on top (until saved); the page, and what covers it, under them.
+        // The steps on top (until saved); the page, and what covers it, under them; the conversation panel on the right.
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        _root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumnSpan(_steps.Root, 2);
         _root.Children.Add(_steps.Root);
-        foreach (var layer in new UIElement[] { _view, _builder, _overlay.Root, _editBar, _paused })
+        foreach (var layer in new FrameworkElement[] { _view, _builder, _chatPage, _overlay.Root, _editBar, _paused, _panel })
         {
-            Grid.SetRow((FrameworkElement)layer, 1);
+            Grid.SetRow(layer, 1);
+            if (layer == _panel) Grid.SetColumn(layer, 1);
+            else if (layer == _builder || layer == _chatPage || layer == _paused) Grid.SetColumnSpan(layer, 2);
             _root.Children.Add(layer);
         }
+        if (!isNew) _host.Chat().Interrupted(id); // a build Crew was closed during: stopped
 
         if (isNew) Show(Mode.Builder);
         else if (info.Paused) Show(Mode.Paused);
@@ -309,28 +367,167 @@ public sealed partial class WidgetPage
         _mode = mode;
         var info = _host.Store.Get(Id);
         _builder.Visibility = mode == Mode.Builder ? Visibility.Visible : Visibility.Collapsed;
-        // Loading a page shows the logo; an agent at work shows what it is doing (SendAsync starts it).
+        // Loading a page shows the logo; an agent at work shows what it is doing (BuildAsync starts it).
         if (mode == Mode.Loading) _overlay.ShowLoading();
         else if (mode != Mode.Working) _overlay.Hide();
-        // Build, Try it, Save: shown until the widget is saved (and while a saved one is edited).
-        _steps.Root.Visibility = mode is Mode.Builder or Mode.Working or Mode.Editing ? Visibility.Visible : Visibility.Collapsed;
-        _steps.Set(mode == Mode.Editing ? 1 : 0);
+        // Plan, Build, Try it, Save: shown until the widget is saved (and while a saved one is edited).
+        _steps.Root.Visibility = mode is Mode.Builder or Mode.Chat or Mode.Working or Mode.Editing ? Visibility.Visible : Visibility.Collapsed;
+        _steps.Set(mode switch { Mode.Working => 1, Mode.Editing => 2, _ => 0 });
         _editBar.Visibility = mode == Mode.Editing ? Visibility.Visible : Visibility.Collapsed;
+        // The conversation: full page with the bar under it (Chat), or in the panel with the bar over the widget.
+        var talking = mode is Mode.Chat or Mode.Working or Mode.Editing;
+        _chatPage.Visibility = mode == Mode.Chat ? Visibility.Visible : Visibility.Collapsed;
+        _panel.Visibility = mode is Mode.Working or Mode.Editing ? Visibility.Visible : Visibility.Collapsed;
+        Move(_conversation.Root, mode == Mode.Chat ? _chatHost : _panelHost);
+        if (mode == Mode.Chat) Move(_bar.Root, _chatBarHost);
+        else Move(_bar.Root, _editBar);
+        if (talking) Refresh();
         _actions.Visibility = mode is Mode.Editing or Mode.Saved or Mode.Paused ? Visibility.Visible : Visibility.Collapsed;
         _paused.Visibility = mode == Mode.Paused ? Visibility.Visible : Visibility.Collapsed;
         if (mode == Mode.Paused) _pausedText.Text = $"{info.Name} isn't running, so it uses no CPU or memory. What it saved is kept.";
         _undo.Visibility = info.Round > Math.Max(1, info.SavedVersion ?? 1) ? Visibility.Visible : Visibility.Collapsed;
-        if (mode == Mode.Editing) _bar.Focus();
+        if (mode is Mode.Editing or Mode.Chat) _bar.Focus();
         if (mode == Mode.Builder) _composer.Focus();
     }
 
-    /// <summary>The builder's Build it: the box's request with its chips' context (a folder is given to the widget now).</summary>
-    private Task BuildAsync()
+    /// <summary>Puts a kept element in another place (the chat page or the widget's side), leaving its old one.</summary>
+    private static void Move(FrameworkElement element, Panel into)
+    {
+        if (element.Parent == into) return;
+        if (element.Parent is Panel from) from.Children.Remove(element);
+        else if (element.Parent is Border border) border.Child = null;
+        into.Children.Add(element);
+    }
+
+    private static void Move(FrameworkElement element, Border into)
+    {
+        if (into.Child == element) return;
+        if (element.Parent is Panel from) from.Children.Remove(element);
+        else if (element.Parent is Border border) border.Child = null;
+        into.Child = element;
+    }
+
+    /// <summary>The conversation as kept, changed in place; Build follows it.</summary>
+    private void Refresh()
+    {
+        var turns = _host.Store.Chat(Id);
+        _conversation.Show(turns, _asking);
+        UpdateBuild(turns);
+    }
+
+    /// <summary>Build can run with something said since the last build, or words in the box (they go with it).</summary>
+    private void UpdateBuild() => UpdateBuild(_host.Store.Chat(Id));
+
+    private void UpdateBuild(IReadOnlyList<ChatTurn> turns) =>
+        _build.IsEnabled = _mode != Mode.Working && !_asking && (_bar.HasRequest || WidgetChat.HasUnbuilt(turns));
+
+    /// <summary>
+    /// The launcher's Plan: the box's request with its chips' context (a folder is given to the widget now) is the
+    /// conversation's first message, and the tab becomes the chat.
+    /// </summary>
+    private Task PlanAsync()
     {
         if (_composer.Mode is { } kind) return ChangeCrewAsync(kind);
-        if (_mode == Mode.Working || _composer.Input.Text.Trim().Length == 0 && _composer.Files.Count == 0) return Task.CompletedTask;
+        if (_composer.Input.Text.Trim().Length == 0 && _composer.Files.Count == 0) return Task.CompletedTask;
         var request = _composer.Request(path => { var f = _host.Store.AddFolder(Id, path); _view.MapFolders(); return f; });
-        return SendAsync(request, _composer.Clear);
+        _composer.Clear();
+        Show(Mode.Chat);
+        return AskAsync(request);
+    }
+
+    /// <summary>
+    /// A message to the agent (Enter or Send): kept at once, then the agent's answer under it. It only talks: it can
+    /// read the widget, never change it.
+    /// </summary>
+    /// <param name="fromBar">The text came from the bar's box, which empties once it is sent.</param>
+    private async Task AskAsync(string text, bool fromBar = false)
+    {
+        if (text.Length == 0) return;
+        if (_asking) { Toast(_root, "Claude is still answering."); return; }
+        if (_mode == Mode.Working) { Toast(_root, "Wait for the build to finish."); return; }
+        var chat = _host.Chat();
+        if (fromBar) _bar.Clear();
+        chat.Say(Id, text);
+        _asking = true;
+        Refresh();
+        try { await chat.AnswerAsync(Id, CancellationToken.None); }
+        catch (Exception ex) { Log.Write($"widget {Id}: answer: {ex.Message}"); }
+        finally { _asking = false; }
+        if (_closed) return;
+        Refresh();
+    }
+
+    /// <summary>
+    /// Build: what is in the box joins the chat, a plan is made from the chat (shown in the conversation), and an
+    /// agent round builds it. A good round shows the widget with the conversation beside it; a failed one goes back to
+    /// where it was, the conversation saying why.
+    /// </summary>
+    private async Task BuildAsync()
+    {
+        if (_mode == Mode.Working || _asking) return;
+        var chat = _host.Chat();
+        var extra = _bar.Request();
+        if (extra.Length > 0) { chat.Say(Id, extra); _bar.Clear(); }
+        if (!WidgetChat.HasUnbuilt(_host.Store.Chat(Id))) return;
+
+        _before = _mode is Mode.Chat or Mode.Editing ? _mode : Mode.Editing;
+        _stopped = false;
+        chat.BeginBuild(Id);
+        Show(Mode.Working);
+        _overlay.ShowWorking(Asked());
+        var overlay = _overlay;
+        var ui = _root.DispatcherQueue;
+        RoundResult result;
+        var round = new CancellationTokenSource();
+        _round = round;
+        var token = round.Token;
+        try
+        {
+            var plan = await chat.PlanAsync(Id, token);
+            token.ThrowIfCancellationRequested();
+            chat.SetPlan(Id, plan);
+            Refresh();
+            var request = chat.BuildRequest(Id);
+            var builder = _host.Builder();
+            result = await Task.Run(() => builder.RunRoundAsync(Id, request, token, step => ui.TryEnqueue(() => overlay.Push(step))));
+        }
+        catch (OperationCanceledException) when (_stopped && !_closed)
+        {
+            chat.EndBuild(Id, null, WidgetChat.StoppedText);
+            Show(_before);
+            Toast(_root, "Stopped.");
+            return;
+        }
+        catch (Exception ex) { result = new RoundResult(false, ex.Message); }
+        finally
+        {
+            // CloseAsync took (and disposed) it if the tab closed meanwhile.
+            if (ReferenceEquals(_round, round)) { _round = null; round.Dispose(); }
+        }
+
+        if (_closed) return;
+        chat.EndBuild(Id, result.Ok ? result.Answer : null, result.Ok ? null : result.Error ?? "the agent couldn't build it");
+        if (!result.Ok)
+        {
+            Notify($"{Name}: the agent stopped", result.Error ?? "It couldn't build the widget.");
+            Show(_before);
+            Toast(_root, "The agent stopped: " + (result.Error ?? "it couldn't build the widget"), error: true);
+            return;
+        }
+        UpdateHeader();
+        Notify($"{Name} is ready", _before == Mode.Chat ? "The agent finished building your widget." : "The agent finished your change.");
+        _view.ExpectReady();
+        if (_loaded) _view.Reload(); else await LoadAsync();
+        Show(Mode.Editing);
+    }
+
+    /// <summary>The line under the agent's steps: the last thing the user asked.</summary>
+    private string Asked()
+    {
+        var last = _host.Store.Chat(Id).LastOrDefault(t => t.IsUser);
+        var (words, files) = AttachedFiles.Split(last?.Text ?? "");
+        var line = words.Trim().Split('\n')[0].Trim();
+        return line.Length > 0 ? line : files.Count > 0 ? "Building from the chat and the attached files" : "Building from the chat";
     }
 
     /// <summary>
@@ -358,56 +555,6 @@ public sealed partial class WidgetPage
         _stopped = true;
         _overlay.Stopping();
         round.Cancel();
-    }
-
-    private async Task SendAsync(string request, Action sent)
-    {
-        if (request.Length == 0 || _mode == Mode.Working) return;
-        _before = _mode;
-        _composer.Error.Visibility = _bar.Error.Visibility = Visibility.Collapsed;
-        _stopped = false;
-        Show(Mode.Working);
-        _overlay.ShowWorking(request);
-        var overlay = _overlay;
-        var ui = _root.DispatcherQueue;
-        RoundResult result;
-        var round = new CancellationTokenSource();
-        _round = round;
-        var token = round.Token;
-        try
-        {
-            var builder = _host.Builder();
-            result = await Task.Run(() => builder.RunRoundAsync(Id, request, token, step => ui.TryEnqueue(() => overlay.Push(step))));
-        }
-        catch (OperationCanceledException) when (_stopped && !_closed)
-        {
-            Show(_before);
-            Toast(_root, "Stopped.");
-            return;
-        }
-        catch (Exception ex) { result = new RoundResult(false, ex.Message); }
-        finally
-        {
-            // CloseAsync took (and disposed) it if the tab closed meanwhile.
-            if (ReferenceEquals(_round, round)) { _round = null; round.Dispose(); }
-        }
-
-        if (_closed) return;
-        if (!result.Ok)
-        {
-            Notify($"{Name}: the agent stopped", result.Error ?? "It couldn't build the widget.");
-            Show(_before);
-            var error = _before == Mode.Builder ? _composer.Error : _bar.Error;
-            error.Text = result.Error ?? "the agent couldn't build it";
-            error.Visibility = Visibility.Visible;
-            return;
-        }
-        sent();
-        UpdateHeader();
-        Notify($"{Name} is ready", _before == Mode.Builder ? "The agent finished building your widget." : "The agent finished your change.");
-        _view.ExpectReady();
-        if (_loaded) _view.Reload(); else await LoadAsync();
-        Show(Mode.Editing);
     }
 
     private void Undo()

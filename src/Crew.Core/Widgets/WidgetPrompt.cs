@@ -18,10 +18,69 @@ public static class WidgetPrompt
         - Call crew.ready() once the first view has drawn: Crew shows a loading animation until then.
         - Write meta.json in this folder: {"name": "<short name, at most 24 characters>", "icon": "<one Segoe Fluent
           Icons glyph, e.g. \uE916>"}. It names the widget's tab.
-        - Don't ask questions: make sensible choices and build it. Reply with one line saying what you built or changed.
+        - Don't ask questions: make sensible choices and build it. Reply with one or two short sentences saying what
+          you built or changed, in plain words for the user.
         """;
 
+    /// <summary>The most turns, and the most characters of one, a transcript carries (the latest ones).</summary>
+    private const int TranscriptTurns = 30, TurnChars = 3000;
+
     public static string First(string request) => Preamble + "\nBuild this widget:\n" + request.Trim();
+
+    /// <summary>
+    /// A chat turn: the agent talks the widget through with the user, read-only (it may read the widget's files and
+    /// ../WIDGET.md, never change them): building waits for the user's Build.
+    /// </summary>
+    public static string Chat(IReadOnlyList<ChatTurn> turns, bool built) => $"""
+        You are helping the user plan a widget for Crew, a Windows app for a team that works in Jira. A widget is a web
+        page (HTML, CSS and JavaScript) shown full-size in a Crew tab; ../WIDGET.md documents the `crew` object it can
+        use (Jira, AI, the Teams clock, Crew's board, events and buttons).
+        {(built ? "The widget built so far is in this folder: read its files when the user asks about it." : "Nothing is built yet.")}
+        Talk it through with the user: answer their questions, suggest what would work well, and ask about anything
+        unclear. Don't create or change any files: the user presses Build when they are ready, and the widget is built
+        from this conversation then. Keep replies short: a few sentences of plain text, no headings.
+
+        The conversation so far:
+        {Transcript(turns)}
+
+        Reply to the user's last message.
+        """;
+
+    /// <summary>Build was pressed: the plan for the next build, from the conversation, as a few one-line steps.</summary>
+    public static string Plan(IReadOnlyList<ChatTurn> turns, bool built) => $"""
+        Below is a conversation between a user and you about a widget for Crew, a Windows app for a team that works in
+        Jira{(built ? " (the widget built so far is in this folder)" : "")}. The user pressed Build. Turn what they asked
+        for since the last build into the plan for this build: 1 to 6 short steps, one line each, concrete and in plain
+        words. Leave out what is already built and anything the user turned down. Don't change any files.
+
+        The conversation:
+        {Transcript(turns)}
+
+        Answer with JSON: {"{"}"steps": ["..."]{"}"}.
+        """;
+
+    /// <summary>A build round's request from the chat: what was said, and the plan made from it.</summary>
+    public static string FromChat(IReadOnlyList<ChatTurn> turns, IReadOnlyList<string> plan)
+    {
+        var text = "What you and the user said about it:\n" + Transcript(turns);
+        if (plan.Count > 0) text += "\n\nThe plan for this build:\n" + string.Join("\n", plan.Select((s, i) => $"{i + 1}. {s}"));
+        return text + "\n\nBuild it now.";
+    }
+
+    /// <summary>The conversation as lines ("User: …", "You: …", "[Built: …]"), the latest turns only.</summary>
+    public static string Transcript(IReadOnlyList<ChatTurn> turns)
+    {
+        static string Cut(string s) => s.Length <= TurnChars ? s : s[..TurnChars] + "…";
+        var lines = turns.TakeLast(TranscriptTurns).Select(t => t.Role switch
+        {
+            ChatTurn.User => "User: " + Cut(t.Text),
+            ChatTurn.Claude when t.Error is null => "You: " + Cut(t.Text),
+            ChatTurn.Build when t.Built => "[Built" + (t.Plan is { Count: > 0 } p ? ": " + string.Join("; ", p) : "") + "]",
+            ChatTurn.Build when t.Done => "[A build didn't finish: " + t.Error + "]",
+            _ => null,
+        }).OfType<string>().ToList();
+        return lines.Count == 0 ? "(nothing yet)" : string.Join("\n", lines);
+    }
 
     public static string Edit(string request) => "Change the widget in this folder: " + request.Trim();
 

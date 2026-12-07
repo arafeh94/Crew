@@ -8,12 +8,13 @@ namespace Crew.App.Views;
 /// <summary>
 /// The bar floating at the bottom of an agent's page once a round is done (a widget being tried, a Self heal or
 /// Idea! change): a box to ask the agent for more (Enter sends; pasted or dropped screenshots and files attach), and
-/// the page's buttons for that step (Undo, Cancel, Save; Restart; Fixed; Drop…). The page makes its buttons once and
+/// Send (or Enter) for it, and the page's buttons for that step (Undo, Cancel, Save; Restart; Fixed; Drop…). The page makes its buttons once and
 /// shows or hides them; the bar only lays them out.
 /// </summary>
 internal sealed class AgentBar
 {
-    private readonly Button _attach = IconButton("", "Attach files");
+    private readonly Button _attach = IconButton("\uE723", "Attach files");
+    private readonly Button _send = IconButton("\uE724", "Send");
     private readonly FrameworkElement _inputRow;
 
     public Border Root { get; }
@@ -26,7 +27,7 @@ internal sealed class AgentBar
     /// <summary>Something to send: text in the box or a file attached.</summary>
     public bool HasRequest => Input.Text.Trim().Length > 0 || Files.Count > 0;
 
-    public AgentBar(string placeholder, params Button[] buttons)
+    public AgentBar(string placeholder, params FrameworkElement[] buttons)
     {
         Input = new TextBox { PlaceholderText = placeholder, AcceptsReturn = false, Width = 460 };
         Error = new TextBlock
@@ -47,7 +48,11 @@ internal sealed class AgentBar
             Send?.Invoke();
         };
 
-        _inputRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { _attach, Input } };
+        _send.Click += (_, _) => { if (HasRequest) Send?.Invoke(); };
+        _send.IsEnabled = false;
+        Input.TextChanged += (_, _) => _send.IsEnabled = HasRequest;
+        Files.Changed += () => _send.IsEnabled = HasRequest;
+        _inputRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { _attach, Input, _send } };
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _inputRow } };
         foreach (var b in buttons) row.Children.Add(b);
         Root = new Border

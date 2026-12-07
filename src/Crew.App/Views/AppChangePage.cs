@@ -28,13 +28,13 @@ internal sealed class AppChangePage
     private readonly TextBlock _status, _statusText;
     private readonly ScrollViewer _content;
     private readonly AgentBar _bar;
-    private readonly Button _primary = CrewButton("", "Restart", primary: true);
-    private readonly Button _drop = CrewButton("", "Drop");
+    private readonly Button _primary = CrewButton("\uE72C", "Restart", primary: true);
+    private readonly Button _drop = CrewButton("\uE74D", "Drop");
     private Action? _onPrimary;
     private Action? _onSend; // Enter in the bar's box, when this step takes a request
 
-    private readonly StackPanel _rounds = new() { Spacing = 10 };
-    private readonly List<TextBlock> _answers = [];
+    /// <summary>The rounds as a conversation (the same view as a widget's): what was asked, what the agent said.</summary>
+    private readonly AgentConversation _rounds = new("");
 
     private AppChange _change;
 
@@ -59,7 +59,7 @@ internal sealed class AppChangePage
             MaxWidth = 760,
             Padding = new Thickness(24, 24, 24, 160),
             Spacing = 0,
-            Children = { _status, Gap(_statusText, 8), Gap(_rounds, 28) },
+            Children = { _status, Gap(_statusText, 8), Gap(_rounds.Root, 28) },
         };
         var content = _content = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = column };
 
@@ -127,12 +127,23 @@ internal sealed class AppChangePage
         else if (!change.Busy) _overlay.Hide();
         Next(change);
 
-        // Rounds: a row per round, built once; the last one's answer fills in when it comes.
+        // Rounds: what was asked and what the agent said, as turns; the last one's answer fills in when it comes.
+        _rounds.Show(Turns(change), thinking: false);
+    }
+
+    /// <summary>Each round as a turn of the conversation: the request (Self heal's empty one says what it does), then the answer.</summary>
+    private List<Crew.Core.Widgets.ChatTurn> Turns(AppChange change)
+    {
+        var turns = new List<Crew.Core.Widgets.ChatTurn>();
         for (var i = 0; i < change.Rounds.Count; i++)
         {
-            if (i == _answers.Count) AddRound(change.Rounds[i]);
-            _answers[i].Text = change.Rounds[i].Answer ?? (i == change.Rounds.Count - 1 && change.Busy ? "Working on it…" : "No answer.");
+            var round = change.Rounds[i];
+            var asked = round.Request.Length > 0 ? round.Request : _heal ? "Read Crew's log and fix what it shows." : "Build the idea.";
+            turns.Add(new(Crew.Core.Widgets.ChatTurn.User, asked, change.Created));
+            if (round.Answer is { } answer) turns.Add(new(Crew.Core.Widgets.ChatTurn.Claude, answer, change.Created));
+            else if (i < change.Rounds.Count - 1 || !change.Busy) turns.Add(new(Crew.Core.Widgets.ChatTurn.Claude, "No answer.", change.Created));
         }
+        return turns;
     }
 
     /// <summary>The line the agent's steps show under their heading: what the last round asked.</summary>
@@ -171,7 +182,7 @@ internal sealed class AppChangePage
                 Say(_heal ? "The fix is built" : "Your idea is built", change.Error is { } failed
                         ? "The last install failed: " + failed + "\nRestart builds it again."
                         : "Restart Crew to try it: Crew installs this build, starts again and opens this tab.",
-                    "Ask for a change", ask, ("", "Restart", () => _ = RestartAsync()));
+                    "Ask for a change", ask, ("\uE72C", "Restart", () => _ = RestartAsync()));
                 if (change.Error is not null) _statusText.Foreground = Theme.B(Theme.TextOn(p.Critical));
                 break;
             case AppChangePhase.Installing:
@@ -179,19 +190,19 @@ internal sealed class AppChangePage
                 break;
             case AppChangePhase.Checking:
                 Say(_heal ? "Is it fixed?" : "Does it work?", "Crew is running the new build. Try it. Still wrong? Say what below.",
-                    _heal ? "What's still wrong?" : "What should change?", ask, ("", _heal ? "Fixed" : "Works", () => AppChanges.Works(_id)));
+                    _heal ? "What's still wrong?" : "What should change?", ask, ("\uE73E", _heal ? "Fixed" : "Works", () => AppChanges.Works(_id)));
                 break;
             case AppChangePhase.Stopped when change.Rounds.Count > 0 && change.Rounds[^1].Pr:
-                Say("The pull request wasn't opened", change.Error ?? "The agent stopped.", null, null, ("", "Try again", () => AppChanges.Works(_id)));
+                Say("The pull request wasn't opened", change.Error ?? "The agent stopped.", null, null, ("\uE72C", "Try again", () => AppChanges.Works(_id)));
                 break;
             case AppChangePhase.Stopped:
                 var byYou = change.Error == AppChangeRunner.StoppedByUser;
                 Say(byYou ? "Stopped" : "The agent stopped", byYou ? "Try again when you're ready, with anything to do differently." : change.Error ?? "It couldn't finish.",
                     "Optional: what to do differently", ask,
-                    ("", "Try again", () => { var r = _bar.Request(); Again(r.Length > 0 ? r : "Carry on where you stopped."); }));
+                    ("\uE72C", "Try again", () => { var r = _bar.Request(); Again(r.Length > 0 ? r : "Carry on where you stopped."); }));
                 break;
             case AppChangePhase.Done:
-                Say("Pull request opened", change.PrUrl ?? "", null, null, ("", "Open", () => _ = OpenPrAsync()));
+                Say("Pull request opened", change.PrUrl ?? "", null, null, ("\uE8A7", "Open", () => _ = OpenPrAsync()));
                 break;
             case AppChangePhase.Nothing:
                 Say("Nothing to fix", "Crew's log shows nothing worth fixing right now. Nothing was changed.", null, null, null);
@@ -217,46 +228,6 @@ internal sealed class AppChangePage
         _onPrimary = button?.Run;
         if (button is { } b) Relabel(_primary, b.Glyph, b.Label);
         if (box is not null && _root.IsLoaded) _bar.Focus();
-    }
-
-    private void AddRound(AppChangeRound round)
-    {
-        var p = Theme.Current;
-        var who = new TextBlock
-        {
-            Text = round.Pr ? "PULL REQUEST" : _answers.Count == 0 ? (_heal ? "SELF HEAL" : "THE IDEA") : "ROUND " + (_answers.Count + 1),
-            FontSize = 11,
-            FontWeight = FontWeights.SemiBold,
-            CharacterSpacing = 120,
-            Foreground = Theme.B(p.Text3),
-        };
-        // What was asked, in the user's words; the attached files by name (the agent got their paths).
-        var (words, files) = AttachedFiles.Split(round.Request);
-        var ask = new TextBlock
-        {
-            Text = words.Length > 0 ? words : files.Count > 0 ? "" : "Read Crew's log and fix what it shows.",
-            FontSize = 13,
-            Foreground = Theme.B(p.Text2),
-            TextWrapping = TextWrapping.Wrap,
-            IsTextSelectionEnabled = true,
-            Visibility = words.Length > 0 || files.Count == 0 ? Visibility.Visible : Visibility.Collapsed,
-        };
-        var card = new StackPanel { Spacing = 6, Children = { who, ask } };
-        if (files.Count > 0)
-            card.Children.Add(new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 6,
-                Children =
-                {
-                    new FontIcon { Glyph = "\uE723", FontSize = 12, Foreground = Theme.B(p.Text3) },
-                    new TextBlock { Text = string.Join(", ", files), FontSize = 12, Foreground = Theme.B(p.Text3), TextTrimming = TextTrimming.CharacterEllipsis },
-                },
-            });
-        var answer = new TextBlock { FontSize = 14, Foreground = Theme.B(p.Text1), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
-        card.Children.Add(answer);
-        _rounds.Children.Add(Card(card));
-        _answers.Add(answer);
     }
 
     private void Again(string request)

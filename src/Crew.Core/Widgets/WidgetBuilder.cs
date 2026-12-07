@@ -3,7 +3,8 @@ using Crew.Core.Ai;
 
 namespace Crew.Core.Widgets;
 
-public record RoundResult(bool Ok, string? Error);
+/// <param name="Answer">What the agent said at the end of a good round (what it built or changed).</param>
+public record RoundResult(bool Ok, string? Error, string? Answer = null);
 
 /// <summary>
 /// One agent round on a widget: the first builds it (run_task), later ones change it in the same agent session
@@ -26,6 +27,7 @@ public sealed class WidgetBuilder(WidgetStore store, IRelayTasks relay, Func<str
         var info = store.Get(id);
         var agent = new AgentTask(relay) { PollEvery = PollEvery };
         string? started = null; // the task this round set going, to stop it if the round is cancelled
+        string? answer;
         try
         {
             var taskId = info.TaskId;
@@ -48,6 +50,7 @@ public sealed class WidgetBuilder(WidgetStore store, IRelayTasks relay, Func<str
             ct.ThrowIfCancellationRequested();
             if (result.State != "done") return Fail(id, result.Error ?? "the agent stopped (" + result.State + ")");
             if (!File.Exists(Path.Combine(store.CurrentDir(id), "index.html"))) return Fail(id, NoIndex);
+            answer = result.Answer?.Trim();
         }
         catch (RelayTaskException ex) when (!ct.IsCancellationRequested)
         {
@@ -63,7 +66,7 @@ public sealed class WidgetBuilder(WidgetStore store, IRelayTasks relay, Func<str
         var now = store.Get(id);
         store.Put(now with { Name = name ?? now.Name, Icon = icon ?? now.Icon });
         store.Snapshot(id);
-        return new RoundResult(true, null);
+        return new RoundResult(true, null, answer);
     }
 
     private Task<string> RunAsync(string id, string prompt, CancellationToken ct)
