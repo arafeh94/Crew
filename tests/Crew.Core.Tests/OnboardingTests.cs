@@ -24,7 +24,7 @@ public class OnboardingTests
     public void A_fresh_install_asks_every_step_but_branches()
     {
         // No project folders yet: branches are asked only once there are some.
-        Assert.Equal([Onboarding.Jira, Onboarding.Team, Onboarding.Teams, Onboarding.Projects, Onboarding.Ai, Onboarding.Widgets],
+        Assert.Equal([Onboarding.Teams, Onboarding.Jira, Onboarding.Team, Onboarding.Projects, Onboarding.Ai, Onboarding.Widgets],
             Onboarding.Missing(new CrewSettings(), false, false));
     }
 

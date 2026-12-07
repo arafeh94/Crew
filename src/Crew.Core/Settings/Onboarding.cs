@@ -8,7 +8,7 @@ public static class Onboarding
 {
     public const string Jira = "jira", Team = "team", Teams = "teams", Projects = "projects", Branches = "branches", Ai = "ai", Widgets = "widgets";
 
-    public static readonly IReadOnlyList<string> Order = [Jira, Team, Teams, Projects, Branches, Ai, Widgets];
+    public static readonly IReadOnlyList<string> Order = [Teams, Jira, Team, Projects, Branches, Ai, Widgets]; // Microsoft first: its address fills in the Jira email
 
     /// <summary>The steps still to do, in order.</summary>
     public static IReadOnlyList<string> Missing(CrewSettings s, bool hasJiraToken, bool hasRelayKey) =>

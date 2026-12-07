@@ -477,6 +477,18 @@ public sealed partial class SettingsPage
             Label("Teams Shifts"), Group(SRow("Time card team", "Its Shifts schedule holds your time card for clocking in and out from the top bar.", _teamsTeam.Root).Root));
     }
 
+    /// <summary>Atlassian's page for API tokens: Create API token there (not the one "with scopes").</summary>
+    private const string JiraTokenPage = "https://id.atlassian.com/manage-profile/security/api-tokens";
+
+    /// <summary>Opens Atlassian's API token page: beside the token box in Settings → Jira and in onboarding.</summary>
+    private static Button CreateTokenButton()
+    {
+        var b = CrewButton("\uE8A7", "Create token");
+        b.Click += async (_, _) => await OpenInBrowserAsync(new Uri(JiraTokenPage));
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, "Create a Jira API token on id.atlassian.com");
+        return b;
+    }
+
     private FrameworkElement JiraTab()
     {
         _baseUrl.Header = _email.Header = _token.Header = null;
@@ -484,8 +496,7 @@ public sealed partial class SettingsPage
         _token.Width = 230;
         var test = CrewButton("\uE703", "Test");
         test.Click += async (_, _) => _jiraOk = await TestJiraAsync();
-        var open = CrewButton("\uE8A7", "Open");
-        open.Click += async (_, _) => await OpenInBrowserAsync(new Uri("https://id.atlassian.com/manage-profile/security/api-tokens"));
+        var open = CreateTokenButton();
         var stored = _host.Secrets.Get(SecretNames.Jira) != null;
         var keys = new ChipList(_projects, "Add key", upper: true, width: 260);
         _siteRow = SRow("Jira site", null, _baseUrl);
@@ -493,7 +504,7 @@ public sealed partial class SettingsPage
         var connection = Group(
             _siteRow.Root,
             SRow("Email", null, _email).Root,
-            SRow("API token", stored ? "Stored — leave empty to keep. Open creates a new one on your Atlassian account." : "Open creates one on your Atlassian account; paste it here.", _token, open).Root,
+            SRow("API token", stored ? "Stored — leave empty to keep. Create token opens your Atlassian account to make a new one." : "Create token opens your Atlassian account: make one there and paste it here.", _token, open).Root,
             _projectsRow.Root);
         _afterLoad.Add(() => { if (stored) _token.PlaceholderText = "••••••••"; });
 

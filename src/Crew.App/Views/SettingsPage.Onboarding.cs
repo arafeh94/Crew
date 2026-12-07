@@ -252,32 +252,6 @@ public sealed partial class SettingsPage
 
     private IEnumerable<Step> Steps()
     {
-        yield return new Step(Onboarding.Jira, "", "Jira", "Connect to Jira",
-            "Your Atlassian site, the email you sign in with, and an API token (id.atlassian.com → Security → Create API token, not the one \"with scopes\"). Project keys are the boards Crew watches, for example INSTRUCT.",
-            () =>
-            {
-                var test = CrewButton("", "Test");
-                test.Click += async (_, _) => await TestJiraAsync();
-                return Fields(_baseUrl, _email, _token, _projects, Row(test, Free(_jiraResult)));
-            },
-            async () =>
-            {
-                if (!Uri.TryCreate(_baseUrl.Text.Trim(), UriKind.Absolute, out _)) return "The Jira site must be a URL, e.g. https://company.atlassian.net.";
-                if (SplitList(_projects.Text).Count == 0) return "Add at least one project key.";
-                return await TestJiraAsync() ? null : _jiraResult.Text;
-            });
-
-        yield return new Step(Onboarding.Team, "", "Team", "Load your team",
-            "Tick the people you lead. Crew watches their work on the board, alerts you about it, and scores it in the monthly reports. You can shorten names and put people in groups.",
-            () =>
-            {
-                var load = CrewButton("", "Load team");
-                load.Click += async (_, _) => await LoadTeamAsync();
-                if (_team.Count == 0) _ = LoadTeamAsync(); // straight away: the Jira step just passed
-                return Fields(Row(load, Free(_teamResult)), _teamRows);
-            },
-            () => Task.FromResult(_team.Any(m => m.Check.IsChecked == true) ? null : "Tick at least one person."));
-
         yield return new Step(Onboarding.Teams, "", "Teams", "Connect Microsoft Teams",
             "Your work Microsoft account, to clock in and out from Crew's top bar and to count working hours in the monthly reports. Windows keeps the sign-in; Crew never sees your password. Then pick the team whose Shifts schedule you clock into.",
             () =>
@@ -299,6 +273,8 @@ public sealed partial class SettingsPage
                 {
                     await TeamsConnectAsync();
                     if (_teamsAccount.Length == 0) return;
+                    // Usually the same work address as Atlassian: the Jira step starts with it filled in.
+                    if (_email.Text.Trim().Length == 0 && _teamsAccount.Contains('@')) _email.Text = _teamsAccount;
                     SetLabel(connect, "Switch account");
                     which.Visibility = Visibility.Visible;
                     if (_teamsTeam.Selected.Length == 0 && _teamsList.Count > 1) _teamsTeam.Open(); // the choice, straight away
@@ -310,6 +286,42 @@ public sealed partial class SettingsPage
                 _teamsAccount.Length == 0 ? "Connect your Microsoft account first."
                 : _teamsTeam.Selected.Length == 0 ? "Pick the team you clock into: clock in won't work without it."
                 : null));
+
+        yield return new Step(Onboarding.Jira, "", "Jira", "Connect to Jira",
+            "Your Atlassian site, the email you sign in with, and an API token: Create token opens the page, pick Create API token there (not the one \"with scopes\") and paste it. Project keys are the boards Crew watches, for example INSTRUCT.",
+            () =>
+            {
+                var test = CrewButton("", "Test");
+                test.Click += async (_, _) => await TestJiraAsync();
+                // The token box with Create token beside it, on the box's line (under its label).
+                var token = new Grid { ColumnSpacing = 12 };
+                token.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                token.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                _token.Width = double.NaN;
+                token.Children.Add(Free(_token));
+                var create = CreateTokenButton();
+                create.VerticalAlignment = VerticalAlignment.Bottom;
+                Grid.SetColumn(create, 1);
+                token.Children.Add(create);
+                return Fields(_baseUrl, _email, token, _projects, Row(test, Free(_jiraResult)));
+            },
+            async () =>
+            {
+                if (!Uri.TryCreate(_baseUrl.Text.Trim(), UriKind.Absolute, out _)) return "The Jira site must be a URL, e.g. https://company.atlassian.net.";
+                if (SplitList(_projects.Text).Count == 0) return "Add at least one project key.";
+                return await TestJiraAsync() ? null : _jiraResult.Text;
+            });
+
+        yield return new Step(Onboarding.Team, "", "Team", "Load your team",
+            "Tick the people you lead. Crew watches their work on the board, alerts you about it, and scores it in the monthly reports. You can shorten names and put people in groups.",
+            () =>
+            {
+                var load = CrewButton("", "Load team");
+                load.Click += async (_, _) => await LoadTeamAsync();
+                if (_team.Count == 0) _ = LoadTeamAsync(); // straight away: the Jira step just passed
+                return Fields(Row(load, Free(_teamResult)), _teamRows);
+            },
+            () => Task.FromResult(_team.Any(m => m.Check.IsChecked == true) ? null : "Tick at least one person."));
 
         yield return new Step(Onboarding.Projects, "", "Projects", "Your project folders",
             "The folders where your code is cloned, one per line. Crew reads their git history for each issue and opens your coding agent in them.",
