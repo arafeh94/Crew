@@ -215,7 +215,7 @@ public sealed class ClockButton
         }
         else if (_clock.Card is { } card)
         {
-            _myLabel.Text = "Online · " + Span(now - card.ClockedInAt);
+            _myLabel.Text = (card.Place ?? "Online") + " · " + Span(now - card.ClockedInAt);
             color = t.Success;
         }
         else
@@ -338,6 +338,24 @@ public sealed class ClockButton
         var t = Theme.Current;
         var color = StateColor(p.State);
         var label = p.State == ClockState.Break ? $"{name} {Span(DateTimeOffset.Now - p.Since)}" : name;
+        var face = new Grid
+        {
+            Width = 46,
+            Height = 46,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Children =
+            {
+                new Border
+                {
+                    CornerRadius = new CornerRadius(23),
+                    BorderThickness = new Thickness(p.State == ClockState.Out ? 1.5 : 3),
+                    BorderBrush = Theme.B(p.State == ClockState.Out ? t.Border : color),
+                    Child = Avatar(p.Name, p.State == ClockState.Out ? 43 : 40),
+                },
+            },
+        };
+        // Where they clocked in (the note Crew writes): only while they're in or on a break.
+        if (p.State != ClockState.Out && p.Place is { } place) face.Children.Add(PlaceBadge(place));
         return new StackPanel
         {
             Spacing = 4,
@@ -345,16 +363,7 @@ public sealed class ClockButton
             Opacity = p.State == ClockState.Out ? 0.65 : 1,
             Children =
             {
-                new Border
-                {
-                    Width = 46,
-                    Height = 46,
-                    CornerRadius = new CornerRadius(23),
-                    BorderThickness = new Thickness(p.State == ClockState.Out ? 1.5 : 3),
-                    BorderBrush = Theme.B(p.State == ClockState.Out ? t.Border : color),
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    Child = Avatar(p.Name, p.State == ClockState.Out ? 43 : 40),
-                },
+                face,
                 new TextBlock
                 {
                     Text = label,
@@ -366,6 +375,46 @@ public sealed class ClockButton
                 },
             },
         };
+    }
+
+    /// <summary>Clock in's chevron: Office or Remote, remembered; the next clock-in's time card gets it as its note.</summary>
+    private MenuFlyout PlaceMenu()
+    {
+        var menu = new MenuFlyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight };
+        foreach (var place in ClockPlace.All)
+        {
+            var item = new RadioMenuFlyoutItem
+            {
+                Text = place,
+                GroupName = "clock-place",
+                IsChecked = place == _clock.Place,
+                Icon = new FontIcon { Glyph = Glyphs.ClockPlace(place) },
+            };
+            item.Click += (_, _) => _clock.SetPlace(place); // Changed redraws the open panel with its icon
+            menu.Items.Add(item);
+        }
+        return menu;
+    }
+
+    /// <summary>Where a teammate clocked in, on their face's top right: a house (remote) or a briefcase (office).</summary>
+    private static Border PlaceBadge(string place)
+    {
+        var t = Theme.Current;
+        var badge = new Border
+        {
+            Width = 20,
+            Height = 20,
+            CornerRadius = new CornerRadius(10),
+            Background = Theme.B(t.Card2),
+            BorderBrush = Theme.B(t.Card),
+            BorderThickness = new Thickness(2),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, -3, -5, 0),
+            Child = new FontIcon { Glyph = Glyphs.ClockPlace(place), FontSize = 10, Foreground = Theme.B(t.Text1) },
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(badge, place);
+        return badge;
     }
 
     /// <summary>A name to show: "Teammate" until Teams gives one (no TeamMember.Read.All consent yet).</summary>
@@ -403,7 +452,7 @@ public sealed class ClockButton
 
         // Own actions.
         var actions = new Grid { ColumnSpacing = 8 };
-        void Add(Button b)
+        void Add(FrameworkElement b)
         {
             b.HorizontalAlignment = HorizontalAlignment.Stretch;
             actions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -431,14 +480,19 @@ public sealed class ClockButton
                 _flyout.Content = _timeOff.Root;
             };
             Add(off);
-            var join = CrewButton(GlyphIn, "Clock in", primary: true);
+            // Clock in, with its chevron: where you work today (its icon), sent as the time card's note.
+            var place = _clock.Place;
+            var join = CrewButton(Glyphs.ClockPlace(place), "Clock in", primary: true);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(join, "Clock in, " + place.ToLowerInvariant());
             join.Click += async (_, _) =>
             {
                 _flyout.Hide();
                 if (_clock.NeedsSignIn) await _clock.SignInAgainAsync(thenClockIn: true);
                 else await _clock.ClockInAsync();
             };
-            Add(join);
+            var (pair, where) = SplitButton(join, "Where you work today", primary: true, stretch: true);
+            where.Click += (_, _) => PlaceMenu().ShowAt(where);
+            Add(pair);
         }
         actions.IsHitTestVisible = !_clock.Busy;
         actions.Opacity = _clock.Busy ? 0.6 : 1;
@@ -518,7 +572,7 @@ public sealed class ClockButton
         marker.HorizontalAlignment = HorizontalAlignment.Center;
         var (since, sinceColor) = p.State switch
         {
-            ClockState.In => ("online " + Span(now - p.Since), t.Text2),
+            ClockState.In => ((p.Place?.ToLowerInvariant() ?? "online") + " " + Span(now - p.Since), t.Text2),
             ClockState.Break => ("on break " + Span(now - p.Since), t.Warning),
             _ when p.Since == DateTimeOffset.MinValue => ("offline today", t.Text3),
             _ => ($"offline since {p.Since.ToLocalTime():HH:mm}", t.Text3),

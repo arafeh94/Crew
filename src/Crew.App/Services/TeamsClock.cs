@@ -524,13 +524,14 @@ public sealed class TeamsClock
     {
         if (Card is not null) return Task.CompletedTask;
         _day.Roll(Card, DateTimeOffset.Now);
-        Card = new TimeCard("", DateTimeOffset.Now, false, null, S.TeamsTeamId);
+        var place = Place;
+        Card = new TimeCard("", DateTimeOffset.Now, false, null, S.TeamsTeamId, place);
         return Write(async c =>
         {
             if (_server is not null) return; // still in on Teams (a clock-out before this one failed)
             try
             {
-                _server = await c.ClockInAsync(S.TeamsTeamId, CancellationToken.None);
+                _server = await c.ClockInAsync(S.TeamsTeamId, CancellationToken.None, place);
             }
             catch (ShiftsException ex) when (ex.AlreadyClockedIn)
             {
@@ -567,6 +568,21 @@ public sealed class TeamsClock
             }
             _server = null;
         });
+    }
+
+    /// <summary>Where Clock in says you work today (Office or Remote): the last one picked, sent as the clock-in's note.</summary>
+    public string Place => ClockPlace.Normal(S.TeamsClockPlace);
+
+    /// <summary>Picks where the next clock-in says you work (Clock in's chevron); remembered.</summary>
+    public void SetPlace(string place)
+    {
+        place = ClockPlace.Normal(place);
+        var store = AppHost.Instance.SettingsStore;
+        var saved = store.Load();
+        saved.TeamsClockPlace = S.TeamsClockPlace = place;
+        store.Save(saved);
+        Log.Write("teams clock: clock in at " + place);
+        Changed?.Invoke();
     }
 
     private (string Team, IReadOnlyList<TimeOffReason> List)? _reasons;

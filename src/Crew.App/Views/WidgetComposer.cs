@@ -156,17 +156,8 @@ internal sealed class WidgetComposer
             buildText.TextTrimming = TextTrimming.CharacterEllipsis;
             Build.MaxWidth = 340;
         }
-        var corner = Build.CornerRadius;
-        Build.CornerRadius = new CornerRadius(corner.TopLeft, 0, 0, corner.BottomLeft);
-        var agentArrow = CrewButton("", "", primary: true);
-        agentArrow.Content = new FontIcon { Glyph = "", FontSize = 10, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        agentArrow.CornerRadius = new CornerRadius(0, corner.TopRight, corner.BottomRight, 0);
-        agentArrow.Padding = new Thickness(0);
-        agentArrow.Width = 34;
-        agentArrow.MinHeight = Build.MinHeight;
-        agentArrow.VerticalAlignment = VerticalAlignment.Stretch;
-        agentArrow.Margin = new Thickness(1, 0, 0, 0);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(agentArrow, "Builder agent");
+        var (buildRow, agentArrow) = SplitButton(Build, "Builder agent", primary: true);
+        buildRow.VerticalAlignment = VerticalAlignment.Bottom;
         _agents.Changed += tag =>
         {
             MergeDialog.Remember(s => s.WidgetBuilder = tag.Length > 0 ? tag : null);
@@ -180,12 +171,6 @@ internal sealed class WidgetComposer
             _agents.Set(BuilderAgents.Choices(models.Select(m => BuilderAgents.Model(m, host.Settings)), saved), saved);
             _agents.OpenAt(agentArrow);
         };
-        var buildRow = new Grid { VerticalAlignment = VerticalAlignment.Bottom };
-        buildRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        buildRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(agentArrow, 1);
-        buildRow.Children.Add(Build);
-        buildRow.Children.Add(agentArrow);
         var send = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, VerticalAlignment = VerticalAlignment.Bottom, Children = { hint, buildRow } };
         var footer = new Grid { ColumnSpacing = 12 };
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });

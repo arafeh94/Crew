@@ -70,6 +70,28 @@ public class ShiftsClientTests
     }
 
     [Fact]
+    public async Task Clock_in_sends_the_place_as_its_note_and_reads_it_back()
+    {
+        var (client, http) = Make();
+        http.Respond("""{"id":"tc1","state":"clockedIn","clockInEvent":{"dateTime":"2026-12-02T08:00:00Z","notes":{"contentType":"text","content":"Remote"}},"breaks":[]}""");
+        var card = await client.ClockInAsync("t1", CancellationToken.None, ClockPlace.Remote);
+        Assert.Equal("""{"notes":{"contentType":"text","content":"Remote"}}""", http.Bodies[0]);
+        Assert.Equal(ClockPlace.Remote, card.Place);
+    }
+
+    [Theory]
+    [InlineData("Remote", "Remote")]
+    [InlineData(" <p>office</p> ", "Office")]
+    [InlineData("Working from the train", null)]
+    [InlineData(null, null)]
+    public void A_clock_in_note_names_a_place_only_when_it_is_one(string? note, string? place) =>
+        Assert.Equal(place, ClockPlace.Of(note));
+
+    [Fact]
+    public void An_unknown_saved_place_is_office() =>
+        Assert.Equal(ClockPlace.Office, ClockPlace.Normal("garden"));
+
+    [Fact]
     public async Task Clock_in_posts_to_the_team_schedule_with_the_token()
     {
         var (client, http) = Make();

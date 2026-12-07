@@ -261,6 +261,9 @@ public class CrewSettings
     public string TeamsClientId { get; set; } = "";
     public string TeamsAccount { get; set; } = "";
     public string TeamsTeamId { get; set; } = "";
+
+    /// <summary>Where Clock in says you are (Office or Remote): its note on the time card. The last one picked.</summary>
+    public string TeamsClockPlace { get; set; } = "Office";
     public string TeamsTeamName { get; set; } = "";
 
     /// <summary>First-run steps the user finished or skipped (Onboarding): not asked again.</summary>

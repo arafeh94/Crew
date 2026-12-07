@@ -62,6 +62,10 @@ public static class Glyphs
         _ => "",                                // calendar
     };
 
+    /// <summary>Where someone clocked in (ClockPlace): a house for Remote, a briefcase for Office.</summary>
+    public static string ClockPlace(string? place) =>
+        string.Equals(place, Crew.Core.Teams.ClockPlace.Remote, StringComparison.OrdinalIgnoreCase) ? "\uE80F" : "\uE821";
+
     /// <summary>A Jira issue type.</summary>
     public static string Type(string type) => type.ToLowerInvariant() switch
     {

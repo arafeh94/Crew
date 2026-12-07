@@ -695,6 +695,34 @@ internal static partial class WindowHelpers
         return grid;
     }
 
+    /// <summary>
+    /// A button with a chevron joined on its right (Build with {agent}, Clock in at a place): the button does the
+    /// action, the chevron opens the choice that goes with it. Returns the pair, and the chevron to open the choice at.
+    /// </summary>
+    /// <param name="stretch">The button takes the row's width; the chevron keeps its own.</param>
+    public static (Grid Root, Button Arrow) SplitButton(Button main, string arrowName, bool primary, bool stretch = false)
+    {
+        var corner = main.CornerRadius;
+        main.CornerRadius = new CornerRadius(corner.TopLeft, 0, 0, corner.BottomLeft);
+        var arrow = CrewButton("", "", primary: primary);
+        arrow.Content = new FontIcon { Glyph = "\uE70D", FontSize = 10, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        arrow.CornerRadius = new CornerRadius(0, corner.TopRight, corner.BottomRight, 0);
+        arrow.Padding = new Thickness(0);
+        arrow.Width = 34;
+        arrow.MinHeight = main.MinHeight;
+        arrow.VerticalAlignment = VerticalAlignment.Stretch;
+        arrow.Margin = new Thickness(1, 0, 0, 0);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(arrow, arrowName);
+        var root = new Grid();
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = stretch ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        if (stretch) main.HorizontalAlignment = HorizontalAlignment.Stretch;
+        Grid.SetColumn(arrow, 1);
+        root.Children.Add(main);
+        root.Children.Add(arrow);
+        return (root, arrow);
+    }
+
     /// <summary>A control with its caption above it (Expected by, Reason, First day).</summary>
     public static FrameworkElement Field(string label, UIElement control)
     {

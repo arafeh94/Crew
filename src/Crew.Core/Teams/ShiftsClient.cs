@@ -9,8 +9,11 @@ namespace Crew.Core.Teams;
 /// <summary>A team the signed-in user is in.</summary>
 public record TeamInfo(string Id, string Name);
 
-/// <summary>The user's open time card: clocked in (since when), maybe on a break (since when), and in which team.</summary>
-public record TimeCard(string Id, DateTimeOffset ClockedInAt, bool OnBreak, DateTimeOffset? BreakSince, string TeamId = "");
+/// <summary>
+/// The user's open time card: clocked in (since when), maybe on a break (since when), in which team, and where
+/// (<see cref="ClockPlace"/>, from the clock-in's note; null when it has none, e.g. clocked in from the Teams app).
+/// </summary>
+public record TimeCard(string Id, DateTimeOffset ClockedInAt, bool OnBreak, DateTimeOffset? BreakSince, string TeamId = "", string? Place = null);
 
 public enum ClockState { In, Break, Out }
 
@@ -23,8 +26,33 @@ public record Profile(string Id, string Name);
 /// <summary>A member of a team: user id and display name.</summary>
 public record Member(string UserId, string Name, string? Email = null);
 
-/// <summary>A teammate on the time clock today: in (since clock-in), on a break (since it started) or out (since clock-out).</summary>
-public record TeamClock(string UserId, string Name, ClockState State, DateTimeOffset Since);
+/// <summary>
+/// A teammate on the time clock today: in (since clock-in), on a break (since it started) or out (since clock-out),
+/// and where they clocked in (<see cref="ClockPlace"/>; null without a note).
+/// </summary>
+public record TeamClock(string UserId, string Name, ClockState State, DateTimeOffset Since, string? Place = null);
+
+/// <summary>
+/// Where someone clocked in: Shifts has no such field, so Crew writes it as the clock-in's note ("Office", "Remote"),
+/// which managers see on the time card, and reads it back from everyone's cards.
+/// </summary>
+public static class ClockPlace
+{
+    public const string Office = "Office", Remote = "Remote";
+
+    public static readonly IReadOnlyList<string> All = [Office, Remote];
+
+    /// <summary>The place a clock-in note names (any case, tags or spaces around it), or null for any other note.</summary>
+    public static string? Of(string? note)
+    {
+        if (string.IsNullOrWhiteSpace(note)) return null;
+        var text = System.Text.RegularExpressions.Regex.Replace(note, "<[^>]*>", " ").Trim();
+        return All.FirstOrDefault(p => text.Equals(p, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>The saved choice as a place: Office unless it is Remote.</summary>
+    public static string Normal(string? saved) => Of(saved) ?? Office;
+}
 
 public class ShiftsException(int status, string message, string? code = null) : Exception(message)
 {
@@ -198,8 +226,8 @@ public class ShiftsClient(HttpClient http, Func<CancellationToken, Task<string>>
                 ? new TeamClock(user, name, ClockState.Out, outAt) : null;
         if (Parse(card) is not { } open) return null;
         return open.OnBreak
-            ? new TeamClock(user, name, ClockState.Break, open.BreakSince ?? open.ClockedInAt)
-            : new TeamClock(user, name, ClockState.In, open.ClockedInAt);
+            ? new TeamClock(user, name, ClockState.Break, open.BreakSince ?? open.ClockedInAt, open.Place)
+            : new TeamClock(user, name, ClockState.In, open.ClockedInAt, open.Place);
     }
 
     /// <summary>
@@ -278,9 +306,14 @@ public class ShiftsClient(HttpClient http, Func<CancellationToken, Task<string>>
         return null;
     }
 
-    public async Task<TimeCard> ClockInAsync(string teamId, CancellationToken ct) =>
-        Parse(await SendAsync(HttpMethod.Post, $"{Graph}/teams/{Esc(teamId)}/schedule/timeCards/clockIn", new JsonObject(), ct), teamId)
+    /// <param name="place">Office or Remote (<see cref="ClockPlace"/>): sent as the clock-in's note. Null sends none.</param>
+    public async Task<TimeCard> ClockInAsync(string teamId, CancellationToken ct, string? place = null) =>
+        Parse(await SendAsync(HttpMethod.Post, $"{Graph}/teams/{Esc(teamId)}/schedule/timeCards/clockIn", ClockInBody(place), ct), teamId)
         ?? throw new ShiftsException(0, "Clocked in, but Graph sent no time card back.");
+
+    /// <summary>The clock-in's body: the place as a plain-text note, or nothing.</summary>
+    public static JsonObject ClockInBody(string? place) =>
+        ClockPlace.Of(place) is { } p ? new JsonObject { ["notes"] = new JsonObject { ["contentType"] = "text", ["content"] = p } } : new JsonObject();
 
     public Task ClockOutAsync(string teamId, string cardId, CancellationToken ct) =>
         SendAsync(HttpMethod.Post, $"{Graph}/teams/{Esc(teamId)}/schedule/timeCards/{Esc(cardId)}/clockOut", new JsonObject(), ct);
@@ -349,7 +382,7 @@ public class ShiftsClient(HttpClient http, Func<CancellationToken, Task<string>>
         foreach (var b in card?["breaks"]?.AsArray() ?? [])
             if (b?["end"] is null && DateTimeOffset.TryParse(b?["start"]?["dateTime"]?.GetValue<string>(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var start)) breakSince = start;
         var onBreak = card?["state"]?.GetValue<string>() == "onBreak" || breakSince is not null;
-        return new TimeCard(id, since, onBreak, onBreak ? breakSince : null, teamId);
+        return new TimeCard(id, since, onBreak, onBreak ? breakSince : null, teamId, ClockPlace.Of(Str(card?["clockInEvent"]?["notes"]?["content"])));
     }
 
     private static string Esc(string s) => Uri.EscapeDataString(s);
