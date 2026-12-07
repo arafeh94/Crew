@@ -200,6 +200,7 @@ public static class Adf
                     foreach (var item in content.EnumerateArray())
                     {
                         sb.Append(new string(' ', depth * 2)).Append(type == "orderedList" ? $"{++k}. " : "- ");
+                        var itemStart = sb.Length;
                         if (item.TryGetProperty("content", out var parts))
                             foreach (var part in parts.EnumerateArray())
                             {
@@ -207,6 +208,7 @@ public static class Adf
                                 if (pt is "bulletList" or "orderedList") { sb.Append('\n'); MarkupBlocks(part, sb, depth + 1); TrimBlank(sb); }
                                 else if (part.TryGetProperty("content", out var pc)) MarkupInline(pc, sb);
                             }
+                        if (type == "bulletList") CheckBox(sb, itemStart);
                         sb.Append('\n');
                     }
                 if (depth == 0) sb.Append('\n');
@@ -304,6 +306,29 @@ public static class Adf
     }
 
     /// <summary>How an image in a comment or description appears in plain text: "[image: name.png]" or "[image]".</summary>
+    /// <summary>
+    /// A bullet that starts with a check mark is a ticked checklist item: Jira's wiki text has no checkbox, so Crew
+    /// saves "- [x] a" as "* (/) a", which Jira keeps as a ✅ emoji and hands back as ":check_mark: a". It goes back to
+    /// "[x] a" here, and "(?)" (an open item, ":question:") to "[ ] a". Repeated marks (ticked again while they weren't
+    /// read as ticks) all go.
+    /// </summary>
+    private static void CheckBox(System.Text.StringBuilder sb, int start)
+    {
+        var item = sb.ToString(start, sb.Length - start);
+        string? box = null;
+        var rest = item;
+        while (LeadingMark.Match(rest) is { Success: true } m)
+        {
+            box = m.Groups["done"].Success ? "[x]" : box ?? "[ ]";
+            rest = rest[m.Length..];
+        }
+        if (box is null) return;
+        sb.Length = start;
+        sb.Append(box).Append(' ').Append(rest);
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex LeadingMark = new(@"^\s*(?:(?<done>:check_mark:|:white_check_mark:|:heavy_check_mark:|\u2705|\u2714\uFE0F?)|:question:|\u2753)(?:\s+|$)", System.Text.RegularExpressions.RegexOptions.Compiled);
+
     public static string ImageToken(string? fileName) => string.IsNullOrWhiteSpace(fileName) ? "[image]" : $"[image: {fileName.Trim()}]";
 
     private static string? Alt(JsonElement media) =>

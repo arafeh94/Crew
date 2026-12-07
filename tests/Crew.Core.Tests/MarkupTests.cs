@@ -55,4 +55,48 @@ public class MarkupTests
         var adf = JsonDocument.Parse(JsonSerializer.Serialize(Markup.ToAdf(Sample, Sam))).RootElement;
         Assert.Equal(Sample.Replace("@sam", "@sam.astor"), Adf.ToMarkup(adf));
     }
+
+    /// <summary>A bullet list as Jira hands back wiki "* (/) a": an emoji, then the text.</summary>
+    private static JsonElement Bullets(params string[][] items) => JsonDocument.Parse(JsonSerializer.Serialize(new
+    {
+        type = "doc",
+        content = new[]
+        {
+            new
+            {
+                type = "bulletList",
+                content = items.Select(parts => new
+                {
+                    type = "listItem",
+                    content = new[]
+                    {
+                        new
+                        {
+                            type = "paragraph",
+                            content = parts.Select(x => x.StartsWith(':') && x.EndsWith(':')
+                                ? (object)new { type = "emoji", attrs = new { shortName = x, text = x } }
+                                : new { type = "text", text = x }).ToArray(),
+                        },
+                    },
+                }).ToArray(),
+            },
+        },
+    })).RootElement;
+
+    [Fact]
+    public void AdfToMarkup_reads_check_mark_bullets_as_checklist_boxes()
+    {
+        var adf = Bullets([":check_mark:", " Done thing"], [":question:", " Open thing"], [":check_mark:", " :check_mark: Twice"], ["Plain"]);
+        Assert.Equal("- [x] Done thing\n- [ ] Open thing\n- [x] Twice\n- Plain", Adf.ToMarkup(adf).Trim().Replace("\r\n", "\n"));
+    }
+
+    [Fact]
+    public void A_ticked_box_survives_the_save_to_Jira_and_back()
+    {
+        // Saved as wiki "* (/) a", read back as a check-mark emoji bullet: still a tick, and SetCheck can clear it.
+        Assert.Contains("* (/) a", Markup.ToWiki("- [x] a", _ => null));
+        var read = Adf.ToMarkup(Bullets([":check_mark:", " a"])).Trim();
+        Assert.Equal("- [x] a", read);
+        Assert.Equal("- [ ] a", Crew.Core.Issues.DescriptionBlocks.SetCheck(read, 0, false));
+    }
 }
