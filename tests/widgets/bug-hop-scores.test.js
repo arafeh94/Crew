@@ -99,3 +99,37 @@ test("picks the active sprint most of your issues are in", () => {
   assert.equal(L.sprint([[old]]), null);
   assert.equal(L.sprint([]), null);
 });
+
+test("the ladder: each teammate's best and your own, lowest first, ranked as the board ranks them", () => {
+  const list = L.board([
+    { id: "sam", name: "Sam Astor", score: 1480, character: "Python", at: "2026-12-01T10:00:00Z" },
+    { id: "lina", name: "Lina Karam", score: 2300, at: "2026-12-01T11:00:00Z" },
+    { id: "me", name: "Me", score: 900, at: "2026-12-01T12:00:00Z" },
+    { id: "omar", name: "Omar", score: 0, at: "2026-12-01T12:00:00Z" },
+  ]);
+  const steps = L.ladder(list, "me", 1200);
+  assert.deepEqual(steps.map(s => [s.name, s.score, s.rank, s.me]), [
+    ["Your best", 1200, 3, true], ["Sam Astor", 1480, 2, false], ["Lina Karam", 2300, 1, false],
+  ]);
+  assert.equal(steps[1].character, "Python");
+  // Your row on the board counts when it beats the best kept on this PC.
+  assert.equal(L.ladder(list, "me", 100)[0].score, 900);
+  // Nothing to climb: no board and no best.
+  assert.deepEqual(L.ladder(null, "me", 0), []);
+});
+
+test("climbing: the next score to beat, the one just passed, your place, and the top", () => {
+  const steps = L.ladder([{ id: "sam", name: "Sam", score: 1480 }, { id: "lina", name: "Lina", score: 2300 }], "me", 1200);
+  let c = L.climb(steps, 0);
+  assert.equal(c.next.name, "Your best");
+  assert.equal(c.passed, null);
+  assert.equal(c.place, 3);
+  c = L.climb(steps, 1480); // equal isn't past it yet
+  assert.equal(c.next.name, "Sam");
+  assert.equal(c.passed.name, "Your best");
+  c = L.climb(steps, 1490);
+  assert.deepEqual([c.next.name, c.passed.name, c.place, c.top], ["Lina", "Sam", 2, false]);
+  c = L.climb(steps, 2500);
+  assert.deepEqual([c.next, c.passed.name, c.place, c.top], [null, "Lina", 1, true]);
+  assert.equal(L.climb([], 50).top, false);
+});

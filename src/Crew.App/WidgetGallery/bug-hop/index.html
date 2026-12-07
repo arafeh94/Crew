@@ -47,6 +47,18 @@
   #hudR .lbl { font: 600 12px var(--sans); letter-spacing: .08em; color: var(--muted2); }
   #hudR .now .lbl { color: var(--muted); }
   #best { font-size: 34px; font-weight: 700; color: var(--muted3); }
+  /* The next score to beat: who holds it, their rank, how far to go */
+  #nextWho { display: flex; align-items: center; gap: 6px; }
+  #nextAv { width: 18px; height: 18px; border-radius: 9999px; color: #161717; font: 700 8px var(--sans); letter-spacing: 0; display: flex; align-items: center; justify-content: center; }
+  #nextName { font: 600 13px var(--sans); letter-spacing: 0; color: var(--text); max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #nextRank { letter-spacing: 0; }
+  #nextBar { width: 150px; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; margin-top: 2px; }
+  #nextFill { display: block; height: 100%; width: 0; border-radius: 2px; background: var(--green); transition: width .25s ease; }
+  #nextGo { font: 500 11px var(--sans); color: var(--muted2); }
+  #nextCol.top #nextName, #nextCol.top #best { color: var(--green); }
+  #nextCol.top #nextBar, #nextCol.top #nextRank, #nextCol.top #nextAv { display: none; }
+  body.start #hudR #nextWho { display: flex; }
+  body.start #nextBar, body.start #nextGo { display: none; }
   #score { font-size: 48px; font-weight: 800; color: #FFFFFF; line-height: 1; }
   body.start #hudR .lbl { display: none; }
   body.start #hudR { align-items: baseline; }
@@ -203,7 +215,12 @@
     <div id="lives"></div>
   </div>
   <div id="hudR">
-    <div class="col"><span class="lbl">BEST</span><span id="best">00000</span></div>
+    <div class="col" id="nextCol">
+      <span class="lbl" id="nextWho"><span id="nextTag">BEST</span><span id="nextAv" hidden></span><span id="nextName"></span><span id="nextRank"></span></span>
+      <span id="best">00000</span>
+      <span id="nextBar" hidden><i id="nextFill"></i></span>
+      <span id="nextGo"></span>
+    </div>
     <div class="col now"><span class="lbl">BUGS SQUASHED</span><span id="score">00000</span></div>
   </div>
 
@@ -733,6 +750,73 @@
   // ---------- HUD
   const hud = {};
   function setText(el, v) { if (el.textContent !== v) el.textContent = v; }
+
+  // ---------- the next score to beat: each teammate's best on the leaderboard tab you have open (this sprint or all
+  // time) and your own best, nearest first; passing one says so and brings in the next.
+  let steps = [], stepsKey = "", chasing = null;
+  function ladderNow() {
+    const key = [lb.entries ? lb.entries.length : -1, lb.tab, lb.sprint ? lb.sprint.id : "", best, me ? me.accountId : ""].join("|");
+    if (key !== stepsKey) {
+      stepsKey = key;
+      steps = L.ladder(lb.entries ? L.board(lb.entries, lb.tab === "all" ? null : sprintRange()) : [], me && me.accountId, best);
+    }
+    return steps;
+  }
+  /** A teammate's dot: their hopper's colour, else one picked from their id. */
+  function stepColor(st) {
+    const c = CH.LIST.find(x => x.name.toLowerCase() === String(st.character || "").toLowerCase());
+    if (c) return c.color;
+    let h = 0;
+    for (const ch of String(st.id)) h = (h * 31 + ch.charCodeAt(0)) | 0;
+    return AVATARS[Math.abs(h) % AVATARS.length];
+  }
+  function renderNext() {
+    const score = screen === "start" ? 0 : s.score, c = L.climb(ladderNow(), score), t = c.next;
+    // Went past the one it was chasing in this run: say so under the HUD.
+    if (screen === "play" && chasing && chasing.score < score) passed(chasing, c);
+    chasing = screen === "play" ? t : null;
+
+    const av = $("nextAv"), bar = $("nextBar"), fill = $("nextFill");
+    $("nextCol").classList.toggle("top", c.top);
+    if (t) {
+      setText($("nextTag"), "NEXT");
+      av.hidden = false;
+      const color = t.me ? CH.byId(character).color : stepColor(t);
+      if (av.dataset.color !== color) { av.dataset.color = color; av.style.background = color; }
+      setText(av, t.me ? "ME" : L.initials(t.name));
+      setText($("nextName"), t.name);
+      setText($("nextRank"), "#" + t.rank);
+      setText($("best"), G.pad(t.score));
+      bar.hidden = false;
+      const width = Math.min(100, Math.round(score / t.score * 100)) + "%";
+      if (fill.style.width !== width) fill.style.width = width;
+      setText($("nextGo"), `${t.score + 1 - score} to go`);
+    } else if (c.top) {
+      setText($("nextTag"), "TOP");
+      setText($("nextName"), "New record");
+      setText($("best"), "#1");
+      bar.hidden = true;
+      const p = c.passed;
+      setText($("nextGo"), p.me ? `beat your best ${G.pad(p.score)}` : `beat ${p.name}'s ${G.pad(p.score)}`);
+    } else {
+      // Nothing to climb yet (no board, no best): your best, as before.
+      setText($("nextTag"), "BEST");
+      av.hidden = true;
+      setText($("nextName"), "");
+      setText($("nextRank"), "");
+      setText($("best"), G.pad(best));
+      bar.hidden = true;
+      setText($("nextGo"), "");
+    }
+  }
+  /** Passed `st` in this run: a toast under the HUD, then the next one is chased. */
+  function passed(st, c) {
+    const text = st.me ? (c.top ? "New best · nobody's ahead" : "New best · beat your " + G.pad(st.score))
+      : c.top ? `Passed ${st.name} · #1, new record` : `Passed ${st.name} · #${c.place} is yours`;
+    const box = $("toasts").getBoundingClientRect(), r = $("nextCol").getBoundingClientRect();
+    toast(text, Math.max(8, r.left - box.left - 60), r.bottom - box.top + 14);
+  }
+
   function updateHud() {
     const w = G.when(s.dist, lb.sprint ? lb.sprint.number : null);
     const dayText = w.day === 6 ? "RELEASE" : "DAY " + w.day;
@@ -753,7 +837,7 @@
       n.id = "livesN"; n.textContent = s.lives === 1 ? "1 life" : `${s.lives} lives`;
       box.append(n);
     }
-    setText($("best"), (screen === "start" ? "HI " : "") + G.pad(best));
+    renderNext();
     setText($("score"), G.pad(screen === "start" ? 0 : s.score));
     $("hints").classList.toggle("off", !(screen === "play" && runTime < 5));
   }

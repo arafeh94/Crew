@@ -115,6 +115,36 @@
     return { before: before < 0 ? null : before + 1, after: after + 1 };
   }
 
+  /**
+   * The scores a run climbs past, lowest first: each teammate's best on `list` (a board) and your own best (the
+   * higher of `myBest` and your row on it). Each step: {id, name, character, score, me, rank}, rank being its place
+   * on the board (an equal score shares it). Scores of 0 aren't steps.
+   */
+  function ladder(list, myId, myBest) {
+    const rows = list || [];
+    const mine = Math.max(Number(myBest) || 0, ...rows.filter(e => myId && e.id === myId).map(e => Number(e.score) || 0));
+    const steps = rows
+      .filter(e => !(myId && e.id === myId) && Number(e.score) > 0)
+      .map(e => ({ id: e.id, name: e.name, character: e.character || null, score: Number(e.score), me: false }));
+    if (mine > 0) steps.push({ id: myId || "me", name: "Your best", character: null, score: mine, me: true });
+    for (const st of steps) st.rank = 1 + steps.filter(o => o.score > st.score).length;
+    return steps.sort((a, b) => a.score - b.score || (a.me ? -1 : b.me ? 1 : 0));
+  }
+
+  /**
+   * Where `score` stands on a ladder: the next step to beat (the lowest one it hasn't gone past; an equal score
+   * isn't past it yet), the last one it went past, the place it holds among the others (1 = ahead of everyone), and
+   * top: it went past every step.
+   */
+  function climb(steps, score) {
+    const list = steps || [], n = Number(score) || 0;
+    const next = list.find(st => st.score >= n) || null;
+    let passed = null;
+    for (const st of list) if (st.score < n) passed = st;
+    const place = 1 + list.filter(st => !st.me && st.score >= n).length;
+    return { next, passed, place, top: !next && list.length > 0 };
+  }
+
   /** Initials for an avatar: "Rana Khalil" → "RK". */
   function initials(name) {
     const w = String(name || "").trim().split(/\s+/).filter(Boolean);
@@ -143,5 +173,5 @@
     return { id: top.sp.id, name, number: nums ? Number(nums[nums.length - 1]) : null, start: top.sp.startDate || null, end: top.sp.endDate || null };
   }
 
-  return { MARKER, issueKey, line, friendly, comment, text, parse, entries, board, view, places, initials, sprint };
+  return { MARKER, issueKey, line, friendly, comment, text, parse, entries, board, view, places, ladder, climb, initials, sprint };
 });
