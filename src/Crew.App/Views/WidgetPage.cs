@@ -378,9 +378,7 @@ public sealed partial class WidgetPage
         var talking = mode is Mode.Chat or Mode.Working or Mode.Editing;
         _chatPage.Visibility = mode == Mode.Chat ? Visibility.Visible : Visibility.Collapsed;
         _panel.Visibility = mode is Mode.Working or Mode.Editing ? Visibility.Visible : Visibility.Collapsed;
-        Move(_conversation.Root, mode == Mode.Chat ? _chatHost : _panelHost);
-        if (mode == Mode.Chat) Move(_bar.Root, _chatBarHost);
-        else Move(_bar.Root, _editBar);
+        Place(mode == Mode.Chat);
         if (talking) Refresh();
         _actions.Visibility = mode is Mode.Editing or Mode.Saved or Mode.Paused ? Visibility.Visible : Visibility.Collapsed;
         _paused.Visibility = mode == Mode.Paused ? Visibility.Visible : Visibility.Collapsed;
@@ -390,21 +388,30 @@ public sealed partial class WidgetPage
         if (mode == Mode.Builder) _composer.Focus();
     }
 
-    /// <summary>Puts a kept element in another place (the chat page or the widget's side), leaving its old one.</summary>
-    private static void Move(FrameworkElement element, Panel into)
+    /// <summary>
+    /// Puts the conversation and the bar on the chat page (<paramref name="chat"/>) or on the widget's side (the panel,
+    /// and the bar over the widget). Each is in one of its two hosts, asked by the host: an element's Parent comes back
+    /// as another wrapper than the host's, so comparing them said "elsewhere" and added it twice, which WinUI refuses.
+    /// </summary>
+    private void Place(bool chat)
     {
-        if (element.Parent == into) return;
-        if (element.Parent is Panel from) from.Children.Remove(element);
-        else if (element.Parent is Border border) border.Child = null;
-        into.Children.Add(element);
-    }
-
-    private static void Move(FrameworkElement element, Border into)
-    {
-        if (into.Child == element) return;
-        if (element.Parent is Panel from) from.Children.Remove(element);
-        else if (element.Parent is Border border) border.Child = null;
-        into.Child = element;
+        var (to, from) = chat ? (_chatHost, _panelHost) : (_panelHost, _chatHost);
+        if (to.Child is null)
+        {
+            from.Child = null;
+            to.Child = _conversation.Root;
+        }
+        var barOnChat = _chatBarHost.Child is not null;
+        if (chat && !barOnChat)
+        {
+            _editBar.Children.Remove(_bar.Root);
+            _chatBarHost.Child = _bar.Root;
+        }
+        else if (!chat && barOnChat)
+        {
+            _chatBarHost.Child = null;
+            _editBar.Children.Add(_bar.Root);
+        }
     }
 
     /// <summary>The conversation as kept, changed in place; Build follows it.</summary>
