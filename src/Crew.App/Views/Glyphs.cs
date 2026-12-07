@@ -47,6 +47,21 @@ public static class Glyphs
         _ => "\uE72A",             // forward
     };
 
+    /// <summary>A Teams Shifts time off reason, by its Teams icon name (timeOffReason.iconType).</summary>
+    public static string TimeOff(string iconType) => iconType.ToLowerInvariant() switch
+    {
+        "plane" => "",                          // airplane
+        "car" => "",                            // car
+        "doctor" or "firstaid" => "",           // health
+        "clock" => "",                          // clock
+        "globe" => "",                          // globe
+        "phone" => "",                          // phone
+        "pin" => "",                            // pin
+        "sunny" or "weather" => "",             // sun
+        "cup" => "",                            // cafe
+        _ => "",                                // calendar
+    };
+
     /// <summary>A Jira issue type.</summary>
     public static string Type(string type) => type.ToLowerInvariant() switch
     {

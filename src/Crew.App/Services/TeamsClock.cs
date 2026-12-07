@@ -569,6 +569,31 @@ public sealed class TeamsClock
         });
     }
 
+    private (string Team, IReadOnlyList<TimeOffReason> List)? _reasons;
+
+    /// <summary>The picked team's time off reasons (asked once per team; the list rarely changes).</summary>
+    public async Task<IReadOnlyList<TimeOffReason>> TimeOffReasonsAsync()
+    {
+        var team = S.TeamsTeamId;
+        if (_reasons is { } known && known.Team == team) return known.List;
+        var list = await Client(interactive: true).TimeOffReasonsAsync(team, CancellationToken.None);
+        _reasons = (team, list);
+        return list;
+    }
+
+    /// <summary>
+    /// Asks the picked team's managers for whole days off (first to last, both included). Teams files it as pending,
+    /// as one made in the Shifts app; throws with Teams' reason when it refuses.
+    /// </summary>
+    public async Task RequestTimeOffAsync(TimeOffReason reason, DateOnly first, DateOnly last, string? note)
+    {
+        var client = Client(interactive: true);
+        _userId ??= await client.MeAsync(CancellationToken.None);
+        var (start, end) = ShiftsClient.WholeDays(first, last, TimeZoneInfo.Local);
+        await client.RequestTimeOffAsync(S.TeamsTeamId, _userId, reason.Id, start, end, note, CancellationToken.None);
+        Log.Write($"teams clock: time off requested ({reason.Name}, {first:yyyy-MM-dd} to {last:yyyy-MM-dd})");
+    }
+
     /// <summary>Starts a break, or ends the one that is open (shown at once too).</summary>
     public Task BreakAsync()
     {

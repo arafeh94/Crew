@@ -11,13 +11,13 @@ namespace Crew.App.Views;
 /// <summary>
 /// The Teams time clock in the top bar, two chips: the team ("6 in · 2 break" behind the first faces, rings coloured by
 /// state) and the user's own clock ("In · 2m" in green, "Break · 3m" in amber, "Clock in" while out). Either chip opens
-/// one panel: the user's own actions on top (Clock in, or Start/End break and Clock out), then who on the team is in,
+/// one panel: the user's own actions on top (Time off and Clock in, or Start/End break and Clock out), then who on the team is in,
 /// on a break or out today. Always shown: before a Microsoft account is connected, a click opens the sign-in window
 /// and saves the account and team, so it's asked once (Windows keeps the sign-in after that).
 /// </summary>
 public sealed class ClockButton
 {
-    private const string GlyphIn = "", GlyphBreak = "", GlyphOut = "";
+    private const string GlyphIn = "", GlyphBreak = "", GlyphOut = "", GlyphTimeOff = "";
 
     private readonly StackPanel _root = new() { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
     private readonly Border _teamChip = Chip();
@@ -29,6 +29,7 @@ public sealed class ClockButton
     private readonly Flyout _flyout = new() { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight };
     private readonly TeamsClock _clock = TeamsClock.Instance;
     private bool _showAllOut;
+    private TimeOffForm? _timeOff; // the time off request, while the panel shows it
 
     // Maximized: the presence strip under the title (state chips, then everyone's face and name).
     private readonly Border _strip = new()
@@ -99,7 +100,7 @@ public sealed class ClockButton
         _root.Children.Add(_myChip);
 
         _flyout.FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter)) { BasedOn = FlyoutBase() };
-        _flyout.Closed += (_, _) => _showAllOut = false;
+        _flyout.Closed += (_, _) => { _showAllOut = false; _timeOff = null; };
         Action changed = () => _root.DispatcherQueue.TryEnqueue(() =>
         {
             Render();
@@ -396,6 +397,7 @@ public sealed class ClockButton
     /// <summary>The panel: the user's own actions, then the team today.</summary>
     private UIElement Panel()
     {
+        if (_timeOff is { } form) return form.Root;
         var t = Theme.Current;
         var panel = new StackPanel { Spacing = 14, Width = 340 };
 
@@ -419,6 +421,16 @@ public sealed class ClockButton
         }
         else
         {
+            // Out: ask for time off (a form in this panel), or clock in.
+            var off = CrewButton(GlyphTimeOff, "Time off");
+            off.Click += (_, _) =>
+            {
+                _timeOff = new TimeOffForm(_clock, _root,
+                    back: () => { _timeOff = null; _flyout.Content = Panel(); },
+                    sent: () => _flyout.Hide());
+                _flyout.Content = _timeOff.Root;
+            };
+            Add(off);
             var join = CrewButton(GlyphIn, "Clock in", primary: true);
             join.Click += async (_, _) =>
             {

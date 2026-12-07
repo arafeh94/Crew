@@ -14,6 +14,9 @@ public record TimeCard(string Id, DateTimeOffset ClockedInAt, bool OnBreak, Date
 
 public enum ClockState { In, Break, Out }
 
+/// <summary>A reason a team's schedule offers for time off ("Vacation", "Sick"), with its Teams icon name.</summary>
+public record TimeOffReason(string Id, string Name, string Icon);
+
 /// <summary>The signed-in user: Graph id and name as "First Last".</summary>
 public record Profile(string Id, string Name);
 
@@ -287,6 +290,55 @@ public class ShiftsClient(HttpClient http, Func<CancellationToken, Task<string>>
 
     public Task EndBreakAsync(string teamId, string cardId, CancellationToken ct) =>
         SendAsync(HttpMethod.Post, $"{Graph}/teams/{Esc(teamId)}/schedule/timeCards/{Esc(cardId)}/endBreak", new JsonObject(), ct);
+
+    /// <summary>The time off reasons the team's schedule offers (Shifts → Settings), active ones only, in Teams' order.</summary>
+    public async Task<IReadOnlyList<TimeOffReason>> TimeOffReasonsAsync(string teamId, CancellationToken ct)
+    {
+        var json = await SendAsync(HttpMethod.Get, $"{Graph}/teams/{Esc(teamId)}/schedule/timeOffReasons", null, ct);
+        return (json?["value"]?.AsArray() ?? [])
+            .Where(r => r?["isActive"] is not JsonValue v || !v.TryGetValue<bool>(out var on) || on)
+            .Select(r => (Id: Str(r?["id"]), Name: Str(r?["displayName"]), Icon: Str(r?["iconType"]) ?? "none"))
+            .Where(r => r.Id is not null && r.Name is not null)
+            .Select(r => new TimeOffReason(r.Id!, r.Name!, r.Icon))
+            .ToList();
+    }
+
+    /// <summary>
+    /// Asks the team's managers for time off, as the signed-in user: Teams files it as a pending request, the same as
+    /// one made in the Shifts app. https://learn.microsoft.com/graph/api/timeoffrequest-post
+    /// </summary>
+    public Task RequestTimeOffAsync(string teamId, string userId, string reasonId, DateTimeOffset start, DateTimeOffset end, string? message, CancellationToken ct) =>
+        SendAsync(HttpMethod.Post, $"{Graph}/teams/{Esc(teamId)}/schedule/timeOffRequests", TimeOffBody(userId, reasonId, start, end, message), ct);
+
+    /// <summary>The time off request Graph takes: times in UTC, the note only when there is one.</summary>
+    public static JsonObject TimeOffBody(string userId, string reasonId, DateTimeOffset start, DateTimeOffset end, string? message)
+    {
+        if (end <= start) throw new ArgumentException("Time off must end after it starts.");
+        var body = new JsonObject
+        {
+            ["senderUserId"] = userId,
+            ["timeOffReasonId"] = reasonId,
+            ["startDateTime"] = start.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
+            ["endDateTime"] = end.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
+        };
+        if (!string.IsNullOrWhiteSpace(message)) body["senderMessage"] = message.Trim();
+        return body;
+    }
+
+    /// <summary>
+    /// Whole days off, from the first day to the last (both included), as the user's local midnights: Teams shows a
+    /// time off from 00:00 to the next day's 00:00 as one full day.
+    /// </summary>
+    public static (DateTimeOffset Start, DateTimeOffset End) WholeDays(DateOnly first, DateOnly last, TimeZoneInfo zone)
+    {
+        if (last < first) (first, last) = (last, first);
+        DateTimeOffset Midnight(DateOnly d)
+        {
+            var local = d.ToDateTime(TimeOnly.MinValue);
+            return new DateTimeOffset(local, zone.GetUtcOffset(local));
+        }
+        return (Midnight(first), Midnight(last.AddDays(1)));
+    }
 
     /// <summary>A time card from Graph's JSON: when the clock-in happened and whether a break is open.</summary>
     public static TimeCard? Parse(JsonNode? card, string teamId = "")

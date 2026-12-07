@@ -31,6 +31,45 @@ public class ShiftsClientTests
         Assert.Equal(expected, ShiftsClient.FullName(given, surname, display));
 
     [Fact]
+    public async Task Time_off_reasons_are_the_active_ones_with_their_icons()
+    {
+        var (client, http) = Make();
+        http.Respond("""{"value":[{"id":"TOR_1","displayName":"Vacation","iconType":"plane","isActive":true},{"id":"TOR_2","displayName":"Old","iconType":"cake","isActive":false},{"id":"TOR_3","displayName":"Sick"}]}""");
+        var reasons = await client.TimeOffReasonsAsync("team 1", CancellationToken.None);
+        Assert.Equal([new TimeOffReason("TOR_1", "Vacation", "plane"), new TimeOffReason("TOR_3", "Sick", "none")], reasons);
+        Assert.EndsWith("/teams/team%201/schedule/timeOffReasons", http.Requests[0].RequestUri!.AbsoluteUri);
+    }
+
+    [Fact]
+    public async Task Time_off_request_posts_the_reason_the_days_in_utc_and_the_note()
+    {
+        var (client, http) = Make();
+        http.Respond("""{"id":"TOR_req","state":"pending"}""");
+        var start = new DateTimeOffset(2026, 12, 24, 0, 0, 0, TimeSpan.FromHours(2));
+        await client.RequestTimeOffAsync("t1", "u1", "TOR_1", start, start.AddDays(2), "  Family trip ", CancellationToken.None);
+        Assert.Equal(HttpMethod.Post, http.Requests[0].Method);
+        Assert.EndsWith("/teams/t1/schedule/timeOffRequests", http.Requests[0].RequestUri!.AbsoluteUri);
+        Assert.Equal("""{"senderUserId":"u1","timeOffReasonId":"TOR_1","startDateTime":"2026-12-23T22:00:00Z","endDateTime":"2026-12-25T22:00:00Z","senderMessage":"Family trip"}""", http.Bodies[0]);
+    }
+
+    [Fact]
+    public void Time_off_without_a_note_has_no_message_and_must_end_after_it_starts()
+    {
+        var start = DateTimeOffset.UtcNow;
+        Assert.False(ShiftsClient.TimeOffBody("u", "r", start, start.AddHours(1), " ").ContainsKey("senderMessage"));
+        Assert.Throws<ArgumentException>(() => ShiftsClient.TimeOffBody("u", "r", start, start, null));
+    }
+
+    [Fact]
+    public void Whole_days_run_from_the_first_midnight_to_the_midnight_after_the_last_day()
+    {
+        var zone = TimeZoneInfo.CreateCustomTimeZone("plus2", TimeSpan.FromHours(2), "plus2", "plus2");
+        var (start, end) = ShiftsClient.WholeDays(new DateOnly(2026, 12, 25), new DateOnly(2026, 12, 24), zone);
+        Assert.Equal(new DateTimeOffset(2026, 12, 24, 0, 0, 0, TimeSpan.FromHours(2)), start);
+        Assert.Equal(new DateTimeOffset(2026, 12, 26, 0, 0, 0, TimeSpan.FromHours(2)), end);
+    }
+
+    [Fact]
     public async Task Clock_in_posts_to_the_team_schedule_with_the_token()
     {
         var (client, http) = Make();

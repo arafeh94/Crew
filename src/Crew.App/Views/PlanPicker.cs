@@ -20,12 +20,7 @@ public sealed class PlanPicker
 {
     /// <summary>Difficulty: the tiers on the shared slider (a pill with its menu, or inline in the Assign action).</summary>
     private readonly StopsPicker _points;
-    private readonly CalendarDatePicker _due = new()
-    {
-        PlaceholderText = "Pick a date",
-        MinWidth = 160,
-        FirstDayOfWeek = Windows.Globalization.DayOfWeek.Monday,
-    };
+    private readonly CalendarDatePicker _due = DateBox("Pick a date", minWidth: 160);
     private DateOnly? _date;
     private bool _setting;
     private readonly TextBlock _dueLabel = new();
@@ -136,9 +131,4 @@ public sealed class PlanPicker
         _dueLabel.Text = _date is { } d ? NoteTokens.DueLabel(d, DateOnly.FromDateTime(DateTime.Today)) : "Expected by";
     }
 
-    private static UIElement Field(string label, UIElement control)
-    {
-        var caption = new TextBlock { Text = label, FontSize = 12, Foreground = Theme.B(Theme.Current.Text2) };
-        return new StackPanel { Spacing = 4, Children = { caption, control } };
-    }
 }

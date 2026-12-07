@@ -695,6 +695,21 @@ internal static partial class WindowHelpers
         return grid;
     }
 
+    /// <summary>A control with its caption above it (Expected by, Reason, First day).</summary>
+    public static FrameworkElement Field(string label, UIElement control)
+    {
+        var caption = new TextBlock { Text = label, FontSize = 12, Foreground = Crew.App.Services.Theme.B(Crew.App.Services.Theme.Current.Text2) };
+        return new StackPanel { Spacing = 4, Children = { caption, control } };
+    }
+
+    /// <summary>Crew's date box: a calendar that drops down, weeks starting on Monday.</summary>
+    public static CalendarDatePicker DateBox(string placeholder, double minWidth = 0) => new()
+    {
+        PlaceholderText = placeholder,
+        MinWidth = minWidth,
+        FirstDayOfWeek = Windows.Globalization.DayOfWeek.Monday,
+    };
+
     public static Border Bone(double width, double height, double radius = 4)
     {
         var p = Crew.App.Services.Theme.Current;
