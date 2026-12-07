@@ -383,13 +383,7 @@ public sealed class ClockButton
         var menu = new MenuFlyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight };
         foreach (var place in ClockPlace.All)
         {
-            var item = new RadioMenuFlyoutItem
-            {
-                Text = place,
-                GroupName = "clock-place",
-                IsChecked = place == _clock.Place,
-                Icon = new FontIcon { Glyph = Glyphs.ClockPlace(place) },
-            };
+            var item = ChoiceItem(place, new FontIcon { Glyph = Glyphs.ClockPlace(place) }, place == _clock.Place);
             item.Click += (_, _) => _clock.SetPlace(place); // Changed redraws the open panel with its label
             menu.Items.Add(item);
         }

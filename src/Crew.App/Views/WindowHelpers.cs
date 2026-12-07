@@ -748,6 +748,61 @@ internal static partial class WindowHelpers
         return (root, arrow);
     }
 
+    /// <summary>
+    /// A choice in a chevron menu (Merge's methods, Clock in's places): its icon and name, and the chosen one on a
+    /// highlighted row with the accent bar on its left and a check on its right (Designs/crew-clock, frame 2).
+    /// </summary>
+    public static MenuFlyoutItem ChoiceItem(string text, IconElement? icon, bool chosen)
+    {
+        var item = new MenuFlyoutItem { Text = text, Icon = icon, Template = ChoiceTemplate(chosen) };
+        if (chosen) Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, text + ", chosen");
+        return item;
+    }
+
+    private static readonly Dictionary<string, ControlTemplate> ChoiceTemplates = [];
+
+    /// <summary>The choice row's look in the theme's colours: one template per theme and state, shared by every row.</summary>
+    private static ControlTemplate ChoiceTemplate(bool chosen)
+    {
+        var p = Crew.App.Services.Theme.Current;
+        static string Argb(string hex, int alpha) => "#" + alpha.ToString("X2") + hex.TrimStart('#')[^6..];
+        var key = $"{chosen}|{p.Accent}|{p.Text1}";
+        if (ChoiceTemplates.TryGetValue(key, out var kept)) return kept;
+        var xaml = $$"""
+            <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="MenuFlyoutItem">
+              <Grid Margin="4,1,4,1" Height="34" CornerRadius="4" Background="{{(chosen ? Argb(p.Text1, 0x16) : "Transparent")}}">
+                <VisualStateManager.VisualStateGroups>
+                  <VisualStateGroup x:Name="CommonStates">
+                    <VisualState x:Name="Normal"/>
+                    <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="Hover.Opacity" Value="1"/></VisualState.Setters></VisualState>
+                    <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="Hover.Opacity" Value="1"/></VisualState.Setters></VisualState>
+                    <VisualState x:Name="Disabled"><VisualState.Setters><Setter Target="Body.Opacity" Value="0.45"/></VisualState.Setters></VisualState>
+                  </VisualStateGroup>
+                </VisualStateManager.VisualStateGroups>
+                <Border x:Name="Hover" Background="{{Argb(p.Text1, 0x10)}}" CornerRadius="4" Opacity="0"/>
+                <Border Width="3" Height="14" CornerRadius="1.5" HorizontalAlignment="Left" Background="{{Argb(p.Accent, 0xFF)}}"
+                        Visibility="{{(chosen ? "Visible" : "Collapsed")}}"/>
+                <Grid x:Name="Body" Padding="12,0,10,0" ColumnSpacing="12">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="16"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <Viewbox Width="16" Height="16" VerticalAlignment="Center">
+                    <ContentPresenter Content="{TemplateBinding Icon}" Foreground="{{Argb(p.Text1, 0xFF)}}"/>
+                  </Viewbox>
+                  <TextBlock Grid.Column="1" Text="{TemplateBinding Text}" FontSize="14" VerticalAlignment="Center"
+                             Foreground="{{Argb(p.Text1, 0xFF)}}"/>
+                  <FontIcon Grid.Column="2" Glyph="&#xE73E;" FontSize="12" Margin="16,0,0,0" VerticalAlignment="Center"
+                            Foreground="{{Argb(p.Text1, 0xFF)}}" Visibility="{{(chosen ? "Visible" : "Collapsed")}}"/>
+                </Grid>
+              </Grid>
+            </ControlTemplate>
+            """;
+        return ChoiceTemplates[key] = (ControlTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(xaml);
+    }
+
     /// <summary>A control with its caption above it (Expected by, Reason, First day).</summary>
     public static FrameworkElement Field(string label, UIElement control)
     {

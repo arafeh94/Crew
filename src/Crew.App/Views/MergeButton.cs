@@ -150,7 +150,7 @@ public sealed class MergeButton
         foreach (var o in options)
         {
             if (o.Command is not null && commandsStart) { commandsStart = false; _menu.Items.Add(new MenuFlyoutSeparator()); }
-            var item = new RadioMenuFlyoutItem { Text = o.Label, GroupName = "merge-method", IsChecked = o.Id == chosen };
+            var item = ChoiceItem(o.Label, null, o.Id == chosen);
             item.Click += (_, _) =>
             {
                 MergeDialog.Remember(s => s.MergeMethod = o.Id);
