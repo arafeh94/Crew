@@ -15,7 +15,7 @@ internal sealed class AgentBar
 {
     private readonly Button _attach = IconButton("\uE723", "Attach files");
     private readonly Button _send = IconButton("\uE724", "Send");
-    private readonly FrameworkElement _inputRow;
+    private readonly Grid _inputRow, _row;
 
     public Border Root { get; }
     public TextBox Input { get; }
@@ -29,7 +29,7 @@ internal sealed class AgentBar
 
     public AgentBar(string placeholder, params FrameworkElement[] buttons)
     {
-        Input = new TextBox { PlaceholderText = placeholder, AcceptsReturn = false, Width = 460 };
+        Input = new TextBox { PlaceholderText = placeholder, AcceptsReturn = false, MinWidth = 160 };
         Error = new TextBlock
         {
             Foreground = Theme.B(Theme.Current.Critical),
@@ -52,9 +52,12 @@ internal sealed class AgentBar
         _send.IsEnabled = false;
         Input.TextChanged += (_, _) => _send.IsEnabled = HasRequest;
         Files.Changed += () => _send.IsEnabled = HasRequest;
-        _inputRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { _attach, Input, _send } };
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _inputRow } };
-        foreach (var b in buttons) row.Children.Add(b);
+        // The box takes the width the buttons leave (the bar is as wide as its place allows, up to 820), so the
+        // buttons are never pushed off its edge: a fixed-width box pushed them out of a narrow tab.
+        _inputRow = Columns(4, _attach, Input, _send);
+        _inputRow.ColumnDefinitions[1].Width = new GridLength(1, GridUnitType.Star);
+        _row = Columns(8, [_inputRow, .. buttons]);
+        _row.ColumnDefinitions[0].Width = new GridLength(1, GridUnitType.Star);
         Root = new Border
         {
             Background = Theme.B(Theme.Current.Card),
@@ -64,9 +67,9 @@ internal sealed class AgentBar
             Padding = new Thickness(8),
             MaxWidth = 820,
             Margin = new Thickness(12, 12, 12, 24),
-            HorizontalAlignment = HorizontalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Bottom,
-            Child = new StackPanel { Spacing = 6, Children = { row, Files.Root, Error } },
+            Child = new StackPanel { Spacing = 6, Children = { _row, Files.Root, Error } },
         };
         ActionControls.AcceptImageDrops(Root, files => Files.Add(files), ShowError, anyFile: true);
     }
@@ -86,7 +89,24 @@ internal sealed class AgentBar
     public void ShowInput(string? placeholder)
     {
         _inputRow.Visibility = placeholder is null ? Visibility.Collapsed : Visibility.Visible;
+        // Buttons alone: the bar hugs them, centred.
+        _row.ColumnDefinitions[0].Width = placeholder is null ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
+        Root.HorizontalAlignment = placeholder is null ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
         if (placeholder is not null) Input.PlaceholderText = placeholder;
+    }
+
+    /// <summary>The elements side by side, each in its own column (sized to it), centred on the row's line.</summary>
+    private static Grid Columns(double spacing, params FrameworkElement[] items)
+    {
+        var grid = new Grid { ColumnSpacing = spacing };
+        foreach (var item in items)
+        {
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(item, grid.Children.Count);
+            item.VerticalAlignment = VerticalAlignment.Center;
+            grid.Children.Add(item);
+        }
+        return grid;
     }
 
     public void Focus()

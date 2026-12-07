@@ -11,9 +11,10 @@ namespace Crew.App.Views;
 /// A widget's tab. New: the launcher (<see cref="WidgetComposer"/>); its Plan starts a conversation with the builder
 /// agent (<see cref="WidgetChat"/>), and the tab becomes that chat, full page. The user always chats (answers never
 /// change the widget); Build turns the chat into a plan and builds it as an agent round, with the agent's steps and
-/// Stop over the widget's side while it runs (<see cref="AgentOverlay"/>) and the conversation beside it. Editing: the
-/// widget with the conversation in a panel on its right and the bar (<see cref="AgentBar"/>: the box, Build, Undo,
-/// Cancel, which asks first, and Save) floating over it. The conversation is kept with the widget, so it is there
+/// Stop over the widget while it runs (<see cref="AgentOverlay"/>). Editing: the widget at full brightness with the bar
+/// (<see cref="AgentBar"/>: the box and Build) floating at the bottom; clicking the box opens the conversation in a card
+/// over it with the rest faded, and a click outside closes it. Undo, Cancel (which asks first) and Save sit at the right
+/// of the steps. The conversation is kept with the widget, so it is there
 /// again the next time it is edited. Until it is saved, the steps (Plan, Build, Try it, Save) show over the page, the
 /// same as on a Self heal or Idea! tab. The widget's own tab buttons, Refresh, Edit (Save while editing), Pin and Uninstall are one
 /// menu on the tab: its ⋯ (<see cref="Actions"/>) and its right-click (<see cref="Menu"/>).
@@ -42,24 +43,39 @@ public sealed partial class WidgetPage
     private readonly AgentOverlay _overlay = new();
     private readonly StepsBar _steps = new("Plan", "Build", "Try it", "Save");
 
-    // The conversation: full page in Chat (over the bar), else in the panel on the right (the bar floats over the widget).
+    // The conversation: full page in Chat (over the bar), else in a card over the bar (Designs/crew-widget-chat, frames 6-7).
     private readonly AgentConversation _conversation = new("Ask anything about this widget, or describe a change and press Build.");
     private readonly Grid _chatPage = new() { Background = Theme.B(Theme.Current.Page) };
     private readonly Border _chatHost = new(), _chatBarHost = new();
-    private readonly Border _panel = new()
-    {
-        Width = 400,
-        Background = Theme.B(Theme.Current.Card),
-        BorderBrush = Theme.B(Theme.Current.Border),
-        BorderThickness = new Thickness(1, 0, 0, 0),
-        Padding = new Thickness(18, 16, 18, 8),
-    };
-    private readonly Border _panelHost = new();
     private readonly Button _build = CrewButton("\uE945", "Build", primary: true);
     private bool _asking; // an answer is on its way
 
-    // While editing: the widget faded behind, the edit bar at the bottom centre.
-    private readonly Grid _editBar = new() { Background = Theme.B(Theme.Current.Page, 0xB8) };
+    // While editing: the widget at full brightness, the bar floating at the bottom centre. Clicking the box opens the
+    // conversation in a card over it, everything else faded behind (the focus is the chat); a click on the faded part,
+    // or Esc, closes it. Undo, Cancel and Save sit at the right of the steps.
+    private readonly Grid _editBar = new();
+    private readonly Border _fade = new() { Background = Theme.B(Theme.Current.Page, 0xB0), Visibility = Visibility.Collapsed };
+    private readonly StackPanel _dock = new() { MaxWidth = 784, VerticalAlignment = VerticalAlignment.Bottom };
+    private readonly Border _card = new()
+    {
+        Background = Theme.B(Theme.Current.Card),
+        BorderBrush = Theme.B(Theme.Current.Border),
+        BorderThickness = new Thickness(1),
+        CornerRadius = new CornerRadius(12),
+        Padding = new Thickness(18, 14, 18, 4),
+        Margin = new Thickness(12, 0, 12, 0),
+        Visibility = Visibility.Collapsed,
+    };
+    private readonly Border _cardHost = new();
+    private readonly StackPanel _editActions = new()
+    {
+        Orientation = Orientation.Horizontal,
+        Spacing = 8,
+        HorizontalAlignment = HorizontalAlignment.Right,
+        VerticalAlignment = VerticalAlignment.Center,
+        Margin = new Thickness(0, 4, 24, 0),
+    };
+    private bool _savePrimary;
     private readonly AgentBar _bar;
     private readonly Button _undo = CrewButton("\uE7A7", "Undo");
     private readonly Button _cancel = CrewButton("\uE711", "Cancel");
@@ -116,10 +132,19 @@ public sealed partial class WidgetPage
         var (buildRow, agentArrow) = SplitButton(_build, "Builder agent", primary: true);
         BuilderAgents.Arrow(agentArrow);
         _build.Click += (_, _) => _ = BuildAsync();
-        _bar = new AgentBar("Ask anything or describe a change", buildRow, _undo, _cancel, _save);
+        _bar = new AgentBar("Ask anything or describe a change", buildRow);
         _bar.Send += () => _ = AskAsync(_bar.Request(), fromBar: true);
         _bar.Input.TextChanged += (_, _) => UpdateBuild();
         _bar.Files.Changed += UpdateBuild;
+        _bar.Input.GotFocus += (_, _) => OpenChat();
+        // A click on the box it already has the focus of (after a click on the faded part) opens it again.
+        _bar.Input.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => OpenChat()), handledEventsToo: true);
+        _bar.Input.KeyDown += (_, e) =>
+        {
+            if (e.Key != Windows.System.VirtualKey.Escape || _card.Visibility != Visibility.Visible) return;
+            e.Handled = true;
+            CloseChat();
+        };
 
         // Chat: the conversation in a centred column, the bar under it.
         var chatColumn = new Grid { MaxWidth = 820, Padding = new Thickness(24, 8, 24, 0) };
@@ -129,11 +154,11 @@ public sealed partial class WidgetPage
         chatColumn.Children.Add(_chatHost);
         chatColumn.Children.Add(_chatBarHost);
         _chatPage.Children.Add(chatColumn);
-        // The panel: its heading, then the conversation.
-        var panelGrid = new Grid { RowSpacing = 12 };
-        panelGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        panelGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        panelGrid.Children.Add(new TextBlock
+        // The card: its heading, then the conversation (as tall as it is, up to what the tab leaves, then it scrolls).
+        var cardGrid = new Grid { RowSpacing = 10 };
+        cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        cardGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        cardGrid.Children.Add(new TextBlock
         {
             Text = "CONVERSATION",
             FontSize = 11,
@@ -141,9 +166,18 @@ public sealed partial class WidgetPage
             CharacterSpacing = 120,
             Foreground = Theme.B(Theme.Current.Text3),
         });
-        Grid.SetRow(_panelHost, 1);
-        panelGrid.Children.Add(_panelHost);
-        _panel.Child = panelGrid;
+        Grid.SetRow(_cardHost, 1);
+        cardGrid.Children.Add(_cardHost);
+        _card.Child = cardGrid;
+        _root.SizeChanged += (_, e) => _card.MaxHeight = Math.Max(160, e.NewSize.Height - 220);
+        _fade.PointerPressed += (_, e) => { e.Handled = true; CloseChat(); };
+        _dock.Children.Add(_card);
+        _dock.Children.Add(_bar.Root);
+        _editBar.Children.Add(_fade);
+        _editBar.Children.Add(_dock);
+        _editActions.Children.Add(_undo);
+        _editActions.Children.Add(_cancel);
+        _editActions.Children.Add(_save);
         _undo.Click += (_, _) => Undo();
         _cancel.Click += (_, _) => _ = ConfirmCancelAsync();
         _save.Click += (_, _) => Save();
@@ -152,7 +186,6 @@ public sealed partial class WidgetPage
         _actions.Width = _actions.Height = 22;
         if (_actions.Content is FontIcon more) more.FontSize = 10;
         _actions.VerticalAlignment = VerticalAlignment.Center;
-        _editBar.Children.Add(_bar.Root);
 
         var resume = CrewButton("\uE768", "Resume", primary: true);
         resume.HorizontalAlignment = HorizontalAlignment.Center;
@@ -171,20 +204,18 @@ public sealed partial class WidgetPage
             },
         });
 
-        // The steps on top (until saved); the page, and what covers it, under them; the conversation panel on the right.
+        // The steps on top (until saved), with Undo, Cancel and Save at their right while editing; the page, and what
+        // covers it, under them. The edit layer covers the steps too, so the fade does.
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        _root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        _root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumnSpan(_steps.Root, 2);
-        _root.Children.Add(_steps.Root);
-        foreach (var layer in new FrameworkElement[] { _view, _builder, _chatPage, _overlay.Root, _editBar, _paused, _panel })
+        _root.Children.Add(new Grid { Children = { _steps.Root, _editActions } });
+        foreach (var layer in new FrameworkElement[] { _view, _builder, _chatPage, _overlay.Root, _editBar, _paused })
         {
             Grid.SetRow(layer, 1);
-            if (layer == _panel) Grid.SetColumn(layer, 1);
-            else if (layer == _builder || layer == _chatPage || layer == _paused) Grid.SetColumnSpan(layer, 2);
             _root.Children.Add(layer);
         }
+        Grid.SetRow(_editBar, 0);
+        Grid.SetRowSpan(_editBar, 2);
         if (!isNew) _host.Chat().Interrupted(id); // a build Crew was closed during: stopped
 
         if (isNew) Show(Mode.Builder);
@@ -374,10 +405,11 @@ public sealed partial class WidgetPage
         _steps.Root.Visibility = mode is Mode.Builder or Mode.Chat or Mode.Working or Mode.Editing ? Visibility.Visible : Visibility.Collapsed;
         _steps.Set(mode switch { Mode.Working => 1, Mode.Editing => 2, _ => 0 });
         _editBar.Visibility = mode == Mode.Editing ? Visibility.Visible : Visibility.Collapsed;
-        // The conversation: full page with the bar under it (Chat), or in the panel with the bar over the widget.
+        // The conversation: full page with the bar under it (Chat), or in the card over the bar (Editing).
         var talking = mode is Mode.Chat or Mode.Working or Mode.Editing;
         _chatPage.Visibility = mode == Mode.Chat ? Visibility.Visible : Visibility.Collapsed;
-        _panel.Visibility = mode is Mode.Working or Mode.Editing ? Visibility.Visible : Visibility.Collapsed;
+        _editActions.Visibility = mode == Mode.Editing ? Visibility.Visible : Visibility.Collapsed;
+        if (mode != Mode.Editing) CloseChat();
         Place(mode == Mode.Chat);
         if (talking) Refresh();
         _actions.Visibility = mode is Mode.Editing or Mode.Saved or Mode.Paused ? Visibility.Visible : Visibility.Collapsed;
@@ -389,13 +421,13 @@ public sealed partial class WidgetPage
     }
 
     /// <summary>
-    /// Puts the conversation and the bar on the chat page (<paramref name="chat"/>) or on the widget's side (the panel,
-    /// and the bar over the widget). Each is in one of its two hosts, asked by the host: an element's Parent comes back
-    /// as another wrapper than the host's, so comparing them said "elsewhere" and added it twice, which WinUI refuses.
+    /// Puts the conversation and the bar on the chat page (<paramref name="chat"/>) or over the widget (the card, and
+    /// the bar under it). Each is in one of its two hosts, asked by the host: an element's Parent comes back as another
+    /// wrapper than the host's, so comparing them said "elsewhere" and added it twice, which WinUI refuses.
     /// </summary>
     private void Place(bool chat)
     {
-        var (to, from) = chat ? (_chatHost, _panelHost) : (_panelHost, _chatHost);
+        var (to, from) = chat ? (_chatHost, _cardHost) : (_cardHost, _chatHost);
         if (to.Child is null)
         {
             from.Child = null;
@@ -404,15 +436,25 @@ public sealed partial class WidgetPage
         var barOnChat = _chatBarHost.Child is not null;
         if (chat && !barOnChat)
         {
-            _editBar.Children.Remove(_bar.Root);
+            _dock.Children.Remove(_bar.Root);
             _chatBarHost.Child = _bar.Root;
         }
         else if (!chat && barOnChat)
         {
             _chatBarHost.Child = null;
-            _editBar.Children.Add(_bar.Root);
+            _dock.Children.Add(_bar.Root);
         }
     }
+
+    /// <summary>The box was clicked while editing: the conversation over it, the rest faded (once there is one).</summary>
+    private void OpenChat()
+    {
+        if (_mode != Mode.Editing || _host.Store.Chat(Id).Count == 0 && !_asking) return;
+        _card.Visibility = _fade.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>A click on the faded part, or Esc: the conversation goes, the widget is in front again.</summary>
+    private void CloseChat() => _card.Visibility = _fade.Visibility = Visibility.Collapsed;
 
     /// <summary>The conversation as kept, changed in place; Build follows it.</summary>
     private void Refresh()
@@ -425,8 +467,15 @@ public sealed partial class WidgetPage
     /// <summary>Build can run with something said since the last build, or words in the box (they go with it).</summary>
     private void UpdateBuild() => UpdateBuild(_host.Store.Chat(Id));
 
-    private void UpdateBuild(IReadOnlyList<ChatTurn> turns) =>
-        _build.IsEnabled = _mode != Mode.Working && !_asking && (_bar.HasRequest || WidgetChat.HasUnbuilt(turns));
+    private void UpdateBuild(IReadOnlyList<ChatTurn> turns)
+    {
+        var toBuild = _bar.HasRequest || WidgetChat.HasUnbuilt(turns);
+        _build.IsEnabled = _mode != Mode.Working && !_asking && toBuild;
+        // One accent button: Build while there is something to build, else Save.
+        if (_savePrimary == !toBuild) return;
+        _savePrimary = !toBuild;
+        Style(_save, _savePrimary ? ButtonKind.Contained : ButtonKind.Outlined);
+    }
 
     /// <summary>
     /// The launcher's Plan: the box's request with its chips' context (a folder is given to the widget now) is the
@@ -457,6 +506,7 @@ public sealed partial class WidgetPage
         chat.Say(Id, text);
         _asking = true;
         Refresh();
+        OpenChat();
         try { await chat.AnswerAsync(Id, CancellationToken.None); }
         catch (Exception ex) { Log.Write($"widget {Id}: answer: {ex.Message}"); }
         finally { _asking = false; }
