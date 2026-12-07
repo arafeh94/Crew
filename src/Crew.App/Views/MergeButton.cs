@@ -35,9 +35,6 @@ public sealed class MergeButton
     /// <summary>The label part's width, the same on every merge button (the PR table's column fits it and the ⌄).</summary>
     private const double MainWidth = 150;
 
-    /// <summary>The tallest the label grows (a short one like "Merge"), so the button's height stays the same.</summary>
-    private const double LabelHeight = 18;
-
     /// <param name="repos">The project folders of the pull requests it merges, known before they are read: what it
     /// offers (and so its label) comes from these projects only.</param>
     /// <param name="prs">The pull requests it merges (one, or an issue's open ones), read when it's clicked.</param>
@@ -51,44 +48,13 @@ public sealed class MergeButton
         _merged = merged;
         _closed = closed ?? (_ => App.RefreshPullRequests());
         _main = CrewButton(MergeDialog.Glyph, "Merge", primary: true);
-        _main.CornerRadius = new CornerRadius(4, 0, 0, 4);
-        // One fixed size everywhere, label only (no icon): the label scales to fill it, smaller for a long command
-        // title, bigger for a short one (up to LabelHeight), and never changes the button's size.
+        // One fixed size everywhere, label only: the label scales to fill it (SplitButton's fitLabel), smaller for a
+        // long command title, bigger for a short one, and never changes the button's size.
         _main.Width = MainWidth;
-        _main.Padding = new Thickness(12, 6, 12, 6);
-        _main.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-        _main.VerticalAlignment = VerticalAlignment.Stretch;
-        if (_main.Content is StackPanel look && look.Children.OfType<TextBlock>().FirstOrDefault() is { } text)
-        {
-            look.Children.Clear();
-            _main.Content = new Viewbox
-            {
-                Child = text,
-                Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform,
-                StretchDirection = StretchDirection.Both,
-                Height = LabelHeight,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-        }
-        // The ⌄: a narrow square-ish part of the same button, its chevron centred, a hairline between the two.
-        _arrow = CrewButton("", "", primary: true);
-        _arrow.Content = new FontIcon { Glyph = "", FontSize = 10, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        _arrow.CornerRadius = new CornerRadius(0, 4, 4, 0);
-        _arrow.Padding = new Thickness(0);
-        _arrow.Width = 30;
-        _arrow.VerticalAlignment = VerticalAlignment.Stretch;
-        _arrow.HorizontalContentAlignment = HorizontalAlignment.Center;
-        _arrow.VerticalContentAlignment = VerticalAlignment.Center;
-        _arrow.Margin = new Thickness(1, 0, 0, 0);
+        var (root, arrow) = SplitButton(_main, "Merge method", primary: true, fitLabel: true, arrowWidth: 30);
+        _arrow = arrow;
         _arrow.Flyout = _menu;
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_arrow, "Merge method");
-        var root = new Grid { VerticalAlignment = VerticalAlignment.Center };
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(_arrow, 1);
-        root.Children.Add(_main);
-        root.Children.Add(_arrow);
+        root.VerticalAlignment = VerticalAlignment.Center;
         Root = root;
         // Right-click: ask GitHub again which methods the repos allow, and re-read their commands.
         ToolTipService.SetToolTip(_main, "Right-click to refresh the merge methods");

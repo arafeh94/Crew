@@ -696,21 +696,46 @@ internal static partial class WindowHelpers
     }
 
     /// <summary>
-    /// A button with a chevron joined on its right (Build with {agent}, Clock in at a place): the button does the
-    /// action, the chevron opens the choice that goes with it. Returns the pair, and the chevron to open the choice at.
+    /// Crew's one button with a chevron joined on its right (Merge, Build with {agent}, Clock in · Office): the button
+    /// runs the remembered choice its label names, the chevron opens the choices (and actions) that go with it.
+    /// Returns the pair, and the chevron to open them at.
     /// </summary>
     /// <param name="stretch">The button takes the row's width; the chevron keeps its own.</param>
-    public static (Grid Root, Button Arrow) SplitButton(Button main, string arrowName, bool primary, bool stretch = false)
+    /// <param name="fitLabel">
+    /// Label only (no icon), scaled to fill the button: smaller for a long label, bigger for a short one (up to 18 px
+    /// tall), never changing the button's size.
+    /// </param>
+    public static (Grid Root, Button Arrow) SplitButton(Button main, string arrowName, bool primary, bool stretch = false,
+        bool fitLabel = false, double arrowWidth = 34)
     {
-        var corner = main.CornerRadius;
+        // Before its style applies a button reads no corners: Crew's are 4 (the pair would come out square).
+        var corner = main.CornerRadius == default ? new CornerRadius(4) : main.CornerRadius;
         main.CornerRadius = new CornerRadius(corner.TopLeft, 0, 0, corner.BottomLeft);
+        if (fitLabel && main.Content is StackPanel look && look.Children.OfType<TextBlock>().FirstOrDefault() is { } text)
+        {
+            look.Children.Clear();
+            main.Padding = new Thickness(12, 6, 12, 6);
+            main.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            main.VerticalAlignment = VerticalAlignment.Stretch;
+            main.Content = new Viewbox
+            {
+                Child = text,
+                Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform,
+                StretchDirection = StretchDirection.Both,
+                Height = 18,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+        }
         var arrow = CrewButton("", "", primary: primary);
         arrow.Content = new FontIcon { Glyph = "\uE70D", FontSize = 10, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         arrow.CornerRadius = new CornerRadius(0, corner.TopRight, corner.BottomRight, 0);
         arrow.Padding = new Thickness(0);
-        arrow.Width = 34;
+        arrow.Width = arrowWidth;
         arrow.MinHeight = main.MinHeight;
         arrow.VerticalAlignment = VerticalAlignment.Stretch;
+        arrow.HorizontalContentAlignment = HorizontalAlignment.Center;
+        arrow.VerticalContentAlignment = VerticalAlignment.Center;
         arrow.Margin = new Thickness(1, 0, 0, 0);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(arrow, arrowName);
         var root = new Grid();

@@ -390,11 +390,34 @@ public sealed class ClockButton
                 IsChecked = place == _clock.Place,
                 Icon = new FontIcon { Glyph = Glyphs.ClockPlace(place) },
             };
-            item.Click += (_, _) => _clock.SetPlace(place); // Changed redraws the open panel with its icon
+            item.Click += (_, _) => _clock.SetPlace(place); // Changed redraws the open panel with its label
             menu.Items.Add(item);
         }
+        AddWidgetItems(menu);
         return menu;
     }
+
+    /// <summary>Widgets' own clock buttons (crew.buttons, place "clock") in a chevron menu, after a line.</summary>
+    private void AddWidgetItems(MenuFlyout menu)
+    {
+        var buttons = WidgetHost.Instance.Buttons(Crew.Core.Widgets.ButtonPlaces.Clock);
+        if (buttons.Count == 0) return;
+        if (menu.Items.Count > 0) menu.Items.Add(new MenuFlyoutSeparator());
+        foreach (var (view, button) in buttons)
+        {
+            var item = new MenuFlyoutItem { Text = button.Label.Length > 0 ? button.Label : button.Id, Icon = WidgetButtonRow.MenuIconOf(button) };
+            item.Click += (_, _) => view.ClickButton(button, ClockPayload());
+            menu.Items.Add(item);
+        }
+    }
+
+    /// <summary>What a clock button's click tells its widget: the clock now, the place, and since when.</summary>
+    private Crew.Core.Widgets.ClockClick ClockPayload() => _clock.Card switch
+    {
+        { OnBreak: true } c => new("break", c.Place?.ToLowerInvariant(), c.BreakSince ?? c.ClockedInAt),
+        { } c => new("in", c.Place?.ToLowerInvariant(), c.ClockedInAt),
+        null => new("out", _clock.Place.ToLowerInvariant(), null),
+    };
 
     /// <summary>Where a teammate clocked in, on their face's top right: a house (remote) or a briefcase (office).</summary>
     private static Border PlaceBadge(string place)
@@ -452,10 +475,10 @@ public sealed class ClockButton
 
         // Own actions.
         var actions = new Grid { ColumnSpacing = 8 };
-        void Add(FrameworkElement b)
+        void Add(FrameworkElement b, bool hug = false)
         {
             b.HorizontalAlignment = HorizontalAlignment.Stretch;
-            actions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            actions.ColumnDefinitions.Add(new ColumnDefinition { Width = hug ? GridLength.Auto : new GridLength(1, GridUnitType.Star) });
             Grid.SetColumn(b, actions.ColumnDefinitions.Count - 1);
             actions.Children.Add(b);
         }
@@ -466,7 +489,19 @@ public sealed class ClockButton
             var leave = CrewButton(GlyphOut, "Clock out");
             leave.Click += async (_, _) => { _flyout.Hide(); await _clock.ClockOutAsync(); };
             Add(pause);
-            Add(leave);
+            // Clock out gets a chevron only when widgets added clock buttons: they're reachable while clocked in too.
+            if (WidgetHost.Instance.Buttons(Crew.Core.Widgets.ButtonPlaces.Clock).Count > 0)
+            {
+                var (pair, more) = SplitButton(leave, "More", primary: false, stretch: true);
+                more.Click += (_, _) =>
+                {
+                    var menu = new MenuFlyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight };
+                    AddWidgetItems(menu);
+                    menu.ShowAt(more);
+                };
+                Add(pair);
+            }
+            else Add(leave);
         }
         else
         {
@@ -479,10 +514,11 @@ public sealed class ClockButton
                     sent: () => _flyout.Hide());
                 _flyout.Content = _timeOff.Root;
             };
-            Add(off);
-            // Clock in, with its chevron: where you work today (its icon), sent as the time card's note.
+            Add(off, hug: true);
+            // Clock in · Office, like Merge: one click clocks in at the remembered place (the time card's note); the
+            // chevron changes it, and holds the widgets' clock buttons.
             var place = _clock.Place;
-            var join = CrewButton(Glyphs.ClockPlace(place), "Clock in", primary: true);
+            var join = CrewButton(GlyphIn, "Clock in · " + place, primary: true);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(join, "Clock in, " + place.ToLowerInvariant());
             join.Click += async (_, _) =>
             {
@@ -490,7 +526,7 @@ public sealed class ClockButton
                 if (_clock.NeedsSignIn) await _clock.SignInAgainAsync(thenClockIn: true);
                 else await _clock.ClockInAsync();
             };
-            var (pair, where) = SplitButton(join, "Where you work today", primary: true, stretch: true);
+            var (pair, where) = SplitButton(join, "Where you work today", primary: true, stretch: true, fitLabel: true);
             where.Click += (_, _) => PlaceMenu().ShowAt(where);
             Add(pair);
         }

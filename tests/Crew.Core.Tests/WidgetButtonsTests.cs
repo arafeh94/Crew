@@ -149,4 +149,8 @@ public class ButtonPathTests
     [Fact]
     public void A_changed_path_is_a_changed_button() =>
         Assert.NotEqual(new WidgetButton("a", "card", "x", "a", Path: "M0,0 Z"), new WidgetButton("a", "card", "x", "a", Path: "M1,1 Z"));
+
+    [Fact]
+    public void The_widget_reference_documents_every_place() =>
+        Assert.All(ButtonPlaces.All, p => Assert.Contains($"| `{p}` |", WidgetPrompt.Reference()));
 }

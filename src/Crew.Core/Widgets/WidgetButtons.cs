@@ -45,7 +45,13 @@ public static class ButtonPlaces
     /// <summary>Each notification in the Inbox, next to READ, with its label shown. Payload: <see cref="InboxClick"/>.</summary>
     public const string Inbox = "inbox";
 
-    public static readonly IReadOnlyList<string> All = [Tab, Titlebar, Issue, Card, Comments, Inbox];
+    /// <summary>
+    /// The clock panel's chevron menus: Clock in's (under Office / Remote) while clocked out, Clock out's while in.
+    /// Payload: <see cref="ClockClick"/>.
+    /// </summary>
+    public const string Clock = "clock";
+
+    public static readonly IReadOnlyList<string> All = [Tab, Titlebar, Issue, Card, Comments, Inbox, Clock];
 }
 
 /// <summary>What a notification is about, read from its title (the Inbox keeps the text Windows showed).</summary>
@@ -90,6 +96,15 @@ public record ContextSubtasks(int Done, int Total);
 /// <param name="Stale">The card is marked stale.</param>
 /// <param name="Subtasks">Null when the issue has none.</param>
 public record CardClick(ContextIssue Issue, double HoursInStatus, bool Stale, ContextSubtasks? Subtasks);
+
+/// <summary>A click on a <c>clock</c> button: the user's clock now.</summary>
+/// <param name="State">"out", "in" or "break".</param>
+/// <param name="Place">
+/// "office" or "remote": where they clocked in (null when that clock-in has no place, e.g. from the Teams app); when
+/// out, where Clock in would put them.
+/// </param>
+/// <param name="Since">Since when they're in, or on the break; null when out.</param>
+public record ClockClick(string State, string? Place, DateTimeOffset? Since);
 
 /// <summary>Reads the list a widget passes to crew.buttons([...]) (or the older crew.tabButtons).</summary>
 public static class WidgetButtons

@@ -100,7 +100,7 @@ public static class WidgetPrompt
 
         `crew.buttons([{id, place, icon, label, path?, kinds?}])` puts small icon buttons on Crew's own components. `icon` is
         one Segoe Fluent Icons glyph (e.g. `"\uE768"` play, `"\uE769"` pause, `"\uE916"` stopwatch), `label` its name:
-        shown as the button's text in the Inbox, read out by screen readers elsewhere. `path` draws an icon of your own
+        shown as the button's text in the Inbox and the clock's menus, read out by screen readers elsewhere. `path` draws an icon of your own
         instead of the glyph: SVG path data (`d`) in a 16×16 box, filled even-odd in the button's colour (shapes
         inside shapes become holes), at most 4000 characters; keep `icon` as the fallback. `kinds` is for `inbox` buttons
         only: the notification kinds the button shows on, any of `comment` (a comment or a reply on an issue),
@@ -119,6 +119,7 @@ public static class WidgetPrompt
         | `card` | each issue row on Home's board, left of its "move to the next status" button | `{issue, hoursInStatus, stale, subtasks: {done, total} \| null}`: the row's issue and what the row shows |
         | `comments` | an issue's Comments card, left of its "write a comment" button, in the issue's tab and in Home's side panel | `{issue, view: "tab" \| "panel"}`: the issue whose comments these are |
         | `inbox` | each notification in the Inbox, next to READ (only on the `kinds` it names) | `{notification: {id, title, text, issueKey, at, kind}, issue}`: the notification, and the issue it is about or null |
+        | `clock` | the clock panel's ⌄ menus, as items with their label: Clock in's (under Office / Remote) while clocked out, Clock out's while clocked in | `{state: "out" \| "in" \| "break", place: "office" \| "remote" \| null, since}`: the user's clock now; `place` is where they clocked in (null without one), or when out where Clock in would put them; `since` is when the state began, null when out |
 
         ```js
         crew.buttons([{ id: "log", place: "issue", icon: "\uE916", label: "Log time" }]);
