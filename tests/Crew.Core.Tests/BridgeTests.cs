@@ -192,6 +192,16 @@ public class BridgeTests
     }
 
     [Fact]
+    public void Microsoft_is_a_bridge_method_named_for_its_service_and_documented()
+    {
+        // Named for the account it goes through, as crew.jira is: crew.microsoft, not "graph".
+        Assert.Contains("microsoft", Bridge.Methods);
+        Assert.DoesNotContain("graph", Bridge.Methods);
+        Assert.Contains("microsoft: (method, path, body) => call('microsoft'", Bridge.Script);
+        Assert.Contains("crew.microsoft(method, path, body?)", WidgetPrompt.Reference());
+    }
+
+    [Fact]
     public void JiraProjects_and_reportBug_are_bridge_methods_and_documented()
     {
         Assert.Contains("jiraProjects", Bridge.Methods);
@@ -265,8 +275,8 @@ public class BridgeTests
     [Fact]
     public void TabButtons_the_older_call_still_reads_tab_buttons()
     {
-        var list = WidgetButtons.Read(JsonDocument.Parse("""[{"id":"toggle","icon":"","label":"Play"},{"id":"next","icon":""}]""").RootElement, ButtonPlaces.Tab);
-        Assert.Equal([new WidgetButton("toggle", "tab", "", "Play"), new WidgetButton("next", "tab", "", "next")], list);
+        var list = WidgetButtons.Read(JsonDocument.Parse("""[{"id":"toggle","icon":"\uE768","label":"Play"},{"id":"next","icon":"\uE893"}]""").RootElement, ButtonPlaces.Tab);
+        Assert.Equal([new WidgetButton("toggle", "tab", "\uE768", "Play"), new WidgetButton("next", "tab", "\uE893", "next")], list);
         Assert.Empty(WidgetButtons.Read(JsonDocument.Parse("[]").RootElement, ButtonPlaces.Tab));
         Assert.Empty(WidgetButtons.Read(default, ButtonPlaces.Tab));
         Assert.Throws<ArgumentException>(() => WidgetButtons.Read(JsonDocument.Parse("""[{"icon":"x"}]""").RootElement, ButtonPlaces.Tab));

@@ -339,7 +339,7 @@ public sealed class WidgetHost
                     var body = Body(2);
                     var (status, text) = await AppHost.Instance.Jira.RawAsync(Arg(0).Length > 0 ? Arg(0) : "GET", Arg(1), body, CancellationToken.None);
                     return Bridge.Reply(call.Id, new { status, body = Parsed(text) });
-                case "graph":
+                case "microsoft":
                     // As the user, with the Microsoft account Crew signed in with (no window: Settings connects it).
                     if (!TeamsClock.Configured) throw new InvalidOperationException("Connect a Microsoft account in Crew's Settings first");
                     var (graphStatus, graphText) = await TeamsClock.Instance.Client().RawAsync(Arg(0).Length > 0 ? Arg(0) : "GET", Arg(1), Body(2), CancellationToken.None);

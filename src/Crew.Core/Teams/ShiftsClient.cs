@@ -388,7 +388,7 @@ public class ShiftsClient(HttpClient http, Func<CancellationToken, Task<string>>
     private static string Esc(string s) => Uri.EscapeDataString(s);
 
     /// <summary>
-    /// Any Microsoft Graph call as the signed-in user (a widget's crew.graph): what Graph answers, status and body,
+    /// Any Microsoft Graph call as the signed-in user (a widget's crew.microsoft): what Graph answers, status and body,
     /// errors included, so a user without access to something gets Graph's own 403 and no more.
     /// </summary>
     /// <param name="path">From the version on: /v1.0/... or /beta/...</param>
