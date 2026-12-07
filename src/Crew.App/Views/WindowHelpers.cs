@@ -757,19 +757,22 @@ internal static partial class WindowHelpers
     /// </summary>
     public static MenuFlyoutItem ChoiceItem(string text, IconElement? icon, bool chosen)
     {
-        var item = new MenuFlyoutItem { Text = text, Icon = icon, Template = ChoiceTemplate(chosen) };
+        var item = new MenuFlyoutItem { Text = text, Icon = icon, Template = ChoiceTemplate(chosen, icon is not null) };
         if (chosen) Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, text + ", chosen");
         return item;
     }
 
     private static readonly Dictionary<string, ControlTemplate> ChoiceTemplates = [];
 
-    /// <summary>The choice row's look in the theme's colours: one template per theme and state, shared by every row.</summary>
-    private static ControlTemplate ChoiceTemplate(bool chosen)
+    /// <summary>
+    /// The choice row's look in the theme's colours: one template per theme and state, shared by every row. Without an
+    /// icon it keeps no room for one, so its text lines up with the menu's plain items (Merge's Open with Claude).
+    /// </summary>
+    private static ControlTemplate ChoiceTemplate(bool chosen, bool icon)
     {
         var p = Crew.App.Services.Theme.Current;
         static string Argb(string hex, int alpha) => "#" + alpha.ToString("X2") + hex.TrimStart('#')[^6..];
-        var key = $"{chosen}|{p.Accent}|{p.Text1}";
+        var key = $"{chosen}|{icon}|{p.Accent}|{p.Text1}";
         if (ChoiceTemplates.TryGetValue(key, out var kept)) return kept;
         var xaml = $$"""
             <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -786,13 +789,13 @@ internal static partial class WindowHelpers
                 <Border x:Name="Hover" Background="{{Argb(p.Text1, 0x10)}}" CornerRadius="4" Opacity="0"/>
                 <Border Width="3" Height="14" CornerRadius="1.5" HorizontalAlignment="Left" Background="{{Argb(p.Accent, 0xFF)}}"
                         Visibility="{{(chosen ? "Visible" : "Collapsed")}}"/>
-                <Grid x:Name="Body" Padding="12,0,10,0" ColumnSpacing="12">
+                <Grid x:Name="Body" Padding="{{(icon ? "12" : "8")}},0,10,0" ColumnSpacing="{{(icon ? "12" : "0")}}">
                   <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="16"/>
+                    <ColumnDefinition Width="{{(icon ? "16" : "0")}}"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                   </Grid.ColumnDefinitions>
-                  <Viewbox Width="16" Height="16" VerticalAlignment="Center">
+                  <Viewbox Width="16" Height="16" VerticalAlignment="Center" Visibility="{{(icon ? "Visible" : "Collapsed")}}">
                     <ContentPresenter Content="{TemplateBinding Icon}" Foreground="{{Argb(p.Text1, 0xFF)}}"/>
                   </Viewbox>
                   <TextBlock Grid.Column="1" Text="{TemplateBinding Text}" FontSize="14" VerticalAlignment="Center"
