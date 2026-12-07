@@ -13,8 +13,8 @@ namespace Crew.App.Views;
 /// <summary>
 /// The widget builder's start ("What should your next widget do?"): a prompt box that grows from 2 to 6 lines, context
 /// chips that say what the widget works with (+ Jira: a project or issue, + AWS logs: one of Connect's log groups,
-/// + Local folder: a folder given to the widget), Ctrl+Enter or Build it, and three example chips that roll through
-/// <see cref="WidgetIdeas"/>: a click puts the idea's full request in the box (it doesn't send it) and turns on the chips it needs (+ AWS logs, + Local folder). <see cref="WidgetPage"/> runs the request as an agent round, as before.
+/// and a folder given to the widget when an example needs one), Ctrl+Enter or Build it, and three example chips that roll through
+/// <see cref="WidgetIdeas"/>: a click puts the idea's full request in the box (it doesn't send it) and turns on the chips it needs (+ AWS logs, a folder). <see cref="WidgetPage"/> runs the request as an agent round, as before.
 /// Self heal and Idea! switch the box from a widget to a change of Crew's own code (<see cref="AppChanges"/>): Self heal
 /// reads Crew's log and fixes what it shows (the box is optional: extra instructions or a problem to fix), Idea! builds
 /// the feature the box describes. The page stays as it is: only the picked chip lights, and the box's hint and the
@@ -47,7 +47,11 @@ internal sealed class WidgetComposer
 
     private readonly List<Context> _contexts = [];
     private readonly PullRequestsPage.WrapRow _chips = new() { Spacing = 8, LineSpacing = 8 };
-    private readonly Button _addJira, _addAws, _addFolder, _selfHeal, _idea;
+    private readonly Button _addJira, _addAws, _selfHeal, _idea;
+
+    /// <summary>Fits the footer to one line: hides Ctrl + Enter when it would push the chips onto a second.</summary>
+    private Action _fitFooter = () => { };
+    private double _hintWidth;
     private readonly SearchPicker _jira = new("", "Find a project or issue") { Command = true };
     private readonly SearchPicker _aws = new("", "Find a log group") { Command = true };
     private bool _issuesLoaded;
@@ -128,14 +132,12 @@ internal sealed class WidgetComposer
 
         _addJira = Chip("+ Jira");
         _addAws = Chip("+ AWS logs");
-        _addFolder = Chip("+ Local folder");
         _selfHeal = Chip("Self heal", glyph: "\uE95E");
         _idea = Chip("Idea!", glyph: "\uE82F");
         _selfHeal.Click += (_, _) => SetMode(Mode == Crew.Core.AppChanges.AppChangeKind.Heal ? null : Crew.Core.AppChanges.AppChangeKind.Heal);
         _idea.Click += (_, _) => SetMode(Mode == Crew.Core.AppChanges.AppChangeKind.Idea ? null : Crew.Core.AppChanges.AppChangeKind.Idea);
         _addJira.Click += async (_, _) => await OpenJiraAsync();
         _addAws.Click += (_, _) => OpenAws();
-        _addFolder.Click += async (_, _) => await PickFolderAsync();
         _jira.Changed += tag => Add(new Context(tag.StartsWith("issue:") ? tag[6..] : "Project " + tag[8..], tag.StartsWith("issue:")
             ? $"Jira issue {tag[6..]}: read it with crew.jira (GET /rest/api/3/issue/{tag[6..]})."
             : $"Jira project {tag[8..]}: search it with crew.jira (JQL project = {tag[8..]}).", null, Kind: "jira"));
@@ -191,6 +193,20 @@ internal sealed class WidgetComposer
         ActionControls.AcceptImageDrops(box, files => Files.Add(files), message => { Error!.Text = message; Error.Visibility = Visibility.Visible; }, anyFile: true);
         // Focused: an accent border and a soft accent ring around the box.
         var glow = new Border { CornerRadius = new CornerRadius(24), Padding = new Thickness(4), Background = clear, Child = box };
+        // layout: the box's sizes when they change (it drew shorter than its content: Build and the chips cut off).
+        var lastLayout = "";
+        box.LayoutUpdated += (_, _) =>
+        {
+            if (box.ActualHeight <= 0) return;
+            var inner = (FrameworkElement)box.Child;
+            var line = $"box {box.ActualHeight:0.#}/{box.DesiredSize.Height:0.#} inner {inner.ActualHeight:0.#}/{inner.DesiredSize.Height:0.#} " +
+                $"input {Input.ActualHeight:0.#}/{Input.DesiredSize.Height:0.#} files {Files.Root.ActualHeight:0.#} " +
+                $"footer {footer.ActualWidth:0.#}x{footer.ActualHeight:0.#}/{footer.DesiredSize.Height:0.#} rows {footer.RowDefinitions.Count} " +
+                $"chips {_chips.ActualWidth:0.#}x{_chips.ActualHeight:0.#}/{_chips.DesiredSize.Height:0.#} send {send.ActualHeight:0.#}/{send.DesiredSize.Height:0.#} build {Build.ActualHeight:0.#}";
+            if (line == lastLayout) return;
+            lastLayout = line;
+            Log.Write("layout: composer " + line);
+        };
         Input.GotFocus += (_, _) => { box.BorderBrush = Theme.B(p.Accent); glow.Background = Theme.Soft(p.Accent); };
         Input.LostFocus += (_, _) => { box.BorderBrush = Theme.B(p.Border); glow.Background = clear; };
         Input.TextChanged += (_, _) => Build.IsEnabled = CanSend;
@@ -217,9 +233,30 @@ internal sealed class WidgetComposer
             Build.HorizontalAlignment = narrow ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
             buildRow.ColumnDefinitions[0].Width = narrow ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
             Build.MaxWidth = narrow ? double.PositiveInfinity : 340;
-            hint.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
             if (narrow) { send.Orientation = Orientation.Vertical; } else send.Orientation = Orientation.Horizontal;
+            Fit(e.NewSize.Width);
         };
+        // The chips stay on one line beside Build: Ctrl + Enter shows only when there's room left for it.
+        void Fit(double width)
+        {
+            if (width <= 0) return;
+            var infinite = new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity);
+            double chips = 0;
+            var count = 0;
+            foreach (var c in _chips.Children)
+            {
+                c.Measure(infinite);
+                if (c.DesiredSize.Width <= 0) continue;
+                chips += c.DesiredSize.Width;
+                count++;
+            }
+            chips += Math.Max(0, count - 1) * _chips.Spacing;
+            buildRow.Measure(infinite);
+            if (hint.Visibility == Visibility.Visible) { hint.Measure(infinite); _hintWidth = Math.Max(_hintWidth, hint.DesiredSize.Width); }
+            var room = width - footer.ColumnSpacing - chips - buildRow.DesiredSize.Width;
+            hint.Visibility = width >= 520 && room >= _hintWidth + send.Spacing ? Visibility.Visible : Visibility.Collapsed;
+        }
+        _fitFooter = () => Fit(footer.ActualWidth);
 
         Error = new TextBlock
         {
@@ -428,6 +465,7 @@ internal sealed class WidgetComposer
         var heal = Mode == Crew.Core.AppChanges.AppChangeKind.Heal;
         var agent = BuilderAgents.Name(Services.AppHost.Instance.Settings.WidgetBuilder);
         var word = Mode is null ? (agent is null ? "Build it" : "Build") : heal ? "Heal" : "Build";
+        _fitFooter();
         Relabel(Build, Mode is null ? _buildGlyph : heal ? "" : "", agent is null ? word : $"{word} with {agent}");
     }
 
@@ -546,9 +584,9 @@ internal sealed class WidgetComposer
         }
         _chips.Children.Add(_addJira);
         _chips.Children.Add(_addAws);
-        _chips.Children.Add(_addFolder);
         _chips.Children.Add(_selfHeal);
         _chips.Children.Add(_idea);
+        _fitFooter();
     }
 
     /// <summary>

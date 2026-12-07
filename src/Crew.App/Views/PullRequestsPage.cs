@@ -829,16 +829,8 @@ public sealed partial class PullRequestsPage
         public double Spacing { get; set; }
         public double LineSpacing { get; set; }
 
-        /// <summary>
-        /// The width the row was last placed at. A parent can place it narrower than it measured (a Grid's star column
-        /// beside a button that grew): its lines then need more height than it asked for, and the last one was cut off
-        /// (the widget composer's Self heal and Idea! chips). Measuring again at this width reserves the right height.
-        /// </summary>
-        private double _placed = double.PositiveInfinity;
-
         protected override Size MeasureOverride(Size available)
         {
-            available = new Size(Math.Min(available.Width, _placed), available.Height);
             double x = 0, y = 0, line = 0, width = 0;
             foreach (var c in Children)
             {
@@ -881,12 +873,6 @@ public sealed partial class PullRequestsPage
                 line = Math.Max(line, d.Height);
             }
             Flush();
-            // Placed at a new width: measure again there (only when it changed, so layout settles).
-            if (Math.Abs(final.Width - _placed) > 0.5 && (y + line > final.Height + Slack || final.Width > _placed))
-            {
-                _placed = final.Width;
-                InvalidateMeasure();
-            }
             return final;
         }
     }
