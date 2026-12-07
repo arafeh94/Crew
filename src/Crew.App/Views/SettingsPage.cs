@@ -54,8 +54,10 @@ public sealed partial class SettingsPage
     private string _decisionProvider = ""; // the decision provider (e.g. jeff); its models are picked per decision rule
     /// <summary>Decision functions (Relay's decision providers, e.g. Jeff): only the decision picker offers them.</summary>
     /// <summary>The Relay agent that builds widgets: "" = Relay's default route, else "provider/model".</summary>
-    private readonly SearchPicker _widgetBuilder = new("\uE943", "Search agents: provider or model") { Placeholder = "Relay default" };
+    private readonly SearchPicker _widgetBuilder = new("\uE943", "Search agents: route, provider or model") { Placeholder = "Relay default" };
     private string _widgetBuilderPick = "";
+    /// <summary>Relay's routes on this PC, read once per page (its config files).</summary>
+    private IReadOnlyList<Crew.Core.Ai.RelayRoute>? _relayRoutes;
     private readonly ToggleSwitch _fallback = new() { Header = "After the list, fall back to Auto (free → laptop Ollama)" };
     private readonly StackPanel _chainRows = new() { Spacing = 6 };
     private List<ModelRef> _chain = [];
@@ -465,6 +467,9 @@ public sealed partial class SettingsPage
         var images = With(_imagePick);
         _imageModel.Set(images, _imagePick?.Id ?? "");
         var agents = new List<SearchPicker.Choice> { new("", "Relay default") };
+        // Relay's routes first (a route name is a valid pick: the builder runs on that chain), then single models.
+        _relayRoutes ??= Crew.Core.Ai.RelayRoutes.Read(Crew.Core.Ai.RelayRoutes.DefaultDir);
+        agents.AddRange(_relayRoutes.Select(r => new SearchPicker.Choice(r.Name, r.Name, "Routes", string.Join(" → ", r.Chain))));
         agents.AddRange(images);
         if (_widgetBuilderPick.Length > 0 && agents.All(c => c.Tag != _widgetBuilderPick))
             agents.Insert(1, new SearchPicker.Choice(_widgetBuilderPick, _widgetBuilderPick));
