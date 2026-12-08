@@ -157,6 +157,52 @@ public class GitServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task A_read_with_no_branch_moved_runs_one_command_and_a_commit_reads_again()
+    {
+        await Git("init", "-q", "-b", "main");
+        await Commit("initial");
+        await Git("checkout", "-q", "-b", "dev");
+        await Git("checkout", "-q", "-b", "PROJ-3-x");
+        await Commit("PROJ-3: first");
+        var git = new CountingGit(_git);
+        var service = new GitService(git);
+
+        var first = await service.FactsAsync([_repo], "PROJ-3", CancellationToken.None, ["dev"]);
+        git.Commands.Clear();
+        var again = await service.FactsAsync([_repo], "PROJ-3", CancellationToken.None, ["dev"]);
+        Assert.Single(git.Commands); // the branch list, nothing else
+        Assert.Equal(first.Commits.Select(c => c.Hash), again.Commits.Select(c => c.Hash));
+        Assert.Empty(again.Branches[0].Into);
+
+        await Commit("PROJ-3: second"); // the branch moved
+        var moved = await service.FactsAsync([_repo], "PROJ-3", CancellationToken.None, ["dev"]);
+        Assert.Equal(2, moved.Commits.Count);
+    }
+
+    [Fact]
+    public async Task A_branch_merged_into_dev_stays_merged_as_dev_moves_on_without_checking_again()
+    {
+        await Git("init", "-q", "-b", "main");
+        await Commit("initial");
+        await Git("checkout", "-q", "-b", "dev");
+        await Git("checkout", "-q", "-b", "PROJ-4-x");
+        await Commit("PROJ-4: thing");
+        await Git("checkout", "-q", "dev");
+        await Git("merge", "-q", "--squash", "PROJ-4-x");
+        await Git("-c", "user.name=Sam", "-c", "user.email=s@e.com", "commit", "-q", "-m", "Squashed (#900)"); // names no key: only the change check finds it
+        var git = new CountingGit(_git);
+        var service = new GitService(git);
+        Assert.Equal(["dev"], (await service.FactsAsync([_repo], "PROJ-4", CancellationToken.None, ["dev"])).Branches.Single().Into);
+
+        await File.WriteAllTextAsync(Path.Combine(_repo, "later.txt"), "later work\n"); // dev moves on
+        await Git("add", "later.txt");
+        await Git("-c", "user.name=Sam", "-c", "user.email=s@e.com", "commit", "-q", "-m", "later work");
+        git.Commands.Clear();
+        Assert.Equal(["dev"], (await service.FactsAsync([_repo], "PROJ-4", CancellationToken.None, ["dev"])).Branches.Single().Into);
+        Assert.DoesNotContain(git.Commands, a => a.StartsWith("cherry") || a.StartsWith("merge-tree") || a.StartsWith("commit-tree"));
+    }
+
+    [Fact]
     public async Task Check_ReportsNonRepo()
     {
         var service = new GitService(_git);
@@ -181,8 +227,8 @@ public class GitServiceTests : IDisposable
     {
         var git = new HeldGit();
         var service = new GitService(git);
-        // The board's poll: enough issues to fill every background slot, all stuck.
-        var board = Enumerable.Range(1, 6).Select(n => service.FactsAsync(["slow" + n], $"PROJ-{n}", CancellationToken.None)).ToList();
+        // The board's poll: enough issues to fill every background slot (each starts with one command), all stuck.
+        var board = Enumerable.Range(1, GitService.Parallel + 2).Select(n => service.FactsAsync(["slow" + n], $"PROJ-{n}", CancellationToken.None)).ToList();
         for (var i = 0; i < 100 && Volatile.Read(ref git.Held) < GitService.Parallel; i++) await Task.Delay(10);
         Assert.Equal(GitService.Parallel, Volatile.Read(ref git.Held));
 

@@ -275,6 +275,13 @@ public sealed class GitService(IGitRunner git)
 
     private sealed record RepoFacts(List<GitBranch> Branches, List<GitCommit> Commits, List<string> Errors);
 
+    /// <summary>
+    /// Each issue's last read per repo, with the state of the repo's branches and tags it was read at (and the base
+    /// branches asked about). A read whose state is the same returns it: the issue tab reads again and again, and the
+    /// board's poll reads every issue, while branches only move on a fetch or a commit.
+    /// </summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Repo, string Key), (string State, RepoFacts Facts)> _facts = new();
+
     private async Task<RepoFacts> RepoFactsAsync(string repo, string key, IReadOnlyList<string> bases, CancellationToken ct)
     {
         var branches = new List<GitBranch>();
@@ -285,11 +292,19 @@ public sealed class GitService(IGitRunner git)
             var grep = Regex.Escape(key) + "([^0-9]|$)";
             static HashSet<string> Lines(string s) => s.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet();
 
-            // Asked now, read below: the commits naming the key (any branch) and every branch.
+            // Every branch and tag with its commit: one command (~50 ms). Everything below follows from them, so when none
+            // moved since this issue was last read here, that read stands and the ~15-30 commands below don't run.
+            var refsText = await Run(repo, ["for-each-ref", $"--format=%(refname){Sep}%(refname:short){Sep}%(committerdate:iso-strict){Sep}%(objectname)", "refs/heads", "refs/remotes", "refs/tags"], ct);
+            var state = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(string.Join(Sep, bases) + "\n" + refsText)));
+            var cacheKey = (repo.ToUpperInvariant(), key);
+            if (_facts.TryGetValue(cacheKey, out var known) && known.State == state) return known.Facts;
+            var sure = true; // no "already merged?" check failed: the result can be kept
+
+            // The commits naming the key (any branch).
             var logTask = Run(repo, ["log", "--all", "-i", "-E", "--grep=" + grep, "-n", "30", $"--format=%H{Sep}%an{Sep}%aI{Sep}%s"], ct);
-            var refsTask = Run(repo, ["for-each-ref", $"--format=%(refname){Sep}%(refname:short){Sep}%(committerdate:iso-strict){Sep}%(objectname)", "refs/heads", "refs/remotes"], ct);
             // Every branch's commit, by full ref name: which base branches exist, and the cache key of "already merged?".
-            var refLines = (await refsTask).Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r').Split(Sep)).Where(f => f.Length >= 3).ToList();
+            var refLines = refsText.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r').Split(Sep))
+                .Where(f => f.Length >= 3 && !f[0].StartsWith("refs/tags/", StringComparison.Ordinal)).ToList();
             var shaOf = refLines.Where(f => f.Length >= 4).GroupBy(f => f[0]).ToDictionary(g => g.Key, g => g.First()[3], StringComparer.Ordinal);
             string Sha(string fullRef) => shaOf.TryGetValue(fullRef, out var sha) ? sha : "";
 
@@ -356,14 +371,21 @@ public sealed class GitService(IGitRunner git)
             // and showed "merged into dev" with an empty diff.
             async Task<GitBranch> Branch((string Full, string Bare, DateTimeOffset At) b)
             {
-                var into = Task.WhenAll(targets.Select(async target => target.Branches.Contains(b.Full) && target.Commits.Count > 0
-                    || await SameChangesCachedAsync(repo, target.Ref, Sha(target.Ref), b.Full, Sha(b.Full), ct)));
+                var into = Task.WhenAll(targets.Select(async target =>
+                {
+                    if (target.Branches.Contains(b.Full) && target.Commits.Count > 0) return true;
+                    var (same, ok) = await SameChangesCachedAsync(repo, target.Ref, Sha(target.Ref), b.Full, Sha(b.Full), ct);
+                    if (!ok) sure = false;
+                    return same;
+                }));
                 var tags = TagsContaining(b.Full);
                 var hit = await into;
                 return new GitBranch(name, b.Bare, b.At, targets.Where((_, i) => hit[i]).Select(t => t.Name).ToList(), (await tags).Concat(commitTags).Distinct().ToList());
             }
             branches.AddRange(await Task.WhenAll(found.Select(Branch)));
-            return new RepoFacts(branches, commits, []);
+            var facts = new RepoFacts(branches, commits, []);
+            if (sure) _facts[cacheKey] = (state, facts);
+            return facts;
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { return new RepoFacts([], [], [$"{repo}: {ex.Message}"]); }
     }
@@ -375,19 +397,27 @@ public sealed class GitService(IGitRunner git)
     /// <summary>
     /// <see cref="SameChangesAsync"/> remembered by the two commits: commits never change, so the answer for the same
     /// pair never does either. It ran up to six git commands per branch and base on every read of the issue.
-    /// Only clean answers are kept (none where a git command failed).
+    /// Only clean answers are kept (none where a git command failed). A yes is also kept by the target's name: a branch
+    /// merged into dev stays merged however far dev moves on, so it isn't checked again until the branch itself moves
+    /// (dev moves all the time, and the check ran again on every read of an issue merged long ago).
     /// </summary>
-    private async Task<bool> SameChangesCachedAsync(string repo, string target, string targetSha, string branch, string branchSha, CancellationToken ct)
+    /// <returns>Same: the target has the branch's changes. Sure: no git command failed on the way.</returns>
+    private async Task<(bool Same, bool Sure)> SameChangesCachedAsync(string repo, string target, string targetSha, string branch, string branchSha, CancellationToken ct)
     {
-        if (targetSha.Length == 0 || branchSha.Length == 0) return (await SameChangesAsync(repo, target, branch, ct)).Same;
-        var key = (repo.ToUpperInvariant(), targetSha, branchSha);
-        if (_sameChanges.TryGetValue(key, out var known)) return known;
+        var repoKey = repo.ToUpperInvariant();
+        if (branchSha.Length > 0 && _mergedInto.ContainsKey((repoKey, target, branchSha))) return (true, true);
+        if (targetSha.Length == 0 || branchSha.Length == 0) return await SameChangesAsync(repo, target, branch, ct);
+        var key = (repoKey, targetSha, branchSha);
+        if (_sameChanges.TryGetValue(key, out var known)) return (known, true);
         var (same, sure) = await SameChangesAsync(repo, target, branch, ct);
         if (sure) _sameChanges[key] = same;
-        return same;
+        if (sure && same) _mergedInto[(repoKey, target, branchSha)] = true;
+        return (same, sure);
     }
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Repo, string Target, string Branch), bool> _sameChanges = new();
+    /// <summary>Branches (by commit) known merged into a target (by ref name, e.g. refs/remotes/origin/dev).</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Repo, string TargetRef, string BranchSha), bool> _mergedInto = new();
 
     /// <returns>Same: the target has the branch's changes. Sure: no git command failed on the way.</returns>
     private async Task<(bool Same, bool Sure)> SameChangesAsync(string repo, string target, string branch, CancellationToken ct)
