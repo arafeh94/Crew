@@ -90,6 +90,7 @@ public sealed class QuickIssuePanel
     private readonly PeoplePicker _assignee = new(pickGroups: false);
     private readonly PlanPicker _plan = new(pills: true);
     private readonly ParentPicker _parent = new();
+    private readonly LinksPill _links = new();
     private readonly TextBlock _error = new() { TextWrapping = TextWrapping.Wrap, FontSize = 13, Visibility = Visibility.Collapsed };
     private readonly Button _create;
     private readonly List<UploadFile> _images = [];
@@ -882,6 +883,8 @@ public sealed class QuickIssuePanel
         // Auto: Jeff picks the epic the issue belongs under, from the active sprint's epics.
         _parent.Picker.Auto = _host.AutoAssigner.ForParent(() => new Crew.Core.Ai.AutoAssign.Issue(null, _title.Text, _description.Text, _type.Selected));
         pills.Children.Add(_parent.Root);
+        // Linked work items, made once the issue exists.
+        pills.Children.Add(_links.Root);
 
         _error.Foreground = Theme.B(p.CriticalText);
 
@@ -1276,7 +1279,10 @@ public sealed class QuickIssuePanel
         try
         {
             var created = await _host.CreateIssueAsync(draft, CancellationToken.None, _plan.Plan, _images.ToList());
-            Done(created);
+            // Its linked work items, now that it exists (a failure leaves the issue as it is, and says so).
+            var (made, linkError) = _links.Count > 0 ? await _links.MakeAsync(created.Key) : (0, null);
+            Done(created, made);
+            if (linkError is not null) Toast((FrameworkElement)Root, linkError, error: true, action: ("Open", () => App.OpenIssue(created.Key)));
             if (watcherTask) _ = CheckWatcherTitleAsync(created.Key);
         }
         catch (JiraException ex) when (ex.Message.StartsWith("Created ", StringComparison.Ordinal))
@@ -1308,11 +1314,13 @@ public sealed class QuickIssuePanel
         catch (Exception ex) { Log.Write($"new issue: {key}: title check: {ex.Message}"); }
     }
 
-    private void Done(CreatedIssue created)
+    /// <param name="links">The linked work items made on it.</param>
+    private void Done(CreatedIssue created, int links = 0)
     {
         Settle(created);
         var key = created.Key;
-        Toast((FrameworkElement)Root, $"Created {key}", action: ("Open", () => App.OpenIssue(key)));
+        var with = links switch { 0 => "", 1 => " with 1 link", var n => $" with {n} links" };
+        Toast((FrameworkElement)Root, $"Created {key}{with}", action: ("Open", () => App.OpenIssue(key)));
         ResetAll(); // the tiles, ready for the next one
     }
 
@@ -1358,6 +1366,7 @@ public sealed class QuickIssuePanel
         _step1.Visibility = Visibility.Visible;
         ResetAssigneeSuggestion();
         ShowKinds();
+        _links.Clear();
         _titleTyped = _descTyped = false;
     }
 
