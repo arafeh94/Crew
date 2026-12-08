@@ -103,6 +103,7 @@ public sealed partial class IssuePage
         _statusTile = null;
         _priorityTile = null;
         _assigneeTile = null;
+        _rolesCount = null;
         _parentSlot = null;
 
         if (_tabs is { } tabs)
@@ -608,6 +609,7 @@ public sealed partial class IssuePage
             // The people dropdown's Assignee row follows; the other people fields are as they were.
             if (_assignments is { } fields)
                 _assignments = fields.Select(f => f.Field.Id == AssignmentFields.Assignee ? (f.Field, b.Assignee is { } who ? [who] : (IReadOnlyList<JiraUser>)[]) : f).ToList();
+            ShowRolesCount();
             if (_assigneeTile is { } tile)
             {
                 tile.Value.Children[0] = Avatar(b.Assignee is { } person ? PeopleNames.Of(person) : null, 20);
@@ -632,10 +634,18 @@ public sealed partial class IssuePage
     }
 
     /// <summary>A tile: small caps label, the value, an optional note; tinted for the parent.</summary>
-    private static Border Tile(string label, UIElement value, string? note = null, string? tint = null)
+    /// <param name="corner">Shown at the right of the label (the Assignee tile's role count).</param>
+    private static Border Tile(string label, UIElement value, string? note = null, string? tint = null, FrameworkElement? corner = null)
     {
         var s = new StackPanel { Spacing = 4 };
-        s.Children.Add(DescriptionView.Caps(label, tint is null ? P.Text3 : Theme.TextOn(tint)));
+        var caps = DescriptionView.Caps(label, tint is null ? P.Text3 : Theme.TextOn(tint));
+        if (corner is null) s.Children.Add(caps);
+        else
+        {
+            corner.HorizontalAlignment = HorizontalAlignment.Right;
+            corner.VerticalAlignment = VerticalAlignment.Center;
+            s.Children.Add(new Grid { Children = { caps, corner } });
+        }
         s.Children.Add(value);
         if (note is not null) s.Children.Add(new TextBlock { Text = note, FontSize = 12, Foreground = Theme.B(P.Text3), TextTrimming = TextTrimming.CharacterEllipsis });
         return new Border
@@ -748,8 +758,12 @@ public sealed partial class IssuePage
         // Assignee: one person (the shared people picker).
         var assigneeText = new TextBlock { Text = PeopleNames.Of(i.Assignee, "Unassigned") };
         var assigneeValue = Value(Avatar(i.Assignee is { } who ? PeopleNames.Of(who) : null, 20), assigneeText, i.Assignee is null ? P.Text3 : null);
-        var assignTile = Tile("Assignee", assigneeValue);
+        // Its corner: how many of the people fields (Assignee, Lead, QA, Developer…) are filled, green when all are.
+        _rolesCount = new TextBlock { FontSize = 11.5, FontWeight = FontWeights.SemiBold, Visibility = Visibility.Collapsed };
+        var assignTile = Tile("Assignee", assigneeValue, corner: _rolesCount);
         _assigneeTile = (assigneeValue, assigneeText);
+        ShowRolesCount();
+        if (_assignments is null) _ = LoadRolesAsync();
         // The people picker for the issue as it is at the click.
         Place(Pressable(assignTile, () => { if (!_assigning) _ = OpenAssignmentsAsync(assignTile, AssignPicker(_ctx?.Issue ?? i)); }), 1, 0);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(assignTile, $"Assignee: {PeopleNames.Of(i.Assignee, "unassigned")}. Change");
@@ -898,6 +912,53 @@ public sealed partial class IssuePage
     private List<AssignmentsPicker.Row> _roleRows = [];
     /// <summary>The people fields and who is in each, as last read (null: read again at the next click).</summary>
     private IReadOnlyList<(AssignmentField Field, IReadOnlyList<JiraUser> People)>? _assignments;
+    private TextBlock? _rolesCount;
+    private bool _rolesLoading;
+
+    /// <summary>
+    /// The people fields read once when the issue shows (for the Assignee tile's count); afterwards they're kept in
+    /// step in place (a pick, the 5 s check's assignee, the tile's own read at a click), never read again for it.
+    /// </summary>
+    private async Task LoadRolesAsync()
+    {
+        if (_rolesLoading) return;
+        _rolesLoading = true;
+        try
+        {
+            var read = await _host.Jira.AssignmentsAsync(_key, CancellationToken.None);
+            _assignments ??= read;
+            ShowRolesCount();
+        }
+        catch (Exception ex) { Log.Write($"roles count {_key}: " + ex.Message); }
+        finally { _rolesLoading = false; }
+    }
+
+    /// <summary>
+    /// The Assignee tile's corner: "2/4 roles" in grey while some people fields are empty, "✓ 4/4 roles" in green once
+    /// all are. Hidden until they're read, and when Assignee is the only people field.
+    /// </summary>
+    private void ShowRolesCount()
+    {
+        if (_rolesCount is not { } count) return;
+        if (_assignments is not { Count: > 1 } fields) { count.Visibility = Visibility.Collapsed; return; }
+        var filled = fields.Count(f => f.People.Count > 0);
+        var all = filled == fields.Count;
+        count.Text = (all ? "✓ " : "") + $"{filled}/{fields.Count} roles";
+        count.Foreground = Theme.B(all ? P.SuccessText : P.Text3);
+        count.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>One people field now holds <paramref name="id"/> ("" for nobody): kept in place, and the count follows.</summary>
+    private void SetRoleKept(AssignmentField field, string id)
+    {
+        if (_assignments is not { } fields) return;
+        var person = id.Length == 0 ? null
+            : _host.Settings.Team.FirstOrDefault(m => m.AccountId == id) is { } m ? new JiraUser(m.AccountId, m.DisplayName)
+            : _roleRows.FirstOrDefault(r => r.Field.Id == field.Id)?.Fixed.FirstOrDefault(c => c.Tag == id) is { Tag.Length: > 0 } c ? new JiraUser(c.Tag, c.Label)
+            : new JiraUser(id, "");
+        _assignments = fields.Select(f => f.Field.Id == field.Id ? (f.Field, person is null ? [] : (IReadOnlyList<JiraUser>)[person]) : f).ToList();
+        ShowRolesCount();
+    }
 
     /// <summary>
     /// The Assignee tile's click: with more people fields than Assignee (QA, Dev, Lead…), a row for each; else the
@@ -913,6 +974,7 @@ public sealed partial class IssuePage
         try
         {
             var fresh = _assignments = await _host.Jira.AssignmentsAsync(_key, CancellationToken.None);
+            ShowRolesCount();
             if (fresh.All(a => a.Field.Id == AssignmentFields.Assignee))
             {
                 roles.Hide();
@@ -952,8 +1014,7 @@ public sealed partial class IssuePage
         void Revert() { if (row is not null) _roles?.Revert(row, _host.Settings.Team); }
         if (field.Id == AssignmentFields.Assignee)
         {
-            await AssignToAsync(id, Revert);
-            _assignments = null;
+            await AssignToAsync(id, Revert); // Jira's yes publishes the new assignee: the kept fields and the count follow
             return;
         }
         if (_assigning) { Revert(); return; } // one change at a time
@@ -964,7 +1025,7 @@ public sealed partial class IssuePage
             var who = _host.Settings.Team.FirstOrDefault(m => m.AccountId == id) is { } member ? PeopleNames.Of(member)
                 : row?.Fixed.FirstOrDefault(c => c.Tag == id).Label ?? "";
             Done(id.Length > 0 ? $"{_key}: {field.Name} is {who}." : $"{_key}: {field.Name} cleared.");
-            _assignments = null; // read again at the next click
+            SetRoleKept(field, id); // the count follows; the next click reads Jira again anyway
         }
         catch (Exception ex)
         {
