@@ -30,6 +30,66 @@ internal sealed class AssignmentsPicker
     /// <summary>A person picked in a row ("" for nobody).</summary>
     public event Action<AssignmentField, string>? Changed;
 
+    /// <summary>
+    /// Saves one of Auto's picks and finishes when it's saved (the issue page writes it to Jira), so the next role is
+    /// asked after it. Null: Auto's picks go through <see cref="Changed"/> like a click (New issue keeps them).
+    /// </summary>
+    public Func<AssignmentField, string, Task>? SaveAsync { get; set; }
+
+    private readonly Button _autoAll;
+    private readonly Dictionary<string, AssignmentField> _fields = [];
+    private bool _autoRunning;
+
+    /// <summary>
+    /// ⚡ Auto: Jeff picks each empty role in turn (every role when none is empty), each ask told who the earlier ones
+    /// picked; each pick is shown in its row and saved before the next. The row being asked is dimmed; a toast names
+    /// the picks at the end, or why one couldn't be made.
+    /// </summary>
+    private async Task AutoAllAsync()
+    {
+        if (_autoRunning) return;
+        var shown = _rows.Children.Select(r => _byField.First(kv => kv.Value.Row == r)).ToList();
+        var empty = shown.Where(kv => kv.Value.Picker.Selected.Length == 0).ToList();
+        var targets = empty.Count > 0 ? empty : shown;
+        if (targets.Count == 0) return;
+        _autoRunning = true;
+        var label = _autoAll.Content;
+        _autoAll.Content = Bone(40, 10, 5);
+        _autoAll.IsEnabled = false;
+        var picked = new List<string>();
+        try
+        {
+            foreach (var (id, (row, picker)) in targets)
+            {
+                var field = _fields[id];
+                row.Opacity = 0.5;
+                AutoAnswer answer;
+                try { answer = await _auto(field, () => Others(field))(CancellationToken.None); }
+                finally { row.Opacity = 1; }
+                if (answer.Tag is not { } who)
+                {
+                    CrewToast.Show(_autoAll, $"{field.Name}: {answer.Problem ?? "Jeff didn't name anyone."}", answer.Buttons.Count == 0,
+                        [.. answer.Buttons.Select(b => new CrewToast.Button(b.Label, () => { _flyout.Hide(); b.Run(); }))]);
+                    if (answer.Buttons.Any(b => b.Label == "Settings")) return; // Jeff isn't set up: no use asking again
+                    continue;
+                }
+                picker.Set(_fixed.GetValueOrDefault(id) ?? [], _team, who);
+                if (SaveAsync is { } save) await save(field, who);
+                else Changed?.Invoke(field, who);
+                var name = _team.FirstOrDefault(m => m.AccountId == who) is { } member ? PeopleNames.Of(member) : who;
+                picked.Add($"{field.Name} {name}");
+            }
+            if (picked.Count > 0) CrewToast.Show(_autoAll, "Jeff picked " + string.Join(", ", picked) + ".");
+        }
+        catch (Exception ex) { CrewToast.Show(_autoAll, "Auto stopped: " + ex.Message, error: true); }
+        finally
+        {
+            _autoAll.Content = label;
+            _autoAll.IsEnabled = true;
+            _autoRunning = false;
+        }
+    }
+
     /// <summary>The dropdown closed (the page can redraw what it held back while it was open).</summary>
     public event Action? Closed;
 
@@ -40,10 +100,13 @@ internal sealed class AssignmentsPicker
     public AssignmentsPicker(Func<AssignmentField, Func<IReadOnlyDictionary<string, string>>, Func<CancellationToken, Task<AutoAnswer>>> auto)
     {
         _auto = auto;
-        var done = CrewButton("", "Done", primary: true);
-        done.HorizontalAlignment = HorizontalAlignment.Right;
+        var done = CrewButton("\uE73E", "Done", primary: true);
         done.Click += (_, _) => _flyout.Hide();
-        _flyout.Content = new StackPanel { MinWidth = 340, Spacing = 12, Children = { _loading, _rows, done } };
+        // ⚡ Auto: Jeff fills the roles one after another, each pick saved (AutoAllAsync).
+        _autoAll = CrewButton(new FontIcon { Glyph = "\uE945", FontSize = 13, Foreground = Theme.B(Theme.Current.AccentText) }, "Auto");
+        _autoAll.Click += async (_, _) => await AutoAllAsync();
+        var footer = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { _autoAll, done } };
+        _flyout.Content = new StackPanel { MinWidth = 340, Spacing = 12, Children = { _loading, _rows, footer } };
         _flyout.Closed += (_, _) => Closed?.Invoke();
         _flyout.FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
         {
@@ -91,6 +154,7 @@ internal sealed class AssignmentsPicker
                 kept = _byField[field.Id] = (row, picker);
             }
             _fixed[r.Field.Id] = r.Fixed;
+            _fields[r.Field.Id] = r.Field;
             kept.Picker.Set(r.Fixed, team, r.Selected);
             _rows.Children.Add(kept.Row);
         }

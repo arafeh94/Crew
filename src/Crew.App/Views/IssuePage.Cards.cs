@@ -1016,6 +1016,7 @@ public sealed partial class IssuePage
                 Role: f.Id == AssignmentFields.Assignee ? null : f.Name, People: others())
             : null));
         roles.Changed += (f, id) => _ = SetRoleAsync(f, id);
+        roles.SaveAsync = SetRoleAsync; // ⚡ Auto: each pick written before the next role is asked
         return roles;
     }
 
