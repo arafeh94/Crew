@@ -38,38 +38,17 @@ public class BriefService(IRelay relay, IModelHealth? health = null)
     public async Task<BriefOutcome> GenerateAsync(IReadOnlyList<JiraIssue> board, IReadOnlyList<CrewEvent> last24h, CrewSettings s, DateTimeOffset now, CancellationToken ct,
         IReadOnlyDictionary<string, IReadOnlyList<IssueComment>>? comments = null,
         IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>>? openWork = null,
-        IReadOnlyDictionary<string, Git.GitFacts>? git = null, string? gitHistory = null)
+        IReadOnlyDictionary<string, Git.GitFacts>? git = null)
     {
         using var aiLabel = Crew.Core.Ai.AiLog.As("AI suggested actions");
-        // The instructions are the prompt; the team's data goes in a file the model reads (it searches it for what
-        // needs the lead). A prompt holding the data ran to 90,000 characters, past what a command line takes.
-        var (instructions, data) = BriefPrompt.Split(BriefPrompt.Build(board, last24h, s.Team, s.StaleDays, now, comments, openWork, s.MyAccountId, git));
-        var folder = Path.Combine(WorkRoot, "suggested-actions-" + Guid.NewGuid().ToString("N")[..8]);
-        Directory.CreateDirectory(folder);
-        var file = Path.Combine(folder, BriefPrompt.DataFile);
-        await File.WriteAllTextAsync(file, data, ct);
-        string? gitFile = null;
-        if (!string.IsNullOrWhiteSpace(gitHistory))
-        {
-            gitFile = Path.Combine(folder, BriefPrompt.GitFile);
-            await File.WriteAllTextAsync(gitFile, gitHistory, ct);
-        }
-        try
-        {
-            var (r, error) = await RelayTargets.AskFirstAsync<ActionBrief>(relay, BriefPrompt.WithDataFile(instructions, file, gitFile), BriefPrompt.Schema,
-                s, TryParse, ct, health, cwd: folder);
-            return r is { } ok
-                ? new BriefOutcome(Normalize(ok.Parsed, board, s.Team), ok.Result.Provider, ok.Result.Model, null)
-                : new BriefOutcome(null, null, null, $"Actions unavailable: {error}");
-        }
-        finally
-        {
-            try { Directory.Delete(folder, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-        }
+        // One prompt holding the data: a model handed it in files spent its time searching them (two or three tool
+        // rounds, 22 s); read at once it answers in about 8 s. Relay sends a long prompt on stdin (antigravity, Claude).
+        var prompt = BriefPrompt.Build(board, last24h, s.Team, s.StaleDays, now, comments, openWork, s.MyAccountId, git);
+        var (r, error) = await RelayTargets.AskFirstAsync<ActionBrief>(relay, prompt, BriefPrompt.Schema, s, TryParse, ct, health);
+        return r is { } ok
+            ? new BriefOutcome(Normalize(ok.Parsed, board, s.Team), ok.Result.Provider, ok.Result.Model, null)
+            : new BriefOutcome(null, null, null, $"Actions unavailable: {error}");
     }
-
-    /// <summary>Where data files for the AI are written for one ask (a folder each, removed after it).</summary>
-    public static string WorkRoot { get; set; } = Path.Combine(Path.GetTempPath(), "crew-ai");
 
     public async Task<AskResult> TestAsync(CrewSettings s, CancellationToken ct)
     {
@@ -156,11 +135,10 @@ public class BriefService(IRelay relay, IModelHealth? health = null)
 /// <summary>Which Relay targets to try, in order: the lead's model chain (Settings), skipping locked/disabled models.</summary>
 public static class RelayTargets
 {
-    /// <param name="cwd">The model's working folder (one holding a data file it reads); null: Relay's empty scratch folder.</param>
-    public static IEnumerable<(ModelRef Model, AskRequest Request)> For(string prompt, JsonElement? schema, CrewSettings s, string? cwd = null) =>
+    public static IEnumerable<(ModelRef Model, AskRequest Request)> For(string prompt, JsonElement? schema, CrewSettings s) =>
         s.EffectiveChain().Select(m => (m, m.IsAuto
-            ? new AskRequest(prompt, BriefService.Route, null, null, BriefService.Mode, schema, Cwd: cwd)
-            : new AskRequest(prompt, null, m.Provider, m.Model, BriefService.Mode, schema, Cwd: cwd)));
+            ? new AskRequest(prompt, BriefService.Route, null, null, BriefService.Mode, schema)
+            : new AskRequest(prompt, null, m.Provider, m.Model, BriefService.Mode, schema)));
 
     public delegate bool Parser<T>(AskResult r, out T? parsed);
 
@@ -173,13 +151,13 @@ public static class RelayTargets
 
     public static async Task<((AskResult Result, T Parsed)? Ok, string? Error)> AskFirstAsync<T>(
         IRelay relay, string prompt, JsonElement? schema, CrewSettings s, Parser<T> parse, CancellationToken ct, IModelHealth? health = null,
-        Action<ModelRef>? trying = null, string? cwd = null) where T : class
+        Action<ModelRef>? trying = null) where T : class
     {
         // Why each model didn't answer, so the error names them all (not just the last one tried).
         var reasons = new List<string>();
         string? only = null; // the bare error, when just one model was in the running
         static string Short(string s) => (s = s.ReplaceLineEndings(" ").Trim()).Length > 110 ? s[..110] + "…" : s;
-        foreach (var (model, req) in For(prompt, schema, s, cwd))
+        foreach (var (model, req) in For(prompt, schema, s))
         {
             var now = DateTimeOffset.UtcNow;
             if (health is not null && !health.IsAvailable(model, now, out var why))

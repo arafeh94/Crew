@@ -17,12 +17,11 @@ public static class Fingerprint
     public static string Actions(IReadOnlyList<JiraIssue> board, IReadOnlyList<CrewEvent> events,
         IReadOnlyDictionary<string, IReadOnlyList<IssueComment>>? comments, CrewSettings s, DateTimeOffset now,
         IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>>? openWork = null,
-        IReadOnlyDictionary<string, Git.GitFacts>? git = null, string? gitHistory = null)
+        IReadOnlyDictionary<string, Git.GitFacts>? git = null)
     {
         var sb = Common(s, now);
         if (git is not null)
             foreach (var (_, g) in git.OrderBy(kv => kv.Key, StringComparer.Ordinal)) AppendGit(sb, g);
-        if (gitHistory is not null) sb.Append("gh:").Append(gitHistory).Append('\n');
         if (openWork is not null)
             foreach (var (who, byStatus) in openWork.OrderBy(kv => kv.Key, StringComparer.Ordinal))
                 foreach (var (status, n) in byStatus.OrderBy(kv => kv.Key, StringComparer.Ordinal))

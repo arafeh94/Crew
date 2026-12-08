@@ -1225,20 +1225,20 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
                 .ToDictionary(r => r.Member.AccountId, r => r.OpenByStatus!);
         }
         catch (Exception ex) when (ex is JiraException or HttpRequestException or TaskCanceledException) { }
-        // The repos' recent history in one pass (a few git commands per repo), handed to the AI as a file it searches;
-        // not git facts issue by issue (~2,000 git commands for 48 issues, close to a minute). No wait for a fetch: what
-        // is local is used, and the fetch runs in the background for next time.
-        string? gitHistory = null;
+        // Git facts for every board issue in one pass per repo (about 8 git commands per repo), not issue by issue
+        // (~2,000 git commands for 48 issues, close to a minute). No wait for a fetch: what is local is used, and the
+        // fetch runs in the background for next time.
+        IReadOnlyDictionary<string, Crew.Core.Git.GitFacts>? git = null;
         var repos = Settings.GitRepos();
         if (repos.Count > 0)
         {
             _ = Git.FetchAsync(repos, now, CancellationToken.None);
             var watch = System.Diagnostics.Stopwatch.StartNew();
-            try { gitHistory = await Task.Run(() => Git.HistoryForAiAsync(repos, Settings.BaseBranches, BriefPrompt.GitDays, now, ct), ct); }
+            try { git = await Task.Run(() => Git.RecentFactsAsync(repos, Settings.BaseBranches, board.Select(i => i.Key), BriefPrompt.GitDays, now, ct), ct); }
             catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write("git: " + ex.Message); }
-            Log.Write($"timing: git history for the AI ({repos.Count} repo(s), {gitHistory?.Length ?? 0} chars) in {watch.ElapsedMilliseconds} ms");
+            Log.Write($"timing: git facts in one pass for {board.Count} issue(s) in {repos.Count} repo(s) in {watch.ElapsedMilliseconds} ms");
         }
-        var fingerprint = Fingerprint.Actions(board, events, comments, Settings, now, openWork, gitHistory: gitHistory);
+        var fingerprint = Fingerprint.Actions(board, events, comments, Settings, now, openWork, git);
 
         BriefOutcome outcome;
         if (!force && State.GetCached("actions", fingerprint) is not null && LastBrief() is { } saved)
@@ -1247,7 +1247,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         }
         else
         {
-            outcome = await Task.Run(() => Briefs.GenerateAsync(board, events, Settings, now, ct, comments, openWork, gitHistory: gitHistory), ct) with { At = now };
+            outcome = await Task.Run(() => Briefs.GenerateAsync(board, events, Settings, now, ct, comments, openWork, git), ct) with { At = now };
             if (outcome.Brief is { } b)
             {
                 var json = JsonSerializer.Serialize(b, BriefService.Json);

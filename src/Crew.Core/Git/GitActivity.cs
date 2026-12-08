@@ -280,63 +280,75 @@ public sealed class GitService(IGitRunner git)
     }
 
     /// <summary>
-    /// The repos' recent history for an AI to search, read in one pass (a few git commands per repo, whatever the
-    /// number of issues): the branches updated in the last <paramref name="days"/> days with the base branches each is
-    /// merged into, then the commits of those days with the branches at them. Reading facts issue by issue ran ~2,000
-    /// git commands for 48 issues and kept AI suggested actions waiting close to a minute.
+    /// Git facts for many issues at once, read in one pass per repo (about 2 + 2 per base branch git commands, whatever
+    /// the number of issues): the branches and commits of the last <paramref name="days"/> days that name each key, and
+    /// which base branches have them. Reading facts issue by issue ran ~2,000 git commands for 48 issues and kept AI
+    /// suggested actions waiting close to a minute. Lighter than <see cref="FactsAsync"/>: no tags, no squash-merge
+    /// check, no branch starter, and only recent work.
     /// </summary>
-    public async Task<string> HistoryForAiAsync(IReadOnlyList<string> repos, IReadOnlyList<string> bases, int days, DateTimeOffset now, CancellationToken ct)
+    public async Task<IReadOnlyDictionary<string, GitFacts>> RecentFactsAsync(IReadOnlyList<string> repos, IReadOnlyList<string> bases,
+        IEnumerable<string> issueKeys, int days, DateTimeOffset now, CancellationToken ct)
     {
-        var parts = await Task.WhenAll(repos.Select(repo => RepoHistoryAsync(repo, bases, days, now, ct)));
-        return string.Join("\n", parts);
+        var keys = issueKeys.Select(k => k.Trim().ToUpperInvariant()).Where(k => k.Length > 0).Distinct().ToList();
+        var each = await Task.WhenAll(repos.Select(repo => RepoRecentAsync(repo, bases, keys, days, now, ct)));
+        return keys.ToDictionary(k => k, k => new GitFacts(k,
+            each.SelectMany(r => r.Branches.Where(b => b.Key == k).Select(b => b.Branch)).ToList(),
+            each.SelectMany(r => r.Commits.Where(c => c.Key == k).Select(c => c.Commit)).ToList(),
+            each.SelectMany(r => r.Errors).ToList()), StringComparer.OrdinalIgnoreCase);
     }
 
-    private async Task<string> RepoHistoryAsync(string repo, IReadOnlyList<string> bases, int days, DateTimeOffset now, CancellationToken ct)
+    private sealed record RepoRecent(List<(string Key, GitBranch Branch)> Branches, List<(string Key, GitCommit Commit)> Commits, List<string> Errors);
+
+    private async Task<RepoRecent> RepoRecentAsync(string repo, IReadOnlyList<string> bases, IReadOnlyList<string> keys, int days, DateTimeOffset now,
+        CancellationToken ct)
     {
-        var name = Path.GetFileName(repo.TrimEnd('\\', '/'));
-        var sb = new StringBuilder($"# REPO {name}\n");
+        var result = new RepoRecent([], [], []);
+        if (keys.Count == 0) return result;
         try
         {
-            var since = now.AddDays(-days);
-            var refsTask = Run(repo, ["for-each-ref", "--sort=-committerdate", $"--format=%(refname){Sep}%(refname:short){Sep}%(committerdate:iso-strict)", "refs/heads", "refs/remotes"], ct);
-            var logTask = Run(repo, ["log", "--all", $"--since={since.UtcDateTime:yyyy-MM-ddTHH:mm:ssZ}", "--date=short",
-                $"--format=%h{Sep}%an{Sep}%ad{Sep}%D{Sep}%s"], ct);
+            var name = Path.GetFileName(repo.TrimEnd('\\', '/'));
+            var since = $"--since={now.AddDays(-days).UtcDateTime:yyyy-MM-ddTHH:mm:ssZ}";
+            var refsTask = Run(repo, ["for-each-ref", $"--format=%(refname){Sep}%(refname:short){Sep}%(committerdate:iso-strict)", "refs/heads", "refs/remotes"], ct);
+            var logTask = Run(repo, ["log", "--all", since, $"--format=%H{Sep}%an{Sep}%aI{Sep}%s"], ct);
             var refs = (await refsTask).Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r').Split(Sep))
                 .Where(f => f.Length >= 3 && !f[0].EndsWith("/HEAD", StringComparison.Ordinal)).ToList();
             var full = refs.Select(f => f[0]).ToHashSet(StringComparer.Ordinal);
-            // Each base branch: the remote's copy, else the local one.
-            var targets = bases.Select(b => (Name: b, Ref: new[] { $"refs/remotes/origin/{b}", $"refs/heads/{b}" }.FirstOrDefault(full.Contains)))
-                .Where(t => t.Ref is not null).ToList();
-            var merged = await Task.WhenAll(targets.Select(async t =>
-                (t.Name, Refs: (await Run(repo, ["for-each-ref", "--merged", t.Ref!, "--format=%(refname)", "refs/heads", "refs/remotes"], ct))
-                    .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal))));
+            // Each base branch (the remote's copy, else the local one): the branches merged into it and its recent commits.
+            var targets = await Task.WhenAll(bases
+                .Select(b => (Name: b, Ref: new[] { $"refs/remotes/origin/{b}", $"refs/heads/{b}" }.FirstOrDefault(full.Contains)))
+                .Where(t => t.Ref is not null)
+                .Select(async t =>
+                {
+                    var merged = Run(repo, ["for-each-ref", "--merged", t.Ref!, "--format=%(refname)", "refs/heads", "refs/remotes"], ct);
+                    var commits = Run(repo, ["log", t.Ref!, since, "--format=%H"], ct);
+                    static HashSet<string> Lines(string s) => s.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal);
+                    return (t.Name, Ref: t.Ref!, Branches: Lines(await merged), Commits: Lines(await commits));
+                }));
+            var keyRx = keys.ToDictionary(k => k, k => new Regex(@"(^|[^A-Za-z0-9])" + Regex.Escape(k) + @"([^0-9]|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
+            string? KeyIn(string text) => keys.FirstOrDefault(k => text.Contains(k, StringComparison.OrdinalIgnoreCase) && keyRx[k].IsMatch(text));
 
-            sb.AppendLine($"## BRANCHES updated in the last {days} days (newest first): branch · last commit · merged into");
-            var shown = 0;
-            foreach (var f in refs)
+            // Branches named after a key, updated in the window; a remote copy of a local branch counts once.
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var from = now.AddDays(-days);
+            foreach (var f in refs.OrderBy(f => f[0].StartsWith("refs/heads/", StringComparison.Ordinal) ? 0 : 1))
             {
-                if (!DateTimeOffset.TryParse(f[2], CultureInfo.InvariantCulture, DateTimeStyles.None, out var at) || at < since) continue;
-                if (targets.Any(t => t.Ref == f[0])) continue; // a base branch itself
-                var into = merged.Where(m => m.Refs.Contains(f[0])).Select(m => m.Name).ToList();
-                sb.AppendLine($"- {f[1]} · {at:yyyy-MM-dd} · {(into.Count > 0 ? "merged into " + string.Join(", ", into) : "not merged")}");
-                shown++;
+                if (targets.Any(t => t.Ref == f[0]) || KeyIn(f[1]) is not { } key) continue;
+                if (!DateTimeOffset.TryParse(f[2], CultureInfo.InvariantCulture, DateTimeStyles.None, out var at) || at < from) continue;
+                var bare = f[0].StartsWith("refs/remotes/", StringComparison.Ordinal) ? string.Join('/', f[1].Split('/').Skip(1)) : f[1];
+                if (targets.Any(t => t.Ref.EndsWith("/" + bare, StringComparison.OrdinalIgnoreCase)) || !seen.Add(bare)) continue;
+                result.Branches.Add((key, new GitBranch(name, bare, at, targets.Where(t => t.Branches.Contains(f[0])).Select(t => t.Name).ToList())));
             }
-            if (shown == 0) sb.AppendLine("- none");
-
-            sb.AppendLine($"## COMMITS in the last {days} days (newest first): hash · author · date · subject [branches at it]");
-            var commits = 0;
+            // Commits naming a key, newest first, with the base branches that have them.
             foreach (var line in (await logTask).Split('\n', StringSplitOptions.RemoveEmptyEntries))
             {
                 var f = line.TrimEnd('\r').Split(Sep);
-                if (f.Length < 5) continue;
-                var at = f[3].Length > 0 ? $" [{f[3]}]" : "";
-                sb.AppendLine($"- {f[0]} · {f[1]} · {f[2]} · {f[4]}{at}");
-                commits++;
+                if (f.Length < 4 || KeyIn(f[3]) is not { } key) continue;
+                result.Commits.Add((key, new GitCommit(name, f[0], f[3], f[1], DateTimeOffset.Parse(f[2], CultureInfo.InvariantCulture),
+                    targets.Where(t => t.Commits.Contains(f[0])).Select(t => t.Name).ToList())));
             }
-            if (commits == 0) sb.AppendLine("- none");
         }
-        catch (Exception ex) when (ex is not OperationCanceledException) { sb.AppendLine($"(could not read this repo: {ex.Message})"); }
-        return sb.ToString();
+        catch (Exception ex) when (ex is not OperationCanceledException) { result.Errors.Add($"{repo}: {ex.Message}"); }
+        return result;
     }
 
     private sealed record RepoFacts(List<GitBranch> Branches, List<GitCommit> Commits, List<string> Errors);

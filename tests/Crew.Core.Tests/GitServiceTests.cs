@@ -30,7 +30,7 @@ public class GitServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task History_for_the_AI_lists_branches_with_what_they_are_merged_into_and_the_commits()
+    public async Task Recent_facts_for_many_issues_in_one_pass()
     {
         await Git("init", "-q", "-b", "main");
         await Commit("initial");
@@ -40,18 +40,27 @@ public class GitServiceTests : IDisposable
         await Git("-c", "user.name=Sam", "-c", "user.email=s@e.com", "merge", "-q", "--no-ff", "-m", "Merge PROJ-24", "feature/PROJ-24-login");
         await Git("checkout", "-q", "-b", "PROJ-7-search");
         await Commit("proj-7: search box");
+        await Commit("PROJ-240 unrelated"); // must not count for PROJ-24
         await Git("checkout", "-q", "main");
 
         var counting = new CountingRunner(_git);
-        var text = await new GitService(counting).HistoryForAiAsync([_repo], ["main", "dev"], 30, DateTimeOffset.UtcNow, CancellationToken.None);
+        var facts = await new GitService(counting).RecentFactsAsync([_repo], ["main", "dev"], ["PROJ-24", "PROJ-7", "PROJ-9"], 30,
+            DateTimeOffset.UtcNow, CancellationToken.None);
 
-        Assert.StartsWith("# REPO " + Path.GetFileName(_repo), text);
-        Assert.Matches(@"- feature/PROJ-24-login · \d{4}-\d\d-\d\d · merged into main", text);
-        Assert.Matches(@"- PROJ-7-search · \d{4}-\d\d-\d\d · not merged", text);
-        Assert.DoesNotContain("- main ·", text); // a base branch itself isn't listed
-        Assert.Matches(@"- [0-9a-f]{7,} · Sam Astor · \d{4}-\d\d-\d\d · proj-7: search box \[.*PROJ-7-search.*\]", text);
-        Assert.Contains("· PROJ-24 add login", text);
-        Assert.Equal(3, counting.Count); // refs, log, and one merged check for the one base that exists, however many issues
+        var login = facts["PROJ-24"];
+        var branch = Assert.Single(login.Branches);
+        Assert.Equal(("feature/PROJ-24-login", "main"), (branch.Name, Assert.Single(branch.Into)));
+        Assert.Contains(login.Commits, c => c.Subject == "PROJ-24 add login" && c.Targets.SequenceEqual(["main"]));
+        Assert.DoesNotContain(login.Commits, c => c.Subject.Contains("PROJ-240"));
+
+        var search = facts["PROJ-7"];
+        Assert.False(Assert.Single(search.Branches).Merged);
+        var commit = Assert.Single(search.Commits);
+        Assert.Equal(("proj-7: search box", "Sam Astor", false), (commit.Subject, commit.Author, commit.Merged));
+
+        Assert.False(facts["PROJ-9"].Any);
+        // refs, log, and for the one base that exists: its merged branches and its commits; however many issues.
+        Assert.Equal(4, counting.Count);
     }
 
     private sealed class CountingRunner(IGitRunner inner) : IGitRunner

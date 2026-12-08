@@ -11,7 +11,7 @@ namespace Crew.Core.Ai;
 /// <summary>Prompt and schema for the action cards.</summary>
 public static class BriefPrompt
 {
-    public const int MaxCards = 8;
+    public const int MaxCards = 5;
 
     public static readonly JsonElement Schema = JsonDocument.Parse("""
         {
@@ -22,7 +22,7 @@ public static class BriefPrompt
             "headline": { "type": "string" },
             "cards": {
               "type": "array",
-              "maxItems": 8,
+              "maxItems": 5,
               "items": {
                 "type": "object",
                 "additionalProperties": false,
@@ -65,42 +65,11 @@ public static class BriefPrompt
     public const int ChangeChars = 120;
     /// <summary>Git facts per issue: the branch and the latest real commits (merges of dev into a branch say nothing).</summary>
     public const int GitLines = 3;
-
-    /// <summary>The file the team's data is handed in (in the model's working folder).</summary>
-    public const string DataFile = "TEAM.md";
-    private const string DataStart = "TEAM MEMBERS AND IN-PROGRESS WORK";
-
-    /// <summary>A built prompt as its instructions and its data (from the team section on), for the data to go in a file.</summary>
-    public static (string Instructions, string Data) Split(string built)
-    {
-        var at = built.IndexOf(DataStart, StringComparison.Ordinal);
-        return at < 0 ? (built, "") : (built[..at].TrimEnd(), built[at..]);
-    }
-
-    /// <summary>How far back <see cref="GitFile"/> goes.</summary>
+    /// <summary>How far back the git facts go (branches and commits of these days).</summary>
     public const int GitDays = 30;
 
-    /// <summary>The file the repos' recent history is handed in, beside <see cref="DataFile"/>.</summary>
-    public const string GitFile = "GIT.md";
-
-    /// <summary>How to use <see cref="GitFile"/>.</summary>
-    public const string GitFileRule =
-        "GIT.md is the team's repositories' recent history and is reliable. Search it for an issue's key: a branch named after it " +
-        "'merged into dev' (or app, uat), or a commit naming it on such a branch, means the coding is done (suggest moving it on, " +
-        "e.g. to review/testing/Done, citing the merge); a branch 'not merged' means work is still open (say how long since its " +
-        "last commit); no branch or commit with the key means no code mentions it yet. Never say merged without a line in GIT.md showing it.";
-
-    /// <summary>The instructions, pointing the model at the data file (its full path, and in its working folder) and the git file, if any.</summary>
-    public static string WithDataFile(string instructions, string file, string? gitFile = null) =>
-        instructions + "\n\n" +
-        $"THE DATA: the team members, their in-progress work (with latest comments) and the last 24 hours' " +
-        $"changes are in the file {file} (also {DataFile} in your working folder). " +
-        (gitFile is null ? "" : $"The repositories' recent branches and commits are in {gitFile} (also {GitFile} in your working folder). ") +
-        "The files are big: don't read them all, search them for what you need (STALE, NO DESCRIPTION, a person's name, an " +
-        "issue key, comments saying the work is done or blocked) and read around what you find. Use your file tools to search " +
-        "and read them (a grep or search tool, a view or read tool): you can't run commands, and a command is refused. " +
-        (gitFile is null ? "" : GitFileRule + " ") +
-        "Use only the issues and people in them. Answer with the JSON only.";
+    public const string Brief =
+        "BE QUICK AND BRIEF: decide fast, no long reasoning; issue and action at most 12 words each; comments at most 20 words.";
 
     /// <param name="comments">Latest comments per issue key (optional; read from Jira when generating).</param>
     /// <summary>The lead's own comments are questions or instructions (often AI-drafted), never proof the work is done.</summary>
@@ -131,6 +100,8 @@ public static class BriefPrompt
         sb.AppendLine("You help a team lead decide what to follow up on in Jira today.");
         sb.AppendLine($"Today is {now.ToLocalTime().ToString("dddd yyyy-MM-dd HH:mm", inv)}.");
         sb.AppendLine();
+        // Most of the wait is the model writing: brief and quick took it from ~3,000 output tokens to ~1,300 (14 s → 8 s).
+        sb.AppendLine(Brief);
         sb.AppendLine("Return JSON matching the schema:");
         sb.AppendLine("- headline: one short sentence on what needs attention most.");
         sb.AppendLine($"- cards: at most {MaxCards} concrete follow-ups, most important first. Each card:");
