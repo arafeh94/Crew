@@ -50,6 +50,13 @@ public sealed class SearchPicker : IPicker
         // A hard width: long labels are cut with "…" instead of widening the popup past the window (the presenter's
         // own scroll area would otherwise let the list grow sideways).
         _flyout.Content = new StackPanel { Spacing = 6, MaxWidth = MaxPopupWidth, Children = { _search, _list, _more } };
+        _groupChips.Root.Margin = new Thickness(2, 2, 2, 4);
+        _groupChips.Picked += tag =>
+        {
+            _groupFilter = tag;
+            Fill(_search.Text);
+            _search.Focus(FocusState.Programmatic); // typing carries on in the search box
+        };
         _flyout.FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
         {
             BasedOn = WindowHelpers.FlyoutBase(),
@@ -65,6 +72,8 @@ public sealed class SearchPicker : IPicker
         {
             _mark = null; // Jeff's last answer shows until the list opens again
             Opening?.Invoke(); // the owner may set other choices first (the epic picker goes back to epics only)
+            _groupFilter = ""; // All, each time it opens
+            _groupChips.Select("");
             _search.Text = "";
             Fill("");
             ((StackPanel)_flyout.Content).MinWidth = Math.Min(Math.Max(_button.ActualWidth, 360), MaxPopupWidth);
@@ -101,6 +110,33 @@ public sealed class SearchPicker : IPicker
 
     /// <summary>The button shows the chosen choice's group before it ("Bug / …"); off where the label says enough.</summary>
     public bool GroupInLabel { get; init; } = true;
+
+    /// <summary>
+    /// The groups as filter chips under the search box (All, then each group with how many it holds: the model list's
+    /// providers). A chip shows only its group; the search narrows within it. Shown when there are two groups or more.
+    /// </summary>
+    public bool GroupFilters { get; init; }
+
+    private readonly FilterChips _groupChips = new();
+    private string _groupFilter = "";
+
+    /// <summary>The chips for the groups in <see cref="_choices"/>, in the order each first appears; under the search box.</summary>
+    private void ShowGroupChips()
+    {
+        if (!GroupFilters) return;
+        var groups = _choices.Where(c => c.Group is not null).GroupBy(c => c.Group!).Select(g => (Tag: g.Key, Label: g.Key, Count: g.Count())).ToList();
+        var content = (StackPanel)_flyout.Content;
+        var shown = content.Children.Contains(_groupChips.Root);
+        if (groups.Count < 2)
+        {
+            if (shown) content.Children.Remove(_groupChips.Root);
+            _groupFilter = "";
+            return;
+        }
+        if (groups.All(g => g.Tag != _groupFilter)) _groupFilter = "";
+        _groupChips.Set([("", "All", groups.Sum(g => g.Count)), .. groups], _groupFilter);
+        if (!shown) content.Children.Insert(1, _groupChips.Root);
+    }
 
     /// <summary>
     /// An "add" menu, not a setting: the button always shows <see cref="Placeholder"/> and every pick raises
@@ -142,6 +178,7 @@ public sealed class SearchPicker : IPicker
         _choices = choices;
         Selected = !Command && choices.Any(c => c.Tag == selected) ? selected : "";
         ShowLabel();
+        ShowGroupChips();
     }
 
     private void ShowLabel()
@@ -231,8 +268,8 @@ public sealed class SearchPicker : IPicker
         {
             var text = $"{c.Group} {c.Label} {c.Note}";
             return words.All(w => text.Contains(w, StringComparison.CurrentCultureIgnoreCase));
-        }).ToList();
-        if (Auto is not null && (words.Length == 0 || (words.Length == 1 && "auto".StartsWith(words[0], StringComparison.CurrentCultureIgnoreCase))))
+        }).Where(c => _groupFilter.Length == 0 || c.Group == _groupFilter).ToList(); // a provider chip: its group only
+        if (Auto is not null && _groupFilter.Length == 0 && (words.Length == 0 || (words.Length == 1 && "auto".StartsWith(words[0], StringComparison.CurrentCultureIgnoreCase))))
         {
             var auto = new ListViewItem
             {

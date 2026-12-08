@@ -44,11 +44,11 @@ public sealed partial class SettingsPage
     // AI
     private readonly PasswordBox _relayKey = new() { Header = "Relay key (from: relay key add crew)" };
     /// <summary>Adds a model to the list: the same dropdown with search as the assignee picker.</summary>
-    private readonly SearchPicker _model = new("\uE710", "Search models: name, provider, free, paid, local") { Placeholder = "Add a model", Command = true };
+    private readonly SearchPicker _model = new("\uE710", "Search models: name, provider, free, paid, local") { Placeholder = "Add a model", Command = true, GroupFilters = true };
     private List<ModelChoice> _choices = [];
     /// <summary>The image viewer's AI model: the same models, one pick.</summary>
     private readonly SearchPicker _autoGroup = new("\uE716", "Search groups") { Placeholder = "Everyone" };
-    private readonly SearchPicker _imageModel = new("\uEB9F", "Search models: pick one that can edit images") { Placeholder = "Not chosen" };
+    private readonly SearchPicker _imageModel = new("\uEB9F", "Search models: pick one that can edit images") { Placeholder = "Not chosen", GroupFilters = true };
     private ModelRef? _imagePick;
     /// <summary>The model for decisions: the same models, one pick.</summary>
     private readonly PasswordBox _jeffKey = new() { Width = 260, PlaceholderText = "Jeff API key" };
