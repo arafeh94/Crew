@@ -152,6 +152,13 @@ public interface IJiraClient
         var (status, text) = await RawAsync("PUT", $"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}", body, ct);
         if (status is < 200 or >= 300) throw new JiraException(status, AssignmentFields.Errors(status, text));
     }
+    /// <summary>Replaces a posted comment's text (wiki markup, as comments with pictures are posted). Jira lets its author do it.</summary>
+    async Task EditWikiCommentAsync(string issueKey, string commentId, string wikiBody, CancellationToken ct)
+    {
+        var body = System.Text.Json.JsonSerializer.Serialize(new { body = wikiBody });
+        var (status, text) = await RawAsync("PUT", $"/rest/api/2/issue/{Uri.EscapeDataString(issueKey)}/comment/{Uri.EscapeDataString(commentId)}", body, ct);
+        if (status is < 200 or >= 300) throw new JiraException(status, AssignmentFields.Errors(status, text));
+    }
     Task<IReadOnlyList<JiraIssue>> SearchAsync(string jql, CancellationToken ct, int max = int.MaxValue);
     Task<IReadOnlyList<ChangeHistory>> ChangelogAsync(string issueKey, CancellationToken ct);
     Task<IReadOnlyList<JiraUser>> AssignableUsersAsync(string projectKey, CancellationToken ct);

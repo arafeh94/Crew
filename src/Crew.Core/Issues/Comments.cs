@@ -35,6 +35,21 @@ public partial class CommentService(IJiraClient jira)
         return await jira.AddWikiCommentAsync(key, WikiBody(text, team, names), ct);
     }
 
+    /// <summary>
+    /// Saves a posted comment's new text (Crew markup, as the comment shows it): formatting and @names as when posting,
+    /// and the pictures and files it shows ([image: name], [file: name], among <paramref name="attachments"/>) kept.
+    /// </summary>
+    public async Task EditAsync(string issueKey, string commentId, string text, IReadOnlyList<TeamMember> team,
+        IReadOnlyCollection<string> attachments, CancellationToken ct)
+    {
+        text = Ai.Highlights.ForJira(text).Trim();
+        if (text.Length == 0) throw new JiraException(400, "The comment is empty.");
+        if (text.Length > MaxLength) throw new JiraException(400, $"The comment is longer than {MaxLength} characters.");
+        if (!IssueKey().IsMatch(issueKey)) throw new JiraException(400, $"\"{issueKey}\" is not an issue key.");
+        var wiki = DescriptionService.ToWiki(text, team, attachments.ToHashSet(StringComparer.OrdinalIgnoreCase));
+        await jira.EditWikiCommentAsync(issueKey.ToUpperInvariant(), commentId, wiki, ct);
+    }
+
     /// <summary>A unique, markup-safe name: "my shot.png" → "my-shot-20261201-091500.png" (so !name! finds this upload).</summary>
     public static string UploadName(string original, string stamp, int index)
     {

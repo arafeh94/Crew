@@ -13,6 +13,25 @@ public class CommentImageTests
     private static UploadFile Png(string name) => new(name, [1, 2, 3], "image/png");
 
     [Fact]
+    public async Task EditAsync_puts_the_new_text_as_wiki_with_its_mentions_and_pictures_kept()
+    {
+        var jira = new FakeJira();
+        await new CommentService(jira).EditAsync("proj-1", "10042", "@sam include some images\n\n[image: shot.png]", Team, ["shot.png"], CancellationToken.None);
+        var (method, path, body) = Assert.Single(jira.RawCalls);
+        Assert.Equal("PUT", method);
+        Assert.Equal("/rest/api/2/issue/PROJ-1/comment/10042", path);
+        var wiki = JsonDocument.Parse(body!).RootElement.GetProperty("body").GetString()!;
+        Assert.Contains("[~accountid:s1]", wiki); // the mention stays a mention
+        Assert.Contains("!shot.png|thumbnail!", wiki); // the picture stays where it was
+
+        jira.RawAnswer = (403, "{\"errorMessages\":[\"You do not have permission to edit the comment.\"]}");
+        var refused = await Assert.ThrowsAsync<JiraException>(() =>
+            new CommentService(jira).EditAsync("PROJ-1", "10042", "changed", Team, [], CancellationToken.None));
+        Assert.Contains("permission", refused.Message);
+        await Assert.ThrowsAsync<JiraException>(() => new CommentService(jira).EditAsync("PROJ-1", "10042", "  ", Team, [], CancellationToken.None));
+    }
+
+    [Fact]
     public async Task PostAsync_WithoutImages_UsesAdfAsBefore()
     {
         var jira = new FakeJira();
