@@ -78,7 +78,10 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
         try
         {
             var (text, isError) = await CallAsync("ask", args, ct);
-            return isError ? new AskResult(null, null, r.Provider, r.Model, text, sw.ElapsedMilliseconds) : ParseAsk(text, sw.ElapsedMilliseconds);
+            if (!isError) return ParseAsk(text, sw.ElapsedMilliseconds);
+            // A refused ask comes back as Relay's whole answer (JSON): show its message, not the JSON.
+            var refused = ParseAsk(text, sw.ElapsedMilliseconds);
+            return new AskResult(null, null, refused.Provider ?? r.Provider, refused.Model ?? r.Model, refused.Error ?? text, sw.ElapsedMilliseconds);
         }
         catch (Exception ex) when (ex is HttpRequestException or McpException or IOException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
         {

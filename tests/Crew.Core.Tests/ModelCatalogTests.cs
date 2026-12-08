@@ -67,4 +67,11 @@ public class ModelCatalogTests
         Assert.Equal(("ok", "opencode", "m1", (string?)null, 1234L), (r.Answer, r.Provider, r.Model, r.Error, r.DurationMs));
         Assert.Equal(1, r.Json!.Value.GetProperty("a").GetInt32());
     }
+
+    [Fact]
+    public void ParseAsk_A_refused_ask_gives_its_message_not_the_JSON()
+    {
+        var r = RelayClient.ParseAsk("""{"answer":"","duration_ms":0,"error":{"kind":"config","message":"prompt is 90407 chars, too long"},"provider":"antigravity","model":"gemini-4-hydrogen-low"}""", 5);
+        Assert.Equal(("prompt is 90407 chars, too long", "antigravity"), (r.Error, r.Provider));
+    }
 }

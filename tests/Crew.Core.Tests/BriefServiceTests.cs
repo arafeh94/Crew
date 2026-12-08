@@ -151,6 +151,19 @@ public class BriefServiceTests
     }
 
     [Fact]
+    public void A_day_of_long_comments_keeps_the_prompt_small()
+    {
+        var fred = new JiraUser("a2", "Fred");
+        var events = Enumerable.Range(0, 200).Select(n => new CrewEvent($"h{n}", $"PROJ-{n}", "Thing", EventKind.Commented, fred, fred,
+            null, "pasted log line\n" + new string('x', 5000), T0.AddMinutes(-n), false)).ToList();
+        var p = BriefPrompt.Build([], events, TestSettings().Team, 3, T0);
+        Assert.True(p.Length < 40_000, $"prompt is {p.Length} chars");
+        Assert.Contains($"({200 - BriefPrompt.ChangesShown} earlier changes left out)", p);
+        Assert.Contains("PROJ-0 ", p); // the latest change is kept
+        Assert.DoesNotContain("PROJ-199 ", p); // the oldest is left out
+    }
+
+    [Fact]
     public void Prompt_ContainsMembersTasksAndFlags()
     {
         var board = new List<JiraIssue>

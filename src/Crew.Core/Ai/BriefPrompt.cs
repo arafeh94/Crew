@@ -59,6 +59,8 @@ public static class BriefPrompt
 
     public const int CommentsPerIssue = 3;
     public const int CommentChars = 300;
+    /// <summary>The last day's changes in the prompt: the latest ones only.</summary>
+    public const int ChangesShown = 60;
 
     /// <param name="comments">Latest comments per issue key (optional; read from Jira when generating).</param>
     /// <summary>The lead's own comments are questions or instructions (often AI-drafted), never proof the work is done.</summary>
@@ -163,9 +165,14 @@ public static class BriefPrompt
         sb.AppendLine("CHANGES IN THE LAST 24 HOURS (oldest first):");
         var ordered = events.Where(e => e.Kind != EventKind.Notice).OrderBy(e => e.At).ToList();
         if (ordered.Count == 0) sb.AppendLine("- none");
-        foreach (var e in ordered)
+        // The latest ones, each cut like the comments above: a comment change carries the whole comment, and a day of
+        // long comments (pasted logs, specs) made a 90,000-character prompt.
+        if (ordered.Count > ChangesShown) sb.AppendLine($"- ({ordered.Count - ChangesShown} earlier changes left out)");
+        foreach (var e in ordered.TakeLast(ChangesShown))
         {
             var (title, body) = EventText.For(e);
+            body = body.Replace('\n', ' ').Trim();
+            if (body.Length > CommentChars) body = body[..CommentChars] + "…";
             sb.AppendLine($"- {e.At.ToLocalTime().ToString("MM-dd HH:mm", inv)} {title} — {body}");
         }
         return sb.ToString();
