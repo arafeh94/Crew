@@ -102,63 +102,19 @@ internal sealed class DiffPanel
     private static double Width(double page)
     {
         var most = Math.Max(320, page - 48);
-        return Math.Clamp(Chosen ?? Math.Max(640, page * 0.6), Math.Min(420, most), most);
+        return Math.Clamp(Chosen.Value ?? Math.Max(640, page * 0.6), Math.Min(420, most), most);
     }
 
-    private static string WidthPath => System.IO.Path.Combine(Paths.LocalState, "pr-panel-width.txt");
-    private static double? _chosen;
-    private static bool _read;
-
-    private static double? Chosen
-    {
-        get
-        {
-            if (_read) return _chosen;
-            _read = true;
-            try
-            {
-                if (System.IO.File.Exists(WidthPath) && double.TryParse(System.IO.File.ReadAllText(WidthPath).Trim(),
-                    System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var w)) _chosen = w;
-            }
-            catch (System.IO.IOException) { }
-            return _chosen;
-        }
-    }
+    private static readonly SavedWidth Chosen = new("pr-panel-width.txt");
 
     /// <summary>The panel's left edge: drag to make the diff wider or narrower.</summary>
     private ResizeGrip Grip()
     {
         var grip = new ResizeGrip { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(-4, 0, 0, 0) };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(grip, "Resize the diff panel");
-        double startX = 0, startWidth = 0;
-        var dragging = false;
-        grip.PointerPressed += (_, e) =>
-        {
-            if (!e.GetCurrentPoint(grip).Properties.IsLeftButtonPressed) return;
-            dragging = grip.CapturePointer(e.Pointer);
-            startX = e.GetCurrentPoint(_host).Position.X;
-            startWidth = _panel.ActualWidth;
-            e.Handled = true;
-        };
-        grip.PointerMoved += (_, e) =>
-        {
-            if (!dragging) return;
-            _chosen = startWidth - (e.GetCurrentPoint(_host).Position.X - startX);
-            _read = true;
-            _panel.Width = Width(_host.ActualWidth);
-            e.Handled = true;
-        };
-        void Done()
-        {
-            if (!dragging) return;
-            dragging = false;
-            _chosen = _panel.Width;
-            try { System.IO.File.WriteAllText(WidthPath, Math.Round(_panel.Width).ToString(System.Globalization.CultureInfo.InvariantCulture)); }
-            catch (System.IO.IOException ex) { Log.Write("diff panel width: " + ex.Message); }
-        }
-        grip.PointerReleased += (_, e) => { Done(); grip.ReleasePointerCapture(e.Pointer); e.Handled = true; };
-        grip.PointerCaptureLost += (_, _) => Done();
-        grip.Tapped += (_, e) => e.Handled = true;
+        grip.Drag(_host, () => _panel.ActualWidth,
+            (start, moved) => { Chosen.Value = start - moved; _panel.Width = Width(_host.ActualWidth); },
+            () => Chosen.Save(_panel.Width));
         return grip;
     }
 }

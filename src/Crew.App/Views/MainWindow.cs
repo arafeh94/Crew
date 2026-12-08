@@ -359,6 +359,8 @@ public sealed partial class MainWindow : Window
         Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += Tick;
     }
 
+    /// <summary>Home's side panel width, once its edge has been dragged.</summary>
+    private static readonly SavedWidth HomeSide = new("home-side-width.txt");
     private const double TitleDragMin = 368 + 84; // + the AI log button (its icon and today's tokens)
     private Button _aiButton = null!;
     private readonly TextBlock _aiTokens = new() { FontSize = 12, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
@@ -1806,10 +1808,26 @@ public sealed partial class MainWindow : Window
 
         var body = new Grid();
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
-        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
+        var side = new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) }; // 3:2 until its edge is dragged
+        body.ColumnDefinitions.Add(side);
         Grid.SetColumn(right, 1);
         body.Children.Add(left);
         body.Children.Add(right);
+        // The side panel's left edge drags it wider or narrower (the shared grip); the width is kept, always leaving
+        // the board room.
+        void SideWidth(double width, double page)
+        {
+            var most = Math.Max(320, page - 420);
+            side.Width = new GridLength(Math.Clamp(width, Math.Min(320, most), most));
+        }
+        body.SizeChanged += (_, e) => { if (HomeSide.Value is { } w) SideWidth(w, e.NewSize.Width); };
+        var sideGrip = new ResizeGrip { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(-4, 0, 0, 0) };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(sideGrip, "Resize the side panel");
+        Grid.SetColumn(sideGrip, 1);
+        sideGrip.Drag(body, () => right.ActualWidth,
+            (start, moved) => { HomeSide.Value = start - moved; SideWidth(start - moved, body.ActualWidth); },
+            () => HomeSide.Save(right.ActualWidth));
+        body.Children.Add(sideGrip);
         // The side panel's Diff slides in over Home's right side (the same diff panel as the issue page and Pull Requests).
         _homeDiff = new DiffPanel(body, new Thickness(0));
 
@@ -2819,15 +2837,3 @@ public sealed partial class MainWindow : Window
     }
 }
 
-/// <summary>The drag handle on a header cell's right edge: invisible, shown only by the resize cursor.</summary>
-internal sealed class ResizeGrip : Grid
-{
-    public ResizeGrip()
-    {
-        Width = 9;
-        Margin = new Thickness(0, -3, -4, -3);
-        HorizontalAlignment = HorizontalAlignment.Right;
-        Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        ProtectedCursor = Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.SizeWestEast);
-    }
-}
