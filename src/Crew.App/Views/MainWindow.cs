@@ -33,12 +33,12 @@ public sealed partial class MainWindow : Window
     private readonly GridPicker _typeFilter = new();
     /// <summary>The board's sort order, last after the filters.</summary>
     /// <summary>The board's order: a filter icon badged with the chosen order's icon (no label).</summary>
-    private readonly GridPicker _sortPicker = new() { Badged = "" };
+    private readonly GridPicker _sortPicker = new() { Badged = "\uE71C" };
     /// <summary>
     /// The board's grouping (BoardGrouping): by user, by epic or none; between the people filter and the sort. Icon only,
     /// like the sort: a grid icon badged with the chosen grouping's icon.
     /// </summary>
-    private readonly GridPicker _groupPicker = new() { Badged = "" }; // all apps: a grid of squares
+    private readonly GridPicker _groupPicker = new() { Badged = "\uE71D" }; // all apps: a grid of squares
     private IReadOnlyList<Crew.Core.Jira.JiraIssue>? _found; // board search result (BoardFilter.NeedsSearch); null while loading
     private string? _foundJql; // the search _found answers
     private string? _foundError;
@@ -207,6 +207,17 @@ public sealed partial class MainWindow : Window
         // The widget launcher, the Inbox bell (with its unread badge), Settings and widget mode sit in the title bar,
         // left of minimize.
         _launcherButton.Click += (_, _) => OpenLauncher(_launcherButton);
+        // The AI log, left of the widget launcher: today's tokens on it, the log in a tab on a click.
+        _aiButton = CaptionButton(new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center,
+            Children = { new FontIcon { Glyph = "\uE945", FontSize = 13, Foreground = Theme.B(Theme.Current.AccentText) }, _aiTokens },
+        }, "AI log");
+        _aiButton.Width = double.NaN;
+        _aiButton.Padding = new Thickness(12, 0, 12, 0);
+        _aiButton.Click += (_, _) => OpenAiLogTab();
+        ShowAiTokens();
+        if (AiLog.Current is { } aiLog) aiLog.Changed += _ => DispatcherQueue.TryEnqueue(ShowAiTokens);
         _bellButton.Click += (_, _) => OpenInboxTab();
         _settingsButton.Click += (_, _) => OpenSettingsTab();
         _widgetButton.Click += (_, _) => App.EnterWidgetMode();
@@ -216,6 +227,7 @@ public sealed partial class MainWindow : Window
             WidgetButtonRow.Icon(b => CaptionButton(WidgetButtonRow.IconOf(b, 15), b.Label, _settingsButton.Height)), spacing: 0);
         _titleWidgets.Changed += () => { drag.MinWidth = TitleDragMin + 46 * _titleWidgets.Root.Children.Count; SizeTabs(); };
         _titleButtons.Children.Add(_titleWidgets.Root);
+        _titleButtons.Children.Add(_aiButton);
         _titleButtons.Children.Add(_launcherButton);
         _titleButtons.Children.Add(new Grid { Children = { _bellButton, _inboxBadge } });
         _titleButtons.Children.Add(_settingsButton);
@@ -347,7 +359,37 @@ public sealed partial class MainWindow : Window
         Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += Tick;
     }
 
-    private const double TitleDragMin = 368;
+    private const double TitleDragMin = 368 + 84; // + the AI log button (its icon and today's tokens)
+    private Button _aiButton = null!;
+    private readonly TextBlock _aiTokens = new() { FontSize = 12, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+    private AiLogPage? _aiLog;
+    private TabViewItem? _aiLogTab;
+
+    /// <summary>Today's tokens on the AI log button.</summary>
+    private void ShowAiTokens()
+    {
+        var (tin, tout) = AiLog.Current?.Tokens(AiLog.DayOf(DateTimeOffset.Now)) ?? (0, 0);
+        _aiTokens.Text = AiLog.Short(tin + tout);
+    }
+
+    /// <summary>The AI log in a tab: one page for the window's life, so reopening the tab keeps its rows.</summary>
+    public void OpenAiLogTab()
+    {
+        if (AiLog.Current is not { } log) return;
+        if (_aiLogTab is null || !_tabs.TabItems.Contains(_aiLogTab))
+        {
+            _aiLog ??= new AiLogPage(log);
+            if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(_aiLog.Root) is Panel old) old.Children.Remove(_aiLog.Root);
+            _aiLogTab = new TabViewItem
+            {
+                Header = TabTitle("AI log"),
+                IconSource = new FontIconSource { Glyph = "\uE945" },
+                Content = Page(_aiLog.Root),
+            };
+            _tabs.TabItems.Add(_aiLogTab);
+        }
+        _tabs.SelectedItem = _aiLogTab;
+    }
     private readonly Button _launcherButton = CaptionButton(new FontIcon { Glyph = "\uE71D", FontSize = 15 }, "Widgets");
     private readonly Button _bellButton = CaptionButton(new FontIcon { Glyph = "\uEA8F", FontSize = 15 }, "Inbox");
     private readonly Button _settingsButton = CaptionButton(new FontIcon { Glyph = "\uE713", FontSize = 15 }, "Settings");
@@ -374,7 +416,7 @@ public sealed partial class MainWindow : Window
             row.Margin = new Thickness(0, 0, right, 0);
             if (height > 0)
             {
-                _launcherButton.Height = _bellButton.Height = _settingsButton.Height = _widgetButton.Height = height;
+                _aiButton.Height = _launcherButton.Height = _bellButton.Height = _settingsButton.Height = _widgetButton.Height = height;
                 foreach (var w in _titleWidgets.Root.Children.OfType<Button>()) w.Height = height;
             }
             return; // layout runs again with the new size
@@ -478,7 +520,7 @@ public sealed partial class MainWindow : Window
         var flyout = IssuePage.PickerFlyout(Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight);
         if (commands.Count == 0)
         {
-            var go = CrewButton("", "Settings");
+            var go = CrewButton("\uE713", "Settings");
             go.Click += (_, _) => { flyout.Hide(); OpenSettingsTab(); };
             flyout.Content = new StackPanel
             {
@@ -505,7 +547,7 @@ public sealed partial class MainWindow : Window
         var commandList = new ListView { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 320 };
         var status = Text("", "CaptionTextBlockStyle", "SystemFillColorCriticalBrush");
         status.TextWrapping = TextWrapping.Wrap;
-        var runButton = CrewButton("", "Run", primary: true);
+        var runButton = CrewButton("\uE768", "Run", primary: true);
 
         List<ProjectCommand> shown = [];
         void FillCommands()
@@ -569,7 +611,7 @@ public sealed partial class MainWindow : Window
             _discordTab = new TabViewItem
             {
                 Header = TabTitle("Discord"),
-                IconSource = new FontIconSource { Glyph = "" },
+                IconSource = new FontIconSource { Glyph = "\uE7F6" },
                 Content = Page(_discord.Root),
             };
             _tabs.TabItems.Add(_discordTab);
@@ -594,7 +636,7 @@ public sealed partial class MainWindow : Window
             {
                 Header = TabTitle("Inbox"),
                 IsClosable = false, // hidden: Ctrl+F4 mustn't close it (the bell is how it shows)
-                IconSource = new FontIconSource { Glyph = "" },
+                IconSource = new FontIconSource { Glyph = "\uEA8F" },
                 Content = Page(_inbox.Root),
                 Visibility = Visibility.Collapsed, // no tab: the bell shows it's open (UpdateGuards)
             };
@@ -714,7 +756,7 @@ public sealed partial class MainWindow : Window
             tab = new TabViewItem
             {
                 Header = TabTitle(heal ? "Self heal" : "Idea!"),
-                IconSource = new FontIconSource { Glyph = heal ? "" : "" },
+                IconSource = new FontIconSource { Glyph = heal ? "\uE95E" : "\uE82F" },
                 Content = Opening(Page(new AppChangePage(change).Root)),
                 Tag = "change:" + changeId,
             };
@@ -1302,7 +1344,7 @@ public sealed partial class MainWindow : Window
     /// <summary>The AI search's result: what it searched for, then the issues as one list (or why it failed).</summary>
     private void RenderAiSearch(AiSearch ai)
     {
-        var clear = CrewButton("", "Clear", text: true);
+        var clear = CrewButton("\uE711", "Clear", text: true);
         clear.Click += (_, _) => { _search.Text = ""; _aiSearch = null; RenderBoard(); };
         var head = new Grid { ColumnSpacing = 12 };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -1312,7 +1354,7 @@ public sealed partial class MainWindow : Window
         {
             Orientation = Orientation.Horizontal,
             Spacing = 8,
-            Children = { new FontIcon { Glyph = "", FontSize = 14 }, Text(ai.Busy ? "Searching with AI…" : ai.Explanation is { Length: > 0 } e ? e : "AI search", "BodyStrongTextBlockStyle") },
+            Children = { new FontIcon { Glyph = "\uE945", FontSize = 14 }, Text(ai.Busy ? "Searching with AI…" : ai.Explanation is { Length: > 0 } e ? e : "AI search", "BodyStrongTextBlockStyle") },
         });
         if (ai.Jql is { } jql)
         {
@@ -1387,7 +1429,7 @@ public sealed partial class MainWindow : Window
     /// Shows everything: All types, All statuses, Everyone, No grouping, sorted by last update. Shown only when
     /// something is narrower than that. A filter with an × badge, drawn like the sort and group buttons' icons.
     /// </summary>
-    private readonly Button _clearFilters = PickerIconButton(GridPicker.Badge("", "", 15), "Clear filters");
+    private readonly Button _clearFilters = PickerIconButton(GridPicker.Badge("\uE71C", "\uE711", 15), "Clear filters");
 
     private static string SortGlyph(string sort) => sort switch
     {
@@ -1470,10 +1512,10 @@ public sealed partial class MainWindow : Window
         var isExact = chosen != BoardFilter.All && !chosen.StartsWith(BoardFilter.CustomTag, StringComparison.Ordinal);
         if (isExact && !list.Any(x => x.Name.Equals(chosen, StringComparison.OrdinalIgnoreCase))) list.Insert(0, new Crew.Core.Jira.JiraStatus(chosen, null));
         // All, then the projects' statuses in workflow order, then the custom filters from Settings → Jira.
-        var tiles = new List<(string, string, string)> { (BoardFilter.All, "All", "") };
+        var tiles = new List<(string, string, string)> { (BoardFilter.All, "All", "\uE8FD") };
         tiles.AddRange(list.Select(x => (x.Name, x.Name, Glyphs.Status(x.Name, x.Category))));
         tiles.AddRange(_host.Settings.CustomStatusFilters.Where(f => f.Statuses.Count > 0)
-            .Select(f => (BoardFilter.CustomTag + f.Name, f.Name, "")));
+            .Select(f => (BoardFilter.CustomTag + f.Name, f.Name, "\uE71C")));
         _statusFilter.Set(tiles, chosen);
         if (_statusList is not null || _statusLoading || !_host.IsConfigured) return;
         _statusLoading = true;
@@ -1496,8 +1538,8 @@ public sealed partial class MainWindow : Window
     private static string GroupGlyph(string grouping) => grouping switch
     {
         BoardGrouping.Epic => Glyphs.Type("Epic"),
-        BoardGrouping.None => "", // list
-        _ => "",                  // people
+        BoardGrouping.None => "\uE8FD", // list
+        _ => "\uE716",                  // people
     };
 
     /// <summary>The grouping the board was last drawn with: a new default in Settings redraws it only when this changes.</summary>
@@ -1674,7 +1716,7 @@ public sealed partial class MainWindow : Window
         // An icon in place of the "Jira Dashboard" title: the board needs no heading, and the filters get the room.
         var boardTitle = new FontIcon
         {
-            Glyph = "", // tiles: the board
+            Glyph = "\uE80A", // tiles: the board
             FontSize = 22,
             Foreground = Theme.B(Theme.Current.AccentText),
             VerticalAlignment = VerticalAlignment.Center,
@@ -1756,7 +1798,7 @@ public sealed partial class MainWindow : Window
         var right = _right;
         right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         right.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        var jump = SectionTabs(rightScroll, rightStack, [("", "New issue", () => (FrameworkElement)_quick.Root), ("\uE9D5", "Actions", () => (FrameworkElement)_actions.Root),("", "Activity", () => feedHeader)], new Thickness(12, 8, 24, 0));
+        var jump = SectionTabs(rightScroll, rightStack, [("\uE710", "New issue", () => (FrameworkElement)_quick.Root), ("\uE9D5", "Actions", () => (FrameworkElement)_actions.Root),("\uE81C", "Activity", () => feedHeader)], new Thickness(12, 8, 24, 0));
         Grid.SetRow(rightScroll, 1);
         right.Children.Add(jump);
         right.Children.Add(rightScroll);
@@ -2146,7 +2188,7 @@ public sealed partial class MainWindow : Window
             {
                 Orientation = Orientation.Horizontal,
                 Spacing = 6,
-                Children = { new FontIcon { Glyph = "", FontSize = 12 }, new TextBlock { Text = $"Give {first} a task" } },
+                Children = { new FontIcon { Glyph = "\uE710", FontSize = 12 }, new TextBlock { Text = $"Give {first} a task" } },
             },
         };
         // The picker stays hidden until asked for; click again to close it.
@@ -2644,7 +2686,7 @@ public sealed partial class MainWindow : Window
             IsHitTestVisible = false,
         };
         VisualOf(layer).Opacity = 0; // shown only by Flash, on the compositor
-        var forward = IconButton("", "Move to the next status");
+        var forward = IconButton("\uEB9D", "Move to the next status");
         forward.VerticalAlignment = VerticalAlignment.Center;
         forward.Click += async (_, _) => await ForwardAsync(parts.Row, forward);
         _host.WarmMoves(t.Key, t.Status);
@@ -2763,11 +2805,11 @@ public sealed partial class MainWindow : Window
 
     private static (string? Glyph, string Brush) PriorityGlyph(string? p) => p?.ToLowerInvariant() switch
     {
-        "highest" or "blocker" or "critical" => ("", "SystemFillColorCriticalBrush"), // up
-        "high" or "major" => ("", "SystemFillColorCautionBrush"),
-        "low" or "minor" => ("", "SystemFillColorAttentionBrush"), // down
-        "lowest" or "trivial" => ("", "TextFillColorTertiaryBrush"),
-        "medium" => ("", "TextFillColorSecondaryBrush"), // dash
+        "highest" or "blocker" or "critical" => ("\uE74A", "SystemFillColorCriticalBrush"), // up
+        "high" or "major" => ("\uE74A", "SystemFillColorCautionBrush"),
+        "low" or "minor" => ("\uE74B", "SystemFillColorAttentionBrush"), // down
+        "lowest" or "trivial" => ("\uE74B", "TextFillColorTertiaryBrush"),
+        "medium" => ("\uE738", "TextFillColorSecondaryBrush"), // dash
         _ => (null, ""),
     };
 
