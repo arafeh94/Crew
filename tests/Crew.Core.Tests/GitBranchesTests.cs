@@ -98,6 +98,25 @@ public class GitBranchesTests : IDisposable
     }
 
     [Fact]
+    public async Task Bases_show_at_once_as_last_fetched_and_the_fetch_behind_them_brings_the_rest()
+    {
+        await SetUp();
+        await Git(Remote, "branch", "uat", "main"); // on the remote since this clone last fetched
+        var branches = new GitBranches(_git);
+
+        var (_, before) = await branches.BasesAsync(Clone, ["app", "uat"], CancellationToken.None, fetch: false);
+        Assert.Equal(new[] { ("app", true), ("uat", false) }, before);
+        Assert.True(await branches.FetchAsync(Clone, "origin", CancellationToken.None));
+        var (_, after) = await branches.BasesAsync(Clone, ["app", "uat"], CancellationToken.None, fetch: false);
+        Assert.Equal(new[] { ("app", true), ("uat", true) }, after);
+
+        // Just fetched: Create needn't fetch its base again.
+        await branches.CreateAsync(Clone, "origin", "PROJ-3-y", "uat", CancellationToken.None, fetchBase: false);
+        Assert.Contains("PROJ-3-y", await Git(Remote, "branch", "--list", "PROJ-3-y"));
+        Assert.False(await branches.FetchAsync(Clone, "nowhere", CancellationToken.None)); // no such remote: false, no throw
+    }
+
+    [Fact]
     public async Task Create_makes_a_local_tracking_branch_and_pushes_it_without_switching()
     {
         await SetUp();

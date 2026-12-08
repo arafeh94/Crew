@@ -50,17 +50,30 @@ public sealed partial class GitBranches(IGitRunner git)
         return remotes.Contains("origin") ? "origin" : remotes.FirstOrDefault();
     }
 
-    /// <summary>Which of the wanted base branches exist on the remote (after fetching it), in the wanted order.</summary>
-    public async Task<(string? Remote, IReadOnlyList<(string Name, bool Exists)> Bases)> BasesAsync(string repo, IReadOnlyList<string> wanted, CancellationToken ct)
+    /// <summary>
+    /// Which of the wanted base branches exist on the remote, in the wanted order. <paramref name="fetch"/>: fetch the
+    /// remote first (seconds on a big remote); false: as last fetched, at once, for a picker that shows them right away
+    /// and fetches (<see cref="FetchAsync"/>) behind them.
+    /// </summary>
+    public async Task<(string? Remote, IReadOnlyList<(string Name, bool Exists)> Bases)> BasesAsync(string repo, IReadOnlyList<string> wanted, CancellationToken ct, bool fetch = true)
     {
         var remote = await RemoteAsync(repo, ct);
         if (remote is null) return (null, wanted.Select(w => (w, false)).ToList());
-        try { await git.RunAsync(repo, ["fetch", remote, "--prune", "--quiet"], ct); }
-        catch (Exception ex) when (ex is not OperationCanceledException) { /* offline: use what is local */ }
+        if (fetch) await FetchAsync(repo, remote, ct);
         var refs = (await git.RunAsync(repo, ["for-each-ref", "--format=%(refname:short)", $"refs/remotes/{remote}"], ct))
             .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .ToHashSet(StringComparer.Ordinal);
         return (remote, wanted.Select(w => (w, refs.Contains($"{remote}/{w}"))).ToList());
+    }
+
+    /// <summary>
+    /// Fetches the remote (pruning what's gone there). False when it couldn't (offline, no access): what's local
+    /// stays. After a true, <see cref="CreateAsync"/> needn't fetch its base again (fetchBase: false).
+    /// </summary>
+    public async Task<bool> FetchAsync(string repo, string remote, CancellationToken ct)
+    {
+        try { await git.RunAsync(repo, ["fetch", remote, "--prune", "--quiet"], ct); return true; }
+        catch (Exception ex) when (ex is not OperationCanceledException) { return false; }
     }
 
     /// <summary>
@@ -137,13 +150,14 @@ public sealed partial class GitBranches(IGitRunner git)
     /// <summary>
     /// Creates <paramref name="name"/> from remote/<paramref name="baseBranch"/> and pushes it with tracking.
     /// If the push fails the local branch is removed again, so nothing is half done. Throws with git's message.
+    /// <paramref name="fetchBase"/>: fetch the base first; false when the remote was just fetched (<see cref="FetchAsync"/>).
     /// </summary>
-    public async Task CreateAsync(string repo, string remote, string name, string baseBranch, CancellationToken ct)
+    public async Task CreateAsync(string repo, string remote, string name, string baseBranch, CancellationToken ct, bool fetchBase = true)
     {
         await git.RunAsync(repo, ["check-ref-format", "--branch", name], ct);
         var local = (await git.RunAsync(repo, ["branch", "--list", name], ct)).Trim();
         if (local.Length > 0) throw new InvalidOperationException($"A branch named {name} already exists in this project.");
-        await git.RunAsync(repo, ["fetch", remote, baseBranch, "--quiet"], ct);
+        if (fetchBase) await git.RunAsync(repo, ["fetch", remote, baseBranch, "--quiet"], ct);
         await git.RunAsync(repo, ["branch", "--no-track", name, $"{remote}/{baseBranch}"], ct);
         try
         {

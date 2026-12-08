@@ -519,9 +519,28 @@ public sealed partial class IssuePage
         ok.IsEnabled = false;
         string? remote = null;
         var loads = 0;
+        // Each project's fetch, started when its bases first show: the list doesn't wait for it, OK does (then no
+        // second fetch of the base). A fetch of a big remote takes seconds.
+        var fetches = new Dictionary<string, Task<bool>>(StringComparer.OrdinalIgnoreCase);
+        var creating = false; // OK pressed: the list stays as it is
 
         static ListViewItem Item(string text, string tag, string? note = null) => PickerItem(text, tag, note);
+        static ListViewItem BaseItem(string b, bool exists, string? r)
+        {
+            var item = Item(b, b, exists ? null : $"not on {r ?? "the remote"}");
+            item.IsEnabled = exists;
+            return item;
+        }
         void Refresh() => ok.IsEnabled = remote is not null && projects.SelectedItem is ListViewItem && bases.SelectedItem is ListViewItem && name.Text.Trim().Length > 0;
+        void SelectAndSay(string? r, string? want)
+        {
+            var enabled = bases.Items.OfType<ListViewItem>().Where(i => i.IsEnabled).ToList();
+            if (bases.SelectedItem is not ListViewItem { IsEnabled: true })
+                bases.SelectedItem = enabled.FirstOrDefault(i => (string)i.Tag == want) ?? enabled.FirstOrDefault();
+            status.Text = r is null ? "This project has no git remote."
+                : enabled.Count == 0 ? $"None of these branches is on {r}. Change the list in Settings → Projects."
+                : "";
+        }
 
         async Task LoadBasesAsync(string project)
         {
@@ -529,7 +548,7 @@ public sealed partial class IssuePage
             var previous = (bases.SelectedItem as ListViewItem)?.Tag as string ?? Branch()?.Base;
             bases.Items.Clear();
             remote = null;
-            // Skeleton rows, one per base branch, while the remote is fetched.
+            // Skeleton rows, one per base branch, while the branches here are read (a moment: no network).
             var widths = new[] { 46.0, 34, 58, 40, 52 };
             for (var i = 0; i < Math.Max(1, _host.Settings.BaseBranches.Count); i++)
                 bases.Items.Add(new ListViewItem { IsEnabled = false, MinHeight = 0, Padding = new Thickness(12, 9, 12, 9), Content = Bone(widths[i % widths.Length], 14, 4) });
@@ -537,21 +556,38 @@ public sealed partial class IssuePage
             Refresh();
             try
             {
-                var (r, list) = await Task.Run(() => Branches.BasesAsync(project, _host.Settings.BaseBranches, CancellationToken.None));
+                var wanted = _host.Settings.BaseBranches;
+                var (r, list) = await Task.Run(() => Branches.BasesAsync(project, wanted, CancellationToken.None, fetch: false));
                 if (load != loads) return; // another project was picked meanwhile
                 remote = r;
                 bases.Items.Clear();
-                foreach (var (b, exists) in list)
+                foreach (var (b, exists) in list) bases.Items.Add(BaseItem(b, exists, r));
+                SelectAndSay(r, previous);
+                Refresh();
+                if (r is null) return;
+
+                // The remote is fetched behind the list; only a base that came or went there changes, in place.
+                if (!fetches.TryGetValue(project, out var fetching))
                 {
-                    var item = Item(b, b, exists ? null : $"not on {r ?? "the remote"}");
-                    item.IsEnabled = exists;
-                    bases.Items.Add(item);
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    fetches[project] = fetching = Task.Run(async () =>
+                    {
+                        var done = await Branches.FetchAsync(project, r, CancellationToken.None);
+                        Log.Write($"timing: branch picker fetch of {FolderName(project)} {clock.ElapsedMilliseconds} ms{(done ? "" : " (failed: as last fetched)")}");
+                        return done;
+                    });
                 }
-                var enabled = bases.Items.OfType<ListViewItem>().Where(i => i.IsEnabled).ToList();
-                bases.SelectedItem = enabled.FirstOrDefault(i => (string)i.Tag == previous) ?? enabled.FirstOrDefault();
-                status.Text = r is null ? "This project has no git remote."
-                    : enabled.Count == 0 ? $"None of these branches is on {r}. Change the list in Settings → Projects."
-                    : "";
+                if (!await fetching || load != loads) return;
+                var (_, now) = await Task.Run(() => Branches.BasesAsync(project, wanted, CancellationToken.None, fetch: false));
+                if (load != loads || creating) return;
+                for (var i = 0; i < now.Count && i < bases.Items.Count; i++)
+                {
+                    if (bases.Items[i] is not ListViewItem row || row.IsEnabled == now[i].Exists) continue;
+                    var was = ReferenceEquals(bases.SelectedItem, row);
+                    bases.Items[i] = BaseItem(now[i].Name, now[i].Exists, r);
+                    if (was && now[i].Exists) bases.SelectedItem = bases.Items[i];
+                }
+                SelectAndSay(r, previous);
             }
             catch (Exception ex)
             {
@@ -576,16 +612,20 @@ public sealed partial class IssuePage
             if ((projects.SelectedItem as ListViewItem)?.Tag is not string project || (bases.SelectedItem as ListViewItem)?.Tag is not string from || remote is null) return;
             var branchName = name.Text.Trim();
             ok.IsEnabled = projects.IsEnabled = bases.IsEnabled = name.IsEnabled = false;
+            creating = true;
             var exists = false;
             try
             {
+                // The fetch started with the list (waited for here if it's still running) brought the base up to date.
+                var fetched = fetches.TryGetValue(project, out var fetching) && await fetching;
                 exists = plan && await Task.Run(() => Branches.ExistsAsync(project, remote, branchName, CancellationToken.None));
                 status.Text = exists ? $"{branchName} already exists: opening Claude on it…" : $"Creating {branchName} from {remote}/{from} and pushing it…";
-                if (!exists) await Task.Run(() => Branches.CreateAsync(project, remote, branchName, from, CancellationToken.None));
+                if (!exists) await Task.Run(() => Branches.CreateAsync(project, remote, branchName, from, CancellationToken.None, fetchBase: !fetched));
             }
             catch (Exception ex)
             {
                 status.Text = "Couldn't create the branch: " + ex.Message;
+                creating = false;
                 projects.IsEnabled = bases.IsEnabled = name.IsEnabled = true;
                 Refresh();
                 return;
