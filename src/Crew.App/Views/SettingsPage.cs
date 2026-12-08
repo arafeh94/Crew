@@ -420,7 +420,7 @@ public sealed partial class SettingsPage
                     users.TryAdd(u.AccountId, u);
             var known = _team.Select(t => t.AccountId).ToHashSet();
             foreach (var u in users.Values.OrderBy(u => u.DisplayName, StringComparer.CurrentCultureIgnoreCase))
-                if (!known.Contains(u.AccountId)) AddTeamRow(u.AccountId, u.DisplayName, u.DisplayName, false);
+                if (!known.Contains(u.AccountId)) AddTeamRow(u.AccountId, u.DisplayName, u.DisplayName, true); // ticked: untick who isn't on the team
             _teamResult.Text = $"{users.Count} people can be assigned in {string.Join(", ", SplitList(_projects.Text))}";
         }
         catch (Exception ex) { _teamResult.Text = ex is JiraException je ? je.Message : "Can't reach Jira: " + ex.Message; }
