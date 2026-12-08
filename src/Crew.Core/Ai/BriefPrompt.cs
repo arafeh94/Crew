@@ -77,15 +77,30 @@ public static class BriefPrompt
         return at < 0 ? (built, "") : (built[..at].TrimEnd(), built[at..]);
     }
 
-    /// <summary>The instructions, pointing the model at the data file (its full path, and in its working folder).</summary>
-    public static string WithDataFile(string instructions, string file) =>
+    /// <summary>How far back <see cref="GitFile"/> goes.</summary>
+    public const int GitDays = 30;
+
+    /// <summary>The file the repos' recent history is handed in, beside <see cref="DataFile"/>.</summary>
+    public const string GitFile = "GIT.md";
+
+    /// <summary>How to use <see cref="GitFile"/>.</summary>
+    public const string GitFileRule =
+        "GIT.md is the team's repositories' recent history and is reliable. Search it for an issue's key: a branch named after it " +
+        "'merged into dev' (or app, uat), or a commit naming it on such a branch, means the coding is done (suggest moving it on, " +
+        "e.g. to review/testing/Done, citing the merge); a branch 'not merged' means work is still open (say how long since its " +
+        "last commit); no branch or commit with the key means no code mentions it yet. Never say merged without a line in GIT.md showing it.";
+
+    /// <summary>The instructions, pointing the model at the data file (its full path, and in its working folder) and the git file, if any.</summary>
+    public static string WithDataFile(string instructions, string file, string? gitFile = null) =>
         instructions + "\n\n" +
-        $"THE DATA: the team members, their in-progress work (with git activity and latest comments) and the last 24 hours' " +
-        $"changes are in the file {file} (also {DataFile} in your working folder). The file is big: don't read it all, " +
-        "search it for what you need (STALE, NO DESCRIPTION, NO GIT ACTIVITY, a person's name, an issue key, comments saying " +
-        "the work is done or blocked) and read around what you find. Use your file tools to search and read it (a grep or " +
-        "search tool, a view or read tool): you can't run commands, and a command is refused. Use only the issues and " +
-        "people in it. Answer with the JSON only.";
+        $"THE DATA: the team members, their in-progress work (with latest comments) and the last 24 hours' " +
+        $"changes are in the file {file} (also {DataFile} in your working folder). " +
+        (gitFile is null ? "" : $"The repositories' recent branches and commits are in {gitFile} (also {GitFile} in your working folder). ") +
+        "The files are big: don't read them all, search them for what you need (STALE, NO DESCRIPTION, a person's name, an " +
+        "issue key, comments saying the work is done or blocked) and read around what you find. Use your file tools to search " +
+        "and read them (a grep or search tool, a view or read tool): you can't run commands, and a command is refused. " +
+        (gitFile is null ? "" : GitFileRule + " ") +
+        "Use only the issues and people in them. Answer with the JSON only.";
 
     /// <param name="comments">Latest comments per issue key (optional; read from Jira when generating).</param>
     /// <summary>The lead's own comments are questions or instructions (often AI-drafted), never proof the work is done.</summary>

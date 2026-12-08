@@ -1225,10 +1225,20 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
                 .ToDictionary(r => r.Member.AccountId, r => r.OpenByStatus!);
         }
         catch (Exception ex) when (ex is JiraException or HttpRequestException or TaskCanceledException) { }
-        IReadOnlyDictionary<string, Crew.Core.Git.GitFacts>? git = null;
-        try { git = await GitFactsAsync(board.Select(i => i.Key), ct); }
-        catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write("git: " + ex.Message); }
-        var fingerprint = Fingerprint.Actions(board, events, comments, Settings, now, openWork, git);
+        // The repos' recent history in one pass (a few git commands per repo), handed to the AI as a file it searches;
+        // not git facts issue by issue (~2,000 git commands for 48 issues, close to a minute). No wait for a fetch: what
+        // is local is used, and the fetch runs in the background for next time.
+        string? gitHistory = null;
+        var repos = Settings.GitRepos();
+        if (repos.Count > 0)
+        {
+            _ = Git.FetchAsync(repos, now, CancellationToken.None);
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            try { gitHistory = await Task.Run(() => Git.HistoryForAiAsync(repos, Settings.BaseBranches, BriefPrompt.GitDays, now, ct), ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write("git: " + ex.Message); }
+            Log.Write($"timing: git history for the AI ({repos.Count} repo(s), {gitHistory?.Length ?? 0} chars) in {watch.ElapsedMilliseconds} ms");
+        }
+        var fingerprint = Fingerprint.Actions(board, events, comments, Settings, now, openWork, gitHistory: gitHistory);
 
         BriefOutcome outcome;
         if (!force && State.GetCached("actions", fingerprint) is not null && LastBrief() is { } saved)
@@ -1237,7 +1247,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         }
         else
         {
-            outcome = await Task.Run(() => Briefs.GenerateAsync(board, events, Settings, now, ct, comments, openWork, git), ct) with { At = now };
+            outcome = await Task.Run(() => Briefs.GenerateAsync(board, events, Settings, now, ct, comments, openWork, gitHistory: gitHistory), ct) with { At = now };
             if (outcome.Brief is { } b)
             {
                 var json = JsonSerializer.Serialize(b, BriefService.Json);

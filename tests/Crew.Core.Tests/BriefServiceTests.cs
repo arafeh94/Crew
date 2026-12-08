@@ -36,8 +36,32 @@ public class BriefServiceTests
         Assert.Contains("PROJ-", data);
         Assert.DoesNotContain("TEAM MEMBERS AND IN-PROGRESS WORK", req.Prompt); // the prompt is the instructions
         Assert.Contains(Path.Combine(req.Cwd!, BriefPrompt.DataFile), req.Prompt);
-        Assert.Contains("search it", req.Prompt);
+        Assert.Contains("search them", req.Prompt);
         Assert.False(Directory.Exists(req.Cwd));
+    }
+
+    [Fact]
+    public async Task The_git_history_goes_in_its_own_file_the_prompt_points_to()
+    {
+        _relay.Results.Enqueue(Ok());
+        string? git = null;
+        _relay.OnAsk = r => git = File.ReadAllText(Path.Combine(r.Cwd!, BriefPrompt.GitFile));
+        await Svc.GenerateAsync([Issue(Sara)], [], TestSettings(), T0, CancellationToken.None, gitHistory: "# REPO app\n- PROJ-1-login · 2026-01-01 · merged into dev\n");
+        var req = Assert.Single(_relay.Requests);
+        Assert.Contains("PROJ-1-login · 2026-01-01 · merged into dev", git);
+        Assert.Contains(Path.Combine(req.Cwd!, BriefPrompt.GitFile), req.Prompt);
+        Assert.Contains("Never say merged without a line in GIT.md", req.Prompt);
+    }
+
+    [Fact]
+    public async Task Without_git_history_there_is_no_git_file()
+    {
+        _relay.Results.Enqueue(Ok());
+        var files = Array.Empty<string>();
+        _relay.OnAsk = r => files = Directory.GetFiles(r.Cwd!).Select(Path.GetFileName).ToArray()!;
+        await Generate(TestSettings());
+        Assert.Equal([BriefPrompt.DataFile], files);
+        Assert.DoesNotContain("GIT.md", Assert.Single(_relay.Requests).Prompt);
     }
 
     [Fact]

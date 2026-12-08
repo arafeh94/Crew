@@ -279,6 +279,66 @@ public sealed class GitService(IGitRunner git)
         return new GitFacts(key, each.SelectMany(r => r.Branches).ToList(), each.SelectMany(r => r.Commits).ToList(), each.SelectMany(r => r.Errors).ToList());
     }
 
+    /// <summary>
+    /// The repos' recent history for an AI to search, read in one pass (a few git commands per repo, whatever the
+    /// number of issues): the branches updated in the last <paramref name="days"/> days with the base branches each is
+    /// merged into, then the commits of those days with the branches at them. Reading facts issue by issue ran ~2,000
+    /// git commands for 48 issues and kept AI suggested actions waiting close to a minute.
+    /// </summary>
+    public async Task<string> HistoryForAiAsync(IReadOnlyList<string> repos, IReadOnlyList<string> bases, int days, DateTimeOffset now, CancellationToken ct)
+    {
+        var parts = await Task.WhenAll(repos.Select(repo => RepoHistoryAsync(repo, bases, days, now, ct)));
+        return string.Join("\n", parts);
+    }
+
+    private async Task<string> RepoHistoryAsync(string repo, IReadOnlyList<string> bases, int days, DateTimeOffset now, CancellationToken ct)
+    {
+        var name = Path.GetFileName(repo.TrimEnd('\\', '/'));
+        var sb = new StringBuilder($"# REPO {name}\n");
+        try
+        {
+            var since = now.AddDays(-days);
+            var refsTask = Run(repo, ["for-each-ref", "--sort=-committerdate", $"--format=%(refname){Sep}%(refname:short){Sep}%(committerdate:iso-strict)", "refs/heads", "refs/remotes"], ct);
+            var logTask = Run(repo, ["log", "--all", $"--since={since.UtcDateTime:yyyy-MM-ddTHH:mm:ssZ}", "--date=short",
+                $"--format=%h{Sep}%an{Sep}%ad{Sep}%D{Sep}%s"], ct);
+            var refs = (await refsTask).Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r').Split(Sep))
+                .Where(f => f.Length >= 3 && !f[0].EndsWith("/HEAD", StringComparison.Ordinal)).ToList();
+            var full = refs.Select(f => f[0]).ToHashSet(StringComparer.Ordinal);
+            // Each base branch: the remote's copy, else the local one.
+            var targets = bases.Select(b => (Name: b, Ref: new[] { $"refs/remotes/origin/{b}", $"refs/heads/{b}" }.FirstOrDefault(full.Contains)))
+                .Where(t => t.Ref is not null).ToList();
+            var merged = await Task.WhenAll(targets.Select(async t =>
+                (t.Name, Refs: (await Run(repo, ["for-each-ref", "--merged", t.Ref!, "--format=%(refname)", "refs/heads", "refs/remotes"], ct))
+                    .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal))));
+
+            sb.AppendLine($"## BRANCHES updated in the last {days} days (newest first): branch · last commit · merged into");
+            var shown = 0;
+            foreach (var f in refs)
+            {
+                if (!DateTimeOffset.TryParse(f[2], CultureInfo.InvariantCulture, DateTimeStyles.None, out var at) || at < since) continue;
+                if (targets.Any(t => t.Ref == f[0])) continue; // a base branch itself
+                var into = merged.Where(m => m.Refs.Contains(f[0])).Select(m => m.Name).ToList();
+                sb.AppendLine($"- {f[1]} · {at:yyyy-MM-dd} · {(into.Count > 0 ? "merged into " + string.Join(", ", into) : "not merged")}");
+                shown++;
+            }
+            if (shown == 0) sb.AppendLine("- none");
+
+            sb.AppendLine($"## COMMITS in the last {days} days (newest first): hash · author · date · subject [branches at it]");
+            var commits = 0;
+            foreach (var line in (await logTask).Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var f = line.TrimEnd('\r').Split(Sep);
+                if (f.Length < 5) continue;
+                var at = f[3].Length > 0 ? $" [{f[3]}]" : "";
+                sb.AppendLine($"- {f[0]} · {f[1]} · {f[2]} · {f[4]}{at}");
+                commits++;
+            }
+            if (commits == 0) sb.AppendLine("- none");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { sb.AppendLine($"(could not read this repo: {ex.Message})"); }
+        return sb.ToString();
+    }
+
     private sealed record RepoFacts(List<GitBranch> Branches, List<GitCommit> Commits, List<string> Errors);
 
     /// <summary>

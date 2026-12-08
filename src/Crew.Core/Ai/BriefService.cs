@@ -38,7 +38,7 @@ public class BriefService(IRelay relay, IModelHealth? health = null)
     public async Task<BriefOutcome> GenerateAsync(IReadOnlyList<JiraIssue> board, IReadOnlyList<CrewEvent> last24h, CrewSettings s, DateTimeOffset now, CancellationToken ct,
         IReadOnlyDictionary<string, IReadOnlyList<IssueComment>>? comments = null,
         IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>>? openWork = null,
-        IReadOnlyDictionary<string, Git.GitFacts>? git = null)
+        IReadOnlyDictionary<string, Git.GitFacts>? git = null, string? gitHistory = null)
     {
         using var aiLabel = Crew.Core.Ai.AiLog.As("AI suggested actions");
         // The instructions are the prompt; the team's data goes in a file the model reads (it searches it for what
@@ -48,9 +48,15 @@ public class BriefService(IRelay relay, IModelHealth? health = null)
         Directory.CreateDirectory(folder);
         var file = Path.Combine(folder, BriefPrompt.DataFile);
         await File.WriteAllTextAsync(file, data, ct);
+        string? gitFile = null;
+        if (!string.IsNullOrWhiteSpace(gitHistory))
+        {
+            gitFile = Path.Combine(folder, BriefPrompt.GitFile);
+            await File.WriteAllTextAsync(gitFile, gitHistory, ct);
+        }
         try
         {
-            var (r, error) = await RelayTargets.AskFirstAsync<ActionBrief>(relay, BriefPrompt.WithDataFile(instructions, file), BriefPrompt.Schema,
+            var (r, error) = await RelayTargets.AskFirstAsync<ActionBrief>(relay, BriefPrompt.WithDataFile(instructions, file, gitFile), BriefPrompt.Schema,
                 s, TryParse, ct, health, cwd: folder);
             return r is { } ok
                 ? new BriefOutcome(Normalize(ok.Parsed, board, s.Team), ok.Result.Provider, ok.Result.Model, null)

@@ -30,6 +30,38 @@ public class GitServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task History_for_the_AI_lists_branches_with_what_they_are_merged_into_and_the_commits()
+    {
+        await Git("init", "-q", "-b", "main");
+        await Commit("initial");
+        await Git("checkout", "-q", "-b", "feature/PROJ-24-login");
+        await Commit("PROJ-24 add login");
+        await Git("checkout", "-q", "main");
+        await Git("-c", "user.name=Sam", "-c", "user.email=s@e.com", "merge", "-q", "--no-ff", "-m", "Merge PROJ-24", "feature/PROJ-24-login");
+        await Git("checkout", "-q", "-b", "PROJ-7-search");
+        await Commit("proj-7: search box");
+        await Git("checkout", "-q", "main");
+
+        var counting = new CountingRunner(_git);
+        var text = await new GitService(counting).HistoryForAiAsync([_repo], ["main", "dev"], 30, DateTimeOffset.UtcNow, CancellationToken.None);
+
+        Assert.StartsWith("# REPO " + Path.GetFileName(_repo), text);
+        Assert.Matches(@"- feature/PROJ-24-login · \d{4}-\d\d-\d\d · merged into main", text);
+        Assert.Matches(@"- PROJ-7-search · \d{4}-\d\d-\d\d · not merged", text);
+        Assert.DoesNotContain("- main ·", text); // a base branch itself isn't listed
+        Assert.Matches(@"- [0-9a-f]{7,} · Sam Astor · \d{4}-\d\d-\d\d · proj-7: search box \[.*PROJ-7-search.*\]", text);
+        Assert.Contains("· PROJ-24 add login", text);
+        Assert.Equal(3, counting.Count); // refs, log, and one merged check for the one base that exists, however many issues
+    }
+
+    private sealed class CountingRunner(IGitRunner inner) : IGitRunner
+    {
+        public int Count;
+        public Task<string> RunAsync(string repo, IReadOnlyList<string> args, CancellationToken ct) { Count++; return inner.RunAsync(repo, args, ct); }
+        public Task<string> RunAsync(string repo, IReadOnlyList<string> args, IReadOnlyDictionary<string, string>? env, CancellationToken ct) { Count++; return inner.RunAsync(repo, args, env, ct); }
+    }
+
+    [Fact]
     public async Task FindsBranchesAndCommits_AndWhatIsMerged()
     {
         await Git("init", "-q", "-b", "main");
