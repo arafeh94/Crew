@@ -5,9 +5,10 @@ using System.Text.Json.Nodes;
 namespace Crew.Core.Widgets;
 
 /// <summary>
-/// Pack: a saved widget's files as one .zip (index.html and the rest, with a meta.json naming it), to share or keep.
-/// What the widget saved (crew.storage) and the folders it was given stay on this PC: they are kept beside its files,
-/// not among them, and can hold keys. Unpack: such a .zip installed as a new widget.
+/// Pack: a saved widget's files as one .crewwidget (index.html and the rest, with a meta.json naming it, zipped and
+/// encrypted, with a password or Crew's own key: <see cref="PackCrypto"/>), to share or keep. What the widget saved
+/// (crew.storage) and the folders it was given stay on this PC: they are kept beside its files, not among them, and can
+/// hold keys. Unpack: such a pack (or a plain .zip, as packs were before) installed as a new widget.
 /// </summary>
 public sealed partial class WidgetStore
 {
@@ -17,8 +18,25 @@ public sealed partial class WidgetStore
     private const int MaxEntries = 5000;
     private const long MaxBytes = 200L * 1024 * 1024;
 
-    /// <summary>Writes the widget's saved files to <paramref name="zipPath"/> (replaced if there).</summary>
-    public void Pack(string id, string zipPath)
+    /// <summary>
+    /// Writes the widget's saved files, zipped and encrypted (<see cref="PackCrypto"/>), to <paramref name="packPath"/>
+    /// (replaced if there). <paramref name="password"/>: only it unpacks it; none (or empty): any Crew does.
+    /// </summary>
+    public void Pack(string id, string packPath, string? password = null)
+    {
+        var zipPath = packPath + ".zip.part";
+        try
+        {
+            PackZip(id, zipPath);
+            var temp = packPath + ".part";
+            File.WriteAllBytes(temp, PackCrypto.Encrypt(File.ReadAllBytes(zipPath), password));
+            File.Move(temp, packPath, overwrite: true);
+        }
+        finally { if (File.Exists(zipPath)) File.Delete(zipPath); }
+    }
+
+    /// <summary>The widget's saved files as a plain .zip (what <see cref="Pack"/> encrypts).</summary>
+    private void PackZip(string id, string zipPath)
     {
         var info = Get(id);
         if (info.SavedVersion is not { } saved || !Directory.Exists(VersionDir(id, saved)))
@@ -53,14 +71,23 @@ public sealed partial class WidgetStore
     }
 
     /// <summary>
-    /// Installs a packed widget (a .zip with index.html at its top, or in its one top folder) as a new saved widget.
-    /// A name already taken gets a number. Throws <see cref="InvalidDataException"/> for a .zip that isn't a widget.
+    /// Installs a packed widget as a new saved widget: a .crewwidget (decrypted with <paramref name="password"/> when it
+    /// has one), or a plain .zip as packs were before, with index.html at its top or in its one top folder. A name
+    /// already taken gets a number. Throws <see cref="WrongPasswordException"/> when the password (or none) doesn't
+    /// open it, and <see cref="InvalidDataException"/> for a file that isn't a widget.
     /// </summary>
-    public WidgetInfo Unpack(string zipPath)
+    public WidgetInfo Unpack(string packPath, string? password = null)
     {
         var temp = Path.Combine(Path.GetTempPath(), "crew-unpack-" + Guid.NewGuid().ToString("N")[..12]);
+        var zipPath = packPath;
         try
         {
+            if (PackCrypto.IsEncrypted(packPath))
+            {
+                if (new FileInfo(packPath).Length > MaxBytes) throw new InvalidDataException("This pack is over 200 MB: too big for a widget.");
+                zipPath = temp + ".zip";
+                File.WriteAllBytes(zipPath, PackCrypto.Decrypt(File.ReadAllBytes(packPath), password));
+            }
             Extract(zipPath, temp);
             var top = temp;
             if (!File.Exists(Path.Combine(top, "index.html"))
@@ -72,12 +99,16 @@ public sealed partial class WidgetStore
             var (name, icon, _) = Meta.Read(Path.Combine(top, "meta.json"));
             var info = Create();
             CopyDir(top, CurrentDir(info.Id));
-            Put(info with { Name = FreeName(name ?? Path.GetFileNameWithoutExtension(zipPath)), Icon = icon ?? info.Icon, Gallery = Unpacked });
+            Put(info with { Name = FreeName(name ?? Path.GetFileNameWithoutExtension(packPath)), Icon = icon ?? info.Icon, Gallery = Unpacked });
             Snapshot(info.Id);
             Save(info.Id);
             return Get(info.Id);
         }
-        finally { DeleteDir(temp); }
+        finally
+        {
+            DeleteDir(temp);
+            if (zipPath != packPath && File.Exists(zipPath)) File.Delete(zipPath);
+        }
     }
 
     /// <summary>Unzips with limits (entries, size) and no entry outside <paramref name="to"/>.</summary>

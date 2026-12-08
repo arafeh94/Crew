@@ -8,31 +8,34 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// Pack: a saved widget into a .zip where you choose (its files, never what it saved or the folders it was given).
-/// Unpack: a .zip like that installed as a new widget, opened in its tab. The launcher's Unpack tile and Settings →
+/// Pack: a saved widget into an encrypted .crewwidget where you choose, with a password or not (<see cref="PackPassword"/>):
+/// its files, never what it saved or the folders it was given. Unpack: a pack like that (or a .zip, as packs were
+/// before) installed as a new widget, opened in its tab. The launcher's Unpack tile and Settings →
 /// Widgets ("Your widgets", with Pack on each and Unpack above) use these.
 /// </summary>
 internal static class WidgetPacks
 {
-    public const string PackGlyph = "";   // Export
-    public const string UnpackGlyph = ""; // Import
+    public const string PackGlyph = "\uEDE1";   // Export
+    public const string UnpackGlyph = "\uE8B5"; // Import
 
     public static async Task PackAsync(FrameworkElement at, string id)
     {
         var store = WidgetHost.Instance.Store;
         var info = store.Get(id);
+        // With a password or not, first; then where.
+        if (await PackPassword.ForPackAsync(at.XamlRoot, info.Name) is not { } password) return;
         var picker = new Windows.Storage.Pickers.FileSavePicker
         {
             SuggestedFileName = string.Concat(info.Name.Split(Path.GetInvalidFileNameChars())).Trim() is { Length: > 0 } n ? n : "widget",
             SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.Downloads,
         };
-        picker.FileTypeChoices.Add("Packed widget", new List<string> { ".zip" });
+        picker.FileTypeChoices.Add("Packed widget", new List<string> { PackCrypto.Extension });
         WinRT.Interop.InitializeWithWindow.Initialize(picker, App.MainHwnd);
         if (await picker.PickSaveFileAsync() is not { } file) return;
         try
         {
-            await Task.Run(() => store.Pack(id, file.Path));
-            Log.Write($"widgets: packed {id} into {file.Path}");
+            await Task.Run(() => store.Pack(id, file.Path, password));
+            Log.Write($"widgets: packed {id} into {file.Path}{(password.Length > 0 ? " with a password" : "")}");
             Toast(at, $"Packed {info.Name} into {file.Name}");
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
@@ -42,16 +45,24 @@ internal static class WidgetPacks
         }
     }
 
-    /// <summary>Asks for a .zip and installs it as a new widget. <paramref name="select"/>: open its tab.</summary>
+    /// <summary>
+    /// Asks for a pack (.crewwidget, or a .zip as packs were before) and installs it as a new widget, asking for its
+    /// password when it has one. <paramref name="select"/>: open its tab.
+    /// </summary>
     public static async Task<WidgetInfo?> UnpackAsync(FrameworkElement at, bool select)
     {
         var picker = new Windows.Storage.Pickers.FileOpenPicker();
+        picker.FileTypeFilter.Add(PackCrypto.Extension);
         picker.FileTypeFilter.Add(".zip");
         WinRT.Interop.InitializeWithWindow.Initialize(picker, App.MainHwnd);
         if (await picker.PickSingleFileAsync() is not { } file) return null;
         try
         {
-            var info = await Task.Run(() => WidgetHost.Instance.Store.Unpack(file.Path));
+            var store = WidgetHost.Instance.Store;
+            var info = PackCrypto.NeedsPassword(file.Path)
+                ? await PackPassword.ToUnpackAsync(at.XamlRoot, file.Name, password => Task.Run(() => store.Unpack(file.Path, password)))
+                : await Task.Run(() => store.Unpack(file.Path));
+            if (info is null) return null; // cancelled at the password
             Log.Write($"widgets: unpacked {info.Id} ({info.Name}) from {file.Path}");
             App.ShowInstalledWidget(info.Id, select);
             Toast(at, $"Unpacked {info.Name}");

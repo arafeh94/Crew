@@ -26,7 +26,7 @@ public sealed class WidgetStoreTests : IDisposable
         Write(id, "<h1>clock</h1>");
         Directory.CreateDirectory(Path.Combine(_store.CurrentDir(id), "js"));
         Write(id, "tick()", Path.Combine("js", "app.js"));
-        _store.Put(_store.Get(id) with { Name = "Clock", Icon = "" });
+        _store.Put(_store.Get(id) with { Name = "Clock", Icon = "\uE823" });
         _store.Snapshot(id);
         _store.Save(id);
         _store.DataSet(id, "secret", JsonDocument.Parse("\"aws-key\"").RootElement);
@@ -38,19 +38,24 @@ public sealed class WidgetStoreTests : IDisposable
     public void Pack_then_unpack_makes_a_new_widget_without_its_saved_data_or_folders()
     {
         var id = SavedClock();
-        var zip = Zip("clock.zip");
+        var zip = Zip("clock.crewwidget");
         _store.Pack(id, zip);
 
-        using (var archive = System.IO.Compression.ZipFile.OpenRead(zip))
+        // Encrypted: a zip tool can't open it; inside is the widget's .zip.
+        Assert.True(PackCrypto.IsEncrypted(zip));
+        Assert.False(PackCrypto.NeedsPassword(zip));
+        Assert.Throws<InvalidDataException>(() => System.IO.Compression.ZipFile.OpenRead(zip).Dispose());
+        using (var archive = new System.IO.Compression.ZipArchive(new MemoryStream(PackCrypto.Decrypt(File.ReadAllBytes(zip), null))))
         {
             var names = archive.Entries.Select(e => e.FullName).Order().ToList();
             Assert.Equal(["index.html", "js/app.js", "meta.json"], names); // no data.json, no widget.json
         }
+        Assert.Empty(Directory.GetFiles(_root + "-zips", "*.part")); // no half-written files left
 
         var copy = _store.Unpack(zip);
         Assert.NotEqual(id, copy.Id);
         Assert.Equal("Clock 2", copy.Name); // Clock is taken
-        Assert.Equal("", copy.Icon);
+        Assert.Equal("\uE823", copy.Icon);
         Assert.Equal(1, copy.SavedVersion);
         Assert.Equal(WidgetStore.Unpacked, copy.Gallery);
         Assert.Equal("<h1>clock</h1>", Read(copy.Id));
@@ -58,6 +63,44 @@ public sealed class WidgetStoreTests : IDisposable
         Assert.Empty(_store.DataKeys(copy.Id));
         Assert.Empty(copy.Folders ?? []);
         Assert.Contains(_store.LoadSaved(), w => w.Id == copy.Id); // survives a restart
+    }
+
+    [Fact]
+    public void A_pack_with_a_password_unpacks_only_with_it()
+    {
+        var id = SavedClock();
+        var pack = Zip("clock.crewwidget");
+        _store.Pack(id, pack, "s3cret pass");
+
+        Assert.True(PackCrypto.NeedsPassword(pack));
+        Assert.Throws<WrongPasswordException>(() => _store.Unpack(pack));
+        Assert.Throws<WrongPasswordException>(() => _store.Unpack(pack, "wrong"));
+        Assert.Single(_store.LoadSaved()); // nothing installed by the failed tries
+
+        var copy = _store.Unpack(pack, "s3cret pass");
+        Assert.Equal("<h1>clock</h1>", Read(copy.Id));
+    }
+
+    [Fact]
+    public void A_changed_or_cut_pack_is_refused()
+    {
+        var id = SavedClock();
+        var pack = Zip("clock.crewwidget");
+        _store.Pack(id, pack);
+        var bytes = File.ReadAllBytes(pack);
+
+        var flipped = (byte[])bytes.Clone();
+        flipped[^1] ^= 1; // one bit of the files
+        Assert.Throws<InvalidDataException>(() => PackCrypto.Decrypt(flipped, null));
+        var header = (byte[])bytes.Clone();
+        header[20] ^= 1; // the salt, which the tag covers too
+        Assert.Throws<InvalidDataException>(() => PackCrypto.Decrypt(header, null));
+        Assert.Throws<InvalidDataException>(() => PackCrypto.Decrypt(bytes[..30], null));
+
+        // Each pack is encrypted afresh (its own salt and nonce): the same widget never gives the same bytes.
+        var again = Zip("again.crewwidget");
+        _store.Pack(id, again);
+        Assert.NotEqual(bytes, File.ReadAllBytes(again));
     }
 
     [Fact]

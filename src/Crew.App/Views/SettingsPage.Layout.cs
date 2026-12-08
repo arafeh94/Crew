@@ -581,10 +581,10 @@ public sealed partial class SettingsPage
 
         // Claude tasks live with the coding agent (Projects): here a way to it, not a second switch. The button follows
         // the switch: Enable while it's off, Open once it's on.
-        var claudeGo = CrewButton("", _claudeTasks.IsOn ? "Open" : "Enable");
+        var claudeGo = CrewButton("\uE72A", _claudeTasks.IsOn ? "Open" : "Enable");
         claudeGo.Click += (_, _) => Jump("claudetasks");
-        _claudeTasks.Toggled += (_, _) => Relabel(claudeGo, "", _claudeTasks.IsOn ? "Open" : "Enable");
-        _afterLoad.Add(() => Relabel(claudeGo, "", _claudeTasks.IsOn ? "Open" : "Enable"));
+        _claudeTasks.Toggled += (_, _) => Relabel(claudeGo, "\uE72A", _claudeTasks.IsOn ? "Open" : "Enable");
+        _afterLoad.Add(() => Relabel(claudeGo, "\uE72A", _claudeTasks.IsOn ? "Open" : "Enable"));
         var claude = Group(SRow("Claude tasks",
             "@claude in New issue writes a Jira task for your own watcher, assigned to you. Set up in Projects → Coding agent.",
             claudeGo).Root);
@@ -767,7 +767,7 @@ public sealed partial class SettingsPage
         return Page(
             Label("Widget builder"), Group(SRow("Builder agent", "The agent that builds widgets from the widget launcher", _widgetBuilder.Root).Root),
             Label("Your widgets"),
-            Help("Pack saves a widget's files as a .zip to share or keep (not what it saved, such as keys). Unpack installs one as a new widget."),
+            Help("Pack saves a widget's files, encrypted, as a .crewwidget to share or keep (not what it saved, such as keys); with a password, only someone who has it can unpack it. Unpack installs one as a new widget."),
             new Border { Height = 10 },
             WidgetPacks.List(),
             new Border { Height = 22 },
