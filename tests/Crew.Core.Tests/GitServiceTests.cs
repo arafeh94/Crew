@@ -109,6 +109,35 @@ public class GitServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task A_branch_names_who_started_it_before_and_after_a_merge()
+    {
+        async Task CommitAs(string who, string message)
+        {
+            await File.AppendAllTextAsync(Path.Combine(_repo, "f.txt"), message + "\n");
+            await Git("add", "f.txt");
+            await Git("-c", $"user.name={who}", "-c", "user.email=x@example.com", "commit", "-q", "-m", message);
+        }
+        await Git("init", "-q", "-b", "dev");
+        await Commit("initial"); // Sam Astor's: dev's own, never the branch's
+        await Git("checkout", "-q", "-b", "feature/PROJ-9-default-ai");
+        var empty = await new GitService(_git).FactsAsync([_repo], "PROJ-9", CancellationToken.None, ["dev"]);
+        Assert.Null(Assert.Single(empty.Branches).Author); // nothing of its own yet
+
+        await CommitAs("Layla Ham", "PROJ-9 default AI model");
+        await CommitAs("Said Asf", "PROJ-9 review fixes");
+        var open = await new GitService(_git).FactsAsync([_repo], "PROJ-9", CancellationToken.None, ["dev"]);
+        Assert.Equal("Layla Ham", Assert.Single(open.Branches).Author); // the first commit's, not the latest
+
+        // Merged with a merge commit: its commits are dev's now; the oldest commit naming the issue says who.
+        await Git("checkout", "-q", "dev");
+        await Git("-c", "user.name=Sam", "-c", "user.email=s@e.com", "merge", "-q", "--no-ff", "-m", "Merge branch 'feature/PROJ-9-default-ai' into dev", "feature/PROJ-9-default-ai");
+        var merged = await new GitService(_git).FactsAsync([_repo], "PROJ-9", CancellationToken.None, ["dev"]);
+        var branch = Assert.Single(merged.Branches);
+        Assert.Equal(["dev"], branch.Into);
+        Assert.Equal("Layla Ham", branch.Author);
+    }
+
+    [Fact]
     public async Task SquashMergedIntoDev_CountsAsMerged()
     {
         await Git("init", "-q", "-b", "main");

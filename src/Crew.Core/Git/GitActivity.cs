@@ -17,7 +17,13 @@ public record GitCommit(string Repo, string Hash, string Subject, string Author,
 /// branches, e.g. app, uat, dev) that already have its changes, by merge, squash or rebase.
 /// </summary>
 /// <param name="Tags">Tags (releases) that already contain the work, oldest first.</param>
-public record GitBranch(string Repo, string Name, DateTimeOffset LastCommit, IReadOnlyList<string>? MergedInto = null, IReadOnlyList<string>? Tags = null)
+/// <param name="Author">
+/// Who started it, as near as git can tell (it doesn't record who made a branch): the author of its first commit the
+/// base branches don't have; for a branch merged with a merge commit (its commits are in the base now), the author of
+/// the oldest commit naming the issue. Null with no commit of its own yet.
+/// </param>
+public record GitBranch(string Repo, string Name, DateTimeOffset LastCommit, IReadOnlyList<string>? MergedInto = null, IReadOnlyList<string>? Tags = null,
+    string? Author = null)
 {
     public IReadOnlyList<string> Into => MergedInto ?? [];
     public IReadOnlyList<string> TagList => Tags ?? [];
@@ -379,8 +385,23 @@ public sealed class GitService(IGitRunner git)
                     return same;
                 }));
                 var tags = TagsContaining(b.Full);
+                var author = Starter(b.Full);
                 var hit = await into;
-                return new GitBranch(name, b.Bare, b.At, targets.Where((_, i) => hit[i]).Select(t => t.Name).ToList(), (await tags).Concat(commitTags).Distinct().ToList());
+                return new GitBranch(name, b.Bare, b.At, targets.Where((_, i) => hit[i]).Select(t => t.Name).ToList(), (await tags).Concat(commitTags).Distinct().ToList(),
+                    await author ?? (hit.Any(h => h) ? commits.LastOrDefault()?.Author : null)); // git log: newest first, a parent after its children
+            }
+            // Who started a branch: the author of its oldest commit the targets don't have (null when it has none,
+            // or with no target to measure from).
+            async Task<string?> Starter(string full)
+            {
+                if (targets.Count == 0) return null;
+                try
+                {
+                    var authors = (await Run(repo, ["log", "--format=%an", full, "--not", .. targets.Select(t => t.Ref)], ct))
+                        .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                    return authors.Length > 0 ? authors[^1] : null;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException) { return null; }
             }
             branches.AddRange(await Task.WhenAll(found.Select(Branch)));
             var facts = new RepoFacts(branches, commits, []);
