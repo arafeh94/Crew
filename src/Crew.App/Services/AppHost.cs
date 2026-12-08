@@ -658,6 +658,44 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     /// Saves a posted comment's new text (as when posting: @names, Discord channels and branches expanded; its pictures
     /// and files, among <paramref name="attachments"/>, kept). The issue's views read it again.
     /// </summary>
+    private Task<IReadOnlyList<LinkType>>? _linkTypes;
+
+    /// <summary>The Jira site's link types, read once (again after a failed read).</summary>
+    public Task<IReadOnlyList<LinkType>> LinkTypesAsync(CancellationToken ct)
+    {
+        if (_linkTypes is { IsFaulted: false, IsCanceled: false } kept) return kept;
+        return _linkTypes = Jira.LinkTypesAsync(ct);
+    }
+
+    /// <summary>The relation used last (its <see cref="LinkRelation.Tag"/>), listed first next time.</summary>
+    public string? LastLinkRelation { get; private set; }
+
+    /// <summary>Which side Jira gives a link's outward words, learnt from the first link made (WorkLinks.MakeAsync).</summary>
+    private bool _linkSidesTurned;
+
+    /// <summary>
+    /// Links <paramref name="issueKey"/> to <paramref name="otherKey"/> as <paramref name="relation"/> reads from it, and
+    /// returns the issue's links as Jira has them now (<paramref name="known"/>: its link ids before).
+    /// </summary>
+    public async Task<IReadOnlyList<WorkLink>> LinkAsync(string issueKey, LinkRelation relation, string otherKey, IReadOnlyCollection<string> known, CancellationToken ct)
+    {
+        var (links, turned) = await WorkLinks.MakeAsync(Jira, relation, issueKey.ToUpperInvariant(), otherKey.ToUpperInvariant(), known, _linkSidesTurned, ct);
+        if (turned != _linkSidesTurned) Log.Write($"links: Jira reads a link's sides the other way round; turned from now on ({turned})");
+        _linkSidesTurned = turned;
+        LastLinkRelation = relation.Tag;
+        Log.Write($"links: {issueKey} {relation.Label} {otherKey}");
+        Changed(issueKey.ToUpperInvariant());
+        return links;
+    }
+
+    /// <summary>Removes a link (by Jira's link id) from <paramref name="issueKey"/>.</summary>
+    public async Task UnlinkAsync(string issueKey, string linkId, CancellationToken ct)
+    {
+        await Jira.UnlinkAsync(linkId, ct);
+        Log.Write($"links: {issueKey} unlinked {linkId}");
+        Changed(issueKey.ToUpperInvariant());
+    }
+
     public async Task EditCommentAsync(string issueKey, string commentId, string text, IReadOnlyCollection<string> attachments, CancellationToken ct)
     {
         text = Crew.Core.Issues.CommentService.ExpandDiscord(text, Settings.DiscordChannels);

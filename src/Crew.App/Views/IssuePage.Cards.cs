@@ -477,34 +477,7 @@ public sealed partial class IssuePage
 
     private FrameworkElement SubtaskRow(JiraIssue s)
     {
-        var done = IsDone(s);
-        var g = new Grid { ColumnSpacing = 10, Padding = new Thickness(8, 6, 8, 6) };
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var icon = new FontIcon { Glyph = Glyphs.Type(s.Type ?? "subtask"), FontSize = 13, Foreground = Theme.B(P.Text3), VerticalAlignment = VerticalAlignment.Center };
-        var key = new TextBlock { Text = s.Key, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, Foreground = Theme.B(P.Text3), VerticalAlignment = VerticalAlignment.Center };
-        var title = new TextBlock
-        {
-            Text = s.Summary,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            VerticalAlignment = VerticalAlignment.Center,
-            Foreground = Theme.B(done ? P.Text3 : P.Text1),
-            TextDecorations = done ? Windows.UI.Text.TextDecorations.Strikethrough : Windows.UI.Text.TextDecorations.None,
-        };
-        var pill = WindowHelpers.StatusPill(s.Status);
-        Grid.SetColumn(key, 1);
-        Grid.SetColumn(title, 2);
-        Grid.SetColumn(pill, 3);
-        g.Children.Add(icon);
-        g.Children.Add(key);
-        g.Children.Add(title);
-        g.Children.Add(pill);
-
         // Who: the avatar (or a dashed + when nobody), which opens the people picker for this sub-task.
-        FrameworkElement who;
         Button pick;
         {
             UIElement face = s.Assignee is { } a ? Avatar(PeopleNames.Of(a), 22) : new Border
@@ -516,15 +489,172 @@ public sealed partial class IssuePage
                 BorderBrush = Theme.B(P.Text3),
                 Child = new FontIcon { Glyph = "\uE710", FontSize = 10, Foreground = Theme.B(P.Text3) },
             };
-            who = pick = IconButton(face, s.Assignee is { } p ? $"{s.Key}: {PeopleNames.Of(p)}. Change" : $"Assign {s.Key}");
+            pick = IconButton(face, s.Assignee is { } p ? $"{s.Key}: {PeopleNames.Of(p)}. Change" : $"Assign {s.Key}");
             pick.Width = pick.Height = 30;
         }
         pick.Click += (_, _) => AssignSubtask(s, pick);
-        Grid.SetColumn(who, 4);
-        g.Children.Add(who);
+        return IssueRow(s.Key, s.Summary, s.Type ?? "subtask", s.Status, IsDone(s), pick);
+    }
+
+    /// <summary>
+    /// One issue as a row, shared by Sub-tasks and Linked work items: its type icon, key, title (struck through when
+    /// done) and status, with a button at the end (the sub-task's person, the link's ✕); a click opens it in a tab.
+    /// </summary>
+    /// <param name="endOnHover">The end button shows only while the mouse is over the row.</param>
+    private static FrameworkElement IssueRow(string issueKey, string summary, string? type, string? status, bool done, Button end, bool endOnHover = false)
+    {
+        var g = new Grid { ColumnSpacing = 10, Padding = new Thickness(8, 6, 8, 6) };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var icon = new FontIcon { Glyph = Glyphs.Type(type ?? "task"), FontSize = 13, Foreground = Theme.B(P.Text3), VerticalAlignment = VerticalAlignment.Center };
+        var key = new TextBlock { Text = issueKey, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, Foreground = Theme.B(P.Text3), VerticalAlignment = VerticalAlignment.Center };
+        var title = new TextBlock
+        {
+            Text = summary,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = Theme.B(done ? P.Text3 : P.Text1),
+            TextDecorations = done ? Windows.UI.Text.TextDecorations.Strikethrough : Windows.UI.Text.TextDecorations.None,
+        };
+        var pill = WindowHelpers.StatusPill(status);
+        Grid.SetColumn(key, 1);
+        Grid.SetColumn(title, 2);
+        Grid.SetColumn(pill, 3);
+        Grid.SetColumn(end, 4);
+        g.Children.Add(icon);
+        g.Children.Add(key);
+        g.Children.Add(title);
+        g.Children.Add(pill);
+        g.Children.Add(end);
         var row = new Border { CornerRadius = new CornerRadius(6), Child = g };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(row, $"{s.Key} {s.Summary}, {s.Status}");
-        return Pressable(row, () => App.OpenIssue(s.Key), pick);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(row, $"{issueKey} {summary}, {status}");
+        if (endOnHover)
+        {
+            // Hidden: not clickable either.
+            void Show(bool on) { end.Opacity = on ? 1 : 0; end.IsHitTestVisible = on; }
+            Show(false);
+            Hover(row, () => Show(true), () => Show(false));
+        }
+        return Pressable(row, () => App.OpenIssue(issueKey), end);
+    }
+
+    // ---------------------------------------------------------------- Linked work items
+
+    /// <summary>The issue's linked work items as last read (Jira's issuelinks) and the slots showing them.</summary>
+    private IReadOnlyList<WorkLink> _links = [];
+    private string? _linksStamp;
+    private readonly List<Border> _linkSlots = [];
+    private LinkAdder? _linkAdder;
+    private Border? _linkAdderHost;
+    private bool _linkAdding;
+
+    private static string LinksStamp(IReadOnlyList<WorkLink>? links) =>
+        string.Join(";", (links ?? []).Select(l => $"{l.Id}={l.Relation}={l.Key}={l.Summary}={l.Status}"));
+
+    /// <summary>The linked work items, inside the Details card under the sub-tasks.</summary>
+    private Border LinkedItems(IssueDetail i)
+    {
+        ShowLinks(i.Links, redraw: false);
+        var slot = new Border();
+        _linkSlots.Add(slot);
+        FillLinks(slot);
+        return slot;
+    }
+
+    /// <summary>Jira's links as they are now: the slots are filled again only when they differ from what's shown.</summary>
+    private void ShowLinks(IReadOnlyList<WorkLink>? links, bool redraw = true)
+    {
+        var stamp = LinksStamp(links);
+        if (stamp == _linksStamp) return;
+        _linksStamp = stamp;
+        _links = links ?? [];
+        if (redraw) foreach (var slot in _linkSlots) FillLinks(slot);
+    }
+
+    /// <summary>The links taken in after an edit made here (no read of the whole issue).</summary>
+    private void KeepLinks(IReadOnlyList<WorkLink> links)
+    {
+        if (_ctx is { } c) _ctx = c with { Issue = c.Issue with { Links = links } };
+        ShowLinks(links);
+    }
+
+    private void FillLinks(Border slot)
+    {
+        var body = new StackPanel { Spacing = 8 };
+        var toggle = _linkAdding ? CrewButton("\uE711", "Close", text: true) : CrewButton("\uE710", "Add", text: true);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(toggle, _linkAdding ? "Close adding a link" : "Add linked work item");
+        toggle.Click += (_, _) =>
+        {
+            _linkAdding = !_linkAdding;
+            foreach (var s in _linkSlots) FillLinks(s);
+            if (_linkAdding) _ = OpenAdderAsync();
+        };
+        body.Children.Add(Head("Linked work items", _links.Count > 0 ? _links.Count.ToString() : null, toggle));
+        if (_linkAdding)
+        {
+            // The one add row, moved into the newest slot (an element can be in one place only).
+            if (_linkAdderHost is { } was) was.Child = null;
+            _linkAdderHost = new Border { Child = Adder().Root };
+            body.Children.Add(_linkAdderHost);
+        }
+        if (_links.Count == 0 && !_linkAdding)
+            body.Children.Add(Text("No linked work items.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
+        foreach (var (relation, group) in WorkLinks.Groups(_links))
+        {
+            body.Children.Add(new TextBlock { Text = relation, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(P.Text2), Margin = new Thickness(0, 2, 0, -4) });
+            var rows = new StackPanel { Spacing = 2 };
+            foreach (var l in group) rows.Children.Add(LinkRow(l));
+            body.Children.Add(rows);
+        }
+        slot.Child = body;
+    }
+
+    private async Task OpenAdderAsync()
+    {
+        var adder = Adder();
+        await adder.LoadAsync();
+        if (_linkAdding) adder.OpenSearch();
+    }
+
+    /// <summary>The add row: links at once and shows the links as Jira has them after.</summary>
+    private LinkAdder Adder()
+    {
+        if (_linkAdder is { } kept) return kept;
+        var adder = _linkAdder = new LinkAdder("Link") { Self = _key, Taken = () => _links.Select(l => l.Key).ToList() };
+        adder.Add = async (relation, other) =>
+        {
+            var links = await _host.LinkAsync(_key, relation, other.Key, _links.Select(l => l.Id).ToList(), CancellationToken.None);
+            WindowHelpers.Toast(_title, $"{_key} {relation.Label} {other.Key}");
+            KeepLinks(links);
+        };
+        return adder;
+    }
+
+    /// <summary>A linked issue: the shared issue row, with ✕ on hover to unlink it.</summary>
+    private FrameworkElement LinkRow(WorkLink l)
+    {
+        var unlink = IconButton("\uE711", $"Unlink {l.Key}");
+        unlink.Width = unlink.Height = 28;
+        unlink.Click += async (_, _) =>
+        {
+            unlink.IsEnabled = false;
+            try
+            {
+                await _host.UnlinkAsync(_key, l.Id, CancellationToken.None);
+                WindowHelpers.Toast(_title, $"Unlinked {l.Key}");
+                KeepLinks(_links.Where(x => x.Id != l.Id).ToList());
+            }
+            catch (Exception ex)
+            {
+                Failed($"Couldn't unlink {l.Key}: " + (ex is JiraException je ? je.Message : ex.Message));
+                unlink.IsEnabled = true;
+            }
+        };
+        var done = l.StatusCategory == "done" || Theme.Status(l.Status ?? "") == P.Success;
+        return IssueRow(l.Key, l.Summary, l.Type, l.Status, done, unlink, endOnHover: true);
     }
 
     private PeoplePicker? _subPicker;
@@ -591,6 +721,7 @@ public sealed partial class IssuePage
     {
         var (a, b) = (before.Issue, now.Issue);
         _drawn = now;
+        ShowLinks(b.Links); // only when they differ from what's shown
         if (a.Summary != b.Summary)
         {
             _title.Text = b.Summary;
@@ -794,6 +925,8 @@ public sealed partial class IssuePage
             body.Children.Add(new Border { Height = 1, Background = Theme.B(P.Border), Margin = new Thickness(0, 6, 0, 2) });
             body.Children.Add(subtasks);
         }
+        body.Children.Add(new Border { Height = 1, Background = Theme.B(P.Border), Margin = new Thickness(0, 6, 0, 2) });
+        body.Children.Add(LinkedItems(i));
         return Card(body);
     }
 
