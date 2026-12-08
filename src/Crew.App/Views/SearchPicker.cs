@@ -99,6 +99,9 @@ public sealed class SearchPicker : IPicker
     /// <summary>Shown while nothing is chosen.</summary>
     public string? Placeholder { get; init; }
 
+    /// <summary>The button shows the chosen choice's group before it ("Bug / …"); off where the label says enough.</summary>
+    public bool GroupInLabel { get; init; } = true;
+
     /// <summary>
     /// An "add" menu, not a setting: the button always shows <see cref="Placeholder"/> and every pick raises
     /// <see cref="Changed"/> (e.g. adding a model to a list).
@@ -144,7 +147,7 @@ public sealed class SearchPicker : IPicker
     private void ShowLabel()
     {
         var c = _choices.FirstOrDefault(x => x.Tag == Selected && Selected.Length > 0);
-        _label.Text = c is null ? Placeholder ?? "" : c.Group is null ? c.Label : $"{c.Group} / {c.Label}";
+        _label.Text = c is null ? Placeholder ?? "" : c.Group is null || !GroupInLabel ? c.Label : $"{c.Group} / {c.Label}";
         _label.Foreground = Brush(c is null ? "TextFillColorSecondaryBrush" : "TextFillColorPrimaryBrush");
     }
 

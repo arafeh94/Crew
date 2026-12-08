@@ -21,6 +21,9 @@ internal sealed class LinksPill
     private readonly LinkAdder _adder = new("Add");
     private readonly List<(LinkRelation Relation, JiraIssue Other)> _pending = [];
 
+    /// <summary>The dropdown's content width.</summary>
+    private const double Wide = 500;
+
     public FrameworkElement Root { get; }
 
     /// <summary>The links waiting for the issue.</summary>
@@ -38,11 +41,19 @@ internal sealed class LinksPill
             Show();
             return Task.CompletedTask;
         };
-        _flyout.Content = new StackPanel { Spacing = 10, MinWidth = 480, Children = { _list, _adder.Root } };
+        // A set width, inside the presenter's (WinUI caps a flyout at 456 px and scrolls the rest sideways, which cut
+        // the Add button off): the issue box takes what the relation and Add leave.
+        _flyout.Content = new StackPanel { Spacing = 10, Width = Wide, Children = { _list, _adder.Root } };
         _flyout.FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
         {
             BasedOn = FlyoutBase(),
-            Setters = { new Setter(Control.PaddingProperty, new Thickness(12)) },
+            Setters =
+            {
+                new Setter(Control.PaddingProperty, new Thickness(12)),
+                new Setter(FrameworkElement.MaxWidthProperty, Wide + 24 + 2),
+                new Setter(ScrollViewer.HorizontalScrollModeProperty, ScrollMode.Disabled),
+                new Setter(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled),
+            },
         };
         _flyout.Opening += (_, _) => _ = _adder.LoadAsync();
         Show();
@@ -60,7 +71,14 @@ internal sealed class LinksPill
     {
         _label.Text = _pending.Count switch { 0 => "Link", 1 => "1 link", var n => $"{n} links" };
         _list.Children.Clear();
-        _list.Visibility = _pending.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (_pending.Count == 0)
+            _list.Children.Add(new TextBlock
+            {
+                Text = "Linked to the new issue as soon as it's created.",
+                FontSize = 12.5,
+                Foreground = Theme.B(Theme.Current.Text3),
+                TextWrapping = TextWrapping.Wrap,
+            });
         foreach (var p in _pending)
         {
             var g = new Grid { ColumnSpacing = 10, Padding = new Thickness(4, 2, 0, 2) };

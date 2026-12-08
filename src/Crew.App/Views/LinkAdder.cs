@@ -16,7 +16,7 @@ internal sealed class LinkAdder
 {
     private readonly AppHost _host = AppHost.Instance;
     private readonly GridPicker _relation = new(columns: 2) { Placeholder = "How" };
-    private readonly SearchPicker _issue = new("\uE71B", "Search issues: key or words of the title") { Placeholder = "Find an issue" };
+    private readonly SearchPicker _issue = new("\uE71B", "Search issues: key or words of the title") { Placeholder = "Find an issue", GroupInLabel = false };
     private readonly Button _go;
     private IReadOnlyList<LinkRelation> _relations = [];
     private IReadOnlyList<JiraIssue> _issues = [];
