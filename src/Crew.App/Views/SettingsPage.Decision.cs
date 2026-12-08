@@ -217,7 +217,7 @@ public sealed partial class SettingsPage
         Grid.SetColumn(delete, 2);
         head.Children.Add(delete);
 
-        var model = new SearchPicker("\uE8FB", "Search models") { Placeholder = "pick a model" };
+        var model = new SearchPicker("\uE8FB", "Search models") { Placeholder = "pick a model", GroupFilters = true };
         var answers = new StackPanel { Spacing = 8 };
         var card = new RuleCard
         {

@@ -13,7 +13,7 @@ namespace Crew.App.Views;
 internal static class BuilderAgents
 {
     /// <summary>A new picker for the builder agent; fill it with <see cref="Choices"/>.</summary>
-    public static SearchPicker Picker() => new("\uE943", "Search agents: route, provider or model") { Placeholder = "Relay default" };
+    public static SearchPicker Picker() => new("\uE943", "Search agents: route, provider or model") { Placeholder = "Relay default", GroupFilters = true };
 
     /// <summary>
     /// The ⌄ beside a builder button (the launcher's Plan, the widget bar's Build): opens the agent list with the saved
