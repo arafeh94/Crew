@@ -57,10 +57,33 @@ public static class BriefPrompt
         }
         """).RootElement.Clone();
 
-    public const int CommentsPerIssue = 3;
-    public const int CommentChars = 300;
-    /// <summary>The last day's changes in the prompt: the latest ones only.</summary>
-    public const int ChangesShown = 60;
+    // The prompt's size (it reached 90,000 characters, then 36,600): the latest of each kind, each cut short.
+    public const int CommentsPerIssue = 2;
+    public const int CommentChars = 200;
+    /// <summary>The last day's changes in the prompt: the latest ones only (the issue lines already show where work is).</summary>
+    public const int ChangesShown = 25;
+    public const int ChangeChars = 120;
+    /// <summary>Git facts per issue: the branch and the latest real commits (merges of dev into a branch say nothing).</summary>
+    public const int GitLines = 3;
+
+    /// <summary>The file the team's data is handed in (in the model's working folder).</summary>
+    public const string DataFile = "TEAM.md";
+    private const string DataStart = "TEAM MEMBERS AND IN-PROGRESS WORK";
+
+    /// <summary>A built prompt as its instructions and its data (from the team section on), for the data to go in a file.</summary>
+    public static (string Instructions, string Data) Split(string built)
+    {
+        var at = built.IndexOf(DataStart, StringComparison.Ordinal);
+        return at < 0 ? (built, "") : (built[..at].TrimEnd(), built[at..]);
+    }
+
+    /// <summary>The instructions, pointing the model at the data file (its full path, and in its working folder).</summary>
+    public static string WithDataFile(string instructions, string file) =>
+        instructions + "\n\n" +
+        $"THE DATA: the team members, their in-progress work (with git activity and latest comments) and the last 24 hours' " +
+        $"changes are in the file {file} (also {DataFile} in your working folder). The file is big: don't read it all, " +
+        "search it for what you need (STALE, NO DESCRIPTION, NO GIT ACTIVITY, a person's name, an issue key, comments saying " +
+        "the work is done or blocked) and read around what you find. Use only the issues and people in it. Answer with the JSON only.";
 
     /// <param name="comments">Latest comments per issue key (optional; read from Jira when generating).</param>
     /// <summary>The lead's own comments are questions or instructions (often AI-drafted), never proof the work is done.</summary>
@@ -142,12 +165,17 @@ public static class BriefPrompt
                 else if (i.DescriptionChars is > 0 and < 80) flags.Add($"SHORT DESCRIPTION ({i.DescriptionChars} chars)");
                 var subs = i.SubtasksTotal > 0 ? $", subtasks {i.SubtasksDone}/{i.SubtasksTotal}" : "";
                 var prio = i.Priority is null ? "" : $", priority {i.Priority}";
+                // No git activity is a flag on the line, not two lines of its own.
+                var gitLines = git is not null && git.TryGetValue(i.Key, out var g)
+                    ? (g.Any ? g.ForPrompt(now).Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r'))
+                        .Where(l => !l.Contains(": \"Merge ", StringComparison.Ordinal)).Take(GitLines).ToList() : [])
+                    : null;
+                if (gitLines is { Count: 0 }) flags.Add("NO GIT ACTIVITY");
                 sb.AppendLine($"  - {i.Key} \"{i.Summary}\" [{i.Status} for {(now - since).TotalDays.ToString("0.#", inv)}d, last update {(now - i.Updated).TotalDays.ToString("0.#", inv)}d ago{prio}{subs}]{(flags.Count > 0 ? " " + string.Join(" ", flags) : "")}");
-                if (git is not null && git.TryGetValue(i.Key, out var g))
+                if (gitLines is { Count: > 0 })
                 {
                     sb.AppendLine("      git:");
-                    var lines = g.Any ? g.ForPrompt(now) : "- no branch or commit mentions this issue";
-                    foreach (var l in lines.Split('\n', StringSplitOptions.RemoveEmptyEntries)) sb.AppendLine("      " + l.TrimEnd('\r'));
+                    foreach (var l in gitLines) sb.AppendLine("      " + l);
                 }
                 if (comments is not null && comments.TryGetValue(i.Key, out var list) && list.Count > 0)
                 {
@@ -172,7 +200,7 @@ public static class BriefPrompt
         {
             var (title, body) = EventText.For(e);
             body = body.Replace('\n', ' ').Trim();
-            if (body.Length > CommentChars) body = body[..CommentChars] + "…";
+            if (body.Length > ChangeChars) body = body[..ChangeChars] + "…";
             sb.AppendLine($"- {e.At.ToLocalTime().ToString("MM-dd HH:mm", inv)} {title} — {body}");
         }
         return sb.ToString();

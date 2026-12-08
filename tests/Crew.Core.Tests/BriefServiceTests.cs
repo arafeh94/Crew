@@ -25,6 +25,22 @@ public class BriefServiceTests
         Svc.GenerateAsync([Issue(Sara)], [], s, T0, CancellationToken.None);
 
     [Fact]
+    public async Task The_team_data_goes_in_a_file_the_prompt_points_to_and_the_file_is_removed_after()
+    {
+        _relay.Results.Enqueue(Ok());
+        string? data = null;
+        _relay.OnAsk = r => data = File.ReadAllText(Path.Combine(r.Cwd!, BriefPrompt.DataFile));
+        await Generate(TestSettings());
+        var req = Assert.Single(_relay.Requests);
+        Assert.Contains("TEAM MEMBERS AND IN-PROGRESS WORK", data);
+        Assert.Contains("PROJ-", data);
+        Assert.DoesNotContain("TEAM MEMBERS AND IN-PROGRESS WORK", req.Prompt); // the prompt is the instructions
+        Assert.Contains(Path.Combine(req.Cwd!, BriefPrompt.DataFile), req.Prompt);
+        Assert.Contains("search it", req.Prompt);
+        Assert.False(Directory.Exists(req.Cwd));
+    }
+
+    [Fact]
     public async Task Brief_Auto_UsesRouteAndReadonly()
     {
         _relay.Results.Enqueue(Ok());
