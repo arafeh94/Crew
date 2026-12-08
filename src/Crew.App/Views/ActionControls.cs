@@ -28,7 +28,9 @@ public static class ActionControls
     /// Just the controls, without the card or its title row: for a place that already has its own card and
     /// heading (the issue's comment box), so it isn't a card inside a card.
     /// </param>
-    public static UIElement Build(ActionSpec a, string? issueKey, TeamMember? person, Action<string> onDone, Action<string, TeamMember?>? newTaskFor, bool primary, bool bare = false)
+    /// <param name="edit">The comment box only: lets its page load one of your posted comments into it to edit.</param>
+    public static UIElement Build(ActionSpec a, string? issueKey, TeamMember? person, Action<string> onDone, Action<string, TeamMember?>? newTaskFor, bool primary, bool bare = false,
+        CommentEdit? edit = null)
     {
         var host = AppHost.Instance;
         var (glyph, tag, verb) = Look(a.Type);
@@ -96,6 +98,7 @@ public static class ActionControls
         UIElement? footerLeft;
         Button? aiButton = null; // comment cards only, just before Send
         Button? attachButton = null; // comment cards only, before the AI button
+        Button? cancelEdit = null; // the comment box while it edits a posted comment, right before Save
         Action<IReadOnlyList<UploadFile>>? addImages = null; // comment cards: images dropped on the card
 
         switch (a.Type)
@@ -197,9 +200,69 @@ public static class ActionControls
                 attachButton = IconButton("", "Attach files");
                 attachButton.Click += async (_, _) => await attached.PickAsync();
 
+                // Editing a posted comment (CommentEdit): a line over the box says so, Send becomes Save, Cancel
+                // (or Esc) puts back what was being typed before. New files can't be added to a posted comment here.
+                var editLine = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 6,
+                    Visibility = Visibility.Collapsed,
+                    Children =
+                    {
+                        new FontIcon { Glyph = "", FontSize = 12, Foreground = Theme.B(Theme.Current.AccentText), VerticalAlignment = VerticalAlignment.Center },
+                        new TextBlock { Text = "Editing your comment above", FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(Theme.Current.AccentText), VerticalAlignment = VerticalAlignment.Center },
+                    },
+                };
+                string? editing = null, before = null;
+                IReadOnlyCollection<string> editFiles = [];
+                void EndEdit()
+                {
+                    if (editing is null) return;
+                    editing = null;
+                    text.Text = before ?? "";
+                    before = null;
+                    editLine.Visibility = Visibility.Collapsed;
+                    cancelEdit!.Visibility = Visibility.Collapsed;
+                    attachButton!.Visibility = attached.Root.Visibility = Visibility.Visible;
+                    Relabel(button, glyph, verb);
+                    edit?.Ended();
+                }
+                if (edit is not null)
+                {
+                    cancelEdit = CrewButton("", "Cancel");
+                    cancelEdit.Visibility = Visibility.Collapsed;
+                    cancelEdit.Click += (_, _) => EndEdit();
+                    text.PreviewKeyDown += (_, e) =>
+                    {
+                        if (e.Key != Windows.System.VirtualKey.Escape || editing is null) return;
+                        e.Handled = true;
+                        EndEdit();
+                    };
+                    edit.Bind((id, markup, files) =>
+                    {
+                        if (editing is null) before = text.Text; // what was being typed comes back after
+                        editing = id;
+                        editFiles = files;
+                        text.Text = Handles.Tag(markup, host.Settings.Team).Replace("\r\n", "\n").Replace('\n', '\r');
+                        editLine.Visibility = Visibility.Visible;
+                        cancelEdit.Visibility = Visibility.Visible;
+                        attachButton!.Visibility = attached.Root.Visibility = Visibility.Collapsed;
+                        Relabel(button, "", "Save");
+                        ShowError("");
+                        text.Focus(FocusState.Programmatic);
+                        text.Select(text.Text.Length, 0);
+                    }, EndEdit);
+                }
+
                 // The box empties the moment the comment is sent (not when the issue reloads, ~2 s later);
                 // if Jira refuses it, the text and files come back so nothing is lost.
-                Post = () => Run(async () =>
+                Post = () => editing is { } commentId ? Run(async () =>
+                {
+                    // An edit: saved in place; the box goes back to what was being typed before.
+                    await host.EditCommentAsync(issueKey, commentId, text.Text, editFiles, CancellationToken.None);
+                    EndEdit();
+                    return $"Comment edited on {issueKey.ToUpperInvariant()}.";
+                }) : Run(async () =>
                 {
                     var sent = text.Text;
                     var files = attached.Take();
@@ -218,6 +281,7 @@ public static class ActionControls
                     }
                 });
                 button.Click += async (_, _) => await Post();
+                body.Children.Add(editLine);
                 body.Children.Add(text);
                 body.Children.Add(attached.Root);
                 body.Children.Add(LinksUnder(text));
@@ -409,6 +473,11 @@ public static class ActionControls
             var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
             if (attachButton is not null) tools.Children.Add(attachButton);
             if (aiButton is not null) tools.Children.Add(aiButton);
+            if (cancelEdit is not null)
+            {
+                cancelEdit.Margin = new Thickness(6, 0, 0, 0);
+                tools.Children.Add(cancelEdit);
+            }
             Grid.SetColumn(tools, 1);
             footer.Children.Add(tools);
         }

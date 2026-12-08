@@ -36,7 +36,8 @@ public sealed partial class IssuePage
     /// </summary>
     private void AddComposer(Panel into)
     {
-        _composer ??= ActionControls.Build(new ActionSpec(SupportedActions.Comment, "Post comment", null, "", null, null), _key, null, Done, null, primary: false, bare: true);
+        _composer ??= ActionControls.Build(new ActionSpec(SupportedActions.Comment, "Post comment", null, "", null, null), _key, null, Done, null, primary: false, bare: true,
+            edit: _commentEdit);
         // Out of the previous card first: an element can only be in one place (WinUI's Parent isn't reliable for
         // a card that has already left the page, so the card is remembered here).
         _composerHost?.Children.Remove(_composer);
@@ -99,6 +100,7 @@ public sealed partial class IssuePage
     {
         _diffPanel = diffPanel;
         _key = key.ToUpperInvariant();
+        _commentEdit.Changed += TintEditedComment;
         _back = back;
         _panel = panel;
         _openTab = openTab;

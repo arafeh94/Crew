@@ -121,6 +121,18 @@ public sealed partial class IssuePage
 
     /// <summary>The comments drawn now, by Jira comment id (each in its frame).</summary>
     private readonly Dictionary<string, Border> _commentRows = [];
+
+    /// <summary>Your comment being edited in the comment box (it's tinted until saved or cancelled).</summary>
+    private readonly CommentEdit _commentEdit = new();
+    private string? _tintedComment;
+
+    /// <summary>The comment being edited gets the tint; the one before goes back.</summary>
+    private void TintEditedComment()
+    {
+        if (_tintedComment is { } was && _commentRows.TryGetValue(was, out var old)) old.Background = Theme.B(P.Card, 0);
+        _tintedComment = _commentEdit.Id;
+        if (_tintedComment is { } now && _commentRows.TryGetValue(now, out var row)) row.Background = Theme.Soft(P.Accent);
+    }
     /// <summary>The comment to scroll to once it's drawn, and how many more draws to wait for it.</summary>
     private string? _focusComment;
     private int _focusDraws;
@@ -1213,6 +1225,26 @@ public sealed partial class IssuePage
             // In a see-through frame that FocusComment tints for a moment.
             var frame = new Border { Child = g, CornerRadius = new CornerRadius(8), Padding = new Thickness(8, 6, 8, 6), Margin = new Thickness(-8, -6, -8, -6), Background = Theme.B(P.Card, 0) };
             if (c.Id is { } id) _commentRows[id] = frame;
+            // Your own comment: a pencil while the mouse is over it loads it into the comment box below to edit.
+            if (c.Id is { } own && c.Author is { } by && _host.Settings.Me() is { } me && by.AccountId == me.AccountId)
+            {
+                var pencil = IconButton("", "Edit your comment");
+                pencil.VerticalAlignment = VerticalAlignment.Top;
+                pencil.Opacity = 0;
+                Grid.SetColumn(pencil, 2);
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                g.Children.Add(pencil);
+                var markup = c.Text;
+                var files = (i.Attachments ?? []).Select(f => f.FileName).ToList();
+                pencil.Click += (_, _) =>
+                {
+                    _commentEdit.Start(own, markup, files);
+                    FocusComposer();
+                };
+                pencil.IsHitTestVisible = false; // hidden: not clickable either
+                Hover(frame, () => { pencil.Opacity = 1; pencil.IsHitTestVisible = true; }, () => { pencil.Opacity = 0; pencil.IsHitTestVisible = false; });
+                if (_commentEdit.Id == own) frame.Background = Theme.Soft(P.Accent); // still being edited after a redraw
+            }
             body.Children.Add(frame);
         }
         body.Children.Add(Divider());

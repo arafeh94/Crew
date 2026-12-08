@@ -655,6 +655,18 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     }
 
     /// <summary>
+    /// Saves a posted comment's new text (as when posting: @names, Discord channels and branches expanded; its pictures
+    /// and files, among <paramref name="attachments"/>, kept). The issue's views read it again.
+    /// </summary>
+    public async Task EditCommentAsync(string issueKey, string commentId, string text, IReadOnlyCollection<string> attachments, CancellationToken ct)
+    {
+        text = Crew.Core.Issues.CommentService.ExpandDiscord(text, Settings.DiscordChannels);
+        text = Crew.Core.Issues.CommentService.ExpandBranches(text, Settings.BaseBranches);
+        await Comments.EditAsync(issueKey, commentId, text, Settings.Team, attachments, ct);
+        Changed(issueKey.ToUpperInvariant());
+    }
+
+    /// <summary>
     /// The image viewer's AI button: hands the picture with its marks and notes to the image model from Settings,
     /// through Relay, which applies what they ask for and saves a new picture. Returns the new picture's path and
     /// the model's short note on what it changed and suggests, or an error to show.
