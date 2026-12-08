@@ -159,6 +159,38 @@ public interface IJiraClient
         var (status, text) = await RawAsync("PUT", $"/rest/api/2/issue/{Uri.EscapeDataString(issueKey)}/comment/{Uri.EscapeDataString(commentId)}", body, ct);
         if (status is < 200 or >= 300) throw new JiraException(status, AssignmentFields.Errors(status, text));
     }
+
+    /// <summary>The site's link types (Blocks, Relates, Duplicate, Cloners…) with their words both ways.</summary>
+    async Task<IReadOnlyList<LinkType>> LinkTypesAsync(CancellationToken ct)
+    {
+        var (status, text) = await RawAsync("GET", "/rest/api/2/issueLinkType", null, ct);
+        if (status is < 200 or >= 300) throw new JiraException(status, AssignmentFields.Errors(status, text));
+        using var doc = System.Text.Json.JsonDocument.Parse(text);
+        return WorkLinks.ParseTypes(doc.RootElement);
+    }
+
+    /// <summary>An issue's linked work items alone (its "issuelinks" field).</summary>
+    async Task<IReadOnlyList<WorkLink>> WorkLinksAsync(string issueKey, CancellationToken ct)
+    {
+        var (status, text) = await RawAsync("GET", $"/rest/api/2/issue/{Uri.EscapeDataString(issueKey)}?fields=issuelinks", null, ct);
+        if (status is < 200 or >= 300) throw new JiraException(status, AssignmentFields.Errors(status, text));
+        using var doc = System.Text.Json.JsonDocument.Parse(text);
+        return doc.RootElement.TryGetProperty("fields", out var f) && f.TryGetProperty("issuelinks", out var l) ? WorkLinks.Parse(l) : [];
+    }
+
+    /// <summary>Makes a link (the body from <see cref="WorkLinks.Body"/>).</summary>
+    async Task PostLinkAsync(string body, CancellationToken ct)
+    {
+        var (status, text) = await RawAsync("POST", "/rest/api/2/issueLink", body, ct);
+        if (status is < 200 or >= 300) throw new JiraException(status, AssignmentFields.Errors(status, text));
+    }
+
+    /// <summary>Removes a link, by Jira's link id.</summary>
+    async Task UnlinkAsync(string linkId, CancellationToken ct)
+    {
+        var (status, text) = await RawAsync("DELETE", $"/rest/api/2/issueLink/{Uri.EscapeDataString(linkId)}", null, ct);
+        if (status is < 200 or >= 300) throw new JiraException(status, AssignmentFields.Errors(status, text));
+    }
     Task<IReadOnlyList<JiraIssue>> SearchAsync(string jql, CancellationToken ct, int max = int.MaxValue);
     Task<IReadOnlyList<ChangeHistory>> ChangelogAsync(string issueKey, CancellationToken ct);
     Task<IReadOnlyList<JiraUser>> AssignableUsersAsync(string projectKey, CancellationToken ct);
@@ -230,7 +262,8 @@ public record IssueDetail(
     IReadOnlyList<IssueComment> Comments,
     int CommentTotal,
     IReadOnlyList<JiraAttachment>? Attachments = null,
-    IssueParent? Parent = null);
+    IssueParent? Parent = null,
+    IReadOnlyList<WorkLink>? Links = null);
 
 /// <summary>The issue another one belongs to (Jira's parent field).</summary>
 public record IssueParent(string Key, string Summary, string? Type);

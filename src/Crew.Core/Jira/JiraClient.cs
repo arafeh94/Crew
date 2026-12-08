@@ -309,7 +309,7 @@ public partial class JiraClient : IJiraClient
 
     public async Task<IssueDetail> GetIssueAsync(string issueKey, CancellationToken ct)
     {
-        using var doc = await GetAsync($"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}?fields=summary,status,issuetype,assignee,reporter,priority,created,updated,statuscategorychangedate,description,comment,attachment,parent", ct);
+        using var doc = await GetAsync($"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}?fields=summary,status,issuetype,assignee,reporter,priority,created,updated,statuscategorychangedate,description,comment,attachment,parent,issuelinks", ct);
         var i = doc.RootElement;
         var f = i.GetProperty("fields");
         var comments = new List<IssueComment>();
@@ -349,7 +349,8 @@ public partial class JiraClient : IJiraClient
                 ? new IssueParent(parentKey,
                     par.TryGetProperty("fields", out var pf) ? Str(pf, "summary") ?? "" : "",
                     par.TryGetProperty("fields", out var pf2) && pf2.TryGetProperty("issuetype", out var pt) && pt.ValueKind == JsonValueKind.Object ? Str(pt, "name") : null)
-                : null);
+                : null,
+            f.TryGetProperty("issuelinks", out var links) ? WorkLinks.Parse(links) : []);
     }
 
     public async Task<IReadOnlyList<Transition>> TransitionsAsync(string issueKey, CancellationToken ct)
