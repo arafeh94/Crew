@@ -100,7 +100,8 @@ public static class AutoAssign
     /// The candidates: the people with an issue changed in the last 30 days, most recently active first, at most 12.
     /// When none is active, the ones with any issue at all are used the same way. <paramref name="skip"/> leaves the
     /// issue being assigned out of everyone's history. For a role (<paramref name="held"/>: each person's issues in that
-    /// role's field), a person is described by the issues they held it in, or by their assignee issues when they never did.
+    /// role's field), only the people who have held it are candidates, each described by those issues: someone who was
+    /// never the QA isn't offered as the QA. Only when nobody has ever held it (a new field) are the assignee issues used.
     /// </summary>
     public static IReadOnlyList<Candidate> Candidates(IReadOnlyDictionary<TeamMember, IReadOnlyList<JiraIssue>> recent,
         DateTimeOffset now, string? skip = null, IReadOnlyDictionary<TeamMember, IReadOnlyList<JiraIssue>>? held = null,
@@ -109,10 +110,10 @@ public static class AutoAssign
         List<JiraIssue> Latest(IReadOnlyList<JiraIssue> issues) => issues
             .Where(i => skip is null || !i.Key.Equals(skip, StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(i => i.Updated).Take(RecentPerPerson).ToList();
-        var all = recent.Keys.Concat(held?.Keys ?? []).Distinct()
-            .Select(m => position is { Length: > 0 } && held?.GetValueOrDefault(m) is { } h && Latest(h) is { Count: > 0 } inRole
-                ? new Candidate(m, inRole, position)
-                : new Candidate(m, Latest(recent.GetValueOrDefault(m) ?? [])))
+        var inRole = position is { Length: > 0 } && held is not null
+            ? held.Select(kv => new Candidate(kv.Key, Latest(kv.Value), position)).Where(c => c.Recent.Count > 0).ToList()
+            : [];
+        var all = (inRole.Count > 0 ? inRole : recent.Select(kv => new Candidate(kv.Key, Latest(kv.Value))))
             .Where(c => c.Recent.Count > 0)
             .OrderByDescending(c => c.Recent[0].Updated)
             .ToList();

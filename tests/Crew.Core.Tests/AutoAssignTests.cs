@@ -104,7 +104,7 @@ public class AutoAssignTests
     }
 
     [Fact]
-    public void A_role_describes_people_by_the_issues_they_held_it_in_else_their_own()
+    public void A_role_offers_only_the_people_who_held_it_described_by_those_issues()
     {
         TeamMember qa = new("q", "Quinn"), dev = new("d", "Dana");
         var assigned = new Dictionary<TeamMember, IReadOnlyList<JiraIssue>>
@@ -112,14 +112,24 @@ public class AutoAssignTests
             [qa] = [Issue("P-1", "Build login", 1)],
             [dev] = [Issue("P-2", "Build cart", 2)],
         };
-        var asQa = new Dictionary<TeamMember, IReadOnlyList<JiraIssue>> { [qa] = [Issue("P-3", "Test checkout", 1), Issue("P-9", "This one", 0)] };
+        var asQa = new Dictionary<TeamMember, IReadOnlyList<JiraIssue>>
+        {
+            [qa] = [Issue("P-3", "Test checkout", 1), Issue("P-9", "This one", 0)],
+            [dev] = [],
+        };
 
-        var list = AutoAssign.Candidates(assigned, Now, skip: "P-9", held: asQa, position: "QA");
-        var q = list.Single(c => c.Member == qa);
+        // Dana was never the QA: not offered as the QA, however many issues she was assigned.
+        var q = Assert.Single(AutoAssign.Candidates(assigned, Now, skip: "P-9", held: asQa, position: "QA"));
+        Assert.Equal(qa, q.Member);
         Assert.Equal("QA", q.As);
         Assert.Equal(["P-3"], q.Recent.Select(i => i.Key));
         Assert.Equal("Quinn. Latest issues as QA: Test checkout", AutoAssign.Describe(q));
-        Assert.Equal("Dana. Latest issues as Assignee: Build cart", AutoAssign.Describe(list.Single(c => c.Member == dev)));
+
+        // Nobody ever held it (a new field): everyone, by their assignee issues.
+        var none = new Dictionary<TeamMember, IReadOnlyList<JiraIssue>> { [qa] = [], [dev] = [] };
+        var fallback = AutoAssign.Candidates(assigned, Now, held: none, position: "QA");
+        Assert.Equal(2, fallback.Count);
+        Assert.Equal("Dana. Latest issues as Assignee: Build cart", AutoAssign.Describe(fallback.Single(c => c.Member == dev)));
 
         Assert.Equal("assignee = \"q\"", AutoAssign.HeldJql(null, "q"));
         Assert.Equal("assignee = \"q\"", AutoAssign.HeldJql(AssignmentFields.Assignee, "q"));

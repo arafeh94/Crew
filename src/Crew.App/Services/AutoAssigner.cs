@@ -118,7 +118,8 @@ public sealed class AutoAssigner(AppHost host)
             var answer = await host.Jeff.DecideAsync(AutoAssign.Function, prompt, ct);
             var run = new AutoAssign.Run(issue, project, AutoAssign.OpenLines(issue, open), candidates, keys, answer,
                 AutoAssign.Read(answer, keys), "jeff", DateTimeOffset.Now);
-            Log.Write($"auto assign: {issue.Key ?? "new issue"} -> {run.Pick?.Member.DisplayName ?? "nobody"} ({run.Pick?.Confidence:0.00}) of {candidates.Count}");
+            Log.Write($"auto assign: {issue.Key ?? "new issue"} as {issue.Position} -> {run.Pick?.Member.DisplayName ?? "nobody"} ({run.Pick?.Confidence:0.00}) of {candidates.Count}"
+                + $" (judged by their issues as {candidates.FirstOrDefault()?.As ?? issue.Position})");
             return (run, null);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
