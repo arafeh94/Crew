@@ -37,11 +37,21 @@ public sealed class InboxPage
     private readonly HashSet<Border> _issueCards = [];
     private Border? _openCard;
 
-    /// <summary>Opens the issue in the side panel (or swaps the one shown) and marks its notification's card.</summary>
+    /// <summary>
+    /// Opens the issue in the side panel and marks its notification's card. Another notification loads it afresh
+    /// (even about the same issue: it answers the click); the open one clicked again closes it, as a click outside does.
+    /// </summary>
     private void OpenIssue(string key, Border card)
     {
+        if (_issuePanel.IsOpen && card == _openCard)
+        {
+            Log.Write($"inbox: issue panel closed by its notification ({key})");
+            _issuePanel.Close();
+            return;
+        }
+        Log.Write($"inbox: issue panel {(_issuePanel.IsOpen ? "now shows" : "opened on")} {key}");
         _issuePanel.Show("issue:" + key.ToUpperInvariant(), close =>
-            new IssuePage(key, back: close, panel: true, openTab: () => { _issuePanel.Close(); App.OpenIssue(key); }).Root);
+            new IssuePage(key, back: close, panel: true, openTab: () => { _issuePanel.Close(); App.OpenIssue(key); }).Root, again: true);
         MarkOpen(card);
     }
 
@@ -111,7 +121,7 @@ public sealed class InboxPage
             },
         };
         _issuePanel = new DiffPanel(host, new Thickness(0), keepsOpen: d => d is Border b && _issueCards.Contains(b)); // another issue's card swaps it
-        _issuePanel.Closed += () => MarkOpen(null);
+        _issuePanel.Closed += () => { MarkOpen(null); Log.Write("inbox: issue panel closed"); };
         Root = host;
         _seenBefore = _host.State.InboxSeen();
         // Many notifications can arrive in one poll: arranged once for all of them (only the new ones get cards built).

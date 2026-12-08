@@ -72,10 +72,11 @@ internal sealed class DiffPanel
     /// The same panel with any page in it (the Inbox's issues: <see cref="IssuePage"/> in panel mode). <paramref name="make"/>
     /// gets the panel's close, for the page's own ✕.
     /// </summary>
-    public bool Show(string key, Func<Action, UIElement> make)
+    /// <param name="again">Load it afresh even when <paramref name="key"/> is showing (another notification about it).</param>
+    public bool Show(string key, Func<Action, UIElement> make, bool again = false)
     {
         var open = IsOpen;
-        if (open && string.Equals(Key, key, StringComparison.OrdinalIgnoreCase)) return false;
+        if (open && !again && string.Equals(Key, key, StringComparison.OrdinalIgnoreCase)) return false;
         Key = key;
         _shownAt = Environment.TickCount64;
         _panel.Children.Clear();
