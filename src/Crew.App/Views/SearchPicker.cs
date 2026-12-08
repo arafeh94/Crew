@@ -71,6 +71,8 @@ public sealed class SearchPicker : IPicker
         };
         _flyout.Opened += (_, _) => _search.Focus(FocusState.Programmatic);
         _search.TextChanged += (_, _) => Fill(_search.Text);
+        // Back in the search box (a click, after Auto put the focus on Jeff's pick): typing stays there.
+        _search.GotFocus += (_, _) => _focusPick = false;
         _search.KeyDown += (_, e) =>
         {
             // Enter: the first match (Auto only when nothing is typed).
@@ -157,6 +159,12 @@ public sealed class SearchPicker : IPicker
     private bool _asking;
     private (string Tag, string? Note, IReadOnlyDictionary<string, double>? Scores, Action? More)? _mark;
 
+    /// <summary>
+    /// Jeff just answered: the list's next fill puts the focus on the pick (Enter confirms). Only then: a fill while
+    /// typing in the search box leaves the focus there (it used to move to the pick after every character).
+    /// </summary>
+    private bool _focusPick;
+
     /// <summary>A row's click or Enter: Auto asks; anything else is picked.</summary>
     private void Choose(string tag)
     {
@@ -191,6 +199,7 @@ public sealed class SearchPicker : IPicker
             // The toast (bottom-left, clear of the list) names the pick with More; More also sits on the Auto row.
             var moreRun = buttons.FirstOrDefault(b => b.Label == "More")?.Run;
             _mark = (tag, note, scores, moreRun is null ? null : () => { _flyout.Hide(); moreRun(); });
+            _focusPick = true;
             _search.Text = "";
             Fill("");
             CrewToast.Show(_button, $"Jeff picks {name} · {note}", false, more);
@@ -272,7 +281,7 @@ public sealed class SearchPicker : IPicker
         {
             _list.SelectedItem = marked;
             _list.ScrollIntoView(marked);
-            marked.Focus(FocusState.Programmatic); // Enter confirms
+            if (_focusPick) marked.Focus(FocusState.Programmatic); // Enter confirms
         }
         if (matches.Count > MaxShown)
             _list.Items.Add(new ListViewItem { IsEnabled = false, Content = Text($"{matches.Count - MaxShown} more: type to narrow down", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush") });
