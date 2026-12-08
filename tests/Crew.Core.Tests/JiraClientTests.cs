@@ -72,6 +72,25 @@ public class JiraClientTests
     }
 
     [Fact]
+    public async Task Comments_of_many_issues_in_one_search()
+    {
+        var (c, h) = Client();
+        const string comment = """{"id":"9","author":{"accountId":"a1","displayName":"Sara"},"created":"2026-11-30T08:00:00.000+0000","body":{"type":"doc","version":1,"content":[{"type":"paragraph","content":[{"type":"text","text":"Done and merged."}]}]}}""";
+        h.Respond("""{"issues":[{"key":"I-1","fields":{"comment":{"comments":[""" + comment + """],"total":1}}},{"key":"I-2","fields":{"comment":{"comments":[""" +
+            comment + """],"total":30}}},{"key":"I-3","fields":{"comment":{"comments":[],"total":0}}}],"isLast":true}""");
+
+        var found = await c.CommentsOfAsync(["I-1", "I-2", "I-3"], CancellationToken.None);
+
+        var query = Uri.UnescapeDataString(Assert.Single(h.Requests).RequestUri!.Query);
+        Assert.Contains("key in (I-1,I-2,I-3)", query);
+        Assert.Contains("fields=comment", query);
+        var one = found["I-1"];
+        Assert.Equal(("Sara", "Done and merged.", 1), (Assert.Single(one.Comments).Author!.DisplayName, one.Comments[0].Text, one.Total));
+        Assert.Equal(30, found["I-2"].Total); // more than returned: the caller reads that issue on its own
+        Assert.Empty(found["I-3"].Comments);
+    }
+
+    [Fact]
     public async Task Search_ParsesSubtasksAndStatusCategoryDate()
     {
         var (c, h) = Client();

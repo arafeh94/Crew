@@ -227,6 +227,12 @@ public interface IJiraClient
     Task AssignAsync(string issueKey, string? accountId, CancellationToken ct);
 
     Task<IssueDetail> GetIssueAsync(string issueKey, CancellationToken ct);
+
+    /// <summary>
+    /// Many issues' comments in one search per 50 keys (not a read per issue): the comments the search returns and how
+    /// many each issue has (more than returned means some were left out).
+    /// </summary>
+    Task<IReadOnlyDictionary<string, (IReadOnlyList<IssueComment> Comments, int Total)>> CommentsOfAsync(IReadOnlyList<string> issueKeys, CancellationToken ct);
     Task<IReadOnlyList<Transition>> TransitionsAsync(string issueKey, CancellationToken ct);
     Task TransitionAsync(string issueKey, string transitionId, CancellationToken ct);
 

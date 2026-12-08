@@ -307,14 +307,12 @@ public partial class JiraClient : IJiraClient
         using var _ = await SendAsync(HttpMethod.Put, $"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}", body, ct);
     }
 
-    public async Task<IssueDetail> GetIssueAsync(string issueKey, CancellationToken ct)
+    /// <summary>An issue's comment field: the comments it holds and how many the issue has in all.</summary>
+    private static (List<IssueComment> Comments, int Total) ParseComments(JsonElement fields)
     {
-        using var doc = await GetAsync($"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}?fields=summary,status,issuetype,assignee,reporter,priority,created,updated,statuscategorychangedate,description,comment,attachment,parent,issuelinks", ct);
-        var i = doc.RootElement;
-        var f = i.GetProperty("fields");
         var comments = new List<IssueComment>();
         var total = 0;
-        if (f.TryGetProperty("comment", out var cm) && cm.ValueKind == JsonValueKind.Object)
+        if (fields.TryGetProperty("comment", out var cm) && cm.ValueKind == JsonValueKind.Object)
         {
             total = cm.TryGetProperty("total", out var t) && t.ValueKind == JsonValueKind.Number ? t.GetInt32() : 0;
             if (cm.TryGetProperty("comments", out var list) && list.ValueKind == JsonValueKind.Array)
@@ -325,6 +323,39 @@ public partial class JiraClient : IJiraClient
                         c.TryGetProperty("body", out var b) ? Adf.ToMarkup(b) : "", // formatting kept for display
                         Str(c, "id")));
         }
+        return (comments, Math.Max(total, comments.Count));
+    }
+
+    public async Task<IReadOnlyDictionary<string, (IReadOnlyList<IssueComment> Comments, int Total)>> CommentsOfAsync(IReadOnlyList<string> issueKeys, CancellationToken ct)
+    {
+        var result = new Dictionary<string, (IReadOnlyList<IssueComment>, int)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var chunk in issueKeys.Distinct(StringComparer.OrdinalIgnoreCase).Chunk(50))
+        {
+            var jql = $"key in ({string.Join(",", chunk)})";
+            string? token = null;
+            while (true)
+            {
+                var url = $"/rest/api/3/search/jql?jql={Uri.EscapeDataString(jql)}&fields=comment&maxResults=100";
+                if (token != null) url += "&nextPageToken=" + Uri.EscapeDataString(token);
+                using var doc = await GetAsync(url, ct);
+                var root = doc.RootElement;
+                if (root.TryGetProperty("issues", out var issues))
+                    foreach (var i in issues.EnumerateArray())
+                        if (Str(i, "key") is { } key && i.TryGetProperty("fields", out var f))
+                            result[key] = ParseComments(f);
+                token = Str(root, "nextPageToken");
+                if (root.TryGetProperty("isLast", out var il) && il.ValueKind == JsonValueKind.True || string.IsNullOrEmpty(token)) break;
+            }
+        }
+        return result;
+    }
+
+    public async Task<IssueDetail> GetIssueAsync(string issueKey, CancellationToken ct)
+    {
+        using var doc = await GetAsync($"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}?fields=summary,status,issuetype,assignee,reporter,priority,created,updated,statuscategorychangedate,description,comment,attachment,parent,issuelinks", ct);
+        var i = doc.RootElement;
+        var f = i.GetProperty("fields");
+        var (comments, total) = ParseComments(f);
         var status = f.TryGetProperty("status", out var st) ? st : default;
         var scd = Str(f, "statuscategorychangedate");
         return new IssueDetail(

@@ -1274,10 +1274,28 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         AiCacheCleared?.Invoke();
     }
 
-    /// <summary>Latest comments of each board issue for the action cards (4 Jira calls at a time; failures skipped).</summary>
+    /// <summary>
+    /// Latest comments of each board issue for the action cards: the ones not known yet in one Jira search (a read per
+    /// issue, 48 of them, kept the first cards after a start waiting ~4 s); an issue with more comments than the search
+    /// returns is read on its own, 4 at a time. Failures are skipped.
+    /// </summary>
     private async Task<IReadOnlyDictionary<string, IReadOnlyList<IssueComment>>> LatestCommentsAsync(IReadOnlyList<JiraIssue> board, CancellationToken ct)
     {
         var result = new System.Collections.Concurrent.ConcurrentDictionary<string, IReadOnlyList<IssueComment>>();
+        var unknown = board.Where(i => !(_commentCache.TryGetValue(i.Key, out var known) && known.Updated == i.Updated)).ToList();
+        if (unknown.Count > 1)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                var found = await Jira.CommentsOfAsync(unknown.Select(i => i.Key).ToList(), ct);
+                foreach (var i in unknown)
+                    if (found.TryGetValue(i.Key, out var c) && c.Total <= c.Comments.Count)
+                        _commentCache[i.Key] = (i.Updated, c.Comments.OrderBy(x => x.Created).TakeLast(BriefPrompt.CommentsPerIssue).ToList());
+            }
+            catch (Exception ex) when (ex is JiraException or HttpRequestException or TaskCanceledException) { }
+            Log.Write($"timing: comments of {unknown.Count} issue(s) in one search in {watch.ElapsedMilliseconds} ms");
+        }
         using var gate = new SemaphoreSlim(4);
         await Task.WhenAll(board.Select(async i =>
         {

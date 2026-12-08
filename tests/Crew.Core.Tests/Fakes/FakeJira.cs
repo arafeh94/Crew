@@ -87,6 +87,10 @@ public class FakeJira : IJiraClient
 
     public Task<IssueDetail> GetIssueAsync(string issueKey, CancellationToken ct) => Task.FromResult(Details[issueKey]);
 
+    public Task<IReadOnlyDictionary<string, (IReadOnlyList<IssueComment> Comments, int Total)>> CommentsOfAsync(IReadOnlyList<string> issueKeys, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyDictionary<string, (IReadOnlyList<IssueComment>, int)>>(issueKeys.Where(Details.ContainsKey)
+            .ToDictionary(k => k, k => ((IReadOnlyList<IssueComment>)Details[k].Comments, Details[k].Comments.Count)));
+
     public Task<IReadOnlyList<Transition>> TransitionsAsync(string issueKey, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<Transition>>(AvailableTransitions.ToList());
 
