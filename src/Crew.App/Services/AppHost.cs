@@ -1216,28 +1216,14 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         var now = DateTimeOffset.UtcNow;
         var board = State.LoadBoard();
         var events = State.RecentEvents(StateStore.FeedLimit, now.AddHours(-24));
-        var comments = await LatestCommentsAsync(board, ct);
-        // Each person's other open work (in review, paused…), so nobody with waiting work is called idle.
-        IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>>? openWork = null;
-        try
-        {
-            openWork = (await TeamCountsAsync(ct)).Where(r => r.OpenByStatus is not null)
-                .ToDictionary(r => r.Member.AccountId, r => r.OpenByStatus!);
-        }
-        catch (Exception ex) when (ex is JiraException or HttpRequestException or TaskCanceledException) { }
-        // Git facts for every board issue in one pass per repo (about 8 git commands per repo), not issue by issue
-        // (~2,000 git commands for 48 issues, close to a minute). No wait for a fetch: what is local is used, and the
-        // fetch runs in the background for next time.
-        IReadOnlyDictionary<string, Crew.Core.Git.GitFacts>? git = null;
-        var repos = Settings.GitRepos();
-        if (repos.Count > 0)
-        {
-            _ = Git.FetchAsync(repos, now, CancellationToken.None);
-            var watch = System.Diagnostics.Stopwatch.StartNew();
-            try { git = await Task.Run(() => Git.RecentFactsAsync(repos, Settings.BaseBranches, board.Select(i => i.Key), BriefPrompt.GitDays, now, ct), ct); }
-            catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write("git: " + ex.Message); }
-            Log.Write($"timing: git facts in one pass for {board.Count} issue(s) in {repos.Count} repo(s) in {watch.ElapsedMilliseconds} ms");
-        }
+        // The comments, each person's other open work and the git facts don't wait on each other: read at the same time.
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var commentsTask = LatestCommentsAsync(board, ct);
+        var openWorkTask = OpenWorkAsync(ct);
+        var gitTask = BoardGitAsync(board, now, ct);
+        await Task.WhenAll(commentsTask, openWorkTask, gitTask);
+        var (comments, openWork, git) = (commentsTask.Result, openWorkTask.Result, gitTask.Result);
+        Log.Write($"timing: AI suggested actions' data in {watch.ElapsedMilliseconds} ms");
         var fingerprint = Fingerprint.Actions(board, events, comments, Settings, now, openWork, git);
 
         BriefOutcome outcome;
@@ -1272,6 +1258,33 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         State.ClearAiCache();
         _counts = null;
         AiCacheCleared?.Invoke();
+    }
+
+    /// <summary>Each person's other open work (in review, paused…), so nobody with waiting work is called idle. Null if Jira fails.</summary>
+    private async Task<IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>>?> OpenWorkAsync(CancellationToken ct)
+    {
+        try
+        {
+            return (await TeamCountsAsync(ct)).Where(r => r.OpenByStatus is not null)
+                .ToDictionary(r => r.Member.AccountId, r => r.OpenByStatus!);
+        }
+        catch (Exception ex) when (ex is JiraException or HttpRequestException or TaskCanceledException) { return null; }
+    }
+
+    /// <summary>
+    /// Git facts for every board issue in one pass per repo (about 8 git commands per repo), not issue by issue (~2,000
+    /// git commands for 48 issues, close to a minute). No wait for a fetch: what is local is used, and the fetch runs in
+    /// the background for next time. Null when no repos are set.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<string, Crew.Core.Git.GitFacts>?> BoardGitAsync(IReadOnlyList<JiraIssue> board, DateTimeOffset now, CancellationToken ct)
+    {
+        var repos = Settings.GitRepos();
+        if (repos.Count == 0) return null;
+        _ = Git.FetchAsync(repos, now, CancellationToken.None);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        try { return await Task.Run(() => Git.RecentFactsAsync(repos, Settings.BaseBranches, board.Select(i => i.Key), BriefPrompt.GitDays, now, ct), ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write("git: " + ex.Message); return null; }
+        finally { Log.Write($"timing: git facts in one pass for {board.Count} issue(s) in {repos.Count} repo(s) in {watch.ElapsedMilliseconds} ms"); }
     }
 
     /// <summary>
