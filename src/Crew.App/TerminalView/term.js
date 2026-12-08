@@ -18,7 +18,13 @@
   term.open(document.getElementById("term"));
 
   // Ctrl+C copies when text is selected (else it reaches the program); Ctrl+V pastes; Ctrl+Shift+C/V always copy/paste.
+  // Shift+Enter: a new line instead of running it. xterm.js sends a plain Enter (\r) for it, which no program can tell
+  // apart; ESC + \r (Alt+Enter) is what Claude Code reads as a new line (what its /terminal-setup gives VS Code too).
   term.attachCustomKeyEventHandler((e) => {
+    if (e.key === "Enter" && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      if (e.type === "keydown") { post({ type: "input", data: "\x1b\r" }); e.preventDefault(); }
+      return false;
+    }
     if (e.type !== "keydown" || !e.ctrlKey || e.altKey) return true;
     const k = e.key.toLowerCase();
     if (k === "c" && (e.shiftKey || term.hasSelection())) {
