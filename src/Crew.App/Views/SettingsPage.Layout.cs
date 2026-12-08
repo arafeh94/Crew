@@ -792,6 +792,13 @@ public sealed partial class SettingsPage
         _baseBranches.Header = null;
         var branches = new ChipList(_baseBranches, "Add branch", joiner: "→", width: 300);
         var row = SRow("Base branches for new work", "Create git branch uses the first that exists", branches.Root, DetectBranchesButton()).Under(Result(_branchResult));
+        FillEditors();
+        var openRow = SRow("Open after branch creation", "Once the branch is created and switched to, opens the project in this app",
+            _openAfterApp, Switch(_openAfterBranch, "Open after branch creation"));
+        _openAfterApp.IsEnabled = _openAfterBranch.IsOn;
+        _openAfterBranch.Toggled += (_, _) => _openAfterApp.IsEnabled = _openAfterBranch.IsOn;
+        Track(() => _openAfterBranch.IsOn, v => _openAfterBranch.IsOn = v);
+        Track(() => _openAfterApp.SelectedIndex, v => _openAfterApp.SelectedIndex = v);
         _agentProvider.Header = null;
         _agentRunner.Header = null;
         _agentProvider.MinWidth = 200;
@@ -828,7 +835,7 @@ public sealed partial class SettingsPage
 
         return Page(
             folders,
-            Label("Branches"), Group(row.Root),
+            Label("Branches"), Group(row.Root, openRow.Root),
             Label("Coding agent"), agent,
             Label("Commands"),
             Help("Saved commands per project, run from the Run button on the home page. With an agent, the command is its first message; with Terminal or PowerShell it runs in the project folder. Either way it opens in a Terminal tab, which stays when it ends. Tick Merge to also offer a command on the merge button of that project's pull requests; it can use {pr}, {title}, {head}, {base}, {repo}, {url} and {issue}."),

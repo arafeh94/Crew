@@ -666,6 +666,16 @@ public sealed partial class IssuePage
             flyout.Hide();
             if (plan) { StartPlan(project); return; }
             Done($"Branch {branchName} created from {from} in {FolderName(project)} and pushed{switched}; {jira}.");
+            // Settings → Projects → Open after branch creation: the project in the chosen editor, on its new branch.
+            if (_host.Settings.OpenAfterBranch)
+            {
+                try { EditorLauncher.Open(_host.Settings.OpenAfterBranchApp, project); }
+                catch (Exception ex) when (ex is FileNotFoundException or System.ComponentModel.Win32Exception or InvalidOperationException)
+                {
+                    Log.Write($"branch: open {project} in {_host.Settings.OpenAfterBranchApp}: {ex.Message}");
+                    WindowHelpers.Toast(_title, "Couldn't open the project: " + ex.Message, error: true);
+                }
+            }
         };
 
         var panels = TwoPanels(PickerPanel("Project", projects, 0), PickerPanel("From branch", bases, 1));

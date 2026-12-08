@@ -1008,8 +1008,8 @@ public sealed partial class IssuePage
         : null;
 
     /// <summary>
-    /// The Git card: "{n} branches · {m} merged" with Diff (the files the branches change; opens the Diff tab) and
-    /// Merge (while a branch is unmerged or the issue is in review), then a row per branch and, in the full card,
+    /// The Git card: "{n} branches · {m} merged" with Diff (the files the branches change; opens the Diff tab), Create
+    /// (no branch yet: Create git branch) and Merge (while a branch is unmerged or the issue is in review), then a row per branch and, in the full card,
     /// the latest commits naming the issue (5 in the side panel, mini; 8 on the full page).
     /// </summary>
     private FrameworkElement GitCard(Crew.Core.Git.GitFacts g, IssueDetail i, bool mini)
@@ -1017,6 +1017,13 @@ public sealed partial class IssuePage
         var now = DateTimeOffset.UtcNow;
         var buttons = new List<UIElement>();
         if (g.Branches.Count > 0) buttons.Add(DiffButton(g.Branches));
+        else
+        {
+            // No branch yet: Create opens Create git branch, which switches to the branch it makes.
+            var create = CrewButton(BranchIcon(), "Create");
+            create.Click += (_, _) => OpenBranchPicker(create);
+            buttons.Add(create);
+        }
         // Merge while a branch isn't merged yet (whatever the status), or in review (the pull request may be from a
         // branch Crew can't see locally). The picker finds the issue's open pull request itself.
         if (g.Branches.Any(b => !b.Merged) || i.Status.Contains("review", StringComparison.OrdinalIgnoreCase))
@@ -1209,7 +1216,7 @@ public sealed partial class IssuePage
             case "status":
                 return FeedRow.Status(panel, x.FromText, x.ToText ?? "?", "Moved to");
             case "assignee":
-                return FeedRow.FromTo(panel, x.ToText is null ? null : "Assigned", null, NeutralPill("", x.To is { Length: > 0 } id ? PeopleNames.Of(id, x.ToText ?? id) : x.ToText ?? "Unassigned"));
+                return FeedRow.FromTo(panel, x.ToText is null ? null : "Assigned", null, NeutralPill("\uE77B", x.To is { Length: > 0 } id ? PeopleNames.Of(id, x.ToText ?? id) : x.ToText ?? "Unassigned"));
             default: // priority, resolution
                 var field = char.ToUpperInvariant(x.Field[0]) + x.Field[1..];
                 return FeedRow.FromTo(panel, field, x.FromText is { Length: > 0 } from ? NeutralPill(null, from) : null, NeutralPill(null, x.ToText ?? "none"));

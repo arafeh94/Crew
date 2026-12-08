@@ -318,6 +318,12 @@ public class CrewSettings
     /// </summary>
     public bool ClaudeTasks { get; set; }
 
+    /// <summary>After Crew creates a branch and switches to it, open the project in <see cref="OpenAfterBranchApp"/>.</summary>
+    public bool OpenAfterBranch { get; set; }
+
+    /// <summary>The editor for <see cref="OpenAfterBranch"/>: an <see cref="Editor"/> id (VS Code by default).</summary>
+    public string OpenAfterBranchApp { get; set; } = Editors.Default;
+
     /// <summary>Work branches created from Crew, by issue key: where Claude opens and which branch it works on.</summary>
     /// <summary>The merge button's method (merge, squash, rebase): the last one picked from its arrow.</summary>
     public string MergeMethod { get; set; } = "merge";

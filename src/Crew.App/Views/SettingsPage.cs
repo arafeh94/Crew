@@ -38,6 +38,8 @@ public sealed partial class SettingsPage
     private readonly NumberBox _poll = new() { Header = "Poll every (seconds, min 30)", Minimum = 30, Maximum = 3600, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline };
     private readonly ToggleSwitch _ownChanges = new() { Header = "Alert me about my own changes" };
     private readonly ToggleSwitch _claudeTasks = new() { Header = "Claude tasks (@claude in New issue)" };
+    private readonly ToggleSwitch _openAfterBranch = new();
+    private readonly ComboBox _openAfterApp = new() { Width = 200 };
 
     // AI
     private readonly PasswordBox _relayKey = new() { Header = "Relay key (from: relay key add crew)" };
@@ -194,6 +196,10 @@ public sealed partial class SettingsPage
         _poll.Value = _s.EffectivePollSeconds;
         _ownChanges.IsOn = _s.AlertOnMyChanges;
         _claudeTasks.IsOn = _s.ClaudeTasks;
+        _openAfterBranch.IsOn = _s.OpenAfterBranch;
+        FillEditors();
+        _openAfterApp.SelectedItem = _openAfterApp.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == _s.OpenAfterBranchApp)
+            ?? _openAfterApp.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == Crew.Core.Settings.Editors.Default);
         if (_host.Secrets.Get(SecretNames.Relay) != null) _relayKey.PlaceholderText = StoredSecret;
         _fallback.IsOn = _s.AiFallbackToAuto;
         _chain = _s.AiChain.Count > 0 ? _s.AiChain.ToList()
@@ -660,6 +666,8 @@ public sealed partial class SettingsPage
         _s.PollSeconds = double.IsNaN(_poll.Value) ? 60 : Math.Max(30, (int)_poll.Value);
         _s.AlertOnMyChanges = _ownChanges.IsOn;
         _s.ClaudeTasks = _claudeTasks.IsOn;
+        _s.OpenAfterBranch = _openAfterBranch.IsOn;
+        _s.OpenAfterBranchApp = (_openAfterApp.SelectedItem as ComboBoxItem)?.Tag as string ?? Crew.Core.Settings.Editors.Default;
         _s.AiChain = ai.AiChain;
         _s.AiProvider = null; // replaced by the chain
         _s.AiModel = null;
@@ -1152,6 +1160,28 @@ public sealed partial class SettingsPage
     }
 
     /// <summary>Checks each folder exists and whether it is a git repo with a main branch (others are for Claude only).</summary>
+    /// <summary>
+    /// Open after branch creation's apps, once: VS Code first, then IntelliJ IDEA and the rest; one not found on this
+    /// PC is greyed with "not installed" (like a base branch that isn't on the remote).
+    /// </summary>
+    private void FillEditors()
+    {
+        if (_openAfterApp.Items.Count > 0) return;
+        foreach (var e in Crew.Core.Settings.Editors.All)
+        {
+            var installed = EditorLauncher.Find(e.Id) is not null;
+            var content = new Grid { ColumnSpacing = 12, ColumnDefinitions = { new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }, new ColumnDefinition { Width = GridLength.Auto } } };
+            content.Children.Add(new TextBlock { Text = e.Name, VerticalAlignment = VerticalAlignment.Center });
+            if (!installed)
+            {
+                var note = new TextBlock { Text = "not installed", FontSize = 11, Foreground = Theme.B(Theme.Current.Text3), VerticalAlignment = VerticalAlignment.Center };
+                Grid.SetColumn(note, 1);
+                content.Children.Add(note);
+            }
+            _openAfterApp.Items.Add(new ComboBoxItem { Content = content, Tag = e.Id, IsEnabled = installed, HorizontalContentAlignment = HorizontalAlignment.Stretch });
+        }
+    }
+
     private async Task CheckGitAsync()
     {
         var lines = ProjectLines();

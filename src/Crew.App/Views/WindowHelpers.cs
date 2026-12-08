@@ -141,7 +141,7 @@ internal static partial class WindowHelpers
                         Spacing = 6,
                         Children =
                         {
-                            new FontIcon { Glyph = "", FontSize = 12 },
+                            new FontIcon { Glyph = "\uE71B", FontSize = 12 },
                             new TextBlock { Text = name ?? url, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 420 },
                         },
                     },
@@ -482,7 +482,7 @@ internal static partial class WindowHelpers
         label.FontSize = 13;
         label.TextTrimming = TextTrimming.CharacterEllipsis;
         label.MaxWidth = 220;
-        var chevron = new FontIcon { Glyph = "", FontSize = 10, VerticalAlignment = VerticalAlignment.Center };
+        var chevron = new FontIcon { Glyph = "\uE70D", FontSize = 10, VerticalAlignment = VerticalAlignment.Center };
         return new Button
         {
             Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, Children = { leading, label, chevron } },
@@ -641,8 +641,13 @@ internal static partial class WindowHelpers
     /// <summary>
     /// Crew''s standard (MUI) button: icon + uppercase label. primary = contained; text = text-only; otherwise outlined.
     /// </summary>
-    public static Button CrewButton(string glyph, string label, bool primary = false, bool text = false)
+    public static Button CrewButton(string glyph, string label, bool primary = false, bool text = false) =>
+        CrewButton(new FontIcon { Glyph = glyph, FontSize = 13 }, label, primary, text);
+
+    /// <summary>A <see cref="CrewButton(string, string, bool, bool)"/> with a drawn icon (<see cref="BranchIcon"/>), sized like a glyph.</summary>
+    public static Button CrewButton(IconElement icon, string label, bool primary = false, bool text = false)
     {
+        if (icon is not FontIcon) { icon.Width = 13; icon.Height = 13; }
         var b = new Button
         {
             Content = new StackPanel
@@ -651,7 +656,7 @@ internal static partial class WindowHelpers
                 Spacing = 8,
                 Children =
                 {
-                    new FontIcon { Glyph = glyph, FontSize = 13 },
+                    icon,
                     new TextBlock { Text = label.ToUpperInvariant(), FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, CharacterSpacing = 50 },
                 },
             },
@@ -1017,7 +1022,7 @@ internal static partial class WindowHelpers
         if (attach is null || text.Length <= LongPasteChars) return;
 
         var flyout = new Flyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.TopEdgeAlignedRight };
-        var asFile = CrewButton("", "Make it a file", primary: true);
+        var asFile = CrewButton("\uE8A5", "Make it a file", primary: true);
         asFile.Click += (_, _) =>
         {
             flyout.Hide();
