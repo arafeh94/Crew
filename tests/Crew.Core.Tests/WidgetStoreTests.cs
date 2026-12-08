@@ -179,6 +179,26 @@ public sealed class WidgetStoreTests : IDisposable
     }
 
     [Fact]
+    public void A_widgets_buttons_are_kept_for_when_it_isnt_running()
+    {
+        var id = _store.Create().Id;
+        Assert.Null(_store.Get(id).Buttons);
+        IReadOnlyList<WidgetButton> chat =
+        [
+            new("jira-chat", ButtonPlaces.Inbox, "x", "Jira Chat", ["comment"], "M0 0 L1 1 Z"),
+            new("jira-chat", ButtonPlaces.Comments, "x", "Open in Jira Chat", null, "M0 0 L1 1 Z"),
+        ];
+        Assert.True(_store.SetButtons(id, chat));
+        Assert.False(_store.SetButtons(id, [.. chat])); // the same again: nothing written
+        var kept = new WidgetStore(_root).Get(id).Buttons!; // after a restart
+        Assert.Equal(chat, kept);
+        Assert.Equal(["comment"], kept[0].Kinds);
+        Assert.True(_store.SetButtons(id, [])); // the page took them away
+        Assert.Empty(_store.Get(id).Buttons!);
+        Assert.False(_store.SetButtons("no-such-widget", chat));
+    }
+
+    [Fact]
     public void Widgets_run_until_paused_and_stay_paused_until_resumed()
     {
         var id = _store.Create().Id;

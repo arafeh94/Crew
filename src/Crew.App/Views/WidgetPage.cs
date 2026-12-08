@@ -287,6 +287,7 @@ public sealed partial class WidgetPage
         if (_mode is not (Mode.Saved or Mode.Asleep)) return;
         var running = _mode == Mode.Saved; // asleep: its page is closed already
         _host.Store.SetPaused(Id, true);
+        _host.DropKeptButtons(Id); // a paused widget's buttons leave Crew until it resumes
         Show(Mode.Paused);
         if (running) await StopViewAsync();
         Log.Write($"widget {Id}: paused");
@@ -340,7 +341,7 @@ public sealed partial class WidgetPage
         }
         if (_mode is not (Mode.Editing or Mode.Saved)) return;
         var own = WidgetHost.Instance.Buttons(ButtonPlaces.Tab, _view).ToList();
-        foreach (var (view, button) in own) Item(WidgetButtonRow.MenuIconOf(button), button.Label, () => view.ClickButton(button, new { }));
+        foreach (var placed in own) Item(WidgetButtonRow.MenuIconOf(placed.Button), placed.Button.Label, () => placed.Click(new { }));
         if (own.Count > 0) _menu.Items.Add(new MenuFlyoutSeparator());
         Item(new FontIcon { Glyph = "\uE72C" }, "Refresh", _view.Reload);
         if (_mode == Mode.Saved) Item(new FontIcon { Glyph = "\uE769" }, "Pause", () => _ = PauseAsync());
@@ -378,7 +379,11 @@ public sealed partial class WidgetPage
             round.Dispose();
         }
         await _view.ShutdownAsync(clearData: discard);
-        if (discard) _host.Store.Delete(Id);
+        if (discard)
+        {
+            _host.DropKeptButtons(Id);
+            _host.Store.Delete(Id);
+        }
     }
 
     private async Task LoadAsync()

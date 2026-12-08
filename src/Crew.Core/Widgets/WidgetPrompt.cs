@@ -182,7 +182,9 @@ public static class WidgetPrompt
         only: the notification kinds the button shows on, any of `comment` (a comment or a reply on an issue),
         `status`, `assigned`, `unassigned`, `started`, `other`; leave it out to show on every notification. At most 3
         per place. Each call replaces all of the widget's buttons: call it again to change
-        them (e.g. play ↔ pause); `[]` removes them all. They also go away when the page reloads, so set them on start.
+        them (e.g. play ↔ pause); `[]` removes them all. Set them on start: Crew keeps the last ones while the widget
+        isn't running (no tab open, asleep, after a restart), and a click on one then opens the widget; the `button`
+        event arrives once the page has called `crew.buttons` again.
 
         A click arrives as the `button` event `{id, place, payload}`, also while another tab is open. The same `id` can
         be used in several places; `place` tells them apart. `payload` depends on the place:

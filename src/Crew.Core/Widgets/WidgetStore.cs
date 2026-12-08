@@ -13,9 +13,13 @@ public record WidgetFolder(string Id, string Name, string Path);
 /// <param name="Paused">Its page isn't running (no CPU or memory), also after Crew restarts, until Resume.</param>
 /// <param name="GalleryHash">The fingerprint (<see cref="WidgetStore.Fingerprint"/>) of the gallery files it was installed
 /// from: while its saved files still match it, nobody has changed the widget and a newer gallery copy can replace it.</param>
+/// <param name="Buttons">
+/// The buttons its page last put on Crew's components (crew.buttons), kept so they show while the widget isn't running
+/// (no tab open, asleep, after a restart); a click on one opens the widget and hands it the click.
+/// </param>
 public record WidgetInfo(string Id, string Name, string Icon, DateTimeOffset Created, int? SavedVersion, int Round, string? TaskId,
     IReadOnlyList<WidgetFolder>? Folders = null, int NextFolder = 1, string? Gallery = null, bool Pinned = true, bool Paused = false,
-    string? GalleryHash = null);
+    string? GalleryHash = null, IReadOnlyList<WidgetButton>? Buttons = null);
 
 /// <summary>
 /// One folder per widget: current\ (what the tab shows), versions\NNNN\ (a copy after each good agent round) and
@@ -98,6 +102,16 @@ public sealed partial class WidgetStore(string root)
     public void SetPinned(string id, bool pinned) => Put(Get(id) with { Pinned = pinned });
 
     public void SetPaused(string id, bool paused) => Put(Get(id) with { Paused = paused });
+
+    /// <summary>Keeps the buttons the widget's page put on Crew (written only when they changed). False when unchanged.</summary>
+    public bool SetButtons(string id, IReadOnlyList<WidgetButton> buttons)
+    {
+        if (!File.Exists(InfoPath(id))) return false;
+        var info = Get(id);
+        if ((info.Buttons ?? []).SequenceEqual(buttons)) return false;
+        Put(info with { Buttons = buttons.ToList() });
+        return true;
+    }
 
     /// <summary>A ready-made widget (a gallery folder) copied in as saved round 1, with no agent session yet.</summary>
     public WidgetInfo Install(string galleryDir)

@@ -95,9 +95,77 @@ public sealed class WidgetHost
 
     public void RaiseButtonsChanged() => ButtonsChanged?.Invoke();
 
-    /// <summary>The live widgets' buttons for one place, in tab order; <paramref name="only"/> keeps one widget's.</summary>
-    public IReadOnlyList<(WidgetView View, WidgetButton Button)> Buttons(string place, WidgetView? only = null) =>
-        [.. _views.Where(v => only is null || ReferenceEquals(v, only)).SelectMany(v => v.Buttons.Where(b => b.Place == place).Select(b => (v, b)))];
+    /// <summary>
+    /// The widgets' buttons for one place: the running widgets', in tab order, then those of installed widgets that
+    /// aren't running now (no tab open, asleep, Crew just started) as their pages last put them. <paramref name="only"/>
+    /// keeps one running widget's.
+    /// </summary>
+    public IReadOnlyList<PlacedButton> Buttons(string place, WidgetView? only = null)
+    {
+        var live = _views.Where(v => only is null || ReferenceEquals(v, only))
+            .SelectMany(v => v.Buttons.Where(b => b.Place == place).Select(b => new PlacedButton(v.Id, v, b))).ToList();
+        if (only is not null) return live;
+        var running = _views.Where(v => v.Buttons.Count > 0).Select(v => v.Id).ToHashSet();
+        foreach (var (id, buttons) in Kept())
+            if (!running.Contains(id))
+                live.AddRange(buttons.Where(b => b.Place == place).Select(b => new PlacedButton(id, null, b)));
+        return live;
+    }
+
+    /// <summary>A widget's button where Crew shows it: the running page's, or one kept from before (no page now).</summary>
+    public sealed record PlacedButton(string Widget, WidgetView? View, WidgetButton Button)
+    {
+        /// <summary>Tells the widget: at once when its page runs, else once it has opened and its page is back.</summary>
+        public void Click(object payload) => Instance.Click(this, payload);
+    }
+
+    private Dictionary<string, IReadOnlyList<WidgetButton>>? _kept;
+    private readonly Dictionary<string, (WidgetButton Button, object Payload)> _pendingClicks = [];
+
+    /// <summary>The installed, unpaused widgets' kept buttons (read from their widget.json once).</summary>
+    private Dictionary<string, IReadOnlyList<WidgetButton>> Kept()
+    {
+        if (_kept is { } kept) return kept;
+        try { return _kept = Store.Saved().Where(w => !w.Paused && w.Buttons is { Count: > 0 }).ToDictionary(w => w.Id, w => w.Buttons!); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Write("widget buttons: " + ex.Message);
+            return _kept = [];
+        }
+    }
+
+    /// <summary>
+    /// The page set its buttons: kept for when it isn't running (written only when they changed), and a click that was
+    /// waiting for this page is handed over now that it is back.
+    /// </summary>
+    private void KeepButtons(WidgetView view)
+    {
+        var kept = Kept();
+        if (view.Buttons.Count > 0) kept[view.Id] = view.Buttons; else kept.Remove(view.Id);
+        try { Store.SetButtons(view.Id, view.Buttons); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log.Write($"widget {view.Id}: keep buttons: {ex.Message}"); }
+        if (_pendingClicks.Remove(view.Id, out var waiting) && view.Buttons.Contains(waiting.Button))
+        {
+            Log.Write($"widget {view.Id}: button {waiting.Button.Id} ({waiting.Button.Place}) handed over");
+            view.ClickButton(waiting.Button, waiting.Payload);
+        }
+    }
+
+    /// <summary>A paused or uninstalled widget's kept buttons leave Crew's components (a resumed one puts them back).</summary>
+    public void DropKeptButtons(string id)
+    {
+        _pendingClicks.Remove(id);
+        if (Kept().Remove(id)) RaiseButtonsChanged();
+    }
+
+    private void Click(PlacedButton p, object payload)
+    {
+        if (p.View is { } view && _views.Contains(view)) { view.ClickButton(p.Button, payload); return; }
+        // Not running: open (or wake) its tab; its page takes the click once it has put its buttons back.
+        _pendingClicks[p.Widget] = (p.Button, payload);
+        Log.Write($"widget {p.Widget}: button {p.Button.Id} ({p.Button.Place}) clicked while not running: opening it");
+        App.ShowInstalledWidget(p.Widget);
+    }
 
     public void Raise(string name, object? payload)
     {
@@ -464,9 +532,11 @@ public sealed class WidgetHost
                     return Bridge.Reply(call.Id, new { path = to, name = Path.GetFileName(to) });
                 case "buttons":
                     view.SetButtons(WidgetButtons.Read(a.GetArrayLength() > 0 ? a[0] : default));
+                    KeepButtons(view);
                     return Bridge.Reply(call.Id, null);
                 case "tabButtons":
                     view.SetTabButtons(WidgetButtons.Read(a.GetArrayLength() > 0 ? a[0] : default, ButtonPlaces.Tab));
+                    KeepButtons(view);
                     return Bridge.Reply(call.Id, null);
                 default:
                     return Bridge.Error(call.Id, $"unknown method {call.Method}");

@@ -57,8 +57,8 @@ public sealed class WidgetButtonRow
     public void Fill()
     {
         Root.Children.Clear();
-        foreach (var (view, button) in WidgetHost.Instance.Buttons(_place, _only))
-            if (_where?.Invoke(button) != false) Root.Children.Add(_make(button, () => view.ClickButton(button, _payload())));
+        foreach (var placed in WidgetHost.Instance.Buttons(_place, _only))
+            if (_where?.Invoke(placed.Button) != false) Root.Children.Add(_make(placed.Button, () => placed.Click(_payload())));
         Root.Visibility = Root.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         Changed?.Invoke();
     }

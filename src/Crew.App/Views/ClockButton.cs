@@ -397,10 +397,11 @@ public sealed class ClockButton
         var buttons = WidgetHost.Instance.Buttons(Crew.Core.Widgets.ButtonPlaces.Clock);
         if (buttons.Count == 0) return;
         if (menu.Items.Count > 0) menu.Items.Add(new MenuFlyoutSeparator());
-        foreach (var (view, button) in buttons)
+        foreach (var placed in buttons)
         {
+            var button = placed.Button;
             var item = new MenuFlyoutItem { Text = button.Label.Length > 0 ? button.Label : button.Id, Icon = WidgetButtonRow.MenuIconOf(button) };
-            item.Click += (_, _) => view.ClickButton(button, ClockPayload());
+            item.Click += (_, _) => placed.Click(ClockPayload());
             menu.Items.Add(item);
         }
     }
