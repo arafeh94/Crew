@@ -35,6 +35,7 @@ public static class StatusFilterWriter
     public static async Task<(List<StatusFilter>? Filters, string? Error)> WriteAsync(
         IRelay relay, string description, IReadOnlyList<JiraStatus> statuses, CrewSettings s, CancellationToken ct, IModelHealth? health = null)
     {
+        using var aiLabel = Crew.Core.Ai.AiLog.As("Status filters");
         if (statuses.Count == 0) return (null, "Crew couldn't read the projects' statuses from Jira; check the connection.");
         var (ok, error) = await RelayTargets.AskFirstAsync<List<StatusFilter>>(relay, Prompt(description, statuses), Schema, s, TryParse, ct, health);
         if (ok is not { } r) return (null, error);

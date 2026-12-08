@@ -58,6 +58,7 @@ public sealed class AutoAssigner(AppHost host)
     /// <summary>Asks Jeff for the issue's epic; the run or the reason there's none.</summary>
     public async Task<(AutoParent.Run? Run, string? Problem)> RunParentAsync(AutoAssign.Issue issue, CancellationToken ct)
     {
+        using var aiLabel = Crew.Core.Ai.AiLog.As("Auto parent", issue.Key);
         if (issue.Title.Trim().Length == 0) return (null, "Add a title first.");
         if (string.Equals(issue.Type, "Epic", StringComparison.OrdinalIgnoreCase)) return (null, "An epic doesn't go under another epic.");
         try
@@ -99,6 +100,7 @@ public sealed class AutoAssigner(AppHost host)
     /// <summary>Asks Jeff; the run (what it was given and answered) or the reason there's none.</summary>
     public async Task<(AutoAssign.Run? Run, string? Problem)> RunAsync(AutoAssign.Issue issue, CancellationToken ct)
     {
+        using var aiLabel = Crew.Core.Ai.AiLog.As(issue.Role is { Length: > 0 } aiRole ? $"Auto assign · {aiRole}" : "Auto assign", issue.Key);
         if (issue.Title.Trim().Length == 0) return (null, "Add a title first.");
         var settings = host.Settings;
         var devs = AutoAssign.People(settings.Team, settings.AutoAssignGroup);

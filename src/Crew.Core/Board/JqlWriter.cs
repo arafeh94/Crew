@@ -31,6 +31,7 @@ public static partial class JqlWriter
     public static async Task<(Written? Query, string? Error)> WriteAsync(
         IRelay relay, string question, IReadOnlyList<JiraStatus> statuses, CrewSettings s, DateTimeOffset now, CancellationToken ct, IModelHealth? health = null)
     {
+        using var aiLabel = Crew.Core.Ai.AiLog.As("Board search");
         var (ok, error) = await RelayTargets.AskFirstAsync<Written>(relay, Prompt(question, statuses, s, now), Schema, s, TryParse, ct, health);
         return ok is { } r ? (r.Parsed with { Jql = Scope(r.Parsed.Jql, s.ProjectKeys) }, null) : (null, error);
     }

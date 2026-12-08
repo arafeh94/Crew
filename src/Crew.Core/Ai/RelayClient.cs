@@ -63,7 +63,26 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
             : text);
     }
 
+    /// <summary>Asks once, recorded in the AI log (<see cref="AiLog.Current"/>) from start to answer.</summary>
     public async Task<AskResult> AskAsync(AskRequest r, CancellationToken ct)
+    {
+        var log = AiLog.Current;
+        var call = log?.Start("ask", r.Prompt, r.Route, r.Provider, r.Model, r.Mode, r.Attachments?.Count ?? 0);
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            var a = await AskOnceAsync(r, ct);
+            if (call is not null) log!.End(call, AiLog.AnswerOf(a), a.Error, a.Provider, a.Model, a.DurationMs, a.TokensIn, a.TokensOut);
+            return a;
+        }
+        catch (Exception ex)
+        {
+            if (call is not null) log!.End(call, null, ex is OperationCanceledException ? "Cancelled" : ex.Message, null, null, sw.ElapsedMilliseconds);
+            throw;
+        }
+    }
+
+    private async Task<AskResult> AskOnceAsync(AskRequest r, CancellationToken ct)
     {
         var args = new Dictionary<string, object?> { ["prompt"] = r.Prompt };
         if (r.Mode is { Length: > 0 } mode) args["mode"] = mode;
@@ -81,7 +100,8 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
             if (!isError) return ParseAsk(text, sw.ElapsedMilliseconds);
             // A refused ask comes back as Relay's whole answer (JSON): show its message, not the JSON.
             var refused = ParseAsk(text, sw.ElapsedMilliseconds);
-            return new AskResult(null, null, refused.Provider ?? r.Provider, refused.Model ?? r.Model, refused.Error ?? text, sw.ElapsedMilliseconds);
+            return new AskResult(null, null, refused.Provider ?? r.Provider, refused.Model ?? r.Model, refused.Error ?? text, sw.ElapsedMilliseconds,
+                refused.TokensIn, refused.TokensOut);
         }
         catch (Exception ex) when (ex is HttpRequestException or McpException or IOException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
         {
@@ -104,16 +124,48 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
         if (r.Route != null) args["route"] = r.Route;
         if (r.Provider != null) args["provider"] = r.Provider;
         if (r.Model != null) args["model"] = r.Model;
-        var text = await TaskCallAsync("run_task", args, ct);
-        using var doc = JsonDocument.Parse(text);
-        return Str(doc.RootElement, "task_id") ?? throw new RelayTaskException("Relay didn't return a task id");
+        var call = AiLog.Current?.Start("task", r.Prompt, r.Route, r.Provider, r.Model, "allow");
+        try
+        {
+            var text = await TaskCallAsync("run_task", args, ct);
+            using var doc = JsonDocument.Parse(text);
+            var id = Str(doc.RootElement, "task_id") ?? throw new RelayTaskException("Relay didn't return a task id");
+            if (call is not null) _taskCalls[id] = (call, Stopwatch.StartNew());
+            return id;
+        }
+        catch (Exception ex)
+        {
+            if (call is not null) AiLog.Current!.End(call, null, ex.Message, null, null, 0);
+            throw;
+        }
     }
 
-    public Task ContinueTaskAsync(string taskId, string prompt, CancellationToken ct) =>
-        TaskCallAsync("continue_task", new Dictionary<string, object?> { ["task_id"] = taskId, ["prompt"] = prompt }, ct);
+    public async Task ContinueTaskAsync(string taskId, string prompt, CancellationToken ct)
+    {
+        var known = _taskCalls.TryGetValue(taskId, out var was) ? was.Call : null;
+        var call = AiLog.Current?.Start("task", prompt, known?.Route, known?.Provider, known?.Model, "allow");
+        try
+        {
+            await TaskCallAsync("continue_task", new Dictionary<string, object?> { ["task_id"] = taskId, ["prompt"] = prompt }, ct);
+            if (call is not null) _taskCalls[taskId] = (call, Stopwatch.StartNew());
+        }
+        catch (Exception ex)
+        {
+            if (call is not null) AiLog.Current!.End(call, null, ex.Message, null, null, 0);
+            throw;
+        }
+    }
 
-    public async Task<RelayTaskResult> TaskResultAsync(string taskId, int waitSeconds, CancellationToken ct) =>
-        ParseTaskResult(await TaskCallAsync("task_result", new Dictionary<string, object?> { ["task_id"] = taskId, ["wait_s"] = waitSeconds }, ct));
+    /// <summary>The AI log's call for each task still running (ended when its result comes).</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (AiCall Call, Stopwatch Time)> _taskCalls = new();
+
+    public async Task<RelayTaskResult> TaskResultAsync(string taskId, int waitSeconds, CancellationToken ct)
+    {
+        var r = ParseTaskResult(await TaskCallAsync("task_result", new Dictionary<string, object?> { ["task_id"] = taskId, ["wait_s"] = waitSeconds }, ct));
+        if (r.State is "done" or "failed" or "cancelled" && _taskCalls.TryRemove(taskId, out var t) && AiLog.Current is { } log)
+            log.End(t.Call, r.Answer, r.State == "done" ? null : r.Error ?? r.State, null, null, t.Time.ElapsedMilliseconds);
+        return r;
+    }
 
     public Task CancelTaskAsync(string taskId, CancellationToken ct) =>
         TaskCallAsync("cancel", new Dictionary<string, object?> { ["task_id"] = taskId }, ct);
@@ -230,7 +282,8 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
             var error = Str(r, "error");
             if (error is null && r.TryGetProperty("error", out var eo) && eo.ValueKind == JsonValueKind.Object)
                 error = Str(eo, "message") ?? eo.GetRawText();
-            return new AskResult(Str(r, "answer"), json, Str(r, "provider"), Str(r, "model"), error, duration);
+            long Num(string name) => r.TryGetProperty(name, out var n) && n.ValueKind == JsonValueKind.Number && n.TryGetInt64(out var v) ? v : 0;
+            return new AskResult(Str(r, "answer"), json, Str(r, "provider"), Str(r, "model"), error, duration, Num("tokens_in"), Num("tokens_out"));
         }
     }
 

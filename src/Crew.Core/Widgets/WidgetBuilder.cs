@@ -23,6 +23,7 @@ public sealed class WidgetBuilder(WidgetStore store, IRelayTasks relay, Func<str
     /// written to the widget's folder, and this throws <see cref="OperationCanceledException"/>.</param>
     public async Task<RoundResult> RunRoundAsync(string id, string request, CancellationToken ct, Action<AgentStep>? onStep = null)
     {
+        using var aiLabel = Crew.Core.Ai.AiLog.As("Widget builder");
         await File.WriteAllTextAsync(Path.Combine(store.Dir(id), "WIDGET.md"), WidgetPrompt.Reference(), ct);
         var info = store.Get(id);
         var agent = new AgentTask(relay) { PollEvery = PollEvery };

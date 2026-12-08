@@ -270,6 +270,7 @@ public class QuickIssueService(IJiraClient jira, IRelay relay, IModelHealth? hea
     /// </summary>
     public async Task<DraftedText> DraftTextAsync(string note, string type, CrewSettings s, CancellationToken ct)
     {
+        using var aiLabel = Crew.Core.Ai.AiLog.As("New issue draft");
         var cmd = new QuickCommand(type.ToLowerInvariant(), null, note.Trim());
         var (ok, _) = await RelayTargets.AskFirstAsync<DraftText>(relay, Prompt(cmd), DraftSchema, s, TryParse, ct, health);
         if (ok is not { } a) return new DraftedText(Fallback(cmd.Text), cmd.Text, null, null, null);
@@ -288,6 +289,7 @@ public class QuickIssueService(IJiraClient jira, IRelay relay, IModelHealth? hea
     /// </summary>
     public async Task<(DraftedText Text, ClaudePicks? Picks, string? Error)> WatcherDraftAsync(string note, string type, CrewSettings s, CancellationToken ct)
     {
+        using var aiLabel = Crew.Core.Ai.AiLog.As("Jira watcher draft");
         var known = WatcherTask.Projects(s.ProjectPaths);
         if (known.Count == 0 || s.BaseBranches.Count == 0)
         {

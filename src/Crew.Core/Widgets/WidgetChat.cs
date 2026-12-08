@@ -125,6 +125,7 @@ public sealed class WidgetChat(WidgetStore store, IRelay relay, Func<string?> bu
 
     private async Task<AskResult> AskAsync(string id, string prompt, JsonElement? schema, CancellationToken ct, IReadOnlyList<string>? files = null)
     {
+        using var aiLabel = Crew.Core.Ai.AiLog.Default("Widget chat");
         // The crew API reference, for the agent to read (a build round writes it too). The ask runs from the widget's
         // folder, WIDGET.md beside current/: a read-only agent may read only inside its folder, so from current/ it
         // couldn't open ../WIDGET.md and guessed what Crew offers.

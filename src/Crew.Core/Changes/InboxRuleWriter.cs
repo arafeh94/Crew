@@ -40,6 +40,7 @@ public static class InboxRuleWriter
     public static async Task<(List<InboxRule>? Rules, string? Error)> WriteAsync(IRelay relay, string description,
         IReadOnlyList<(string Title, string Body)> notifications, string? myName, CrewSettings s, CancellationToken ct, IModelHealth? health = null)
     {
+        using var aiLabel = Crew.Core.Ai.AiLog.As("Inbox rules");
         var (ok, error) = await RelayTargets.AskFirstAsync<List<InboxRule>>(relay, Prompt(description, notifications, myName), Schema, s, TryParse, ct, health);
         if (ok is not { } r) return (null, error);
         var rules = Keep(r.Parsed);

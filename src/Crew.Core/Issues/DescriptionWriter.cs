@@ -22,6 +22,7 @@ public static class DescriptionWriter
 
     public static async Task<WrittenComment> WriteAsync(IRelay relay, IssueDetail issue, string draft, CrewSettings s, CancellationToken ct, IModelHealth? health = null)
     {
+        using var aiLabel = Crew.Core.Ai.AiLog.As("Description writer", issue.Key);
         var prompt = Prompt(issue, draft, s.Team, DateTimeOffset.UtcNow);
         var (ok, error) = await RelayTargets.AskFirstAsync<string>(relay, prompt, Schema, s, TryParse, ct, health);
         return ok is { } r ? new WrittenComment(KeepImages(draft, r.Parsed), null) : new WrittenComment(null, error);

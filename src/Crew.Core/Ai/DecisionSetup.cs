@@ -102,6 +102,7 @@ public static class DecisionSetup
     public static async Task<(Dictionary<string, string>? Context, string? Error)> WriteContextAsync(IRelay relay, string text, DecisionFunction f,
         CrewSettings s, CancellationToken ct, IModelHealth? health = null)
     {
+        using var aiLabel = Crew.Core.Ai.AiLog.As("Decision setup");
         if (f.Context.Count == 0) return (new Dictionary<string, string>(), null);
         var (ok, error) = await RelayTargets.AskFirstAsync<Dictionary<string, string>>(relay, ContextPrompt(text, f), ContextSchema(f), s,
             (AskResult r, out Dictionary<string, string>? c) => TryParseContext(r, f, out c), ct, health);

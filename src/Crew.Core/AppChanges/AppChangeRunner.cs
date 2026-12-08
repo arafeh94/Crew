@@ -52,6 +52,7 @@ public sealed class AppChangeRunner(AppChangeStore store, IRelayTasks relay, str
     /// <param name="ct">Cancelled (Stop): the agent's task is stopped in Relay and the change is <see cref="AppChangePhase.Stopped"/>.</param>
     private async Task<AppChange> RoundAsync(string id, string request, bool pr, CancellationToken ct, Action<AgentStep>? onStep)
     {
+        using var aiLabel = Crew.Core.Ai.AiLog.As("App change");
         Directory.CreateDirectory(root);
         var change = Get(id);
         var first = change.Rounds.Count == 0;

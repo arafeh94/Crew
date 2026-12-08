@@ -17,7 +17,8 @@ public record RelayProviderModels(string Provider, string? Default, IReadOnlyLis
 public record AskRequest(string Prompt, string? Route, string? Provider, string? Model, string? Mode, JsonElement? Schema,
     IReadOnlyList<string>? Attachments = null, string? Cwd = null);
 
-public record AskResult(string? Answer, JsonElement? Json, string? Provider, string? Model, string? Error, long DurationMs);
+public record AskResult(string? Answer, JsonElement? Json, string? Provider, string? Model, string? Error, long DurationMs,
+    long TokensIn = 0, long TokensOut = 0);
 
 public record RelayTaskRequest(string Prompt, string Cwd, string? Route, string? Provider, string? Model);
 

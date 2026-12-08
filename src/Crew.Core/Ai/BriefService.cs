@@ -40,6 +40,7 @@ public class BriefService(IRelay relay, IModelHealth? health = null)
         IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>>? openWork = null,
         IReadOnlyDictionary<string, Git.GitFacts>? git = null)
     {
+        using var aiLabel = Crew.Core.Ai.AiLog.As("AI suggested actions");
         var prompt = BriefPrompt.Build(board, last24h, s.Team, s.StaleDays, now, comments, openWork, s.MyAccountId, git);
         var (r, error) = await RelayTargets.AskFirstAsync<ActionBrief>(relay, prompt, BriefPrompt.Schema, s, TryParse, ct, health);
         return r is { } ok

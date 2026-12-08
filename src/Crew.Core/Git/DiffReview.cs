@@ -139,6 +139,7 @@ public static class DiffReview
     public static async Task<(IReadOnlyList<ReviewComment> Comments, string? Error)> ReviewFileAsync(IRelay relay, string key, string? task,
         DiffFile f, IReadOnlyList<DiffRow> rows, CrewSettings s, CancellationToken ct, IModelHealth? health = null)
     {
+        using var aiLabel = Crew.Core.Ai.AiLog.As("Code review", key);
         var (ok, error) = await RelayTargets.AskFirstAsync<List<Raw>>(relay, FilePrompt(key, task, f, rows), Schema, s, TryParse, ct, health);
         if (ok is not { } r) return ([], error);
         return (Keep(r.Parsed, f, rows), null);
@@ -198,6 +199,7 @@ public static class DiffReview
     public static async Task<string> VerdictAsync(IRelay relay, string key, IReadOnlyList<ReviewComment> comments, int filesRead,
         CrewSettings s, CancellationToken ct, IModelHealth? health = null)
     {
+        using var aiLabel = Crew.Core.Ai.AiLog.As("Code review", key);
         if (comments.Count > 0)
         {
             var (ok, _) = await RelayTargets.AskFirstAsync<string>(relay, VerdictPrompt(key, comments, filesRead), VerdictSchema, s, TryParseVerdict, ct, health);

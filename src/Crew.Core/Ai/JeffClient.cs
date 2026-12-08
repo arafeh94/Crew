@@ -111,6 +111,26 @@ public sealed class JeffClient(HttpClient http, string? key, string baseUrl = Je
     public async Task<DecisionEngine.Answer> DecideAsync(string function, string prompt, CancellationToken ct)
     {
         if (!Configured) throw new InvalidOperationException(NotConfigured);
+        var log = AiLog.Current;
+        var entry = log?.Start("decide", prompt, null, "Jeff", function, null);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            var a = await DecideOnceAsync(function, prompt, ct);
+            var said = a.Value + (a.Confidence is { } c ? $" (confidence {c.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)})" : "")
+                + (a.Abstained ? " [abstained: low confidence]" : "");
+            if (entry is not null) log!.End(entry, said, null, null, null, sw.ElapsedMilliseconds);
+            return a;
+        }
+        catch (Exception ex)
+        {
+            if (entry is not null) log!.End(entry, null, ex is OperationCanceledException ? "Cancelled" : ex.Message, null, null, sw.ElapsedMilliseconds);
+            throw;
+        }
+    }
+
+    private async Task<DecisionEngine.Answer> DecideOnceAsync(string function, string prompt, CancellationToken ct)
+    {
         var id = await FunctionAsync(function, ct) is { } f ? Str(f, "id") ?? function : function;
         var call = new JsonObject { ["function"] = id };
         var trimmed = prompt.Trim();

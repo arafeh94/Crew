@@ -38,6 +38,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         State = StateStore.OpenFile(Paths.Db);
         Secrets = new VaultSecretStore();
         RelayTargets.Attempt = m => Log.Write("ai: " + m);
+        AiLog.Current = new AiLog(System.IO.Path.Combine(Paths.LocalState, "ai-log")); // every AI call, for the AI log page
         ReloadSettings();
         Decisions = new DecisionHub(this);
         AutoAssigner = new AutoAssigner(this);
@@ -711,6 +712,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     /// </summary>
     public async Task<(string? Path, string? Note, string? Error)> EditImageAsync(string markedPng, CancellationToken ct)
     {
+        using var aiLabel = Crew.Core.Ai.AiLog.As("Image edit");
         if (Settings.ImageModel is not { IsAuto: false } model)
             return (null, null, "Pick an image model in Settings → Models");
         var folder = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(markedPng)!, "ai-" + Guid.NewGuid().ToString("N")[..8]);
@@ -825,6 +827,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     /// </summary>
     public async Task<Crew.Core.Reports.MonthReport> GenerateReportAsync(int year, int month, CancellationToken ct)
     {
+        using var aiLabel = Crew.Core.Ai.AiLog.As("Month report");
         var id = Crew.Core.Reports.MonthReport.Key(year, month);
         void Progress(string text)
         {

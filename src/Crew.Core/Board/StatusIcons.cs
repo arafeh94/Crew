@@ -116,6 +116,7 @@ public static class StatusIcons
     public static async Task<(Dictionary<string, string>? Picks, string? Error)> PickAsync(IRelay relay, IReadOnlyList<string> names, CrewSettings s,
         CancellationToken ct, IModelHealth? health = null)
     {
+        using var aiLabel = Crew.Core.Ai.AiLog.As("Status icons");
         var (ok, error) = await RelayTargets.AskFirstAsync<Dictionary<string, string>>(relay, Prompt(names), Schema, s,
             (AskResult r, out Dictionary<string, string>? p) => TryParse(r, names, out p), ct, health);
         return ok is { } r ? (r.Parsed, null) : (null, error);

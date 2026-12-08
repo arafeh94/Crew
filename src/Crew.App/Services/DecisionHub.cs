@@ -89,6 +89,7 @@ public sealed class DecisionHub
     /// <summary>Asks the rule's model about the signal; never throws (a failure is logged as the decision's error).</summary>
     private async Task<StateStore.Decision> DecideAsync(CrewSignal s, DecisionRule rule, string provider)
     {
+        using var aiLabel = Crew.Core.Ai.AiLog.As("Decision rule", s.IssueKey);
         var d = new StateStore.Decision(0, null, s.Kind, s.Title, s.IssueKey, rule.Model, null, null, null, null, DateTimeOffset.UtcNow);
         using var cts = new CancellationTokenSource(Limit);
         try

@@ -87,6 +87,7 @@ public class InsightService(IJiraClient jira, IRelay relay, IModelHealth? health
 
     public async Task<IssueInsight> AnalyzeAsync(IssueContext ctx, CrewSettings s, DateTimeOffset now, CancellationToken ct)
     {
+        using var aiLabel = Crew.Core.Ai.AiLog.As("Issue insight", ctx.Issue.Key);
         var (ok, error) = await RelayTargets.AskFirstAsync<RawInsight>(relay, Prompt(ctx, s, now), Schema, s, TryParse, ct, health);
         if (ok is not { } r) return new IssueInsight(null, "ok", [], null, $"AI unavailable: {error}");
         return Validate(r.Parsed, ctx, s) with { DraftedBy = $"{r.Result.Provider}/{r.Result.Model}" };
@@ -178,6 +179,7 @@ public class InsightService(IJiraClient jira, IRelay relay, IModelHealth? health
     /// <summary>The longer write-up: what it is, where it stands, history highlights, open questions, next steps.</summary>
     public async Task<ExtendedInsight> ExplainAsync(IssueContext ctx, CrewSettings s, DateTimeOffset now, CancellationToken ct)
     {
+        using var aiLabel = Crew.Core.Ai.AiLog.As("Issue insight", ctx.Issue.Key);
         var (ok, error) = await RelayTargets.AskFirstAsync<RawExtended>(relay, ExtendedPrompt(ctx, s, now), ExtendedSchema, s,
             (AskResult r, out RawExtended? v) =>
             {
