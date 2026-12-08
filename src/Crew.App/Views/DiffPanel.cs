@@ -11,7 +11,7 @@ namespace Crew.App.Views;
 
 /// <summary>
 /// The diff side panel, shared by the Pull Requests page and the issue page: a diff (the Diff tab made compact, with
-/// Open in tab and close) slides in over the right of the page. Its left edge drags it wider or narrower (the width is
+/// Open in tab and close) slides in over the right of the page. The Inbox shows issues in it the same way. Its left edge drags it wider or narrower (the width is
 /// kept); Esc, its close button or a click anywhere outside it closes it. Showing another diff swaps it in place.
 /// </summary>
 internal sealed class DiffPanel
@@ -66,14 +66,20 @@ internal sealed class DiffPanel
     /// Slides a diff in (or swaps the one shown). False when <paramref name="key"/> was showing already. The diff's
     /// close works only while the panel still shows it: a merge that finishes later leaves another diff open.
     /// </summary>
-    public bool Show(string key, Func<Action, DiffPage> make)
+    public bool Show(string key, Func<Action, DiffPage> make) => Show(key, close => (UIElement)make(close).Root);
+
+    /// <summary>
+    /// The same panel with any page in it (the Inbox's issues: <see cref="IssuePage"/> in panel mode). <paramref name="make"/>
+    /// gets the panel's close, for the page's own ✕.
+    /// </summary>
+    public bool Show(string key, Func<Action, UIElement> make)
     {
         var open = IsOpen;
         if (open && string.Equals(Key, key, StringComparison.OrdinalIgnoreCase)) return false;
         Key = key;
         _shownAt = Environment.TickCount64;
         _panel.Children.Clear();
-        _panel.Children.Add(make(() => { if (string.Equals(Key, key, StringComparison.OrdinalIgnoreCase)) Close(); }).Root);
+        _panel.Children.Add(make(() => { if (string.Equals(Key, key, StringComparison.OrdinalIgnoreCase)) Close(); }));
         _panel.Children.Add(Grip());
         _panel.Width = Width(_host.ActualWidth);
         if (!open) _host.Children.Add(_panel);

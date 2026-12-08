@@ -32,6 +32,36 @@ public sealed class InboxPage
     /// </summary>
     private readonly Dictionary<long, RowView> _rows = [];
 
+    /// <summary>An issue opened from a notification slides in over the list (the Diff panel), instead of a new tab.</summary>
+    private readonly DiffPanel _issuePanel;
+    private readonly HashSet<Border> _issueCards = [];
+    private Border? _openCard;
+
+    /// <summary>Opens the issue in the side panel (or swaps the one shown) and marks its notification's card.</summary>
+    private void OpenIssue(string key, Border card)
+    {
+        _issuePanel.Show("issue:" + key.ToUpperInvariant(), close =>
+            new IssuePage(key, back: close, panel: true, openTab: () => { _issuePanel.Close(); App.OpenIssue(key); }).Root);
+        MarkOpen(card);
+    }
+
+    /// <summary>The card whose issue is in the panel gets the accent edge; the one before goes back.</summary>
+    private void MarkOpen(Border? card)
+    {
+        if (_openCard is { } was && was != card)
+        {
+            was.BorderBrush = Brush("CardStrokeColorDefaultBrush");
+            was.BorderThickness = new Thickness(1);
+            was.Padding = new Thickness(was.Padding.Left + 2, was.Padding.Top, was.Padding.Right, was.Padding.Bottom);
+        }
+        if (card is null || card == _openCard) { _openCard = card; return; }
+        _openCard = card;
+        // A thicker left edge, its 2 px taken from the padding so the text doesn't move.
+        card.BorderBrush = Theme.B(Theme.Current.Accent);
+        card.BorderThickness = new Thickness(3, 1, 1, 1);
+        card.Padding = new Thickness(card.Padding.Left - 2, card.Padding.Top, card.Padding.Right, card.Padding.Bottom);
+    }
+
     private sealed class RowView
     {
         public required Border Card { get; init; }
@@ -72,10 +102,17 @@ public sealed class InboxPage
         top.Children.Add(new StackPanel { Spacing = 4, Children = { header, note } });
         top.Children.Add(tools);
         DrawScope();
-        Root = new ScrollViewer
+        // The list, with the issue panel sliding in over its right (the Diff panel's, shared) when an issue is opened.
+        var host = new Grid
         {
-            Content = new StackPanel { Spacing = 16, Padding = new Thickness(24, 16, 24, 24), Children = { top, _list } },
+            Children =
+            {
+                new ScrollViewer { Content = new StackPanel { Spacing = 16, Padding = new Thickness(24, 16, 24, 24), Children = { top, _list } } },
+            },
         };
+        _issuePanel = new DiffPanel(host, new Thickness(0), keepsOpen: d => d is Border b && _issueCards.Contains(b)); // another issue's card swaps it
+        _issuePanel.Closed += () => MarkOpen(null);
+        Root = host;
         _seenBefore = _host.State.InboxSeen();
         // Many notifications can arrive in one poll: arranged once for all of them (only the new ones get cards built).
         Action kept = () => App.RunOnUi(() => { _toasts = null; QueueRender(); });
@@ -462,8 +499,8 @@ public sealed class InboxPage
         grid.Children.Add(actions);
         var card = Card(grid);
         card.Padding = new Thickness(14, 12, 16, 12);
-        // Opening a notification clears its mark (its card changes in place); one about an issue also opens it in a
-        // Crew tab (not Jira). The day's "new" count and Mark all read follow on the next turn, after the click.
+        // Opening a notification clears its mark (its card changes in place); one about an issue also opens it in the
+        // side panel over the list (not Jira, not a new tab). The day's "new" count and Mark all read follow on the next turn, after the click.
         void MarkRead()
         {
             if (!row.IsNew) return;
@@ -478,8 +515,9 @@ public sealed class InboxPage
             if (pr is { } openPr) App.OpenPrInPanel(openPr.Repo, openPr.Number);
             else if (section is { } go) App.ShowSettings(go);
             else if (brief) App.ShowActions();
-            else if (issueKey is { } open) App.OpenIssue(open);
+            else if (issueKey is { } open) OpenIssue(open, card); // in the side panel, not a new tab
         }, read, widgets);
+        if (issueKey is not null && pr is null && section is null && !brief) _issueCards.Add(card);
         // Right-click: a rule for notifications like this one: a new rule in Settings → Notifications with its words
         // filled in from it; picking what it does there saves it.
         var menu = new MenuFlyout();
