@@ -592,9 +592,33 @@ public sealed class TeamsClock
     {
         var team = S.TeamsTeamId;
         if (_reasons is { } known && known.Team == team) return known.List;
-        var list = await Client(interactive: true).TimeOffReasonsAsync(team, CancellationToken.None);
+        var list = await InTime("time off reasons", ct => Client(interactive: true).TimeOffReasonsAsync(team, ct));
         _reasons = (team, list);
         return list;
+    }
+
+    /// <summary>How long a time off call may take, the sign-in included.</summary>
+    private static readonly TimeSpan TimeOffLimit = TimeSpan.FromSeconds(45);
+
+    /// <summary>
+    /// A time off call with a time limit. Windows' sign-in can wait without ever showing a window, so the form stayed
+    /// greyed out for good; the limit ends that with a message. The token is cancelled at the limit, and the call is
+    /// let go two seconds later if the sign-in ignores it.
+    /// </summary>
+    private static async Task<T> InTime<T>(string what, Func<CancellationToken, Task<T>> run)
+    {
+        using var cts = new CancellationTokenSource(TimeOffLimit);
+        var started = DateTime.UtcNow;
+        var work = run(cts.Token);
+        if (await Task.WhenAny(work, Task.Delay(TimeOffLimit + TimeSpan.FromSeconds(2))) != work || cts.IsCancellationRequested && !work.IsCompletedSuccessfully)
+        {
+            _ = work.ContinueWith(t => _ = t.Exception, TaskScheduler.Default); // a late failure isn't unobserved
+            Log.Write($"teams clock: {what}: no answer in {(int)TimeOffLimit.TotalSeconds} s (sign-in or Teams)");
+            throw new TimeoutException($"Teams didn't answer in {(int)TimeOffLimit.TotalSeconds} s. Try again, or sign in again in Settings → Microsoft account.");
+        }
+        var result = await work;
+        Log.Write($"timing: teams clock {what} in {(int)(DateTime.UtcNow - started).TotalMilliseconds} ms");
+        return result;
     }
 
     /// <summary>
@@ -603,10 +627,15 @@ public sealed class TeamsClock
     /// </summary>
     public async Task RequestTimeOffAsync(TimeOffReason reason, DateOnly first, DateOnly last, string? note)
     {
+        Log.Write($"teams clock: time off: sending ({reason.Name}, {first:yyyy-MM-dd} to {last:yyyy-MM-dd})");
         var client = Client(interactive: true);
-        _userId ??= await client.MeAsync(CancellationToken.None);
         var (start, end) = ShiftsClient.WholeDays(first, last, TimeZoneInfo.Local);
-        await client.RequestTimeOffAsync(S.TeamsTeamId, _userId, reason.Id, start, end, note, CancellationToken.None);
+        await InTime("time off request", async ct =>
+        {
+            _userId ??= await client.MeAsync(ct);
+            await client.RequestTimeOffAsync(S.TeamsTeamId, _userId, reason.Id, start, end, note, ct);
+            return true;
+        });
         Log.Write($"teams clock: time off requested ({reason.Name}, {first:yyyy-MM-dd} to {last:yyyy-MM-dd})");
     }
 
