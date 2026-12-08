@@ -103,7 +103,7 @@ public class AssignmentFieldsTests
     }
 
     [Fact]
-    public void Jeff_is_told_which_field_it_fills_and_the_assignee_prompt_is_unchanged()
+    public void Jeff_is_told_which_field_it_fills_the_assignee_included()
     {
         var aya = new TeamMember("a", "Aya");
         var cs = new[] { new AutoAssign.Candidate(aya, []) };
@@ -111,6 +111,7 @@ public class AssignmentFieldsTests
         using var qa = JsonDocument.Parse(AutoAssign.Prompt(new AutoAssign.Issue(null, "Hide deleted users", "", "Task", Role: "QA"), "An app.", [], cs, keys));
         Assert.Contains("QA", qa.RootElement.GetProperty("input").GetProperty("role").GetString());
         using var owner = JsonDocument.Parse(AutoAssign.Prompt(new AutoAssign.Issue(null, "Hide deleted users", "", "Task"), "An app.", [], cs, keys));
-        Assert.False(owner.RootElement.GetProperty("input").TryGetProperty("role", out _));
+        Assert.Contains("Assignee", owner.RootElement.GetProperty("input").GetProperty("role").GetString());
+        Assert.Equal("Assignee", owner.RootElement.GetProperty("input").GetProperty("position").GetString());
     }
 }

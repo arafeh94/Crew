@@ -75,7 +75,7 @@ public class AutoAssignTests
         Assert.Equal("Pay button dead on iOS", root.GetProperty("input").GetProperty("title").GetString());
         Assert.Equal("A bakery shop app.", root.GetProperty("context").GetProperty("project").GetString());
         Assert.Equal(["#P-4 [Task] Cart badge"], root.GetProperty("context").GetProperty("open_issues").EnumerateArray().Select(e => e.GetString()));
-        Assert.Equal("Aya. Latest issues: Fix Safari checkout", root.GetProperty("labels").GetProperty("aya").GetString());
+        Assert.Equal("Aya. Latest issues as Assignee: Fix Safari checkout", root.GetProperty("labels").GetProperty("aya").GetString());
     }
 
     [Fact]
@@ -101,6 +101,29 @@ public class AutoAssignTests
         var people = qa.GetProperty("people_on_issue");
         Assert.Equal("Aya Shaheen", people.GetProperty("Lead").GetString());
         Assert.Equal("Mohammad Ahmad", people.GetProperty("Developer").GetString());
+    }
+
+    [Fact]
+    public void A_role_describes_people_by_the_issues_they_held_it_in_else_their_own()
+    {
+        TeamMember qa = new("q", "Quinn"), dev = new("d", "Dana");
+        var assigned = new Dictionary<TeamMember, IReadOnlyList<JiraIssue>>
+        {
+            [qa] = [Issue("P-1", "Build login", 1)],
+            [dev] = [Issue("P-2", "Build cart", 2)],
+        };
+        var asQa = new Dictionary<TeamMember, IReadOnlyList<JiraIssue>> { [qa] = [Issue("P-3", "Test checkout", 1), Issue("P-9", "This one", 0)] };
+
+        var list = AutoAssign.Candidates(assigned, Now, skip: "P-9", held: asQa, position: "QA");
+        var q = list.Single(c => c.Member == qa);
+        Assert.Equal("QA", q.As);
+        Assert.Equal(["P-3"], q.Recent.Select(i => i.Key));
+        Assert.Equal("Quinn. Latest issues as QA: Test checkout", AutoAssign.Describe(q));
+        Assert.Equal("Dana. Latest issues as Assignee: Build cart", AutoAssign.Describe(list.Single(c => c.Member == dev)));
+
+        Assert.Equal("assignee = \"q\"", AutoAssign.HeldJql(null, "q"));
+        Assert.Equal("assignee = \"q\"", AutoAssign.HeldJql(AssignmentFields.Assignee, "q"));
+        Assert.Equal("cf[10050] = \"q\"", AutoAssign.HeldJql("customfield_10050", "q"));
     }
 
     [Fact]

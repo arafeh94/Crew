@@ -41,17 +41,17 @@ internal sealed class AssignmentsPicker
     private bool _autoRunning;
 
     /// <summary>
-    /// ⚡ Auto: Jeff picks each empty role in turn (every role when none is empty), each ask told who the earlier ones
-    /// picked; each pick is shown in its row and saved before the next. The row being asked is dimmed; a toast names
-    /// the picks at the end, or why one couldn't be made.
+    /// ⚡ Auto: Jeff picks every empty role at once (one ask each, side by side; a role someone holds is left alone),
+    /// each told who holds the other roles at the click. Each pick shows in its row as its answer comes and is saved
+    /// (one save at a time: the issue page makes one Jira change at a time). The rows being asked are dimmed; a toast
+    /// names the picks at the end, or why one couldn't be made.
     /// </summary>
     private async Task AutoAllAsync()
     {
         if (_autoRunning) return;
-        var shown = _rows.Children.Select(r => _byField.First(kv => kv.Value.Row == r)).ToList();
-        var empty = shown.Where(kv => kv.Value.Picker.Selected.Length == 0).ToList();
-        var targets = empty.Count > 0 ? empty : shown;
-        if (targets.Count == 0) return;
+        var targets = _rows.Children.Select(r => _byField.First(kv => kv.Value.Row == r))
+            .Where(kv => kv.Value.Picker.Selected.Length == 0).ToList();
+        if (targets.Count == 0) { CrewToast.Show(_autoAll, "Every role is filled."); return; }
         _autoRunning = true;
         var label = _autoAll.Content;
         _autoAll.Content = Bone(40, 10, 5);
@@ -59,20 +59,34 @@ internal sealed class AssignmentsPicker
         var picked = new List<string>();
         try
         {
-            foreach (var (id, (row, picker)) in targets)
+            var asks = targets.ToDictionary(t =>
             {
+                var field = _fields[t.Key];
+                var others = Others(field); // who holds the other roles now, before any answer comes
+                t.Value.Row.Opacity = 0.5;
+                return _auto(field, () => others)(CancellationToken.None);
+            }, t => t);
+            var notSetUp = false;
+            while (asks.Count > 0)
+            {
+                var done = await Task.WhenAny(asks.Keys);
+                var (id, (row, picker)) = asks[done];
+                asks.Remove(done);
+                row.Opacity = 1;
                 var field = _fields[id];
-                row.Opacity = 0.5;
                 AutoAnswer answer;
-                try { answer = await _auto(field, () => Others(field))(CancellationToken.None); }
-                finally { row.Opacity = 1; }
+                try { answer = await done; }
+                catch (Exception ex) { CrewToast.Show(_autoAll, $"{field.Name}: Jeff couldn't pick: {ex.Message}", error: true); continue; }
                 if (answer.Tag is not { } who)
                 {
-                    CrewToast.Show(_autoAll, $"{field.Name}: {answer.Problem ?? "Jeff didn't name anyone."}", answer.Buttons.Count == 0,
-                        [.. answer.Buttons.Select(b => new CrewToast.Button(b.Label, () => { _flyout.Hide(); b.Run(); }))]);
-                    if (answer.Buttons.Any(b => b.Label == "Settings")) return; // Jeff isn't set up: no use asking again
+                    var setup = answer.Buttons.Any(b => b.Label == "Settings"); // Jeff isn't set up: say it once
+                    if (setup && notSetUp) continue;
+                    notSetUp |= setup;
+                    CrewToast.Show(_autoAll, setup ? answer.Problem ?? "Jeff needs setting up." : $"{field.Name}: {answer.Problem ?? "Jeff didn't name anyone."}",
+                        answer.Buttons.Count == 0, [.. answer.Buttons.Select(b => new CrewToast.Button(b.Label, () => { _flyout.Hide(); b.Run(); }))]);
                     continue;
                 }
+                if (picker.Selected.Length > 0) continue; // someone filled it by hand meanwhile
                 picker.Set(_fixed.GetValueOrDefault(id) ?? [], _team, who);
                 if (SaveAsync is { } save) await save(field, who);
                 else Changed?.Invoke(field, who);
@@ -84,6 +98,7 @@ internal sealed class AssignmentsPicker
         catch (Exception ex) { CrewToast.Show(_autoAll, "Auto stopped: " + ex.Message, error: true); }
         finally
         {
+            foreach (var t in targets) t.Value.Row.Opacity = 1;
             _autoAll.Content = label;
             _autoAll.IsEnabled = true;
             _autoRunning = false;

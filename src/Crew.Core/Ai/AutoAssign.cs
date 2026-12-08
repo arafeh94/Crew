@@ -32,15 +32,29 @@ public static class AutoAssign
     /// <param name="People">
     /// Who is already in the issue's other people fields (field name → name, e.g. Lead → Aya), for Jeff to predict from.
     /// </param>
+    /// <param name="FieldId">The role's Jira field (customfield_10050): each candidate's history is their issues in it.</param>
     public sealed record Issue(string? Key, string Title, string Description, string? Type, string? Role = null,
-        IReadOnlyDictionary<string, string>? People = null)
+        IReadOnlyDictionary<string, string>? People = null, string? FieldId = null)
     {
         /// <summary>The people field being filled, by its name: the role, or "Assignee".</summary>
         public string Position => Role is { Length: > 0 } r ? r : "Assignee";
     }
 
-    /// <summary>A dev Jeff may pick, with their latest issues (newest first).</summary>
-    public sealed record Candidate(TeamMember Member, IReadOnlyList<JiraIssue> Recent);
+    /// <summary>A dev Jeff may pick, with their latest issues (newest first) and the position they held in them.</summary>
+    public sealed record Candidate(TeamMember Member, IReadOnlyList<JiraIssue> Recent, string As = "Assignee");
+
+    /// <summary>
+    /// JQL for the issues where <paramref name="accountId"/> holds a people field: the assignee, or a role's custom
+    /// field (customfield_10050 → cf[10050], which also matches a field holding several people).
+    /// </summary>
+    public static string HeldJql(string? fieldId, string accountId)
+    {
+        var who = '"' + accountId.Replace("\"", "") + '"';
+        if (fieldId is null || fieldId == AssignmentFields.Assignee) return "assignee = " + who;
+        return fieldId.StartsWith("customfield_", StringComparison.Ordinal)
+            ? $"cf[{fieldId["customfield_".Length..]}] = {who}"
+            : $"{fieldId} = {who}";
+    }
 
     /// <summary>Jeff's pick and how sure it is (0 to 1).</summary>
     public sealed record Pick(TeamMember Member, double Confidence)
@@ -85,15 +99,20 @@ public static class AutoAssign
     /// <summary>
     /// The candidates: the people with an issue changed in the last 30 days, most recently active first, at most 12.
     /// When none is active, the ones with any issue at all are used the same way. <paramref name="skip"/> leaves the
-    /// issue being assigned out of everyone's history.
+    /// issue being assigned out of everyone's history. For a role (<paramref name="held"/>: each person's issues in that
+    /// role's field), a person is described by the issues they held it in, or by their assignee issues when they never did.
     /// </summary>
     public static IReadOnlyList<Candidate> Candidates(IReadOnlyDictionary<TeamMember, IReadOnlyList<JiraIssue>> recent,
-        DateTimeOffset now, string? skip = null)
+        DateTimeOffset now, string? skip = null, IReadOnlyDictionary<TeamMember, IReadOnlyList<JiraIssue>>? held = null,
+        string? position = null)
     {
-        var all = recent
-            .Select(kv => new Candidate(kv.Key, kv.Value
-                .Where(i => skip is null || !i.Key.Equals(skip, StringComparison.OrdinalIgnoreCase))
-                .OrderByDescending(i => i.Updated).Take(RecentPerPerson).ToList()))
+        List<JiraIssue> Latest(IReadOnlyList<JiraIssue> issues) => issues
+            .Where(i => skip is null || !i.Key.Equals(skip, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(i => i.Updated).Take(RecentPerPerson).ToList();
+        var all = recent.Keys.Concat(held?.Keys ?? []).Distinct()
+            .Select(m => position is { Length: > 0 } && held?.GetValueOrDefault(m) is { } h && Latest(h) is { Count: > 0 } inRole
+                ? new Candidate(m, inRole, position)
+                : new Candidate(m, Latest(recent.GetValueOrDefault(m) ?? [])))
             .Where(c => c.Recent.Count > 0)
             .OrderByDescending(c => c.Recent[0].Updated)
             .ToList();
@@ -120,7 +139,7 @@ public static class AutoAssign
     /// <summary>What a candidate's option says: their name and the titles of their latest issues, newest first.</summary>
     public static string Describe(Candidate c)
     {
-        var sb = new StringBuilder(c.Member.DisplayName).Append(". Latest issues: ");
+        var sb = new StringBuilder(c.Member.DisplayName).Append($". Latest issues as {c.As}: ");
         sb.AppendJoin("; ", c.Recent.Select(i => Short(i.Summary.Trim(), 80)));
         return sb.ToString();
     }

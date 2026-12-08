@@ -1226,7 +1226,7 @@ public sealed class QuickIssuePanel
     {
         // Jeff is told which field it fills and who is in the card's other rows at the click.
         var roles = new AssignmentsPicker((f, others) => _host.AutoAssigner.For(() => new Crew.Core.Ai.AutoAssign.Issue(null,
-            _title.Text, _description.Text, _type.Selected, Role: f.Id == AssignmentFields.Assignee ? null : f.Name, People: others())));
+            _title.Text, _description.Text, _type.Selected, Role: f.Id == AssignmentFields.Assignee ? null : f.Name, People: others(), FieldId: f.Id)));
         roles.Changed += (f, id) =>
         {
             if (f.Id != AssignmentFields.Assignee) { _roleChosen[f.Id] = id; return; }

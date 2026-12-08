@@ -14,7 +14,7 @@ namespace Crew.App.Services;
 public sealed class AutoAssigner(AppHost host)
 {
     private static readonly TimeSpan Fresh = TimeSpan.FromMinutes(5);
-    private (DateTimeOffset At, string Team, Dictionary<TeamMember, IReadOnlyList<JiraIssue>> Recent, IReadOnlyList<JiraIssue> Open)? _cache;
+    private (DateTimeOffset At, string Team, IReadOnlyDictionary<TeamMember, IReadOnlyList<JiraIssue>> Recent, IReadOnlyList<JiraIssue> Open)? _cache;
 
     /// <summary>
     /// A picker's <see cref="PeoplePicker.Auto"/>: <paramref name="issue"/> reads the issue as it is at the click (a
@@ -106,8 +106,11 @@ public sealed class AutoAssigner(AppHost host)
 
         try
         {
+            var role = issue.Role is { Length: > 0 } && issue.FieldId is { } f && f != AssignmentFields.Assignee ? f : null;
+            var held = role is null ? null : HeldAsync(devs, role, ct);
             var (recent, open) = await HistoryAsync(devs, ct);
-            var candidates = AutoAssign.Candidates(recent, DateTimeOffset.UtcNow, issue.Key);
+            // A role: each person by the issues they held it in (their own issues when they never did).
+            var candidates = AutoAssign.Candidates(recent, DateTimeOffset.UtcNow, issue.Key, held is null ? null : await held, issue.Role);
             if (candidates.Count == 0) return (null, "No one has any issue yet to judge by.");
             var keys = AutoAssign.Keys(candidates);
             var project = AutoAssign.Project(settings);
@@ -122,19 +125,45 @@ public sealed class AutoAssigner(AppHost host)
         catch (Exception ex) { return (null, "Jeff couldn't pick: " + ex.Message); }
     }
 
-    /// <summary>Each dev's latest issues (one search each, side by side) and the open issues; kept 5 minutes.</summary>
+    /// <summary>Each dev's latest issues as assignee (one search each, side by side) and the open issues; kept 5 minutes.</summary>
     private async Task<(IReadOnlyDictionary<TeamMember, IReadOnlyList<JiraIssue>>, IReadOnlyList<JiraIssue>)> HistoryAsync(
         IReadOnlyList<TeamMember> devs, CancellationToken ct)
     {
         var team = string.Join(",", devs.Select(d => d.AccountId));
         if (_cache is { } c && c.Team == team && DateTimeOffset.UtcNow - c.At < Fresh) return (c.Recent, c.Open);
         var projects = string.Join(", ", host.Settings.ProjectKeys.Select(k => '"' + k + '"'));
-        var searches = devs.Select(async d => (d, await host.Jira.SearchAsync(
-            $"project in ({projects}) AND assignee = \"{d.AccountId}\" ORDER BY updated DESC", ct, AutoAssign.RecentPerPerson + 1))).ToList();
+        var recent = HeldAsync(devs, AssignmentFields.Assignee, ct);
         var open = host.Jira.SearchAsync($"project in ({projects}) AND statusCategory != Done ORDER BY updated DESC", ct, 40);
-        var recent = (await Task.WhenAll(searches)).ToDictionary(x => x.d, x => x.Item2);
+        var assigned = await recent;
         var openIssues = await open;
-        _cache = (DateTimeOffset.UtcNow, team, recent, openIssues);
-        return (recent, openIssues);
+        _cache = (DateTimeOffset.UtcNow, team, assigned, openIssues);
+        return (assigned, openIssues);
+    }
+
+    private readonly Dictionary<string, (DateTimeOffset At, Task<IReadOnlyDictionary<TeamMember, IReadOnlyList<JiraIssue>>> Search)> _held = [];
+
+    /// <summary>
+    /// Each dev's latest issues holding <paramref name="fieldId"/> (assignee, or a role's field: one search each, side by
+    /// side); kept 5 minutes, and shared by asks made at the same time (Auto filling every role at once).
+    /// </summary>
+    private Task<IReadOnlyDictionary<TeamMember, IReadOnlyList<JiraIssue>>> HeldAsync(IReadOnlyList<TeamMember> devs, string fieldId, CancellationToken ct)
+    {
+        var key = fieldId + "|" + string.Join(",", devs.Select(d => d.AccountId));
+        lock (_held)
+        {
+            if (_held.TryGetValue(key, out var kept) && DateTimeOffset.UtcNow - kept.At < Fresh && !kept.Search.IsFaulted && !kept.Search.IsCanceled)
+                return kept.Search;
+            var search = Search();
+            _held[key] = (DateTimeOffset.UtcNow, search);
+            return search;
+        }
+
+        async Task<IReadOnlyDictionary<TeamMember, IReadOnlyList<JiraIssue>>> Search()
+        {
+            var projects = string.Join(", ", host.Settings.ProjectKeys.Select(k => '"' + k + '"'));
+            var searches = devs.Select(async d => (d, await host.Jira.SearchAsync(
+                $"project in ({projects}) AND {AutoAssign.HeldJql(fieldId, d.AccountId)} ORDER BY updated DESC", ct, AutoAssign.RecentPerPerson + 1))).ToList();
+            return (await Task.WhenAll(searches)).ToDictionary(x => x.d, x => x.Item2);
+        }
     }
 }

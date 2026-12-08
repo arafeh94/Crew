@@ -1013,7 +1013,7 @@ public sealed partial class IssuePage
         // Jeff reads the issue as it is at the click, told which field it fills and who holds the others.
         var roles = new AssignmentsPicker((f, others) => _host.AutoAssigner.For(() => _ctx?.Issue is { } cur
             ? new Crew.Core.Ai.AutoAssign.Issue(cur.Key, cur.Summary, cur.Description, cur.Type,
-                Role: f.Id == AssignmentFields.Assignee ? null : f.Name, People: others())
+                Role: f.Id == AssignmentFields.Assignee ? null : f.Name, People: others(), FieldId: f.Id)
             : null));
         roles.Changed += (f, id) => _ = SetRoleAsync(f, id);
         roles.SaveAsync = SetRoleAsync; // ⚡ Auto: each pick written before the next role is asked
@@ -1229,7 +1229,7 @@ public sealed partial class IssuePage
             // Your own comment: a pencil while the mouse is over it loads it into the comment box below to edit.
             if (c.Id is { } own && c.Author is { } by && _host.Settings.Me() is { } me && by.AccountId == me.AccountId)
             {
-                var pencil = IconButton("", "Edit your comment");
+                var pencil = IconButton("\uE70F", "Edit your comment");
                 pencil.VerticalAlignment = VerticalAlignment.Top;
                 pencil.Opacity = 0;
                 Grid.SetColumn(pencil, 2);
