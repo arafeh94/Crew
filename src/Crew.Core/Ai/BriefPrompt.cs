@@ -83,7 +83,9 @@ public static class BriefPrompt
         $"THE DATA: the team members, their in-progress work (with git activity and latest comments) and the last 24 hours' " +
         $"changes are in the file {file} (also {DataFile} in your working folder). The file is big: don't read it all, " +
         "search it for what you need (STALE, NO DESCRIPTION, NO GIT ACTIVITY, a person's name, an issue key, comments saying " +
-        "the work is done or blocked) and read around what you find. Use only the issues and people in it. Answer with the JSON only.";
+        "the work is done or blocked) and read around what you find. Use your file tools to search and read it (a grep or " +
+        "search tool, a view or read tool): you can't run commands, and a command is refused. Use only the issues and " +
+        "people in it. Answer with the JSON only.";
 
     /// <param name="comments">Latest comments per issue key (optional; read from Jira when generating).</param>
     /// <summary>The lead's own comments are questions or instructions (often AI-drafted), never proof the work is done.</summary>
