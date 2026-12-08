@@ -79,6 +79,31 @@ public class AutoAssignTests
     }
 
     [Fact]
+    public void Prompt_names_the_position_always_and_who_holds_the_other_roles()
+    {
+        var aya = new TeamMember("a", "Aya");
+        var cs = new[] { new AutoAssign.Candidate(aya, [Issue("P-3", "Fix Safari checkout", 1, "Bug")]) };
+        var keys = AutoAssign.Keys(cs);
+        JsonElement Input(AutoAssign.Issue i) =>
+            JsonDocument.Parse(AutoAssign.Prompt(i, "A shop.", [], cs, keys)).RootElement.GetProperty("input");
+
+        // The assignee: named as the position too, with no one else known.
+        var owner = Input(new AutoAssign.Issue("P-9", "Pay button dead", "", "Bug"));
+        Assert.Equal("Assignee", owner.GetProperty("position").GetString());
+        Assert.Contains("Assignee", owner.GetProperty("role").GetString());
+        Assert.False(owner.TryGetProperty("people_on_issue", out _));
+
+        // QA, with the lead and the developer already chosen.
+        var qa = Input(new AutoAssign.Issue("P-9", "Pay button dead", "", "Bug", Role: "QA",
+            People: new Dictionary<string, string> { ["Lead"] = "Aya Shaheen", ["Developer"] = "Mohammad Ahmad" }));
+        Assert.Equal("QA", qa.GetProperty("position").GetString());
+        Assert.Contains("QA", qa.GetProperty("role").GetString());
+        var people = qa.GetProperty("people_on_issue");
+        Assert.Equal("Aya Shaheen", people.GetProperty("Lead").GetString());
+        Assert.Equal("Mohammad Ahmad", people.GetProperty("Developer").GetString());
+    }
+
+    [Fact]
     public void Read_always_takes_the_first_choice_however_sure()
     {
         TeamMember aya = new("a", "Aya"), said = new("s", "Said");

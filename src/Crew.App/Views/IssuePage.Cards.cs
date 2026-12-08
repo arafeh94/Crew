@@ -936,9 +936,10 @@ public sealed partial class IssuePage
 
     private AssignmentsPicker NewRoles()
     {
-        // Jeff reads the issue as it is at the click, told which field it fills.
-        var roles = new AssignmentsPicker(f => _host.AutoAssigner.For(() => _ctx?.Issue is { } cur
-            ? new Crew.Core.Ai.AutoAssign.Issue(cur.Key, cur.Summary, cur.Description, cur.Type, Role: f.Id == AssignmentFields.Assignee ? null : f.Name)
+        // Jeff reads the issue as it is at the click, told which field it fills and who holds the others.
+        var roles = new AssignmentsPicker((f, others) => _host.AutoAssigner.For(() => _ctx?.Issue is { } cur
+            ? new Crew.Core.Ai.AutoAssign.Issue(cur.Key, cur.Summary, cur.Description, cur.Type,
+                Role: f.Id == AssignmentFields.Assignee ? null : f.Name, People: others())
             : null));
         roles.Changed += (f, id) => _ = SetRoleAsync(f, id);
         return roles;

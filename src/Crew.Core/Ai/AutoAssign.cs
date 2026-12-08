@@ -8,7 +8,8 @@ namespace Crew.Core.Ai;
 /// <summary>
 /// Auto assign: the decision provider (Jeff) picks who should take an issue. The candidates are the people of the group
 /// set for it (Settings → Models; the whole team when none), the 12 most recently active, each described by the titles of the last 20 issues assigned to them; Jeff gets
-/// the issue (title, type, description; no comments), the project in words and its open issues, and answers with one
+/// the issue (title, type, description; no comments), the position being filled (Assignee, Lead, QA…) and who already
+/// holds the issue's other people fields, the project in words and its open issues, and answers with one
 /// candidate's key, how sure it is, and every candidate's probability. Its first choice is always taken, labelled with
 /// how well it fits (<see cref="Fit"/>); the lead confirms.
 /// </summary>
@@ -28,7 +29,15 @@ public static class AutoAssign
 
     /// <summary>The issue to assign: an existing one (with its key) or one being written.</summary>
     /// <param name="Role">The people field being filled (QA, Dev, Lead…); null for the assignee.</param>
-    public sealed record Issue(string? Key, string Title, string Description, string? Type, string? Role = null);
+    /// <param name="People">
+    /// Who is already in the issue's other people fields (field name → name, e.g. Lead → Aya), for Jeff to predict from.
+    /// </param>
+    public sealed record Issue(string? Key, string Title, string Description, string? Type, string? Role = null,
+        IReadOnlyDictionary<string, string>? People = null)
+    {
+        /// <summary>The people field being filled, by its name: the role, or "Assignee".</summary>
+        public string Position => Role is { Length: > 0 } r ? r : "Assignee";
+    }
 
     /// <summary>A dev Jeff may pick, with their latest issues (newest first).</summary>
     public sealed record Candidate(TeamMember Member, IReadOnlyList<JiraIssue> Recent);
@@ -134,13 +143,18 @@ public static class AutoAssign
                 number = issue.Key ?? "new",
                 title = issue.Title.Trim(),
                 body = Short(issue.Description.Trim(), 3000),
-                // Filling a people field other than the assignee: who should take that part of the work.
-                role = issue.Role is { Length: > 0 } r ? $"Pick who should be the {r} on this issue (Jira's \"{r}\" field), not its owner." : null,
+                // The people field being filled, always (Assignee, Lead, QA, Developer…): who should take that part.
+                position = issue.Position,
+                role = issue.Role is { Length: > 0 } r
+                    ? $"Pick who should be the {r} on this issue (Jira's \"{r}\" field), not its owner."
+                    : "Pick who should be the Assignee on this issue: its owner, who does the work.",
+                // Who already holds the issue's other people fields, to predict from (a lead's usual QA, a dev pair).
+                people_on_issue = issue.People is { Count: > 0 } people ? people : null,
             },
             context = new { project = project.Trim(), open_issues = OpenLines(issue, openIssues) },
             labels,
         };
-        // No "role": null for the assignee: its prompt stays as it was.
+        // No "people_on_issue" when none is known.
         return JsonSerializer.Serialize(prompt, new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull });
     }
 

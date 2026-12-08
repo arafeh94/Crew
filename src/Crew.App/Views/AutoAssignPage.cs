@@ -42,6 +42,9 @@ internal static class AutoAssignPage
         page.Children.Add(SectionLabel("What Jeff was given"));
         page.Children.Add(Group(
             Block("Issue", $"{run.Issue.Title.Trim()}{(run.Issue.Type is { Length: > 0 } t ? $" ({t})" : "")}\n\n{(run.Issue.Description.Trim() is { Length: > 0 } d ? d : "No description.")}"),
+            Block("Position", run.Issue.Position + (run.Issue.People is { Count: > 0 } people
+                ? "\n\nAlready on the issue:\n" + string.Join("\n", people.Select(p => $"{p.Key}: {p.Value}"))
+                : "")),
             Block("Project", run.Project),
             Block($"Open issues ({run.OpenIssues.Count})", run.OpenIssues.Count == 0 ? "None." : string.Join("\n", run.OpenIssues))));
         page.Children.Add(Help($"Asked {run.At:ddd d MMM, HH:mm} · {AutoAssign.Function}"));

@@ -23,7 +23,9 @@ internal sealed class AssignmentsPicker
     private readonly StackPanel _rows = new() { Spacing = 8 };
     private readonly FrameworkElement _loading = SkeletonLines(3);
     private readonly Dictionary<string, (Grid Row, PeoplePicker Picker)> _byField = [];
-    private readonly Func<AssignmentField, Func<CancellationToken, Task<AutoAnswer>>> _auto;
+    private readonly Func<AssignmentField, Func<IReadOnlyDictionary<string, string>>, Func<CancellationToken, Task<AutoAnswer>>> _auto;
+    private readonly Dictionary<string, IReadOnlyList<(string Tag, string Label)>> _fixed = [];
+    private IReadOnlyList<TeamMember> _team = [];
 
     /// <summary>A person picked in a row ("" for nobody).</summary>
     public event Action<AssignmentField, string>? Changed;
@@ -31,8 +33,11 @@ internal sealed class AssignmentsPicker
     /// <summary>The dropdown closed (the page can redraw what it held back while it was open).</summary>
     public event Action? Closed;
 
-    /// <param name="auto">Jeff's Auto for a field: told the field's name, so it picks the QA for QA, not the owner.</param>
-    public AssignmentsPicker(Func<AssignmentField, Func<CancellationToken, Task<AutoAnswer>>> auto)
+    /// <param name="auto">
+    /// Jeff's Auto for a field: told the field's name, so it picks the QA for QA, not the owner, and given who is in the
+    /// other rows at the click (<see cref="Others"/>) to predict from.
+    /// </param>
+    public AssignmentsPicker(Func<AssignmentField, Func<IReadOnlyDictionary<string, string>>, Func<CancellationToken, Task<AutoAnswer>>> auto)
     {
         _auto = auto;
         var done = CrewButton("", "Done", primary: true);
@@ -67,7 +72,7 @@ internal sealed class AssignmentsPicker
             if (!_byField.TryGetValue(r.Field.Id, out var kept))
             {
                 var field = r.Field;
-                var picker = new PeoplePicker(pickGroups: false) { Auto = _auto(field) };
+                var picker = new PeoplePicker(pickGroups: false) { Auto = _auto(field, () => Others(field)) };
                 picker.Changed += id => Changed?.Invoke(field, id);
                 var name = new TextBlock
                 {
@@ -85,11 +90,31 @@ internal sealed class AssignmentsPicker
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 kept = _byField[field.Id] = (row, picker);
             }
+            _fixed[r.Field.Id] = r.Fixed;
             kept.Picker.Set(r.Fixed, team, r.Selected);
             _rows.Children.Add(kept.Row);
         }
+        _team = team;
         _loading.Visibility = Visibility.Collapsed;
         _rows.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>
+    /// Who is in the other rows now (field name → name), in Jira's order: what Jeff's Auto for <paramref name="field"/>
+    /// predicts from. Rows set to nobody are left out.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> Others(AssignmentField field)
+    {
+        var people = new Dictionary<string, string>();
+        foreach (var shown in _rows.Children)
+        {
+            var (id, (row, picker)) = _byField.First(kv => kv.Value.Row == shown);
+            if (id == field.Id || picker.Selected.Length == 0) continue;
+            var name = _team.FirstOrDefault(m => m.AccountId == picker.Selected)?.DisplayName
+                ?? _fixed.GetValueOrDefault(id)?.FirstOrDefault(c => c.Tag == picker.Selected).Label;
+            if (name is { Length: > 0 } && row.Children[0] is TextBlock label) people[label.Text] = name.Replace(" (me)", "");
+        }
+        return people;
     }
 
     /// <summary>Puts a row back to who was chosen (Jira refused the change).</summary>

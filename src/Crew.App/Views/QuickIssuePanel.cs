@@ -867,7 +867,7 @@ public sealed class QuickIssuePanel
         pills.Children.Add(_type.Root);
         pills.Children.Add(_plan.Root);
         // Auto: Jeff picks the dev who fits the issue as typed so far.
-        _assignee.Auto = _host.AutoAssigner.For(() => new Crew.Core.Ai.AutoAssign.Issue(null, _title.Text, _description.Text, _type.Selected));
+        _assignee.Auto = _host.AutoAssigner.For(() => new Crew.Core.Ai.AutoAssign.Issue(null, _title.Text, _description.Text, _type.Selected, People: RolePeople()));
         // And without a click: with Jeff set up, its pick shows as a suggestion once typing stops.
         _assignee.Changed += _ => ShowAssigneeSuggestion();
         _type.Changed += _ => SuggestAssigneeSoon();
@@ -986,7 +986,7 @@ public sealed class QuickIssuePanel
     {
         if (_step2.Visibility != Visibility.Visible || _drafting || !_host.Jeff.Configured) return;
         if (_assignee.Selected.Length > 0) { ShowAssigneeSuggestion(); return; }
-        var issue = new Crew.Core.Ai.AutoAssign.Issue(null, _title.Text.Trim(), _description.Text.Trim(), _type.Selected);
+        var issue = new Crew.Core.Ai.AutoAssign.Issue(null, _title.Text.Trim(), _description.Text.Trim(), _type.Selected, People: RolePeople());
         if (issue.Title.Length == 0) { _assigneePick = null; _assigneeAskedFor = null; ShowAssigneeSuggestion(); return; }
         var askFor = issue.Type + "\n" + issue.Title + "\n" + issue.Description;
         if (askFor == _assigneeAskedFor) return;
@@ -1214,10 +1214,19 @@ public sealed class QuickIssuePanel
         _roles.ShowAt((FrameworkElement)_assignee.Root);
     }
 
+    /// <summary>Who is chosen for the other people fields so far (field name → name), for Jeff's assignee pick.</summary>
+    private IReadOnlyDictionary<string, string> RolePeople() => _roleFields
+        .Where(f => f.Id != AssignmentFields.Assignee && _roleChosen.GetValueOrDefault(f.Id, "").Length > 0)
+        .Select(f => (f.Name, Who: _host.Settings.Team.FirstOrDefault(m => m.AccountId == _roleChosen[f.Id])?.DisplayName
+            ?? (_host.Settings.Me() is { } me && me.AccountId == _roleChosen[f.Id] ? me.DisplayName : null)))
+        .Where(x => x.Who is not null).DistinctBy(x => x.Name)
+        .ToDictionary(x => x.Name, x => x.Who!);
+
     private AssignmentsPicker NewRoles()
     {
-        var roles = new AssignmentsPicker(f => f.Id == AssignmentFields.Assignee && _assignee.Auto is { } auto ? auto
-            : _host.AutoAssigner.For(() => new Crew.Core.Ai.AutoAssign.Issue(null, _title.Text, _description.Text, _type.Selected, Role: f.Name)));
+        // Jeff is told which field it fills and who is in the card's other rows at the click.
+        var roles = new AssignmentsPicker((f, others) => _host.AutoAssigner.For(() => new Crew.Core.Ai.AutoAssign.Issue(null,
+            _title.Text, _description.Text, _type.Selected, Role: f.Id == AssignmentFields.Assignee ? null : f.Name, People: others())));
         roles.Changed += (f, id) =>
         {
             if (f.Id != AssignmentFields.Assignee) { _roleChosen[f.Id] = id; return; }
