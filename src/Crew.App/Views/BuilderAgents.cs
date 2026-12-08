@@ -69,6 +69,17 @@ internal static class BuilderAgents
         return route ?? model;
     }
 
+    /// <summary>
+    /// The agent named in full (the widget launcher's line under its title): "model · provider", a route's name, or
+    /// "Relay default".
+    /// </summary>
+    public static string Label(string? setting)
+    {
+        if (string.IsNullOrWhiteSpace(setting)) return "Relay default";
+        var (route, provider, model) = AgentTask.Target(setting);
+        return route ?? (provider is null ? model ?? setting : $"{model} · {provider}");
+    }
+
     private static Task<IReadOnlyList<ModelChoice>>? _models;
 
     /// <summary>

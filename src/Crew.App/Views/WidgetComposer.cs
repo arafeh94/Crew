@@ -49,6 +49,8 @@ internal sealed class WidgetComposer
 
     /// <summary>Fits the footer to one line: hides Ctrl + Enter when it would push the chips onto a second.</summary>
     private Action _fitFooter = () => { };
+    /// <summary>The builder agent's name in the line under the title.</summary>
+    private readonly TextBlock _agentName;
     private double _hintWidth;
     private readonly SearchPicker _jira = new("\uE8A5", "Find a project or issue") { Command = true };
     private readonly SearchPicker _aws = new("\uE9D9", "Find a log group") { Command = true };
@@ -97,15 +99,28 @@ internal sealed class WidgetComposer
             TextAlignment = TextAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Center,
         };
-        var subline = new TextBlock
+        // "Describe it, talk it through with {agent ⌄}, then build it.": the agent that plans and builds (Settings →
+        // Widget builder) named in the sentence; clicking it opens the same agent list as the ⌄ beside Plan.
+        _agentName = new TextBlock { FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.AccentText), TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 360 };
+        var agentLink = Style(new Button
         {
-            Text = "Describe it, talk it through with Claude, then build it.",
-            FontSize = 15,
-            Foreground = Theme.B(p.Text2),
-            TextWrapping = TextWrapping.Wrap,
-            TextAlignment = TextAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Center,
-        };
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 5,
+                Children = { _agentName, new FontIcon { Glyph = "\uE70D", FontSize = 10, Foreground = Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center } },
+            },
+            Padding = new Thickness(5, 1, 5, 1),
+            MinHeight = 0,
+            VerticalAlignment = VerticalAlignment.Center,
+        }, ButtonKind.Text);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(agentLink, "Builder agent");
+        BuilderAgents.Arrow(agentLink, ShowBuildLabel);
+        TextBlock Words(string text) => new() { Text = text, FontSize = 15, Foreground = Theme.B(p.Text2), VerticalAlignment = VerticalAlignment.Center };
+        var subline = new PullRequestsPage.WrapRow { Spacing = 2, LineSpacing = 2, HorizontalAlignment = HorizontalAlignment.Center };
+        subline.Children.Add(Words("Describe it, talk it through with"));
+        subline.Children.Add(agentLink);
+        subline.Children.Add(Words(", then build it."));
 
         // The prompt: no box of its own inside the rounded panel; 2 lines, growing to 6.
         Input = new TextBox
@@ -450,7 +465,9 @@ internal sealed class WidgetComposer
     private void ShowBuildLabel()
     {
         var heal = Mode == Crew.Core.AppChanges.AppChangeKind.Heal;
-        var agent = BuilderAgents.Name(Services.AppHost.Instance.Settings.WidgetBuilder);
+        var setting = Services.AppHost.Instance.Settings.WidgetBuilder;
+        var agent = BuilderAgents.Name(setting);
+        _agentName.Text = BuilderAgents.Label(setting);
         _fitFooter();
         if (Mode is null) { Relabel(Build, "\uE8BD", "Plan"); return; }
         var word = heal ? "Heal" : "Build";
