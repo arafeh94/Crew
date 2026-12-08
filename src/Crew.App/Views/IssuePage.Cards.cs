@@ -1144,6 +1144,14 @@ public sealed partial class IssuePage
         line.Inlines.Add(new Run { Text = b.Repo, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(Theme.ProjectText(Theme.Project(b.Repo))) });
         var tags = b.TagList.Count == 0 ? "" : " · tagged " + string.Join(", ", b.TagList.Count > 3 ? b.TagList.Take(3).Append($"+{b.TagList.Count - 3}") : b.TagList);
         line.Inlines.Add(new Run { Text = $" · {b.State}{tags}", Foreground = Theme.B(b.Merged ? Theme.TextOn(P.Success) : P.Text2) });
+        // Who started it (git's best guess, GitBranch.Author): a team member by their short name, else git's name.
+        if (b.Author is { Length: > 0 } author)
+        {
+            var who = AppHost.Instance.Settings.Team.FirstOrDefault(m => string.Equals(m.DisplayName, author, StringComparison.OrdinalIgnoreCase)) is { } member
+                ? PeopleNames.Of(member) : author;
+            line.Inlines.Add(new Run { Text = " · ", Foreground = Theme.B(P.Text2) });
+            line.Inlines.Add(new Run { Text = who, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(P.Text1) });
+        }
         var text = new StackPanel { Spacing = 2, Children = { name, line } };
         var ago = new TextBlock { Text = BoardView.Ago(b.LastCommit, now), FontSize = 12, Foreground = Theme.B(P.Text3), VerticalAlignment = VerticalAlignment.Top };
         Grid.SetColumn(text, 1);
