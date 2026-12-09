@@ -1553,6 +1553,7 @@ public sealed partial class MainWindow : Window
     private static string GroupGlyph(string grouping) => grouping switch
     {
         BoardGrouping.Epic => Glyphs.Type("Epic"),
+        BoardGrouping.Status => Glyphs.Status("In Progress", "indeterminate"),
         BoardGrouping.None => "\uE8FD", // list
         _ => "\uE716",                  // people
     };
@@ -2177,6 +2178,44 @@ public sealed partial class MainWindow : Window
         public UIElement? NoIssues { get; set; }      // "No issues match the filters"
         public UIElement[]? GiveTask { get; set; }    // "Nothing in progress" and its "Give … a task" (a person's card)
         public bool Drawn { get; set; }               // shown in the last draw: the others are let go
+        public bool Opens { get; set; }               // a person's card: its header shows only their issues (OpensPerson)
+    }
+
+    /// <summary>
+    /// A person's card header is a button: a click shows every issue of theirs, of every type and status, by status
+    /// and last update first (type All, status All, that person, Group by status, Sort by updated). The name takes the
+    /// accent on hover.
+    /// </summary>
+    private void OpensPerson(BoardCard c, string accountId)
+    {
+        c.Head.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent); // the gaps take the click too
+        Hover(c.Head, () => c.Title.Foreground = Theme.B(Theme.Current.AccentText), () => c.Title.ClearValue(TextBlock.ForegroundProperty));
+        c.Head.Tapped += (_, e) =>
+        {
+            e.Handled = true;
+            c.Title.ClearValue(TextBlock.ForegroundProperty);
+            ShowPersonBoard(accountId);
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(c.Head, "Show only this person's issues");
+    }
+
+    private void ShowPersonBoard(string accountId)
+    {
+        SaveBoardFilters(x =>
+        {
+            x.BoardType = null;
+            x.BoardStatus = BoardFilter.All;
+            x.BoardMineOnly = false;
+            x.BoardUnassigned = false;
+            x.BoardMember = accountId;
+            x.BoardGroup = null;
+            // By status, kept as none when that is already the default (Settings → Jira → Board).
+            x.BoardGroupBy = BoardGrouping.Default(x) == BoardGrouping.Status ? null : BoardGrouping.Status;
+            x.BoardSort = null; // last update
+        });
+        RenderGroupPicker();
+        RenderSortPicker();
+        RenderViewFilter();
     }
 
     private readonly Dictionary<string, BoardCard> _boardCards = [];
@@ -2363,7 +2402,12 @@ public sealed partial class MainWindow : Window
         if (grouping != BoardGrouping.Users)
         {
             var title = s.BoardMineOnly ? "Assigned to me" : BoardFilter.Unassigned(s) ? "Unassigned" : "All issues";
-            RenderGroups(top, grouping == BoardGrouping.Epic ? BoardGrouping.ByEpic(typed) : [new BoardGrouping.Group("", title, typed)], typed);
+            RenderGroups(top, grouping switch
+            {
+                BoardGrouping.Epic => BoardGrouping.ByEpic(typed),
+                BoardGrouping.Status => BoardGrouping.ByStatus(typed).Select(g => g with { Key = "status:" + g.Key }).ToList(),
+                _ => [new BoardGrouping.Group("", title, typed)],
+            }, typed);
             return;
         }
         if (listView)
@@ -2394,6 +2438,7 @@ public sealed partial class MainWindow : Window
         foreach (var row in rows)
         {
             var c = KeptCard("person:" + row.Member.AccountId);
+            if (!c.Opens) { c.Opens = true; OpensPerson(c, row.Member.AccountId); }
             SetText(c.Title, PeopleNames.Of(row.Member));
             SetText(c.Count, row.Tasks.Count.ToString(System.Globalization.CultureInfo.CurrentCulture));
             var want = new List<UIElement> { c.Head };

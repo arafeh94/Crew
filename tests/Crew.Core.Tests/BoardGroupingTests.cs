@@ -31,6 +31,32 @@ public class BoardGroupingTests
     }
 
     [Fact]
+    public void ByStatus_GroupsInWorkflowOrder_ThenByName()
+    {
+        JiraIssue S(string key, string status, string? category) => I(key) with { Status = status, StatusCategory = category };
+        var groups = BoardGrouping.ByStatus([
+            S("P-1", "Done", "done"),
+            S("P-2", "In Review", "indeterminate"),
+            S("P-3", "New", "new"),
+            S("P-4", "In Progress", "indeterminate"),
+            S("P-5", "in review", "indeterminate"),
+            S("P-6", "Odd", null),
+            S("P-7", "Backlog", "new"),
+        ]);
+
+        Assert.Equal(["Backlog", "New", "In Progress", "In Review", "Odd", "Done"], groups.Select(g => g.Title));
+        Assert.Equal(["P-2", "P-5"], groups[3].Issues.Select(i => i.Key));
+        Assert.Empty(BoardGrouping.ByStatus([]));
+    }
+
+    [Fact]
+    public void ByStatus_IsAChoiceAndASavedValue()
+    {
+        Assert.Contains(BoardGrouping.All, a => a.Tag == BoardGrouping.Status);
+        Assert.Equal(BoardGrouping.Status, BoardGrouping.Of("status"));
+    }
+
+    [Fact]
     public void ByEpic_NoIssues_NoGroups() => Assert.Empty(BoardGrouping.ByEpic([]));
 
     [Fact]

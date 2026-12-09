@@ -5,12 +5,14 @@ namespace Crew.Core.Board;
 
 /// <summary>
 /// How the board groups its issues (the Group by picker beside the filters): one card per user (the default), per
-/// epic, or a single card with everything.
+/// status, per epic, or a single card with everything.
 /// </summary>
 public static class BoardGrouping
 {
     /// <summary>One card per team member: the board as it always was.</summary>
     public const string Users = "users";
+    /// <summary>One card per status, in workflow order (to do, in progress, done).</summary>
+    public const string Status = "status";
     /// <summary>One card per epic, then "No epic".</summary>
     public const string Epic = "epic";
     /// <summary>One card with every issue.</summary>
@@ -20,6 +22,7 @@ public static class BoardGrouping
     public static readonly IReadOnlyList<(string Tag, string Label)> All =
     [
         (Users, "By user"),
+        (Status, "By status"),
         (Epic, "By epic"),
         (None, "No grouping"),
     ];
@@ -51,6 +54,25 @@ public static class BoardGrouping
             .Concat(groups.Where(g => g.Key.Length == 0))
             .ToList();
     }
+
+    /// <summary>
+    /// The issues by status: one group per status (its key and title the status name), to do first, then in progress,
+    /// then done (a status of unknown category with in progress), by name within each. Issues keep their order.
+    /// </summary>
+    public static IReadOnlyList<Group> ByStatus(IEnumerable<JiraIssue> issues) =>
+        issues.GroupBy(i => i.Status.Trim(), StringComparer.OrdinalIgnoreCase)
+            .Select(g => (Rank: Rank(g.First().StatusCategory), Group: new Group(g.Key, g.Key, g.ToList())))
+            .OrderBy(g => g.Rank)
+            .ThenBy(g => g.Group.Title, StringComparer.CurrentCultureIgnoreCase)
+            .Select(g => g.Group)
+            .ToList();
+
+    private static int Rank(string? category) => category?.ToLowerInvariant() switch
+    {
+        "new" => 0,
+        "done" => 2,
+        _ => 1,
+    };
 
     /// <summary>An epic card's title: its summary and key ("Login revamp · PROJ-12"), the key alone without a summary.</summary>
     private static string Title(JiraIssue i) =>
