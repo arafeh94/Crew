@@ -48,6 +48,7 @@ internal sealed partial class GitPage
     // Left
     private readonly Segments _tabs = new([("", "Branches"), ("", "Stashes"), ("", "History")], new Thickness(0));
     private readonly TextBox _filter = new() { PlaceholderText = "Filter branches" };
+    private Grid _filterBox = null!; // the filter with its icon (Parent is null until the page is on screen)
     private readonly StackPanel _branchList = new() { Spacing = 2 };
     private readonly StackPanel _stashList = new() { Spacing = 6 };
     private readonly StackPanel _historyList = new() { Spacing = 0 };
@@ -150,7 +151,7 @@ internal sealed partial class GitPage
         col.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         col.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _tabs.Root.Margin = new Thickness(12, 12, 12, 8);
-        var filter = SearchField(_filter);
+        var filter = _filterBox = SearchField(_filter);
         filter.Margin = new Thickness(12, 0, 12, 8);
         _leftEmpty.Foreground = Theme.B(P.Text3);
         _leftScroll.Content = new StackPanel { Padding = new Thickness(8, 0, 8, 12), Children = { _branchList, _stashList, _historyList, _leftEmpty } };
@@ -185,7 +186,7 @@ internal sealed partial class GitPage
         _stashList.Visibility = tab == 1 ? Visibility.Visible : Visibility.Collapsed;
         _historyList.Visibility = tab == 2 ? Visibility.Visible : Visibility.Collapsed;
         _branchFoot.Visibility = tab == 0 ? Visibility.Visible : Visibility.Collapsed;
-        ((FrameworkElement)_filter.Parent).Visibility = tab == 0 ? Visibility.Visible : Visibility.Collapsed;
+        _filterBox.Visibility = tab == 0 ? Visibility.Visible : Visibility.Collapsed;
         _leftEmpty.Visibility = Visibility.Collapsed;
         if (tab == 1 && _stashes.Count == 0) Empty("No stashes. Stash (at the top) puts your uncommitted changes aside.");
         if (tab == 2) _ = LoadHistoryAsync();

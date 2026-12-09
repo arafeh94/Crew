@@ -143,8 +143,8 @@ public sealed class CrewMcp(ICrewMcpHost host, CrewApi api)
                 if (issue_key is { Length: > 0 } k) return await host.OpenDiffAsync(Key(k), term, ct) ?? "opened the diff of " + Key(k) + where;
                 return "Give issue_key, repo and pr, or repo and branch (and base).";
             });
-        yield return Tool("open_tab", "Open one of Crew's pages: inbox, pull_requests, reports or settings.",
-            ([Description("inbox, pull_requests, reports or settings")] string name) => host.OpenTab(name) ? "opened " + name : $"No page {name}: inbox, pull_requests, reports or settings.");
+        yield return Tool("open_tab", "Open one of Crew's pages: inbox, pull_requests, git, reports or settings.",
+            ([Description("inbox, pull_requests, git, reports or settings")] string name) => host.OpenTab(name) ? "opened " + name : $"No page {name}: inbox, pull_requests, git, reports or settings.");
         yield return Tool("current_tab", "What the user has open in Crew: the tab in its main area (above the bottom panel; when that is a " +
             "terminal, the tab they had open before it) and what it shows: an issue with its fields and comments, a diff's changed lines, " +
             "a terminal's screen, or the page's text. Read only.",
