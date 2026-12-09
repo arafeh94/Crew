@@ -2,6 +2,7 @@ using System.IO;
 using System.Text.Json;
 using Crew.App.Views;
 using Crew.Core.Ai;
+using Crew.Core.Cloud;
 using Crew.Core.State;
 using Crew.Core.Teams;
 using Crew.Core.Widgets;
@@ -23,6 +24,10 @@ public sealed class WidgetHost
     /// <summary>crew.files: each widget's own folder of files.</summary>
     public WidgetFileStore Files => _files ??= new WidgetFileStore(Store);
     private WidgetFileStore? _files;
+
+    /// <summary>crew.reminders: notifications widgets asked for at a time, kept by Crew so they fire while a widget sleeps.</summary>
+    public WidgetReminders Reminders { get; } = new(Path.Combine(Paths.LocalState, "widget-reminders.json"));
+    private Timer? _reminderTimer;
 
     /// <summary>The context snapshot: set by the main window, which knows the board, the side panel and the window.</summary>
     public Func<WidgetContext>? Snapshot { get; set; }
@@ -54,6 +59,8 @@ public sealed class WidgetHost
         host.IssueChanged += (key, status) => App.RunOnUi(() => Raise("issueChanged", new { key, status, from = (string?)null, to = status, by = (string?)null }));
         host.IssueCreated += c => App.RunOnUi(() => Raise("issueCreated", new { key = c.Key, url = c.Url }));
         host.NotificationsChanged += () => App.RunOnUi(NotificationsChanged);
+        // Due reminders every 15 s; one missed while Crew was closed fires a few seconds after it starts.
+        _reminderTimer = new Timer(_ => FireReminders(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15));
         host.BriefChanged += o => App.RunOnUi(() =>
         {
             if (o.Brief is null) return;
@@ -172,6 +179,45 @@ public sealed class WidgetHost
         var json = Bridge.Event(name, payload);
         foreach (var v in _views.ToList()) v.Post(json);
     }
+
+    /// <summary>An event for one widget's page (when it's running).</summary>
+    public void RaiseTo(string widgetId, string name, object? payload)
+    {
+        var json = Bridge.Event(name, payload);
+        foreach (var v in _views.Where(v => v.Id == widgetId).ToList()) v.Post(json);
+    }
+
+    /// <summary>
+    /// Shows the reminders whose time has come: a notification each (a click opens the widget), and the `reminder`
+    /// event to the widget's page if it's running. A reminder of a widget uninstalled since is dropped.
+    /// </summary>
+    private void FireReminders()
+    {
+        IReadOnlyList<WidgetReminder> due;
+        try { due = Reminders.TakeDue(DateTimeOffset.Now); }
+        catch (Exception ex) { Log.Write("widget reminders: " + ex.Message); return; }
+        if (due.Count == 0) return;
+        var installed = Store.Saved().Select(w => w.Id).ToHashSet();
+        App.RunOnUi(() =>
+        {
+            foreach (var r in due.Where(r => installed.Contains(r.Widget)))
+            {
+                Log.Write($"widget {r.Widget}: reminder {r.Id} at {r.At:yyyy-MM-dd HH:mm}");
+                Toasts.ShowWidget(r.Title, r.Text, r.Widget);
+                RaiseTo(r.Widget, "reminder", new { id = r.Id, title = r.Title, text = r.Text, at = r.At.ToUnixTimeMilliseconds() });
+            }
+        });
+    }
+
+    /// <summary>crew.reminders.set's time: milliseconds since 1970 (Date.now(), date.getTime()) or an ISO date string.</summary>
+    private static DateTimeOffset ReminderTime(JsonElement at) => at.ValueKind switch
+    {
+        JsonValueKind.Number => DateTimeOffset.FromUnixTimeMilliseconds(at.GetInt64()),
+        JsonValueKind.String when DateTimeOffset.TryParse(at.GetString(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeLocal, out var t) => t,
+        _ => throw new ArgumentException("a reminder's at is a time: Date.now() + ms, date.getTime() or an ISO date"),
+    };
+
+    private static object ReminderReply(WidgetReminder r) => new { id = r.Id, at = r.At.ToUnixTimeMilliseconds(), title = r.Title, text = r.Text };
 
     public static ContextTheme CurrentTheme()
     {
@@ -331,6 +377,37 @@ public sealed class WidgetHost
         url = $"https://{view.FilesHost}/" + string.Join("/", f.Name.Split('/').Select(Uri.EscapeDataString)) + "?v=" + f.Modified.ToUnixTimeMilliseconds(),
     };
 
+    /// <summary>The largest file a widget saves to cloud storage in one call (it crosses the page bridge as base64).</summary>
+    private const int MaxCloudFile = 100 * 1024 * 1024;
+
+    /// <summary>
+    /// crew.cloud: the widget's own folder in the user's cloud storage, widgets/&lt;gallery name&gt; (else its id), so the same
+    /// gallery widget finds its files on every PC the user signs in on.
+    /// </summary>
+    private CloudStorage CloudOf(WidgetView view) =>
+        TeamsClock.Instance.Cloud().In("widgets/" + (Store.Get(view.Id).Gallery ?? view.Id));
+
+    private static object CloudReply(CloudItem i) =>
+        new { name = i.Name, size = i.Size, modified = i.Modified, type = i.Type, etag = i.ETag, folder = i.Folder };
+
+    /// <summary>crew.cloud.save's data and its type: a data URL as its bytes and type, other text as UTF-8 text, any other
+    /// JSON value (an object, a list) as JSON.</summary>
+    private static (byte[] Data, string Type) CloudData(JsonElement data)
+    {
+        if (data.ValueKind is JsonValueKind.Object or JsonValueKind.Array or JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False)
+            return (System.Text.Encoding.UTF8.GetBytes(data.GetRawText()), "application/json");
+        var s = data.ValueKind == JsonValueKind.String ? data.GetString()! : "";
+        var type = "text/plain; charset=utf-8";
+        if (s.StartsWith("data:", StringComparison.Ordinal) && s.IndexOf(',') is var comma and > 0)
+        {
+            var mime = s[5..comma].Split(';')[0];
+            type = mime.Length > 0 ? mime : "application/octet-stream";
+        }
+        var bytes = FileBytes(data);
+        if (bytes.Length > MaxCloudFile) throw new ArgumentException($"too big for crew.cloud.save: {bytes.Length / 1048576} MB (at most {MaxCloudFile / 1048576} MB)");
+        return (bytes, type);
+    }
+
     /// <summary>crew.files.save's data: text as it is, or a data URL ("data:…;base64,…") as its bytes.</summary>
     private static byte[] FileBytes(JsonElement data)
     {
@@ -412,6 +489,33 @@ public sealed class WidgetHost
                     if (!TeamsClock.Configured) throw new InvalidOperationException("Connect a Microsoft account in Crew's Settings first");
                     var (graphStatus, graphText) = await TeamsClock.Instance.Client().RawAsync(Arg(0).Length > 0 ? Arg(0) : "GET", Arg(1), Body(2), CancellationToken.None);
                     return Bridge.Reply(call.Id, new { status = graphStatus, body = Parsed(graphText) });
+                case "remindersSet":
+                    var reminder = a.GetArrayLength() > 1 && a[1].ValueKind == JsonValueKind.Object ? a[1] : throw new ArgumentException("reminders.set(id, {at, title, text})");
+                    string? Field(string n) => reminder.TryGetProperty(n, out var f) && f.ValueKind == JsonValueKind.String ? f.GetString() : null;
+                    return Bridge.Reply(call.Id, ReminderReply(Reminders.Set(view.Id, Arg(0),
+                        ReminderTime(reminder.TryGetProperty("at", out var at) ? at : default), Field("title") ?? Store.Get(view.Id).Name, Field("text"))));
+                case "remindersRemove":
+                    return Bridge.Reply(call.Id, Reminders.Remove(view.Id, Arg(0)));
+                case "remindersList":
+                    return Bridge.Reply(call.Id, Reminders.List(view.Id).Select(ReminderReply));
+                case "cloudStatus":
+                    var (cloudAt, cloudWhy) = await TeamsClock.Instance.StorageCheckAsync(false, CancellationToken.None);
+                    return Bridge.Reply(call.Id, cloudAt is null
+                        ? new { ready = false, folder = (string?)null, error = (string?)(cloudWhy ?? "Allow OneDrive storage in Crew's Settings → Microsoft first.") }
+                        : new { ready = true, folder = (string?)(cloudAt + "/" + CloudOf(view).Root), error = (string?)null });
+                case "cloudList":
+                    return Bridge.Reply(call.Id, (await CloudOf(view).ListAsync(Arg(0), CancellationToken.None)).Select(CloudReply));
+                case "cloudGet":
+                    return Bridge.Reply(call.Id, await CloudOf(view).GetAsync(Arg(0), CancellationToken.None) is { } cloudItem ? CloudReply(cloudItem) : null);
+                case "cloudRead":
+                    if (await CloudOf(view).ReadAsync(Arg(0), CancellationToken.None) is not { } cloudFile) return Bridge.Reply(call.Id, null);
+                    return Bridge.Reply(call.Id, new { file = CloudReply(cloudFile.Item), data = WidgetComment.DataUrl(cloudFile.Data, cloudFile.Item.Type ?? Sniff(cloudFile.Data) ?? "application/octet-stream") });
+                case "cloudSave":
+                    var (cloudBytes, cloudType) = CloudData(a.GetArrayLength() > 1 ? a[1] : default);
+                    var cloudMatch = a.GetArrayLength() > 2 && a[2].ValueKind == JsonValueKind.Object && a[2].TryGetProperty("etag", out var etag) && etag.ValueKind == JsonValueKind.String ? etag.GetString() : null;
+                    return Bridge.Reply(call.Id, CloudReply(await CloudOf(view).WriteAsync(Arg(0), cloudBytes, cloudType, CancellationToken.None, cloudMatch)));
+                case "cloudRemove":
+                    return Bridge.Reply(call.Id, await CloudOf(view).DeleteAsync(Arg(0), CancellationToken.None));
                 case "ask":
                     var options = a.GetArrayLength() > 1 && a[1].ValueKind == JsonValueKind.Object ? a[1] : default;
                     string? Opt(string n) => options.ValueKind == JsonValueKind.Object && options.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;

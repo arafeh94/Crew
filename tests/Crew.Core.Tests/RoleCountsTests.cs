@@ -58,7 +58,7 @@ public class RoleCountsTests
         var found = Assert.Single(await c.SearchAsync("project = A", CancellationToken.None));
 
         var url = Uri.UnescapeDataString(h.Requests[0].RequestUri!.Query);
-        Assert.Contains("parent,customfield_1,customfield_2,customfield_3&", url);
+        Assert.Contains("parent,duedate,customfield_1,customfield_2,customfield_3&", url);
         Assert.DoesNotContain("bad field", url);
         Assert.Equal(["ana"], found.Roles!["customfield_1"]);
         Assert.Equal(["bo", "cy"], found.Roles["customfield_2"]);

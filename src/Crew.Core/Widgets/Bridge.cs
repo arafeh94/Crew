@@ -18,6 +18,8 @@ public static class Bridge
             "pickFolder", "folders", "listFiles", "forgetFolder", "storageGet", "storageSet", "storageRemove", "storageKeys",
             "comment", "attachment", "download", "buttons", "tabButtons", "show", "jiraProjects", "reportBug",
             "filesList", "filesGet", "filesSave", "filesRemove", "filesDownload", "filesOpen", "filesReveal", "filesExport",
+            "cloudStatus", "cloudList", "cloudGet", "cloudRead", "cloudSave", "cloudRemove",
+            "remindersSet", "remindersRemove", "remindersList",
         };
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -61,6 +63,28 @@ public static class Bridge
             pending.set(id, { resolve, reject });
             window.chrome.webview.postMessage(JSON.stringify({ id, method, args }));
           });
+          // crew.cloud's data both ways: a Blob, ArrayBuffer or typed array goes over as a data URL; text and JSON as they are.
+          const toCloud = d => new Promise((resolve, reject) => {
+            if (d === undefined || d === null) return resolve('');
+            if (d instanceof ArrayBuffer || ArrayBuffer.isView(d)) d = new Blob([d]);
+            if (!(d instanceof Blob)) return resolve(d);
+            const r = new FileReader();
+            r.onload = () => resolve(r.result);
+            r.onerror = () => reject(r.error);
+            r.readAsDataURL(d);
+          });
+          const fromCloud = (got, as) => {
+            if (!got) return null;
+            if (as === 'dataUrl') return got.data;
+            const comma = got.data.indexOf(',');
+            const bin = atob(got.data.slice(comma + 1));
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            if (as === 'blob') return new Blob([bytes], { type: got.file.type || 'application/octet-stream' });
+            if (as === 'bytes') return bytes;
+            const text = new TextDecoder().decode(bytes);
+            return as === 'json' ? JSON.parse(text) : text;
+          };
           window.chrome.webview.addEventListener('message', e => {
             let m = e.data;
             if (typeof m === 'string') { try { m = JSON.parse(m); } catch { return; } }
@@ -106,6 +130,19 @@ public static class Bridge
               set: (key, value) => call('storageSet', key, value === undefined ? null : value),
               remove: key => call('storageRemove', key),
               keys: () => call('storageKeys'),
+            }),
+            reminders: Object.freeze({
+              set: (id, reminder) => call('remindersSet', String(id), Object.assign({}, reminder || {}, { at: reminder && reminder.at instanceof Date ? reminder.at.getTime() : reminder && reminder.at })),
+              remove: id => call('remindersRemove', String(id)),
+              list: () => call('remindersList'),
+            }),
+            cloud: Object.freeze({
+              status: () => call('cloudStatus'),
+              list: folder => call('cloudList', folder || ''),
+              get: name => call('cloudGet', name),
+              read: (name, as) => call('cloudRead', name).then(got => fromCloud(got, as || 'text')),
+              save: (name, data, options) => toCloud(data).then(d => call('cloudSave', name, d, options || {})),
+              remove: name => call('cloudRemove', name),
             }),
             files: Object.freeze({
               list: folder => call('filesList', folder || ''),

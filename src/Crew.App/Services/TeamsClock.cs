@@ -23,6 +23,12 @@ public sealed class TeamsClock
     /// Jira by email): its own token too, so a missing consent costs only those. Needs User.ReadBasic.All (delegated).</summary>
     public static readonly string[] NameScopes = ["https://graph.microsoft.com/User.ReadBasic.All"];
 
+    /// <summary>The user's own Crew folder in their OneDrive (Apps/&lt;app name&gt;, Graph's special "approot"): Crew's
+    /// cloud storage, private to each user. Its own token, asked for only from Settings → Microsoft → OneDrive storage
+    /// (not in the sign-in window), so a tenant that refuses it costs only the storage, never the sign-in. Needs
+    /// Files.ReadWrite.AppFolder (delegated; users may consent to it themselves).</summary>
+    public static readonly string[] StorageScopes = ["https://graph.microsoft.com/Files.ReadWrite.AppFolder"];
+
     public static readonly string[] Scopes =
     [
         "https://graph.microsoft.com/User.Read",
@@ -297,6 +303,78 @@ public sealed class TeamsClock
             ct => TokenAsync(Tenant, ClientId, account ?? S.TeamsAccount, interactive, ct),
             ct => TokenAsync(Tenant, ClientId, account ?? S.TeamsAccount, false, ct, MemberScopes),
             ct => TokenAsync(Tenant, ClientId, account ?? S.TeamsAccount, false, ct, NameScopes));
+
+    // Cloud storage moves files of many MB: its own client, with time for a 10 MB piece on a slow line.
+    private readonly HttpClient _cloudHttp = new() { Timeout = TimeSpan.FromMinutes(5) };
+
+    /// <summary>
+    /// Crew's cloud storage (the user's Crew folder in OneDrive) for the connected account, silently: a call fails
+    /// with what to do in Settings when no account is connected or OneDrive storage isn't allowed yet.
+    /// </summary>
+    public Crew.Core.Cloud.CloudStorage Cloud() => new(_cloudHttp, async ct =>
+    {
+        if (S.TeamsAccount.Length == 0) throw new InvalidOperationException("Connect a Microsoft account in Crew's Settings → Microsoft first.");
+        try { return await StorageTokenAsync(false, ct); }
+        catch (MsalException ex)
+        {
+            Log.Write("cloud storage: " + Describe(ex));
+            throw new InvalidOperationException("Allow OneDrive storage in Crew's Settings → Microsoft first.");
+        }
+    });
+
+    /// <summary>A token for the user's Crew folder in OneDrive (<see cref="StorageScopes"/>). Silent; with
+    /// <paramref name="interactive"/>, Microsoft's window when it isn't allowed yet (the user's one-time consent).</summary>
+    public Task<string> StorageTokenAsync(bool interactive, CancellationToken ct, string? account = null) =>
+        TokenAsync(Tenant, ClientId, account ?? S.TeamsAccount, interactive, ct, StorageScopes);
+
+    /// <summary>
+    /// Whether Crew can use the user's OneDrive folder: reads it (Graph makes it on the first read). Returns the folder's
+    /// path in OneDrive (e.g. "Apps/Crew") when it can, else null with the reason. With <paramref name="interactive"/>,
+    /// asks for the permission first when it's missing. Error is null when it's only not allowed yet (a silent check).
+    /// </summary>
+    /// <param name="account">The account just connected in Settings (before Save); the saved one when null.</param>
+    public async Task<(string? Folder, string? Error)> StorageCheckAsync(bool interactive, CancellationToken ct, string? account = null)
+    {
+        account ??= S.TeamsAccount;
+        if (account.Length == 0) return (null, "Connect your Microsoft account first.");
+        try
+        {
+            var graph = new ShiftsClient(_http, c => StorageTokenAsync(interactive, c, account));
+            var (status, body) = await graph.RawAsync("GET", "/v1.0/me/drive/special/approot?$select=name,parentReference", null, ct);
+            if (status is < 200 or >= 300) return (null, StorageError(status, body));
+            using var json = System.Text.Json.JsonDocument.Parse(body);
+            var root = json.RootElement;
+            var name = root.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
+            // parentReference.path is "/drive/root:/Apps": shown as "Apps/Crew".
+            var parent = root.TryGetProperty("parentReference", out var pr) && pr.TryGetProperty("path", out var pp) ? pp.GetString() ?? "" : "";
+            var at = parent.IndexOf(':');
+            parent = (at >= 0 ? parent[(at + 1)..] : "").Trim('/');
+            return (parent.Length > 0 ? parent + "/" + name : name, null);
+        }
+        catch (MsalException ex)
+        {
+            Log.Write("onedrive storage: " + Describe(ex));
+            return (null, ex.ErrorCode == MsalError.AuthenticationCanceledError ? "Cancelled."
+                : interactive ? "Microsoft didn't allow it: " + ex.Message : null);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        {
+            Log.Write("onedrive storage: " + ex.Message);
+            return (null, "Couldn't reach OneDrive: " + ex.Message);
+        }
+    }
+
+    /// <summary>Graph's answer to the folder read, in plain words.</summary>
+    private static string StorageError(int status, string body)
+    {
+        Log.Write($"onedrive storage: {status} {body}");
+        return status switch
+        {
+            401 or 403 => "OneDrive refused Crew's folder. Your organisation may need to allow Files.ReadWrite.AppFolder for Crew.",
+            404 => "This account has no OneDrive (it may not be set up yet, or your plan doesn't include it).",
+            _ => $"OneDrive answered {status}.",
+        };
+    }
 
     private (IReadOnlyList<TeamsPerson> List, string Team, DateTime At)? _people;
     private bool _namesWarned;
