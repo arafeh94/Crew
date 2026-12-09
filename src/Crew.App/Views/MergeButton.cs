@@ -276,7 +276,10 @@ public sealed class MergeButton
         RunCommand(prs.Where(p => MergeMethods.For(Settings, p.Repo).Contains(command)).ToList(), command, chosen.Label);
     }
 
-    /// <summary>Runs the command once per pull request of its project, with its inputs asked first when it has some.</summary>
+    /// <summary>
+    /// Runs the command once per pull request of its project, with its inputs asked first when it has some. Each run
+    /// opens as a new tab in the bottom panel (titled with its pull request's number), never in the tab area.
+    /// </summary>
     private void RunCommand(IReadOnlyList<PrDetails> prs, ProjectCommand command, string label)
     {
         string? Run(IReadOnlyDictionary<string, string> typed)
@@ -284,7 +287,10 @@ public sealed class MergeButton
             foreach (var pr in prs)
             {
                 var filled = command.In(pr.Repo, MergeMethods.Fill(command.Command, pr.Pr, typed)); // runs in the pull request's project
-                if (CommandRunner.Run(filled, Settings) is { } error) return error;
+                filled.Title = $"{(string.IsNullOrWhiteSpace(command.Title) ? label : command.Title)} #{pr.Pr.Number}";
+                var terminal = Terminals.NewId();
+                MainWindow.OpenDocked(terminal);
+                if (CommandRunner.Run(filled, Settings, terminal) is { } error) return error;
                 MergeWatch.Start(pr, label, _merged);
             }
             Toast(_main, $"{label} started for {string.Join(", ", prs.Select(p => "#" + p.Pr.Number))}");

@@ -136,7 +136,7 @@ public static partial class ClaudeLauncher
     /// project command): Claude Code named after the command, OpenCode with --prompt, Codex with it as the argument.
     /// A blank command starts the agent with no first message (an "Open with Claude" command).
     /// </summary>
-    public static string? RunCommand(string provider, string? runner, string folder, string title, string command)
+    public static string? RunCommand(string provider, string? runner, string folder, string title, string command, string? terminal = null)
     {
         if (Providers.All(p => p.Id != provider)) provider = DefaultCli;
         if (AgentApps.Handles(provider)) return AgentApps.Open(provider, Label(provider), folder, title, command);
@@ -147,7 +147,7 @@ public static partial class ClaudeLauncher
             "codex" => blank ? [] : [command],
             _ => blank ? ["--name", title] : ["--name", title, "--", command],
         };
-        return Start(provider, runner, folder, title, args);
+        return Start(provider, runner, folder, title, args, terminal: terminal);
     }
 
     /// <summary>

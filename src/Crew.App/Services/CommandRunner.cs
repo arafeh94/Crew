@@ -19,14 +19,15 @@ public static class CommandRunner
     public static bool IsAgent(string program) => ClaudeLauncher.Providers.Any(p => p.Id == program);
 
     /// <summary>Runs it. Returns an error, or null.</summary>
-    public static string? Run(ProjectCommand c, CrewSettings s)
+    /// <param name="terminal">Its terminal's id, when picked beforehand (to open it in the bottom panel).</param>
+    public static string? Run(ProjectCommand c, CrewSettings s, string? terminal = null)
     {
         if (!c.Runnable) return "The command is empty. Fill it in Settings → Projects → Commands.";
         if (!Directory.Exists(c.Project)) return $"The folder {c.Project} doesn't exist. Fix it in Settings → Projects.";
         var title = string.IsNullOrWhiteSpace(c.Title) ? c.Command : c.Title;
         if (IsAgent(c.Program))
             // The runner set for the default agent applies when the command uses that same agent.
-            return ClaudeLauncher.RunCommand(c.Program, c.Program == s.AgentProvider ? s.AgentRunner : null, c.Project, title, c.Command);
+            return ClaudeLauncher.RunCommand(c.Program, c.Program == s.AgentProvider ? s.AgentRunner : null, c.Project, title, c.Command, terminal);
         try
         {
             var start = c.Program == "powershell"
@@ -38,7 +39,7 @@ public static class CommandRunner
             if (c.Program == "powershell")
                 foreach (var a in new[] { "-NoLogo", "-Command", c.Command }) start.ArgumentList.Add(a);
             else start.Arguments = "/c " + c.Command; // cmd reads the rest of the line; the tab stays when it ends
-            return Terminals.Open(title, () => start) is { } error ? $"Couldn't run {title}: {error}" : null;
+            return Terminals.Open(title, () => start, id: terminal) is { } error ? $"Couldn't run {title}: {error}" : null;
         }
         catch (Exception ex) { return $"Couldn't run {title}: {ex.Message}"; }
     }
