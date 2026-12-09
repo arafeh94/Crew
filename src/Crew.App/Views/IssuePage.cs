@@ -371,7 +371,14 @@ public sealed partial class IssuePage
     /// <summary>The issue's branches in the diff side panel (a tab when there's no room for one).</summary>
     private void ShowDiff(IReadOnlyList<Crew.Core.Git.GitBranch> branches)
     {
-        if (_diffPanel is not { } panel) { App.OpenDiff(_key, branches); return; }
+        if (_diffPanel is not { } panel)
+        {
+            // Opening a tab from a popup or side panel closes it first, as Open in tab does: from the Diff tab's title
+            // popup, Diff switched to the tab already showing and left the popup over the diff.
+            if (_panel) _back();
+            App.OpenDiff(_key, branches);
+            return;
+        }
         panel.Show("diff:" + _key, close => new DiffPage(_key, branches, openInTab: () => { panel.Close(); App.OpenDiff(_key, branches); }, close));
     }
 
