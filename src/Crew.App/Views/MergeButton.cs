@@ -131,21 +131,36 @@ public sealed class MergeButton
     /// <summary>The method's name, or while blocked the reason's icon and name.</summary>
     private void ShowLabel()
     {
-        if (_main.Content is not Viewbox { Child: TextBlock text }) return;
+        if (_main.Content is not Viewbox box) return;
+        // The icon and the words side by side, each centred on the row (the icon as a Run sat on the text's baseline,
+        // above the capitals). Made once: the icon shows only while blocked.
+        if (_labelRow is null)
+        {
+            if (box.Child is not TextBlock first) return;
+            box.Child = null;
+            first.VerticalAlignment = VerticalAlignment.Center;
+            _blockIcon.FontSize = first.FontSize;
+            _labelRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _blockIcon, first } };
+            box.Child = _labelRow;
+        }
+        var text = (TextBlock)_labelRow.Children[1];
         text.Inlines.Clear();
         if (_blocker is { } why)
         {
             var label = PrDetails.BlockerLabel(why);
-            text.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = BlockerGlyph(label), FontFamily = Glyphs });
-            text.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = "  " + label.ToUpperInvariant() });
+            _blockIcon.Glyph = BlockerGlyph(label);
+            _blockIcon.Visibility = Visibility.Visible;
+            text.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = label.ToUpperInvariant() });
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_main, "Can't merge: " + why);
             return;
         }
+        _blockIcon.Visibility = Visibility.Collapsed;
         text.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = _label.ToUpperInvariant() });
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_main, _label);
     }
 
-    private static readonly Microsoft.UI.Xaml.Media.FontFamily Glyphs = new("Segoe Fluent Icons, Segoe MDL2 Assets");
+    private StackPanel? _labelRow;
+    private readonly FontIcon _blockIcon = new() { VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
 
     private static string BlockerGlyph(string label) => label switch
     {
