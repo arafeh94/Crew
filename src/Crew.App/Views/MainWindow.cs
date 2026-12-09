@@ -332,7 +332,39 @@ public sealed partial class MainWindow : Window
             if (ReferenceEquals(item, _home)) KeepLaidOut(page, shown);
             else page.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
         }
+        ReleaseTabViewContent();
         TimeTabSwitch();
+    }
+
+    private ContentPresenter? _tabViewContent;
+
+    /// <summary>
+    /// TabView shows the selected tab's Content in its own presenter. Crew shows pages in <see cref="_pages"/> instead,
+    /// but when TabView reads a tab's Content before <see cref="SyncPages"/> takes it (a closed issue tab opened again
+    /// from an Activity row), its presenter keeps the page while the page also joins <see cref="_pages"/>; the next
+    /// layout then fails ("The parameter is incorrect") and Crew closes. So the presenter is emptied of Crew's pages.
+    /// </summary>
+    private void ReleaseTabViewContent()
+    {
+        _tabViewContent ??= FindNamed<ContentPresenter>(_tabs, "TabContentPresenter");
+        if (_tabViewContent is { Content: UIElement held } presenter && _tabPages.ContainsValue(held))
+        {
+            presenter.Content = null;
+            Log.Write("tabs: TabView held a page Crew shows itself; let go of it");
+        }
+    }
+
+    /// <summary>The first element named <paramref name="name"/> in <paramref name="root"/>'s visual tree (a template part).</summary>
+    private static T? FindNamed<T>(DependencyObject root, string name) where T : FrameworkElement
+    {
+        var count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(root, i);
+            if (child is T found && found.Name == name) return found;
+            if (child is not ScrollViewer && FindNamed<T>(child, name) is { } deeper) return deeper; // not into the tab strip's items
+        }
+        return null;
     }
 
     /// <summary>
@@ -2214,6 +2246,7 @@ public sealed partial class MainWindow : Window
             var at = panel.Children.IndexOf(e);
             if (at >= 0) panel.Children.RemoveAt(at);
             else if (_placedIn.TryGetValue(e, out var old) && old != panel) old.Children.Remove(e);
+            if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(e) is Panel holder && holder != panel) holder.Children.Remove(e); // placed by other code
             panel.Children.Insert(i, e);
             _placedIn[e] = panel;
         }
@@ -2765,6 +2798,13 @@ public sealed partial class MainWindow : Window
         if (!force && count == _gridColumns.Count) return;
         if (count != _gridColumns.Count)
         {
+            // The old columns let go of their cards first: a card can be in one place only (inserting one still held
+            // by a dropped column failed with "No installed components were detected").
+            foreach (var old in _gridColumns)
+            {
+                foreach (var card in old.Children) _placedIn.Remove(card);
+                old.Children.Clear();
+            }
             _grid.ColumnDefinitions.Clear();
             _gridColumns.Clear();
             for (var i = 0; i < count; i++)
