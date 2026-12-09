@@ -25,6 +25,9 @@ public sealed partial class MainWindow
     /// <summary>The page's rounded top-left corner, drawn in the frame's colour (shown with the sidebar).</summary>
     private readonly Microsoft.UI.Xaml.Shapes.Path _sideCorner = new() { IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
     private Storyboard? _sideSlide;
+    /// <summary>The buttons' column: it slides and fades (on the GPU) while the sidebar opens or shuts.</summary>
+    private readonly StackPanel _sideColumn = new() { Spacing = 4, Margin = new Thickness(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Center };
+    private readonly TranslateTransform _sideShift = new();
 
     /// <summary>A pinned tab's place in the sidebar: the cell in the stack, the open tab's background and mark, the button.</summary>
     private sealed record SideEntry(Grid Cell, Border Back, Border Mark, Button Button);
@@ -45,8 +48,10 @@ public sealed partial class MainWindow
         toggle.VerticalAlignment = VerticalAlignment.Center;
         _sideAdd = SideButton(new FontIcon { Glyph = "\uE710", FontSize = 14 }, "Pin a widget");
         _sideAdd.Click += (_, _) => OpenLauncher(_sideAdd);
-        var column = new StackPanel { Spacing = 4, Margin = new Thickness(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Center, Children = { _sidePins, _sideAdd } };
-        _sidebar.Children.Add(column);
+        _sideColumn.Children.Add(_sidePins);
+        _sideColumn.Children.Add(_sideAdd);
+        _sideColumn.RenderTransform = _sideShift;
+        _sidebar.Children.Add(_sideColumn);
         _sidebar.Width = SidebarHidden ? 0 : SideWidth;
         _sidebar.Opacity = SidebarHidden ? 0 : 1;
         _sideCorner.Fill = Brush("CrewStripBackground");
@@ -81,7 +86,11 @@ public sealed partial class MainWindow
         return b;
     }
 
-    /// <summary>Slides the sidebar shut or open (its width and fade together, ~0.2 s) and remembers it (Settings).</summary>
+    /// <summary>
+    /// Opens or shuts the sidebar and remembers it (Settings). Its width changes once (one layout of the page, not one a
+    /// frame: animating the width redrew the whole page every frame and lagged); only the buttons slide and fade, on the
+    /// GPU: in after it opens (120 ms), out before it shuts (90 ms).
+    /// </summary>
     private void SetSidebarHidden(bool hidden, Button toggle)
     {
         void Remember(Crew.Core.Settings.CrewSettings s) => s.SidebarHidden = hidden;
@@ -91,29 +100,31 @@ public sealed partial class MainWindow
         _host.SettingsStore.Save(onDisk);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(toggle, hidden ? "Show sidebar" : "Hide sidebar");
 
-        _sideSlide?.Stop(); // a second click mid-slide turns it around from where it is
-        var from = _sidebar.ActualWidth;
-        _sidebar.Width = from;
+        _sideSlide?.Stop(); // a second click mid-slide turns it around
+        _sideSlide = null;
+        if (!hidden)
+        {
+            _sidebar.Width = SideWidth;
+            _sidebar.Opacity = _sideCorner.Opacity = 1;
+            SizeTabs();
+        }
+        var time = TimeSpan.FromMilliseconds(hidden ? 90 : 120);
         var ease = new CubicEase { EasingMode = hidden ? EasingMode.EaseIn : EasingMode.EaseOut };
-        var time = TimeSpan.FromMilliseconds(hidden ? 160 : 200);
-        var width = new DoubleAnimation { From = from, To = hidden ? 0 : SideWidth, Duration = time, EasingFunction = ease, EnableDependentAnimation = true };
-        Storyboard.SetTarget(width, _sidebar);
-        Storyboard.SetTargetProperty(width, "Width");
-        var fade = new DoubleAnimation { To = hidden ? 0 : 1, Duration = time, EasingFunction = ease };
-        Storyboard.SetTarget(fade, _sidebar);
+        var move = new DoubleAnimation { From = hidden ? 0 : -14, To = hidden ? -14 : 0, Duration = time, EasingFunction = ease };
+        Storyboard.SetTarget(move, _sideShift);
+        Storyboard.SetTargetProperty(move, "X");
+        var fade = new DoubleAnimation { From = hidden ? 1 : 0, To = hidden ? 0 : 1, Duration = time, EasingFunction = ease };
+        Storyboard.SetTarget(fade, _sideColumn);
         Storyboard.SetTargetProperty(fade, "Opacity");
-        var corner = new DoubleAnimation { To = hidden ? 0 : 1, Duration = time, EasingFunction = ease };
-        Storyboard.SetTarget(corner, _sideCorner);
-        Storyboard.SetTargetProperty(corner, "Opacity");
-        var slide = _sideSlide = new Storyboard { Children = { width, fade, corner } };
+        var slide = _sideSlide = new Storyboard { Children = { move, fade } };
         slide.Completed += (_, _) =>
         {
             if (!ReferenceEquals(_sideSlide, slide)) return;
-            // Held at the end values, then set for good (a later layout or theme change keeps them).
-            slide.Stop();
-            _sidebar.Width = hidden ? 0 : SideWidth;
-            _sidebar.Opacity = _sideCorner.Opacity = hidden ? 0 : 1;
+            slide.Stop(); // back to the set values: the column in place, shown
             _sideSlide = null;
+            if (!hidden) return;
+            _sidebar.Width = 0;
+            _sidebar.Opacity = _sideCorner.Opacity = 0;
             SizeTabs();
         };
         slide.Begin();
