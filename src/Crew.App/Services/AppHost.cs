@@ -522,6 +522,43 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         Edited(new IssuePatch(key) { Priority = priority });
     }
 
+    /// <summary>Sets an issue's due date (Jira's Due date), or clears it with null.</summary>
+    public async Task SetDueAsync(string issueKey, DateOnly? due, CancellationToken ct)
+    {
+        await Jira.UpdateFieldsAsync(issueKey, new Dictionary<string, object?>
+        {
+            [Crew.Core.Issues.TaskPlan.DueField] = due?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+        }, ct);
+        var key = issueKey.ToUpperInvariant();
+        Changed(issueKey, what: due is { } d ? $"due {Deadline.Long(d)}" : "due date cleared");
+        Edited(IssuePatch.DueOn(key, due));
+    }
+
+    private IReadOnlyDictionary<string, string>? _roleNames;
+
+    /// <summary>The people fields' names by id ("QA"), once <see cref="MyDeadlinesAsync"/> has read them.</summary>
+    public IReadOnlyDictionary<string, string> RoleNames => _roleNames ?? new Dictionary<string, string>();
+
+    /// <summary>
+    /// Home's Your deadlines: the projects' open tasks the user holds a role on (assignee, reporter, QA, Lead…), nearest
+    /// due date first. One search; the people fields' names come from the first project's create screen, read once.
+    /// </summary>
+    public async Task<IReadOnlyList<MyDeadline>> MyDeadlinesAsync(CancellationToken ct)
+    {
+        if (Settings.MyAccountId is not { } me || Settings.ProjectKeys.Count == 0) return [];
+        var issues = await Jira.SearchAsync(MyDeadlines.Jql(Settings.ProjectKeys, Jira.PeopleFields), ct, 200);
+        if (_roleNames is null)
+        {
+            try
+            {
+                var fields = await Jira.AssignmentFieldsAsync(Settings.ProjectKeys[0], "Task", ct);
+                _roleNames = fields.GroupBy(f => f.Id, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First().Name, StringComparer.OrdinalIgnoreCase);
+            }
+            catch (Exception ex) { Log.Write("deadlines: couldn't read the role names: " + ex.Message); _roleNames = new Dictionary<string, string>(); }
+        }
+        return MyDeadlines.Of(issues, me, _roleNames);
+    }
+
     /// <summary>The AI's title, description and estimate for a New issue note (its @tokens already taken out).</summary>
     public Task<DraftedText> DraftTextAsync(string note, string type, CancellationToken ct) =>
         QuickIssues.DraftTextAsync(note, type, Settings, ct);

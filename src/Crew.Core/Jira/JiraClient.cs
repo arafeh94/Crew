@@ -363,7 +363,7 @@ public partial class JiraClient : IJiraClient
 
     public async Task<IssueDetail> GetIssueAsync(string issueKey, CancellationToken ct)
     {
-        using var doc = await GetAsync($"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}?fields=summary,status,issuetype,assignee,reporter,priority,created,updated,statuscategorychangedate,description,comment,attachment,parent,issuelinks", ct);
+        using var doc = await GetAsync($"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}?fields=summary,status,issuetype,assignee,reporter,priority,created,updated,statuscategorychangedate,description,comment,attachment,parent,issuelinks,duedate", ct);
         var i = doc.RootElement;
         var f = i.GetProperty("fields");
         var (comments, total) = ParseComments(f);
@@ -392,8 +392,14 @@ public partial class JiraClient : IJiraClient
                     par.TryGetProperty("fields", out var pf) ? Str(pf, "summary") ?? "" : "",
                     par.TryGetProperty("fields", out var pf2) && pf2.TryGetProperty("issuetype", out var pt) && pt.ValueKind == JsonValueKind.Object ? Str(pt, "name") : null)
                 : null,
-            f.TryGetProperty("issuelinks", out var links) ? WorkLinks.Parse(links) : []);
+            f.TryGetProperty("issuelinks", out var links) ? WorkLinks.Parse(links) : [],
+            ParseDue(f));
     }
+
+    /// <summary>Jira's duedate ("2026-12-11"), or null when the issue has none.</summary>
+    internal static DateOnly? ParseDue(JsonElement fields) =>
+        DateOnly.TryParseExact(Str(fields, "duedate"), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out var due) ? due : null;
 
     public async Task<IReadOnlyList<Transition>> TransitionsAsync(string issueKey, CancellationToken ct)
     {
@@ -504,8 +510,7 @@ public partial class JiraClient : IJiraClient
             epic?.Key, epic?.Summary,
             f.TryGetProperty("reporter", out var reporter) ? ParseUser(reporter) : null,
             Roles(f, peopleFields),
-            DateOnly.TryParseExact(Str(f, "duedate"), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
-                System.Globalization.DateTimeStyles.None, out var due) ? due : null);
+            ParseDue(f));
 
         // Who is in each people field the search asked for (an empty list: nobody); null when none was asked.
         static IReadOnlyDictionary<string, IReadOnlyList<string>>? Roles(JsonElement f, IEnumerable<string>? ids)

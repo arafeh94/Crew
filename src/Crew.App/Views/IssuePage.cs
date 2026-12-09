@@ -14,7 +14,7 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>What a board row already knows about an issue: shown in its page's header before Jira answers.</summary>
-public record IssuePreview(string Summary, string? Type, string Status, TimeSpan InStatus, string? Priority, string? Assignee = null);
+public record IssuePreview(string Summary, string? Type, string Status, TimeSpan InStatus, string? Priority, string? Assignee = null, DateOnly? Due = null);
 
 /// <summary>
 /// One issue, shown in a tab of the main window: the facts (description, comments, history) and manual actions on
@@ -260,7 +260,7 @@ public sealed partial class IssuePage
         keyRow.Children.Add(KeyLabel());
         keyRow.Children.Add(buttons);
         _title.TextWrapping = TextWrapping.Wrap;
-        var header = new StackPanel { Spacing = 4, Padding = new Thickness(12, 8, 24, 4), Children = { keyRow, TitleRow() } };
+        var header = new StackPanel { Spacing = 4, Padding = new Thickness(12, 8, 24, 4), Children = { keyRow, TitleRow(), DueLine() } };
         var viewer = _viewer = new ScrollViewer { Content = _view };
         var tabs = Tabs(viewer, new Thickness(12, 6, 24, 0)).Root;
         var scroll = SoftScroll(viewer, 12, 10, 24, 24);
@@ -346,7 +346,7 @@ public sealed partial class IssuePage
         back.Click += (_, _) => _back();
         var keyRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { back, KeyLabel() } };
         _title.TextWrapping = TextWrapping.Wrap;
-        var titles = new StackPanel { Spacing = 4, Children = { keyRow, TitleRow() } };
+        var titles = new StackPanel { Spacing = 4, Children = { keyRow, TitleRow(), DueLine() } };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Top, Children = { WidgetRow().Root, branch, claude, reanalyze, ShareButton(), open } };
         Grid.SetColumn(buttons, 1);
         header.Children.Add(titles);

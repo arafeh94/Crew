@@ -26,6 +26,18 @@ public class IssueHubTests
     }
 
     [Fact]
+    public void The_due_date_is_set_and_cleared_and_left_alone_otherwise()
+    {
+        var due = new DateOnly(2026, 12, 11);
+        Assert.Equal(due, IssuePatch.DueOn("PROJ-1", due).ApplyTo(Row()).Due);
+        Assert.Equal(due, IssuePatch.DueOn("PROJ-1", due).ApplyTo(Detail(null)).Due);
+        Assert.Null(IssuePatch.DueOn("PROJ-1", null).ApplyTo(Row() with { Due = due }).Due);
+        Assert.Equal(due, new IssuePatch("PROJ-1") { Priority = "High" }.ApplyTo(Row() with { Due = due }).Due);
+        Assert.Equal(due, IssuePatch.Of(Row() with { Due = due }).Due);
+        Assert.Null(IssuePatch.DueOn("PROJ-1", due).Then(IssuePatch.DueOn("PROJ-1", null)).Due);
+    }
+
+    [Fact]
     public void Unassigning_is_a_change_and_leaving_out_the_assignee_is_not()
     {
         Assert.Null(IssuePatch.Assigned("PROJ-1", null).ApplyTo(Row()).Assignee);

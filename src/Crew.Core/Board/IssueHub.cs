@@ -22,6 +22,9 @@ public sealed record IssuePatch(string Key)
     public string? EpicKey { get; init; }
     public string? EpicSummary { get; init; }
     public DateTimeOffset? Updated { get; init; }
+    /// <summary>True when <see cref="Due"/> is set (null then means no due date).</summary>
+    public bool SetsDue { get; init; }
+    public DateOnly? Due { get; init; }
 
     /// <summary>This change, then <paramref name="next"/>: each field as the later one set it.</summary>
     public IssuePatch Then(IssuePatch next) => this with
@@ -37,10 +40,13 @@ public sealed record IssuePatch(string Key)
         EpicKey = next.SetsEpic ? next.EpicKey : EpicKey,
         EpicSummary = next.SetsEpic ? next.EpicSummary : EpicSummary,
         Updated = next.Updated ?? Updated,
+        SetsDue = SetsDue || next.SetsDue,
+        Due = next.SetsDue ? next.Due : Due,
     };
 
     public static IssuePatch Assigned(string key, JiraUser? who) => new(key) { SetsAssignee = true, Assignee = who };
     public static IssuePatch Epic(string key, string? epicKey, string? epicSummary) => new(key) { SetsEpic = true, EpicKey = epicKey, EpicSummary = epicSummary };
+    public static IssuePatch DueOn(string key, DateOnly? due) => new(key) { SetsDue = true, Due = due };
 
     /// <summary>Everything a board read knows of the issue (Jira's copy).</summary>
     public static IssuePatch Of(JiraIssue i) => new(i.Key)
@@ -56,6 +62,8 @@ public sealed record IssuePatch(string Key)
         EpicKey = i.EpicKey,
         EpicSummary = i.EpicSummary,
         Updated = i.Updated,
+        SetsDue = true,
+        Due = i.Due,
     };
 
     /// <summary>Everything an issue read knows of the shared fields (Jira's copy).</summary>
@@ -72,6 +80,8 @@ public sealed record IssuePatch(string Key)
         EpicKey = IsEpic(i.Parent) ? i.Parent!.Key : null,
         EpicSummary = IsEpic(i.Parent) ? i.Parent!.Summary : null,
         Updated = i.Updated,
+        SetsDue = true,
+        Due = i.Due,
     };
 
     public JiraIssue ApplyTo(JiraIssue i) => i with
@@ -85,6 +95,7 @@ public sealed record IssuePatch(string Key)
         EpicKey = SetsEpic ? EpicKey : i.EpicKey,
         EpicSummary = SetsEpic ? EpicSummary : i.EpicSummary,
         Updated = Updated ?? i.Updated,
+        Due = SetsDue ? Due : i.Due,
     };
 
     /// <summary>
@@ -103,6 +114,7 @@ public sealed record IssuePatch(string Key)
             : EpicKey is { } key ? (i.Parent is { } p && p.Key.Equals(key, StringComparison.OrdinalIgnoreCase) && EpicSummary is null ? p : new IssueParent(key, EpicSummary ?? i.Parent?.Summary ?? "", "Epic"))
             : IsEpic(i.Parent) ? null : i.Parent,
         Updated = Updated ?? i.Updated,
+        Due = SetsDue ? Due : i.Due,
     };
 
     private static bool IsEpic(IssueParent? p) => p is not null && string.Equals(p.Type, "Epic", StringComparison.OrdinalIgnoreCase);

@@ -722,6 +722,7 @@ public sealed partial class IssuePage
         var (a, b) = (before.Issue, now.Issue);
         _drawn = now;
         ShowLinks(b.Links); // only when they differ from what's shown
+        if (a.Due != b.Due) ShowDueDate(b.Due);
         if (a.Summary != b.Summary)
         {
             _title.Text = b.Summary;
@@ -769,7 +770,7 @@ public sealed partial class IssuePage
                 // The epic tile alone (its buttons differ with and without an epic); the card around it stays.
                 var tile = ParentTile(b);
                 Grid.SetRow(tile, 2);
-                Grid.SetColumnSpan(tile, 2);
+                Grid.SetColumn(tile, 1);
                 slot.Grid.Children[at] = tile;
                 _parentSlot = (slot.Grid, tile);
             }
@@ -853,7 +854,7 @@ public sealed partial class IssuePage
     }
 
     /// <summary>
-    /// Details: Status, Priority, Assignee and Reporter tiles, then the parent across the card. Status, Priority,
+    /// Details: Status, Priority, Assignee and Reporter tiles, then the due date and the parent. Status, Priority,
     /// Assignee and Parent open their pickers (the same ones as everywhere) and change the issue right on pick.
     /// </summary>
     private FrameworkElement DetailsCard(IssueContext ctx)
@@ -914,9 +915,10 @@ public sealed partial class IssuePage
         // Reporter: shown, not changed here.
         Place(Tile("Reporter", Value(Avatar(i.Reporter is { } by ? PeopleNames.Of(by) : null, 20), new TextBlock { Text = PeopleNames.Of(i.Reporter, "Unknown") })), 1, 1);
 
-        // Parent: across the card, green when there is one, with Change and remove.
+        // Due date, then the parent beside it (green when there is one, with Change and remove).
+        Place(DueTile(i.Due), 2, 0);
         var parentTile = ParentTile(i);
-        Place(parentTile, 2, 0, 2);
+        Place(parentTile, 2, 1);
         _parentSlot = (grid, parentTile);
 
         var body = new StackPanel { Spacing = 10, Children = { Head("Details"), grid } };

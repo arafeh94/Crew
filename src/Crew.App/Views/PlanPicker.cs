@@ -13,8 +13,8 @@ namespace Crew.App.Views;
 /// Difficulty tier (1 2 3 5 8 13 21) and expected completion date for a task being handed out.
 /// Saved to Jira as Story Points and Due date. The tier is the shared slider with named stops (<see cref="StopsPicker"/>,
 /// as "Check Jira every"; click a number to jump to it). Two looks, one picker: labelled rows (the Assign action), or
-/// <c>pills</c> (New issue): a Difficulty pill whose menu holds the slider, and an Expected by pill with quick picks
-/// (Today, Tomorrow, Fri, Next Mon) over a calendar.
+/// <c>pills</c> (New issue): a Difficulty pill whose menu holds the slider, and an Expected by pill with the shared
+/// due-date menu (<see cref="DueMenu"/>).
 /// </summary>
 public sealed class PlanPicker
 {
@@ -24,18 +24,14 @@ public sealed class PlanPicker
     private DateOnly? _date;
     private bool _setting;
     private readonly TextBlock _dueLabel = new();
-    private readonly Flyout _dueMenu = new() { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
-    private readonly CalendarView _calendar = new()
-    {
-        SelectionMode = CalendarViewSelectionMode.Single,
-        FirstDayOfWeek = Windows.Globalization.DayOfWeek.Monday,
-    };
+    private readonly DueMenu _dueMenu;
 
     /// <param name="pills">Two pill buttons with menus (New issue) instead of labelled rows.</param>
     public PlanPicker(bool pills = false)
     {
         _points = new StopsPicker("\uE7B8", "Difficulty", [.. TaskPlan.Tiers.Select(t => new StopsPicker.Stop(t, t.ToString(), $"{t} pt"))],
             v => $"{v} pt", empty: "Difficulty", inline: !pills, placement: FlyoutPlacementMode.BottomEdgeAlignedLeft);
+        _dueMenu = new DueMenu(() => _date);
         _due.DateChanged += (_, e) => { if (!_setting) _date = e.NewDate is { } d ? DateOnly.FromDateTime(d.Date) : null; };
         Paint();
 
@@ -56,43 +52,9 @@ public sealed class PlanPicker
         // Pills: the slider in a menu, and the date's quick picks over a calendar.
         var pointsPill = _points.Root;
 
-        var quick = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        foreach (var (label, word) in new[] { ("Today", "today"), ("Tomorrow", "tomorrow"), ("Fri", "fri"), ("Next Mon", "mon") })
-        {
-            var b = Style(new Button
-            {
-                Content = new TextBlock { Text = label, FontSize = 12.5 },
-                Padding = new Thickness(10, 4, 10, 5),
-                MinHeight = 0,
-            }, ButtonKind.Outlined);
-            b.Click += (_, _) =>
-            {
-                Set(Points, NoteTokens.DueDate(word, DateOnly.FromDateTime(DateTime.Today)));
-                _dueMenu.Hide();
-            };
-            quick.Children.Add(b);
-        }
-        _calendar.SelectedDatesChanged += (_, e) =>
-        {
-            if (_setting || e.AddedDates.Count == 0) return;
-            Set(Points, DateOnly.FromDateTime(e.AddedDates[0].Date));
-            _dueMenu.Hide();
-        };
-        _dueMenu.Content = new StackPanel { Spacing = 8, Children = { quick, _calendar } };
-        _dueMenu.Opening += (_, _) =>
-        {
-            _setting = true;
-            _calendar.SelectedDates.Clear();
-            if (_date is { } d)
-            {
-                var at = new DateTimeOffset(d.ToDateTime(TimeOnly.MinValue));
-                _calendar.SelectedDates.Add(at);
-                _calendar.SetDisplayDate(at);
-            }
-            _setting = false;
-        };
+        _dueMenu.Picked += d => Set(Points, d);
         var duePill = PickerButton(new FontIcon { Glyph = "\uE787", FontSize = 13 }, _dueLabel);
-        duePill.Flyout = _dueMenu;
+        duePill.Flyout = _dueMenu.Flyout;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(duePill, "Expected by");
         Pills = [pointsPill, duePill];
         Root = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { pointsPill, duePill } };

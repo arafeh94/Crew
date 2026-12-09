@@ -24,6 +24,7 @@ public sealed partial class MainWindow : Window
     private readonly TextBlock _status = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
     private readonly QuickIssuePanel _quick = new();
     private readonly ActionsPanel _actions = new();
+    private readonly DeadlinesPanel _deadlines = new();
     private readonly Button _refresh = IconButton("\uE72C", "Refresh now");
     // Board view: Everyone, Assigned to me, or one team member (top right of the board).
     private const string ViewMine = "me";
@@ -56,6 +57,7 @@ public sealed partial class MainWindow : Window
             w.Hide();
         };
         _actions.NewTaskFor = _quick.Prefill;
+        _deadlines.Open = (key, preview) => ShowTaskPanel(key, preview);
         Content = Tabs(Layout());
         WheelPassThrough((UIElement)Content);
         if (Content is FrameworkElement root) root.RequestedTheme = Theme.ElementTheme;
@@ -75,6 +77,7 @@ public sealed partial class MainWindow : Window
             foreach (var unhook in _unhook) unhook();
             _unhook.Clear();
             _actions.Unhook();
+            _deadlines.Unhook();
             _quick.Abandon(); // a widget's open bug report gets null, not a promise that never ends
             _inbox?.Unhook();
             _clockButton?.Unhook();
@@ -1705,6 +1708,7 @@ public sealed partial class MainWindow : Window
             // The lists kept from Jira (statuses, priorities, parent issues) are read again too.
             _host.ForgetLists();
             _statusList = null;
+            _ = _deadlines.ReloadAsync();
             try
             {
                 await App.RefreshNowAsync();
@@ -1826,7 +1830,7 @@ public sealed partial class MainWindow : Window
 
         var feedHeader = ActivityPanel(); // the Activity panel (MainWindow.Activity.cs), also the Activity tab's target
 
-        var rightStack = new StackPanel { Spacing = 16, Margin = new Thickness(0, 0, 0, 24), Children = { _quick.Root, _actions.Root, feedHeader } };
+        var rightStack = new StackPanel { Spacing = 16, Margin = new Thickness(0, 0, 0, 24), Children = { _quick.Root, _deadlines.Root, _actions.Root, feedHeader } };
         var rightScroll = new ScrollViewer { Padding = new Thickness(12, 8, 24, 0), Content = rightStack };
         var right = _right;
         right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -2751,7 +2755,10 @@ public sealed partial class MainWindow : Window
         var meta = Text(t.Meta(), "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
         line2.Children.Add(meta);
         // The row's parts, so a change to the issue changes them in place (UpdateRow); the handlers read the issue now.
-        var parts = new RowParts { Row = t, Line1 = line1, Priority = priority, Summary = summaryText, Line2 = line2, Meta = meta, Highlight = highlight };
+        // The Due column: the due date and how far off, on one line (red late, amber today), right of the row's text.
+        var due = new TextBlock { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Right, MinWidth = 64, Margin = new Thickness(12, 0, 6, 0) };
+        ShowDue(due, t.Due);
+        var parts = new RowParts { Row = t, Line1 = line1, Priority = priority, Summary = summaryText, Line2 = line2, Meta = meta, Highlight = highlight, Due = due };
         if (t.Stale) line2.Children.Add(parts.Stale = StaleBadge());
 
         var link = new HyperlinkButton
@@ -2762,7 +2769,7 @@ public sealed partial class MainWindow : Window
             Foreground = Brush("TextFillColorPrimaryBrush"),
             Content = new StackPanel { Spacing = 2, Children = { line1, line2 } },
         };
-        link.Click += (_, _) => ShowTaskPanel(parts.Row.Key, new IssuePreview(parts.Row.Summary, parts.Row.Type, parts.Row.Status, parts.Row.InStatus, parts.Row.Priority));
+        link.Click += (_, _) => ShowTaskPanel(parts.Row.Key, new IssuePreview(parts.Row.Summary, parts.Row.Type, parts.Row.Status, parts.Row.InStatus, parts.Row.Priority, Due: parts.Row.Due));
         // Middle click: open in a background tab (the AI starts working on it right away).
         link.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>
         {
@@ -2786,9 +2793,10 @@ public sealed partial class MainWindow : Window
         // Widgets' card buttons (place "card"): redrawn with the board, see CardButtonsChanged.
         var widgets = new WidgetButtonRow(ButtonPlaces.Card, () => CardPayload(parts.Row), live: false).Root;
         widgets.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(widgets, 1);
-        Grid.SetColumn(forward, 2);
-        Grid.SetColumnSpan(layer, 3);
+        Grid.SetColumn(due, 1);
+        Grid.SetColumn(widgets, 2);
+        Grid.SetColumn(forward, 3);
+        Grid.SetColumnSpan(layer, 4);
         // Marks the row whose issue is open in the side panel (see MarkOpen).
         var open = new Border
         {
@@ -2799,10 +2807,11 @@ public sealed partial class MainWindow : Window
             IsHitTestVisible = false,
             Visibility = _panel?.Key == t.Key ? Visibility.Visible : Visibility.Collapsed,
         };
-        Grid.SetColumnSpan(open, 3);
+        Grid.SetColumnSpan(open, 4);
         _openMarks[t.Key] = open;
-        var row = new Grid { Children = { open, layer, link, widgets, forward }, Tag = parts };
+        var row = new Grid { Children = { open, layer, link, due, widgets, forward }, Tag = parts };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ContextFlyout = PinMenu(t.Key); // right-click (or Shift+F10): Pin / Unpin
@@ -2822,6 +2831,24 @@ public sealed partial class MainWindow : Window
         public required TextBlock Meta { get; init; }
         public Border? Stale { get; set; }
         public IReadOnlyList<string>? Highlight { get; init; }
+        public required TextBlock Due { get; init; }
+    }
+
+    /// <summary>The Due column's text and colour: "Dec 11 · in 2 days", red "Dec 4 · 5d late", amber "Today"; a dash with none.</summary>
+    private static void ShowDue(TextBlock b, DateOnly? due)
+    {
+        if (due is not { } d)
+        {
+            SetText(b, "—");
+            b.Foreground = Theme.B(Theme.Current.Text3);
+            b.FontWeight = FontWeights.Normal;
+            return;
+        }
+        var today = Deadline.Today(DateTimeOffset.Now);
+        var tone = Deadline.Tone(d, today);
+        SetText(b, Deadline.Board(d, today));
+        b.Foreground = Theme.B(Theme.Due(tone));
+        b.FontWeight = tone == DueTone.Later ? FontWeights.Normal : FontWeights.SemiBold;
     }
 
     private Border StaleBadge() => new()
@@ -2856,6 +2883,7 @@ public sealed partial class MainWindow : Window
             if (p.Highlight is { Count: > 0 } words) HighlightWords(p.Summary, words);
         }
         SetText(p.Meta, t.Meta());
+        if (p.Row.Due != t.Due) ShowDue(p.Due, t.Due);
         if (t.Stale && p.Stale is null) p.Line2.Children.Add(p.Stale = StaleBadge());
         else if (!t.Stale && p.Stale is { } badge) { p.Line2.Children.Remove(badge); p.Stale = null; }
         if (!t.Status.Equals(p.Row.Status, StringComparison.OrdinalIgnoreCase)) _host.WarmMoves(t.Key, t.Status);

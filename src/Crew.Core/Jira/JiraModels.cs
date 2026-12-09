@@ -280,7 +280,8 @@ public record IssueDetail(
     int CommentTotal,
     IReadOnlyList<JiraAttachment>? Attachments = null,
     IssueParent? Parent = null,
-    IReadOnlyList<WorkLink>? Links = null);
+    IReadOnlyList<WorkLink>? Links = null,
+    DateOnly? Due = null); // Jira's Due date (the deadline); null when unset
 
 /// <summary>The issue another one belongs to (Jira's parent field).</summary>
 public record IssueParent(string Key, string Summary, string? Type);

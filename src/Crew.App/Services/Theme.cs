@@ -191,6 +191,14 @@ public static class Theme
         return set[h % (uint)set.Length];
     }
 
+    /// <summary>A due date's colour, everywhere one shows: late = critical, today = warning, later = secondary text.</summary>
+    public static string Due(Crew.Core.Board.DueTone tone) => tone switch
+    {
+        Crew.Core.Board.DueTone.Late => Current.CriticalText,
+        Crew.Core.Board.DueTone.Today => Current.WarningText,
+        _ => Current.Text2,
+    };
+
     /// <summary>Colour for a priority: high = critical, medium = warning, low = muted text.</summary>
     public static string Priority(string? priority) => priority?.ToLowerInvariant() switch
     {
