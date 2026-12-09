@@ -351,12 +351,12 @@ internal sealed class WidgetComposer
 
     /// <summary>
     /// A timer tick: the next chip in turn takes a new idea, unless the chips or the box are in use: the pointer on the
-    /// chips, a chip focused, text in the box, or the box clicked or tabbed into. The page puts focus in the box itself
-    /// when it opens (programmatic focus), and that doesn't stop the roll.
+    /// chips, a chip focused, or text in the box. An empty box with the cursor in it rolls on: after an example was put
+    /// in and cleared again, new ones kept not coming while the cursor stayed there.
     /// </summary>
     private void Roll()
     {
-        if (_overIdeas || _ideaFocused || Input.Text.Length > 0 || Input.FocusState is FocusState.Pointer or FocusState.Keyboard) return;
+        if (_overIdeas || _ideaFocused || Input.Text.Length > 0) return;
         var slot = _nextSlot;
         _nextSlot = (_nextSlot + 1) % Rolling;
         if (_ideaMoves[slot] is not null) return; // still moving
