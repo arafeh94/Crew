@@ -590,7 +590,8 @@ function chip(text, color) {
 /** A status colour as a soft fill (Theme.Soft): more see-through on light themes. */
 function tint(hex) {
   // Faint, so the code on a changed line stays readable: the changed text's own tint adds to it (a new line gets both).
-  return hex + (themeData?.dark === false ? '1A' : '1C');
+  // ~8% dark, ~7% light: with the changed text's tint on top a whole new block stays near 20%, not 30%.
+  return hex + (themeData?.dark === false ? '12' : '14');
 }
 
 /** Comment text with `code` in the code font. */
@@ -825,8 +826,8 @@ function setTheme(t) {
       'editor.findMatchHighlightBackground': t.warning + '40',
       'diffEditor.insertedLineBackground': tint(t.success),
       'diffEditor.removedLineBackground': tint(t.critical),
-      'diffEditor.insertedTextBackground': t.success + (t.dark ? '33' : '2E'),
-      'diffEditor.removedTextBackground': t.critical + (t.dark ? '33' : '2E'),
+      'diffEditor.insertedTextBackground': t.success + (t.dark ? '24' : '20'),
+      'diffEditor.removedTextBackground': t.critical + (t.dark ? '24' : '20'),
       'diffEditorGutter.insertedLineBackground': tint(t.success),
       'diffEditorGutter.removedLineBackground': tint(t.critical),
       'diffEditor.diagonalFill': t.text3 + '24',
