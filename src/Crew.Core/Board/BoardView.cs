@@ -15,6 +15,7 @@ public record TaskRow(string Key, string Summary, string Status, string? Priorit
         if (Type is { } type) meta.Add(type);
         meta.Add(Status);
         meta.Add(BoardView.FormatDuration(InStatus) + " in status");
+        if (Due is { } due) meta.Add("Due " + Deadline.Short(due));
         if (Reporter is { Length: > 0 } reporter) meta.Add(reporter);
         meta.Add(Assignee is { Length: > 0 } assignee ? assignee : "Unassigned");
         if (SubtasksTotal > 0) meta.Add($"subtasks {SubtasksDone}/{SubtasksTotal}");

@@ -11,9 +11,12 @@ public class DeadlineTests
     public void Board_ReadsOnOneLine()
     {
         Assert.Equal("Today", Deadline.Board(Today, Today));
-        Assert.Equal("Dec 11 · in 2 days", Deadline.Board(Today.AddDays(2), Today));
-        Assert.Equal("Dec 10 · tomorrow", Deadline.Board(Today.AddDays(1), Today));
-        Assert.Equal("Dec 4 · 5d late", Deadline.Board(Today.AddDays(-5), Today));
+        Assert.Equal("In 2d", Deadline.Board(Today.AddDays(2), Today));
+        Assert.Equal("In 1d", Deadline.Board(Today.AddDays(1), Today));
+        Assert.Equal("Late 5d", Deadline.Board(Today.AddDays(-5), Today));
+        Assert.Equal("In 29d", Deadline.Board(Today.AddDays(29), Today));
+        Assert.Equal("Late 2m", Deadline.Board(Today.AddDays(-65), Today));
+        Assert.Equal("In 1y", Deadline.Board(Today.AddDays(400), Today));
     }
 
     [Fact]

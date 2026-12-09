@@ -38,8 +38,18 @@ public static class Deadline
     /// <summary>"Fri, Dec 11".</summary>
     public static string Long(DateOnly due) => due.ToString("ddd, MMM d", CultureInfo.InvariantCulture);
 
-    /// <summary>The board's Due column, one line: "Today", else "Dec 11 · in 2 days" or "Dec 4 · 5d late".</summary>
-    public static string Board(DateOnly due, DateOnly today) => due == today ? "Today" : $"{Short(due)} · {Far(due, today)}";
+    /// <summary>
+    /// The board's Due column, only how far (the date is in the row's meta line): "Today", "In 2d", "Late 5d"; past
+    /// 30 days in months ("In 2m"), past a year in years ("Late 1y").
+    /// </summary>
+    public static string Board(DateOnly due, DateOnly today)
+    {
+        var days = due.DayNumber - today.DayNumber;
+        if (days == 0) return "Today";
+        var n = Math.Abs(days);
+        var span = n < 30 ? $"{n}d" : n < 365 ? $"{n / 30}m" : $"{n / 365}y";
+        return (days > 0 ? "In " : "Late ") + span;
+    }
 
     /// <summary>After the long date ("Fri, Dec 11 · in 2 days"): how far off, or nothing for today (the date says it).</summary>
     public static string After(DateOnly due, DateOnly today) => due == today ? "· today" : "· " + Far(due, today);
