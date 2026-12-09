@@ -128,7 +128,12 @@ internal static class FeedRow
         var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(panel, 2);
         // The pills fit the room the column really has (a narrow card's is less than any estimate).
-        panel.SizeChanged += (_, e) => { if (e.NewSize.Width != e.PreviousSize.Width) Fit(panel, e.NewSize.Width); };
+        // Only while it spans its column: on two lines it is as wide as its pills, and refitting to that shrank them to
+        // "N…" (Resize gives a two-line row the whole width instead).
+        panel.SizeChanged += (_, e) =>
+        {
+            if (e.NewSize.Width != e.PreviousSize.Width && panel.HorizontalAlignment == HorizontalAlignment.Stretch) Fit(panel, e.NewSize.Width);
+        };
         return panel;
     }
 
@@ -150,7 +155,7 @@ internal static class FeedRow
         if (from is not null)
         {
             panel.Children.Add(from);
-            panel.Children.Add(new FontIcon { Glyph = "", FontSize = 10, Foreground = Theme.B(Theme.Current.Text3), VerticalAlignment = VerticalAlignment.Center });
+            panel.Children.Add(new FontIcon { Glyph = "\uE72A", FontSize = 10, Foreground = Theme.B(Theme.Current.Text3), VerticalAlignment = VerticalAlignment.Center });
         }
         panel.Children.Add(to);
         var pills = panel.Children.OfType<FrameworkElement>().Where(c => PillText(c) is not null).ToList();

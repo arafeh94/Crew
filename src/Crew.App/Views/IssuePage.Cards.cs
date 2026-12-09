@@ -944,7 +944,9 @@ public sealed partial class IssuePage
             ? Value(new FontIcon { Glyph = "\uE81E", FontSize = 14, Foreground = Theme.B(P.Text3) }, new TextBlock { Text = "No epic" }, P.Text3)
             : Value(new FontIcon { Glyph = Glyphs.Type(parent.Type ?? "epic"), FontSize = 14, Foreground = Theme.B(Theme.TextOn(P.Success)) },
                 new TextBlock { Inlines = { new Run { Text = parent.Key + "  ", FontFamily = new FontFamily("Cascadia Mono, Consolas") }, new Run { Text = parent.Summary } } });
-        var change = CrewButton(parent is null ? "\uE710" : "\uE70F", parent is null ? "Set" : "Change", text: true);
+        // Icon only, like Remove beside it: a narrow tile (the side panel) left "No epic" cut to "No e" beside a SET label.
+        var change = IconButton(new FontIcon { Glyph = parent is null ? "\uE710" : "\uE70F", FontSize = 12 }, parent is null ? "Set the epic" : "Change the epic");
+        change.Width = change.Height = 30;
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { change } };
         Button? remove = null;
         if (parent is not null)

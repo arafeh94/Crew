@@ -69,6 +69,30 @@ public sealed class Segments
             Background = Crew.App.Services.Theme.B(p.Page),
             Child = row,
         };
+        _row = row;
+        row.SizeChanged += (_, e) => { if (e.NewSize.Width != e.PreviousSize.Width) Balance(); };
+    }
+
+    private readonly Grid _row;
+
+    /// <summary>
+    /// Equal segments when every label fits its share; in a narrow row (the issue in Home's side panel) each takes room
+    /// in proportion to its label instead, so "Comments" and "History (1)" aren't cut while "Git" has room to spare.
+    /// </summary>
+    private void Balance()
+    {
+        var labelled = _items.Select((it, i) => (it, i)).Where(x => x.it.Label.Visibility == Visibility.Visible).ToList();
+        if (labelled.Count == 0 || _row.ActualWidth <= 0) return;
+        var needs = labelled.Select(x => FeedRow.MeasuredWidth(x.it.Box.Content as UIElement ?? x.it.Label) + x.it.Box.Padding.Left + x.it.Box.Padding.Right + 2).ToList();
+        var others = _items.Where(it => it.Label.Visibility != Visibility.Visible).Sum(it => it.Box.ActualWidth);
+        var share = (_row.ActualWidth - others - _row.ColumnSpacing * (_items.Count - 1)) / labelled.Count;
+        var equal = needs.All(n => n <= share);
+        for (var k = 0; k < labelled.Count; k++)
+        {
+            var width = new GridLength(equal ? 1 : needs[k], GridUnitType.Star);
+            var column = _row.ColumnDefinitions[labelled[k].i];
+            if (column.Width != width) column.Width = width;
+        }
     }
 
     public Border Root { get; }
@@ -91,6 +115,7 @@ public sealed class Segments
         if (_items[index].Label.Text == text) return;
         _items[index].Label.Text = text;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_items[index].Box, text);
+        Balance(); // a count can make a label outgrow its share
     }
 
     /// <summary>

@@ -18,7 +18,7 @@ public sealed partial class IssuePage
     private readonly FontIcon _dueLineIcon = new() { Glyph = "\uE787", FontSize = 12 };
     private readonly TextBlock _dueLineDate = new() { FontSize = 12.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _dueLineAfter = new() { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
-    private (FontIcon Icon, TextBlock Date, TextBlock After)? _dueTile;
+    private (FontIcon Icon, Microsoft.UI.Xaml.Documents.Run Date, Microsoft.UI.Xaml.Documents.Run After)? _dueTile;
     private bool _dueSaving;
 
     private DueMenu DueMenuFor()
@@ -62,10 +62,17 @@ public sealed partial class IssuePage
     /// <summary>Details' Due date tile: the label, then the date with how far off after it.</summary>
     private Border DueTile(DateOnly? due)
     {
+        // One line in a star column: a narrow tile (the side panel) trims it with "\u2026" instead of cutting "today" off.
         var icon = new FontIcon { Glyph = "\uE787", FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
-        var date = new TextBlock { FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-        var after = new TextBlock { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
-        var value = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { icon, date, after } };
+        var date = new Microsoft.UI.Xaml.Documents.Run { FontWeight = FontWeights.SemiBold };
+        var after = new Microsoft.UI.Xaml.Documents.Run { FontSize = 12.5 };
+        var line = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap, Inlines = { date, after } };
+        var value = new Grid { ColumnSpacing = 8 };
+        value.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        value.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(line, 1);
+        value.Children.Add(icon);
+        value.Children.Add(line);
         var tile = Tile("Due date", value);
         _dueTile = (icon, date, after);
         ShowDueDate(due);
@@ -95,9 +102,10 @@ public sealed partial class IssuePage
 
         if (_dueTile is { } t)
         {
-            t.Date.Text = due is null ? "None" : date;
+            // Short in the tile: "Dec 3 · Late 6d" (the board's words), the long form stays on the line under the title.
+            t.Date.Text = due is { } dd ? Deadline.Short(dd) : "None";
             t.Date.Foreground = Theme.B(due is null ? P.Text3 : P.Text1);
-            t.After.Text = after;
+            t.After.Text = due is { } da ? "  ·  " + Deadline.Board(da, today) : "";
             t.After.Foreground = Theme.B(hex);
             t.Icon.Foreground = Theme.B(due is null ? P.Text3 : P.Text2);
         }
