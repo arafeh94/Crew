@@ -35,6 +35,10 @@ public sealed partial class DiffPage
 
     // The open file's view: the toolbar above, then Monaco (or a message: loading, binary, no line changes).
     private readonly MonacoDiffView _monaco = new();
+
+    /// <summary>The file list's width the user dragged: in the Diff tab, and in the pull requests' slide-in panel.</summary>
+    private static readonly SavedWidth FilesWidthInTab = new("diff-files-width.txt");
+    private static readonly SavedWidth FilesWidthInPanel = new("diff-files-panel-width.txt");
     private readonly Grid _lines = new();
     private readonly Border _message = new() { Visibility = Visibility.Collapsed };
     private FrameworkElement? _toolbar;
@@ -140,11 +144,20 @@ public sealed partial class DiffPage
         };
 
         var body = new Grid();
-        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(inPanel is null ? 320 : 240) });
+        // The file list's column: drag its right edge to resize it (kept, one width for the tab, one for the panel).
+        var widthKept = inPanel is null ? FilesWidthInTab : FilesWidthInPanel;
+        var listColumn = new ColumnDefinition { Width = new GridLength(widthKept.Value ?? (inPanel is null ? 320 : 240)) };
+        body.ColumnDefinitions.Add(listColumn);
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         Grid.SetColumn(right, 1);
         body.Children.Add(left);
         body.Children.Add(right);
+        var grip = new ResizeGrip(); // at the column's right edge
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(grip, "Resize the file list");
+        grip.Drag(body, () => listColumn.ActualWidth,
+            (start, moved) => listColumn.Width = new GridLength(Math.Clamp(start + moved, 180, Math.Max(180, Math.Min(720, body.ActualWidth - 360)))),
+            () => widthKept.Save(listColumn.ActualWidth));
+        body.Children.Add(grip);
 
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
