@@ -62,7 +62,7 @@ public sealed partial class MainWindow
             Command = true,
             PinnedOf = id => id is New or Unpack or Shop ? null : store.Get(id).Pinned,
         };
-        picker.Set([.. saved.Select(p => (p.Id, p.Name, p.Icon)), (New, "New", "\uE710"), (Shop, "Store", "\uE719"), (Unpack, "Unpack", WidgetPacks.UnpackGlyph)], "");
+        picker.Set([.. saved.Select(p => (p.Id, p.Name, p.Icon)), (New, "New", "\uE710"), (Shop, "Marketplace", "\uE719"), (Unpack, "Unpack", WidgetPacks.UnpackGlyph)], "");
         picker.Changed += id =>
         {
             if (id == New) NewWidget();
@@ -159,6 +159,21 @@ public sealed partial class MainWindow
         item.IsClosable = !pinned;
         item.MinWidth = 0;
         SyncSidebar(); // pinned: in the sidebar; unpinned: back in the strip
+    }
+
+    /// <summary>
+    /// The title bar's widgets button: the widgets page ("What should your next widget do?" and the featured widgets).
+    /// One already open and not yet built comes to the front instead of another empty one.
+    /// </summary>
+    private void OpenWidgetsPage()
+    {
+        if (_widgetPages.FirstOrDefault(e => !e.Value.Saved).Key is { } open)
+        {
+            if (!_tabs.TabItems.Contains(open)) _tabs.TabItems.Add(open);
+            _tabs.SelectedItem = open;
+            return;
+        }
+        NewWidget();
     }
 
     private void NewWidget()

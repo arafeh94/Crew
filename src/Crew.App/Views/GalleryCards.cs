@@ -74,8 +74,8 @@ internal static class GalleryCards
             Child = list,
         };
 
-        // "Show all 11 widgets": the widget store, in its tab.
-        var more = LinkButton($"Show all {items.Count} widgets");
+        // Every widget: the marketplace, in its tab.
+        var more = LinkButton("Open Marketplace");
         more.HorizontalAlignment = HorizontalAlignment.Center;
         more.Visibility = items.Count > ordered.Count ? Visibility.Visible : Visibility.Collapsed;
         more.Click += (_, _) => App.OpenWidgetStore();

@@ -206,7 +206,7 @@ public sealed partial class MainWindow : Window
         drag.Children.Add(_terminalMenu); // right after +, at the start of the drag room
         // The widget launcher, the Inbox bell (with its unread badge), Settings and widget mode sit in the title bar,
         // left of minimize.
-        _launcherButton.Click += (_, _) => OpenLauncher(_launcherButton);
+        _launcherButton.Click += (_, _) => OpenWidgetsPage(); // the widgets page; the sidebar's + keeps the launcher
         // The AI log, left of the widget launcher: today's tokens on it, the log in a tab on a click.
         _aiButton = CaptionButton(new StackPanel
         {
@@ -720,7 +720,7 @@ public sealed partial class MainWindow : Window
         {
             _storeTab = new TabViewItem
             {
-                Header = TabTitle("Widget store"),
+                Header = TabTitle("Marketplace"),
                 IconSource = new FontIconSource { Glyph = "\uE719" }, // shop
                 Content = Opening(Page(new WidgetStorePage().Root)),
             };
