@@ -153,6 +153,7 @@ internal sealed partial class GitPage
         if (name is null) return;
         var changed = name != _selBranch;
         _selBranch = name;
+        _picked.Clear(); // a plain pick: this branch alone
         MarkSelectedBranch();
         ShowAskWhere();
         if (changed) _selCommit = null;

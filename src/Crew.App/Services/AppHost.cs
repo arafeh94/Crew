@@ -888,6 +888,15 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         SettingsStore.Save(onDisk);
     }
 
+    /// <summary>The Git tab's branch menu Pin / Unpin, saved at once on its own (<see cref="Crew.Core.Git.BranchPins"/>).</summary>
+    public void SaveBranchPins(string repo, IReadOnlyList<string> names, bool pin)
+    {
+        Crew.Core.Git.BranchPins.Set(Settings, repo, names, pin);
+        var onDisk = SettingsStore.Load();
+        Crew.Core.Git.BranchPins.Set(onDisk, repo, names, pin);
+        SettingsStore.Save(onDisk);
+    }
+
     /// <summary>The Inbox rules were saved on their own (<see cref="SaveInboxRules"/>).</summary>
     public event Action? RulesChanged;
 

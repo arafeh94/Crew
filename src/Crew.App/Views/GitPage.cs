@@ -35,7 +35,11 @@ internal sealed partial class GitPage
     private string _repo = "";
     private string _current = "";
     private bool _dirty;
+    /// <summary>The branches as shown: the pinned ones first (<see cref="BranchPins"/>), then git's order (<see cref="_branchesRead"/>).</summary>
     private IReadOnlyList<LocalBranch> _branches = [];
+    private IReadOnlyList<LocalBranch> _branchesRead = [];
+    /// <summary>The branches picked in the list (Ctrl+click adds one, Shift+click a range); always holds the selected one.</summary>
+    private readonly HashSet<string> _picked = [];
     private IReadOnlyList<RemoteBranch> _remotes = [];
     private IReadOnlyList<StashEntry> _stashes = [];
     private IReadOnlyList<BranchPull>? _lastPullAll;
@@ -394,7 +398,7 @@ internal sealed partial class GitPage
         grid.Children.Add(text);
         grid.Children.Add(row.Counts);
         var card = new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(P.Card, 0), Child = new Grid { Children = { row.Mark, grid } } };
-        var built = new BranchRow { Root = Pressable(card, () => SelectBranch(name)), Mark = row.Mark, Icon = icon, Name = row.Name, Current = row.Current, Meta = row.Meta, Counts = row.Counts };
+        var built = new BranchRow { Root = Pressable(card, () => ClickBranch(name)), Mark = row.Mark, Icon = icon, Name = row.Name, Current = row.Current, Meta = row.Meta, Counts = row.Counts };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(built.Root, "Branch " + name);
         // A double-click switches to it.
         built.Root.DoubleTapped += (_, e) =>
@@ -420,7 +424,10 @@ internal sealed partial class GitPage
         return built;
     }
 
-    /// <summary>A branch's right-click menu: what can be done with it from here.</summary>
+    /// <summary>
+    /// A branch's right-click menu (design M1): Pin, then what can be done with it from here, then Update and Delete.
+    /// On one of several picked branches, the menu for all of them instead (M2): Pin, Update, Delete.
+    /// </summary>
     private void BranchMenu(MenuFlyout menu, string name)
     {
         menu.Items.Clear();
@@ -430,21 +437,96 @@ internal sealed partial class GitPage
             item.Click += async (_, _) => await run();
             return item;
         }
-        if (name != _current)
-        {
-            menu.Items.Add(Item("Switch to " + name, "\uE8AB", () => SwitchAsync(name)));
-            if (_current.Length > 0) menu.Items.Add(Item($"Merge into {_current}", "\uE8C8", () => MergeAsync(name)));
-        }
-        menu.Items.Add(Item("Create pull request", "\uE710", () => { CreatePr(_branchRows.TryGetValue(name, out var r) ? r.Root : _root, name); return Task.CompletedTask; }));
-        // Not the branch checked out here or in another worktree: git can't delete it while it's in use.
-        if (name != _current && _branches.FirstOrDefault(b => b.Name == name) is { Worktree.Length: 0 })
+        var names = _picked.Count > 1 && _picked.Contains(name) ? _branches.Select(b => b.Name).Where(_picked.Contains).ToList() : [name];
+        var many = names.Count > 1;
+        string Count(int n) => many ? $" {n} branch{(n == 1 ? "" : "es")}" : "";
+
+        var pins = BranchPins.Of(_host.Settings, _repo);
+        var unpin = names.All(pins.Contains);
+        menu.Items.Add(Item((unpin ? "Unpin" : "Pin") + Count(names.Count), unpin ? "\uE77A" : "\uE718", () => { PinBranches(names, !unpin); return Task.CompletedTask; }));
+        if (!many)
         {
             menu.Items.Add(new MenuFlyoutSeparator());
-            var delete = Item("Delete branch", "\uE74D", () => DeleteBranchAsync(name));
-            delete.Foreground = Theme.B(P.CriticalText);
-            delete.Icon.Foreground = Theme.B(P.CriticalText);
-            menu.Items.Add(delete);
+            if (name != _current)
+            {
+                menu.Items.Add(Item("Switch to " + MenuName(name), "\uE8AB", () => SwitchAsync(name)));
+                if (_current.Length > 0) menu.Items.Add(Item($"Merge into {MenuName(_current)}", "\uE8C8", () => MergeAsync(name)));
+            }
+            menu.Items.Add(Item("Create pull request", "\uE710", () => { CreatePr(_branchRows.TryGetValue(name, out var r) ? r.Root : _root, name); return Task.CompletedTask; }));
         }
+        var chosen = _branches.Where(b => names.Contains(b.Name)).ToList();
+        var update = chosen.Where(Updatable).Select(b => b.Name).ToList();
+        var delete = chosen.Where(Deletable).Select(b => b.Name).ToList();
+        if (update.Count + delete.Count > 0) menu.Items.Add(new MenuFlyoutSeparator());
+        if (update.Count > 0) menu.Items.Add(Item("Update" + Count(update.Count), "\uE896", () => UpdateBranchesAsync(update)));
+        if (delete.Count > 0)
+        {
+            var item = Item(many ? "Delete" + Count(delete.Count) : "Delete branch", "\uE74D", () => DeleteBranchesAsync(delete));
+            item.Foreground = Theme.B(P.CriticalText);
+            item.Icon.Foreground = Theme.B(P.CriticalText);
+            menu.Items.Add(item);
+        }
+    }
+
+    /// <summary>A branch name in a menu item, cut with "\u2026" so the menu keeps its width (design M1: at most 300).</summary>
+    private static string MenuName(string name) => name.Length <= 26 ? name : name[..25] + "\u2026";
+
+    /// <summary>Update pulls it from origin: it tracks a remote branch that's still there.</summary>
+    private static bool Updatable(LocalBranch b) => b.Upstream is not null && !b.UpstreamGone;
+
+    /// <summary>Not the branch checked out here or in another worktree: git can't delete it while it's in use.</summary>
+    private bool Deletable(LocalBranch b) => b.Name != _current && b.Worktree.Length == 0;
+
+    /// <summary>
+    /// A click on a branch row: picks it alone and shows it. With Ctrl it joins (or leaves) the picked ones; with
+    /// Shift the shown rows from the selected one to it are picked. The details keep showing the selected branch.
+    /// </summary>
+    private void ClickBranch(string name)
+    {
+        static bool Down(Windows.System.VirtualKey k) =>
+            Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(k).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        var ctrl = Down(Windows.System.VirtualKey.Control);
+        if (Down(Windows.System.VirtualKey.Shift) && _selBranch is { } anchor && anchor != name)
+        {
+            var shown = _branches.Select(b => b.Name).Where(n => _branchRows.TryGetValue(n, out var r) && r.Root.Visibility == Visibility.Visible).ToList();
+            int from = shown.IndexOf(anchor), to = shown.IndexOf(name);
+            if (from >= 0 && to >= 0)
+            {
+                if (!ctrl) _picked.Clear();
+                foreach (var n in shown.Skip(Math.Min(from, to)).Take(Math.Abs(from - to) + 1)) _picked.Add(n);
+                MarkSelectedBranch();
+                return;
+            }
+        }
+        if (ctrl)
+        {
+            if (!_picked.Add(name))
+            {
+                if (_picked.Count == 1) return; // the last picked one stays
+                _picked.Remove(name);
+                if (name == _selBranch)
+                {
+                    // The selected one left: another picked one shows instead.
+                    _selBranch = _branches.Select(b => b.Name).First(_picked.Contains);
+                    _selCommit = null;
+                    ShowAskWhere();
+                    _ = ShowBranchAsync(keepCommit: false, wait: true);
+                }
+            }
+            MarkSelectedBranch();
+            return;
+        }
+        SelectBranch(name);
+    }
+
+    /// <summary>Pins or unpins the branches: the pinned ones move to the top of the list, the others back to git's order.</summary>
+    private void PinBranches(IReadOnlyList<string> names, bool pin)
+    {
+        if (_repo.Length == 0) return;
+        _host.SaveBranchPins(_repo, names, pin);
+        Log.Write($"git: {(pin ? "pinned" : "unpinned")} {string.Join(", ", names)} in {Name(_repo)}");
+        _branches = BranchPins.Order(_branchesRead, BranchPins.Of(_host.Settings, _repo));
+        ArrangeBranches();
     }
 
     private static Border Pill(string text, string hex) => new()
@@ -478,6 +560,7 @@ internal sealed partial class GitPage
             _branchList.Children.Remove(_branchRows[gone].Root);
             _branchRows.Remove(gone);
         }
+        _picked.RemoveWhere(n => !_branchRows.ContainsKey(n));
         ArrangeBranches();
         MarkSelectedBranch();
         if (started.ElapsedMilliseconds > 30) Log.Write($"timing: git branches {_branches.Count} rows in {started.ElapsedMilliseconds} ms");
@@ -502,11 +585,17 @@ internal sealed partial class GitPage
             _branchRows[b.Name].Root.Visibility = words.Length == 0 || b.Name.Contains(words, StringComparison.OrdinalIgnoreCase) ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    /// <summary>Marks the picked rows. A selected branch that isn't among them (a switch, a new branch) is picked alone.</summary>
     private void MarkSelectedBranch()
     {
+        if (_selBranch is { } sel && !_picked.Contains(sel))
+        {
+            _picked.Clear();
+            _picked.Add(sel);
+        }
         foreach (var (name, row) in _branchRows)
         {
-            var on = name == _selBranch;
+            var on = _picked.Contains(name);
             row.Mark.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         }
     }
@@ -618,7 +707,8 @@ internal sealed partial class GitPage
             var (branches, stashes, current, dirty, defaultBranch, recent) =
                 (branchesRead.Result, stashesRead.Result, currentRead.Result, dirtyRead.Result, defaultRead.Result, recentRead.Result);
             if (repo != _repo) return;
-            (_branches, _stashes, _current, _dirty, _defaultBranch, _recent) = (branches, stashes, current, dirty, defaultBranch, recent);
+            (_branchesRead, _stashes, _current, _dirty, _defaultBranch, _recent) = (branches, stashes, current, dirty, defaultBranch, recent);
+            _branches = BranchPins.Order(branches, BranchPins.Of(_host.Settings, repo));
             _remotes = remotesRead.Result;
             Log.Write($"git: {Name(repo)} read in {started.ElapsedMilliseconds} ms ({branches.Count} branches, {stashes.Count} stashes)");
             ShowTop();

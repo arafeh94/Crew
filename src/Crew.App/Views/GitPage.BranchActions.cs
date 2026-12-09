@@ -15,46 +15,101 @@ internal sealed partial class GitPage
     private const string OriginTag = "origin:";
 
     /// <summary>
-    /// Delete branch (the branch menu): asks whether its copy on origin goes too, unless Settings → Git (or the dialog's
-    /// Don't ask again) holds the answer and no commit would be lost. Commits on no other branch always ask.
+    /// Delete in the branch menu, for one branch or several picked ones: asks whether their copies on origin go too,
+    /// unless Settings → Git (or the dialog's Don't ask again) holds the answer and no commit would be lost. Commits on
+    /// no other branch always ask. The branch checked out here or in another worktree is never deleted.
     /// </summary>
-    private async Task DeleteBranchAsync(string name)
+    private async Task DeleteBranchesAsync(IReadOnlyList<string> names)
     {
-        if (_busy || _repo.Length == 0 || name == _current) return;
+        if (_busy || _repo.Length == 0) return;
         var repo = _repo;
-        if (_branches.FirstOrDefault(x => x.Name == name) is not { } b) return;
-        var upstream = b.Upstream is not null && !b.UpstreamGone ? b.Upstream : null;
-        int lostHere, lostBoth;
+        var list = _branches.Where(b => names.Contains(b.Name) && Deletable(b)).ToList();
+        if (list.Count == 0) return;
+        var ups = list.ToDictionary(b => b.Name, b => Updatable(b) ? b.Upstream : null);
+        int lostHere = 0, lostBoth = 0;
         try
         {
-            lostHere = await Task.Run(() => _git.LostCommitsAsync(repo, name, null, CancellationToken.None));
-            lostBoth = upstream is null ? lostHere : await Task.Run(() => _git.LostCommitsAsync(repo, name, upstream, CancellationToken.None));
+            foreach (var b in list)
+            {
+                var here = await Task.Run(() => _git.LostCommitsAsync(repo, b.Name, null, CancellationToken.None));
+                lostHere += here;
+                lostBoth += ups[b.Name] is { } up ? await Task.Run(() => _git.LostCommitsAsync(repo, b.Name, up, CancellationToken.None)) : here;
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            Toast(_root, $"Couldn't delete {name}: {First(ex.Message)}", error: true);
+            Toast(_root, $"Couldn't delete {(list.Count == 1 ? list[0].Name : "the branches")}: {First(ex.Message)}", error: true);
             return;
         }
+        var upstreams = ups.Values.OfType<string>().ToList();
+        var what = list.Count == 1 ? list[0].Name : $"{list.Count} branches";
         var saved = _host.Settings.GitDeleteRemote;
-        var remote = saved == GitDelete.Delete && upstream is not null;
+        var remote = saved == GitDelete.Delete && upstreams.Count > 0;
         if (GitDelete.Asks(saved, remote ? lostBoth : lostHere))
         {
-            if (await DeleteDialogAsync(name, upstream, lostHere, lostBoth) is not { } answer) return;
-            remote = answer.Remote && upstream is not null;
+            var remoteSub = upstreams.Count == 1 ? upstreams[0] : $"{upstreams.Count} branches on it";
+            if (await DeleteDialogAsync(what, list.Count > 1, upstreams.FirstOrDefault(), remoteSub, lostHere, lostBoth) is not { } answer) return;
+            remote = answer.Remote && upstreams.Count > 0;
             _host.SaveGitDelete(answer.DontAsk ? answer.Remote ? GitDelete.Delete : GitDelete.Keep : null, answer.Remote);
         }
-        var where = remote ? GitWorkbench.SplitUpstream(upstream!).Remote : "";
-        await RunAsync(remote ? $"Deleted {name} here and on {where}" : $"Deleted {name}", async ct =>
+        var where = remote ? GitWorkbench.SplitUpstream(upstreams[0]).Remote : "";
+        await RunAsync(remote ? $"Deleted {what} here and on {where}" : $"Deleted {what}", async ct =>
         {
-            // The remote first: if it refuses (a protected branch, no rights), the branch is still here.
-            if (remote) await Task.Run(() => _git.DeleteRemoteBranchAsync(repo, upstream!, ct));
-            await Task.Run(() => _git.DeleteBranchAsync(repo, name, ct));
-            if (_selBranch == name) _selBranch = null;
+            foreach (var b in list)
+            {
+                // The remote first: if it refuses (a protected branch, no rights), the branch is still here.
+                if (remote && ups[b.Name] is { } up) await Task.Run(() => _git.DeleteRemoteBranchAsync(repo, up, ct));
+                await Task.Run(() => _git.DeleteBranchAsync(repo, b.Name, ct));
+                if (_selBranch == b.Name) _selBranch = null;
+            }
         });
     }
 
-    /// <summary>The delete dialog (design D2): the branch goes here; a box for its copy on origin; Don't ask again.</summary>
-    private async Task<(bool Remote, bool DontAsk)?> DeleteDialogAsync(string name, string? upstream, int lostHere, int lostBoth)
+    /// <summary>
+    /// Update in the branch menu: pulls the branches from origin as Pull all does (fast-forward, or a merge commit
+    /// made without touching a working copy); one that would conflict, has uncommitted changes or is open in another
+    /// worktree is left as it was and named in the toast.
+    /// </summary>
+    private async Task UpdateBranchesAsync(IReadOnlyList<string> names)
+    {
+        if (_busy || _repo.Length == 0 || names.Count == 0) return;
+        var repo = _repo;
+        _busy = true;
+        try
+        {
+            var results = await Task.Run(() => _git.PullAllAsync(repo, CancellationToken.None, names.ToHashSet()));
+            Log.Write($"git: update {Name(repo)}: " + string.Join(", ", results.Select(r => $"{r.Branch} {r.Outcome}{(r.Reason is { } why ? " " + why : "")}")));
+            var pulled = results.Where(r => r.Outcome == PullOutcome.Pulled).ToList();
+            var skipped = results.Where(r => r.Outcome == PullOutcome.Skipped).ToList();
+            string text;
+            if (results.Count == 1)
+            {
+                var r = results[0];
+                text = r.Outcome switch
+                {
+                    PullOutcome.Pulled => $"Updated {r.Branch}: {r.Commits} commit{(r.Commits == 1 ? "" : "s")} from origin",
+                    PullOutcome.UpToDate => $"{r.Branch} is already up to date",
+                    _ => $"Couldn't update {r.Branch}: {r.Reason}",
+                };
+            }
+            else text = (pulled.Count == 0 ? "Every branch is up to date" : $"Updated {pulled.Count} branch{(pulled.Count == 1 ? "" : "es")}")
+                + (skipped.Count == 0 ? "" : " · skipped " + string.Join(", ", skipped.Select(s => $"{s.Branch} ({s.Reason})")));
+            if (skipped.Count > 0)
+                Toast(_root, text, error: skipped.Count == results.Count,
+                    action: ("Ask Claude", () => Ask($"Update skipped {string.Join(", ", skipped.Select(s => s.Branch))}. Why, and what should I do?")));
+            else Toast(_root, text);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log.Error("git update", ex);
+            Toast(_root, "Update failed: " + First(ex.Message), error: true);
+        }
+        finally { _busy = false; }
+        await RefreshAsync();
+    }
+
+    /// <summary>The delete dialog (design D2): the branches go here; a box for their copies on origin; Don't ask again.</summary>
+    private async Task<(bool Remote, bool DontAsk)?> DeleteDialogAsync(string what, bool many, string? upstream, string remoteSub, int lostHere, int lostBoth)
     {
         var p = P;
         var s = _host.Settings;
@@ -82,7 +137,7 @@ internal sealed partial class GitPage
         var remoteName = upstream is null ? "" : GitWorkbench.SplitUpstream(upstream).Remote;
         var remoteBox = new CheckBox
         {
-            Content = Labelled($"Also delete it on {remoteName}", $"{upstream} · gone for everyone"),
+            Content = Labelled($"Also delete {(many ? "them" : "it")} on {remoteName}", $"{remoteSub} · gone for everyone"),
             IsChecked = s.GitDeleteRemote == GitDelete.Delete || (s.GitDeleteRemote == GitDelete.Ask && s.GitDeleteRemoteLast),
             Visibility = upstream is null ? Visibility.Collapsed : Visibility.Visible,
         };
@@ -102,7 +157,7 @@ internal sealed partial class GitPage
         ShowLost();
 
         var body = new StackPanel { Spacing = 14, MaxWidth = 460 };
-        body.Children.Add(Line("The branch is deleted on this PC.", 13.5, p.Text2));
+        body.Children.Add(Line(many ? "The branches are deleted on this PC." : "The branch is deleted on this PC.", 13.5, p.Text2));
         body.Children.Add(warning);
         body.Children.Add(remoteBox);
         body.Children.Add(dontAsk);
@@ -110,7 +165,7 @@ internal sealed partial class GitPage
         {
             XamlRoot = _root.XamlRoot,
             RequestedTheme = Theme.ElementTheme,
-            Title = $"Delete {name}?",
+            Title = $"Delete {what}?",
             Content = body,
             PrimaryButtonText = "Delete",
             CloseButtonText = "Cancel",

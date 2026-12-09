@@ -246,15 +246,17 @@ public sealed class GitWorkbench(IGitRunner git)
     /// Brings every local branch up to date with its upstream. A branch that's only behind fast-forwards; one that
     /// went both ways gets a merge commit, made without touching any working copy (merge-tree), or for the
     /// checked-out branch with a normal merge. A branch that would conflict, has uncommitted changes, or is checked
-    /// out in another worktree is skipped and left exactly as it was.
+    /// out in another worktree is skipped and left exactly as it was. With <paramref name="only"/> (the branch menu's
+    /// Update), just those branches, each the same way.
     /// </summary>
-    public async Task<IReadOnlyList<BranchPull>> PullAllAsync(string repo, CancellationToken ct)
+    public async Task<IReadOnlyList<BranchPull>> PullAllAsync(string repo, CancellationToken ct, IReadOnlyCollection<string>? only = null)
     {
         await git.RunAsync(repo, ["fetch", "--all", "--prune", "--quiet"], ct);
         var here = Norm(await git.RunAsync(repo, ["rev-parse", "--show-toplevel"], ct));
         var results = new List<BranchPull>();
         foreach (var b in await BranchesAsync(repo, ct))
         {
+            if (only is not null && !only.Contains(b.Name)) continue;
             if (b.Upstream is null) continue; // nothing to pull from
             if (b.UpstreamGone) { results.Add(new(b.Name, PullOutcome.Skipped, Reason: "its remote branch is gone")); continue; }
             if (b.Behind == 0) { results.Add(new(b.Name, PullOutcome.UpToDate)); continue; }

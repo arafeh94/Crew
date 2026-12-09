@@ -241,6 +241,9 @@ public class CrewSettings
     /// <summary>The dialog's "Also delete it on origin" box as it was last left: it opens that way next time.</summary>
     public bool GitDeleteRemoteLast { get; set; }
 
+    /// <summary>The Git tab's pinned branches: repo folder (<see cref="Git.BranchPins.Key"/>) → branch names, in pin order.</summary>
+    public Dictionary<string, List<string>> PinnedBranches { get; set; } = [];
+
     /// <summary>Auto resolve (a pull request's conflicts menu) skips its "what it does" step: "Don't show this again" was ticked.</summary>
     public bool AutoResolveIntroHidden { get; set; }
     public string? MyAccountId { get; set; }

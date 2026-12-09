@@ -84,7 +84,8 @@ public sealed class SearchPicker : IPicker
             _search.Text = "";
             Fill("");
             _search.Visibility = NoSearch ? Visibility.Collapsed : Visibility.Visible;
-            ((StackPanel)_flyout.Content).MinWidth = Math.Min(Math.Max(_button.ActualWidth, 360), MaxPopupWidth);
+            // Always its full width: one that grew and shrank with what it lists (Local vs Origin, a filter) jumped about.
+            ((StackPanel)_flyout.Content).MinWidth = MaxPopupWidth;
         };
         _flyout.Opened += (_, _) =>
         {

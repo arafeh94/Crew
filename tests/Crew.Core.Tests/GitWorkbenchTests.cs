@@ -88,6 +88,21 @@ public class GitWorkbenchTests : IDisposable
     }
 
     [Fact]
+    public async Task PullAll_with_only_updates_just_those_branches()
+    {
+        await SetUp();
+        var mainBefore = (await Git(Mine, "rev-parse", "main")).Trim();
+        var mergeBefore = (await Git(Mine, "rev-parse", "merge")).Trim();
+        var results = (await Bench.PullAllAsync(Mine, CancellationToken.None, ["ff"])).ToDictionary(r => r.Branch);
+
+        Assert.Equal(["ff"], results.Keys);
+        Assert.Equal(PullOutcome.Pulled, results["ff"].Outcome);
+        Assert.Equal((await Git(Mine, "rev-parse", "origin/ff")).Trim(), (await Git(Mine, "rev-parse", "ff")).Trim());
+        Assert.Equal(mainBefore, (await Git(Mine, "rev-parse", "main")).Trim());
+        Assert.Equal(mergeBefore, (await Git(Mine, "rev-parse", "merge")).Trim());
+    }
+
+    [Fact]
     public async Task PullAll_skips_the_checked_out_branch_with_uncommitted_changes()
     {
         await SetUp();
