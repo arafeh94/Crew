@@ -154,7 +154,17 @@ public sealed class DeadlinesPanel
             Key = new TextBlock { Text = key, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.AccentText) },
             Title = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Theme.B(p.Text1) },
             Meta = new TextBlock { FontSize = 12, Foreground = Theme.B(p.Text2), TextTrimming = TextTrimming.CharacterEllipsis },
-            Waiting = Pill("Waiting for you", p.AccentText),
+            // My turn (the user picked option A): a faint accent tint behind the row and a bar on its left edge.
+            Mark = new Grid
+            {
+                IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed,
+                Children =
+                {
+                    new Border { Background = Theme.B(p.Accent, 0x18), CornerRadius = new CornerRadius(8) },
+                    new Border { Width = 3, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 7, 0, 7), CornerRadius = new CornerRadius(1.5), Background = Theme.B(p.AccentText) },
+                },
+            },
         };
         row.Block = new Border
         {
@@ -172,22 +182,17 @@ public sealed class DeadlinesPanel
         line1.Children.Add(row.Key);
         line1.Children.Add(row.Title);
         var text = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center, Children = { line1, row.Meta } };
-        row.Waiting.VerticalAlignment = VerticalAlignment.Center;
-        var grid = new Grid { ColumnSpacing = 12 };
+        var grid = new Grid { ColumnSpacing = 12, Margin = new Thickness(10, 6, 6, 6) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(text, 1);
-        Grid.SetColumn(row.Waiting, 2);
         grid.Children.Add(row.Block);
         grid.Children.Add(text);
-        grid.Children.Add(row.Waiting);
         var card = new Border
         {
             Background = Theme.B(p.Card, 0),
             CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(6),
-            Child = grid,
+            Child = new Grid { Children = { row.Mark, grid } },
         };
         row.Root = Pressable(card, () =>
         {
@@ -197,14 +202,6 @@ public sealed class DeadlinesPanel
         });
         return row;
     }
-
-    private static Border Pill(string text, string hex) => new()
-    {
-        Background = Theme.Soft(hex),
-        CornerRadius = new CornerRadius(10),
-        Padding = new Thickness(9, 2, 9, 3),
-        Child = new TextBlock { Text = text, FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(hex) },
-    };
 
     /// <summary>One issue's row: its parts, changed in place by <see cref="Fill"/>.</summary>
     private sealed class Row
@@ -216,7 +213,7 @@ public sealed class DeadlinesPanel
         public required TextBlock Key { get; init; }
         public required TextBlock Title { get; init; }
         public required TextBlock Meta { get; init; }
-        public required Border Waiting { get; init; }
+        public required Grid Mark { get; init; }
         public MyDeadline? Shown { get; private set; }
 
         public void Fill(MyDeadline d, DateOnly today)
@@ -245,7 +242,7 @@ public sealed class DeadlinesPanel
             DateBottom.Visibility = DateBottom.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             Set(Title, i.Summary);
             Set(Meta, $"{i.Status} · you: {string.Join(", ", d.Roles)}");
-            Waiting.Visibility = d.WaitingForMe ? Visibility.Visible : Visibility.Collapsed;
+            Mark.Visibility = d.WaitingForMe ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private static void Set(TextBlock t, string text) { if (t.Text != text) t.Text = text; }
