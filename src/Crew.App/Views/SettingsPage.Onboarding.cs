@@ -363,13 +363,12 @@ public sealed partial class SettingsPage
                 return Fields(_relayKey,
                     new TextBlock { Text = "Helper models, in order", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold },
                     _chainRows, Row(Free((FrameworkElement)_model.Root), reload),
-                    Labelled("Vision model (the image drawer)", Free((FrameworkElement)_imageModel.Root)),
+                    Labelled("Vision AI (the image viewer; Relay default until you pick one)", Free((FrameworkElement)_imageModel.Root)),
                     Row(test, Free(_aiResult)));
             },
             () => Task.FromResult(
                 string.IsNullOrEmpty(EnteredRelayKey()) ? "Paste the Relay key."
                 : _chain.Count == 0 ? "Pick at least one helper model."
-                : _imagePick is null ? "Pick the vision model."
                 : null));
 
         yield return new Step(Onboarding.Widgets, "", "Widgets", "Widgets",

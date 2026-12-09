@@ -140,7 +140,7 @@ public static class DiffReview
         DiffFile f, IReadOnlyList<DiffRow> rows, CrewSettings s, CancellationToken ct, IModelHealth? health = null)
     {
         using var aiLabel = Crew.Core.Ai.AiLog.As("Code review", key);
-        var (ok, error) = await RelayTargets.AskFirstAsync<List<Raw>>(relay, FilePrompt(key, task, f, rows), Schema, s, TryParse, ct, health);
+        var (ok, error) = await RelayTargets.AskFirstAsync<List<Raw>>(relay, FilePrompt(key, task, f, rows), Schema, s, TryParse, ct, health, job: AiJob.Review);
         if (ok is not { } r) return ([], error);
         return (Keep(r.Parsed, f, rows), null);
     }
@@ -202,7 +202,7 @@ public static class DiffReview
         using var aiLabel = Crew.Core.Ai.AiLog.As("Code review", key);
         if (comments.Count > 0)
         {
-            var (ok, _) = await RelayTargets.AskFirstAsync<string>(relay, VerdictPrompt(key, comments, filesRead), VerdictSchema, s, TryParseVerdict, ct, health);
+            var (ok, _) = await RelayTargets.AskFirstAsync<string>(relay, VerdictPrompt(key, comments, filesRead), VerdictSchema, s, TryParseVerdict, ct, health, job: AiJob.Review);
             if (ok is { Parsed: { Length: > 0 } text }) return text.Trim();
         }
         return Count(comments);

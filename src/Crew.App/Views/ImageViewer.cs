@@ -343,7 +343,7 @@ public sealed class ImageViewer
     }
 
     /// <summary>
-    /// The AI button: the picture with its marks goes to the image model (Settings), which applies what they ask
+    /// The AI button: the picture with its marks goes to Vision AI (Settings → Models), which applies what they ask
     /// for. The new picture replaces the one on screen and joins the versions card.
     /// </summary>
     private async Task AiAsync()

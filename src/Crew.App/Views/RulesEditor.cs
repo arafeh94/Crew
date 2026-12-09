@@ -346,7 +346,7 @@ public sealed class RulesEditor
 
     // ================================================================== one card
 
-    // ---------------------------------------------------------- chips, shared with the decision setup (Settings → Models)
+    // ---------------------------------------------------------- chips, shared with the decision setup (Settings → Jeff)
 
     /// <summary>A keyword chip: an editable text box tinted like the words a rule matches.</summary>
     public static TextBox WordChip(TextBox box)

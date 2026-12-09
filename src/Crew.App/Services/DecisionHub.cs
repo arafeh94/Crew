@@ -7,7 +7,7 @@ using Crew.Core.State;
 namespace Crew.App.Services;
 
 /// <summary>
-/// The decision provider (Settings → Models → Decision model, e.g. Jeff) attached to the broadcast: it hears every
+/// The decision provider (Settings → Jeff → Decision model) attached to the broadcast: it hears every
 /// signal, and where a decision rule covers one, asks the rule's model and does the action its answer means. Jeff
 /// first: for a signal that comes with a notification, its decision replaces what the Inbox rules would do (they
 /// apply when it isn't sure, fails, or answers something that means no action). Every decision is logged.

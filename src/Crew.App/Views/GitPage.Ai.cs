@@ -228,7 +228,8 @@ internal sealed partial class GitPage
         var repo = _repo;
         var run = new ChangeRun(repo, GitAgent.Folder(repo, plan.Branch));
         _runs[card] = run;
-        var (route, provider, model) = AgentTask.Target(_host.Settings.WidgetBuilder);
+        // Git AI's model (Settings → Models) when one is picked, else the widget builder's agent.
+        var (route, provider, model) = AgentTask.Target(_host.Settings.JobModel(Crew.Core.Ai.AiJob.Git)?.Id ?? _host.Settings.WidgetBuilder);
         card.Running(model ?? provider ?? route);
         var agent = new AgentTask(tasks);
         string? taskId = null;

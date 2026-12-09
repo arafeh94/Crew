@@ -89,7 +89,7 @@ public static class GitAssist
         var names = state.Branches.Select(b => b.Name).ToHashSet();
         bool Parse(AskResult r, out GitAnswer? answer) => (answer = GitAgent.Parse(r, from, names)) is not null;
         var (ok, error) = await RelayTargets.AskFirstAsync<GitAnswer>(relay, Prompt(state, history, question, DateTimeOffset.Now), GitAgent.Schema, s,
-            Parse, ct, health);
+            Parse, ct, health, job: AiJob.Git);
         return ok is { } r ? (r.Parsed, By(r.Result), null) : (null, null, error);
     }
 

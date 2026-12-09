@@ -79,7 +79,8 @@ public sealed partial class SettingsPage
             ("microsoft", "Account", "Microsoft", "Your work Microsoft account, for the Teams Shifts time clock in the top bar.", MicrosoftTab),
             ("jira", "Account", "Jira", "Jira connection, board options and the people Crew watches.", JiraTab),
             ("relay", "Agentic", "Relay", "Crew's AI runs through Relay: its key, and the models it tries in order.", RelayTab),
-            ("models", "Agentic", "Models", "The Relay models Crew uses for one job each: reading and editing images, and making decisions.", ModelsTab),
+            ("models", "Agentic", "Models", "The Relay model each of Crew's AI jobs uses. A job with none picked uses Relay's default.", ModelsTab),
+            ("jeff", "Agentic", "Jeff", "The decision model: it hears everything Crew does and acts where a rule says.", JeffTab),
             ("brief", "Reporting", "Daily brief", "A short summary of the team's day, sent every day at a set time.", BriefTab),
             ("report", "Reporting", "Performance report", "How the monthly report scores each member.", ReportTab),
             ("notifications", "Workspace", "Notifications", "Rules read top to bottom; every match applies unless one says Stop here. Right-click a notification to start a rule from it.", NotificationsTab),
@@ -334,7 +335,7 @@ public sealed partial class SettingsPage
     private FrameworkElement? _decisionRow;
 
     /// <summary>
-    /// Settings → Models → Decision model: Jeff, always; the row asks only for its API key (Test lists its models,
+    /// Settings → Jeff → Decision model: Jeff, always; the row asks only for its API key (Test lists its models,
     /// Guide opens how to get a key). Without a key Jeff isn't set up and nothing is decided.
     /// </summary>
     private UIElement JeffRow()
@@ -361,8 +362,8 @@ public sealed partial class SettingsPage
             "statusfilters" => ("jira", _filtersRow.Root),
             "rules" or "notifications" => ("notifications", null),
             "ai" or "relay" => ("relay", null),
-            "vision" => ("models", null),
-            "decision" => ("models", _decisionRow), // Auto assign with no decision model: straight to choosing one
+            "vision" or "conflict" or "review" or "report" or "git ai" => ("models", null),
+            "decision" => ("jeff", _decisionRow), // Auto assign with no decision model: straight to choosing one
             "projects" or "repositories" => ("projects", null),
             "claudetasks" => ("projects", _claudeTasks), // New issue's @claude with the switch off: straight to it
             "general" or "alerts" => ("general", null),
@@ -682,16 +683,30 @@ public sealed partial class SettingsPage
             Buttons(_model.Root, reload, clear));
     }
 
+    /// <summary>A model per job (Git, Vision, Conflict, Review, Reporting AI); none picked = Relay's default.</summary>
     private FrameworkElement ModelsTab()
     {
-        Track(() => _imagePick?.Id ?? "", () => { var was = _imagePick; return () => { _imagePick = was; FillModelPickers(); }; });
+        var rows = new List<UIElement>();
+        foreach (var (job, title, help) in Jobs)
+        {
+            Track(() => _jobPicks.GetValueOrDefault(job)?.Id ?? "",
+                () => { var was = _jobPicks.GetValueOrDefault(job); return () => { _jobPicks[job] = was; FillModelPickers(); }; });
+            rows.Add(SRow(title, help, _jobPickers[job].Root).Root);
+        }
+        var note = Note("Relay default: the models in Settings → Relay, tried in order. A job's own model goes first; if it fails, Relay's order follows.");
+        note.Margin = new Thickness(2, 8, 0, 0);
+        return Page(Label("Model for each job"), Group([.. rows]), note);
+    }
+
+    /// <summary>Jeff, the decision model: its key, auto assign's group, the context and the decision rules.</summary>
+    private FrameworkElement JeffTab()
+    {
         Track(() => _decisionProvider, () => { var was = _decisionProvider; return () => { _decisionProvider = was; FillModelPickers(); ShowDecisionSetup(); }; });
         TrackDecisionSetup();
         FillAutoGroups(_s.AutoAssignGroup ?? "");
         _autoGroup.Opening += () => FillAutoGroups(_autoGroup.Selected); // the groups as the team is now, edits included
         Track(() => _autoGroup.Selected, v => FillAutoGroups(v));
-        return Page(Label("Models for one job"), Group(
-            SRow("Image model", "Used by the image viewer's AI button", _imageModel.Root).Root,
+        return Page(Label("Decision model"), Group(
             JeffRow(),
             SRow("Auto assign picks from", "Jeff weighs this group's 12 most recently active people; with none chosen, the whole team's", _autoGroup.Root).Root),
             DecisionSetupPanel());

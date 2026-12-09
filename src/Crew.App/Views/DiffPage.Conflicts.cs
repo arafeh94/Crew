@@ -210,7 +210,7 @@ public sealed partial class DiffPage
         if (AutoJob() is { } job)
         {
             var settings = _host.Settings;
-            var (resume, cli) = await Task.Run(async () => (await HasBranchAsync(job.Repo, job.Branch), Crew.Core.Ai.RelayAgents.First(settings.EffectiveChain())));
+            var (resume, cli) = await Task.Run(async () => (await HasBranchAsync(job.Repo, job.Branch), Crew.Core.Ai.RelayAgents.First(settings.ChainFor(Crew.Core.Ai.AiJob.Conflict))));
             menu.Items.Add(AutoResolveItem(at, job, resume, cli));
             menu.Items.Add(new MenuFlyoutSeparator());
         }

@@ -48,8 +48,23 @@ public sealed partial class SettingsPage
     private List<ModelChoice> _choices = [];
     /// <summary>The image viewer's AI model: the same models, one pick.</summary>
     private readonly SearchPicker _autoGroup = new("\uE716", "Search groups") { Placeholder = "Everyone" };
-    private readonly SearchPicker _imageModel = new("\uEB9F", "Search models: pick one that can edit images") { Placeholder = "Not chosen", GroupFilters = true };
-    private ModelRef? _imagePick;
+    private readonly SearchPicker _imageModel = new("\uEB9F", "Search models: pick one that can edit images") { Placeholder = "Relay default", GroupFilters = true };
+
+    /// <summary>Settings → Models: the jobs that get a model each, in the order shown.</summary>
+    private static readonly (AiJob Job, string Title, string Help)[] Jobs =
+    [
+        (AiJob.Git, "Git AI", "Answers, explains and writes in the Git tab"),
+        (AiJob.Vision, "Vision AI", "Reads, edits and makes images in the image viewer"),
+        (AiJob.Conflict, "Conflict AI", "Resolves a pull request's conflicts in a terminal (Auto resolve): a Claude Code, OpenCode, Codex or Antigravity model"),
+        (AiJob.Review, "Review AI", "Reviews code changes and answers in their threads (Discuss)"),
+        (AiJob.Report, "Reporting AI", "Writes the daily brief and scores the monthly performance report"),
+    ];
+
+    /// <summary>Each job's picker (Vision's is <see cref="_imageModel"/>, which onboarding shows too).</summary>
+    private readonly Dictionary<AiJob, SearchPicker> _jobPickers = [];
+
+    /// <summary>Each job's pick; null = Relay's default.</summary>
+    private readonly Dictionary<AiJob, ModelRef?> _jobPicks = [];
     /// <summary>The model for decisions: the same models, one pick.</summary>
     private readonly PasswordBox _jeffKey = new() { Width = 260, PlaceholderText = "Jeff API key" };
     private List<string> _jeffFunctions = []; // Jeff's functions (the rules' models), once it has listed them
@@ -147,7 +162,13 @@ public sealed partial class SettingsPage
             if (_chain.All(x => x.Id != r.Id)) _chain.Add(r);
             RenderChain();
         };
-        _imageModel.Changed += tag => _imagePick = Ref(tag);
+        foreach (var (job, title, _) in Jobs)
+        {
+            var picker = job == AiJob.Vision ? _imageModel
+                : new SearchPicker("\uE99A", $"Search models for {title}") { Placeholder = "Relay default", GroupFilters = true };
+            _jobPickers[job] = picker;
+            picker.Changed += tag => _jobPicks[job] = tag.Length == 0 ? null : Ref(tag);
+        }
         _jeffKey.PasswordChanged += (_, _) =>
         {
             _decisionProvider = EnteredJeffKey() is { Length: > 0 } ? "jeff" : "";
@@ -207,7 +228,7 @@ public sealed partial class SettingsPage
             : _s.AiProvider is not null ? [new ModelRef(_s.AiProvider, _s.AiModel)]
             : [new ModelRef(null, null)];
         RenderChain();
-        _imagePick = _s.ImageModel;
+        foreach (var (job, _, _) in Jobs) _jobPicks[job] = _s.JobModel(job);
         // Jeff is the decision model; it is set up when it has a key.
         var jeffStored = _host.Secrets.Get(SecretNames.Jeff) is { Length: > 0 };
         if (jeffStored) _jeffKey.PlaceholderText = StoredSecret;
@@ -470,8 +491,15 @@ public sealed partial class SettingsPage
                 l.Insert(0, new SearchPicker.Choice(pick.Id, pick.Model ?? "", pick.Provider, null));
             return l;
         }
-        var images = With(_imagePick);
-        _imageModel.Set(images, _imagePick?.Id ?? "");
+        var images = With(_jobPicks.GetValueOrDefault(AiJob.Vision));
+        // Each job: Relay's default first (naming the model it starts with), then every model.
+        var first = _chain.FirstOrDefault();
+        var relayDefault = new SearchPicker.Choice("", "Relay default", null, first is null ? "the models in Settings → Relay" : $"{first} first");
+        foreach (var (job, picker) in _jobPickers)
+        {
+            var pick = _jobPicks.GetValueOrDefault(job);
+            picker.Set([relayDefault, .. With(pick)], pick?.Id ?? "");
+        }
         // The same list as the ⌄ beside the widget launcher's Build button (BuilderAgents).
         _widgetBuilder.Set(BuilderAgents.Choices(images, _widgetBuilderPick), _widgetBuilderPick);
     }
@@ -481,7 +509,7 @@ public sealed partial class SettingsPage
     private ModelRef? Ref(string tag) =>
         tag == "auto" ? new ModelRef(null, null)
         : _choices.FirstOrDefault(c => Id(c) == tag) is { } m ? new ModelRef(m.Provider, m.Model)
-        : _imagePick is { } p && p.Id == tag ? p : null;
+        : _jobPicks.Values.FirstOrDefault(p => p?.Id == tag);
 
     private string Kind(ModelChoice c) => BuilderAgents.Kind(c, _s);
 
@@ -675,7 +703,7 @@ public sealed partial class SettingsPage
         _s.AiProvider = null; // replaced by the chain
         _s.AiModel = null;
         _s.AiFallbackToAuto = _fallback.IsOn;
-        _s.ImageModel = _imagePick;
+        foreach (var (job, _, _) in Jobs) _s.SetJobModel(job, _jobPicks.GetValueOrDefault(job));
         _s.DecisionProvider = _decisionProvider.Length > 0 ? "jeff" : null;
         _s.DecisionModel = null; // older settings: the provider is kept above
         SaveDecisionSetup();

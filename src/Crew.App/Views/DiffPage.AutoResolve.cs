@@ -10,8 +10,8 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// Auto resolve, at the top of a pull request's conflicts menu: the review's model (the first in Settings → Relay that
-/// runs Claude Code, OpenCode, Codex or Antigravity) opens in a terminal in the bottom panel and resolves the conflicts on
+/// Auto resolve, at the top of a pull request's conflicts menu: Conflict AI's model (Settings → Models; else the first in
+/// Settings → Relay that runs Claude Code, OpenCode, Codex or Antigravity) opens in a terminal in the bottom panel and resolves the conflicts on
 /// crew/resolve-&lt;n&gt;, asking on the pull request about what needs the author (see <see cref="AutoResolve"/>). The
 /// first time, a step says what it does, until "Don't show this again". While the branch exists it's Resume.
 /// </summary>
@@ -51,8 +51,8 @@ public sealed partial class DiffPage
         {
             if (cli is null)
             {
-                Toast(at, "Auto resolve runs the review's model in a terminal: pick a Claude Code, OpenCode, Codex or Antigravity model in Settings → Relay",
-                    error: true, action: ("Settings", () => App.ShowSettings("relay")));
+                Toast(at, "Auto resolve runs Conflict AI in a terminal: pick a Claude Code, OpenCode, Codex or Antigravity model for it in Settings → Models",
+                    error: true, action: ("Settings", () => App.ShowSettings("conflict")));
                 return;
             }
             if (resume || _host.Settings.AutoResolveIntroHidden) StartAutoResolve(at, job, cli, resume);

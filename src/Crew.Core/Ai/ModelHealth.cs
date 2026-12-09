@@ -128,3 +128,6 @@ public class ModelHealth(StateStore state, Action<string, string, string?>? noti
         }
     }
 }
+
+/// <summary>The jobs Settings → Models gives a model each; <see cref="Default"/> is everything else (Relay's default).</summary>
+public enum AiJob { Default, Git, Vision, Conflict, Review, Report }

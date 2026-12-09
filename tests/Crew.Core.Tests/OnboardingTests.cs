@@ -134,10 +134,12 @@ public class OnboardingTests
     }
 
     [Fact]
-    public void Ai_needs_a_model_chain_and_a_vision_model()
+    public void Ai_needs_a_model_chain_and_vision_uses_relays_default_until_one_is_picked()
     {
         var s = Ready();
         s.ImageModel = null;
+        Assert.Empty(Onboarding.Missing(s, true, true));
+        s.AiChain = [];
         Assert.Equal([Onboarding.Ai], Onboarding.Missing(s, true, true));
     }
 }

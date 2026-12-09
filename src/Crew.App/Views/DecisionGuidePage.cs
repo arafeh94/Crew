@@ -8,7 +8,7 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// The Guide tab, opened from Settings → Models (Decision model: Jeff): what a decision model is, and how to get
+/// The Guide tab, opened from Settings → Jeff (Decision model: Jeff): what a decision model is, and how to get
 /// and add a Jeff API key. Plain words.
 /// </summary>
 internal static class DecisionGuidePage

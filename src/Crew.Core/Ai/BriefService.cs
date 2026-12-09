@@ -44,7 +44,7 @@ public class BriefService(IRelay relay, IModelHealth? health = null)
         // One prompt holding the data: a model handed it in files spent its time searching them (two or three tool
         // rounds, 22 s); read at once it answers in about 8 s. Relay sends a long prompt on stdin (antigravity, Claude).
         var prompt = BriefPrompt.Build(board, last24h, s.Team, s.StaleDays, now, comments, openWork, s.MyAccountId, git);
-        var (r, error) = await RelayTargets.AskFirstAsync<ActionBrief>(relay, prompt, BriefPrompt.Schema, s, TryParse, ct, health);
+        var (r, error) = await RelayTargets.AskFirstAsync<ActionBrief>(relay, prompt, BriefPrompt.Schema, s, TryParse, ct, health, job: AiJob.Report);
         return r is { } ok
             ? new BriefOutcome(Normalize(ok.Parsed, board, s.Team), ok.Result.Provider, ok.Result.Model, null)
             : new BriefOutcome(null, null, null, $"Actions unavailable: {error}");
@@ -135,8 +135,8 @@ public class BriefService(IRelay relay, IModelHealth? health = null)
 /// <summary>Which Relay targets to try, in order: the lead's model chain (Settings), skipping locked/disabled models.</summary>
 public static class RelayTargets
 {
-    public static IEnumerable<(ModelRef Model, AskRequest Request)> For(string prompt, JsonElement? schema, CrewSettings s) =>
-        s.EffectiveChain().Select(m => (m, m.IsAuto
+    public static IEnumerable<(ModelRef Model, AskRequest Request)> For(string prompt, JsonElement? schema, CrewSettings s, AiJob job = AiJob.Default) =>
+        s.ChainFor(job).Select(m => (m, m.IsAuto
             ? new AskRequest(prompt, BriefService.Route, null, null, BriefService.Mode, schema)
             : new AskRequest(prompt, null, m.Provider, m.Model, BriefService.Mode, schema)));
 
@@ -151,13 +151,13 @@ public static class RelayTargets
 
     public static async Task<((AskResult Result, T Parsed)? Ok, string? Error)> AskFirstAsync<T>(
         IRelay relay, string prompt, JsonElement? schema, CrewSettings s, Parser<T> parse, CancellationToken ct, IModelHealth? health = null,
-        Action<ModelRef>? trying = null) where T : class
+        Action<ModelRef>? trying = null, AiJob job = AiJob.Default) where T : class
     {
         // Why each model didn't answer, so the error names them all (not just the last one tried).
         var reasons = new List<string>();
         string? only = null; // the bare error, when just one model was in the running
         static string Short(string s) => (s = s.ReplaceLineEndings(" ").Trim()).Length > 110 ? s[..110] + "…" : s;
-        foreach (var (model, req) in For(prompt, schema, s))
+        foreach (var (model, req) in For(prompt, schema, s, job))
         {
             var now = DateTimeOffset.UtcNow;
             if (health is not null && !health.IsAvailable(model, now, out var why))

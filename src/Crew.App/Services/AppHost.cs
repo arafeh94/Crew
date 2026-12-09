@@ -787,15 +787,15 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     }
 
     /// <summary>
-    /// The image viewer's AI button: hands the picture with its marks and notes to the image model from Settings,
-    /// through Relay, which applies what they ask for and saves a new picture. Returns the new picture's path and
+    /// The image viewer's AI button: hands the picture with its marks and notes to Vision AI (Settings → Models; Relay's
+    /// default when none is picked, tried in order until one saves a picture), which applies what they ask for. Returns the new picture's path and
     /// the model's short note on what it changed and suggests, or an error to show.
     /// </summary>
     public async Task<(string? Path, string? Note, string? Error)> EditImageAsync(string markedPng, CancellationToken ct)
     {
         using var aiLabel = Crew.Core.Ai.AiLog.As("Image edit");
-        if (Settings.ImageModel is not { IsAuto: false } model)
-            return (null, null, "Pick an image model in Settings → Models");
+        var models = Settings.ChainFor(Crew.Core.Ai.AiJob.Vision).Where(m => !m.IsAuto).ToList();
+        if (models.Count == 0) return (null, null, "Pick a model for Vision AI in Settings → Models");
         var folder = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(markedPng)!, "ai-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(folder);
         var output = System.IO.Path.Combine(folder, "result.png");
@@ -813,13 +813,19 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
 
             Then answer in at most two short sentences: what you changed, and one further improvement you suggest.
             """;
-        var r = await Task.Run(() => Relay.AskAsync(
-            new Crew.Core.Ai.AskRequest(prompt, null, model.Provider, model.Model, "allow", null, [markedPng], folder), ct), ct);
-        // The file is what counts: some models report an error after saving, others save under another name.
-        var made = File.Exists(output) ? output
-            : Directory.EnumerateFiles(folder).Where(Images.IsImage).OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
-        if (made is not null) return (made, r.Answer?.Trim(), null);
-        return (null, null, r.Error ?? "The model answered but made no picture: pick a model that can edit images in Settings");
+        string? error = null;
+        foreach (var model in models)
+        {
+            var r = await Task.Run(() => Relay.AskAsync(
+                new Crew.Core.Ai.AskRequest(prompt, null, model.Provider, model.Model, "allow", null, [markedPng], folder), ct), ct);
+            // The file is what counts: some models report an error after saving, others save under another name.
+            var made = File.Exists(output) ? output
+                : Directory.EnumerateFiles(folder).Where(Images.IsImage).OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
+            if (made is not null) return (made, r.Answer?.Trim(), null);
+            Log.Write($"image edit: {model} made no picture: {r.Error ?? "no file"}");
+            error ??= r.Error;
+        }
+        return (null, null, error ?? "The model answered but made no picture: pick a model that can edit images for Vision AI in Settings → Models");
     }
 
     /// <summary>The comment box's AI button: writes a comment for the issue, or improves <paramref name="draft"/>.</summary>
@@ -876,7 +882,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         return Task.Run(() => Crew.Core.Changes.InboxRuleWriter.WriteAsync(Relay, description, samples, me, Settings, ct, Health), ct);
     }
 
-    /// <summary>Settings → Models → Decision setup: the lead's words → a decision function's context fields, through the AI chain.</summary>
+    /// <summary>Settings → Jeff → Decision setup: the lead's words → a decision function's context fields, through the AI chain.</summary>
     public Task<(Dictionary<string, string>? Context, string? Error)> WriteDecisionContextAsync(string text, Crew.Core.Ai.DecisionFunction f, CancellationToken ct) =>
         Task.Run(() => Crew.Core.Ai.DecisionSetup.WriteContextAsync(Relay, text, f, Settings, ct, Health), ct);
 
@@ -988,7 +994,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
                     var (ok, error) = await Task.Run(() => RelayTargets.AskFirstAsync<Crew.Core.Reports.MonthReports.Scored>(
                         Relay, prompt, null, s, // no schema: the answer format is in the lead's prompt
                         Crew.Core.Reports.MonthReports.TryParse, ct, Health,
-                        trying: model => Progress($"{scoring} · {model}…")), ct);
+                        trying: model => Progress($"{scoring} · {model}…"), job: Crew.Core.Ai.AiJob.Report), ct);
                     items = Crew.Core.Reports.MonthReports.Check(ok?.Parsed.Items ?? [], mine);
                     note = ok?.Parsed.Note ?? (error is null ? null : "The AI couldn't score this month: " + error);
                     if (ok is null) lastError = error;

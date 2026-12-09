@@ -165,6 +165,52 @@ public class CrewSettings
         if (AiFallbackToAuto && !list.Any(m => m.IsAuto)) list.Add(new Ai.ModelRef(null, null));
         return list.DistinctBy(m => m.Id).ToList();
     }
+
+    /// <summary>The Git tab's model (its chat, pull request text). Null = Relay's default (<see cref="EffectiveChain"/>).</summary>
+    public Ai.ModelRef? GitModel { get; set; }
+
+    /// <summary>The model Auto resolve runs in a terminal for a pull request's conflicts. Null = Relay's default.</summary>
+    public Ai.ModelRef? ConflictModel { get; set; }
+
+    /// <summary>The model that reviews code changes and answers in their threads. Null = Relay's default.</summary>
+    public Ai.ModelRef? ReviewModel { get; set; }
+
+    /// <summary>The model that writes the daily brief and scores the monthly report. Null = Relay's default.</summary>
+    public Ai.ModelRef? ReportModel { get; set; }
+
+    /// <summary>The model picked for <paramref name="job"/> in Settings → Models; null when it uses Relay's default.</summary>
+    public Ai.ModelRef? JobModel(Ai.AiJob job) => job switch
+    {
+        Ai.AiJob.Git => GitModel,
+        Ai.AiJob.Vision => ImageModel,
+        Ai.AiJob.Conflict => ConflictModel,
+        Ai.AiJob.Review => ReviewModel,
+        Ai.AiJob.Report => ReportModel,
+        _ => null,
+    } is { IsAuto: false } picked ? picked : null;
+
+    public void SetJobModel(Ai.AiJob job, Ai.ModelRef? model)
+    {
+        model = model is { IsAuto: false } ? model : null;
+        switch (job)
+        {
+            case Ai.AiJob.Git: GitModel = model; break;
+            case Ai.AiJob.Vision: ImageModel = model; break;
+            case Ai.AiJob.Conflict: ConflictModel = model; break;
+            case Ai.AiJob.Review: ReviewModel = model; break;
+            case Ai.AiJob.Report: ReportModel = model; break;
+        }
+    }
+
+    /// <summary>
+    /// The order tried for <paramref name="job"/>: its own model first when one is picked, then Relay's default
+    /// (<see cref="EffectiveChain"/>) to fall back on; with none picked, Relay's default alone.
+    /// </summary>
+    public IReadOnlyList<Ai.ModelRef> ChainFor(Ai.AiJob job)
+    {
+        var chain = EffectiveChain();
+        return JobModel(job) is { } picked ? [picked, .. chain.Where(m => m.Id != picked.Id)] : chain;
+    }
     public List<string> LocalProviders { get; set; } = ["claude-ollama-laptop"];
     public bool StartWithWindows { get; set; } = true;
 

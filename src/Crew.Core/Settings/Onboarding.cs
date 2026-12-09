@@ -48,7 +48,7 @@ public static class Onboarding
         // Only with project folders; done once confirmed, or when the list isn't the untouched default.
         Branches => !s.ProjectPaths.Any(p => !string.IsNullOrWhiteSpace(p)) || s.OnboardedSteps.Contains(Branches)
                     || !(s.BaseBranches.Count == 1 && s.BaseBranches[0] == "main"),
-        Ai => hasRelayKey && s.AiChain.Count > 0 && s.ImageModel is not null,
+        Ai => hasRelayKey && s.AiChain.Count > 0, // each job (vision too) uses Relay's default until one is picked
         // Optional: done once finished or skipped.
         Widgets => s.OnboardedSteps.Contains(Widgets),
         _ => true,
