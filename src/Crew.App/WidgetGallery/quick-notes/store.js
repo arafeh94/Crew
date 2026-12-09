@@ -4,6 +4,8 @@
 // - Attachment bytes go to IndexedDB as Blobs (crew.storage is JSON only and rewrites its whole file on every set,
 //   so files there would be rewritten on every keystroke). A note keeps only each file's storageKey.
 // The page never awaits a write while typing: it calls saveSoon()/saveNow() and listens to onStatus.
+// The OneDrive copy (sync.js) sits on top: fetchMissing brings a file's bytes this PC doesn't have, filesDeleted
+// tells it which files went.
 // Backends are injectable for tests. Loaded by index.html (window.NotesStore) and by the node tests.
 (function (root, make) {
   if (typeof module === "object" && module.exports) module.exports = make(require("./notes.js"));
@@ -17,8 +19,11 @@
    * kv: {get, set, remove} (async, JSON values) — crew.storage in Crew.
    * blobs: {put(key, blob), get(key), remove(key), keys()} (async) — IndexedDB in the page.
    * snapshot(): the notes to write now. onStatus(state, error): "saving" | "saved" | "error".
+   * fetchMissing(ref): a file's bytes from elsewhere (the cloud) when they aren't here, or null.
+   * filesDeleted(refs): called after files' bytes were deleted here.
    */
-  function createNotesStore({ kv, blobs, snapshot, onStatus = () => {}, delay = 400, timers = { setTimeout, clearTimeout } }) {
+  function createNotesStore({ kv, blobs, snapshot, onStatus = () => {}, delay = 400, timers = { setTimeout, clearTimeout },
+    fetchMissing = null, filesDeleted = () => {} }) {
     const later = timers.setTimeout, cancel = timers.clearTimeout;
     let chain = Promise.resolve(), timer = null, dirty = false, status = "saved", lastError = null;
     const urls = new Map();   // storageKey → object URL
@@ -106,7 +111,8 @@
     /** An object URL for the file's bytes, made once and kept until release(). Null if the bytes are gone. */
     async function fileUrl(ref) {
       if (urls.has(ref.storageKey)) return urls.get(ref.storageKey);
-      const blob = await blobs.get(ref.storageKey);
+      let blob = await blobs.get(ref.storageKey);
+      if (!blob && fetchMissing) blob = await fetchMissing(ref).catch(() => null);
       if (!blob) return null;
       if (urls.has(ref.storageKey)) return urls.get(ref.storageKey);
       const url = URL.createObjectURL(blob);
@@ -126,6 +132,7 @@
     async function deleteFiles(refs) {
       for (const r of refs) { const u = urls.get(r.storageKey); if (u) { URL.revokeObjectURL(u); urls.delete(r.storageKey); } }
       await Promise.all(refs.map(r => blobs.remove(r.storageKey).catch(() => {})));
+      filesDeleted(refs);
     }
 
     return {

@@ -24,6 +24,8 @@ namespace Crew.App.Views;
 public sealed class RulesEditor
 {
     private readonly AppHost _host;
+    /// <summary>Your name, for the about-me conditions (as the Inbox's Mine tab reads notifications).</summary>
+    private string? Me => _host.Settings.MyName();
     private readonly ListView _list = new()
     {
         SelectionMode = ListViewSelectionMode.None,
@@ -281,7 +283,7 @@ public sealed class RulesEditor
     // ------------------------------------------------------------------ counts and preview
 
     private List<int> Matching(InboxRule? rule) =>
-        rule is null ? [] : Enumerable.Range(0, _texts.Count).Where(i => InboxRules.Matches(rule, _texts[i].Title, _texts[i].Body)).ToList();
+        rule is null ? [] : Enumerable.Range(0, _texts.Count).Where(i => InboxRules.Matches(rule, _texts[i].Title, _texts[i].Body, Me)).ToList();
 
     /// <summary>Every card's count, notes and (the open one's) preview, from the rules as they stand; nothing saved.</summary>
     private void Recount()
@@ -290,7 +292,7 @@ public sealed class RulesEditor
         var cards = Ordered().ToList();
         var saved = cards.Where(c => !c.Draft).ToList();
         var never = new InboxRule("\u0001") { Enabled = false };
-        var caught = InboxRules.MatchRules(saved.Select(c => c.Current() ?? c.Saved ?? never).ToList(), _texts);
+        var caught = InboxRules.MatchRules(saved.Select(c => c.Current() ?? c.Saved ?? never).ToList(), _texts, Me);
         var keys = cards.Select(c => string.Join("\n", c.Words().Select(w => w.Trim().ToLowerInvariant()).Where(w => w.Length > 0).Order())).ToList();
         for (var i = 0; i < cards.Count; i++)
         {
@@ -483,7 +485,7 @@ public sealed class RulesEditor
 
         // ---------------------------------------------------------- reading
 
-        public IEnumerable<string> Words() => _words.Select(w => w.Text);
+        public IEnumerable<string> Words() => _words.Select(w => w.Tag as string ?? w.Text); // an about-me chip keeps its condition in Tag
         public IEnumerable<string?> ActionList() => _actions.Select(a => a.Action);
 
         /// <summary>The rule as it stands; null while it has no words or no action.</summary>
@@ -666,8 +668,22 @@ public sealed class RulesEditor
                 if (i > 0) _sentence.Children.Add(Text("and", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
                 _sentence.Children.Add(_words[i]);
             }
+            // "+ and": more words, or whether it's about you (the Inbox's Mine tab).
             var and = Ghost("+ and");
-            and.Click += (_, _) => AddWord("", focus: true);
+            var more = new MenuFlyout();
+            void Add(string label, string condition)
+            {
+                var item = new MenuFlyoutItem { Text = label };
+                item.Click += (_, _) => { AddWord(condition, focus: condition.Length == 0); if (condition.Length > 0) _ed.Changed(this, commit: true); };
+                more.Items.Add(item);
+            }
+            Add("Words", "");
+            if (!_words.Any(w => InboxRule.IsAboutMe(w.Tag as string)))
+            {
+                Add("About me", InboxRule.AboutMe);
+                Add("Not about me", InboxRule.NotAboutMe);
+            }
+            and.Flyout = more;
             _sentence.Children.Add(and);
             _sentence.Children.Add(Text("→", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
             foreach (var (chip, _) in _actions) _sentence.Children.Add(chip);
@@ -704,6 +720,24 @@ public sealed class RulesEditor
         private void AddWord(string text, bool focus, bool rebuild = true)
         {
             var p = Theme.Current;
+            if (InboxRule.IsAboutMe(text))
+            {
+                // Not words: a fixed chip that reads "about me" / "not about me"; Backspace or Delete takes it away.
+                var fixedChip = WordChip(new TextBox { Text = InboxRule.Describe(text), Tag = text, IsReadOnly = true });
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(fixedChip, "Condition: " + InboxRule.Describe(text));
+                fixedChip.PreviewKeyDown += (_, e) =>
+                {
+                    if (e.Key is not (VirtualKey.Back or VirtualKey.Delete)) return;
+                    _words.Remove(fixedChip);
+                    if (_words.Count == 0) AddWord("", focus: true, rebuild: false); // a rule keeps one condition to type in
+                    Rebuild();
+                    _ed.Changed(this, commit: true);
+                    e.Handled = true;
+                };
+                _words.Add(fixedChip);
+                if (rebuild) Rebuild();
+                return;
+            }
             var box = WordChip(new TextBox { Text = text, PlaceholderText = "words" });
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, "Contains");
 

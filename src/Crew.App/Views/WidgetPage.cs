@@ -97,11 +97,8 @@ public sealed partial class WidgetPage
     public UIElement Root => _root;
     /// <summary>The tab header's ⋯: opens <see cref="Menu"/>.</summary>
     public UIElement Actions => _actions;
-    /// <summary>The widget's own tab buttons (crew.tabButtons), then Refresh, Edit/Save, Pin/Unpin and Uninstall.</summary>
+    /// <summary>The widget's own tab buttons (crew.tabButtons), then Refresh, Edit/Save and Uninstall.</summary>
     public MenuFlyout Menu => _menu;
-    /// <summary>Whether its tab is pinned, and how to change that (set by the main window).</summary>
-    public Func<bool>? IsPinned { get; set; }
-    public Action<bool>? SetPinned { get; set; }
     public string Id { get; }
     public string Name { get; private set; }
     public string Icon { get; private set; }
@@ -347,11 +344,6 @@ public sealed partial class WidgetPage
         if (_mode == Mode.Saved) Item(new FontIcon { Glyph = "\uE769" }, "Pause", () => _ = PauseAsync());
         if (_mode == Mode.Editing) Item(new FontIcon { Glyph = "\uE74E" }, "Save", Save);
         else Item(new FontIcon { Glyph = "\uE70F" }, "Edit", () => Show(Mode.Editing));
-        if (Saved && IsPinned is { } pinned && SetPinned is { } set)
-        {
-            var on = pinned();
-            Item(new FontIcon { Glyph = on ? "\uE77A" : "\uE718" }, on ? "Unpin" : "Pin", () => set(!on));
-        }
         _menu.Items.Add(new MenuFlyoutSeparator());
         Item(new FontIcon { Glyph = "\uE74D" }, "Uninstall", () => _ = UninstallAsync());
     }

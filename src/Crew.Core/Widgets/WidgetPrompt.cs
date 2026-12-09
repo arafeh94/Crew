@@ -246,5 +246,40 @@ public static class WidgetPrompt
         | `crew.files.open(name)` | Opens it in its app. |
         | `crew.files.reveal(name)` | Shows it in File Explorer. |
         | `crew.files.export(name)` | Saves a copy in Downloads. |
+
+        ## Reminders
+
+        Notifications at a time, kept by Crew: they fire while the widget's page sleeps or its tab is closed, and one
+        missed while Crew was closed fires when it starts. A click on the notification opens the widget. Each widget has
+        its own ids; setting an id again moves that reminder. Set them from the widget's own data each time it starts
+        (and remove the ones it no longer has), since only the widget knows which are still wanted.
+
+        | Call | What |
+        |---|---|
+        | `crew.reminders.set(id, {at, title, text?})` | Shows `title` and `text` as a Windows notification at `at` (a Date, `Date.now() + ms`, or an ISO date). Returns `{id, at, title, text}` (`at` in ms). A time already past fires within 15 seconds. |
+        | `crew.reminders.remove(id)` | Cancels it. True if there was one. |
+        | `crew.reminders.list()` | The widget's reminders still to come, soonest first. |
+
+        When one fires, a running widget gets the `reminder` event `{id, title, text, at}`.
+
+        ## Cloud storage
+
+        The widget's own folder in the user's OneDrive (Crew's private folder there, which only this user can see). Unlike
+        `crew.storage` and `crew.files`, which stay on this PC, it follows the user to every PC they use Crew on, and the
+        same gallery widget finds the same files there. Any kind of file: text, JSON, images, PDFs, zips. Names use "/"
+        between folders ("notes/2026-12.json"); folders are made as needed. It needs the user's Microsoft account
+        connected and OneDrive storage allowed (Settings → Microsoft): until then every call except `status` rejects
+        with what to do, so check `crew.cloud.status()` first and keep working locally (`crew.storage`) when it isn't
+        ready. Calls go over the internet: save after a pause in typing or on a button, not on every keystroke.
+        Each file comes back as `{name, size, modified, type, etag, folder}` (`folder`: true for a folder).
+
+        | Call | What |
+        |---|---|
+        | `crew.cloud.status()` | `{ready, folder, error}`: `ready` when the widget can use it, `folder` its place in OneDrive, `error` what the user has to do. |
+        | `crew.cloud.save(name, data, {etag}?)` | Writes text, an object or array (as JSON), a Blob, File, ArrayBuffer or typed array, or a data URL. Replaces a file of that name; up to 100 MB. With `etag` (from an earlier get, read or save), saves only if nobody changed it since, else rejects: read it again and merge. |
+        | `crew.cloud.read(name, as?)` | The file's content, or null if there is none. `as`: "text" (default), "json", "blob", "bytes" (Uint8Array) or "dataUrl" (for `<img src>`). |
+        | `crew.cloud.get(name)` | The file's details (no content), or null. |
+        | `crew.cloud.list(folder?)` | What a folder holds, files and folders, one level (the widget's top folder when none). |
+        | `crew.cloud.remove(name)` | Deletes a file or a folder with everything in it (to the user's OneDrive recycle bin). True if there was one. |
         """;
 }

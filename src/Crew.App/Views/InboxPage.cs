@@ -91,6 +91,9 @@ public sealed class InboxPage
     /// <summary>Clears every "new" mark at once; shown only while some are left.</summary>
     private readonly Button _markAll = CrewButton("", "Mark all read", text: true);
 
+    /// <summary>Settings → Notifications: the rules that sort, quiet and delete what arrives here.</summary>
+    private readonly Button _rules = CrewButton("", "Rules", text: true);
+
     public InboxPage()
     {
         var header = Text("Inbox", "TitleTextBlockStyle");
@@ -106,8 +109,9 @@ public sealed class InboxPage
         var top = new Grid();
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        _markAll.VerticalAlignment = VerticalAlignment.Center;
-        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, VerticalAlignment = VerticalAlignment.Center, Children = { _scope, _markAll } };
+        _markAll.VerticalAlignment = _rules.VerticalAlignment = VerticalAlignment.Center;
+        _rules.Click += (_, _) => App.ShowSettings("notifications");
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, VerticalAlignment = VerticalAlignment.Center, Children = { _rules, _scope, _markAll } };
         Grid.SetColumn(tools, 1);
         top.Children.Add(new StackPanel { Spacing = 4, Children = { header, note } });
         top.Children.Add(tools);
@@ -178,7 +182,7 @@ public sealed class InboxPage
                      .Where(e => Crew.Core.Changes.ChangeDetector.ShouldToast(e, host.Settings)).OrderBy(e => e.At))
         {
             var (title, body) = Crew.Core.Changes.EventText.For(e);
-            if (Crew.Core.Changes.InboxRules.Apply(title, body, host.Settings.InboxRules).Delete) continue; // a rule deletes these
+            if (Crew.Core.Changes.InboxRules.Apply(title, body, host.Settings.InboxRules, host.Settings.MyName()).Delete) continue; // a rule deletes these
             state.AddToast(title, body, e.IssueKey, e.At);
         }
         if (state.Toasts(1).FirstOrDefault() is { } newest) state.SetInboxSeen(newest.Id);
@@ -210,7 +214,7 @@ public sealed class InboxPage
 
     /// <summary>Yours: about your own task, or a comment answering or @mentioning you (<see cref="Crew.Core.Changes.InboxMine"/>).</summary>
     private bool Mine(Crew.Core.State.StateStore.SentToast t) =>
-        Crew.Core.Changes.InboxMine.IsMine(t.Title, _host.Settings.Me()?.DisplayName ?? _host.Settings.MyDisplayName);
+        Crew.Core.Changes.InboxMine.IsMine(t.Title, _host.Settings.MyName());
 
     /// <summary>What the Inbox rules (Settings → Notifications) do to each notification, by id: worked out once, again after a rule change.</summary>
     private readonly Dictionary<long, Crew.Core.Changes.InboxRules.Outcome> _ruled = [];
@@ -225,7 +229,7 @@ public sealed class InboxPage
     {
         if (!_ruled.TryGetValue(t.Id, out var o))
             _ruled[t.Id] = o = Decided.TryGetValue(t.Id, out var action) ? Crew.Core.Ai.DecisionEngine.Outcome(action)
-                : Crew.Core.Changes.InboxRules.Apply(t.Title, t.Body, _host.Settings.InboxRules);
+                : Crew.Core.Changes.InboxRules.Apply(t.Title, t.Body, _host.Settings.InboxRules, _host.Settings.MyName());
         return o;
     }
 

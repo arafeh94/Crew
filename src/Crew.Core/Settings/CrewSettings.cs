@@ -62,6 +62,24 @@ public record InboxRule(string Contains, string Action = "focus", List<string>? 
     /// <summary>The rules after this one are not applied to what it matches.</summary>
     public const string Stop = "stop";
 
+    /// <summary>A condition that isn't words: the notification is about you, as the Inbox's Mine tab reads it
+    /// (InboxMine: your task started, moved, assigned to you or unassigned, a reply to you, your reviews).</summary>
+    public const string AboutMe = "{about me}";
+    /// <summary>A condition that isn't words: the notification isn't about you. Matches nothing while Crew doesn't
+    /// know who you are, so a Delete rule with it can't empty the Inbox.</summary>
+    public const string NotAboutMe = "{not about me}";
+
+    /// <summary>The condition is one of the about-me ones, not words.</summary>
+    public static bool IsAboutMe(string? condition) => condition is AboutMe or NotAboutMe;
+
+    /// <summary>How a condition reads in the rule's sentence: its words, or "about me" / "not about me".</summary>
+    public static string Describe(string condition) => condition switch
+    {
+        AboutMe => "about me",
+        NotAboutMe => "not about me",
+        _ => condition,
+    };
+
     /// <summary>Off: kept in the list but not applied (Settings → Notifications, the rule's switch). Old rules are on.</summary>
     public bool Enabled { get; init; } = true;
 
@@ -255,6 +273,9 @@ public class CrewSettings
     public string? MyDisplayName { get; set; }
 
     /// <summary>You as a mentionable person ("@me"), once Crew knows your account.</summary>
+    /// <summary>Your name as notifications write it (the Inbox's Mine tab and the about-me rules), or null when unknown.</summary>
+    public string? MyName() => Me()?.DisplayName ?? MyDisplayName;
+
     public TeamMember? Me() => MyAccountId is { } id
         ? Team.FirstOrDefault(m => m.AccountId == id) ?? new TeamMember(id, MyDisplayName ?? "You")
         : null;

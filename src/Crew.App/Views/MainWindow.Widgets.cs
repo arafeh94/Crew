@@ -8,9 +8,9 @@ using Microsoft.UI.Xaml.Controls;
 namespace Crew.App.Views;
 
 /// <summary>
-/// Widget tabs: the + button, the launcher, pinned widgets before Home (first in the strip, as browsers keep pinned tabs), and what they see. A pinned widget's tab is only
-/// its icon, with no ✕; an unpinned (or not yet saved) one shows its icon, name, ⋯ and ✕. Every saved widget runs from Crew's start (always
-/// awake); an unpinned one has no tab until it is opened from the launcher, and closing its tab only hides it again.
+/// Widget tabs: every installed (saved) widget is pinned, before Home (first in the strip, as browsers keep pinned
+/// tabs), its tab only its icon, with no ✕; the sidebar's + opens the Marketplace to add one. A widget being built (not
+/// saved yet) shows its icon, name, ⋯ and ✕ until it's saved, then joins the pinned ones.
 /// </summary>
 public sealed partial class MainWindow
 {
@@ -44,37 +44,13 @@ public sealed partial class MainWindow
             if (updated.Count > 0) Log.Write($"widgets: updated from the gallery: {string.Join(", ", updated)}");
         }
         catch (Exception ex) { Log.Write($"widgets: update from the gallery: {ex.Message}"); }
+        // Installed widgets are always pinned now: one unpinned before keeps the flag in step.
+        foreach (var info in host.Store.LoadSaved().Where(i => !i.Pinned).ToList()) host.Store.SetPinned(info.Id, true);
         foreach (var info in host.Store.LoadSaved()) AddWidgetTab(new WidgetPage(info.Id, isNew: false, Pinned, Removed), select: false);
     }
 
-    /// <summary>
-    /// The launcher (title bar): a tile per saved widget, each with its pin, then New and Unpack (a packed widget's
-    /// .zip, installed and opened). A tile opens the widget's tab; the pin keeps its tab in the strip or takes it out.
-    /// </summary>
-    private void OpenLauncher(FrameworkElement anchor)
-    {
-        const string New = "new:", Unpack = "unpack:", Shop = "store:";
-        var store = WidgetHost.Instance.Store;
-        var saved = _widgetPages.Values.Where(p => p.Saved).ToList();
-        var picker = new GridPicker(columns: 4)
-        {
-            Header = "Widgets",
-            Command = true,
-            PinnedOf = id => id is New or Unpack or Shop ? null : store.Get(id).Pinned,
-        };
-        picker.Set([.. saved.Select(p => (p.Id, p.Name, p.Icon)), (New, "New", "\uE710"), (Shop, "Marketplace", "\uE719"), (Unpack, "Unpack", WidgetPacks.UnpackGlyph)], "");
-        picker.Changed += id =>
-        {
-            if (id == New) NewWidget();
-            else if (id == Shop) OpenWidgetStoreTab();
-            else if (id == Unpack) _ = WidgetPacks.UnpackAsync(anchor, select: true);
-            else OpenWidget(id);
-        };
-        picker.PinChanged += SetPinned;
-        picker.OpenAt(anchor);
-    }
-
-    private bool IsPinned(WidgetPage page) => page.Saved && WidgetHost.Instance.Store.Get(page.Id).Pinned;
+    /// <summary>Every installed (saved) widget is pinned; one being built isn't until it's saved.</summary>
+    private static bool IsPinned(WidgetPage page) => page.Saved;
 
     private IReadOnlyList<WidgetButton> _cardButtons = [];
 
@@ -134,22 +110,6 @@ public sealed partial class MainWindow
         _tabs.SelectedItem = item;
     }
 
-    /// <summary>A launcher pin: pinned, the tab joins the pinned ones before Home (opened if it was closed); unpinned, it moves just after Home.</summary>
-    private void SetPinned(string id, bool pinned)
-    {
-        WidgetHost.Instance.Store.SetPinned(id, pinned);
-        var item = _widgetPages.FirstOrDefault(e => e.Value.Id == id).Key;
-        if (item is null) return;
-        if (pinned && _docked.ContainsKey(item)) UndockTab(item, select: false); // pinned tabs live in the tab area
-        var selected = ReferenceEquals(_tabs.SelectedItem, item);
-        var open = _tabs.TabItems.Contains(item);
-        Restyle(item);
-        if (!pinned && !open) return;
-        if (open) MoveTab(item, () => pinned ? PinnedEnd() : PinnedEnd() + 1);
-        else _tabs.TabItems.Insert(PinnedEnd(), item);
-        if (selected) _tabs.SelectedItem = item;
-    }
-
     /// <summary>Pinned: just the icon, no ✕. Unpinned (or not saved yet): the icon, name, ⋯ and ✕.</summary>
     private void Restyle(TabViewItem item)
     {
@@ -205,14 +165,11 @@ public sealed partial class MainWindow
             item.IconSource = new FontIconSource { Glyph = page.Icon };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, page.Name);
         };
-        page.IsPinned = () => IsPinned(page);
-        page.SetPinned = on => SetPinned(page.Id, on);
         _widgetPages[item] = page;
         _widgetHeaders[item] = header;
         Restyle(item);
         if (pinned) _tabs.TabItems.Insert(PinnedEnd(), item);
-        else if (select || !page.Saved) _tabs.TabItems.Add(item);
-        else Park(item);
+        else _tabs.TabItems.Add(item);
         if (select) _tabs.SelectedItem = item;
     }
 

@@ -14,11 +14,18 @@ public static partial class InboxRules
     /// Every condition of the rule is met: its words appear in the title or the text (each condition on its own),
     /// ignoring case and extra spaces. A move's arrow also reads as "to" ("In Progress → In Review" matches
     /// "to In Review"), and "->" in a rule is the arrow. Blank conditions are left out; a rule with none matches nothing.
+    /// The about-me conditions read the title as the Inbox's Mine tab does, with <paramref name="me"/> (your name);
+    /// "not about me" matches nothing while your name isn't known.
     /// </summary>
-    public static bool Matches(InboxRule rule, string title, string body)
+    public static bool Matches(InboxRule rule, string title, string body, string? me = null)
     {
-        var conditions = rule.Conditions.Select(c => Collapse((c ?? "").Replace("->", "→"))).Where(c => c.Length > 0).ToList();
-        return conditions.Count > 0 && conditions.All(words => Has(title, words) || Has(body, words));
+        var conditions = rule.Conditions.Select(c => InboxRule.IsAboutMe(c) ? c : Collapse((c ?? "").Replace("->", "→"))).Where(c => c.Length > 0).ToList();
+        return conditions.Count > 0 && conditions.All(c => c switch
+        {
+            InboxRule.AboutMe => InboxMine.IsMine(title, me),
+            InboxRule.NotAboutMe => !string.IsNullOrWhiteSpace(me) && !InboxMine.IsMine(title, me),
+            _ => Has(title, c) || Has(body, c),
+        });
     }
 
     private static bool Has(string text, string words)
@@ -30,8 +37,8 @@ public static partial class InboxRules
     }
 
     /// <summary>A rule puts this notification in Focused.</summary>
-    public static bool IsFocused(string title, string body, IReadOnlyList<InboxRule> rules) =>
-        Apply(title, body, rules).Tabs.Contains("Focused");
+    public static bool IsFocused(string title, string body, IReadOnlyList<InboxRule> rules, string? me = null) =>
+        Apply(title, body, rules, me).Tabs.Contains("Focused");
 
     /// <summary>
     /// What the rules do to a notification. Tabs: the Inbox tabs it goes to (besides All), by name ("Focused",
@@ -49,13 +56,13 @@ public static partial class InboxRules
     /// Every matching rule's actions, in the rules' order, until one that matches says Stop. A notification can go
     /// to several tabs, like an email's labels.
     /// </summary>
-    public static Outcome Apply(string title, string body, IReadOnlyList<InboxRule> rules)
+    public static Outcome Apply(string title, string body, IReadOnlyList<InboxRule> rules, string? me = null)
     {
         List<string>? tabs = null;
         bool read = false, important = false, quiet = false, ignore = false, delete = false, any = false;
         foreach (var rule in rules)
         {
-            if (!rule.Enabled || !Matches(rule, title, body)) continue;
+            if (!rule.Enabled || !Matches(rule, title, body, me)) continue;
             any = true;
             foreach (var action in rule.Actions)
             {
@@ -81,7 +88,7 @@ public static partial class InboxRules
     /// nothing, and a notification a matching Stop rule caught going no further down. One list per rule (indexes into
     /// <paramref name="notifications"/>), in the rules' order. Settings → Notifications counts and previews with it.
     /// </summary>
-    public static IReadOnlyList<IReadOnlyList<int>> MatchRules(IReadOnlyList<InboxRule> rules, IReadOnlyList<(string Title, string Body)> notifications)
+    public static IReadOnlyList<IReadOnlyList<int>> MatchRules(IReadOnlyList<InboxRule> rules, IReadOnlyList<(string Title, string Body)> notifications, string? me = null)
     {
         var caught = rules.Select(_ => new List<int>()).ToList();
         for (var n = 0; n < notifications.Count; n++)
@@ -90,7 +97,7 @@ public static partial class InboxRules
             for (var r = 0; r < rules.Count; r++)
             {
                 var rule = rules[r];
-                if (!rule.Enabled || !Matches(rule, title, body)) continue;
+                if (!rule.Enabled || !Matches(rule, title, body, me)) continue;
                 caught[r].Add(n);
                 if (rule.Actions.Contains(InboxRule.Stop)) break;
             }

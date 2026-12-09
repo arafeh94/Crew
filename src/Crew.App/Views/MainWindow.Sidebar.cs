@@ -46,8 +46,8 @@ public sealed partial class MainWindow
         // As wide as the sidebar, so the tabs start where the page does.
         _tabs.TabStripHeader = new Grid { Width = SideWidth, Children = { toggle } };
         toggle.VerticalAlignment = VerticalAlignment.Center;
-        _sideAdd = SideButton(new FontIcon { Glyph = "\uE710", FontSize = 14 }, "Pin a widget");
-        _sideAdd.Click += (_, _) => OpenLauncher(_sideAdd);
+        _sideAdd = SideButton(new FontIcon { Glyph = "\uE710", FontSize = 14 }, "Marketplace");
+        _sideAdd.Click += (_, _) => OpenWidgetStoreTab(); // installed widgets are always pinned: + adds one from the Marketplace
         _sideColumn.Children.Add(_sidePins);
         _sideColumn.Children.Add(_sideAdd);
         _sideColumn.RenderTransform = _sideShift;

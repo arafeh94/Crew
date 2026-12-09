@@ -1,7 +1,7 @@
 {
   "name": "Quick notes",
-  "version": "1.1",
+  "version": "1.3",
   "type": "utility",
   "icon": "",
-  "description": "Sticky notes you can pin and colour. Tag tasks with # and teammates with @, just for you; a tagged task opens in a tab."
+  "description": "Sticky notes you can pin and colour. Tag tasks with # and teammates with @, just for you; a tagged task opens in a tab. Reminders at a time you pick, and synced to your OneDrive when Crew has it allowed."
 }

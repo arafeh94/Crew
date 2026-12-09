@@ -83,7 +83,7 @@ public static class Toasts
 
     /// <summary>What the Inbox rules do to a notification arriving now.</summary>
     private static InboxRules.Outcome Ruled(string title, string body) =>
-        InboxRules.Apply(title, body, AppHost.Instance.Settings.InboxRules);
+        InboxRules.Apply(title, body, AppHost.Instance.Settings.InboxRules, AppHost.Instance.Settings.MyName());
 
     // A click on the Windows toast marks the Inbox notifications it stands for read, like a click in the Inbox.
     private static AppNotificationBuilder Reads(this AppNotificationBuilder b, IEnumerable<long?> ids)

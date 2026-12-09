@@ -29,7 +29,7 @@ public sealed class CrewApiTests : IDisposable
         _host = new FakeHost(new StateStore(cs));
         _api = new CrewApi(_host, new FakeTimeProvider(T0));
         _host.State.SaveBoard([
-            Issue(Sara) with { Key = "PROJ-1", Updated = T0.AddDays(-5), StatusCategoryChanged = T0.AddDays(-5) },
+            Issue(Sara) with { Key = "PROJ-1", Updated = T0.AddDays(-5), StatusCategoryChanged = T0.AddDays(-5), Due = DateOnly.FromDateTime(T0.LocalDateTime).AddDays(-5) }, // stale: 5 days past due
             Issue(Sara) with { Key = "PROJ-2", Summary = "Second", Updated = T0.AddHours(-1) },
         ]);
     }

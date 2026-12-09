@@ -1,5 +1,5 @@
 // The notes widget's logic, without the page or storage: the note model, migration, order, search, issue keys,
-// times, file badges and #task / @teammate tags.
+// times, file badges, #task / @teammate tags and reminders.
 // Loaded by index.html (window.NotesLib) and by the node tests (module.exports).
 (function (root, make) {
   if (typeof module === "object" && module.exports) module.exports = make();
@@ -55,6 +55,8 @@
         updatedAt: num(n.updatedAt, createdAt),
         items: uniq((Array.isArray(n.items) ? n.items : []).map(item)),
         files: uniq((Array.isArray(n.files) ? n.files : []).map(fileRef)),
+        // When Crew notifies about the note (ms); only on notes that have a reminder.
+        ...(Number.isFinite(n.remindAt) && n.remindAt > 0 ? { remindAt: n.remindAt } : {}),
       };
     });
   }
@@ -250,9 +252,69 @@
     return { text: text.slice(0, tag.start) + value + glue + after, caret: tag.start + value.length + 1 };
   }
 
+  // ---- Reminders: Crew notifies about a note at its remindAt (crew.reminders), also while the widget sleeps.
+
+  const MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR;
+  const UNITS = { m: MIN, min: MIN, mins: MIN, minute: MIN, minutes: MIN, h: HOUR, hr: HOUR, hrs: HOUR, hour: HOUR, hours: HOUR, d: DAY, day: DAY, days: DAY };
+  const toMinute = ms => Math.round(ms / MIN) * MIN;
+
+  /** "at 3", "at 3:30pm", "at 15:00" on the day of `base`: [hour, minute] choices, or null when it isn't a time. */
+  function clockOf(m) {
+    let h = Number(m[1]);
+    const min = Number(m[2] || 0), ap = (m[3] || "").toLowerCase();
+    if (min > 59 || h > 23 || (ap && (h < 1 || h > 12))) return null;
+    if (ap) return [[(h % 12) + (ap === "pm" ? 12 : 0), min]];
+    return h >= 1 && h <= 11 ? [[h, min], [h + 12, min]] : [[h, min]];   // "at 3": 3:00 or 15:00, whichever comes first
+  }
+  function at(base, hour, minute) { const d = new Date(base); d.setHours(hour, minute, 0, 0); return d.getTime(); }
+
+  /**
+   * A reminder the text asks for, when it says "remind": "remind me in 10 min", "after 2 hours", "in half an hour",
+   * "at 3pm", "tomorrow", "tomorrow at 9:30". Returns {at, phrase} (at in ms, to the minute) or null.
+   */
+  function parseReminder(text, now) {
+    const t = text || "";
+    if (!/\bremind/i.test(t)) return null;
+    const rel = t.match(/\b(?:in|after)\s+(half\s+an?|an?|one|\d+(?:\.\d+)?)\s*(minutes?|mins?|m|hours?|hrs?|h|days?|d)\b/i);
+    if (rel) {
+      const q = rel[1].toLowerCase();
+      const amount = q.startsWith("half") ? 0.5 : /^(an?|one)$/.test(q) ? 1 : parseFloat(q);
+      if (amount > 0) return { at: toMinute(now + amount * UNITS[rel[2].toLowerCase()]), phrase: rel[0] };
+    }
+    const clock = t.match(/\bat\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/i);
+    const choices = clock && clockOf(clock);
+    if (/\btomorrow\b/i.test(t)) {
+      const day = now + DAY;
+      return { at: choices ? at(day, ...choices[choices.length > 1 && choices[0][0] < 7 ? 1 : 0]) : at(day, 9, 0), phrase: "tomorrow" };
+    }
+    if (choices) {
+      for (const offset of [0, DAY]) for (const [h, m] of choices) { const when = at(now + offset, h, m); if (when > now) return { at: when, phrase: clock[0] }; }
+    }
+    return null;
+  }
+
+  /** "Today 14:30", "Tomorrow 09:00", else "Mon, 15 Dec 09:00". */
+  function reminderLabel(when, now) {
+    const d = new Date(when);
+    const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const days = Math.round((at(when, 0, 0) - at(now, 0, 0)) / DAY);
+    if (days === 0) return `Today ${time}`;
+    if (days === 1) return `Tomorrow ${time}`;
+    return `${d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })} ${time}`;
+  }
+
+  /** The quick picks: in 10 minutes, in an hour, this evening at 18:00 (before 17:00), tomorrow at 9:00. */
+  function reminderChoices(now) {
+    const list = [{ label: "In 10 minutes", at: toMinute(now + 10 * MIN) }, { label: "In 1 hour", at: toMinute(now + HOUR) }];
+    if (new Date(now).getHours() < 17) list.push({ label: "This evening", at: at(now, 18, 0) });
+    list.push({ label: "Tomorrow morning", at: at(now + DAY, 9, 0) });
+    return list;
+  }
+
   return {
     COLORS, COLOR_NAMES, ISSUE_RE, MAX_FILE, uid, create, normalize, migrateLegacy, normalizePrefs, sorted, filter,
     issues, isEmpty, title, subline, ago, fmtSize, ext, extColor, remove, restore, fileKeys,
     normalizeName, handles, mentions, tokens, trigger, matchPeople, matchTasks, insertTag,
+    parseReminder, reminderLabel, reminderChoices,
   };
 });

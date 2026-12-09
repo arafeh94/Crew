@@ -461,12 +461,40 @@ public sealed partial class SettingsPage
         var pill = Ok("Connected");
         var account = SRow("Not connected", "Windows keeps the sign-in; Crew never sees your password.", pill, disconnect, connect);
         account.Under(Result(_teamsResult));
+
+        // OneDrive storage: the user's private Crew folder (Files.ReadWrite.AppFolder), allowed once with Allow.
+        const string storageHelp = "A private Crew folder in your OneDrive for your settings, notes and files. Only you can see it.";
+        var allow = CrewButton("", "Allow");
+        var allowed = Ok("Allowed");
+        var storage = SRow("OneDrive storage", storageHelp, allowed, allow);
+        var storageFor = "";   // the account last checked, so a redraw doesn't ask OneDrive again
+        async Task StorageAsync(bool ask)
+        {
+            var who = _teamsAccount;
+            storageFor = who;
+            allowed.Visibility = Visibility.Collapsed;
+            allow.Visibility = Visibility.Visible;
+            storage.Help.Text = who.Length > 0 ? storageHelp : storageHelp + " Connect your Microsoft account first.";
+            allow.IsEnabled = false;
+            if (who.Length == 0) return;
+            var (folder, error) = await Services.TeamsClock.Instance.StorageCheckAsync(ask, CancellationToken.None, who);
+            if (who != _teamsAccount) return;   // the account changed meanwhile: its own check shows
+            allow.IsEnabled = true;
+            var ok = folder is not null;
+            allowed.Visibility = ok ? Visibility.Visible : Visibility.Collapsed;
+            allow.Visibility = ok ? Visibility.Collapsed : Visibility.Visible;
+            if (ok) storage.Help.Text = $"{storageHelp} Your folder: OneDrive › {folder!.Replace("/", " › ")}";
+            if (ask) Toast(storage.Root, ok ? "OneDrive storage allowed" : error ?? "OneDrive storage wasn't allowed", error: !ok);
+        }
+        allow.Click += async (_, _) => await StorageAsync(ask: true);
+
         void Show()
         {
             var on = _teamsAccount.Length > 0;
             account.Label.Text = on ? _teamsAccount : "Not connected";
             pill.Visibility = disconnect.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
             connect.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+            if (_teamsAccount != storageFor || !on) _ = StorageAsync(ask: false);
         }
         connect.Click += async (_, _) => { await TeamsConnectAsync(); Show(); };
         disconnect.Click += async (_, _) =>
@@ -485,6 +513,7 @@ public sealed partial class SettingsPage
         });
         return Page(
             Label("Account"), Group(account.Root),
+            Label("Storage"), Group(storage.Root),
             Label("Teams Shifts"), Group(SRow("Time card team", "Its Shifts schedule holds your time card for clocking in and out from the top bar.", _teamsTeam.Root).Root));
     }
 

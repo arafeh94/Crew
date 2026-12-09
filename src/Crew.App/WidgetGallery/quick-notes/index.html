@@ -121,6 +121,20 @@ main{flex:1;min-height:0;overflow:auto;padding:0 32px 32px}
 .additem{display:flex;align-items:center;gap:10px;height:32px;border:0;background:none;color:var(--muted);padding:0}
 .additem:hover{color:var(--text)}
 .links{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+/* reminders: the chip under the text, the suggestion for "remind me in 10 min", the menu of times */
+.remind:empty{display:none}
+.rchip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 6px 0 10px;border-radius:6px;border:0;background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent-soft);font-size:13px;font-weight:600}
+.rchip.ask{padding-right:10px;background:none;border:1px dashed var(--accent-line);cursor:pointer;transition:background .15s}
+.rchip.ask:hover{background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.rchip .rx{display:inline-grid;place-items:center;width:20px;height:20px;border:0;border-radius:4px;background:none;color:inherit;opacity:.7}
+.rchip .rx:hover{opacity:1;background:color-mix(in srgb,var(--accent) 20%,transparent)}
+.rmenu{flex-direction:column;gap:2px;padding:6px;min-width:270px}
+.ritem{display:flex;justify-content:space-between;gap:16px;padding:8px 10px;border:0;border-radius:5px;background:none;color:var(--text);font-size:13px;text-align:left}
+.ritem:hover{background:rgba(255,255,255,.07)}
+.rpick{display:flex;gap:6px;padding:6px 4px 2px;border-top:1px solid #333;margin-top:4px}
+.rdate{flex:1;min-width:0;height:32px;padding:0 8px;border-radius:6px;border:1px solid var(--line2);background:var(--field);color:var(--text);color-scheme:dark;font:inherit;font-size:13px}
+.rset{height:32px;padding:0 12px;border-radius:6px;border:0;background:var(--accent-btn);color:var(--on-accent);font-weight:600}
+.rfoot{display:flex;align-items:center;gap:4px;color:var(--accent-soft)}
 .drop{border:1.5px dashed rgba(255,255,255,.14);border-radius:8px;padding:14px;display:flex;flex-direction:column;gap:12px;transition:border-color .15s,background .15s}
 .drop.over{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 6%,transparent)}
 .ed .thumb{width:140px;height:100px}
@@ -208,8 +222,9 @@ main{flex:1;min-height:0;overflow:auto;padding:0 32px 32px}
 <div id="toastRoot"></div>
 <input type="file" id="filePick" multiple class="hidden">
 <!-- The ?v= changes with every release of these files: Crew's browser caches them, and a page with an older one breaks. -->
-<script src="notes.js?v=2"></script>
-<script src="store.js?v=2"></script>
+<script src="notes.js?v=3"></script>
+<script src="store.js?v=3"></script>
+<script src="sync.js?v=1"></script>
 <script>
 (() => {
 const N = window.NotesLib;
@@ -225,6 +240,8 @@ const I = {
   close:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>',
   x:'<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>',
   plus:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
+  bell:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>',
+  bellSm:'<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>',
   link:'<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>',
 };
 
@@ -245,20 +262,49 @@ const S = {
   view: 'grid', q: '', focusId: null, selId: null, palette: null, newId: null,
   notes: [], loaded: false,
   pending: null,              // a deleted note in its undo window: {note, idx, timer}
+  remind: null,               // the reminder menu open: "noteId|where\"
 };
 let people = new Map();       // handle → teammate, from crew.context()
 let known = [];               // [{key, summary}] Crew already has, for #task suggestions
 const byId = id => S.notes.find(n => n.id === id);
 const touch = n => { n.updatedAt = Date.now(); };
 
-/* ---------- storage (all of it goes through notesStore) ---------- */
+/* ---------- storage (all of it goes through notesStore; the OneDrive copy through notesSync) ---------- */
+const blobs = NotesStore.idbBackend();
+// A note in its undo window is still saved, so closing Crew then doesn't lose it.
+const snapshot = () => S.pending ? N.restore(S.notes, S.pending.note, S.pending.idx) : S.notes;
 const store = NotesStore.createNotesStore({
   kv: NotesStore.kvBackend(crew),
-  blobs: NotesStore.idbBackend(),
-  // A note in its undo window is still saved, so closing Crew then doesn't lose it.
-  snapshot: () => S.pending ? N.restore(S.notes, S.pending.note, S.pending.idx) : S.notes,
-  onStatus: (state, err) => { paintStatus(); if (state === 'error' && err?.quota) infoToast('Storage full — remove some attachments'); },
+  blobs,
+  snapshot,
+  onStatus: (state, err) => {
+    paintStatus();
+    if (state === 'error' && err?.quota) infoToast('Storage full — remove some attachments');
+    if (state === 'saved') { sync.soon(); remindersSoon(); }
+  },
+  fetchMissing: ref => sync.download(ref),
+  filesDeleted: refs => sync.removeFiles(refs),
 });
+// Synced to the signed-in account's OneDrive when Crew has it allowed (Settings → Microsoft); else only on this PC.
+const sync = NotesSync.createNotesSync({
+  cloud: crew && crew.cloud ? crew.cloud : null,
+  kv: NotesStore.kvBackend(crew),
+  blobs,
+  snapshot,
+  apply: applyRemote,
+  onStatus: () => paintStatus(),
+});
+/** Notes changed on another PC: shown and saved here. A note open for typing keeps what's being typed. */
+function applyRemote(notes) {
+  const pend = S.pending && S.pending.note.id;
+  S.notes = pend ? notes.filter(n => n.id !== pend) : notes;
+  saveNow();
+  if (!S.loaded) return;
+  if (S.focusId && !byId(S.focusId)) { closeFocus(); return; }
+  if (document.activeElement?.matches('input,textarea')) { refreshPreviews(); return; }
+  render();
+  if (S.focusId) rerenderEditors();
+}
 const saveNow = () => store.saveNow();
 const saveSoon = () => store.saveSoon();
 const savePrefs = () => store.savePrefs({ view: S.view, selectedId: S.selId });
@@ -266,7 +312,11 @@ const savePrefs = () => store.savePrefs({ view: S.view, selectedId: S.selId });
 function statusHtml() {
   const st = store.status;
   if (st === 'error') return `<button type="button" class="saved failed" data-act="retry"><i></i>Not saved — retry</button>`;
-  return `<span class="saved ${st === 'saving' ? 'saving' : ''}"><i></i>${st === 'saving' ? 'Saving…' : 'Saved'}</span>`;
+  if (st === 'saving') return `<span class="saved saving"><i></i>Saving…</span>`;
+  // Saved here; then where the OneDrive copy is.
+  if (sync.status === 'error') return `<button type="button" class="saved failed" data-act="cloudretry"><i></i>Saved here · sync failed — retry</button>`;
+  if (sync.status === 'syncing') return `<span class="saved saving"><i></i>Syncing…</span>`;
+  return `<span class="saved"><i></i>${sync.status === 'synced' ? 'Saved to OneDrive' : 'Saved'}</span>`;
 }
 function paintStatus() { document.querySelectorAll('[data-status]').forEach(s => { s.innerHTML = statusHtml(); }); }
 
@@ -310,6 +360,53 @@ function palette(n, where) {
     `<button class="sw ${n.color === k ? 'sel' : ''}" style="background:${c.dot}" data-color="${k}" aria-label="${k}"></button>`).join('')}</div>`;
 }
 
+/* ---------- reminders ---------- */
+// Under the text: the reminder set (with ✕), else a one-click suggestion when the text asks for one ("remind me in 10 min").
+function remindHtml(n) {
+  const now = Date.now();
+  if (n.remindAt > now) return `<span class="rchip">${I.bellSm}${esc(N.reminderLabel(n.remindAt, now))}<button type="button" class="rx" data-act="unremind" aria-label="Remove the reminder">${I.x}</button></span>`;
+  const s = N.parseReminder(n.text, now);
+  if (!s) return '';
+  const when = N.reminderLabel(s.at, now);
+  return `<button type="button" class="rchip ask" data-act="remindat" data-at="${s.at}">${I.bellSm}Remind me ${esc(when.charAt(0).toLowerCase() + when.slice(1))}</button>`;
+}
+const localInput = ms => new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+function remindMenu(n, where) {
+  if (S.remind !== n.id + '|' + where) return '';
+  const now = Date.now();
+  return `<div class="pal rmenu" style="top:56px;right:20px" role="menu" aria-label="Remind me">
+    ${N.reminderChoices(now).map(c => `<button type="button" class="ritem" role="menuitem" data-act="remindat" data-at="${c.at}"><span>${esc(c.label)}</span><span class="muted">${esc(N.reminderLabel(c.at, now))}</span></button>`).join('')}
+    <div class="rpick"><input type="datetime-local" class="rdate" value="${localInput(n.remindAt > now ? n.remindAt : now + 3600000)}" min="${localInput(now)}" aria-label="Pick a date and time"><button type="button" class="rset" data-act="remindpick">Set</button></div>
+  </div>`;
+}
+function setReminder(n, at) {
+  if (at) n.remindAt = at; else delete n.remindAt;
+  S.remind = null;
+  touch(n); saveNow(); rerenderEditors();
+  if (at) infoToast(crew && crew.reminders ? `Reminder set for ${N.reminderLabel(at, Date.now()).replace(/^T/, 't')}` : 'Reminders need Crew');
+}
+// Crew keeps the reminders (so they fire while this page sleeps): after each save, its list is made to match the notes.
+let remindTimer = null, lastReminded = null;
+const remindersSoon = () => { clearTimeout(remindTimer); remindTimer = setTimeout(syncReminders, 800); };
+async function syncReminders() {
+  if (!crew || !crew.reminders || !S.loaded) return;
+  try {
+    const now = Date.now();
+    const have = new Map((await crew.reminders.list()).map(r => [r.id, r]));
+    let shown = false;
+    for (const n of S.notes) {
+      if (!n.remindAt) continue;
+      const r = have.get(n.id);
+      if (n.remindAt <= now) { if (!r) { delete n.remindAt; shown = true; } continue; }   // Crew has shown it: done
+      const title = N.title(n).slice(0, 100);
+      if (!r || r.at !== n.remindAt || r.title !== title) await crew.reminders.set(n.id, { at: n.remindAt, title, text: 'Reminder from Quick notes' });
+    }
+    const want = new Set(S.notes.filter(n => n.remindAt).map(n => n.id));
+    for (const id of have.keys()) if (!want.has(id)) await crew.reminders.remove(id);
+    if (shown) { saveNow(); if (!document.activeElement?.matches('input,textarea')) refreshPreviews(); }
+  } catch (e) { console.warn('Quick notes: reminders', e); }
+}
+
 /* ---------- grid ---------- */
 function cardHtml(n) {
   const c = COLORS[n.color];
@@ -319,6 +416,7 @@ function cardHtml(n) {
     ${checklistPreview(n)}${attachPreview(n)}
     <div class="foot">${n.pinned ? `<span style="color:${c.dot};display:flex">${I.pin}</span>` : ''}<span>${ago(n.updatedAt)}</span>
       ${n.files.length ? `<span style="display:flex;align-items:center;gap:3px">· ${I.clipSm}${n.files.length}</span>` : ''}
+      ${n.remindAt > Date.now() ? `<span class="rfoot">· ${I.bellSm}${esc(N.reminderLabel(n.remindAt, Date.now()))}</span>` : ''}
       <span style="margin-left:auto"></span>
       <span class="acts">${btn(I.pin, n.pinned ? 'Unpin' : 'Pin', 'pin', n.pinned ? 'on' : '')}${btn(I.pal, 'Colour', 'palette')}${btn(I.trash, 'Delete', 'delete')}</span>
     </div>${palette(n, 'card')}</article>`;
@@ -369,11 +467,12 @@ function renderEditor(root, n, mode) {
       <span class="muted" data-edited>${n.pinned ? 'Pinned · ' : ''}edited ${ago(n.updatedAt).toLowerCase()}</span>
       <span data-status>${statusHtml()}</span>
       <span style="margin-left:auto"></span>
-      ${btn(I.check, 'Add checklist item', 'additem')}${btn(I.clip, 'Attach files', 'attach')}${btn(I.pin, n.pinned ? 'Unpin' : 'Pin', 'pin', n.pinned ? 'on' : '')}${btn(I.pal, 'Colour', 'palette')}${btn(I.trash, 'Delete', 'delete')}
+      ${btn(I.bell, n.remindAt > Date.now() ? 'Change the reminder' : 'Remind me', 'remind', n.remindAt > Date.now() ? 'on' : '')}${btn(I.check, 'Add checklist item', 'additem')}${btn(I.clip, 'Attach files', 'attach')}${btn(I.pin, n.pinned ? 'Unpin' : 'Pin', 'pin', n.pinned ? 'on' : '')}${btn(I.pal, 'Colour', 'palette')}${btn(I.trash, 'Delete', 'delete')}
       ${mode === 'focus' ? btn(I.close, 'Close (Esc)', 'close') : ''}
     </div>
-    ${palette(n, mode)}
+    ${palette(n, mode)}${remindMenu(n, mode)}
     <textarea class="body" rows="1" placeholder="Write a note… issue keys like INSTRUCT-1011 become links" aria-label="Note text">${esc(n.text)}</textarea>
+    <div class="remind" data-remind>${remindHtml(n)}</div>
     ${n.items.length ? `<ul class="items" style="margin:0">${n.items.map(i => `<li class="item ${i.done ? 'done' : ''}" data-item="${esc(i.id)}">
       <input type="checkbox" class="cb" data-toggle="${esc(i.id)}" ${i.done ? 'checked' : ''} aria-label="Done">
       <input class="itxt" value="${esc(i.text)}" placeholder="List item" aria-label="List item">
@@ -406,7 +505,7 @@ function renderOverlay() {
 }
 function openFocus(id, caretEnd = true) {
   returnFocus = document.activeElement;
-  S.focusId = id; S.palette = null; renderOverlay();
+  S.focusId = id; S.palette = null; S.remind = null; renderOverlay();
   const t = $('#sheet textarea.body'); if (t) { t.focus(); if (caretEnd) t.setSelectionRange(t.value.length, t.value.length); }
 }
 function closeFocus(after) {
@@ -415,7 +514,7 @@ function closeFocus(after) {
   store.flush();
   ov.classList.add('closing');
   setTimeout(() => {
-    S.focusId = null; S.palette = null; renderOverlay();
+    S.focusId = null; S.palette = null; S.remind = null; renderOverlay();
     const n = byId(id);
     if (n && N.isEmpty(n)) { S.notes = S.notes.filter(x => x !== n); saveNow(); }   // an empty note just goes, no toast
     render();
@@ -685,11 +784,21 @@ document.addEventListener('click', e => {
   const a = t.closest('[data-act]');
   if (a) {
     if (a.dataset.act === 'retry') { store.retry(); return; }
+    if (a.dataset.act === 'cloudretry') { sync.sync(); return; }
     const n = noteOf(a); if (!n) return;
     const where = a.closest('.card') ? 'card' : (S.focusId ? 'focus' : 'pane');
     switch (a.dataset.act) {
       case 'pin': n.pinned = !n.pinned; touch(n); saveNow(); S.focusId || S.view === 'list' ? rerenderEditors() : renderGrid(); break;
-      case 'palette': S.palette = S.palette === n.id + '|' + where ? null : n.id + '|' + where; where === 'card' ? renderGrid() : rerenderEditors(); break;
+      case 'palette': S.remind = null; S.palette = S.palette === n.id + '|' + where ? null : n.id + '|' + where; where === 'card' ? renderGrid() : rerenderEditors(); break;
+      case 'remind': S.palette = null; S.remind = S.remind === n.id + '|' + where ? null : n.id + '|' + where; rerenderEditors(); break;
+      case 'remindat': setReminder(n, Number(a.dataset.at)); break;
+      case 'remindpick': {
+        const v = a.closest('.rmenu').querySelector('.rdate').value;
+        const at = v ? new Date(v).getTime() : NaN;
+        if (!(at > Date.now())) { infoToast('Pick a time that hasn\u2019t passed'); break; }
+        setReminder(n, at); break;
+      }
+      case 'unremind': setReminder(n, null); break;
       case 'delete': deleteNote(n.id); break;
       case 'close': closeFocus(); break;
       case 'additem': addItem(n); break;
@@ -699,6 +808,7 @@ document.addEventListener('click', e => {
     return;
   }
   if (S.palette && !t.closest('.pal')) { S.palette = null; S.focusId ? rerenderEditors() : (S.view === 'grid' ? renderGrid() : rerenderEditors()); }
+  if (S.remind && !t.closest('.rmenu')) { S.remind = null; rerenderEditors(); }
   const card = t.closest('.card');
   if (card) return openFocus(card.dataset.id);
   if (t.id === 'ov') closeFocus();
@@ -729,6 +839,8 @@ document.addEventListener('input', e => {
   let box = ed.querySelector('.links');
   if (!box && html) { box = document.createElement('div'); box.className = 'links'; ed.querySelector('.drop').before(box); }
   if (box) { html ? box.innerHTML = html : box.remove(); }
+  const remind = ed.querySelector('[data-remind]');
+  if (remind && t.matches('textarea.body')) remind.innerHTML = remindHtml(n);
 });
 document.addEventListener('focusout', e => {
   if (e.target.matches?.('textarea.body, input.itxt')) { closeSuggest(); store.flush(); }
@@ -802,12 +914,28 @@ async function start() {
   S.loaded = true;
   render();
   if (crew) {
-    crew.on('hidden', () => store.flush());
-    crew.on('shown', loadContext);
+    crew.on('hidden', () => { store.flush(); if (sync.ready) sync.sync(); });
+    crew.on('shown', () => {
+      loadContext();
+      if (sync.ready) sync.sync(); else sync.start();
+      // Opened from a reminder's notification: show that note.
+      if (lastReminded && byId(lastReminded) && !S.focusId) { S.view === 'list' ? (S.selId = lastReminded, render()) : openFocus(lastReminded); }
+      lastReminded = null;
+    });
+    // A reminder Crew just showed: the note's reminder is done.
+    crew.on('reminder', e => {
+      const n = byId(e && e.id); if (!n) return;
+      delete n.remindAt; saveNow(); lastReminded = n.id;
+      if (!document.activeElement?.matches('input,textarea')) { render(); if (S.focusId) rerenderEditors(); }
+    });
     crew.on('boardChanged', loadContext);
     requestAnimationFrame(() => crew.ready());
   }
   loadContext();
+  // Another PC's changes arrive every minute while the notes are on screen, and whenever they're opened.
+  sync.start();
+  syncReminders();
+  setInterval(() => { if (!document.hidden && sync.ready) sync.sync(); }, 60000);
   store.cleanOrphans(S.notes).catch(() => {});
 }
 start();
