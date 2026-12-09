@@ -15,7 +15,7 @@ namespace Crew.App.Views;
 internal sealed partial class GitPage
 {
     private const double RowHeight = 30, LaneWidth = 14, LaneStart = 10;
-    private const int FirstCommits = 40, MoreCommits = 150, KeptGraphs = 12;
+    private const int FirstCommits = 40, MoreCommits = 150, KeptGraphs = 100;
     private static readonly FontFamily Mono = new("Cascadia Mono, Consolas");
 
     private string? _selBranch;
@@ -25,20 +25,40 @@ internal sealed partial class GitPage
     private int _commitLoad, _branchLoad;
     private CancellationTokenSource? _branchCts;
 
-    /// <summary>A branch's graph, drawn once and kept (the last <see cref="KeptGraphs"/> branches looked at).</summary>
+    /// <summary>
+    /// A branch's graph as it was last shown (the last <see cref="KeptGraphs"/> branches looked at): which rows, in
+    /// order. The rows themselves are in <see cref="_graphRows"/>, shared by every branch they appear in.
+    /// </summary>
     private sealed class GraphView(string branch)
     {
         public string Branch { get; } = branch;
-        public StackPanel Panel { get; set; } = new();
-        public string Key { get; set; } = "";
+        public List<string> Rows { get; set; } = [];
+        public Button? Older { get; set; }
         public int Limit { get; set; } = FirstCommits;
         public Dictionary<string, Border> Marks { get; set; } = [];
     }
 
-    private readonly Dictionary<string, GraphView> _graphs = [];
-    private readonly LinkedList<string> _graphOrder = new();
+    /// <summary>A commit's row in the graph and its selection mark.</summary>
+    private sealed record GraphCell(FrameworkElement Root, Border Mark);
+
+    /// <summary>
+    /// Every commit row built, keyed by what it draws (<see cref="RowKey"/>): a branch shown again, or one sharing
+    /// history with a branch already seen, takes its rows from here and builds only new ones. At most
+    /// <see cref="PooledRows"/> (the rows off screen go first).
+    /// </summary>
+    private readonly Dictionary<string, GraphCell> _graphRows = [];
+    private const int PooledRows = 2500;
+
+    /// <summary>The one panel the graph on screen is arranged in.</summary>
+    private readonly StackPanel _graphPanel = new();
+
+    private Dictionary<string, GraphView> _graphs = [];
+    private LinkedList<string> _graphOrder = new();
     private GraphView? _graphView;
     private readonly Grid _graphHost = new();
+
+    /// <summary>What the commit pane shows (repo, branch, checked-out branch, commit): the same again loads nothing.</summary>
+    private string? _detailOf;
 
     private readonly TextBlock _branchTitle = new() { FontSize = 18, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TextBlock _branchSub = new() { FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis };
@@ -134,13 +154,13 @@ internal sealed partial class GitPage
         return col;
     }
 
+    /// <summary>A repo not seen yet: skeletons in the middle (its graphs, if any, are the repo's memory, not cleared here).</summary>
     private void ClearMiddle()
     {
         _branchCts?.Cancel();
-        _graphs.Clear();
-        _graphOrder.Clear();
         _graphHost.Children.Clear();
         _graphView = null;
+        _detailOf = null;
         _detail.Visibility = Visibility.Collapsed;
         _branchTitle.Text = "";
         _branchSub.Text = "";
@@ -181,8 +201,9 @@ internal sealed partial class GitPage
         var load = ++_branchLoad;
         _branchCts?.Cancel();
         var cts = _branchCts = new CancellationTokenSource();
+        // From memory first: the graph as it was last shown, at once. Git is asked after, and only what changed moves.
         var kept = _graphs.GetValueOrDefault(name);
-        if (kept is not null) ShowGraph(kept);
+        if (kept is { Rows.Count: > 0 } && kept.Rows.All(_graphRows.ContainsKey)) ShowGraph(kept);
         else
         {
             _graphHost.Children.Clear();
@@ -197,15 +218,15 @@ internal sealed partial class GitPage
             var view = kept ?? new GraphView(name);
             var commits = await Task.Run(() => _git.LogAsync(repo, ["refs/heads/" + name], view.Limit, cts.Token));
             if (load != _branchLoad || repo != _repo) return;
-            var key = string.Join(",", commits.Select(c => c.Hash));
-            if (key != view.Key && !await DrawGraphAsync(view, commits, key, load)) return;
+            if (!await DrawGraphAsync(view, commits, load)) return;
             ShowGraph(view);
             _middleSkeleton.Visibility = Visibility.Collapsed;
             _middleEmpty.Visibility = commits.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             _middleEmpty.Text = "No commits on this branch yet.";
             var keep = keepCommit && _selCommit is { } sc && commits.Any(c => c.Hash == sc.Hash) ? _selCommit : commits.FirstOrDefault();
-            if (keep is not null && keep.Hash != _selCommit?.Hash) await SelectCommitAsync(keep);
-            else if (keep is not null) MarkCommit();
+            if (keep is null) { }
+            else if (_detailOf == DetailOf(keep)) { _selCommit = keep; MarkCommit(); } // already on screen
+            else await SelectCommitAsync(keep);
         }
         catch (OperationCanceledException) { } // another branch was clicked
         catch (Exception ex)
@@ -215,63 +236,77 @@ internal sealed partial class GitPage
         }
     }
 
-    /// <summary>Puts a kept graph on screen (its panel is moved in, nothing is drawn).</summary>
+    private string DetailOf(LogCommit c) => $"{_repo}|{_selBranch}|{_current}|{c.Hash}";
+
+    /// <summary>
+    /// Puts a branch's graph on screen from the kept rows: only rows out of place move (two branches sharing history
+    /// share rows), nothing is built.
+    /// </summary>
     private void ShowGraph(GraphView view)
     {
         var moved = _graphView?.Branch != view.Branch;
         _graphView = view;
-        if (_graphHost.Children.Count != 1 || _graphHost.Children[0] != view.Panel)
+        List<UIElement> order = [.. view.Rows.Select(k => (UIElement)_graphRows[k].Root)];
+        if (view.Older is { } older) order.Add(older);
+        Place(_graphPanel, order);
+        if (_graphHost.Children.Count != 1 || _graphHost.Children[0] != _graphPanel)
         {
             _graphHost.Children.Clear();
-            _graphHost.Children.Add(view.Panel);
+            _graphHost.Children.Add(_graphPanel);
         }
         _middleSkeleton.Visibility = Visibility.Collapsed;
+        MarkCommit(); // a row shared with another branch may still carry that branch's mark
         if (moved) _graphScroll.ChangeView(null, 0, null, disableAnimation: true);
     }
 
     /// <summary>
-    /// Draws a branch's graph: one row per commit, its lanes in its own canvas, so rows stack into one picture. Drawn
-    /// in small batches (a click between them is handled at once, not queued behind the rest); a new graph shows as
-    /// it draws, a kept one is swapped when done. False when another branch was picked meanwhile.
+    /// What a commit's row draws: the commit, its lanes and lines, the graph's width and its age as shown. Two rows
+    /// with the same key look the same, so one is kept for both.
     /// </summary>
-    private async Task<bool> DrawGraphAsync(GraphView view, IReadOnlyList<LogCommit> commits, string key, int load)
+    private static string RowKey(GraphRow r, double width, DateTimeOffset now) =>
+        $"{r.Commit.Hash}|{r.Lane}|{r.Color}|{width}|{Ago(r.Commit.At, now)}|"
+        + string.Join(";", r.Lines.Select(l => $"{l.FromLane},{(int)l.FromY},{l.ToLane},{(int)l.ToY},{l.Color}"));
+
+    /// <summary>
+    /// Lays out a branch's graph and builds only the rows not kept yet (a new commit, a lane that moved), in small
+    /// batches so a click between them is handled at once. The branch's row list is then what <see cref="ShowGraph"/>
+    /// arranges. False when another branch was picked meanwhile.
+    /// </summary>
+    private async Task<bool> DrawGraphAsync(GraphView view, IReadOnlyList<LogCommit> commits, int load)
     {
         var started = Stopwatch.StartNew();
         var rows = CommitGraph.Lay(commits);
         var lanes = rows.Count == 0 ? 1 : rows.Max(r => r.Lanes);
         var width = LaneStart * 2 + (lanes - 1) * LaneWidth;
         var now = DateTimeOffset.Now;
-        var panel = new StackPanel();
-        var marks = new Dictionary<string, Border>();
-        var fresh = !_graphs.ContainsKey(view.Branch);
-        if (fresh)
-        {
-            _graphView = null;
-            _graphHost.Children.Clear();
-            _graphHost.Children.Add(panel);
-            _middleSkeleton.Visibility = Visibility.Collapsed;
-            _graphScroll.ChangeView(null, 0, null, disableAnimation: true);
-        }
+        var keys = rows.Select(r => RowKey(r, width, now)).ToList();
+        var built = 0;
         for (var i = 0; i < rows.Count; i++)
         {
-            panel.Children.Add(CommitRow(rows[i], width, now, marks));
-            if (i % 12 != 11) continue;
+            if (_graphRows.ContainsKey(keys[i])) continue;
+            _graphRows[keys[i]] = CommitRow(rows[i], width, now);
+            if (++built % 12 != 0) continue;
             await Task.Delay(1);
             if (load != _branchLoad) return false;
         }
         if (commits.Count >= view.Limit)
         {
-            var older = CrewButton("", "Show older", text: true);
-            older.Margin = new Thickness(4, 6, 0, 4);
-            older.Click += (_, _) =>
+            if (view.Older is null)
             {
-                view.Limit += MoreCommits;
-                older.IsEnabled = false;
-                _ = ShowBranchAsync(keepCommit: true);
-            };
-            panel.Children.Add(older);
+                var older = view.Older = CrewButton("", "Show older", text: true);
+                older.Margin = new Thickness(4, 6, 0, 4);
+                older.Click += (_, _) =>
+                {
+                    view.Limit += MoreCommits;
+                    older.IsEnabled = false;
+                    _ = ShowBranchAsync(keepCommit: true);
+                };
+            }
+            view.Older.IsEnabled = true;
         }
-        (view.Panel, view.Marks, view.Key) = (panel, marks, key);
+        else view.Older = null;
+        view.Rows = keys;
+        view.Marks = rows.Select((r, i) => (r.Commit.Hash, _graphRows[keys[i]].Mark)).ToDictionary(x => x.Hash, x => x.Mark);
         _graphs[view.Branch] = view;
         _graphOrder.Remove(view.Branch);
         _graphOrder.AddFirst(view.Branch);
@@ -280,7 +315,12 @@ internal sealed partial class GitPage
             _graphs.Remove(_graphOrder.Last!.Value);
             _graphOrder.RemoveLast();
         }
-        Log.Write($"timing: git graph {view.Branch} {rows.Count} rows in {started.ElapsedMilliseconds} ms");
+        if (_graphRows.Count > PooledRows) // the rows off screen go; a branch that used them builds them again
+        {
+            var shown = keys.ToHashSet();
+            foreach (var gone in _graphRows.Keys.Where(k => !shown.Contains(k)).ToList()) _graphRows.Remove(gone);
+        }
+        if (built > 0) Log.Write($"timing: git graph {view.Branch} {built} of {rows.Count} rows built in {started.ElapsedMilliseconds} ms");
         return true;
     }
 
@@ -291,7 +331,7 @@ internal sealed partial class GitPage
         return all[color % all.Length];
     }
 
-    private Border CommitRow(GraphRow r, double graphWidth, DateTimeOffset now, Dictionary<string, Border> marks)
+    private GraphCell CommitRow(GraphRow r, double graphWidth, DateTimeOffset now)
     {
         var p = P;
         var canvas = new Canvas { Width = graphWidth, Height = RowHeight, IsHitTestVisible = false };
@@ -338,8 +378,7 @@ internal sealed partial class GitPage
         var card = new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(p.Card, 0), Child = new Grid { Children = { mark, grid } } };
         var root = Pressable(card, () => _ = SelectCommitAsync(c));
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(root, $"Commit {c.Short} {c.Subject}");
-        marks[c.Hash] = mark;
-        return root;
+        return new GraphCell(root, mark);
     }
 
     private void MarkCommit()
@@ -353,6 +392,7 @@ internal sealed partial class GitPage
     private async Task SelectCommitAsync(LogCommit c)
     {
         _selCommit = c;
+        _detailOf = DetailOf(c);
         _commitDiffForAi = null;
         MarkCommit();
         MarkHistory();

@@ -39,13 +39,13 @@ internal sealed partial class GitPage
     private IReadOnlyList<LocalBranch> _branches = [];
     private IReadOnlyList<LocalBranch> _branchesRead = [];
     /// <summary>The branches picked in the list (Ctrl+click adds one, Shift+click a range); always holds the selected one.</summary>
-    private readonly HashSet<string> _picked = [];
+    private HashSet<string> _picked = [];
     private IReadOnlyList<RemoteBranch> _remotes = [];
     private IReadOnlyList<StashEntry> _stashes = [];
     private IReadOnlyList<BranchPull>? _lastPullAll;
     private string? _defaultBranch;
     private IReadOnlyList<string> _recent = [];
-    private bool _busy, _loading, _fetched;
+    private bool _busy, _fetched;
 
     // Top bar
     private readonly SearchPicker _repoPicker = new("\uE8B7", "Search repositories") { NoSearch = true };
@@ -72,8 +72,9 @@ internal sealed partial class GitPage
     private readonly Button _pullAll = CrewButton("\uE896", "Pull all branches");
     private readonly StackPanel _branchFoot = new() { Spacing = 8 };
     private readonly TextBlock _leftEmpty = new() { FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(12, 16, 12, 0), Visibility = Visibility.Collapsed };
-    private readonly Dictionary<string, BranchRow> _branchRows = [];
-    private readonly Dictionary<string, Border> _stashRows = [];
+    // Each repo's rows stay in memory (GitPage.Memory.cs): coming back to a repo shows them at once.
+    private Dictionary<string, BranchRow> _branchRows = [];
+    private Dictionary<string, Border> _stashRows = [];
     private readonly Dictionary<string, Border> _historyRows = [];
 
     public UIElement Root => _root;
@@ -764,35 +765,71 @@ internal sealed partial class GitPage
 
     private async Task OpenRepoAsync(string path)
     {
+        var started = Stopwatch.StartNew();
+        Remember();
         _repo = path;
         _lastRepo = path;
         _fetched = false;
         _lastPullAll = null;
-        _selBranch = null;
-        _selCommit = null;
-        foreach (var r in _branchRows.Values) Unplace(r.Root);
-        _branchRows.Clear();
-        foreach (var r in _stashRows.Values) _stashList.Children.Remove(r);
-        _stashRows.Clear();
+        var known = Recall(path);
         _historyList.Children.Clear();
         _historyRows.Clear();
         _historyBranch = null;
         Repos();
-        ClearMiddle();
         ResetAssistant();
         if (path.Length == 0)
         {
+            ClearMiddle();
             Empty("No git repositories yet: add your project folders in Settings → Projects.");
             return;
         }
+        if (known)
+        {
+            // Shown before git answers, as it was left; the read below changes only what moved.
+            _branchCts?.Cancel();
+            _detailOf = null;
+            _detail.Visibility = Visibility.Collapsed;
+            ShowTop();
+            ShowBranches();
+            ShowStashes();
+            _ = ShowBranchAsync(keepCommit: true);
+            Log.Write($"timing: git {Name(path)} from memory in {started.ElapsedMilliseconds} ms");
+        }
+        else ClearMiddle();
         await RefreshAsync();
     }
 
-    /// <summary>Reads the repo again (branches, stashes, what's checked out) and shows what changed.</summary>
-    private async Task RefreshAsync()
+    private Task? _refresh;
+    private bool _refreshAgain;
+
+    /// <summary>
+    /// Reads the repo again (branches, stashes, what's checked out) and shows what changed. One read at a time: asked
+    /// during one (another repo picked, an action done), it reads once more after it, and the caller waits for that.
+    /// </summary>
+    private Task RefreshAsync()
     {
-        if (_repo.Length == 0 || _loading) return;
-        _loading = true;
+        if (_repo.Length == 0) return Task.CompletedTask;
+        if (_refresh is { IsCompleted: false } running)
+        {
+            _refreshAgain = true;
+            return running;
+        }
+        return _refresh = RefreshLoopAsync();
+    }
+
+    private async Task RefreshLoopAsync()
+    {
+        do
+        {
+            _refreshAgain = false;
+            await ReadRepoAsync();
+        }
+        while (_refreshAgain);
+    }
+
+    private async Task ReadRepoAsync()
+    {
+        if (_repo.Length == 0) return;
         var repo = _repo;
         try
         {
@@ -827,8 +864,7 @@ internal sealed partial class GitPage
             Log.Error("git refresh", ex);
             Toast(_root, $"Couldn't read {Name(repo)}: {First(ex.Message)}", error: true);
         }
-        finally { _loading = false; }
-        if (!_fetched && repo == _repo) await FetchAsync(repo);
+        if (!_fetched && repo == _repo) _ = FetchAsync(repo); // not awaited: the read after it waits for this one
     }
 
     /// <summary>Once per repo opened: fetch, so ahead/behind and Pull's count are current (fetch changes no branch).</summary>
@@ -977,7 +1013,7 @@ internal sealed partial class GitPage
                     else
                     {
                         Toast(_root, "Switched to " + name);
-                        _selBranch = name;
+                        ShowCheckedOut(name);
                     }
                 });
                 return;
@@ -990,13 +1026,13 @@ internal sealed partial class GitPage
                 await RunAsync($"Switched to {name} with your changes", async ct =>
                 {
                     await Task.Run(() => _git.SwitchBringingAsync(repo, name, ct));
-                    _selBranch = name;
+                    ShowCheckedOut(name);
                 });
             else
                 await RunAsync("", async ct =>
                 {
                     await Task.Run(() => _git.StashAndSwitchAsync(repo, from, name, ct));
-                    _selBranch = name;
+                    ShowCheckedOut(name);
                     Toast(_root, $"Switched to {name} · your changes on {from} are in Stashes", action: ("Show", () => { _tabs.Select(1); ShowLeft(); }));
                 });
         }
