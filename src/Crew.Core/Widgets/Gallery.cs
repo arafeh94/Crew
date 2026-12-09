@@ -6,14 +6,22 @@ namespace Crew.Core.Widgets;
 /// apart in the gallery, or null for a plain card.</param>
 /// <param name="Version">meta.json's "version" (1.2, 2.0.1), shown on its card and in the widget.</param>
 /// <param name="Type">meta.json's "type" (game, chat, utility, report), lower-case, shown as a tag on its card.</param>
-public record GalleryItem(string Slug, string Name, string Icon, string Description, string Dir, string? Color = null, string? Version = null, string? Type = null);
+/// <param name="Featured">Its place in the gallery's featured.json (0 first), or null when it isn't featured.</param>
+public record GalleryItem(string Slug, string Name, string Icon, string Description, string Dir, string? Color = null, string? Version = null, string? Type = null, int? Featured = null);
 
 /// <summary>The ready-made widgets shipped with Crew (WidgetGallery\&lt;slug&gt;\ with index.html and meta.json).</summary>
 public static class Gallery
 {
+    /// <summary>The gallery's list of featured widgets: a JSON array of folder names, in the order they show.</summary>
+    public const string FeaturedFile = "featured.json";
+
+    /// <summary>What a widget uses, as <see cref="Uses"/> names it, in the order a store lists them.</summary>
+    public static readonly string[] UseKinds = ["jira", "bugs", "ai", "teams", "files", "notify"];
+
     public static IReadOnlyList<GalleryItem> List(string root)
     {
         if (!Directory.Exists(root)) return [];
+        var featured = FeaturedSlugs(root);
         return Directory.GetDirectories(root)
             .Where(d => File.Exists(Path.Combine(d, "index.html")))
             .Select(d =>
@@ -21,10 +29,55 @@ public static class Gallery
                 var slug = Path.GetFileName(d);
                 var meta = Path.Combine(d, "meta.json");
                 var (name, icon, description) = Meta.Read(meta);
-                return new GalleryItem(slug, name ?? slug, icon ?? WidgetStore.DefaultIcon, description ?? "", d, Meta.Color(meta), Meta.Version(meta), Meta.Type(meta));
+                var at = featured.IndexOf(slug);
+                return new GalleryItem(slug, name ?? slug, icon ?? WidgetStore.DefaultIcon, description ?? "", d, Meta.Color(meta), Meta.Version(meta), Meta.Type(meta), at >= 0 ? at : null);
             })
             .OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
+    }
+
+    /// <summary>featured.json's folder names (each once), or none when it's missing or not an array of strings.</summary>
+    private static List<string> FeaturedSlugs(string root)
+    {
+        var path = Path.Combine(root, FeaturedFile);
+        if (!File.Exists(path)) return [];
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(path));
+            if (doc.RootElement.ValueKind != JsonValueKind.Array) return [];
+            return doc.RootElement.EnumerateArray()
+                .Where(e => e.ValueKind == JsonValueKind.String)
+                .Select(e => e.GetString()!.Trim())
+                .Where(s => s.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+        catch (JsonException) { return []; }
+    }
+
+    /// <summary>
+    /// What a widget uses, from the crew calls in its .js and .html files (<see cref="UseKinds"/>, in that order): jira
+    /// (reads or changes Jira as the user: crew.jira, comment, attachment, download, jiraProjects), bugs (fills in a bug
+    /// report: crew.reportBug), ai (crew.ask), teams (crew.microsoft, crew.clock), files (folders on this PC:
+    /// crew.pickFolder, listFiles, folders), notify (crew.notify).
+    /// </summary>
+    public static IReadOnlyList<string> Uses(string dir)
+    {
+        if (!Directory.Exists(dir)) return [];
+        var calls = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var file in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories)
+                     .Where(f => f.EndsWith(".js", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".html", StringComparison.OrdinalIgnoreCase)))
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(file), @"\bcrew\.(\w+)\s*\("))
+                calls.Add(m.Groups[1].Value);
+        bool Any(params string[] names) => names.Any(calls.Contains);
+        var uses = new List<string>();
+        if (Any("jira", "comment", "attachment", "download", "jiraProjects")) uses.Add("jira");
+        if (Any("reportBug")) uses.Add("bugs");
+        if (Any("ask")) uses.Add("ai");
+        if (Any("microsoft", "clock")) uses.Add("teams");
+        if (Any("pickFolder", "listFiles", "folders")) uses.Add("files");
+        if (Any("notify")) uses.Add("notify");
+        return uses;
     }
 }
 

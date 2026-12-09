@@ -74,6 +74,56 @@ public sealed class GalleryTests : IDisposable
     }
 
     [Fact]
+    public void Featured_widgets_take_their_place_from_featured_json()
+    {
+        File_("chat/index.html");
+        File_("hop/index.html");
+        File_("notes/index.html");
+        File_("featured.json", """["hop", "gone", "chat", "hop", 3]""");
+
+        var items = Gallery.List(_root).ToDictionary(i => i.Slug, i => i.Featured);
+        Assert.Equal(0, items["hop"]);
+        Assert.Equal(2, items["chat"]); // "gone" has no folder but keeps its place
+        Assert.Null(items["notes"]);
+        Assert.Equal(3, items.Count); // featured.json is not a widget
+    }
+
+    [Fact]
+    public void No_or_a_broken_featured_json_features_nothing()
+    {
+        File_("chat/index.html");
+        Assert.Null(Gallery.List(_root).Single().Featured);
+        File_("featured.json", "{ not json");
+        Assert.Null(Gallery.List(_root).Single().Featured);
+        File_("featured.json", """{"chat": true}""");
+        Assert.Null(Gallery.List(_root).Single().Featured);
+    }
+
+    [Fact]
+    public void Uses_names_what_a_widget_calls_in_its_scripts()
+    {
+        File_("board/index.html", """<script>crew.ready(); crew.on('x', f)</script>""");
+        File_("board/app.js", "await crew.ask(p); const r = await crew.jira ('GET', u); crew.notify(t, s);");
+        File_("board/lib/more.js", "crew.clock('in'); crew.pickFolder();");
+        File_("board/notes.txt", "crew.reportBug({})"); // not a script
+        File_("plain/index.html", "<p>no crew here: crew.jiraless</p>");
+
+        Assert.Equal(["jira", "ai", "teams", "files", "notify"], Gallery.Uses(Path.Combine(_root, "board")));
+        Assert.Empty(Gallery.Uses(Path.Combine(_root, "plain")));
+        Assert.Empty(Gallery.Uses(Path.Combine(_root, "nope")));
+    }
+
+    [Fact]
+    public void Shipped_featured_widgets_all_exist()
+    {
+        var gallery = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "Crew.App", "WidgetGallery"));
+        var items = Gallery.List(gallery);
+        Assert.NotEmpty(items);
+        var featured = System.Text.Json.JsonSerializer.Deserialize<string[]>(File.ReadAllText(Path.Combine(gallery, Gallery.FeaturedFile)))!;
+        Assert.All(featured, slug => Assert.Contains(items, i => i.Slug == slug));
+    }
+
+    [Fact]
     public void Gallery_of_a_missing_folder_is_empty() => Assert.Empty(Gallery.List(Path.Combine(_root, "nope")));
 
     [Fact]
