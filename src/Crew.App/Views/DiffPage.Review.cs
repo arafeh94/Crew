@@ -434,7 +434,7 @@ public sealed partial class DiffPage
         };
         var summary = new TextBlock
         {
-            Text = verdict, FontSize = 13, LineHeight = 19, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
+            Text = Crew.Core.Git.DiffReview.Unwrap(verdict), FontSize = 13, LineHeight = 19, // reviews saved before the fix still hold the JSON TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
             Foreground = Theme.B(p.Text1), Margin = new Thickness(0, 6, 0, 0),
         };
         _verdict.Background = Theme.B(p.Card2);

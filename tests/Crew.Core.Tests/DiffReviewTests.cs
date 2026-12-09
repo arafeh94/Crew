@@ -7,6 +7,14 @@ namespace Crew.Core.Tests;
 
 public class DiffReviewTests
 {
+    [Theory]
+    [InlineData("Not ready yet: two things to fix.", "Not ready yet: two things to fix.")]
+    [InlineData("{\"summary\": \"Not ready yet: two things to fix.\"}", "Not ready yet: two things to fix.")]
+    [InlineData("```json\n{\"summary\": \"Close.\"}\n```", "Close.")]
+    [InlineData("{\"other\": 1}", "{\"other\": 1}")]
+    public void A_verdict_wrapped_in_json_shows_only_its_text(string verdict, string shown) =>
+        Assert.Equal(shown, DiffReview.Unwrap(verdict));
+
     private static readonly DiffRange Backend = new("schools_backend", @"C:\code\backend", "feat/x", "origin/feat/x", "dev", "origin/dev");
 
     private static IReadOnlyList<DiffRow> Rows()

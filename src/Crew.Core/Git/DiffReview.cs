@@ -223,9 +223,29 @@ public static class DiffReview
         if (Root(r, out var doc) is not { } root) return false;
         using (doc)
         {
-            summary = S(root, "summary");
+            summary = Unwrap(S(root, "summary"));
             return summary.Length > 0;
         }
+    }
+
+    /// <summary>
+    /// The verdict text, without a JSON wrapper the model sometimes puts inside the summary
+    /// (<c>{"summary": "Not ready yet…"}</c>): shown as is, the card read as raw JSON.
+    /// </summary>
+    public static string Unwrap(string verdict)
+    {
+        var t = RelayTargets.StripFence(verdict.Trim()).Trim();
+        for (var depth = 0; depth < 3 && t.StartsWith('{') && t.EndsWith('}'); depth++)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(t);
+                if (doc.RootElement.ValueKind != JsonValueKind.Object || S(doc.RootElement, "summary") is not { Length: > 0 } inner) break;
+                t = inner.Trim();
+            }
+            catch (JsonException) { break; }
+        }
+        return t.Length > 0 ? t : verdict.Trim();
     }
 
     private static JsonElement? Root(AskResult r, out JsonDocument? doc)
