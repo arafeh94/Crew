@@ -42,6 +42,15 @@ internal sealed class MonacoDiffView
     public event Action<string>? Resolve;
     /// <summary>@ typed in a reply: the thread's key, the letters after @, and the request number to answer with.</summary>
     public event Action<string, string, int>? Mention;
+    /// <summary>Discuss in a thread: post the reply, then Claude answers (its key, the text).</summary>
+    public event Action<string, string>? Discuss;
+    /// <summary>
+    /// Ctrl+hover or Ctrl+click on a name not defined in the file: the request number to answer with (<see cref="Definition"/>),
+    /// the name, the side (left: the base's), the file it's in, and that file's import lines.
+    /// </summary>
+    public event Action<int, string, bool, string, string>? Define;
+    /// <summary>Ctrl+click on a definition in another file of this diff: open it at this line (of the branch's version).</summary>
+    public event Action<string, int>? OpenFile;
     /// <summary>A key for Crew pressed in the diff: nextFile, prevFile, zoomIn or zoomOut.</summary>
     public event Action<string>? Key;
     /// <summary>The browser couldn't start (no WebView2 runtime): the reason.</summary>
@@ -88,6 +97,12 @@ internal sealed class MonacoDiffView
 
     /// <summary>A reply or resolve didn't go through: its buttons work again.</summary>
     public void Failed(string thread) => Post(Json(new { type = "failed", thread }));
+
+    /// <summary>The answer to a <see cref="Define"/>: the file, line and text of the definition, or null (none found).</summary>
+    public void Definition(int req, object? found) => Post(Json(new { type = "definition", req, found }));
+
+    /// <summary>Puts the cursor on a line of the file just shown (and unfolds it), as Ctrl+click lands on a definition.</summary>
+    public void Reveal(int line, bool left) => Post(Json(new { type = "reveal", line, left }));
 
     private static string Json(object o) => JsonSerializer.Serialize(o);
 
@@ -157,6 +172,7 @@ internal sealed class MonacoDiffView
             var m = doc.RootElement;
             string S(string name) => m.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
             int I(string name) => m.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : 0;
+            bool B(string name) => m.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
             switch (S("type"))
             {
                 case "ready":
@@ -174,6 +190,9 @@ internal sealed class MonacoDiffView
                 case "reply": Reply?.Invoke(S("thread"), S("text")); break;
                 case "resolve": Resolve?.Invoke(S("thread")); break;
                 case "mention": Mention?.Invoke(S("thread"), S("partial"), I("req")); break;
+                case "discuss": Discuss?.Invoke(S("thread"), S("text")); break;
+                case "define": Define?.Invoke(I("req"), S("name"), B("left"), S("from"), S("imports")); break;
+                case "openFile": OpenFile?.Invoke(S("path"), I("line")); break;
                 case "key": Key?.Invoke(S("key")); break;
             }
         }
@@ -192,13 +211,13 @@ internal sealed class MonacoDiffView
             {
                 plain = Syntax.Plain, keyword = Syntax.Keyword, str = Syntax.Str, number = Syntax.Number, comment = Syntax.Comment,
                 function = Syntax.Function, builtin = Syntax.Builtin, self = Syntax.Self, decorator = Syntax.Decorator,
-                constant = Syntax.Constant, tag = Syntax.Tag,
+                constant = Syntax.Constant, tag = Syntax.Tag, kwarg = Syntax.Kwarg, doc = Syntax.Doc, dunder = Syntax.Dunder,
             }
             : new
             {
                 plain = "#080808", keyword = "#0033B3", str = "#067D17", number = "#1750EB", comment = "#8C8C8C",
                 function = "#00627A", builtin = "#000080", self = "#94558D", decorator = "#9E880D",
-                constant = "#871094", tag = "#0033B3",
+                constant = "#871094", tag = "#0033B3", kwarg = "#660099", doc = "#8C8C8C", dunder = "#B200B2",
             };
         return Json(new
         {

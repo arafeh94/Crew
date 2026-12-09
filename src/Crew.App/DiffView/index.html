@@ -12,6 +12,16 @@
   <div id="sides"><div id="left"></div><div id="right"></div></div>
   <div id="editor"></div>
   <div id="probe" aria-hidden="true"></div>
+  <div id="peek" hidden role="dialog" aria-labelledby="peekTitle">
+    <div id="peekBar">
+      <button id="peekBack" class="btn"><span class="codicon codicon-arrow-left"></span><span>Back</span></button>
+      <span id="peekFrom"></span>
+      <span id="peekTitle"></span>
+      <span id="peekChip" class="chip"></span>
+    </div>
+    <div id="peekHead"><span id="peekWhere"></span><span id="peekPath"></span></div>
+    <div id="peekEditor"></div>
+  </div>
   <script type="module" src="dist/app.js"></script>
 </body>
 </html>

@@ -43,6 +43,9 @@ public sealed partial class PrComments(IGitRunner gh)
         return $"**Claude** · {label}{(onFile ? $" · line {c.Line}" : "")}\n\n{c.Text}\n\n<!-- crew-review severity={c.Severity} line={c.Line} -->";
     }
 
+    /// <summary>The body posted for Claude's answer in a thread (Discuss): marked as Claude's, like its comments.</summary>
+    public static string AnswerBody(string text) => $"**Claude**\n\n{text.Trim()}\n\n<!-- crew-review severity=answer -->";
+
     /// <summary>A comment's text as people read it, and whether Claude wrote it (with its severity and line).</summary>
     public static (string Text, bool Claude, string? Severity, int? Line) Read(string body)
     {

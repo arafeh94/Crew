@@ -248,7 +248,7 @@ public static class DiffReview
         return t.Length > 0 ? t : verdict.Trim();
     }
 
-    private static JsonElement? Root(AskResult r, out JsonDocument? doc)
+    internal static JsonElement? Root(AskResult r, out JsonDocument? doc)
     {
         doc = null;
         try
@@ -261,5 +261,5 @@ public static class DiffReview
         catch (JsonException) { return null; }
     }
 
-    private static string S(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
+    internal static string S(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
 }

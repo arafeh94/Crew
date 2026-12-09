@@ -18,6 +18,8 @@ import 'monaco-editor/features/gotoLine/register';
 import 'monaco-editor/features/smartSelect/register';
 import 'monaco-editor/features/cursorUndo/register';
 import 'monaco-editor/features/readOnlyMessage/register';
+import 'monaco-editor/features/gotoSymbol/register'; // Ctrl+click: go to a definition
+import 'monaco-editor/features/hover/register'; // Ctrl+hover: the definition's first lines
 import 'monaco-editor/languages/definitions/register.all';
 
 self.MonacoEnvironment = {
@@ -37,6 +39,81 @@ monaco.languages.setMonarchTokensProvider('json', {
       [/\/\*/, 'comment', '@comment'],
     ],
     comment: [[/\*\//, 'comment', '@pop'], [/./, 'comment']],
+  },
+});
+
+// Python coloured as PyCharm does. Monaco's own Python colouring knows only keywords, strings, numbers and comments at
+// a line's start (and counts built-ins as keywords): here def/class names, self, built-ins, keyword arguments,
+// docstrings, __dunder__ names, decorators, f-string braces and comments after code get their own colours.
+const PY_KEYWORDS = ['False', 'None', 'True', 'and', 'as', 'assert', 'async', 'await', 'break', 'class', 'continue', 'def',
+  'del', 'elif', 'else', 'except', 'finally', 'for', 'from', 'global', 'if', 'import', 'in', 'is', 'lambda', 'nonlocal',
+  'not', 'or', 'pass', 'raise', 'return', 'try', 'while', 'with', 'yield'];
+const PY_BUILTINS = ['abs', 'aiter', 'all', 'anext', 'any', 'ascii', 'bin', 'bool', 'breakpoint', 'bytearray', 'bytes',
+  'callable', 'chr', 'classmethod', 'compile', 'complex', 'delattr', 'dict', 'dir', 'divmod', 'enumerate', 'eval', 'exec',
+  'filter', 'float', 'format', 'frozenset', 'getattr', 'globals', 'hasattr', 'hash', 'help', 'hex', 'id', 'input', 'int',
+  'isinstance', 'issubclass', 'iter', 'len', 'list', 'locals', 'map', 'max', 'memoryview', 'min', 'next', 'object', 'oct',
+  'open', 'ord', 'pow', 'print', 'property', 'range', 'repr', 'reversed', 'round', 'set', 'setattr', 'slice', 'sorted',
+  'staticmethod', 'str', 'sum', 'super', 'tuple', 'type', 'vars', 'zip', 'Exception', 'BaseException', 'ValueError',
+  'TypeError', 'KeyError', 'IndexError', 'RuntimeError', 'AttributeError', 'NotImplementedError', 'StopIteration',
+  'OSError', 'NotImplemented', 'Ellipsis'];
+const pyCode = [
+  [/#.*$/, 'comment'],
+  [/^(\s*)(@)([A-Za-z_][\w.]*)/, ['white', 'annotation', 'annotation']],
+  [/\b(def|class)(\s+)([A-Za-z_]\w*)/, ['keyword', 'white', 'function.def']],
+  [/(?:[rR]?[fF]|[fF][rR])("""|'''|"|')/, { token: 'string', next: '@fstr.$1' }],
+  [/(?:[rRbBuU]|[rR][bB]|[bB][rR])?("""|'''|"|')/, { token: 'string', next: '@str.$1' }],
+  [/\b0[xX][0-9a-fA-F_]+\b|\b0[bB][01_]+\b|\b0[oO][0-7_]+\b/, 'number'],
+  [/\b\d[\d_]*(?:\.[\d_]*)?(?:[eE][+-]?\d+)?[jJ]?\b|\.\d[\d_]*(?:[eE][+-]?\d+)?[jJ]?\b/, 'number'],
+  [/\b(?:self|cls)\b/, 'variable.predefined'],
+  [/__\w+__/, 'identifier.dunder'],
+  [/[A-Za-z_]\w*/, { cases: { '@keywords': 'keyword', '@builtins': 'predefined', '@default': 'identifier' } }],
+  [/[{}[\]]/, '@brackets'],
+  [/[,:;.]/, 'delimiter'],
+  [/[-+*/%&|^~<>!=@]+/, 'operator'],
+  [/\s+/, 'white'],
+];
+// A string body: $S2 is its quote. A one-line string still open at the line's end closes there.
+const pyString = (token, braces) => [
+  ...(braces ? [[/\{\{|\}\}/, token], [/\{/, { token: 'string.escape', next: '@fexpr' }]] : []),
+  [braces ? /[^'"\\{}]+$/ : /[^'"\\]+$/, { cases: { '$S2=="': { token, next: '@pop' }, "$S2=='": { token, next: '@pop' }, '@default': token } }],
+  [braces ? /[^'"\\{}]+/ : /[^'"\\]+/, token],
+  [/\\./, token === 'string.doc' ? token : 'string.escape'],
+  [/\\$/, token],
+  [/"""|'''|"|'/, { cases: { '$#==$S2': { token, next: '@pop' }, '@default': token } }],
+];
+monaco.languages.setMonarchTokensProvider('python', {
+  defaultToken: '',
+  tokenPostfix: '.python',
+  keywords: PY_KEYWORDS,
+  builtins: PY_BUILTINS,
+  brackets: [
+    { open: '{', close: '}', token: 'delimiter.curly' },
+    { open: '[', close: ']', token: 'delimiter.bracket' },
+    { open: '(', close: ')', token: 'delimiter.parenthesis' },
+  ],
+  tokenizer: {
+    root: [
+      // A string alone at a line's start is a docstring (in PyCharm's colour, not a string's).
+      [/^(\s*)([rRuU]?)("""|''')/, ['white', 'string.doc', { token: 'string.doc', next: '@doc.$3' }]],
+      [/\(/, 'delimiter.parenthesis', '@call'],
+      [/\)/, 'delimiter.parenthesis'],
+      ...pyCode,
+    ],
+    // Inside ( ): name= is a keyword argument.
+    call: [
+      [/\(/, 'delimiter.parenthesis', '@call'],
+      [/\)/, 'delimiter.parenthesis', '@pop'],
+      [/[A-Za-z_]\w*(?==(?!=))/, { cases: { '@keywords': 'keyword', '@default': 'identifier.kwarg' } }],
+      ...pyCode,
+    ],
+    doc: pyString('string.doc', false),
+    str: pyString('string', false),
+    fstr: pyString('string', true),
+    fexpr: [
+      [/\}/, { token: 'string.escape', next: '@pop' }],
+      [/![rsa](?=[:}])/, 'string'],
+      ...pyCode,
+    ],
   },
 });
 
@@ -79,7 +156,7 @@ const diff = monaco.editor.createDiffEditor($('editor'), {
   fontSize,
   renderLineHighlight: 'none',
   occurrencesHighlight: 'off',
-  selectionHighlight: true,
+  selectionHighlight: false, // ours lights up both sides (see highlightOccurrences)
   stickyScroll: { enabled: false },
   scrollbar: { verticalScrollbarSize: 12, horizontalScrollbarSize: 12, useShadows: false, alwaysConsumeMouseWheel: false },
   fixedOverflowWidgets: true,
@@ -103,6 +180,11 @@ function languageOf(path) {
 
 function showFile(m) {
   clearZones();
+  closePeek();
+  forgetDefinitions();
+  for (const c of occurrences.values()) c.clear();
+  currentPath = m.path;
+  pendingReveal = null;
   const lang = languageOf(m.path);
   const was = diff.getModel();
   const original = monaco.editor.createModel(m.old ?? '', lang);
@@ -127,6 +209,7 @@ function setWhole(on) {
 function setFont(px) {
   fontSize = px;
   diff.updateOptions({ fontSize: px });
+  peekEditor?.updateOptions({ fontSize: px });
 }
 
 // ---------------------------------------------------------------- changes (F7)
@@ -154,10 +237,22 @@ function jump(by) {
 diff.onDidUpdateDiff(() => {
   if (firstJump) {
     firstJump = false;
+    if (pendingReveal) { const r = pendingReveal; pendingReveal = null; reveal(r.line, r.left); position(); return; }
     if (changes().length > 0) { jump(1); return; }
   }
   position();
 });
+
+/** A line shown and the cursor put on it (a definition opened from another file); once the diff is worked out. */
+let pendingReveal = null;
+function reveal(line, left) {
+  if (firstJump) { pendingReveal = { line, left }; return; }
+  const ed = left ? diff.getOriginalEditor() : diff.getModifiedEditor();
+  const n = Math.min(Math.max(1, line), ed.getModel()?.getLineCount() ?? 1);
+  ed.setPosition({ lineNumber: n, column: 1 }); // unfolds the line if it sat in a folded stretch
+  ed.revealLineInCenter(n, monaco.editor.ScrollType.Immediate);
+  ed.focus();
+}
 
 // The side headers line up with each side's text.
 function alignHeaders() {
@@ -166,6 +261,202 @@ function alignHeaders() {
   $('right').style.paddingLeft = m.getLayoutInfo().contentLeft + 'px';
 }
 for (const ed of sides()) ed.onDidLayoutChange(alignHeaders);
+
+// ---------------------------------------------------------------- the selection, lit up on both sides
+
+/** Editor → its match marks. */
+const occurrences = new Map();
+
+/**
+ * Selected text (a double-click selects a word) lights up everywhere it appears, on both sides, with a tick in each
+ * side's scroll bar. A word matches whole words only; a longer selection matches that exact text.
+ */
+function highlightOccurrences(from) {
+  const model = from.getModel();
+  const sel = from.getSelection();
+  let text = model && sel && !sel.isEmpty() && sel.startLineNumber === sel.endLineNumber ? model.getValueInRange(sel) : '';
+  if (text.trim().length === 0 || text.length > 200) text = '';
+  const word = /^\w+$/.test(text);
+  for (const ed of sides()) {
+    if (!occurrences.has(ed)) occurrences.set(ed, ed.createDecorationsCollection());
+    const marks = occurrences.get(ed);
+    const m = ed.getModel();
+    if (!text || !m) { marks.clear(); continue; }
+    const separators = word ? ed.getOption(monaco.editor.EditorOption.wordSeparators) : null;
+    const found = m.findMatches(text, false, false, true, separators, false, 5000);
+    marks.set(found.map((f) => ({
+      range: f.range,
+      options: {
+        className: ed === from && f.range.equalsRange(sel) ? 'occurrence on' : 'occurrence',
+        overviewRuler: { color: themeData?.accent ?? '#3574F0', position: monaco.editor.OverviewRulerLane.Center },
+        stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
+      },
+    })));
+  }
+}
+for (const ed of sides()) ed.onDidChangeCursorSelection(() => highlightOccurrences(ed));
+
+// ---------------------------------------------------------------- Ctrl+click: go to a definition
+
+let currentPath = '';
+const NAME = /^[A-Za-z_]\w*$/;
+const NOT_NAMES = new Set([...PY_KEYWORDS, 'self', 'cls', 'this', 'function', 'return', 'const', 'let', 'var', 'new']);
+
+/** The line in this file that defines the name (def, class, function…), as a range on the name. */
+function localDefinition(model, name) {
+  const rx = new RegExp(`^\\s*(?:export\\s+)?(?:default\\s+)?(?:async\\s+)?(?:def|class|function|interface|enum|struct|record|type)\\s+(${name})\\b`);
+  const n = model.getLineCount();
+  for (let i = 1; i <= n; i++) {
+    const m = rx.exec(model.getLineContent(i));
+    if (m) {
+      const col = m[0].length - m[1].length + 1;
+      return new monaco.Range(i, col, i, col + name.length);
+    }
+  }
+  return null;
+}
+
+/**
+ * A definition as Monaco wants it: the block from its line through the lines indented under it (what Ctrl+hover
+ * previews, at most 12 lines), and the name (where Ctrl+click puts the cursor).
+ */
+function definitionAt(model, name) {
+  const indent = (s) => s.length - s.trimStart().length;
+  const line = name.startLineNumber;
+  const base = indent(model.getLineContent(line));
+  let end = line;
+  for (let i = line + 1; i <= model.getLineCount() && i < line + 12; i++) {
+    const t = model.getLineContent(i);
+    if (t.trim() === '') continue;
+    if (indent(t) <= base) break;
+    end = i;
+  }
+  return { uri: model.uri, range: new monaco.Range(line, 1, end, model.getLineMaxColumn(end)), targetSelectionRange: name };
+}
+
+/** The file's import lines (with their parenthesised continuations): how Crew tells which module a name comes from. */
+function importsOf(model) {
+  const out = [];
+  let open = false;
+  const n = Math.min(model.getLineCount(), 2000);
+  for (let i = 1; i <= n && out.length < 300; i++) {
+    const line = model.getLineContent(i);
+    if (open || /^\s*(from|import)\s/.test(line)) {
+      out.push(line);
+      open = (open || line.includes('(')) && !line.includes(')');
+    }
+  }
+  return out.join('\n');
+}
+
+/** Definitions found by Crew in other files, by their model's address: where they are, and how to show them. */
+const defInfo = new Map();
+/** Lookups asked of Crew, by file and name, so hovering again doesn't ask again. */
+const asked = new Map();
+const defWaiting = new Map();
+let defReq = 0;
+
+function forgetDefinitions() {
+  asked.clear();
+  for (const r of defWaiting.values()) r(null);
+  defWaiting.clear();
+  defInfo.clear();
+  peekEditor?.setModel(null);
+  for (const m of monaco.editor.getModels()) if (m.uri.scheme === 'crewdef') m.dispose();
+}
+
+/** Crew looks the name up in the repo (git grep at the side's commit) and answers with the file. */
+function askCrew(name, left, from, model) {
+  const key = `${model.uri}|${name}`;
+  if (!asked.has(key)) {
+    asked.set(key, new Promise((resolve) => {
+      const req = ++defReq;
+      defWaiting.set(req, resolve);
+      send({ type: 'define', req, name, left, from, imports: importsOf(model) });
+      setTimeout(() => { if (defWaiting.delete(req)) resolve(null); }, 15000);
+    }));
+  }
+  return asked.get(key);
+}
+
+monaco.languages.registerDefinitionProvider(['python', 'javascript', 'typescript'], {
+  async provideDefinition(model, position) {
+    const w = model.getWordAtPosition(position);
+    if (!w || !NAME.test(w.word) || NOT_NAMES.has(w.word)) return null;
+    const local = localDefinition(model, w.word);
+    if (local) return definitionAt(model, local);
+    const pair = diff.getModel();
+    const info = defInfo.get(model.uri.toString());
+    let left, from;
+    if (pair && model === pair.original) [left, from] = [true, currentPath];
+    else if (pair && model === pair.modified) [left, from] = [false, currentPath];
+    else if (info) [left, from] = [info.left, info.path];
+    else return null;
+    const found = await askCrew(w.word, left, from, model);
+    if (!found) return null;
+    const uri = monaco.Uri.from({ scheme: 'crewdef', path: '/' + found.path, query: found.where });
+    const m = monaco.editor.getModel(uri) ?? monaco.editor.createModel(found.text, languageOf(found.path), uri);
+    defInfo.set(uri.toString(), { ...found, left, name: w.word });
+    const line = Math.min(Math.max(1, found.line), m.getLineCount());
+    const at = m.getLineContent(line).search(new RegExp(`\\b${w.word}\\b`));
+    const col = at >= 0 ? at + 1 : 1;
+    return definitionAt(m, new monaco.Range(line, col, line, col + (at >= 0 ? w.word.length : 0)));
+  },
+});
+
+// A definition in this file Monaco opens itself (it moves the cursor there). One in a file of this diff opens that
+// file in Crew; any other shows read-only over the diff, with Back.
+monaco.editor.registerEditorOpener({
+  openCodeEditor(source, resource, selection) {
+    if (resource.scheme !== 'crewdef') return false;
+    const info = defInfo.get(resource.toString());
+    if (!info) return false;
+    const line = selection?.startLineNumber ?? selection?.lineNumber ?? info.line;
+    if (info.inDiff && !info.left && source !== peekEditor) send({ type: 'openFile', path: info.path, line });
+    else showPeek(resource, line, info);
+    return true;
+  },
+});
+
+let peekEditor = null;
+const peekMarks = [];
+
+function showPeek(uri, line, info) {
+  const model = monaco.editor.getModel(uri);
+  if (!model) return;
+  if (!peekEditor) {
+    peekEditor = monaco.editor.create($('peekEditor'), {
+      readOnly: true, domReadOnly: true, automaticLayout: true, minimap: { enabled: false }, scrollBeyondLastLine: false,
+      glyphMargin: false, folding: false, lineNumbersMinChars: 4, lineDecorationsWidth: 6, renderLineHighlight: 'none',
+      fontFamily: "'Cascadia Mono', Consolas, monospace", fontSize, occurrencesHighlight: 'off', selectionHighlight: true,
+      stickyScroll: { enabled: false }, fixedOverflowWidgets: true, wordWrap: 'on',
+      scrollbar: { verticalScrollbarSize: 12, horizontalScrollbarSize: 12, useShadows: false },
+      readOnlyMessage: { value: 'Read-only: the file as the branch has it.' },
+    });
+    peekMarks.push(peekEditor.createDecorationsCollection());
+  }
+  peekEditor.updateOptions({ fontSize });
+  peekEditor.setModel(model);
+  peekMarks[0].set([{ range: new monaco.Range(line, 1, line, 1), options: { isWholeLine: true, className: 'def-line' } }]);
+  $('peekFrom').textContent = currentPath.slice(currentPath.lastIndexOf('/') + 1);
+  $('peekTitle').textContent = `Definition of ${info.name}`;
+  $('peekChip').textContent = info.inDiff ? 'base version' : 'not in this diff';
+  $('peekWhere').textContent = info.where + ' · read-only';
+  $('peekPath').textContent = info.path;
+  $('peek').hidden = false;
+  peekEditor.layout();
+  peekEditor.revealLineInCenter(line, monaco.editor.ScrollType.Immediate);
+  peekEditor.setPosition({ lineNumber: line, column: 1 });
+  peekEditor.focus();
+}
+
+function closePeek() {
+  if ($('peek').hidden) return false;
+  $('peek').hidden = true;
+  diff.getModifiedEditor().focus();
+  return true;
+}
+$('peekBack').onclick = closePeek;
 
 // ---------------------------------------------------------------- review threads
 
@@ -367,31 +658,52 @@ function threadCard(t) {
   card.appendChild(notes);
   if (t.pending) return card;
 
+  // Claude answering (Discuss): a placeholder note until its answer is in the thread.
+  if (t.thinking) {
+    const row = el('div', 'note thinking');
+    row.appendChild(avatar({ claude: true }, 26));
+    const text = el('div', 'text');
+    const head = el('div', 'head');
+    head.append(el('span', 'who', 'Claude'), el('span', 'when', t.thinking));
+    text.appendChild(head);
+    for (const w of [90, 75, 50]) { const b = el('div', 'bone'); b.style.width = w + '%'; text.appendChild(b); }
+    row.appendChild(text);
+    notes.appendChild(row);
+    return card;
+  }
+
   const actions = el('div', 'actions');
+  const discuss = button('Discuss', 'sparkle');
   const reply = button('Reply', 'reply');
   const resolve = button('Resolve', 'check');
-  actions.append(reply, resolve);
+  actions.append(discuss, reply, resolve);
   card.appendChild(actions);
 
   resolve.onclick = () => {
-    reply.disabled = resolve.disabled = true;
-    failed.set(t.key, () => { reply.disabled = resolve.disabled = false; });
+    discuss.disabled = reply.disabled = resolve.disabled = true;
+    failed.set(t.key, () => { discuss.disabled = reply.disabled = resolve.disabled = false; });
     send({ type: 'resolve', thread: t.key });
   };
 
-  reply.onclick = () => {
+  // Reply posts a comment; Discuss posts it, then Claude answers in the thread.
+  reply.onclick = () => compose(false);
+  discuss.onclick = () => compose(true);
+  const compose = (withClaude) => {
     const editor = el('div', 'reply');
     const box = el('textarea');
-    box.placeholder = t.local ? 'Reply (kept in Crew: no pull request)' : 'Reply on the pull request';
-    box.setAttribute('aria-label', 'Reply');
+    box.placeholder = withClaude
+      ? 'Answer Claude, or ask it about this code'
+      : t.local ? 'Reply (kept in Crew: no pull request)' : 'Reply on the pull request';
+    box.setAttribute('aria-label', withClaude ? 'Message to Claude' : 'Reply');
     const people = el('div', 'people');
     people.setAttribute('role', 'listbox');
     people.hidden = true;
     const row = el('div', 'buttons');
-    const comment = button('Comment', 'send', true);
+    const comment = withClaude ? button('Send to Claude', 'sparkle', true) : button('Comment', 'send', true);
     const cancel = button('Cancel');
     comment.disabled = true;
     row.append(comment, cancel);
+    if (withClaude) row.appendChild(el('span', 'hint', t.local ? 'Kept in Crew; Claude answers here' : 'Posts your reply, then Claude answers'));
     editor.append(box, people, row);
     card.replaceChild(editor, actions);
     box.focus();
@@ -402,7 +714,7 @@ function threadCard(t) {
       if (!text) return;
       comment.disabled = box.disabled = true;
       failed.set(t.key, () => { comment.disabled = box.disabled = false; box.focus(); });
-      send({ type: 'reply', thread: t.key, text });
+      send({ type: withClaude ? 'discuss' : 'reply', thread: t.key, text });
     };
     const grow = () => { box.style.height = 'auto'; box.style.height = Math.min(220, Math.max(64, box.scrollHeight)) + 'px'; };
 
@@ -477,6 +789,8 @@ function setTheme(t) {
   const css = document.documentElement.style;
   for (const [k, v] of Object.entries(t)) if (typeof v === 'string') css.setProperty('--' + k, v);
   css.setProperty('--info-soft', tint(t.info));
+  css.setProperty('--occ', t.accent + (t.dark ? '55' : '40'));
+  css.setProperty('--occ-on', t.accent + (t.dark ? '99' : '73'));
   const s = t.syntax;
   const rule = (token, color, fontStyle) => ({ token, foreground: color.replace('#', ''), ...(fontStyle ? { fontStyle } : {}) });
   monaco.editor.defineTheme('crew', {
@@ -492,6 +806,8 @@ function setTheme(t) {
       rule('annotation', s.decorator), rule('metatag', s.decorator), rule('tag', s.tag),
       rule('attribute.name', s.constant), rule('attribute.value', s.str), rule('key', s.constant),
       rule('delimiter', s.plain), rule('operator', s.plain), rule('identifier', s.plain),
+      rule('function', s.function), rule('identifier.kwarg', s.kwarg), rule('identifier.dunder', s.dunder),
+      rule('string.doc', s.doc, 'italic'),
     ],
     colors: {
       'editor.background': t.card,
@@ -554,6 +870,8 @@ host?.addEventListener('message', (e) => {
     case 'fontSize': setFont(m.px); break;
     case 'mentions': mentionReplies.get(m.thread)?.(m.req, m.list); break;
     case 'failed': failed.get(m.thread)?.(); break;
+    case 'definition': defWaiting.get(m.req)?.(m.found ?? null); defWaiting.delete(m.req); break;
+    case 'reveal': reveal(m.line, !!m.left); break;
   }
 });
 
@@ -562,7 +880,8 @@ host?.addEventListener('message', (e) => {
 window.addEventListener('keydown', (e) => {
   const typing = e.target instanceof HTMLTextAreaElement && e.target.closest('.zone');
   let key = null;
-  if (e.key === 'F7' && !e.ctrlKey && !e.altKey) { jump(e.shiftKey ? -1 : 1); key = 'handled'; }
+  if (e.key === 'Escape' && !typing && closePeek()) key = 'handled';
+  else if (e.key === 'F7' && !e.ctrlKey && !e.altKey) { jump(e.shiftKey ? -1 : 1); key = 'handled'; }
   else if (!typing && e.altKey && e.key === 'ArrowRight') key = 'nextFile';
   else if (!typing && e.altKey && e.key === 'ArrowLeft') key = 'prevFile';
   else if (e.ctrlKey && (e.key === '=' || e.key === '+' || e.code === 'NumpadAdd')) key = 'zoomIn';
