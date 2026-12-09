@@ -967,15 +967,7 @@ public sealed partial class IssuePage
         inner.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         inner.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var left = new StackPanel { Spacing = 4, Children = { DescriptionView.Caps("Epic", parent is null ? P.Text3 : Theme.TextOn(P.Success)), value } };
-        // With no parent: the Suggested chip (the most alike open issue), one click sets it. It hides itself when
-        // there is no suggestion.
-        Border? suggestion = null;
-        if (parent is null)
-        {
-            suggestion = new Border { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 0) };
-            _parentPicker.ShowSuggestionIn(suggestion);
-            left.Children.Add(suggestion);
-        }
+        // No Suggested chip in the tile (the user removed it): Set opens the picker.
         Grid.SetColumn(buttons, 1);
         inner.Children.Add(left);
         inner.Children.Add(buttons);
@@ -983,7 +975,7 @@ public sealed partial class IssuePage
         ((StackPanel)tile.Child).Children.RemoveAt(0); // the label is in the inner grid, beside the buttons
         change.Click += (_, _) => Open(tile);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tile, parent is null ? "Epic: none. Set" : $"Epic: {parent.Key} {parent.Summary}. Change");
-        FrameworkElement[] own = new FrameworkElement?[] { change, remove, suggestion }.OfType<FrameworkElement>().ToArray();
+        FrameworkElement[] own = new FrameworkElement?[] { change, remove }.OfType<FrameworkElement>().ToArray();
         return Pressable(tile, () => Open(tile), own);
     }
 

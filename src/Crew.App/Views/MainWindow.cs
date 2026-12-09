@@ -1835,7 +1835,7 @@ public sealed partial class MainWindow : Window
         var right = _right;
         right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         right.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        var jump = SectionTabs(rightScroll, rightStack, [("\uE710", "New issue", () => (FrameworkElement)_quick.Root), ("\uE9D5", "Actions", () => (FrameworkElement)_actions.Root),("\uE81C", "Activity", () => feedHeader)], new Thickness(12, 8, 24, 0));
+        var jump = SectionTabs(rightScroll, rightStack, [("\uE710", "New issue", () => (FrameworkElement)_quick.Root), ("\uE787", "Deadlines", () => (FrameworkElement)_deadlines.Root), ("\uE9D5", "Actions", () => (FrameworkElement)_actions.Root),("\uE81C", "Activity", () => feedHeader)], new Thickness(12, 8, 24, 0));
         Grid.SetRow(rightScroll, 1);
         right.Children.Add(jump);
         right.Children.Add(rightScroll);

@@ -10,14 +10,14 @@ namespace Crew.App.Views;
 
 /// <summary>
 /// Home's Your deadlines card, above AI suggested actions: every open task the user holds a role on (assignee, reporter,
-/// QA, Lead…), nearest due date first (<see cref="MyDeadlines"/>), six until Show all. All, or Waiting for me: the ones they are the
-/// assignee of now. One row per issue, built once and kept: the tabs show and hide rows, a reload re-orders them, and a
+/// QA, Lead…), nearest due date first (<see cref="MyDeadlines"/>), six until Show all. My turn (shown first), or All. My turn: the ones they are the
+/// assignee of now (the issue is at their step). One row per issue, built once and kept: the tabs show and hide rows, a reload re-orders them, and a
 /// change to an issue (the issue hub) changes its row in place. Read on start, every 10 minutes, and on Home's refresh.
 /// </summary>
 public sealed class DeadlinesPanel
 {
     private readonly AppHost _host = AppHost.Instance;
-    private readonly Segments _tabs = new([("", "All"), ("", "Waiting for me")], new Thickness(0));
+    private readonly Segments _tabs = new([("", "My turn"), ("", "All")], new Thickness(0));
     private readonly StackPanel _list = new() { Spacing = 4 };
     /// <summary>The rows a tab shows before Show all.</summary>
     private const int Few = 6;
@@ -28,7 +28,7 @@ public sealed class DeadlinesPanel
     private IReadOnlyList<MyDeadline> _shown = [];
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _timer;
     private readonly Action _unhook;
-    private bool _waitingOnly, _all, _loading, _loaded;
+    private bool _waitingOnly = true, _all, _loading, _loaded; // My turn first, and shown at start
 
     public DeadlinesPanel()
     {
@@ -37,7 +37,7 @@ public sealed class DeadlinesPanel
         _empty.Text = "Nothing open with you on it.";
         _tabs.Root.Width = 300;
         _tabs.Root.HorizontalAlignment = HorizontalAlignment.Left;
-        _tabs.Picked += i => { _waitingOnly = i == 1; Arrange(); };
+        _tabs.Picked += i => { _waitingOnly = i == 0; Arrange(); };
         _more.HorizontalAlignment = HorizontalAlignment.Left;
         _more.Visibility = Visibility.Collapsed;
         _more.Click += (_, _) => { _all = !_all; Arrange(); };
@@ -122,8 +122,8 @@ public sealed class DeadlinesPanel
     /// </summary>
     private void Arrange()
     {
-        _tabs.SetLabel(0, $"All  {_shown.Count}");
-        _tabs.SetLabel(1, $"Waiting for me  {_shown.Count(d => d.WaitingForMe)}");
+        _tabs.SetLabel(1, $"All  {_shown.Count}");
+        _tabs.SetLabel(0, $"My turn  {_shown.Count(d => d.WaitingForMe)}");
         var order = _shown.Select(d => _rows[d.Issue.Key].Root).ToList();
         if (!_list.Children.SequenceEqual(order))
         {
@@ -140,7 +140,7 @@ public sealed class DeadlinesPanel
         }
         _more.Visibility = matching > Few ? Visibility.Visible : Visibility.Collapsed;
         Relabel(_more, _all ? "\uE70E" : "\uE70D", _all ? "Show less" : "Show all");
-        _empty.Text = _waitingOnly ? "Nothing waiting for you." : "Nothing open with you on it.";
+        _empty.Text = _waitingOnly ? "Nothing is waiting on you." : "Nothing open with you on it.";
         _empty.Visibility = _loaded && matching == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
