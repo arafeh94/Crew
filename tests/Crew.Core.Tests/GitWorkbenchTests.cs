@@ -168,4 +168,65 @@ public class GitWorkbenchTests : IDisposable
         Assert.Equal(143, PullRequests.NumberIn("Creating pull request…\nhttps://github.com/o/r/pull/143\n"));
         Assert.Equal(0, PullRequests.NumberIn("nothing"));
     }
+
+    [Fact]
+    public void A_branch_name_gives_its_jira_key()
+    {
+        Assert.Equal("INSTRUCT-988", PullRequests.IssueKeyIn("INSTRUCT-988-InstrucTwin"));
+        Assert.Equal("INSTRUCT-900", PullRequests.IssueKeyIn("feature/INSTRUCT-900-add-summary"));
+        Assert.Null(PullRequests.IssueKeyIn("sandbox"));
+        Assert.Null(PullRequests.IssueKeyIn("release-2"));
+    }
+
+    /// <summary>A repo with main (a.txt, b.txt) and other (a.txt changed), checked out on main.</summary>
+    private async Task<string> TwoBranches()
+    {
+        var repo = Path.Combine(_root, "two");
+        Directory.CreateDirectory(repo);
+        await Git(repo, "init", "-q", "-b", "main");
+        await Git(repo, "config", "user.name", "Sam");
+        await Git(repo, "config", "user.email", "s@e.com");
+        await File.WriteAllTextAsync(Path.Combine(repo, "b.txt"), "b");
+        await Commit(repo, "a.txt", "one", "initial");
+        await Git(repo, "add", "b.txt");
+        await Git(repo, "commit", "-q", "-m", "b");
+        await Git(repo, "switch", "-q", "-c", "other");
+        await Commit(repo, "a.txt", "two", "other changes a");
+        await Git(repo, "switch", "-q", "main");
+        return repo;
+    }
+
+    [Fact]
+    public async Task Changes_that_do_not_clash_come_along_on_a_switch()
+    {
+        var repo = await TwoBranches();
+        await File.WriteAllTextAsync(Path.Combine(repo, "b.txt"), "b mine");
+        Assert.True(await Bench.CanBringChangesAsync(repo, "other", CancellationToken.None));
+        await Bench.SwitchBringingAsync(repo, "other", CancellationToken.None);
+        Assert.Equal("other", await Bench.CurrentAsync(repo, CancellationToken.None));
+        Assert.Equal("b mine", (await File.ReadAllTextAsync(Path.Combine(repo, "b.txt"))).Trim());
+        Assert.Equal("two", (await File.ReadAllTextAsync(Path.Combine(repo, "a.txt"))).Trim());
+    }
+
+    [Fact]
+    public async Task Changes_that_clash_are_not_brought_and_nothing_changes()
+    {
+        var repo = await TwoBranches();
+        await File.WriteAllTextAsync(Path.Combine(repo, "a.txt"), "mine");
+        Assert.False(await Bench.CanBringChangesAsync(repo, "other", CancellationToken.None));
+        Assert.Equal("main", await Bench.CurrentAsync(repo, CancellationToken.None));
+        Assert.Equal("mine", (await File.ReadAllTextAsync(Path.Combine(repo, "a.txt"))).Trim());
+        Assert.Empty(await Bench.StashesAsync(repo, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Stash_and_switch_leaves_the_changes_in_a_stash_named_after_the_branch()
+    {
+        var repo = await TwoBranches();
+        await File.WriteAllTextAsync(Path.Combine(repo, "a.txt"), "mine");
+        await Bench.StashAndSwitchAsync(repo, "main", "other", CancellationToken.None);
+        Assert.Equal("other", await Bench.CurrentAsync(repo, CancellationToken.None));
+        Assert.Equal("two", (await File.ReadAllTextAsync(Path.Combine(repo, "a.txt"))).Trim());
+        Assert.Contains("Changes left on main", Assert.Single(await Bench.StashesAsync(repo, CancellationToken.None)).Message);
+    }
 }

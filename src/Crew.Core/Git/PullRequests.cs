@@ -192,6 +192,9 @@ public sealed class PullRequests(IGitRunner gh)
     private static readonly Regex IssueKey = new(@"(?<![A-Za-z0-9])[A-Z][A-Z0-9]+-\d+(?![0-9])");
 
     /// <summary>The Jira issue a pull request is for: a key in its title ("PROJ-12: …"), else in its branch (any case).</summary>
+    /// <summary>The Jira key in a text, such as a branch name ("INSTRUCT-988-InstrucTwin", "feature/INSTRUCT-900-x"); null if none.</summary>
+    public static string? IssueKeyIn(string text) => IssueKey.Match(text) is { Success: true } m ? m.Value : null;
+
     public static string? IssueKeyOf(PullRequest pr) =>
         IssueKey.Match(pr.Title) is { Success: true } t ? t.Value
         : IssueKey.Match(pr.Head.ToUpperInvariant()) is { Success: true } b ? b.Value

@@ -23,6 +23,16 @@ internal sealed partial class GitPage
     private string? _commitDiffForAi;
     private bool _asking;
 
+    // Ask Claude folds to a strip on the right edge (kept between runs).
+    private readonly ColumnDefinition _aiColumn = new();
+    private Grid _aiPanel = null!;
+    private Border _aiStrip = null!;
+    private ResizeGrip? _aiGrip;
+    private bool _aiFolded, _aiWide;
+    private Grid _aiHolder = null!;
+    private Grid _middle = null!;
+    private readonly FontIcon _wideIcon = new() { Glyph = "\uE740", FontSize = 14 };
+
     private Grid AssistantColumn()
     {
         var p = P;
@@ -30,15 +40,28 @@ internal sealed partial class GitPage
         var head = new Grid { ColumnSpacing = 8, Padding = new Thickness(16, 12, 16, 12), BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(0, 0, 0, 1) };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var bolt = new FontIcon { Glyph = "\uE945", FontSize = 14, Foreground = Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center };
-        var title = new TextBlock { Text = "Ask AI", FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        var title = new TextBlock { Text = "Ask Claude", FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         _askWhere.HorizontalAlignment = HorizontalAlignment.Right;
+        var fold = IconButton("\uE76C", "Fold Ask Claude");
+        fold.Margin = new Thickness(0, -6, -8, -6);
+        fold.Click += (_, _) => { FoldAssistant(true); AiFolded.Save(1); };
+        // Beside the name: expand over the middle (the graph and commit step aside), or back.
+        var wide = IconButton(_wideIcon, "Expand Ask Claude");
+        wide.Margin = new Thickness(-4, -6, 0, -6);
+        wide.Click += (_, _) => WidenAssistant(!_aiWide);
         Grid.SetColumn(title, 1);
-        Grid.SetColumn(_askWhere, 2);
+        Grid.SetColumn(wide, 2);
+        Grid.SetColumn(_askWhere, 3);
+        Grid.SetColumn(fold, 4);
         head.Children.Add(bolt);
         head.Children.Add(title);
+        head.Children.Add(wide);
         head.Children.Add(_askWhere);
+        head.Children.Add(fold);
         _chat.Root.Padding = new Thickness(14, 8, 14, 0);
         var suggested = new StackPanel { Spacing = 6, Padding = new Thickness(16, 4, 16, 4), Children = { DescriptionView.Caps("Suggested", p.Text3), _suggestions } };
         _ask.Root.Margin = new Thickness(10, 6, 10, 12);
@@ -57,14 +80,60 @@ internal sealed partial class GitPage
         panel.Children.Add(suggested);
         panel.Children.Add(_ask.Root);
         _suggestions.Tag = suggested;
-        return panel;
+        _aiPanel = panel;
+
+        // Folded: a strip with the panel's mark; a click opens it again.
+        var open = IconButton("\uE945", "Open Ask Claude");
+        open.Click += (_, _) => { FoldAssistant(false); AiFolded.Save(0); };
+        var openArrow = IconButton("\uE76B", "Open Ask Claude");
+        openArrow.Click += (_, _) => { FoldAssistant(false); AiFolded.Save(0); };
+        _aiStrip = new Border
+        {
+            Width = 44,
+            Margin = new Thickness(0, 12, 12, 12),
+            Padding = new Thickness(0, 8, 0, 8),
+            Background = Theme.B(p.Card),
+            BorderBrush = Theme.B(p.Border),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Visibility = Visibility.Collapsed,
+            Child = new StackPanel { Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center, Children = { openArrow, open } },
+        };
+        return new Grid { Children = { panel, _aiStrip } };
     }
+
+    /// <summary>Folds Ask Claude to its strip (the middle takes the room) or opens it at its kept width.</summary>
+    private void FoldAssistant(bool fold)
+    {
+        if (fold && _aiWide) WidenAssistant(false);
+        _aiFolded = fold;
+        _aiPanel.Visibility = fold ? Visibility.Collapsed : Visibility.Visible;
+        _aiStrip.Visibility = fold ? Visibility.Visible : Visibility.Collapsed;
+        if (_aiGrip is not null) _aiGrip.Visibility = _aiPanel.Visibility;
+        _aiColumn.Width = fold ? GridLength.Auto : ResizeGrip.ColumnWidth(AiWidth, 390, 280, 760);
+    }
+
+    /// <summary>Ask Claude across the middle too (the branch's graph and commit step aside), or back beside them.</summary>
+    private void WidenAssistant(bool wide)
+    {
+        _aiWide = wide;
+        _middle.Visibility = wide ? Visibility.Collapsed : Visibility.Visible;
+        Grid.SetColumn(_aiHolder, wide ? 1 : 2);
+        Grid.SetColumnSpan(_aiHolder, wide ? 2 : 1);
+        if (_aiGrip is not null) _aiGrip.Visibility = wide || _aiFolded ? Visibility.Collapsed : Visibility.Visible;
+        _wideIcon.Glyph = wide ? "\uE73F" : "\uE740";
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName((UIElement)_wideIcon.Parent ?? _wideIcon, wide ? "Back beside the graph" : "Expand Ask Claude");
+    }
+
+    /// <summary>The header's "repo · branch": the branch Claude is looking at (the one picked, else the one checked out).</summary>
+    private void ShowAskWhere() =>
+        _askWhere.Text = _repo.Length == 0 ? "" : (_selBranch ?? _current) is { Length: > 0 } b ? $"{Name(_repo)} · {b}" : Name(_repo);
 
     private void ResetAssistant()
     {
         _turns.Clear();
         _chat.Show(_turns);
-        _askWhere.Text = _repo.Length > 0 ? Name(_repo) : "";
+        ShowAskWhere();
     }
 
     /// <summary>What the assistant sees: the repo's state and what's picked on screen.</summary>
@@ -76,6 +145,7 @@ internal sealed partial class GitPage
     {
         question = question.Trim();
         if (question.Length == 0 || _asking || _repo.Length == 0) return;
+        if (_aiFolded) { FoldAssistant(false); AiFolded.Save(0); }
         _asking = true;
         var history = _turns.Select(t => (t.Role == ChatTurn.User, t.Text)).ToList();
         _turns.Add(new ChatTurn(ChatTurn.User, question, DateTimeOffset.Now));
@@ -85,8 +155,8 @@ internal sealed partial class GitPage
         {
             if (_selCommit is { } c && _commitDiffForAi is null) _commitDiffForAi = await CommitDiffAsync(c);
             var state = State();
-            var (answer, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, question, _host.Settings, CancellationToken.None, _host.Health));
-            _turns.Add(answer is not null ? new ChatTurn(ChatTurn.Claude, answer, DateTimeOffset.Now) : new ChatTurn(ChatTurn.Claude, "", DateTimeOffset.Now, Error: error ?? "No answer."));
+            var (answer, by, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, question, _host.Settings, CancellationToken.None, _host.Health));
+            _turns.Add(answer is not null ? new ChatTurn(ChatTurn.Claude, answer, DateTimeOffset.Now, By: by) : new ChatTurn(ChatTurn.Claude, "", DateTimeOffset.Now, Error: error ?? "No answer."));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

@@ -82,7 +82,7 @@ internal sealed class AgentConversation
     }
 
     private static bool Same(ChatTurn a, ChatTurn b) =>
-        a.Role == b.Role && a.Text == b.Text && a.Error == b.Error && a.Done == b.Done &&
+        a.Role == b.Role && a.Text == b.Text && a.Error == b.Error && a.Done == b.Done && a.By == b.By &&
         (a.Plan is null ? b.Plan is null : b.Plan is not null && a.Plan.SequenceEqual(b.Plan));
 
     private static (FrameworkElement, Action<ChatTurn>) Build(ChatTurn turn) => turn.Role switch
@@ -126,13 +126,15 @@ internal sealed class AgentConversation
         });
     }
 
-    /// <summary>The agent's answer: its name, then what it said (or why it couldn't answer).</summary>
+    /// <summary>The agent's answer: who answered (the Relay provider and model, when known), then what it said (or why it couldn't answer).</summary>
     private static (FrameworkElement, Action<ChatTurn>) Agent()
     {
         var p = Theme.Current;
         var text = new TextBlock { FontSize = 14, LineHeight = 21, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
-        return (new StackPanel { Spacing = 6, Children = { Label("CLAUDE", p.Text3), text } }, turn =>
+        var who = Label("CLAUDE", p.Text3);
+        return (new StackPanel { Spacing = 6, Children = { who, text } }, turn =>
         {
+            who.Text = turn.By is { Length: > 0 } by ? by.ToUpperInvariant() : "CLAUDE";
             text.Text = turn.Error is { } error ? "Couldn't answer: " + error : turn.Text;
             text.Foreground = Theme.B(turn.Error is null ? p.Text1 : Theme.TextOn(p.Critical));
         });

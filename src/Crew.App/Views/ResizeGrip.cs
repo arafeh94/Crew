@@ -5,18 +5,33 @@ using Microsoft.UI.Xaml.Controls;
 namespace Crew.App.Views;
 
 /// <summary>
-/// A side to drag left or right to resize something (the slide-in panel's left edge, Home's side panel): invisible,
-/// shown only by the resize cursor. <see cref="Drag"/> wires the drag; <see cref="SavedWidth"/> keeps the width chosen.
+/// A side to drag to resize something (the slide-in panel's left edge, Home's side panel, the Git tab's panels):
+/// invisible, shown only by the resize cursor. Left or right, or up or down when <c>vertical</c>.
+/// <see cref="Drag"/> wires the drag; <see cref="SavedWidth"/> keeps the size chosen.
 /// </summary>
 internal sealed class ResizeGrip : Grid
 {
-    public ResizeGrip()
+    private readonly bool _vertical;
+
+    public ResizeGrip(bool vertical = false)
     {
-        Width = 9;
-        Margin = new Thickness(0, -3, -4, -3);
-        HorizontalAlignment = HorizontalAlignment.Right;
+        _vertical = vertical;
+        if (vertical)
+        {
+            Height = 9;
+            Margin = new Thickness(-3, 0, -3, -4);
+            VerticalAlignment = VerticalAlignment.Bottom;
+        }
+        else
+        {
+            Width = 9;
+            Margin = new Thickness(0, -3, -4, -3);
+            HorizontalAlignment = HorizontalAlignment.Right;
+        }
         Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        ProtectedCursor = Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.SizeWestEast);
+        ProtectedCursor = Microsoft.UI.Input.InputSystemCursor.Create(vertical
+            ? Microsoft.UI.Input.InputSystemCursorShape.SizeNorthSouth
+            : Microsoft.UI.Input.InputSystemCursorShape.SizeWestEast);
     }
 
     /// <summary>
@@ -53,13 +68,53 @@ internal sealed class ResizeGrip : Grid
         return grip;
     }
 
+    /// <summary>
+    /// A panel on the right of <paramref name="grid"/> (Git's assistant), in column <paramref name="index"/>: a grip on
+    /// its left edge drags it from <paramref name="min"/> to <paramref name="max"/>, always leaving the rest
+    /// <paramref name="keepLeft"/> px; the width is kept in <paramref name="kept"/>. Returns the grip, already in the grid.
+    /// </summary>
+    public static ResizeGrip RightColumn(Grid grid, ColumnDefinition column, int index, SavedWidth kept, double min, double max, double keepLeft, string name)
+    {
+        var grip = new ResizeGrip { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(-4, -3, 0, -3) };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(grip, name);
+        Grid.SetColumn(grip, index);
+        Grid.SetRowSpan(grip, 20);
+        double Fit(double w) => Math.Clamp(w, min, Math.Max(min, Math.Min(max, grid.ActualWidth - keepLeft)));
+        grip.Drag(grid, () => column.ActualWidth, (start, moved) => column.Width = new GridLength(Fit(start - moved)), () => kept.Save(column.ActualWidth));
+        grid.Children.Add(grip);
+        return grip;
+    }
+
+    /// <summary>
+    /// A row over another (Git's commit graph over the commit), row <paramref name="index"/> over
+    /// <paramref name="below"/>: a grip on its bottom edge drags the line between them, each keeping at least
+    /// <paramref name="min"/> / <paramref name="keepBelow"/> px; the height is kept in <paramref name="kept"/>
+    /// (<see cref="RowHeight"/> gives it back). Returns the grip, already in the grid.
+    /// </summary>
+    public static ResizeGrip TopRow(Grid grid, RowDefinition row, int index, RowDefinition below, SavedWidth kept, double min, double keepBelow, string name)
+    {
+        var grip = new ResizeGrip(vertical: true);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(grip, name);
+        Grid.SetRow(grip, index);
+        Grid.SetColumnSpan(grip, 20);
+        double both = 0;
+        grip.Drag(grid, () => { both = row.ActualHeight + below.ActualHeight; return row.ActualHeight; },
+            (start, moved) => row.Height = new GridLength(Math.Clamp(start + moved, min, Math.Max(min, both - keepBelow))),
+            () => kept.Save(row.ActualHeight));
+        grid.Children.Add(grip);
+        return grip;
+    }
+
+    /// <summary>A row's height: the one the user dragged (kept), else <paramref name="fallback"/>.</summary>
+    public static GridLength RowHeight(SavedWidth kept, GridLength fallback) => kept.Value is { } h ? new GridLength(h) : fallback;
+
     /// <summary>A list column's width: the one the user dragged (kept), else <paramref name="fallback"/>, within the limits.</summary>
     public static GridLength ColumnWidth(SavedWidth kept, double fallback, double min, double max) =>
         new(Math.Clamp(kept.Value ?? fallback, min, max));
 
     /// <summary>
     /// A drag on the grip: <paramref name="start"/> gives the size when it begins, <paramref name="move"/> gets that
-    /// size and how far the pointer has moved since (px, right is +), <paramref name="done"/> runs when it ends.
+    /// size and how far the pointer has moved since (px, right or down is +), <paramref name="done"/> runs when it ends.
     /// </summary>
     public void Drag(UIElement relativeTo, Func<double> start, Action<double, double> move, Action done)
     {
@@ -69,14 +124,14 @@ internal sealed class ResizeGrip : Grid
         {
             if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
             dragging = CapturePointer(e.Pointer);
-            startX = e.GetCurrentPoint(relativeTo).Position.X;
+            startX = At(e.GetCurrentPoint(relativeTo).Position);
             startSize = start();
             e.Handled = true;
         };
         PointerMoved += (_, e) =>
         {
             if (!dragging) return;
-            move(startSize, e.GetCurrentPoint(relativeTo).Position.X - startX);
+            move(startSize, At(e.GetCurrentPoint(relativeTo).Position) - startX);
             e.Handled = true;
         };
         void End()
@@ -89,6 +144,8 @@ internal sealed class ResizeGrip : Grid
         PointerCaptureLost += (_, _) => End();
         Tapped += (_, e) => e.Handled = true; // not a click on what lies under it (the slide-in panel closes on a click outside)
     }
+
+    private double At(Windows.Foundation.Point p) => _vertical ? p.Y : p.X;
 }
 
 /// <summary>A width the user dragged, kept in LocalState (one small file each), read the first time it's asked for.</summary>

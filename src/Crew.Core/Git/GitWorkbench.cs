@@ -166,6 +166,42 @@ public sealed class GitWorkbench(IGitRunner git)
     }
 
     /// <summary>Stashes the uncommitted changes (untracked files too).</summary>
+    /// <summary>
+    /// Whether the uncommitted changes can come along to <paramref name="branch"/> without a clash: they are made into
+    /// a commit object (<c>stash create</c>: no stash, nothing touched) and merged onto the branch in git's objects
+    /// only (<c>merge-tree</c>). Nothing in the repo changes.
+    /// </summary>
+    public async Task<bool> CanBringChangesAsync(string repo, string branch, CancellationToken ct)
+    {
+        var changes = (await git.RunAsync(repo, ["stash", "create"], ct)).Trim();
+        if (changes.Length == 0) return true; // no tracked file changed
+        try
+        {
+            await git.RunAsync(repo, ["merge-tree", "--write-tree", "--merge-base=HEAD", "refs/heads/" + branch, changes], ct);
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { return false; }
+    }
+
+    /// <summary>Switches to <paramref name="branch"/> taking the uncommitted changes along (after <see cref="CanBringChangesAsync"/> said yes).</summary>
+    public Task SwitchBringingAsync(string repo, string branch, CancellationToken ct) =>
+        git.RunAsync(repo, ["switch", "--merge", "--quiet", branch], ct);
+
+    /// <summary>
+    /// Puts the uncommitted changes (new files too) aside as a stash named after the branch they were on, then
+    /// switches. If the switch fails the changes are put back, so nothing is lost.
+    /// </summary>
+    public async Task StashAndSwitchAsync(string repo, string from, string branch, CancellationToken ct)
+    {
+        await StashAsync(repo, $"Changes left on {from}", ct);
+        try { await git.RunAsync(repo, ["switch", "--quiet", branch], ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            await git.RunAsync(repo, ["stash", "pop", "--index", "--quiet"], ct);
+            throw;
+        }
+    }
+
     public async Task StashAsync(string repo, string? message, CancellationToken ct)
     {
         var args = new List<string> { "stash", "push", "--include-untracked" };

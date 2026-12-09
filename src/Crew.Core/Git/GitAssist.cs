@@ -79,13 +79,20 @@ public static class GitAssist
         return d.TotalHours < 1 ? $"{Math.Max(1, (int)d.TotalMinutes)}m ago" : d.TotalDays < 1 ? $"{(int)d.TotalHours}h ago" : $"{(int)d.TotalDays}d ago";
     }
 
-    public static async Task<(string? Answer, string? Error)> AskAsync(IRelay relay, GitState state, IReadOnlyList<(bool Mine, string Text)> history,
+    public static async Task<(string? Answer, string? By, string? Error)> AskAsync(IRelay relay, GitState state, IReadOnlyList<(bool Mine, string Text)> history,
         string question, CrewSettings s, CancellationToken ct, IModelHealth? health = null)
     {
         using var aiLabel = AiLog.As("Git", state.Repo);
         var (ok, error) = await RelayTargets.AskFirstAsync<string>(relay, Prompt(state, history, question, DateTimeOffset.Now), DiffDiscuss.Schema, s,
             DiffDiscuss.TryParse, ct, health);
-        return ok is { } r ? (r.Parsed, null) : (null, error);
+        return ok is { } r ? (r.Parsed, By(r.Result), null) : (null, null, error);
+    }
+
+    /// <summary>Who answered, as Relay names it: "claude · opus" (provider, then model; null when Relay didn't say).</summary>
+    public static string? By(AskResult r)
+    {
+        var parts = new[] { r.Provider, r.Model }.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x!.Trim()).Distinct().ToList();
+        return parts.Count > 0 ? string.Join(" · ", parts) : null;
     }
 
     /// <summary>"ship is 36 ahead of origin: push"…: the repo's own nudges, worked out here (no AI call), most useful first.</summary>

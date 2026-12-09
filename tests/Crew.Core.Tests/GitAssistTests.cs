@@ -1,3 +1,4 @@
+using Crew.Core.Ai;
 using Crew.Core.Git;
 
 namespace Crew.Core.Tests;
@@ -43,5 +44,15 @@ public class GitAssistTests
         Assert.DoesNotContain(new string('x', GitAssist.MaxDiff + 1), prompt);
         Assert.Contains("Developer: hi", prompt);
         Assert.Contains("Question: Explain it", prompt);
+    }
+
+    [Fact]
+    public void By_names_the_provider_and_model_that_answered()
+    {
+        static AskResult R(string? provider, string? model) => new("a", null, provider, model, null, 0);
+        Assert.Equal("claude · opus", GitAssist.By(R("claude", "opus")));
+        Assert.Equal("ollama", GitAssist.By(R("ollama", " ")));
+        Assert.Equal("codex", GitAssist.By(R("codex", "codex")));
+        Assert.Null(GitAssist.By(R(null, null)));
     }
 }

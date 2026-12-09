@@ -15,27 +15,40 @@ namespace Crew.App.Views;
 internal sealed partial class GitPage
 {
     private const double RowHeight = 30, LaneWidth = 14, LaneStart = 10;
-    private const int MaxCommits = 150;
+    private const int FirstCommits = 40, MoreCommits = 150, KeptGraphs = 12;
     private static readonly FontFamily Mono = new("Cascadia Mono, Consolas");
 
     private string? _selBranch;
     private LogCommit? _selCommit;
     private string? _historyBranch;
     private IReadOnlyList<CommitFile> _commitFiles = [];
-    private string? _graphKey;
-    private int _commitLoad;
+    private int _commitLoad, _branchLoad;
+    private CancellationTokenSource? _branchCts;
+
+    /// <summary>A branch's graph, drawn once and kept (the last <see cref="KeptGraphs"/> branches looked at).</summary>
+    private sealed class GraphView(string branch)
+    {
+        public string Branch { get; } = branch;
+        public StackPanel Panel { get; set; } = new();
+        public string Key { get; set; } = "";
+        public int Limit { get; set; } = FirstCommits;
+        public Dictionary<string, Border> Marks { get; set; } = [];
+    }
+
+    private readonly Dictionary<string, GraphView> _graphs = [];
+    private readonly LinkedList<string> _graphOrder = new();
+    private GraphView? _graphView;
+    private readonly Grid _graphHost = new();
 
     private readonly TextBlock _branchTitle = new() { FontSize = 18, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TextBlock _branchSub = new() { FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly Button _createPr = CrewButton("", "Create PR", primary: true);
     private readonly Button _switchTo = CrewButton("", "Switch");
     private readonly Button _mergeInto = CrewButton("", "Merge");
-    private readonly StackPanel _graph = new();
     private readonly ScrollViewer _graphScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-    private readonly Dictionary<string, (Border Root, Border Mark)> _commitRows = [];
     private readonly TextBlock _commitSha = new() { FontFamily = Mono, FontSize = 12.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _commitTitle = new() { FontSize = 14, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _commitMeta = new() { FontSize = 12 };
+    private readonly TextBlock _commitTitle = new() { FontSize = 14, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _commitMeta = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button _cherry = CrewButton("", "Cherry-pick");
     private readonly Button _revert = CrewButton("", "Revert");
     private readonly Button _explain = CrewButton("\uE945", "Explain");
@@ -63,60 +76,70 @@ internal sealed partial class GitPage
         _switchTo.Click += async (_, _) => { if (_selBranch is { } b) await SwitchAsync(b); };
         _mergeInto.Click += async (_, _) => { if (_selBranch is { } b) await MergeAsync(b); };
 
-        _graphScroll.Content = new StackPanel { Padding = new Thickness(12, 0, 12, 8), Children = { _middleSkeleton, _middleEmpty, _graph } };
+        _graphScroll.Content = new StackPanel { Padding = new Thickness(12, 0, 12, 8), Children = { _middleSkeleton, _middleEmpty, _graphHost } };
         _middleSkeleton.Margin = new Thickness(8, 8, 8, 0);
 
-        // The commit: its line, then its files beside the diff of the picked one.
-        var detailHead = new Grid { ColumnSpacing = 10, Padding = new Thickness(20, 12, 16, 8) };
+        // The commit: its sha and title across the whole width, then who and when beside its actions, then its
+        // files beside the diff of the picked one.
+        var detailHead = new Grid { ColumnSpacing = 10, Padding = new Thickness(20, 12, 16, 4) };
         detailHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         detailHead.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        detailHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var commitButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { _cherry, _revert, _explain } };
         Grid.SetColumn(_commitTitle, 1);
-        Grid.SetColumn(commitButtons, 2);
         detailHead.Children.Add(_commitSha);
         detailHead.Children.Add(_commitTitle);
-        detailHead.Children.Add(commitButtons);
-        _commitMeta.Margin = new Thickness(20, 0, 20, 8);
+        var commitButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { _cherry, _revert, _explain } };
+        var metaRow = new Grid { ColumnSpacing = 10, Padding = new Thickness(20, 0, 16, 8) };
+        metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(commitButtons, 1);
+        metaRow.Children.Add(_commitMeta);
+        metaRow.Children.Add(commitButtons);
         var filesScroll = new ScrollViewer { Content = new StackPanel { Padding = new Thickness(12, 0, 8, 8), Children = { _files } }, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         var diffHost = new Grid { Margin = new Thickness(0, 0, 12, 12), CornerRadius = new CornerRadius(8), BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(1), Children = { _diff.Root, _diffNote } };
         var detailBody = new Grid();
-        detailBody.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(230) });
+        var filesCol = new ColumnDefinition { Width = ResizeGrip.ColumnWidth(FilesWidth, 230, 130, 520) };
+        detailBody.ColumnDefinitions.Add(filesCol);
         detailBody.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         Grid.SetColumn(diffHost, 1);
         detailBody.Children.Add(filesScroll);
         detailBody.Children.Add(diffHost);
+        ResizeGrip.LeftColumn(detailBody, () => filesCol, FilesWidth, 130, 520, 240, "Resize files");
         _detail.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _detail.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _detail.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         _detail.BorderBrush = Theme.B(p.Border);
         _detail.BorderThickness = new Thickness(0, 1, 0, 0);
-        Grid.SetRow(_commitMeta, 1);
+        Grid.SetRow(metaRow, 1);
         Grid.SetRow(detailBody, 2);
         _detail.Children.Add(detailHead);
-        _detail.Children.Add(_commitMeta);
+        _detail.Children.Add(metaRow);
         _detail.Children.Add(detailBody);
         _cherry.Click += async (_, _) => await CherryPickAsync();
         _revert.Click += async (_, _) => await RevertAsync();
         _explain.Click += (_, _) => { if (_selCommit is { } c) Ask($"Explain commit {c.Short} \"{c.Subject}\": what it changes and why, and anything risky."); };
 
         var col = new Grid();
+        var graphRow = new RowDefinition { Height = ResizeGrip.RowHeight(GraphHeight, new GridLength(1, GridUnitType.Star)), MinHeight = 100 };
+        var detailRow = new RowDefinition { Height = new GridLength(1.3, GridUnitType.Star) };
         col.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        col.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 140 });
-        col.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1.3, GridUnitType.Star) });
+        col.RowDefinitions.Add(graphRow);
+        col.RowDefinitions.Add(detailRow);
         Grid.SetRow(_graphScroll, 1);
         Grid.SetRow(_detail, 2);
         col.Children.Add(head);
         col.Children.Add(_graphScroll);
         col.Children.Add(_detail);
+        ResizeGrip.TopRow(col, graphRow, 1, detailRow, GraphHeight, 100, 160, "Resize commit graph");
         return col;
     }
 
     private void ClearMiddle()
     {
-        _graph.Children.Clear();
-        _commitRows.Clear();
-        _graphKey = null;
+        _branchCts?.Cancel();
+        _graphs.Clear();
+        _graphOrder.Clear();
+        _graphHost.Children.Clear();
+        _graphView = null;
         _detail.Visibility = Visibility.Collapsed;
         _branchTitle.Text = "";
         _branchSub.Text = "";
@@ -130,12 +153,17 @@ internal sealed partial class GitPage
         var changed = name != _selBranch;
         _selBranch = name;
         MarkSelectedBranch();
+        ShowAskWhere();
         if (changed) _selCommit = null;
-        _ = ShowBranchAsync(keepCommit: !changed);
+        _ = ShowBranchAsync(keepCommit: !changed, wait: changed);
     }
 
-    /// <summary>The picked branch's header and graph: rebuilt only when its commits changed.</summary>
-    private async Task ShowBranchAsync(bool keepCommit)
+    /// <summary>
+    /// The picked branch's header (at once) and graph: a kept graph shows at once, and is drawn again only when its
+    /// commits changed. With <paramref name="wait"/> (a click), git is asked only once the clicks stop, so a fast run
+    /// of clicks loads only the branch they end on.
+    /// </summary>
+    private async Task ShowBranchAsync(bool keepCommit, bool wait = false)
     {
         if (_selBranch is not { } name || _repo.Length == 0) return;
         var b = _branches.FirstOrDefault(x => x.Name == name);
@@ -148,13 +176,28 @@ internal sealed partial class GitPage
         _mergeInto.Visibility = b is { Current: false } && _current.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         Relabel(_mergeInto, "", $"Merge into {_current}");
         _createPr.Visibility = MainBranch() is { } main && name != main ? Visibility.Visible : Visibility.Collapsed;
+        var load = ++_branchLoad;
+        _branchCts?.Cancel();
+        var cts = _branchCts = new CancellationTokenSource();
+        var kept = _graphs.GetValueOrDefault(name);
+        if (kept is not null) ShowGraph(kept);
+        else
+        {
+            _graphHost.Children.Clear();
+            _graphView = null;
+            _middleSkeleton.Visibility = Visibility.Visible;
+            _middleEmpty.Visibility = Visibility.Collapsed;
+        }
         try
         {
+            if (wait) await Task.Delay(140, cts.Token);
             var repo = _repo;
-            var commits = await _git.LogAsync(repo, ["refs/heads/" + name], MaxCommits, CancellationToken.None);
-            if (repo != _repo || name != _selBranch) return;
-            var key = name + "|" + string.Join(",", commits.Select(c => c.Hash));
-            if (key != _graphKey) DrawGraph(commits, key);
+            var view = kept ?? new GraphView(name);
+            var commits = await _git.LogAsync(repo, ["refs/heads/" + name], view.Limit, cts.Token);
+            if (load != _branchLoad || repo != _repo) return;
+            var key = string.Join(",", commits.Select(c => c.Hash));
+            if (key != view.Key && !await DrawGraphAsync(view, commits, key, load)) return;
+            ShowGraph(view);
             _middleSkeleton.Visibility = Visibility.Collapsed;
             _middleEmpty.Visibility = commits.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             _middleEmpty.Text = "No commits on this branch yet.";
@@ -162,26 +205,81 @@ internal sealed partial class GitPage
             if (keep is not null && keep.Hash != _selCommit?.Hash) await SelectCommitAsync(keep);
             else if (keep is not null) MarkCommit();
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException) { } // another branch was clicked
+        catch (Exception ex)
         {
             Log.Error("git log", ex);
             Toast(_root, $"Couldn't read {name}'s history: {First(ex.Message)}", error: true);
         }
     }
 
-    /// <summary>The graph: one row per commit, its lanes drawn in its own canvas, so rows stack into one picture.</summary>
-    private void DrawGraph(IReadOnlyList<LogCommit> commits, string key)
+    /// <summary>Puts a kept graph on screen (its panel is moved in, nothing is drawn).</summary>
+    private void ShowGraph(GraphView view)
+    {
+        var moved = _graphView?.Branch != view.Branch;
+        _graphView = view;
+        if (_graphHost.Children.Count != 1 || _graphHost.Children[0] != view.Panel)
+        {
+            _graphHost.Children.Clear();
+            _graphHost.Children.Add(view.Panel);
+        }
+        _middleSkeleton.Visibility = Visibility.Collapsed;
+        if (moved) _graphScroll.ChangeView(null, 0, null, disableAnimation: true);
+    }
+
+    /// <summary>
+    /// Draws a branch's graph: one row per commit, its lanes in its own canvas, so rows stack into one picture. Drawn
+    /// in small batches (a click between them is handled at once, not queued behind the rest); a new graph shows as
+    /// it draws, a kept one is swapped when done. False when another branch was picked meanwhile.
+    /// </summary>
+    private async Task<bool> DrawGraphAsync(GraphView view, IReadOnlyList<LogCommit> commits, string key, int load)
     {
         var started = Stopwatch.StartNew();
-        _graphKey = key;
-        _graph.Children.Clear();
-        _commitRows.Clear();
         var rows = CommitGraph.Lay(commits);
         var lanes = rows.Count == 0 ? 1 : rows.Max(r => r.Lanes);
         var width = LaneStart * 2 + (lanes - 1) * LaneWidth;
         var now = DateTimeOffset.Now;
-        foreach (var r in rows) _graph.Children.Add(CommitRow(r, width, now));
-        if (started.ElapsedMilliseconds > 30) Log.Write($"timing: git graph {rows.Count} rows in {started.ElapsedMilliseconds} ms");
+        var panel = new StackPanel();
+        var marks = new Dictionary<string, Border>();
+        var fresh = !_graphs.ContainsKey(view.Branch);
+        if (fresh)
+        {
+            _graphView = null;
+            _graphHost.Children.Clear();
+            _graphHost.Children.Add(panel);
+            _middleSkeleton.Visibility = Visibility.Collapsed;
+            _graphScroll.ChangeView(null, 0, null, disableAnimation: true);
+        }
+        for (var i = 0; i < rows.Count; i++)
+        {
+            panel.Children.Add(CommitRow(rows[i], width, now, marks));
+            if (i % 12 != 11) continue;
+            await Task.Delay(1);
+            if (load != _branchLoad) return false;
+        }
+        if (commits.Count >= view.Limit)
+        {
+            var older = CrewButton("", "Show older", text: true);
+            older.Margin = new Thickness(4, 6, 0, 4);
+            older.Click += (_, _) =>
+            {
+                view.Limit += MoreCommits;
+                older.IsEnabled = false;
+                _ = ShowBranchAsync(keepCommit: true);
+            };
+            panel.Children.Add(older);
+        }
+        (view.Panel, view.Marks, view.Key) = (panel, marks, key);
+        _graphs[view.Branch] = view;
+        _graphOrder.Remove(view.Branch);
+        _graphOrder.AddFirst(view.Branch);
+        while (_graphOrder.Count > KeptGraphs)
+        {
+            _graphs.Remove(_graphOrder.Last!.Value);
+            _graphOrder.RemoveLast();
+        }
+        Log.Write($"timing: git graph {view.Branch} {rows.Count} rows in {started.ElapsedMilliseconds} ms");
+        return true;
     }
 
     private static string LaneColor(int color)
@@ -191,7 +289,7 @@ internal sealed partial class GitPage
         return all[color % all.Length];
     }
 
-    private Border CommitRow(GraphRow r, double graphWidth, DateTimeOffset now)
+    private Border CommitRow(GraphRow r, double graphWidth, DateTimeOffset now, Dictionary<string, Border> marks)
     {
         var p = P;
         var canvas = new Canvas { Width = graphWidth, Height = RowHeight, IsHitTestVisible = false };
@@ -238,14 +336,15 @@ internal sealed partial class GitPage
         var card = new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(p.Card, 0), Child = new Grid { Children = { mark, grid } } };
         var root = Pressable(card, () => _ = SelectCommitAsync(c));
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(root, $"Commit {c.Short} {c.Subject}");
-        _commitRows[c.Hash] = (root, mark);
+        marks[c.Hash] = mark;
         return root;
     }
 
     private void MarkCommit()
     {
-        foreach (var (hash, row) in _commitRows)
-            row.Mark.Visibility = hash == _selCommit?.Hash ? Visibility.Visible : Visibility.Collapsed;
+        if (_graphView is null) return;
+        foreach (var (hash, mark) in _graphView.Marks)
+            mark.Visibility = hash == _selCommit?.Hash ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>Shows a commit: its line, its files, and the first file's diff.</summary>
@@ -457,7 +556,7 @@ internal sealed partial class GitPage
                 var log = await _git.LogAsync(_repo, [$"refs/heads/{target}..refs/heads/{branch}"], 30, CancellationToken.None);
                 var question = $"Write a pull request from {branch} into {target}. Its commits: " + string.Join("; ", log.Select(c => c.Subject)) +
                     ". First line: the title (under 70 characters, no prefix). Then a blank line and the description: what changed and why, as short bullet points. Only the pull request text.";
-                var (answer, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, State(), [], question, _host.Settings, CancellationToken.None, _host.Health));
+                var (answer, _, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, State(), [], question, _host.Settings, CancellationToken.None, _host.Health));
                 if (answer is null) { Toast(_root, "AI couldn't write it: " + error, error: true); return; }
                 var lines = answer.Trim().Split('\n');
                 title.Text = lines[0].Trim().TrimStart('#', ' ');

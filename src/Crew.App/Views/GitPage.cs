@@ -21,6 +21,10 @@ internal sealed partial class GitPage
 {
     private static string? _lastRepo; // the repo shown last, while Crew runs
 
+    // Sizes the user dragged, kept between runs (LocalState), and whether Ask Claude is folded.
+    private static readonly SavedWidth LeftWidth = new("git-left-width.txt"), AiWidth = new("git-assistant-width.txt"),
+        GraphHeight = new("git-graph-height.txt"), FilesWidth = new("git-files-width.txt"), AiFolded = new("git-assistant-folded.txt");
+
     private readonly AppHost _host = AppHost.Instance;
     private readonly GitWorkbench _git = new(new ProcessGitRunner());
     private readonly GitBranches _branchOps = new(new ProcessGitRunner());
@@ -39,15 +43,16 @@ internal sealed partial class GitPage
     // Top bar
     private readonly SearchPicker _repoPicker = new("\uE8B7", "Search repositories");
     private readonly SearchPicker _branchPicker = new("\uE8AB", "Switch to a branch");
-    private readonly Button _pull = CrewButton("\uE896", "Pull");
-    private readonly TextBlock _pullNote = new() { FontSize = 12.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+    private TextBlock _repoValue = null!, _branchValue = null!, _pullValue = null!;
+    private Border _pullCell = null!;
+    private bool _canPull;
     private readonly Button _push = CrewButton("\uE898", "Push");
     private readonly Button _newBranch = CrewButton("\uE710", "New branch");
     private readonly Button _stash = CrewButton("\uE8F1", "Stash");
 
     // Left
     private readonly Segments _tabs = new([("", "Branches"), ("", "Stashes"), ("", "History")], new Thickness(0));
-    private readonly TextBox _filter = new() { PlaceholderText = "Filter branches" };
+    private readonly TextBox _filter = new() { PlaceholderText = "Filter branches", Padding = new Thickness(0, 6, 8, 6) };
     private Grid _filterBox = null!; // the filter with its icon (Parent is null until the page is on screen)
     private readonly StackPanel _branchList = new() { Spacing = 2 };
     private readonly StackPanel _stashList = new() { Spacing = 6 };
@@ -72,24 +77,28 @@ internal sealed partial class GitPage
         _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         var top = TopBar();
         var body = new Grid();
-        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(320) });
+        var leftCol = new ColumnDefinition { Width = ResizeGrip.ColumnWidth(LeftWidth, 320, 220, 600) };
+        body.ColumnDefinitions.Add(leftCol);
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(390) });
+        body.ColumnDefinitions.Add(_aiColumn);
         var left = LeftColumn();
-        var middle = MiddleColumn();
-        var right = AssistantColumn();
+        var middle = _middle = MiddleColumn();
+        var right = _aiHolder = AssistantColumn();
         Grid.SetColumn(middle, 1);
         Grid.SetColumn(right, 2);
         body.Children.Add(left);
         body.Children.Add(middle);
         body.Children.Add(right);
+        // Every panel resizes: drag the line between two (the sizes are kept).
+        ResizeGrip.LeftColumn(body, () => leftCol, LeftWidth, 220, 600, 420, "Resize branches");
+        _aiGrip = ResizeGrip.RightColumn(body, _aiColumn, 2, AiWidth, 280, 760, 420, "Resize Ask Claude");
+        FoldAssistant(AiFolded.Value == 1);
         Grid.SetRow(body, 1);
         _root.Children.Add(top);
         _root.Children.Add(body);
 
         _repoPicker.Changed += path => { if (path != _repo) _ = OpenRepoAsync(path); };
         _branchPicker.Changed += name => { if (name != _current) _ = SwitchAsync(name); };
-        _pull.Click += async (_, _) => await PullAsync();
         _push.Click += async (_, _) => await PushAsync();
         _stash.Click += async (_, _) => await StashAsync();
         _newBranch.Flyout = NewBranchFlyout();
@@ -109,24 +118,22 @@ internal sealed partial class GitPage
 
     private static string Name(string path) => Path.GetFileName(path.TrimEnd('\\', '/'));
 
-    private void Repos() =>
+    private void Repos()
+    {
         _repoPicker.Set(_host.Settings.GitRepos().Select(r => new SearchPicker.Choice(r, Name(r))).ToList(), _repo);
+        _repoValue.Text = _repo.Length > 0 ? Name(_repo) : "No repository";
+    }
 
     // ---- Top bar ------------------------------------------------------------------------------------------------
 
     private Grid TopBar()
     {
         var bar = new Grid { ColumnSpacing = 0, Padding = new Thickness(0, 0, 16, 0), BorderBrush = Theme.B(P.Border), BorderThickness = new Thickness(0, 0, 0, 1) };
-        FrameworkElement Cell(string caption, UIElement content, bool divider = true) => new Border
-        {
-            Padding = new Thickness(16, 10, 16, 10),
-            MinWidth = 240,
-            BorderBrush = Theme.B(P.Border),
-            BorderThickness = new Thickness(0, 0, divider ? 1 : 0, 0),
-            Child = new StackPanel { Spacing = 4, Children = { DescriptionView.Caps(caption, P.Text3), content } },
-        };
-        var pull = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { _pull, _pullNote } };
-        var cells = new FrameworkElement[] { Cell("Current repository", _repoPicker.Root), Cell("Current branch", _branchPicker.Root), Cell("Pull origin", pull, divider: false) };
+        Border? repoCell = null, branchCell = null;
+        (repoCell, _repoValue) = TopCell("\uE8B7", "Current repository", chevron: true, () => _repoPicker.OpenAt(repoCell!));
+        (branchCell, _branchValue) = TopCell("\uE8AB", "Current branch", chevron: true, () => _branchPicker.OpenAt(branchCell!));
+        (_pullCell, _pullValue) = TopCell("\uE896", "Pull origin", chevron: false, () => { if (_canPull) _ = PullAsync(); });
+        var cells = new FrameworkElement[] { repoCell, branchCell, _pullCell };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center, Children = { _push, _newBranch, _stash } };
         for (var i = 0; i < cells.Length; i++)
         {
@@ -139,6 +146,52 @@ internal sealed partial class GitPage
         Grid.SetColumn(actions, 4);
         bar.Children.Add(actions);
         return bar;
+    }
+
+    /// <summary>
+    /// A block of the top bar (repository, branch, pull): the whole block is the button. Its icon on a tinted tile,
+    /// the caption over the value, and a chevron when it opens a list; it lights on hover.
+    /// </summary>
+    private static (Border Root, TextBlock Value) TopCell(string glyph, string caption, bool chevron, Action click)
+    {
+        var p = P;
+        var tile = new Border
+        {
+            Width = 34,
+            Height = 34,
+            CornerRadius = new CornerRadius(9),
+            Background = Theme.Soft(p.Accent),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new FontIcon { Glyph = glyph, FontSize = 15, Foreground = Theme.B(p.AccentText) },
+        };
+        var value = new TextBlock { FontSize = 14.5, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Theme.B(p.Text1) };
+        var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { DescriptionView.Caps(caption, p.Text3), value } };
+        var grid = new Grid { ColumnSpacing = 12 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(text, 1);
+        grid.Children.Add(tile);
+        grid.Children.Add(text);
+        if (chevron)
+        {
+            var down = new FontIcon { Glyph = "\uE70D", FontSize = 11, Foreground = Theme.B(p.Text2), VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(down, 2);
+            grid.Children.Add(down);
+        }
+        var card = new Border
+        {
+            Padding = new Thickness(16, 10, 18, 10),
+            MinWidth = 250,
+            MaxWidth = 340,
+            Background = Theme.B(p.Card, 0),
+            BorderBrush = Theme.B(p.Border),
+            BorderThickness = new Thickness(0, 0, 1, 0),
+            Child = grid,
+        };
+        var root = Pressable(card, click);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(root, caption);
+        return (root, value);
     }
 
     // ---- Left column --------------------------------------------------------------------------------------------
@@ -250,6 +303,24 @@ internal sealed partial class GitPage
         var card = new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(P.Card, 0), Child = new Grid { Children = { row.Mark, grid } } };
         var built = new BranchRow { Root = Pressable(card, () => SelectBranch(name)), Mark = row.Mark, Icon = icon, Name = row.Name, Current = row.Current, Meta = row.Meta, Counts = row.Counts };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(built.Root, "Branch " + name);
+        // A double-click switches to it.
+        built.Root.DoubleTapped += (_, e) =>
+        {
+            e.Handled = true;
+            if (name != _current) _ = SwitchAsync(name);
+        };
+        // A name holding a Jira key ("INSTRUCT-988-…"): the name opens the issue's card, as a pull request's title does.
+        if (PullRequests.IssueKeyIn(name) is { } issue)
+        {
+            row.Name.PointerEntered += (_, _) => row.Name.TextDecorations = Windows.UI.Text.TextDecorations.Underline;
+            row.Name.PointerExited += (_, _) => row.Name.TextDecorations = Windows.UI.Text.TextDecorations.None;
+            row.Name.Tapped += (_, e) =>
+            {
+                e.Handled = true;
+                IssueDialog.Show(row.Name, issue);
+            };
+            row.Name.DoubleTapped += (_, e) => e.Handled = true; // not a switch
+        }
         var menu = new MenuFlyout();
         menu.Opening += (_, _) => BranchMenu(menu, name);
         built.Root.ContextFlyout = menu;
@@ -463,9 +534,11 @@ internal sealed partial class GitPage
     {
         _branchPicker.Set(_branches.Select(b => new SearchPicker.Choice(b.Name, b.Name, Note: b.Upstream is null ? "local" : b.Behind > 0 ? $"↓{b.Behind}" : null)).ToList(), _current);
         var cur = _branches.FirstOrDefault(b => b.Current);
-        _pullNote.Text = cur is null || cur.Upstream is null ? "" : cur.Behind > 0 ? $"↓{cur.Behind} new on {cur.Upstream}" : "up to date";
-        _pullNote.Foreground = Theme.B(cur?.Behind > 0 ? P.AccentText : P.Text3);
-        _pull.IsEnabled = cur?.Upstream is not null;
+        _branchValue.Text = _current.Length > 0 ? _current : "Detached HEAD";
+        _pullValue.Text = cur is null || cur.Upstream is null ? "No upstream" : cur.Behind > 0 ? $"↓{cur.Behind} new on {cur.Upstream}" : "Up to date";
+        _pullValue.Foreground = Theme.B(cur?.Behind > 0 ? P.AccentText : cur?.Upstream is null ? P.Text3 : P.Text1);
+        _canPull = cur?.Upstream is not null;
+        _pullCell.Opacity = _canPull ? 1 : 0.55;
         _push.IsEnabled = _current.Length > 0;
         var behind = _branches.Count(b => b.Behind > 0 && !b.UpstreamGone);
         _tabs.SetLabel(0, "Branches");
@@ -490,7 +563,7 @@ internal sealed partial class GitPage
         catch (GitConflictException ex)
         {
             var question = askOnConflict ?? ex.Message + " Why, and what should I do?";
-            Toast(_root, ex.Message, error: true, ("Ask AI", () => Ask(question)));
+            Toast(_root, ex.Message, error: true, ("Ask Claude", () => Ask(question)));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -522,16 +595,95 @@ internal sealed partial class GitPage
         ShowLeft();
     });
 
-    private Task SwitchAsync(string name) => RunAsync("", async ct =>
+    /// <summary>
+    /// Switches to a branch. When uncommitted changes are in the way, asks what to do with them: bring them along
+    /// (offered only when they won't clash, checked without changing anything), stash them, or cancel.
+    /// </summary>
+    private async Task SwitchAsync(string name)
     {
-        if (await _branchOps.SwitchAsync(_repo, name, ct) is { } problem)
-            Toast(_root, $"Couldn't switch to {name}: {problem}", error: true);
-        else
+        if (_busy || _repo.Length == 0 || name == _current) return;
+        var repo = _repo;
+        var from = _current;
+        bool dirty, canBring = false;
+        try
         {
-            Toast(_root, "Switched to " + name);
-            _selBranch = name;
+            dirty = await _git.DirtyAsync(repo, CancellationToken.None);
+            if (dirty) canBring = await _git.CanBringChangesAsync(repo, name, CancellationToken.None);
         }
-    });
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Toast(_root, $"Couldn't switch to {name}: {First(ex.Message)}", error: true);
+            return;
+        }
+        if (!dirty)
+        {
+            await RunAsync("", async ct =>
+            {
+                if (await _branchOps.SwitchAsync(repo, name, ct) is { } problem)
+                    Toast(_root, $"Couldn't switch to {name}: {problem}", error: true);
+                else
+                {
+                    Toast(_root, "Switched to " + name);
+                    _selBranch = name;
+                }
+            });
+            return;
+        }
+        switch (await ChangesInTheWayAsync(from, name, canBring))
+        {
+            case ContentDialogResult.Primary:
+                await RunAsync($"Switched to {name} with your changes", async ct =>
+                {
+                    await _git.SwitchBringingAsync(repo, name, ct);
+                    _selBranch = name;
+                });
+                break;
+            case ContentDialogResult.Secondary:
+                await RunAsync("", async ct =>
+                {
+                    await _git.StashAndSwitchAsync(repo, from, name, ct);
+                    _selBranch = name;
+                    Toast(_root, $"Switched to {name} · your changes on {from} are in Stashes", action: ("Show", () => { _tabs.Select(1); ShowLeft(); }));
+                });
+                break;
+            default:
+                ShowTop(); // the branch picker goes back to the branch still checked out
+                break;
+        }
+    }
+
+    /// <summary>Uncommitted changes in the way of a switch: Bring changes (when they won't clash), Stash changes, or Cancel.</summary>
+    private async Task<ContentDialogResult> ChangesInTheWayAsync(string from, string to, bool canBring)
+    {
+        var p = P;
+        TextBlock Line(string head, string text) => new()
+        {
+            TextWrapping = TextWrapping.Wrap,
+            Inlines =
+            {
+                new Microsoft.UI.Xaml.Documents.Run { Text = head + "   ", FontWeight = FontWeights.SemiBold },
+                new Microsoft.UI.Xaml.Documents.Run { Text = text, Foreground = Theme.B(p.Text2) },
+            },
+        };
+        var body = new StackPanel { Spacing = 12, MaxWidth = 460 };
+        body.Children.Add(new TextBlock { Text = $"You have uncommitted changes on {from}. What should happen to them?", TextWrapping = TextWrapping.Wrap });
+        body.Children.Add(canBring
+            ? Line("Bring changes", $"They come along to {to}. They don't clash with it.")
+            : Line("Can't bring them", $"They clash with {to}'s own changes, so they can't come along."));
+        body.Children.Add(Line("Stash changes", $"Put aside in Stashes as \"Changes left on {from}\"; {to} opens clean. Apply them from Stashes when you're back."));
+        var dialog = new ContentDialog
+        {
+            XamlRoot = _root.XamlRoot,
+            RequestedTheme = Theme.ElementTheme,
+            Title = $"Switch to {to}?",
+            Content = body,
+            PrimaryButtonText = canBring ? "Bring changes" : "",
+            SecondaryButtonText = "Stash changes",
+            CloseButtonText = "Cancel",
+            DefaultButton = canBring ? ContentDialogButton.Primary : ContentDialogButton.Secondary,
+        };
+        return await dialog.ShowAsync();
+    }
 
     private async Task MergeAsync(string branch)
     {
@@ -553,7 +705,7 @@ internal sealed partial class GitPage
             var text = pulled.Count == 0 && skipped.Count == 0 ? "Every branch is up to date"
                 : $"Pulled {pulled.Count} branch{(pulled.Count == 1 ? "" : "es")}" + (skipped.Count == 0 ? "" : " · skipped " + string.Join(", ", skipped.Select(s => $"{s.Branch} ({s.Reason})")));
             Log.Write($"git: pull all {Name(_repo)}: " + string.Join(", ", results.Select(r => $"{r.Branch} {r.Outcome}{(r.Reason is { } why ? " " + why : "")}")));
-            if (skipped.Count > 0) Toast(_root, text, action: ("Ask AI", () => Ask($"Pull all skipped {string.Join(", ", skipped.Select(s => s.Branch))}. Why, and what should I do?")));
+            if (skipped.Count > 0) Toast(_root, text, action: ("Ask Claude", () => Ask($"Pull all skipped {string.Join(", ", skipped.Select(s => s.Branch))}. Why, and what should I do?")));
             else Toast(_root, text);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

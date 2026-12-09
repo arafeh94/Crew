@@ -10,7 +10,8 @@ namespace Crew.Core.Widgets;
 /// </summary>
 /// <param name="Plan">A build turn's plan, one line a step; null while it is being made, empty when none could be made.</param>
 /// <param name="Done">False while a build turn's round runs (or a build Crew was closed during: see <see cref="WidgetChat.Interrupted"/>).</param>
-public sealed record ChatTurn(string Role, string Text, DateTimeOffset At, IReadOnlyList<string>? Plan = null, string? Error = null, bool Done = true)
+public sealed record ChatTurn(string Role, string Text, DateTimeOffset At, IReadOnlyList<string>? Plan = null, string? Error = null, bool Done = true,
+    string? By = null)
 {
     public const string User = "user", Claude = "claude", Build = "build";
 
