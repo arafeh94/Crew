@@ -50,6 +50,18 @@
           </uap:Protocol>
         </uap:Extension>
 
+        <!-- A .crewwidget opened from Explorer (double-click) installs the widget in Crew (App.HandleActivation). -->
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="crewwidget">
+            <uap:DisplayName>Crew widget</uap:DisplayName>
+            <uap:Logo>Assets\Square44x44Logo.png</uap:Logo>
+            <uap:InfoTip>A Crew widget: open it to install it in Crew</uap:InfoTip>
+            <uap:SupportedFileTypes>
+              <uap:FileType>.crewwidget</uap:FileType>
+            </uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+
         <!-- Toast clicks (AppNotificationManager.Register needs this when packaged). -->
         <desktop:Extension Category="windows.toastNotificationActivation">
           <desktop:ToastNotificationActivation ToastActivatorCLSID="5BE0CB62-79FC-4B0B-B6B5-DE30935AFD98" />

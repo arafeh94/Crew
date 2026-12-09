@@ -56,21 +56,30 @@ internal static class WidgetPacks
         picker.FileTypeFilter.Add(".zip");
         WinRT.Interop.InitializeWithWindow.Initialize(picker, App.MainHwnd);
         if (await picker.PickSingleFileAsync() is not { } file) return null;
+        return await UnpackFileAsync(at, file.Path, select);
+    }
+
+    /// <summary>
+    /// Installs the pack at <paramref name="path"/> as a new widget, asking for its password when it has one: Unpack's
+    /// pick, or a .crewwidget double-clicked in Explorer (<see cref="App.OpenWidgetPacks"/>).
+    /// </summary>
+    public static async Task<WidgetInfo?> UnpackFileAsync(FrameworkElement at, string path, bool select)
+    {
         try
         {
             var store = WidgetHost.Instance.Store;
-            var info = PackCrypto.NeedsPassword(file.Path)
-                ? await PackPassword.ToUnpackAsync(at.XamlRoot, file.Name, password => Task.Run(() => store.Unpack(file.Path, password)))
-                : await Task.Run(() => store.Unpack(file.Path));
+            var info = PackCrypto.NeedsPassword(path)
+                ? await PackPassword.ToUnpackAsync(at.XamlRoot, Path.GetFileName(path), password => Task.Run(() => store.Unpack(path, password)))
+                : await Task.Run(() => store.Unpack(path));
             if (info is null) return null; // cancelled at the password
-            Log.Write($"widgets: unpacked {info.Id} ({info.Name}) from {file.Path}");
+            Log.Write($"widgets: unpacked {info.Id} ({info.Name}) from {path}");
             App.ShowInstalledWidget(info.Id, select);
             Toast(at, $"Unpacked {info.Name}");
             return info;
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
         {
-            Log.Write($"widgets: unpack {file.Path}: {ex.Message}");
+            Log.Write($"widgets: unpack {path}: {ex.Message}");
             Toast(at, ex.Message, error: true);
             return null;
         }

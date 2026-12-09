@@ -125,6 +125,14 @@ public partial class App : Application
                 else
                     RunOnUi(ShowMain);
                 break;
+            case ExtendedActivationKind.File:
+                // A .crewwidget double-clicked in Explorer: install it, one after another when several were opened.
+                var packs = ((Windows.ApplicationModel.Activation.IFileActivatedEventArgs)a.Data).Files
+                    .Select(f => f.Path)
+                    .Where(p => p.EndsWith(Crew.Core.Widgets.PackCrypto.Extension, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                RunOnUi(() => OpenWidgetPacks(packs));
+                break;
             case ExtendedActivationKind.StartupTask:
                 break; // start to tray
             default:
@@ -226,6 +234,27 @@ public partial class App : Application
     /// <summary>A widget just installed from the gallery: its pinned tab, selected.</summary>
     /// <summary>The gallery list's Remove: uninstalls the widget (asks first). True when it went.</summary>
     public static Task<bool> UninstallWidgetAsync(string widgetId) => _main is null ? Task.FromResult(false) : _main.UninstallWidgetAsync(widgetId);
+
+    /// <summary>
+    /// .crewwidget files opened from Explorer: the main window, then each installed as a new widget (asking for its
+    /// password when it has one) with its tab opened. Waits for the window to load when Crew was just started by it.
+    /// </summary>
+    public static void OpenWidgetPacks(IReadOnlyList<string> paths)
+    {
+        ShowMain();
+        if (paths.Count == 0 || _main!.Content is not FrameworkElement root) return;
+        async void Install()
+        {
+            foreach (var path in paths)
+            {
+                Log.Write($"widgets: opened {path} from Explorer");
+                await Views.WidgetPacks.UnpackFileAsync(root, path, select: true);
+            }
+        }
+        if (root.XamlRoot is not null && root.IsLoaded) { Install(); return; }
+        void Loaded(object sender, RoutedEventArgs e) { root.Loaded -= Loaded; Install(); }
+        root.Loaded += Loaded;
+    }
 
     public static void ShowInstalledWidget(string widgetId, bool select = true)
     {
