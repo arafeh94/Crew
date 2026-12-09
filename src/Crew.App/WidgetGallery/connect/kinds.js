@@ -505,7 +505,9 @@
       const g = str(group).toLowerCase();
       if (/celery/.test(g)) return 1;
       if (/(^|[\/_-])(worker|beat|flower)s?([\/_-]|$)/.test(g)) return 0.6;
-      return /^\/ecs\//.test(g) ? 0.2 : 0;
+      // Nothing that says Celery: Backend's general viewer fits better. Scoring any /ecs/ group here once made a
+      // group like /ecs/app-dev/logging open as Celery.
+      return 0;
     },
     columns: [
       { key: 'task', label: 'Task', width: 220, mono: true },

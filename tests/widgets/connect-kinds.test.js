@@ -112,6 +112,17 @@ test("match() picks the kind from the log group name", () => {
   }
 });
 
+test("a log group that names no kind opens with Backend, not Celery", () => {
+  const L = require(path.join(__dirname, "..", "..", "src", "Crew.App", "WidgetGallery", "connect", "logs.js"));
+  const KINDS = [L.backend, K.celery, K.database, K.redis, K.elastic]; // the widget's order
+  const guess = g => L.guessKind(g, KINDS).id;
+  assert.equal(guess("/ecs/instructwin-assessments-dev/logging"), "backend");
+  assert.equal(guess("/ecs/instructwin-assessments-dev/backend"), "backend");
+  assert.equal(guess("/ecs/instructwin-uat/celery-worker"), "celery");
+  assert.equal(guess("/ecs/instructwin-uat/worker"), "celery");
+  assert.equal(guess("/aws/rds/instance/x/slowquery"), "database");
+});
+
 // ---------------------------------------------------------------- celery
 
 test("celery: Celery's worker lines become task fields, with levels from the state", () => {
