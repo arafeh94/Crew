@@ -1,0 +1,7 @@
+{
+  "name": "Mission Control",
+  "version": "1.0",
+  "type": "utility",
+  "icon": "",
+  "description": "Your own Jira tasks in lanes, by status or by phase. Drag a card to move it, search, hide empty lanes; a cancelled task leaves with its own animation."
+}

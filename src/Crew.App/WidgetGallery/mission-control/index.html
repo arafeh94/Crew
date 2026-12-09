@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mission Control</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="nebula" aria-hidden="true"><i class="n1"></i><i class="n2"></i><i class="n3"></i></div>
+<canvas id="sky" aria-hidden="true"></canvas>
+
+<div id="app">
+  <header id="top">
+    <div class="row main">
+      <div class="brand">
+        <span class="orbit-logo" aria-hidden="true"><i></i></span>
+        <div class="brand-text">
+          <b>Mission Control</b>
+          <small id="sync">Establishing uplink…</small>
+        </div>
+      </div>
+      <label class="search">
+        <i class="g">&#xE721;</i>
+        <input id="q" type="search" placeholder="Search your issues" autocomplete="off" spellcheck="false">
+      </label>
+      <div class="seg" id="view" role="group" aria-label="Lanes">
+        <button data-view="status" title="One lane per Jira status">Statuses</button>
+        <button data-view="phase" title="To do · In progress · Done">Phases</button>
+      </div>
+      <button class="toggle" id="hideEmpty" aria-pressed="false" title="Hide lanes with no cards (they come back while you drag a card)"><i class="g">&#xED1A;</i><span>Hide empty</span></button>
+      <div class="actions">
+        <button class="btn ghost" id="triageBtn" title="Ask AI what to tackle first today">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0l1.6 4.4L14 6l-4.4 1.6L8 12 6.4 7.6 2 6l4.4-1.6zM13 10l.8 2.2L16 13l-2.2.8L13 16l-.8-2.2L10 13l2.2-.8z"/></svg>
+          <span>AI triage</span>
+        </button>
+        <button class="btn primary" id="launchBtn" title="Create a new issue assigned to you">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.6 1.2c2-1 4.6-1.2 5.2-1.2 0 .6-.2 3.2-1.2 5.2-.6 1.2-1.6 2.4-2.9 3.4l.3 2.6-2.6 2.4-.9-2.6c-.4.1-.8.2-1.1.3L4.6 9.5c.1-.3.2-.7.3-1.1L2.3 7.5 4.7 4.9l2.6.3c1-1.3 2.2-2.3 2.3-4zM10.8 3.6a1.3 1.3 0 1 0 1.8 1.8 1.3 1.3 0 0 0-1.8-1.8zM3.4 10.3l2.3 2.3C5 14.2 2.6 15.4 0 16c.6-2.6 1.8-5 3.4-5.7z"/></svg>
+          <span>Launch</span>
+        </button>
+        <button class="btn icon" id="refreshBtn" title="Refresh from Jira"><i class="g">&#xE72C;</i></button>
+      </div>
+    </div>
+    <div class="row sub">
+      <div class="stats" id="stats"></div>
+      <div class="chips" id="projects"></div>
+    </div>
+    <div id="plan" hidden></div>
+  </header>
+
+  <main id="board" aria-label="Your issues by status"></main>
+  <div id="overlay"></div>
+</div>
+
+<div id="scrim"></div>
+<aside id="drawer" aria-hidden="true" aria-label="Issue details"></aside>
+
+<div id="launch" class="modal" hidden>
+  <form id="launchForm" class="modal-card" autocomplete="off">
+    <div class="m-head">
+      <div>
+        <h2>Launch a new issue</h2>
+        <p>It goes straight into Jira, assigned to you.</p>
+      </div>
+      <button type="button" class="btn icon" data-close title="Close"><i class="g">&#xE711;</i></button>
+    </div>
+    <div class="m-grid">
+      <label>Project<select name="project" required></select></label>
+      <label>Type<select name="type" required></select></label>
+      <label class="wide">Summary<input name="summary" required maxlength="255" placeholder="What needs to happen?"></label>
+      <label class="wide">Description<textarea name="description" rows="4" placeholder="Details, steps, links (optional)"></textarea></label>
+      <label>Priority<select name="priority"></select></label>
+      <label>Due date<input name="due" type="date"></label>
+    </div>
+    <p class="m-err" hidden></p>
+    <div class="m-foot">
+      <button type="button" class="btn ghost" data-close>Cancel</button>
+      <button type="submit" class="btn primary" id="launchGo">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.6 1.2c2-1 4.6-1.2 5.2-1.2 0 .6-.2 3.2-1.2 5.2-.6 1.2-1.6 2.4-2.9 3.4l.3 2.6-2.6 2.4-.9-2.6c-.4.1-.8.2-1.1.3L4.6 9.5c.1-.3.2-.7.3-1.1L2.3 7.5 4.7 4.9l2.6.3c1-1.3 2.2-2.3 2.3-4zM10.8 3.6a1.3 1.3 0 1 0 1.8 1.8 1.3 1.3 0 0 0-1.8-1.8zM3.4 10.3l2.3 2.3C5 14.2 2.6 15.4 0 16c.6-2.6 1.8-5 3.4-5.7z"/></svg>
+        <span>Launch</span>
+      </button>
+    </div>
+  </form>
+</div>
+
+<div id="toasts" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>
