@@ -93,8 +93,8 @@ public sealed class QuickIssuePanel
     private readonly LinksPill _links = new();
     private readonly TextBlock _error = new() { TextWrapping = TextWrapping.Wrap, FontSize = 13, Visibility = Visibility.Collapsed };
     private readonly Button _create;
-    private readonly List<UploadFile> _images = [];
-    private readonly StackPanel _attached = new() { Spacing = 2, Visibility = Visibility.Collapsed };
+    /// <summary>Files attached to the new issue (any type: screenshots, videos, logs): the shared list under the box.</summary>
+    private readonly AttachedFiles _files;
     private DispatcherQueueTimer? _draftSoon;
 
     /// <summary>Jeff's assignee suggestion beside the assignee pill: the dashed chip, like the epic's.</summary>
@@ -126,12 +126,13 @@ public sealed class QuickIssuePanel
 
     public QuickIssuePanel()
     {
+        _files = new AttachedFiles(ShowError);
         var p = Theme.Current;
         _create = CrewButton("\uE710", "Create", primary: true);
         Root = Card(new StackPanel { Spacing = 12, Children = { Header(), _step1, _step2 } });
         BuildStep1();
         BuildStep2();
-        ActionControls.AcceptImageDrops((Border)Root, files => { if (_step2.Visibility == Visibility.Visible) AddImages(files); }, ShowError);
+        ActionControls.AcceptImageDrops((Border)Root, files => { if (_step2.Visibility == Visibility.Visible) AddImages(files); }, ShowError, anyFile: true);
         // Ctrl+Enter creates from anywhere in the card; Esc in the draft goes back to an empty note.
         var create = new KeyboardAccelerator { Key = VirtualKey.Enter, Modifiers = VirtualKeyModifiers.Control };
         create.Invoked += async (_, e) => { if (_step2.Visibility == Visibility.Visible) { e.Handled = true; await CreateAsync(); } };
@@ -849,13 +850,13 @@ public sealed class QuickIssuePanel
             if (e.Key == VirtualKey.Enter && ctrl) { e.Handled = true; await CreateAsync(); }
             else if (e.Key == VirtualKey.Escape) { e.Handled = true; await CancelAsync(); }
         };
-        // Screenshots, image files and image paths attach; other text is inserted at the caret.
+        // Screenshots, copied files (a video too) and image paths attach; other text is inserted at the caret.
         _description.Paste += async (_, e) =>
         {
             e.Handled = true;
             try
             {
-                var (pasted, plain) = await Images.ReadPasteAsync(Windows.ApplicationModel.DataTransfer.Clipboard.GetContent());
+                var (pasted, plain) = await Images.ReadPasteAsync(Windows.ApplicationModel.DataTransfer.Clipboard.GetContent(), anyFile: true);
                 if (pasted.Count > 0) { AddImages(pasted); return; }
                 if (string.IsNullOrEmpty(plain)) return;
                 PasteText(_description, plain, AddImages); // a long paste can become an attached file
@@ -929,7 +930,7 @@ public sealed class QuickIssuePanel
         _step2.Children.Add(source);
         _step2.Children.Add(_strip);
         _step2.Children.Add(Field("Title", new Grid { Children = { _title, _titleBone } }));
-        _step2.Children.Add(Field("Description", new StackPanel { Spacing = 6, Children = { new Grid { Children = { _description, _descBone } }, _attached, LinksUnder(_description) } }));
+        _step2.Children.Add(Field("Description", new StackPanel { Spacing = 6, Children = { new Grid { Children = { _description, _descBone } }, _files.Root, LinksUnder(_description) } }));
         _step2.Children.Add(pills);
         _step2.Children.Add(_error);
         _step2.Children.Add(footer);
@@ -952,7 +953,7 @@ public sealed class QuickIssuePanel
         return new StackPanel { Children = { head, box } };
     }
 
-    private const string DescriptionHint = "Paste or drop screenshots here to attach them.";
+    private const string DescriptionHint = "Paste or drop screenshots, videos or files here to attach them.";
 
     private void ShowBones()
     {
@@ -1281,7 +1282,7 @@ public sealed class QuickIssuePanel
         HideError();
         try
         {
-            var created = await _host.CreateIssueAsync(draft, CancellationToken.None, _plan.Plan, _images.ToList());
+            var created = await _host.CreateIssueAsync(draft, CancellationToken.None, _plan.Plan, _files.Files.ToList());
             // Its linked work items, now that it exists (a failure leaves the issue as it is, and says so).
             var (made, linkError) = _links.Count > 0 ? await _links.MakeAsync(created.Key) : (0, null);
             Done(created, made);
@@ -1362,8 +1363,7 @@ public sealed class QuickIssuePanel
         _base = null;
         _note = null;
         _draftedBy = null;
-        _images.Clear();
-        RenderImages();
+        _files.Clear();
         HideError();
         _step2.Visibility = Visibility.Collapsed;
         _step1.Visibility = Visibility.Visible;
@@ -1421,43 +1421,5 @@ public sealed class QuickIssuePanel
         report?.TrySetResult(created);
     }
 
-    private void AddImages(IReadOnlyList<UploadFile> files)
-    {
-        _images.AddRange(files);
-        RenderImages();
-    }
-
-    /// <summary>Attached images under the description: click a name to open it, × to remove it.</summary>
-    private void RenderImages()
-    {
-        _attached.Children.Clear();
-        _attached.Visibility = _images.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-        foreach (var img in _images)
-        {
-            var open = new HyperlinkButton
-            {
-                Padding = new Thickness(0),
-                Content = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    Spacing = 6,
-                    Children =
-                    {
-                        new FontIcon { Glyph = "\uEB9F", FontSize = 12 },
-                        new TextBlock { Text = img.FileName, FontSize = 12 },
-                    },
-                },
-            };
-            open.Click += async (_, _) =>
-            {
-                try { await Images.OpenAsync(img.FileName, img.Data); }
-                catch (Exception ex) { ShowError("Couldn't open the image: " + ex.Message); }
-            };
-            var remove = IconButton("\uE711", "Remove " + img.FileName);
-            remove.Width = remove.Height = 24;
-            ((FontIcon)remove.Content).FontSize = 10;
-            remove.Click += (_, _) => { _images.Remove(img); RenderImages(); };
-            _attached.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { open, remove } });
-        }
-    }
+    private void AddImages(IReadOnlyList<UploadFile> files) => _files.Add(files);
 }
