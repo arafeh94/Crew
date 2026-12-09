@@ -327,7 +327,20 @@ public sealed class GitService(IGitRunner git)
             var keyRx = keys.ToDictionary(k => k, k => new Regex(@"(^|[^A-Za-z0-9])" + Regex.Escape(k) + @"([^0-9]|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
             string? KeyIn(string text) => keys.FirstOrDefault(k => text.Contains(k, StringComparison.OrdinalIgnoreCase) && keyRx[k].IsMatch(text));
 
+            // Commits naming a key, newest first, with the base branches that have them.
+            var named = targets.ToDictionary(t => t.Name, _ => new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+            foreach (var line in (await logTask).Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var f = line.TrimEnd('\r').Split(Sep);
+                if (f.Length < 4 || KeyIn(f[3]) is not { } key) continue;
+                var into = targets.Where(t => t.Commits.Contains(f[0])).Select(t => t.Name).ToList();
+                foreach (var t in into) named[t].Add(key);
+                result.Commits.Add((key, new GitCommit(name, f[0], f[3], f[1], DateTimeOffset.Parse(f[2], CultureInfo.InvariantCulture), into)));
+            }
             // Branches named after a key, updated in the window; a remote copy of a local branch counts once.
+            // A branch whose tip is in a base counts as merged there only when the base also has a commit naming the
+            // key (as in FactsAsync): every merge leaves one, while a branch just made from dev, with nothing of its
+            // own yet, has its tip in dev too and read as "merged into dev" (AI suggested actions proposed In Review).
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var from = now.AddDays(-days);
             foreach (var f in refs.OrderBy(f => f[0].StartsWith("refs/heads/", StringComparison.Ordinal) ? 0 : 1))
@@ -336,15 +349,8 @@ public sealed class GitService(IGitRunner git)
                 if (!DateTimeOffset.TryParse(f[2], CultureInfo.InvariantCulture, DateTimeStyles.None, out var at) || at < from) continue;
                 var bare = f[0].StartsWith("refs/remotes/", StringComparison.Ordinal) ? string.Join('/', f[1].Split('/').Skip(1)) : f[1];
                 if (targets.Any(t => t.Ref.EndsWith("/" + bare, StringComparison.OrdinalIgnoreCase)) || !seen.Add(bare)) continue;
-                result.Branches.Add((key, new GitBranch(name, bare, at, targets.Where(t => t.Branches.Contains(f[0])).Select(t => t.Name).ToList())));
-            }
-            // Commits naming a key, newest first, with the base branches that have them.
-            foreach (var line in (await logTask).Split('\n', StringSplitOptions.RemoveEmptyEntries))
-            {
-                var f = line.TrimEnd('\r').Split(Sep);
-                if (f.Length < 4 || KeyIn(f[3]) is not { } key) continue;
-                result.Commits.Add((key, new GitCommit(name, f[0], f[3], f[1], DateTimeOffset.Parse(f[2], CultureInfo.InvariantCulture),
-                    targets.Where(t => t.Commits.Contains(f[0])).Select(t => t.Name).ToList())));
+                result.Branches.Add((key, new GitBranch(name, bare, at,
+                    targets.Where(t => t.Branches.Contains(f[0]) && named[t.Name].Contains(key)).Select(t => t.Name).ToList())));
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { result.Errors.Add($"{repo}: {ex.Message}"); }

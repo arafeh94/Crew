@@ -63,6 +63,22 @@ public class GitServiceTests : IDisposable
         Assert.Equal(4, counting.Count);
     }
 
+    [Fact]
+    public async Task Recent_facts_dont_call_a_branch_with_nothing_of_its_own_merged()
+    {
+        // A branch just made from the base has its tip in the base too: it isn't merged work (AI suggested actions
+        // read it as "merged into dev" and proposed In Review for an issue whose branch was empty).
+        await Git("init", "-q", "-b", "main");
+        await Commit("initial");
+        await Git("branch", "feature/PROJ-31-new");
+
+        var facts = await new GitService(_git).RecentFactsAsync([_repo], ["main"], ["PROJ-31"], 30, DateTimeOffset.UtcNow, CancellationToken.None);
+
+        var branch = Assert.Single(facts["PROJ-31"].Branches);
+        Assert.False(branch.Merged);
+        Assert.Contains("not merged yet", facts["PROJ-31"].ForPrompt(DateTimeOffset.UtcNow));
+    }
+
     private sealed class CountingRunner(IGitRunner inner) : IGitRunner
     {
         public int Count;
