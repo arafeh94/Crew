@@ -12,18 +12,26 @@ namespace Crew.App.Views;
 /// </summary>
 public sealed class Segments
 {
-    private readonly List<(Button Box, FontIcon Icon, TextBlock Label)> _items = [];
+    /// <summary>A segment and its own brushes: put in its resources once (WinUI refuses a second set), recoloured after.</summary>
+    private sealed record Item(Button Box, FontIcon Icon, TextBlock Label,
+        Microsoft.UI.Xaml.Media.SolidColorBrush Bg, Microsoft.UI.Xaml.Media.SolidColorBrush BgHover,
+        Microsoft.UI.Xaml.Media.SolidColorBrush Fg, Microsoft.UI.Xaml.Media.SolidColorBrush FgHover,
+        Microsoft.UI.Xaml.Media.SolidColorBrush Border);
+
+    private readonly List<Item> _items = [];
 
     /// <param name="margin">Lines the row up with the cards under it.</param>
     public Segments(IReadOnlyList<(string Glyph, string Label)> items, Thickness margin)
     {
+        var p = Crew.App.Services.Theme.Current;
         var row = new Grid { ColumnSpacing = 2 };
         for (var i = 0; i < items.Count; i++)
         {
             var index = i;
+            // No Foreground of their own: they take the button's, which follows hover and the picked state.
             var icon = new FontIcon { Glyph = items[i].Glyph, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
             var label = new TextBlock { Text = items[i].Label, FontSize = 13, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-            var box = Style(new Button
+            var box = new Button
             {
                 CornerRadius = new CornerRadius(6),
                 BorderThickness = new Thickness(1),
@@ -32,9 +40,11 @@ public sealed class Segments
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Center,
                 Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, Children = { icon, label } },
-            }, ButtonKind.Text);
+            };
+            var item = new Item(box, icon, label, Hex(p.Card, 0), Hex(p.Card), Hex(p.Text2), Hex(p.Text1), Hex(p.Card, 0));
+            // Pressed: the hover colour (a press doesn't flash another one); the border changes with the picked state only.
+            Paint(box, item.Bg, item.BgHover, item.BgHover, item.Fg, item.FgHover, item.Border, item.Border);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, items[i].Label.Length > 0 ? items[i].Label : "Back to top");
-            Hover(box, () => { if (index != Selected) { icon.Foreground = Brush("TextFillColorPrimaryBrush"); label.Foreground = icon.Foreground; } }, Paint);
             box.Click += (_, _) =>
             {
                 Select(index);
@@ -46,17 +56,17 @@ public sealed class Segments
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = items[i].Label.Length == 0 ? GridLength.Auto : new GridLength(1, GridUnitType.Star) });
             Grid.SetColumn(box, i);
             row.Children.Add(box);
-            _items.Add((box, icon, label));
+            _items.Add(item);
         }
-        Paint();
+        Repaint();
         Root = new Border
         {
             Margin = margin,
             Padding = new Thickness(3),
             CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(1),
-            BorderBrush = Brush("CardStrokeColorDefaultBrush"),
-            Background = Brush("CardBackgroundFillColorSecondaryBrush"),
+            BorderBrush = Crew.App.Services.Theme.B(p.Border),
+            Background = Crew.App.Services.Theme.B(p.Page),
             Child = row,
         };
     }
@@ -72,28 +82,40 @@ public sealed class Segments
     public void Select(int index)
     {
         Selected = index;
-        Paint();
+        Repaint();
     }
 
     /// <summary>A segment's new label (a count that arrived: "Comments (4)").</summary>
     public void SetLabel(int index, string text)
     {
+        if (_items[index].Label.Text == text) return;
         _items[index].Label.Text = text;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_items[index].Box, text);
     }
 
-    private void Paint()
+    /// <summary>
+    /// The picked segment raised (the card colour, a border, primary text), the others clear with secondary text that
+    /// lights on hover. Only the segments' own brushes change colour: the hover and pressed states stay WinUI's, so they
+    /// can't leave a segment painted wrong.
+    /// </summary>
+    private void Repaint()
     {
+        var p = Crew.App.Services.Theme.Current;
         for (var i = 0; i < _items.Count; i++)
         {
-            var (box, icon, label) = _items[i];
+            var it = _items[i];
             var on = i == Selected;
-            box.Background = on ? Brush("CardBackgroundFillColorDefaultBrush") : new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
-            box.BorderBrush = on ? Brush("CardStrokeColorDefaultBrush") : new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
-            var fg = Brush(on ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush");
-            icon.Foreground = fg;
-            label.Foreground = fg;
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(box, on ? "Current" : "");
+            it.Bg.Color = Color(p.Card, on ? (byte)255 : (byte)0);
+            it.BgHover.Color = Color(on ? p.Card : p.Card2);
+            it.Fg.Color = Color(on ? p.Text1 : p.Text2);
+            it.Border.Color = Color(p.Border, on ? (byte)255 : (byte)0);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(it.Box, on ? "Current" : "");
         }
+    }
+
+    private static Windows.UI.Color Color(string hex, byte alpha = 255)
+    {
+        var c = Crew.App.Services.Theme.Parse(hex);
+        return Windows.UI.Color.FromArgb(alpha, c.R, c.G, c.B);
     }
 }

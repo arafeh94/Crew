@@ -10,7 +10,7 @@ namespace Crew.App.Views;
 
 /// <summary>
 /// Home's Your deadlines card, above AI suggested actions: every open task the user holds a role on (assignee, reporter,
-/// QA, Lead…), nearest due date first (<see cref="MyDeadlines"/>). All, or Waiting for me: the ones they are the
+/// QA, Lead…), nearest due date first (<see cref="MyDeadlines"/>), six until Show all. All, or Waiting for me: the ones they are the
 /// assignee of now. One row per issue, built once and kept: the tabs show and hide rows, a reload re-orders them, and a
 /// change to an issue (the issue hub) changes its row in place. Read on start, every 10 minutes, and on Home's refresh.
 /// </summary>
@@ -19,14 +19,16 @@ public sealed class DeadlinesPanel
     private readonly AppHost _host = AppHost.Instance;
     private readonly Segments _tabs = new([("", "All"), ("", "Waiting for me")], new Thickness(0));
     private readonly StackPanel _list = new() { Spacing = 4 };
-    private readonly HyperlinkButton _noDueToggle = new() { Padding = new Thickness(0), FontSize = 12.5, Visibility = Visibility.Collapsed };
+    /// <summary>The rows a tab shows before Show all.</summary>
+    private const int Few = 6;
+    private readonly Button _more = CrewButton("\uE70D", "Show all", text: true);
     private readonly TextBlock _empty = new() { FontSize = 13, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
     private readonly Dictionary<string, Row> _rows = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, JiraIssue> _issues = new(StringComparer.OrdinalIgnoreCase);
     private IReadOnlyList<MyDeadline> _shown = [];
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _timer;
     private readonly Action _unhook;
-    private bool _waitingOnly, _showNoDue, _loading, _loaded;
+    private bool _waitingOnly, _all, _loading, _loaded;
 
     public DeadlinesPanel()
     {
@@ -36,21 +38,15 @@ public sealed class DeadlinesPanel
         _tabs.Root.Width = 300;
         _tabs.Root.HorizontalAlignment = HorizontalAlignment.Left;
         _tabs.Picked += i => { _waitingOnly = i == 1; Arrange(); };
-        _noDueToggle.Click += (_, _) => { _showNoDue = !_showNoDue; Arrange(); };
-
-        var order = new TextBlock { Text = "Nearest first", FontSize = 12, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
-        var bar = new Grid { ColumnSpacing = 12 };
-        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(order, 1);
-        bar.Children.Add(_tabs.Root);
-        bar.Children.Add(order);
+        _more.HorizontalAlignment = HorizontalAlignment.Left;
+        _more.Visibility = Visibility.Collapsed;
+        _more.Click += (_, _) => { _all = !_all; Arrange(); };
 
         _list.Children.Add(SkeletonCards(2));
         Root = Card(new StackPanel
         {
             Spacing = 12,
-            Children = { Text("Your deadlines", "SubtitleTextBlockStyle"), bar, _list, _empty, _noDueToggle },
+            Children = { Text("Your deadlines", "SubtitleTextBlockStyle"), _tabs.Root, _list, _empty, _more },
         });
 
         Action<IssuePatch> patched = p => App.RunOnUi(() => OnPatched(p));
@@ -120,31 +116,32 @@ public sealed class DeadlinesPanel
         if (started.ElapsedMilliseconds > 30) Log.Write($"timing: deadlines {mine.Count} rows in {started.ElapsedMilliseconds} ms");
     }
 
-    /// <summary>The kept rows in order, the tab's filter and the no-due-date toggle applied: nothing is built here.</summary>
+    /// <summary>
+    /// The kept rows in order (nearest due first, no due date last), the tab's filter applied, the first <see cref="Few"/>
+    /// unless Show all: nothing is built here.
+    /// </summary>
     private void Arrange()
     {
-        var withDue = _shown.Where(d => d.Issue.Due is not null).ToList();
-        var noDue = _shown.Where(d => d.Issue.Due is null).ToList();
         _tabs.SetLabel(0, $"All  {_shown.Count}");
         _tabs.SetLabel(1, $"Waiting for me  {_shown.Count(d => d.WaitingForMe)}");
-        var order = withDue.Concat(noDue).Select(d => _rows[d.Issue.Key].Root).ToList();
+        var order = _shown.Select(d => _rows[d.Issue.Key].Root).ToList();
         if (!_list.Children.SequenceEqual(order))
         {
             _list.Children.Clear();
             foreach (var e in order) _list.Children.Add(e);
         }
-        var visible = 0;
+        var matching = 0;
         foreach (var d in _shown)
         {
-            var show = (!_waitingOnly || d.WaitingForMe) && (d.Issue.Due is not null || _showNoDue);
+            var match = !_waitingOnly || d.WaitingForMe;
+            var show = match && (_all || matching < Few);
+            if (match) matching++;
             _rows[d.Issue.Key].Root.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-            if (show) visible++;
         }
-        var hidden = noDue.Count(d => !_waitingOnly || d.WaitingForMe);
-        _noDueToggle.Content = _showNoDue ? "Hide the ones with no due date" : $"+ {hidden} with no due date";
-        _noDueToggle.Visibility = hidden > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _more.Visibility = matching > Few ? Visibility.Visible : Visibility.Collapsed;
+        Relabel(_more, _all ? "\uE70E" : "\uE70D", _all ? "Show less" : "Show all");
         _empty.Text = _waitingOnly ? "Nothing waiting for you." : "Nothing open with you on it.";
-        _empty.Visibility = _loaded && visible == 0 && hidden == 0 ? Visibility.Visible : Visibility.Collapsed;
+        _empty.Visibility = _loaded && matching == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private Row Build(string key)
