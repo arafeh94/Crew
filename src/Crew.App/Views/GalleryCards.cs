@@ -11,10 +11,10 @@ namespace Crew.App.Views;
 /// <summary>
 /// The ready-made widgets shipped in WidgetGallery\, as one compact list: a row per widget (icon tile, name, tags for
 /// featured and its type, version, a one-line description) and on the right Install, Update (this Crew ships a newer copy than the installed one), or
-/// ✓ Installed, which shows Reinstall and Remove on hover or click. Featured widgets first, then the ones not
-/// installed, then the installed ones; the first <see cref="Shown"/> rows, then "Show all N widgets". A row changes in
-/// place after an install, update or removal. The widget builder, Settings → Widgets and setup all show this one
-/// component.
+/// ✓ Installed, which shows Reinstall and Remove on hover or click. The featured widgets (featured.json), then Open
+/// Marketplace (every widget, in its tab: <see cref="WidgetStorePage"/>, built on these rows). A row changes in place
+/// after an install, update or removal, here or in another view of the widget. The widget builder, Settings → Widgets,
+/// setup and the Marketplace all show this one component.
 /// </summary>
 internal static class GalleryCards
 {
@@ -274,7 +274,7 @@ internal static class GalleryCards
         if (item.Type is { } type) yield return Tag(type, TypeHex(type));
     }
 
-    /// <summary>An accent text link ("Show all 7 widgets").</summary>
+    /// <summary>An accent text link ("Open Marketplace").</summary>
     private static Button LinkButton(string text)
     {
         var p = Theme.Current;

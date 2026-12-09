@@ -18,6 +18,8 @@ namespace Crew.App.Views;
 /// </summary>
 public sealed partial class SettingsPage
 {
+    private static readonly SavedWidth SectionsWidth = new("settings-sections-width.txt");
+
     private sealed class Tab
     {
         public required string Key { get; init; }
@@ -202,10 +204,16 @@ public sealed partial class SettingsPage
         var body = new Grid();
         body.Children.Add(sidebar);
         body.Children.Add(_content);
+        // Side by side, the sections' column drags at its right edge (ResizeGrip.LeftColumn, as every list beside its
+        // content); stacked, there's no column to drag.
+        ColumnDefinition? sections = null;
+        var grip = ResizeGrip.LeftColumn(body, () => sections, SectionsWidth, 200, 460, 520, "Resize the sections");
         void Arrange(bool narrow)
         {
             body.ColumnDefinitions.Clear();
             body.RowDefinitions.Clear();
+            sections = null;
+            grip.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
             if (narrow)
             {
                 body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -217,7 +225,8 @@ public sealed partial class SettingsPage
             }
             else
             {
-                body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(270) });
+                sections = new ColumnDefinition { Width = ResizeGrip.ColumnWidth(SectionsWidth, 270, 200, 460) };
+                body.ColumnDefinitions.Add(sections);
                 body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 Grid.SetColumn(_content, 1);
                 Grid.SetRow(_content, 0);

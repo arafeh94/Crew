@@ -20,6 +20,32 @@ internal sealed class ResizeGrip : Grid
     }
 
     /// <summary>
+    /// The one way a list beside its content (the diff's files, Pull Requests' views, Settings' sections, Reports'
+    /// people, the Marketplace's widgets) resizes: a grip on the right edge of <paramref name="grid"/>'s first column
+    /// drags it from <paramref name="min"/> to <paramref name="max"/>, always leaving the content
+    /// <paramref name="keepRight"/> px; the width is kept in <paramref name="kept"/>. <paramref name="column"/> gives the
+    /// column now (a page that rebuilds its columns hands the new one; null: no column, the drag does nothing). Returns
+    /// the grip, already in the grid (hide it while the list isn't a column).
+    /// </summary>
+    public static ResizeGrip LeftColumn(Grid grid, Func<ColumnDefinition?> column, SavedWidth kept, double min, double max, double keepRight, string name)
+    {
+        var grip = new ResizeGrip();
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(grip, name);
+        Grid.SetColumn(grip, 0);
+        Grid.SetRowSpan(grip, 20); // every row the grid has
+        double Fit(double w) => Math.Clamp(w, min, Math.Max(min, Math.Min(max, grid.ActualWidth - keepRight)));
+        grip.Drag(grid, () => column()?.ActualWidth ?? 0,
+            (start, moved) => { if (column() is { } c) c.Width = new GridLength(Fit(start + moved)); },
+            () => { if (column() is { } c) kept.Save(c.ActualWidth); });
+        grid.Children.Add(grip);
+        return grip;
+    }
+
+    /// <summary>A list column's width: the one the user dragged (kept), else <paramref name="fallback"/>, within the limits.</summary>
+    public static GridLength ColumnWidth(SavedWidth kept, double fallback, double min, double max) =>
+        new(Math.Clamp(kept.Value ?? fallback, min, max));
+
+    /// <summary>
     /// A drag on the grip: <paramref name="start"/> gives the size when it begins, <paramref name="move"/> gets that
     /// size and how far the pointer has moved since (px, right is +), <paramref name="done"/> runs when it ends.
     /// </summary>

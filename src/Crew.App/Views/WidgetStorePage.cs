@@ -27,6 +27,8 @@ internal sealed class WidgetStorePage
     private string _filter = "all";
     private string? _selected;
 
+    private static readonly SavedWidth ListWidth = new("marketplace-list-width.txt");
+
     public UIElement Root { get; }
 
     public WidgetStorePage()
@@ -67,7 +69,9 @@ internal sealed class WidgetStorePage
         var line = new Border { Width = 1, Background = Theme.B(p.Border), Margin = new Thickness(0, 16, 0, 16) };
         var right = new ScrollViewer { Content = _details, Padding = new Thickness(32, 28, 32, 24) };
         var root = new Grid();
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(560) });
+        // The widgets' column: drag its right edge to resize it (ResizeGrip.LeftColumn, as every list beside its content).
+        var listColumn = new ColumnDefinition { Width = ResizeGrip.ColumnWidth(ListWidth, 560, 380, 800) };
+        root.ColumnDefinitions.Add(listColumn);
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         Grid.SetColumn(line, 1);
@@ -75,6 +79,7 @@ internal sealed class WidgetStorePage
         root.Children.Add(left);
         root.Children.Add(line);
         root.Children.Add(right);
+        ResizeGrip.LeftColumn(root, () => listColumn, ListWidth, 380, 800, 420, "Resize the widget list");
         Root = root;
 
         // An install, update or removal (here or in the gallery): the filter and the details follow.

@@ -89,6 +89,8 @@ public sealed partial class PullRequestsPage
 
     public UIElement Root => _root;
 
+    private static readonly SavedWidth ViewsWidth = new("pr-views-width.txt");
+
     public PullRequestsPage()
     {
         var s = _host.Settings;
@@ -97,10 +99,13 @@ public sealed partial class PullRequestsPage
             : s.PrView is { } v && Views().Any(x => x.Name == v && x.Filter == _filter) ? v
             : MatchView(_filter)?.Name;
 
-        _root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(210) });
+        // The views' column: drag its right edge to resize it (ResizeGrip.LeftColumn, as every list beside its content).
+        var sideColumn = new ColumnDefinition { Width = ResizeGrip.ColumnWidth(ViewsWidth, 210, 160, 420) };
+        _root.ColumnDefinitions.Add(sideColumn);
         _root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         _sideScroll.Content = _side;
         _root.Children.Add(_sideScroll);
+        ResizeGrip.LeftColumn(_root, () => sideColumn, ViewsWidth, 160, 420, 480, "Resize the views");
 
         AutomationProperties.SetHeadingLevel(_title, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level1);
         _title.TextTrimming = TextTrimming.CharacterEllipsis;

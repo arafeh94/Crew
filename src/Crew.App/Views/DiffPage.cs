@@ -146,18 +146,13 @@ public sealed partial class DiffPage
         var body = new Grid();
         // The file list's column: drag its right edge to resize it (kept, one width for the tab, one for the panel).
         var widthKept = inPanel is null ? FilesWidthInTab : FilesWidthInPanel;
-        var listColumn = new ColumnDefinition { Width = new GridLength(widthKept.Value ?? (inPanel is null ? 320 : 240)) };
+        var listColumn = new ColumnDefinition { Width = ResizeGrip.ColumnWidth(widthKept, inPanel is null ? 320 : 240, 180, 720) };
         body.ColumnDefinitions.Add(listColumn);
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         Grid.SetColumn(right, 1);
         body.Children.Add(left);
         body.Children.Add(right);
-        var grip = new ResizeGrip(); // at the column's right edge
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(grip, "Resize the file list");
-        grip.Drag(body, () => listColumn.ActualWidth,
-            (start, moved) => listColumn.Width = new GridLength(Math.Clamp(start + moved, 180, Math.Max(180, Math.Min(720, body.ActualWidth - 360)))),
-            () => widthKept.Save(listColumn.ActualWidth));
-        body.Children.Add(grip);
+        ResizeGrip.LeftColumn(body, () => listColumn, widthKept, 180, 720, 360, "Resize the file list");
 
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });

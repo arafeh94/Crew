@@ -16,6 +16,8 @@ namespace Crew.App.Views;
 /// </summary>
 public sealed partial class ReportsPage
 {
+    private static readonly SavedWidth PeopleWidth = new("reports-people-width.txt");
+
     /// <summary>The person shown under By member (account id); the top scorer when none was picked.</summary>
     private string? _member;
 
@@ -104,8 +106,12 @@ public sealed partial class ReportsPage
             target.Loaded += Go;
         }
         var by = new Grid { ColumnSpacing = 16 };
-        by.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(320) });
+        // The people's column: drag its right edge to resize it (ResizeGrip.LeftColumn, as every list beside its content).
+        var people = new ColumnDefinition { Width = ResizeGrip.ColumnWidth(PeopleWidth, 320, 220, 560) };
+        by.ColumnDefinitions.Add(people);
         by.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var peopleGrip = ResizeGrip.LeftColumn(by, () => people, PeopleWidth, 220, 560, 420, "Resize the people list");
+        peopleGrip.Margin = new Thickness(0, 0, -12, 0); // in the middle of the gap between the columns
         var shown = members.FirstOrDefault(m => m.AccountId == _member) ?? finished.FirstOrDefault() ?? members.FirstOrDefault();
         var list = Card(MemberList(report, shown));
         list.Padding = new Thickness(8, 12, 8, 8);
@@ -275,14 +281,14 @@ public sealed partial class ReportsPage
         var biggest = report.Members.SelectMany(m => m.Items.Select(i => (m, i))).Where(x => x.i.Score is not null)
             .OrderByDescending(x => x.i.Score).FirstOrDefault();
         if (biggest.i is { } big)
-            panel.Children.Add(Highlight("", Points, "Biggest finished task", big.Title,
+            panel.Children.Add(Highlight("\uE735", Points, "Biggest finished task", big.Title,
                 Line($"{biggest.m.Name} · ", big.Keys, $" · {big.Score} pts")));
 
         var waiting = report.Members.OrderByDescending(m => m.InReview).FirstOrDefault(m => m.InReview > 0);
         if (waiting is not null)
         {
             var only = report.Members.Where(m => m.Sum == 0 && m.InReview > 0).Select(m => m.Name.Split(' ')[0]).ToList();
-            panel.Children.Add(Highlight("", Waiting, "Most waiting in review", $"{waiting.Name} has {waiting.InReview} task{(waiting.InReview == 1 ? "" : "s")} in review",
+            panel.Children.Add(Highlight("\uE916", Waiting, "Most waiting in review", $"{waiting.Name} has {waiting.InReview} task{(waiting.InReview == 1 ? "" : "s")} in review",
                 only.Count == 0 ? null : Plain($"{Join(only)} {(only.Count == 1 ? "has" : "have")} only review work so far")));
         }
 
@@ -303,7 +309,7 @@ public sealed partial class ReportsPage
                 mix.Children.Add(seg);
             }
             var body = new StackPanel { Children = { mix, Plain(string.Join(" · ", counts)) } };
-            panel.Children.Add(Highlight("", Theme.Current.Success, "Task size mix (scored tasks shown)", null, body, last: true));
+            panel.Children.Add(Highlight("\uE80A", Theme.Current.Success, "Task size mix (scored tasks shown)", null, body, last: true));
         }
         if (panel.Children.Count == 1) panel.Children.Add(Text("Nothing scored yet.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
         return panel;
