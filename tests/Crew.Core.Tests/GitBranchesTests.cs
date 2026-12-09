@@ -129,6 +129,20 @@ public class GitBranchesTests : IDisposable
     }
 
     [Fact]
+    public async Task A_branch_made_here_first_can_be_switched_to_and_pushed_after()
+    {
+        await SetUp();
+        var branches = new GitBranches(_git);
+        await branches.CreateLocalAsync(Clone, "origin", "PROJ-4-fast", "dev", CancellationToken.None);
+        Assert.Equal("", (await Git(Remote, "branch", "--list", "PROJ-4-fast")).Trim()); // not on the remote yet
+
+        Assert.Null(await branches.SwitchAsync(Clone, "PROJ-4-fast", CancellationToken.None));
+        await branches.PushAsync(Clone, "origin", "PROJ-4-fast", CancellationToken.None);
+        Assert.Contains("PROJ-4-fast", await Git(Remote, "branch", "--list", "PROJ-4-fast"));
+        Assert.Equal("origin/PROJ-4-fast", (await Git(Clone, "rev-parse", "--abbrev-ref", "PROJ-4-fast@{upstream}")).Trim());
+    }
+
+    [Fact]
     public async Task Switch_moves_a_clean_working_copy_to_the_new_branch()
     {
         await SetUp();

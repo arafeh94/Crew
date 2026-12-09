@@ -623,13 +623,15 @@ public sealed partial class IssuePage
             ok.IsEnabled = projects.IsEnabled = bases.IsEnabled = name.IsEnabled = false;
             creating = true;
             var exists = false;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
             try
             {
                 // The fetch started with the list (waited for here if it's still running) brought the base up to date.
                 var fetched = fetches.TryGetValue(project, out var fetching) && await fetching;
                 exists = plan && await Task.Run(() => Branches.ExistsAsync(project, remote, branchName, CancellationToken.None));
-                status.Text = exists ? $"{branchName} already exists: opening Claude on it…" : $"Creating {branchName} from {remote}/{from} and pushing it…";
-                if (!exists) await Task.Run(() => Branches.CreateAsync(project, remote, branchName, from, CancellationToken.None, fetchBase: !fetched));
+                status.Text = exists ? $"{branchName} already exists: opening Claude on it…" : $"Creating {branchName} from {remote}/{from}…";
+                // Made here only (a moment): the push and the Jira note follow behind, once the picker has closed.
+                if (!exists) await Task.Run(() => Branches.CreateLocalAsync(project, remote, branchName, from, CancellationToken.None, fetchBase: !fetched));
             }
             catch (Exception ex)
             {
@@ -665,16 +667,11 @@ public sealed partial class IssuePage
                 }
                 catch (Exception ex) { switched = ". Not switched to it: " + ex.Message; }
             }
-            string jira;
-            try
-            {
-                await _host.PostCommentAsync(_key, $"Branch created: {branchName} (from {from}, in {FolderName(project)}).", CancellationToken.None, null);
-                jira = "noted on Jira";
-            }
-            catch (Exception ex) { jira = "the Jira comment failed: " + ex.Message; }
+            Log.Write($"timing: branch {branchName} made{(plan ? "" : " and switched to")} in {clock.ElapsedMilliseconds} ms; pushing behind");
             flyout.Hide();
+            _ = PushNewBranchAsync(project, remote, branchName, from, switched);
+            Refreshed(); // the Git card shows the branch now, without waiting for the push
             if (plan) { StartPlan(project); return; }
-            Done($"Branch {branchName} created from {from} in {FolderName(project)} and pushed{switched}; {jira}.");
             // Settings → Projects → Open after branch creation: the project in the chosen editor, on its new branch.
             if (_host.Settings.OpenAfterBranch)
             {
@@ -1309,8 +1306,40 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
     private void Done(string message)
     {
         WindowHelpers.Toast(_title, message);
+        Refreshed();
+    }
+
+    /// <summary>Something changed (a branch made, a status moved): the facts and the manual pickers are read again.</summary>
+    private void Refreshed()
+    {
         if (_insight is { Unavailable: null } ins) RenderSuggested(ins); // the done suggestion shows its status
-        _ = LoadAsync(analyze: false); // refresh facts and the manual pickers
+        _ = LoadAsync(analyze: false);
+    }
+
+    /// <summary>
+    /// A new branch's push, then its note on Jira, behind the closed picker: one toast once both are done. A push that
+    /// fails leaves the branch here (it may be checked out already) and says so, with Retry.
+    /// </summary>
+    private async Task PushNewBranchAsync(string project, string remote, string branchName, string from, string switched)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        try { await Task.Run(() => Branches.PushAsync(project, remote, branchName, CancellationToken.None)); }
+        catch (Exception ex)
+        {
+            Log.Write($"branch: push of {branchName} in {project} failed after {clock.ElapsedMilliseconds} ms: {ex.Message}");
+            WindowHelpers.Toast(_title, $"Branch {branchName} was created{switched}, but not pushed: {ex.Message.Trim()}", error: true,
+                action: ("Retry", () => _ = PushNewBranchAsync(project, remote, branchName, from, switched)));
+            return;
+        }
+        string jira;
+        try
+        {
+            await _host.PostCommentAsync(_key, $"Branch created: {branchName} (from {from}, in {FolderName(project)}).", CancellationToken.None, null);
+            jira = "noted on Jira";
+        }
+        catch (Exception ex) { jira = "the Jira comment failed: " + ex.Message; }
+        Log.Write($"timing: branch {branchName} pushed and noted in {clock.ElapsedMilliseconds} ms");
+        Done($"Branch {branchName} created from {from} in {FolderName(project)} and pushed{switched}; {jira}.");
     }
 
 

@@ -154,14 +154,10 @@ public sealed partial class GitBranches(IGitRunner git)
     /// </summary>
     public async Task CreateAsync(string repo, string remote, string name, string baseBranch, CancellationToken ct, bool fetchBase = true)
     {
-        await git.RunAsync(repo, ["check-ref-format", "--branch", name], ct);
-        var local = (await git.RunAsync(repo, ["branch", "--list", name], ct)).Trim();
-        if (local.Length > 0) throw new InvalidOperationException($"A branch named {name} already exists in this project.");
-        if (fetchBase) await git.RunAsync(repo, ["fetch", remote, baseBranch, "--quiet"], ct);
-        await git.RunAsync(repo, ["branch", "--no-track", name, $"{remote}/{baseBranch}"], ct);
+        await CreateLocalAsync(repo, remote, name, baseBranch, ct, fetchBase);
         try
         {
-            await git.RunAsync(repo, ["push", "--set-upstream", remote, $"{name}:{name}"], ct);
+            await PushAsync(repo, remote, name, ct);
         }
         // A push that timed out may still have reached the remote: keep the local branch then (it can be pushed again).
         catch (Exception ex) when (!ct.IsCancellationRequested && ex is not TimeoutException)
@@ -170,6 +166,24 @@ public sealed partial class GitBranches(IGitRunner git)
             throw;
         }
     }
+
+    /// <summary>
+    /// The local half of <see cref="CreateAsync"/>: checks the name, refuses one that exists, and makes the branch from
+    /// remote/<paramref name="baseBranch"/> (fetched first unless <paramref name="fetchBase"/> is false). No network
+    /// when the remote was just fetched, so it takes a moment; push it with <see cref="PushAsync"/>.
+    /// </summary>
+    public async Task CreateLocalAsync(string repo, string remote, string name, string baseBranch, CancellationToken ct, bool fetchBase = true)
+    {
+        await git.RunAsync(repo, ["check-ref-format", "--branch", name], ct);
+        var local = (await git.RunAsync(repo, ["branch", "--list", name], ct)).Trim();
+        if (local.Length > 0) throw new InvalidOperationException($"A branch named {name} already exists in this project.");
+        if (fetchBase) await git.RunAsync(repo, ["fetch", remote, baseBranch, "--quiet"], ct);
+        await git.RunAsync(repo, ["branch", "--no-track", name, $"{remote}/{baseBranch}"], ct);
+    }
+
+    /// <summary>Pushes a new branch and tracks it there. Throws with git's message.</summary>
+    public Task PushAsync(string repo, string remote, string name, CancellationToken ct) =>
+        git.RunAsync(repo, ["push", "--set-upstream", remote, $"{name}:{name}"], ct);
 
     /// <summary>
     /// Switches the working copy to <paramref name="name"/>. Returns null when it did, or why it didn't: changed or
