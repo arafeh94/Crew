@@ -86,7 +86,10 @@ public sealed class SearchPicker : IPicker
         {
             // Enter: the first match (Auto only when nothing is typed).
             var typed = _search.Text.Trim().Length > 0;
-            if (e.Key == VirtualKey.Enter && _list.Items.OfType<ListViewItem>().FirstOrDefault(i => i.Tag is string tg && (!typed || tg != AutoUi.Tag)) is { } first)
+            var rows = _list.Items.OfType<ListViewItem>().Where(i => i.Tag is string).ToList();
+            var target = typed ? rows.FirstOrDefault(i => (string)i.Tag != AutoUi.Tag)
+                : rows.FirstOrDefault(i => (string)i.Tag == AutoUi.Tag) ?? rows.FirstOrDefault(); // Auto sits under the none choice
+            if (e.Key == VirtualKey.Enter && target is { } first)
             {
                 Choose((string)first.Tag);
                 e.Handled = true;
@@ -269,8 +272,13 @@ public sealed class SearchPicker : IPicker
             var text = $"{c.Group} {c.Label} {c.Note}";
             return words.All(w => text.Contains(w, StringComparison.CurrentCultureIgnoreCase));
         }).Where(c => _groupFilter.Length == 0 || c.Group == _groupFilter).ToList(); // a provider chip: its group only
-        if (Auto is not null && _groupFilter.Length == 0 && (words.Length == 0 || (words.Length == 1 && "auto".StartsWith(words[0], StringComparison.CurrentCultureIgnoreCase))))
+        // The order: the "none" choice (no tag, no group: "No epic"), then Auto, then the rest (the Suggested one first).
+        var showAuto = Auto is not null && _groupFilter.Length == 0 && (words.Length == 0 || (words.Length == 1 && "auto".StartsWith(words[0], StringComparison.CurrentCultureIgnoreCase)));
+        static bool IsNone(Choice c) => c.Tag.Length == 0 && c.Group is null;
+        void AddAuto()
         {
+            if (!showAuto) return;
+            showAuto = false;
             var auto = new ListViewItem
             {
                 Tag = AutoUi.Tag,
@@ -284,8 +292,9 @@ public sealed class SearchPicker : IPicker
         }
         ListViewItem? marked = null;
         string? group = null;
-        foreach (var c in matches.Take(MaxShown))
+        foreach (var c in matches.Where(IsNone).Concat(matches.Where(c => !IsNone(c))).Take(MaxShown))
         {
+            if (!IsNone(c)) AddAuto();
             if (c.Group is not null && c.Group != group)
             {
                 group = c.Group;
@@ -317,6 +326,7 @@ public sealed class SearchPicker : IPicker
             if (c.Tag == Selected) _list.SelectedItem = item;
             if (isPick) marked = item;
         }
+        AddAuto(); // nothing after the none choice
         if (marked is not null)
         {
             _list.SelectedItem = marked;
