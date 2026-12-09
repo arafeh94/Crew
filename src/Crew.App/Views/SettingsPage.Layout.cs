@@ -515,7 +515,7 @@ public sealed partial class SettingsPage
         var connection = Group(
             _siteRow.Root,
             SRow("Email", null, _email).Root,
-            SRow("API token", stored ? "Stored — leave empty to keep. Create token opens your Atlassian account to make a new one." : "Create token opens your Atlassian account: make one there and paste it here.", _token, open).Root,
+            SRow("API token", stored ? "Stored — leave empty to keep. Create token makes a new one: set its expiry to the latest date (a year), or Crew stops reading Jira when it runs out." : "Create token opens your Atlassian account: set its expiry to the latest date (a year), then paste it here.", _token, open).Root,
             _projectsRow.Root);
         _afterLoad.Add(() => { if (stored) _token.PlaceholderText = "••••••••"; });
 

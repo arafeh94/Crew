@@ -49,7 +49,8 @@ public class JiraLoginTests
     [Fact]
     public void The_message_keeps_Jiras_words_short_and_reads_plain_text_too()
     {
-        Assert.EndsWith("(not \"with scopes\")", JiraClient.LoginRejected("", ""));
+        Assert.StartsWith("Jira rejected the API token (401): it has probably expired.", JiraClient.LoginRejected("", ""));
+        Assert.EndsWith("your Atlassian account's", JiraClient.LoginRejected("", ""));
         Assert.EndsWith("Jira said: Unauthorized", JiraClient.LoginRejected("Unauthorized", ""));
         var longText = new string('x', 400);
         Assert.EndsWith("…", JiraClient.LoginRejected($$"""{"message":"{{longText}}"}""", ""));

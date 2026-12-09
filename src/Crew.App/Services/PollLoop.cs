@@ -52,7 +52,7 @@ public sealed class PollLoop
             if (r.AuthError && !_authToastShown)
             {
                 _authToastShown = true;
-                Toasts.ShowText("Jira rejected the token — open Settings", "Crew can't read Jira until the token is fixed.", opensSettings: true);
+                Toasts.ShowText("Your Jira token has probably expired", "Make a new one (a year long) and paste it in Settings → Jira: Crew can't read Jira until then.", opensSettings: true);
             }
             return;
         }

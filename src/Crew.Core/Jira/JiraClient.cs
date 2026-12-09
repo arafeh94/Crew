@@ -94,8 +94,10 @@ public partial class JiraClient : IJiraClient
         catch (JsonException) { said = body.Trim(); } // an HTML page or plain text
         if (said.Length > 160) said = said[..160] + "…";
         var jira = string.Join(", ", new[] { said, loginReason }.Where(x => !string.IsNullOrWhiteSpace(x)));
-        return "Jira rejected the email or API token (401). Check: the email is your Atlassian account's, the token isn't "
-            + "expired (id.atlassian.com → Security → API tokens), and it was made with \"Create API token\" (not \"with scopes\")"
+        // Most often the token ran out (Atlassian tokens expire; some were made for a few days): that comes first.
+        return "Jira rejected the API token (401): it has probably expired. Make a new one (id.atlassian.com → Security → "
+            + "API tokens → Create API token, not \"with scopes\", expiring in a year) and paste it in Settings → Jira. "
+            + "Also check the email is your Atlassian account's"
             + (jira.Length > 0 ? $". Jira said: {jira}" : "");
     }
 
