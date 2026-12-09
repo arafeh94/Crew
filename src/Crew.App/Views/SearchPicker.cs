@@ -34,8 +34,14 @@ public sealed class SearchPicker : IPicker
     private readonly Button _more;
     private (string Label, Action Run)? _moreAction;
 
-    /// <summary>The popup's widest: long labels are cut with "…" beyond it.</summary>
-    private const double MaxPopupWidth = 560;
+    /// <summary>
+    /// The popup's widest (or its button's width, when that's wider, up to <see cref="Ceiling"/>): long labels are cut
+    /// with "…" beyond it. It's as wide as what it lists inside that, and never narrower than its button.
+    /// </summary>
+    private const double MaxPopupWidth = 400;
+
+    /// <summary>No popup is wider than this, whatever its button.</summary>
+    private const double Ceiling = 560;
 
     public SearchPicker(string glyph, string searchHint)
     {
@@ -68,7 +74,7 @@ public sealed class SearchPicker : IPicker
             BasedOn = WindowHelpers.FlyoutBase(),
             Setters =
             {
-                new Setter(FrameworkElement.MaxWidthProperty, MaxPopupWidth + 12),
+                new Setter(FrameworkElement.MaxWidthProperty, Ceiling + 12),
                 new Setter(Control.PaddingProperty, new Thickness(6)),
                 new Setter(ScrollViewer.HorizontalScrollModeProperty, ScrollMode.Disabled),
                 new Setter(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled),
@@ -84,8 +90,9 @@ public sealed class SearchPicker : IPicker
             _search.Text = "";
             Fill("");
             _search.Visibility = NoSearch ? Visibility.Collapsed : Visibility.Visible;
-            // Always its full width: one that grew and shrank with what it lists (Local vs Origin, a filter) jumped about.
-            ((StackPanel)_flyout.Content).MinWidth = MaxPopupWidth;
+            var panel = (StackPanel)_flyout.Content;
+            panel.MaxWidth = Math.Min(Math.Max(MaxPopupWidth, _button.ActualWidth), Ceiling);
+            panel.MinWidth = Math.Min(_button.ActualWidth, panel.MaxWidth);
         };
         _flyout.Opened += (_, _) =>
         {
