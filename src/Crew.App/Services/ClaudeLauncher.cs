@@ -174,7 +174,7 @@ public static partial class ClaudeLauncher
         if (Resolve(words[0]) is not var (program, before))
         {
             if (string.IsNullOrWhiteSpace(runner))
-                return $"{Providers.First(p => p.Id == provider).Label} isn't installed ({provider} wasn't found). Install it, or set a runner in Settings → Projects.";
+                return $"{Label(provider)} isn't installed ({provider} wasn't found). Install it, or set a runner in Settings → Projects.";
             if (words[0].IndexOfAny(['\\', '/']) >= 0) return $"Couldn't find the runner \"{words[0]}\". Check Settings → Projects → Runner.";
             return ThroughPowerShell(words[0], args, folder, title, id);
         }

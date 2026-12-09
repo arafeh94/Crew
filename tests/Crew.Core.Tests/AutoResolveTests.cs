@@ -35,8 +35,15 @@ public class AutoResolveTests
         """;
 
     private const string Agy = """
-        name = "antigravity"
-        run  = ["agy", "run"]
+        name    = "antigravity"
+        run     = ["agy", "--input-format", "stream-json", "--output-format", "stream-json", "{args}", "-p", ""]
+        [model]
+        args = ["--model", "{model}"]
+        """;
+
+    private const string Server = """
+        name = "ollama-laptop"
+        run  = ["ollama-proxy", "serve"]
         """;
 
     private static string? Files(string name) => name switch
@@ -44,6 +51,7 @@ public class AutoResolveTests
         "claude-work" => ClaudeWork,
         "claude-ollama-laptop" => Ollama,
         "antigravity" => Agy,
+        "ollama-laptop" => Server,
         "work-opus" => "extends = \"claude-work\"\n[model]\nargs = [\"--model\", \"{model}\", \"--effort\", \"high\"]\n",
         _ => null,
     };
@@ -74,9 +82,18 @@ public class AutoResolveTests
     [Fact]
     public void The_first_model_in_the_chain_that_runs_an_interactive_cli_is_used()
     {
-        ModelRef[] chain = [new(null, null), new("antigravity", "gemini"), new("missing", "x"), new("claude-work", "claude-opus-5-5")];
+        ModelRef[] chain = [new(null, null), new("ollama-laptop", "qwen3"), new("missing", "x"), new("claude-work", "claude-opus-5-5")];
         Assert.Equal("claude-work", RelayAgents.First(chain, Files)!.Provider);
-        Assert.Null(RelayAgents.First([new ModelRef("antigravity", "gemini")], Files));
+        Assert.Null(RelayAgents.First([new ModelRef("ollama-laptop", "qwen3")], Files));
+    }
+
+    [Fact]
+    public void Antigravity_starts_its_prompt_interactively_with_the_model()
+    {
+        var cli = RelayAgents.First([new ModelRef("antigravity", "gemini-4-hydrogen-low")], Files)!;
+        Assert.Equal("agy", cli.Cli);
+        Assert.Equal(["--model", "gemini-4-hydrogen-low", "--prompt-interactive", "Resolve"], cli.InteractiveArgs("Auto resolve #142", "Resolve"));
+        Assert.Equal("antigravity · gemini-4-hydrogen-low", cli.Short);
     }
 
     [Fact]

@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace Crew.Core.Ai;
 
 /// <summary>
-/// A Relay model as an agent to run in a terminal: the CLI its provider runs (claude, opencode, codex), the
+/// A Relay model as an agent to run in a terminal: the CLI its provider runs (claude, opencode, codex, agy), the
 /// provider's environment (e.g. CLAUDE_CONFIG_DIR for a Claude Code profile) and the arguments that pick the model.
 /// </summary>
 public sealed record RelayAgentCli(string Provider, string? Model, string Cli, IReadOnlyDictionary<string, string> Env, IReadOnlyList<string> ModelArgs)
@@ -22,7 +22,8 @@ public sealed record RelayAgentCli(string Provider, string? Model, string Cli, I
     {
         "opencode" => [.. ModelArgs, "--prompt", prompt],
         "codex" => [.. ModelArgs, prompt],
-        _ => [.. ModelArgs, "--name", title, "--", prompt], // the prompt is never read as an option
+        "agy" => [.. ModelArgs, "--prompt-interactive", prompt], // Antigravity: runs the prompt, then stays in the session
+        _ =>[.. ModelArgs, "--name", title, "--", prompt], // the prompt is never read as an option
     };
 }
 
@@ -34,7 +35,7 @@ public sealed record RelayAgentCli(string Provider, string? Model, string Cli, I
 public static partial class RelayAgents
 {
     /// <summary>CLIs that can be started in a terminal with a first message.</summary>
-    public static readonly IReadOnlyList<string> Interactive = ["claude", "opencode", "codex"];
+    public static readonly IReadOnlyList<string> Interactive = ["claude", "opencode", "codex", "agy"];
 
     public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Relay", "providers");
 
