@@ -1,0 +1,346 @@
+using System.Globalization;
+
+namespace Crew.Core.Git;
+
+/// <summary>A local branch: its upstream and how far apart they are, its last commit, where it's checked out.</summary>
+/// <param name="Worktree">The folder it's checked out in ("" when it isn't checked out anywhere).</param>
+public sealed record LocalBranch(string Name, string? Upstream, int Ahead, int Behind, bool UpstreamGone, string Subject, DateTimeOffset At,
+    bool Current, string Worktree);
+
+/// <summary>A commit for the history list and graph.</summary>
+public sealed record LogCommit(string Hash, IReadOnlyList<string> Parents, string Author, DateTimeOffset At, string Subject)
+{
+    public string Short => Hash.Length > 7 ? Hash[..7] : Hash;
+}
+
+/// <summary>A file a commit changed (status: M, A, D, R…).</summary>
+public sealed record CommitFile(string Path, string? OldPath, string Status, int Added, int Removed);
+
+/// <summary>A stash: stash@{0}, its message, when it was made.</summary>
+public sealed record StashEntry(string Ref, string Message, DateTimeOffset At);
+
+public enum PullOutcome { Pulled, UpToDate, Skipped }
+
+/// <summary>What Pull all did to one branch: <paramref name="Commits"/> new commits, or why it was skipped.</summary>
+public sealed record BranchPull(string Branch, PullOutcome Outcome, int Commits = 0, string? Reason = null);
+
+/// <summary>A git action that stopped on a conflict and was undone, so nothing changed.</summary>
+public sealed class GitConflictException(string message) : InvalidOperationException(message);
+
+/// <summary>
+/// The Git tab's git: reads branches, history, commits and stashes, and runs the actions the user clicks there
+/// (pull, Pull all, stash, cherry-pick, revert, merge, push). An action that stops on a conflict is undone
+/// (merge/cherry-pick/revert --abort) and reported, so a click never leaves the repo half-merged.
+/// </summary>
+public sealed class GitWorkbench(IGitRunner git)
+{
+    private const char Sep = '\u001f';
+
+    /// <summary>The branch checked out here ("" when detached).</summary>
+    public async Task<string> CurrentAsync(string repo, CancellationToken ct) =>
+        (await git.RunAsync(repo, ["branch", "--show-current"], ct)).Trim();
+
+    /// <summary>Uncommitted changes to tracked files.</summary>
+    public async Task<bool> DirtyAsync(string repo, CancellationToken ct) =>
+        (await git.RunAsync(repo, ["status", "--porcelain", "--untracked-files=no"], ct)).Trim().Length > 0;
+
+    /// <summary>Every local branch, the current one first, then the most recently changed.</summary>
+    public async Task<IReadOnlyList<LocalBranch>> BranchesAsync(string repo, CancellationToken ct)
+    {
+        var format = string.Join("%1f", "%(refname:short)", "%(upstream:short)", "%(upstream:track,nobracket)", "%(subject)",
+            "%(committerdate:iso-strict)", "%(HEAD)", "%(worktreepath)");
+        var output = await git.RunAsync(repo, ["for-each-ref", "refs/heads", "--sort=-committerdate", "--format=" + format], ct);
+        return ParseBranches(output).OrderByDescending(b => b.Current).ToList();
+    }
+
+    public static IReadOnlyList<LocalBranch> ParseBranches(string output)
+    {
+        var list = new List<LocalBranch>();
+        foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var f = line.TrimEnd('\r').Split(Sep);
+            if (f.Length < 7) continue;
+            var (ahead, behind, gone) = Track(f[2]);
+            list.Add(new LocalBranch(f[0], f[1].Length > 0 ? f[1] : null, ahead, behind, gone, f[3], Date(f[4]), f[5] == "*", f[6]));
+        }
+        return list;
+    }
+
+    /// <summary>"ahead 3, behind 1" / "behind 2" / "gone" / "".</summary>
+    public static (int Ahead, int Behind, bool Gone) Track(string track)
+    {
+        if (track.Trim() == "gone") return (0, 0, true);
+        int ahead = 0, behind = 0;
+        foreach (var part in track.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var bits = part.Split(' ');
+            if (bits.Length != 2 || !int.TryParse(bits[1], out var n)) continue;
+            if (bits[0] == "ahead") ahead = n;
+            else if (bits[0] == "behind") behind = n;
+        }
+        return (ahead, behind, false);
+    }
+
+    /// <summary>The newest commits reachable from <paramref name="refs"/> (all branches with "--all"), newest first, parents before children's ancestors.</summary>
+    public async Task<IReadOnlyList<LogCommit>> LogAsync(string repo, IReadOnlyList<string> refs, int max, CancellationToken ct)
+    {
+        var args = new List<string> { "log", "--topo-order", "-n", max.ToString(CultureInfo.InvariantCulture), "--format=%H%x1f%P%x1f%an%x1f%aI%x1f%s" };
+        args.AddRange(refs);
+        args.Add("--");
+        return ParseLog(await git.RunAsync(repo, args, ct));
+    }
+
+    public static IReadOnlyList<LogCommit> ParseLog(string output)
+    {
+        var list = new List<LogCommit>();
+        foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var f = line.TrimEnd('\r').Split(Sep);
+            if (f.Length < 5) continue;
+            list.Add(new LogCommit(f[0], f[1].Split(' ', StringSplitOptions.RemoveEmptyEntries), f[2], Date(f[3]), f[4]));
+        }
+        return list;
+    }
+
+    /// <summary>The files a commit changed against its first parent (everything, for the first commit).</summary>
+    public async Task<IReadOnlyList<CommitFile>> FilesAsync(string repo, string commit, CancellationToken ct)
+    {
+        string[] Args(string what) => ["diff-tree", "--no-commit-id", "-r", "-M", "--root", "-m", "--first-parent", what, commit];
+        var status = await git.RunAsync(repo, Args("--name-status"), ct);
+        var numstat = await git.RunAsync(repo, Args("--numstat"), ct);
+        return ParseFiles(status, numstat);
+    }
+
+    public static IReadOnlyList<CommitFile> ParseFiles(string nameStatus, string numstat)
+    {
+        var counts = new Dictionary<string, (int, int)>();
+        foreach (var line in numstat.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var f = line.TrimEnd('\r').Split('\t');
+            if (f.Length < 3) continue;
+            var path = f[^1];
+            // A rename reads "old => new" (or "dir/{a => b}/f"); its name-status line has the new path.
+            if (path.Contains(" => ")) path = RenamedTo(path);
+            counts[path] = (int.TryParse(f[0], out var a) ? a : 0, int.TryParse(f[1], out var d) ? d : 0);
+        }
+        var files = new List<CommitFile>();
+        foreach (var line in nameStatus.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var f = line.TrimEnd('\r').Split('\t');
+            if (f.Length < 2) continue;
+            var status = f[0][..1];
+            var (path, old) = f.Length >= 3 ? (f[2], f[1]) : (f[1], (string?)null);
+            var (added, removed) = counts.TryGetValue(path, out var c) ? c : (0, 0);
+            files.Add(new CommitFile(path, old, status, added, removed));
+        }
+        return files;
+    }
+
+    private static string RenamedTo(string path)
+    {
+        var open = path.IndexOf('{');
+        if (open < 0) return path[(path.IndexOf(" => ", StringComparison.Ordinal) + 4)..];
+        var close = path.IndexOf('}', open);
+        var inner = path[(open + 1)..close];
+        var to = inner[(inner.IndexOf(" => ", StringComparison.Ordinal) + 4)..];
+        return (path[..open] + to + path[(close + 1)..]).Replace("//", "/");
+    }
+
+    /// <summary>One file's change in a commit, whole-file context (for the diff view).</summary>
+    public async Task<string> FileDiffAsync(string repo, string commit, string path, string? oldPath, CancellationToken ct)
+    {
+        var paths = oldPath is null ? new[] { path } : [oldPath, path];
+        return await git.RunAsync(repo, ["diff-tree", "-p", "-M", "--root", "-m", "--first-parent", "--unified=1000000", "--no-commit-id", commit, "--", .. paths], ct);
+    }
+
+    public async Task<IReadOnlyList<StashEntry>> StashesAsync(string repo, CancellationToken ct)
+    {
+        var output = await git.RunAsync(repo, ["stash", "list", "--format=%gd%x1f%gs%x1f%cI"], ct);
+        var list = new List<StashEntry>();
+        foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var f = line.TrimEnd('\r').Split(Sep);
+            if (f.Length >= 3) list.Add(new StashEntry(f[0], f[1], Date(f[2])));
+        }
+        return list;
+    }
+
+    /// <summary>Stashes the uncommitted changes (untracked files too).</summary>
+    public async Task StashAsync(string repo, string? message, CancellationToken ct)
+    {
+        var args = new List<string> { "stash", "push", "--include-untracked" };
+        if (message is { Length: > 0 }) { args.Add("-m"); args.Add(message); }
+        await git.RunAsync(repo, args, ct);
+    }
+
+    public Task ApplyStashAsync(string repo, string stash, CancellationToken ct) => StashActionAsync(repo, "apply", stash, ct);
+    public Task PopStashAsync(string repo, string stash, CancellationToken ct) => StashActionAsync(repo, "pop", stash, ct);
+    public async Task DropStashAsync(string repo, string stash, CancellationToken ct) => await git.RunAsync(repo, ["stash", "drop", stash], ct);
+
+    private async Task StashActionAsync(string repo, string action, string stash, CancellationToken ct)
+    {
+        try { await git.RunAsync(repo, ["stash", action, stash], ct); }
+        catch (GitException ex) when (ex.Message.Contains("conflict", StringComparison.OrdinalIgnoreCase) || ex.Output.Contains("CONFLICT", StringComparison.Ordinal))
+        {
+            // The stash stays (git keeps it on a conflict); the files show the conflict to resolve.
+            throw new GitConflictException($"{stash} conflicts with your files: resolve the marked files, the stash is kept.");
+        }
+    }
+
+    /// <summary>Pulls the checked-out branch from its upstream; a conflict is undone and reported.</summary>
+    public async Task<int> PullAsync(string repo, CancellationToken ct)
+    {
+        var branch = await CurrentAsync(repo, ct);
+        if (branch.Length == 0) throw new InvalidOperationException("No branch is checked out.");
+        var b = (await BranchesAsync(repo, ct)).FirstOrDefault(x => x.Name == branch);
+        if (b?.Upstream is null) throw new InvalidOperationException($"{branch} has no upstream branch to pull from.");
+        if (b.UpstreamGone) throw new InvalidOperationException($"{b.Upstream} is gone from the remote.");
+        await FetchAsync(repo, b.Upstream, ct);
+        b = (await BranchesAsync(repo, ct)).First(x => x.Name == branch);
+        if (b.Behind == 0) return 0;
+        await MergeOrUndoAsync(repo, ["merge", "--no-edit", b.Ahead == 0 ? "--ff-only" : "--no-ff", "@{u}"], $"Pulling {branch} would conflict");
+        return b.Behind;
+    }
+
+    /// <summary>
+    /// Brings every local branch up to date with its upstream. A branch that's only behind fast-forwards; one that
+    /// went both ways gets a merge commit, made without touching any working copy (merge-tree), or for the
+    /// checked-out branch with a normal merge. A branch that would conflict, has uncommitted changes, or is checked
+    /// out in another worktree is skipped and left exactly as it was.
+    /// </summary>
+    public async Task<IReadOnlyList<BranchPull>> PullAllAsync(string repo, CancellationToken ct)
+    {
+        await git.RunAsync(repo, ["fetch", "--all", "--prune", "--quiet"], ct);
+        var here = Norm(await git.RunAsync(repo, ["rev-parse", "--show-toplevel"], ct));
+        var results = new List<BranchPull>();
+        foreach (var b in await BranchesAsync(repo, ct))
+        {
+            if (b.Upstream is null) continue; // nothing to pull from
+            if (b.UpstreamGone) { results.Add(new(b.Name, PullOutcome.Skipped, Reason: "its remote branch is gone")); continue; }
+            if (b.Behind == 0) { results.Add(new(b.Name, PullOutcome.UpToDate)); continue; }
+            try
+            {
+                if (b.Worktree.Length > 0 && Norm(b.Worktree) != here)
+                    results.Add(new(b.Name, PullOutcome.Skipped, Reason: "it's checked out in another worktree"));
+                else if (b.Worktree.Length > 0)
+                {
+                    if (await DirtyAsync(repo, ct)) { results.Add(new(b.Name, PullOutcome.Skipped, Reason: "it has uncommitted changes")); continue; }
+                    await MergeOrUndoAsync(repo, ["merge", "--no-edit", b.Ahead == 0 ? "--ff-only" : "--no-ff", "@{u}"], "conflict");
+                    results.Add(new(b.Name, PullOutcome.Pulled, b.Behind));
+                }
+                else if (b.Ahead == 0)
+                {
+                    var old = await Rev(repo, "refs/heads/" + b.Name, ct);
+                    await git.RunAsync(repo, ["update-ref", "-m", "crew: pull all", "refs/heads/" + b.Name, await Rev(repo, b.Upstream, ct), old], ct);
+                    results.Add(new(b.Name, PullOutcome.Pulled, b.Behind));
+                }
+                else if (await MergeInPlaceAsync(repo, b, ct))
+                    results.Add(new(b.Name, PullOutcome.Pulled, b.Behind));
+                else
+                    results.Add(new(b.Name, PullOutcome.Skipped, Reason: "it would conflict"));
+            }
+            catch (GitConflictException) { results.Add(new(b.Name, PullOutcome.Skipped, Reason: "it would conflict")); }
+            catch (GitException ex) { results.Add(new(b.Name, PullOutcome.Skipped, Reason: ex.Message.Split('\n')[0].Trim())); }
+        }
+        return results;
+    }
+
+    /// <summary>Merges the upstream into a branch that isn't checked out, in git's objects only; false on a conflict.</summary>
+    private async Task<bool> MergeInPlaceAsync(string repo, LocalBranch b, CancellationToken ct)
+    {
+        string tree;
+        try { tree = (await git.RunAsync(repo, ["merge-tree", "--write-tree", "--no-messages", "refs/heads/" + b.Name, b.Upstream!], ct)).Split('\n')[0].Trim(); }
+        catch (GitException ex) when (ex.ExitCode == 1) { return false; }
+        var old = await Rev(repo, "refs/heads/" + b.Name, ct);
+        var upstream = await Rev(repo, b.Upstream!, ct);
+        var commit = (await git.RunAsync(repo, ["commit-tree", tree, "-p", old, "-p", upstream, "-m", $"Merge branch '{b.Upstream}' into {b.Name}"], ct)).Trim();
+        await git.RunAsync(repo, ["update-ref", "-m", "crew: pull all", "refs/heads/" + b.Name, commit, old], ct);
+        return true;
+    }
+
+    /// <summary>Cherry-picks a commit onto the checked-out branch; a conflict is undone and reported.</summary>
+    public async Task CherryPickAsync(string repo, LogCommit commit, CancellationToken ct)
+    {
+        await NeedCleanAsync(repo, "cherry-pick", ct);
+        var args = new List<string> { "cherry-pick" };
+        if (commit.Parents.Count > 1) args.AddRange(["-m", "1"]);
+        args.Add(commit.Hash);
+        await MergeOrUndoAsync(repo, args, $"Cherry-picking {commit.Short} would conflict", "cherry-pick");
+    }
+
+    /// <summary>Reverts a commit on the checked-out branch (a new commit); a conflict is undone and reported.</summary>
+    public async Task RevertAsync(string repo, LogCommit commit, CancellationToken ct)
+    {
+        await NeedCleanAsync(repo, "revert", ct);
+        var args = new List<string> { "revert", "--no-edit" };
+        if (commit.Parents.Count > 1) args.AddRange(["-m", "1"]);
+        args.Add(commit.Hash);
+        await MergeOrUndoAsync(repo, args, $"Reverting {commit.Short} would conflict", "revert");
+    }
+
+    /// <summary>Merges a branch into the checked-out one; a conflict is undone and reported.</summary>
+    public async Task MergeAsync(string repo, string branch, CancellationToken ct)
+    {
+        await NeedCleanAsync(repo, "merge", ct);
+        await MergeOrUndoAsync(repo, ["merge", "--no-edit", branch], $"Merging {branch} would conflict");
+    }
+
+    /// <summary>Pushes the checked-out branch, setting its upstream on the first push.</summary>
+    public async Task PushAsync(string repo, CancellationToken ct)
+    {
+        var branch = await CurrentAsync(repo, ct);
+        if (branch.Length == 0) throw new InvalidOperationException("No branch is checked out.");
+        var b = (await BranchesAsync(repo, ct)).FirstOrDefault(x => x.Name == branch);
+        if (b?.Upstream is null || b.UpstreamGone)
+            await git.RunAsync(repo, ["push", "--set-upstream", await RemoteAsync(repo, ct), "HEAD:refs/heads/" + branch], ct);
+        else
+            await git.RunAsync(repo, ["push"], ct);
+    }
+
+    /// <summary>Pushes a branch (checked out or not) to the remote, setting its upstream; for Create PR.</summary>
+    public async Task PushBranchAsync(string repo, string branch, CancellationToken ct) =>
+        await git.RunAsync(repo, ["push", "--set-upstream", await RemoteAsync(repo, ct), $"refs/heads/{branch}:refs/heads/{branch}"], ct);
+
+    /// <summary>Creates a branch from <paramref name="from"/> and switches to it (uncommitted changes come along).</summary>
+    public async Task CreateBranchAsync(string repo, string name, string from, CancellationToken ct) =>
+        await git.RunAsync(repo, ["switch", "--quiet", "-c", name, from], ct);
+
+    /// <summary>Fetches the remote of an upstream ("origin/main" → origin).</summary>
+    public async Task FetchAsync(string repo, string upstream, CancellationToken ct)
+    {
+        var remote = upstream.Contains('/') ? upstream[..upstream.IndexOf('/')] : await RemoteAsync(repo, ct);
+        await git.RunAsync(repo, ["fetch", remote, "--prune", "--quiet"], ct);
+    }
+
+    private async Task<string> RemoteAsync(string repo, CancellationToken ct)
+    {
+        var remotes = (await git.RunAsync(repo, ["remote"], ct)).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return remotes.Contains("origin") ? "origin" : remotes.FirstOrDefault() ?? throw new InvalidOperationException("This repo has no remote.");
+    }
+
+    private async Task NeedCleanAsync(string repo, string what, CancellationToken ct)
+    {
+        if (await DirtyAsync(repo, ct)) throw new InvalidOperationException($"Commit or stash your changes before a {what}.");
+    }
+
+    /// <summary>Runs a merge-like command; on failure it's aborted (back to where it was) and reported as a conflict.</summary>
+    private async Task MergeOrUndoAsync(string repo, IReadOnlyList<string> args, string conflict, string abort = "merge")
+    {
+        try { await git.RunAsync(repo, args, CancellationToken.None); } // not cancelled half-way: a merge stops whole
+        catch (GitException ex)
+        {
+            var conflicted = ex.Output.Contains("CONFLICT", StringComparison.Ordinal) || ex.Message.Contains("conflict", StringComparison.OrdinalIgnoreCase);
+            if (!conflicted) throw;
+            try { await git.RunAsync(repo, [abort, "--abort"], CancellationToken.None); } catch (GitException) { }
+            throw new GitConflictException(conflict + "; nothing changed.");
+        }
+    }
+
+    private async Task<string> Rev(string repo, string rev, CancellationToken ct) =>
+        (await git.RunAsync(repo, ["rev-parse", "--verify", rev + "^{commit}"], ct)).Trim();
+
+    private static string Norm(string path) => path.Trim().Replace('\\', '/').TrimEnd('/').ToLowerInvariant();
+
+    private static DateTimeOffset Date(string s) =>
+        DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : DateTimeOffset.MinValue;
+}

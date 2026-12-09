@@ -167,6 +167,9 @@ public class CrewSettings
     }
     public List<string> LocalProviders { get; set; } = ["claude-ollama-laptop"];
     public bool StartWithWindows { get; set; } = true;
+
+    /// <summary>The Git button and tab (branches, pull, stash, cherry-pick, AI help): on unless turned off in General.</summary>
+    public bool GitUi { get; set; } = true;
     public string? MyAccountId { get; set; }
 
     /// <summary>Your Jira name, for "@me".</summary>

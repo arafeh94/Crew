@@ -1,0 +1,116 @@
+using System.Globalization;
+using System.Text;
+using Crew.Core.Ai;
+using Crew.Core.Settings;
+
+namespace Crew.Core.Git;
+
+/// <summary>What the Git tab shows, for the assistant: the repo's state and what's selected.</summary>
+public sealed record GitState(string Repo, string Current, bool Dirty, IReadOnlyList<LocalBranch> Branches, IReadOnlyList<StashEntry> Stashes,
+    IReadOnlyList<BranchPull>? LastPullAll = null, string? SelectedBranch = null, LogCommit? SelectedCommit = null,
+    IReadOnlyList<CommitFile>? CommitFiles = null, string? CommitDiff = null);
+
+/// <summary>
+/// The Git tab's assistant: answers a question about the repo from its state (branches, ahead/behind, stashes, the
+/// last Pull all, the commit on screen and its diff). It explains and advises; the user runs the actions from the
+/// tab's buttons, so the answer names them (Pull, Pull all branches, Cherry-pick, Merge, Revert, Stash, Create PR).
+/// </summary>
+public static class GitAssist
+{
+    /// <summary>The most diff text sent: a big commit is cut, and the answer says it saw only the start.</summary>
+    public const int MaxDiff = 14000;
+
+    public static string Prompt(GitState s, IReadOnlyList<(bool Mine, string Text)> history, string question, DateTimeOffset now)
+    {
+        var b = new StringBuilder();
+        b.AppendLine("You help a developer with git in Crew's Git tab, a GUI git client. Answer their question about this repository.");
+        b.AppendLine("Be short and concrete: name branches, commits (short hash) and files. Plain text, no markdown headings.");
+        b.AppendLine("You can't run anything. When an action helps, say which button does it: Pull, Pull all branches (skips a branch");
+        b.AppendLine("that would conflict), Push, New branch, Stash, Apply/Pop/Drop on a stash, Cherry-pick, Revert, Merge into <current>,");
+        b.AppendLine("Create PR. For a conflict, explain which files clash and how to resolve them (git commands are fine there).");
+        b.AppendLine();
+        b.AppendLine($"Repository: {s.Repo}");
+        b.AppendLine($"Checked out: {(s.Current.Length > 0 ? s.Current : "detached HEAD")}{(s.Dirty ? " (uncommitted changes)" : "")}");
+        b.AppendLine("Local branches (upstream, ahead/behind, last commit):");
+        foreach (var br in s.Branches.Take(40))
+        {
+            var up = br.Upstream is null ? "no upstream" : br.UpstreamGone ? $"{br.Upstream} (gone)" : $"{br.Upstream} ↑{br.Ahead} ↓{br.Behind}";
+            b.AppendLine($"- {br.Name}{(br.Current ? " [current]" : "")}: {up}; \"{br.Subject}\" {Ago(br.At, now)}{(br.Worktree.Length > 0 && !br.Current ? " (checked out in another worktree)" : "")}");
+        }
+        if (s.Stashes.Count > 0)
+        {
+            b.AppendLine("Stashes:");
+            foreach (var st in s.Stashes) b.AppendLine($"- {st.Ref}: {st.Message} ({Ago(st.At, now)})");
+        }
+        if (s.LastPullAll is { Count: > 0 } pulls)
+        {
+            b.AppendLine("Last Pull all branches:");
+            foreach (var p in pulls)
+                b.AppendLine($"- {p.Branch}: {p.Outcome switch { PullOutcome.Pulled => $"pulled {p.Commits} commit(s)", PullOutcome.UpToDate => "up to date", _ => "skipped, " + p.Reason }}");
+        }
+        if (s.SelectedBranch is { } sel) b.AppendLine($"On screen: branch {sel}");
+        if (s.SelectedCommit is { } c)
+        {
+            b.AppendLine($"Selected commit: {c.Short} \"{c.Subject}\" by {c.Author}, {Ago(c.At, now)}{(c.Parents.Count > 1 ? " (a merge)" : "")}");
+            if (s.CommitFiles is { Count: > 0 } files)
+                b.AppendLine("Files: " + string.Join(", ", files.Take(30).Select(f => $"{f.Status} {f.Path} +{f.Added} −{f.Removed}")));
+            if (s.CommitDiff is { Length: > 0 } diff)
+            {
+                b.AppendLine("Its diff" + (diff.Length > MaxDiff ? " (only the start: it's long)" : "") + ":");
+                b.AppendLine(diff.Length > MaxDiff ? diff[..MaxDiff] : diff);
+            }
+        }
+        if (history.Count > 0)
+        {
+            b.AppendLine();
+            b.AppendLine("The conversation so far:");
+            foreach (var (mine, text) in history.TakeLast(10)) b.AppendLine((mine ? "Developer: " : "You: ") + text);
+        }
+        b.AppendLine();
+        b.AppendLine("Question: " + question.Trim());
+        b.AppendLine("Reply as JSON: {\"answer\": \"...\"}");
+        return b.ToString();
+    }
+
+    private static string Ago(DateTimeOffset at, DateTimeOffset now)
+    {
+        var d = now - at;
+        if (at == DateTimeOffset.MinValue) return "";
+        return d.TotalHours < 1 ? $"{Math.Max(1, (int)d.TotalMinutes)}m ago" : d.TotalDays < 1 ? $"{(int)d.TotalHours}h ago" : $"{(int)d.TotalDays}d ago";
+    }
+
+    public static async Task<(string? Answer, string? Error)> AskAsync(IRelay relay, GitState state, IReadOnlyList<(bool Mine, string Text)> history,
+        string question, CrewSettings s, CancellationToken ct, IModelHealth? health = null)
+    {
+        using var aiLabel = AiLog.As("Git", state.Repo);
+        var (ok, error) = await RelayTargets.AskFirstAsync<string>(relay, Prompt(state, history, question, DateTimeOffset.Now), DiffDiscuss.Schema, s,
+            DiffDiscuss.TryParse, ct, health);
+        return ok is { } r ? (r.Parsed, null) : (null, error);
+    }
+
+    /// <summary>"ship is 36 ahead of origin: push"…: the repo's own nudges, worked out here (no AI call), most useful first.</summary>
+    public static IReadOnlyList<GitSuggestion> Suggestions(GitState s, string? mainBranch, DateTimeOffset now)
+    {
+        var list = new List<GitSuggestion>();
+        var current = s.Branches.FirstOrDefault(b => b.Current);
+        if (current is { Behind: > 0 }) list.Add(new(GitSuggestionKind.Pull, $"Pull {current.Behind} new commit{(current.Behind == 1 ? "" : "s")} on {current.Name}"));
+        var behind = s.Branches.Count(b => !b.Current && b.Behind > 0 && !b.UpstreamGone);
+        if (behind > 1) list.Add(new(GitSuggestionKind.PullAll, $"{behind} other branches are behind: pull all"));
+        if (current is { Ahead: > 0 } && current.Upstream is not null)
+            list.Add(new(GitSuggestionKind.Push, $"Push {current.Ahead} commit{(current.Ahead == 1 ? "" : "s")} on {current.Name}"));
+        if (current is { Upstream: null } && current.Name.Length > 0 && current.Name != mainBranch)
+            list.Add(new(GitSuggestionKind.Push, $"{current.Name} isn't on the remote yet: push it"));
+        if (current is not null && mainBranch is not null && current.Name != mainBranch && current.Upstream is not null && !current.UpstreamGone)
+            list.Add(new(GitSuggestionKind.CreatePr, $"Open a pull request from {current.Name}"));
+        var old = s.Stashes.Count(st => now - st.At > TimeSpan.FromDays(7));
+        if (old > 0) list.Add(new(GitSuggestionKind.Stashes, $"{old} stash{(old == 1 ? " is" : "es are")} older than a week"));
+        if (s.LastPullAll?.FirstOrDefault(p => p.Outcome == PullOutcome.Skipped && p.Reason == "it would conflict") is { } skipped)
+            list.Add(new(GitSuggestionKind.Ask, $"Why was {skipped.Branch} skipped?"));
+        return list;
+    }
+}
+
+public enum GitSuggestionKind { Pull, PullAll, Push, CreatePr, Stashes, Ask }
+
+/// <summary>A nudge the Git tab shows under its assistant; a click runs it (Ask sends the text as a question).</summary>
+public sealed record GitSuggestion(GitSuggestionKind Kind, string Text);

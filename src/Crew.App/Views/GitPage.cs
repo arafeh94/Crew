@@ -1,0 +1,604 @@
+using System.Diagnostics;
+using Crew.App.Services;
+using Crew.Core.Git;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using static Crew.App.Views.WindowHelpers;
+
+namespace Crew.App.Views;
+
+/// <summary>
+/// The Git tab: a GUI git client for the configured repos. Across the top the repository, the branch and Pull; on
+/// the left Branches (with Pull all branches at the bottom: it skips a branch that would conflict), Stashes and
+/// History; in the middle the picked branch, its commit graph and the picked commit's files and diff; on the right
+/// the assistant (<see cref="GitAssist"/>), which knows what's on screen. Every action is the user's click, and one
+/// that would conflict is undone and said (<see cref="GitWorkbench"/>). Rows are built once per branch, stash or
+/// commit and changed in place.
+/// </summary>
+internal sealed partial class GitPage
+{
+    private static string? _lastRepo; // the repo shown last, while Crew runs
+
+    private readonly AppHost _host = AppHost.Instance;
+    private readonly GitWorkbench _git = new(new ProcessGitRunner());
+    private readonly GitBranches _branchOps = new(new ProcessGitRunner());
+    private readonly PullRequests _prs = new(new ProcessGitRunner("gh"));
+    private readonly Action<string, int> _openPr;
+    private readonly Grid _root = new();
+
+    private string _repo = "";
+    private string _current = "";
+    private bool _dirty;
+    private IReadOnlyList<LocalBranch> _branches = [];
+    private IReadOnlyList<StashEntry> _stashes = [];
+    private IReadOnlyList<BranchPull>? _lastPullAll;
+    private bool _busy, _loading, _fetched;
+
+    // Top bar
+    private readonly SearchPicker _repoPicker = new("\uE8B7", "Search repositories");
+    private readonly SearchPicker _branchPicker = new("\uE8AB", "Switch to a branch");
+    private readonly Button _pull = CrewButton("\uE896", "Pull");
+    private readonly TextBlock _pullNote = new() { FontSize = 12.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button _push = CrewButton("\uE898", "Push");
+    private readonly Button _newBranch = CrewButton("\uE710", "New branch");
+    private readonly Button _stash = CrewButton("\uE8F1", "Stash");
+
+    // Left
+    private readonly Segments _tabs = new([("", "Branches"), ("", "Stashes"), ("", "History")], new Thickness(0));
+    private readonly TextBox _filter = new() { PlaceholderText = "Filter branches" };
+    private readonly StackPanel _branchList = new() { Spacing = 2 };
+    private readonly StackPanel _stashList = new() { Spacing = 6 };
+    private readonly StackPanel _historyList = new() { Spacing = 0 };
+    private readonly ScrollViewer _leftScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+    private readonly Button _pullAll = CrewButton("\uE896", "Pull all branches");
+    private readonly StackPanel _branchFoot = new() { Spacing = 8 };
+    private readonly TextBlock _leftEmpty = new() { FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(12, 16, 12, 0), Visibility = Visibility.Collapsed };
+    private readonly Dictionary<string, BranchRow> _branchRows = [];
+    private readonly Dictionary<string, Border> _stashRows = [];
+    private readonly Dictionary<string, Border> _historyRows = [];
+
+    public UIElement Root => _root;
+
+    private static Crew.App.Services.Palette P => Theme.Current;
+
+    /// <param name="openPr">Shows a pull request in the Pull Requests tab (the repo folder, its number).</param>
+    public GitPage(Action<string, int> openPr)
+    {
+        _openPr = openPr;
+        _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        var top = TopBar();
+        var body = new Grid();
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(320) });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(390) });
+        var left = LeftColumn();
+        var middle = MiddleColumn();
+        var right = AssistantColumn();
+        Grid.SetColumn(middle, 1);
+        Grid.SetColumn(right, 2);
+        body.Children.Add(left);
+        body.Children.Add(middle);
+        body.Children.Add(right);
+        Grid.SetRow(body, 1);
+        _root.Children.Add(top);
+        _root.Children.Add(body);
+
+        _repoPicker.Changed += path => { if (path != _repo) _ = OpenRepoAsync(path); };
+        _branchPicker.Changed += name => { if (name != _current) _ = SwitchAsync(name); };
+        _pull.Click += async (_, _) => await PullAsync();
+        _push.Click += async (_, _) => await PushAsync();
+        _stash.Click += async (_, _) => await StashAsync();
+        _newBranch.Flyout = NewBranchFlyout();
+        _pullAll.Click += async (_, _) => await PullAllAsync();
+
+        Repos();
+        _ = OpenRepoAsync(_lastRepo is { } last && _host.Settings.GitRepos().Contains(last) ? last : _host.Settings.GitRepos().FirstOrDefault() ?? "");
+    }
+
+    /// <summary>The tab shown again: the repos may have changed in Settings, and the repo on disk may have moved on.</summary>
+    public void Reopened()
+    {
+        Repos();
+        if (!_host.Settings.GitRepos().Contains(_repo)) _ = OpenRepoAsync(_host.Settings.GitRepos().FirstOrDefault() ?? "");
+        else _ = RefreshAsync();
+    }
+
+    private static string Name(string path) => Path.GetFileName(path.TrimEnd('\\', '/'));
+
+    private void Repos() =>
+        _repoPicker.Set(_host.Settings.GitRepos().Select(r => new SearchPicker.Choice(r, Name(r))).ToList(), _repo);
+
+    // ---- Top bar ------------------------------------------------------------------------------------------------
+
+    private Grid TopBar()
+    {
+        var bar = new Grid { ColumnSpacing = 0, Padding = new Thickness(0, 0, 16, 0), BorderBrush = Theme.B(P.Border), BorderThickness = new Thickness(0, 0, 0, 1) };
+        FrameworkElement Cell(string caption, UIElement content, bool divider = true) => new Border
+        {
+            Padding = new Thickness(16, 10, 16, 10),
+            MinWidth = 240,
+            BorderBrush = Theme.B(P.Border),
+            BorderThickness = new Thickness(0, 0, divider ? 1 : 0, 0),
+            Child = new StackPanel { Spacing = 4, Children = { DescriptionView.Caps(caption, P.Text3), content } },
+        };
+        var pull = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { _pull, _pullNote } };
+        var cells = new FrameworkElement[] { Cell("Current repository", _repoPicker.Root), Cell("Current branch", _branchPicker.Root), Cell("Pull origin", pull, divider: false) };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center, Children = { _push, _newBranch, _stash } };
+        for (var i = 0; i < cells.Length; i++)
+        {
+            bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(cells[i], i);
+            bar.Children.Add(cells[i]);
+        }
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(actions, 4);
+        bar.Children.Add(actions);
+        return bar;
+    }
+
+    // ---- Left column --------------------------------------------------------------------------------------------
+
+    private Grid LeftColumn()
+    {
+        var col = new Grid { BorderBrush = Theme.B(P.Border), BorderThickness = new Thickness(0, 0, 1, 0) };
+        col.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        col.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        col.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        col.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _tabs.Root.Margin = new Thickness(12, 12, 12, 8);
+        var filter = SearchField(_filter);
+        filter.Margin = new Thickness(12, 0, 12, 8);
+        _leftEmpty.Foreground = Theme.B(P.Text3);
+        _leftScroll.Content = new StackPanel { Padding = new Thickness(8, 0, 8, 12), Children = { _branchList, _stashList, _historyList, _leftEmpty } };
+        _pullAll.HorizontalAlignment = HorizontalAlignment.Left;
+        _branchFoot.Padding = new Thickness(16, 12, 16, 14);
+        _branchFoot.BorderBrush = Theme.B(P.Border);
+        _branchFoot.BorderThickness = new Thickness(0, 1, 0, 0);
+        _branchFoot.Children.Add(_pullAll);
+        _branchFoot.Children.Add(new TextBlock
+        {
+            Text = "Brings every local branch up to date with origin. A branch that would conflict is skipped and left as it was.",
+            FontSize = 12, Foreground = Theme.B(P.Text2), TextWrapping = TextWrapping.Wrap,
+        });
+        Grid.SetRow(filter, 1);
+        Grid.SetRow(_leftScroll, 2);
+        Grid.SetRow(_branchFoot, 3);
+        col.Children.Add(_tabs.Root);
+        col.Children.Add(filter);
+        col.Children.Add(_leftScroll);
+        col.Children.Add(_branchFoot);
+        _tabs.Picked += _ => ShowLeft();
+        _filter.TextChanged += (_, _) => ArrangeBranches();
+        ShowLeft();
+        return col;
+    }
+
+    /// <summary>The picked left tab: its kept list shows, the others hide (nothing is rebuilt).</summary>
+    private void ShowLeft()
+    {
+        var tab = _tabs.Selected;
+        _branchList.Visibility = tab == 0 ? Visibility.Visible : Visibility.Collapsed;
+        _stashList.Visibility = tab == 1 ? Visibility.Visible : Visibility.Collapsed;
+        _historyList.Visibility = tab == 2 ? Visibility.Visible : Visibility.Collapsed;
+        _branchFoot.Visibility = tab == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ((FrameworkElement)_filter.Parent).Visibility = tab == 0 ? Visibility.Visible : Visibility.Collapsed;
+        _leftEmpty.Visibility = Visibility.Collapsed;
+        if (tab == 1 && _stashes.Count == 0) Empty("No stashes. Stash (at the top) puts your uncommitted changes aside.");
+        if (tab == 2) _ = LoadHistoryAsync();
+    }
+
+    private void Empty(string text)
+    {
+        _leftEmpty.Text = text;
+        _leftEmpty.Visibility = Visibility.Visible;
+    }
+
+    private sealed class BranchRow
+    {
+        public required Border Root { get; init; }
+        public required Grid Mark { get; init; }
+        public required IconElement Icon { get; init; }
+        public required TextBlock Name { get; init; }
+        public required Border Current { get; init; }
+        public required TextBlock Meta { get; init; }
+        public required TextBlock Counts { get; init; }
+        public LocalBranch? Shown { get; set; }
+    }
+
+    private BranchRow BuildBranchRow(string name)
+    {
+        var icon = BranchIcon();
+        icon.Width = icon.Height = 14;
+        var row = new BranchRow
+        {
+            // Picked: a tint behind the row and a bar on its edge, a layer of its own (Pressable owns the row's background).
+            Mark = new Grid
+            {
+                IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed,
+                Children =
+                {
+                    new Border { Background = Theme.Soft(P.Accent), CornerRadius = new CornerRadius(6) },
+                    new Border { Width = 3, CornerRadius = new CornerRadius(1.5), Margin = new Thickness(0, 8, 0, 8), HorizontalAlignment = HorizontalAlignment.Left, Background = Theme.B(P.AccentText) },
+                },
+            },
+            Icon = icon,
+            Name = new TextBlock { Text = name, FontWeight = FontWeights.SemiBold, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis },
+            Current = Pill("current", P.AccentText),
+            Meta = new TextBlock { FontSize = 11.5, Foreground = Theme.B(P.Text2), TextTrimming = TextTrimming.CharacterEllipsis },
+            Counts = new TextBlock { FontSize = 11.5, Foreground = Theme.B(P.Text3), VerticalAlignment = VerticalAlignment.Center },
+            Root = null!,
+        };
+        var nameLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { row.Name, row.Current } };
+        var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { nameLine, row.Meta } };
+        var grid = new Grid { ColumnSpacing = 10, Padding = new Thickness(12, 8, 10, 8) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        icon.VerticalAlignment = VerticalAlignment.Top;
+        icon.Margin = new Thickness(0, 2, 0, 0);
+        Grid.SetColumn(text, 1);
+        Grid.SetColumn(row.Counts, 2);
+        grid.Children.Add(icon);
+        grid.Children.Add(text);
+        grid.Children.Add(row.Counts);
+        var card = new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(P.Card, 0), Child = new Grid { Children = { row.Mark, grid } } };
+        var built = new BranchRow { Root = Pressable(card, () => SelectBranch(name)), Mark = row.Mark, Icon = icon, Name = row.Name, Current = row.Current, Meta = row.Meta, Counts = row.Counts };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(built.Root, "Branch " + name);
+        var menu = new MenuFlyout();
+        menu.Opening += (_, _) => BranchMenu(menu, name);
+        built.Root.ContextFlyout = menu;
+        return built;
+    }
+
+    /// <summary>A branch's right-click menu: what can be done with it from here.</summary>
+    private void BranchMenu(MenuFlyout menu, string name)
+    {
+        menu.Items.Clear();
+        MenuFlyoutItem Item(string text, string glyph, Func<Task> run)
+        {
+            var item = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
+            item.Click += async (_, _) => await run();
+            return item;
+        }
+        if (name != _current)
+        {
+            menu.Items.Add(Item("Switch to " + name, "\uE8AB", () => SwitchAsync(name)));
+            if (_current.Length > 0) menu.Items.Add(Item($"Merge into {_current}", "\uE8C8", () => MergeAsync(name)));
+        }
+        menu.Items.Add(Item("Create pull request", "\uE710", () => { CreatePr(_branchRows.TryGetValue(name, out var r) ? r.Root : _root, name); return Task.CompletedTask; }));
+    }
+
+    private static Border Pill(string text, string hex) => new()
+    {
+        Background = Theme.Soft(hex),
+        CornerRadius = new CornerRadius(9),
+        Padding = new Thickness(7, 1, 7, 2),
+        VerticalAlignment = VerticalAlignment.Center,
+        Child = new TextBlock { Text = text, FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(hex) },
+    };
+
+    /// <summary>The kept branch rows updated in place, new ones built, gone ones dropped, then the filter applied.</summary>
+    private void ShowBranches()
+    {
+        var started = Stopwatch.StartNew();
+        var now = DateTimeOffset.Now;
+        foreach (var b in _branches)
+        {
+            if (!_branchRows.TryGetValue(b.Name, out var row)) _branchRows[b.Name] = row = BuildBranchRow(b.Name);
+            if (row.Shown == b) continue;
+            row.Shown = b;
+            row.Current.Visibility = b.Current ? Visibility.Visible : Visibility.Collapsed;
+            row.Icon.Foreground = Theme.B(b.Current ? P.AccentText : P.Text2);
+            var where = !b.Current && b.Worktree.Length > 0 ? " · open in another worktree" : "";
+            row.Meta.Text = $"{b.Subject} · {Ago(b.At, now)}{where}";
+            row.Counts.Text = b.Upstream is null ? "local" : b.UpstreamGone ? "gone" : $"↑{b.Ahead}  ↓{b.Behind}";
+            row.Counts.Foreground = Theme.B(b.Behind > 0 ? P.AccentText : P.Text3);
+        }
+        foreach (var gone in _branchRows.Keys.Except(_branches.Select(b => b.Name)).ToList())
+        {
+            _branchList.Children.Remove(_branchRows[gone].Root);
+            _branchRows.Remove(gone);
+        }
+        ArrangeBranches();
+        MarkSelectedBranch();
+        if (started.ElapsedMilliseconds > 30) Log.Write($"timing: git branches {_branches.Count} rows in {started.ElapsedMilliseconds} ms");
+    }
+
+    private void ArrangeBranches()
+    {
+        var words = _filter.Text.Trim();
+        var order = _branches.Select(b => _branchRows[b.Name].Root).ToList();
+        if (!_branchList.Children.SequenceEqual(order))
+        {
+            _branchList.Children.Clear();
+            foreach (var e in order) _branchList.Children.Add(e);
+        }
+        foreach (var b in _branches)
+            _branchRows[b.Name].Root.Visibility = words.Length == 0 || b.Name.Contains(words, StringComparison.OrdinalIgnoreCase) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void MarkSelectedBranch()
+    {
+        foreach (var (name, row) in _branchRows)
+        {
+            var on = name == _selBranch;
+            row.Mark.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    // ---- Stashes ------------------------------------------------------------------------------------------------
+
+    private void ShowStashes()
+    {
+        var now = DateTimeOffset.Now;
+        var keys = _stashes.Select(StashKey).ToList();
+        foreach (var gone in _stashRows.Keys.Except(keys).ToList())
+        {
+            _stashList.Children.Remove(_stashRows[gone]);
+            _stashRows.Remove(gone);
+        }
+        for (var i = 0; i < _stashes.Count; i++)
+        {
+            var s = _stashes[i];
+            var key = keys[i];
+            if (!_stashRows.TryGetValue(key, out var row)) _stashRows[key] = row = BuildStashRow(s, now);
+            row.Tag = s.Ref; // refs move up as stashes above are dropped
+            if (_stashList.Children.IndexOf(row) != i)
+            {
+                _stashList.Children.Remove(row);
+                _stashList.Children.Insert(i, row);
+            }
+        }
+        _tabs.SetLabel(1, _stashes.Count > 0 ? $"Stashes  {_stashes.Count}" : "Stashes");
+        if (_tabs.Selected == 1) ShowLeft();
+    }
+
+    private static string StashKey(StashEntry s) => s.Message + "|" + s.At.ToUnixTimeSeconds();
+
+    private Border BuildStashRow(StashEntry s, DateTimeOffset now)
+    {
+        var card = new Border { CornerRadius = new CornerRadius(8), Background = Theme.B(P.Card2), Padding = new Thickness(12, 10, 10, 10) };
+        string Ref() => (string)card.Tag;
+        var apply = CrewButton("", "Apply");
+        var pop = CrewButton("", "Pop");
+        var drop = CrewButton("", "Drop", text: true);
+        apply.Click += async (_, _) => await RunAsync("Applied " + Ref(), ct => _git.ApplyStashAsync(_repo, Ref(), ct));
+        pop.Click += async (_, _) => await RunAsync("Popped " + Ref(), ct => _git.PopStashAsync(_repo, Ref(), ct));
+        drop.Click += async (_, _) =>
+        {
+            if (!await ConfirmAsync(_root.XamlRoot, "Drop this stash?", $"{Ref()}: {s.Message}\nIts changes are gone for good.", "Drop", "Keep")) return;
+            await RunAsync("Dropped " + Ref(), ct => _git.DropStashAsync(_repo, Ref(), ct));
+        };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { apply, pop, drop } };
+        card.Child = new StackPanel
+        {
+            Spacing = 8,
+            Children =
+            {
+                new TextBlock { Text = s.Message, FontWeight = FontWeights.SemiBold, FontSize = 13, TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = Ago(s.At, now), FontSize = 11.5, Foreground = Theme.B(P.Text2) },
+                buttons,
+            },
+        };
+        return card;
+    }
+
+    // ---- Loading ------------------------------------------------------------------------------------------------
+
+    private async Task OpenRepoAsync(string path)
+    {
+        _repo = path;
+        _lastRepo = path;
+        _fetched = false;
+        _lastPullAll = null;
+        _selBranch = null;
+        _selCommit = null;
+        foreach (var r in _branchRows.Values) _branchList.Children.Remove(r.Root);
+        _branchRows.Clear();
+        foreach (var r in _stashRows.Values) _stashList.Children.Remove(r);
+        _stashRows.Clear();
+        _historyList.Children.Clear();
+        _historyRows.Clear();
+        _historyBranch = null;
+        Repos();
+        ClearMiddle();
+        ResetAssistant();
+        if (path.Length == 0)
+        {
+            Empty("No git repositories yet: add your project folders in Settings → Projects.");
+            return;
+        }
+        await RefreshAsync();
+    }
+
+    /// <summary>Reads the repo again (branches, stashes, what's checked out) and shows what changed.</summary>
+    private async Task RefreshAsync()
+    {
+        if (_repo.Length == 0 || _loading) return;
+        _loading = true;
+        var repo = _repo;
+        try
+        {
+            var started = Stopwatch.StartNew();
+            var branches = await _git.BranchesAsync(repo, CancellationToken.None);
+            var stashes = await _git.StashesAsync(repo, CancellationToken.None);
+            var current = await _git.CurrentAsync(repo, CancellationToken.None);
+            var dirty = await _git.DirtyAsync(repo, CancellationToken.None);
+            if (repo != _repo) return;
+            (_branches, _stashes, _current, _dirty) = (branches, stashes, current, dirty);
+            Log.Write($"git: {Name(repo)} read in {started.ElapsedMilliseconds} ms ({branches.Count} branches, {stashes.Count} stashes)");
+            ShowTop();
+            ShowBranches();
+            ShowStashes();
+            if (_selBranch is null || _branches.All(b => b.Name != _selBranch)) SelectBranch(_current.Length > 0 ? _current : _branches.FirstOrDefault()?.Name);
+            else await ShowBranchAsync(keepCommit: true);
+            if (_tabs.Selected == 2) _ = LoadHistoryAsync();
+            ShowSuggestions();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log.Error("git refresh", ex);
+            Toast(_root, $"Couldn't read {Name(repo)}: {First(ex.Message)}", error: true);
+        }
+        finally { _loading = false; }
+        if (!_fetched && repo == _repo) await FetchAsync(repo);
+    }
+
+    /// <summary>Once per repo opened: fetch, so ahead/behind and Pull's count are current (fetch changes no branch).</summary>
+    private async Task FetchAsync(string repo)
+    {
+        _fetched = true;
+        try { await _host.Git.FetchNowAsync(repo, CancellationToken.None); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write($"git: fetch {Name(repo)} failed: {First(ex.Message)}"); return; }
+        if (repo == _repo) await RefreshAsync();
+    }
+
+    private void ShowTop()
+    {
+        _branchPicker.Set(_branches.Select(b => new SearchPicker.Choice(b.Name, b.Name, Note: b.Upstream is null ? "local" : b.Behind > 0 ? $"↓{b.Behind}" : null)).ToList(), _current);
+        var cur = _branches.FirstOrDefault(b => b.Current);
+        _pullNote.Text = cur is null || cur.Upstream is null ? "" : cur.Behind > 0 ? $"↓{cur.Behind} new on {cur.Upstream}" : "up to date";
+        _pullNote.Foreground = Theme.B(cur?.Behind > 0 ? P.AccentText : P.Text3);
+        _pull.IsEnabled = cur?.Upstream is not null;
+        _push.IsEnabled = _current.Length > 0;
+        var behind = _branches.Count(b => b.Behind > 0 && !b.UpstreamGone);
+        _tabs.SetLabel(0, "Branches");
+        Relabel(_pullAll, "\uE896", behind > 0 ? $"Pull all branches ({behind})" : "Pull all branches");
+    }
+
+    // ---- Actions ------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Runs an action (one at a time), then reads the repo again. A conflict toast offers to ask the assistant;
+    /// other failures say git's own words.
+    /// </summary>
+    private async Task RunAsync(string done, Func<CancellationToken, Task> action, string? askOnConflict = null)
+    {
+        if (_busy || _repo.Length == 0) return;
+        _busy = true;
+        try
+        {
+            await action(CancellationToken.None);
+            if (done.Length > 0) Toast(_root, done);
+        }
+        catch (GitConflictException ex)
+        {
+            var question = askOnConflict ?? ex.Message + " Why, and what should I do?";
+            Toast(_root, ex.Message, error: true, ("Ask AI", () => Ask(question)));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log.Error("git action", ex);
+            Toast(_root, First(ex.Message), error: true);
+        }
+        finally { _busy = false; }
+        await RefreshAsync();
+    }
+
+    private Task PullAsync() => RunAsync("", async ct =>
+    {
+        var n = await _git.PullAsync(_repo, ct);
+        Toast(_root, n == 0 ? $"{_current} is already up to date" : $"Pulled {n} commit{(n == 1 ? "" : "s")} into {_current}");
+    }, $"Pulling {_current} conflicts. Which files clash, and how do I resolve it?");
+
+    private Task PushAsync() => RunAsync($"Pushed {_current}", ct => _git.PushAsync(_repo, ct));
+
+    private Task StashAsync() => RunAsync("", async ct =>
+    {
+        if (!await _git.DirtyAsync(_repo, ct) && (await new ProcessGitRunner().RunAsync(_repo, ["status", "--porcelain"], ct)).Trim().Length == 0)
+        {
+            Toast(_root, "Nothing to stash: no uncommitted changes");
+            return;
+        }
+        await _git.StashAsync(_repo, $"WIP on {_current}", ct);
+        Toast(_root, $"Stashed your changes on {_current}");
+        _tabs.Select(1);
+        ShowLeft();
+    });
+
+    private Task SwitchAsync(string name) => RunAsync("", async ct =>
+    {
+        if (await _branchOps.SwitchAsync(_repo, name, ct) is { } problem)
+            Toast(_root, $"Couldn't switch to {name}: {problem}", error: true);
+        else
+        {
+            Toast(_root, "Switched to " + name);
+            _selBranch = name;
+        }
+    });
+
+    private async Task MergeAsync(string branch)
+    {
+        if (!await ConfirmAsync(_root.XamlRoot, $"Merge {branch} into {_current}?", $"{branch}'s commits join {_current} (a merge commit when they went both ways). If it would conflict, nothing changes.", "Merge", "Cancel")) return;
+        await RunAsync($"Merged {branch} into {_current}", ct => _git.MergeAsync(_repo, branch, ct), $"Merging {branch} into {_current} conflicts. Which files clash, and how do I resolve it?");
+    }
+
+    private async Task PullAllAsync()
+    {
+        if (_busy || _repo.Length == 0) return;
+        _busy = true;
+        _pullAll.IsEnabled = false;
+        try
+        {
+            var results = await _git.PullAllAsync(_repo, CancellationToken.None);
+            _lastPullAll = results;
+            var pulled = results.Where(r => r.Outcome == PullOutcome.Pulled).ToList();
+            var skipped = results.Where(r => r.Outcome == PullOutcome.Skipped).ToList();
+            var text = pulled.Count == 0 && skipped.Count == 0 ? "Every branch is up to date"
+                : $"Pulled {pulled.Count} branch{(pulled.Count == 1 ? "" : "es")}" + (skipped.Count == 0 ? "" : " · skipped " + string.Join(", ", skipped.Select(s => $"{s.Branch} ({s.Reason})")));
+            Log.Write($"git: pull all {Name(_repo)}: " + string.Join(", ", results.Select(r => $"{r.Branch} {r.Outcome}{(r.Reason is { } why ? " " + why : "")}")));
+            if (skipped.Count > 0) Toast(_root, text, action: ("Ask AI", () => Ask($"Pull all skipped {string.Join(", ", skipped.Select(s => s.Branch))}. Why, and what should I do?")));
+            else Toast(_root, text);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log.Error("git pull all", ex);
+            Toast(_root, "Pull all failed: " + First(ex.Message), error: true);
+        }
+        finally
+        {
+            _busy = false;
+            _pullAll.IsEnabled = true;
+        }
+        await RefreshAsync();
+    }
+
+    /// <summary>New branch: a name, from the branch checked out; creating it switches to it.</summary>
+    private Flyout NewBranchFlyout()
+    {
+        var name = new TextBox { PlaceholderText = "feature/my-change", Width = 280 };
+        var from = new TextBlock { FontSize = 12, Foreground = Theme.B(P.Text2) };
+        var create = CrewButton("", "Create", primary: true);
+        var flyout = new Flyout { Content = new StackPanel { Spacing = 10, Children = { new TextBlock { Text = "New branch", FontWeight = FontWeights.SemiBold, FontSize = 15 }, name, from, create } } };
+        flyout.Opening += (_, _) => { name.Text = ""; from.Text = $"From {(_current.Length > 0 ? _current : "HEAD")}; switches to it, your uncommitted changes come along."; };
+        flyout.Opened += (_, _) => name.Focus(FocusState.Programmatic);
+        async Task Create()
+        {
+            var n = name.Text.Trim();
+            if (n.Length == 0) return;
+            flyout.Hide();
+            await RunAsync("Created and switched to " + n, async ct =>
+            {
+                await _git.CreateBranchAsync(_repo, n, _current.Length > 0 ? _current : "HEAD", ct);
+                _selBranch = n;
+            });
+        }
+        create.Click += async (_, _) => await Create();
+        name.KeyDown += async (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) { e.Handled = true; await Create(); } };
+        return flyout;
+    }
+
+    internal static string Ago(DateTimeOffset at, DateTimeOffset now)
+    {
+        if (at == DateTimeOffset.MinValue) return "";
+        var d = now - at;
+        return d.TotalMinutes < 1 ? "now" : d.TotalHours < 1 ? $"{(int)d.TotalMinutes}m" : d.TotalDays < 1 ? $"{(int)d.TotalHours}h" : d.TotalDays < 60 ? $"{(int)d.TotalDays}d" : at.ToLocalTime().ToString("MMM d");
+    }
+
+    private static string First(string message) => message.Split('\n', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim() ?? message;
+}

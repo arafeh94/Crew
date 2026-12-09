@@ -274,6 +274,25 @@ public sealed class PullRequests(IGitRunner gh)
     public async Task CloseAsync(string repo, int number, string? comment, CancellationToken ct) =>
         await gh.RunAsync(repo, CloseArgs(number, comment), ct);
 
+    /// <summary>Opens a pull request from <paramref name="head"/> into <paramref name="baseBranch"/>; returns its number (0 if gh didn't say).</summary>
+    public async Task<int> CreateAsync(string repo, string head, string baseBranch, string title, string body, bool draft, CancellationToken ct) =>
+        NumberIn(await gh.RunAsync(repo, CreateArgs(head, baseBranch, title, body, draft), ct));
+
+    /// <summary>gh's arguments to open a pull request (an empty body still counts: gh would otherwise ask for one).</summary>
+    public static IReadOnlyList<string> CreateArgs(string head, string baseBranch, string title, string body, bool draft)
+    {
+        var args = new List<string> { "pr", "create", "--head", head, "--base", baseBranch, "--title", title.Trim(), "--body", body.Trim() };
+        if (draft) args.Add("--draft");
+        return args;
+    }
+
+    /// <summary>The number at the end of the pull request's address gh prints (".../pull/143").</summary>
+    public static int NumberIn(string output)
+    {
+        var url = output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()).LastOrDefault(l => l.Contains("/pull/")) ?? "";
+        return int.TryParse(url[(url.LastIndexOf('/') + 1)..], out var n) ? n : 0;
+    }
+
     /// <summary>gh's arguments to close a pull request; a blank comment adds none.</summary>
     public static IReadOnlyList<string> CloseArgs(int number, string? comment) =>
         string.IsNullOrWhiteSpace(comment) ? ["pr", "close", number.ToString()] : ["pr", "close", number.ToString(), "--comment", comment.Trim()];

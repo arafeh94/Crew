@@ -154,6 +154,7 @@ public sealed partial class MainWindow
             if (id == "reports") { OpenReportsTab(select: false); t = _reportsTab; }
             else if (id == "notifications") { OpenNotificationsTab(select: false); t = _notificationsTab; }
             else if (id == "pull_requests") { OpenPullRequestsTab(select: false); t = _prTab; }
+            else if (id == "git") { OpenGitTab(select: false); t = _gitTab; }
             else if (id.StartsWith("discord:", StringComparison.Ordinal)) { OpenDiscordTab(new Uri(id["discord:".Length..]), select: false); t = _discordTab; }
             else if (id.StartsWith("issue:", StringComparison.Ordinal))
             {

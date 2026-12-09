@@ -343,6 +343,18 @@ internal static partial class WindowHelpers
     };
 
     /// <summary>
+    /// Git (the Git tab's button): a commit on a line, a ring with a bar through it (16×16). A drawn icon: no font
+    /// glyph draws git.
+    /// </summary>
+    public static IconElement GitIcon() => new PathIcon
+    {
+        Data = (Microsoft.UI.Xaml.Media.Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Microsoft.UI.Xaml.Media.Geometry),
+            "M0,7.25 H4.07 A4,4 0 0 1 11.93,7.25 H16 V8.75 H11.93 A4,4 0 0 1 4.07,8.75 H0 Z M8,5.75 A2.25,2.25 0 1 0 8,10.25 A2.25,2.25 0 1 0 8,5.75 Z"),
+        Width = 16,
+        Height = 16,
+    };
+
+    /// <summary>
     /// Sort (the board's sort picker): an arrow pointing down beside four lines, each shorter than the one above
     /// (16×16, rounded ends). No font glyph draws this: Segoe's Sort is two arrows.
     /// </summary>

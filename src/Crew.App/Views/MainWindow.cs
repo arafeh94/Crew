@@ -697,6 +697,33 @@ public sealed partial class MainWindow : Window
         if (select) _tabs.SelectedItem = _prTab;
     }
 
+    private TabViewItem? _gitTab;
+    private GitPage? _gitPage;
+    private UIElement? _gitHolder;
+
+    /// <summary>Opens the Git tab (a git client for the project repos, with AI help) or switches to it.</summary>
+    public void OpenGitTab(bool select = true)
+    {
+        if (!_host.Settings.GitUi) return;
+        if (_gitTab is null || !_tabs.TabItems.Contains(_gitTab))
+        {
+            // One page for the window's life, in a kept holder (as the Pull Requests tab: re-parenting threw).
+            var fresh = _gitPage is null;
+            _gitPage ??= new GitPage((repo, number) => { OpenPullRequestsTab(); _prPage?.ShowPr(repo, number); });
+            _gitHolder ??= Page(_gitPage.Root);
+            if (!fresh) _gitPage.Reopened();
+            _gitTab = new TabViewItem
+            {
+                Header = TabTitle("Git"),
+                IconSource = new FontIconSource { Glyph = "\uE943" }, // a font icon: a PathIconSource crashed the PR tab
+                Content = Opening(_gitHolder),
+            };
+            _tabs.TabItems.Add(_gitTab);
+        }
+        else _gitPage?.Reopened();
+        if (select) _tabs.SelectedItem = _gitTab;
+    }
+
     /// <summary>Opens the Reports tab (monthly performance) or switches to it.</summary>
     public void OpenReportsTab(bool select = true)
     {
@@ -1640,6 +1667,18 @@ public sealed partial class MainWindow : Window
         ShowPrs();
         Action showPrs = () => App.RunOnUi(ShowPrs);
         Hook(() => _host.SettingsReloaded += showPrs, () => _host.SettingsReloaded -= showPrs);
+        // Git: on by default (Settings → General → Enable Git UI), for the project folders that are git repos.
+        var git = IconButton(GitIcon(), "Git");
+        git.Click += (_, _) => OpenGitTab();
+        void ShowGit()
+        {
+            var on = _host.Settings.GitUi && _host.Settings.GitRepos().Count > 0;
+            git.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            if (!_host.Settings.GitUi && _gitTab is not null && _tabs.TabItems.Contains(_gitTab)) _tabs.TabItems.Remove(_gitTab);
+        }
+        ShowGit();
+        Action showGit = () => App.RunOnUi(ShowGit);
+        Hook(() => _host.SettingsReloaded += showGit, () => _host.SettingsReloaded -= showGit);
         // Reports exist only once the lead has written the report prompt (Settings \u2192 AI analysis); none by default.
         void ShowReports()
         {
@@ -1745,6 +1784,7 @@ public sealed partial class MainWindow : Window
         header.Children.Add(statusBox);
         header.Children.Add(buttons);
         buttons.Children.Insert(buttons.Children.IndexOf(reports) + 1, prs);
+        buttons.Children.Insert(buttons.Children.IndexOf(prs) + 1, git);
         buttons.Children.Insert(buttons.Children.IndexOf(_refresh), UpdateButton());
 
         var boardHeader = new Grid { ColumnSpacing = 8 };

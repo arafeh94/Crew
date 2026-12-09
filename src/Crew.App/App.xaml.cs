@@ -271,7 +271,7 @@ public partial class App : Application
         _main!.ReloadWidget(widgetId, select);
     }
 
-    /// <summary>One of Crew's pages: inbox, pull_requests, reports or settings.</summary>
+    /// <summary>One of Crew's pages: inbox, pull_requests, git, reports or settings.</summary>
     public static void OpenPage(string page)
     {
         ShowMain();
@@ -279,6 +279,7 @@ public partial class App : Application
         {
             case "inbox": _main!.OpenInboxTab(); break;
             case "pull_requests": _main!.OpenPullRequestsTab(); break;
+            case "git": _main!.OpenGitTab(); break;
             case "reports": _main!.OpenReportsTab(); break;
             case "settings": _main!.OpenSettingsTab(); break;
         }

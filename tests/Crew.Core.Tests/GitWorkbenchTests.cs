@@ -1,0 +1,171 @@
+using Crew.Core.Git;
+
+namespace Crew.Core.Tests;
+
+/// <summary>Real git: a bare remote, my clone, and a teammate's clone that pushes new work.</summary>
+public class GitWorkbenchTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "crew-bench-" + Guid.NewGuid().ToString("N")[..8]);
+    private readonly ProcessGitRunner _git = new();
+    private string Remote => Path.Combine(_root, "remote.git");
+    private string Mine => Path.Combine(_root, "mine");
+    private string Theirs => Path.Combine(_root, "theirs");
+    private GitWorkbench Bench => new(_git);
+
+    public GitWorkbenchTests() => Directory.CreateDirectory(_root);
+
+    public void Dispose()
+    {
+        try
+        {
+            foreach (var f in Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories)) File.SetAttributes(f, FileAttributes.Normal);
+            Directory.Delete(_root, true);
+        }
+        catch (IOException) { }
+    }
+
+    private Task<string> Git(string repo, params string[] args) => _git.RunAsync(repo, args, CancellationToken.None);
+
+    private async Task Commit(string repo, string file, string text, string message)
+    {
+        await File.WriteAllTextAsync(Path.Combine(repo, file), text);
+        await Git(repo, "add", file);
+        await Git(repo, "commit", "-q", "-m", message);
+    }
+
+    private async Task Clone(string to)
+    {
+        await Git(_root, "clone", "-q", Remote, to);
+        await Git(to, "config", "user.name", "Sam");
+        await Git(to, "config", "user.email", "s@e.com");
+    }
+
+    /// <summary>main, ff, merge and clash on the remote and in my clone (tracking), then the teammate pushes to each.</summary>
+    private async Task SetUp()
+    {
+        await Git(_root, "init", "-q", "--bare", "-b", "main", Remote);
+        await Clone(Mine);
+        await Commit(Mine, "a.txt", "one\n", "initial");
+        await Git(Mine, "push", "-q", "origin", "HEAD:main", "HEAD:ff", "HEAD:merge", "HEAD:clash");
+        foreach (var b in new[] { "ff", "merge", "clash" }) await Git(Mine, "branch", "-q", "--track", b, "origin/" + b);
+        await Clone(Theirs);
+        foreach (var b in new[] { "main", "ff", "merge", "clash" })
+        {
+            await Git(Theirs, "switch", "-q", b);
+            await Commit(Theirs, "a.txt", $"theirs on {b}\n", $"theirs {b}");
+        }
+        await Git(Theirs, "push", "-q", "origin", "main", "ff", "merge", "clash");
+        // My own work: merge changes another file (merges cleanly), clash changes the same line.
+        await Git(Mine, "switch", "-q", "merge");
+        await Commit(Mine, "b.txt", "mine\n", "mine merge");
+        await Git(Mine, "switch", "-q", "clash");
+        await Commit(Mine, "a.txt", "mine on clash\n", "mine clash");
+        await Git(Mine, "switch", "-q", "main");
+    }
+
+    [Fact]
+    public async Task PullAll_fast_forwards_merges_and_skips_a_conflict_untouched()
+    {
+        await SetUp();
+        var clashBefore = (await Git(Mine, "rev-parse", "clash")).Trim();
+        var results = (await Bench.PullAllAsync(Mine, CancellationToken.None)).ToDictionary(r => r.Branch);
+
+        Assert.Equal(PullOutcome.Pulled, results["main"].Outcome);
+        Assert.Equal("theirs on main\n", (await File.ReadAllTextAsync(Path.Combine(Mine, "a.txt"))).Replace("\r\n", "\n"));
+        Assert.Equal(PullOutcome.Pulled, results["ff"].Outcome);
+        Assert.Equal((await Git(Mine, "rev-parse", "origin/ff")).Trim(), (await Git(Mine, "rev-parse", "ff")).Trim());
+
+        Assert.Equal(PullOutcome.Pulled, results["merge"].Outcome);
+        var parents = (await Git(Mine, "log", "-1", "--format=%P", "merge")).Trim().Split(' ');
+        Assert.Equal(2, parents.Length); // a merge commit, made without checking it out
+        Assert.Equal("theirs on merge\n", (await Git(Mine, "show", "merge:a.txt")).Replace("\r\n", "\n"));
+        Assert.Equal("mine\n", (await Git(Mine, "show", "merge:b.txt")).Replace("\r\n", "\n"));
+
+        Assert.Equal(PullOutcome.Skipped, results["clash"].Outcome);
+        Assert.Equal("it would conflict", results["clash"].Reason);
+        Assert.Equal(clashBefore, (await Git(Mine, "rev-parse", "clash")).Trim());
+        Assert.Equal("main", await Bench.CurrentAsync(Mine, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task PullAll_skips_the_checked_out_branch_with_uncommitted_changes()
+    {
+        await SetUp();
+        await File.WriteAllTextAsync(Path.Combine(Mine, "a.txt"), "editing\n");
+        var results = (await Bench.PullAllAsync(Mine, CancellationToken.None)).ToDictionary(r => r.Branch);
+        Assert.Equal(PullOutcome.Skipped, results["main"].Outcome);
+        Assert.Equal("it has uncommitted changes", results["main"].Reason);
+        Assert.Equal("editing\n", await File.ReadAllTextAsync(Path.Combine(Mine, "a.txt")));
+        Assert.Equal(PullOutcome.Pulled, results["ff"].Outcome); // the others still pull
+    }
+
+    [Fact]
+    public async Task Branches_read_ahead_and_behind_after_a_fetch()
+    {
+        await SetUp();
+        await Git(Mine, "fetch", "-q");
+        var branches = (await Bench.BranchesAsync(Mine, CancellationToken.None)).ToDictionary(b => b.Name);
+        Assert.True(branches["main"].Current);
+        Assert.Equal("main", (await Bench.BranchesAsync(Mine, CancellationToken.None))[0].Name); // the current one first
+        Assert.Equal((1, 1), (branches["clash"].Ahead, branches["clash"].Behind));
+        Assert.Equal((0, 1), (branches["ff"].Ahead, branches["ff"].Behind));
+        Assert.Equal("origin/ff", branches["ff"].Upstream);
+    }
+
+    [Fact]
+    public async Task CherryPick_that_conflicts_is_undone()
+    {
+        await SetUp();
+        await Git(Mine, "fetch", "-q");
+        var theirs = (await Bench.LogAsync(Mine, ["origin/clash"], 1, CancellationToken.None))[0];
+        await Git(Mine, "switch", "-q", "clash");
+        var ex = await Assert.ThrowsAsync<GitConflictException>(() => Bench.CherryPickAsync(Mine, theirs, CancellationToken.None));
+        Assert.Contains("nothing changed", ex.Message);
+        Assert.Equal("", (await Git(Mine, "status", "--porcelain")).Trim());
+        Assert.Equal("mine on clash\n", (await File.ReadAllTextAsync(Path.Combine(Mine, "a.txt"))).Replace("\r\n", "\n"));
+    }
+
+    [Fact]
+    public async Task Commit_files_and_stashes_read_back()
+    {
+        await SetUp();
+        var head = (await Bench.LogAsync(Mine, ["merge"], 1, CancellationToken.None))[0];
+        var files = await Bench.FilesAsync(Mine, head.Hash, CancellationToken.None);
+        Assert.Equal([new CommitFile("b.txt", null, "A", 1, 0)], files);
+        Assert.Contains("+mine", await Bench.FileDiffAsync(Mine, head.Hash, "b.txt", null, CancellationToken.None));
+
+        await File.WriteAllTextAsync(Path.Combine(Mine, "a.txt"), "wip\n");
+        await Bench.StashAsync(Mine, "wip on main", CancellationToken.None);
+        var stash = Assert.Single(await Bench.StashesAsync(Mine, CancellationToken.None));
+        Assert.Equal("stash@{0}", stash.Ref);
+        Assert.Contains("wip on main", stash.Message);
+        await Bench.PopStashAsync(Mine, stash.Ref, CancellationToken.None);
+        Assert.Empty(await Bench.StashesAsync(Mine, CancellationToken.None));
+        Assert.Equal("wip\n", (await File.ReadAllTextAsync(Path.Combine(Mine, "a.txt"))).Replace("\r\n", "\n"));
+    }
+
+    [Theory]
+    [InlineData("ahead 3, behind 1", 3, 1, false)]
+    [InlineData("behind 2", 0, 2, false)]
+    [InlineData("gone", 0, 0, true)]
+    [InlineData("", 0, 0, false)]
+    public void Track_reads_ahead_and_behind(string track, int ahead, int behind, bool gone) =>
+        Assert.Equal((ahead, behind, gone), GitWorkbench.Track(track));
+
+    [Fact]
+    public void Files_pair_renames_with_their_counts()
+    {
+        var files = GitWorkbench.ParseFiles("M\tsrc/a.cs\nR096\tsrc/old.cs\tsrc/new.cs\n", "3\t1\tsrc/a.cs\n2\t2\tsrc/{old.cs => new.cs}\n");
+        Assert.Equal(new CommitFile("src/a.cs", null, "M", 3, 1), files[0]);
+        Assert.Equal(new CommitFile("src/new.cs", "src/old.cs", "R", 2, 2), files[1]);
+    }
+
+    [Fact]
+    public void Create_pr_args_and_the_number_gh_prints()
+    {
+        Assert.Equal(["pr", "create", "--head", "fix/x", "--base", "main", "--title", "Fix x", "--body", "", "--draft"],
+            PullRequests.CreateArgs("fix/x", "main", " Fix x ", "", draft: true));
+        Assert.Equal(143, PullRequests.NumberIn("Creating pull request…\nhttps://github.com/o/r/pull/143\n"));
+        Assert.Equal(0, PullRequests.NumberIn("nothing"));
+    }
+}

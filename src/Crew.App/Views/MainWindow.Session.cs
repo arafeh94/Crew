@@ -18,6 +18,7 @@ public sealed partial class MainWindow
     private string? TabId(TabViewItem t)
     {
         if (ReferenceEquals(t, _prTab)) return "pull_requests";
+        if (ReferenceEquals(t, _gitTab)) return "git";
         if (_widgetPages.TryGetValue(t, out var widget)) return IsPinned(widget) || !widget.Saved ? null : WidgetTag + widget.Id;
         if (t.Tag is string tag && (tag.StartsWith("compare:", StringComparison.Ordinal) || tag.StartsWith("prdiff:", StringComparison.Ordinal))) return tag;
         return PinId(t);

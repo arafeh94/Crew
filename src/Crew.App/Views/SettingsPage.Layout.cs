@@ -950,6 +950,7 @@ public sealed partial class SettingsPage
         Track(() => _theme.SelectedIndex, v => _theme.SelectedIndex = v);
         Track(() => _boardLayout.SelectedIndex, v => { _boardLayout.SelectedIndex = v; selectBoard((_boardLayout.SelectedItem as ComboBoxItem)?.Tag as string ?? "list"); });
         Track(() => _startup.IsOn, v => _startup.IsOn = v);
+        Track(() => _gitUi.IsOn, v => _gitUi.IsOn = v);
         Track(() => _widgetCorner.SelectedIndex, v => _widgetCorner.SelectedIndex = v);
         Track(() => _widgetOpacity.Value, v => _widgetOpacity.Value = v);
         Track(() => _apiOn.IsOn, v => _apiOn.IsOn = v);
@@ -957,6 +958,8 @@ public sealed partial class SettingsPage
 
         return Page(
             Label("About"), Group(about.Root, _startupRow.Root),
+            Label("Git"), Group(SRow("Enable Git UI", "The Git button and tab: branches, pull, stash, cherry-pick, pull requests, with AI help",
+                Switch(_gitUi, "Enable Git UI")).Root),
             Label("Backup"), Group(ExportRow().Root),
             Label("Appearance"), appearance,
             Label("Glance tile"), glance,
