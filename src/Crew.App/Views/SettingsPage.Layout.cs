@@ -678,10 +678,14 @@ public sealed partial class SettingsPage
         Track(() => _relayKey.Password, v => _relayKey.Password = v);
         Track(() => string.Join("|", _chain.Select(m => m.Id)), () => { var was = _chain.ToList(); return () => { _chain = was.ToList(); RenderChain(); }; });
         Track(() => _fallback.IsOn, v => _fallback.IsOn = v);
+        Track(() => _suggestions.IsOn, v => _suggestions.IsOn = v);
+        _buildSection = "Suggestions";
+        var suggestions = SRow("AI suggested actions", "On an issue, under its description", Switch(_suggestions, "AI suggested actions"));
         return Page(
             Label("Relay"), Group(key.Root),
             Label("Models · tried in order"), models,
-            Buttons(_model.Root, reload, clear));
+            Buttons(_model.Root, reload, clear),
+            Label("Suggestions"), Group(suggestions.Root));
     }
 
     /// <summary>A model per job (Git, Vision, Conflict, Review, Reporting AI); none picked = Relay's default.</summary>

@@ -202,7 +202,14 @@ public sealed partial class IssuePage
         var left = new StackPanel { Spacing = 16, VerticalAlignment = VerticalAlignment.Top };
         left.Children.Add(PlanCard());
         left.Children.Add(desc);
-        Put(_suggestedCard ??= Card(new StackPanel { Spacing = 10, Children = { DescriptionView.Caps("Suggested actions", P.Text2), _suggested } }), left);
+        if (_suggestedCard is null)
+        {
+            _suggestedCard = Card(new StackPanel { Spacing = 10, Children = { DescriptionView.Caps("Suggested actions", P.Text2), _suggested } });
+            // Settings → Relay → AI suggested actions: an open tab follows it when shown again.
+            _suggestedCard.Loaded += (_, _) => ShowSuggestedCard();
+        }
+        ShowSuggestedCard();
+        Put(_suggestedCard, left);
         left.Children.Add(comments);
         var right = new StackPanel { Spacing = 16, VerticalAlignment = VerticalAlignment.Top };
         right.Children.Add(details);
@@ -213,6 +220,12 @@ public sealed partial class IssuePage
     }
 
     private Border? _aiCard, _suggestedCard;
+
+    private void ShowSuggestedCard()
+    {
+        if (_suggestedCard is not null)
+            _suggestedCard.Visibility = _host.Settings.AiSuggestedActions ? Visibility.Visible : Visibility.Collapsed;
+    }
     private readonly Dictionary<UIElement, Panel> _homes = [];
 
     /// <summary>Moves a kept element into <paramref name="into"/>, out of the panel it was in (WinUI's Parent isn't reliable once that panel left the page).</summary>

@@ -138,6 +138,9 @@ public class CrewSettings
     public string? AiModel { get; set; }
     public bool AiFallbackToAuto { get; set; } = true;
 
+    /// <summary>The issue page's Suggested actions card (the AI's next steps, under the description). Off hides it.</summary>
+    public bool AiSuggestedActions { get; set; } = true;
+
     /// <summary>The Relay model that edits pictures (the image viewer's AI button). Null = not chosen yet.</summary>
     public Ai.ModelRef? ImageModel { get; set; }
 

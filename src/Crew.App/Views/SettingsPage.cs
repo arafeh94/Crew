@@ -80,6 +80,7 @@ public sealed partial class SettingsPage
     /// <summary>The Relay agent that builds widgets: "" = Relay's default route, else "provider/model".</summary>
     private readonly SearchPicker _widgetBuilder = BuilderAgents.Picker();
     private string _widgetBuilderPick = "";
+    private readonly ToggleSwitch _suggestions = new();
     private readonly ToggleSwitch _fallback = new() { Header = "After the list, fall back to Auto (free → laptop Ollama)" };
     private readonly StackPanel _chainRows = new() { Spacing = 6 };
     private List<ModelRef> _chain = [];
@@ -235,6 +236,7 @@ public sealed partial class SettingsPage
             ?? _openAfterApp.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == Crew.Core.Settings.Editors.Default);
         if (_host.Secrets.Get(SecretNames.Relay) != null) _relayKey.PlaceholderText = StoredSecret;
         _fallback.IsOn = _s.AiFallbackToAuto;
+        _suggestions.IsOn = _s.AiSuggestedActions;
         _chain = _s.AiChain.Count > 0 ? _s.AiChain.ToList()
             : _s.AiProvider is not null ? [new ModelRef(_s.AiProvider, _s.AiModel)]
             : [new ModelRef(null, null)];
@@ -744,6 +746,7 @@ public sealed partial class SettingsPage
         _s.AiProvider = null; // replaced by the chain
         _s.AiModel = null;
         _s.AiFallbackToAuto = _fallback.IsOn;
+        _s.AiSuggestedActions = _suggestions.IsOn;
         foreach (var (job, _, _) in Jobs) _s.SetJobModel(job, _jobPicks.GetValueOrDefault(job));
         _s.DecisionProvider = _decisionProvider.Length > 0 ? "jeff" : null;
         _s.DecisionModel = null; // older settings: the provider is kept above
