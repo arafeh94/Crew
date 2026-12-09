@@ -1,16 +1,19 @@
 using Crew.App.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using static Crew.App.Views.WindowHelpers;
 
 namespace Crew.App.Views;
 
 /// <summary>
-/// The pinned tabs (pinned issues, reports, widgets…) in a sidebar down the window's left, full height, as in
-/// Firefox: the toggle on top, then one button per pinned tab, then + (the widget launcher, where widgets pin).
-/// The toggle hides it: then only the toggle is left, before the tabs, and Crew remembers which. The pinned tabs
-/// stay tabs underneath (their pages, menus, saving and reopening as before), hidden in the strip; a button selects
-/// its tab. One button per tab, built once and kept: a pin, unpin or move only places it.
+/// The pinned tabs (pinned issues, reports, widgets…) in a sidebar down the window's left, as in Firefox: the toggle
+/// at the start of the tab strip, then under it one button per pinned tab and + (the widget launcher, where widgets
+/// pin). The strip and the sidebar share a colour, so together they frame the page, whose top-left corner is rounded.
+/// The toggle never moves: it slides the sidebar shut (the page takes the width) and open again, and Crew remembers
+/// which. The pinned tabs stay tabs underneath (their pages, menus, saving and reopening as before), hidden in the
+/// strip; a button selects its tab. One button per tab, built once and kept: a pin, unpin or move only places it.
 /// </summary>
 public sealed partial class MainWindow
 {
@@ -18,75 +21,102 @@ public sealed partial class MainWindow
     private readonly Grid _sidebar = new() { Width = SideWidth };
     private readonly StackPanel _sidePins = new() { Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center };
     private readonly Dictionary<TabViewItem, SideEntry> _sideButtons = [];
-    private Button _sideToggle = null!;
     private Button _sideAdd = null!;
+    /// <summary>The page's rounded top-left corner, drawn in the frame's colour (shown with the sidebar).</summary>
+    private readonly Microsoft.UI.Xaml.Shapes.Path _sideCorner = new() { IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+    private Storyboard? _sideSlide;
 
     /// <summary>A pinned tab's place in the sidebar: the cell in the stack, the open tab's background and mark, the button.</summary>
     private sealed record SideEntry(Grid Cell, Border Back, Border Mark, Button Button);
 
     private bool SidebarHidden => _host.Settings.SidebarHidden;
 
-    /// <summary>Builds the sidebar (once) and places the toggle where it belongs.</summary>
-    private UIElement Sidebar()
+    /// <summary>
+    /// Builds the sidebar (once): the toggle into the tab strip's start, the buttons' column, the page's corner.
+    /// Returns the column, for row 1 column 0 of the window; the corner goes over the page's top-left.
+    /// </summary>
+    private (UIElement Column, UIElement Corner) Sidebar()
     {
         _sidebar.Background = Brush("CrewStripBackground");
-        _sidebar.BorderBrush = Theme.B(Theme.Current.Border);
-        _sidebar.BorderThickness = new Thickness(0, 0, 1, 0);
-        _sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        _sidebar.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        _sideToggle = SideButton(new FontIcon { Glyph = "\uE90C", FontSize = 15 }, "Hide sidebar");
-        _sideToggle.Click += (_, _) => SetSidebarHidden(!SidebarHidden);
-        _sideAdd = SideButton(new FontIcon { Glyph = "\uE710", FontSize = 13 }, "Pin a widget");
+        var toggle = SideButton(new FontIcon { Glyph = "\uE90C", FontSize = 16 }, "Hide sidebar");
+        toggle.Click += (_, _) => SetSidebarHidden(!SidebarHidden, toggle);
+        // As wide as the sidebar, so the tabs start where the page does.
+        _tabs.TabStripHeader = new Grid { Width = SideWidth, Children = { toggle } };
+        toggle.VerticalAlignment = VerticalAlignment.Center;
+        _sideAdd = SideButton(new FontIcon { Glyph = "\uE710", FontSize = 14 }, "Pin a widget");
         _sideAdd.Click += (_, _) => OpenLauncher(_sideAdd);
-        var column = new StackPanel { Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center, Children = { _sidePins, _sideAdd } };
-        Grid.SetRow(column, 1);
+        var column = new StackPanel { Spacing = 4, Margin = new Thickness(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Center, Children = { _sidePins, _sideAdd } };
         _sidebar.Children.Add(column);
+        _sidebar.Width = SidebarHidden ? 0 : SideWidth;
+        _sidebar.Opacity = SidebarHidden ? 0 : 1;
+        _sideCorner.Fill = Brush("CrewStripBackground");
+        _sideCorner.Data = (Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Geometry), "M0,0 H10 A10,10 0 0 0 0,10 Z");
+        _sideCorner.Opacity = _sidebar.Opacity;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(toggle, SidebarHidden ? "Show sidebar" : "Hide sidebar");
         _tabs.SelectionChanged += (_, _) => ShowSideSelection();
-        PlaceSideToggle();
-        return _sidebar;
+        return (_sidebar, _sideCorner);
     }
 
-    /// <summary>A sidebar button: a caption button (the title bar's look and hover), square and rounded.</summary>
+    /// <summary>A sidebar button: flat and rounded, the icon bright, a soft fill on hover (the caption buttons' paint).</summary>
     private static Button SideButton(UIElement icon, string name)
     {
-        var b = CaptionButton(icon, name, 34);
-        b.Width = 36;
-        b.CornerRadius = new CornerRadius(7);
-        b.HorizontalAlignment = HorizontalAlignment.Center;
+        var p = Theme.Current;
+        var b = new Button
+        {
+            Content = icon,
+            Width = 36,
+            Height = 34,
+            Padding = new Thickness(0),
+            MinWidth = 0,
+            MinHeight = 0,
+            CornerRadius = new CornerRadius(7),
+            BorderThickness = new Thickness(0),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            IsTabStop = false,
+            UseSystemFocusVisuals = false,
+        };
+        var clear = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        Paint(b, clear, Hex(p.Card), Hex(p.Card2), Hex(p.Text1), Hex(p.Text1), clear, clear);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, name);
         return b;
     }
 
-    /// <summary>Open: the toggle tops the sidebar. Hidden: the sidebar goes and the toggle leads the tab strip.</summary>
-    private void PlaceSideToggle()
-    {
-        if (_sideToggle.Parent is Panel holder) holder.Children.Remove(_sideToggle);
-        if (ReferenceEquals(_tabs.TabStripHeader, _sideToggle)) _tabs.TabStripHeader = null;
-        if (SidebarHidden)
-        {
-            _sideToggle.Margin = new Thickness(6, 4, 2, 0);
-            _sideToggle.VerticalAlignment = VerticalAlignment.Top;
-            _tabs.TabStripHeader = _sideToggle;
-            _sidebar.Visibility = Visibility.Collapsed;
-        }
-        else
-        {
-            _sideToggle.Margin = new Thickness(0, 6, 0, 6);
-            _sidebar.Children.Add(_sideToggle);
-            _sidebar.Visibility = Visibility.Visible;
-        }
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_sideToggle, SidebarHidden ? "Show sidebar" : "Hide sidebar");
-        SizeTabs();
-    }
-
-    /// <summary>Hides or shows the sidebar and remembers it (Settings).</summary>
-    private void SetSidebarHidden(bool hidden)
+    /// <summary>Slides the sidebar shut or open (its width and fade together, ~0.2 s) and remembers it (Settings).</summary>
+    private void SetSidebarHidden(bool hidden, Button toggle)
     {
         void Remember(Crew.Core.Settings.CrewSettings s) => s.SidebarHidden = hidden;
         Remember(_host.Settings);
         var onDisk = _host.SettingsStore.Load();
         Remember(onDisk);
         _host.SettingsStore.Save(onDisk);
-        PlaceSideToggle();
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(toggle, hidden ? "Show sidebar" : "Hide sidebar");
+
+        _sideSlide?.Stop(); // a second click mid-slide turns it around from where it is
+        var from = _sidebar.ActualWidth;
+        _sidebar.Width = from;
+        var ease = new CubicEase { EasingMode = hidden ? EasingMode.EaseIn : EasingMode.EaseOut };
+        var time = TimeSpan.FromMilliseconds(hidden ? 160 : 200);
+        var width = new DoubleAnimation { From = from, To = hidden ? 0 : SideWidth, Duration = time, EasingFunction = ease, EnableDependentAnimation = true };
+        Storyboard.SetTarget(width, _sidebar);
+        Storyboard.SetTargetProperty(width, "Width");
+        var fade = new DoubleAnimation { To = hidden ? 0 : 1, Duration = time, EasingFunction = ease };
+        Storyboard.SetTarget(fade, _sidebar);
+        Storyboard.SetTargetProperty(fade, "Opacity");
+        var corner = new DoubleAnimation { To = hidden ? 0 : 1, Duration = time, EasingFunction = ease };
+        Storyboard.SetTarget(corner, _sideCorner);
+        Storyboard.SetTargetProperty(corner, "Opacity");
+        var slide = _sideSlide = new Storyboard { Children = { width, fade, corner } };
+        slide.Completed += (_, _) =>
+        {
+            if (!ReferenceEquals(_sideSlide, slide)) return;
+            // Held at the end values, then set for good (a later layout or theme change keeps them).
+            slide.Stop();
+            _sidebar.Width = hidden ? 0 : SideWidth;
+            _sidebar.Opacity = _sideCorner.Opacity = hidden ? 0 : 1;
+            _sideSlide = null;
+            SizeTabs();
+        };
+        slide.Begin();
     }
 
     /// <summary>
@@ -123,19 +153,27 @@ public sealed partial class MainWindow
     private static string SideName(TabViewItem t) =>
         Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(t) is { Length: > 0 } name ? name : "Pinned tab";
 
+    /// <summary>The tab's icon at the sidebar's size, whole (a glyph as a FontIcon; other icons as they are).</summary>
+    private static UIElement SideIcon(TabViewItem t) => t.IconSource switch
+    {
+        FontIconSource f => new FontIcon { Glyph = f.Glyph, FontFamily = f.FontFamily, FontSize = 16 },
+        SymbolIconSource s => new SymbolIcon { Symbol = s.Symbol },
+        { } other => new IconSourceElement { IconSource = other },
+        null => new FontIcon { Glyph = "\uE718", FontSize = 16 },
+    };
+
     /// <summary>A pinned tab's button (made the first time): its icon, following the tab's; a click selects the tab.</summary>
     private SideEntry SideEntryOf(TabViewItem t)
     {
         if (_sideButtons.TryGetValue(t, out var known)) return known;
-        var icon = new IconSourceElement { IconSource = t.IconSource ?? new FontIconSource { Glyph = "\uE718" }, Width = 16, Height = 16 };
-        t.RegisterPropertyChangedCallback(TabViewItem.IconSourceProperty, (_, _) => icon.IconSource = t.IconSource ?? new FontIconSource { Glyph = "\uE718" });
-        var button = SideButton(icon, SideName(t));
+        var button = SideButton(SideIcon(t), SideName(t));
+        t.RegisterPropertyChangedCallback(TabViewItem.IconSourceProperty, (_, _) => button.Content = SideIcon(t));
         button.Click += (_, _) => _tabs.SelectedItem = t;
         button.ContextFlyout = t.ContextFlyout; // right-click: the tab's own menu (Unpin, the widget's items…)
         var mark = new Border
         {
             Width = 3,
-            Height = 18,
+            Height = 16,
             CornerRadius = new CornerRadius(1.5),
             Background = Theme.B(Theme.Current.Accent),
             HorizontalAlignment = HorizontalAlignment.Left,

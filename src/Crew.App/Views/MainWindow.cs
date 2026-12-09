@@ -264,19 +264,22 @@ public sealed partial class MainWindow : Window
         var root = new Grid { Background = Brush("CrewPageBackground") }; // short pages don't show the backdrop
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        // The pinned tabs' sidebar: the window's full height on the left (MainWindow.Sidebar).
+        // The pinned tabs' sidebar on the left, under its toggle at the strip's start (MainWindow.Sidebar).
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var sidebar = Sidebar();
-        Grid.SetRowSpan((FrameworkElement)sidebar, 2);
+        var (sidebar, corner) = Sidebar();
+        Grid.SetRow((FrameworkElement)sidebar, 1);
         _tabs.TabItemsChanged += (_, _) => SyncSidebar();
         var content = DockLayout(_pages);
         Grid.SetRow(content, 1);
         Grid.SetColumn(content, 1);
-        Grid.SetColumn(_tabs, 1);
+        Grid.SetColumnSpan(_tabs, 2);
+        Grid.SetRow((FrameworkElement)corner, 1);
+        Grid.SetColumn((FrameworkElement)corner, 1);
         root.Children.Add(sidebar);
         root.Children.Add(_tabs);
         root.Children.Add(content);
+        root.Children.Add(corner); // over the page's top-left
         SyncSidebar();
         if (_dockFolded) FoldDock(true);
         return root;
