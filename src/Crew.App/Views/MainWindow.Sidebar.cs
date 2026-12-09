@@ -185,7 +185,86 @@ public sealed partial class MainWindow
         var back = new Border { CornerRadius = new CornerRadius(7), Child = button };
         var entry = new SideEntry(new Grid { Children = { back, mark } }, back, mark, button);
         _sideButtons[t] = entry;
+        AddSideDrag(t, entry);
         return entry;
+    }
+
+    /// <summary>
+    /// Drag a pinned tab's button up or down to reorder (as in the strip): past a few pixels it follows the pointer and
+    /// the others make room; dropped, the tab moves among the pinned ones and the order is saved. A click without a
+    /// drag still opens the tab (the button keeps the pointer until the drag starts).
+    /// </summary>
+    private void AddSideDrag(TabViewItem t, SideEntry entry)
+    {
+        var cell = entry.Cell;
+        var shift = new TranslateTransform();
+        cell.RenderTransform = shift;
+        double? startY = null;
+        var dragging = false;
+        var from = 0;
+
+        double Slot() => cell.ActualHeight + _sidePins.Spacing;
+        int Target() => Math.Clamp(from + (int)Math.Round(shift.Y / Slot()), 0, _sidePins.Children.Count - 1);
+
+        void MakeRoom()
+        {
+            var to = Target();
+            for (var j = 0; j < _sidePins.Children.Count; j++)
+            {
+                if (_sidePins.Children[j] is not UIElement other || ReferenceEquals(other, cell)) continue;
+                var y = from < to && j > from && j <= to ? -Slot() : from > to && j >= to && j < from ? Slot() : 0;
+                if (other.RenderTransform is TranslateTransform moved) moved.Y = y;
+                else other.RenderTransform = new TranslateTransform { Y = y };
+            }
+        }
+
+        void Finish(bool drop)
+        {
+            if (startY is null) return;
+            startY = null;
+            if (!dragging) return;
+            dragging = false;
+            var to = Target();
+            Canvas.SetZIndex(cell, 0);
+            foreach (var c in _sidePins.Children)
+                if (c.RenderTransform is TranslateTransform moved) moved.Y = 0;
+            if (!drop || to == from) return;
+            // Its place among the pinned tabs in the strip: where the one now at "to" is, once it's taken out.
+            var pinned = _tabs.TabItems.OfType<TabViewItem>().Where(IsPinnedTab).Where(x => !ReferenceEquals(x, t)).ToList();
+            var selected = ReferenceEquals(_tabs.SelectedItem, t);
+            MoveTab(t, () => to < pinned.Count ? _tabs.TabItems.IndexOf(pinned[to]) : PinnedEnd());
+            if (selected) _tabs.SelectedItem = t;
+            SavePins();
+        }
+
+        cell.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>
+        {
+            if (!e.GetCurrentPoint(cell).Properties.IsLeftButtonPressed) return;
+            startY = e.GetCurrentPoint(_sidePins).Position.Y;
+            dragging = false;
+        }), handledEventsToo: true);
+        cell.AddHandler(UIElement.PointerMovedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>
+        {
+            if (startY is not { } y0) return;
+            var dy = e.GetCurrentPoint(_sidePins).Position.Y - y0;
+            if (!dragging)
+            {
+                if (Math.Abs(dy) < 6) return;
+                dragging = true;
+                from = _sidePins.Children.IndexOf(cell);
+                Canvas.SetZIndex(cell, 1);
+                cell.CapturePointer(e.Pointer); // from the button: no click when it's let go
+            }
+            shift.Y = dy;
+            MakeRoom();
+        }), handledEventsToo: true);
+        cell.AddHandler(UIElement.PointerReleasedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>
+        {
+            if (dragging) cell.ReleasePointerCapture(e.Pointer);
+            Finish(drop: true);
+        }), handledEventsToo: true);
+        cell.PointerCaptureLost += (_, _) => Finish(drop: dragging);
+        cell.PointerCanceled += (_, _) => Finish(drop: false);
     }
 
     /// <summary>The open tab's button: its background and the accent mark at the sidebar's edge.</summary>
