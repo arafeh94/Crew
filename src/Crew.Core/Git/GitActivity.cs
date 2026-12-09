@@ -603,7 +603,10 @@ public sealed class GitService(IGitRunner git)
             var mergeBase = (await Run(repo, ["merge-base", target, branch], ct)).Trim();
             if (mergeBase.Length > 0)
             {
-                var squash = (await Run(repo, ["commit-tree", branch + "^{tree}", "-p", mergeBase, "-m", "crew squash check"], ct, scratch)).Trim();
+                // Its own name and email: commit-tree fails without one, on a PC (or build machine) where git has none
+                // set, and the check then never counted as sure. The object is scratch, nobody sees who made it.
+                var squash = (await Run(repo, ["-c", "user.name=Crew", "-c", "user.email=crew@localhost", "commit-tree", branch + "^{tree}", "-p", mergeBase,
+                    "-m", "crew squash check"], ct, scratch)).Trim();
                 var verdict = (await Run(repo, ["cherry", target, squash], ct, scratch)).Trim();
                 if (verdict.StartsWith('-')) return (true, true);
             }

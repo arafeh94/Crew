@@ -409,7 +409,7 @@ public class GitServiceTests : IDisposable
         git.Commands.Clear();
         var again = await service.FactsAsync([_repo], "PROJ-7", CancellationToken.None, ["dev"]);
         Assert.Equal(["dev"], Assert.Single(again.Branches).Into);
-        Assert.DoesNotContain(git.Commands, c => c.StartsWith("cherry", StringComparison.Ordinal) || c.StartsWith("commit-tree", StringComparison.Ordinal)
+        Assert.DoesNotContain(git.Commands, c => c.StartsWith("cherry", StringComparison.Ordinal) || c.Contains("commit-tree", StringComparison.Ordinal)
             || c.StartsWith("merge-tree", StringComparison.Ordinal) || c.StartsWith("merge-base", StringComparison.Ordinal));
 
         // A new commit on the branch is a new pair: checked again, with the squash and trial merge (which make
@@ -420,7 +420,7 @@ public class GitServiceTests : IDisposable
         git.Commands.Clear();
         var moved = await service.FactsAsync([_repo], "PROJ-7", CancellationToken.None, ["dev"]);
         Assert.Empty(Assert.Single(moved.Branches).Into);
-        Assert.Contains(git.Commands, c => c.StartsWith("commit-tree", StringComparison.Ordinal));
+        Assert.Contains(git.Commands, c => c.Contains("commit-tree", StringComparison.Ordinal));
         Assert.Contains(git.Commands, c => c.StartsWith("merge-tree", StringComparison.Ordinal));
         Assert.Equal(objectsBefore, await _git.RunAsync(_repo, ["count-objects"], CancellationToken.None));
     }
