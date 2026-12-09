@@ -12,7 +12,7 @@ namespace Crew.App.Views;
 /// The Diff tab's review: Claude reads each changed code file in its own Relay ask (several at once) and its comments
 /// show under their lines as each file comes back. They are posted on the issue's GitHub pull request, where replies and
 /// "Resolve conversation" are kept too, so the review lives with the repo. Without an open pull request they stay in
-/// Crew while it runs. At the bottom: Resolve all, and Squash and merge.
+/// Crew while it runs. At the bottom: Mark all read, and Squash and merge.
 /// </summary>
 public sealed partial class DiffPage
 {
@@ -103,17 +103,17 @@ public sealed partial class DiffPage
         return b;
     }
 
-    /// <summary>Resolve all, then Squash and merge, under the files.</summary>
+    /// <summary>Mark all read (resolves every comment of Claude's), then Squash and merge, under the files.</summary>
     private StackPanel ReviewFooter()
     {
-        _resolveAll = CrewButton("\uE9D5", "Resolve all");
+        _resolveAll = CrewButton("\uE9D5", "Mark all read");
         _resolveAll.HorizontalAlignment = HorizontalAlignment.Stretch;
         _resolveAll.HorizontalContentAlignment = HorizontalAlignment.Center;
         _resolveAll.Padding = new Thickness(14, 8, 16, 8);
         _resolveAll.Click += async (_, _) => await ResolveAllAsync();
         // The shared merge button: the tab's pull request, or the issue's open ones.
         _merge = new MergeButton(() => _pr is { } pr ? [pr.Repo] : OpenPrs().Select(x => x.RepoPath).ToList(), MergeTargetsAsync, MergedHere, ClosedHere);
-        _merge.Fill(); // as wide as Resolve all above it
+        _merge.Fill(); // as wide as Mark all read above it
         var footer = new StackPanel { Spacing = 8, Margin = new Thickness(0, 4, 0, 0), Children = { _resolveAll, _merge.Root } };
         UpdateFooter();
         return footer;
@@ -441,7 +441,7 @@ public sealed partial class DiffPage
         head.Children.Add(Avatar(20));
         head.Children.Add(who);
         head.Children.Add(after);
-        var fold = IconButton(new FontIcon { Glyph = folded ? "" : "", FontSize = 12 }, folded ? "Show the verdict" : "Fold the verdict");
+        var fold = IconButton(new FontIcon { Glyph = folded ? "\uE70D" : "\uE70E", FontSize = 12 }, folded ? "Show the verdict" : "Fold the verdict");
         fold.VerticalAlignment = VerticalAlignment.Center;
         fold.Click += (_, _) => { Review.Folded = !Review.Folded; ShowVerdict(); };
         var top = new Grid { ColumnSpacing = 4 };
@@ -649,7 +649,7 @@ public sealed partial class DiffPage
             if (await ResolveAsync(path, t, reload: false)) done++;
         foreach (var path in open.Select(o => o.RepoPath).Distinct(StringComparer.OrdinalIgnoreCase)) await ReloadAsync(path);
         AfterThreadChange();
-        if (done > 0) Toast(_resolveAll, $"Resolved {done} comment{(done == 1 ? "" : "s")}");
+        if (done > 0) Toast(_resolveAll, $"Marked {done} comment{(done == 1 ? "" : "s")} read");
     }
 
     /// <summary>What the merge button merges: the tab's pull request (read again from GitHub first), or the issue's open ones.</summary>

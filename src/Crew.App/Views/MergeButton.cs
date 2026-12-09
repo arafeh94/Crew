@@ -73,9 +73,19 @@ public sealed class MergeButton
         _menu.Opening += async (_, _) => await FillMenuAsync();
     }
 
-    public bool IsEnabled { set => _main.IsEnabled = _arrow.IsEnabled = value; }
+    public bool IsEnabled
+    {
+        set
+        {
+            _enabled = value;
+            _main.IsEnabled = value;
+            _arrow.IsEnabled = value && !_conflict;
+        }
+    }
 
-    /// <summary>Takes the full width it's given (the Diff page's footer, under Resolve all) instead of its fixed one.</summary>
+    private bool _enabled = true, _conflict;
+
+    /// <summary>Takes the full width it's given (the Diff page's footer, under Mark all read) instead of its fixed one.</summary>
     public void Fill()
     {
         _main.Width = double.NaN;
@@ -93,7 +103,11 @@ public sealed class MergeButton
         set
         {
             _blocker = value;
-            _main.Opacity = value is null ? 1 : 0.45; // the arrow stays: Open with Claude and Close still work
+            _main.Opacity = value is null ? 1 : 0.45; // other blockers keep the arrow: Open with Claude and Close still work
+            // A conflict locks the arrow too: no method can merge it until the conflict is resolved.
+            _conflict = value is not null && PrDetails.BlockerLabel(value) == "Conflicts";
+            _arrow.IsEnabled = _enabled && !_conflict;
+            _arrow.Opacity = _conflict ? 0.45 : 1;
             ShowLabel();
         }
     }
