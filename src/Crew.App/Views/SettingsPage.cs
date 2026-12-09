@@ -814,7 +814,7 @@ public sealed partial class SettingsPage
         try
         {
             _host.SettingsStore.Save(_s);
-            if (!string.IsNullOrEmpty(_token.Password)) _host.Secrets.Set(SecretNames.Jira, _token.Password);
+            if (!string.IsNullOrEmpty(_token.Password)) _host.Secrets.Set(SecretNames.Jira, _token.Password.Trim());
             if (!string.IsNullOrEmpty(_relayKey.Password)) _host.Secrets.Set(SecretNames.Relay, _relayKey.Password);
             if (!string.IsNullOrWhiteSpace(_jeffKey.Password)) _host.Secrets.Set(SecretNames.Jeff, _jeffKey.Password.Trim());
         }

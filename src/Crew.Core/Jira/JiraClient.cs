@@ -27,19 +27,76 @@ public partial class JiraClient : IJiraClient
     public JiraClient(HttpClient http, string baseUrl, string email, string token)
     {
         _http = http;
-        _baseUrl = baseUrl.TrimEnd('/');
-        _auth = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{email}:{token}")));
+        _baseUrl = baseUrl.Trim().TrimEnd('/');
+        // A token pasted with a space or a line break after it was sent as is, and Jira answered 401.
+        _auth = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{email.Trim()}:{token.Trim()}")));
+    }
+
+    /// <summary>
+    /// How long the client stops asking Jira after it rejected the login. Every failed login counts towards Atlassian's
+    /// CAPTCHA, which then locks the account out of the API (and of Crew) until its owner signs in in the browser:
+    /// the poll and an open issue's 5-second check kept failing, a dozen times a minute. New settings make a new client.
+    /// </summary>
+    public static TimeSpan RejectedPause { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>The clock for <see cref="RejectedPause"/> (tests move it).</summary>
+    public Func<DateTimeOffset> Now { get; set; } = () => DateTimeOffset.UtcNow;
+
+    private (DateTimeOffset Until, JiraException Error)? _rejected;
+
+    /// <summary>The login was rejected a moment ago: the same answer again, without asking Jira.</summary>
+    private void ThrowIfRejected()
+    {
+        if (_rejected is { } r && Now() < r.Until) throw r.Error;
+    }
+
+    private JiraException Rejected(JiraException ex)
+    {
+        _rejected = (Now() + RejectedPause, ex);
+        return ex;
     }
 
     public async Task<(int Status, string Body)> RawAsync(string method, string path, string? jsonBody, CancellationToken ct)
     {
         if (!path.StartsWith("/rest/", StringComparison.Ordinal)) throw new ArgumentException("A Jira REST path starts with /rest/", nameof(path));
+        ThrowIfRejected();
         using var req = new HttpRequestMessage(new HttpMethod(method.ToUpperInvariant()), _baseUrl + path);
         if (jsonBody is not null) req.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
         req.Headers.Authorization = _auth;
         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         using var resp = await _http.SendAsync(req, ct);
-        return ((int)resp.StatusCode, await resp.Content.ReadAsStringAsync(ct));
+        var body = await resp.Content.ReadAsStringAsync(ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized) Rejected(new JiraException(401, LoginRejected(body, LoginReason(resp))));
+        return ((int)resp.StatusCode, body);
+    }
+
+    private static string LoginReason(HttpResponseMessage resp) =>
+        resp.Headers.TryGetValues("X-Seraph-LoginReason", out var lr) ? string.Join(",", lr) : "";
+
+    /// <summary>
+    /// The 401 message: what to check, then Jira's own words (its error text, its login reason), so a member's log
+    /// tells an expired token from a scoped one or an account without Jira.
+    /// </summary>
+    public static string LoginRejected(string body, string loginReason)
+    {
+        var said = "";
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            if (root.ValueKind == JsonValueKind.Object)
+            {
+                if (root.TryGetProperty("errorMessages", out var list) && list.ValueKind == JsonValueKind.Array)
+                    said = string.Join(" ", list.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()));
+                if (said.Length == 0 && root.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String) said = m.GetString() ?? "";
+            }
+        }
+        catch (JsonException) { said = body.Trim(); } // an HTML page or plain text
+        if (said.Length > 160) said = said[..160] + "…";
+        var jira = string.Join(", ", new[] { said, loginReason }.Where(x => !string.IsNullOrWhiteSpace(x)));
+        return "Jira rejected the email or API token (401). Check: the email is your Atlassian account's, the token isn't "
+            + "expired (id.atlassian.com → Security → API tokens), and it was made with \"Create API token\" (not \"with scopes\")"
+            + (jira.Length > 0 ? $". Jira said: {jira}" : "");
     }
 
     public async Task<JiraUser> MyselfAsync(CancellationToken ct)
@@ -233,6 +290,7 @@ public partial class JiraClient : IJiraClient
 
     public async Task<byte[]> DownloadAttachmentAsync(string attachmentId, CancellationToken ct)
     {
+        ThrowIfRejected();
         using var req = new HttpRequestMessage(HttpMethod.Get, $"{_baseUrl}/rest/api/3/attachment/content/{Uri.EscapeDataString(attachmentId)}");
         req.Headers.Authorization = _auth;
         using var resp = await _http.SendAsync(req, ct); // follows Jira's redirect to the media store
@@ -242,6 +300,7 @@ public partial class JiraClient : IJiraClient
 
     public async Task DownloadAttachmentToAsync(string attachmentId, Stream dest, IProgress<(long Received, long? Total)>? progress, CancellationToken ct)
     {
+        ThrowIfRejected();
         using var req = new HttpRequestMessage(HttpMethod.Get, $"{_baseUrl}/rest/api/3/attachment/content/{Uri.EscapeDataString(attachmentId)}");
         req.Headers.Authorization = _auth;
         // Headers only: the body is read as it arrives (and isn't bound by the client's timeout, so big files finish).
@@ -430,6 +489,7 @@ public partial class JiraClient : IJiraClient
 
     private async Task<JsonDocument> SendAsync(HttpMethod method, string pathAndQuery, HttpContent? content, CancellationToken ct, Action<HttpRequestMessage>? prepare = null)
     {
+        ThrowIfRejected();
         using var req = new HttpRequestMessage(method, _baseUrl + pathAndQuery);
         if (content != null) req.Content = content;
         req.Headers.Authorization = _auth;
@@ -437,14 +497,14 @@ public partial class JiraClient : IJiraClient
         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         using var resp = await _http.SendAsync(req, ct);
         var status = (int)resp.StatusCode;
-        var loginReason = resp.Headers.TryGetValues("X-Seraph-LoginReason", out var lr) ? string.Join(",", lr) : "";
+        var loginReason = LoginReason(resp);
 
         // Jira Cloud answers some endpoints anonymously (200, empty results) when the login fails,
         // flagging it only in this header. Treat that as the auth failure it is.
         if (loginReason.Contains("AUTHENTICATION_DENIED", StringComparison.OrdinalIgnoreCase))
-            throw new JiraException(403, "Jira wants a CAPTCHA after failed logins: sign in to Jira once in the browser, then retry (403)");
-        if (loginReason.Contains("AUTHENTICATED_FAILED", StringComparison.OrdinalIgnoreCase))
-            throw new JiraException(401, $"Jira rejected the email or API token ({(status == 200 ? 401 : status)})");
+            throw Rejected(new JiraException(403, "Jira wants a CAPTCHA after failed logins: sign in to Jira once in the browser, then retry (403)"));
+        if (loginReason.Contains("AUTHENTICATED_FAILED", StringComparison.OrdinalIgnoreCase) || status == 401)
+            throw Rejected(new JiraException(401, LoginRejected(await resp.Content.ReadAsStringAsync(ct), loginReason)));
 
         if (!resp.IsSuccessStatusCode)
         {
@@ -452,7 +512,6 @@ public partial class JiraClient : IJiraClient
                 throw new JiraException(400, "Jira refused the request: " + details);
             var message = status switch
             {
-                401 => "Jira rejected the email or API token (401). Use a token from \"Create API token\" (not \"with scopes\") and your Atlassian account email",
                 403 => "Jira refused access (403): this account can't use this site or project",
                 404 => $"Not found on this Jira site (404): check the site URL and project keys",
                 429 => "Jira rate limit (429), retrying next poll",
