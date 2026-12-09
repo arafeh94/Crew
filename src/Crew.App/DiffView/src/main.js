@@ -298,7 +298,8 @@ function chip(text, color) {
 
 /** A status colour as a soft fill (Theme.Soft): more see-through on light themes. */
 function tint(hex) {
-  return hex + (themeData?.dark === false ? '22' : '2E');
+  // Faint, so the code on a changed line stays readable: the changed text's own tint adds to it (a new line gets both).
+  return hex + (themeData?.dark === false ? '1A' : '1C');
 }
 
 /** Comment text with `code` in the code font. */
@@ -508,8 +509,8 @@ function setTheme(t) {
       'editor.findMatchHighlightBackground': t.warning + '40',
       'diffEditor.insertedLineBackground': tint(t.success),
       'diffEditor.removedLineBackground': tint(t.critical),
-      'diffEditor.insertedTextBackground': t.success + (t.dark ? '55' : '40'),
-      'diffEditor.removedTextBackground': t.critical + (t.dark ? '55' : '40'),
+      'diffEditor.insertedTextBackground': t.success + (t.dark ? '33' : '2E'),
+      'diffEditor.removedTextBackground': t.critical + (t.dark ? '33' : '2E'),
       'diffEditorGutter.insertedLineBackground': tint(t.success),
       'diffEditorGutter.removedLineBackground': tint(t.critical),
       'diffEditor.diagonalFill': t.text3 + '24',
