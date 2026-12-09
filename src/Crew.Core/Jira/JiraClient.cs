@@ -8,7 +8,18 @@ namespace Crew.Core.Jira;
 
 public partial class JiraClient : IJiraClient
 {
-    private const string SearchFields = "summary,status,assignee,reporter,priority,updated,statuscategorychangedate,subtasks,description,issuetype,parent";
+    private const string BaseFields = "summary,status,assignee,reporter,priority,updated,statuscategorychangedate,subtasks,description,issuetype,parent";
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _peopleFields = new(StringComparer.OrdinalIgnoreCase);
+    private string SearchFields => _peopleFields.IsEmpty ? BaseFields : BaseFields + "," + string.Join(",", _peopleFields.Keys.Order(StringComparer.Ordinal));
+
+    public IReadOnlyCollection<string> PeopleFields => [.. _peopleFields.Keys];
+
+    /// <summary>Field ids only (customfield_10042): anything else would change the search's query string.</summary>
+    public void KnowPeopleFields(IEnumerable<string> fieldIds)
+    {
+        foreach (var id in fieldIds)
+            if (id != AssignmentFields.Assignee && Regex.IsMatch(id, "^[A-Za-z0-9_]+$")) _peopleFields.TryAdd(id, 0);
+    }
     private readonly HttpClient _http;
     private readonly string _baseUrl;
     private readonly AuthenticationHeaderValue _auth;
@@ -48,7 +59,7 @@ public partial class JiraClient : IJiraClient
             using var doc = await GetAsync(url, ct);
             var root = doc.RootElement;
             if (root.TryGetProperty("issues", out var issues))
-                foreach (var i in issues.EnumerateArray()) result.Add(ParseIssue(i));
+                foreach (var i in issues.EnumerateArray()) result.Add(ParseIssue(i, _peopleFields.Keys));
             if (result.Count >= max) return result.Take(max).ToList();
             token = Str(root, "nextPageToken");
             var isLast = root.TryGetProperty("isLast", out var il) && il.ValueKind == JsonValueKind.True;
@@ -73,7 +84,7 @@ public partial class JiraClient : IJiraClient
                     var text = f.TryGetProperty("description", out var d) && d.ValueKind == JsonValueKind.Object ? Adf.ToPlainText(d).Trim() : "";
                     if (text.Length > descriptionChars) text = text[..descriptionChars] + "…";
                     var parent = f.TryGetProperty("parent", out var p) && p.ValueKind == JsonValueKind.Object ? Str(p, "key") : null;
-                    result.Add(new DetailedIssue(ParseIssue(i), text, parent));
+                    result.Add(new DetailedIssue(ParseIssue(i, _peopleFields.Keys), text, parent));
                 }
             if (result.Count >= max) return result.Take(max).ToList();
             token = Str(root, "nextPageToken");
@@ -464,7 +475,7 @@ public partial class JiraClient : IJiraClient
         catch (JsonException) { return null; }
     }
 
-    private static JiraIssue ParseIssue(JsonElement i)
+    internal static JiraIssue ParseIssue(JsonElement i, IEnumerable<string>? peopleFields = null)
     {
         var f = i.GetProperty("fields");
         int total = 0, done = 0;
@@ -491,7 +502,18 @@ public partial class JiraClient : IJiraClient
             status.ValueKind == JsonValueKind.Object && status.TryGetProperty("statusCategory", out var cat) ? Str(cat, "key") : null,
             f.TryGetProperty("issuetype", out var it) && it.ValueKind == JsonValueKind.Object ? Str(it, "name") : null,
             epic?.Key, epic?.Summary,
-            f.TryGetProperty("reporter", out var reporter) ? ParseUser(reporter) : null);
+            f.TryGetProperty("reporter", out var reporter) ? ParseUser(reporter) : null,
+            Roles(f, peopleFields));
+
+        // Who is in each people field the search asked for (an empty list: nobody); null when none was asked.
+        static IReadOnlyDictionary<string, IReadOnlyList<string>>? Roles(JsonElement f, IEnumerable<string>? ids)
+        {
+            if (ids is null) return null;
+            var roles = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var id in ids)
+                if (f.TryGetProperty(id, out var v)) roles[id] = AssignmentFields.People(v).Select(u => u.AccountId).ToList();
+            return roles.Count == 0 ? null : roles;
+        }
     }
 
     /// <summary>The issue's epic: its parent when that is an epic (type "Epic", or Jira's epic level 1). A subtask's parent is a task: no epic.</summary>

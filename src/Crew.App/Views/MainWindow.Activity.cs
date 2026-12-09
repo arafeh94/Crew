@@ -197,6 +197,7 @@ public sealed partial class MainWindow
             _activityNameWidth,
             key.Length > 0 ? () => OpenIssueTab(key) : null, // avatar, name, the change, time: the row opens the issue
             key.Length > 0 ? $"{key} {PeopleNames.Of(e.Member)} {item.Verb}".Trim() : null);
+        FeedRow.Resize(parts.Grid, _activityNameWidth, _activityChangeWidth); // one line or two, as the column's other rows
         return new ActivityRowView(parts.Root, parts.Grid, parts.Time) { LatestId = e.HistoryId, Count = item.Count };
     }
 
@@ -210,6 +211,7 @@ public sealed partial class MainWindow
         row.Count = item.Count;
         if (FeedRow.ChangeCell(row.Grid) is { } old) row.Grid.Children.Remove(old);
         row.Grid.Children.Add(ActivityChange(item));
+        FeedRow.Resize(row.Grid, _activityNameWidth, _activityChangeWidth); // the new cell in the row's layout
     }
 
     /// <summary>

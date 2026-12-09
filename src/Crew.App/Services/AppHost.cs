@@ -43,6 +43,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         Decisions = new DecisionHub(this);
         AutoAssigner = new AutoAssigner(this);
         Issues.Changed += SaveJiraCopy;
+        Issues.Changed += p => { if (p.SetsAssignee) KeepRole(p.Key, AssignmentFields.Assignee, p.Assignee?.AccountId, p.Assignee?.DisplayName); };
     }
 
     /// <summary>The decision provider on the broadcast: decision rules and their log.</summary>
@@ -604,6 +605,49 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
             }
             finally { _parentsLoading = null; }
         }
+    }
+
+    private static string PeopleFieldsFile => System.IO.Path.Combine(Paths.LocalState, "people-fields.txt");
+
+    private static IEnumerable<string> SavedPeopleFields()
+    {
+        try { return File.Exists(PeopleFieldsFile) ? File.ReadAllLines(PeopleFieldsFile).Select(l => l.Trim()).Where(l => l.Length > 0).ToList() : []; }
+        catch (IOException) { return []; }
+    }
+
+    /// <summary>
+    /// How many open issues each person already holds in <paramref name="field"/> (by account id), leaving out
+    /// <paramref name="exceptKey"/>: the roles dropdown's numbers. Counted from the projects' open issues Crew keeps
+    /// (<see cref="ParentChoicesAsync"/>), so it costs no Jira call once they're read. A role field seen for the first
+    /// time is added to every search from then on (and kept for next time); the kept issues, read without it, are
+    /// read again once in the background, and the numbers show when that's done.
+    /// </summary>
+    public Task<IReadOnlyDictionary<string, int>> RoleCountsAsync(AssignmentField field, string? exceptKey)
+    {
+        if (field.Id != AssignmentFields.Assignee && !Jira.PeopleFields.Contains(field.Id, StringComparer.OrdinalIgnoreCase))
+        {
+            Jira.KnowPeopleFields([field.Id]);
+            try { File.WriteAllLines(PeopleFieldsFile, Jira.PeopleFields.Order(StringComparer.Ordinal)); }
+            catch (IOException ex) { Log.Write("couldn't save the role fields: " + ex.Message); }
+            Log.Write($"role counts: searches now read {field.Name} ({field.Id})");
+        }
+        // Kept issues read before the field was known: read them again (once; ParentChoicesAsync shares the read).
+        if (_parents is { } p && p.Issues.Count > 0 && !p.Issues.Any(i => RoleCounts.Knows(i, field.Id))) _parents = null;
+        var open = ParentChoicesAsync(CancellationToken.None);
+        return open.IsCompletedSuccessfully
+            ? Task.FromResult(RoleCounts.Of(open.Result, field.Id, exceptKey))
+            : open.ContinueWith(t => RoleCounts.Of(t.Result, field.Id, exceptKey), TaskContinuationOptions.OnlyOnRanToCompletion);
+    }
+
+    /// <summary>A role change Jira accepted, made here: the kept open issue follows, so the dropdown's numbers do too.</summary>
+    public void KeepRole(string issueKey, string fieldId, string? accountId, string? displayName = null)
+    {
+        if (_parents is not { } p) return;
+        var list = p.Issues.ToList();
+        var at = list.FindIndex(i => i.Key.Equals(issueKey, StringComparison.OrdinalIgnoreCase));
+        if (at < 0) return;
+        list[at] = RoleCounts.With(list[at], fieldId, accountId, displayName);
+        _parents = (p.Projects, list);
     }
 
     /// <summary>
@@ -1170,6 +1214,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         Settings = SettingsStore.Load();
         Crew.Core.Issues.Handles.Me = Settings.Me();
         Jira = new JiraClient(_http, Settings.JiraBaseUrl, Settings.JiraEmail, Secrets.Get(SecretNames.Jira) ?? "");
+        Jira.KnowPeopleFields(SavedPeopleFields()); // the role fields learned before: searches read who holds them
         if (Settings.MyAccountId is not null && Settings.MyDisplayName is null) _ = LearnMyNameAsync(); // needs the Jira client above
         Poller = new Poller(Jira, State, () => Settings, TimeProvider.System);
 

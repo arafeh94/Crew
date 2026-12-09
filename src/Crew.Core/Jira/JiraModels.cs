@@ -17,7 +17,8 @@ public record JiraIssue(
     string? Type = null, // issue type name (Bug, Task…); null in snapshots saved before it was read
     string? EpicKey = null, // the epic it belongs to (its parent, when that is an epic); null for none
     string? EpicSummary = null,
-    JiraUser? Reporter = null); // null in snapshots saved before it was read
+    JiraUser? Reporter = null, // null in snapshots saved before it was read
+    IReadOnlyDictionary<string, IReadOnlyList<string>>? Roles = null); // people fields besides Assignee (QA, Lead…): field id → account ids, for the fields searches read (IJiraClient.KnowPeopleFields)
 
 public record IssueTypeInfo(string Id, string Name, bool Subtask);
 
@@ -116,6 +117,15 @@ public interface IJiraClient
         }
         catch (System.Text.Json.JsonException) { return null; }
     }
+
+    /// <summary>
+    /// People fields (QA, Lead, Dev…) every search also reads from now on, so the issues Crew keeps say who holds each
+    /// role (<see cref="JiraIssue.Roles"/>). Learned from the roles dropdown and kept by the app between runs.
+    /// </summary>
+    void KnowPeopleFields(IEnumerable<string> fieldIds) { }
+
+    /// <summary>The people fields searches read (<see cref="KnowPeopleFields"/>).</summary>
+    IReadOnlyCollection<string> PeopleFields => [];
 
     /// <summary>The assignment fields (<see cref="AssignmentFields"/>) Jira's create screen has for a project's issue type.</summary>
     async Task<IReadOnlyList<AssignmentField>> AssignmentFieldsAsync(string projectKey, string issueType, CancellationToken ct)

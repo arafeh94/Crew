@@ -71,11 +71,55 @@ internal static class FeedRow
         return (name, Math.Max(120, Math.Round(rest - name)));
     }
 
-    /// <summary>Gives a kept row new column widths: the name's, and the change's pills refit.</summary>
+    /// <summary>Under this much room for the name and the change together, a row takes two lines (a narrow card).</summary>
+    private const double StackBelow = 330;
+
+    /// <summary>
+    /// Gives a kept row new column widths: the name's, and the change's pills refit. In a narrow column the row takes
+    /// two lines (<see cref="StackBelow"/>): the name and the time on top, the change under the name with the whole
+    /// width, so names and statuses show in full instead of cut to "Automatio…" and "N…".
+    /// </summary>
     public static void Resize(Grid row, double name, double change)
     {
         row.ColumnDefinitions[1].Width = new GridLength(name);
-        Fit(ChangeCell(row), change);
+        var stacked = name + change < StackBelow;
+        if (stacked != (row.RowDefinitions.Count == 2))
+        {
+            row.RowDefinitions.Clear();
+            if (stacked)
+            {
+                row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            }
+            row.Height = stacked ? double.NaN : Height - 6;
+            row.Padding = stacked ? new Thickness(0, 6, 0, 8) : new Thickness(0);
+        }
+        Place(row);
+        Fit(ChangeCell(row), stacked ? name + change + TimeColumn - 8 : change);
+    }
+
+    /// <summary>Puts a row's cells where its layout (one line or two) wants them; again after its change cell is replaced.</summary>
+    public static void Place(Grid row)
+    {
+        var stacked = row.RowDefinitions.Count == 2;
+        foreach (var cell in row.Children.OfType<FrameworkElement>())
+        {
+            if (cell is StackPanel change)
+            {
+                Grid.SetRow(change, stacked ? 1 : 0);
+                Grid.SetColumn(change, stacked ? 1 : 2);
+                Grid.SetColumnSpan(change, stacked ? 3 : 1);
+                change.HorizontalAlignment = stacked ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
+                change.Margin = new Thickness(0, stacked ? 6 : 0, 0, 0);
+            }
+            else if (cell is TextBlock name && Grid.GetColumn(name) == 1)
+            {
+                Grid.SetColumnSpan(name, stacked ? 2 : 1);
+                name.FontWeight = stacked ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
+            }
+            else if (cell is Border avatar && Grid.GetColumn(avatar) == 0)
+                avatar.VerticalAlignment = stacked ? VerticalAlignment.Top : VerticalAlignment.Center;
+        }
     }
 
     /// <summary>An empty change cell, for the third column.</summary>
@@ -90,7 +134,8 @@ internal static class FeedRow
 
     private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush Clear = new(Microsoft.UI.Colors.Transparent);
 
-    public static StackPanel? ChangeCell(Grid row) => row.Children.OfType<StackPanel>().FirstOrDefault(s => Grid.GetColumn(s) == 2);
+    /// <summary>The row's change (its only StackPanel: the avatar is a Border, the name and time TextBlocks).</summary>
+    public static StackPanel? ChangeCell(Grid row) => row.Children.OfType<StackPanel>().FirstOrDefault();
 
     /// <summary>A muted word or two before the pills ("Replied", "Priority").</summary>
     public static TextBlock Verb(string text) => new() { Text = text, FontSize = 13, Foreground = Theme.B(Theme.Current.Text2), VerticalAlignment = VerticalAlignment.Center };
