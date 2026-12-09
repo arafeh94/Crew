@@ -88,6 +88,17 @@ public static class StatusMenus
     public static string? MyStatusSection(this CrewSettings s, string status) =>
         s.StatusSections.FirstOrDefault(p => p.Key.Equals(status, StringComparison.OrdinalIgnoreCase)).Value?.Trim() is { Length: > 0 } v ? v : null;
 
+    /// <summary>
+    /// The status is in this user's done phase: its status menu section also holds a status whose name says done
+    /// ("Finish": Done, Ready for Release). A status in no section, or in one without a done status, isn't.
+    /// </summary>
+    public static bool InDonePhase(this CrewSettings s, string status)
+    {
+        if (s.MyStatusSection(status) is not { } section) return false;
+        return s.StatusSections.Any(p => p.Value.Trim().Equals(section, StringComparison.OrdinalIgnoreCase)
+            && Board.StatusIcons.ByWords(p.Key) == "done");
+    }
+
     /// <summary>Puts a status in a section; null or blank = no section.</summary>
     public static void SetStatusSection(this CrewSettings s, string status, string? section)
     {

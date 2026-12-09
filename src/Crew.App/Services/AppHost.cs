@@ -556,7 +556,8 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
             }
             catch (Exception ex) { Log.Write("deadlines: couldn't read the role names: " + ex.Message); _roleNames = new Dictionary<string, string>(); }
         }
-        return MyDeadlines.Of(issues, me, _roleNames);
+        var settings = Settings;
+        return MyDeadlines.Of(issues, me, _roleNames, settings.InDonePhase);
     }
 
     /// <summary>The AI's title, description and estimate for a New issue note (its @tokens already taken out).</summary>

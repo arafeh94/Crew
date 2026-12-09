@@ -1,5 +1,6 @@
 using Crew.Core.Board;
 using Crew.Core.Jira;
+using Crew.Core.Settings;
 
 namespace Crew.Core.Tests;
 
@@ -39,8 +40,8 @@ public class DeadlineTests
     private static readonly JiraUser Me = new("me", "Me"), Other = new("o", "Other");
 
     private static JiraIssue I(string key, DateOnly? due, JiraUser? assignee = null, JiraUser? reporter = null, string cat = "indeterminate",
-        Dictionary<string, IReadOnlyList<string>>? roles = null) =>
-        new(key, "s", "In Progress", assignee, null, DateTimeOffset.UnixEpoch, null, 0, 0, StatusCategory: cat, Reporter: reporter, Roles: roles, Due: due);
+        Dictionary<string, IReadOnlyList<string>>? roles = null, string status = "In Progress") =>
+        new(key, "s", status, assignee, null, DateTimeOffset.UnixEpoch, null, 0, 0, StatusCategory: cat, Reporter: reporter, Roles: roles, Due: due);
 
     [Fact]
     public void Mine_AnyRole_NearestFirst_NoDueLast_WaitingWhenAssignee()
@@ -59,6 +60,29 @@ public class DeadlineTests
         Assert.False(mine[0].WaitingForMe);
         Assert.True(mine[1].WaitingForMe);
         Assert.Equal(["Reporter"], mine[2].Roles);
+    }
+
+    [Fact]
+    public void Mine_LeavesOut_TheDonePhase_ButNotOtherSections()
+    {
+        var s = new Crew.Core.Settings.CrewSettings
+        {
+            StatusSections = new()
+            {
+                ["Done"] = "Finish", ["Ready for Release"] = "Finish",
+                ["Paused"] = "Stop", ["Cancelled"] = "Stop",
+                ["In Progress"] = "Progression",
+            },
+        };
+        var issues = new[]
+        {
+            I("A-1", Today, assignee: Me, status: "Ready for Release"), // with Done in Finish: left out
+            I("A-2", Today, assignee: Me, status: "Paused"),            // Stop holds Cancelled, not a done status: kept
+            I("A-3", Today, assignee: Me),                               // In Progress: kept
+            I("A-4", Today, assignee: Me, status: "Planning"),           // in no section: kept
+        };
+        var mine = MyDeadlines.Of(issues, "me", donePhase: s.InDonePhase);
+        Assert.Equal(["A-2", "A-3", "A-4"], mine.Select(d => d.Issue.Key));
     }
 
     [Fact]

@@ -65,14 +65,17 @@ public static class MyDeadlines
     /// <summary>
     /// The open tasks <paramref name="me"/> holds any role on (assignee, reporter, or a people field such as QA or Lead),
     /// nearest due date first, the ones with no due date last. <paramref name="roleNames"/>: a people field's id → its
-    /// name ("QA"); a field it doesn't name shows by its id.
+    /// name ("QA"); a field it doesn't name shows by its id. <paramref name="donePhase"/>: a status in the user's done
+    /// phase (<see cref="Settings.StatusMenus.InDonePhase"/>, e.g. Ready for Release) is left out as Done is.
     /// </summary>
-    public static IReadOnlyList<MyDeadline> Of(IEnumerable<JiraIssue> issues, string me, IReadOnlyDictionary<string, string>? roleNames = null)
+    public static IReadOnlyList<MyDeadline> Of(IEnumerable<JiraIssue> issues, string me, IReadOnlyDictionary<string, string>? roleNames = null,
+        Func<string, bool>? donePhase = null)
     {
         var list = new List<MyDeadline>();
         foreach (var i in issues)
         {
             if (string.Equals(i.StatusCategory, "done", StringComparison.OrdinalIgnoreCase)) continue;
+            if (donePhase?.Invoke(i.Status) == true) continue;
             var roles = new List<string>();
             if (i.Assignee?.AccountId == me) roles.Add("Assignee");
             if (i.Reporter?.AccountId == me) roles.Add("Reporter");
