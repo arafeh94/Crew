@@ -33,7 +33,7 @@ public sealed partial class MainWindow : Window
     private readonly GridPicker _typeFilter = new();
     /// <summary>The board's sort order, last after the filters.</summary>
     /// <summary>The board's order: a filter icon badged with the chosen order's icon (no label).</summary>
-    private readonly GridPicker _sortPicker = new() { Badged = "\uE71C" };
+    private readonly GridPicker _sortPicker = new() { Badged = GridPicker.SortArt }; // drawn: no font glyph is a sort icon
     /// <summary>
     /// The board's grouping (BoardGrouping): by user, by epic or none; between the people filter and the sort. Icon only,
     /// like the sort: a grid icon badged with the chosen grouping's icon.

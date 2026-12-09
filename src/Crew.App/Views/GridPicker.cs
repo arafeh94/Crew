@@ -120,12 +120,18 @@ public sealed class GridPicker : IPicker
     /// </summary>
     public string? Badged { get; init; }
 
+    /// <summary>A <see cref="Badged"/> that draws <see cref="WindowHelpers.SortIcon"/> (no font glyph is a sort icon).</summary>
+    public const string SortArt = "sort:";
+
     /// <summary><paramref name="glyph"/> with <paramref name="badge"/> in a small circle at its bottom right (also the board's Clear filters icon).</summary>
     internal static FrameworkElement Badge(string glyph, string badge, double size)
     {
         var p = Crew.App.Services.Theme.Current;
         var host = new Grid { Width = size + 7, Height = size + 5 };
-        host.Children.Add(new FontIcon { Glyph = glyph, FontSize = size, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top });
+        FrameworkElement icon = glyph == SortArt ? WindowHelpers.SortIcon() : new FontIcon { Glyph = glyph, FontSize = size };
+        icon.HorizontalAlignment = HorizontalAlignment.Left;
+        icon.VerticalAlignment = VerticalAlignment.Top;
+        host.Children.Add(icon);
         // In the palette's neutrals, like the icon it sits on: a raised-card circle with a muted ring, the glyph in the
         // text colour. No accent: Glance's orange read as red at this size, a colour the palette doesn't have.
         var d = Math.Round(size * 0.85);
@@ -379,7 +385,7 @@ public sealed class GridPicker : IPicker
         };
         void Show()
         {
-            icon.Glyph = pinned ? "" : "";
+            icon.Glyph = pinned ? "\uE841" : "\uE718";
             icon.Foreground = Theme.B(pinned ? Theme.Current.Accent : Theme.Current.Text3);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(pin, pinned ? "Unpin" : "Pin");
         }

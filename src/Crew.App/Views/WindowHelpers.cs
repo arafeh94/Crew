@@ -342,6 +342,27 @@ internal static partial class WindowHelpers
         Height = 16,
     };
 
+    /// <summary>
+    /// Sort (the board's sort picker): an arrow pointing down beside four lines, each shorter than the one above
+    /// (16×16, rounded ends). No font glyph draws this: Segoe's Sort is two arrows.
+    /// </summary>
+    public static IconElement SortIcon()
+    {
+        static string N(double v) => v.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+        // A bar from (x0, y) to (x1, y), 1.5 thick, with round ends.
+        static string Bar(double x0, double x1, double y) =>
+            $"M{N(x0)},{N(y - 0.75)} H{N(x1)} A0.75,0.75 0 0 1 {N(x1)},{N(y + 0.75)} H{N(x0)} A0.75,0.75 0 0 1 {N(x0)},{N(y - 0.75)} Z ";
+        var d = "F1 "
+            + $"M2.25,1.75 A0.75,0.75 0 0 1 3.75,1.75 V12.2 L5.47,10.47 A0.75,0.75 0 0 1 6.53,11.53 L3.53,14.53 A0.75,0.75 0 0 1 2.47,14.53 L-0.53,11.53 A0.75,0.75 0 0 1 0.53,10.47 L2.25,12.2 Z "
+            + Bar(7.75, 15.25, 2.5) + Bar(7.75, 13.25, 6.5) + Bar(7.75, 11.25, 10.5) + Bar(7.75, 9.25, 14.5);
+        return new PathIcon
+        {
+            Data = (Microsoft.UI.Xaml.Media.Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Microsoft.UI.Xaml.Media.Geometry), d),
+            Width = 16,
+            Height = 16,
+        };
+    }
+
     /// <summary>Claude's spark: ten rays of two lengths from the centre, widening outwards (16×16).</summary>
     public static IconElement ClaudeIcon()
     {
