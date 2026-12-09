@@ -838,7 +838,7 @@ public sealed partial class SettingsPage
             Label("Branches"), Group(row.Root, openRow.Root),
             Label("Coding agent"), agent,
             Label("Commands"),
-            Help("Saved commands per project, run from the Run button on the home page. With an agent, the command is its first message; with Terminal or PowerShell it runs in the project folder. Either way it opens in a Terminal tab, which stays when it ends. Tick Merge to also offer a command on the merge button of that project's pull requests; it can use {pr}, {title}, {head}, {base}, {repo}, {url} and {issue}."),
+            Help("Saved commands per project, run from the Run button on the home page. With an agent, the command is its first message; with Terminal or PowerShell it runs in the project folder. Either way it opens in a Terminal tab, which stays when it ends. Turn on Merge (the merge icon) to also offer a command on the merge button of that project's pull requests; it can use {pr}, {title}, {head}, {base}, {repo}, {url} and {issue}."),
             new Border { Height = 10 },
             commands, Buttons(AddCommandButton()));
     }
