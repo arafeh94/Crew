@@ -261,4 +261,66 @@ public class GitWorkbenchTests : IDisposable
         Assert.Equal("two", (await File.ReadAllTextAsync(Path.Combine(repo, "a.txt"))).Trim());
         Assert.Contains("Changes left on main", Assert.Single(await Bench.StashesAsync(repo, CancellationToken.None)).Message);
     }
+
+    [Fact]
+    public async Task Agent_works_in_a_worktree_and_the_checkout_stays_as_it_is()
+    {
+        var repo = await TwoBranches();
+        var ct = CancellationToken.None;
+        var folder = GitAgent.Folder(repo, "claude/edit");
+        var start = await Bench.AddWorktreeAsync(repo, folder, "claude/edit", "other", ct);
+        Assert.Equal("two", (await File.ReadAllTextAsync(Path.Combine(folder, "a.txt"))).Trim()); // made from other
+        await File.WriteAllTextAsync(Path.Combine(folder, "a.txt"), "three\n");
+        await File.WriteAllTextAsync(Path.Combine(folder, "new.txt"), "fresh\n");
+
+        await Git(folder, "add", "new.txt");
+        await Git(folder, "-c", "user.name=Agent", "-c", "user.email=a@e.com", "commit", "-q", "-m", "agent committed anyway");
+        var files = await Bench.WorktreeChangesAsync(folder, start, ct); // its own commit counts too
+        Assert.Equal(["A new.txt", "M a.txt"], files.Select(f => $"{f.Status} {f.Path}").Order().ToList());
+        Assert.Contains("+three", await Bench.WorktreeFileDiffAsync(folder, start, "a.txt", null, ct));
+        // My checkout: still main, untouched.
+        Assert.Equal("main", await Bench.CurrentAsync(repo, ct));
+        Assert.False(await Bench.DirtyAsync(repo, ct));
+        Assert.Equal("one", (await File.ReadAllTextAsync(Path.Combine(repo, "a.txt"))).Trim());
+
+        await Bench.CommitWorktreeAsync(repo, folder, "Agent edit", ct);
+        Assert.False(Directory.Exists(folder));
+        Assert.Equal(["Agent edit", "agent committed anyway"], (await Git(repo, "log", "-2", "--format=%s", "claude/edit")).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        // Its branch can be checked out here now.
+        await Git(repo, "switch", "-q", "claude/edit");
+        Assert.Equal("fresh", (await File.ReadAllTextAsync(Path.Combine(repo, "new.txt"))).Trim());
+    }
+
+    [Fact]
+    public async Task Discard_removes_the_worktree_and_its_branch()
+    {
+        var repo = await TwoBranches();
+        var ct = CancellationToken.None;
+        var folder = GitAgent.Folder(repo, "claude/drop");
+        await Bench.AddWorktreeAsync(repo, folder, "claude/drop", "main", ct);
+        await File.WriteAllTextAsync(Path.Combine(folder, "x.txt"), "x");
+        await Bench.DiscardWorktreeAsync(repo, folder, "claude/drop", ct);
+        Assert.False(Directory.Exists(folder));
+        Assert.DoesNotContain(await Bench.BranchesAsync(repo, ct), b => b.Name == "claude/drop");
+    }
+
+    [Fact]
+    public async Task Default_and_recent_branches()
+    {
+        var repo = await TwoBranches();
+        var ct = CancellationToken.None;
+        await Git(repo, "branch", "-q", "third");
+        await Git(repo, "switch", "-q", "third");
+        await Git(repo, "switch", "-q", "other");
+        Assert.Equal("main", await Bench.DefaultBranchAsync(repo, ct)); // no origin: main
+        Assert.Equal(["other", "third", "main"], await Bench.RecentAsync(repo, 5, ct));
+        Assert.Equal(["other", "third"], await Bench.RecentAsync(repo, 2, ct));
+    }
+
+    [Fact]
+    public void Recent_skips_detached_commits()
+    {
+        var reflog = "checkout: moving from 1a2b3c4d5e to dev\ncommit: x\ncheckout: moving from dev to 1a2b3c4d5e\ncheckout: moving from feature/a to dev\n";
+        Assert.Equal(["dev", "feature/a"], GitWorkbench.ParseRecent(reflog, 5));
+    }
 }

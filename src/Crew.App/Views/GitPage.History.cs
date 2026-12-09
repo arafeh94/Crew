@@ -194,7 +194,7 @@ internal sealed partial class GitPage
             if (wait) await Task.Delay(140, cts.Token);
             var repo = _repo;
             var view = kept ?? new GraphView(name);
-            var commits = await _git.LogAsync(repo, ["refs/heads/" + name], view.Limit, cts.Token);
+            var commits = await Task.Run(() => _git.LogAsync(repo, ["refs/heads/" + name], view.Limit, cts.Token));
             if (load != _branchLoad || repo != _repo) return;
             var key = string.Join(",", commits.Select(c => c.Hash));
             if (key != view.Key && !await DrawGraphAsync(view, commits, key, load)) return;
@@ -375,7 +375,8 @@ internal sealed partial class GitPage
         _fileMarks.Clear();
         try
         {
-            var files = await _git.FilesAsync(_repo, c.Hash, CancellationToken.None);
+            var repo = _repo;
+            var files = await Task.Run(() => _git.FilesAsync(repo, c.Hash, CancellationToken.None));
             if (load != _commitLoad) return;
             _commitFiles = files;
             foreach (var f in files) _files.Children.Add(FileRow(c, f));
@@ -419,7 +420,8 @@ internal sealed partial class GitPage
         foreach (var (path, mark) in _fileMarks) mark.Visibility = path == f.Path ? Visibility.Visible : Visibility.Collapsed;
         try
         {
-            var unified = await _git.FileDiffAsync(_repo, c.Hash, f.Path, f.OldPath, CancellationToken.None);
+            var repo = _repo;
+            var unified = await Task.Run(() => _git.FileDiffAsync(repo, c.Hash, f.Path, f.OldPath, CancellationToken.None));
             if (load != _commitLoad) return;
             var rows = GitDiffService.Rows(unified);
             if (rows.Count == 0) { ShowDiffNote(f.Status == "R" ? "Renamed, content unchanged." : "No text changes (a binary file?)."); return; }
@@ -467,7 +469,7 @@ internal sealed partial class GitPage
         try
         {
             var repo = _repo;
-            var commits = await _git.LogAsync(repo, ["HEAD"], 100, CancellationToken.None);
+            var commits = await Task.Run(() => _git.LogAsync(repo, ["HEAD"], 100, CancellationToken.None));
             if (repo != _repo) return;
             _historyBranch = _current;
             var now = DateTimeOffset.Now;
@@ -563,7 +565,7 @@ internal sealed partial class GitPage
                     ". First line: the title (under 70 characters, no prefix). Then a blank line and the description: what changed and why, as short bullet points. Only the pull request text.";
                 var (answer, _, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, State(), [], question, _host.Settings, CancellationToken.None, _host.Health));
                 if (answer is null) { Toast(_root, "AI couldn't write it: " + error, error: true); return; }
-                var lines = answer.Trim().Split('\n');
+                var lines = answer.Text.Trim().Split('\n');
                 title.Text = lines[0].Trim().TrimStart('#', ' ');
                 body.Text = string.Join("\n", lines.Skip(1)).Trim();
             }

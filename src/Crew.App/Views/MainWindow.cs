@@ -182,7 +182,7 @@ public sealed partial class MainWindow : Window
         _tabs.TabCloseRequested += async (_, e) =>
         {
             if (_pinnedTabs.Contains(e.Tab)) return; // a pinned tab stays (unpin it first), as in browsers
-            if (ReferenceEquals(e.Tab, _inboxTab) || ReferenceEquals(e.Tab, _settingsTab)) return; // hidden tabs never close here
+            if (ReferenceEquals(e.Tab, _inboxTab) || ReferenceEquals(e.Tab, _settingsTab) || ReferenceEquals(e.Tab, _gitTab)) return; // hidden tabs never close here
             if (await CloseWidgetTabAsync(e.Tab) && await CloseTerminalTabAsync(e.Tab)) _tabs.TabItems.Remove(e.Tab);
         };
         // + opens the default terminal, the ⌄ beside it lists them all (a new widget is in the widget launcher).
@@ -227,9 +227,12 @@ public sealed partial class MainWindow : Window
         // stays the same however many there are.
         _titleWidgets = new WidgetButtonRow(ButtonPlaces.Titlebar, TitlebarPayload,
             WidgetButtonRow.Icon(b => CaptionButton(WidgetButtonRow.IconOf(b, 15), b.Label, _settingsButton.Height)), spacing: 0);
-        _titleWidgets.Changed += () => { drag.MinWidth = TitleDragMin + 46 * _titleWidgets.Root.Children.Count; SizeTabs(); };
+        _titleWidgets.Changed += SizeTitleDrag;
+        // Git, just before the widget launcher: opens the Git page in place (a hidden tab, as Inbox and Settings).
+        _gitButton.Click += (_, _) => OpenGitTab();
         _titleButtons.Children.Add(_titleWidgets.Root);
         _titleButtons.Children.Add(_aiButton);
+        _titleButtons.Children.Add(_gitButton);
         _titleButtons.Children.Add(_launcherButton);
         _titleButtons.Children.Add(new Grid { Children = { _bellButton, _inboxBadge } });
         _titleButtons.Children.Add(_settingsButton);
@@ -407,7 +410,16 @@ public sealed partial class MainWindow : Window
         }
         _tabs.SelectedItem = _aiLogTab;
     }
+    private readonly Button _gitButton = CaptionButton(GitIcon(), "Git");
     private readonly Button _launcherButton = CaptionButton(new FontIcon { Glyph = "\uE71D", FontSize = 15 }, "Widgets");
+
+    /// <summary>The title bar's drag room: the same however many widget buttons (and the Git button) sit there.</summary>
+    private void SizeTitleDrag()
+    {
+        if (_tabs.TabStripFooter is not FrameworkElement drag) return;
+        drag.MinWidth = TitleDragMin + 46 * (_titleWidgets?.Root.Children.Count ?? 0) + (_gitButton.Visibility == Visibility.Visible ? 46 : 0);
+        SizeTabs();
+    }
     private readonly Button _bellButton = CaptionButton(new FontIcon { Glyph = "\uEA8F", FontSize = 15 }, "Inbox");
     private readonly Button _settingsButton = CaptionButton(new FontIcon { Glyph = "\uE713", FontSize = 15 }, "Settings");
     private readonly Button _widgetButton = CaptionButton(EnterCompactIcon, "Widget mode (keep on top)");
@@ -715,8 +727,10 @@ public sealed partial class MainWindow : Window
             _gitTab = new TabViewItem
             {
                 Header = TabTitle("Git"),
+                IsClosable = false, // hidden: its title-bar button shows it's open (UpdateGuards)
                 IconSource = new FontIconSource { Glyph = "\uE943" }, // a font icon: a PathIconSource crashed the PR tab
                 Content = Opening(_gitHolder),
+                Visibility = Visibility.Collapsed, // no tab: Git opens in place from the title bar
             };
             _tabs.TabItems.Add(_gitTab);
         }
@@ -1667,14 +1681,18 @@ public sealed partial class MainWindow : Window
         ShowPrs();
         Action showPrs = () => App.RunOnUi(ShowPrs);
         Hook(() => _host.SettingsReloaded += showPrs, () => _host.SettingsReloaded -= showPrs);
-        // Git: on by default (Settings → General → Enable Git UI), for the project folders that are git repos.
-        var git = IconButton(GitIcon(), "Git");
-        git.Click += (_, _) => OpenGitTab();
+        // Git (its button is in the title bar): on by default (Settings → General → Enable Git UI), for the project
+        // folders that are git repos.
         void ShowGit()
         {
             var on = _host.Settings.GitUi && _host.Settings.GitRepos().Count > 0;
-            git.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-            if (!_host.Settings.GitUi && _gitTab is not null && _tabs.TabItems.Contains(_gitTab)) _tabs.TabItems.Remove(_gitTab);
+            _gitButton.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            SizeTitleDrag();
+            if (!on && _gitTab is not null && _tabs.TabItems.Contains(_gitTab))
+            {
+                if (ReferenceEquals(_tabs.SelectedItem, _gitTab)) _tabs.SelectedItem = _home;
+                _tabs.TabItems.Remove(_gitTab);
+            }
         }
         ShowGit();
         Action showGit = () => App.RunOnUi(ShowGit);
@@ -1784,7 +1802,6 @@ public sealed partial class MainWindow : Window
         header.Children.Add(statusBox);
         header.Children.Add(buttons);
         buttons.Children.Insert(buttons.Children.IndexOf(reports) + 1, prs);
-        buttons.Children.Insert(buttons.Children.IndexOf(prs) + 1, git);
         buttons.Children.Insert(buttons.Children.IndexOf(_refresh), UpdateButton());
 
         var boardHeader = new Grid { ColumnSpacing = 8 };

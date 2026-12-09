@@ -85,10 +85,18 @@ internal sealed class AgentConversation
         a.Role == b.Role && a.Text == b.Text && a.Error == b.Error && a.Done == b.Done && a.By == b.By &&
         (a.Plan is null ? b.Plan is null : b.Plan is not null && a.Plan.SequenceEqual(b.Plan));
 
-    private static (FrameworkElement, Action<ChatTurn>) Build(ChatTurn turn) => turn.Role switch
+    /// <summary>
+    /// A turn of the page's own (any role but user, claude or build, e.g. the Git tab's change cards): the page gives
+    /// its element, built once and changed by the page itself.
+    /// </summary>
+    public Func<ChatTurn, FrameworkElement?>? Custom { get; set; }
+
+    private (FrameworkElement, Action<ChatTurn>) Build(ChatTurn turn) => turn.Role switch
     {
         ChatTurn.User => You(),
         ChatTurn.Build => BuildCard(),
+        ChatTurn.Claude => Agent(),
+        _ when Custom?.Invoke(turn) is { } own => (own, _ => { }),
         _ => Agent(),
     };
 

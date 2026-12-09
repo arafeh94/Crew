@@ -22,7 +22,7 @@ public sealed partial class MainWindow
     /// <summary>How a pinned tab is saved: "issue:KEY", "diff:KEY", "reports", "notifications", "discord:URL"; null if it can't be pinned.</summary>
     private string? PinId(TabViewItem t)
     {
-        if (ReferenceEquals(t, _home) || ReferenceEquals(t, _settingsTab) || ReferenceEquals(t, _inboxTab) || _widgetPages.ContainsKey(t)) return null;
+        if (ReferenceEquals(t, _home) || ReferenceEquals(t, _settingsTab) || ReferenceEquals(t, _inboxTab) || ReferenceEquals(t, _gitTab) || _widgetPages.ContainsKey(t)) return null;
         if (ReferenceEquals(t, _reportsTab)) return "reports";
         if (ReferenceEquals(t, _notificationsTab)) return "notifications";
         if (ReferenceEquals(t, _discordTab)) return _discordUrl is { } u ? "discord:" + u : null;
@@ -37,7 +37,7 @@ public sealed partial class MainWindow
     /// </summary>
     private void AddTabMenu(TabViewItem t)
     {
-        if (t.ContextFlyout is not null || ReferenceEquals(t, _home) || ReferenceEquals(t, _inboxTab) || ReferenceEquals(t, _settingsTab)) return;
+        if (t.ContextFlyout is not null || ReferenceEquals(t, _home) || ReferenceEquals(t, _inboxTab) || ReferenceEquals(t, _settingsTab) || ReferenceEquals(t, _gitTab)) return;
         var menu = new MenuFlyout();
         menu.Opening += (_, _) =>
         {
@@ -154,7 +154,7 @@ public sealed partial class MainWindow
             if (id == "reports") { OpenReportsTab(select: false); t = _reportsTab; }
             else if (id == "notifications") { OpenNotificationsTab(select: false); t = _notificationsTab; }
             else if (id == "pull_requests") { OpenPullRequestsTab(select: false); t = _prTab; }
-            else if (id == "git") { OpenGitTab(select: false); t = _gitTab; }
+            else if (id == "git") return null; // Git has no tab now: it opens from the title bar
             else if (id.StartsWith("discord:", StringComparison.Ordinal)) { OpenDiscordTab(new Uri(id["discord:".Length..]), select: false); t = _discordTab; }
             else if (id.StartsWith("issue:", StringComparison.Ordinal))
             {

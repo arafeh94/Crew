@@ -38,15 +38,19 @@ internal sealed partial class GitPage
     private IReadOnlyList<LocalBranch> _branches = [];
     private IReadOnlyList<StashEntry> _stashes = [];
     private IReadOnlyList<BranchPull>? _lastPullAll;
+    private string? _defaultBranch;
+    private IReadOnlyList<string> _recent = [];
     private bool _busy, _loading, _fetched;
 
     // Top bar
     private readonly SearchPicker _repoPicker = new("\uE8B7", "Search repositories") { NoSearch = true };
-    private readonly SearchPicker _branchPicker = new("\uE8AB", "Switch to a branch");
+    private readonly SearchPicker _branchPicker = new("\uE8AB", "Switch to a branch") { GroupInLabel = false };
     private TextBlock _repoValue = null!, _branchValue = null!, _pullValue = null!;
     private Border _pullCell = null!, _pullFill = null!;
     private TextBlock _pullCaption = null!;
-    private bool _canPull, _pulling;
+    private TextBlock _branchCaption = null!;
+    private Border _branchFill = null!;
+    private bool _canPull, _pulling, _switching;
     private double _pullFraction;
     private readonly Button _push = CrewButton("\uE898", "Push");
     private readonly Button _newBranch = CrewButton("\uE710", "New branch");
@@ -133,7 +137,7 @@ internal sealed partial class GitPage
         var bar = new Grid { ColumnSpacing = 0, Padding = new Thickness(0, 0, 16, 0), BorderBrush = Theme.B(P.Border), BorderThickness = new Thickness(0, 0, 0, 1) };
         Border? repoCell = null, branchCell = null;
         (repoCell, _, _repoValue, _) = TopCell("\uE8B7", "Current repository", chevron: true, () => _repoPicker.OpenAt(repoCell!));
-        (branchCell, _, _branchValue, _) = TopCell("\uE8AB", "Current branch", chevron: true, () => _branchPicker.OpenAt(branchCell!));
+        (branchCell, _branchCaption, _branchValue, _branchFill) = TopCell("\uE8AB", "Current branch", chevron: true, () => _branchPicker.OpenAt(branchCell!));
         (_pullCell, _pullCaption, _pullValue, _pullFill) = TopCell("\uE896", "Pull origin", chevron: false, () => { if (_canPull) _ = PullAsync(); });
         // A picker's popup takes the pointer, so its block never hears it leave: unlit when the popup closes.
         _repoPicker.Closed += () => repoCell!.Background = Theme.B(P.Card, 0);
@@ -231,17 +235,46 @@ internal sealed partial class GitPage
         if (!_pulling || step.Fraction < _pullFraction) return;
         _pullFraction = step.Fraction;
         _pullValue.Text = step.Text;
+        Grow(_pullFill, step.Fraction, 220);
+    }
+
+    /// <summary>A top-bar block's fill grows to <paramref name="to"/> (0–1) over <paramref name="ms"/>, easing out.</summary>
+    private static Microsoft.UI.Xaml.Media.Animation.Storyboard Grow(Border fill, double to, int ms)
+    {
         var grow = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
         {
-            To = step.Fraction,
-            Duration = TimeSpan.FromMilliseconds(220),
+            To = to,
+            Duration = TimeSpan.FromMilliseconds(ms),
             EasingFunction = new Microsoft.UI.Xaml.Media.Animation.QuadraticEase { EasingMode = Microsoft.UI.Xaml.Media.Animation.EasingMode.EaseOut },
         };
-        Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(grow, _pullFill.RenderTransform);
+        Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(grow, fill.RenderTransform);
         Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(grow, "ScaleX");
         var story = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
         story.Children.Add(grow);
         story.Begin();
+        return story;
+    }
+
+    /// <summary>
+    /// Switching: the branch block fills as git works (git says nothing on a switch, so the fill eases towards the end
+    /// on its own and finishes when the switch and the read after it are done), "Switching branch" over the target.
+    /// </summary>
+    private void ShowSwitching(string? to)
+    {
+        _switching = to is not null;
+        _branchCaption.Text = (to is null ? "Current branch" : "Switching branch").ToUpperInvariant();
+        var scale = (Microsoft.UI.Xaml.Media.ScaleTransform)_branchFill.RenderTransform;
+        if (to is null)
+        {
+            var done = Grow(_branchFill, 1, 160);
+            done.Completed += (_, _) => { if (!_switching) { _branchFill.Visibility = Visibility.Collapsed; scale.ScaleX = 0; } };
+            ShowTop();
+            return;
+        }
+        _branchValue.Text = to;
+        scale.ScaleX = 0.06;
+        _branchFill.Visibility = Visibility.Visible;
+        Grow(_branchFill, 0.85, 2600);
     }
 
     // ---- Left column --------------------------------------------------------------------------------------------
@@ -434,12 +467,18 @@ internal sealed partial class GitPage
     private void ArrangeBranches()
     {
         var words = _filter.Text.Trim();
+        // Only the rows out of place move (a switch moves two: the new current to the top, the old one back), not all
+        // of them: clearing and adding 117 rows again froze the page for a fifth of a second.
         var order = _branches.Select(b => _branchRows[b.Name].Root).ToList();
-        if (!_branchList.Children.SequenceEqual(order))
+        var kids = _branchList.Children;
+        for (var i = 0; i < order.Count; i++)
         {
-            _branchList.Children.Clear();
-            foreach (var e in order) _branchList.Children.Add(e);
+            if (i < kids.Count && ReferenceEquals(kids[i], order[i])) continue;
+            var at = kids.IndexOf(order[i]);
+            if (at >= 0) kids.RemoveAt(at);
+            kids.Insert(i, order[i]);
         }
+        while (kids.Count > order.Count) kids.RemoveAt(kids.Count - 1);
         foreach (var b in _branches)
             _branchRows[b.Name].Root.Visibility = words.Length == 0 || b.Name.Contains(words, StringComparison.OrdinalIgnoreCase) ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -547,12 +586,19 @@ internal sealed partial class GitPage
         try
         {
             var started = Stopwatch.StartNew();
-            var branches = await _git.BranchesAsync(repo, CancellationToken.None);
-            var stashes = await _git.StashesAsync(repo, CancellationToken.None);
-            var current = await _git.CurrentAsync(repo, CancellationToken.None);
-            var dirty = await _git.DirtyAsync(repo, CancellationToken.None);
+            // Off the UI thread and side by side: they only read, and each git start would block the page a moment.
+            var ct = CancellationToken.None;
+            var branchesRead = Task.Run(() => _git.BranchesAsync(repo, ct));
+            var stashesRead = Task.Run(() => _git.StashesAsync(repo, ct));
+            var currentRead = Task.Run(() => _git.CurrentAsync(repo, ct));
+            var dirtyRead = Task.Run(() => _git.DirtyAsync(repo, ct));
+            var defaultRead = Task.Run(() => _git.DefaultBranchAsync(repo, ct));
+            var recentRead = Task.Run(() => _git.RecentAsync(repo, 8, ct));
+            await Task.WhenAll(branchesRead, stashesRead, currentRead, dirtyRead, defaultRead, recentRead);
+            var (branches, stashes, current, dirty, defaultBranch, recent) =
+                (branchesRead.Result, stashesRead.Result, currentRead.Result, dirtyRead.Result, defaultRead.Result, recentRead.Result);
             if (repo != _repo) return;
-            (_branches, _stashes, _current, _dirty) = (branches, stashes, current, dirty);
+            (_branches, _stashes, _current, _dirty, _defaultBranch, _recent) = (branches, stashes, current, dirty, defaultBranch, recent);
             Log.Write($"git: {Name(repo)} read in {started.ElapsedMilliseconds} ms ({branches.Count} branches, {stashes.Count} stashes)");
             ShowTop();
             ShowBranches();
@@ -580,11 +626,37 @@ internal sealed partial class GitPage
         if (repo == _repo) await RefreshAsync();
     }
 
+    /// <summary>
+    /// The branch list, grouped as GitHub Desktop does: the default branch, the ones switched to lately (the current
+    /// one among them), then the others; each with its last commit and how far it is from its upstream.
+    /// </summary>
+    private List<SearchPicker.Choice> BranchChoices()
+    {
+        var now = DateTimeOffset.Now;
+        var byName = _branches.ToDictionary(b => b.Name);
+        var def = _defaultBranch is { } d && byName.ContainsKey(d) ? d : MainBranch();
+        var recent = _recent.Where(n => n != def && byName.ContainsKey(n)).Take(5).ToList();
+        if (_current.Length > 0 && _current != def && byName.ContainsKey(_current) && !recent.Contains(_current)) recent.Insert(0, _current);
+        SearchPicker.Choice Row(LocalBranch b, string group)
+        {
+            var counts = string.Join("  ", new[] { b.Ahead > 0 ? $"↑{b.Ahead}" : "", b.Behind > 0 ? $"↓{b.Behind}" : "" }.Where(x => x.Length > 0));
+            var ago = Ago(b.At, now);
+            var when = ago.Length == 0 ? "" : ago == "now" ? "last commit just now" : char.IsDigit(ago[0]) ? $"last commit {ago} ago" : $"last commit {ago}";
+            var sub = string.Join(" · ", new[] { b.Current ? "current" : "", when }.Where(x => x.Length > 0));
+            return new SearchPicker.Choice(b.Name, b.Name, group, counts.Length > 0 ? counts : b.Upstream is null ? "local" : null, sub, BranchIcon);
+        }
+        var list = new List<SearchPicker.Choice>();
+        if (def is not null && byName.TryGetValue(def, out var main)) list.Add(Row(main, "Default branch"));
+        list.AddRange(recent.Select(n => Row(byName[n], "Recent")));
+        list.AddRange(_branches.Where(b => b.Name != def && !recent.Contains(b.Name)).Select(b => Row(b, "Other branches")));
+        return list;
+    }
+
     private void ShowTop()
     {
-        _branchPicker.Set(_branches.Select(b => new SearchPicker.Choice(b.Name, b.Name, Note: b.Upstream is null ? "local" : b.Behind > 0 ? $"↓{b.Behind}" : null)).ToList(), _current);
+        _branchPicker.Set(BranchChoices(), _current);
         var cur = _branches.FirstOrDefault(b => b.Current);
-        _branchValue.Text = _current.Length > 0 ? _current : "Detached HEAD";
+        if (!_switching) _branchValue.Text = _current.Length > 0 ? _current : "Detached HEAD"; // while switching it names the target
         if (!_pulling) // while pulling it says the pull's step
         {
             _pullValue.Text = cur is null || cur.Upstream is null ? "No upstream" : cur.Behind > 0 ? $"↓{cur.Behind} new on {cur.Upstream}" : "Up to date";
@@ -665,52 +737,55 @@ internal sealed partial class GitPage
         if (_busy || _repo.Length == 0 || name == _current) return;
         var repo = _repo;
         var from = _current;
-        bool dirty, canBring = false;
+        // Git runs off the UI thread (starting a process blocks it a moment, a switch touches many files), and the
+        // branch block fills meanwhile; it stops for the dialog when changes are in the way.
+        ShowSwitching(name);
         try
         {
-            dirty = await _git.DirtyAsync(repo, CancellationToken.None);
-            if (dirty) canBring = await _git.CanBringChangesAsync(repo, name, CancellationToken.None);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            Toast(_root, $"Couldn't switch to {name}: {First(ex.Message)}", error: true);
-            return;
-        }
-        if (!dirty)
-        {
-            await RunAsync("", async ct =>
+            bool dirty, canBring = false;
+            try
             {
-                if (await _branchOps.SwitchAsync(repo, name, ct) is { } problem)
-                    Toast(_root, $"Couldn't switch to {name}: {problem}", error: true);
-                else
-                {
-                    Toast(_root, "Switched to " + name);
-                    _selBranch = name;
-                }
-            });
-            return;
-        }
-        switch (await ChangesInTheWayAsync(from, name, canBring))
-        {
-            case ContentDialogResult.Primary:
-                await RunAsync($"Switched to {name} with your changes", async ct =>
-                {
-                    await _git.SwitchBringingAsync(repo, name, ct);
-                    _selBranch = name;
-                });
-                break;
-            case ContentDialogResult.Secondary:
+                dirty = await Task.Run(() => _git.DirtyAsync(repo, CancellationToken.None));
+                if (dirty) canBring = await Task.Run(() => _git.CanBringChangesAsync(repo, name, CancellationToken.None));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Toast(_root, $"Couldn't switch to {name}: {First(ex.Message)}", error: true);
+                return;
+            }
+            if (!dirty)
+            {
                 await RunAsync("", async ct =>
                 {
-                    await _git.StashAndSwitchAsync(repo, from, name, ct);
+                    if (await Task.Run(() => _branchOps.SwitchAsync(repo, name, ct)) is { } problem)
+                        Toast(_root, $"Couldn't switch to {name}: {problem}", error: true);
+                    else
+                    {
+                        Toast(_root, "Switched to " + name);
+                        _selBranch = name;
+                    }
+                });
+                return;
+            }
+            ShowSwitching(null);
+            var choice = await ChangesInTheWayAsync(from, name, canBring);
+            if (choice == ContentDialogResult.None) return; // Cancel: the block shows the branch still checked out
+            ShowSwitching(name);
+            if (choice == ContentDialogResult.Primary)
+                await RunAsync($"Switched to {name} with your changes", async ct =>
+                {
+                    await Task.Run(() => _git.SwitchBringingAsync(repo, name, ct));
+                    _selBranch = name;
+                });
+            else
+                await RunAsync("", async ct =>
+                {
+                    await Task.Run(() => _git.StashAndSwitchAsync(repo, from, name, ct));
                     _selBranch = name;
                     Toast(_root, $"Switched to {name} · your changes on {from} are in Stashes", action: ("Show", () => { _tabs.Select(1); ShowLeft(); }));
                 });
-                break;
-            default:
-                ShowTop(); // the branch picker goes back to the branch still checked out
-                break;
         }
+        finally { if (_switching) ShowSwitching(null); }
     }
 
     /// <summary>Uncommitted changes in the way of a switch: Bring changes (when they won't clash), Stash changes, or Cancel.</summary>

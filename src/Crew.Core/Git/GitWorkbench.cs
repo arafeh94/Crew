@@ -342,6 +342,101 @@ public sealed class GitWorkbench(IGitRunner git)
     public async Task CreateBranchAsync(string repo, string name, string from, CancellationToken ct) =>
         await git.RunAsync(repo, ["switch", "--quiet", "-c", name, from], ct);
 
+    /// <summary>The remote's default branch (origin's HEAD), else main or master when there is one; null when none.</summary>
+    public async Task<string?> DefaultBranchAsync(string repo, CancellationToken ct)
+    {
+        try
+        {
+            var head = (await git.RunAsync(repo, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], ct)).Trim();
+            if (head.StartsWith("origin/")) return head["origin/".Length..];
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { /* no origin/HEAD */ }
+        var local = (await git.RunAsync(repo, ["for-each-ref", "--format=%(refname:short)", "refs/heads/main", "refs/heads/master"], ct))
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return local.Contains("main") ? "main" : local.Contains("master") ? "master" : null;
+    }
+
+    /// <summary>The branches switched to lately, the latest first (from HEAD's reflog), at most <paramref name="max"/>.</summary>
+    public async Task<IReadOnlyList<string>> RecentAsync(string repo, int max, CancellationToken ct)
+    {
+        try { return ParseRecent(await git.RunAsync(repo, ["reflog", "show", "--format=%gs", "-n", "300", "HEAD"], ct), max); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { return []; }
+    }
+
+    /// <summary>The reflog's "checkout: moving from a to b" lines: b, then a, latest first, each once; commits skipped.</summary>
+    public static IReadOnlyList<string> ParseRecent(string reflog, int max)
+    {
+        const string Marker = "checkout: moving from ";
+        var list = new List<string>();
+        foreach (var raw in reflog.Split('\n'))
+        {
+            var line = raw.Trim();
+            if (!line.StartsWith(Marker)) continue;
+            var rest = line[Marker.Length..];
+            var to = rest.LastIndexOf(" to ", StringComparison.Ordinal);
+            if (to < 0) continue;
+            foreach (var name in new[] { rest[(to + 4)..], rest[..to] })
+            {
+                if (name.Length == 0 || list.Contains(name) || IsHash(name)) continue;
+                list.Add(name);
+                if (list.Count == max) return list;
+            }
+        }
+        return list;
+    }
+
+    private static bool IsHash(string s) => s.Length >= 7 && s.All(Uri.IsHexDigit);
+
+    /// <summary>
+    /// A new worktree in <paramref name="folder"/> on a new branch made from <paramref name="from"/> (the repo's own
+    /// checkout stays as it is). Returns the commit it starts at: what's changed is counted from there.
+    /// </summary>
+    public async Task<string> AddWorktreeAsync(string repo, string folder, string branch, string from, CancellationToken ct)
+    {
+        await git.RunAsync(repo, ["worktree", "add", "--quiet", "-b", branch, folder, from], ct);
+        return (await git.RunAsync(folder, ["rev-parse", "HEAD"], ct)).Trim();
+    }
+
+    /// <summary>
+    /// What's changed in a worktree since <paramref name="start"/>, new files too (staged there to be counted), and
+    /// commits made in it as well (an agent that committed anyway).
+    /// </summary>
+    public async Task<IReadOnlyList<CommitFile>> WorktreeChangesAsync(string folder, string start, CancellationToken ct)
+    {
+        await git.RunAsync(folder, ["add", "-A"], ct);
+        var status = await git.RunAsync(folder, ["diff", "--cached", "-M", "--name-status", start], ct);
+        var numstat = await git.RunAsync(folder, ["diff", "--cached", "-M", "--numstat", start], ct);
+        return ParseFiles(status, numstat);
+    }
+
+    /// <summary>One file's change in a worktree since <paramref name="start"/>, whole-file context (for the diff view).</summary>
+    public async Task<string> WorktreeFileDiffAsync(string folder, string start, string path, string? oldPath, CancellationToken ct)
+    {
+        await git.RunAsync(folder, ["add", "-A"], ct);
+        var paths = oldPath is null ? new[] { path } : [oldPath, path];
+        return await git.RunAsync(folder, ["diff", "--cached", "-M", "--unified=1000000", start, "--", .. paths], ct);
+    }
+
+    /// <summary>
+    /// Commits what's left uncommitted in the worktree (nothing, if the agent committed it all), then removes the
+    /// worktree: the branch keeps the commits.
+    /// </summary>
+    public async Task CommitWorktreeAsync(string repo, string folder, string message, CancellationToken ct)
+    {
+        await git.RunAsync(folder, ["add", "-A"], ct);
+        if ((await git.RunAsync(folder, ["diff", "--cached", "--name-only"], ct)).Trim().Length > 0)
+            await git.RunAsync(folder, ["commit", "--quiet", "-m", message], ct);
+        await git.RunAsync(repo, ["worktree", "remove", folder], ct);
+    }
+
+    /// <summary>Throws the worktree away with its changes, and its branch when <paramref name="branch"/> is given.</summary>
+    public async Task DiscardWorktreeAsync(string repo, string folder, string? branch, CancellationToken ct)
+    {
+        if (Directory.Exists(folder)) await git.RunAsync(repo, ["worktree", "remove", "--force", folder], ct);
+        else await git.RunAsync(repo, ["worktree", "prune"], ct);
+        if (branch is not null) await git.RunAsync(repo, ["branch", "-D", branch], ct);
+    }
+
     /// <summary>Fetches the remote of an upstream ("origin/main" → origin).</summary>
     public async Task FetchAsync(string repo, string upstream, CancellationToken ct, IProgress<GitProgress>? progress = null)
     {

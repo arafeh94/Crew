@@ -270,7 +270,7 @@ public sealed partial class MainWindow
 
     /// <summary>Crew, Inbox and Settings stay up top; a pinned tab is unpinned first.</summary>
     private bool CanDock(TabViewItem t) =>
-        !ReferenceEquals(t, _home) && !ReferenceEquals(t, _inboxTab) && !ReferenceEquals(t, _settingsTab)
+        !ReferenceEquals(t, _home) && !ReferenceEquals(t, _inboxTab) && !ReferenceEquals(t, _settingsTab) && !ReferenceEquals(t, _gitTab)
         && !IsPinnedTab(t) && !_docked.ContainsKey(t) && _tabs.TabItems.Contains(t);
 
     /// <summary>Moves a tab into the bottom panel (at <paramref name="at"/> in its strip, else last) and shows it there.</summary>

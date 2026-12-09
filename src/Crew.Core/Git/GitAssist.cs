@@ -25,9 +25,10 @@ public static class GitAssist
         var b = new StringBuilder();
         b.AppendLine("You help a developer with git in Crew's Git tab, a GUI git client. Answer their question about this repository.");
         b.AppendLine("Be short and concrete: name branches, commits (short hash) and files. Plain text, no markdown headings.");
-        b.AppendLine("You can't run anything. When an action helps, say which button does it: Pull, Pull all branches (skips a branch");
-        b.AppendLine("that would conflict), Push, New branch, Stash, Apply/Pop/Drop on a stash, Cherry-pick, Revert, Merge into <current>,");
-        b.AppendLine("Create PR. For a conflict, explain which files clash and how to resolve them (git commands are fine there).");
+        b.AppendLine("For git actions, say which button does it: Pull, Pull all branches (skips a branch that would conflict), Push,");
+        b.AppendLine("New branch, Stash, Apply/Pop/Drop on a stash, Cherry-pick, Revert, Merge into <current>, Create PR. For a conflict,");
+        b.AppendLine("explain which files clash and how to resolve them (git commands are fine there).");
+        b.AppendLine(GitAgent.PromptGuide);
         b.AppendLine();
         b.AppendLine($"Repository: {s.Repo}");
         b.AppendLine($"Checked out: {(s.Current.Length > 0 ? s.Current : "detached HEAD")}{(s.Dirty ? " (uncommitted changes)" : "")}");
@@ -68,7 +69,7 @@ public static class GitAssist
         }
         b.AppendLine();
         b.AppendLine("Question: " + question.Trim());
-        b.AppendLine("Reply as JSON: {\"answer\": \"...\"}");
+        b.AppendLine("Reply as JSON: {\"answer\": \"...\"}, adding \"plan\": {\"branch\", \"steps\", \"message\"} only for a change.");
         return b.ToString();
     }
 
@@ -79,12 +80,16 @@ public static class GitAssist
         return d.TotalHours < 1 ? $"{Math.Max(1, (int)d.TotalMinutes)}m ago" : d.TotalDays < 1 ? $"{(int)d.TotalHours}h ago" : $"{(int)d.TotalDays}d ago";
     }
 
-    public static async Task<(string? Answer, string? By, string? Error)> AskAsync(IRelay relay, GitState state, IReadOnlyList<(bool Mine, string Text)> history,
+    /// <summary>Asks; a change comes back with a plan from the branch on screen (else the one checked out).</summary>
+    public static async Task<(GitAnswer? Answer, string? By, string? Error)> AskAsync(IRelay relay, GitState state, IReadOnlyList<(bool Mine, string Text)> history,
         string question, CrewSettings s, CancellationToken ct, IModelHealth? health = null)
     {
         using var aiLabel = AiLog.As("Git", state.Repo);
-        var (ok, error) = await RelayTargets.AskFirstAsync<string>(relay, Prompt(state, history, question, DateTimeOffset.Now), DiffDiscuss.Schema, s,
-            DiffDiscuss.TryParse, ct, health);
+        var from = state.SelectedBranch ?? state.Current;
+        var names = state.Branches.Select(b => b.Name).ToHashSet();
+        bool Parse(AskResult r, out GitAnswer? answer) => (answer = GitAgent.Parse(r, from, names)) is not null;
+        var (ok, error) = await RelayTargets.AskFirstAsync<GitAnswer>(relay, Prompt(state, history, question, DateTimeOffset.Now), GitAgent.Schema, s,
+            Parse, ct, health);
         return ok is { } r ? (r.Parsed, By(r.Result), null) : (null, null, error);
     }
 

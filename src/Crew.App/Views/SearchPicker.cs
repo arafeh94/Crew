@@ -1,3 +1,4 @@
+using Crew.App.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -14,7 +15,9 @@ namespace Crew.App.Views;
 /// </summary>
 public sealed class SearchPicker : IPicker
 {
-    public sealed record Choice(string Tag, string Label, string? Group = null, string? Note = null);
+    /// <param name="Sub">A second line under the label, smaller and dimmer (the Git tab's branches: their last commit).</param>
+    /// <param name="Icon">An icon before the label (in the accent while it's the chosen one).</param>
+    public sealed record Choice(string Tag, string Label, string? Group = null, string? Note = null, string? Sub = null, Func<IconElement>? Icon = null);
 
     private const int MaxShown = 150;
 
@@ -324,13 +327,14 @@ public sealed class SearchPicker : IPicker
                 : _mark?.Scores?.TryGetValue(c.Tag, out var score) == true ? AutoUi.Score(score)
                 : c.Note is { Length: > 0 } note ? new TextBlock { Text = note, Foreground = Brush("TextFillColorTertiaryBrush"), VerticalAlignment = VerticalAlignment.Center }
                 : null;
-            var row = AutoUi.Line(c.Label, right, bold: isPick);
+            var rich = c.Sub is not null || c.Icon is not null;
+            var row = rich ? RichLine(c, right, c.Tag == Selected) : AutoUi.Line(c.Label, right, bold: isPick);
             var item = new ListViewItem
             {
                 Tag = c.Tag,
                 Content = row,
                 MinHeight = 0,
-                Padding = new Thickness(c.Group is null ? 12 : 24, 6, 12, 6),
+                Padding = new Thickness(c.Group is null || c.Icon is not null ? 12 : 24, 6, 12, 6),
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
             };
             item.Tapped += (_, _) => Pick(c.Tag);
@@ -349,5 +353,41 @@ public sealed class SearchPicker : IPicker
             _list.Items.Add(new ListViewItem { IsEnabled = false, Content = Text($"{matches.Count - MaxShown} more: type to narrow down", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush") });
         if (matches.Count == 0)
             _list.Items.Add(new ListViewItem { IsEnabled = false, Content = Text("Nothing matches.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush") });
+    }
+
+    /// <summary>A row with an icon and a second line: the icon, the label over its <see cref="Choice.Sub"/>, the note at the right.</summary>
+    private static Grid RichLine(Choice c, FrameworkElement? right, bool chosen)
+    {
+        var p = Theme.Current;
+        var grid = new Grid { ColumnSpacing = 10 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        if (c.Icon?.Invoke() is { } icon)
+        {
+            icon.Width = icon.Height = 14;
+            icon.VerticalAlignment = VerticalAlignment.Center;
+            icon.Foreground = Theme.B(chosen ? p.AccentText : p.Text2);
+            grid.Children.Add(icon);
+        }
+        var words = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+        words.Children.Add(new TextBlock
+        {
+            Text = c.Label,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = Theme.B(p.Text1),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        });
+        if (c.Sub is { Length: > 0 } sub)
+            words.Children.Add(new TextBlock { Text = sub, FontSize = 11.5, Foreground = Theme.B(p.Text3), TextTrimming = TextTrimming.CharacterEllipsis });
+        Grid.SetColumn(words, 1);
+        grid.Children.Add(words);
+        if (right is not null)
+        {
+            right.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(right, 2);
+            grid.Children.Add(right);
+        }
+        return grid;
     }
 }

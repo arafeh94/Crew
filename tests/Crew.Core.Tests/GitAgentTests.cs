@@ -1,0 +1,65 @@
+using System.Text.Json;
+using Crew.Core.Ai;
+using Crew.Core.Git;
+
+namespace Crew.Core.Tests;
+
+public class GitAgentTests
+{
+    private static AskResult Json(string json) => new(json, JsonDocument.Parse(json).RootElement, "claude", "opus", null, 0);
+
+    [Fact]
+    public void A_change_comes_with_a_plan_from_the_branch_on_screen()
+    {
+        var r = Json("""{"answer":"I'll add a retry.","plan":{"branch":"Push Retry!","steps":["Read the job","Wrap send()",""],"message":"Retry push"}}""");
+        var a = GitAgent.Parse(r, "uat", ["dev", "uat"])!;
+        Assert.Equal("I'll add a retry.", a.Text);
+        var plan = a.Plan!;
+        Assert.Equal(("claude/push-retry", "uat", "Retry push"), (plan.Branch, plan.From, plan.Message));
+        Assert.Equal(["Read the job", "Wrap send()"], plan.Steps);
+    }
+
+    [Fact]
+    public void A_question_has_no_plan_and_plain_text_is_an_answer()
+    {
+        Assert.Null(GitAgent.Parse(Json("""{"answer":"It was skipped: a conflict."}"""), "dev", [])!.Plan);
+        Assert.Equal("Plain words", GitAgent.Parse(new AskResult("Plain words", null, null, null, null, 0), "dev", [])!.Text);
+        // A plan without steps isn't one.
+        Assert.Null(GitAgent.Parse(Json("""{"answer":"ok","plan":{"branch":"x","steps":[],"message":"m"}}"""), "dev", [])!.Plan);
+    }
+
+    [Fact]
+    public void Branch_names_are_safe_and_free()
+    {
+        Assert.Equal("claude/fix-login", GitAgent.BranchName("claude/Fix  Login", []));
+        Assert.Equal("claude/change", GitAgent.BranchName("!!!", []));
+        Assert.Equal("claude/a.b", GitAgent.BranchName("a..b?", []));
+        Assert.Equal("claude/fix-3", GitAgent.BranchName("fix", ["claude/fix", "claude/fix-2"]));
+    }
+
+    [Fact]
+    public void The_folder_sits_beside_the_repo()
+    {
+        var repo = Path.Combine(Path.GetTempPath(), "crew-agent-" + Guid.NewGuid().ToString("N")[..6], "schools");
+        Assert.Equal(Path.Combine(Path.GetDirectoryName(repo)!, "schools-claude-push-retry"), GitAgent.Folder(repo, "claude/push-retry"));
+    }
+
+    [Fact]
+    public void The_task_keeps_the_agent_in_its_worktree_and_leaves_the_commit_to_the_developer()
+    {
+        var prompt = GitAgent.TaskPrompt("schools", new GitPlan("claude/push-retry", "uat", ["Read", "Wrap"], "Retry"), "Add a retry");
+        Assert.Contains("on the new branch claude/push-retry, made from uat", prompt);
+        Assert.Contains("Don't commit, push, switch branches", prompt);
+        Assert.Contains("The developer asked: Add a retry", prompt);
+        Assert.Contains("2. Wrap", prompt);
+    }
+
+    [Fact]
+    public void Ask_claude_is_told_it_can_make_a_change()
+    {
+        var state = new GitState("Crew", "dev", false, [], [], SelectedBranch: "uat");
+        var prompt = GitAssist.Prompt(state, [], "Add a retry", DateTimeOffset.Now);
+        Assert.Contains("a coding agent makes the change in a new worktree", prompt);
+        Assert.DoesNotContain("You can't run anything", prompt);
+    }
+}
