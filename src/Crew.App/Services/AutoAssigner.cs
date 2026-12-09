@@ -109,18 +109,24 @@ public sealed class AutoAssigner(AppHost host)
         try
         {
             var role = issue.Role is { Length: > 0 } && issue.FieldId is { } f && f != AssignmentFields.Assignee ? f : null;
-            var held = role is null ? null : HeldAsync(devs, role, ct);
+            var history = role is null ? null : await RoleHistoryAsync([role, .. issue.Held?.Keys ?? []], ct);
             var (recent, open) = await HistoryAsync(devs, ct);
-            // A role: each person by the issues they held it in (their own issues when they never did).
-            var candidates = AutoAssign.Candidates(recent, DateTimeOffset.UtcNow, issue.Key, held is null ? null : await held, issue.Role);
+            // A role: the people who held it, whatever their group (the QA isn't in the developers' group), each by the
+            // issues they held it on. Without a history, the whole team's own searches.
+            IReadOnlyDictionary<TeamMember, IReadOnlyList<JiraIssue>>? held = null;
+            if (role is not null && history?.Knows(role) == true)
+                held = history.Holders(role)
+                    .Select(h => (Member: settings.Team.FirstOrDefault(m => m.AccountId == h.Key), h.Value))
+                    .Where(h => h.Member is not null)
+                    .ToDictionary(h => h.Member!, h => h.Value);
+            else if (role is not null) held = await HeldAsync(settings.Team, role, ct);
+            var candidates = AutoAssign.Candidates(recent, DateTimeOffset.UtcNow, issue.Key, held, issue.Role);
             if (candidates.Count == 0) return (null, "No one has any issue yet to judge by.");
             var keys = AutoAssign.Keys(candidates);
             var project = AutoAssign.Project(settings);
             var prompt = AutoAssign.Prompt(issue, project, open, candidates, keys);
-            var past = role is null ? null : RoleHistoryAsync([role, .. issue.Held?.Keys ?? []], ct); // side by side with Jeff
             var answer = await host.Jeff.DecideAsync(AutoAssign.Function, prompt, ct);
             var jeffPick = AutoAssign.Read(answer, keys);
-            var history = past is null ? null : await past;
             var draft = new AutoAssign.Run(issue, project, AutoAssign.OpenLines(issue, open), candidates, keys, answer, jeffPick, "jeff", DateTimeOffset.Now);
             // Jeff's answer with no scores names one person: that one is all it gave.
             double Jeff(string key) => answer?.Scores is { Count: > 0 } ? draft.JeffScore(key)

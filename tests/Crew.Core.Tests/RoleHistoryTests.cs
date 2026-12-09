@@ -70,7 +70,7 @@ public class RoleHistoryTests
     {
         var h = Team();
         Assert.True(h.Lift(Dev, "fouad", Lead, "dab", 4) > 1.5);
-        Assert.True(h.Lift(Dev, "fouad", Lead, "ahmad", 4) < 0.5);
+        Assert.True(h.Lift(Dev, "fouad", Lead, "ahmad", 4) < 0.6);
         Assert.True(h.Lift(Lead, "ahmad", Qa, "ahmad", 4) < 0.2); // ahmad never tests what he leads
         Assert.True(h.Lift(Lead, "dab", Qa, "dab", 4) > 1); // dab does
         Assert.Equal(1, h.Lift(Dev, "newcomer", Lead, "dab", 4)); // nothing to go by
@@ -133,6 +133,46 @@ public class RoleHistoryTests
         var picks = AutoAssign.Joint(chances, Team());
         Assert.Equal("dab", picks[Lead]);
         Assert.Equal("dab", picks[Qa]);
+    }
+
+    /// <summary>The team, plus mh: a developer who led one issue and tested it himself (INSTRUCT-162's mix-up).</summary>
+    private static RoleHistory TeamWithMh()
+    {
+        var list = new List<JiraIssue>();
+        var k = 0;
+        for (var i = 0; i < 8; i++) list.Add(Past(k++, "ahmad", "nour", "aya"));
+        for (var i = 0; i < 6; i++) list.Add(Past(k++, "ahmad", "mazhar", "said"));
+        for (var i = 0; i < 9; i++) list.Add(Past(k++, "dab", "nour", "fouad"));
+        for (var i = 0; i < 5; i++) list.Add(Past(k++, "dab", "dab", "yehya"));
+        for (var i = 0; i < 6; i++) list.Add(Past(k++, "ahmad", "nour", "mh"));
+        list.Add(Past(k++, "mh", "mh", "layla"));
+        return RoleHistory.From(list, [Lead, Qa, Dev]);
+    }
+
+    [Fact]
+    public void Once_in_two_roles_is_an_exception_not_a_habit()
+    {
+        var h = TeamWithMh();
+        Assert.True(h.Lift(Lead, "mh", Qa, "mh", 4) <= 1); // led and tested one issue: not boosted
+        Assert.True(h.Lift(Lead, "dab", Qa, "dab", 4) > 1); // five times: his habit
+        Assert.InRange(h.Lift(Dev, "fouad", Lead, "dab", 4), 1.01, 3); // boosts stay bounded
+    }
+
+    [Fact]
+    public void Jeff_sure_of_a_rare_lead_doesnt_outweigh_the_usual_ones()
+    {
+        // INSTRUCT-162: Jeff said mh for Lead with 0.99; mh led one issue of 35, ahmad 20.
+        var keys = new Dictionary<string, TeamMember> { ["mh"] = new("mh", "mohamad.hammoud"), ["ahmad"] = new("ahmad", "Mohammad Ahmad"), ["dab"] = new("dab", "Dabberni") };
+        var chances = AutoAssign.Weigh(Asking(Lead), keys, Jeff(("mh", 0.99), ("ahmad", 0.005), ("dab", 0.005)), TeamWithMh());
+        Assert.NotEqual("mh", chances.MaxBy(c => c.Value).Key);
+    }
+
+    [Fact]
+    public void A_role_is_offered_to_everyone_who_held_it()
+    {
+        var qa = TeamWithMh().Holders(Qa);
+        Assert.Equal(["dab", "mazhar", "mh", "nour"], qa.Keys.Order());
+        Assert.Equal(23, qa["nour"].Count);
     }
 
     [Fact]

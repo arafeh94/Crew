@@ -13,6 +13,10 @@ public sealed class RoleHistory
     private readonly Dictionary<string, Dictionary<string, int>> _held = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int> _filled = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<(string Field, string Person, string Other), Dictionary<string, int>> _with = [];
+    private readonly Dictionary<(string Field, string Person), List<JiraIssue>> _issues = [];
+
+    /// <summary>How many issues someone must have held both roles on before Auto puts them in both.</summary>
+    public const int SameHabit = 3;
 
     /// <summary>How many past issues were counted.</summary>
     public int Issues { get; private set; }
@@ -37,6 +41,8 @@ public sealed class RoleHistory
                 h._filled[f] = h._filled.GetValueOrDefault(f) + 1;
                 var row = h._held.TryGetValue(f, out var r) ? r : h._held[f] = [];
                 row[who] = row.GetValueOrDefault(who) + 1;
+                var mine = h._issues.TryGetValue((f.ToLowerInvariant(), who), out var m) ? m : h._issues[(f.ToLowerInvariant(), who)] = [];
+                mine.Add(issue);
                 foreach (var (other, them) in holders)
                 {
                     if (other.Equals(f, StringComparison.OrdinalIgnoreCase)) continue;
@@ -48,6 +54,14 @@ public sealed class RoleHistory
         }
         return h;
     }
+
+    /// <summary>
+    /// Everyone who held <paramref name="field"/>, with the issues they held it on (newest first as counted): the
+    /// people Auto offers for the role, whatever group they are in (the QA isn't a developer).
+    /// </summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<JiraIssue>> Holders(string field) =>
+        _issues.Where(kv => kv.Key.Field == field.ToLowerInvariant())
+            .ToDictionary(kv => kv.Key.Person, kv => (IReadOnlyList<JiraIssue>)kv.Value);
 
     /// <summary>Whether anyone held <paramref name="field"/> on the counted issues.</summary>
     public bool Knows(string field) => _filled.GetValueOrDefault(field) > 0;
@@ -72,8 +86,11 @@ public sealed class RoleHistory
     {
         var share = Share(field, person, candidates);
         if (!_with.TryGetValue((otherField.ToLowerInvariant(), otherPerson, field.ToLowerInvariant()), out var with)) return 1;
-        const double prior = 3; // issues' worth of the general share mixed in, so a pair seen once or twice doesn't decide alone
-        var p = (with.GetValueOrDefault(person) + prior * share) / (with.Values.Sum() + prior);
-        return p / share;
+        const double prior = 10; // issues' worth of the general share mixed in, so a pair seen once or twice doesn't decide alone
+        var seen = with.GetValueOrDefault(person);
+        var lift = Math.Clamp((seen + prior * share) / (with.Values.Sum() + prior) / share, 0.05, 3);
+        // One person in both roles only when it's their habit: once or twice is an exception, so it counts strongly
+        // against (Auto picks two people), while someone who does it (a lead testing their own issues) keeps it.
+        return person == otherPerson && seen < SameHabit ? Math.Min(lift, 0.1) : lift;
     }
 }

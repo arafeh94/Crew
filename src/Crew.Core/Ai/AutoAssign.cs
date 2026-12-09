@@ -99,7 +99,9 @@ public static class AutoAssign
             var p = jeff(kv.Key) + 0.02; // a little for everyone: Jeff's zero is a guess too
             if (!useHistory) return p;
             var who = kv.Value.AccountId;
-            p *= history!.Share(field!, who, keys.Count);
+            // Softened: Jeff reads titles, and its 0.99 for someone who is rarely the Lead must not outweigh the team's
+            // habit; it still orders people the history can't tell apart (developers, spread evenly).
+            p = Math.Sqrt(p) * history!.Share(field!, who, keys.Count);
             foreach (var (other, them) in issue.Held ?? new Dictionary<string, string>())
                 if (!other.Equals(field, StringComparison.OrdinalIgnoreCase) && them.Length > 0)
                     p *= history.Lift(other, them, field!, who, keys.Count);
