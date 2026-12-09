@@ -31,6 +31,22 @@ public record PrDetails(PullRequest Pr, string Repo, IReadOnlyList<string> Label
         : Mergeable == "CONFLICTING" ? "conflicts with " + Pr.Base
         : Mergeable != "MERGEABLE" ? "GitHub is still checking it"
         : null;
+
+    /// <summary>
+    /// A blocker (<see cref="MergeBlocker"/>, or the pull request's state) in a word or two, for the merge button's
+    /// label: "Conflicts", "Draft", "Needs approval", "Changes requested", "Checking…", "Closed", "Merged".
+    /// </summary>
+    public static string BlockerLabel(string blocker) => blocker.ToLowerInvariant() switch
+    {
+        var b when b.StartsWith("conflicts", StringComparison.Ordinal) => "Conflicts",
+        "draft" => "Draft",
+        "needs approval" => "Needs approval",
+        "changes requested" => "Changes requested",
+        var b when b.Contains("checking", StringComparison.Ordinal) => "Checking…",
+        "closed" => "Closed",
+        "merged" => "Merged",
+        _ => "Can't merge",
+    };
 }
 
 /// <summary>

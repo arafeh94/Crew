@@ -141,14 +141,18 @@ public sealed partial class DiffPage
             "CONFLICTING" => ("\uE7BA", $"Conflicts with {pr.Pr.Base}", Theme.TextOn(p.Critical)),
             _ => ("\uE823", "Checking for conflicts", p.Text2),
         };
-        var conflicts = Dim(text);
-        conflicts.Foreground = Theme.B(color);
-        reviewers.Children.Add(new StackPanel
+        if (Conflicting(pr)) reviewers.Children.Add(ConflictChip(glyph, text, color)); // a click lists the conflicting files
+        else
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 6,
-            Children = { new FontIcon { Glyph = glyph, FontSize = 13, Foreground = Theme.B(color), VerticalAlignment = VerticalAlignment.Center }, conflicts },
-        });
+            var conflicts = Dim(text);
+            conflicts.Foreground = Theme.B(color);
+            reviewers.Children.Add(new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                Children = { new FontIcon { Glyph = glyph, FontSize = 13, Foreground = Theme.B(color), VerticalAlignment = VerticalAlignment.Center }, conflicts },
+            });
+        }
         reviewers.Children.Add(Dim("·"));
         reviewers.Children.Add(new StackPanel
         {

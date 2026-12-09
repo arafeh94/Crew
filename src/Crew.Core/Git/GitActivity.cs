@@ -94,6 +94,16 @@ public sealed class LimitedRunner(IGitRunner inner, int most) : IGitRunner
     }
 }
 
+/// <summary>
+/// A repo tool that exited with an error: its message (stderr), and its exit code and output, for the commands whose
+/// exit code is an answer (merge-tree exits 1 when the branches conflict, and lists the files on its output).
+/// </summary>
+public sealed class GitException(string message, int exitCode, string output) : InvalidOperationException(message)
+{
+    public int ExitCode { get; } = exitCode;
+    public string Output { get; } = output;
+}
+
 /// <summary>Runs git (or another repo tool such as the GitHub CLI "gh", run inside the repo folder).</summary>
 public sealed class ProcessGitRunner(string program = "git", TimeSpan? timeout = null) : IGitRunner
 {
@@ -133,7 +143,8 @@ public sealed class ProcessGitRunner(string program = "git", TimeSpan? timeout =
             if (!ct.IsCancellationRequested) throw new TimeoutException(TimedOut(program, args, _timeout));
             throw;
         }
-        if (p.ExitCode != 0) throw new InvalidOperationException((await stderr).Trim() is { Length: > 0 } e ? e : $"{program} exited with {p.ExitCode}");
+        if (p.ExitCode != 0)
+            throw new GitException((await stderr).Trim() is { Length: > 0 } e ? e : $"{program} exited with {p.ExitCode}", p.ExitCode, await stdout);
         return await stdout;
     }
 

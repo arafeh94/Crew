@@ -63,6 +63,52 @@ public class GitServiceTests : IDisposable
         Assert.Equal(4, counting.Count);
     }
 
+    [Fact]
+    public async Task Conflicts_of_a_branch_with_its_base_without_touching_the_repo()
+    {
+        await Git("init", "-q", "-b", "dev");
+        await File.WriteAllTextAsync(Path.Combine(_repo, "nav.ts"), "a\nmenu: bank\nz\n");
+        await File.WriteAllTextAsync(Path.Combine(_repo, "other.ts"), "1\n2\n");
+        await Git("add", ".");
+        await Git("-c", "user.name=S", "-c", "user.email=s@e.com", "commit", "-q", "-m", "start");
+        await Git("checkout", "-q", "-b", "feat/bank");
+        await File.WriteAllTextAsync(Path.Combine(_repo, "nav.ts"), "a\nmenu: gamification\nz\n");
+        await File.WriteAllTextAsync(Path.Combine(_repo, "other.ts"), "1\n2\n3\n"); // merges cleanly
+        await Git("-c", "user.name=S", "-c", "user.email=s@e.com", "commit", "-q", "-am", "branch");
+        await Git("checkout", "-q", "dev");
+        await File.WriteAllTextAsync(Path.Combine(_repo, "nav.ts"), "a\nmenu: my bank\nz\n");
+        await Git("-c", "user.name=S", "-c", "user.email=s@e.com", "commit", "-q", "-am", "dev");
+        var diff = new GitDiffService(_git);
+
+        var conflict = Assert.Single(await diff.ConflictsAsync(_repo, "dev", "feat/bank", CancellationToken.None));
+
+        Assert.Equal(("nav.ts", 1), (conflict.Path, conflict.Spots));
+        Assert.Equal("a\nmenu: my bank\nz\n", conflict.Ours);
+        Assert.Equal("a\nmenu: gamification\nz\n", conflict.Theirs);
+        // Read only: still on dev, the folder as it was.
+        Assert.Equal("dev", (await _git.RunAsync(_repo, ["branch", "--show-current"], CancellationToken.None)).Trim());
+        Assert.Equal("", (await _git.RunAsync(_repo, ["status", "--porcelain"], CancellationToken.None)).Trim());
+        Assert.Empty(await diff.ConflictsAsync(_repo, "feat/bank", "feat/bank~1", CancellationToken.None)); // no conflict: none
+    }
+
+    [Fact]
+    public void Conflict_markers_split_into_both_sides_without_the_ancestor()
+    {
+        var text = "top\n<<<<<<< dev\nmine\n||||||| base\nold\n=======\ntheirs\nmore\n>>>>>>> feat\nend";
+        Assert.Equal(("top\nmine\nend", "top\ntheirs\nmore\nend", 1), GitDiffService.SplitConflicts(text));
+        Assert.Equal(("<<<<<<<< not a marker", "<<<<<<<< not a marker", 0), GitDiffService.SplitConflicts("<<<<<<<< not a marker"));
+    }
+
+    [Theory]
+    [InlineData("conflicts with dev", "Conflicts")]
+    [InlineData("draft", "Draft")]
+    [InlineData("needs approval", "Needs approval")]
+    [InlineData("changes requested", "Changes requested")]
+    [InlineData("GitHub is still checking it", "Checking…")]
+    [InlineData("merged", "Merged")]
+    [InlineData("GitHub won't merge it now", "Can't merge")]
+    public void A_merge_blocker_in_a_word_or_two(string blocker, string label) => Assert.Equal(label, PrDetails.BlockerLabel(blocker));
+
     private sealed class CountingRunner(IGitRunner inner) : IGitRunner
     {
         public int Count;

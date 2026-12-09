@@ -13,6 +13,18 @@ public record DiffFile(DiffRange Range, string Path, string? OldPath, char Statu
     public string Folder => Path.Contains('/') ? Path[..Path.LastIndexOf('/')] : "";
 }
 
+/// <summary>
+/// A file both sides changed in the same lines, so GitHub won't merge: the file as the merge would leave it, with the
+/// base branch's lines at each conflict (<see cref="Ours"/>) and the branch's lines there (<see cref="Theirs"/>).
+/// Everything else is the same on both sides, so a diff of the two shows only the conflicts. Spots 0: a conflict
+/// with no lines to show (a file deleted on one side, renamed on both, or binary).
+/// </summary>
+public sealed record ConflictFile(string Path, int Spots, string Ours, string Theirs)
+{
+    public string Name => Path[(Path.LastIndexOf('/') + 1)..];
+    public string Folder => Path.Contains('/') ? Path[..Path.LastIndexOf('/')] : "";
+}
+
 public enum DiffKind { Same, Changed, Added, Removed }
 
 /// <summary>One side-by-side line: old on the left, new on the right (null = nothing on that side).</summary>
@@ -73,6 +85,60 @@ public sealed class GitDiffService(IGitRunner git)
         await git.RunAsync(repoPath, ["fetch", "origin", baseBranch], ct);
         var mergeBase = (await git.RunAsync(repoPath, ["merge-base", $"refs/remotes/origin/{baseBranch}", head], ct)).Trim();
         return new DiffRange(repo, repoPath, $"#{number}", head, baseBranch, mergeBase);
+    }
+
+    /// <summary>
+    /// The files that conflict when <paramref name="headRef"/> merges into <paramref name="baseRef"/>, worked out the
+    /// way GitHub does, without touching the repo's branches or folder (git merge-tree only writes objects). Empty
+    /// when it merges cleanly.
+    /// </summary>
+    public async Task<IReadOnlyList<ConflictFile>> ConflictsAsync(string repoPath, string baseRef, string headRef, CancellationToken ct)
+    {
+        string output;
+        try
+        {
+            await git.RunAsync(repoPath, ["merge-tree", "--write-tree", "--name-only", "--no-messages", baseRef, headRef], ct);
+            return []; // exit 0: no conflicts
+        }
+        catch (GitException ex) when (ex.ExitCode == 1) { output = ex.Output; } // exit 1: the merged tree, then the conflicted files
+        var lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (lines.Length < 2) return [];
+        var tree = lines[0];
+        var result = new List<ConflictFile>();
+        foreach (var path in lines.Skip(1).Distinct(StringComparer.Ordinal))
+        {
+            string text;
+            try { text = await git.RunAsync(repoPath, ["show", $"{tree}:{path}"], ct); }
+            catch (InvalidOperationException) { result.Add(new ConflictFile(path, 0, "", "")); continue; } // not in the merged tree (deleted on one side)
+            var (ours, theirs, spots) = SplitConflicts(text);
+            result.Add(new ConflictFile(path, spots, ours, theirs));
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// A file with git's conflict markers as two files: the first side's lines at each conflict, and the second side's.
+    /// The common ancestor's lines (the diff3 style's "|||||||" part) are left out.
+    /// </summary>
+    public static (string Ours, string Theirs, int Spots) SplitConflicts(string text)
+    {
+        static bool Marker(string line, char c) =>
+            line.Length >= 7 && line.AsSpan(0, 7).IndexOfAnyExcept(c) < 0 && (line.Length == 7 || line[7] == ' ');
+        var ours = new List<string>();
+        var theirs = new List<string>();
+        var spots = 0;
+        var state = 0; // 0 both sides, 1 the first side, 2 the ancestor, 3 the second side
+        foreach (var raw in text.Split('\n'))
+        {
+            var line = raw.TrimEnd('\r');
+            if (state == 0 && Marker(line, '<')) { state = 1; spots++; continue; }
+            if (state == 1 && Marker(line, '|')) { state = 2; continue; }
+            if (state is 1 or 2 && line == "=======") { state = 3; continue; }
+            if (state == 3 && Marker(line, '>')) { state = 0; continue; }
+            if (state is 0 or 1) ours.Add(raw);
+            if (state is 0 or 3) theirs.Add(raw);
+        }
+        return (string.Join('\n', ours), string.Join('\n', theirs), spots);
     }
 
     private async Task<string?> FirstRefAsync(string repo, IEnumerable<string> refs, CancellationToken ct)

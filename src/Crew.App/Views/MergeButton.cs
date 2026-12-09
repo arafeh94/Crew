@@ -84,15 +84,22 @@ public sealed class MergeButton
         Root.HorizontalAlignment = HorizontalAlignment.Stretch;
     }
 
-    /// <summary>Why it can't merge now (greyed; a click says why), or null.</summary>
+    /// <summary>
+    /// Why it can't merge now, or null. Blocked, the button is greyed and its label says why in a word or two
+    /// ("⚠ CONFLICTS", <see cref="PrDetails.BlockerLabel"/>); a click says it in full.
+    /// </summary>
     public string? Blocker
     {
         set
         {
             _blocker = value;
             _main.Opacity = value is null ? 1 : 0.45; // the arrow stays: Open with Claude and Close still work
+            ShowLabel();
         }
     }
+
+    /// <summary>The method a click runs (its label while nothing blocks the merge).</summary>
+    private string _label = "Merge";
 
     private static CrewSettings Settings => AppHost.Instance.Settings;
 
@@ -117,8 +124,39 @@ public sealed class MergeButton
 
     private void SetLabel(string label)
     {
-        if (_main.Content is Viewbox { Child: TextBlock text }) text.Text = label.ToUpperInvariant();
+        _label = label;
+        ShowLabel();
     }
+
+    /// <summary>The method's name, or while blocked the reason's icon and name.</summary>
+    private void ShowLabel()
+    {
+        if (_main.Content is not Viewbox { Child: TextBlock text }) return;
+        text.Inlines.Clear();
+        if (_blocker is { } why)
+        {
+            var label = PrDetails.BlockerLabel(why);
+            text.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = BlockerGlyph(label), FontFamily = Glyphs });
+            text.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = "  " + label.ToUpperInvariant() });
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_main, "Can't merge: " + why);
+            return;
+        }
+        text.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = _label.ToUpperInvariant() });
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_main, _label);
+    }
+
+    private static readonly Microsoft.UI.Xaml.Media.FontFamily Glyphs = new("Segoe Fluent Icons, Segoe MDL2 Assets");
+
+    private static string BlockerGlyph(string label) => label switch
+    {
+        "Conflicts" => "\uE7BA",
+        "Draft" => "\uE70F",
+        "Needs approval" => "\uE823",
+        "Changes requested" => "\uE711",
+        "Checking…" => "\uE895",
+        "Merged" => "\uE73E",
+        _ => "\uE7BA",
+    };
 
     /// <summary>Right-click: forgets what GitHub said the repos allow and asks again; the label follows.</summary>
     private void Reload()

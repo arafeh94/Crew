@@ -320,6 +320,7 @@ public sealed partial class DiffPage
         ShowVerdict();
         UpdateFooter();
         _prsLoaded = LoadReviewAsync(); // the pull requests' threads, from GitHub
+        if (_pr is { } conflicted && diffs.Count > 0) _ = LoadConflictsAsync(conflicted, diffs[0].Range, cts.Token);
         var added = _files.Where(f => !f.Binary).Sum(f => f.Added);
         var removed = _files.Where(f => !f.Binary).Sum(f => f.Removed);
         _summary.Text = diffs.Count == 0
@@ -395,9 +396,10 @@ public sealed partial class DiffPage
     private void ShowFileItems()
     {
         var items = new List<object>();
+        AddConflictItems(items); // a pull request's conflicts with its base, above the files
         foreach (var (range, count, root) in _groups)
         {
-            items.Add(new GroupItem(range, count, items.Count == 0));
+            items.Add(new GroupItem(range, count, !items.Any(i => i is GroupItem)));
             Walk(root, 0, items, null);
         }
         _fileRepeater.ItemTemplate ??= new RowFactory(FileListElement, release: true);
@@ -410,6 +412,8 @@ public sealed partial class DiffPage
         GroupItem g => GroupHead(g),
         FolderItem d => FolderRow(d),
         FileItem f => FileRow(f.File, f.Left),
+        ConflictHead h => ConflictHeadRow(h),
+        ConflictItem c => ConflictRow(c.File),
         _ => new Border(),
     };
 
@@ -577,6 +581,8 @@ public sealed partial class DiffPage
     private async Task OpenAsync(DiffFile f)
     {
         _current = f;
+        _shownConflict = null;
+        foreach (var row in _conflictRows.Values) row.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         foreach (var (file, row) in _fileRows)
             row.Background = file == f ? Brush("CardBackgroundFillColorSecondaryBrush") : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         // Only rows on screen exist: make the file's, then scroll it into view (not in a folded folder).
@@ -772,6 +778,12 @@ public sealed partial class DiffPage
     {
         if (_position is null) return;
         var (at, n) = _shownChange;
+        if (_shownConflict is not null)
+        {
+            _position.Text = n == 0 ? "" : at < 0 ? $"{n} conflict{(n == 1 ? "" : "s")}" : $"conflict {at + 1} of {n}";
+            _position.Margin = new Thickness(0, 0, 6, 0);
+            return;
+        }
         _position.Text = n == 0 ? "No differences" : at < 0 ? $"{n} difference{(n == 1 ? "" : "s")}" : $"{at + 1} of {n} differences";
         _position.Margin = new Thickness(0, 0, 6, 0);
     }
