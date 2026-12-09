@@ -36,9 +36,6 @@ public sealed partial class DiffPage
     // The open file's view: the toolbar above, then Monaco (or a message: loading, binary, no line changes).
     private readonly MonacoDiffView _monaco = new();
 
-    /// <summary>The file list's width the user dragged: in the Diff tab, and in the pull requests' slide-in panel.</summary>
-    private static readonly SavedWidth FilesWidthInTab = new("diff-files-width.txt");
-    private static readonly SavedWidth FilesWidthInPanel = new("diff-files-panel-width.txt");
     private readonly Grid _lines = new();
     private readonly Border _message = new() { Visibility = Visibility.Collapsed };
     private FrameworkElement? _toolbar;
@@ -144,15 +141,18 @@ public sealed partial class DiffPage
         };
 
         var body = new Grid();
-        // The file list's column: drag its right edge to resize it (kept, one width for the tab, one for the panel).
-        var widthKept = inPanel is null ? FilesWidthInTab : FilesWidthInPanel;
-        var listColumn = new ColumnDefinition { Width = ResizeGrip.ColumnWidth(widthKept, inPanel is null ? 320 : 240, 180, 720) };
+        // The file list's column (one width kept for the tab, one for the panel): its edge drags (the shared grip of every
+        // list beside its content), and a double-click fits the longest name.
+        var saved = inPanel is null ? ListWidth : PanelListWidth;
+        var listColumn = new ColumnDefinition { Width = ResizeGrip.ColumnWidth(saved, inPanel is null ? 320 : 240, ListMin, ListMax) };
         body.ColumnDefinitions.Add(listColumn);
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         Grid.SetColumn(right, 1);
         body.Children.Add(left);
         body.Children.Add(right);
-        ResizeGrip.LeftColumn(body, () => listColumn, widthKept, 180, 720, 360, "Resize the file list");
+        var grip = ResizeGrip.LeftColumn(body, () => listColumn, saved, ListMin, ListMax, 360, "Resize the file list",
+            fit: () => FitListWidth(inPanel is null ? 32 : 22));
+        grip.Margin = inPanel is null ? new Thickness(0, 8, -4, 24) : new Thickness(0, 6, -4, 16); // in the gap between the two cards
 
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -190,6 +190,9 @@ public sealed partial class DiffPage
         _monaco.Reply += ReplyFromView;
         _monaco.Resolve += ResolveFromView;
         _monaco.Mention += MentionFromView;
+        _monaco.Discuss += DiscussFromView;
+        _monaco.Define += DefineFromView;
+        _monaco.OpenFile += OpenDefinitionFile;
         // The keys Crew handles while the diff has the focus (its accelerators above don't get them then).
         _monaco.Key += key =>
         {
@@ -531,6 +534,28 @@ public sealed partial class DiffPage
         return row;
     }
 
+    private const double ListMin = 220, ListMax = 520;
+    private static readonly SavedWidth ListWidth = new("diff-files-width.txt");
+    private static readonly SavedWidth PanelListWidth = new("diff-files-panel-width.txt");
+
+    /// <summary>The file list's width that shows the longest name and its counts whole (<paramref name="margins"/>: the card's outside).</summary>
+    private double FitListWidth(double margins)
+    {
+        var any = new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity);
+        var widest = 0.0;
+        if (_fileRepeater.ItemsSource is List<object> shown)
+            foreach (var item in shown.OfType<FileItem>())
+            {
+                var name = new TextBlock { Text = item.File.Name, FontSize = 13 };
+                name.Measure(any);
+                var counts = Counts(item.File, 11.5);
+                counts.Measure(any);
+                // indent + status letter + gaps + name + counts + comment badge + the row's right padding
+                widest = Math.Max(widest, item.Left + 12 + 16 + name.DesiredSize.Width + counts.DesiredSize.Width + 36 + 8);
+            }
+        return widest + 16 + 12 + margins; // the card's padding, the scroll bar, the card's margins
+    }
+
     private static StackPanel Counts(DiffFile f, double size)
     {
         var p = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
@@ -732,6 +757,7 @@ public sealed partial class DiffPage
             if (!_shownThreads.TryAdd(key, t)) continue;
             var waiting = pending.Contains(t);
             var last = t.Notes[^1];
+            var thinking = _thinking.GetValueOrDefault(key);
             list.Add(new
             {
                 key,
@@ -741,7 +767,8 @@ public sealed partial class DiffPage
                 resolvedBy = t.ResolvedBy,
                 pending = waiting,
                 local = t.Local,
-                sig = $"{t.Resolved}|{t.ResolvedBy}|{waiting}|{t.Left}{t.Line}|{t.Notes.Count}|{last.Author}|{last.Text.GetHashCode():x}",
+                thinking,
+                sig = $"{t.Resolved}|{t.ResolvedBy}|{waiting}|{t.Left}{t.Line}|{t.Notes.Count}|{last.Author}|{last.Text.GetHashCode():x}|{thinking}",
                 notes = t.Notes.Select(n => new
                 {
                     author = n.Author,
@@ -777,6 +804,60 @@ public sealed partial class DiffPage
             ? t.Notes.Where(n => !n.Claude && n.Author != "You").Select(n => n.Author)
             : [];
         _monaco.Mentions(key, req, PrComments.Suggest(partial, inThread, PeopleOf(f.Range.RepoPath)).Select(s => s.Handle).ToList());
+    }
+
+    private static readonly CodeLookup Lookup = new(new ProcessGitRunner());
+    /// <summary>The commit each side shows, by range and side (looked up once per tab).</summary>
+    private readonly Dictionary<(DiffRange, bool), Task<string>> _commits = [];
+
+    private Task<string> CommitAsync(DiffRange range, bool left)
+    {
+        if (!_commits.TryGetValue((range, left), out var t) || t.IsFaulted)
+            _commits[(range, left)] = t = Task.Run(() => Lookup.CommitAsync(range, left, CancellationToken.None));
+        return t;
+    }
+
+    /// <summary>
+    /// Ctrl+hover / Ctrl+click on a name defined in another file: git grep at the commit the side shows, the best
+    /// match (the module the file imports it from first), and that file's text for the page to show read-only.
+    /// </summary>
+    private async void DefineFromView(int req, string name, bool left, string from, string imports)
+    {
+        object? found = null;
+        if (_current is { } f && CodeLookup.IsName(name))
+        {
+            try
+            {
+                var range = f.Range;
+                var commit = await CommitAsync(range, left);
+                var hits = await Task.Run(() => Lookup.FindAsync(range.RepoPath, commit, name, from, imports, CancellationToken.None));
+                if (hits.Count > 0)
+                {
+                    var hit = hits[0];
+                    var text = await Task.Run(() => Lookup.ShowAsync(range.RepoPath, commit, hit.Path, CancellationToken.None));
+                    var shortSha = commit.Length > 8 ? commit[..8] : commit;
+                    found = new
+                    {
+                        path = hit.Path,
+                        line = hit.Line,
+                        text,
+                        inDiff = _files.Any(x => x.Range == range && x.Path == hit.Path),
+                        where = left ? $"{range.BaseName} · merge-base {shortSha}" : $"{range.Branch} · {shortSha}",
+                    };
+                }
+                Log.Write($"diff {_key}: definition of {name} ({(left ? "base" : "branch")}): {(hits.Count > 0 ? $"{hits[0].Path}:{hits[0].Line}" : "none")}");
+            }
+            catch (Exception ex) { Log.Write($"diff {_key}: definition of {name}: {ex.Message}"); }
+        }
+        _monaco.Definition(req, found);
+    }
+
+    /// <summary>Ctrl+click on a definition in another file of this diff: that file opens, the cursor on the definition.</summary>
+    private async void OpenDefinitionFile(string path, int line)
+    {
+        if (_current is not { } f || _files.FirstOrDefault(x => x.Range == f.Range && x.Path == path) is not { } target) return;
+        if (target != f) await OpenAsync(target);
+        if (_current == target && _shownFile == target) _monaco.Reveal(line, left: false);
     }
 
     /// <summary>Scrolls to the next (+1) or previous (−1) change; the page says which one it is.</summary>

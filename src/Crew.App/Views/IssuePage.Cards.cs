@@ -1147,7 +1147,10 @@ public sealed partial class IssuePage
         var roles = new AssignmentsPicker((f, others) => _host.AutoAssigner.For(() => _ctx?.Issue is { } cur
             ? new Crew.Core.Ai.AutoAssign.Issue(cur.Key, cur.Summary, cur.Description, cur.Type,
                 Role: f.Id == AssignmentFields.Assignee ? null : f.Name, People: others(), FieldId: f.Id)
-            : null));
+            : null))
+        {
+            Counts = f => _host.RoleCountsAsync(f, _key), // other open tasks each person holds in the role
+        };
         roles.Changed += (f, id) => _ = SetRoleAsync(f, id);
         roles.SaveAsync = SetRoleAsync; // ⚡ Auto: each pick written before the next role is asked
         return roles;
@@ -1172,6 +1175,7 @@ public sealed partial class IssuePage
                 : row?.Fixed.FirstOrDefault(c => c.Tag == id).Label ?? "";
             Done(id.Length > 0 ? $"{_key}: {field.Name} is {who}." : $"{_key}: {field.Name} cleared.");
             SetRoleKept(field, id); // the count follows; the next click reads Jira again anyway
+            _host.KeepRole(_key, field.Id, id.Length > 0 ? id : null); // and the roles dropdown's numbers
         }
         catch (Exception ex)
         {

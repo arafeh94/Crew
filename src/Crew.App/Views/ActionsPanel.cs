@@ -78,7 +78,7 @@ public sealed class ActionsPanel
 
     private void ShowStored()
     {
-        if (_host.LastBrief() is { } b) Render(b.Brief, $"{b.Provider}/{b.Model} · {b.At.ToLocalTime():ddd HH:mm}");
+        if (_host.LastBrief() is { } b) Render(b.Brief, $"{b.Provider}/{b.Model} · {b.At.ToLocalTime():ddd HH:mm}", b.At);
         else
         {
             _cards.Children.Clear();
@@ -91,8 +91,8 @@ public sealed class ActionsPanel
     {
         if (o.Brief is { } b)
         {
-            var when = (o.At ?? DateTimeOffset.Now).ToLocalTime().ToString("ddd HH:mm");
-            Render(b, $"{o.Provider}/{o.Model} · {when}", o.Cached);
+            var at = o.At ?? DateTimeOffset.Now;
+            Render(b, $"{o.Provider}/{o.Model} · {at.ToLocalTime():ddd HH:mm}", at, o.Cached);
             return;
         }
         _cards.Children.Clear();
@@ -100,14 +100,21 @@ public sealed class ActionsPanel
         _cards.Children.Add(Text(o.Unavailable ?? "Actions unavailable", "BodyTextBlockStyle", "SystemFillColorCautionBrush"));
     }
 
-    private void Render(ActionBrief b, string meta, bool cached = false)
+    /// <summary>The action that carried out each card of the brief on screen (absent while the card is still open).</summary>
+    private readonly Dictionary<ActionCard, Crew.Core.State.ActionTaken> _taken = new(ReferenceEqualityComparer.Instance);
+
+    private void Render(ActionBrief b, string meta, DateTimeOffset suggestedAt, bool cached = false)
     {
         _cards.Children.Clear();
         SetHint("");
         _cards.Children.Add(SummaryCallout(b.Headline));
-        // Cards already acted on (replied, moved, assigned…) leave the list and wait under a collapsed "Done" section.
-        var since = DateTimeOffset.UtcNow.AddDays(-Crew.Core.State.ActionTaken.ShowForDays);
-        var done = b.Cards.Where(c => _host.State.LastAction(Crew.Core.State.ActionTaken.TargetOf(c.IssueKey, c.Person), since) is not null).ToList();
+        // Cards carried out since the AI wrote them (the reply, move or assign they asked for) leave the list and wait
+        // under a collapsed "Done" section. An older action doesn't count: the AI saw it and still asked.
+        _taken.Clear();
+        foreach (var c in b.Cards)
+            if (Crew.Core.Ai.CardDone.For(c, _host.State.Actions(Crew.Core.State.ActionTaken.TargetOf(c.IssueKey, c.Person), suggestedAt), suggestedAt) is { } t)
+                _taken[c] = t;
+        var done = b.Cards.Where(_taken.ContainsKey).ToList();
         var open = b.Cards.Except(done).ToList();
         if (open.Count == 0)
             _cards.Children.Add(Text(done.Count > 0 ? "All done. Nothing else needs you right now." : "Nothing needs you right now.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
@@ -212,8 +219,7 @@ public sealed class ActionsPanel
         Add(person, new GridLength(1, GridUnitType.Star));
         Add(Pill(c.Priority.ToUpperInvariant(), priorityHex), GridLength.Auto);
 
-        var taken = _host.State.LastAction(Crew.Core.State.ActionTaken.TargetOf(c.IssueKey, c.Person), DateTimeOffset.UtcNow.AddDays(-Crew.Core.State.ActionTaken.ShowForDays));
-        if (taken is not null) Add(TakenPill(taken), GridLength.Auto);
+        if (_taken.TryGetValue(c, out var taken)) Add(TakenPill(taken), GridLength.Auto);
 
         var body = new StackPanel { Spacing = 4 };
         body.Children.Add(top);

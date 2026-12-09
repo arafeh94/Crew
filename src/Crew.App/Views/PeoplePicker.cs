@@ -1,3 +1,4 @@
+using Crew.App.Services;
 using Crew.Core.Settings;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -42,7 +43,7 @@ public sealed class PeoplePicker : IPicker
         _button.Flyout = _flyout;
         _button.Click += (_, _) => _openInstead?.Invoke();
 
-        _flyout.Content = new StackPanel { Spacing = 6, Children = { _search, _list } };
+        _flyout.Content = new StackPanel { Spacing = 6, Children = { _search, _countsTitle, _list } };
         _flyout.FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
         {
             BasedOn = WindowHelpers.FlyoutBase(),
@@ -55,6 +56,7 @@ public sealed class PeoplePicker : IPicker
             Unmark();
             Fill("");
             ((StackPanel)_flyout.Content).MinWidth = Math.Max(_button.ActualWidth, 248);
+            _ = ShowCountsAsync();
         };
         _flyout.Opened += (_, _) => _search.Focus(FocusState.Programmatic);
         _search.TextChanged += (_, _) => Fill(_search.Text);
@@ -100,6 +102,54 @@ public sealed class PeoplePicker : IPicker
         set { _openInstead = value; _button.Flyout = value is null ? _flyout : null; }
     }
     private Action? _openInstead;
+
+    /// <summary>
+    /// A role's picker (the roles dropdown): each person's open tasks in that role, by account id, shown at the right
+    /// of their row under <see cref="CountsTitle"/>. Asked each time the list opens; it answers from issues Crew keeps,
+    /// so the list never waits for it (the numbers fill in when they come). Set before the list is first shown.
+    /// </summary>
+    public Func<Task<IReadOnlyDictionary<string, int>>>? Counts { get; init; }
+
+    /// <summary>What the numbers are ("Open tasks as Lead").</summary>
+    public string? CountsTitle { get => _countsTitle.Text; init => _countsTitle.Text = value ?? ""; }
+
+    private readonly TextBlock _countsTitle = new()
+    {
+        FontSize = 12,
+        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+        HorizontalAlignment = HorizontalAlignment.Right,
+        Margin = new Thickness(0, 2, 12, 0),
+        Visibility = Visibility.Collapsed,
+    };
+
+    /// <summary>Each person row's count pill, by account id (built with the rows).</summary>
+    private readonly Dictionary<string, List<(Border Pill, TextBlock Text)>> _pills = [];
+
+    /// <summary>Fills the count pills in place: 0 muted, a few on a chip, 4 or more in the accent.</summary>
+    private async Task ShowCountsAsync()
+    {
+        if (Counts is not { } ask) return;
+        _countsTitle.Foreground = Theme.B(Theme.Current.Text3);
+        _countsTitle.Visibility = Visibility.Visible;
+        IReadOnlyDictionary<string, int> counts;
+        try { counts = await ask(); }
+        catch (Exception ex) { Crew.App.Services.Log.Write("role counts: " + ex.Message); return; }
+        foreach (var (id, pills) in _pills)
+        {
+            var n = counts.GetValueOrDefault(id);
+            foreach (var (pill, text) in pills)
+            {
+                text.Text = n.ToString();
+                text.Foreground = Theme.B(n == 0 ? Theme.Current.Text3 : n >= BusyAt ? Theme.Current.AccentText : Theme.Current.Text1);
+                text.FontWeight = n == 0 ? Microsoft.UI.Text.FontWeights.Normal : Microsoft.UI.Text.FontWeights.SemiBold;
+                pill.Background = n == 0 ? null : n >= BusyAt ? Theme.Soft(Theme.Current.Accent) : Theme.B(Theme.Current.Card2);
+                pill.Visibility = Visibility.Visible;
+            }
+        }
+    }
+
+    /// <summary>From this many open tasks in the role a person's number stands out.</summary>
+    private const int BusyAt = 4;
 
     public void Open() => _flyout.ShowAt(_button);
 
@@ -183,23 +233,31 @@ public sealed class PeoplePicker : IPicker
     {
         Unmark();
         ListViewItem? Row(string tag) => _rows.Values.Where(i => i.Tag as string == tag && i.Visibility == Visibility.Visible)
-            .OrderBy(i => i.Content is TextBlock ? 0 : 1).FirstOrDefault();
+            .OrderBy(i => NameOf(i) is not null ? 0 : 1).FirstOrDefault();
         var item = Row(id);
         if (item is null) { _search.Text = ""; Fill(""); item = Row(id); }
         if (item is null) return;
         foreach (var (who, score) in scores ?? new Dictionary<string, double>())
         {
-            if (who == id || Row(who) is not { Content: TextBlock name } row) continue;
+            if (who == id || Row(who) is not { } row || NameOf(row) is not { } name) continue;
             Remember(row);
-            row.Content = AutoUi.Line(name.Text, AutoUi.Score(score), bold: false);
+            row.Content = AutoUi.Line(name, AutoUi.Score(score), bold: false);
         }
-        var picked = item.Content as TextBlock;
+        var picked = NameOf(item);
         Remember(item);
-        item.Content = AutoUi.Line(picked?.Text ?? "", AutoUi.Picked(note, scores?.TryGetValue(id, out var own) == true ? own : null), bold: true);
+        item.Content = AutoUi.Line(picked ?? "", AutoUi.Picked(note, scores?.TryGetValue(id, out var own) == true ? own : null), bold: true);
         _list.SelectedItem = item;
         _list.ScrollIntoView(item);
         item.Focus(FocusState.Programmatic); // Enter confirms; no keyboard focus ring drawn over the selection
     }
+
+    /// <summary>A plain row's name (a person's row holds it with their count); null for a row showing Jeff's answer.</summary>
+    private static string? NameOf(ListViewItem row) => row.Content switch
+    {
+        TextBlock t => t.Text,
+        Grid { Tag: string name } => name,
+        _ => null,
+    };
 
     /// <summary>Keeps a row's own content, to put back when the list opens again.</summary>
     private void Remember(ListViewItem row)
@@ -294,6 +352,7 @@ public sealed class PeoplePicker : IPicker
         var started = System.Diagnostics.Stopwatch.StartNew();
         _builtFor = signature;
         _rows.Clear();
+        _pills.Clear();
         _list.Items.Clear();
         var entries = Entries("");
         var indent = TeamGroups.Names(_team).Count > 0;
@@ -321,6 +380,7 @@ public sealed class PeoplePicker : IPicker
                 },
                 3 => new TextBlock { Text = e.Text, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("TextFillColorTertiaryBrush") },
                 4 => AutoRow(),
+                2 when Counts is not null && e.Tag is { } id => PersonRow(e.Text, id),
                 _ => new TextBlock { Text = e.Text },
             };
             if (e.Tag is null) item.IsEnabled = false;
@@ -331,6 +391,33 @@ public sealed class PeoplePicker : IPicker
         _noMatch = new ListViewItem { IsEnabled = false, Content = Text("No one matches.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush") };
         _list.Items.Add(_noMatch);
         Crew.App.Services.Log.Write($"timing: people picker built {entries.Count} rows in {started.ElapsedMilliseconds} ms");
+    }
+
+    /// <summary>A person's row in a role's picker: the name, and their count at the right edge (hidden until it comes).</summary>
+    private Grid PersonRow(string name, string accountId)
+    {
+        var text = new TextBlock { FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var pill = new Border
+        {
+            Child = text,
+            MinWidth = 24,
+            Padding = new Thickness(7, 1, 7, 1),
+            CornerRadius = new CornerRadius(10),
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed,
+        };
+        Grid.SetColumn(pill, 1);
+        if (!_pills.TryGetValue(accountId, out var list)) _pills[accountId] = list = [];
+        list.Add((pill, text));
+        var row = new Grid
+        {
+            Tag = name,
+            ColumnSpacing = 8,
+            Children = { new TextBlock { Text = name, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center }, pill },
+        };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        return row;
     }
 
     /// <summary>The Auto row: a lightning in the accent, then "Auto" ("Picking…" while it asks).</summary>

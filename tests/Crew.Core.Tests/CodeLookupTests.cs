@@ -1,0 +1,132 @@
+using Crew.Core.Ai;
+using Crew.Core.Git;
+
+namespace Crew.Core.Tests;
+
+public class CodeLookupTests
+{
+    [Theory]
+    [InlineData("file_service", true)]
+    [InlineData("_private2", true)]
+    [InlineData("2fast", false)]
+    [InlineData("a.b", false)]
+    [InlineData("x|y", false)]
+    [InlineData("", false)]
+    public void Only_identifiers_are_looked_up(string name, bool ok) => Assert.Equal(ok, CodeLookup.IsName(name));
+
+    [Fact]
+    public void Grep_lines_on_a_commit_become_hits()
+    {
+        var hits = CodeLookup.Parse("abc123:app/services/storage.py:42:def file_service() -> FileService:\r\nabc123:web/x.ts:7:export function file_service(a: string) {\n", "abc123");
+        Assert.Equal(new[] { new CodeHit("app/services/storage.py", 42, "def file_service() -> FileService:"), new CodeHit("web/x.ts", 7, "export function file_service(a: string) {") }, hits);
+    }
+
+    [Fact]
+    public void The_module_the_file_imports_from_comes_first()
+    {
+        var hits = new[] { new CodeHit("app/a.py", 3, "def guard():"), new CodeHit("app/core/tenant.py", 31, "class TenantGuard:") };
+        var source = "from app.core.tenant import TenantGuard, other\nimport os\n";
+        Assert.Equal("app/core/tenant.py", CodeLookup.Rank(hits, "TenantGuard", "app/crud/files.py", source)[0].Path);
+    }
+
+    [Fact]
+    public void Parenthesized_aliased_and_relative_imports_are_followed()
+    {
+        var source = "from ..core.tenant import (\n    Other,\n    TenantGuard as Guard,\n)\nfrom .storage import file_service\n";
+        Assert.Equal(new[] { "app/core/tenant" }, CodeLookup.ImportedFrom("Guard", "app/crud/files.py", source));
+        Assert.Equal(new[] { "app/crud/storage" },CodeLookup.ImportedFrom("file_service", "app/crud/files.py", source));
+        Assert.Empty(CodeLookup.ImportedFrom("os", "app/crud/files.py", source));
+    }
+
+    [Fact]
+    public void Without_an_import_the_same_folder_then_the_shortest_path_wins()
+    {
+        var hits = new[] { new CodeHit("lib/deep/inner/util.py", 1, "def make():"), new CodeHit("tools/util.py", 1, "def make():"), new CodeHit("app/crud/util.py", 9, "def make():") };
+        Assert.Equal("app/crud/util.py", CodeLookup.Rank(hits, "make", "app/crud/files.py", "")[0].Path);
+        Assert.Equal("tools/util.py", CodeLookup.Rank(hits, "make", "other/files.py", "")[0].Path);
+    }
+
+    [Fact]
+    public async Task No_match_is_an_empty_list_and_a_bad_name_never_reaches_git()
+    {
+        var git = new GrepRunner();
+        Assert.Empty(await new CodeLookup(git).FindAsync("repo", "abc", "missing", "a.py", "", CancellationToken.None));
+        Assert.Empty(await new CodeLookup(git).FindAsync("repo", "abc", "x; rm", "a.py", "", CancellationToken.None));
+        Assert.Single(git.Ran);
+    }
+
+    [Fact]
+    public async Task The_left_side_is_read_where_the_branch_left_its_base()
+    {
+        var git = new GrepRunner();
+        var range = new DiffRange("r", "repo", "feat/x", "refs/heads/feat/x", "dev", "refs/remotes/origin/dev");
+        await new CodeLookup(git).CommitAsync(range, left: true, CancellationToken.None);
+        await new CodeLookup(git).CommitAsync(range, left: false, CancellationToken.None);
+        Assert.Equal(new[] { "merge-base refs/remotes/origin/dev refs/heads/feat/x", "rev-parse refs/heads/feat/x" }, git.Ran);
+    }
+
+    private sealed class GrepRunner : IGitRunner
+    {
+        public List<string> Ran { get; } = [];
+        public Task<string> RunAsync(string repo, IReadOnlyList<string> args, CancellationToken ct)
+        {
+            Ran.Add(string.Join(" ", args));
+            return args[0] == "grep" ? Task.FromException<string>(new InvalidOperationException("exit 1")) : Task.FromResult("abc\n");
+        }
+    }
+}
+
+public class DiffDiscussTests
+{
+    private static readonly DiffRange Range = new("r", "repo", "feat/x", "refs/heads/feat/x", "dev", "origin/dev");
+
+    [Fact]
+    public void Files_named_in_the_thread_are_read_once_without_the_current_one()
+    {
+        var named = DiffDiscuss.Referenced(
+            ["The guard is TenantGuard in app/core/tenant.py: see app/core/tenant.py:31.", "Also models.py and e.g. this, and app/crud/files.py.", "v1.2 and notes.txt"],
+            "app/crud/files.py");
+        Assert.Equal(new[] { "app/core/tenant.py", "models.py" }, named);
+    }
+
+    [Fact]
+    public void A_bare_file_name_resolves_only_when_one_file_has_it()
+    {
+        string[] repo = ["app/core/tenant.py", "app/a/models.py", "app/b/models.py"];
+        Assert.Equal("app/core/tenant.py", DiffDiscuss.Resolve("tenant.py", repo));
+        Assert.Equal("app/core/tenant.py", DiffDiscuss.Resolve("app/core/tenant.py", repo));
+        Assert.Null(DiffDiscuss.Resolve("models.py", repo));
+    }
+
+    [Fact]
+    public void The_prompt_holds_the_thread_the_change_and_the_named_files()
+    {
+        var f = new DiffFile(Range, "app/crud/files.py", null, 'M', 1, 0);
+        IReadOnlyList<DiffRow> rows = [new DiffRow(null, null, 96, "self._query_owned(None)", DiffKind.Added)];
+        var t = new ReviewThread("T1", f.Path, 96, false, null,
+            [new ThreadNote(1, "Claude", DateTimeOffset.Now, "No tenant filter here.", true, "risk"), new ThreadNote(2, "arafeh", DateTimeOffset.Now, "TenantGuard adds it.", false)]);
+        var prompt = DiffDiscuss.Prompt("PROJ-1", f, rows, t, new Dictionary<string, string> { ["app/core/tenant.py"] = "class TenantGuard:\n    pass" });
+        Assert.Contains("[Claude (you)] No tenant filter here.", prompt);
+        Assert.Contains("[arafeh] TenantGuard adds it.", prompt);
+        Assert.Contains("+ self._query_owned(None)", prompt);
+        Assert.Contains("=== app/core/tenant.py", prompt);
+        Assert.Contains("    1  class TenantGuard:", prompt);
+    }
+
+    [Theory]
+    [InlineData("{\"answer\": \"You're right: resolve it.\"}", "You're right: resolve it.")]
+    [InlineData("You're right: resolve it.", "You're right: resolve it.")]
+    public void The_answer_is_read_from_json_or_plain_text(string raw, string expected)
+    {
+        Assert.True(DiffDiscuss.TryParse(new AskResult(raw, null, null, null, null, 0), out var answer));
+        Assert.Equal(expected, answer);
+    }
+
+    [Fact]
+    public void Claudes_answer_reads_back_as_Claudes()
+    {
+        var (text, claude, _, _) = PrComments.Read(PrComments.AnswerBody("You're right."));
+        Assert.True(claude);
+        Assert.Equal("You're right.", text);
+    }
+}

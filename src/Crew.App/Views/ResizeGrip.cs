@@ -23,11 +23,13 @@ internal sealed class ResizeGrip : Grid
     /// The one way a list beside its content (the diff's files, Pull Requests' views, Settings' sections, Reports'
     /// people, the Marketplace's widgets) resizes: a grip on the right edge of <paramref name="grid"/>'s first column
     /// drags it from <paramref name="min"/> to <paramref name="max"/>, always leaving the content
-    /// <paramref name="keepRight"/> px; the width is kept in <paramref name="kept"/>. <paramref name="column"/> gives the
+    /// <paramref name="keepRight"/> px; the width is kept in <paramref name="kept"/>; with
+    /// <paramref name="fit"/>, a double-click sizes it to show the list whole. <paramref name="column"/> gives the
     /// column now (a page that rebuilds its columns hands the new one; null: no column, the drag does nothing). Returns
     /// the grip, already in the grid (hide it while the list isn't a column).
     /// </summary>
-    public static ResizeGrip LeftColumn(Grid grid, Func<ColumnDefinition?> column, SavedWidth kept, double min, double max, double keepRight, string name)
+    public static ResizeGrip LeftColumn(Grid grid, Func<ColumnDefinition?> column, SavedWidth kept, double min, double max, double keepRight, string name,
+        Func<double>? fit = null)
     {
         var grip = new ResizeGrip();
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(grip, name);
@@ -37,6 +39,16 @@ internal sealed class ResizeGrip : Grid
         grip.Drag(grid, () => column()?.ActualWidth ?? 0,
             (start, moved) => { if (column() is { } c) c.Width = new GridLength(Fit(start + moved)); },
             () => { if (column() is { } c) kept.Save(c.ActualWidth); });
+        // A double-click: the width that shows the list whole, when the list can tell (the diff's longest file name).
+        if (fit is not null)
+            grip.DoubleTapped += (_, e) =>
+            {
+                e.Handled = true;
+                if (column() is not { } c) return;
+                var w = Fit(fit());
+                c.Width = new GridLength(w);
+                kept.Save(w);
+            };
         grid.Children.Add(grip);
         return grip;
     }

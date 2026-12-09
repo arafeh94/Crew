@@ -38,6 +38,8 @@ public sealed partial class DiffPage
         public readonly Dictionary<string, RepoReview> Repos = new(StringComparer.OrdinalIgnoreCase);
         public string? Verdict;
         public DateTimeOffset At;
+        /// <summary>The verdict card folded to one line (its chevron), kept while the tab is open.</summary>
+        public bool Folded;
     }
 
     private static readonly Dictionary<string, IssueReview> Reviews = new(StringComparer.OrdinalIgnoreCase);
@@ -423,26 +425,53 @@ public sealed partial class DiffPage
         var p = Theme.Current;
         var claude = AllThreads().Where(t => t.ByClaude).ToList();
         var open = claude.Count(t => !t.Resolved);
-        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var text = Crew.Core.Git.DiffReview.Unwrap(verdict); // reviews saved before the fix still hold the JSON
+        var folded = Review.Folded;
+        var head = new Grid { ColumnSpacing = 8 };
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var who = new TextBlock { Text = "Claude", FontWeight = FontWeights.SemiBold, FontSize = 13, Foreground = Theme.B(p.Text1), VerticalAlignment = VerticalAlignment.Center };
+        // Folded: the verdict's start on Claude's line; open: when it was written, the whole verdict below.
+        var after = folded
+            ? new TextBlock { Text = text, FontSize = 12.5, Foreground = Theme.B(p.Text2), TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap, VerticalAlignment = VerticalAlignment.Center }
+            : new TextBlock { Text = When(Review.At), FontSize = 12, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(who, 1);
+        Grid.SetColumn(after, 2);
         head.Children.Add(Avatar(20));
-        head.Children.Add(new TextBlock { Text = "Claude", FontWeight = FontWeights.SemiBold, FontSize = 13, Foreground = Theme.B(p.Text1), VerticalAlignment = VerticalAlignment.Center });
-        head.Children.Add(new TextBlock { Text = When(Review.At), FontSize = 12, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center });
+        head.Children.Add(who);
+        head.Children.Add(after);
+        var fold = IconButton(new FontIcon { Glyph = folded ? "" : "", FontSize = 12 }, folded ? "Show the verdict" : "Fold the verdict");
+        fold.VerticalAlignment = VerticalAlignment.Center;
+        fold.Click += (_, _) => { Review.Folded = !Review.Folded; ShowVerdict(); };
+        var top = new Grid { ColumnSpacing = 4 };
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(fold, 1);
+        top.Children.Add(head);
+        top.Children.Add(fold);
         var count = new TextBlock
         {
             Text = claude.Count == 0 ? "No comments" : open == 0 ? $"All {claude.Count} comments resolved" : $"{open} open · {claude.Count - open} resolved",
-            FontSize = 12, Foreground = Theme.B(p.Text2), Margin = new Thickness(0, 6, 0, 0),
+            FontSize = 12, Foreground = Theme.B(folded ? p.Text3 : p.Text2), Margin = new Thickness(28, folded ? 0 : 6, 0, 0),
         };
-        var summary = new TextBlock
+        var card = new StackPanel { Children = { top } };
+        if (!folded)
         {
-            Text = verdict, FontSize = 13, LineHeight = 19, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
-            Foreground = Theme.B(p.Text1), Margin = new Thickness(0, 6, 0, 0),
-        };
+            count.Margin = new Thickness(0, 6, 0, 0);
+            card.Children.Add(new TextBlock
+            {
+                Text = text, FontSize = 13, LineHeight = 19, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
+                Foreground = Theme.B(p.Text1), Margin = new Thickness(0, 6, 0, 0),
+            });
+        }
+        card.Children.Add(count);
         _verdict.Background = Theme.B(p.Card2);
         _verdict.BorderBrush = Theme.B(p.Border);
         _verdict.BorderThickness = new Thickness(1);
         _verdict.CornerRadius = new CornerRadius(8);
-        _verdict.Padding = new Thickness(12, 10, 12, 12);
-        _verdict.Child = new StackPanel { Children = { head, summary, count } };
+        _verdict.Padding = folded ? new Thickness(12, 6, 6, 8) : new Thickness(12, 6, 6, 12);
+        _verdict.Child = card;
         _verdict.Visibility = Visibility.Visible;
     }
 
@@ -498,6 +527,78 @@ public sealed partial class DiffPage
             Toast(_review, "Couldn't post the reply: " + ex.Message, error: true);
             return false;
         }
+    }
+
+    /// <summary>Threads Claude is answering (Discuss), by the key the diff view names them with: what it's doing.</summary>
+    private readonly Dictionary<string, string> _thinking = [];
+
+    /// <summary>
+    /// Discuss: the reply is posted (as Reply does), then Claude reads the thread, the file's changes and the files the
+    /// thread names (from the branch), and answers in the thread: on the pull request, marked as Claude's, or in Crew.
+    /// </summary>
+    private async void DiscussFromView(string key, string text)
+    {
+        if (_current is not { } f || !_shownThreads.TryGetValue(key, out var t) || _thinking.ContainsKey(key)) { _monaco.Failed(key); return; }
+        var repoPath = f.Range.RepoPath;
+        if (!await ReplyAsync(repoPath, t, text)) { _monaco.Failed(key); return; }
+        var thread = Find(repoPath, t) ?? t with { Notes = [.. t.Notes, new ThreadNote(0, "You", DateTimeOffset.Now, text, false)] };
+        var named = DiffDiscuss.Referenced(thread.Notes.Select(n => n.Text), f.Path);
+        _thinking[key] = named.Count > 0 ? "reading " + string.Join(", ", named) : "thinking";
+        Redraw();
+        try
+        {
+            var files = await ReadNamedAsync(f.Range, named);
+            var rows = await RowsAsync(f);
+            var (answer, error) = await Task.Run(() => DiffDiscuss.AnswerAsync(_host.Relay, _key, f, rows, thread, files, _host.Settings, CancellationToken.None, _host.Health));
+            if (answer is null)
+            {
+                Toast(_review, "Claude couldn't answer: " + error, error: true);
+                return;
+            }
+            var repo = Repo(repoPath);
+            var now = Find(repoPath, thread) ?? thread;
+            if (now.Local || repo.Pr is null)
+                Swap(repo, now, now with { Notes = [.. now.Notes, new ThreadNote(0, "Claude", DateTimeOffset.Now, answer, true, "answer")] });
+            else
+            {
+                await Task.Run(() => Gh.ReplyAsync(repoPath, repo.Pr.Number, now.Notes[0].Id, PrComments.AnswerBody(answer), CancellationToken.None));
+                await ReloadAsync(repoPath);
+            }
+            Log.Write($"diff {_key}: Claude answered in {f.Path}:{thread.Line}");
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"diff {_key}: discuss: {ex.Message}");
+            Toast(_review, "Claude's answer didn't go through: " + ex.Message, error: true);
+        }
+        finally
+        {
+            _thinking.Remove(key);
+            AfterThreadChange();
+        }
+    }
+
+    /// <summary>The thread as the repo holds it now (a reply or a reload replaces the record).</summary>
+    private ReviewThread? Find(string repoPath, ReviewThread t) =>
+        Repo(repoPath).Threads.FirstOrDefault(x => t.Local
+            ? x.Local && x.Path == t.Path && x.Line == t.Line && x.Left == t.Left && x.Notes.Count > 0 && x.Notes[0].Text == t.Notes[0].Text
+            : x.Id == t.Id);
+
+    /// <summary>The files a thread names, as the branch has them (a bare name when one file has it); unreadable ones are left out.</summary>
+    private async Task<IReadOnlyDictionary<string, string>> ReadNamedAsync(DiffRange range, IReadOnlyList<string> named)
+    {
+        var files = new Dictionary<string, string>();
+        if (named.Count == 0) return files;
+        try
+        {
+            var commit = await CommitAsync(range, left: false);
+            var all = await Task.Run(() => Lookup.FilesAsync(range.RepoPath, commit, CancellationToken.None));
+            foreach (var n in named)
+                if (DiffDiscuss.Resolve(n, all) is { } path && !files.ContainsKey(path))
+                    files[path] = await Task.Run(() => Lookup.ShowAsync(range.RepoPath, commit, path, CancellationToken.None));
+        }
+        catch (Exception ex) { Log.Write($"diff {_key}: discuss: reading named files: {ex.Message}"); }
+        return files;
     }
 
     /// <summary>Resolves the thread: GitHub's "Resolve conversation", or in Crew for a Crew-only thread.</summary>

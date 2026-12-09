@@ -247,7 +247,7 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
             comment = c.Comment,
             priority = c.Priority,
             url = c.IssueKey is null ? null : host.Settings.IssueUrl(c.IssueKey),
-            taken = Taken(c),
+            taken = Taken(c, at),
             actions = (c.Actions ?? []).Select(a => new { type = a.Type, label = a.Label, comment = a.Comment, transition = a.Transition, assignee = a.Assignee }),
         }),
         provider,
@@ -357,8 +357,9 @@ public sealed class CrewApi(ICrewApiHost host, TimeProvider clock)
 
     private sealed record CommentRequest(string? Text);
 
-    private object? Taken(ActionCard c) =>
-        host.State.LastAction(ActionTaken.TargetOf(c.IssueKey, c.Person), clock.GetUtcNow().AddDays(-ActionTaken.ShowForDays)) is { } t
+    /// <summary>The action that carried out the card since the AI wrote it (<paramref name="suggestedAt"/>), or null.</summary>
+    private object? Taken(ActionCard c, DateTimeOffset suggestedAt) =>
+        CardDone.For(c, host.State.Actions(ActionTaken.TargetOf(c.IssueKey, c.Person), suggestedAt), suggestedAt) is { } t
             ? new { kind = t.Kind, note = t.Note, url = t.Url, at = t.At }
             : null;
 

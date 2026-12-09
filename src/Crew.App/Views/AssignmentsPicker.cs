@@ -36,6 +36,12 @@ internal sealed class AssignmentsPicker
     /// </summary>
     public Func<AssignmentField, string, Task>? SaveAsync { get; set; }
 
+    /// <summary>
+    /// Each person's open tasks in a field, shown in that field's list beside their name (<see cref="PeoplePicker.Counts"/>).
+    /// Set before the rows are built.
+    /// </summary>
+    public Func<AssignmentField, Task<IReadOnlyDictionary<string, int>>>? Counts { get; init; }
+
     private readonly Button _autoAll;
     private readonly Dictionary<string, AssignmentField> _fields = [];
     private bool _autoRunning;
@@ -150,7 +156,12 @@ internal sealed class AssignmentsPicker
             if (!_byField.TryGetValue(r.Field.Id, out var kept))
             {
                 var field = r.Field;
-                var picker = new PeoplePicker(pickGroups: false) { Auto = _auto(field, () => Others(field)) };
+                var picker = new PeoplePicker(pickGroups: false)
+                {
+                    Auto = _auto(field, () => Others(field)),
+                    Counts = Counts is { } counts ? () => counts(field) : null,
+                    CountsTitle = $"Open tasks as {field.Name}",
+                };
                 picker.Changed += id => Changed?.Invoke(field, id);
                 var name = new TextBlock
                 {
