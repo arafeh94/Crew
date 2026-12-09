@@ -56,7 +56,6 @@ public sealed partial class MainWindow : Window
             w.Hide();
         };
         _actions.NewTaskFor = _quick.Prefill;
-        _actions.RevealTask = RevealTask;
         Content = Tabs(Layout());
         WheelPassThrough((UIElement)Content);
         if (Content is FrameworkElement root) root.RequestedTheme = Theme.ElementTheme;

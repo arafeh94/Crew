@@ -57,8 +57,6 @@ public sealed class ActionsPanel
     /// <summary>Fills the New issue box (set by the window).</summary>
     public Action<string, TeamMember?>? NewTaskFor { get; set; }
 
-    /// <summary>Scrolls the board to an issue and flashes it (set by the window).</summary>
-    public Action<string>? RevealTask { get; set; }
 
     private async Task GenerateAsync(bool force = false)
     {
@@ -145,7 +143,7 @@ public sealed class ActionsPanel
         {
             Orientation = Orientation.Horizontal,
             Spacing = 6,
-            Children = { new FontIcon { Glyph = _doneOpen ? "" : "", FontSize = 11 }, new TextBlock { Text = $"Done ({done.Count})" } },
+            Children = { new FontIcon { Glyph = _doneOpen ? "\uE70E" : "\uE70D", FontSize = 11 }, new TextBlock { Text = $"Done ({done.Count})" } },
         };
         SetLink();
         var filled = false;
@@ -202,14 +200,14 @@ public sealed class ActionsPanel
         }
         if (c.IssueKey is { } key)
         {
-            // The key jumps to the task on the board (scroll + flash); the rest of the card opens the actions.
+            // The key opens the issue in a popup under it (the shared IssueDialog); the rest of the card opens the actions.
             var jump = new HyperlinkButton
             {
                 Content = new TextBlock { Text = key, FontWeight = FontWeights.SemiBold },
                 Padding = new Thickness(0),
                 VerticalAlignment = VerticalAlignment.Center,
             };
-            jump.Click += (_, _) => RevealTask?.Invoke(key);
+            jump.Click += (_, _) => IssueDialog.Show(jump, key);
             Add(jump, GridLength.Auto);
         }
         var person = Text(c.Person, "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
@@ -263,7 +261,7 @@ public sealed class ActionsPanel
             button.BorderThickness = new Thickness(1);
         }
 
-        button.Flyout = ActionFlyout(c);
+        button.Flyout = ActionFlyout(c, button);
         if (taken is not null) button.Opacity = 0.6;
         return button;
     }
@@ -272,7 +270,7 @@ public sealed class ActionsPanel
     private static Border TakenPill(Crew.Core.State.ActionTaken t) => ActionControls.TakenPill(t);
 
     /// <summary>Click on a card: only the actions the AI chose for it (validated), plus a link to the issue tab.</summary>
-    private Flyout ActionFlyout(ActionCard c)
+    private Flyout ActionFlyout(ActionCard c, FrameworkElement card)
     {
         var flyout = new Flyout { FlyoutPresenterStyle = ActionControls.WideFlyout() };
         var panel = new StackPanel { Spacing = 16, Width = 540 };
@@ -325,17 +323,24 @@ public sealed class ActionsPanel
                 {
                     Orientation = Orientation.Horizontal,
                     Spacing = 8,
-                    Children = { new FontIcon { Glyph = "\uE8A7", FontSize = 13 }, new TextBlock { Text = $"Open {key} in a tab: AI summary and more actions" } },
+                    Children = { new FontIcon { Glyph = "\uE8A7", FontSize = 13 }, new TextBlock { Text = $"Show {key}" } },
                 },
             };
-            details.Click += (_, _) => { flyout.Hide(); App.OpenIssue(key); };
+            // The issue in a popup at the card (the shared IssueDialog, its open button gives the full tab), once this popup
+            // has closed: the link goes with it, and a popup anchored to it would close at once.
+            details.Click += (_, _) =>
+            {
+                void Open(object? s, object e) { flyout.Closed -= Open; IssueDialog.Show(card, key); }
+                flyout.Closed += Open;
+                flyout.Hide();
+            };
             details.VerticalAlignment = VerticalAlignment.Center;
             footer.Children.Add(details);
         }
         var target = Crew.Core.State.ActionTaken.TargetOf(c.IssueKey, c.Person);
         if (_host.State.LastAction(target, DateTimeOffset.UtcNow.AddDays(-Crew.Core.State.ActionTaken.ShowForDays)) is null)
         {
-            var dismiss = CrewButton("", "Dismiss", text: true);
+            var dismiss = CrewButton("\uE711", "Dismiss", text: true);
             dismiss.VerticalAlignment = VerticalAlignment.Center;
             dismiss.Click += (_, _) => { flyout.Hide(); _host.MarkActionDone(target, "Dismissed"); };
             Grid.SetColumn(dismiss, 1);
