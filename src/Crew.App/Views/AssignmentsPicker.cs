@@ -23,7 +23,16 @@ internal sealed class AssignmentsPicker
     private readonly StackPanel _rows = new() { Spacing = 8 };
     private readonly FrameworkElement _loading = SkeletonLines(3);
     private readonly Dictionary<string, (Grid Row, PeoplePicker Picker)> _byField = [];
-    private readonly Func<AssignmentField, Func<IReadOnlyDictionary<string, string>>, Func<CancellationToken, Task<AutoAnswer>>> _auto;
+    private readonly Func<AssignmentField, Func<Holders>, Func<CancellationToken, Task<AutoAnswer>>> _auto;
+
+    /// <summary>Who holds the other rows: field name → name (what Jeff reads), field id → account id (the team's history).</summary>
+    public sealed record Holders(IReadOnlyDictionary<string, string> Names, IReadOnlyDictionary<string, string> Held);
+
+    /// <summary>
+    /// Auto for every empty role: chooses the people together from each role's chances (field id → account id →
+    /// chance), so one person doesn't end up in every role. Null: each role takes its own best.
+    /// </summary>
+    public Func<IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>>, CancellationToken, Task<IReadOnlyDictionary<string, string>>>? Joint { get; set; }
     private readonly Dictionary<string, IReadOnlyList<(string Tag, string Label)>> _fixed = [];
     private IReadOnlyList<TeamMember> _team = [];
 
@@ -47,9 +56,10 @@ internal sealed class AssignmentsPicker
     private bool _autoRunning;
 
     /// <summary>
-    /// ⚡ Auto: Jeff picks every empty role at once (one ask each, side by side; a role someone holds is left alone),
-    /// each told who holds the other roles at the click. Each pick shows in its row as its answer comes and is saved
-    /// (one save at a time: the issue page makes one Jira change at a time). The rows being asked are dimmed; a toast
+    /// ⚡ Auto: Jeff is asked for every empty role at once (one ask each, side by side; a role someone holds is left
+    /// alone), each told who holds the other roles at the click. Then the people are chosen together, with the team's
+    /// history (<see cref="Joint"/>), and saved in the rows' order (one save at a time: the issue page makes one Jira
+    /// change at a time). The rows being asked are dimmed; a toast
     /// names the picks at the end, or why one couldn't be made.
     /// </summary>
     private async Task AutoAllAsync()
@@ -73,18 +83,19 @@ internal sealed class AssignmentsPicker
                 return _auto(field, () => others)(CancellationToken.None);
             }, t => t);
             var notSetUp = false;
+            var answers = new Dictionary<string, AutoAnswer>();
             while (asks.Count > 0)
             {
                 var done = await Task.WhenAny(asks.Keys);
                 var (id, (row, picker)) = asks[done];
                 asks.Remove(done);
-                row.Opacity = 1;
                 var field = _fields[id];
                 AutoAnswer answer;
                 try { answer = await done; }
-                catch (Exception ex) { CrewToast.Show(_autoAll, $"{field.Name}: Jeff couldn't pick: {ex.Message}", error: true); continue; }
-                if (answer.Tag is not { } who)
+                catch (Exception ex) { row.Opacity = 1; CrewToast.Show(_autoAll, $"{field.Name}: Jeff couldn't pick: {ex.Message}", error: true); continue; }
+                if (answer.Tag is null)
                 {
+                    row.Opacity = 1;
                     var setup = answer.Buttons.Any(b => b.Label == "Settings"); // Jeff isn't set up: say it once
                     if (setup && notSetUp) continue;
                     notSetUp |= setup;
@@ -92,7 +103,26 @@ internal sealed class AssignmentsPicker
                         answer.Buttons.Count == 0, [.. answer.Buttons.Select(b => new CrewToast.Button(b.Label, () => { _flyout.Hide(); b.Run(); }))]);
                     continue;
                 }
+                answers[id] = answer;
+            }
+            // The roles chosen together: each one's best alone could be the same person every time.
+            var picks = answers.ToDictionary(a => a.Key, a => a.Value.Tag!);
+            if (Joint is { } joint && answers.Count > 1 && answers.Values.All(a => a.Scores is { Count: > 0 }))
+            {
+                try
+                {
+                    var together = await joint(answers.ToDictionary(a => a.Key, a => (IReadOnlyDictionary<string, double>)a.Value.Scores!), CancellationToken.None);
+                    foreach (var (id, who) in together) picks[id] = who;
+                }
+                catch (Exception ex) { Log.Write("auto assign: couldn't choose the roles together: " + ex.Message); }
+            }
+            foreach (var t in targets)
+            {
+                var (id, (row, picker)) = t;
+                row.Opacity = 1;
+                if (!picks.TryGetValue(id, out var who)) continue;
                 if (picker.Selected.Length > 0) continue; // someone filled it by hand meanwhile
+                var field = _fields[id];
                 picker.Set(_fixed.GetValueOrDefault(id) ?? [], _team, who);
                 if (SaveAsync is { } save) await save(field, who);
                 else Changed?.Invoke(field, who);
@@ -118,7 +148,7 @@ internal sealed class AssignmentsPicker
     /// Jeff's Auto for a field: told the field's name, so it picks the QA for QA, not the owner, and given who is in the
     /// other rows at the click (<see cref="Others"/>) to predict from.
     /// </param>
-    public AssignmentsPicker(Func<AssignmentField, Func<IReadOnlyDictionary<string, string>>, Func<CancellationToken, Task<AutoAnswer>>> auto)
+    public AssignmentsPicker(Func<AssignmentField, Func<Holders>, Func<CancellationToken, Task<AutoAnswer>>> auto)
     {
         _auto = auto;
         var done = CrewButton("\uE73E", "Done", primary: true);
@@ -193,18 +223,20 @@ internal sealed class AssignmentsPicker
     /// Who is in the other rows now (field name → name), in Jira's order: what Jeff's Auto for <paramref name="field"/>
     /// predicts from. Rows set to nobody are left out.
     /// </summary>
-    public IReadOnlyDictionary<string, string> Others(AssignmentField field)
+    public Holders Others(AssignmentField field)
     {
         var people = new Dictionary<string, string>();
+        var held = new Dictionary<string, string>();
         foreach (var shown in _rows.Children)
         {
             var (id, (row, picker)) = _byField.First(kv => kv.Value.Row == shown);
             if (id == field.Id || picker.Selected.Length == 0) continue;
+            if (id != AssignmentFields.Assignee) held[id] = picker.Selected;
             var name = _team.FirstOrDefault(m => m.AccountId == picker.Selected)?.DisplayName
                 ?? _fixed.GetValueOrDefault(id)?.FirstOrDefault(c => c.Tag == picker.Selected).Label;
             if (name is { Length: > 0 } && row.Children[0] is TextBlock label) people[label.Text] = name.Replace(" (me)", "");
         }
-        return people;
+        return new Holders(people, held);
     }
 
     /// <summary>Puts a row back to who was chosen (Jira refused the change).</summary>

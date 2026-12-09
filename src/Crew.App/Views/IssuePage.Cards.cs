@@ -1155,13 +1155,14 @@ public sealed partial class IssuePage
         // Jeff reads the issue as it is at the click, told which field it fills and who holds the others.
         var roles = new AssignmentsPicker((f, others) => _host.AutoAssigner.For(() => _ctx?.Issue is { } cur
             ? new Crew.Core.Ai.AutoAssign.Issue(cur.Key, cur.Summary, cur.Description, cur.Type,
-                Role: f.Id == AssignmentFields.Assignee ? null : f.Name, People: others(), FieldId: f.Id)
+                Role: f.Id == AssignmentFields.Assignee ? null : f.Name, People: others().Names, FieldId: f.Id, Held: others().Held)
             : null))
         {
             Counts = f => _host.RoleCountsAsync(f, _key), // other open tasks each person holds in the role
+            Joint = _host.AutoAssigner.JointAsync, // ⚡ Auto: the roles chosen together, as the team's history goes
         };
         roles.Changed += (f, id) => _ = SetRoleAsync(f, id);
-        roles.SaveAsync = SetRoleAsync; // ⚡ Auto: each pick written before the next role is asked
+        roles.SaveAsync = SetRoleAsync; // ⚡ Auto: each pick written one at a time
         return roles;
     }
 

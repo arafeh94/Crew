@@ -32,11 +32,14 @@ internal static class AutoAssignPage
             : Line("Nobody", "Jeff didn't name anyone on the team", accent: false)));
 
         // Everyone, ranked.
-        page.Children.Add(SectionLabel("How Jeff scored each person"));
+        page.Children.Add(SectionLabel(run.Final is null ? "How Jeff scored each person" : "How each person scored"));
         var ranking = run.Ranking;
         var top = ranking.Count > 0 ? Math.Max(ranking[0].Probability, 0.0001) : 1;
         page.Children.Add(Group([.. ranking.Select(r => Person(r.Candidate, r.Probability, top, r.Candidate.Member == run.Pick?.Member))]));
-        page.Children.Add(Help($"The {ranking.Count} most recently active people, each described by their latest issues. The scores add up to 100%."));
+        page.Children.Add(Help(run.Final is null
+            ? $"The {ranking.Count} most recently active people, each described by their latest issues. The scores add up to 100%."
+            : $"The {ranking.Count} most recently active people, each described by their latest issues. Jeff's scores are weighed with "
+              + $"the team's history: how often each person holds the role, and beside whom in the issue's other roles. The scores add up to 100%."));
 
         // What Jeff was given.
         page.Children.Add(SectionLabel("What Jeff was given"));

@@ -33,8 +33,9 @@ public static class AutoAssign
     /// Who is already in the issue's other people fields (field name → name, e.g. Lead → Aya), for Jeff to predict from.
     /// </param>
     /// <param name="FieldId">The role's Jira field (customfield_10050): each candidate's history is their issues in it.</param>
+    /// <param name="Held">The same people by field id → account id (roles only), for the team's history (<see cref="Weigh"/>).</param>
     public sealed record Issue(string? Key, string Title, string Description, string? Type, string? Role = null,
-        IReadOnlyDictionary<string, string>? People = null, string? FieldId = null)
+        IReadOnlyDictionary<string, string>? People = null, string? FieldId = null, IReadOnlyDictionary<string, string>? Held = null)
     {
         /// <summary>The people field being filled, by its name: the role, or "Assignee".</summary>
         public string Position => Role is { Length: > 0 } r ? r : "Assignee";
@@ -64,15 +65,97 @@ public static class AutoAssign
     }
 
     /// <summary>One auto assign: what Jeff was given and what it answered, for the More tab.</summary>
+    /// <param name="Final">
+    /// Each candidate's chance (by key) once the team's history is weighed in (<see cref="Weigh"/>); null when there was
+    /// no history: then Jeff's own.
+    /// </param>
     public sealed record Run(Issue Issue, string Project, IReadOnlyList<string> OpenIssues, IReadOnlyList<Candidate> Candidates,
-        IReadOnlyDictionary<string, TeamMember> Keys, DecisionEngine.Answer? Answer, Pick? Pick, string Provider, DateTimeOffset At)
+        IReadOnlyDictionary<string, TeamMember> Keys, DecisionEngine.Answer? Answer, Pick? Pick, string Provider, DateTimeOffset At,
+        IReadOnlyDictionary<string, double>? Final = null)
     {
-        /// <summary>Every candidate with Jeff's probability for them, highest first (0 for one it gave none).</summary>
+        /// <summary>Every candidate with their chance (the history weighed in, else Jeff's), highest first.</summary>
         public IReadOnlyList<(Candidate Candidate, string Key, double Probability)> Ranking =>
-            Keys.Select(kv => (Candidates.First(c => c.Member == kv.Value), kv.Key,
-                    Answer?.Scores?.FirstOrDefault(s => s.Key.Equals(kv.Key, StringComparison.OrdinalIgnoreCase)).Value ?? 0))
+            Keys.Select(kv => (Candidates.First(c => c.Member == kv.Value), kv.Key, Final?.GetValueOrDefault(kv.Key) ?? JeffScore(kv.Key)))
                 .OrderByDescending(x => x.Item3).ToList();
+
+        /// <summary>Jeff's own probability for a candidate (0 for one it gave none).</summary>
+        public double JeffScore(string key) =>
+            Answer?.Scores?.FirstOrDefault(s => s.Key.Equals(key, StringComparison.OrdinalIgnoreCase)).Value ?? 0;
     }
+
+    /// <summary>
+    /// Jeff's probabilities for a role (by candidate key) with the team's history weighed in: each person's share of
+    /// the role, and how they go with who holds the issue's other roles (<see cref="RoleHistory.Lift"/>), so a lead
+    /// isn't made the QA of their own issue unless they do that. Jeff alone for the assignee (who holds it changes with
+    /// the issue's stage) or when the role has no history. Sums to 1.
+    /// </summary>
+    public static IReadOnlyDictionary<string, double> Weigh(Issue issue, IReadOnlyDictionary<string, TeamMember> keys,
+        Func<string, double> jeff, RoleHistory? history)
+    {
+        var field = issue.FieldId;
+        var useHistory = history is not null && field is { Length: > 0 } && field != AssignmentFields.Assignee && history.Knows(field);
+        var raw = keys.ToDictionary(kv => kv.Key, kv =>
+        {
+            var p = jeff(kv.Key) + 0.02; // a little for everyone: Jeff's zero is a guess too
+            if (!useHistory) return p;
+            var who = kv.Value.AccountId;
+            p *= history!.Share(field!, who, keys.Count);
+            foreach (var (other, them) in issue.Held ?? new Dictionary<string, string>())
+                if (!other.Equals(field, StringComparison.OrdinalIgnoreCase) && them.Length > 0)
+                    p *= history.Lift(other, them, field!, who, keys.Count);
+            return p;
+        }, StringComparer.OrdinalIgnoreCase);
+        var sum = raw.Values.Sum();
+        return raw.ToDictionary(kv => kv.Key, kv => sum > 0 ? kv.Value / sum : 0, StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Auto for several roles at once: the people for <paramref name="chances"/> (field id → account id → chance, each
+    /// already weighed against the roles held before) chosen together, the best combination of each role's chance and
+    /// how the picks go with each other in the team's history (<see cref="RoleHistory.Lift"/>). Asked one by one, each
+    /// role's best was taken alone and one person could end up Lead, QA and Developer. Each role's
+    /// <paramref name="top"/> best are tried.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> Joint(IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>> chances,
+        RoleHistory? history, int top = 6)
+    {
+        var fields = chances.Where(c => c.Value.Count > 0).Select(c => c.Key).ToList();
+        var options = fields.Select(f => chances[f].OrderByDescending(kv => kv.Value).Take(top).ToList()).ToList();
+        var best = new Dictionary<string, string>();
+        var bestScore = double.NegativeInfinity;
+        var pick = new int[fields.Count];
+        void Try(int i, double score)
+        {
+            if (i == fields.Count)
+            {
+                if (score <= bestScore) return;
+                bestScore = score;
+                best = fields.Select((f, n) => (f, options[n][pick[n]].Key)).ToDictionary(x => x.f, x => x.Key);
+                return;
+            }
+            for (var c = 0; c < options[i].Count; c++)
+            {
+                pick[i] = c;
+                var (who, chance) = options[i][c];
+                var s = score + Math.Log(Math.Max(chance, 1e-9));
+                if (history is not null)
+                    for (var j = 0; j < i; j++)
+                    {
+                        var (them, _) = options[j][pick[j]];
+                        if (history.Knows(fields[j]) && history.Knows(fields[i]))
+                            s += Math.Log(history.Lift(fields[j], them, fields[i], who, chances[fields[i]].Count));
+                    }
+                Try(i + 1, s);
+            }
+        }
+        Try(0, 0);
+        return best;
+    }
+
+    /// <summary>JQL for issues where any of <paramref name="fields"/> (role field ids) is filled: the history's search.</summary>
+    public static string FilledJql(IEnumerable<string> fields) =>
+        "(" + string.Join(" OR ", fields.Select(f => f.StartsWith("customfield_", StringComparison.Ordinal)
+            ? $"cf[{f["customfield_".Length..]}] is not EMPTY" : $"{f} is not EMPTY")) + ")";
 
     /// <summary>
     /// How well a pick fits, from Jeff's confidence: Strong fit (70% and up), Good fit (45%), Possible fit (25%),

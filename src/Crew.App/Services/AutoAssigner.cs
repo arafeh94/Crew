@@ -117,11 +117,21 @@ public sealed class AutoAssigner(AppHost host)
             var keys = AutoAssign.Keys(candidates);
             var project = AutoAssign.Project(settings);
             var prompt = AutoAssign.Prompt(issue, project, open, candidates, keys);
+            var past = role is null ? null : RoleHistoryAsync([role, .. issue.Held?.Keys ?? []], ct); // side by side with Jeff
             var answer = await host.Jeff.DecideAsync(AutoAssign.Function, prompt, ct);
-            var run = new AutoAssign.Run(issue, project, AutoAssign.OpenLines(issue, open), candidates, keys, answer,
-                AutoAssign.Read(answer, keys), "jeff", DateTimeOffset.Now);
+            var jeffPick = AutoAssign.Read(answer, keys);
+            var history = past is null ? null : await past;
+            var draft = new AutoAssign.Run(issue, project, AutoAssign.OpenLines(issue, open), candidates, keys, answer, jeffPick, "jeff", DateTimeOffset.Now);
+            // Jeff's answer with no scores names one person: that one is all it gave.
+            double Jeff(string key) => answer?.Scores is { Count: > 0 } ? draft.JeffScore(key)
+                : jeffPick is { } p && keys.GetValueOrDefault(key) == p.Member ? p.Confidence : 0;
+            var final = history is null || jeffPick is null ? null : AutoAssign.Weigh(issue, keys, Jeff, history);
+            var pick = final is null ? jeffPick
+                : final.MaxBy(kv => kv.Value) is var (best, chance) ? new AutoAssign.Pick(keys[best], chance) : jeffPick;
+            var run = draft with { Pick = pick, Final = final };
             Log.Write($"auto assign: {issue.Key ?? "new issue"} as {issue.Position} -> {run.Pick?.Member.DisplayName ?? "nobody"} ({run.Pick?.Confidence:0.00}) of {candidates.Count}"
-                + $" (judged by their issues as {candidates.FirstOrDefault()?.As ?? issue.Position})");
+                + $" (judged by their issues as {candidates.FirstOrDefault()?.As ?? issue.Position}"
+                + (final is null ? ")" : $"; Jeff alone: {jeffPick?.Member.DisplayName} ({jeffPick?.Confidence:0.00}), history of {history!.Issues} issues)"));
             return (run, null);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
@@ -141,6 +151,58 @@ public sealed class AutoAssigner(AppHost host)
         var openIssues = await open;
         _cache = (DateTimeOffset.UtcNow, team, assigned, openIssues);
         return (assigned, openIssues);
+    }
+
+    private (DateTimeOffset At, string Fields, Task<RoleHistory?> Read)? _history;
+
+    /// <summary>How many past issues the team's role history is counted from (the newest).</summary>
+    private const int HistoryIssues = 300;
+
+    /// <summary>
+    /// Who held which role on the projects' latest issues (<see cref="RoleHistory"/>): one search, kept 30 minutes and
+    /// shared by asks made at the same time. Null when it can't be read (Auto then goes by Jeff alone).
+    /// </summary>
+    public Task<RoleHistory?> RoleHistoryAsync(IEnumerable<string> roleFields, CancellationToken ct)
+    {
+        var wanted = roleFields.Where(f => f != AssignmentFields.Assignee).ToList();
+        host.Jira.KnowPeopleFields(wanted); // searches read who holds them
+        var fields = host.Jira.PeopleFields.Order(StringComparer.Ordinal).ToList();
+        var key = string.Join(",", fields);
+        lock (_held)
+        {
+            if (_history is { } h && h.Fields == key && DateTimeOffset.UtcNow - h.At < TimeSpan.FromMinutes(30) && !h.Read.IsFaulted) return h.Read;
+            var read = Read();
+            _history = (DateTimeOffset.UtcNow, key, read);
+            return read;
+        }
+
+        async Task<RoleHistory?> Read()
+        {
+            if (fields.Count == 0) return null;
+            try
+            {
+                var projects = string.Join(", ", host.Settings.ProjectKeys.Select(k => '"' + k + '"'));
+                var issues = await host.Jira.SearchAsync($"project in ({projects}) AND {AutoAssign.FilledJql(fields)} ORDER BY created DESC", ct, HistoryIssues);
+                return RoleHistory.From(issues, fields);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Log.Write("auto assign: couldn't read the role history: " + ex.Message);
+                return null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Auto for several roles at once (the roles dropdown's Auto): each role's chances, already weighed, chosen together
+    /// so the picks go with each other (<see cref="AutoAssign.Joint"/>): field id → account id.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<string, string>> JointAsync(IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>> chances, CancellationToken ct)
+    {
+        var history = await RoleHistoryAsync(chances.Keys, ct);
+        var picks = AutoAssign.Joint(chances, history);
+        Log.Write("auto assign: together -> " + string.Join(", ", picks.Select(p => $"{p.Key} {host.Settings.Team.FirstOrDefault(m => m.AccountId == p.Value)?.DisplayName ?? p.Value}")));
+        return picks;
     }
 
     private readonly Dictionary<string, (DateTimeOffset At, Task<IReadOnlyDictionary<TeamMember, IReadOnlyList<JiraIssue>>> Search)> _held = [];

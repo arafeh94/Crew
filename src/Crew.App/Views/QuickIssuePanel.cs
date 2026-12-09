@@ -1230,9 +1230,10 @@ public sealed class QuickIssuePanel
     {
         // Jeff is told which field it fills and who is in the card's other rows at the click.
         var roles = new AssignmentsPicker((f, others) => _host.AutoAssigner.For(() => new Crew.Core.Ai.AutoAssign.Issue(null,
-            _title.Text, _description.Text, _type.Selected, Role: f.Id == AssignmentFields.Assignee ? null : f.Name, People: others(), FieldId: f.Id)))
+            _title.Text, _description.Text, _type.Selected, Role: f.Id == AssignmentFields.Assignee ? null : f.Name, People: others().Names, FieldId: f.Id, Held: others().Held)))
         {
             Counts = f => _host.RoleCountsAsync(f, null), // open tasks each person already holds in the role
+            Joint = _host.AutoAssigner.JointAsync, // ⚡ Auto: the roles chosen together, as the team's history goes
         };
         roles.Changed += (f, id) =>
         {
