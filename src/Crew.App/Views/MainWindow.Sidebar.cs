@@ -57,7 +57,7 @@ public sealed partial class MainWindow
         _sideCorner.Fill = Brush("CrewStripBackground");
         _sideCorner.Data = (Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Geometry), "M0,0 H10 A10,10 0 0 0 0,10 Z");
         _sideCorner.Opacity = _sidebar.Opacity;
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(toggle, SidebarHidden ? "Show sidebar" : "Hide sidebar");
+        Named(toggle, SidebarHidden ? "Show sidebar" : "Hide sidebar");
         _tabs.SelectionChanged += (_, _) => ShowSideSelection();
         return (_sidebar, _sideCorner);
     }
@@ -82,8 +82,19 @@ public sealed partial class MainWindow
         };
         var clear = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         Paint(b, clear, Hex(p.Card), Hex(p.Card2), Hex(p.Text1), Hex(p.Text1), clear, clear);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, name);
+        Named(b, name);
         return b;
+    }
+
+    /// <summary>
+    /// A sidebar button's name: read by screen readers, and shown beside it on hover (the user asked for it: the icons
+    /// alone don't say which tab is which). Set again when the tab's name changes.
+    /// </summary>
+    private static void Named(Button b, string name)
+    {
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, name);
+        if (ToolTipService.GetToolTip(b) is ToolTip tip) tip.Content = name;
+        else ToolTipService.SetToolTip(b, new ToolTip { Content = name, Placement = Microsoft.UI.Xaml.Controls.Primitives.PlacementMode.Right });
     }
 
     /// <summary>
@@ -98,7 +109,7 @@ public sealed partial class MainWindow
         var onDisk = _host.SettingsStore.Load();
         Remember(onDisk);
         _host.SettingsStore.Save(onDisk);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(toggle, hidden ? "Show sidebar" : "Hide sidebar");
+        Named(toggle, hidden ? "Show sidebar" : "Hide sidebar");
 
         _sideSlide?.Stop(); // a second click mid-slide turns it around
         _sideSlide = null;
@@ -149,7 +160,7 @@ public sealed partial class MainWindow
             var t = pinned[i];
             var entry = SideEntryOf(t);
             t.Visibility = Visibility.Collapsed; // in the sidebar, not the strip
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(entry.Button, SideName(t));
+            Named(entry.Button, SideName(t));
             var at = _sidePins.Children.IndexOf(entry.Cell);
             if (at == i) continue;
             if (at >= 0) _sidePins.Children.RemoveAt(at);
