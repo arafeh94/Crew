@@ -29,9 +29,9 @@ internal static class GalleryCards
         var store = WidgetHost.Instance.Store;
         var items = Gallery.List(Path.Combine(AppContext.BaseDirectory, "WidgetGallery"));
         if (items.Count == 0) return new TextBlock { Text = "No ready-made widgets in this build.", Foreground = Theme.B(p.Text2) };
-        var had = items.ToDictionary(i => i.Slug, i => store.Installed(i) is not null);
-        // Featured first, then not installed, then installed; by name within each (the gallery's own order).
-        var ordered = items.OrderBy(i => i.Color is null ? 1 : 0).ThenBy(i => had[i.Slug] ? 1 : 0).ToList();
+        // The featured widgets, in featured.json's order; the store (Show all) has every one.
+        var ordered = items.Where(i => i.Featured is not null).OrderBy(i => i.Featured).ToList();
+        if (ordered.Count == 0) ordered = items.Take(Shown).ToList(); // a build without featured.json
 
         var count = new TextBlock { FontSize = 12.5, Foreground = Theme.B(p.Text2), VerticalAlignment = VerticalAlignment.Center };
         void Count()
@@ -41,6 +41,7 @@ internal static class GalleryCards
             count.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
         Count();
+        Follow(count, _ => Count()); // an install or removal elsewhere (the store) changes the count too
         var title = new TextBlock
         {
             Text = heading.ToUpperInvariant(),
@@ -62,7 +63,6 @@ internal static class GalleryCards
         {
             var row = Row(ordered[i], onboarding, id => { installed?.Invoke(id); Count(); }, Count);
             if (i > 0) row.BorderThickness = new Thickness(0, 1, 0, 0);
-            if (i >= Shown) row.Visibility = Visibility.Collapsed;
             list.Children.Add(row);
         }
         var box = new Border
@@ -74,38 +74,99 @@ internal static class GalleryCards
             Child = list,
         };
 
-        // "Show all 7 widgets": the rest of the rows, in place.
+        // "Show all 11 widgets": the widget store, in its tab.
         var more = LinkButton($"Show all {items.Count} widgets");
         more.HorizontalAlignment = HorizontalAlignment.Center;
-        more.Visibility = items.Count > Shown ? Visibility.Visible : Visibility.Collapsed;
-        more.Click += (_, _) =>
-        {
-            foreach (var row in list.Children) row.Visibility = Visibility.Visible;
-            more.Visibility = Visibility.Collapsed;
-        };
+        more.Visibility = items.Count > ordered.Count ? Visibility.Visible : Visibility.Collapsed;
+        more.Click += (_, _) => App.OpenWidgetStore();
         return new StackPanel { Spacing = 10, Children = { head, box, more } };
     }
 
-    private static Border Row(GalleryItem item, bool onboarding, Action<string> installedNow, Action changed)
+    /// <summary>A gallery widget was installed, updated or removed (by its slug): every view showing it reads it again.</summary>
+    private static event Action<string>? Changed;
+    private static int _changes;
+
+    /// <summary>
+    /// Runs <paramref name="changed"/> with the slug after each install, update or removal while
+    /// <paramref name="element"/> is on screen; one that changed while it was away runs once when it's back.
+    /// </summary>
+    internal static void Follow(FrameworkElement element, Action<string> changed)
+    {
+        var seen = _changes;
+        void On(string slug) { seen = _changes; changed(slug); }
+        element.Loaded += (_, _) =>
+        {
+            Changed -= On;
+            Changed += On;
+            if (seen != _changes) { seen = _changes; changed(""); }
+        };
+        element.Unloaded += (_, _) => Changed -= On;
+    }
+
+    private static void Raise(string slug)
+    {
+        _changes++;
+        Changed?.Invoke(slug);
+    }
+
+    /// <summary>Installs a gallery widget (a pinned tab, brought to the front when <paramref name="select"/>). Its id.</summary>
+    internal static string Install(GalleryItem item, bool select)
+    {
+        var id = WidgetHost.Instance.Store.Install(item.Dir).Id;
+        App.ShowInstalledWidget(id, select);
+        Raise(item.Slug);
+        return id;
+    }
+
+    /// <summary>Puts the gallery's copy over the installed one (Update, Reinstall): its id, or null if it's gone.</summary>
+    internal static string? Reinstall(GalleryItem item, bool select)
+    {
+        var store = WidgetHost.Instance.Store;
+        if (store.Installed(item) is not { } had) { Raise(item.Slug); return null; }
+        var id = store.Reinstall(had.Id, item.Dir).Id;
+        App.ReloadWidget(id, select);
+        Raise(item.Slug);
+        return id;
+    }
+
+    /// <summary>Uninstalls it, after asking. True when it went.</summary>
+    internal static async Task<bool> RemoveAsync(GalleryItem item)
+    {
+        if (WidgetHost.Instance.Store.Installed(item) is not { } had) { Raise(item.Slug); return false; }
+        if (!await App.UninstallWidgetAsync(had.Id)) return false;
+        Raise(item.Slug);
+        return true;
+    }
+
+    /// <summary>A widget's icon on its tile: tinted with its card colour, else plain.</summary>
+    internal static Border Tile(GalleryItem item, double size)
+    {
+        var p = Theme.Current;
+        var hex = Hex(item.Color);
+        return new Border
+        {
+            Width = size,
+            Height = size,
+            CornerRadius = new CornerRadius(size * 0.22),
+            Background = hex is null ? Theme.B(p.Card2) : Theme.Soft(hex),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new FontIcon { Glyph = item.Icon, FontSize = size * 0.44, Foreground = Theme.B(hex is null ? p.Text1 : Theme.TextOn(hex)) },
+        };
+    }
+
+    /// <summary>
+    /// One widget's row: its tile, name, tags and version, a one-line description, and Install, Update or ✓ Installed
+    /// (Reinstall · Remove on hover). <paramref name="select"/>: an install or update brings its tab to the front.
+    /// </summary>
+    internal static Border Row(GalleryItem item, bool onboarding, Action<string> installedNow, Action changed, bool select = true)
     {
         var p = Theme.Current;
         var store = WidgetHost.Instance.Store;
-        var hex = Hex(item.Color);
-
-        var tile = new Border
-        {
-            Width = 36,
-            Height = 36,
-            CornerRadius = new CornerRadius(8),
-            Background = hex is null ? Theme.B(p.Card2) : Theme.Soft(hex),
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = new FontIcon { Glyph = item.Icon, FontSize = 16, Foreground = Theme.B(hex is null ? p.Text1 : Theme.TextOn(hex)) },
-        };
+        var tile = Tile(item, 36);
         var name = new TextBlock { Text = item.Name, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), VerticalAlignment = VerticalAlignment.Center };
         var version = new TextBlock { FontSize = 11.5, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
         var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { name } };
-        if (hex is not null) line.Children.Add(Tag("Featured", hex));
-        if (item.Type is { } type) line.Children.Add(Tag(type, TypeHex(type)));
+        foreach (var t in Tags(item)) line.Children.Add(t);
         line.Children.Add(version);
         var description = new TextBlock
         {
@@ -118,8 +179,8 @@ internal static class GalleryCards
         var words = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { line, description } };
 
         // The right side shows one of: Install, Update, ✓ Installed, or (hovering or clicking ✓ Installed) Reinstall · Remove.
-        var install = CrewButton("", "Install");
-        var update = CrewButton("", "Update", primary: true);
+        var install = CrewButton("\uE896", "Install");
+        var update = CrewButton("\uE895", "Update", primary: true);
         var done = new Button
         {
             Content = new StackPanel
@@ -128,7 +189,7 @@ internal static class GalleryCards
                 Spacing = 6,
                 Children =
                 {
-                    new FontIcon { Glyph = "", FontSize = 12 },
+                    new FontIcon { Glyph = "\uE73E", FontSize = 12 },
                     new TextBlock { Text = "Installed", FontSize = 12.5, FontWeight = FontWeights.SemiBold },
                 },
             },
@@ -140,8 +201,8 @@ internal static class GalleryCards
         var ok = Theme.B(Theme.TextOn(p.Success));
         Paint(done, clear, clear, clear, ok, ok, clear, clear);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(done, $"{item.Name} is installed: reinstall or remove");
-        var reinstall = CrewButton("", "Reinstall", text: true);
-        var remove = CrewButton("", "Remove", text: true);
+        var reinstall = CrewButton("\uE72C", "Reinstall", text: true);
+        var remove = CrewButton("\uE74D", "Remove", text: true);
         var manage = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { reinstall, remove } };
         var actions = new Grid { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, Children = { install, update, done, manage } };
         foreach (var e in actions.Children.OfType<FrameworkElement>()) e.HorizontalAlignment = HorizontalAlignment.Right;
@@ -177,6 +238,7 @@ internal static class GalleryCards
             Show();
         }
         Refresh();
+        Follow(row, slug => { if (slug.Length == 0 || slug == item.Slug) Refresh(); });
 
         if (!onboarding)
         {
@@ -187,32 +249,29 @@ internal static class GalleryCards
                 () => { row.Background = clear; managing = false; Show(); });
             done.Click += (_, _) => { managing = true; Show(); reinstall.Focus(FocusState.Keyboard); };
         }
-        install.Click += (_, _) =>
+        // Each action refreshes this row, and every other view of the widget, through Raise.
+        install.Click += (_, _) => installedNow(Install(item, select && !onboarding));
+        void Again()
         {
-            var id = store.Install(item.Dir).Id;
-            App.ShowInstalledWidget(id, select: !onboarding);
-            installedNow(id);
-            Refresh();
-        };
-        void Reinstall()
-        {
-            if (store.Installed(item) is not { } had) { Refresh(); return; }
-            var id = store.Reinstall(had.Id, item.Dir).Id;
-            App.ReloadWidget(id, select: !onboarding);
-            installedNow(id);
-            Refresh();
+            if (Reinstall(item, select && !onboarding) is { } id) installedNow(id);
         }
-        update.Click += (_, _) => Reinstall();
-        reinstall.Click += (_, _) => Reinstall();
+        update.Click += (_, _) => Again();
+        reinstall.Click += (_, _) => Again();
         remove.Click += async (_, _) =>
         {
-            if (store.Installed(item) is not { } had) { Refresh(); return; }
-            if (!await App.UninstallWidgetAsync(had.Id)) return;
+            if (!await RemoveAsync(item)) return;
             managing = false;
-            Refresh();
+            Show();
             changed();
         };
         return row;
+    }
+
+    /// <summary>The tags beside a widget's name: FEATURED (in its card colour, else the accent), then its type.</summary>
+    internal static IEnumerable<Border> Tags(GalleryItem item)
+    {
+        if (item.Featured is not null) yield return Tag("Featured", Hex(item.Color) ?? Theme.Current.Accent);
+        if (item.Type is { } type) yield return Tag(type, TypeHex(type));
     }
 
     /// <summary>An accent text link ("Show all 7 widgets").</summary>
@@ -244,7 +303,7 @@ internal static class GalleryCards
     };
 
     /// <summary>"v1.2", or "v1.1 → v1.2" when an installed older version is given; empty without a version.</summary>
-    private static string Version(string? shipped, string? installed) =>
+    internal static string Version(string? shipped, string? installed) =>
         shipped is null ? "" : installed is not null && installed != shipped ? $"v{installed} → v{shipped}" : "v" + shipped;
 
     /// <summary>The theme colour for a meta.json colour role, or null for a plain row.</summary>

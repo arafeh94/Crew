@@ -711,6 +711,24 @@ public sealed partial class MainWindow : Window
         if (select) _tabs.SelectedItem = _reportsTab;
     }
 
+    private TabViewItem? _storeTab;
+
+    /// <summary>Opens the widget store (every ready-made widget, to install) or switches to it.</summary>
+    public void OpenWidgetStoreTab()
+    {
+        if (_storeTab is null || !_tabs.TabItems.Contains(_storeTab))
+        {
+            _storeTab = new TabViewItem
+            {
+                Header = TabTitle("Widget store"),
+                IconSource = new FontIconSource { Glyph = "\uE719" }, // shop
+                Content = Opening(Page(new WidgetStorePage().Root)),
+            };
+            _tabs.TabItems.Add(_storeTab);
+        }
+        _tabs.SelectedItem = _storeTab;
+    }
+
     /// <summary>Opens the decision model Install Guide or switches to it.</summary>
     public void OpenDecisionGuideTab()
     {

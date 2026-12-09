@@ -233,6 +233,13 @@ public partial class App : Application
         _main!.AddInstalledWidget(widgetId, select);
     }
 
+    /// <summary>The widget store tab (the gallery's Show all, the launcher's Store).</summary>
+    public static void OpenWidgetStore()
+    {
+        ShowMain();
+        _main!.OpenWidgetStoreTab();
+    }
+
     /// <summary>Brings up a widget's tab, if it is still open (from a "widget ready" notification).</summary>
     public static void ShowWidget(string widgetId)
     {

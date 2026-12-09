@@ -53,19 +53,20 @@ public sealed partial class MainWindow
     /// </summary>
     private void OpenLauncher(FrameworkElement anchor)
     {
-        const string New = "new:", Unpack = "unpack:";
+        const string New = "new:", Unpack = "unpack:", Shop = "store:";
         var store = WidgetHost.Instance.Store;
         var saved = _widgetPages.Values.Where(p => p.Saved).ToList();
         var picker = new GridPicker(columns: 4)
         {
             Header = "Widgets",
             Command = true,
-            PinnedOf = id => id is New or Unpack ? null : store.Get(id).Pinned,
+            PinnedOf = id => id is New or Unpack or Shop ? null : store.Get(id).Pinned,
         };
-        picker.Set([.. saved.Select(p => (p.Id, p.Name, p.Icon)), (New, "New", "\uE710"), (Unpack, "Unpack", WidgetPacks.UnpackGlyph)], "");
+        picker.Set([.. saved.Select(p => (p.Id, p.Name, p.Icon)), (New, "New", "\uE710"), (Shop, "Store", "\uE719"), (Unpack, "Unpack", WidgetPacks.UnpackGlyph)], "");
         picker.Changed += id =>
         {
             if (id == New) NewWidget();
+            else if (id == Shop) OpenWidgetStoreTab();
             else if (id == Unpack) _ = WidgetPacks.UnpackAsync(anchor, select: true);
             else OpenWidget(id);
         };
