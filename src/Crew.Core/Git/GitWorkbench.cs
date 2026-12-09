@@ -376,23 +376,42 @@ public sealed class GitWorkbench(IGitRunner git)
     /// The commits on <paramref name="branch"/> that no other branch holds, local or remote: what deleting it loses.
     /// With <paramref name="upstream"/> ("origin/x", deleted too), its copy on the remote doesn't count either.
     /// </summary>
-    public async Task<int> LostCommitsAsync(string repo, string branch, string? upstream, CancellationToken ct)
+    public Task<int> LostCommitsAsync(string repo, string branch, string? upstream, CancellationToken ct) =>
+        LostCommitsAsync(repo, [branch], upstream is null ? [] : [upstream], ct);
+
+    /// <summary>
+    /// The commits on any of <paramref name="branches"/> that no other branch holds, counted once, in one git call:
+    /// what deleting them all loses (a commit only they share counts). Their <paramref name="upstreams"/>, deleted
+    /// too, don't hold anything either.
+    /// </summary>
+    public async Task<int> LostCommitsAsync(string repo, IReadOnlyList<string> branches, IReadOnlyList<string> upstreams, CancellationToken ct)
     {
-        List<string> args = ["rev-list", "--count", "refs/heads/" + branch, "--not", "--exclude=" + branch, "--branches"];
-        if (upstream is not null) args.Add("--exclude=" + upstream);
+        if (branches.Count == 0) return 0;
+        List<string> args = ["rev-list", "--count", .. branches.Select(b => "refs/heads/" + b), "--not"];
+        args.AddRange(branches.Select(b => "--exclude=" + b));
+        args.Add("--branches");
+        args.AddRange(upstreams.Select(u => "--exclude=" + u));
         args.Add("--remotes");
         return int.TryParse((await git.RunAsync(repo, args, ct)).Trim(), out var n) ? n : 0;
     }
 
     /// <summary>Deletes a local branch, merged or not (the dialog has said what would be lost).</summary>
-    public async Task DeleteBranchAsync(string repo, string branch, CancellationToken ct) =>
-        await git.RunAsync(repo, ["branch", "--quiet", "-D", branch], ct);
+    public Task DeleteBranchAsync(string repo, string branch, CancellationToken ct) => DeleteBranchesAsync(repo, [branch], ct);
+
+    /// <summary>Deletes local branches, merged or not, in one git call.</summary>
+    public async Task DeleteBranchesAsync(string repo, IReadOnlyList<string> branches, CancellationToken ct)
+    {
+        if (branches.Count > 0) await git.RunAsync(repo, ["branch", "--quiet", "-D", .. branches], ct);
+    }
 
     /// <summary>Deletes a branch on its remote: "origin/feature/x" → push origin --delete feature/x.</summary>
-    public async Task DeleteRemoteBranchAsync(string repo, string upstream, CancellationToken ct)
+    public Task DeleteRemoteBranchAsync(string repo, string upstream, CancellationToken ct) => DeleteRemoteBranchesAsync(repo, [upstream], ct);
+
+    /// <summary>Deletes branches on their remotes: one push per remote ("origin/a", "origin/b" → push origin --delete a b).</summary>
+    public async Task DeleteRemoteBranchesAsync(string repo, IReadOnlyList<string> upstreams, CancellationToken ct)
     {
-        var (remote, branch) = SplitUpstream(upstream);
-        await git.RunAsync(repo, ["push", "--quiet", remote, "--delete", branch], ct);
+        foreach (var remote in upstreams.Select(SplitUpstream).GroupBy(x => x.Remote))
+            await git.RunAsync(repo, ["push", "--quiet", remote.Key, "--delete", .. remote.Select(x => x.Branch)], ct);
     }
 
     /// <summary>"origin/feature/x" → ("origin", "feature/x").</summary>

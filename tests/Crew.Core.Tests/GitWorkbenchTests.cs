@@ -356,6 +356,29 @@ public class GitWorkbenchTests : IDisposable
     }
 
     [Fact]
+    public async Task Delete_several_branches_at_once_counting_what_only_they_hold()
+    {
+        await SetUp();
+        var ct = CancellationToken.None;
+        await Git(Mine, "fetch", "-q");
+        // "only-two" sits on two new branches and nowhere else: each alone loses nothing, both together lose it.
+        await Git(Mine, "switch", "-q", "-c", "one", "clash");
+        await Commit(Mine, "c.txt", "c", "only-two");
+        await Git(Mine, "branch", "two");
+        await Git(Mine, "switch", "-q", "main");
+        Assert.Equal(0, await Bench.LostCommitsAsync(Mine, "one", null, ct));
+        Assert.Equal(1, await Bench.LostCommitsAsync(Mine, ["one", "two"], [], ct)); // "only-two" ("mine clash" stays on clash)
+
+        await Git(Mine, "push", "-q", "origin", "one", "two");
+        await Bench.DeleteRemoteBranchesAsync(Mine, ["origin/one", "origin/two"], ct);
+        await Bench.DeleteBranchesAsync(Mine, ["one", "two"], ct);
+        var left = (await Bench.BranchesAsync(Mine, ct)).Select(b => b.Name).ToList();
+        Assert.DoesNotContain("one", left);
+        Assert.DoesNotContain("two", left);
+        Assert.Equal("", (await Git(Remote, "branch", "--list", "one", "two")).Trim());
+    }
+
+    [Fact]
     public async Task Remote_branches_and_checking_one_out()
     {
         await SetUp();

@@ -26,15 +26,15 @@ internal sealed partial class GitPage
         var list = _branches.Where(b => names.Contains(b.Name) && Deletable(b)).ToList();
         if (list.Count == 0) return;
         var ups = list.ToDictionary(b => b.Name, b => Updatable(b) ? b.Upstream : null);
-        int lostHere = 0, lostBoth = 0;
+        var names2 = list.Select(b => b.Name).ToList();
+        var upstreamsAll = ups.Values.OfType<string>().ToList();
+        int lostHere, lostBoth;
         try
         {
-            foreach (var b in list)
-            {
-                var here = await Task.Run(() => _git.LostCommitsAsync(repo, b.Name, null, CancellationToken.None));
-                lostHere += here;
-                lostBoth += ups[b.Name] is { } up ? await Task.Run(() => _git.LostCommitsAsync(repo, b.Name, up, CancellationToken.None)) : here;
-            }
+            // Two git calls whatever the count (they ran per branch, one after another: a minute for 15 branches).
+            var here = Task.Run(() => _git.LostCommitsAsync(repo, names2, [], CancellationToken.None));
+            var both = upstreamsAll.Count == 0 ? here : Task.Run(() => _git.LostCommitsAsync(repo, names2, upstreamsAll, CancellationToken.None));
+            (lostHere, lostBoth) = (await here, await both);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -55,13 +55,11 @@ internal sealed partial class GitPage
         var where = remote ? GitWorkbench.SplitUpstream(upstreams[0]).Remote : "";
         await RunAsync(remote ? $"Deleted {what} here and on {where}" : $"Deleted {what}", async ct =>
         {
-            foreach (var b in list)
-            {
-                // The remote first: if it refuses (a protected branch, no rights), the branch is still here.
-                if (remote && ups[b.Name] is { } up) await Task.Run(() => _git.DeleteRemoteBranchAsync(repo, up, ct));
-                await Task.Run(() => _git.DeleteBranchAsync(repo, b.Name, ct));
-                if (_selBranch == b.Name) _selBranch = null;
-            }
+            // The remote first: if it refuses (a protected branch, no rights), the branches are still here. One push per
+            // remote and one local delete for all of them.
+            if (remote) await Task.Run(() => _git.DeleteRemoteBranchesAsync(repo, upstreams, ct));
+            await Task.Run(() => _git.DeleteBranchesAsync(repo, names2, ct));
+            if (_selBranch is { } sel && names2.Contains(sel)) _selBranch = null;
         });
     }
 
