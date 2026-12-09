@@ -58,24 +58,20 @@ internal sealed partial class GitPage
         var head = new Grid { ColumnSpacing = 8, Padding = new Thickness(16, 12, 16, 12), BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(0, 0, 0, 1) };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var bolt = new Viewbox { Width = 15, Height = 15, VerticalAlignment = VerticalAlignment.Center, Child = ClaudeIcon() };
         var title = new TextBlock { Text = "Ask Claude", FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         _askWhere.HorizontalAlignment = HorizontalAlignment.Right;
         var fold = IconButton("\uE76C", "Fold Ask Claude");
         fold.Margin = new Thickness(0, -6, -8, -6);
         fold.Click += (_, _) => { FoldAssistant(true); AiFolded.Save(1); };
-        // Beside the name: expand over the middle (the graph and commit step aside), or back.
+        // First, at the left edge it moves: expand over the middle (the graph and commit step aside), or back.
         var wide = IconButton(_wideIcon, "Expand Ask Claude");
-        wide.Margin = new Thickness(-4, -6, 0, -6);
+        wide.Margin = new Thickness(-8, -6, 0, -6);
         wide.Click += (_, _) => WidenAssistant(!_aiWide);
         Grid.SetColumn(title, 1);
-        Grid.SetColumn(wide, 2);
-        Grid.SetColumn(_askWhere, 3);
-        Grid.SetColumn(fold, 4);
-        head.Children.Add(bolt);
+        Grid.SetColumn(_askWhere, 2);
+        Grid.SetColumn(fold, 3);
         head.Children.Add(title);
         head.Children.Add(wide);
         head.Children.Add(_askWhere);
