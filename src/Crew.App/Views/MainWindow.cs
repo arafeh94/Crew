@@ -2589,19 +2589,56 @@ public sealed partial class MainWindow : Window
         return c.Card;
     }
 
-    /// <summary>A board row's right-click menu: Pin it to the top of the board, or Unpin (the tabs' pin icons).</summary>
+    /// <summary>
+    /// A board row's right-click menu, in three groups: Pin it to the top of the board (or Unpin); Group by, the grouping
+    /// button's choices with the current one ticked; Switch view, the board between the list and the grid.
+    /// </summary>
     private MenuFlyout PinMenu(string key)
     {
         var menu = new MenuFlyout();
         menu.Opening += (_, _) =>
         {
             menu.Items.Clear();
-            var pinned = BoardPins.Has(_host.Settings.PinnedIssues, key);
-            var item = new MenuFlyoutItem { Text = pinned ? "Unpin" : "Pin", Icon = new FontIcon { Glyph = pinned ? "\uE77A" : "\uE718" } };
-            item.Click += (_, _) => TogglePin(key);
-            menu.Items.Add(item);
+            var s = _host.Settings;
+            var pinned = BoardPins.Has(s.PinnedIssues, key);
+            var pin = new MenuFlyoutItem { Text = pinned ? "Unpin" : "Pin", Icon = new FontIcon { Glyph = pinned ? "\uE77A" : "\uE718" } };
+            pin.Click += (_, _) => TogglePin(key);
+            menu.Items.Add(pin);
+
+            menu.Items.Add(new MenuFlyoutSeparator());
+            menu.Items.Add(new MenuFlyoutItem { Text = "Group by", IsEnabled = false });
+            var current = BoardGrouping.Current(s);
+            foreach (var (tag, label) in BoardGrouping.All)
+            {
+                var group = new RadioMenuFlyoutItem { Text = label, GroupName = "board-grouping", IsChecked = tag == current, Icon = new FontIcon { Glyph = GroupGlyph(tag) } };
+                group.Click += (_, _) => SetGrouping(tag);
+                menu.Items.Add(group);
+            }
+
+            menu.Items.Add(new MenuFlyoutSeparator());
+            var grid = string.Equals(s.BoardLayout, "grid", StringComparison.OrdinalIgnoreCase);
+            var view = new MenuFlyoutItem
+            {
+                Text = "Switch view",
+                Icon = new FontIcon { Glyph = grid ? "\uE8FD" : "\uF0E2" },
+                KeyboardAcceleratorTextOverride = grid ? "to list" : "to grid",
+            };
+            view.Click += (_, _) =>
+            {
+                Log.Write($"board: view {(grid ? "list" : "grid")} from a row's menu");
+                SaveBoardFilters(x => x.BoardLayout = grid ? "list" : "grid");
+            };
+            menu.Items.Add(view);
         };
         return menu;
+    }
+
+    /// <summary>The row menu's Group by: as the grouping button does, and the button shows it.</summary>
+    private void SetGrouping(string grouping)
+    {
+        if (grouping == BoardGrouping.Current(_host.Settings)) return;
+        SaveBoardFilters(x => x.BoardGroupBy = grouping == BoardGrouping.Default(x) ? null : grouping);
+        RenderGroupPicker();
     }
 
     /// <summary>Pins the issue to the top of the board, or unpins it: saved at once, its kept row moves (none is built).</summary>
@@ -2871,7 +2908,7 @@ public sealed partial class MainWindow : Window
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ContextFlyout = PinMenu(t.Key); // right-click (or Shift+F10): Pin / Unpin
+        row.ContextFlyout = PinMenu(t.Key); // right-click (or Shift+F10): Pin / Unpin, Group by, Switch view
         _taskViews[t.Key] = row;
         _flashLayers[t.Key] = layer;
         return row;
