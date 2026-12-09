@@ -297,12 +297,15 @@ internal sealed partial class GitPage
         _branchFoot.Padding = new Thickness(16, 12, 16, 14);
         _branchFoot.BorderBrush = Theme.B(P.Border);
         _branchFoot.BorderThickness = new Thickness(0, 1, 0, 0);
-        _branchFoot.Children.Add(_pullAll);
-        _branchFoot.Children.Add(new TextBlock
-        {
-            Text = "Brings every local branch up to date with origin. A branch that would conflict is skipped and left as it was.",
-            FontSize = 12, Foreground = Theme.B(P.Text2), TextWrapping = TextWrapping.Wrap,
-        });
+        // Pull all, and at the row's end a (!) whose hint says what it does.
+        var pullRow = new Grid();
+        pullRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        pullRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var hint = HintIcon("Brings every local branch up to date with origin. A branch that would conflict is skipped and left as it was.");
+        Grid.SetColumn(hint, 1);
+        pullRow.Children.Add(_pullAll);
+        pullRow.Children.Add(hint);
+        _branchFoot.Children.Add(pullRow);
         Grid.SetRow(filter, 1);
         Grid.SetRow(_leftScroll, 2);
         Grid.SetRow(_branchFoot, 3);

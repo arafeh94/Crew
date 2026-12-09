@@ -546,6 +546,25 @@ internal static partial class WindowHelpers
         return b;
     }
 
+    /// <summary>
+    /// A (!) at the end of a row, its <paramref name="text"/> shown as a hint on hover: what a control does, kept off
+    /// the page (the Git tab's Pull all branches).
+    /// </summary>
+    public static FontIcon HintIcon(string text)
+    {
+        var icon = new FontIcon
+        {
+            Glyph = "\uE783",
+            FontSize = 16,
+            Foreground = Crew.App.Services.Theme.B(Crew.App.Services.Theme.Current.Text3),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 0, 0),
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(icon, text);
+        ToolTipService.SetToolTip(icon, new ToolTip { Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, MaxWidth = 280 } });
+        return icon;
+    }
+
     /// <summary>"Back to default": a counter-clockwise arrow whose last stretch is dotted (16px).</summary>
     public static UIElement ResetIcon()
     {
