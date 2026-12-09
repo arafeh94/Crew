@@ -77,6 +77,13 @@ public interface IGitRunner
     /// <summary>The same, with extra environment variables (fakes may ignore them).</summary>
     Task<string> RunAsync(string repo, IReadOnlyList<string> args, IReadOnlyDictionary<string, string>? env, CancellationToken ct) =>
         RunAsync(repo, args, ct);
+
+    /// <summary>
+    /// The same, handing each line git prints on stderr to <paramref name="progress"/> as it comes ("Receiving
+    /// objects:  45% (…)"; fakes may ignore it).
+    /// </summary>
+    Task<string> RunWithProgressAsync(string repo, IReadOnlyList<string> args, Action<string> progress, CancellationToken ct) =>
+        RunAsync(repo, args, ct);
 }
 
 /// <summary>Runs at most <paramref name="most"/> commands at once (each is a process; gh also calls GitHub).</summary>
@@ -90,6 +97,13 @@ public sealed class LimitedRunner(IGitRunner inner, int most) : IGitRunner
     {
         await _gate.WaitAsync(ct);
         try { return await inner.RunAsync(repo, args, env, ct); }
+        finally { _gate.Release(); }
+    }
+
+    public async Task<string> RunWithProgressAsync(string repo, IReadOnlyList<string> args, Action<string> progress, CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct);
+        try { return await inner.RunWithProgressAsync(repo, args, progress, ct); }
         finally { _gate.Release(); }
     }
 }
@@ -111,7 +125,14 @@ public sealed class ProcessGitRunner(string program = "git", TimeSpan? timeout =
 
     public Task<string> RunAsync(string repo, IReadOnlyList<string> args, CancellationToken ct) => RunAsync(repo, args, null, ct);
 
-    public async Task<string> RunAsync(string repo, IReadOnlyList<string> args, IReadOnlyDictionary<string, string>? env, CancellationToken ct)
+    public Task<string> RunAsync(string repo, IReadOnlyList<string> args, IReadOnlyDictionary<string, string>? env, CancellationToken ct) =>
+        RunCoreAsync(repo, args, env, null, ct);
+
+    public Task<string> RunWithProgressAsync(string repo, IReadOnlyList<string> args, Action<string> progress, CancellationToken ct) =>
+        RunCoreAsync(repo, args, null, progress, ct);
+
+    private async Task<string> RunCoreAsync(string repo, IReadOnlyList<string> args, IReadOnlyDictionary<string, string>? env, Action<string>? progress,
+        CancellationToken ct)
     {
         var psi = new ProcessStartInfo(program)
         {
@@ -134,7 +155,7 @@ public sealed class ProcessGitRunner(string program = "git", TimeSpan? timeout =
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(_timeout);
         var stdout = p.StandardOutput.ReadToEndAsync(timeout.Token);
-        var stderr = p.StandardError.ReadToEndAsync(timeout.Token);
+        var stderr = progress is null ? p.StandardError.ReadToEndAsync(timeout.Token) : ReadLinesAsync(p.StandardError, progress, timeout.Token);
         try { await p.WaitForExitAsync(timeout.Token); }
         catch (OperationCanceledException)
         {
@@ -144,8 +165,38 @@ public sealed class ProcessGitRunner(string program = "git", TimeSpan? timeout =
             throw;
         }
         if (p.ExitCode != 0)
-            throw new GitException((await stderr).Trim() is { Length: > 0 } e ? e : $"{program} exited with {p.ExitCode}", p.ExitCode, await stdout);
+        {
+            var error = (await stderr).Trim();
+            if (progress is not null) error = GitProgress.WithoutProgress(error);
+            throw new GitException(error is { Length: > 0 } e ? e : $"{program} exited with {p.ExitCode}", p.ExitCode, await stdout);
+        }
         return await stdout;
+    }
+
+    /// <summary>Reads stderr whole, handing each line to <paramref name="line"/> as it ends (git redraws progress with \r).</summary>
+    private static async Task<string> ReadLinesAsync(StreamReader reader, Action<string> line, CancellationToken ct)
+    {
+        var all = new StringBuilder();
+        var current = new StringBuilder();
+        var buffer = new char[512];
+        void End()
+        {
+            if (current.Length == 0) return;
+            try { line(current.ToString()); }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { } // a listener's slip never fails the command
+            current.Clear();
+        }
+        int n;
+        while ((n = await reader.ReadAsync(buffer.AsMemory(), ct)) > 0)
+            for (var i = 0; i < n; i++)
+            {
+                var c = buffer[i];
+                all.Append(c);
+                if (c is '\r' or '\n') End();
+                else current.Append(c);
+            }
+        End();
+        return all.ToString();
     }
 
     /// <summary>"git timed out after 60 s: fetch origin --prune" (the first few arguments only).</summary>

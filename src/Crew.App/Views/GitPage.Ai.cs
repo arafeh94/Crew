@@ -31,7 +31,7 @@ internal sealed partial class GitPage
     private bool _aiFolded, _aiWide;
     private Grid _aiHolder = null!;
     private Grid _middle = null!;
-    private readonly FontIcon _wideIcon = new() { Glyph = "\uE740", FontSize = 14 };
+    private readonly FontIcon _wideIcon = new() { Glyph = "\uE72B", FontSize = 14 }; // ← grows left; → back
 
     private Grid AssistantColumn()
     {
@@ -43,7 +43,7 @@ internal sealed partial class GitPage
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var bolt = new FontIcon { Glyph = "\uE945", FontSize = 14, Foreground = Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center };
+        var bolt = new Viewbox { Width = 15, Height = 15, VerticalAlignment = VerticalAlignment.Center, Child = ClaudeIcon() };
         var title = new TextBlock { Text = "Ask Claude", FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         _askWhere.HorizontalAlignment = HorizontalAlignment.Right;
         var fold = IconButton("\uE76C", "Fold Ask Claude");
@@ -83,7 +83,7 @@ internal sealed partial class GitPage
         _aiPanel = panel;
 
         // Folded: a strip with the panel's mark; a click opens it again.
-        var open = IconButton("\uE945", "Open Ask Claude");
+        var open = IconButton(new Viewbox { Width = 16, Height = 16, Child = ClaudeIcon() }, "Open Ask Claude");
         open.Click += (_, _) => { FoldAssistant(false); AiFolded.Save(0); };
         var openArrow = IconButton("\uE76B", "Open Ask Claude");
         openArrow.Click += (_, _) => { FoldAssistant(false); AiFolded.Save(0); };
@@ -121,7 +121,7 @@ internal sealed partial class GitPage
         Grid.SetColumn(_aiHolder, wide ? 1 : 2);
         Grid.SetColumnSpan(_aiHolder, wide ? 2 : 1);
         if (_aiGrip is not null) _aiGrip.Visibility = wide || _aiFolded ? Visibility.Collapsed : Visibility.Visible;
-        _wideIcon.Glyph = wide ? "\uE73F" : "\uE740";
+        _wideIcon.Glyph = wide ? "\uE72A" : "\uE72B";
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName((UIElement)_wideIcon.Parent ?? _wideIcon, wide ? "Back beside the graph" : "Expand Ask Claude");
     }
 
@@ -202,7 +202,7 @@ internal sealed partial class GitPage
             var s = list[i];
             if (!_suggestionButtons.TryGetValue(s.Text, out var button))
             {
-                button = CrewButton("\uE945", s.Text, text: true);
+                button = CrewButton(ClaudeIcon(), s.Text, text: true);
                 button.HorizontalAlignment = HorizontalAlignment.Left;
                 // A suggestion reads as a sentence, not a button label in capitals.
                 if (button.Content is StackPanel { Children: [_, TextBlock label] }) { label.Text = s.Text; label.CharacterSpacing = 0; label.FontWeight = FontWeights.Normal; }

@@ -170,6 +170,38 @@ public class GitWorkbenchTests : IDisposable
     }
 
     [Fact]
+    public void Fetch_progress_lines_become_the_pulls_progress()
+    {
+        Assert.Equal(("Receiving objects", 45), GitProgress.Parse("Receiving objects:  45% (123/456), 1.2 MiB | 2 MiB/s"));
+        Assert.Equal(("Counting objects", 100), GitProgress.Parse("remote: Counting objects: 100% (5/5), done."));
+        Assert.Null(GitProgress.Parse("From github.com:o/r"));
+        var receiving = GitProgress.OfFetch("Receiving objects:  50% (1/2)")!;
+        Assert.Equal("Receiving objects 50%", receiving.Text);
+        Assert.Equal(0.5, receiving.Fraction, 3);
+        Assert.Equal(0.9, GitProgress.OfFetch("Resolving deltas: 100% (3/3), done.")!.Fraction, 3);
+        Assert.Null(GitProgress.OfFetch("Updating files: 10%"));
+        Assert.Equal("fatal: couldn't find remote ref x",
+            GitProgress.WithoutProgress("remote: Counting objects: 100% (5/5), done.\rReceiving objects:  10%\nfatal: couldn't find remote ref x\n"));
+    }
+
+    private sealed class Steps : IProgress<GitProgress>
+    {
+        public List<GitProgress> All { get; } = [];
+        public void Report(GitProgress value) { lock (All) All.Add(value); }
+    }
+
+    [Fact]
+    public async Task Pull_reports_its_progress_and_ends_updating_the_branch()
+    {
+        await SetUp();
+        await Git(Mine, "switch", "-q", "ff");
+        var steps = new Steps();
+        Assert.Equal(1, await Bench.PullAsync(Mine, CancellationToken.None, steps));
+        Assert.Equal("Updating ff", steps.All[^1].Text);
+        Assert.All(steps.All, s => Assert.InRange(s.Fraction, 0, 1));
+    }
+
+    [Fact]
     public void A_branch_name_gives_its_jira_key()
     {
         Assert.Equal("INSTRUCT-988", PullRequests.IssueKeyIn("INSTRUCT-988-InstrucTwin"));

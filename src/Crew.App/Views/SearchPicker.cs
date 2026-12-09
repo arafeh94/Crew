@@ -76,9 +76,15 @@ public sealed class SearchPicker : IPicker
             _groupChips.Select("");
             _search.Text = "";
             Fill("");
+            _search.Visibility = NoSearch ? Visibility.Collapsed : Visibility.Visible;
             ((StackPanel)_flyout.Content).MinWidth = Math.Min(Math.Max(_button.ActualWidth, 360), MaxPopupWidth);
         };
-        _flyout.Opened += (_, _) => _search.Focus(FocusState.Programmatic);
+        _flyout.Opened += (_, _) =>
+        {
+            if (NoSearch) _list.Focus(FocusState.Programmatic);
+            else _search.Focus(FocusState.Programmatic);
+        };
+        _flyout.Closed += (_, _) => Closed?.Invoke();
         _search.TextChanged += (_, _) => Fill(_search.Text);
         // Back in the search box (a click, after Auto put the focus on Jeff's pick): typing stays there.
         _search.GotFocus += (_, _) => _focusPick = false;
@@ -147,6 +153,9 @@ public sealed class SearchPicker : IPicker
     /// </summary>
     public bool Command { get; init; }
 
+    /// <summary>A short list (a handful of choices, such as the Git tab's repositories): no search box, the list takes the keys.</summary>
+    public bool NoSearch { get; init; }
+
     public void Open() => _flyout.ShowAt(_button);
 
     public void OpenAt(FrameworkElement anchor) => _flyout.ShowAt(anchor);
@@ -159,6 +168,9 @@ public sealed class SearchPicker : IPicker
 
     /// <summary>Raised as the list opens, before it is filled.</summary>
     public event Action? Opening;
+
+    /// <summary>Raised when the list closes (picked or dismissed).</summary>
+    public event Action? Closed;
 
     /// <summary>
     /// A "Show more" button under the list (the epic picker's other issue types): its action sets the fuller choices,

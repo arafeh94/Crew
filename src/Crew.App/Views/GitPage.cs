@@ -41,11 +41,13 @@ internal sealed partial class GitPage
     private bool _busy, _loading, _fetched;
 
     // Top bar
-    private readonly SearchPicker _repoPicker = new("\uE8B7", "Search repositories");
+    private readonly SearchPicker _repoPicker = new("\uE8B7", "Search repositories") { NoSearch = true };
     private readonly SearchPicker _branchPicker = new("\uE8AB", "Switch to a branch");
     private TextBlock _repoValue = null!, _branchValue = null!, _pullValue = null!;
-    private Border _pullCell = null!;
-    private bool _canPull;
+    private Border _pullCell = null!, _pullFill = null!;
+    private TextBlock _pullCaption = null!;
+    private bool _canPull, _pulling;
+    private double _pullFraction;
     private readonly Button _push = CrewButton("\uE898", "Push");
     private readonly Button _newBranch = CrewButton("\uE710", "New branch");
     private readonly Button _stash = CrewButton("\uE8F1", "Stash");
@@ -130,9 +132,12 @@ internal sealed partial class GitPage
     {
         var bar = new Grid { ColumnSpacing = 0, Padding = new Thickness(0, 0, 16, 0), BorderBrush = Theme.B(P.Border), BorderThickness = new Thickness(0, 0, 0, 1) };
         Border? repoCell = null, branchCell = null;
-        (repoCell, _repoValue) = TopCell("\uE8B7", "Current repository", chevron: true, () => _repoPicker.OpenAt(repoCell!));
-        (branchCell, _branchValue) = TopCell("\uE8AB", "Current branch", chevron: true, () => _branchPicker.OpenAt(branchCell!));
-        (_pullCell, _pullValue) = TopCell("\uE896", "Pull origin", chevron: false, () => { if (_canPull) _ = PullAsync(); });
+        (repoCell, _, _repoValue, _) = TopCell("\uE8B7", "Current repository", chevron: true, () => _repoPicker.OpenAt(repoCell!));
+        (branchCell, _, _branchValue, _) = TopCell("\uE8AB", "Current branch", chevron: true, () => _branchPicker.OpenAt(branchCell!));
+        (_pullCell, _pullCaption, _pullValue, _pullFill) = TopCell("\uE896", "Pull origin", chevron: false, () => { if (_canPull) _ = PullAsync(); });
+        // A picker's popup takes the pointer, so its block never hears it leave: unlit when the popup closes.
+        _repoPicker.Closed += () => repoCell!.Background = Theme.B(P.Card, 0);
+        _branchPicker.Closed += () => branchCell!.Background = Theme.B(P.Card, 0);
         var cells = new FrameworkElement[] { repoCell, branchCell, _pullCell };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center, Children = { _push, _newBranch, _stash } };
         for (var i = 0; i < cells.Length; i++)
@@ -150,9 +155,10 @@ internal sealed partial class GitPage
 
     /// <summary>
     /// A block of the top bar (repository, branch, pull): the whole block is the button. Its icon on a tinted tile,
-    /// the caption over the value, and a chevron when it opens a list; it lights on hover.
+    /// the caption over the value, and a chevron when it opens a list; it lights on hover. Its fill (hidden) shows
+    /// progress across the whole block.
     /// </summary>
-    private static (Border Root, TextBlock Value) TopCell(string glyph, string caption, bool chevron, Action click)
+    private static (Border Root, TextBlock Caption, TextBlock Value, Border Fill) TopCell(string glyph, string caption, bool chevron, Action click)
     {
         var p = P;
         var tile = new Border
@@ -165,8 +171,9 @@ internal sealed partial class GitPage
             Child = new FontIcon { Glyph = glyph, FontSize = 15, Foreground = Theme.B(p.AccentText) },
         };
         var value = new TextBlock { FontSize = 14.5, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Theme.B(p.Text1) };
-        var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { DescriptionView.Caps(caption, p.Text3), value } };
-        var grid = new Grid { ColumnSpacing = 12 };
+        var captionText = DescriptionView.Caps(caption, p.Text3);
+        var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { captionText, value } };
+        var grid = new Grid { ColumnSpacing = 12, Margin = new Thickness(16, 10, 18, 10) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -179,19 +186,62 @@ internal sealed partial class GitPage
             Grid.SetColumn(down, 2);
             grid.Children.Add(down);
         }
+        var fill = new Border
+        {
+            Background = Theme.Soft(p.Accent),
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
+            RenderTransformOrigin = new Windows.Foundation.Point(0, 0.5),
+            RenderTransform = new Microsoft.UI.Xaml.Media.ScaleTransform { ScaleX = 0 },
+        };
         var card = new Border
         {
-            Padding = new Thickness(16, 10, 18, 10),
             MinWidth = 250,
             MaxWidth = 340,
             Background = Theme.B(p.Card, 0),
             BorderBrush = Theme.B(p.Border),
             BorderThickness = new Thickness(0, 0, 1, 0),
-            Child = grid,
+            Child = new Grid { Children = { fill, grid } },
         };
         var root = Pressable(card, click);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(root, caption);
-        return (root, value);
+        return (root, captionText, value, fill);
+    }
+
+    /// <summary>While pulling, the Pull block fills from the left (as GitHub Desktop's does) and says git's step.</summary>
+    private void ShowPulling(bool on)
+    {
+        _pulling = on;
+        _pullFraction = 0;
+        _pullCaption.Text = (on ? "Pulling origin" : "Pull origin").ToUpperInvariant();
+        _pullFill.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        ((Microsoft.UI.Xaml.Media.ScaleTransform)_pullFill.RenderTransform).ScaleX = 0;
+        if (!on)
+        {
+            ShowTop();
+            return;
+        }
+        _pullValue.Foreground = Theme.B(P.Text1);
+        ShowPull(new GitProgress("Starting…", 0.04));
+    }
+
+    /// <summary>One step of the pull: its words, and the fill moved on (never back).</summary>
+    private void ShowPull(GitProgress step)
+    {
+        if (!_pulling || step.Fraction < _pullFraction) return;
+        _pullFraction = step.Fraction;
+        _pullValue.Text = step.Text;
+        var grow = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
+        {
+            To = step.Fraction,
+            Duration = TimeSpan.FromMilliseconds(220),
+            EasingFunction = new Microsoft.UI.Xaml.Media.Animation.QuadraticEase { EasingMode = Microsoft.UI.Xaml.Media.Animation.EasingMode.EaseOut },
+        };
+        Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(grow, _pullFill.RenderTransform);
+        Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(grow, "ScaleX");
+        var story = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
+        story.Children.Add(grow);
+        story.Begin();
     }
 
     // ---- Left column --------------------------------------------------------------------------------------------
@@ -535,8 +585,11 @@ internal sealed partial class GitPage
         _branchPicker.Set(_branches.Select(b => new SearchPicker.Choice(b.Name, b.Name, Note: b.Upstream is null ? "local" : b.Behind > 0 ? $"↓{b.Behind}" : null)).ToList(), _current);
         var cur = _branches.FirstOrDefault(b => b.Current);
         _branchValue.Text = _current.Length > 0 ? _current : "Detached HEAD";
-        _pullValue.Text = cur is null || cur.Upstream is null ? "No upstream" : cur.Behind > 0 ? $"↓{cur.Behind} new on {cur.Upstream}" : "Up to date";
-        _pullValue.Foreground = Theme.B(cur?.Behind > 0 ? P.AccentText : cur?.Upstream is null ? P.Text3 : P.Text1);
+        if (!_pulling) // while pulling it says the pull's step
+        {
+            _pullValue.Text = cur is null || cur.Upstream is null ? "No upstream" : cur.Behind > 0 ? $"↓{cur.Behind} new on {cur.Upstream}" : "Up to date";
+            _pullValue.Foreground = Theme.B(cur?.Behind > 0 ? P.AccentText : cur?.Upstream is null ? P.Text3 : P.Text1);
+        }
         _canPull = cur?.Upstream is not null;
         _pullCell.Opacity = _canPull ? 1 : 0.55;
         _push.IsEnabled = _current.Length > 0;
@@ -574,11 +627,19 @@ internal sealed partial class GitPage
         await RefreshAsync();
     }
 
-    private Task PullAsync() => RunAsync("", async ct =>
+    private async Task PullAsync()
     {
-        var n = await _git.PullAsync(_repo, ct);
-        Toast(_root, n == 0 ? $"{_current} is already up to date" : $"Pulled {n} commit{(n == 1 ? "" : "s")} into {_current}");
-    }, $"Pulling {_current} conflicts. Which files clash, and how do I resolve it?");
+        if (_busy || !_canPull || _repo.Length == 0) return;
+        ShowPulling(true);
+        var progress = new Progress<GitProgress>(ShowPull); // made here: its reports come back on the UI thread
+        await RunAsync("", async ct =>
+        {
+            var n = await _git.PullAsync(_repo, ct, progress);
+            ShowPull(new GitProgress("Done", 1));
+            Toast(_root, n == 0 ? $"{_current} is already up to date" : $"Pulled {n} commit{(n == 1 ? "" : "s")} into {_current}");
+        }, $"Pulling {_current} conflicts. Which files clash, and how do I resolve it?");
+        ShowPulling(false);
+    }
 
     private Task PushAsync() => RunAsync($"Pushed {_current}", ct => _git.PushAsync(_repo, ct));
 

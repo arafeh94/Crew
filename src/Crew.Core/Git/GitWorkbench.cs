@@ -224,16 +224,17 @@ public sealed class GitWorkbench(IGitRunner git)
     }
 
     /// <summary>Pulls the checked-out branch from its upstream; a conflict is undone and reported.</summary>
-    public async Task<int> PullAsync(string repo, CancellationToken ct)
+    public async Task<int> PullAsync(string repo, CancellationToken ct, IProgress<GitProgress>? progress = null)
     {
         var branch = await CurrentAsync(repo, ct);
         if (branch.Length == 0) throw new InvalidOperationException("No branch is checked out.");
         var b = (await BranchesAsync(repo, ct)).FirstOrDefault(x => x.Name == branch);
         if (b?.Upstream is null) throw new InvalidOperationException($"{branch} has no upstream branch to pull from.");
         if (b.UpstreamGone) throw new InvalidOperationException($"{b.Upstream} is gone from the remote.");
-        await FetchAsync(repo, b.Upstream, ct);
+        await FetchAsync(repo, b.Upstream, ct, progress);
         b = (await BranchesAsync(repo, ct)).First(x => x.Name == branch);
         if (b.Behind == 0) return 0;
+        progress?.Report(new GitProgress($"Updating {branch}", 0.95));
         await MergeOrUndoAsync(repo, ["merge", "--no-edit", b.Ahead == 0 ? "--ff-only" : "--no-ff", "@{u}"], $"Pulling {branch} would conflict");
         return b.Behind;
     }
@@ -342,10 +343,15 @@ public sealed class GitWorkbench(IGitRunner git)
         await git.RunAsync(repo, ["switch", "--quiet", "-c", name, from], ct);
 
     /// <summary>Fetches the remote of an upstream ("origin/main" → origin).</summary>
-    public async Task FetchAsync(string repo, string upstream, CancellationToken ct)
+    public async Task FetchAsync(string repo, string upstream, CancellationToken ct, IProgress<GitProgress>? progress = null)
     {
         var remote = upstream.Contains('/') ? upstream[..upstream.IndexOf('/')] : await RemoteAsync(repo, ct);
-        await git.RunAsync(repo, ["fetch", remote, "--prune", "--quiet"], ct);
+        if (progress is null) await git.RunAsync(repo, ["fetch", remote, "--prune", "--quiet"], ct);
+        else
+            await git.RunWithProgressAsync(repo, ["fetch", remote, "--prune", "--progress"], line =>
+            {
+                if (GitProgress.OfFetch(line) is { } step) progress.Report(step);
+            }, ct);
     }
 
     private async Task<string> RemoteAsync(string repo, CancellationToken ct)

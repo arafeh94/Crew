@@ -51,7 +51,8 @@ internal sealed partial class GitPage
     private readonly TextBlock _commitMeta = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button _cherry = CrewButton("", "Cherry-pick");
     private readonly Button _revert = CrewButton("", "Revert");
-    private readonly Button _explain = CrewButton("\uE945", "Explain");
+    private readonly Button _explain = CrewButton(ClaudeIcon(), "Explain");
+    private readonly Dictionary<string, Border> _fileMarks = [];
     private readonly StackPanel _files = new() { Spacing = 2 };
     private readonly MonacoDiffView _diff = new();
     private readonly TextBlock _diffNote = new() { FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(16), Visibility = Visibility.Collapsed };
@@ -371,14 +372,15 @@ internal sealed partial class GitPage
         _cherry.Visibility = !onCurrent && _current.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         Relabel(_cherry, "", "Cherry-pick");
         _files.Children.Clear();
+        _fileMarks.Clear();
         try
         {
             var files = await _git.FilesAsync(_repo, c.Hash, CancellationToken.None);
             if (load != _commitLoad) return;
             _commitFiles = files;
             foreach (var f in files) _files.Children.Add(FileRow(c, f));
-            if (files.Count > 0) await ShowFileAsync(c, files[0]);
-            else ShowDiffNote("This commit changes no files.");
+            // A diff loads only on a click: drawing a big commit's first file at once held the page up.
+            ShowDiffNote(files.Count > 0 ? "Click a file to view its diff." : "This commit changes no files.");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -405,13 +407,16 @@ internal sealed partial class GitPage
         grid.Children.Add(status);
         grid.Children.Add(label);
         grid.Children.Add(counts);
-        var card = new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(p.Card, 0), Child = grid };
+        var mark = new Border { Background = Theme.Soft(p.Accent), CornerRadius = new CornerRadius(6), Visibility = Visibility.Collapsed, IsHitTestVisible = false };
+        _fileMarks[f.Path] = mark;
+        var card = new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(p.Card, 0), Child = new Grid { Children = { mark, grid } } };
         return Pressable(card, () => _ = ShowFileAsync(c, f));
     }
 
     private async Task ShowFileAsync(LogCommit c, CommitFile f)
     {
         var load = _commitLoad;
+        foreach (var (path, mark) in _fileMarks) mark.Visibility = path == f.Path ? Visibility.Visible : Visibility.Collapsed;
         try
         {
             var unified = await _git.FileDiffAsync(_repo, c.Hash, f.Path, f.OldPath, CancellationToken.None);
@@ -542,7 +547,7 @@ internal sealed partial class GitPage
         var title = new TextBox { Header = "Title", Text = b?.Subject ?? branch, Width = 420 };
         var body = new TextBox { Header = "Description", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 150, Width = 420 };
         var draft = new CheckBox { Content = "Draft" };
-        var write = CrewButton("\uE945", "Write with AI");
+        var write = CrewButton(ClaudeIcon(), "Write with Claude");
         var create = CrewButton("", "Create PR", primary: true);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { create, write, draft } };
         var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new TextBlock { Text = branch, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center }, new TextBlock { Text = "into", Foreground = Theme.B(p.Text2), VerticalAlignment = VerticalAlignment.Center }, into } };
