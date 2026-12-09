@@ -228,6 +228,7 @@ public sealed partial class DiffPage
 
     private UIElement PrHeaderHolder(PrDetails pr)
     {
+        using var _ = Crew.App.Services.UiWatch.Doing("pull request header");
         _prHeader.Child = PrHeader(pr);
         return _prHeader;
     }

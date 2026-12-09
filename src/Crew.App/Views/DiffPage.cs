@@ -316,7 +316,7 @@ public sealed partial class DiffPage
         _rowCache.Clear();
         _ranges = diffs.Where(d => d.Files.Count > 0).Select(d => d.Range).ToList();
         _review.IsEnabled = _ranges.Count > 0;
-        RenderFiles();
+        using (Crew.App.Services.UiWatch.Doing($"diff file list ({diffs.Sum(d => d.Files.Count)} files)")) RenderFiles();
         ShowVerdict();
         UpdateFooter();
         _prsLoaded = LoadReviewAsync(); // the pull requests' threads, from GitHub
@@ -614,6 +614,7 @@ public sealed partial class DiffPage
             ShowMessage(problem ?? (f.Status == 'R' ? "Renamed, content unchanged." : "No line changes."));
             return;
         }
+        using var _ = Crew.App.Services.UiWatch.Doing($"diff show {f.Name} ({rows.Count} rows)");
         var (oldText, newText) = GitDiffService.Sides(rows);
         _shownFile = f;
         _monaco.Show(f.Path, SideName(f, left: true), SideName(f, left: false), oldText, newText, _wholeFile, CodePx, WebThreads(f));

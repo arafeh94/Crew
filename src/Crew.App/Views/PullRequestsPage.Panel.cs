@@ -29,6 +29,7 @@ public sealed partial class PullRequestsPage
 
     private void ShowPanel(PrDetails pr)
     {
+        using var _ = Crew.App.Services.UiWatch.Doing("pull request panel open");
         if (!ShowInPanel("pr:" + PullRequestBoard.SeenKey(pr), pr, close => new DiffPage(pr, openInTab: () => OpenTab(pr), close))) return;
         MarkSeen(pr);
         HighlightRows();
@@ -171,7 +172,7 @@ public sealed partial class PullRequestsPage
         github.Click += async (_, _) => { if (Uri.TryCreate(pr.Pr.Url, UriKind.Absolute, out var url)) await OpenLinkAsync(url); };
         // Hidden on this PC only: the PR leaves every view but Hidden (and comes back from there).
         var isHidden = _host.Settings.PrHidden.Contains(PullRequestBoard.SeenKey(pr));
-        var hide = new MenuFlyoutItem { Text = isHidden ? "Unhide" : "Hide", Icon = new FontIcon { Glyph = isHidden ? "" : "" } };
+        var hide = new MenuFlyoutItem { Text = isHidden ? "Unhide" : "Hide", Icon = new FontIcon { Glyph = isHidden ? "\uE7B3" : "\uED1A" } };
         hide.Click += (_, _) => SetHidden(pr, !isHidden);
         var menu = new MenuFlyout { Items = { diff, tab, github, hide } };
         if (PullRequests.IssueKeyOf(pr.Pr) is { } issue)
