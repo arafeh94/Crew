@@ -357,7 +357,40 @@ internal sealed partial class GitPage
         public required Border Current { get; init; }
         public required TextBlock Meta { get; init; }
         public required TextBlock Counts { get; init; }
+        /// <summary>Where a delete is for this branch (design S5): shown in the counts' place while set.</summary>
+        public required Border Chip { get; init; }
         public LocalBranch? Shown { get; set; }
+    }
+
+    /// <summary>A branch's place in a delete, on its row's chip (design S5).</summary>
+    private enum RowState { None, Deleting, Deleted, Kept }
+
+    /// <summary>Shows the rows' chips: Deleting, then Deleted (a tick), or Kept (git refused); None gives the counts back.</summary>
+    private void ShowRowState(IEnumerable<string> names, RowState state)
+    {
+        var (text, hex, glyph) = state switch
+        {
+            RowState.Deleting => ("Deleting", P.AccentText, ""),
+            RowState.Deleted => ("Deleted", P.SuccessText, ""),
+            RowState.Kept => ("Kept", P.CriticalText, ""),
+            _ => ("", P.Text3, ""),
+        };
+        foreach (var name in names)
+        {
+            if (!_branchRows.TryGetValue(name, out var row)) continue;
+            row.Counts.Visibility = state == RowState.None ? Visibility.Visible : Visibility.Collapsed;
+            row.Chip.Visibility = state == RowState.None ? Visibility.Collapsed : Visibility.Visible;
+            if (state == RowState.None) continue;
+            row.Chip.Background = Theme.Soft(hex);
+            var line = (StackPanel)row.Chip.Child;
+            var icon = (FontIcon)line.Children[0];
+            icon.Glyph = glyph;
+            icon.Foreground = Theme.B(hex);
+            icon.Visibility = glyph.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            var label = (TextBlock)line.Children[1];
+            label.Text = text;
+            label.Foreground = Theme.B(hex);
+        }
     }
 
     private BranchRow BuildBranchRow(string name)
@@ -382,6 +415,24 @@ internal sealed partial class GitPage
             Current = Pill("current", P.AccentText),
             Meta = new TextBlock { FontSize = 11.5, Foreground = Theme.B(P.Text2), TextTrimming = TextTrimming.CharacterEllipsis },
             Counts = new TextBlock { FontSize = 11.5, Foreground = Theme.B(P.Text3), VerticalAlignment = VerticalAlignment.Center },
+            // The delete's chip (S5), as a Pill with an icon: built once, hidden until a delete.
+            Chip = new Border
+            {
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(7, 1, 8, 2),
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = Visibility.Collapsed,
+                Child = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 4,
+                    Children =
+                    {
+                        new FontIcon { FontSize = 10, VerticalAlignment = VerticalAlignment.Center },
+                        new TextBlock { FontSize = 10.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center },
+                    },
+                },
+            },
             Root = null!,
         };
         var nameLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { row.Name, row.Current } };
@@ -394,11 +445,13 @@ internal sealed partial class GitPage
         icon.Margin = new Thickness(0, 2, 0, 0);
         Grid.SetColumn(text, 1);
         Grid.SetColumn(row.Counts, 2);
+        Grid.SetColumn(row.Chip, 2);
         grid.Children.Add(icon);
         grid.Children.Add(text);
         grid.Children.Add(row.Counts);
+        grid.Children.Add(row.Chip);
         var card = new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(P.Card, 0), Child = new Grid { Children = { row.Mark, grid } } };
-        var built = new BranchRow { Root = Pressable(card, () => ClickBranch(name)), Mark = row.Mark, Icon = icon, Name = row.Name, Current = row.Current, Meta = row.Meta, Counts = row.Counts };
+        var built = new BranchRow { Root = Pressable(card, () => ClickBranch(name)), Mark = row.Mark, Icon = icon, Name = row.Name, Current = row.Current, Meta = row.Meta, Counts = row.Counts, Chip = row.Chip };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(built.Root, "Branch " + name);
         // A double-click switches to it.
         built.Root.DoubleTapped += (_, e) =>
@@ -557,7 +610,7 @@ internal sealed partial class GitPage
         }
         foreach (var gone in _branchRows.Keys.Except(_branches.Select(b => b.Name)).ToList())
         {
-            _branchList.Children.Remove(_branchRows[gone].Root);
+            Unplace(_branchRows[gone].Root);
             _branchRows.Remove(gone);
         }
         _picked.RemoveWhere(n => !_branchRows.ContainsKey(n));
@@ -566,23 +619,73 @@ internal sealed partial class GitPage
         if (started.ElapsedMilliseconds > 30) Log.Write($"timing: git branches {_branches.Count} rows in {started.ElapsedMilliseconds} ms");
     }
 
+    /// <summary>The pinned branches' rows, inside <see cref="_pinBox"/>.</summary>
+    private readonly StackPanel _pinnedList = new() { Spacing = 2, Padding = new Thickness(4) };
+
+    /// <summary>
+    /// Design M3: "PINNED", then the pinned branches in a dashed box (as the Jira chat's), first in the branch list.
+    /// Built once; hidden while no pinned branch shows.
+    /// </summary>
+    private StackPanel? _pinBoxPanel;
+
+    private StackPanel PinBox()
+    {
+        if (_pinBoxPanel is { } built) return built;
+        var dashes = new Microsoft.UI.Xaml.Shapes.Rectangle
+        {
+            RadiusX = 10, RadiusY = 10,
+            Stroke = Theme.B(P.Accent, 153), // 60%, as the Jira chat's dashed box
+            StrokeThickness = 1,
+            StrokeDashArray = [4, 3],
+            IsHitTestVisible = false,
+        };
+        return _pinBoxPanel = new StackPanel
+        {
+            Spacing = 6,
+            Margin = new Thickness(0, 4, 0, 8),
+            Visibility = Visibility.Collapsed,
+            Children =
+            {
+                new TextBlock { Text = "PINNED", FontSize = 11, FontWeight = FontWeights.SemiBold, CharacterSpacing = 60, Foreground = Theme.B(P.Text3), Margin = new Thickness(12, 0, 0, 0) },
+                new Grid { Children = { dashes, _pinnedList } },
+            },
+        };
+    }
+
     private void ArrangeBranches()
     {
         var words = _filter.Text.Trim();
-        // Only the rows out of place move (a switch moves two: the new current to the top, the old one back), not all
-        // of them: clearing and adding 117 rows again froze the page for a fifth of a second.
-        var order = _branches.Select(b => _branchRows[b.Name].Root).ToList();
-        var kids = _branchList.Children;
+        var pins = BranchPins.Of(_host.Settings, _repo).ToHashSet();
+        var box = PinBox();
+        Place(_pinnedList, _branches.Where(b => pins.Contains(b.Name)).Select(b => (UIElement)_branchRows[b.Name].Root).ToList());
+        Place(_branchList, [box, .. _branches.Where(b => !pins.Contains(b.Name)).Select(b => (UIElement)_branchRows[b.Name].Root)]);
+        foreach (var b in _branches)
+            _branchRows[b.Name].Root.Visibility = words.Length == 0 || b.Name.Contains(words, StringComparison.OrdinalIgnoreCase) ? Visibility.Visible : Visibility.Collapsed;
+        box.Visibility = _pinnedList.Children.Any(r => r.Visibility == Visibility.Visible) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// Puts the panel's children in this order, moving only the ones out of place (a switch moves two: clearing and
+    /// adding 117 rows again froze the page for a fifth of a second). A row in the other list (pinned, unpinned) moves over.
+    /// </summary>
+    private static void Place(Panel panel, IReadOnlyList<UIElement> order)
+    {
+        var kids = panel.Children;
         for (var i = 0; i < order.Count; i++)
         {
             if (i < kids.Count && ReferenceEquals(kids[i], order[i])) continue;
             var at = kids.IndexOf(order[i]);
             if (at >= 0) kids.RemoveAt(at);
+            else if (order[i] is FrameworkElement { Parent: Panel other }) other.Children.Remove(order[i]);
             kids.Insert(i, order[i]);
         }
         while (kids.Count > order.Count) kids.RemoveAt(kids.Count - 1);
-        foreach (var b in _branches)
-            _branchRows[b.Name].Root.Visibility = words.Length == 0 || b.Name.Contains(words, StringComparison.OrdinalIgnoreCase) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>Takes a branch row off the list it's in (the pinned box or the rest).</summary>
+    private static void Unplace(UIElement row)
+    {
+        if (row is FrameworkElement { Parent: Panel panel }) panel.Children.Remove(row);
     }
 
     /// <summary>Marks the picked rows. A selected branch that isn't among them (a switch, a new branch) is picked alone.</summary>
@@ -667,7 +770,7 @@ internal sealed partial class GitPage
         _lastPullAll = null;
         _selBranch = null;
         _selCommit = null;
-        foreach (var r in _branchRows.Values) _branchList.Children.Remove(r.Root);
+        foreach (var r in _branchRows.Values) Unplace(r.Root);
         _branchRows.Clear();
         foreach (var r in _stashRows.Values) _stashList.Children.Remove(r);
         _stashRows.Clear();

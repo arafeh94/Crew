@@ -53,6 +53,9 @@ internal sealed partial class GitPage
             _host.SaveGitDelete(answer.DontAsk ? answer.Remote ? GitDelete.Delete : GitDelete.Keep : null, answer.Remote);
         }
         var where = remote ? GitWorkbench.SplitUpstream(upstreams[0]).Remote : "";
+        if (_busy || repo != _repo) return; // another action started while the dialog was open
+        // Each row says where it is (design S5): Deleting, then Deleted, then it leaves; one git kept says Kept.
+        ShowRowState(names2, RowState.Deleting);
         await RunAsync(remote ? $"Deleted {what} here and on {where}" : $"Deleted {what}", async ct =>
         {
             // The remote first: if it refuses (a protected branch, no rights), the branches are still here. One push per
@@ -60,7 +63,15 @@ internal sealed partial class GitPage
             if (remote) await Task.Run(() => _git.DeleteRemoteBranchesAsync(repo, upstreams, ct));
             await Task.Run(() => _git.DeleteBranchesAsync(repo, names2, ct));
             if (_selBranch is { } sel && names2.Contains(sel)) _selBranch = null;
+            ShowRowState(names2, RowState.Deleted);
+            await Task.Delay(900, ct); // the ticks show a moment, then the read after the action takes the rows away
         });
+        // Rows still here after the read: git refused them (an error toast said why). Kept shows a few seconds.
+        var kept = names2.Where(_branchRows.ContainsKey).ToList();
+        if (kept.Count == 0) return;
+        ShowRowState(kept, RowState.Kept);
+        await Task.Delay(5000);
+        ShowRowState(kept.Where(_branchRows.ContainsKey), RowState.None);
     }
 
     /// <summary>
