@@ -149,7 +149,7 @@ public class JiraClientTests
         h.Respond("""{"issues":[],"isLast":true}""", HttpStatusCode.OK, ("X-Seraph-LoginReason", "AUTHENTICATED_FAILED"));
         var ex = await Assert.ThrowsAsync<JiraException>(() => c.SearchAsync("x", CancellationToken.None));
         Assert.True(ex.IsAuth);
-        Assert.Contains("rejected the email or API token", ex.Message);
+        Assert.Contains("rejected the API token", ex.Message);
     }
 
     [Fact]
