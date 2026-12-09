@@ -1882,6 +1882,9 @@ public sealed partial class MainWindow : Window
         {
             Content = new StackPanel { Spacing = 16, Margin = new Thickness(0, 0, 0, 24), Children = { boardHeader, BoardSearch(), _members } },
             Padding = new Thickness(24, 8, 12, 0),
+            // See-through but hit: a right-click on the board's empty space (beside a narrow list) opens its menu.
+            Background = Theme.B(Theme.Current.Card, 0),
+            ContextFlyout = PinMenu(null),
         };
 
 
@@ -2591,21 +2594,24 @@ public sealed partial class MainWindow : Window
 
     /// <summary>
     /// A board row's right-click menu, in three groups: Pin it to the top of the board (or Unpin); Group by, the grouping
-    /// button's choices with the current one ticked; Switch view, the board between the list and the grid.
+    /// button's choices with the current one ticked; Switch view, the board between the list and the grid. Without a
+    /// <paramref name="key"/>, the board's own menu (a right-click on its empty space): Group by and Switch view.
     /// </summary>
-    private MenuFlyout PinMenu(string key)
+    private MenuFlyout PinMenu(string? key)
     {
         var menu = new MenuFlyout();
         menu.Opening += (_, _) =>
         {
             menu.Items.Clear();
             var s = _host.Settings;
-            var pinned = BoardPins.Has(s.PinnedIssues, key);
-            var pin = new MenuFlyoutItem { Text = pinned ? "Unpin" : "Pin", Icon = new FontIcon { Glyph = pinned ? "\uE77A" : "\uE718" } };
-            pin.Click += (_, _) => TogglePin(key);
-            menu.Items.Add(pin);
-
-            menu.Items.Add(new MenuFlyoutSeparator());
+            if (key is not null)
+            {
+                var pinned = BoardPins.Has(s.PinnedIssues, key);
+                var pin = new MenuFlyoutItem { Text = pinned ? "Unpin" : "Pin", Icon = new FontIcon { Glyph = pinned ? "\uE77A" : "\uE718" } };
+                pin.Click += (_, _) => TogglePin(key);
+                menu.Items.Add(pin);
+                menu.Items.Add(new MenuFlyoutSeparator());
+            }
             menu.Items.Add(new MenuFlyoutItem { Text = "Group by", IsEnabled = false });
             var current = BoardGrouping.Current(s);
             foreach (var (tag, label) in BoardGrouping.All)
@@ -2625,7 +2631,7 @@ public sealed partial class MainWindow : Window
             };
             view.Click += (_, _) =>
             {
-                Log.Write($"board: view {(grid ? "list" : "grid")} from a row's menu");
+                Log.Write($"board: view {(grid ? "list" : "grid")} from {(key is null ? "the board's" : "a row's")} menu");
                 SaveBoardFilters(x => x.BoardLayout = grid ? "list" : "grid");
             };
             menu.Items.Add(view);
