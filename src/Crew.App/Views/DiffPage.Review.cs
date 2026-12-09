@@ -38,8 +38,8 @@ public sealed partial class DiffPage
         public readonly Dictionary<string, RepoReview> Repos = new(StringComparer.OrdinalIgnoreCase);
         public string? Verdict;
         public DateTimeOffset At;
-        /// <summary>The verdict card folded to one line (its chevron), kept while the tab is open.</summary>
-        public bool Folded;
+        /// <summary>The verdict card folded to one line (its chevron): folded when read back, open when a review just finished.</summary>
+        public bool Folded = true;
     }
 
     private static readonly Dictionary<string, IssueReview> Reviews = new(StringComparer.OrdinalIgnoreCase);
@@ -288,7 +288,7 @@ public sealed partial class DiffPage
                 _seen = p;
                 if (!p.Running)
                 {
-                    if (p.Verdict is { } v) (Review.Verdict, Review.At) = (v, p.VerdictAt ?? DateTimeOffset.Now);
+                    if (p.Verdict is { } v) (Review.Verdict, Review.At, Review.Folded) = (v, p.VerdictAt ?? DateTimeOffset.Now, false);
                     ShowVerdict();
                     UpdateFooter();
                     Toast(_review, BackgroundReviews.Summary(p), error: p.State == ReviewState.Failed);
