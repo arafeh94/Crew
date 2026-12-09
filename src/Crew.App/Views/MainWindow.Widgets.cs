@@ -157,6 +157,7 @@ public sealed partial class MainWindow
         item.Header = pinned ? null : _widgetHeaders[item];
         item.IsClosable = !pinned;
         item.MinWidth = 0;
+        SyncSidebar(); // pinned: in the sidebar; unpinned: back in the strip
     }
 
     private void NewWidget()

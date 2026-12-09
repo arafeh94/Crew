@@ -74,6 +74,7 @@ public sealed partial class MainWindow
             t.IsClosable = true;
         }
         if (_tabs.TabItems.Contains(t)) MoveTab(t, () => pin ? PinnedEnd() : PinnedEnd() + 1);
+        else SyncSidebar();
         if (selected) _tabs.SelectedItem = t;
         if (save) SavePins();
     }
@@ -100,6 +101,7 @@ public sealed partial class MainWindow
         }
         finally { _moving = false; }
         SyncPages();
+        SyncSidebar();
     }
 
     /// <summary>Saves the pinned tabs in strip order (Settings keeps them; Crew reopens them at start).</summary>

@@ -331,6 +331,9 @@ public class CrewSettings
     /// <summary>Tabs pinned in the strip (before Crew), in order: "issue:KEY", "diff:KEY", "inbox", "reports", "notifications", "discord:URL". Reopened at start.</summary>
     public List<string> PinnedTabs { get; set; } = [];
 
+    /// <summary>The sidebar with the pinned tabs is hidden (its toggle, before the tabs, shows it again).</summary>
+    public bool SidebarHidden { get; set; }
+
     /// <summary>Issues pinned on the Home board (right-click a row → Pin), in pin order: shown at the top whatever the filters.</summary>
     public List<string> PinnedIssues { get; set; } = [];
 
