@@ -145,7 +145,10 @@ internal sealed partial class GitPage
     /// </summary>
     private IEnumerable<SearchPicker.Choice> OriginChoices(DateTimeOffset now)
     {
-        var tracked = _branches.Where(b => b.Upstream is not null).ToDictionary(b => b.Upstream!, b => b.Name);
+        // Several local branches can track one remote branch (uat and uat-2 both on origin/uat): the one named like it
+        // wins, else the first.
+        var tracked = _branches.Where(b => b.Upstream is not null).GroupBy(b => b.Upstream!)
+            .ToDictionary(g => g.Key, g => (g.FirstOrDefault(b => g.Key.EndsWith("/" + b.Name, StringComparison.Ordinal)) ?? g.First()).Name);
         var local = _branches.Select(b => b.Name).ToHashSet();
         string Sub(RemoteBranch r)
         {
