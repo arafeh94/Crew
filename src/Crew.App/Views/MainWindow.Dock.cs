@@ -39,6 +39,9 @@ public sealed partial class MainWindow
 
     /// <summary>Docked terminals by id, kept across windows (a theme change makes a new one; its terminals come back docked).</summary>
     private static readonly HashSet<string> DockedTerminals = [];
+
+    /// <summary>The terminal about to open under <paramref name="id"/> opens in the bottom panel (e.g. Auto resolve's).</summary>
+    public static void OpenDocked(string id) => DockedTerminals.Add(id);
     private static bool _dockFolded;
     private long _dockOpenedAt;
 

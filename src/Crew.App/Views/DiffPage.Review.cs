@@ -495,7 +495,7 @@ public sealed partial class DiffPage
     {
         "bug" => ("Bug", Theme.Current.Critical),
         "risk" => ("Risk", Theme.Current.Warning),
-        "question" => ("Question", Theme.Current.Text2),
+        "question" or AutoResolve.Severity => ("Question", Theme.Current.Text2), // Auto resolve's questions too
         _ => ("Suggestion", Theme.Current.Info),
     };
 

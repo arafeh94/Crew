@@ -150,8 +150,16 @@ public static partial class ClaudeLauncher
         return Start(provider, runner, folder, title, args);
     }
 
+    /// <summary>
+    /// Starts a Relay provider's CLI (claude, opencode, codex) in a terminal with that provider's environment (its
+    /// profile folder, for one) and <paramref name="args"/>, under the id <paramref name="terminal"/>. Returns an error, or null.
+    /// </summary>
+    public static string? StartCli(string cli, IReadOnlyDictionary<string, string> env, List<string> args, string folder, string title, string terminal) =>
+        Start(cli, null, folder, title, args, env, terminal);
+
     /// <summary>Starts the agent in a Terminal tab titled <paramref name="title"/>. Returns an error, or null.</summary>
-    private static string? Start(string provider, string? runner, string folder, string title, List<string> providerArgs)
+    private static string? Start(string provider, string? runner, string folder, string title, List<string> providerArgs,
+        IReadOnlyDictionary<string, string>? env = null, string? terminal = null)
     {
         if (!Directory.Exists(folder)) return $"The folder {folder} doesn't exist. Fix it in Settings → Projects.";
         var words = SplitCommand(string.IsNullOrWhiteSpace(runner) ? provider : runner.Trim());
@@ -159,7 +167,7 @@ public static partial class ClaudeLauncher
         var args = words.Skip(1).Concat(providerArgs).ToList();
         // Claude Code gets Crew's tools (open issues and diffs in Crew, Jira, pull requests): CrewMcp, while the API
         // runs, naming its terminal (a diff it opens shows over it).
-        var id = Terminals.NewId();
+        var id = terminal ?? Terminals.NewId();
         if (provider == DefaultCli && LocalApi.McpConfigFor(id) is { } mcp)
             args.InsertRange(words.Count - 1, ["--mcp-config", mcp]);
 
@@ -185,6 +193,7 @@ public static partial class ClaudeLauncher
             start.Arguments = "/c \"\"" + program + "\" " + string.Join(" ", args.Select(a => "\"" + a.Replace("\r", "").Replace("\n", " ").Replace("\"", "'") + "\"")) + "\"";
         }
         else foreach (var a in args) start.ArgumentList.Add(a);
+        foreach (var (k, v) in env ?? new Dictionary<string, string>()) start.Environment[k] = v;
         return Terminals.Open(title, () => start, id: id);
     }
 

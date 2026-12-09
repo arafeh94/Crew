@@ -856,6 +856,15 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         RulesChanged?.Invoke();
     }
 
+    /// <summary>Auto resolve's "Don't show this again": saved at once, on its own.</summary>
+    public void HideAutoResolveIntro()
+    {
+        Settings.AutoResolveIntroHidden = true;
+        var onDisk = SettingsStore.Load();
+        onDisk.AutoResolveIntroHidden = true;
+        SettingsStore.Save(onDisk);
+    }
+
     /// <summary>The Inbox rules were saved on their own (<see cref="SaveInboxRules"/>).</summary>
     public event Action? RulesChanged;
 

@@ -170,6 +170,9 @@ public class CrewSettings
 
     /// <summary>The Git button and tab (branches, pull, stash, cherry-pick, AI help): on unless turned off in General.</summary>
     public bool GitUi { get; set; } = true;
+
+    /// <summary>Auto resolve (a pull request's conflicts menu) skips its "what it does" step: "Don't show this again" was ticked.</summary>
+    public bool AutoResolveIntroHidden { get; set; }
     public string? MyAccountId { get; set; }
 
     /// <summary>Your Jira name, for "@me".</summary>

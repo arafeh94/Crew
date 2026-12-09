@@ -201,11 +201,19 @@ public sealed partial class DiffPage
         return button;
     }
 
-    private void ShowConflictMenu(FrameworkElement at)
+    private async void ShowConflictMenu(FrameworkElement at)
     {
         if (!_conflictsLoaded) { Toast(_view, "Still finding the conflicts…"); return; }
         if (_conflicts.Count == 0) { Toast(_view, $"No conflicting files found here: GitHub may still be updating. Refresh to check again."); return; }
         var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft };
+        // Auto resolve first (Resume while its branch exists), then the files.
+        if (AutoJob() is { } job)
+        {
+            var settings = _host.Settings;
+            var (resume, cli) = await Task.Run(async () => (await HasBranchAsync(job.Repo, job.Branch), Crew.Core.Ai.RelayAgents.First(settings.EffectiveChain())));
+            menu.Items.Add(AutoResolveItem(at, job, resume, cli));
+            menu.Items.Add(new MenuFlyoutSeparator());
+        }
         foreach (var c in _conflicts)
         {
             var item = new MenuFlyoutItem
