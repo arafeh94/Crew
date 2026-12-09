@@ -1681,7 +1681,7 @@ public sealed partial class MainWindow : Window
         ShowPrs();
         Action showPrs = () => App.RunOnUi(ShowPrs);
         Hook(() => _host.SettingsReloaded += showPrs, () => _host.SettingsReloaded -= showPrs);
-        // Git (its button is in the title bar): on by default (Settings → General → Enable Git UI), for the project
+        // Git (its button is in the title bar): on by default (Settings → Git → Enable Git UI), for the project
         // folders that are git repos.
         void ShowGit()
         {

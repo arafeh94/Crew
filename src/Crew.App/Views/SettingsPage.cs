@@ -106,6 +106,9 @@ public sealed partial class SettingsPage
     // General
     private readonly ToggleSwitch _startup = new() { Header = "Start with Windows" };
     private readonly ToggleSwitch _gitUi = new() { Header = "Enable Git UI" };
+
+    /// <summary>Settings → Git: what deleting a branch does with its copy on origin, in <see cref="GitDelete.All"/>'s order.</summary>
+    private readonly Segments _gitDelete = new([("", "Ask each time"), ("", "Delete on origin too"), ("", "Keep on origin")], new Thickness(0));
     private readonly ComboBox _theme = new() { Header = "Theme", MinWidth = 260 };
     private readonly ComboBox _boardLayout = new() { Header = "Board view", MinWidth = 260 };
     /// <summary>Settings → Jira → Board: the board's default grouping (BoardGrouping tag).</summary>
@@ -241,6 +244,7 @@ public sealed partial class SettingsPage
         _dailyAt.Time = _s.DailyBriefAt.ToTimeSpan();
         _startup.IsOn = _s.StartWithWindows;
         _gitUi.IsOn = _s.GitUi;
+        _gitDelete.Select(Math.Max(0, Array.IndexOf(GitDelete.All, _s.GitDeleteRemote)));
         _widgetOpacity.Value = Math.Clamp(_s.WidgetOpacity, 20, 100);
         foreach (var (key, label) in new[] { ("BottomRight", "Bottom right"), ("BottomLeft", "Bottom left"), ("TopRight", "Top right"), ("TopLeft", "Top left"), ("Custom", "Custom (where you dragged it)") })
         {
@@ -713,6 +717,7 @@ public sealed partial class SettingsPage
         _s.DailyBriefAt = TimeOnly.FromTimeSpan(_dailyAt.Time);
         _s.StartWithWindows = _startup.IsOn;
         _s.GitUi = _gitUi.IsOn;
+        _s.GitDeleteRemote = GitDelete.All[_gitDelete.Selected];
         _s.WidgetOpacity = (int)_widgetOpacity.Value;
         _s.WidgetCorner = (_widgetCorner.SelectedItem as ComboBoxItem)?.Tag as string ?? "BottomRight";
         var oldTheme = _s.Theme;

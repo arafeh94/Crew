@@ -318,6 +318,69 @@ public class GitWorkbenchTests : IDisposable
     }
 
     [Fact]
+    public async Task Delete_a_branch_here_and_on_origin_counting_what_would_be_lost()
+    {
+        await SetUp();
+        var ct = CancellationToken.None;
+        // ff: only the first commit, which main holds. clash: "mine clash" is only here.
+        Assert.Equal(0, await Bench.LostCommitsAsync(Mine, "ff", null, ct));
+        Assert.Equal(1, await Bench.LostCommitsAsync(Mine, "clash", null, ct));
+        // ff brought up to origin/ff: "theirs ff" is on origin/ff and nowhere else.
+        await Git(Mine, "fetch", "-q");
+        await Git(Mine, "switch", "-q", "ff");
+        await Git(Mine, "merge", "-q", "--ff-only", "origin/ff");
+        await Git(Mine, "switch", "-q", "main");
+        Assert.Equal(0, await Bench.LostCommitsAsync(Mine, "ff", null, ct)); // origin/ff holds it
+        Assert.Equal(1, await Bench.LostCommitsAsync(Mine, "ff", "origin/ff", ct)); // "theirs ff" is on nothing else
+
+        await Bench.DeleteRemoteBranchAsync(Mine, "origin/ff", ct);
+        await Bench.DeleteBranchAsync(Mine, "ff", ct);
+        Assert.DoesNotContain(await Bench.BranchesAsync(Mine, ct), b => b.Name == "ff");
+        Assert.DoesNotContain(await Bench.RemoteBranchesAsync(Mine, ct), b => b.Name == "origin/ff");
+        Assert.Equal("", (await Git(Remote, "branch", "--list", "ff")).Trim());
+    }
+
+    [Fact]
+    public async Task Remote_branches_and_checking_one_out()
+    {
+        await SetUp();
+        var ct = CancellationToken.None;
+        await Git(Theirs, "switch", "-q", "-c", "new-on-origin");
+        await Commit(Theirs, "c.txt", "c", "their new branch");
+        await Git(Theirs, "push", "-q", "origin", "new-on-origin");
+        await Git(Mine, "fetch", "-q");
+        var remotes = await Bench.RemoteBranchesAsync(Mine, ct);
+        Assert.Equal(["clash", "ff", "main", "merge", "new-on-origin"], remotes.Select(r => r.Branch).Order());
+        var fresh = remotes.Single(r => r.Branch == "new-on-origin");
+        Assert.Equal(("origin/new-on-origin", "their new branch", "Sam"), (fresh.Name, fresh.Subject, fresh.Author));
+
+        await Bench.TrackAsync(Mine, fresh, ct);
+        var made = (await Bench.BranchesAsync(Mine, ct)).Single(b => b.Name == "new-on-origin");
+        Assert.Equal(("origin/new-on-origin", false), (made.Upstream, made.Current)); // made, not switched to
+    }
+
+    [Fact]
+    public void Remote_branch_parsing()
+    {
+        var s = "\u001f";
+        var output = $"origin{s}refs/remotes/origin/main{s}x{s}a{s}2026-12-01T10:00:00+00:00\n" +
+                     $"origin/feature/x{s}{s}Add x{s}Rana{s}2026-12-02T10:00:00+00:00\n";
+        var list = GitWorkbench.ParseRemoteBranches(output);
+        Assert.Equal(("origin/feature/x", "feature/x", "Add x", "Rana"), (list.Single().Name, list[0].Branch, list[0].Subject, list[0].Author));
+        Assert.Equal(("origin", "feature/x"), GitWorkbench.SplitUpstream("origin/feature/x"));
+        Assert.Throws<ArgumentException>(() => GitWorkbench.SplitUpstream("origin"));
+    }
+
+    [Theory]
+    [InlineData("ask", 0, true)]
+    [InlineData("delete", 0, false)]
+    [InlineData("keep", 0, false)]
+    [InlineData("delete", 2, true)]
+    [InlineData("", 0, true)]
+    public void Delete_dialog_shows_unless_a_choice_is_saved_and_nothing_is_lost(string setting, int lost, bool asks) =>
+        Assert.Equal(asks, Crew.Core.Settings.GitDelete.Asks(setting, lost));
+
+    [Fact]
     public void Recent_skips_detached_commits()
     {
         var reflog = "checkout: moving from 1a2b3c4d5e to dev\ncommit: x\ncheckout: moving from dev to 1a2b3c4d5e\ncheckout: moving from feature/a to dev\n";

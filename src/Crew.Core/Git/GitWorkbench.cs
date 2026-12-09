@@ -16,6 +16,9 @@ public sealed record LogCommit(string Hash, IReadOnlyList<string> Parents, strin
 /// <summary>A file a commit changed (status: M, A, D, R…).</summary>
 public sealed record CommitFile(string Path, string? OldPath, string Status, int Added, int Removed);
 
+/// <summary>A branch on a remote: "origin/feature/x" (<paramref name="Name"/>), "feature/x" (<paramref name="Branch"/>), its last commit.</summary>
+public sealed record RemoteBranch(string Name, string Branch, string Subject, string Author, DateTimeOffset At);
+
 /// <summary>A stash: stash@{0}, its message, when it was made.</summary>
 public sealed record StashEntry(string Ref, string Message, DateTimeOffset At);
 
@@ -341,6 +344,62 @@ public sealed class GitWorkbench(IGitRunner git)
     /// <summary>Creates a branch from <paramref name="from"/> and switches to it (uncommitted changes come along).</summary>
     public async Task CreateBranchAsync(string repo, string name, string from, CancellationToken ct) =>
         await git.RunAsync(repo, ["switch", "--quiet", "-c", name, from], ct);
+
+    /// <summary>Every branch on the remotes (as of the last fetch), newest first; origin/HEAD left out.</summary>
+    public async Task<IReadOnlyList<RemoteBranch>> RemoteBranchesAsync(string repo, CancellationToken ct)
+    {
+        var format = string.Join("%1f", "%(refname:short)", "%(symref)", "%(subject)", "%(authorname)", "%(committerdate:iso-strict)");
+        return ParseRemoteBranches(await git.RunAsync(repo, ["for-each-ref", "refs/remotes", "--sort=-committerdate", "--format=" + format], ct));
+    }
+
+    public static IReadOnlyList<RemoteBranch> ParseRemoteBranches(string output)
+    {
+        var list = new List<RemoteBranch>();
+        foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var f = line.TrimEnd('\r').Split(Sep);
+            if (f.Length < 5 || f[1].Length > 0) continue; // origin/HEAD points at another branch
+            var slash = f[0].IndexOf('/');
+            if (slash <= 0 || slash == f[0].Length - 1) continue; // "origin": the short name of origin/HEAD
+            list.Add(new RemoteBranch(f[0], f[0][(slash + 1)..], f[2], f[3], Date(f[4])));
+        }
+        return list;
+    }
+
+    /// <summary>Makes a local branch from a remote one ("origin/x" → x, tracking it), without switching to it.</summary>
+    public async Task TrackAsync(string repo, RemoteBranch remote, CancellationToken ct) =>
+        await git.RunAsync(repo, ["branch", "--quiet", "--track", remote.Branch, remote.Name], ct);
+
+    /// <summary>
+    /// The commits on <paramref name="branch"/> that no other branch holds, local or remote: what deleting it loses.
+    /// With <paramref name="upstream"/> ("origin/x", deleted too), its copy on the remote doesn't count either.
+    /// </summary>
+    public async Task<int> LostCommitsAsync(string repo, string branch, string? upstream, CancellationToken ct)
+    {
+        List<string> args = ["rev-list", "--count", "refs/heads/" + branch, "--not", "--exclude=" + branch, "--branches"];
+        if (upstream is not null) args.Add("--exclude=" + upstream);
+        args.Add("--remotes");
+        return int.TryParse((await git.RunAsync(repo, args, ct)).Trim(), out var n) ? n : 0;
+    }
+
+    /// <summary>Deletes a local branch, merged or not (the dialog has said what would be lost).</summary>
+    public async Task DeleteBranchAsync(string repo, string branch, CancellationToken ct) =>
+        await git.RunAsync(repo, ["branch", "--quiet", "-D", branch], ct);
+
+    /// <summary>Deletes a branch on its remote: "origin/feature/x" → push origin --delete feature/x.</summary>
+    public async Task DeleteRemoteBranchAsync(string repo, string upstream, CancellationToken ct)
+    {
+        var (remote, branch) = SplitUpstream(upstream);
+        await git.RunAsync(repo, ["push", "--quiet", remote, "--delete", branch], ct);
+    }
+
+    /// <summary>"origin/feature/x" → ("origin", "feature/x").</summary>
+    public static (string Remote, string Branch) SplitUpstream(string upstream)
+    {
+        var slash = upstream.IndexOf('/');
+        if (slash <= 0 || slash == upstream.Length - 1) throw new ArgumentException($"Not a remote branch: {upstream}", nameof(upstream));
+        return (upstream[..slash], upstream[(slash + 1)..]);
+    }
 
     /// <summary>The remote's default branch (origin's HEAD), else main or master when there is one; null when none.</summary>
     public async Task<string?> DefaultBranchAsync(string repo, CancellationToken ct)

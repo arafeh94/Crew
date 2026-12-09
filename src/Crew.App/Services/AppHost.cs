@@ -871,6 +871,23 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         SettingsStore.Save(onDisk);
     }
 
+    /// <summary>
+    /// The Git tab's delete dialog, saved at once on its own: the origin box as it was left, and with Don't ask again
+    /// the choice from now on (<paramref name="setting"/>; null leaves it as it is).
+    /// </summary>
+    public void SaveGitDelete(string? setting, bool remote)
+    {
+        void Apply(Crew.Core.Settings.CrewSettings s)
+        {
+            s.GitDeleteRemoteLast = remote;
+            if (setting is not null) s.GitDeleteRemote = setting;
+        }
+        Apply(Settings);
+        var onDisk = SettingsStore.Load();
+        Apply(onDisk);
+        SettingsStore.Save(onDisk);
+    }
+
     /// <summary>The Inbox rules were saved on their own (<see cref="SaveInboxRules"/>).</summary>
     public event Action? RulesChanged;
 

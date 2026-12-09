@@ -36,6 +36,7 @@ internal sealed partial class GitPage
     private string _current = "";
     private bool _dirty;
     private IReadOnlyList<LocalBranch> _branches = [];
+    private IReadOnlyList<RemoteBranch> _remotes = [];
     private IReadOnlyList<StashEntry> _stashes = [];
     private IReadOnlyList<BranchPull>? _lastPullAll;
     private string? _defaultBranch;
@@ -44,7 +45,7 @@ internal sealed partial class GitPage
 
     // Top bar
     private readonly SearchPicker _repoPicker = new("\uE8B7", "Search repositories") { NoSearch = true };
-    private readonly SearchPicker _branchPicker = new("\uE8AB", "Filter") { GroupInLabel = false };
+    private readonly SearchPicker _branchPicker = new("\uE8AB", "Filter") { GroupInLabel = false, Tabs = ["Local", "Origin"] };
     private TextBlock _repoValue = null!, _branchValue = null!, _pullValue = null!;
     private Border _pullCell = null!, _pullFill = null!;
     private TextBlock _pullCaption = null!;
@@ -104,7 +105,11 @@ internal sealed partial class GitPage
         _root.Children.Add(body);
 
         _repoPicker.Changed += path => { if (path != _repo) _ = OpenRepoAsync(path); };
-        _branchPicker.Changed += name => { if (name != _current) _ = SwitchAsync(name); };
+        _branchPicker.Changed += name =>
+        {
+            if (name.StartsWith(OriginTag, StringComparison.Ordinal)) _ = CheckOutAsync(name[OriginTag.Length..]);
+            else if (name != _current) _ = SwitchAsync(name);
+        };
         _push.Click += async (_, _) => await PushAsync();
         _stash.Click += async (_, _) => await StashAsync();
         _newBranch.Flyout = NewBranchFlyout();
@@ -431,6 +436,15 @@ internal sealed partial class GitPage
             if (_current.Length > 0) menu.Items.Add(Item($"Merge into {_current}", "\uE8C8", () => MergeAsync(name)));
         }
         menu.Items.Add(Item("Create pull request", "\uE710", () => { CreatePr(_branchRows.TryGetValue(name, out var r) ? r.Root : _root, name); return Task.CompletedTask; }));
+        // Not the branch checked out here or in another worktree: git can't delete it while it's in use.
+        if (name != _current && _branches.FirstOrDefault(b => b.Name == name) is { Worktree.Length: 0 })
+        {
+            menu.Items.Add(new MenuFlyoutSeparator());
+            var delete = Item("Delete branch", "\uE74D", () => DeleteBranchAsync(name));
+            delete.Foreground = Theme.B(P.CriticalText);
+            delete.Icon.Foreground = Theme.B(P.CriticalText);
+            menu.Items.Add(delete);
+        }
     }
 
     private static Border Pill(string text, string hex) => new()
@@ -599,11 +613,13 @@ internal sealed partial class GitPage
             var dirtyRead = Task.Run(() => _git.DirtyAsync(repo, ct));
             var defaultRead = Task.Run(() => _git.DefaultBranchAsync(repo, ct));
             var recentRead = Task.Run(() => _git.RecentAsync(repo, 8, ct));
-            await Task.WhenAll(branchesRead, stashesRead, currentRead, dirtyRead, defaultRead, recentRead);
+            var remotesRead = Task.Run(() => _git.RemoteBranchesAsync(repo, ct));
+            await Task.WhenAll(branchesRead, stashesRead, currentRead, dirtyRead, defaultRead, recentRead, remotesRead);
             var (branches, stashes, current, dirty, defaultBranch, recent) =
                 (branchesRead.Result, stashesRead.Result, currentRead.Result, dirtyRead.Result, defaultRead.Result, recentRead.Result);
             if (repo != _repo) return;
             (_branches, _stashes, _current, _dirty, _defaultBranch, _recent) = (branches, stashes, current, dirty, defaultBranch, recent);
+            _remotes = remotesRead.Result;
             Log.Write($"git: {Name(repo)} read in {started.ElapsedMilliseconds} ms ({branches.Count} branches, {stashes.Count} stashes)");
             ShowTop();
             ShowBranches();
@@ -654,6 +670,7 @@ internal sealed partial class GitPage
         if (def is not null && byName.TryGetValue(def, out var main)) list.Add(Row(main, "Default branch"));
         list.AddRange(recent.Select(n => Row(byName[n], "Recent")));
         list.AddRange(_branches.Where(b => b.Name != def && !recent.Contains(b.Name)).Select(b => Row(b, "Other branches")));
+        list.AddRange(OriginChoices(now)); // the Origin tab
         return list;
     }
 

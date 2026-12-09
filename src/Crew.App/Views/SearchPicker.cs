@@ -17,7 +17,10 @@ public sealed class SearchPicker : IPicker
 {
     /// <param name="Sub">A second line under the label, smaller and dimmer (the Git tab's branches: their last commit).</param>
     /// <param name="Icon">An icon before the label (in the accent while it's the chosen one).</param>
-    public sealed record Choice(string Tag, string Label, string? Group = null, string? Note = null, string? Sub = null, Func<IconElement>? Icon = null);
+    /// <param name="Tab">Which of <see cref="Tabs"/> it shows under (the branch list's Local or Origin).</param>
+    /// <param name="Action">A button shown at the right while the pointer is on the row (Check out); it picks the row, as a click on it does.</param>
+    public sealed record Choice(string Tag, string Label, string? Group = null, string? Note = null, string? Sub = null, Func<IconElement>? Icon = null,
+        int Tab = 0, string? Action = null);
 
     private const int MaxShown = 150;
 
@@ -77,6 +80,7 @@ public sealed class SearchPicker : IPicker
             Opening?.Invoke(); // the owner may set other choices first (the epic picker goes back to epics only)
             _groupFilter = ""; // All, each time it opens
             _groupChips.Select("");
+            _tabRow?.Select(0); // the first tab, each time it opens
             _search.Text = "";
             Fill("");
             _search.Visibility = NoSearch ? Visibility.Collapsed : Visibility.Visible;
@@ -128,6 +132,31 @@ public sealed class SearchPicker : IPicker
     /// providers). A chip shows only its group; the search narrows within it. Shown when there are two groups or more.
     /// </summary>
     public bool GroupFilters { get; init; }
+
+    /// <summary>
+    /// A row of tabs under the search box (the branch list's Local and Origin): each choice shows under its
+    /// <see cref="Choice.Tab"/>, and each tab's label carries how many it holds. Null: no tabs.
+    /// </summary>
+    public IReadOnlyList<string>? Tabs { get; init; }
+
+    private Segments? _tabRow;
+
+    /// <summary>The tab row, made the first time choices are set (Tabs is set after the constructor).</summary>
+    private void ShowTabs()
+    {
+        if (Tabs is not { Count: > 1 } tabs) return;
+        if (_tabRow is null)
+        {
+            _tabRow = new Segments(tabs.Select(t => ("", t)).ToList(), new Thickness(0));
+            _tabRow.Picked += _ =>
+            {
+                Fill(_search.Text);
+                _search.Focus(FocusState.Programmatic); // typing carries on in the search box
+            };
+            ((StackPanel)_flyout.Content).Children.Insert(1, _tabRow.Root);
+        }
+        for (var i = 0; i < tabs.Count; i++) _tabRow.SetLabel(i, $"{tabs[i]}  {_choices.Count(c => c.Tab == i)}");
+    }
 
     private readonly FilterChips _groupChips = new();
     private string _groupFilter = "";
@@ -197,6 +226,7 @@ public sealed class SearchPicker : IPicker
         Selected = !Command && choices.Any(c => c.Tag == selected) ? selected : "";
         ShowLabel();
         ShowGroupChips();
+        ShowTabs();
     }
 
     private void ShowLabel()
@@ -286,7 +316,8 @@ public sealed class SearchPicker : IPicker
         {
             var text = $"{c.Group} {c.Label} {c.Note}";
             return words.All(w => text.Contains(w, StringComparison.CurrentCultureIgnoreCase));
-        }).Where(c => _groupFilter.Length == 0 || c.Group == _groupFilter).ToList(); // a provider chip: its group only
+        }).Where(c => _groupFilter.Length == 0 || c.Group == _groupFilter) // a provider chip: its group only
+            .Where(c => _tabRow is null || c.Tab == _tabRow.Selected).ToList();
         // The order: the "none" choice (no tag, no group: "No epic"), then Auto, then the rest (the Suggested one first).
         var showAuto = Auto is not null && _groupFilter.Length == 0 && (words.Length == 0 || (words.Length == 1 && "auto".StartsWith(words[0], StringComparison.CurrentCultureIgnoreCase)));
         static bool IsNone(Choice c) => c.Tag.Length == 0 && c.Group is null;
@@ -327,6 +358,14 @@ public sealed class SearchPicker : IPicker
                 : _mark?.Scores?.TryGetValue(c.Tag, out var score) == true ? AutoUi.Score(score)
                 : c.Note is { Length: > 0 } note ? new TextBlock { Text = note, Foreground = Brush("TextFillColorTertiaryBrush"), VerticalAlignment = VerticalAlignment.Center }
                 : null;
+            Button? action = null;
+            if (c.Action is { Length: > 0 } act && right is null)
+            {
+                action = CrewButton("\uE896", act);
+                action.Visibility = Visibility.Collapsed;
+                action.Click += (_, _) => Pick(c.Tag);
+                right = action;
+            }
             var rich = c.Sub is not null || c.Icon is not null;
             var row = rich ? RichLine(c, right, c.Tag == Selected) : AutoUi.Line(c.Label, right, bold: isPick);
             var item = new ListViewItem
@@ -340,6 +379,7 @@ public sealed class SearchPicker : IPicker
             // A row with an icon shows it's chosen by its fill and the icon in the accent, without the list's side bar.
             if (rich) item.Resources["ListViewItemSelectionIndicatorVisualEnabled"] = false;
             item.Tapped += (_, _) => Pick(c.Tag);
+            if (action is not null) Hover(item, () => action.Visibility = Visibility.Visible, () => action.Visibility = Visibility.Collapsed);
             _list.Items.Add(item);
             if (c.Tag == Selected) _list.SelectedItem = item;
             if (isPick) marked = item;

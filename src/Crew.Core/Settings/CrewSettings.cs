@@ -3,6 +3,21 @@ namespace Crew.Core.Settings;
 /// <param name="Group">The member's group (e.g. "Backend"), set in Settings; null = no group.</param>
 public record TeamMember(string AccountId, string DisplayName, string? Group = null);
 
+/// <summary>What deleting a branch does with its copy on origin (<see cref="CrewSettings.GitDeleteRemote"/>).</summary>
+public static class GitDelete
+{
+    public const string Ask = "ask", Delete = "delete", Keep = "keep";
+
+    /// <summary>Settings → Git's choices, in order.</summary>
+    public static readonly string[] All = [Ask, Delete, Keep];
+
+    /// <summary>
+    /// The delete dialog is skipped when a choice is saved and nothing would be lost; commits that are nowhere else
+    /// always ask, whatever the setting.
+    /// </summary>
+    public static bool Asks(string setting, int lostCommits) => setting is not (Delete or Keep) || lostCommits > 0;
+}
+
 /// <summary>Team groups, in the order they first appear in the team list.</summary>
 public static class TeamGroups
 {
@@ -214,8 +229,17 @@ public class CrewSettings
     public List<string> LocalProviders { get; set; } = ["claude-ollama-laptop"];
     public bool StartWithWindows { get; set; } = true;
 
-    /// <summary>The Git button and tab (branches, pull, stash, cherry-pick, AI help): on unless turned off in General.</summary>
+    /// <summary>The Git button and tab (branches, pull, stash, cherry-pick, AI help): on unless turned off in Settings → Git.</summary>
     public bool GitUi { get; set; } = true;
+
+    /// <summary>
+    /// Deleting a branch in the Git tab: "ask" (a dialog each time), "delete" (its copy on origin goes too) or "keep"
+    /// (only this PC's). The dialog's Don't ask again sets it; Settings → Git changes it.
+    /// </summary>
+    public string GitDeleteRemote { get; set; } = GitDelete.Ask;
+
+    /// <summary>The dialog's "Also delete it on origin" box as it was last left: it opens that way next time.</summary>
+    public bool GitDeleteRemoteLast { get; set; }
 
     /// <summary>Auto resolve (a pull request's conflicts menu) skips its "what it does" step: "Don't show this again" was ticked.</summary>
     public bool AutoResolveIntroHidden { get; set; }

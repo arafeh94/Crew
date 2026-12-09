@@ -86,6 +86,7 @@ public sealed partial class SettingsPage
             ("notifications", "Workspace", "Notifications", "Rules read top to bottom; every match applies unless one says Stop here. Right-click a notification to start a rule from it.", NotificationsTab),
             ("widgets", "Workspace", "Widgets", "Small apps in pinned tabs: the agent that builds them, and ready-made ones.", WidgetsTab),
             ("projects", "Workspace", "Projects", "Where your code is, the branches new work starts from, and saved commands.", ProjectsTab),
+            ("git", "Workspace", "Git", "The Git tab, and what its actions do.", GitTab),
             ("terminals", "Workspace", "Terminals", "The terminals the tab bar's + offers.", TerminalsTab),
             ("general", "Workspace", "General", "Version, appearance, startup and the local API.", GeneralTab),
         };
@@ -897,6 +898,20 @@ public sealed partial class SettingsPage
             Help("+ opens the default terminal, the arrow beside it lists them all; drag rows to change that order. A command is a program and its arguments (pwsh -NoLogo, cmd, wsl, claude); a PowerShell profile command works too. Inputs like {branch} are asked when the tab opens. Crew tools gives a Claude Code terminal Crew's own tools (open issues and diffs in Crew, Jira, pull requests)."));
     }
 
+    /// <summary>Settings → Git: the Git button on or off, and what deleting a branch does with its copy on origin.</summary>
+    private FrameworkElement GitTab()
+    {
+        Track(() => _gitUi.IsOn, v => _gitUi.IsOn = v);
+        Track(() => _gitDelete.Selected, v => _gitDelete.Select(v));
+        _gitDelete.Root.Margin = new Thickness(0, 4, 0, 0);
+        return Page(
+            Label("Git tab"), Group(SRow("Enable Git UI", "The Git button in the title bar: branches, pull, stash, cherry-pick, pull requests, with AI help",
+                Switch(_gitUi, "Enable Git UI")).Root),
+            Label("Branches"), Group(SRow("When I delete a branch",
+                "Whether its copy on origin goes too. The delete dialog's Don't ask again sets this; commits on no other branch always ask.")
+                .Under(_gitDelete.Root).Root));
+    }
+
     private FrameworkElement GeneralTab()
     {
         var p = Theme.Current;
@@ -965,7 +980,6 @@ public sealed partial class SettingsPage
         Track(() => _theme.SelectedIndex, v => _theme.SelectedIndex = v);
         Track(() => _boardLayout.SelectedIndex, v => { _boardLayout.SelectedIndex = v; selectBoard((_boardLayout.SelectedItem as ComboBoxItem)?.Tag as string ?? "list"); });
         Track(() => _startup.IsOn, v => _startup.IsOn = v);
-        Track(() => _gitUi.IsOn, v => _gitUi.IsOn = v);
         Track(() => _widgetCorner.SelectedIndex, v => _widgetCorner.SelectedIndex = v);
         Track(() => _widgetOpacity.Value, v => _widgetOpacity.Value = v);
         Track(() => _apiOn.IsOn, v => _apiOn.IsOn = v);
@@ -973,8 +987,6 @@ public sealed partial class SettingsPage
 
         return Page(
             Label("About"), Group(about.Root, _startupRow.Root),
-            Label("Git"), Group(SRow("Enable Git UI", "The Git button and tab: branches, pull, stash, cherry-pick, pull requests, with AI help",
-                Switch(_gitUi, "Enable Git UI")).Root),
             Label("Backup"), Group(ExportRow().Root),
             Label("Appearance"), appearance,
             Label("Glance tile"), glance,
