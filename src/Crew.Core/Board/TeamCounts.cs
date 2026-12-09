@@ -13,7 +13,7 @@ public static class TeamCounts
 
     /// <summary>
     /// To do = status category "new"; in progress = one of the configured in-progress statuses (same as the board);
-    /// stale = in progress with no update for StaleDays; done = moved to Done in the last 7 days.
+    /// stale = in progress and StaleDays past its due date (<see cref="Staleness"/>); done = moved to Done in the last 7 days.
     /// </summary>
     public static IReadOnlyList<TeamCount> Build(IReadOnlyList<JiraIssue> issues, CrewSettings s, DateTimeOffset now) =>
         s.Team.Select(m =>
@@ -26,7 +26,7 @@ public static class TeamCounts
                 m,
                 mine.Count(i => i.StatusCategory == "new" && !Progress(i)),
                 progress.Count,
-                progress.Count(i => now - i.Updated > TimeSpan.FromDays(s.StaleDays)),
+                progress.Count(i => Staleness.IsStale(i, s.StaleDays, now)),
                 mine.Count(i => i.StatusCategory == "done" && (i.StatusCategoryChanged ?? i.Updated) >= now.AddDays(-DoneDays)),
                 OpenWorkUrl(s, m),
                 mine.Where(i => i.StatusCategory != "done")

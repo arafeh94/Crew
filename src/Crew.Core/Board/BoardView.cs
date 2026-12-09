@@ -40,7 +40,7 @@ public static class BoardView
                 i.Key, i.Summary, i.Status, i.Priority,
                 now - (i.StatusCategoryChanged ?? i.Updated),
                 i.SubtasksTotal, i.SubtasksDone,
-                now - i.Updated > TimeSpan.FromDays(s.StaleDays),
+                Staleness.IsStale(i, s.StaleDays, now),
                 s.IssueUrl(i.Key),
                 i.Type,
                 i.Reporter is { } r ? name?.Invoke(r) ?? r.DisplayName : null,

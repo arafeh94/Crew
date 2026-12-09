@@ -183,13 +183,13 @@ public class BriefServiceTests
     {
         var board = new List<JiraIssue>
         {
-            new("PROJ-7", "Old thing", "In Progress", Sara, "High", T0.AddDays(-4), T0.AddDays(-5), 2, 1, DescriptionChars: 0),
+            new("PROJ-7", "Old thing", "In Progress", Sara, "High", T0.AddDays(-4), T0.AddDays(-5), 2, 1, DescriptionChars: 0, Due: DateOnly.FromDateTime(T0.LocalDateTime).AddDays(-4)),
             new("PROJ-9", "Short", "In Progress", Sara, null, T0, T0, 0, 0, DescriptionChars: 20),
         };
         var events = new List<CrewEvent> { new("h1", "PROJ-8", "New", EventKind.Started, new JiraUser("a2", "Fred"), new JiraUser("a2", "Fred"), "To Do", "In Progress", T0.AddHours(-2), false) };
         var p = BriefPrompt.Build(board, events, TestSettings().Team, 3, T0);
         var line = p.Split('\n').Single(l => l.Contains("PROJ-7"));
-        Assert.Contains("STALE", line);
+        Assert.Contains("STALE (4 days past due", line);
         Assert.Contains("NO DESCRIPTION", line);
         Assert.Contains("subtasks 1/2", line);
         Assert.Contains("SHORT DESCRIPTION (20 chars)", p.Split('\n').Single(l => l.Contains("PROJ-9")));

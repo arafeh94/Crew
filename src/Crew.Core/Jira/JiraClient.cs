@@ -8,7 +8,7 @@ namespace Crew.Core.Jira;
 
 public partial class JiraClient : IJiraClient
 {
-    private const string BaseFields = "summary,status,assignee,reporter,priority,updated,statuscategorychangedate,subtasks,description,issuetype,parent";
+    private const string BaseFields = "summary,status,assignee,reporter,priority,updated,statuscategorychangedate,subtasks,description,issuetype,parent,duedate";
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _peopleFields = new(StringComparer.OrdinalIgnoreCase);
     private string SearchFields => _peopleFields.IsEmpty ? BaseFields : BaseFields + "," + string.Join(",", _peopleFields.Keys.Order(StringComparer.Ordinal));
 
@@ -503,7 +503,9 @@ public partial class JiraClient : IJiraClient
             f.TryGetProperty("issuetype", out var it) && it.ValueKind == JsonValueKind.Object ? Str(it, "name") : null,
             epic?.Key, epic?.Summary,
             f.TryGetProperty("reporter", out var reporter) ? ParseUser(reporter) : null,
-            Roles(f, peopleFields));
+            Roles(f, peopleFields),
+            DateOnly.TryParseExact(Str(f, "duedate"), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out var due) ? due : null);
 
         // Who is in each people field the search asked for (an empty list: nobody); null when none was asked.
         static IReadOnlyDictionary<string, IReadOnlyList<string>>? Roles(JsonElement f, IEnumerable<string>? ids)

@@ -17,7 +17,7 @@ public class TeamCountsTests
             I("A-1", Sara, "To Do", "new", T0),
             I("A-2", Sara, "Backlog", "new", T0),
             I("A-3", Sara, "In Progress", "indeterminate", T0.AddHours(-2)),
-            I("A-4", Sara, "In Progress", "indeterminate", T0.AddDays(-5)),       // stale (3 days)
+            I("A-4", Sara, "In Progress", "indeterminate", T0) with { Due = DateOnly.FromDateTime(T0.LocalDateTime).AddDays(-4) }, // stale: 4 days past due
             I("A-5", Sara, "In Review", "indeterminate", T0),                     // open, but not "in progress"
             I("A-6", Sara, "Done", "done", T0, T0.AddDays(-2)),                   // done this week
             I("A-7", Sara, "Done", "done", T0, T0.AddDays(-20)),                  // too old

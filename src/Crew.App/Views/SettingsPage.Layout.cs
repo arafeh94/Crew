@@ -526,7 +526,7 @@ public sealed partial class SettingsPage
         Track(() => _groupByDefault, v => { _groupByDefault = v; selectGroupBy(v); });
         var board = Group(
             SRow("Group the board", "How the board starts, and where its reset button goes back to", groupBy).Root,
-            SRow("Mark issues stale after", "Days without an update", _staleDays).Root, _filtersRow.Root);
+            SRow("Mark issues stale after", "Days past the due date", _staleDays).Root, _filtersRow.Root);
 
         // People: load, filter by name or group, then the table.
         var load = CrewButton("\uE716", "Load team");

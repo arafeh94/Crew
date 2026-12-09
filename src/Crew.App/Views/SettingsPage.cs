@@ -31,7 +31,7 @@ public sealed partial class SettingsPage
 
     // Team
     private readonly StackPanel _teamRows = new() { Spacing = 4 };
-    private readonly NumberBox _staleDays = new() { Header = "Stale after (days without update)", Minimum = 1, Maximum = 60, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline };
+    private readonly NumberBox _staleDays = new() { Header = "Stale after (days past the due date)", Minimum = 1, Maximum = 60, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline };
     private readonly TextBlock _teamResult = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
 
     // Alerts

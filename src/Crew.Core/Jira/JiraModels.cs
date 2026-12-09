@@ -18,7 +18,8 @@ public record JiraIssue(
     string? EpicKey = null, // the epic it belongs to (its parent, when that is an epic); null for none
     string? EpicSummary = null,
     JiraUser? Reporter = null, // null in snapshots saved before it was read
-    IReadOnlyDictionary<string, IReadOnlyList<string>>? Roles = null); // people fields besides Assignee (QA, Lead…): field id → account ids, for the fields searches read (IJiraClient.KnowPeopleFields)
+    IReadOnlyDictionary<string, IReadOnlyList<string>>? Roles = null, // people fields besides Assignee (QA, Lead…): field id → account ids, for the fields searches read (IJiraClient.KnowPeopleFields)
+    DateOnly? Due = null); // Jira's Due date (the deadline); null when unset, or in snapshots saved before it was read
 
 public record IssueTypeInfo(string Id, string Name, bool Subtask);
 

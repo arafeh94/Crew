@@ -104,6 +104,17 @@ public class JiraClientTests
     }
 
     [Fact]
+    public async Task Search_ReadsTheDueDate()
+    {
+        var (c, h) = Client();
+        h.Respond($$"""{"issues":[{{Issue("I-1", ",\"duedate\":\"2026-12-04\"")}},{{Issue("I-2", ",\"duedate\":null")}}],"isLast":true}""");
+        var found = await c.SearchAsync("x", CancellationToken.None);
+        Assert.Equal(new DateOnly(2026, 12, 4), found[0].Due);
+        Assert.Null(found[1].Due);
+        Assert.Contains("duedate", h.Requests[0].RequestUri!.Query);
+    }
+
+    [Fact]
     public async Task Changelog_PagesWithStartAt()
     {
         var (c, h) = Client();

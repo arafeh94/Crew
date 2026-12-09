@@ -133,7 +133,7 @@ public static class BriefPrompt
         sb.AppendLine("Only use issues and people listed below. Never invent keys, people or facts. If nothing needs attention, return no cards.");
         sb.AppendLine(Highlights.Instruction("headline, issue and action"));
         sb.AppendLine();
-        sb.AppendLine($"TEAM MEMBERS AND IN-PROGRESS WORK (STALE = no update for more than {staleDays} days):");
+        sb.AppendLine($"TEAM MEMBERS AND IN-PROGRESS WORK (STALE = {staleDays} or more days past its due date):");
         foreach (var m in team)
         {
             var mine = board.Where(i => i.Assignee?.AccountId == m.AccountId).ToList();
@@ -148,7 +148,7 @@ public static class BriefPrompt
             {
                 var since = i.StatusCategoryChanged ?? i.Updated;
                 var flags = new List<string>();
-                if (now - i.Updated > TimeSpan.FromDays(staleDays)) flags.Add("STALE");
+                if (Crew.Core.Board.Staleness.IsStale(i, staleDays, now)) flags.Add($"STALE ({Crew.Core.Board.Staleness.DaysOverdue(i, now)} days past due {i.Due:yyyy-MM-dd})");
                 if (i.DescriptionChars == 0) flags.Add("NO DESCRIPTION");
                 else if (i.DescriptionChars is > 0 and < 80) flags.Add($"SHORT DESCRIPTION ({i.DescriptionChars} chars)");
                 var subs = i.SubtasksTotal > 0 ? $", subtasks {i.SubtasksDone}/{i.SubtasksTotal}" : "";

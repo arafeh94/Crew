@@ -37,13 +37,27 @@ public class BoardViewTests
     }
 
     [Fact]
-    public void Build_StaleAfterStaleDays()
+    public void Build_StaleWhenStaleDaysPastTheDueDate()
     {
-        var fresh = Issue(Sara) with { Key = "A-1", Updated = T0.AddDays(-2) };
-        var old = Issue(Sara) with { Key = "A-2", Updated = T0.AddDays(-4) };
-        var tasks = BoardView.Build([fresh, old], TestSettings(), T0)[0].Tasks;
+        var today = DateOnly.FromDateTime(T0.LocalDateTime);
+        var late2 = Issue(Sara) with { Key = "A-1", Due = today.AddDays(-2) };
+        var late3 = Issue(Sara) with { Key = "A-2", Due = today.AddDays(-3), Updated = T0 }; // updated today: still stale
+        var noDue = Issue(Sara) with { Key = "A-3", Updated = T0.AddDays(-30) };              // no update for a month: not stale
+        var tasks = BoardView.Build([late2, late3, noDue], TestSettings(), T0)[0].Tasks;
         Assert.False(tasks.Single(t => t.Key == "A-1").Stale);
         Assert.True(tasks.Single(t => t.Key == "A-2").Stale);
+        Assert.False(tasks.Single(t => t.Key == "A-3").Stale);
+    }
+
+    [Fact]
+    public void Staleness_DoneIsNeverStale_AndCountsDaysOverdue()
+    {
+        var today = DateOnly.FromDateTime(T0.LocalDateTime);
+        var late = Issue(Sara) with { Due = today.AddDays(-5) };
+        Assert.True(Staleness.IsStale(late, 3, T0));
+        Assert.False(Staleness.IsStale(late with { StatusCategory = "done" }, 3, T0));
+        Assert.Equal(5, Staleness.DaysOverdue(late, T0));
+        Assert.Equal(0, Staleness.DaysOverdue(late with { Due = today.AddDays(2) }, T0));
     }
 
     [Fact]
