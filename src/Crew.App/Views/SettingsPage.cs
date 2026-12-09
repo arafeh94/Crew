@@ -65,6 +65,13 @@ public sealed partial class SettingsPage
 
     /// <summary>Each job's pick; null = Relay's default.</summary>
     private readonly Dictionary<AiJob, ModelRef?> _jobPicks = [];
+
+    /// <summary>Settings → Models' row for each job, for a notification's Switch model.</summary>
+    private readonly Dictionary<AiJob, SettingRow> _jobRows = [];
+
+    /// <summary>The model a notification's Switch model came for: its row in Relay's order is tinted.</summary>
+    private string? _shownModel;
+    private FrameworkElement? _shownModelRow;
     /// <summary>The model for decisions: the same models, one pick.</summary>
     private readonly PasswordBox _jeffKey = new() { Width = 260, PlaceholderText = "Jeff API key" };
     private List<string> _jeffFunctions = []; // Jeff's functions (the rules' models), once it has listed them
@@ -145,6 +152,7 @@ public sealed partial class SettingsPage
     /// <summary>Scrolls to a section by its tab's label (e.g. "Projects").</summary>
     public void ShowSection(string label)
     {
+        if (label.StartsWith(ModelSection, StringComparison.Ordinal)) { ShowModel(label[ModelSection.Length..]); return; }
         if (label == "Rules" && PendingRule is { } draft)
         {
             PendingRule = null;
@@ -604,8 +612,37 @@ public sealed partial class SettingsPage
             row.Children.Add(label);
             Grid.SetColumn(tools, 2);
             row.Children.Add(tools);
+            if (m.Id == _shownModel)
+            {
+                row.Background = Theme.Soft(p.Accent); // the model a notification's Switch model came for
+                _shownModelRow = row;
+            }
             _chainRows.Children.Add(i == 0 ? row : SettingsKit.Divided(row));
         }
+    }
+
+    /// <summary>A section naming a model ("model:" + its id): <see cref="ShowModel"/>.</summary>
+    public const string ModelSection = "model:";
+
+    /// <summary>
+    /// A notification's Switch model: where this model is set. A job in Settings → Models that picked it (Git AI,
+    /// Vision AI…) opens there at that job's row; otherwise Settings → Relay, at its row in the order. The row is tinted.
+    /// </summary>
+    private void ShowModel(string id)
+    {
+        if (_tabList.Count == 0) return;
+        var job = _jobPicks.Where(kv => kv.Key != AiJob.Default && kv.Value?.Id == id).Select(kv => (AiJob?)kv.Key).FirstOrDefault();
+        if (job is { } j && _jobRows.TryGetValue(j, out var jobRow))
+        {
+            Jump("models");
+            foreach (var r in _jobRows.Values) r.Highlight(r == jobRow);
+            BringIntoView(jobRow.Root);
+            return;
+        }
+        _shownModel = id;
+        RenderChain();
+        Jump("relay");
+        if (_shownModelRow is not null) BringIntoView(_shownModelRow);
     }
 
     private CrewSettings AiSettingsFromForm() => new()

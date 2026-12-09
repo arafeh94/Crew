@@ -60,6 +60,7 @@ public sealed class ModelHealthTests : IDisposable
         Assert.Contains("locked until", why);
         Assert.True(_health.IsAvailable(A, T0.AddHours(5).AddMinutes(1), out _));
         Assert.Contains("paused until", Assert.Single(_notes).Title);
+        Assert.Equal(A.Id, _notes[0].Model); // Switch model takes the notification to it
     }
 
     [Fact]

@@ -692,7 +692,9 @@ public sealed partial class SettingsPage
         {
             Track(() => _jobPicks.GetValueOrDefault(job)?.Id ?? "",
                 () => { var was = _jobPicks.GetValueOrDefault(job); return () => { _jobPicks[job] = was; FillModelPickers(); }; });
-            rows.Add(SRow(title, help, _jobPickers[job].Root).Root);
+            var row = SRow(title, help, _jobPickers[job].Root);
+            _jobRows[job] = row;
+            rows.Add(row.Root);
         }
         var note = Note("Relay default: the models in Settings → Relay, tried in order. A job's own model goes first; if it fails, Relay's order follows.");
         note.Margin = new Thickness(2, 8, 0, 0);

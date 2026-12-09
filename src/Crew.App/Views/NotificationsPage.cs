@@ -12,7 +12,7 @@ public sealed class NotificationsPage
 {
     private readonly AppHost _host = AppHost.Instance;
     private readonly StackPanel _list = new() { Spacing = 10 };
-    private readonly Button _dismissAll = CrewButton("", "Dismiss all", text: true);
+    private readonly Button _dismissAll = CrewButton("\uE74D", "Dismiss all", text: true);
 
     public NotificationsPage()
     {
@@ -65,7 +65,7 @@ public sealed class NotificationsPage
         {
             var body = new StackPanel { Spacing = 4 };
             var top = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-            top.Children.Add(new FontIcon { Glyph = "", FontSize = 14, Foreground = Brush("SystemFillColorCriticalBrush"), VerticalAlignment = VerticalAlignment.Center });
+            top.Children.Add(new FontIcon { Glyph = "\uE7BA", FontSize = 14, Foreground = Brush("SystemFillColorCriticalBrush"), VerticalAlignment = VerticalAlignment.Center });
             top.Children.Add(new TextBlock { Text = n.Title, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
             body.Children.Add(top);
             // Collapsed: one readable line. Expanded: the full error as sent (often JSON), selectable.
@@ -93,7 +93,7 @@ public sealed class NotificationsPage
                 Padding = new Thickness(12, 10, 12, 10),
                 Margin = new Thickness(0, 4, 0, 0),
             };
-            var chevron = new FontIcon { Glyph = "", FontSize = 11 };
+            var chevron = new FontIcon { Glyph = "\uE70D", FontSize = 11 };
             var toggleLabel = new TextBlock { Text = "Show details" };
             var toggle = new HyperlinkButton
             {
@@ -106,7 +106,7 @@ public sealed class NotificationsPage
                 fullBox.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
                 summary.Visibility = open ? Visibility.Collapsed : Visibility.Visible;
                 toggleLabel.Text = open ? "Hide details" : "Show details";
-                chevron.Glyph = open ? "" : "";
+                chevron.Glyph = open ? "\uE70E" : "\uE70D";
             };
             body.Children.Add(fullBox);
             var foot = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
@@ -119,12 +119,19 @@ public sealed class NotificationsPage
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Top };
             if (n.Model is { } model && _host.State.GetModelState(model) is { Disabled: true })
             {
-                var enable = CrewButton("", "Re-enable", primary: true);
+                var enable = CrewButton("\uE72C", "Re-enable", primary: true);
                 var id = n.Id;
                 enable.Click += (_, _) => { _host.ReEnableModel(model); _host.Dismiss(id); };
                 buttons.Children.Add(enable);
             }
-            var dismiss = CrewButton("", "Dismiss", text: true);
+            if (n.Model is { } paused)
+            {
+                // Where this model is set: the job in Settings → Models that uses it, or its place in Relay's order.
+                var change = CrewButton("\uE8AB", "Switch model");
+                change.Click += (_, _) => App.ShowSettings(SettingsPage.ModelSection + paused);
+                buttons.Children.Add(change);
+            }
+            var dismiss = CrewButton("\uE711", "Dismiss", text: true);
             var nid = n.Id;
             dismiss.Click += (_, _) => _host.Dismiss(nid);
             buttons.Children.Add(dismiss);

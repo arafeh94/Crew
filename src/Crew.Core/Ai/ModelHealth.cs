@@ -120,7 +120,7 @@ public class ModelHealth(StateStore state, Action<string, string, string?>? noti
             case FailureKind.Limited:
                 var until = now + Failures.LockFor(error, now);
                 state.SetModelState(new ModelState(m.Id, "cooldown", until, reason, now));
-                notify?.Invoke($"{m} paused until {until.ToLocalTime():ddd HH:mm}", $"It hit a limit; Crew uses the next model meanwhile. Reason: {reason}", null);
+                notify?.Invoke($"{m} paused until {until.ToLocalTime():ddd HH:mm}", $"It hit a limit; Crew uses the next model meanwhile. Reason: {reason}", m.Id);
                 break;
             case FailureKind.Slow:
                 state.SetModelState(new ModelState(m.Id, "cooldown", now + Failures.SlowRest, reason, now));
