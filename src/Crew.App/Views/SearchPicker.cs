@@ -317,8 +317,8 @@ public sealed class SearchPicker : IPicker
                 {
                     IsEnabled = false,
                     MinHeight = 0,
-                    Padding = new Thickness(12, 8, 12, 2),
-                    Content = new TextBlock { Text = group, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("TextFillColorTertiaryBrush") },
+                    Padding = new Thickness(12, 10, 12, 2),
+                    Content = DescriptionView.Caps(group, Theme.Current.Text3), // a section label, as everywhere in Crew
                 });
             }
             // The right edge: Jeff's pick or score after an Auto, else the choice's note.
@@ -334,9 +334,11 @@ public sealed class SearchPicker : IPicker
                 Tag = c.Tag,
                 Content = row,
                 MinHeight = 0,
-                Padding = new Thickness(c.Group is null || c.Icon is not null ? 12 : 24, 6, 12, 6),
+                Padding = new Thickness(c.Group is null || c.Icon is not null ? 12 : 24, rich ? 5 : 6, 12, rich ? 5 : 6),
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
             };
+            // A row with an icon shows it's chosen by its fill and the icon in the accent, without the list's side bar.
+            if (rich) item.Resources["ListViewItemSelectionIndicatorVisualEnabled"] = false;
             item.Tapped += (_, _) => Pick(c.Tag);
             _list.Items.Add(item);
             if (c.Tag == Selected) _list.SelectedItem = item;
@@ -374,17 +376,24 @@ public sealed class SearchPicker : IPicker
         words.Children.Add(new TextBlock
         {
             Text = c.Label,
+            FontSize = 13,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             Foreground = Theme.B(p.Text1),
             TextTrimming = TextTrimming.CharacterEllipsis,
         });
         if (c.Sub is { Length: > 0 } sub)
-            words.Children.Add(new TextBlock { Text = sub, FontSize = 11.5, Foreground = Theme.B(p.Text3), TextTrimming = TextTrimming.CharacterEllipsis });
+            words.Children.Add(new TextBlock { Text = sub, FontSize = 11, Foreground = Theme.B(p.Text3), TextTrimming = TextTrimming.CharacterEllipsis });
         Grid.SetColumn(words, 1);
         grid.Children.Add(words);
         if (right is not null)
         {
             right.VerticalAlignment = VerticalAlignment.Center;
+            // Counts (↑2 ↓19) in the accent: something to pull or push; other notes stay quiet.
+            if (right is TextBlock note)
+            {
+                note.FontSize = 12;
+                note.Foreground = Theme.B(note.Text.IndexOfAny(['↑', '↓']) >= 0 ? p.AccentText : p.Text3);
+            }
             Grid.SetColumn(right, 2);
             grid.Children.Add(right);
         }

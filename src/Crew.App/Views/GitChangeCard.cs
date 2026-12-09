@@ -174,11 +174,13 @@ internal sealed class GitChangeCard
         };
     }
 
-    private static TextBlock Caps(string text, string color) => new()
+    /// <summary>The shared section label, cut with "…" when long (a long branch name).</summary>
+    private static TextBlock Caps(string text, string color)
     {
-        Text = text.ToUpperInvariant(), FontSize = 10, FontWeight = FontWeights.SemiBold, CharacterSpacing = 100, Foreground = Theme.B(color),
-        TextTrimming = TextTrimming.CharacterEllipsis,
-    };
+        var label = DescriptionView.Caps(text, color);
+        label.TextTrimming = TextTrimming.CharacterEllipsis;
+        return label;
+    }
 
     private static Border Line() => new() { Height = 1, Background = Theme.B(Theme.Current.Border) };
 

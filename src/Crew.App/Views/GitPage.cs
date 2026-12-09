@@ -44,7 +44,7 @@ internal sealed partial class GitPage
 
     // Top bar
     private readonly SearchPicker _repoPicker = new("\uE8B7", "Search repositories") { NoSearch = true };
-    private readonly SearchPicker _branchPicker = new("\uE8AB", "Switch to a branch") { GroupInLabel = false };
+    private readonly SearchPicker _branchPicker = new("\uE8AB", "Filter") { GroupInLabel = false };
     private TextBlock _repoValue = null!, _branchValue = null!, _pullValue = null!;
     private Border _pullCell = null!, _pullFill = null!;
     private TextBlock _pullCaption = null!;
@@ -126,7 +126,9 @@ internal sealed partial class GitPage
 
     private void Repos()
     {
-        _repoPicker.Set(_host.Settings.GitRepos().Select(r => new SearchPicker.Choice(r, Name(r))).ToList(), _repo);
+        // Each repo as the branch list shows a branch: a folder icon, its name, where it is on disk under it.
+        _repoPicker.Set(_host.Settings.GitRepos().Select(r => new SearchPicker.Choice(r, Name(r), Sub: System.IO.Path.GetDirectoryName(r.TrimEnd('\\', '/')),
+            Icon: () => new FontIcon { Glyph = "\uE8B7", FontSize = 14 })).ToList(), _repo);
         _repoValue.Text = _repo.Length > 0 ? Name(_repo) : "No repository";
     }
 
