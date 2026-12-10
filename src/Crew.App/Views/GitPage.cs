@@ -831,11 +831,13 @@ internal sealed partial class GitPage
     {
         if (_repo.Length == 0) return;
         var repo = _repo;
+        var known = ""; // not read: then whatever the fetch finds is new
         try
         {
             var started = Stopwatch.StartNew();
             // Off the UI thread and side by side: they only read, and each git start would block the page a moment.
             var ct = CancellationToken.None;
+            var stateRead = _fetched ? null : Task.Run(() => _host.Git.RemoteStateAsync(repo, ct)); // what the fetch below is compared with
             var branchesRead = Task.Run(() => _git.BranchesAsync(repo, ct));
             var stashesRead = Task.Run(() => _git.StashesAsync(repo, ct));
             var currentRead = Task.Run(() => _git.CurrentAsync(repo, ct));
@@ -850,6 +852,7 @@ internal sealed partial class GitPage
             (_branchesRead, _stashes, _current, _dirty, _defaultBranch, _recent) = (branches, stashes, current, dirty, defaultBranch, recent);
             _branches = BranchPins.Order(branches, BranchPins.Of(_host.Settings, repo));
             _remotes = remotesRead.Result;
+            if (stateRead is not null) known = await stateRead;
             Log.Write($"git: {Name(repo)} read in {started.ElapsedMilliseconds} ms ({branches.Count} branches, {stashes.Count} stashes)");
             ShowTop();
             ShowBranches();
@@ -864,16 +867,24 @@ internal sealed partial class GitPage
             Log.Error("git refresh", ex);
             Toast(_root, $"Couldn't read {Name(repo)}: {First(ex.Message)}", error: true);
         }
-        if (!_fetched && repo == _repo) _ = FetchAsync(repo); // not awaited: the read after it waits for this one
+        if (!_fetched && repo == _repo) _ = FetchAsync(repo, known); // not awaited: the read after it waits for this one
     }
 
-    /// <summary>Once per repo opened: fetch, so ahead/behind and Pull's count are current (fetch changes no branch).</summary>
-    private async Task FetchAsync(string repo)
+    /// <summary>Opening a repo again this soon after its last fetch asks GitHub nothing.</summary>
+    private static readonly TimeSpan FetchedLately = TimeSpan.FromMinutes(1);
+
+    /// <summary>
+    /// Once per repo opened: fetch, so ahead/behind and Pull's count are current (fetch changes no branch). The repo is
+    /// read again only when the fetch brought something.
+    /// </summary>
+    private async Task FetchAsync(string repo, string known)
     {
         _fetched = true;
-        try { await _host.Git.FetchNowAsync(repo, CancellationToken.None); }
+        var news = false;
+        try { news = await Task.Run(() => _host.Git.FetchIfOlderAsync(repo, FetchedLately, known, CancellationToken.None)); }
         catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write($"git: fetch {Name(repo)} failed: {First(ex.Message)}"); return; }
-        if (repo == _repo) await RefreshAsync();
+        Log.Write($"git: fetch {Name(repo)}: {(news ? "new work, reading it again" : "nothing new")}");
+        if (news && repo == _repo) await RefreshAsync();
     }
 
     /// <summary>

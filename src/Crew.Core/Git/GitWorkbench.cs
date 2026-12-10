@@ -105,55 +105,59 @@ public sealed class GitWorkbench(IGitRunner git)
         return list;
     }
 
-    /// <summary>The files a commit changed against its first parent (everything, for the first commit).</summary>
+    // A commit never changes, so what git said of one holds: clicking back to it asks nothing.
+    private readonly RecentAnswers<IReadOnlyList<CommitFile>> _files = new(200);
+    private readonly RecentAnswers<string> _diffs = new(30);
+    /// <summary>A longer diff isn't kept (a generated file's can be many MB).</summary>
+    private const int LongestKept = 1_000_000;
+
+    /// <summary>The files a commit (its full hash) changed against its first parent (everything, for the first commit).</summary>
     public async Task<IReadOnlyList<CommitFile>> FilesAsync(string repo, string commit, CancellationToken ct)
     {
-        string[] Args(string what) => ["diff-tree", "--no-commit-id", "-r", "-M", "--root", "-m", "--first-parent", what, commit];
-        var status = await git.RunAsync(repo, Args("--name-status"), ct);
-        var numstat = await git.RunAsync(repo, Args("--numstat"), ct);
-        return ParseFiles(status, numstat);
-    }
-
-    public static IReadOnlyList<CommitFile> ParseFiles(string nameStatus, string numstat)
-    {
-        var counts = new Dictionary<string, (int, int)>();
-        foreach (var line in numstat.Split('\n', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var f = line.TrimEnd('\r').Split('\t');
-            if (f.Length < 3) continue;
-            var path = f[^1];
-            // A rename reads "old => new" (or "dir/{a => b}/f"); its name-status line has the new path.
-            if (path.Contains(" => ")) path = RenamedTo(path);
-            counts[path] = (int.TryParse(f[0], out var a) ? a : 0, int.TryParse(f[1], out var d) ? d : 0);
-        }
-        var files = new List<CommitFile>();
-        foreach (var line in nameStatus.Split('\n', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var f = line.TrimEnd('\r').Split('\t');
-            if (f.Length < 2) continue;
-            var status = f[0][..1];
-            var (path, old) = f.Length >= 3 ? (f[2], f[1]) : (f[1], (string?)null);
-            var (added, removed) = counts.TryGetValue(path, out var c) ? c : (0, 0);
-            files.Add(new CommitFile(path, old, status, added, removed));
-        }
+        var key = $"{repo}|{commit}";
+        if (_files.Get(key) is { } kept) return kept;
+        var files = ParseFiles(await git.RunAsync(repo,
+            ["diff-tree", "--no-commit-id", "-r", "-M", "--root", "-m", "--first-parent", "--raw", "--numstat", "-z", commit], ct));
+        _files.Keep(key, files);
         return files;
     }
 
-    private static string RenamedTo(string path)
+    /// <summary>
+    /// Reads git's --raw --numstat -z: first every file's ":modes shas status", path (two for a rename: old, new), then
+    /// every file's "added deleted path" (a rename's two paths follow on their own). A binary file counts 0 lines.
+    /// </summary>
+    public static IReadOnlyList<CommitFile> ParseFiles(string output)
     {
-        var open = path.IndexOf('{');
-        if (open < 0) return path[(path.IndexOf(" => ", StringComparison.Ordinal) + 4)..];
-        var close = path.IndexOf('}', open);
-        var inner = path[(open + 1)..close];
-        var to = inner[(inner.IndexOf(" => ", StringComparison.Ordinal) + 4)..];
-        return (path[..open] + to + path[(close + 1)..]).Replace("//", "/");
+        var f = output.Split('\0');
+        var files = new List<CommitFile>();
+        var counts = new Dictionary<string, (int, int)>(StringComparer.Ordinal);
+        for (var i = 0; i + 1 < f.Length; i++)
+        {
+            if (f[i].StartsWith(':'))
+            {
+                var status = f[i][(f[i].LastIndexOf(' ') + 1)..][..1];
+                if (status is "R" or "C" && i + 2 < f.Length) { files.Add(new CommitFile(f[i + 2], f[i + 1], status, 0, 0)); i += 2; }
+                else { files.Add(new CommitFile(f[i + 1], null, status, 0, 0)); i++; }
+                continue;
+            }
+            var n = f[i].Split('\t', 3);
+            if (n.Length < 3) continue;
+            var path = n[2];
+            if (path.Length == 0 && i + 2 < f.Length) { path = f[i + 2]; i += 2; }
+            counts[path] = (int.TryParse(n[0], out var a) ? a : 0, int.TryParse(n[1], out var d) ? d : 0);
+        }
+        return files.Select(x => counts.TryGetValue(x.Path, out var c) ? x with { Added = c.Item1, Removed = c.Item2 } : x).ToList();
     }
 
-    /// <summary>One file's change in a commit, whole-file context (for the diff view).</summary>
+    /// <summary>One file's change in a commit (its full hash), whole-file context (for the diff view).</summary>
     public async Task<string> FileDiffAsync(string repo, string commit, string path, string? oldPath, CancellationToken ct)
     {
+        var key = $"{repo}|{commit}|{path}";
+        if (_diffs.Get(key) is { } kept) return kept;
         var paths = oldPath is null ? new[] { path } : [oldPath, path];
-        return await git.RunAsync(repo, ["diff-tree", "-p", "-M", "--root", "-m", "--first-parent", "--unified=1000000", "--no-commit-id", commit, "--", .. paths], ct);
+        var diff = await git.RunAsync(repo, ["diff-tree", "-p", "-M", "--root", "-m", "--first-parent", "--unified=1000000", "--no-commit-id", commit, "--", .. paths], ct);
+        if (diff.Length <= LongestKept) _diffs.Keep(key, diff);
+        return diff;
     }
 
     public async Task<IReadOnlyList<StashEntry>> StashesAsync(string repo, CancellationToken ct)
@@ -254,7 +258,10 @@ public sealed class GitWorkbench(IGitRunner git)
         await git.RunAsync(repo, ["fetch", "--all", "--prune", "--quiet"], ct);
         var here = Norm(await git.RunAsync(repo, ["rev-parse", "--show-toplevel"], ct));
         var results = new List<BranchPull>();
-        foreach (var b in await BranchesAsync(repo, ct))
+        var branches = await BranchesAsync(repo, ct);
+        var moved = await FastForwardAsync(repo, branches.Where(b => (only is null || only.Contains(b.Name))
+            && b is { Upstream: not null, UpstreamGone: false, Behind: > 0, Ahead: 0, Worktree.Length: 0 }).ToList(), ct);
+        foreach (var b in branches)
         {
             if (only is not null && !only.Contains(b.Name)) continue;
             if (b.Upstream is null) continue; // nothing to pull from
@@ -272,8 +279,11 @@ public sealed class GitWorkbench(IGitRunner git)
                 }
                 else if (b.Ahead == 0)
                 {
-                    var old = await Rev(repo, "refs/heads/" + b.Name, ct);
-                    await git.RunAsync(repo, ["update-ref", "-m", "crew: pull all", "refs/heads/" + b.Name, await Rev(repo, b.Upstream, ct), old], ct);
+                    if (!moved)
+                    {
+                        var old = await Rev(repo, "refs/heads/" + b.Name, ct);
+                        await git.RunAsync(repo, ["update-ref", "-m", "crew: pull all", "refs/heads/" + b.Name, await Rev(repo, b.Upstream, ct), old], ct);
+                    }
                     results.Add(new(b.Name, PullOutcome.Pulled, b.Behind));
                 }
                 else if (await MergeInPlaceAsync(repo, b, ct))
@@ -285,6 +295,24 @@ public sealed class GitWorkbench(IGitRunner git)
             catch (GitException ex) { results.Add(new(b.Name, PullOutcome.Skipped, Reason: ex.Message.Split('\n')[0].Trim())); }
         }
         return results;
+    }
+
+    /// <summary>
+    /// Moves branches that are only behind to their upstreams, all in one command: a fetch from the repo itself, which
+    /// moves a branch only forward and never one that's checked out. False when git refused any (then each is done by
+    /// itself, and says why).
+    /// </summary>
+    private async Task<bool> FastForwardAsync(string repo, IReadOnlyList<LocalBranch> behind, CancellationToken ct)
+    {
+        if (behind.Count == 0) return true;
+        try
+        {
+            await git.RunAsync(repo, ["fetch", ".", "--quiet", "--no-tags", "--no-prune", "--no-write-fetch-head", "--no-auto-maintenance", "--no-recurse-submodules",
+                .. behind.Select(b => $"refs/remotes/{b.Upstream}:refs/heads/{b.Name}")],
+                new Dictionary<string, string> { ["GIT_REFLOG_ACTION"] = "crew: pull all" }, ct);
+            return true;
+        }
+        catch (GitException) { return false; }
     }
 
     /// <summary>Merges the upstream into a branch that isn't checked out, in git's objects only; false on a conflict.</summary>
@@ -484,9 +512,7 @@ public sealed class GitWorkbench(IGitRunner git)
     public async Task<IReadOnlyList<CommitFile>> WorktreeChangesAsync(string folder, string start, CancellationToken ct)
     {
         await git.RunAsync(folder, ["add", "-A"], ct);
-        var status = await git.RunAsync(folder, ["diff", "--cached", "-M", "--name-status", start], ct);
-        var numstat = await git.RunAsync(folder, ["diff", "--cached", "-M", "--numstat", start], ct);
-        return ParseFiles(status, numstat);
+        return ParseFiles(await git.RunAsync(folder, ["diff", "--cached", "-M", "--raw", "--numstat", "-z", start], ct));
     }
 
     /// <summary>One file's change in a worktree since <paramref name="start"/>, whole-file context (for the diff view).</summary>

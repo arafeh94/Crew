@@ -325,6 +325,30 @@ public sealed class GitService(IGitRunner git)
         finally { _fetchLock.Release(); }
     }
 
+    /// <summary>
+    /// Fetches one repo unless it was within <paramref name="age"/>. True when its remote branches aren't as
+    /// <paramref name="known"/> any more (<see cref="RemoteStateAsync"/>, taken with what the caller read): only then is
+    /// there anything to read again.
+    /// </summary>
+    public async Task<bool> FetchIfOlderAsync(string repo, TimeSpan age, string known, CancellationToken ct)
+    {
+        await _fetchLock.WaitAsync(ct);
+        try
+        {
+            if (!_fetched.TryGetValue(repo, out var at) || DateTimeOffset.UtcNow - at >= age)
+            {
+                _fetched[repo] = DateTimeOffset.UtcNow;
+                await git.RunAsync(repo, ["fetch", "--all", "--prune", "--quiet"], ct);
+            }
+        }
+        finally { _fetchLock.Release(); }
+        return await RemoteStateAsync(repo, ct) != known;
+    }
+
+    /// <summary>Every remote branch with the commit it's at: the same text means a fetch changed none.</summary>
+    public Task<string> RemoteStateAsync(string repo, CancellationToken ct) =>
+        git.RunAsync(repo, ["for-each-ref", "refs/remotes", "--format=%(objectname) %(refname)"], ct);
+
     /// <param name="bases">
     /// The branches work is merged into (Settings → Projects → base branches, e.g. app, uat, dev): "merged" means
     /// merged into one of these. Without any, the repo's main branch.

@@ -168,11 +168,93 @@ public class GitWorkbenchTests : IDisposable
         Assert.Equal((ahead, behind, gone), GitWorkbench.Track(track));
 
     [Fact]
-    public void Files_pair_renames_with_their_counts()
+    public async Task One_command_reads_a_commits_files_and_clicking_back_asks_nothing()
     {
-        var files = GitWorkbench.ParseFiles("M\tsrc/a.cs\nR096\tsrc/old.cs\tsrc/new.cs\n", "3\t1\tsrc/a.cs\n2\t2\tsrc/{old.cs => new.cs}\n");
-        Assert.Equal(new CommitFile("src/a.cs", null, "M", 3, 1), files[0]);
-        Assert.Equal(new CommitFile("src/new.cs", "src/old.cs", "R", 2, 2), files[1]);
+        await SetUp();
+        Directory.CreateDirectory(Path.Combine(Mine, "dir"));
+        await Commit(Mine, "dir/old name.txt", "a\nb\nc\nd\ne\nf\n", "add");
+        await Git(Mine, "mv", "dir/old name.txt", "dir/né w.txt");
+        await File.WriteAllBytesAsync(Path.Combine(Mine, "pic.bin"), [0, 1, 2, 0]);
+        await File.WriteAllTextAsync(Path.Combine(Mine, "dir/né w.txt"), "a\nb\nc\nd\ne\nF\n");
+        await Git(Mine, "rm", "-q", "a.txt");
+        await Git(Mine, "add", ".");
+        await Git(Mine, "-c", "user.name=Me", "-c", "user.email=me@e.com", "commit", "-q", "-m", "move");
+        var head = (await Git(Mine, "rev-parse", "HEAD")).Trim();
+
+        var git = new Recorder(_git);
+        var bench = new GitWorkbench(git);
+        var files = await bench.FilesAsync(Mine, head, CancellationToken.None);
+        Assert.Equal([new CommitFile("a.txt", null, "D", 0, 1), new CommitFile("dir/né w.txt", "dir/old name.txt", "R", 1, 1), new CommitFile("pic.bin", null, "A", 0, 0)], files);
+        var diff = await bench.FileDiffAsync(Mine, head, "dir/né w.txt", "dir/old name.txt", CancellationToken.None);
+        Assert.Contains("+F", diff);
+        Assert.Equal(2, git.Calls.Count);
+        Assert.Same(files, await bench.FilesAsync(Mine, head, CancellationToken.None));
+        Assert.Same(diff, await bench.FileDiffAsync(Mine, head, "dir/né w.txt", "dir/old name.txt", CancellationToken.None));
+        Assert.Equal(2, git.Calls.Count);
+    }
+
+    [Fact]
+    public void Only_the_latest_answers_are_kept()
+    {
+        var kept = new RecentAnswers<string>(2);
+        kept.Keep("a", "1");
+        kept.Keep("b", "2");
+        Assert.Equal("1", kept.Get("a")); // used again: b is the oldest now
+        kept.Keep("c", "3");
+        Assert.Null(kept.Get("b"));
+        Assert.Equal(("1", "3"), (kept.Get("a"), kept.Get("c")));
+    }
+
+    /// <summary>Real git, each command noted; <paramref name="refuse"/>: the ones that fail instead.</summary>
+    private sealed class Recorder(IGitRunner inner, Func<IReadOnlyList<string>, bool>? refuse = null) : IGitRunner
+    {
+        public List<IReadOnlyList<string>> Calls { get; } = [];
+
+        public Task<string> RunAsync(string repo, IReadOnlyList<string> args, CancellationToken ct) => RunAsync(repo, args, null, ct);
+
+        public Task<string> RunAsync(string repo, IReadOnlyList<string> args, IReadOnlyDictionary<string, string>? env, CancellationToken ct)
+        {
+            lock (Calls) Calls.Add(args);
+            return refuse?.Invoke(args) == true ? throw new GitException("refused", 1, "") : inner.RunAsync(repo, args, env, ct);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // git refused to move them together: one by one, as before
+    public async Task PullAll_moves_the_branches_that_are_only_behind_together(bool refused)
+    {
+        await SetUp();
+        await Git(Mine, "branch", "-q", "--track", "ff2", "origin/ff");
+        await Git(Mine, "branch", "-q", "-f", "ff2", "ff");
+        var clash = (await Git(Mine, "rev-parse", "clash")).Trim();
+        var git = new Recorder(_git, a => refused && a[0] == "fetch" && a[1] == ".");
+        var results = await new GitWorkbench(git).PullAllAsync(Mine, CancellationToken.None, ["ff", "ff2", "clash"]);
+
+        Assert.Equal([("ff", PullOutcome.Pulled), ("ff2", PullOutcome.Pulled)], results.Where(r => r.Branch != "clash").Select(r => (r.Branch, r.Outcome)).Order());
+        var origin = (await Git(Mine, "rev-parse", "origin/ff")).Trim();
+        Assert.Equal([origin, origin], [(await Git(Mine, "rev-parse", "ff")).Trim(), (await Git(Mine, "rev-parse", "ff2")).Trim()]);
+        Assert.Equal(clash, (await Git(Mine, "rev-parse", "clash")).Trim());
+        Assert.Equal(refused ? 2 : 0, git.Calls.Count(c => c[0] == "update-ref"));
+        Assert.Single(git.Calls, c => c[0] == "fetch" && c[1] == ".");
+        Assert.Contains("crew: pull all", await Git(Mine, "reflog", "show", "-n", "1", "ff"));
+    }
+
+    [Fact]
+    public async Task A_fetch_says_whether_it_brought_anything_and_is_not_repeated_at_once()
+    {
+        await SetUp();
+        var git = new Recorder(_git);
+        var service = new GitService(git);
+        int Fetches() => git.Calls.Count(c => c[0] == "fetch");
+        var known = await service.RemoteStateAsync(Mine, CancellationToken.None);
+        Assert.True(await service.FetchIfOlderAsync(Mine, TimeSpan.FromMinutes(1), known, CancellationToken.None)); // the teammate pushed
+        known = await service.RemoteStateAsync(Mine, CancellationToken.None);
+        Assert.False(await service.FetchIfOlderAsync(Mine, TimeSpan.FromMinutes(1), known, CancellationToken.None)); // fetched just now
+        Assert.Equal(1, Fetches());
+        Assert.False(await service.FetchIfOlderAsync(Mine, TimeSpan.Zero, known, CancellationToken.None)); // asked again: nothing new
+        Assert.Equal(2, Fetches());
+        Assert.True(await service.FetchIfOlderAsync(Mine, TimeSpan.FromMinutes(1), "", CancellationToken.None)); // someone else fetched since the caller read
     }
 
     [Fact]
