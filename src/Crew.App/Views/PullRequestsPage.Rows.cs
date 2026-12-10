@@ -16,6 +16,62 @@ public sealed partial class PullRequestsPage
 {
     private static readonly SolidColorBrush Clear = new(Microsoft.UI.Colors.Transparent);
 
+    /// <summary>Everything a row shows: two equal faces look the same, so the row built for one serves the other.</summary>
+    private sealed record RowFace(PrDetails Pr, string Ago, bool Unread, bool Wide, object Theme)
+    {
+        public bool Same(RowFace o) => Ago == o.Ago && Unread == o.Unread && Wide == o.Wide && ReferenceEquals(Theme, o.Theme)
+            && PullRequestBoard.SameContent(Pr, o.Pr);
+    }
+
+    private RowFace FaceOf(PrDetails pr) => new(pr, BoardView.Ago(pr.UpdatedAt, DateTimeOffset.Now),
+        PullRequestBoard.IsUnread(pr, _host.Settings.PrSeen), _wide, Theme.Current);
+
+    /// <summary>Each pull request's row, built the first time it's on screen and kept: every view that lists it shows the same one.</summary>
+    private readonly Dictionary<string, (RowFace Face, Grid Row)> _keptRows = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Rows kept off screen at most (the list's own plus the other views').</summary>
+    private const int KeepRows = 300;
+
+    /// <summary>The list on the table now, in order.</summary>
+    private System.Collections.ObjectModel.ObservableCollection<RowFace> _faces = [];
+
+    /// <summary>Rows built since the last view pick (its "timing:" line).</summary>
+    private int _rowsBuilt;
+
+    /// <summary>
+    /// Puts the list on the table. The same pull requests in the same order (a fetch that found nothing new, which is
+    /// most of them): only the rows that changed are replaced, so nothing at all when none did. Every answer rebuilt
+    /// every row before: a view pick drew its list up to four times.
+    /// </summary>
+    private void ShowRows(List<RowFace> list)
+    {
+        if (list.Count == _faces.Count && list.Zip(_faces).All(x => Same(x.First.Pr, x.Second.Pr)))
+        {
+            for (var i = 0; i < list.Count; i++)
+                if (!list[i].Same(_faces[i])) _faces[i] = list[i];
+            return;
+        }
+        _faces = new(list);
+        _rows.ItemsSource = _faces;
+        if (_keptRows.Count <= KeepRows) return;
+        var listed = list.Select(f => PullRequestBoard.SeenKey(f.Pr)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var key in _keptRows.Keys.Where(k => !listed.Contains(k)).ToList()) _keptRows.Remove(key);
+    }
+
+    private UIElement KeptRow(RowFace face)
+    {
+        var key = PullRequestBoard.SeenKey(face.Pr);
+        if (_keptRows.TryGetValue(key, out var kept) && kept.Face.Same(face))
+        {
+            kept.Row.Background = RowBackground(face.Pr); // the panel may have opened or closed on it meanwhile
+            return kept.Row;
+        }
+        _rowsBuilt++;
+        var row = Row(face);
+        _keptRows[key] = (face, row);
+        return row;
+    }
+
     /// <summary>The table's columns, the same for the header, the rows and the skeleton. The Diff column goes on a narrow page.</summary>
     private Grid RowGrid() => new()
     {
@@ -37,8 +93,9 @@ public sealed partial class PullRequestsPage
         g.Children.Add(e);
     }
 
-    private UIElement Row(PrDetails pr)
+    private Grid Row(RowFace face)
     {
+        var pr = face.Pr;
         var p = Theme.Current;
         var g = RowGrid();
         g.Padding = new Thickness(14, 11, 14, 11);
@@ -56,15 +113,22 @@ public sealed partial class PullRequestsPage
             e.Handled = true;
             OpenTab(pr);
         }), handledEventsToo: true); // on the title and other buttons too
-        g.ContextFlyout = RowMenu(pr);
+        // The menu is made when it's asked for: a list of 80 made 80 menus nobody opened.
+        g.ContextRequested += (_, e) =>
+        {
+            e.Handled = true;
+            var menu = RowMenu(pr);
+            if (e.TryGetPosition(g, out var at)) menu.ShowAt(g, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = at });
+            else menu.ShowAt(g);
+        };
 
-        if (PullRequestBoard.IsUnread(pr, _host.Settings.PrSeen))
+        if (face.Unread)
         {
             var dot = new Ellipse { Width = 8, Height = 8, Fill = Theme.B(p.Info), VerticalAlignment = VerticalAlignment.Center };
             AutomationProperties.SetName(dot, "Updated since you last viewed");
             Place(g, dot, 0);
         }
-        Place(g, TitleCell(pr), 1);
+        Place(g, TitleCell(pr, face.Ago), 1);
         var into = MergeDialog.BranchPill(pr.Pr.Base);
         into.MaxWidth = 130;
         into.HorizontalAlignment = HorizontalAlignment.Center;
@@ -79,7 +143,7 @@ public sealed partial class PullRequestsPage
     /// Line 1: repo chip, title, draft and label pills. Line 2: #n · by author · ⎇ head · updated · comments. The title
     /// opens the Jira issue it names (in its title or branch) in a dialog, else the diff panel.
     /// </summary>
-    private FrameworkElement TitleCell(PrDetails pr)
+    private FrameworkElement TitleCell(PrDetails pr, string ago)
     {
         var p = Theme.Current;
         var n = pr.Pr.Number;
@@ -139,7 +203,7 @@ public sealed partial class PullRequestsPage
             {
                 Meta($"#{n}", mono: true), Meta("·"), Meta("by " + pr.Pr.Author), Meta("·"),
                 Meta("⎇ " + pr.Pr.Head, mono: true), Meta("·"),
-                Meta(BoardView.Ago(pr.UpdatedAt, DateTimeOffset.Now)), Meta("·"), comments,
+                Meta(ago), Meta("·"), comments,
             },
         };
         return new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center, Children = { line1, line2 } };

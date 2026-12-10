@@ -62,6 +62,14 @@ public sealed class PullRequestBoard(PullRequests prs)
     /// <summary>The key a PR is remembered by in <c>PrSeen</c>.</summary>
     public static string SeenKey(PrDetails p) => $"{p.Repo}#{p.Pr.Number}";
 
+    /// <summary>
+    /// Whether two reads of a pull request say the same (the record's own equality compares its lists by reference, so
+    /// every fetch looked like a change): a row showing the one can stay for the other.
+    /// </summary>
+    public static bool SameContent(PrDetails a, PrDetails b) => ReferenceEquals(a, b)
+        || (a.Labels.SequenceEqual(b.Labels) && a.Assignees.SequenceEqual(b.Assignees) && a.Reviewers.SequenceEqual(b.Reviewers)
+            && a == b with { Labels = a.Labels, Assignees = a.Assignees, Reviewers = a.Reviewers });
+
     /// <summary>Never opened, or changed since it was last opened.</summary>
     public static bool IsUnread(PrDetails p, IReadOnlyDictionary<string, DateTimeOffset> seen) =>
         !seen.TryGetValue(SeenKey(p), out var at) || p.UpdatedAt > at;

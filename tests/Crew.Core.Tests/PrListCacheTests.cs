@@ -32,6 +32,35 @@ public class PrListCacheTests
     }
 
     [Fact]
+    public void A_pull_request_read_again_unchanged_has_the_same_content()
+    {
+        var at = new DateTimeOffset(2026, 12, 9, 10, 0, 0, TimeSpan.Zero);
+        var (one, again) = (Pr(7, at), Pr(7, at));
+        Assert.NotEqual(one, again); // the record compares its lists by reference: why every fetch redrew every row
+        Assert.True(PullRequestBoard.SameContent(one, again));
+        Assert.False(PullRequestBoard.SameContent(one, Pr(8, at)));
+        Assert.False(PullRequestBoard.SameContent(one, Pr(7, at.AddMinutes(1))));
+        Assert.False(PullRequestBoard.SameContent(one, again with { Labels = ["bug", "ui"] }));
+        Assert.False(PullRequestBoard.SameContent(one, again with { Reviewers = [new PrReviewer("sam", PrReviewState.Pending)] }));
+        Assert.False(PullRequestBoard.SameContent(one, again with { Mergeable = "CONFLICTING" }));
+    }
+
+    [Fact]
+    public async Task Lists_put_at_the_same_time_are_all_in_the_file()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"prcache-{Guid.NewGuid():N}.json");
+        try
+        {
+            var at = new DateTimeOffset(2026, 12, 9, 10, 0, 0, TimeSpan.Zero);
+            var cache = new PrListCache(file);
+            await Task.WhenAll(Enumerable.Range(0, 12).Select(n => Task.Run(() => cache.Put("k" + n, [Pr(n, at)], at))));
+            var read = new PrListCache(file);
+            Assert.All(Enumerable.Range(0, 12), n => Assert.Equal(n, Assert.Single(read.Get("k" + n)!.Prs).Pr.Number));
+        }
+        finally { File.Delete(file); }
+    }
+
+    [Fact]
     public void Keeps_only_the_most_recent_lists()
     {
         var file = Path.Combine(Path.GetTempPath(), $"prcache-{Guid.NewGuid():N}.json");

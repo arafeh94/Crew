@@ -86,6 +86,8 @@ public sealed partial class PullRequestsPage
     private bool _reversed;
     private bool _wide = true, _withSide = true;
     private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromSeconds(60) };
+    /// <summary>Saves the picked view once the clicks pause (<see cref="Persist"/>).</summary>
+    private readonly DispatcherTimer _save = new() { Interval = TimeSpan.FromMilliseconds(600) };
 
     public UIElement Root => _root;
 
@@ -120,7 +122,7 @@ public sealed partial class PullRequestsPage
 
         SetUpFilters();
 
-        _rows.ItemTemplate = new RowFactory(o => Row((PrDetails)o));
+        _rows.ItemTemplate = new KeptRowFactory(o => KeptRow((RowFace)o));
         _rowsScroll.Content = _rows;
         var table = new Grid { RowDefinitions = { new RowDefinition { Height = GridLength.Auto }, new RowDefinition { Height = new GridLength(1, GridUnitType.Star) } } };
         table.Children.Add(_tableHead);
@@ -150,6 +152,7 @@ public sealed partial class PullRequestsPage
         SetUpPanel();
         _root.SizeChanged += (_, e) => Fit(e.NewSize.Width);
         _clock.Tick += (_, _) => DrawSubtitle();
+        _save.Tick += (_, _) => { _save.Stop(); SaveFilter(); };
         _root.Loaded += (_, _) => _clock.Start();
         _root.Unloaded += (_, _) => _clock.Stop();
 
@@ -304,38 +307,86 @@ public sealed partial class PullRequestsPage
 
     // ---- Sidebar ----
 
+    /// <summary>
+    /// The sidebar's elements, built once and kept: by what they are, with what they show (<c>Face</c>). A view has one
+    /// for "open" and one for "not open" (a button's colours can be set only once, WindowHelpers.Paint).
+    /// </summary>
+    private readonly Dictionary<string, (object Face, UIElement Element)> _sideKept = [];
+
+    private UIElement SideItem(string id, object face, Func<UIElement> build)
+    {
+        if (_sideKept.TryGetValue(id, out var kept) && kept.Face.Equals(face)) return kept.Element;
+        var made = build();
+        _sideKept[id] = (face, made);
+        return made;
+    }
+
+    /// <summary>The sidebar as it is now: picking a view swaps two rows, a count its own row; the rest stays.</summary>
     private void DrawSide()
     {
-        _side.Children.Clear();
-        _side.Children.Add(SideHeader("Views", first: true));
-        foreach (var v in PullRequestBoard.BuiltInViews) _side.Children.Add(NavRow(v, menu: false));
-
-        _side.Children.Add(SideHeader("Repos"));
-        var all = _host.Settings.GitRepos();
-        var scope = Scope();
-        foreach (var repo in all)
+        var theme = Theme.Current;
+        UIElement Nav(SavedView v, bool menu)
         {
-            var box = new CheckBox
-            {
-                Content = RepoName(repo),
-                IsChecked = scope.Contains(repo, StringComparer.OrdinalIgnoreCase),
-                Margin = new Thickness(12, 0, 0, 0),
-                MinWidth = 0,
-            };
-            box.Click += (_, _) => TickRepo(repo, box);
-            _side.Children.Add(box);
+            var on = v.Name == _viewName;
+            var count = _counts.GetValueOrDefault(v.Name);
+            return SideItem($"view:{v.Name}|{on}|{menu}", (v, count, count is null && _counting && !on, theme), () => NavRow(v, menu));
         }
-        var add = CrewButton("\uE710", "Add repo");
-        add.Margin = new Thickness(12, 8, 0, 0);
-        add.HorizontalAlignment = HorizontalAlignment.Left;
-        add.Click += (_, _) => App.ShowSettings("Projects");
-        _side.Children.Add(add);
+        UIElement Header(string text, bool first = false) => SideItem("head:" + text, theme, () => SideHeader(text, first));
 
+        List<UIElement> want = [Header("Views", first: true), .. PullRequestBoard.BuiltInViews.Select(v => Nav(v, menu: false)), Header("Repos")];
+        var scope = Scope();
+        foreach (var repo in _host.Settings.GitRepos())
+        {
+            var box = (CheckBox)SideItem("repo:" + repo, theme, () =>
+            {
+                var b = new CheckBox { Content = RepoName(repo), Margin = new Thickness(12, 0, 0, 0), MinWidth = 0 };
+                b.Click += (_, _) => TickRepo(repo, b);
+                return b;
+            });
+            box.IsChecked = scope.Contains(repo, StringComparer.OrdinalIgnoreCase);
+            want.Add(box);
+        }
+        want.Add(SideItem("add", theme, () =>
+        {
+            var add = CrewButton("\uE710", "Add repo");
+            add.Margin = new Thickness(12, 8, 0, 0);
+            add.HorizontalAlignment = HorizontalAlignment.Left;
+            add.Click += (_, _) => App.ShowSettings("Projects");
+            return add;
+        }));
         if (_host.Settings.PrSavedFilters.Count > 0)
         {
-            _side.Children.Add(SideHeader("Saved filters"));
-            foreach (var v in _host.Settings.PrSavedFilters) _side.Children.Add(NavRow(v, menu: true));
+            want.Add(Header("Saved filters"));
+            want.AddRange(_host.Settings.PrSavedFilters.Select(v => Nav(v, menu: true)));
         }
+        Arrange(_side, want);
+    }
+
+    /// <summary>
+    /// Makes a panel hold exactly <paramref name="want"/>, touching only what differs: an element already in its place
+    /// isn't taken out and put back (that lays it out and loads it again). A focused button that is swapped for its
+    /// other look hands the focus on, so the arrow and Tab keys carry on from it.
+    /// </summary>
+    private static void Arrange(Panel panel, IReadOnlyList<UIElement> want)
+    {
+        var keep = want.ToHashSet();
+        var focused = FocusState.Unfocused;
+        for (var i = panel.Children.Count - 1; i >= 0; i--)
+        {
+            if (keep.Contains(panel.Children[i])) continue;
+            if (panel.Children[i] is Control { FocusState: not FocusState.Unfocused } c) focused = c.FocusState;
+            panel.Children.RemoveAt(i);
+        }
+        Control? added = null;
+        for (var i = 0; i < want.Count; i++)
+        {
+            if (i < panel.Children.Count && panel.Children[i].Equals(want[i])) continue;
+            var at = panel.Children.IndexOf(want[i]);
+            if (at >= 0) panel.Children.RemoveAt(at);
+            panel.Children.Insert(i, want[i]);
+            if (want[i] is Control b && AutomationProperties.GetItemStatus(b) == "Current view") added = b;
+        }
+        if (focused != FocusState.Unfocused) added?.Focus(focused);
     }
 
     private static TextBlock SideHeader(string text, bool first = false) => new()
@@ -419,12 +470,19 @@ public sealed partial class PullRequestsPage
 
     private void PickView(SavedView v)
     {
-        _filter = v.Filter;
-        _viewName = v.Name;
-        Persist();
-        DrawSide();
-        DrawFilters();
-        _ = LoadAsync(quiet: false, recount: false);
+        var clicked = System.Diagnostics.Stopwatch.StartNew();
+        _rowsBuilt = 0;
+        using (UiWatch.Doing("pull requests view"))
+        {
+            _filter = v.Filter;
+            _viewName = v.Name;
+            Persist();
+            DrawSide();
+            DrawFilters();
+            _ = LoadAsync(quiet: false, recount: false); // up to its first wait: the cached list is on the table
+            _root.UpdateLayout(); // it would run right after anyway; here the rows it makes count in the time
+        }
+        Log.Write($"timing: pull requests {v.Name}: {_rowsBuilt} rows built, in {clicked.ElapsedMilliseconds} ms");
     }
 
     /// <summary>Asks for a view's name in a small flyout under <paramref name="anchor"/>.</summary>
@@ -491,7 +549,19 @@ public sealed partial class PullRequestsPage
         Toast(_root, $"Deleted {v.Name}");
     }
 
+    /// <summary>
+    /// Remembers the view and filter: on disk once the clicks pause. Saving reads and writes the whole settings file on
+    /// the UI thread, which every click on a view waited for.
+    /// </summary>
     private void Persist()
+    {
+        _host.Settings.PrView = _viewName;
+        _host.Settings.PrFilter = _filter;
+        _save.Stop();
+        _save.Start();
+    }
+
+    private void SaveFilter()
     {
         var view = _viewName;
         var filter = _filter;
@@ -568,69 +638,78 @@ public sealed partial class PullRequestsPage
     private void ShowClear() => _clearFilters.Visibility =
         _filter != AllOpen.Filter || _repoPick.Length > 0 || _search.Text.Trim().Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-    /// <summary>The filter row: search, each picker, a view's own search text, Save view (a filter no view has) and Clear filters.</summary>
+    private (string Text, object Theme, Border Tag)? _searchTag;
+    private Button? _saveView;
+
+    /// <summary>
+    /// The filter row: search, each picker, a view's own search text, Save view (a filter no view has) and Clear
+    /// filters. All are kept and stay in their place; only the ones that come or go are touched.
+    /// </summary>
     private void DrawFilters()
     {
-        // The pickers are kept between redraws: take them out of last time's wrappers first.
-        foreach (var panel in _filters.Children.OfType<Panel>()) panel.Children.Clear();
-        _filters.Children.Clear();
-        _filters.Children.Add(_searchField ??= SearchField(_search));
-
+        List<UIElement> want = [_searchField ??= SearchField(_search)];
         if (!_withSide)
         {
             _view.Set(Views().Select(v => (v.Name, v.Name, ViewGlyph(v.Name))).ToList(), _viewName ?? "");
-            _filters.Children.Add(_view.Root);
+            want.Add(_view.Root);
         }
         var repos = Scope();
         if (repos.Count > 1)
         {
             _repo.Set(repos.Select(r => new SearchPicker.Choice(r, RepoName(r))).ToList(), _repoPick);
-            _filters.Children.Add(_repo.Root);
+            want.Add(_repo.Root);
         }
         _state.Set(States, _filter.State);
-        _filters.Children.Add(_state.Root);
-        _filters.Children.Add(_author.Root);
-        _filters.Children.Add(_label.Root);
-        _filters.Children.Add(_assignee.Root);
         _review.Set(Reviews, _filter.Review ?? "");
-        _filters.Children.Add(_review.Root);
+        want.AddRange([_state.Root, _author.Root, _label.Root, _assignee.Root, _review.Root]);
         RefreshChoices();
 
         // A view's search text (e.g. Drafts' "draft:true") has no picker: it shows as a tag of its own.
         if (!string.IsNullOrWhiteSpace(_filter.Search))
         {
-            var p = Theme.Current;
-            var tag = new Border
-            {
-                Height = PickerHeight,
-                Padding = new Thickness(10, 0, 12, 0),
-                CornerRadius = new CornerRadius(4),
-                BorderThickness = new Thickness(1),
-                BorderBrush = Theme.B(p.Border),
-                Background = Theme.B(p.Card),
-                Child = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    Spacing = 8,
-                    Children =
-                    {
-                        new FontIcon { Glyph = "\uE721", FontSize = 13, Foreground = Theme.B(p.Text2), VerticalAlignment = VerticalAlignment.Center },
-                        new TextBlock { Text = _filter.Search, Foreground = Theme.B(p.Text1), VerticalAlignment = VerticalAlignment.Center },
-                    },
-                },
-            };
-            AutomationProperties.SetName(tag, "Search: " + _filter.Search);
-            _filters.Children.Add(tag);
+            if (_searchTag is not { } kept || kept.Text != _filter.Search || !ReferenceEquals(kept.Theme, Theme.Current))
+                _searchTag = kept = (_filter.Search, Theme.Current, SearchTag(_filter.Search));
+            want.Add(kept.Tag);
         }
         if (_viewName is null)
         {
-            var save = CrewButton("\uE74E", "Save view", text: true);
-            save.Click += (_, _) => SaveView(save);
-            _filters.Children.Add(save);
+            if (_saveView is null)
+            {
+                var save = _saveView = CrewButton("\uE74E", "Save view", text: true);
+                save.Click += (_, _) => SaveView(save);
+            }
+            want.Add(_saveView);
         }
-        _filters.Children.Add(_clearFilters);
+        want.Add(_clearFilters);
+        Arrange(_filters, want);
         ShowClear();
         DrawSubtitle();
+    }
+
+    private static Border SearchTag(string search)
+    {
+        var p = Theme.Current;
+        var tag = new Border
+        {
+            Height = PickerHeight,
+            Padding = new Thickness(10, 0, 12, 0),
+            CornerRadius = new CornerRadius(4),
+            BorderThickness = new Thickness(1),
+            BorderBrush = Theme.B(p.Border),
+            Background = Theme.B(p.Card),
+            Child = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                Children =
+                {
+                    new FontIcon { Glyph = "\uE721", FontSize = 13, Foreground = Theme.B(p.Text2), VerticalAlignment = VerticalAlignment.Center },
+                    new TextBlock { Text = search, Foreground = Theme.B(p.Text1), VerticalAlignment = VerticalAlignment.Center },
+                },
+            },
+        };
+        AutomationProperties.SetName(tag, "Search: " + search);
+        return tag;
     }
 
     /// <summary>Author, assignee and label choices: the people and labels on the PRs listed, plus the one chosen.</summary>
@@ -726,7 +805,7 @@ public sealed partial class PullRequestsPage
             DrawEmpty(_prs.Count == 0 ? "No pull requests here." : "No pull requests match the search.", addRepo: false);
             return;
         }
-        _rows.ItemsSource = list;
+        ShowRows(list.Select(FaceOf).ToList());
         if (!_body.Children.Contains(_rowsScroll))
         {
             _body.Children.Clear();

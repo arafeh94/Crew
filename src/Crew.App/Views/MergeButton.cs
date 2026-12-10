@@ -68,8 +68,9 @@ public sealed class MergeButton
         Root.RightTapped += (_, e) => { e.Handled = true; Reload(); };
         _main.Click += async (_, _) => await RunAsync();
         // A pick on one merge button shows on all of them (it's one remembered choice).
-        Root.Loaded += (_, _) => { Picked += Refresh; Refresh(); };
-        Root.Unloaded += (_, _) => Picked -= Refresh;
+        // Taken out and put back at once (a kept row in a list), Unloaded can come after the new Loaded: still listen then.
+        Root.Loaded += (_, _) => { Picked -= Refresh; Picked += Refresh; Refresh(); };
+        Root.Unloaded += (_, _) => { if (!Root.IsLoaded) Picked -= Refresh; };
         _menu.Opening += async (_, _) => await FillMenuAsync();
     }
 

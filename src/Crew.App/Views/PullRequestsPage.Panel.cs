@@ -147,11 +147,10 @@ public sealed partial class PullRequestsPage
         DrawRows();
     }
 
-    /// <summary>The panel's PR is tinted in the list (rows on screen now; new ones take it as they're made).</summary>
+    /// <summary>The panel's PR is tinted in the list.</summary>
     private void HighlightRows()
     {
-        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(_rows); i++)
-            if (VisualTreeHelper.GetChild(_rows, i) is Grid { Tag: PrDetails pr } g) g.Background = RowBackground(pr);
+        foreach (var (face, row) in _keptRows.Values) row.Background = RowBackground(face.Pr);
     }
 
     /// <summary>Whether a click landed on a button inside the row (title, merge), which does its own thing.</summary>

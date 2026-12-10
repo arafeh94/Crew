@@ -1198,6 +1198,8 @@ internal static partial class WindowHelpers
             leave();
         };
         e.PointerCanceled += (_, _) => { if (!over) return; over = false; leave(); };
+        // Taken off the page under the pointer (a kept row, when its list changes): no exit comes, and it would come back lit.
+        e.Unloaded += (_, _) => { if (!over || e.IsLoaded) return; over = false; leave(); };
     }
 
     /// <summary>
