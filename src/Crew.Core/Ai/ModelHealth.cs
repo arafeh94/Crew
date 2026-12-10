@@ -49,6 +49,9 @@ public static partial class Failures
         var e = error.ToLowerInvariant();
         if (e.Contains("took more than") || e.Contains("timed out") || e.Contains("timeout")) return FailureKind.Slow;
         if (Limit().IsMatch(e)) return FailureKind.Limited;
+        // The provider couldn't be started or reached, which says nothing about the model: "command not found: claude" is
+        // also what Relay says during the seconds Claude Code takes to update itself.
+        if (e.Contains("provider_unreachable")) return FailureKind.Transient;
         if (Broken().IsMatch(e)) return FailureKind.Broken;
         return FailureKind.Transient;
     }

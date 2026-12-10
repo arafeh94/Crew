@@ -34,6 +34,7 @@ public sealed class ModelHealthTests : IDisposable
     [InlineData("401 Unauthorized: invalid api key", FailureKind.Broken)]
     [InlineData("the model took more than 5 minutes; try again", FailureKind.Slow)]
     [InlineData("Relay is not running", FailureKind.Transient)]
+    [InlineData("provider_unreachable: claude-work: command not found: claude", FailureKind.Transient)]
     // A dropped connection is a network blip, not a limit: no hour-long lock.
     [InlineData("read: connection reset by peer", FailureKind.Transient)]
     [InlineData("request failed: read ECONNRESET", FailureKind.Transient)]
