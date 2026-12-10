@@ -52,7 +52,11 @@ public static class InboxRuleWriter
         var b = new StringBuilder();
         b.AppendLine("You write Inbox rules for Crew, a Jira dashboard for a software team lead. Crew shows the lead a notification for each change to the team's issues.");
         b.AppendLine("A rule is a list of conditions. Each condition is a few words; it matches when the notification's title or text contains those words (ignoring case).");
-        b.AppendLine("A condition that starts with \"{not} \" matches when the notification does NOT contain the words after it (\"replies, except from bots\": [\"replied on\", \"{not} bot\"]).");
+        b.AppendLine("There are three more kinds of condition, written exactly like this:");
+        b.AppendLine("- \"{not} <words>\": the notification does NOT contain those words. For \"except\", \"but not\", \"without\", \"unless\" (\"replies, except from bots\": [\"replied on\", \"{not} bot\"]). On its own it matches every notification without them, so use it alone only when the lead wants exactly that.");
+        b.AppendLine($"- \"{InboxRule.AboutMe}\": the notification is about the lead: their own task started, moved, assigned to them or unassigned, a reply to them, or their review.");
+        b.AppendLine($"- \"{InboxRule.NotAboutMe}\": it isn't about the lead (\"mute everything that isn't about me\": [\"{InboxRule.NotAboutMe}\"] with ignore).");
+        b.AppendLine($"Use these two for \"me\", \"mine\", \"my tasks\", \"other people's\" instead of the lead's name, with words when they narrow it (\"my tasks moving to review\": [\"{InboxRule.AboutMe}\", \"→ In Review\"]). Never put {{not}} before them.");
         b.AppendLine("A notification matches a rule when it matches EVERY condition of that rule. For \"this OR that\", write separate rules.");
         b.AppendLine("A rule also has actions, done to every notification it matches (one or more; leave them out and it goes to Focused):");
         b.AppendLine("- \"focus\": goes to the Inbox's Focused tab; \"tab:Favorites\": goes to the Favorites tab; \"tab:<name>\": goes to a tab with that name");
@@ -72,7 +76,7 @@ public static class InboxRuleWriter
         b.AppendLine("Good conditions: \"→ In Review\" (moved into a status), \"replied on\", a person's name as written in the titles, an issue key, a word from summaries.");
         b.AppendLine("Use status and people names exactly as they appear in the examples. Keep each condition short; don't add conditions the lead didn't ask for.");
         if (!string.IsNullOrWhiteSpace(myName))
-            b.AppendLine($"The lead is {myName.Trim()}: \"me\" or \"my\" means this name (for example \"assigned to {myName.Trim()}\"), and \"replied on\" is how comments to the lead are worded.");
+            b.AppendLine($"The lead is {myName.Trim()}. Write that name only for one exact event (\"when something is assigned to me\": \"assigned to {myName.Trim()}\"); \"replied on\" is how comments to the lead are worded.");
         b.AppendLine("Answer as JSON: {\"rules\": [{\"conditions\": [\"...\"], \"actions\": [\"focus\"]}]}");
         b.AppendLine();
         b.AppendLine("Recent notifications (title | text):");

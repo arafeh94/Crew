@@ -84,6 +84,24 @@ public record InboxRule(string Contains, string Action = "focus", List<string>? 
     /// <summary>These words as a condition: to contain, or not to.</summary>
     public static string Condition(string words, bool not) => not ? $"{NotPrefix} {words.Trim()}" : words;
 
+    /// <summary>
+    /// A condition as it is stored, however it was written (the AI's answers come through here): the about-me ones in
+    /// their own form, also when written as "{not} {about me}"; blank when it has no words.
+    /// </summary>
+    public static string Clean(string? condition)
+    {
+        var (words, not) = (WordsOf(condition ?? ""), IsNot(condition));
+        if (words.Length == 0) return "";
+        var about = words.Equals(AboutMe, StringComparison.OrdinalIgnoreCase);
+        if (about || words.Equals(NotAboutMe, StringComparison.OrdinalIgnoreCase)) return about != not ? AboutMe : NotAboutMe;
+        return Condition(words, not);
+    }
+
+    /// <summary>The rule's conditions as a sentence: "contains replied on and not bot", "is about me".</summary>
+    public static string Sentence(IEnumerable<string> conditions) => string.Join(" and ", conditions.Select(Clean).Where(c => c.Length > 0)
+        .Select((c, i) => IsAboutMe(c) ? (i == 0 ? "is " : "") + Describe(c)
+            : (i == 0 ? IsNot(c) ? "does not contain " : "contains " : IsNot(c) ? "not " : "") + WordsOf(c)));
+
     /// <summary>How a condition reads in the rule's sentence: its words, or "about me" / "not about me".</summary>
     public static string Describe(string condition) => condition switch
     {
@@ -109,8 +127,7 @@ public record InboxRule(string Contains, string Action = "focus", List<string>? 
     /// </summary>
     public static InboxRule? Of(IEnumerable<string> conditions, IEnumerable<string>? actions = null)
     {
-        var words = conditions.Select(c => (c ?? "").Trim()).Where(c => WordsOf(c).Length > 0)
-            .Select(c => IsNot(c) ? Condition(WordsOf(c), not: true) : c).ToList();
+        var words = conditions.Select(Clean).Where(c => c.Length > 0).ToList();
         if (words.Count == 0) return null;
         var does = (actions ?? []).Select(Normal).OfType<string>().Distinct().ToList();
         if (does.Count == 0) does.Add(Focus);

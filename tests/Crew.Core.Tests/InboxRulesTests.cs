@@ -64,6 +64,13 @@ public class InboxRulesTests
         Assert.False(InboxRule.IsNot(InboxRule.NotAboutMe));
     }
 
+    [Theory]
+    [InlineData("contains replied on and not bot", "replied on", "{not} bot")]
+    [InlineData("does not contain bot and Sara", "{not} bot", " ", "Sara")]
+    [InlineData("is about me and → In Review", "{about me}", "→ In Review")]
+    [InlineData("contains Sara and not about me", "Sara", "{not about me}")]
+    public void Conditions_read_as_a_sentence(string sentence, params string[] conditions) => Assert.Equal(sentence, InboxRule.Sentence(conditions));
+
     [Fact]
     public void Blank_conditions_are_left_out()
     {

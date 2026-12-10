@@ -44,6 +44,19 @@ public class InboxRuleWriterTests
         Assert.True(InboxRuleWriter.TryParse(new AskResult(text, null, null, null, null, 1), out var rules));
         Assert.Equal([[InboxRule.Ignore, InboxRule.Read], ["tab:Releases"], [InboxRule.Focus]], rules!.Select(r => r.Actions));
         Assert.Contains("\"ignore\"", InboxRuleWriter.Prompt("mute bots", [], null));
-        Assert.Contains("{not} bot", InboxRuleWriter.Prompt("replies, not bots", [], null));
+    }
+
+    [Fact]
+    public void The_ai_knows_every_kind_of_condition_and_they_come_back_as_stored()
+    {
+        var p = InboxRuleWriter.Prompt("replies, not bots", [], "Mohamad");
+        Assert.Contains("{not} bot", p);
+        Assert.Contains("\"" + InboxRule.AboutMe + "\"", p);
+        Assert.Contains("\"" + InboxRule.NotAboutMe + "\"", p);
+        Assert.Contains("Never put {not} before them", p);
+
+        var text = "{\"rules\":[{\"conditions\":[\"replied on\",\"{Not}  bot\"]},{\"conditions\":[\"{About me}\",\"→ In Review\"]},{\"conditions\":[\"{not} {about me}\"],\"actions\":[\"ignore\"]},{\"conditions\":[\"{not}\"]}]}";
+        Assert.True(InboxRuleWriter.TryParse(new AskResult(text, null, null, null, null, 1), out var rules));
+        Assert.Equal([["replied on", "{not} bot"], [InboxRule.AboutMe, "→ In Review"], [InboxRule.NotAboutMe]], rules!.Select(r => r.Conditions));
     }
 }

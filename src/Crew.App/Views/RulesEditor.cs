@@ -14,8 +14,8 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// Settings → Notifications: the Inbox rules as sentence cards ("When a notification contains [replied on] → [Move to
-/// Focused]"). Each card has a switch, keyword chips edited in place, action chips with a menu, its live match count
+/// Settings → Notifications: the Inbox rules as sentence cards ("When a notification contains [replied on] and not [bot]
+/// → [Move to Focused]"). Each card has a switch, keyword chips edited in place, action chips with a menu, its live match count
 /// and a ⋯ menu; clicking a card's empty part opens "Would catch" (its newest matches). Cards are dragged (or
 /// Alt+↑/↓) to reorder. Every change is saved at once. New rule puts a draft at the top that saves itself once it has
 /// words and an action; the AI's rules arrive as drafts to accept. Rules run top to bottom; every match applies
@@ -130,7 +130,6 @@ public sealed class RulesEditor
     /// <summary>The AI's rules: drafts at the top to Accept, Edit or Dismiss (those already here are left out).</summary>
     public string AddAiDrafts(IReadOnlyList<InboxRule> rules)
     {
-        static string KeyOf(IEnumerable<string> words) => string.Join("\n", words.Select(w => w.Trim().ToLowerInvariant()).Order());
         var have = Ordered().Select(c => KeyOf(c.Words())).ToHashSet();
         var fresh = rules.Where(r => have.Add(KeyOf(r.Conditions))).ToList();
         foreach (var r in Enumerable.Reverse(fresh)) Add(new RuleCard(this, r, draft: true, fromAi: true), top: true);
@@ -293,7 +292,7 @@ public sealed class RulesEditor
         var saved = cards.Where(c => !c.Draft).ToList();
         var never = new InboxRule("\u0001") { Enabled = false };
         var caught = InboxRules.MatchRules(saved.Select(c => c.Current() ?? c.Saved ?? never).ToList(), _texts, Me);
-        var keys = cards.Select(c => string.Join("\n", c.Words().Select(w => w.Trim().ToLowerInvariant()).Where(w => w.Length > 0).Order())).ToList();
+        var keys = cards.Select(c => KeyOf(c.Words())).ToList();
         for (var i = 0; i < cards.Count; i++)
         {
             var c = cards[i];
@@ -340,6 +339,10 @@ public sealed class RulesEditor
         ["Focused", "Favorites", .. Ordered().SelectMany(c => c.ActionList()).Select(a => a is null ? null : InboxRule.TabOf(a))
             .OfType<string>().Where(t => t is not ("Focused" or "Favorites")).Distinct(StringComparer.OrdinalIgnoreCase)];
 
+    /// <summary>What a rule's conditions come to, whatever their order: two cards with the same one are the same rule.</summary>
+    private static string KeyOf(IEnumerable<string> conditions) =>
+        string.Join("\n", conditions.Select(c => InboxRule.Clean(c).ToLowerInvariant()).Where(c => c.Length > 0).Order());
+
     private static string Age(DateTimeOffset at)
     {
         var d = DateTimeOffset.Now - at;
@@ -350,8 +353,8 @@ public sealed class RulesEditor
 
     // ---------------------------------------------------------- chips, shared with the decision setup (Settings → Jeff)
 
-    /// <summary>A keyword chip: an editable text box tinted like the words a rule matches.</summary>
-    public static TextBox WordChip(TextBox box)
+    /// <summary>A keyword chip: an editable text box tinted like the words a rule matches, or red for ones it must not (<see cref="Tint"/>).</summary>
+    public static TextBox WordChip(TextBox box, bool not = false)
     {
         var p = Theme.Current;
         box.MinWidth = 36;
@@ -361,8 +364,8 @@ public sealed class RulesEditor
         box.VerticalAlignment = VerticalAlignment.Center;
         box.BorderThickness = new Thickness(0, 0, 0, 1);
         box.CornerRadius = new CornerRadius(6);
-        var chip = Theme.Soft(p.Info);
-        var ink = Theme.B(Theme.TextOn(p.Info));
+        var chip = Theme.Soft(not ? p.Critical : p.Info);
+        var ink = Theme.B(Theme.TextOn(not ? p.Critical : p.Info));
         foreach (var key in new[] { "TextControlBackground", "TextControlBackgroundPointerOver", "TextControlBackgroundFocused" }) box.Resources[key] = chip;
         foreach (var key in new[] { "TextControlForeground", "TextControlForegroundPointerOver", "TextControlForegroundFocused" }) box.Resources[key] = ink;
         foreach (var key in new[] { "TextControlBorderBrush", "TextControlBorderBrushPointerOver" }) box.Resources[key] = Theme.B(p.Page, 0);
@@ -370,6 +373,14 @@ public sealed class RulesEditor
         box.Resources["TextControlPlaceholderForeground"] = Theme.B(p.Text3);
         box.Resources["TextControlPlaceholderForegroundFocused"] = Theme.B(p.Text3);
         return box;
+    }
+
+    /// <summary>Changes a chip's colours where it stands: its own brushes take them (a resource set anew isn't read again).</summary>
+    private static void Tint(TextBox chip, bool not)
+    {
+        var p = Theme.Current;
+        if (chip.Resources["TextControlBackground"] is SolidColorBrush fill) fill.Color = Theme.Soft(not ? p.Critical : p.Info).Color;
+        if (chip.Resources["TextControlForeground"] is SolidColorBrush ink) ink.Color = Theme.B(Theme.TextOn(not ? p.Critical : p.Info)).Color;
     }
 
     /// <summary>
@@ -407,8 +418,10 @@ public sealed class RulesEditor
         private readonly RulesEditor _ed;
         private readonly ToggleSwitch _toggle = new() { OnContent = "", OffContent = "", MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
         private readonly Panel _sentence = new PullRequestsPage.WrapRow { Spacing = 8, LineSpacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        private readonly TextBlock _lead = Text("When it contains", "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
+        private readonly TextBlock _lead = Text("When it", "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
         private readonly List<TextBox> _words = [];
+        /// <summary>The chips of words the notification must not contain.</summary>
+        private readonly HashSet<TextBox> _nots = [];
         private readonly List<(Button Chip, string? Action)> _actions = [];
         private readonly Border _pill = new() { CornerRadius = new CornerRadius(12), Padding = new Thickness(10, 3, 10, 4), VerticalAlignment = VerticalAlignment.Center };
         private readonly TextBlock _count = new() { FontSize = 12 };
@@ -485,7 +498,8 @@ public sealed class RulesEditor
 
         // ---------------------------------------------------------- reading
 
-        public IEnumerable<string> Words() => _words.Select(w => w.Tag as string ?? w.Text); // an about-me chip keeps its condition in Tag
+        /// <summary>The conditions as they stand, blank ones too (an about-me chip keeps its own in Tag).</summary>
+        public IEnumerable<string> Words() => _words.Select(w => w.Tag as string ?? InboxRule.Condition(w.Text, _nots.Contains(w)));
         public IEnumerable<string?> ActionList() => _actions.Select(a => a.Action);
 
         /// <summary>The rule as it stands; null while it has no words or no action.</summary>
@@ -501,9 +515,8 @@ public sealed class RulesEditor
 
         public string Sentence()
         {
-            var words = string.Join(" and ", Words().Where(w => w.Trim().Length > 0));
             var does = string.Join(", ", _actions.Select(a => Label(a.Action)));
-            return $"When a notification contains {words}: {does}";
+            return $"When a notification {InboxRule.Sentence(Words())}: {does}";
         }
 
         // ---------------------------------------------------------- state
@@ -550,7 +563,7 @@ public sealed class RulesEditor
         public void Show(bool first, List<int> hits, (int Number, RuleCard Card)? twin)
         {
             var p = Theme.Current;
-            _lead.Text = first ? "When a notification contains" : "When it contains";
+            _lead.Text = first ? "When a notification" : "When it";
             _hits = hits;
             if (!_toggle.IsOn && !Draft)
             {
@@ -611,7 +624,7 @@ public sealed class RulesEditor
                 _catch.Children.Add(Text(Partial() is null ? "Type the words a notification contains." : "Nothing in the Inbox yet.", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
                 return;
             }
-            var words = Words().Select(w => w.Trim()).Where(w => w.Length > 0).ToList();
+            var words = Words().Where(w => !InboxRule.IsNot(w) && !InboxRule.IsAboutMe(w)).Select(w => w.Trim()).Where(w => w.Length > 0).ToList();
             foreach (var i in _hits.Take(_seeAll ? 50 : 2))
             {
                 var n = _ed._notes[i];
@@ -665,19 +678,23 @@ public sealed class RulesEditor
             _sentence.Children.Add(_lead);
             for (var i = 0; i < _words.Count; i++)
             {
-                if (i > 0) _sentence.Children.Add(Text("and", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
+                // What joins it to the sentence: a switch for words ("contains", "and not"), plain text for "about me".
+                if (_words[i].Tag is null) _sentence.Children.Add(Switch(_words[i], first: i == 0));
+                else _sentence.Children.Add(Text(i == 0 ? "is" : "and", "BodyTextBlockStyle", "TextFillColorSecondaryBrush"));
                 _sentence.Children.Add(_words[i]);
             }
-            // "+ and": more words, or whether it's about you (the Inbox's Mine tab).
+            // "+ and": more words, words it must not have, or whether it's about you (the Inbox's Mine tab).
             var and = Ghost("+ and");
             var more = new MenuFlyout();
             void Add(string label, string condition)
             {
                 var item = new MenuFlyoutItem { Text = label };
-                item.Click += (_, _) => { AddWord(condition, focus: condition.Length == 0); if (condition.Length > 0) _ed.Changed(this, commit: true); };
+                var typed = InboxRule.WordsOf(condition).Length == 0;
+                item.Click += (_, _) => { AddWord(condition, focus: typed); if (!typed) _ed.Changed(this, commit: true); };
                 more.Items.Add(item);
             }
             Add("Words", "");
+            Add("Without words", InboxRule.NotPrefix);
             if (!_words.Any(w => InboxRule.IsAboutMe(w.Tag as string)))
             {
                 Add("About me", InboxRule.AboutMe);
@@ -698,6 +715,62 @@ public sealed class RulesEditor
                 _sentence.Children.Add(act);
             }
         }
+
+        /// <summary>
+        /// The word before a keyword chip, which turns it around: "contains" / "does not contain" for the first, "and" /
+        /// "and not" for the next ones. Picking changes this word and the chip's colour in place.
+        /// </summary>
+        private Button Switch(TextBox box, bool first)
+        {
+            var p = Theme.Current;
+            string Word(bool not) => first ? not ? "does not contain" : "contains" : not ? "and not" : "and";
+            var label = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
+            var b = new Button
+            {
+                Content = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 5,
+                    Children = { label, new FontIcon { Glyph = "\uE70D", FontSize = 8, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.7 } },
+                },
+                Padding = new Thickness(6, 3, 6, 4),
+                MinHeight = 0,
+                MinWidth = 0,
+                VerticalAlignment = VerticalAlignment.Center,
+                CornerRadius = new CornerRadius(6),
+            };
+            WindowHelpers.Paint(b, Theme.B(p.Page, 0), Theme.B(p.Card2), Theme.B(p.Card2), Theme.B(p.Text2), Theme.B(p.Text1), Theme.B(p.Page, 0), Theme.B(p.Page, 0));
+            void Show()
+            {
+                label.Text = Word(_nots.Contains(box));
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, label.Text);
+            }
+            Show();
+            var menu = new MenuFlyout();
+            menu.Opening += (_, _) =>
+            {
+                menu.Items.Clear();
+                foreach (var not in new[] { false, true })
+                {
+                    var item = new RadioMenuFlyoutItem { Text = Word(not), GroupName = "contains", IsChecked = _nots.Contains(box) == not };
+                    item.Click += (_, _) =>
+                    {
+                        if (_nots.Contains(box) == not) return;
+                        if (not) _nots.Add(box); else _nots.Remove(box);
+                        Tint(box, not);
+                        Name(box);
+                        Show();
+                        _ed.Changed(this, commit: true);
+                    };
+                    menu.Items.Add(item);
+                }
+            };
+            b.Flyout = menu;
+            return b;
+        }
+
+        private void Name(TextBox box) =>
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, _nots.Contains(box) ? "Does not contain" : "Contains");
 
         private static Button Ghost(string label)
         {
@@ -738,8 +811,10 @@ public sealed class RulesEditor
                 if (rebuild) Rebuild();
                 return;
             }
-            var box = WordChip(new TextBox { Text = text, PlaceholderText = "words" });
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, "Contains");
+            var not = InboxRule.IsNot(text);
+            var box = WordChip(new TextBox { Text = not ? InboxRule.WordsOf(text) : text, PlaceholderText = "words" }, not);
+            if (not) _nots.Add(box);
+            Name(box);
 
             var suggestions = new StackPanel { Spacing = 2, MinWidth = 200 };
             var pop = new Flyout { Content = suggestions, ShouldConstrainToRootBounds = true };
@@ -806,6 +881,7 @@ public sealed class RulesEditor
                 {
                     var i = _words.IndexOf(box);
                     _words.Remove(box);
+                    _nots.Remove(box);
                     Rebuild();
                     var to = _words[Math.Max(0, i - 1)];
                     to.Focus(FocusState.Keyboard);
