@@ -72,12 +72,24 @@ public record InboxRule(string Contains, string Action = "focus", List<string>? 
     /// <summary>The condition is one of the about-me ones, not words.</summary>
     public static bool IsAboutMe(string? condition) => condition is AboutMe or NotAboutMe;
 
+    /// <summary>Before a condition's words: the notification must not contain them ("{not} bot").</summary>
+    public const string NotPrefix = "{not}";
+
+    /// <summary>The condition is words the notification must not contain.</summary>
+    public static bool IsNot(string? condition) => condition is not null && condition.TrimStart().StartsWith(NotPrefix, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A condition's words, without <see cref="NotPrefix"/>.</summary>
+    public static string WordsOf(string condition) => (IsNot(condition) ? condition.TrimStart()[NotPrefix.Length..] : condition).Trim();
+
+    /// <summary>These words as a condition: to contain, or not to.</summary>
+    public static string Condition(string words, bool not) => not ? $"{NotPrefix} {words.Trim()}" : words;
+
     /// <summary>How a condition reads in the rule's sentence: its words, or "about me" / "not about me".</summary>
     public static string Describe(string condition) => condition switch
     {
         AboutMe => "about me",
         NotAboutMe => "not about me",
-        _ => condition,
+        _ => WordsOf(condition),
     };
 
     /// <summary>Off: kept in the list but not applied (Settings → Notifications, the rule's switch). Old rules are on.</summary>
@@ -93,11 +105,12 @@ public record InboxRule(string Contains, string Action = "focus", List<string>? 
 
     /// <summary>
     /// A rule from its conditions and actions, blank or unknown ones left out (no action: goes to Focused); null when
-    /// no condition has words.
+    /// no condition has words (a "not" without any is blank too).
     /// </summary>
     public static InboxRule? Of(IEnumerable<string> conditions, IEnumerable<string>? actions = null)
     {
-        var words = conditions.Select(c => (c ?? "").Trim()).Where(c => c.Length > 0).ToList();
+        var words = conditions.Select(c => (c ?? "").Trim()).Where(c => WordsOf(c).Length > 0)
+            .Select(c => IsNot(c) ? Condition(WordsOf(c), not: true) : c).ToList();
         if (words.Count == 0) return null;
         var does = (actions ?? []).Select(Normal).OfType<string>().Distinct().ToList();
         if (does.Count == 0) does.Add(Focus);

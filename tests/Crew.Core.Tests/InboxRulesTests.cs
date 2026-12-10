@@ -43,6 +43,28 @@ public class InboxRulesTests
     }
 
     [Fact]
+    public void A_not_condition_needs_its_words_to_be_absent()
+    {
+        var rule = InboxRule.Of(["→ In Review", "{not} report"])!;
+        Assert.False(InboxRules.Matches(rule, Moved, "Report sync")); // in the text
+        Assert.True(InboxRules.Matches(rule, Moved, "Login page"));
+        Assert.False(InboxRules.Matches(rule, "Ali replied on INSTRUCT-3", "Login page")); // the other one still has to match
+        Assert.False(InboxRules.Matches(InboxRule.Of(["{not} -> in review"])!, Moved, ""));
+        Assert.True(InboxRules.Matches(InboxRule.Of(["{not} bot"])!, Moved, "")); // alone: everything without it
+    }
+
+    [Fact]
+    public void A_not_condition_keeps_its_words_and_is_blank_without_any()
+    {
+        Assert.Equal(["{not} bot", "ok"], InboxRule.Of([" {not}   bot ", "{not}", "ok"])!.Conditions);
+        Assert.Null(InboxRule.Of(["{not}  "]));
+        Assert.False(InboxRules.Matches(new InboxRule("{not} "), Moved, ""));
+        Assert.Equal(("{not} bot", "bot"), (InboxRule.Condition("bot", not: true), InboxRule.WordsOf("{not} bot")));
+        Assert.True(InboxRule.IsNot("{not} bot"));
+        Assert.False(InboxRule.IsNot(InboxRule.NotAboutMe));
+    }
+
+    [Fact]
     public void Blank_conditions_are_left_out()
     {
         Assert.True(InboxRules.Matches(new InboxRule("", InboxRule.Focus, ["  ", "In Review"]), Moved, ""));

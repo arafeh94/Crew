@@ -44,5 +44,6 @@ public class InboxRuleWriterTests
         Assert.True(InboxRuleWriter.TryParse(new AskResult(text, null, null, null, null, 1), out var rules));
         Assert.Equal([[InboxRule.Ignore, InboxRule.Read], ["tab:Releases"], [InboxRule.Focus]], rules!.Select(r => r.Actions));
         Assert.Contains("\"ignore\"", InboxRuleWriter.Prompt("mute bots", [], null));
+        Assert.Contains("{not} bot", InboxRuleWriter.Prompt("replies, not bots", [], null));
     }
 }

@@ -52,6 +52,7 @@ public static class InboxRuleWriter
         var b = new StringBuilder();
         b.AppendLine("You write Inbox rules for Crew, a Jira dashboard for a software team lead. Crew shows the lead a notification for each change to the team's issues.");
         b.AppendLine("A rule is a list of conditions. Each condition is a few words; it matches when the notification's title or text contains those words (ignoring case).");
+        b.AppendLine("A condition that starts with \"{not} \" matches when the notification does NOT contain the words after it (\"replies, except from bots\": [\"replied on\", \"{not} bot\"]).");
         b.AppendLine("A notification matches a rule when it matches EVERY condition of that rule. For \"this OR that\", write separate rules.");
         b.AppendLine("A rule also has actions, done to every notification it matches (one or more; leave them out and it goes to Focused):");
         b.AppendLine("- \"focus\": goes to the Inbox's Focused tab; \"tab:Favorites\": goes to the Favorites tab; \"tab:<name>\": goes to a tab with that name");
