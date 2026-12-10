@@ -318,7 +318,7 @@ internal sealed partial class GitPage
             var (oldText, newText) = GitDiffService.Sides(rows);
             _diffNote.Visibility = Visibility.Collapsed;
             _diff.Root.Visibility = Visibility.Visible;
-            _diff.Show(f.Path, card.Plan.From, card.Plan.Branch, oldText, newText, false, 12.5, []);
+            _diff.Show(f.Path, card.Plan.From, card.Plan.Branch, oldText, newText, false, []);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

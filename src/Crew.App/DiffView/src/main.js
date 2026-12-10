@@ -894,4 +894,19 @@ window.addEventListener('keydown', (e) => {
   if (key !== 'handled') send({ type: 'key', key });
 }, true);
 
+// Ctrl + wheel sizes the code, as in a browser: one step a notch. A touchpad sends many small moves, added up.
+let wheeled = 0;
+let wheeledAt = 0;
+window.addEventListener('wheel', (e) => {
+  if (!e.ctrlKey || !e.deltaY) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.timeStamp - wheeledAt > 400 || Math.sign(e.deltaY) !== Math.sign(wheeled)) wheeled = 0;
+  wheeledAt = e.timeStamp;
+  wheeled += e.deltaY;
+  if (Math.abs(wheeled) < 50) return;
+  send({ type: 'key', key: wheeled < 0 ? 'zoomIn' : 'zoomOut' });
+  wheeled = 0;
+}, { capture: true, passive: false });
+
 send({ type: 'ready' });

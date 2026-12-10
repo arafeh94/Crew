@@ -1,4 +1,3 @@
-using System.Globalization;
 using Crew.App.Services;
 using Crew.Core.Git;
 using Microsoft.UI.Text;
@@ -174,9 +173,9 @@ public sealed partial class DiffPage
         Key(Windows.System.VirtualKey.Left, Windows.System.VirtualKeyModifiers.Menu, () => StepFile(-1));
         // Ctrl + / Ctrl − (main keys or keypad) size the text, as in a browser.
         foreach (var k in new[] { (Windows.System.VirtualKey)187, Windows.System.VirtualKey.Add })
-            Key(k, Windows.System.VirtualKeyModifiers.Control, () => ZoomBy(+1));
+            Key(k, Windows.System.VirtualKeyModifiers.Control, () => DiffText.By(+1));
         foreach (var k in new[] { (Windows.System.VirtualKey)189, Windows.System.VirtualKey.Subtract })
-            Key(k, Windows.System.VirtualKeyModifiers.Control, () => ZoomBy(-1));
+            Key(k, Windows.System.VirtualKeyModifiers.Control, () => DiffText.By(-1));
         root.KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
 
         // The file's view: its toolbar (row 0, per file), then Monaco with a message over it while there's none.
@@ -186,6 +185,7 @@ public sealed partial class DiffPage
         _lines.Children.Add(_monaco.Root);
         _lines.Children.Add(_message);
         _view.Children.Add(_lines);
+        _monaco.Resized += ZoomButtons;
         _monaco.Position += (at, count) => { _shownChange = (at, count); UpdatePosition(); };
         _monaco.Reply += ReplyFromView;
         _monaco.Resolve += ResolveFromView;
@@ -200,8 +200,6 @@ public sealed partial class DiffPage
             {
                 case "nextFile": StepFile(+1); break;
                 case "prevFile": StepFile(-1); break;
-                case "zoomIn": ZoomBy(+1); break;
-                case "zoomOut": ZoomBy(-1); break;
             }
         };
         _monaco.Broken += reason => ShowMessage($"Couldn't start the diff view: {reason}. The Microsoft Edge WebView2 Runtime may be missing.");
@@ -265,48 +263,12 @@ public sealed partial class DiffPage
     private const double PanelZoom = 1.15;
     private readonly ZoomPanel _zoom;
 
-    // Code text size: A− / A+ in the toolbar (or Ctrl − / Ctrl +) size the code and its line numbers only, not the
-    // rest of the page. One size for every diff, kept in LocalState.
-    private const double ZoomStep = 0.1, ZoomMin = 0.8, ZoomMax = 1.8;
-    private static string ZoomPath => Path.Combine(Paths.LocalState, "diff-text.txt");
-    private static double? _textScale;
-    private Button? _smaller, _larger;
-
-    private static double ZoomNow
-    {
-        get
-        {
-            if (_textScale is { } known) return known;
-            var z = 1.0;
-            try
-            {
-                if (File.Exists(ZoomPath) && double.TryParse(File.ReadAllText(ZoomPath).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var saved))
-                    z = Math.Clamp(saved, ZoomMin, ZoomMax);
-            }
-            catch (IOException) { }
-            _textScale = z;
-            return z;
-        }
-    }
-
-    /// <summary>A code size at the chosen text size.</summary>
-    private static double Sized(double points) => Math.Round(points * ZoomNow * 2) / 2;
-
-    private void ZoomBy(int steps)
-    {
-        var z = Math.Round(Math.Clamp(ZoomNow + steps * ZoomStep, ZoomMin, ZoomMax), 2);
-        if (Math.Abs(z - ZoomNow) < 0.001) return;
-        _textScale = z;
-        ZoomButtons();
-        _monaco.SetFont(CodePx);
-        try { File.WriteAllText(ZoomPath, z.ToString(CultureInfo.InvariantCulture)); }
-        catch (IOException ex) { Log.Write("diff text size: " + ex.Message); }
-    }
+    private Button? _smaller, _larger; // the code size (DiffText), one for every diff
 
     private void ZoomButtons()
     {
-        if (_smaller is not null) _smaller.IsEnabled = ZoomNow > ZoomMin + 0.001;
-        if (_larger is not null) _larger.IsEnabled = ZoomNow < ZoomMax - 0.001;
+        if (_smaller is not null) _smaller.IsEnabled = DiffText.CanShrink;
+        if (_larger is not null) _larger.IsEnabled = DiffText.CanGrow;
     }
 
     private async Task LoadAsync()
@@ -667,7 +629,7 @@ public sealed partial class DiffPage
         using var _ = Crew.App.Services.UiWatch.Doing($"diff show {f.Name} ({rows.Count} rows)");
         var (oldText, newText) = GitDiffService.Sides(rows);
         _shownFile = f;
-        _monaco.Show(f.Path, SideName(f, left: true), SideName(f, left: false), oldText, newText, _wholeFile, CodePx, WebThreads(f));
+        _monaco.Show(f.Path, SideName(f, left: true), SideName(f, left: false), oldText, newText, _wholeFile, WebThreads(f));
         HideMessage();
         if (rows is DiffRows { Truncated: true }) Toast(_view, $"{f.Name} is cut at {GitDiffService.MaxRows:N0} lines: the rest isn't shown.");
         Log.Write($"diff: open {f.Path} ({rows.Count} rows, whole file {_wholeFile})");
@@ -714,8 +676,8 @@ public sealed partial class DiffPage
         var divider0 = new Border { Width = 1, Height = 18, Background = Brush("CardStrokeColorDefaultBrush"), Margin = new Thickness(4, 0, 4, 0) };
         _smaller = IconButton("\uE8E7", "Smaller text (Ctrl -)");
         _larger = IconButton("\uE8E8", "Larger text (Ctrl +)");
-        _smaller.Click += (_, _) => ZoomBy(-1);
-        _larger.Click += (_, _) => ZoomBy(+1);
+        _smaller.Click += (_, _) => DiffText.By(-1);
+        _larger.Click += (_, _) => DiffText.By(+1);
         ZoomButtons();
         var dividerZ = new Border { Width = 1, Height = 18, Background = Brush("CardStrokeColorDefaultBrush"), Margin = new Thickness(4, 0, 4, 0) };
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Children = { _smaller, _larger, dividerZ, whole, divider0, _position, up, down, divider, prev, fileCount, next } };
@@ -746,7 +708,6 @@ public sealed partial class DiffPage
     private static readonly FontFamily Mono = new("Cascadia Mono, Consolas");
 
     /// <summary>The code's text size in the diff (12.5 at 100%, sized with A− / A+).</summary>
-    private static double CodePx => Sized(12.5);
 
     /// <summary>The open file's threads as the diff view shows them, by the key the page names each one with.</summary>
     private readonly Dictionary<string, ReviewThread> _shownThreads = [];

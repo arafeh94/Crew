@@ -470,7 +470,7 @@ internal sealed partial class GitPage
             _diffNote.Visibility = Visibility.Collapsed;
             _diff.Root.Visibility = Visibility.Visible;
             var parent = c.Parents.Count > 0 ? c.Parents[0][..Math.Min(7, c.Parents[0].Length)] : "empty";
-            _diff.Show(f.Path, parent, c.Short, oldText, newText, false, 12.5, []);
+            _diff.Show(f.Path, parent, c.Short, oldText, newText, false, []);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

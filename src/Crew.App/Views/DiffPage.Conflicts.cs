@@ -139,7 +139,7 @@ public sealed partial class DiffPage
             return;
         }
         var head = _pr?.Pr.Head ?? "this branch";
-        _monaco.Show(c.Path, $"{ConflictBase} · now", $"{head} · this pull request", c.Ours, c.Theirs, false, CodePx, []);
+        _monaco.Show(c.Path, $"{ConflictBase} · now", $"{head} · this pull request", c.Ours, c.Theirs, false, []);
         HideMessage();
     }
 

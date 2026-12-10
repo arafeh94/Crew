@@ -30,7 +30,7 @@ internal sealed class MonacoDiffView
     private string? _file;
     private string? _threads;
     private bool _whole;
-    private double _font = 13;
+    private double _font = DiffText.Px;
 
     public UIElement Root => _root;
 
@@ -51,7 +51,9 @@ internal sealed class MonacoDiffView
     public event Action<int, string, bool, string, string>? Define;
     /// <summary>Ctrl+click on a definition in another file of this diff: open it at this line (of the branch's version).</summary>
     public event Action<string, int>? OpenFile;
-    /// <summary>A key for Crew pressed in the diff: nextFile, prevFile, zoomIn or zoomOut.</summary>
+    /// <summary>The code size changed (in this diff or another one).</summary>
+    public event Action? Resized;
+    /// <summary>A key for Crew pressed in the diff: nextFile or prevFile.</summary>
     public event Action<string>? Key;
     /// <summary>The browser couldn't start (no WebView2 runtime): the reason.</summary>
     public event Action<string>? Broken;
@@ -62,15 +64,27 @@ internal sealed class MonacoDiffView
         _idle.Interval = IdleClose;
         _idle.IsRepeating = false;
         _idle.Tick += (_, _) => { if (!_root.IsLoaded) Shut(); };
-        _root.Loaded += (_, _) => { _idle.Stop(); if (_web is null) Start(); };
-        _root.Unloaded += (_, _) => _idle.Start();
+        _root.Loaded += (_, _) =>
+        {
+            _idle.Stop();
+            DiffText.Changed -= TakeSize; // Loaded can come twice
+            DiffText.Changed += TakeSize;
+            TakeSize(); // it may have changed in another diff meanwhile
+            if (_web is null) Start();
+        };
+        _root.Unloaded += (_, _) =>
+        {
+            if (_root.IsLoaded) return;
+            DiffText.Changed -= TakeSize;
+            _idle.Start();
+        };
     }
 
     /// <summary>Shows a file side by side: the base's version on the left, the branch's on the right.</summary>
-    public void Show(string path, string left, string right, string oldText, string newText, bool whole, double fontPx, IReadOnlyList<object> threads)
+    public void Show(string path, string left, string right, string oldText, string newText, bool whole, IReadOnlyList<object> threads)
     {
-        (_whole, _font, _threads) = (whole, fontPx, null);
-        _file = Json(new { type = "file", path, left, right, old = oldText, @new = newText, whole, fontSize = fontPx, threads });
+        (_whole, _font, _threads) = (whole, DiffText.Px, null);
+        _file = Json(new { type = "file", path, left, right, old = oldText, @new = newText, whole, fontSize = _font, threads });
         Post(_file);
     }
 
@@ -83,10 +97,13 @@ internal sealed class MonacoDiffView
         Post(Json(new { type = "whole", on }));
     }
 
-    public void SetFont(double px)
+    /// <summary>The code size as it is now (<see cref="DiffText"/>), in place: the file isn't sent again.</summary>
+    private void TakeSize()
     {
-        _font = px;
-        Post(Json(new { type = "fontSize", px }));
+        if (_font == DiffText.Px) return;
+        _font = DiffText.Px;
+        Post(Json(new { type = "fontSize", px = _font }));
+        Resized?.Invoke();
     }
 
     /// <summary>Next (+1) or previous (−1) change.</summary>
@@ -127,7 +144,7 @@ internal sealed class MonacoDiffView
             var s = core.Settings;
             s.AreDevToolsEnabled = false;
             s.AreDefaultContextMenusEnabled = false; // Monaco has its own (Copy, Find…)
-            s.IsZoomControlEnabled = false; // Ctrl + wheel and Ctrl +/− size the code through Crew (A− / A+)
+            s.IsZoomControlEnabled = false; // Ctrl + wheel and Ctrl +/− size the code through Crew (DiffText)
             s.AreBrowserAcceleratorKeysEnabled = false; // no reload, print or the browser's find bar; copy still works
             s.IsStatusBarEnabled = false;
             core.SetVirtualHostNameToFolderMapping(Host, Path.Combine(AppContext.BaseDirectory, "DiffView"), CoreWebView2HostResourceAccessKind.Allow);
@@ -193,6 +210,7 @@ internal sealed class MonacoDiffView
                 case "discuss": Discuss?.Invoke(S("thread"), S("text")); break;
                 case "define": Define?.Invoke(I("req"), S("name"), B("left"), S("from"), S("imports")); break;
                 case "openFile": OpenFile?.Invoke(S("path"), I("line")); break;
+                case "key" when S("key") is "zoomIn" or "zoomOut": DiffText.By(S("key") == "zoomIn" ? +1 : -1); break;
                 case "key": Key?.Invoke(S("key")); break;
             }
         }
