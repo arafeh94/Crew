@@ -38,12 +38,43 @@ public class RelayStreamTests
         Assert.False(relay.Streamed);
     }
 
+    [Fact]
+    public async Task An_ask_without_tools_runs_in_the_folder_that_turns_them_off()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "crew-no-tools-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using var relay = new StreamingRelay();
+            await using var client = new RelayClient(relay.Address, "key") { NoToolsFolder = folder };
+            var ask = new AskRequest("hi", null, "claude", null, "readonly", null);
+
+            await client.AskAsync(ask, CancellationToken.None);
+            Assert.Null(relay.Cwd); // with tools: as always
+            Assert.False(Directory.Exists(folder));
+
+            await client.AskAsync(ask with { Tools = false }, CancellationToken.None);
+            Assert.Equal(folder, relay.Cwd);
+            using var settings = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, ".claude", "settings.json")));
+            var denied = settings.RootElement.GetProperty("permissions").GetProperty("deny").EnumerateArray().Select(d => d.GetString()).ToList();
+            Assert.Contains("Bash", denied);
+            Assert.Contains("mcp__crew", denied);
+            Assert.DoesNotContain("*", denied); // would also block the tool a schema is answered with
+            Assert.DoesNotContain("StructuredOutput", denied);
+
+            await client.AskAsync(ask with { Tools = false, Cwd = "C:/repo" }, CancellationToken.None);
+            Assert.Equal("C:/repo", relay.Cwd); // its own folder wins
+        }
+        finally { if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true); }
+    }
+
     private sealed class StreamingRelay : IDisposable
     {
         private readonly HttpListener _http = new();
         public Uri Address { get; }
         /// <summary>The ask came with stream = true.</summary>
         public bool Streamed { get; private set; }
+        /// <summary>The folder the last ask named.</summary>
+        public string? Cwd { get; private set; }
 
         public StreamingRelay()
         {
@@ -81,6 +112,7 @@ public class RelayStreamTests
                         break;
                     case "tools/call":
                         var messages = new List<object>();
+                        Cwd = p.GetProperty("arguments").TryGetProperty("cwd", out var cwd) ? cwd.GetString() : null;
                         if (p.GetProperty("arguments").TryGetProperty("stream", out var s) && s.GetBoolean())
                         {
                             Streamed = true;

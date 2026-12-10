@@ -528,7 +528,7 @@ public sealed class WidgetHost
                         // order, and models that are rate-limited or failing are skipped.
                         var host = AppHost.Instance;
                         var (ok, failed) = await RelayTargets.AskFirstAsync(host.Relay, Arg(0), schema, host.Settings,
-                            (AskResult r, out AskResult? p) => { p = r; return true; }, CancellationToken.None, host.Health);
+                            (AskResult r, out AskResult? p) => { p = r; return true; }, CancellationToken.None, host.Health, tools: true);
                         asked = ok?.Result ?? new AskResult(null, null, null, null, failed, 0);
                     }
                     else asked = await AppHost.Instance.Relay.AskAsync(new AskRequest(Arg(0), null, provider, model, BriefService.Mode, schema), CancellationToken.None);

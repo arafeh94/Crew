@@ -159,7 +159,7 @@ public static class GitAssist
             return r with { Mode = ask, Cwd = folder, Prompt = mode == "auto" ? Prompt(state, history, question, now, reads: true, changes) : r.Prompt };
         }
         var (ok, error) = await RelayTargets.AskFirstAsync<GitAnswer>(relay, Prompt(state, history, question, now, changes: changes), GitAgent.Schema, s,
-            Parse, ct, health, job: AiJob.Git, shape: Shape);
+            Parse, ct, health, job: AiJob.Git, shape: Shape, tools: true);
         return ok is { } r ? (changes ? r.Parsed : r.Parsed with { Plan = null }, By(r.Result), null) : (null, null, error);
     }
 

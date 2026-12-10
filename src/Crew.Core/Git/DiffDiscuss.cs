@@ -106,7 +106,7 @@ public static partial class DiffDiscuss
         ReviewThread t, IReadOnlyDictionary<string, string> files, CrewSettings s, CancellationToken ct, IModelHealth? health = null)
     {
         using var aiLabel = AiLog.As("Code review", key);
-        var (ok, error) = await RelayTargets.AskFirstAsync<string>(relay, Prompt(key, f, rows, t, files), Schema, s, TryParse, ct, health, job: AiJob.Review);
+        var (ok, error) = await RelayTargets.AskFirstAsync<string>(relay, Prompt(key, f, rows, t, files), Schema, s, TryParse, ct, health, job: AiJob.Review, tools: true);
         return ok is { } r ? (r.Parsed, null) : (null, error);
     }
 }

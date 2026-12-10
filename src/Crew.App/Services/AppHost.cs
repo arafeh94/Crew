@@ -1309,7 +1309,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         Jeff = new JeffClient(_jeffHttp, Secrets.Get(SecretNames.Jeff));
         var old = _relay;
         var key = Secrets.Get(SecretNames.Relay);
-        _relay = key is null ? new MissingKeyRelay() : new RelayClient(RelayClient.DefaultEndpoint, key);
+        _relay = key is null ? new MissingKeyRelay() : new RelayClient(RelayClient.DefaultEndpoint, key) { NoToolsFolder = Paths.NoTools };
         Health = new ModelHealth(State, (title, body, model) =>
         {
             State.AddNotification(title, body, model, DateTimeOffset.UtcNow);

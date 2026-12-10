@@ -17,6 +17,9 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
     public const string TooSlow = "the model took more than 5 minutes; try again or pick a faster model in Settings";
     public const string Interrupted = "the call to Relay was interrupted before the model answered; try again";
 
+    /// <summary>Where asks without tools run (<see cref="NoTools.Folder"/>); null: in Relay's empty folder, as any other.</summary>
+    public string? NoToolsFolder { get; init; }
+
     private readonly SemaphoreSlim _connectGate = new(1, 1);
     private McpClient? _client;
 
@@ -91,7 +94,8 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
         if (r.Model != null) args["model"] = r.Model;
         if (r.Schema is { } schema) args["schema"] = schema;
         if (r.Attachments is { Count: > 0 } files) args["attachments"] = files.Select(f => new Dictionary<string, object?> { ["path"] = f }).ToList();
-        if (r.Cwd is not null) args["cwd"] = r.Cwd;
+        var cwd = r.Cwd ?? (r.Tools || NoToolsFolder is null ? null : NoTools.Folder(NoToolsFolder));
+        if (cwd is not null) args["cwd"] = cwd;
         if (r.OnText is not null) args["stream"] = true; // else Relay sends no text before the answer
 
         var sw = Stopwatch.StartNew();

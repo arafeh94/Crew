@@ -664,7 +664,7 @@ public sealed partial class SettingsPage
         var settings = AiSettingsFromForm();
         var r = await Task.Run(async () =>
         {
-            await using var relay = new RelayClient(RelayClient.DefaultEndpoint, key);
+            await using var relay = new RelayClient(RelayClient.DefaultEndpoint, key) { NoToolsFolder = Paths.NoTools };
             using var aiLabel = AiLog.As("Settings test");
             return await new BriefService(relay).TestAsync(settings, CancellationToken.None);
         });

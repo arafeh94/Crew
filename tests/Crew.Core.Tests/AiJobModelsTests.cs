@@ -61,6 +61,8 @@ public class AiJobModelsTests
         var s = WithChain();
         s.SetJobModel(AiJob.Report, new ModelRef("claude", "claude-opus-5-5"));
         var first = RelayTargets.For("hi", null, s, AiJob.Report).First();
+        Assert.False(first.Request.Tools); // a one-shot answer, unless the caller says it looks things up
+        Assert.True(RelayTargets.For("hi", null, s, AiJob.Review, tools: true).First().Request.Tools);
         Assert.Equal(("claude", "claude-opus-5-5"), (first.Request.Provider, first.Request.Model));
         Assert.Equal("antigravity", RelayTargets.For("hi", null, s).First().Request.Provider);
     }

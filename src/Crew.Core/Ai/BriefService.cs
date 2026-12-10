@@ -135,30 +135,32 @@ public class BriefService(IRelay relay, IModelHealth? health = null)
 /// <summary>Which Relay targets to try, in order: the lead's model chain (Settings), skipping locked/disabled models.</summary>
 public static class RelayTargets
 {
-    public static IEnumerable<(ModelRef Model, AskRequest Request)> For(string prompt, JsonElement? schema, CrewSettings s, AiJob job = AiJob.Default) =>
+    /// <param name="tools">The model may look things up; without, it answers from the prompt alone (most of Crew's asks).</param>
+    public static IEnumerable<(ModelRef Model, AskRequest Request)> For(string prompt, JsonElement? schema, CrewSettings s, AiJob job = AiJob.Default, bool tools = false) =>
         s.ChainFor(job).Select(m => (m, m.IsAuto
-            ? new AskRequest(prompt, BriefService.Route, null, null, BriefService.Mode, schema)
-            : new AskRequest(prompt, null, m.Provider, m.Model, BriefService.Mode, schema)));
+            ? new AskRequest(prompt, BriefService.Route, null, null, BriefService.Mode, schema, Tools: tools)
+            : new AskRequest(prompt, null, m.Provider, m.Model, BriefService.Mode, schema, Tools: tools)));
 
     public delegate bool Parser<T>(AskResult r, out T? parsed);
 
     /// <summary>
     /// Asks each model in the chain until one answers with something <paramref name="parse"/> accepts.
     /// Models locked or disabled by <paramref name="health"/> are skipped; failures are reported to it.
-    /// <paramref name="shape"/> fits the request to the model about to be asked (its mode, folder, prompt).
+    /// <paramref name="shape"/> fits the request to the model about to be asked (its mode, folder, prompt). The prompt
+    /// holds every fact and the model gets no tools, unless <paramref name="tools"/>.
     /// </summary>
     /// <summary>Told about each model that failed and how long it took (the app logs it).</summary>
     public static Action<string>? Attempt { get; set; }
 
     public static async Task<((AskResult Result, T Parsed)? Ok, string? Error)> AskFirstAsync<T>(
         IRelay relay, string prompt, JsonElement? schema, CrewSettings s, Parser<T> parse, CancellationToken ct, IModelHealth? health = null,
-        Action<ModelRef>? trying = null, AiJob job = AiJob.Default, Func<ModelRef, AskRequest, AskRequest>? shape = null) where T : class
+        Action<ModelRef>? trying = null, AiJob job = AiJob.Default, Func<ModelRef, AskRequest, AskRequest>? shape = null, bool tools = false) where T : class
     {
         // Why each model didn't answer, so the error names them all (not just the last one tried).
         var reasons = new List<string>();
         string? only = null; // the bare error, when just one model was in the running
         static string Short(string s) => (s = s.ReplaceLineEndings(" ").Trim()).Length > 110 ? s[..110] + "…" : s;
-        foreach (var (model, req) in For(prompt, schema, s, job))
+        foreach (var (model, req) in For(prompt, schema, s, job, tools))
         {
             var now = DateTimeOffset.UtcNow;
             if (health is not null && !health.IsAvailable(model, now, out var why))

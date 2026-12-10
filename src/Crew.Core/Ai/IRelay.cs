@@ -16,8 +16,9 @@ public record RelayProviderModels(string Provider, string? Default, IReadOnlyLis
 /// <param name="Mode">readonly | ask | auto | allow; null sends none (a decision provider, which runs no tools, takes no mode).</param>
 /// <param name="OnText">Gets the answer while it is written: all its text so far, from a background thread. What comes
 /// back at the end is the answer (a model that looks something up first may have written a line before it).</param>
+/// <param name="Tools">False: a one-shot answer from the prompt alone, with no tools loaded (<see cref="NoTools"/>).</param>
 public record AskRequest(string Prompt, string? Route, string? Provider, string? Model, string? Mode, JsonElement? Schema,
-    IReadOnlyList<string>? Attachments = null, string? Cwd = null, Action<string>? OnText = null);
+    IReadOnlyList<string>? Attachments = null, string? Cwd = null, Action<string>? OnText = null, bool Tools = true);
 
 public record AskResult(string? Answer, JsonElement? Json, string? Provider, string? Model, string? Error, long DurationMs,
     long TokensIn = 0, long TokensOut = 0);
