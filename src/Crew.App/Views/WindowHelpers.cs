@@ -1190,16 +1190,24 @@ internal static partial class WindowHelpers
     public static void Hover(FrameworkElement e, Action enter, Action leave)
     {
         var over = false;
-        e.PointerEntered += (_, _) => { if (over) return; over = true; enter(); };
-        e.PointerExited += (_, a) =>
+        void Out()
         {
-            if (!over || StillOver(e, a)) return;
+            HoverWatch.Left(e);
+            if (!over) return;
             over = false;
             leave();
+        }
+        e.PointerEntered += (_, _) =>
+        {
+            HoverWatch.Enter(e, Out);
+            if (over) return;
+            over = true;
+            enter();
         };
-        e.PointerCanceled += (_, _) => { if (!over) return; over = false; leave(); };
+        e.PointerExited += (_, a) => { if (over && !StillOver(e, a)) Out(); };
+        e.PointerCanceled += (_, _) => Out();
         // Taken off the page under the pointer (a kept row, when its list changes): no exit comes, and it would come back lit.
-        e.Unloaded += (_, _) => { if (!over || e.IsLoaded) return; over = false; leave(); };
+        e.Unloaded += (_, _) => { if (!e.IsLoaded) Out(); };
     }
 
     /// <summary>
@@ -1228,7 +1236,12 @@ internal static partial class WindowHelpers
             o.PointerEntered += (_, _) => { inOwn = true; if (!down) card.Background = rest; };
             o.PointerExited += (_, _) => { inOwn = false; if (over && !down) card.Background = hover; };
         }
-        card.PointerEntered += (_, _) => { over = true; card.Background = down ? pressed : inOwn ? rest : hover; };
+        void Out()
+        {
+            over = inOwn = false;
+            if (!down) card.Background = rest; // held down: the release or the lost capture decides
+        }
+        card.PointerEntered += (_, _) => { over = true; HoverWatch.Enter(card, Out); card.Background = down ? pressed : inOwn ? rest : hover; };
         // Leaving a control inside the card also reaches here (the event bubbles): still over the card, stay lit.
         card.PointerExited += (_, e) =>
         {
@@ -1238,14 +1251,17 @@ internal static partial class WindowHelpers
                 return;
             }
             over = false;
+            HoverWatch.Left(card);
             card.Background = rest;
         };
-        card.PointerCanceled += (_, _) => { down = false; card.Background = rest; };
+        card.PointerCanceled += (_, _) => { down = over = false; HoverWatch.Left(card); card.Background = rest; };
+        // Taken off the page while lit (its list was drawn again): it would come back lit.
+        card.Unloaded += (_, _) => { if (card.IsLoaded) return; down = false; HoverWatch.Left(card); Out(); };
         card.PointerCaptureLost += (_, _) => { down = false; card.Background = over ? hover : rest; };
         card.PointerPressed += (_, e) =>
         {
             if (!e.GetCurrentPoint(card).Properties.IsLeftButtonPressed) return;
-            down = true;
+            down = over = true; // a finger has no cursor: the check above may have put the card out already
             card.Background = pressed;
             card.CapturePointer(e.Pointer);
         };
