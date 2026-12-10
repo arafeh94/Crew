@@ -84,6 +84,7 @@ public sealed partial class MainWindow : Window
             DetachTerminals();
         };
         Render();
+        _ = LoadWatchedAsync(); // the first poll ran before this window, and the next can be 15 minutes away
         StartWidgets();
         RestoreTerminals();
         _tabs.SelectedItem = _home; // pinned widget tabs went in before Home, and the selection slid onto the first
@@ -1347,6 +1348,7 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private async Task CheckBoardAsync()
     {
+        if (WindowHelpers.CrewInFront && ReferenceEquals(_tabs.SelectedItem, _home)) _ = LoadWatchedAsync();
         if (_checkingBoard || !_host.IsConfigured || !WindowHelpers.CrewInFront || !ReferenceEquals(_tabs.SelectedItem, _home) || _aiSearch is not null) return;
         var s = _host.Settings;
         var search = BoardFilter.NeedsSearch(s);

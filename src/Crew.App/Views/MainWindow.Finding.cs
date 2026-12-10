@@ -274,7 +274,7 @@ public sealed partial class MainWindow
         return card;
     }
 
-    /// <summary>Reads what the user watches in Jira, with the polls (at most once a minute) or at once (Refresh).</summary>
+    /// <summary>Reads what the user watches in Jira, when the window opens, about once a minute while Home is in front, and at once on Refresh.</summary>
     private async Task LoadWatchedAsync(bool force = false)
     {
         if (_readingWatched || !_host.IsConfigured || (!force && DateTimeOffset.UtcNow - _watchedAt < WatchedEvery)) return;
@@ -288,7 +288,9 @@ public sealed partial class MainWindow
             list = BoardWatches.With(list, _watchEdits.Values, now);
             var same = _watched is { } had && had.Select(Face).SequenceEqual(list.Select(Face));
             _watched = list;
-            if (!same) PlaceBoardSoon();
+            if (same) return;
+            Log.Write($"watching: {list.Count} issues, {BoardWatches.Open(list).Count} open");
+            PlaceBoardSoon();
         }
         catch (Exception ex) { Log.Write("watching: " + ex.Message); }
         finally { _readingWatched = false; }
