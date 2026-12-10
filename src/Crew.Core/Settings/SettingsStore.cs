@@ -14,6 +14,9 @@ public class SettingsStore(string path)
 
     public string Path { get; } = path;
 
+    /// <summary>Settings Crew removed on purpose: not kept with the ones this build doesn't know.</summary>
+    private static readonly string[] Retired = ["feedColumns"];
+
     public CrewSettings Load()
     {
         if (!File.Exists(Path)) return new CrewSettings();
@@ -22,6 +25,7 @@ public class SettingsStore(string path)
             var s = JsonSerializer.Deserialize<CrewSettings>(File.ReadAllText(Path), Json);
             if (s is null) throw new JsonException("settings file is null");
             s.MigrateGitRepos();
+            foreach (var name in Retired) s.Unknown?.Remove(name);
             return s;
         }
         catch (Exception)

@@ -15,6 +15,8 @@ public sealed partial class SettingsPage
     private const string StoredSecret = "Stored — leave empty to keep";
     private readonly AppHost _host = AppHost.Instance;
     private readonly CrewSettings _s;
+    /// <summary>What this page changed in <see cref="_s"/>: only that is saved over the file.</summary>
+    private readonly SettingsEdit _edit;
 
     // Jira
     private readonly TextBox _baseUrl = new() { Header = "Jira site" };
@@ -167,6 +169,7 @@ public sealed partial class SettingsPage
     public SettingsPage(IReadOnlyList<string>? onboarding = null)
     {
         _s = _host.SettingsStore.Load();
+        _edit = new SettingsEdit(_s);
         // Picking a model adds it to the list (in order); the image model is a single choice.
         _model.Changed += tag =>
         {
@@ -732,7 +735,6 @@ public sealed partial class SettingsPage
         _s.ProjectKeys = projects.Select(p => p.ToUpperInvariant()).ToList();
         _s.CustomStatusFilters = FiltersNow();
         _s.ReportPrompt = _reportPrompt.Text.Replace("\r", "\n").Trim();
-        _s.ReportAnchors = _host.SettingsStore.Load().ReportAnchors; // set from reports, not this page
         _s.BoardLayout = (_boardLayout.SelectedItem as ComboBoxItem)?.Tag as string ?? "list";
         _s.BoardGroupByDefault = _groupByDefault == Crew.Core.Board.BoardGrouping.Users ? null : _groupByDefault;
         _s.Team = TeamNow();
@@ -788,32 +790,14 @@ public sealed partial class SettingsPage
             _saveResult.Text = "";
         }
 
-        // Changed from the main window since this page opened: keep what is on disk.
-        var onDisk = _host.SettingsStore.Load();
-        _s.BoardMineOnly = onDisk.BoardMineOnly;
-        _s.BoardUnassigned = onDisk.BoardUnassigned;
-        _s.BoardMember = onDisk.BoardMember;
-        _s.BoardGroup = onDisk.BoardGroup;
-        _s.BoardStatus = onDisk.BoardStatus;
-        _s.BoardType = onDisk.BoardType;
-        _s.BoardGroupBy = onDisk.BoardGroupBy;
-        _s.IssueBranches = onDisk.IssueBranches;
-        _s.MergeMethod = onDisk.MergeMethod;
-        _s.PinnedTabs = onDisk.PinnedTabs;
-        _s.OpenTabs = onDisk.OpenTabs; // the window keeps these as tabs open and close
-        _s.DockedTabs = onDisk.DockedTabs;
-        _s.SelectedTab = onDisk.SelectedTab;
-        _s.BottomPanelHeight = onDisk.BottomPanelHeight;
-        _s.InboxMineOnly = onDisk.InboxMineOnly;
-        _s.InboxView = onDisk.InboxView;
-        _s.StatusMenus = onDisk.StatusMenus; // saved on their own, at each change (StatusMenuStore)
-        _s.StatusIconPicks = onDisk.StatusIconPicks;
-        _s.StatusSections = onDisk.StatusSections;
+        // Pins, filters, open tabs and the rest changed elsewhere since this page opened: kept as they are on disk.
+        _edit.TakeUnchangedFrom(_host.SettingsStore.Load());
         var sw = System.Diagnostics.Stopwatch.StartNew();
         // The settings file first, then the secrets: a failure stops here and the page stays open.
         try
         {
             _host.SettingsStore.Save(_s);
+            _edit.Saved();
             if (!string.IsNullOrEmpty(_token.Password)) _host.Secrets.Set(SecretNames.Jira, _token.Password.Trim());
             if (!string.IsNullOrEmpty(_relayKey.Password)) _host.Secrets.Set(SecretNames.Relay, _relayKey.Password);
             if (!string.IsNullOrWhiteSpace(_jeffKey.Password)) _host.Secrets.Set(SecretNames.Jeff, _jeffKey.Password.Trim());

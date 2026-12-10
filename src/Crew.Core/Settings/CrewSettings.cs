@@ -129,6 +129,13 @@ public record InboxRule(string Contains, string Action = "focus", List<string>? 
 
 public class CrewSettings
 {
+    /// <summary>
+    /// What the file holds that this build doesn't know (a newer build's setting): written back as it was. Without it,
+    /// the first save of a build made before a setting existed erased it: pinned branches were lost that way.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonExtensionData]
+    public Dictionary<string, System.Text.Json.JsonElement>? Unknown { get; set; }
+
     public string JiraBaseUrl { get; set; } = "https://example.atlassian.net";
 
     /// <summary>

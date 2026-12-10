@@ -134,6 +134,53 @@ public class SettingsTests
     }
 
     [Fact]
+    public void A_setting_this_build_does_not_know_survives_its_save()
+    {
+        var store = new SettingsStore(Path.Combine(TempDir(), "settings.json"));
+        File.WriteAllText(store.Path, """{ "pollSeconds": 90, "fromANewerBuild": { "c:\\repo": ["dev", "uat"] } }""");
+        var s = store.Load();
+        s.PollSeconds = 120;
+        store.Save(s);
+        Assert.Contains("uat", File.ReadAllText(store.Path));
+        Assert.Equal(120, store.Load().PollSeconds);
+    }
+
+    [Fact]
+    public void The_settings_page_saves_only_what_it_changed()
+    {
+        var store = new SettingsStore(Path.Combine(TempDir(), "settings.json"));
+        store.Save(new CrewSettings { PollSeconds = 60, PinnedIssues = ["A-1"] });
+        var page = store.Load();
+        var edit = new SettingsEdit(page);
+
+        // While the page is open: branches pinned, an issue pinned, a filter saved elsewhere in Crew.
+        var elsewhere = store.Load();
+        elsewhere.PinnedBranches["c:\\repo"] = ["dev", "uat"];
+        elsewhere.PinnedIssues.Add("A-2");
+        elsewhere.PrView = "Mine";
+        store.Save(elsewhere);
+
+        page.PollSeconds = 120;
+        edit.TakeUnchangedFrom(store.Load());
+        store.Save(page);
+        edit.Saved();
+
+        var saved = store.Load();
+        Assert.Equal(120, saved.PollSeconds);
+        Assert.Equal(["dev", "uat"], saved.PinnedBranches["c:\\repo"]);
+        Assert.Equal(["A-1", "A-2"], saved.PinnedIssues);
+        Assert.Equal("Mine", saved.PrView);
+
+        // Saved again from the same page after an unpin: the unpin stays, and so does the page's own change.
+        saved.PinnedBranches.Clear();
+        store.Save(saved);
+        edit.TakeUnchangedFrom(store.Load());
+        store.Save(page);
+        Assert.Empty(store.Load().PinnedBranches);
+        Assert.Equal(120, store.Load().PollSeconds);
+    }
+
+    [Fact]
     public void EffectivePollSeconds_ClampsTo30() =>
         Assert.Equal(30, new CrewSettings { PollSeconds = 5 }.EffectivePollSeconds);
 }
