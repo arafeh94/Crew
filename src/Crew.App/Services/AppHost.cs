@@ -889,6 +889,15 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         SettingsStore.Save(onDisk);
     }
 
+    /// <summary>Ask Claude's mode (the Git tab): Read only or Auto, saved at once on its own.</summary>
+    public void SaveGitAskReadOnly(bool readOnly)
+    {
+        Settings.GitAskReadOnly = readOnly;
+        var onDisk = SettingsStore.Load();
+        onDisk.GitAskReadOnly = readOnly;
+        SettingsStore.Save(onDisk);
+    }
+
     /// <summary>The Git tab's branch menu Pin / Unpin, saved at once on its own (<see cref="Crew.Core.Git.BranchPins"/>).</summary>
     public void SaveBranchPins(string repo, IReadOnlyList<string> names, bool pin)
     {

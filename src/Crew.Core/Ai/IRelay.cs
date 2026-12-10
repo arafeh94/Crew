@@ -20,7 +20,8 @@ public record AskRequest(string Prompt, string? Route, string? Provider, string?
 public record AskResult(string? Answer, JsonElement? Json, string? Provider, string? Model, string? Error, long DurationMs,
     long TokensIn = 0, long TokensOut = 0);
 
-public record RelayTaskRequest(string Prompt, string Cwd, string? Route, string? Provider, string? Model);
+/// <param name="Mode">Relay lowers it to the provider's max.</param>
+public record RelayTaskRequest(string Prompt, string Cwd, string? Route, string? Provider, string? Model, string Mode = "allow");
 
 /// <param name="State">Relay's task state: queued, running, needs_input, done, failed, cancelled.</param>
 public record RelayTaskResult(string TaskId, string State, string? Answer, string? Error, IReadOnlyList<string> Added, IReadOnlyList<string> Modified);

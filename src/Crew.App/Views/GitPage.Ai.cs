@@ -15,22 +15,29 @@ namespace Crew.App.Views;
 /// </summary>
 internal sealed partial class GitPage
 {
-    private readonly AgentConversation _chat = new("Ask about this repo (why a pull was skipped, what a commit does), or ask for a change: Claude makes it on a new branch.");
+    private readonly AgentConversation _chat = new("Ask about this repo (why a pull was skipped, what a commit does), or ask for a change: Claude makes it and commits it on this branch, for you to review.");
     private readonly AgentBar _ask = new("Ask, or ask for a change…");
+
+    /// <summary>Auto or Read only, in the ask box (kept between runs). A model without an auto mode has Read only alone.</summary>
+    private readonly SearchPicker _mode = new("", "") { NoSearch = true };
 
     /// <summary>A change card's turn in the conversation (its text is the card's id).</summary>
     private const string ChangeRole = "change";
     private readonly Dictionary<string, GitChangeCard> _cards = [];
 
-    /// <summary>A Run under way or done: the repo and worktree it works in, and how to stop it.</summary>
-    private sealed class ChangeRun(string repo, string folder)
+    /// <summary>A change under way, or made and waiting to get onto its branch: the worktree it's in, and how to stop it.</summary>
+    private sealed class ChangeRun(string folder, string? provider)
     {
-        public string Repo { get; } = repo;
         public string Folder { get; } = folder;
+        public string? Provider { get; } = provider;
         public CancellationTokenSource Stop { get; } = new();
 
         /// <summary>The commit the worktree started at: what changed is counted from here.</summary>
         public string Start { get; set; } = "HEAD";
+
+        /// <summary>What the agent said at the end, and whether its change is committed in the worktree.</summary>
+        public GitReport Report { get; set; } = new("", null);
+        public bool Committed { get; set; }
     }
 
     private readonly Dictionary<GitChangeCard, ChangeRun> _runs = [];
@@ -83,6 +90,9 @@ internal sealed partial class GitPage
         _ask.Root.Margin = new Thickness(10, 6, 10, 12);
         _ask.Root.MaxWidth = double.PositiveInfinity;
         _ask.Send += () => Ask(_ask.Request());
+        _ask.AddTool((FrameworkElement)_mode.Root);
+        _mode.Changed += tag => { _host.SaveGitAskReadOnly(tag == ReadOnlyTag); ShowMode(); };
+        ShowMode();
         var panel = new Grid { Background = Theme.B(p.Card), BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Margin = new Thickness(8, 12, 12, 12) };
         panel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         panel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -149,8 +159,24 @@ internal sealed partial class GitPage
     }
 
     /// <summary>The header's "repo · branch": the branch Claude is looking at (the one picked, else the one checked out).</summary>
-    private void ShowAskWhere() =>
+    private void ShowAskWhere()
+    {
+        ShowMode(); // Settings may have another model now
         _askWhere.Text = _repo.Length == 0 ? "" : (_selBranch ?? _current) is { Length: > 0 } b ? $"{Name(_repo)} · {b}" : Name(_repo);
+    }
+
+    private const string AutoTag = "auto", ReadOnlyTag = "read";
+
+    private void ShowMode()
+    {
+        var model = GitAssist.Model(_host.Settings);
+        var can = GitAssist.ModeFor(model, readOnly: false) == "auto";
+        static Func<IconElement> Glyph(string glyph) => () => new FontIcon { Glyph = glyph, FontSize = 13 };
+        var readOnly = new SearchPicker.Choice(ReadOnlyTag, "Read only", Sub: can ? "Answers questions, changes nothing" : $"{model.Provider ?? "Relay's default route"} has no Auto", Icon: Glyph("\uE890"));
+        var auto = GitAssist.Auto(_host.Settings);
+        _mode.Set(can ? [new(AutoTag, "Auto", Sub: "Edits the code and commits on this branch", Icon: Glyph("\uE945")), readOnly] : [readOnly], auto ? AutoTag : ReadOnlyTag);
+        _ask.Input.PlaceholderText = auto ? "Ask, or ask for a change…" : "Ask about this repo…";
+    }
 
     private void ResetAssistant()
     {
@@ -171,7 +197,7 @@ internal sealed partial class GitPage
         if (question.Length == 0 || _asking || _repo.Length == 0) return;
         if (_aiFolded) { FoldAssistant(false); AiFolded.Save(0); }
         _asking = true;
-        var history = _turns.Where(t => t.Role is ChatTurn.User or ChatTurn.Claude).Select(t => (t.Role == ChatTurn.User, t.Text)).ToList();
+        var history = _turns.Select(t => (Mine: t.Role == ChatTurn.User, Text: t.Role == ChangeRole ? _cards.GetValueOrDefault(t.Text)?.Note ?? "" : t.Text)).Where(t => t.Text.Length > 0).ToList();
         _turns.Add(new ChatTurn(ChatTurn.User, question, DateTimeOffset.Now));
         _chat.Show(_turns, thinking: true);
         _ask.Clear();
@@ -196,8 +222,18 @@ internal sealed partial class GitPage
                 state = state with { CommitDiff = kept.Text };
             }
             var (answer, by, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, question, _host.Settings, CancellationToken.None, _host.Health, repo));
+            if (repo != _repo) // another repo's conversation is on screen now
+            {
+                if (answer?.Plan is not null) Toast(_root, $"Not started: you left {Name(repo)}. Ask again there.", error: true);
+                return;
+            }
             _turns.Add(answer is not null ? new ChatTurn(ChatTurn.Claude, answer.Text, DateTimeOffset.Now, By: by) : new ChatTurn(ChatTurn.Claude, "", DateTimeOffset.Now, Error: error ?? "No answer."));
-            if (answer?.Plan is { } plan) _turns.Add(new ChatTurn(ChangeRole, NewCard(plan, question), DateTimeOffset.Now));
+            if (answer?.Plan is { } plan)
+            {
+                var card = NewCard(repo, plan, question);
+                _turns.Add(new ChatTurn(ChangeRole, card.Id, DateTimeOffset.Now));
+                _ = RunChangeAsync(card); // Auto: it starts at once
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -211,47 +247,37 @@ internal sealed partial class GitPage
         }
     }
 
-    // ---- Changes: Claude works in a worktree of its own ---------------------------------------------------------
+    // ---- Changes: Claude works in a worktree of its own, and the result is a commit on the branch -------------------
 
-    /// <summary>A plan Claude offered: its card, kept by id for the conversation; its buttons run here.</summary>
-    private string NewCard(GitPlan plan, string request)
+    /// <summary>A change Claude is about to make: its card, kept by id for the conversation; its buttons run here.</summary>
+    private GitChangeCard NewCard(string repo, GitPlan plan, string request)
     {
-        var id = Guid.NewGuid().ToString("N");
-        var card = new GitChangeCard(plan, request, _current);
-        card.Run += () => _ = RunChangeAsync(card);
-        card.Change += () =>
-        {
-            _ask.Input.Text = "Change the plan: ";
-            _ask.Input.SelectionStart = _ask.Input.Text.Length;
-            _ask.Focus();
-        };
+        var card = new GitChangeCard(repo, plan, request);
         card.Stop += () => { if (_runs.TryGetValue(card, out var run)) run.Stop.Cancel(); };
-        card.Commit += message => _ = CommitChangeAsync(card, message);
+        card.Review += () => _ = ReviewAsync(card);
+        card.Undo += () => _ = UndoChangeAsync(card);
+        // Made but not on the branch yet: only that step again. Else the whole change.
+        card.Retry += () => _ = _runs.TryGetValue(card, out var run) ? LandChangeAsync(card, run) : RunChangeAsync(card);
         card.Discard += () => _ = DiscardChangeAsync(card);
-        card.ShowFile += f => _ = ShowChangeFileAsync(card, f);
-        _cards[id] = card;
-        return id;
+        return _cards[card.Id] = card;
     }
 
     /// <summary>
-    /// Run: a new worktree on the plan's branch (from the branch on screen), then a Claude Code task (Relay) in it, its
-    /// steps on the card as they happen. It ends with what changed; a stop or a failure throws the worktree away.
+    /// Makes the change: a worktree of the branch on screen, an agent task (Relay, in Auto) in it with its steps on the
+    /// card as they happen, then <see cref="LandChangeAsync"/>. A stop or a failure throws the worktree away.
     /// </summary>
     private async Task RunChangeAsync(GitChangeCard card)
     {
+        if (_runs.ContainsKey(card)) return;
         if (_host.RelayTasks is not { } tasks)
         {
-            Toast(_root, "Relay isn't set up for agent tasks: Settings → AI analysis.", error: true);
+            card.Failed("Relay isn't set up for agent tasks: Settings → AI analysis.", stopped: false);
             return;
         }
-        if (_runs.ContainsKey(card)) return;
-        var plan = card.Plan;
-        var repo = _repo;
-        var run = new ChangeRun(repo, GitAgent.Folder(repo, plan.Branch));
-        _runs[card] = run;
-        // Git AI's model (Settings → Models) when one is picked, else the widget builder's agent.
-        var (route, provider, model) = AgentTask.Target(_host.Settings.JobModel(Crew.Core.Ai.AiJob.Git)?.Id ?? _host.Settings.WidgetBuilder);
-        card.Running(model ?? provider ?? route);
+        var (repo, plan) = (card.Repo, card.Plan);
+        var model = GitAssist.Model(_host.Settings);
+        var run = _runs[card] = new ChangeRun(GitAgent.Folder(repo, plan.Branch), model.Provider);
+        card.Working(model.Model ?? model.Provider);
         var agent = new AgentTask(tasks);
         string? taskId = null;
         var made = false;
@@ -259,14 +285,18 @@ internal sealed partial class GitPage
         {
             run.Start = await _git.AddWorktreeAsync(repo, run.Folder, plan.Branch, plan.From, run.Stop.Token);
             made = true;
-            Log.Write($"git: Claude works on {plan.Branch} in {run.Folder}");
-            taskId = await tasks.RunTaskAsync(new RelayTaskRequest(GitAgent.TaskPrompt(Name(repo), plan, card.Request), run.Folder, route, provider, model), CancellationToken.None);
+            Log.Write($"git: Claude works on {plan.From} in {run.Folder}");
+            taskId = await tasks.RunTaskAsync(new RelayTaskRequest(GitAgent.TaskPrompt(Name(repo), plan, card.Request), run.Folder, null, model.Provider, model.Model, "auto"), CancellationToken.None);
             var result = await agent.WaitAsync(taskId, 0, step => App.RunOnUi(() => card.Step(step)), run.Stop.Token);
             if (result.State != "done") throw new RelayTaskException(result.Error ?? "the agent stopped (" + result.State + ")");
-            var files = await _git.WorktreeChangesAsync(run.Folder, run.Start, CancellationToken.None);
-            card.Finished(result.Answer?.Trim(), files);
-            if (repo == _repo) await RefreshAsync(); // its branch shows in the list
-            return;
+            run.Report = GitAgent.Report(result.Answer);
+            if ((await _git.WorktreeChangesAsync(run.Folder, run.Start, CancellationToken.None)).Count > 0)
+            {
+                await LandChangeAsync(card, run);
+                return;
+            }
+            card.NoChange();
+            SayOn(card, run.Report.Text);
         }
         catch (Exception) when (run.Stop.IsCancellationRequested)
         {
@@ -278,84 +308,98 @@ internal sealed partial class GitPage
             Log.Error("git change", ex);
             card.Failed(First(ex.Message), stopped: false);
         }
-        // Stopped or failed: nothing is kept (the worktree and its branch go), so Run can start again.
+        // Nothing to keep: the worktree and its branch go, so Try again can start over.
         _runs.Remove(card);
-        if (made)
-        {
-            try { await _git.DiscardWorktreeAsync(repo, run.Folder, plan.Branch, CancellationToken.None); }
-            catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write($"git: couldn't remove {run.Folder}: {First(ex.Message)}"); }
-        }
+        if (made) await DropWorktreeAsync(card, run);
     }
 
-    /// <summary>Commit: everything the agent changed, with the message; the worktree goes, the branch keeps the commit.</summary>
-    private async Task CommitChangeAsync(GitChangeCard card, string message)
+    /// <summary>
+    /// The finished change as one commit on its branch. When it can't get there (uncommitted changes in the same file, a
+    /// clash with newer commits, a commit hook) the worktree stays, and the card says why with Try again.
+    /// </summary>
+    private async Task LandChangeAsync(GitChangeCard card, ChangeRun run)
     {
-        if (!_runs.TryGetValue(card, out var run)) return;
-        card.Busy(true);
+        var (repo, plan) = (card.Repo, card.Plan);
+        card.Committing();
         try
         {
-            await _git.CommitWorktreeAsync(run.Repo, run.Folder, message, CancellationToken.None);
-            _runs.Remove(card);
-            card.Ended(committed: true);
-            var branch = card.Plan.Branch;
-            Toast(_root, $"Committed on {branch}", action: ("Show", () => { if (_repo == run.Repo) SelectBranch(branch); }));
-            if (run.Repo == _repo) await RefreshAsync();
+            if (!run.Committed) await _git.CommitWorktreeAsync(run.Folder, run.Start, plan.Message, GitAgent.Trailer(run.Provider), CancellationToken.None);
+            run.Committed = true;
+            var hash = await _git.LandAsync(repo, run.Folder, plan.From, CancellationToken.None);
+            var commit = (await _git.LogAsync(repo, [hash], 1, CancellationToken.None))[0];
+            card.Committed(commit, await _git.FilesAsync(repo, hash, CancellationToken.None), run.Report.Tests);
+            Log.Write($"git: Claude committed {commit.Short} on {plan.From}");
+            SayOn(card, run.Report.Text);
+            if (repo != _repo) Toast(_root, $"{Name(repo)}: Claude committed \"{commit.Subject}\" on {plan.From}");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             Log.Error("git change commit", ex);
-            Toast(_root, "Couldn't commit: " + First(ex.Message), error: true);
+            card.Blocked(First(ex.Message));
+            // Its card is gone with that repo's conversation: say where the change is.
+            if (repo != _repo) Toast(_root, $"{Name(repo)}: Claude's change is on {plan.Branch}, not on {plan.From}. {First(ex.Message)}", error: true);
+            return;
         }
-        finally { card.Busy(false); }
+        _runs.Remove(card);
+        await DropWorktreeAsync(card, run);
+        if (repo == _repo) await RefreshAsync();
     }
 
-    /// <summary>Discard: the worktree and its branch go, with everything the agent changed.</summary>
-    private async Task DiscardChangeAsync(GitChangeCard card)
+    private async Task DropWorktreeAsync(GitChangeCard card, ChangeRun run)
     {
-        if (!_runs.TryGetValue(card, out var run)) return;
-        if (!await ConfirmAsync(_root.XamlRoot, $"Discard {card.Plan.Branch}?", "Claude's changes and its branch are deleted.", "Discard", "Cancel")) return;
+        try { await _git.DiscardWorktreeAsync(card.Repo, run.Folder, card.Plan.Branch, CancellationToken.None); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write($"git: couldn't remove {run.Folder}: {First(ex.Message)}"); }
+    }
+
+    /// <summary>What the agent said at the end, in place of what Claude said it would do (the turn over the card).</summary>
+    private void SayOn(GitChangeCard card, string text)
+    {
+        var at = _turns.FindIndex(t => t.Role == ChangeRole && t.Text == card.Id);
+        if (text.Length == 0 || at < 1 || _turns[at - 1].Role != ChatTurn.Claude) return;
+        _turns[at - 1] = _turns[at - 1] with { Text = text };
+        _chat.Show(_turns, thinking: _asking);
+    }
+
+    /// <summary>Review: the commit in its branch's graph, with its first file's diff open (Ask Claude steps back beside it).</summary>
+    private async Task ReviewAsync(GitChangeCard card)
+    {
+        if (card.Commit is not { } c || card.Repo != _repo) return;
+        if (_aiWide) WidenAssistant(false);
+        _selBranch = card.Plan.From;
+        _selCommit = c;
+        _picked.Clear();
+        MarkSelectedBranch();
+        ShowAskWhere();
+        await ShowBranchAsync(keepCommit: true);
+        if (_selBranch != card.Plan.From) return; // another branch was picked meanwhile
+        if (_selCommit?.Hash != c.Hash) await SelectCommitAsync(c); // further back than the graph goes
+        if (_openFile is null && _selCommit?.Hash == c.Hash && _commitFiles.Count > 0) await ShowFileAsync(c, _commitFiles[0]);
+    }
+
+    /// <summary>Undo: a new commit takes this one back.</summary>
+    private async Task UndoChangeAsync(GitChangeCard card)
+    {
+        if (card.Commit is not { } c || card.Repo != _repo) return;
         card.Busy(true);
         try
         {
-            await _git.DiscardWorktreeAsync(run.Repo, run.Folder, card.Plan.Branch, CancellationToken.None);
-            _runs.Remove(card);
-            card.Ended(committed: false);
-            if (run.Repo == _repo) await RefreshAsync();
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            Log.Error("git change discard", ex);
-            Toast(_root, "Couldn't discard: " + First(ex.Message), error: true);
+            await RunAsync("", async ct =>
+            {
+                await _git.UndoAsync(card.Repo, card.Plan.From, c, ct);
+                card.Undone();
+            }, $"Undoing {c.Short} \"{c.Subject}\" clashes with later commits. Which lines, and how do I take it back?");
         }
         finally { card.Busy(false); }
     }
 
-    /// <summary>A file the agent changed, in the middle's diff view (Ask Claude steps back beside it).</summary>
-    private async Task ShowChangeFileAsync(GitChangeCard card, CommitFile f)
+    /// <summary>Discard: a change that couldn't get onto its branch goes, with its worktree.</summary>
+    private async Task DiscardChangeAsync(GitChangeCard card)
     {
         if (!_runs.TryGetValue(card, out var run)) return;
-        if (_aiWide) WidenAssistant(false);
-        _files.Pick(null);
-        _openFile = null;
-        try
-        {
-            var rows = GitDiffService.Rows(await _git.WorktreeFileDiffAsync(run.Folder, run.Start, f.Path, f.OldPath, CancellationToken.None));
-            if (rows.Count == 0) { ShowDiffNote("No text changes (a binary file?)."); return; }
-            var (oldText, newText) = GitDiffService.Sides(rows);
-            _diffNote.Visibility = Visibility.Collapsed;
-            _diff.Root.Visibility = Visibility.Visible;
-            var files = card.Changed;
-            bool Changed(string path) => files.Any(x => x.Path == path);
-            // Not committed yet: the right side is the worktree's files as they are.
-            _diff.Place = left => Task.FromResult<CodePlace?>(left ? new CodePlace(run.Folder, run.Start, card.Plan.From, Changed) : new CodePlace(run.Folder, "", card.Plan.Branch, Changed));
-            _openInDiff = path => files.FirstOrDefault(x => x.Path == path) is { } other ? ShowChangeFileAsync(card, other) : Task.CompletedTask;
-            _diff.Show(f.Path, card.Plan.From, card.Plan.Branch, oldText, newText, false, []);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            Log.Error("git change diff", ex);
-            ShowDiffNote("Couldn't read the diff: " + First(ex.Message));
-        }
+        if (!await ConfirmAsync(_root.XamlRoot, "Discard this change?", $"What Claude did for \"{card.Plan.Message}\" is deleted.", "Discard", "Cancel")) return;
+        _runs.Remove(card);
+        card.Discarded();
+        await DropWorktreeAsync(card, run);
     }
 
     /// <summary>The picked commit's diff for the assistant, file by file, until it's over <paramref name="max"/> characters.</summary>

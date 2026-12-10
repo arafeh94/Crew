@@ -74,6 +74,27 @@ internal sealed class AgentBar
         ActionControls.AcceptImageDrops(Root, files => Files.Add(files), ShowError, anyFile: true);
     }
 
+    /// <summary>
+    /// A control of the page's own beside the paperclip (Ask Claude's mode): the box takes the first line whole, and the
+    /// buttons sit under it.
+    /// </summary>
+    public void AddTool(FrameworkElement tool)
+    {
+        _inputRow.ColumnDefinitions.Clear();
+        foreach (var width in new[] { GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto })
+            _inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
+        _inputRow.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _inputRow.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _inputRow.RowSpacing = 4;
+        tool.VerticalAlignment = VerticalAlignment.Center;
+        _inputRow.Children.Add(tool);
+        Grid.SetColumn(Input, 0);
+        Grid.SetColumnSpan(Input, 4);
+        Grid.SetColumn(tool, 1);
+        Grid.SetColumn(_send, 3);
+        foreach (var item in new[] { _attach, tool, _send }) Grid.SetRow(item, 1);
+    }
+
     /// <summary>What to send the agent: the box's text, with the attached files saved and listed after it.</summary>
     public string Request() => AttachedFiles.ForAgent(Input.Text.Trim(), Files.Files);
 

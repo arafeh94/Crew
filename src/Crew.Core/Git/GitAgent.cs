@@ -6,18 +6,21 @@ using Crew.Core.Ai;
 namespace Crew.Core.Git;
 
 /// <summary>
-/// A change Ask Claude offers to make: the new branch it works on, the branch it starts from, its steps and the commit
-/// message it proposes. Nothing happens until the developer presses Run.
+/// A change Ask Claude makes: the branch it works on meanwhile, the branch it starts from and commits to, its steps and
+/// the commit's message.
 /// </summary>
 public sealed record GitPlan(string Branch, string From, IReadOnlyList<string> Steps, string Message);
+
+/// <summary>How an agent's run ended: what it said, and "passed", "failed" or "not run" for its tests (null: it didn't say).</summary>
+public sealed record GitReport(string Text, string? Tests);
 
 /// <summary>What Ask Claude answered: its words, and a plan when the question asked for a change.</summary>
 public sealed record GitAnswer(string Text, GitPlan? Plan);
 
 /// <summary>
-/// Ask Claude acting on a repo: a Run sets a Claude Code task (Relay) going in a new worktree of the branch on screen,
-/// on a branch of its own, so the checkout the developer is on isn't touched. The agent leaves its changes uncommitted;
-/// Commit, Push and Create PR stay the developer's clicks.
+/// Ask Claude acting on a repo, in Auto: an agent task (Relay) works in a new worktree of the branch on screen, on a
+/// branch of its own, so the developer's files aren't touched meanwhile. What it changed becomes one commit on the branch
+/// on screen, for the developer to review (or undo). Push and Create PR stay the developer's clicks.
 /// </summary>
 public static partial class GitAgent
 {
@@ -47,11 +50,16 @@ public static partial class GitAgent
     /// <summary>The prompt's part that lets Claude offer a change (instead of only naming buttons).</summary>
     public const string PromptGuide = """
         When they ask you to change code (edit, fix, add, refactor, write tests…), you can do it: add a "plan" to your
-        reply. They press Run, and a coding agent makes the change in a new worktree on a new branch from the branch on
-        screen, so their checkout isn't touched. They review the changes and commit them. The plan: "branch" (a short
-        kebab-case name, e.g. push-retry), "steps" (3 to 6 short steps, in order) and "message" (the commit message).
-        Then "answer" says in one or two sentences what you'll do. No plan for a question or advice.
+        reply. A coding agent starts on it at once, on a copy of the branch on screen as last committed (uncommitted
+        changes aren't in it), and the result is one commit on that branch, which they review. The plan: "branch" (a short
+        kebab-case name for the copy, e.g. push-retry), "steps" (1 to 6 short steps, in order) and "message" (the commit's
+        subject: what changes, under 70 characters). Then "answer" says in one sentence what you'll do. No plan for a
+        question or advice; if what they want isn't clear, ask instead of planning.
         """;
+
+    /// <summary>The same place in the prompt when Claude only reads.</summary>
+    public const string ReadOnlyGuide =
+        "You can't change code now: the developer has you on Read only, or no branch is checked out. If they ask for a change, say what you'd change, and that Auto makes it on a branch.";
 
     /// <summary>Reads Ask Claude's reply: the answer, and the plan (from <paramref name="from"/>) if it made one.</summary>
     public static GitAnswer? Parse(AskResult r, string from, IReadOnlyCollection<string> branches)
@@ -72,7 +80,7 @@ public static partial class GitAgent
                 if (steps.Count > 0)
                     plan = new GitPlan(BranchName(name, branches), from, steps, message.Length > 0 ? message : steps[0]);
             }
-            return answer.Length > 0 || plan is not null ? new GitAnswer(answer.Length > 0 ? answer : "Here's the plan.", plan) : null;
+            return answer.Length > 0 || plan is not null ? new GitAnswer(answer.Length > 0 ? answer : "Working on it.", plan) : null;
         }
     }
 
@@ -110,7 +118,7 @@ public static partial class GitAgent
         var b = new StringBuilder();
         b.AppendLine($"You are in a git worktree of the {repoName} repository, on the new branch {plan.Branch}, made from {plan.From}.");
         b.AppendLine("Work only in this folder. Don't commit, push, switch branches or touch other worktrees: leave your changes");
-        b.AppendLine("uncommitted. The developer reviews them and commits.");
+        b.AppendLine($"uncommitted. Crew commits them on {plan.From} when you finish, and the developer reviews that commit.");
         b.AppendLine();
         b.AppendLine("The developer asked: " + request.Trim());
         b.AppendLine();
@@ -118,7 +126,23 @@ public static partial class GitAgent
         for (var i = 0; i < plan.Steps.Count; i++) b.AppendLine($"{i + 1}. {plan.Steps[i]}");
         b.AppendLine();
         b.AppendLine("Follow the repository's conventions. Run the tests that cover your change if they run quickly.");
-        b.AppendLine("End with two or three sentences: what you changed, and whether the tests passed.");
+        b.AppendLine("End with one or two sentences for the developer: what's different now, in plain words. Then a last line that says");
+        b.AppendLine("only \"Tests: passed\", \"Tests: failed\" or \"Tests: not run\".");
         return b.ToString();
     }
+
+    [GeneratedRegex(@"^[\s*_`]*tests:[\s*_`]*(passed|failed|not run)[\s*_`.]*$", RegexOptions.IgnoreCase | RegexOptions.Multiline)]
+    private static partial Regex TestsLine();
+
+    /// <summary>The agent's last words, its "Tests: …" line taken out of them.</summary>
+    public static GitReport Report(string? answer)
+    {
+        var text = answer ?? "";
+        var line = TestsLine().Matches(text).LastOrDefault();
+        return new GitReport(TestsLine().Replace(text, "").Trim(), line?.Groups[1].Value.ToLowerInvariant());
+    }
+
+    /// <summary>Who wrote the commit with the developer, for its last line: Claude, or the other provider that did.</summary>
+    public static string Trailer(string? provider) => provider is { Length: > 0 } p && !p.StartsWith("claude", StringComparison.OrdinalIgnoreCase)
+        ? "Assisted-By: " + p : "Co-Authored-By: Claude <noreply@anthropic.com>";
 }

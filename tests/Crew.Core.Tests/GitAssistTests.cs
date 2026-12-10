@@ -125,6 +125,24 @@ public class GitAssistTests
         Assert.Contains("Local branches", relay.Asked[1].Prompt);
     }
 
+    [Fact]
+    public async Task Read_only_never_comes_back_with_a_change()
+    {
+        const string reply = """{"answer":"Sure.","plan":{"branch":"x","steps":["Edit"],"message":"Edit"}}""";
+        var state = new GitState("Crew", "ship", false, [B("ship", 0, 0, current: true)], []);
+        async Task<GitPlan?> Plan(string provider, bool readOnly, GitState? on = null)
+        {
+            var relay = new Fakes.FakeRelay();
+            relay.Results.Enqueue(new AskResult(reply, null, provider, "m", null, 0));
+            var s = new Crew.Core.Settings.CrewSettings { GitModel = new ModelRef(provider, "m"), GitAskReadOnly = readOnly };
+            return (await GitAssist.AskAsync(relay, on ?? state, [], "edit it", s, CancellationToken.None, folder: "C:/repo")).Answer?.Plan;
+        }
+        Assert.Equal("ship", (await Plan("claude", readOnly: false))?.From);
+        Assert.Null(await Plan("claude", readOnly: true));
+        Assert.Null(await Plan("opencode", readOnly: false)); // no auto mode: it only reads
+        Assert.Null(await Plan("claude", readOnly: false, state with { Current = "" })); // no branch to commit on
+    }
+
     /// <summary>The first model fails, the second answers.</summary>
     private sealed class ModeRelay : IRelay
     {

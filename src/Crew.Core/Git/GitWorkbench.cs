@@ -8,7 +8,8 @@ public sealed record LocalBranch(string Name, string? Upstream, int Ahead, int B
     bool Current, string Worktree);
 
 /// <summary>A commit for the history list and graph.</summary>
-public sealed record LogCommit(string Hash, IReadOnlyList<string> Parents, string Author, DateTimeOffset At, string Subject)
+/// <param name="ByClaude">Claude wrote it with the author (its Co-Authored-By line says so).</param>
+public sealed record LogCommit(string Hash, IReadOnlyList<string> Parents, string Author, DateTimeOffset At, string Subject, bool ByClaude = false)
 {
     public string Short => Hash.Length > 7 ? Hash[..7] : Hash;
 }
@@ -42,6 +43,13 @@ public sealed class GitWorkbench(IGitRunner git)
     /// <summary>The branch checked out here ("" when detached).</summary>
     public async Task<string> CurrentAsync(string repo, CancellationToken ct) =>
         (await git.RunAsync(repo, ["branch", "--show-current"], ct)).Trim();
+
+    /// <summary>The name my commits carry in this repo ("" when none is set).</summary>
+    public async Task<string> UserAsync(string repo, CancellationToken ct)
+    {
+        try { return (await git.RunAsync(repo, ["config", "user.name"], ct)).Trim(); }
+        catch (GitException) { return ""; }
+    }
 
     /// <summary>Uncommitted changes to tracked files; with <paramref name="newFiles"/>, files git doesn't know yet count too.</summary>
     public async Task<bool> DirtyAsync(string repo, CancellationToken ct, bool newFiles = false) =>
@@ -87,7 +95,7 @@ public sealed class GitWorkbench(IGitRunner git)
     /// <summary>The newest commits reachable from <paramref name="refs"/> (all branches with "--all"), newest first, parents before children's ancestors.</summary>
     public async Task<IReadOnlyList<LogCommit>> LogAsync(string repo, IReadOnlyList<string> refs, int max, CancellationToken ct)
     {
-        var args = new List<string> { "log", "--topo-order", "-n", max.ToString(CultureInfo.InvariantCulture), "--format=%H%x1f%P%x1f%an%x1f%aI%x1f%s" };
+        var args = new List<string> { "log", "--topo-order", "-n", max.ToString(CultureInfo.InvariantCulture), "--format=%H%x1f%P%x1f%an%x1f%aI%x1f%s%x1f%(trailers:key=Co-Authored-By,valueonly,separator=%x2C)" };
         args.AddRange(refs);
         args.Add("--");
         return ParseLog(await git.RunAsync(repo, args, ct));
@@ -100,7 +108,8 @@ public sealed class GitWorkbench(IGitRunner git)
         {
             var f = line.TrimEnd('\r').Split(Sep);
             if (f.Length < 5) continue;
-            list.Add(new LogCommit(f[0], f[1].Split(' ', StringSplitOptions.RemoveEmptyEntries), f[2], Date(f[3]), f[4]));
+            list.Add(new LogCommit(f[0], f[1].Split(' ', StringSplitOptions.RemoveEmptyEntries), f[2], Date(f[3]), f[4],
+                f.Length > 5 && f[5].Contains("claude", StringComparison.OrdinalIgnoreCase)));
         }
         return list;
     }
@@ -515,24 +524,90 @@ public sealed class GitWorkbench(IGitRunner git)
         return ParseFiles(await git.RunAsync(folder, ["diff", "--cached", "-M", "--raw", "--numstat", "-z", start], ct));
     }
 
-    /// <summary>One file's change in a worktree since <paramref name="start"/>, whole-file context (for the diff view).</summary>
-    public async Task<string> WorktreeFileDiffAsync(string folder, string start, string path, string? oldPath, CancellationToken ct)
+    /// <summary>
+    /// Everything changed in the worktree since <paramref name="start"/> as one commit, the agent's own commits folded
+    /// in, with <paramref name="trailer"/> (who wrote it) at its end. It's on the worktree's branch only, until
+    /// <see cref="LandAsync"/>.
+    /// </summary>
+    public async Task CommitWorktreeAsync(string folder, string start, string message, string trailer, CancellationToken ct)
     {
         await git.RunAsync(folder, ["add", "-A"], ct);
-        var paths = oldPath is null ? new[] { path } : [oldPath, path];
-        return await git.RunAsync(folder, ["diff", "--cached", "-M", "--unified=1000000", start, "--", .. paths], ct);
+        await git.RunAsync(folder, ["reset", "--quiet", "--soft", start], ct);
+        await git.RunAsync(folder, ["commit", "--quiet", "-m", message, "-m", trailer], ct);
     }
 
     /// <summary>
-    /// Commits what's left uncommitted in the worktree (nothing, if the agent committed it all), then removes the
-    /// worktree: the branch keeps the commits.
+    /// Puts the worktree's commit on <paramref name="branch"/> and returns it: the branch moves forward to it, after it's
+    /// replayed on what the branch got meanwhile. Nothing moves when that clashes, or when a file it changes has
+    /// uncommitted changes where the branch is checked out; the worktree keeps the commit.
     /// </summary>
-    public async Task CommitWorktreeAsync(string repo, string folder, string message, CancellationToken ct)
+    public async Task<string> LandAsync(string repo, string folder, string branch, CancellationToken ct)
     {
-        await git.RunAsync(folder, ["add", "-A"], ct);
-        if ((await git.RunAsync(folder, ["diff", "--cached", "--name-only"], ct)).Trim().Length > 0)
-            await git.RunAsync(folder, ["commit", "--quiet", "-m", message], ct);
-        await git.RunAsync(repo, ["worktree", "remove", folder], ct);
+        var tip = await Rev(repo, "refs/heads/" + branch, ct);
+        if ((await git.RunAsync(folder, ["merge-base", "HEAD", tip], ct)).Trim() != tip)
+        {
+            try { await git.RunAsync(folder, ["rebase", "--quiet", tip], CancellationToken.None); }
+            catch (GitException)
+            {
+                try { await git.RunAsync(folder, ["rebase", "--abort"], CancellationToken.None); } catch (GitException) { }
+                throw new GitConflictException($"{branch} got other commits meanwhile, and they clash with this one.");
+            }
+        }
+        var commit = await Rev(folder, "HEAD", ct);
+        await MoveAsync(repo, branch, tip, commit, ct);
+        return commit;
+    }
+
+    /// <summary>
+    /// Moves a branch forward to <paramref name="to"/>, with its files where it's checked out. Uncommitted changes stay:
+    /// when one is in a file that would change, nothing moves.
+    /// </summary>
+    private async Task MoveAsync(string repo, string branch, string from, string to, CancellationToken ct)
+    {
+        var at = (await BranchesAsync(repo, ct)).FirstOrDefault(b => b.Name == branch)?.Worktree ?? "";
+        if (at.Length == 0)
+        {
+            await git.RunAsync(repo, ["update-ref", "-m", "crew: Ask Claude", "refs/heads/" + branch, to, from], ct);
+            return;
+        }
+        try { await git.RunAsync(at, ["merge", "--ff-only", "--quiet", to], CancellationToken.None); }
+        catch (GitException ex) when (ex.Message.Contains("would be overwritten", StringComparison.Ordinal))
+        {
+            var files = ex.Message.Split('\n').Where(l => l.StartsWith('\t')).Select(l => l.Trim()).ToList();
+            var what = files.Count == 0 ? "a file this changes" : files.Count == 1 ? files[0] : $"{files[0]} and {files.Count - 1} more";
+            throw new InvalidOperationException($"You have uncommitted changes in {what}. Commit or stash them first.");
+        }
+    }
+
+    /// <summary>
+    /// Takes a commit back with a new one on <paramref name="branch"/>, made in git's objects, so the branch needn't be
+    /// checked out nor clean. Later commits on the same lines: a conflict, and nothing changes.
+    /// </summary>
+    public async Task UndoAsync(string repo, string branch, LogCommit commit, CancellationToken ct)
+    {
+        var tip = await Rev(repo, "refs/heads/" + branch, ct);
+        string tree;
+        try { tree = (await git.RunAsync(repo, ["merge-tree", "--write-tree", "--no-messages", "--merge-base=" + commit.Hash, tip, commit.Hash + "^1"], ct)).Split('\n')[0].Trim(); }
+        catch (GitException ex) when (ex.ExitCode == 1) { throw new GitConflictException($"Later commits changed the same lines as {commit.Short}; nothing changed."); }
+        await CommitTreeAsync(repo, branch, tip, tree, $"Revert \"{commit.Subject}\"", $"This reverts commit {commit.Hash}.", "It's undone already.", ct);
+    }
+
+    /// <summary>Brings every file back to how it was at a commit, with a new commit on <paramref name="branch"/>: the later ones stay in the history.</summary>
+    public async Task RestoreAsync(string repo, string branch, LogCommit commit, CancellationToken ct)
+    {
+        var tip = await Rev(repo, "refs/heads/" + branch, ct);
+        await CommitTreeAsync(repo, branch, tip, await TreeAsync(repo, commit.Hash, ct), $"Restore \"{commit.Subject}\"", $"The files are as they were at {commit.Hash}.",
+            "The files are already as they were then.", ct);
+    }
+
+    private async Task<string> TreeAsync(string repo, string commit, CancellationToken ct) =>
+        (await git.RunAsync(repo, ["rev-parse", "--verify", commit + "^{tree}"], ct)).Trim();
+
+    private async Task CommitTreeAsync(string repo, string branch, string tip, string tree, string subject, string body, string same, CancellationToken ct)
+    {
+        if (tree == await TreeAsync(repo, tip, ct)) throw new InvalidOperationException(same);
+        var commit = (await git.RunAsync(repo, ["commit-tree", tree, "-p", tip, "-m", subject, "-m", body], ct)).Trim();
+        await MoveAsync(repo, branch, tip, commit, ct);
     }
 
     /// <summary>Throws the worktree away with its changes, and its branch when <paramref name="branch"/> is given.</summary>

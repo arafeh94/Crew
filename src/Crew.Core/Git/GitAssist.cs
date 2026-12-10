@@ -40,11 +40,18 @@ public static class GitAssist
         readOnly || m.IsAuto || m.Provider is not { Length: > 0 } p || p.StartsWith("opencode", StringComparison.OrdinalIgnoreCase)
             || p.StartsWith("deepcode", StringComparison.OrdinalIgnoreCase) || p.Contains("ollama", StringComparison.OrdinalIgnoreCase) ? "readonly" : "auto";
 
+    /// <summary>The model that answers, and makes the changes: the first of the Git tab's.</summary>
+    public static ModelRef Model(CrewSettings s) => s.ChainFor(AiJob.Git)[0];
+
+    /// <summary>Whether Ask Claude is in Auto: not turned to Read only, and its model has an auto mode. Only then it changes code.</summary>
+    public static bool Auto(CrewSettings s) => ModeFor(Model(s), s.GitAskReadOnly) == "auto";
+
     /// <summary>Whether a model that may be asked can't run git, so a picked commit's diff has to be sent.</summary>
     public static bool NeedsDiff(CrewSettings s, bool readOnly) => s.ChainFor(AiJob.Git).Any(m => ModeFor(m, readOnly) == "readonly");
 
     /// <param name="reads">The model runs git in the repo's folder: it's told where to look, not sent what's there.</param>
-    public static string Prompt(GitState s, IReadOnlyList<(bool Mine, string Text)> history, string question, DateTimeOffset now, bool reads = false)
+    /// <param name="changes">Auto: it may answer with a change to make (a plan), which starts at once.</param>
+    public static string Prompt(GitState s, IReadOnlyList<(bool Mine, string Text)> history, string question, DateTimeOffset now, bool reads = false, bool changes = true)
     {
         var b = new StringBuilder();
         b.AppendLine("You help a developer with git in Crew's Git tab, a GUI git client. Answer their question about this repository.");
@@ -52,7 +59,7 @@ public static class GitAssist
         b.AppendLine("For git actions, say which button does it: Pull, Pull all branches (skips a branch that would conflict), Push,");
         b.AppendLine("New branch, Stash, Apply/Pop/Drop on a stash, Cherry-pick, Revert, Merge into <current>, Create PR. For a conflict,");
         b.AppendLine("explain which files clash and how to resolve them (git commands are fine there).");
-        b.AppendLine(GitAgent.PromptGuide);
+        b.AppendLine(changes ? GitAgent.PromptGuide : GitAgent.ReadOnlyGuide);
         b.AppendLine();
         b.AppendLine($"Repository: {s.Repo}");
         b.AppendLine($"Checked out: {(s.Current.Length > 0 ? s.Current : "detached HEAD")}{(s.Dirty ? " (uncommitted changes)" : "")}");
@@ -79,7 +86,7 @@ public static class GitAssist
         if (reads)
         {
             b.AppendLine("You're in the repository's folder. Look up only what the question needs, yourself: git show, diff, log, blame,");
-            b.AppendLine("branch -vv, stash list, or the files. Only read: no edits, commits, checkouts or fetches. A change goes in the plan.");
+            b.AppendLine("branch -vv, stash list, or the files. Only read: no edits, commits, checkouts or fetches." + (changes ? " A change goes in the plan." : ""));
         }
         if (history.Count > 0)
         {
@@ -89,7 +96,7 @@ public static class GitAssist
         }
         b.AppendLine();
         b.AppendLine("Question: " + question.Trim());
-        b.AppendLine("Reply as JSON: {\"answer\": \"...\"}, adding \"plan\": {\"branch\", \"steps\", \"message\"} only for a change.");
+        b.AppendLine("Reply as JSON: {\"answer\": \"...\"}" + (changes ? ", adding \"plan\": {\"branch\", \"steps\", \"message\"} only for a change." : "."));
         return b.ToString();
     }
 
@@ -140,14 +147,15 @@ public static class GitAssist
         var names = state.Branches.Select(b => b.Name).ToHashSet();
         bool Parse(AskResult r, out GitAnswer? answer) => (answer = GitAgent.Parse(r, from, names)) is not null;
         var now = DateTimeOffset.Now;
+        var changes = folder is not null && names.Contains(from) && Auto(s); // a change needs a branch to commit on
         AskRequest Shape(ModelRef m, AskRequest r)
         {
             var mode = folder is null ? "readonly" : ModeFor(m, s.GitAskReadOnly);
-            return r with { Mode = mode, Cwd = folder, Prompt = mode == "auto" ? Prompt(state, history, question, now, reads: true) : r.Prompt };
+            return r with { Mode = mode, Cwd = folder, Prompt = mode == "auto" ? Prompt(state, history, question, now, reads: true, changes) : r.Prompt };
         }
-        var (ok, error) = await RelayTargets.AskFirstAsync<GitAnswer>(relay, Prompt(state, history, question, now), GitAgent.Schema, s,
+        var (ok, error) = await RelayTargets.AskFirstAsync<GitAnswer>(relay, Prompt(state, history, question, now, changes: changes), GitAgent.Schema, s,
             Parse, ct, health, job: AiJob.Git, shape: Shape);
-        return ok is { } r ? (r.Parsed, By(r.Result), null) : (null, null, error);
+        return ok is { } r ? (changes ? r.Parsed : r.Parsed with { Plan = null }, By(r.Result), null) : (null, null, error);
     }
 
     /// <summary>Who answered, as Relay names it: "claude · opus" (provider, then model; null when Relay didn't say).</summary>

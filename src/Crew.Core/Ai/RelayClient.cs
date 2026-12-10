@@ -120,11 +120,11 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
 
     public async Task<string> RunTaskAsync(RelayTaskRequest r, CancellationToken ct)
     {
-        var args = new Dictionary<string, object?> { ["prompt"] = r.Prompt, ["cwd"] = r.Cwd, ["mode"] = "allow", ["notify"] = false };
+        var args = new Dictionary<string, object?> { ["prompt"] = r.Prompt, ["cwd"] = r.Cwd, ["mode"] = r.Mode, ["notify"] = false };
         if (r.Route != null) args["route"] = r.Route;
         if (r.Provider != null) args["provider"] = r.Provider;
         if (r.Model != null) args["model"] = r.Model;
-        var call = AiLog.Current?.Start("task", r.Prompt, r.Route, r.Provider, r.Model, "allow");
+        var call = AiLog.Current?.Start("task", r.Prompt, r.Route, r.Provider, r.Model, r.Mode);
         try
         {
             var text = await TaskCallAsync("run_task", args, ct);

@@ -384,18 +384,98 @@ public class GitWorkbenchTests : IDisposable
         await Git(folder, "-c", "user.name=Agent", "-c", "user.email=a@e.com", "commit", "-q", "-m", "agent committed anyway");
         var files = await Bench.WorktreeChangesAsync(folder, start, ct); // its own commit counts too
         Assert.Equal(["A new.txt", "M a.txt"], files.Select(f => $"{f.Status} {f.Path}").Order().ToList());
-        Assert.Contains("+three", await Bench.WorktreeFileDiffAsync(folder, start, "a.txt", null, ct));
         // My checkout: still main, untouched.
         Assert.Equal("main", await Bench.CurrentAsync(repo, ct));
         Assert.False(await Bench.DirtyAsync(repo, ct));
         Assert.Equal("one", (await File.ReadAllTextAsync(Path.Combine(repo, "a.txt"))).Trim());
 
-        await Bench.CommitWorktreeAsync(repo, folder, "Agent edit", ct);
+        // One commit on the branch it was asked on, which isn't checked out here.
+        await Bench.CommitWorktreeAsync(folder, start, "Agent edit", GitAgent.Trailer("claude"), ct);
+        var landed = await Bench.LandAsync(repo, folder, "other", ct);
+        await Bench.DiscardWorktreeAsync(repo, folder, "claude/edit", ct);
         Assert.False(Directory.Exists(folder));
-        Assert.Equal(["Agent edit", "agent committed anyway"], (await Git(repo, "log", "-2", "--format=%s", "claude/edit")).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-        // Its branch can be checked out here now.
-        await Git(repo, "switch", "-q", "claude/edit");
-        Assert.Equal("fresh", (await File.ReadAllTextAsync(Path.Combine(repo, "new.txt"))).Trim());
+        var log = await Bench.LogAsync(repo, ["other"], 2, ct);
+        Assert.Equal((landed, "Agent edit", true, start), (log[0].Hash, log[0].Subject, log[0].ByClaude, log[0].Parents[0]));
+        Assert.False(log[1].ByClaude);
+        Assert.Equal("one", (await File.ReadAllTextAsync(Path.Combine(repo, "a.txt"))).Trim());
+    }
+
+    /// <summary>An agent's worktree of main with these files written and committed, ready to land.</summary>
+    private async Task<string> Change(string repo, string name, params (string File, string Text)[] files)
+    {
+        var ct = CancellationToken.None;
+        var folder = GitAgent.Folder(repo, "claude/" + name);
+        var start = await Bench.AddWorktreeAsync(repo, folder, "claude/" + name, "main", ct);
+        foreach (var (file, text) in files) await File.WriteAllTextAsync(Path.Combine(folder, file), text);
+        await Bench.CommitWorktreeAsync(folder, start, name, GitAgent.Trailer("claude"), ct);
+        return folder;
+    }
+
+    private static async Task<string> Read(string repo, string file) => (await File.ReadAllTextAsync(Path.Combine(repo, file))).Trim();
+
+    [Fact]
+    public async Task Claudes_commit_lands_on_the_checked_out_branch_beside_my_uncommitted_changes()
+    {
+        var repo = await TwoBranches();
+        var ct = CancellationToken.None;
+        var first = await Change(repo, "first", ("new.txt", "fresh\n"));
+        var second = await Change(repo, "second", ("a.txt", "claude\n")); // started before the first landed
+        await File.WriteAllTextAsync(Path.Combine(repo, "b.txt"), "mine, not committed");
+        await Bench.LandAsync(repo, first, "main", ct);
+        await Bench.LandAsync(repo, second, "main", ct);
+        Assert.Equal(["second", "first"], (await Bench.LogAsync(repo, ["main"], 2, ct)).Select(c => c.Subject));
+        Assert.Equal(("fresh", "claude", "mine, not committed"), (await Read(repo, "new.txt"), await Read(repo, "a.txt"), await Read(repo, "b.txt")));
+    }
+
+    [Fact]
+    public async Task Nothing_lands_over_my_uncommitted_changes_until_they_are_put_away()
+    {
+        var repo = await TwoBranches();
+        var ct = CancellationToken.None;
+        var folder = await Change(repo, "edit", ("a.txt", "claude\n"));
+        await File.WriteAllTextAsync(Path.Combine(repo, "a.txt"), "mine");
+        var tip = (await Bench.LogAsync(repo, ["main"], 1, ct))[0].Hash;
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => Bench.LandAsync(repo, folder, "main", ct));
+        Assert.Contains("uncommitted changes in a.txt", ex.Message);
+        Assert.Equal((tip, "mine"), ((await Bench.LogAsync(repo, ["main"], 1, ct))[0].Hash, await Read(repo, "a.txt")));
+        await Bench.StashAsync(repo, null, ct);
+        await Bench.LandAsync(repo, folder, "main", ct); // tried again
+        Assert.Equal("claude", await Read(repo, "a.txt"));
+    }
+
+    [Fact]
+    public async Task A_commit_that_clashes_with_newer_ones_does_not_land()
+    {
+        var repo = await TwoBranches();
+        var ct = CancellationToken.None;
+        var folder = await Change(repo, "edit", ("a.txt", "claude\n"));
+        await Commit(repo, "a.txt", "mine\n", "Mine");
+        await Assert.ThrowsAsync<GitConflictException>(() => Bench.LandAsync(repo, folder, "main", ct));
+        Assert.Equal(("Mine", "mine"), ((await Bench.LogAsync(repo, ["main"], 1, ct))[0].Subject, await Read(repo, "a.txt")));
+        Assert.Equal("claude", await Read(folder, "a.txt")); // kept, not half rebased
+    }
+
+    [Fact]
+    public async Task Undo_takes_one_commit_back_and_restore_goes_back_to_a_point()
+    {
+        var repo = await TwoBranches();
+        var ct = CancellationToken.None;
+        await Commit(repo, "x.txt", "x1\n", "Add x");
+        await Commit(repo, "y.txt", "y1\n", "Add y");
+        await Commit(repo, "x.txt", "x2\n", "Change x");
+        var log = await Bench.LogAsync(repo, ["main"], 3, ct); // Change x, Add y, Add x
+        await File.WriteAllTextAsync(Path.Combine(repo, "b.txt"), "mine, not committed");
+
+        await Assert.ThrowsAsync<GitConflictException>(() => Bench.UndoAsync(repo, "main", log[2], ct)); // a later commit changed x
+        await Bench.UndoAsync(repo, "main", log[1], ct);
+        Assert.False(File.Exists(Path.Combine(repo, "y.txt")));
+        Assert.Equal("x2", await Read(repo, "x.txt"));
+        Assert.Equal("Revert \"Add y\"", (await Bench.LogAsync(repo, ["main"], 1, ct))[0].Subject);
+
+        await Bench.RestoreAsync(repo, "main", log[1], ct);
+        Assert.Equal(("x1", "y1", "mine, not committed"), (await Read(repo, "x.txt"), await Read(repo, "y.txt"), await Read(repo, "b.txt")));
+        Assert.Equal(5, (await Bench.LogAsync(repo, ["main"], 5, ct)).Count); // nothing taken out of the history
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Bench.RestoreAsync(repo, "main", log[1], ct)); // already there
     }
 
     [Fact]

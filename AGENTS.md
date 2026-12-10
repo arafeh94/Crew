@@ -190,7 +190,9 @@ editor or a script that reads and writes UTF-8. **Never rewrite them with Window
 - Crew works on the real Jira: a click while testing posts a real comment, moves a real issue or assigns a real
   person. Use a test issue.
 - Git: Crew reads the configured repos and only ever runs `fetch` (plus merges the user starts in the UI). Don't add
-  anything that changes someone's repo without their click.
+  anything that changes someone's repo without their click. One exception, by decision: the Git tab's Ask Claude in
+  Auto commits the change it was asked for on the branch on screen (one commit per request; never a push, never over
+  uncommitted changes). Read only, and models without an auto mode, change nothing.
 - Agents don't drive the mouse or keyboard on someone's PC to test the UI: clicks land in whatever window is in front.
   Ask the person to look, or use `/api/open` and the log.
 

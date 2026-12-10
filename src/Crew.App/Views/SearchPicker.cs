@@ -46,6 +46,7 @@ public sealed class SearchPicker : IPicker
     public SearchPicker(string glyph, string searchHint)
     {
         _icon.Glyph = glyph;
+        if (glyph.Length == 0) _icon.Visibility = Visibility.Collapsed; // the label alone (Ask Claude's mode)
         _search.PlaceholderText = searchHint;
         _button = PickerButton(_icon, _label);
         _button.Flyout = _flyout;

@@ -4,167 +4,93 @@ using Crew.Core.Git;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
+using Microsoft.UI.Xaml.Media;
 using static Crew.App.Views.WindowHelpers;
 
 namespace Crew.App.Views;
 
 /// <summary>
-/// A change Ask Claude offered, in the Git tab's conversation: the plan (the new branch, where it starts, the steps)
-/// with Run; then the agent's live steps with Stop; then what it changed, a commit message, Commit and Discard. The
-/// page does the work (<see cref="GitPage"/>); the card shows each state in place.
+/// A change Ask Claude makes, in the Git tab's conversation: the agent's steps as it works, with Stop; then the commit
+/// it became, with Review and Undo; or why there's none, with Try again. The page does the work (<see cref="GitPage"/>);
+/// the card shows each state in place.
 /// </summary>
 internal sealed class GitChangeCard
 {
+    public string Id { get; } = Guid.NewGuid().ToString("N");
+    public string Repo { get; }
     public GitPlan Plan { get; }
     public string Request { get; }
 
+    /// <summary>The commit it became, once it's on the branch.</summary>
+    public LogCommit? Commit { get; private set; }
+
+    /// <summary>What became of it, for the conversation Claude is sent (null while it works).</summary>
+    public string? Note { get; private set; }
+
     /// <summary>The buttons; the page runs them.</summary>
-    public event Action? Run, Change, Stop, Discard;
-    public event Action<string>? Commit;
-    public event Action<CommitFile>? ShowFile;
+    public event Action? Stop, Review, Undo, Retry, Discard;
 
     public Border Root { get; }
 
-    private readonly StackPanel _actions = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
-    private readonly StackPanel _live = new() { Spacing = 6, Visibility = Visibility.Collapsed };
     private readonly StackPanel _activity = new() { Spacing = 5 };
+    private readonly Border _live;
     private readonly TextBlock _liveText = new() { FontSize = 13, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly TextBlock _liveMeta = new() { FontSize = 11.5 };
-    private readonly StackPanel _done = new() { Spacing = 10, Visibility = Visibility.Collapsed };
-    private readonly TextBlock _summary = new() { FontSize = 14, LineHeight = 21, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
-    private readonly FileTreeView<CommitFile> _files;
-    private readonly TextBlock _filesTitle;
-    private readonly TextBox _message = new() { AcceptsReturn = false, TextWrapping = TextWrapping.Wrap };
-    private readonly StackPanel _doneButtons = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
-    private readonly StackPanel _status = new() { Orientation = Orientation.Horizontal, Spacing = 8, Visibility = Visibility.Collapsed };
-    private readonly FontIcon _statusIcon = new() { FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _statusText = new() { FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _liveMeta = new() { FontSize = 11.5, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly Grid _result;
+    private readonly Border _badge = new() { Width = 18, Height = 18, CornerRadius = new CornerRadius(9), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 0, 0) };
+    private readonly FontIcon _badgeIcon = new() { FontSize = 10 };
+    private readonly TextBlock _title = new() { FontSize = 13.5, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _meta = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+    private readonly StackPanel _buttons = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
+    private readonly Button _stop = CrewButton("\uE71A", "Stop");
+    private readonly Button _review = CrewButton("\uE8A5", "Review", primary: true);
+    private readonly Button _undo = CrewButton("\uE7A7", "Undo");
+    private readonly Button _retry = CrewButton("\uE72C", "Try again", primary: true);
+    private readonly Button _discard = CrewButton("\uE74D", "Discard", text: true);
     private readonly Dictionary<int, (FontIcon Icon, TextBlock Text)> _steps = [];
-    private readonly Microsoft.UI.Xaml.DispatcherTimer _clock = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromSeconds(1) };
     private DateTimeOffset _started;
     private string? _by;
-    private IReadOnlyList<CommitFile> _changed = [];
-    /// <summary>The files the agent changed, once it finished.</summary>
-    public IReadOnlyList<CommitFile> Changed => _changed;
 
-    /// <param name="current">The branch checked out in the repo's own folder: it stays as it is.</param>
-    public GitChangeCard(GitPlan plan, string request, string current)
+    public GitChangeCard(string repo, GitPlan plan, string request)
     {
-        Plan = plan;
-        Request = request;
+        (Repo, Plan, Request) = (repo, plan, request);
         var p = Theme.Current;
-        _liveText.Foreground = Theme.B(p.Text1);
+        _liveText.Foreground = _title.Foreground = Theme.B(p.Text1);
         _liveMeta.Foreground = Theme.B(p.Text3);
-        _summary.Foreground = Theme.B(p.Text1);
-        _files = new FileTreeView<CommitFile>(GitPage.ChangedFile, f => ShowFile?.Invoke(f));
-        _filesTitle = Caps("Changes on " + plan.Branch, p.Text3);
-        _message.Text = plan.Message;
-        _message.Header = null;
+        _meta.Foreground = Theme.B(p.Text2);
 
-        var head = new Grid();
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var count = Caps($"{plan.Steps.Count} step{(plan.Steps.Count == 1 ? "" : "s")}", p.Text3);
-        Grid.SetColumn(count, 1);
-        head.Children.Add(Caps("Plan", p.AccentText));
-        head.Children.Add(count);
-
-        // Where it works: a new worktree on its own branch, so the checkout here isn't touched.
-        var icon = BranchIcon();
-        icon.Width = icon.Height = 14;
-        icon.Foreground = Theme.B(p.AccentText);
-        icon.VerticalAlignment = VerticalAlignment.Center;
-        var whereWords = new StackPanel
-        {
-            Spacing = 1,
-            Children =
-            {
-                new TextBlock { Text = "New worktree on " + plan.Branch, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis },
-                new TextBlock
-                {
-                    Text = current.Length > 0 && current != plan.From ? $"from {plan.From} · your {current} checkout isn't touched" : $"from {plan.From} · your checkout isn't touched",
-                    FontSize = 11.5, Foreground = Theme.B(p.Text3), TextTrimming = TextTrimming.CharacterEllipsis,
-                },
-            },
-        };
-        var where = new Border
-        {
-            Background = Theme.B(p.Page),
-            CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(10, 7, 10, 7),
-            Child = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { icon, whereWords } },
-        };
-
-        var steps = new StackPanel { Spacing = 6 };
-        for (var i = 0; i < plan.Steps.Count; i++)
-        {
-            var number = new Border
-            {
-                Width = 20, Height = 20, CornerRadius = new CornerRadius(10), Background = Theme.B(p.Page), VerticalAlignment = VerticalAlignment.Top,
-                Child = new TextBlock { Text = (i + 1).ToString(), FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text2), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
-            };
-            var text = new TextBlock { Text = plan.Steps[i], FontSize = 13, Foreground = Theme.B(p.Text1), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1, 0, 0) };
-            var row = new Grid { ColumnSpacing = 10 };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            Grid.SetColumn(text, 1);
-            row.Children.Add(number);
-            row.Children.Add(text);
-            steps.Children.Add(row);
-        }
-
-        var run = CrewButton("\uE768", "Run", primary: true);
-        run.Click += (_, _) => Run?.Invoke();
-        var change = CrewButton("\uE70F", "Change");
-        change.Click += (_, _) => Change?.Invoke();
-        _actions.Children.Add(run);
-        _actions.Children.Add(change);
-
-        // Running: the agent's latest steps, what it's on, how long, Stop.
-        var stop = CrewButton("\uE71A", "Stop");
-        stop.Click += (_, _) => Stop?.Invoke();
+        // Working: what it's on, how long, Stop.
         var liveRow = new Grid { ColumnSpacing = 10 };
         liveRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         liveRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         liveRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var ring = new ProgressRing { Width = 14, Height = 14, IsActive = true, VerticalAlignment = VerticalAlignment.Center };
-        var liveWords = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center, Children = { _liveText, _liveMeta } };
-        Grid.SetColumn(liveWords, 1);
-        Grid.SetColumn(stop, 2);
-        liveRow.Children.Add(ring);
-        liveRow.Children.Add(liveWords);
-        liveRow.Children.Add(stop);
-        _live.Children.Add(Line());
-        _live.Children.Add(_activity);
-        _live.Children.Add(new Border
-        {
-            Background = Theme.B(p.Page), CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 8, 8, 8), Child = liveRow,
-        });
+        var words = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center, Children = { _liveText, _liveMeta } };
+        Grid.SetColumn(words, 1);
+        Grid.SetColumn(_stop, 2);
+        liveRow.Children.Add(new ProgressRing { Width = 14, Height = 14, IsActive = true, VerticalAlignment = VerticalAlignment.Center });
+        liveRow.Children.Add(words);
+        liveRow.Children.Add(_stop);
+        _live = new Border { Background = Theme.B(p.Page), CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 8, 8, 8), Child = liveRow };
         _clock.Tick += (_, _) => ShowClock();
 
-        // Done: what it said, the files (a click shows the diff), the message, Commit / Diff / Discard.
-        var commit = CrewButton("\uE73E", "Commit", primary: true);
-        commit.Click += (_, _) =>
-        {
-            var message = _message.Text.Trim();
-            if (message.Length == 0) { _message.Focus(FocusState.Programmatic); return; }
-            Commit?.Invoke(message);
-        };
-        var diff = CrewButton("\uE8A5", "Diff");
-        diff.Click += (_, _) => { if (_changed.Count > 0) ShowFile?.Invoke(_changed[0]); };
-        var discard = CrewButton("\uE74D", "Discard", text: true);
-        discard.Click += (_, _) => Discard?.Invoke();
-        _doneButtons.Children.Add(commit);
-        _doneButtons.Children.Add(diff);
-        _doneButtons.Children.Add(discard);
-        _done.Children.Add(Line());
-        _done.Children.Add(_summary);
-        _done.Children.Add(_filesTitle);
-        _done.Children.Add(_files.Root);
-        _done.Children.Add(_message);
-        _done.Children.Add(_doneButtons);
-        _status.Children.Add(_statusIcon);
-        _status.Children.Add(_statusText);
+        // Ended: what became of it.
+        _badge.Child = _badgeIcon;
+        _result = new Grid { ColumnSpacing = 10, Visibility = Visibility.Collapsed };
+        _result.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _result.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var ended = new StackPanel { Spacing = 3, Children = { _title, _meta } };
+        Grid.SetColumn(ended, 1);
+        _result.Children.Add(_badge);
+        _result.Children.Add(ended);
+
+        _stop.Click += (_, _) => Stop?.Invoke();
+        _review.Click += (_, _) => Review?.Invoke();
+        _undo.Click += (_, _) => Undo?.Invoke();
+        _retry.Click += (_, _) => Retry?.Invoke();
+        _discard.Click += (_, _) => Discard?.Invoke();
+        foreach (var b in new[] { _review, _undo, _retry, _discard }) _buttons.Children.Add(b);
 
         Root = new Border
         {
@@ -172,46 +98,40 @@ internal sealed class GitChangeCard
             BorderBrush = Theme.B(p.Border),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(14, 12, 14, 14),
-            Child = new StackPanel { Spacing = 10, Children = { head, where, steps, _actions, _live, _done, _status } },
+            Padding = new Thickness(12),
+            Child = new StackPanel { Spacing = 10, Children = { _activity, _live, _result, _buttons } },
         };
+        Buttons();
     }
 
-    /// <summary>The shared section label, cut with "…" when long (a long branch name).</summary>
-    private static TextBlock Caps(string text, string color)
+    /// <summary>The copy of the branch is being made, then the agent works.</summary>
+    public void Working(string? by)
     {
-        var label = DescriptionView.Caps(text, color);
-        label.TextTrimming = TextTrimming.CharacterEllipsis;
-        return label;
-    }
-
-    private static Border Line() => new() { Height = 1, Background = Theme.B(Theme.Current.Border) };
-
-    /// <summary>Run pressed: the worktree is being made, then the agent works.</summary>
-    public void Running(string? by)
-    {
-        _by = by;
-        _actions.Visibility = Visibility.Collapsed;
-        _status.Visibility = Visibility.Collapsed; // a Run after a stop starts clean
+        (_by, Note) = (by, null);
         _activity.Children.Clear();
         _steps.Clear();
+        _activity.Visibility = Visibility.Collapsed;
+        _result.Visibility = Visibility.Collapsed;
         _live.Visibility = Visibility.Visible;
-        _liveText.Text = "Making the worktree";
+        _stop.Visibility = Visibility.Visible;
+        _liveText.Text = "Making a copy of " + Plan.From;
         _started = DateTimeOffset.Now;
         ShowClock();
         _clock.Start();
+        Buttons();
     }
 
     private void ShowClock()
     {
         var t = DateTimeOffset.Now - _started;
         var time = t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss");
-        _liveMeta.Text = string.Join(" · ", new[] { "Claude Code via Relay", _by, time }.Where(x => !string.IsNullOrEmpty(x)));
+        _liveMeta.Text = string.Join(" · ", new[] { _by, time }.Where(x => !string.IsNullOrEmpty(x)));
     }
 
     /// <summary>A step the agent took: the newest is what it's on; the last few show above it, ticked.</summary>
     public void Step(AgentStep step)
     {
+        if (_stop.Visibility != Visibility.Visible) return; // a late one: it's committing, or over
         var p = Theme.Current;
         var line = step.Detail.Length > 0 ? $"{step.Title} · {step.Detail}" : step.Title;
         _liveText.Text = line;
@@ -227,49 +147,89 @@ internal sealed class GitChangeCard
         row.Children.Add(text);
         _steps[step.Id] = (glyph, text);
         _activity.Children.Add(row);
+        _activity.Visibility = Visibility.Visible;
         while (_activity.Children.Count > 6) _activity.Children.RemoveAt(0); // the latest few
     }
 
-    /// <summary>The agent finished: what it said and what it changed (nothing to commit when nothing changed).</summary>
-    public void Finished(string? answer, IReadOnlyList<CommitFile> files)
+    /// <summary>The agent is done: its change is being committed, which isn't stopped half-way.</summary>
+    public void Committing()
     {
-        _clock.Stop();
-        _live.Visibility = Visibility.Collapsed;
-        _done.Visibility = Visibility.Visible;
-        _changed = files;
-        _summary.Text = answer is { Length: > 0 } a ? a : files.Count > 0 ? "Done." : "Done, without changing any file.";
-        _files.Show(files);
-        _filesTitle.Visibility = _files.Root.Visibility = _message.Visibility = files.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var b in _doneButtons.Children.Take(2)) b.Visibility = files.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _result.Visibility = Visibility.Collapsed;
+        _live.Visibility = Visibility.Visible;
+        _stop.Visibility = Visibility.Collapsed;
+        _liveText.Text = "Committing on " + Plan.From;
+        Buttons();
     }
 
-    /// <summary>It ended without a result: why (Stopped, or the error), and the worktree is cleaned up by the page.</summary>
+    /// <summary>It's a commit on the branch: which, how big, and how its tests went.</summary>
+    public void Committed(LogCommit commit, IReadOnlyList<CommitFile> files, string? tests)
+    {
+        Commit = commit;
+        Note = $"(That change is commit {commit.Short} on {Plan.From}: {commit.Subject})";
+        var p = Theme.Current;
+        End("\uE73E", p.Accent, commit.Subject, "", _review, _undo);
+        _meta.Inlines.Clear();
+        _meta.Inlines.Add(new Run { Text = commit.Short, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.AccentText) });
+        _meta.Inlines.Add(new Run { Text = $"   {files.Count} file{(files.Count == 1 ? "" : "s")} · +{files.Sum(f => f.Added)} −{files.Sum(f => f.Removed)}" });
+        if (tests is null) return;
+        _meta.Inlines.Add(new Run { Text = " · " });
+        _meta.Inlines.Add(new Run { Text = "tests " + tests, Foreground = Theme.B(tests == "failed" ? p.CriticalText : p.Text2) });
+    }
+
+    /// <summary>The change is made but couldn't get onto the branch: it's kept, to try again.</summary>
+    public void Blocked(string why)
+    {
+        Note = $"(That change is not on {Plan.From} yet: {why})";
+        End("\uE7BA", Theme.Current.Warning, "Not committed on " + Plan.From, why, _retry, _discard);
+    }
+
+    /// <summary>It ended without a change to keep: stopped, or why.</summary>
     public void Failed(string why, bool stopped)
     {
-        _clock.Stop();
-        _live.Visibility = Visibility.Collapsed;
-        _actions.Visibility = Visibility.Visible; // Run again
-        End(stopped ? "\uE71A" : "\uE783", stopped ? "Stopped" : "Didn't finish: " + why, stopped ? Theme.Current.Text2 : Theme.Current.CriticalText);
+        Note = stopped ? "(The developer stopped that change; nothing was kept.)" : "(That change failed; nothing was kept.)";
+        End(stopped ? "\uE71A" : "\uE783", stopped ? Theme.Current.Text3 : Theme.Current.Critical, stopped ? "Stopped" : "Didn't finish", stopped ? "Nothing was changed." : why, _retry);
     }
 
-    /// <summary>Committed (the branch keeps it) or thrown away: the card says so, its buttons go.</summary>
-    public void Ended(bool committed)
+    public void NoChange()
     {
-        _doneButtons.Visibility = _message.Visibility = Visibility.Collapsed;
-        End(committed ? "\uE73E" : "\uE74D", committed ? "Committed on " + Plan.Branch : "Discarded", committed ? Theme.Current.AccentText : Theme.Current.Text2);
+        Note = "(No file needed changing.)";
+        End("\uE73E", Theme.Current.Text3, "No changes", "No file needed changing.");
     }
 
-    /// <summary>A button press is being done (committing, discarding): the buttons wait.</summary>
+    public void Undone()
+    {
+        Note = $"(The developer undid commit {Commit?.Short}.)";
+        End("\uE7A7", Theme.Current.Text3, Commit?.Subject ?? "", $"Undone: a new commit took {Commit?.Short} back.");
+    }
+
+    public void Discarded()
+    {
+        Note = "(The developer threw that change away.)";
+        End("\uE74D", Theme.Current.Text3, "Discarded", "Nothing was changed.");
+    }
+
+    /// <summary>A button press is being done: the buttons wait.</summary>
     public void Busy(bool busy)
     {
-        foreach (var b in _doneButtons.Children.OfType<Control>().Concat(_actions.Children.OfType<Control>())) b.IsEnabled = !busy;
+        foreach (var b in _buttons.Children.OfType<Control>()) b.IsEnabled = !busy;
     }
 
-    private void End(string glyph, string text, string color)
+    private void End(string glyph, string color, string title, string meta, params Button[] buttons)
     {
-        _status.Visibility = Visibility.Visible;
-        _statusIcon.Glyph = glyph;
-        _statusIcon.Foreground = _statusText.Foreground = Theme.B(color);
-        _statusText.Text = text;
+        _clock.Stop();
+        _activity.Visibility = _live.Visibility = _stop.Visibility = Visibility.Collapsed;
+        _result.Visibility = Visibility.Visible;
+        _badge.Background = Theme.B(color);
+        _badgeIcon.Glyph = glyph;
+        _badgeIcon.Foreground = Theme.B(Theme.Current.Page);
+        _title.Text = title;
+        _meta.Text = meta;
+        Buttons(buttons);
+    }
+
+    private void Buttons(params Button[] shown)
+    {
+        foreach (var b in _buttons.Children) b.Visibility = shown.Contains(b) ? Visibility.Visible : Visibility.Collapsed;
+        _buttons.Visibility = shown.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 }

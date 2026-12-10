@@ -73,6 +73,16 @@ internal sealed partial class GitPage
     private readonly Button _cherry = CrewButton("", "Cherry-pick");
     private readonly Button _revert = CrewButton("", "Revert");
     private readonly Button _explain = CrewButton(ClaudeIcon(), "Explain");
+    /// <summary>Every file back to how it was at the picked commit (not on the newest: they are that already).</summary>
+    private readonly Button _restore = CrewButton("\uE777", "Restore");
+
+    /// <summary>The newest commit of the branch on screen, and the name my commits carry in this repo.</summary>
+    private string? _tip;
+    private (string Repo, string Name) _me;
+
+    /// <summary>A commit Claude made for me: its dot is filled and it goes by Claude's name. A teammate's keeps theirs.</summary>
+    private bool Claudes(LogCommit c) => c.ByClaude && c.Author == _me.Name;
+    private string Who(LogCommit c) => Claudes(c) ? "Claude" : c.Author;
     /// <summary>The commit's files, as folders that fold.</summary>
     private FileTreeView<CommitFile> _files = null!;
     private readonly MonacoDiffView _diff = new();
@@ -109,7 +119,7 @@ internal sealed partial class GitPage
         Grid.SetColumn(_commitTitle, 1);
         detailHead.Children.Add(_commitSha);
         detailHead.Children.Add(_commitTitle);
-        var commitButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { _cherry, _revert, _explain } };
+        var commitButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { _explain, _cherry, _revert, _restore } };
         var metaRow = new Grid { ColumnSpacing = 10, Padding = new Thickness(20, 0, 16, 8) };
         metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -140,6 +150,7 @@ internal sealed partial class GitPage
         _detail.Children.Add(detailBody);
         _cherry.Click += async (_, _) => await CherryPickAsync();
         _revert.Click += async (_, _) => await RevertAsync();
+        _restore.Click += async (_, _) => await RestoreAsync();
         _explain.Click += (_, _) => { if (_selCommit is { } c) Ask($"Explain commit {c.Short} \"{c.Subject}\": what it changes and why, and anything risky.", whole: true); };
 
         var col = new Grid();
@@ -219,8 +230,11 @@ internal sealed partial class GitPage
             if (wait) await Task.Delay(140, cts.Token);
             var repo = _repo;
             var view = kept ?? new GraphView(name);
-            var commits = await Task.Run(() => _git.LogAsync(repo, ["refs/heads/" + name], view.Limit, cts.Token));
+            var (commits, me) = await Task.Run(async () => (await _git.LogAsync(repo, ["refs/heads/" + name], view.Limit, cts.Token),
+                _me.Repo == repo ? _me.Name : await _git.UserAsync(repo, cts.Token)));
             if (load != _branchLoad || repo != _repo) return;
+            _me = (repo, me);
+            _tip = commits.FirstOrDefault()?.Hash;
             if (!await DrawGraphAsync(view, commits, load)) return;
             ShowGraph(view);
             _middleSkeleton.Visibility = Visibility.Collapsed;
@@ -228,7 +242,7 @@ internal sealed partial class GitPage
             _middleEmpty.Text = "No commits on this branch yet.";
             var keep = keepCommit && _selCommit is { } sc && commits.Any(c => c.Hash == sc.Hash) ? _selCommit : commits.FirstOrDefault();
             if (keep is null) { }
-            else if (_detailOf == DetailOf(keep)) { _selCommit = keep; MarkCommit(); } // already on screen
+            else if (_detailOf == DetailOf(keep)) { _selCommit = keep; MarkCommit(); ShowRestore(); } // already on screen
             else await SelectCommitAsync(keep);
         }
         catch (OperationCanceledException) { } // another branch was clicked
@@ -266,8 +280,8 @@ internal sealed partial class GitPage
     /// What a commit's row draws: the commit, its lanes and lines, the graph's width and its age as shown. Two rows
     /// with the same key look the same, so one is kept for both.
     /// </summary>
-    private static string RowKey(GraphRow r, double width, DateTimeOffset now) =>
-        $"{r.Commit.Hash}|{r.Lane}|{r.Color}|{width}|{Ago(r.Commit.At, now)}|"
+    private string RowKey(GraphRow r, double width, DateTimeOffset now) =>
+        $"{r.Commit.Hash}|{Who(r.Commit)}|{r.Lane}|{r.Color}|{width}|{Ago(r.Commit.At, now)}|"
         + string.Join(";", r.Lines.Select(l => $"{l.FromLane},{(int)l.FromY},{l.ToLane},{(int)l.ToY},{l.Color}"));
 
     /// <summary>
@@ -356,15 +370,15 @@ internal sealed partial class GitPage
                 canvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path { Data = geometry, Stroke = brush, StrokeThickness = 2 });
             }
         }
-        var dot = new Ellipse { Width = 10, Height = 10, Fill = Theme.B(r.Commit.Parents.Count > 1 ? LaneColor(r.Color) : p.Page), Stroke = Theme.B(LaneColor(r.Color)), StrokeThickness = 2 };
+        var dot = new Ellipse { Width = 10, Height = 10, Fill = Theme.B(r.Commit.Parents.Count > 1 || Claudes(r.Commit) ? LaneColor(r.Color) : p.Page), Stroke = Theme.B(LaneColor(r.Color)), StrokeThickness = 2 };
         Canvas.SetLeft(dot, X(r.Lane) - 5);
         Canvas.SetTop(dot, RowHeight / 2 - 5);
         canvas.Children.Add(dot);
 
         var c = r.Commit;
         var sha = new TextBlock { Text = c.Short, FontFamily = Mono, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center };
-        var subject = new TextBlock { Text = c.Subject, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-        var who = new TextBlock { Text = $"{c.Author} · {Ago(c.At, now)}", FontSize = 11.5, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
+        var subject = new TextBlock { Text = c.Subject, FontSize = 13, FontWeight = Claudes(c) ? FontWeights.SemiBold : FontWeights.Normal, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        var who = new TextBlock { Text = $"{Who(c)} · {Ago(c.At, now)}", FontSize = 11.5, Foreground = Theme.B(Claudes(c) ? p.AccentText : p.Text3), VerticalAlignment = VerticalAlignment.Center };
         var grid = new Grid { ColumnSpacing = 10, Height = RowHeight, Padding = new Thickness(0, 0, 10, 0) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(graphWidth) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(62) });
@@ -403,7 +417,8 @@ internal sealed partial class GitPage
         _detail.Visibility = Visibility.Visible;
         _commitSha.Text = c.Short;
         _commitTitle.Text = c.Subject;
-        _commitMeta.Text = $"{c.Author} · {Ago(c.At, now)} ago · " + (c.Parents.Count switch
+        var age = Ago(c.At, now);
+        _commitMeta.Text = $"{Who(c)} · {(age == "now" ? age : age + " ago")} · " + (c.Parents.Count switch
         {
             0 => "the first commit",
             1 => "parent " + c.Parents[0][..Math.Min(7, c.Parents[0].Length)],
@@ -413,6 +428,7 @@ internal sealed partial class GitPage
         var onCurrent = _selBranch == _current;
         _revert.Visibility = onCurrent ? Visibility.Visible : Visibility.Collapsed;
         _cherry.Visibility = !onCurrent && _current.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ShowRestore();
         Relabel(_cherry, "", "Cherry-pick");
         _files.Show([]);
         try
@@ -464,7 +480,7 @@ internal sealed partial class GitPage
         }
     }
 
-    /// <summary>Opens another file of the diff on screen (a commit's, or of Claude's change), by its path.</summary>
+    /// <summary>Opens another file of the diff on screen by its path.</summary>
     private Func<string, Task>? _openInDiff;
 
     /// <summary>Ctrl+click led to another file of the diff: that file opens, the cursor on the line.</summary>
@@ -496,6 +512,17 @@ internal sealed partial class GitPage
         if (!await ConfirmAsync(_root.XamlRoot, $"Revert {c.Short}?", $"A new commit on {_current} undoes \"{c.Subject}\". If it would conflict, nothing changes.", "Revert", "Cancel")) return;
         await RunAsync($"Reverted {c.Short}", ct => _git.RevertAsync(_repo, c, ct),
             $"Reverting {c.Short} \"{c.Subject}\" conflicts. What would I have to resolve?");
+    }
+
+    private void ShowRestore() =>
+        _restore.Visibility = _selCommit is { } c && _tip is not null && c.Hash != _tip ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>Restore: the branch's files as they were at the picked commit, as a new commit.</summary>
+    private async Task RestoreAsync()
+    {
+        if (_selCommit is not { } c || _selBranch is not { } branch) return;
+        if (!await ConfirmAsync(_root.XamlRoot, $"Restore {c.Short}?", $"A new commit on {branch} brings every file back to how it was at \"{c.Subject}\". The later commits stay in the history.", "Restore", "Cancel")) return;
+        await RunAsync($"Restored {c.Short} on {branch}", ct => _git.RestoreAsync(_repo, branch, c, ct));
     }
 
     // ---- Create PR ----------------------------------------------------------------------------------------------

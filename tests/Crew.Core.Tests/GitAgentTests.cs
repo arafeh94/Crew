@@ -45,13 +45,30 @@ public class GitAgentTests
     }
 
     [Fact]
-    public void The_task_keeps_the_agent_in_its_worktree_and_leaves_the_commit_to_the_developer()
+    public void The_task_keeps_the_agent_in_its_worktree_and_leaves_the_commit_to_crew()
     {
         var prompt = GitAgent.TaskPrompt("schools", new GitPlan("claude/push-retry", "uat", ["Read", "Wrap"], "Retry"), "Add a retry");
         Assert.Contains("on the new branch claude/push-retry, made from uat", prompt);
         Assert.Contains("Don't commit, push, switch branches", prompt);
         Assert.Contains("The developer asked: Add a retry", prompt);
         Assert.Contains("2. Wrap", prompt);
+        Assert.Contains("Crew commits them on uat", prompt);
+    }
+
+    [Fact]
+    public void The_report_is_the_agents_words_without_its_tests_line()
+    {
+        Assert.Equal(new GitReport("Off modules are left out.", "passed"), GitAgent.Report("Off modules are left out.\n\n**Tests: passed**\n"));
+        Assert.Equal(new GitReport("Done.", "not run"), GitAgent.Report("Done.\nTests: not run"));
+        Assert.Equal(new GitReport("I ran the tests: passed.", null), GitAgent.Report("I ran the tests: passed."));
+        Assert.Equal(new GitReport("", null), GitAgent.Report(null));
+    }
+
+    [Fact]
+    public void The_commit_says_who_wrote_it()
+    {
+        Assert.Equal("Co-Authored-By: Claude <noreply@anthropic.com>", GitAgent.Trailer("claude-work"));
+        Assert.Equal("Assisted-By: codex", GitAgent.Trailer("codex"));
     }
 
     [Fact]
@@ -59,7 +76,9 @@ public class GitAgentTests
     {
         var state = new GitState("Crew", "dev", false, [], [], SelectedBranch: "uat");
         var prompt = GitAssist.Prompt(state, [], "Add a retry", DateTimeOffset.Now);
-        Assert.Contains("a coding agent makes the change in a new worktree", prompt);
-        Assert.DoesNotContain("You can't run anything", prompt);
+        Assert.Contains("the result is one commit on that branch", prompt);
+        var readOnly = GitAssist.Prompt(state, [], "Add a retry", DateTimeOffset.Now, changes: false);
+        Assert.Contains("Read only", readOnly);
+        Assert.DoesNotContain("plan", readOnly);
     }
 }
