@@ -1377,6 +1377,7 @@ public sealed partial class MainWindow : Window
             var result = await Task.Run(() => refresh.CheckAsync(projects, jql, board, CancellationToken.None));
             if (result is not { Asked.Count: > 0 }) return;
             Log.Write($"board: {result.Asked.Count} changed in Jira ({string.Join(", ", result.Asked)}), read only those");
+            if (_host.OpenIssues.Kept is not null) _ = CheckOpenIssuesAsync(); // the dialogs' lists of issues, ready before one opens
             if (search)
             {
                 if (_foundJql != jql || _found is not { } found) return; // the filters changed meanwhile
@@ -1397,6 +1398,12 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex) { Log.Write("board check: " + ex.Message); }
         finally { _checkingBoard = false; }
+    }
+
+    private async Task CheckOpenIssuesAsync()
+    {
+        try { await _host.OpenIssues.CheckAsync(); }
+        catch (Exception ex) { Log.Write("open issues: " + ex.Message); }
     }
 
     private void OnPolled(PollResult result) => App.RunOnUi(() =>

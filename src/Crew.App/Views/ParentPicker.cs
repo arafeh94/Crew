@@ -74,7 +74,11 @@ internal sealed class ParentPicker
             Pick(_best.Key);
             Changed?.Invoke(_selected);
         };
-        _picker.Opening += () => { if (_all) { _all = false; Fill(); } }; // epics first each time
+        _picker.Opening += () =>
+        {
+            if (_all) { _all = false; Fill(); } // epics first each time
+            _ = RefreshAsync();
+        };
         _picker.Changed += tag =>
         {
             Pick(tag);
@@ -86,20 +90,34 @@ internal sealed class ParentPicker
         Fill();
     }
 
-    /// <summary>Reads the open issues once (again after a while), then suggests for the text given so far.</summary>
+    /// <summary>Takes the open issues Crew keeps (read now, the first time), then suggests for the text given so far.</summary>
     public Task LoadAsync()
     {
         if (_loading is { IsCompleted: false } running) return running;
         return _loading = Load();
         async Task Load()
         {
-            try
-            {
-                _issues = await _host.ParentChoicesAsync(CancellationToken.None);
-                Fill();
-            }
+            try { Take(await _host.OpenIssues.ListAsync()); }
             catch (Exception ex) { Log.Write("parent: couldn't read the issues: " + ex.Message); }
         }
+    }
+
+    /// <summary>The list opens: what Crew keeps at once, then what changed in Jira (made, renamed, closed, deleted) in place.</summary>
+    private async Task RefreshAsync()
+    {
+        try
+        {
+            Take(await _host.OpenIssues.ListAsync());
+            Take(await _host.OpenIssues.CheckAsync());
+        }
+        catch (Exception ex) { Log.Write("parent: couldn't check the issues: " + ex.Message); }
+    }
+
+    private void Take(IReadOnlyList<JiraIssue> issues)
+    {
+        if (ReferenceEquals(issues, _issues)) return;
+        _issues = issues;
+        Fill();
     }
 
     /// <summary>

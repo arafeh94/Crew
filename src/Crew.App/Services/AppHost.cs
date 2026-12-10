@@ -43,6 +43,8 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         Decisions = new DecisionHub(this);
         AutoAssigner = new AutoAssigner(this);
         Issues.Changed += SaveJiraCopy;
+        OpenIssues = new OpenIssues(() => Jira, () => Settings.ProjectKeys, TimeProvider.System);
+        Issues.Changed += OpenIssues.Apply;
         Issues.Changed += p => { if (p.SetsAssignee) KeepRole(p.Key, AssignmentFields.Assignee, p.Assignee?.AccountId, p.Assignee?.DisplayName); };
     }
 
@@ -463,7 +465,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         return rows;
     }
 
-    private (DateTimeOffset At, IReadOnlyList<JiraIssue> Issues)? _unassigned;
+    private (DateTimeOffset At, IReadOnlyList<JiraIssue> Issues, IReadOnlyList<JiraIssue>? Of)? _unassigned;
 
     private IReadOnlyList<JiraStatus>? _statuses;
     private string? _statusesFor;
@@ -480,12 +482,13 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         return _statuses;
     }
 
-    /// <summary>Unassigned To Do issues, shared by every picker for 2 minutes (and dropped after an assignment).</summary>
+    /// <summary>Unassigned To Do issues, shared by every picker for 2 minutes, or until an assignment or a change in <see cref="OpenIssues"/>.</summary>
     public async Task<IReadOnlyList<JiraIssue>> UnassignedAsync(CancellationToken ct)
     {
-        if (_unassigned is { } u && DateTimeOffset.UtcNow - u.At < TimeSpan.FromMinutes(2)) return u.Issues;
+        var open = OpenIssues.Kept;
+        if (_unassigned is { } u && ReferenceEquals(u.Of, open) && DateTimeOffset.UtcNow - u.At < TimeSpan.FromMinutes(2)) return u.Issues;
         var list = await Assignments.CandidatesAsync(Settings, ct);
-        _unassigned = (DateTimeOffset.UtcNow, list);
+        _unassigned = (DateTimeOffset.UtcNow, list, open);
         return list;
     }
 
@@ -622,35 +625,17 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         var sub = types.FirstOrDefault(t => t.Subtask) ?? throw new JiraException(400, $"{project} has no sub-task issue type.");
         var created = await Jira.CreateIssueAsync(new NewIssue(project, sub.Id, summary, "", null, ParentKey: key), ct);
         Changed(key, reread: true);
+        OpenIssues.Add(new JiraIssue(created.Key, summary, "To Do", null, null, DateTimeOffset.UtcNow, null, 0, 0, StatusCategory: "new", Type: sub.Name));
         IssueCreated?.Invoke(created);
         return created;
     }
 
-    private (string Projects, IReadOnlyList<JiraIssue> Issues)? _parents;
-    private Task<IReadOnlyList<JiraIssue>>? _parentsLoading;
-
     /// <summary>
-    /// The issues a task can belong to: the projects' open ones, most recently updated first (up to 500). Read once
-    /// and kept (they change little) until Home's refresh (<see cref="ForgetLists"/>) or a restart; an issue created
-    /// in Crew joins the list straight away.
+    /// The projects' open issues, one list for every dialog that offers them (epics, links, New issue's @epic and
+    /// similar issues, role counts). What Crew creates or changes is in it at once; a list that opens shows it and runs
+    /// <see cref="OpenIssues.CheckAsync"/>, which brings what changed elsewhere, deleted issues included.
     /// </summary>
-    public Task<IReadOnlyList<JiraIssue>> ParentChoicesAsync(CancellationToken ct)
-    {
-        var projects = string.Join(",", Settings.ProjectKeys);
-        if (_parents is { } p && p.Projects == projects) return Task.FromResult(p.Issues);
-        return _parentsLoading ??= Load();
-        async Task<IReadOnlyList<JiraIssue>> Load()
-        {
-            try
-            {
-                var keys = string.Join(", ", Settings.ProjectKeys.Select(k => '"' + k + '"'));
-                var issues = await Jira.SearchAsync($"project in ({keys}) AND statusCategory != Done ORDER BY updated DESC", ct, 500);
-                _parents = (projects, issues);
-                return issues;
-            }
-            finally { _parentsLoading = null; }
-        }
-    }
+    public OpenIssues OpenIssues { get; }
 
     private static string PeopleFieldsFile => System.IO.Path.Combine(Paths.LocalState, "people-fields.txt");
 
@@ -663,7 +648,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     /// <summary>
     /// How many open issues each person already holds in <paramref name="field"/> (by account id), leaving out
     /// <paramref name="exceptKey"/>: the roles dropdown's numbers. Counted from the projects' open issues Crew keeps
-    /// (<see cref="ParentChoicesAsync"/>), so it costs no Jira call once they're read. A role field seen for the first
+    /// (<see cref="OpenIssues"/>), so it costs no Jira call once they're read. A role field seen for the first
     /// time is added to every search from then on (and kept for next time); the kept issues, read without it, are
     /// read again once in the background, and the numbers show when that's done.
     /// </summary>
@@ -676,24 +661,17 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
             catch (IOException ex) { Log.Write("couldn't save the role fields: " + ex.Message); }
             Log.Write($"role counts: searches now read {field.Name} ({field.Id})");
         }
-        // Kept issues read before the field was known: read them again (once; ParentChoicesAsync shares the read).
-        if (_parents is { } p && p.Issues.Count > 0 && !p.Issues.Any(i => RoleCounts.Knows(i, field.Id))) _parents = null;
-        var open = ParentChoicesAsync(CancellationToken.None);
+        // Kept issues read before the field was known: read them again (once; everyone who asks shares the read).
+        if (OpenIssues.Kept is { Count: > 0 } p && !p.Any(i => RoleCounts.Knows(i, field.Id))) OpenIssues.Forget();
+        var open = OpenIssues.ListAsync();
         return open.IsCompletedSuccessfully
             ? Task.FromResult(RoleCounts.Of(open.Result, field.Id, exceptKey))
             : open.ContinueWith(t => RoleCounts.Of(t.Result, field.Id, exceptKey), TaskContinuationOptions.OnlyOnRanToCompletion);
     }
 
     /// <summary>A role change Jira accepted, made here: the kept open issue follows, so the dropdown's numbers do too.</summary>
-    public void KeepRole(string issueKey, string fieldId, string? accountId, string? displayName = null)
-    {
-        if (_parents is not { } p) return;
-        var list = p.Issues.ToList();
-        var at = list.FindIndex(i => i.Key.Equals(issueKey, StringComparison.OrdinalIgnoreCase));
-        if (at < 0) return;
-        list[at] = RoleCounts.With(list[at], fieldId, accountId, displayName);
-        _parents = (p.Projects, list);
-    }
+    public void KeepRole(string issueKey, string fieldId, string? accountId, string? displayName = null) =>
+        OpenIssues.SetRole(issueKey, fieldId, accountId, displayName);
 
     /// <summary>
     /// Drops the lists read from Jira once and kept (statuses, priorities, the issues a task can belong to): Home's
@@ -703,7 +681,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     {
         _statuses = null;
         _priorities = null;
-        _parents = null;
+        OpenIssues.Forget();
         _types = null;
     }
 
@@ -713,7 +691,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     {
         await Jira.UpdateFieldsAsync(issueKey, new Dictionary<string, object?> { ["parent"] = parentKey is null ? null : new { key = parentKey } }, ct);
         Changed(issueKey, what: parentKey is null ? "epic removed" : $"epic set to {parentKey}");
-        parentSummary ??= parentKey is null ? null : _parents?.Issues.FirstOrDefault(p => p.Key.Equals(parentKey, StringComparison.OrdinalIgnoreCase))?.Summary;
+        parentSummary ??= parentKey is null ? null : OpenIssues.Kept?.FirstOrDefault(p => p.Key.Equals(parentKey, StringComparison.OrdinalIgnoreCase))?.Summary;
         Edited(IssuePatch.Epic(issueKey, parentKey?.ToUpperInvariant(), parentSummary));
     }
 
@@ -1265,10 +1243,9 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         IReadOnlyList<UploadFile>? images = null)
     {
         var created = await QuickIssues.CreateAsync(draft, ct, plan, images, Settings.Team); // @names in it mention them
-        // A new issue can be a parent at once (e.g. an epic made to hold tasks), without reading the list again.
-        if (_parents is { } kept)
-            _parents = (kept.Projects, kept.Issues.Prepend(new JiraIssue(created.Key, draft.Summary, "To Do", draft.Assignee is { } a ? new JiraUser(a.AccountId, a.DisplayName) : null,
-                null, DateTimeOffset.UtcNow, null, 0, 0, StatusCategory: "new", Type: CapType(draft.Type))).ToList());
+        // A new issue can be a parent at once (e.g. an epic made to hold tasks), before Jira's search knows it.
+        OpenIssues.Add(new JiraIssue(created.Key, draft.Summary, "To Do", draft.Assignee is { } a ? new JiraUser(a.AccountId, a.DisplayName) : null,
+            null, DateTimeOffset.UtcNow, null, 0, 0, StatusCategory: "new", Type: CapType(draft.Type)));
         _ = RefreshIssueAsync(created.Key); // show it on the board if it is already In Progress
         IssueCreated?.Invoke(created);
         CrewBus.Publish(new CrewSignal(SignalKinds.IssueCreated, $"I created {created.Key}: {draft.Summary}", draft.Description, created.Key, ByMe: true, DateTimeOffset.UtcNow));

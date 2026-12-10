@@ -384,20 +384,26 @@ public static class ActionControls
                     pick.IsSuggestionListOpen = true;
                     openingIssue = false;
                 }
-                pick.Loaded += async (_, _) =>
+                // Read when it shows, and again when it's clicked: an issue made, taken or deleted meanwhile shows or goes.
+                async Task LoadAsync()
                 {
-                    if (options.Count > 0) return;
                     try
                     {
+                        await host.OpenIssues.CheckAsync(); // a change drops the kept unassigned issues
                         var list = await host.UnassignedAsync(CancellationToken.None);
-                        foreach (var i in list)
-                            options.Add((i.Key, $"{i.Key}  {i.Summary}{(i.Priority is { } p ? "  ·  " + p : "")}"));
+                        var now = list.Select(i => (i.Key, $"{i.Key}  {i.Summary}{(i.Priority is { } p ? "  ·  " + p : "")}")).ToList();
+                        if (options.Count > 0 && now.SequenceEqual(options)) return;
+                        options.Clear();
+                        options.AddRange(now);
+                        if (chosen is not null && options.All(o => o.Key != chosen)) { chosen = null; pick.Text = ""; }
+                        if (pick.IsSuggestionListOpen && chosen is null) Show(pick.Text);
                         pick.PlaceholderText = list.Count == 0 ? "No unassigned To Do issues" : $"Search {list.Count} unassigned issues: key, words, priority…";
                         pick.IsEnabled = list.Count > 0;
                     }
-                    catch (Exception ex) { pick.PlaceholderText = "Couldn't load issues"; ShowError(ex.Message); }
-                };
-                pick.GotFocus += (_, _) => { if (pick.Text.Length == 0 && options.Count > 0) Show(""); };
+                    catch (Exception ex) { if (options.Count == 0) pick.PlaceholderText = "Couldn't load issues"; ShowError(ex.Message); }
+                }
+                pick.Loaded += (_, _) => { if (options.Count == 0) _ = LoadAsync(); };
+                pick.GotFocus += (_, _) => { if (pick.Text.Length == 0 && options.Count > 0) Show(""); _ = LoadAsync(); };
                 pick.TextChanged += (box, e) =>
                 {
                     if (e.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
@@ -408,12 +414,13 @@ public static class ActionControls
                 {
                     if (openingIssue) { openingIssue = false; return; } // the row's open button, not a pick
                     if (KeyOf(e.SelectedItem) is not { } key) return;
+                    if (options.FirstOrDefault(o => o.Key == key).Label is not { } picked) return; // gone meanwhile
                     chosen = key;
-                    pick.Text = options.First(o => o.Key == key).Label;
+                    pick.Text = picked;
                 };
                 pick.QuerySubmitted += (_, e) =>
                 {
-                    var label = KeyOf(e.ChosenSuggestion) is { } key ? options.First(o => o.Key == key).Label : null;
+                    var label = KeyOf(e.ChosenSuggestion) is { } key ? options.FirstOrDefault(o => o.Key == key).Label : null;
                     if (label is null)
                     {
                         var words = pick.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);

@@ -68,7 +68,7 @@ internal sealed class LinkAdder
                 _relations.Any(r => r.Tag == keep) ? keep : _relations.FirstOrDefault()?.Tag ?? "");
         }
         catch (Exception ex) { Toast(Root, "Couldn't read Jira's link types: " + ex.Message, error: true); }
-        await FillIssuesAsync();
+        await FillIssuesAsync(check: false); // opening the search checks
     }
 
     /// <summary>Back to empty (the relation stays).</summary>
@@ -81,11 +81,22 @@ internal sealed class LinkAdder
     /// <summary>Opens the issue search (after + Add shows the row).</summary>
     public void OpenSearch() => _issue.Open();
 
-    private async Task FillIssuesAsync()
+    private async Task FillIssuesAsync(bool check = true)
     {
-        try { _issues = await _host.ParentChoicesAsync(CancellationToken.None); }
+        // What Crew keeps at once, then what changed in Jira (made, renamed, closed, deleted) in place.
+        try
+        {
+            Take(await _host.OpenIssues.ListAsync());
+            if (check) Take(await _host.OpenIssues.CheckAsync());
+        }
         catch (Exception ex) { Log.Write("links: open issues: " + ex.Message); }
+    }
+
+    private void Take(IReadOnlyList<JiraIssue> issues)
+    {
+        _issues = issues;
         _issue.Set(Choices(), _issue.Selected);
+        if (_issue.Selected.Length == 0) _go.IsEnabled = false; // the chosen one is gone
     }
 
     /// <summary>The open issues, grouped by type, without this one and those already linked; the status on the right.</summary>

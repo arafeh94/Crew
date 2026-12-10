@@ -56,8 +56,7 @@ public sealed class SearchPicker : IPicker
         _more.Click += (_, _) =>
         {
             if (_moreAction is not { } more) return;
-            more.Run(); // sets the fuller choices (and usually clears More)
-            Fill(_search.Text);
+            more.Run(); // sets the fuller choices (and usually clears More): the open list shows them
         };
 
         // A hard width: long labels are cut with "…" instead of widening the popup past the window (the presenter's
@@ -90,6 +89,7 @@ public sealed class SearchPicker : IPicker
             _tabRow?.Select(0); // the first tab, each time it opens
             _search.Text = "";
             Fill("");
+            _open = true;
             _search.Visibility = NoSearch ? Visibility.Collapsed : Visibility.Visible;
             var panel = (StackPanel)_flyout.Content;
             panel.MaxWidth = Math.Min(Math.Max(MaxPopupWidth, _button.ActualWidth), Ceiling);
@@ -100,7 +100,7 @@ public sealed class SearchPicker : IPicker
             if (NoSearch) _list.Focus(FocusState.Programmatic);
             else _search.Focus(FocusState.Programmatic);
         };
-        _flyout.Closed += (_, _) => Closed?.Invoke();
+        _flyout.Closed += (_, _) => { _open = false; Closed?.Invoke(); };
         _search.TextChanged += (_, _) => Fill(_search.Text);
         // Back in the search box (a click, after Auto put the focus on Jeff's pick): typing stays there.
         _search.GotFocus += (_, _) => _focusPick = false;
@@ -228,15 +228,28 @@ public sealed class SearchPicker : IPicker
         }
     }
 
-    /// <summary>Fills the choices and shows <paramref name="selected"/> (none if it isn't there).</summary>
+    /// <summary>The list is on screen: choices set now show in it.</summary>
+    private bool _open;
+
+    /// <summary>
+    /// Fills the choices and shows <paramref name="selected"/> (none if it isn't there). An open list takes changed
+    /// choices in place (issues made or deleted meanwhile), with the search as typed.
+    /// </summary>
     public void Set(IReadOnlyList<Choice> choices, string selected)
     {
+        var refill = _open && !choices.Select(Shown).SequenceEqual(_choices.Select(Shown));
         _choices = choices;
         Selected = !Command && choices.Any(c => c.Tag == selected) ? selected : "";
         ShowLabel();
         ShowGroupChips();
         ShowTabs();
+        if (!refill) return;
+        var onRow = _list.XamlRoot is { } root && Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root) is ListViewItem;
+        Fill(_search.Text);
+        if (onRow && !NoSearch) _search.Focus(FocusState.Programmatic); // its row was replaced
     }
+
+    private static (string, string, string?, string?, string?, int, string?) Shown(Choice c) => (c.Tag, c.Label, c.Group, c.Note, c.Sub, c.Tab, c.Action);
 
     private void ShowLabel()
     {

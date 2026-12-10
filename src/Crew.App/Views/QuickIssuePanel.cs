@@ -352,7 +352,7 @@ public sealed class QuickIssuePanel
         return head;
     }
 
-    /// <summary>The open issues (parents and similar) and the issue types, read once (Home's refresh reads them again).</summary>
+    /// <summary>The open issues (parents and similar) and the issue types, shown as kept, then with what changed in Jira since.</summary>
     private async Task LoadPoolAsync()
     {
         try { _board = _host.State.LoadBoard(); } catch (Exception ex) { Log.Write("new issue: board: " + ex.Message); }
@@ -360,10 +360,18 @@ public sealed class QuickIssuePanel
         {
             _types = await _host.IssueTypeNamesAsync(CancellationToken.None);
             ArrangeKinds();
-            _open = await _host.ParentChoicesAsync(CancellationToken.None);
-            if (_input.Text.Length > 0) UpdateDrop();
+            Take(await _host.OpenIssues.ListAsync());
+            Take(await _host.OpenIssues.CheckAsync());
         }
         catch (Exception ex) { Log.Write("new issue: issues: " + ex.Message); }
+    }
+
+    private void Take(IReadOnlyList<JiraIssue> open)
+    {
+        if (ReferenceEquals(open, _open)) return;
+        _open = open;
+        _textHits.Clear(); // found before the change: a deleted issue would still be offered
+        if (_input.Text.Length > 0) UpdateDrop();
     }
 
     private NoteContext Ctx()

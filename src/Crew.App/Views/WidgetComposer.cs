@@ -1,4 +1,5 @@
 using Crew.App.Services;
+using Crew.Core.Jira;
 using Crew.Core.Widgets;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -54,7 +55,7 @@ internal sealed class WidgetComposer
     private double _hintWidth;
     private readonly SearchPicker _jira = new("\uE8A5", "Find a project or issue") { Command = true };
     private readonly SearchPicker _aws = new("\uE9D9", "Find a log group") { Command = true };
-    private bool _issuesLoaded;
+    private IReadOnlyList<JiraIssue> _myIssues = [];
     // The log-group list was opened by an example chip: what's picked there counts as the example's.
     private bool _awsForIdea;
 
@@ -488,15 +489,14 @@ internal sealed class WidgetComposer
     {
         var host = AppHost.Instance;
         var projects = host.Settings.ProjectKeys.Select(k => new SearchPicker.Choice("project:" + k, k, "Projects")).ToList();
-        _jira.Set(projects, "");
+        void Show() => _jira.Set([.. projects, .. _myIssues.Select(i => new SearchPicker.Choice("issue:" + i.Key, $"{i.Key} {i.Summary}", "My open issues", i.Status))], "");
+        Show();
         _jira.OpenAt(_addJira);
-        if (_issuesLoaded) return;
-        // Your open issues come after the projects, read once (the list re-opens with them).
+        // Your open issues come after the projects: as last read, then as they are now (the open list takes them in place).
         try
         {
-            var mine = await Task.Run(() => host.Jira.SearchAsync("assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC", CancellationToken.None, 50));
-            _issuesLoaded = true;
-            _jira.Set([.. projects, .. mine.Select(i => new SearchPicker.Choice("issue:" + i.Key, $"{i.Key} {i.Summary}", "My open issues", i.Status))], "");
+            _myIssues = await Task.Run(() => host.Jira.SearchAsync("assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC", CancellationToken.None, 50));
+            Show();
         }
         catch (Exception ex) { Log.Write($"widget builder: my issues: {ex.Message}"); }
     }

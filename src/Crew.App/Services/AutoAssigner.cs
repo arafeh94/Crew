@@ -63,7 +63,7 @@ public sealed class AutoAssigner(AppHost host)
         if (string.Equals(issue.Type, "Epic", StringComparison.OrdinalIgnoreCase)) return (null, "An epic doesn't go under another epic.");
         try
         {
-            var open = await host.ParentChoicesAsync(ct);
+            var open = await host.OpenIssues.CheckAsync();
             var epics = AutoParent.SprintEpics(await SprintAsync(ct), open, issue.Key);
             var from = "the active sprint";
             if (epics.Count == 0) { epics = AutoParent.RecentEpics(open, issue.Key); from = "the most recently updated open epics (no active sprint epics)"; }
