@@ -72,7 +72,6 @@ public class PullRequestsTests
     {
         Assert.Equal("40", PullRequests.ListArgs(new PrFilter("merged"))[5]);
         Assert.Equal("40", PullRequests.ListArgs(new PrFilter("all"))[5]);
-        Assert.Equal("number", PullRequests.ListArgs(new PrFilter(), "number")[7]);
     }
 
     private sealed class FlakyGh(int failures, string output) : IGitRunner
@@ -85,7 +84,7 @@ public class PullRequestsTests
     [Fact] public async Task A_bad_gateway_is_tried_once_more()
     {
         var once = new FlakyGh(1, "[{\"number\":1},{\"number\":2}]");
-        Assert.Equal(2, await new PullRequests(once).CountAsync("C:/r", new PrFilter(), CancellationToken.None));
+        Assert.Equal(2, (await new PullRequests(once).ListAsync("C:/r", new PrFilter(), CancellationToken.None)).Count);
         Assert.Equal(2, once.Calls);
         var twice = new FlakyGh(2, "[]");
         await Assert.ThrowsAsync<InvalidOperationException>(() => new PullRequests(twice).ListAsync("C:/r", new PrFilter(), CancellationToken.None));

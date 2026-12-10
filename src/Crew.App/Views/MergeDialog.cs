@@ -384,6 +384,32 @@ public static class MergeDialog
         return t;
     }
 
+    private static readonly Dictionary<string, TaskCompletionSource<IReadOnlySet<string>>> Coming = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The Pull Requests page is about to read the repo, and its answer has the methods too: a merge button waits for it
+    /// instead of asking GitHub itself. If it doesn't come (the read failed, or 20 s passed), the methods are asked for
+    /// after all, so nothing waits for ever.
+    /// </summary>
+    internal static void AllowedComing(string repo)
+    {
+        if (Allowed.TryGetValue(repo, out var known) && !known.IsFaulted) return;
+        var coming = Coming[repo] = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Allowed[repo] = Task.Run(async () =>
+        {
+            try { return await coming.Task.WaitAsync(TimeSpan.FromSeconds(20)); }
+            catch (Exception ex) when (ex is TimeoutException or OperationCanceledException) { return await Prs.AllowedAsync(repo, CancellationToken.None); }
+        });
+    }
+
+    /// <summary>The page's read came, with the repo's methods, or failed (null).</summary>
+    internal static void AllowedCame(string repo, IReadOnlySet<string>? methods)
+    {
+        if (!Coming.Remove(repo, out var coming)) return;
+        if (methods is null) coming.TrySetCanceled();
+        else coming.TrySetResult(methods);
+    }
+
     private static readonly HashSet<string> Merging = new(StringComparer.OrdinalIgnoreCase);
 
     private static string MergeKey(PrDetails pr) => $"{pr.Repo}#{pr.Pr.Number}";

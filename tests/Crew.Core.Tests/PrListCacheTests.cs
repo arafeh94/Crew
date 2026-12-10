@@ -61,6 +61,19 @@ public class PrListCacheTests
     }
 
     [Fact]
+    public void A_merged_pull_request_leaves_every_open_list()
+    {
+        var at = new DateTimeOffset(2026, 12, 9, 10, 0, 0, TimeSpan.Zero);
+        var cache = new PrListCache(Path.Combine(Path.GetTempPath(), $"prcache-{Guid.NewGuid():N}.json")); // never written
+        cache.Keep([new("open", [Pr(7, at), Pr(8, at)]), new("mine", [Pr(7, at)]), new("merged", [Pr(7, at) with { State = "MERGED" }])], at);
+        cache.Remove("c:/R", 7);
+        Assert.Equal([8], cache.Get("open")!.Prs.Select(p => p.Pr.Number));
+        Assert.Empty(cache.Get("mine")!.Prs);
+        Assert.Single(cache.Get("merged")!.Prs);
+        Assert.Equal(PrListCache.Key(["C:/r"], new PrFilter()), PrListCache.Key(["C:/r"], new PrFilter(Hidden: true))); // one list for both
+    }
+
+    [Fact]
     public void Keeps_only_the_most_recent_lists()
     {
         var file = Path.Combine(Path.GetTempPath(), $"prcache-{Guid.NewGuid():N}.json");

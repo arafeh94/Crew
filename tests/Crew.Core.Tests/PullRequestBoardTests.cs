@@ -6,31 +6,47 @@ namespace Crew.Core.Tests;
 
 public class PullRequestBoardTests
 {
-    /// <summary>Answers gh per repo folder: a JSON list, or throws for a repo set to fail.</summary>
+    /// <summary>Answers gh per repo folder: the one query's JSON, or throws for a repo set to fail. Counts the calls.</summary>
     private sealed class FakeGh : IGitRunner
     {
-        public Dictionary<string, string> Lists { get; } = [];
+        public Dictionary<string, string> Answers { get; } = [];
         public HashSet<string> Failing { get; } = [];
+        public List<string> Calls { get; } = [];
 
         public Task<string> RunAsync(string repo, IReadOnlyList<string> args, CancellationToken ct)
         {
+            lock (Calls) Calls.Add(repo);
             if (Failing.Contains(repo)) throw new InvalidOperationException("gh: not logged in");
-            return Task.FromResult(Lists.TryGetValue(repo, out var json) ? json : "[]");
+            return Task.FromResult(Answers.TryGetValue(repo, out var json) ? json : Answer(""));
         }
     }
 
-    private static string Pr(int n, string updated) =>
-        $$"""[{"number":{{n}},"title":"t{{n}}","headRefName":"h","baseRefName":"dev","url":"u","author":{"login":"a"},"isDraft":false,"updatedAt":"{{updated}}"}]""";
+    private static string Pr(int n, string updated) => $"[{Node(n, updated)}]";
+
+    private static string Node(int n, string updated) =>
+        $$"""{"number":{{n}},"title":"t{{n}}","headRefName":"h","baseRefName":"dev","url":"u","author":{"login":"a"},"isDraft":false,"updatedAt":"{{updated}}","state":"OPEN"}""";
+
+    private static string Answer(string open, string v0 = "", string v1 = "") =>
+        $$$$"""{"data":{"viewer":{"login":"a"},"repository":{"squashMergeAllowed":false,"open":{"nodes":[{{{{open}}}}]},"v1":{"nodes":[{{{{v1}}}}]}},"v0":{"nodes":[{{{{v0}}}}]}}}""";
+
+    private static readonly PrFilter[] Every = [.. PullRequestBoard.BuiltInViews.Select(v => v.Filter)];
 
     [Fact]
-    public async Task Merges_repos_newest_first()
+    public async Task Every_view_of_every_repo_takes_one_call_per_repo()
     {
         var gh = new FakeGh();
-        gh.Lists["C:/a"] = Pr(1, "2026-12-03T10:00:00Z");
-        gh.Lists["C:/b"] = Pr(2, "2026-12-03T12:00:00Z");
-        var r = await new PullRequestBoard(new PullRequests(gh)).LoadAsync(["C:/a", "C:/b"], new PrFilter(), default);
-        Assert.Equal([2, 1], r.Prs.Select(p => p.Pr.Number));
-        Assert.Equal(["C:/b", "C:/a"], r.Prs.Select(p => p.Repo));
+        gh.Answers["C:/a"] = Answer(Node(1, "2026-12-03T10:00:00Z"), v0: Node(1, "2026-12-03T10:00:00Z"));
+        gh.Answers["C:/b"] = Answer(Node(2, "2026-12-03T12:00:00Z"), v1: Node(9, "2026-12-01T12:00:00Z"));
+        var r = await new PullRequestBoard(new PullRequests(gh)).ReadAsync(["C:/a", "C:/b"], Every, default);
+        Assert.Equal(["C:/a", "C:/b"], gh.Calls.Order()); // two repos, six views: two calls
+        IEnumerable<int> Of(string view) => r.Of(PullRequestBoard.BuiltInViews.Single(v => v.Name == view).Filter).Select(p => p.Pr.Number);
+        Assert.Equal([2, 1], Of("All open")); // newest first
+        Assert.Equal([2, 1], Of("Hidden")); // the same list: Crew picks the hidden ones
+        Assert.Equal([2, 1], Of("My PRs")); // by "a", who is signed in
+        Assert.Equal([1], Of("Needs my review"));
+        Assert.Equal([9], Of("Recently merged"));
+        Assert.Empty(Of("Drafts"));
+        Assert.Equal(["merge", "rebase"], r.Repos["C:/a"].Allowed.Order());
         Assert.Empty(r.Failed);
     }
 
@@ -39,9 +55,9 @@ public class PullRequestBoardTests
     {
         var gh = new FakeGh();
         gh.Failing.Add("C:/bad");
-        gh.Lists["C:/ok"] = Pr(5, "2026-12-03T10:00:00Z");
-        var r = await new PullRequestBoard(new PullRequests(gh)).LoadAsync(["C:/bad", "C:/ok"], new PrFilter(), default);
-        Assert.Single(r.Prs);
+        gh.Answers["C:/ok"] = Answer(Node(5, "2026-12-03T10:00:00Z"));
+        var r = await new PullRequestBoard(new PullRequests(gh)).ReadAsync(["C:/bad", "C:/ok"], Every, default);
+        Assert.Single(r.Of(new PrFilter()));
         var failed = Assert.Single(r.Failed);
         Assert.Equal("C:/bad", failed.Repo);
         Assert.Contains("not logged in", failed.Error);
@@ -92,11 +108,9 @@ public class PullRequestBoardTests
     }
 
     [Fact]
-    public async Task Hidden_prs_show_only_in_the_Hidden_view()
+    public void Hidden_prs_show_only_in_the_Hidden_view()
     {
-        var gh = new FakeGh();
-        gh.Lists["C:/a"] = Pr(1, "2026-12-03T10:00:00Z");
-        var pr = (await new PullRequestBoard(new PullRequests(gh)).LoadAsync(["C:/a"], new PrFilter(), default)).Prs[0];
+        var pr = PullRequests.ParseDetails("C:/a", Pr(1, "2026-12-03T10:00:00Z"))[0];
         var hidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "c:/A#1" };
         var hiddenView = PullRequestBoard.BuiltInViews.Single(v => v.Name == "Hidden").Filter;
         Assert.False(PullRequestBoard.Shows(pr, new PrFilter(), hidden));

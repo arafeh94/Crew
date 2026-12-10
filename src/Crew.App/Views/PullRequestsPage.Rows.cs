@@ -276,16 +276,17 @@ public sealed partial class PullRequestsPage
     }
 
 
-    /// <summary>A merge from the row's dialog: the row leaves the list and the views are counted again.</summary>
+    /// <summary>
+    /// A merge from the row's dialog: the pull request leaves every view that listed it, and their counts with it.
+    /// GitHub isn't asked for it: the next read has the merged one under Recently merged.
+    /// </summary>
     private void Merged(PrDetails pr)
     {
-        _changedAt = DateTimeOffset.Now; // the other views' lists are from before it
-        _prs = _prs.Where(x => !(x.Repo.Equals(pr.Repo, StringComparison.OrdinalIgnoreCase) && x.Pr.Number == pr.Pr.Number)).ToList();
-        if (_viewName is not null && _counts.TryGetValue(_viewName, out var c) && c > 0) _counts[_viewName] = c - 1;
+        _prs = _prs.Where(x => !Same(x, pr)).ToList();
+        Cache.Remove(pr.Repo, pr.Pr.Number);
+        _ = Task.Run(Cache.Save);
+        DrawSide();
         DrawRows();
-        var scope = Scope();
-        var (list, at, key) = (_prs, _fetchedAt ?? DateTimeOffset.Now, PrListCache.Key(scope, _filter));
-        _ = Task.Run(() => Cache.Put(key, list, at));
-        _ = CountViewsAsync(scope, _filter);
+        if (_reading is not null) _ = LoadAsync(quiet: true, again: true); // asked before the merge: its answer would bring it back
     }
 }

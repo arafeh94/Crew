@@ -69,28 +69,35 @@ public sealed class PullRequests(IGitRunner gh)
     /// <summary>
     /// gh's arguments for a filtered list: at most 100 open PRs, or the 40 most recent closed / merged ones (asking
     /// GitHub for 100 merged PRs with reviews and comments is slow and sometimes times out). The review filter rides
-    /// in --search with the free text. <paramref name="fields"/>: the JSON fields (just "number" to count).
+    /// in --search with the free text.
     /// </summary>
-    public static IReadOnlyList<string> ListArgs(PrFilter f, string fields = DetailFields)
+    public static IReadOnlyList<string> ListArgs(PrFilter f)
     {
         var state = string.IsNullOrWhiteSpace(f.State) ? "open" : f.State;
-        var args = new List<string> { "pr", "list", "--state", state, "--limit", state == "open" ? "100" : "40", "--json", fields };
+        var args = new List<string> { "pr", "list", "--state", state, "--limit", state == "open" ? "100" : "40", "--json", DetailFields };
         void Add(string flag, string? value) { if (!string.IsNullOrWhiteSpace(value)) args.AddRange([flag, value.Trim()]); }
         Add("--author", f.Author);
         Add("--label", f.Label);
         Add("--assignee", f.Assignee);
-        var review = f.Review switch
-        {
-            "required" => "review:required",
-            "approved" => "review:approved",
-            "changes_requested" => "review:changes_requested",
-            "requested-me" => "review-requested:@me",
-            "reviewed-me" => "reviewed-by:@me",
-            _ => null,
-        };
+        var review = ReviewSearch(f.Review);
         Add("--search", string.Join(' ', new[] { f.Search?.Trim(), review }.Where(s => !string.IsNullOrEmpty(s))));
         return args;
     }
+
+    /// <summary>A review filter as GitHub search text; null for none.</summary>
+    internal static string? ReviewSearch(string? review) => review switch
+    {
+        "required" => "review:required",
+        "approved" => "review:approved",
+        "changes_requested" => "review:changes_requested",
+        "requested-me" => "review-requested:@me",
+        "reviewed-me" => "reviewed-by:@me",
+        _ => null,
+    };
+
+    /// <summary>Every filter's list of the repo, and its merge methods, in one call (<see cref="PrBatch"/>).</summary>
+    public async Task<RepoPrs> ReadAsync(string repo, IReadOnlyCollection<PrFilter> filters, CancellationToken ct) =>
+        PrBatch.Read(repo, filters, await RunListAsync(repo, PrBatch.Args(filters), ct));
 
     public async Task<IReadOnlyList<PrDetails>> ListAsync(string repo, PrFilter f, CancellationToken ct) =>
         ParseDetails(repo, await RunListAsync(repo, ListArgs(f), ct));
@@ -100,13 +107,6 @@ public sealed class PullRequests(IGitRunner gh)
     {
         var json = (await RunListAsync(repo, ["pr", "view", number.ToString(System.Globalization.CultureInfo.InvariantCulture), "--json", DetailFields], ct)).Trim();
         return json.StartsWith('{') ? ParseDetails(repo, "[" + json + "]").FirstOrDefault() : null;
-    }
-
-    /// <summary>How many PRs the filter lists (same limits as the list), asking GitHub only for their numbers.</summary>
-    public async Task<int> CountAsync(string repo, PrFilter f, CancellationToken ct)
-    {
-        using var doc = JsonDocument.Parse(await RunListAsync(repo, ListArgs(f, "number"), ct));
-        return doc.RootElement.ValueKind == JsonValueKind.Array ? doc.RootElement.GetArrayLength() : 0;
     }
 
     /// <summary>GitHub answering 502 / 503 / 504: it times out now and then under load, and a second try usually works.</summary>
@@ -130,50 +130,57 @@ public sealed class PullRequests(IGitRunner gh)
     public static IReadOnlyList<PrDetails> ParseDetails(string repo, string json)
     {
         using var doc = JsonDocument.Parse(json);
+        return doc.RootElement.EnumerateArray().Select(p => Details(repo, p)).ToList();
+    }
+
+    /// <summary>One pull request, as gh writes it or as GraphQL does (lists under "nodes", a count as "totalCount").</summary>
+    internal static PrDetails Details(string repo, JsonElement p)
+    {
         static string Str(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
         static int Int(JsonElement e, string name) => e.TryGetProperty(name, out var v) ? v.ValueKind switch
         {
             JsonValueKind.Number => v.GetInt32(),
             JsonValueKind.Array => v.GetArrayLength(),
+            JsonValueKind.Object => Int(v, "totalCount"),
             _ => 0,
         } : 0;
-        static IEnumerable<JsonElement> Items(JsonElement e, string name) =>
-            e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Array ? v.EnumerateArray().ToList() : [];
-        static string Login(JsonElement e) => Str(e, "login") is { Length: > 0 } l ? l : Str(e, "name") is { Length: > 0 } n ? n : Str(e, "slug");
-        var list = new List<PrDetails>();
-        foreach (var p in doc.RootElement.EnumerateArray())
+        static IEnumerable<JsonElement> Items(JsonElement e, string name) => !e.TryGetProperty(name, out var v) ? []
+            : v.ValueKind == JsonValueKind.Array ? v.EnumerateArray().ToList()
+            : v.ValueKind == JsonValueKind.Object ? Items(v, "nodes") : [];
+        // gh names a bot "app/dependabot"; GraphQL says dependabot, a Bot.
+        static string Login(JsonElement e) => Str(e, "login") is { Length: > 0 } l ? (Str(e, "__typename") == "Bot" ? "app/" + l : l)
+            : Str(e, "name") is { Length: > 0 } n ? n : Str(e, "slug");
+        static string Asked(JsonElement e) => !e.TryGetProperty("requestedReviewer", out var r) ? Login(e) : r.ValueKind == JsonValueKind.Object ? Login(r) : "";
+        var pr = new PullRequest(
+            p.TryGetProperty("number", out var num) && num.ValueKind == JsonValueKind.Number ? num.GetInt32() : 0,
+            Str(p, "title"), Str(p, "headRefName"), Str(p, "baseRefName"), Str(p, "url"),
+            p.TryGetProperty("author", out var a) && a.ValueKind == JsonValueKind.Object ? Login(a) : "",
+            p.TryGetProperty("isDraft", out var d) && d.ValueKind == JsonValueKind.True);
+        var asked = Items(p, "reviewRequests").Select(Asked).Where(l => l.Length > 0).ToList();
+        var reviewers = new List<PrReviewer>();
+        foreach (var r in Items(p, "latestReviews"))
         {
-            var pr = new PullRequest(
-                p.TryGetProperty("number", out var num) && num.ValueKind == JsonValueKind.Number ? num.GetInt32() : 0,
-                Str(p, "title"), Str(p, "headRefName"), Str(p, "baseRefName"), Str(p, "url"),
-                p.TryGetProperty("author", out var a) && a.ValueKind == JsonValueKind.Object ? Login(a) : "",
-                p.TryGetProperty("isDraft", out var d) && d.ValueKind == JsonValueKind.True);
-            var asked = Items(p, "reviewRequests").Select(Login).Where(l => l.Length > 0).ToList();
-            var reviewers = new List<PrReviewer>();
-            foreach (var r in Items(p, "latestReviews"))
+            // A bot that reviews keeps its plain name here, as gh writes it.
+            var login = r.TryGetProperty("author", out var ra) && ra.ValueKind == JsonValueKind.Object ? Str(ra, "login") is { Length: > 0 } l ? l : Login(ra) : "";
+            if (login.Length == 0) continue;
+            var state = asked.Contains(login, StringComparer.OrdinalIgnoreCase) ? PrReviewState.Pending : Str(r, "state") switch
             {
-                var login = r.TryGetProperty("author", out var ra) && ra.ValueKind == JsonValueKind.Object ? Login(ra) : "";
-                if (login.Length == 0) continue;
-                var state = asked.Contains(login, StringComparer.OrdinalIgnoreCase) ? PrReviewState.Pending : Str(r, "state") switch
-                {
-                    "APPROVED" => PrReviewState.Approved,
-                    "CHANGES_REQUESTED" => PrReviewState.ChangesRequested,
-                    "PENDING" => PrReviewState.Pending,
-                    _ => PrReviewState.Commented,
-                };
-                var at = reviewers.FindIndex(x => x.Login.Equals(login, StringComparison.OrdinalIgnoreCase));
-                if (at >= 0) reviewers[at] = new PrReviewer(login, state); else reviewers.Add(new PrReviewer(login, state));
-            }
-            foreach (var login in asked)
-                if (!reviewers.Any(x => x.Login.Equals(login, StringComparison.OrdinalIgnoreCase))) reviewers.Add(new PrReviewer(login, PrReviewState.Pending));
-            list.Add(new PrDetails(pr, repo,
-                Items(p, "labels").Select(l => Str(l, "name")).Where(n => n.Length > 0).ToList(),
-                Items(p, "assignees").Select(Login).Where(n => n.Length > 0).ToList(),
-                reviewers, Str(p, "reviewDecision"), Str(p, "mergeable"), Int(p, "comments"), Int(p, "additions"), Int(p, "deletions"),
-                DateTimeOffset.TryParse(Str(p, "updatedAt"), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var u) ? u : DateTimeOffset.MinValue,
-                Str(p, "state")));
+                "APPROVED" => PrReviewState.Approved,
+                "CHANGES_REQUESTED" => PrReviewState.ChangesRequested,
+                "PENDING" => PrReviewState.Pending,
+                _ => PrReviewState.Commented,
+            };
+            var at = reviewers.FindIndex(x => x.Login.Equals(login, StringComparison.OrdinalIgnoreCase));
+            if (at >= 0) reviewers[at] = new PrReviewer(login, state); else reviewers.Add(new PrReviewer(login, state));
         }
-        return list;
+        foreach (var login in asked)
+            if (!reviewers.Any(x => x.Login.Equals(login, StringComparison.OrdinalIgnoreCase))) reviewers.Add(new PrReviewer(login, PrReviewState.Pending));
+        return new PrDetails(pr, repo,
+            Items(p, "labels").Select(l => Str(l, "name")).Where(n => n.Length > 0).ToList(),
+            Items(p, "assignees").Select(Login).Where(n => n.Length > 0).ToList(),
+            reviewers, Str(p, "reviewDecision"), Str(p, "mergeable"), Int(p, "comments"), Int(p, "additions"), Int(p, "deletions"),
+            DateTimeOffset.TryParse(Str(p, "updatedAt"), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var u) ? u : DateTimeOffset.MinValue,
+            Str(p, "state"));
     }
 
     public static IReadOnlyList<PullRequest> Parse(string json)

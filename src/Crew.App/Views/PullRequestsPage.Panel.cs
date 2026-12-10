@@ -80,51 +80,12 @@ public sealed partial class PullRequestsPage
         }
     }
 
-    private static readonly SavedView Hidden = PullRequestBoard.BuiltInViews.First(v => v.Filter.Hidden);
-
-    /// <summary>The list holds every open PR (All open, or Hidden, which lists them all and shows the hidden ones).</summary>
-    private static bool AllOpenList(PrFilter f) => (f with { Hidden = false }) == AllOpen.Filter;
-
-    /// <summary>How many open PRs are hidden, from a list Crew has (on screen or cached); null when it has none.</summary>
-    private int? HiddenCount(List<string> scope)
-    {
-        var hidden = _host.Settings.PrHidden;
-        var all = AllOpenList(_filter) && _fetchedAt is not null ? _prs
-            : (Cache.Get(PrListCache.Key(scope, AllOpen.Filter)) ?? Cache.Get(PrListCache.Key(scope, Hidden.Filter)))?.Prs;
-        return all?.Count(x => hidden.Contains(PullRequestBoard.SeenKey(x)));
-    }
-
-    /// <summary>The open view's count from its list (the hidden ones apart), and Hidden's when the list has every open PR. True if one changed.</summary>
-    private bool CountShown()
-    {
-        var hidden = _host.Settings.PrHidden;
-        var changed = false;
-        void Set(string name, int n)
-        {
-            if (_counts.TryGetValue(name, out var was) && was == n) return;
-            _counts[name] = n;
-            changed = true;
-        }
-        if (_viewName is not null) Set(_viewName, _prs.Count(x => PullRequestBoard.Shows(x, _filter, hidden)));
-        if (AllOpenList(_filter)) Set(Hidden.Name, _prs.Count(x => hidden.Contains(PullRequestBoard.SeenKey(x))));
-        return changed;
-    }
-
     /// <summary>Hides a PR on this PC (or brings it back): saved in Crew's settings here, never on GitHub.</summary>
     private void SetHidden(PrDetails pr, bool hide)
     {
         var key = PullRequestBoard.SeenKey(pr);
         MergeDialog.Remember(s => { if (hide) s.PrHidden.Add(key); else s.PrHidden.Remove(key); });
         if (_panelPr is { } open && Same(open, pr)) ClosePanel();
-        // Counts: the list on screen says it exactly; otherwise Hidden and All open move by one.
-        if (!AllOpenList(_filter))
-        {
-            var by = hide ? 1 : -1;
-            if (_counts.TryGetValue(Hidden.Name, out var h) && h is { } hn) _counts[Hidden.Name] = Math.Max(0, hn + by);
-            if (pr.State.Equals("OPEN", StringComparison.OrdinalIgnoreCase) && _counts.TryGetValue(AllOpen.Name, out var a) && a is { } an)
-                _counts[AllOpen.Name] = Math.Max(0, an - by);
-        }
-        CountShown();
         DrawSide();
         DrawRows();
         Toast(_root, hide ? $"#{pr.Pr.Number} hidden on this PC: it's under Hidden" : $"#{pr.Pr.Number} is back in the list");

@@ -1,7 +1,12 @@
 namespace Crew.Core.Git;
 
-/// <summary>The board's pull requests, newest first, and the repos whose gh call failed (with gh's message).</summary>
-public record BoardResult(IReadOnlyList<PrDetails> Prs, IReadOnlyList<(string Repo, string Error)> Failed);
+/// <summary>Each repo's answer, and the repos whose gh call failed (with gh's message).</summary>
+public record BoardResult(IReadOnlyDictionary<string, RepoPrs> Repos, IReadOnlyList<(string Repo, string Error)> Failed)
+{
+    /// <summary>A filter's pull requests across the repos, newest first.</summary>
+    public IReadOnlyList<PrDetails> Of(PrFilter f) =>
+        Repos.Values.SelectMany(r => r.Lists.GetValueOrDefault(PrBatch.Asked(f)) ?? []).OrderByDescending(p => p.UpdatedAt).ToList();
+}
 
 /// <summary>How risky a PR's target branch is: main/master Critical, staging/uat Warning, anything else Neutral.</summary>
 public enum BranchKind { Neutral, Warning, Critical }
@@ -13,42 +18,31 @@ public record SavedView(string Name, PrFilter Filter);
 public sealed class PullRequestBoard(PullRequests prs)
 {
     /// <summary>
-    /// Lists each repo in parallel. A repo that fails (not logged in, not on GitHub, offline) doesn't hide the others.
-    /// <paramref name="arrived"/> hears each repo's list as soon as it comes (from a background thread).
+    /// Reads every filter's list with one GitHub call per repo, the repos side by side. A repo that fails (not logged in,
+    /// not on GitHub, offline) doesn't hide the others. <paramref name="arrived"/> hears each repo's answer as soon as
+    /// it comes (from a background thread).
     /// </summary>
-    public async Task<BoardResult> LoadAsync(IReadOnlyList<string> repos, PrFilter f, CancellationToken ct,
-        Action<string, IReadOnlyList<PrDetails>>? arrived = null)
+    public async Task<BoardResult> ReadAsync(IReadOnlyList<string> repos, IReadOnlyCollection<PrFilter> filters, CancellationToken ct,
+        Action<string, RepoPrs>? arrived = null)
     {
         var results = await Task.WhenAll(repos.Select(async repo =>
         {
             try
             {
-                var list = await prs.ListAsync(repo, f, ct);
-                arrived?.Invoke(repo, list);
-                return (repo, prs: list, error: (string?)null);
+                var read = await prs.ReadAsync(repo, filters, ct);
+                arrived?.Invoke(repo, read);
+                return (repo, read: (RepoPrs?)read, error: (string?)null);
             }
             catch (OperationCanceledException) { throw; }
-            catch (Exception ex) { return (repo, prs: (IReadOnlyList<PrDetails>)[], error: ex.Message); }
+            catch (Exception ex) { return (repo, read: (RepoPrs?)null, error: (string?)ex.Message); }
         }));
         return new BoardResult(
-            results.SelectMany(r => r.prs).OrderByDescending(p => p.UpdatedAt).ToList(),
+            results.Where(r => r.read is not null).ToDictionary(r => r.repo, r => r.read!, StringComparer.OrdinalIgnoreCase),
             results.Where(r => r.error is not null).Select(r => (r.repo, r.error!)).ToList());
     }
 
     /// <summary>One pull request (opened from a notification); null when gh doesn't find it.</summary>
     public Task<PrDetails?> DetailsAsync(string repo, int number, CancellationToken ct) => prs.DetailsAsync(repo, number, ct);
-
-    /// <summary>How many PRs the filter lists across the repos (numbers only, cheap); null when every repo failed.</summary>
-    public async Task<int?> CountAsync(IReadOnlyList<string> repos, PrFilter f, CancellationToken ct)
-    {
-        var counts = await Task.WhenAll(repos.Select(async repo =>
-        {
-            try { return (int?)await prs.CountAsync(repo, f, ct); }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception) { return null; }
-        }));
-        return counts.All(c => c is null) ? null : counts.Sum(c => c ?? 0);
-    }
 
     public static readonly IReadOnlyList<string> DefaultCritical = ["main", "master"];
     public static readonly IReadOnlyList<string> DefaultWarning = ["staging", "uat"];

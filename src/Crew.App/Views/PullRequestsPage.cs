@@ -21,7 +21,7 @@ namespace Crew.App.Views;
 /// </summary>
 public sealed partial class PullRequestsPage
 {
-    // At most 3 gh at once: a load lists each repo, then counts 4 other views per repo (10 gh at once before).
+    // One gh per repo answers every view (PrBatch); at most 3 at once when there are many projects.
     private static readonly PullRequestBoard Board = new(new PullRequests(new LimitedRunner(new ProcessGitRunner("gh"), 3)));
     private static readonly PrListCache Cache = new(System.IO.Path.Combine(Paths.LocalState, "pr-cache.json"));
 
@@ -73,12 +73,12 @@ public sealed partial class PullRequestsPage
     private IReadOnlyList<PrDetails> _prs = [];
     private DateTimeOffset? _fetchedAt;
     private CancellationTokenSource? _load;
-    /// <summary>Each view's count (null while counting or when it couldn't be counted).</summary>
-    private readonly Dictionary<string, int?> _counts = new(StringComparer.OrdinalIgnoreCase);
-    private bool _counting;
-    private DateTimeOffset? _countedAt;
-    /// <summary>The view counts' own cancel: picking a view doesn't stop them (they're the same counts).</summary>
-    private CancellationTokenSource? _countLoad;
+    /// <summary>The filter <see cref="_prs"/> answers: while a new view's list is on its way, they are still the last one's.</summary>
+    private PrFilter? _prsOf;
+    /// <summary>The read of every view on its way, if one is.</summary>
+    private Reading? _reading;
+
+    private sealed record Reading(string Scope, HashSet<PrFilter> Filters, CancellationTokenSource Cancel);
 
     private enum SortBy { Updated, Into, Reviewer }
     private SortBy _sort = SortBy.Updated;
@@ -113,7 +113,8 @@ public sealed partial class PullRequestsPage
         _title.TextTrimming = TextTrimming.CharacterEllipsis;
         _title.TextWrapping = TextWrapping.NoWrap;
         _subtitle.Foreground = Theme.B(Theme.Current.Text2);
-        _refresh.Click += async (_, _) => await LoadAsync(quiet: false, recount: true);
+        // Pressed while a read is on its way: that answer is as new as another would be.
+        _refresh.Click += async (_, _) => { if (_reading is null) await LoadAsync(quiet: false, again: true); };
         var head = new Grid { ColumnDefinitions = { new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }, new ColumnDefinition { Width = GridLength.Auto } } };
         head.Children.Add(new StackPanel { Children = { _title, _subtitle } });
         _refresh.VerticalAlignment = VerticalAlignment.Top;
@@ -171,7 +172,7 @@ public sealed partial class PullRequestsPage
     }
 
     /// <summary>Fetches the list again without the skeleton (a PR was merged elsewhere, e.g. from its Diff tab).</summary>
-    public void Refresh() => _ = LoadAsync(quiet: true, recount: true); // after a merge: the views' counts changed
+    public void Refresh() => _ = LoadAsync(quiet: true, again: true);
 
     private static readonly SavedView AllOpen = PullRequestBoard.BuiltInViews.First(v => v.Name == "All open");
 
@@ -182,7 +183,7 @@ public sealed partial class PullRequestsPage
     /// <summary>The repos to list: the ticked ones, or every project's repo.</summary>
     private List<string> Scope()
     {
-        var all = _host.Settings.GitRepos();
+        var all = _host.Settings.GitRepos().Distinct(StringComparer.OrdinalIgnoreCase).ToList(); // a folder added twice is asked once
         var scope = _host.Settings.PrRepoScope;
         var ticked = all.Where(r => scope.Contains(r, StringComparer.OrdinalIgnoreCase)).ToList();
         return ticked.Count > 0 ? ticked : all;
@@ -193,133 +194,116 @@ public sealed partial class PullRequestsPage
     // ---- Loading ----
 
     /// <summary>
-    /// Shows the view's cached list at once (else a skeleton), then lists every repo through gh: each repo's rows
-    /// replace its old ones as soon as that repo answers. <paramref name="recount"/>: count the other views again
-    /// (otherwise they are counted again only when over <see cref="CountsLast"/> old: each count is a gh per view and repo).
+    /// Shows the view's cached list at once (else a skeleton), then reads every view of every repo: one GitHub call per
+    /// repo, whatever the number of views (<see cref="PrBatch"/>), so their lists and counts all come from it. Nothing is
+    /// asked while the list is fresh, or while a read that has this view in it is on its way.
+    /// <paramref name="again"/>: ask now, however fresh (Refresh, a merge).
     /// </summary>
-    private async Task LoadAsync(bool quiet, bool recount = false)
+    private async Task LoadAsync(bool quiet, bool again = false)
     {
-        if (recount) _changedAt = DateTimeOffset.Now; // Refresh, a merge: no list from before it is fresh any more
         _load?.Cancel();
         var cts = _load = new CancellationTokenSource();
         var scope = Scope();
         if (scope.Count == 0)
         {
+            _reading?.Cancel.Cancel();
+            _reading = null;
             _prs = [];
             _fetchedAt = null;
             DrawEmpty("No project repos yet. Add your project folders in Settings, Projects.", addRepo: true);
             DrawSubtitle();
             return;
         }
-        var filter = _filter;
-        var key = PrListCache.Key(scope, filter);
-        List<PrDetails> shown = [];
-        if (Cache.Get(key) is { } cached)
+        var cached = Cache.Get(PrListCache.Key(scope, _filter));
+        var fresh = !again && cached is not null && DateTimeOffset.Now - cached.FetchedAt < FreshFor;
+        if (!fresh) foreach (var repo in scope) MergeDialog.AllowedComing(repo); // the rows' merge buttons wait for this read instead of asking too
+        if (cached is not null) Show(cached.Prs, cached.FetchedAt);
+        else if (!quiet || _fetchedAt is null) DrawSkeleton();
+        if (fresh) return;
+        bool Coming() => _reading is { } r && r.Scope == PrListCache.Key(scope, AllOpen.Filter) && r.Filters.Contains(PrBatch.Asked(_filter));
+        if (!again)
         {
-            shown = [.. cached.Prs];
-            Show(shown, cached.FetchedAt, count: true);
-            // Going through the views asks GitHub nothing while their lists are fresh, and otherwise only once the view
-            // is on screen and the clicks have paused: each answer draws, and it used to land in the middle of this one.
-            if (!recount)
+            if (Coming()) return; // its answer shows on whichever view is open then
+            // Only once the view is on screen and the clicks have paused: the answer draws too.
+            if (cached is not null)
             {
-                var fresh = cached.FetchedAt > _changedAt && DateTimeOffset.Now - cached.FetchedAt < FreshFor;
-                if (fresh && _countedAt is { } last && DateTimeOffset.Now - last <= CountsLast) return;
                 try { await Task.Delay(300, cts.Token); }
                 catch (OperationCanceledException) { return; }
-                if (fresh) { _ = CountViewsAsync(scope, filter); return; }
+                if (Coming()) return;
             }
         }
-        else if (!quiet || _fetchedAt is null) DrawSkeleton();
-        else shown = [.. _prs];
+        await ReadAsync(scope);
+    }
 
-        var done = false;
-        void Arrived(string repo, IReadOnlyList<PrDetails> list) => _root.DispatcherQueue.TryEnqueue(() =>
+    private async Task ReadAsync(List<string> scope)
+    {
+        _reading?.Cancel.Cancel();
+        var filters = Views().Select(v => v.Filter).Append(_filter).Select(PrBatch.Asked).ToHashSet();
+        var reading = _reading = new Reading(PrListCache.Key(scope, AllOpen.Filter), filters, new CancellationTokenSource());
+        DrawSide(); // placeholders where no count is known yet
+        // What each repo had before: shown until it answers, and kept when it fails (stale beats gone; the toast says why).
+        var before = filters.ToDictionary(f => f, f => Cache.Get(PrListCache.Key(scope, f))?.Prs ?? []);
+        var got = new Dictionary<string, RepoPrs>(StringComparer.OrdinalIgnoreCase);
+        List<PrDetails> ListOf(PrFilter f) =>
+            [.. scope.SelectMany(r => got.TryGetValue(r, out var read) ? read.Lists[f] : before[f].Where(x => x.Repo.Equals(r, StringComparison.OrdinalIgnoreCase)))
+                .OrderByDescending(x => x.UpdatedAt)];
+
+        void Arrived(string repo, RepoPrs read) => _root.DispatcherQueue.TryEnqueue(() =>
         {
-            if (done || cts.IsCancellationRequested) return;
-            shown = [.. shown.Where(x => !x.Repo.Equals(repo, StringComparison.OrdinalIgnoreCase)).Concat(list).OrderByDescending(x => x.UpdatedAt)];
-            Show(shown, DateTimeOffset.Now, count: false);
+            if (reading.Cancel.IsCancellationRequested) return;
+            MergeDialog.AllowedCame(repo, read.Allowed);
+            got[repo] = read;
+            // The last one is drawn once, below, with everything.
+            if (got.Count < scope.Count && filters.Contains(PrBatch.Asked(_filter))) Show(ListOf(PrBatch.Asked(_filter)), DateTimeOffset.Now);
         });
         BoardResult result;
-        try { result = await Task.Run(() => Board.LoadAsync(scope, filter, cts.Token, Arrived)); }
+        try { result = await Task.Run(() => Board.ReadAsync(scope, [.. filters], reading.Cancel.Token, Arrived)); }
         catch (OperationCanceledException) { return; }
-        catch (Exception ex)
-        {
-            Log.Write($"pull requests: {ex.Message}");
-            if (cts.IsCancellationRequested) return;
-            Toast(_root, $"Couldn't list pull requests: {FirstLine(ex.Message)}", error: true);
-            if (_fetchedAt is null) DrawEmpty("Couldn't list pull requests.", addRepo: false);
-            else DrawRows(); // the last list again, in place of the skeleton
-            return;
-        }
-        if (cts.IsCancellationRequested) return;
-        done = true;
+        if (reading.Cancel.IsCancellationRequested) return;
+        _reading = null;
+        foreach (var (repo, read) in result.Repos) got[repo] = read;
         // One toast for every repo that failed: toasts shown together would sit on top of each other.
         if (result.Failed.Count > 0)
         {
-            foreach (var (repo, error) in result.Failed) Log.Write($"pull requests: {RepoName(repo)}: {error}");
+            foreach (var (repo, error) in result.Failed)
+            {
+                Log.Write($"pull requests: {RepoName(repo)}: {error}");
+                MergeDialog.AllowedCame(repo, null);
+            }
             Toast(_root, string.Join("\n", result.Failed.Select(f => $"{RepoName(f.Repo)}: {FirstLine(f.Error)}")), error: true);
         }
-        // A repo that failed keeps its last rows (stale beats gone); the toast said why.
-        var failed = result.Failed.Select(f => f.Repo).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        List<PrDetails> list = [.. result.Prs.Concat(shown.Where(x => failed.Contains(x.Repo))).OrderByDescending(x => x.UpdatedAt)];
         var now = DateTimeOffset.Now;
-        Show(list, now, count: true);
-        if (failed.Count < scope.Count) _ = Task.Run(() => Cache.Put(key, list, now));
-        if (recount || _countedAt is not { } counted || now - counted > CountsLast) _ = CountViewsAsync(scope, filter);
+        if (got.Count > 0)
+        {
+            Cache.Keep(filters.Select(f => new KeyValuePair<string, IReadOnlyList<PrDetails>>(PrListCache.Key(scope, f), ListOf(f))), now);
+            _ = Task.Run(Cache.Save);
+        }
+        var open = PrBatch.Asked(_filter);
+        if (got.Count == 0 && Cache.Get(PrListCache.Key(scope, open)) is null) DrawEmpty("Couldn't list pull requests.", addRepo: false);
+        else if (got.Count > 0 && filters.Contains(open)) Show(ListOf(open), now);
+        DrawSide();
     }
 
-    /// <summary>How long the other views' counts are kept before a load counts them again (Refresh always does).</summary>
-    private static readonly TimeSpan CountsLast = TimeSpan.FromMinutes(5);
-
-    /// <summary>A view picked again this soon after its list came shows that list and asks GitHub nothing (Refresh always asks).</summary>
+    /// <summary>Going through the views this soon after they were read asks GitHub nothing (Refresh always asks).</summary>
     private static readonly TimeSpan FreshFor = TimeSpan.FromMinutes(1);
 
-    /// <summary>When the pull requests last changed from here (a merge) or were asked for with Refresh.</summary>
-    private DateTimeOffset _changedAt;
-
-    /// <summary>Puts a list on the table. <paramref name="count"/>: it's the whole list, so it's also the view's count.</summary>
-    private void Show(IReadOnlyList<PrDetails> prs, DateTimeOffset fetchedAt, bool count)
+    /// <summary>Puts the open view's list on the table.</summary>
+    private void Show(IReadOnlyList<PrDetails> prs, DateTimeOffset fetchedAt)
     {
         _prs = prs;
+        _prsOf = PrBatch.Asked(_filter);
         _fetchedAt = fetchedAt;
-        if (count && CountShown()) DrawSide();
+        DrawSide();
         RefreshChoices();
         DrawRows();
     }
 
-    /// <summary>
-    /// Each other view's count (gh lists only their numbers). Known counts stay up while they're counted again, and a
-    /// view with a cached list shows that list's count meanwhile: nothing blinks. Failures stay quiet here.
-    /// </summary>
-    private async Task CountViewsAsync(List<string> scope, PrFilter current)
+    /// <summary>How many pull requests a view lists, from its list (the one on screen, else the last one read); null before the first read.</summary>
+    private int? CountOf(SavedView v, List<string> scope)
     {
-        _countLoad?.Cancel();
-        var cts = _countLoad = new CancellationTokenSource();
-        _countedAt = DateTimeOffset.Now;
-        // Hidden is counted here, from a list of open PRs Crew already has; gh can't count what only this PC knows.
-        if (!current.Hidden && HiddenCount(scope) is { } h && _counts.GetValueOrDefault(Hidden.Name) != h) { _counts[Hidden.Name] = h; DrawSide(); }
-        var others = Views().Where(v => v.Filter != current && !v.Filter.Hidden).ToList();
-        foreach (var v in others)
-            if (!_counts.TryGetValue(v.Name, out var known) || known is null)
-                _counts[v.Name] = Cache.Get(PrListCache.Key(scope, v.Filter))?.Prs.Count;
-        var before = others.ToDictionary(v => v.Name, v => _counts[v.Name]);
-        _counting = true;
-        if (before.Values.Any(c => c is null)) DrawSide(); // placeholders only where no count is known
-        await Task.WhenAll(others.Select(async v =>
-        {
-            try
-            {
-                var n = await Task.Run(() => Board.CountAsync(scope, v.Filter, cts.Token), cts.Token);
-                // gh counts the hidden ones too: take off those a cached list of the view shows.
-                if (n is not null && Cache.Get(PrListCache.Key(scope, v.Filter)) is { } cached)
-                    n = Math.Max(0, n.Value - cached.Prs.Count(x => _host.Settings.PrHidden.Contains(PullRequestBoard.SeenKey(x))));
-                if (!cts.IsCancellationRequested && n is not null) _counts[v.Name] = n;
-            }
-            catch (Exception) { }
-        }));
-        if (cts.IsCancellationRequested) return;
-        _counting = false;
-        if (others.Any(v => before[v.Name] != _counts[v.Name]) || before.Values.Any(c => c is null)) DrawSide();
+        var f = PrBatch.Asked(v.Filter);
+        var list = _prsOf == f ? _prs : Cache.Get(PrListCache.Key(scope, f))?.Prs;
+        return list?.Count(x => PullRequestBoard.Shows(x, v.Filter, _host.Settings.PrHidden));
     }
 
     // ---- Sidebar ----
@@ -342,17 +326,18 @@ public sealed partial class PullRequestsPage
     private void DrawSide()
     {
         var theme = Theme.Current;
+        var scope = Scope();
         UIElement Nav(SavedView v, bool menu)
         {
             var on = v.Name == _viewName;
-            var count = _counts.GetValueOrDefault(v.Name);
-            return SideItem($"view:{v.Name}|{on}|{menu}", (v, count, count is null && _counting && !on, theme), () => NavRow(v, menu));
+            var count = CountOf(v, scope);
+            var coming = count is null && _reading is not null && !on;
+            return SideItem($"view:{v.Name}|{on}|{menu}", (v, count, coming, theme), () => NavRow(v, menu, count, coming));
         }
         UIElement Header(string text, bool first = false) => SideItem("head:" + text, theme, () => SideHeader(text, first));
 
         List<UIElement> want = [Header("Views", first: true), .. PullRequestBoard.BuiltInViews.Select(v => Nav(v, menu: false)), Header("Repos")];
-        var scope = Scope();
-        foreach (var repo in _host.Settings.GitRepos())
+        foreach (var repo in _host.Settings.GitRepos().Distinct(StringComparer.OrdinalIgnoreCase))
         {
             var box = (CheckBox)SideItem("repo:" + repo, theme, () =>
             {
@@ -417,12 +402,12 @@ public sealed partial class PullRequestsPage
     };
 
     /// <summary>A view in the sidebar: its name and count; the open one on the accent tint. Saved ones get a ⋯ menu.</summary>
-    private UIElement NavRow(SavedView v, bool menu)
+    private UIElement NavRow(SavedView v, bool menu, int? shown, bool coming)
     {
         var p = Theme.Current;
         var on = v.Name == _viewName;
         var name = new TextBlock { Text = v.Name, TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal, VerticalAlignment = VerticalAlignment.Center };
-        FrameworkElement count = _counts.TryGetValue(v.Name, out var n) && n is { } c
+        FrameworkElement count = shown is { } c
             ? new Border
             {
                 Background = Theme.B(p.Card2),
@@ -431,7 +416,7 @@ public sealed partial class PullRequestsPage
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = new TextBlock { Text = c.ToString(System.Globalization.CultureInfo.CurrentCulture), FontSize = 12, Foreground = Theme.B(on ? p.AccentText : p.Text2) },
             }
-            : _counting && v.Name != _viewName ? Bone(18, 12) : new Border();
+            : coming ? Bone(18, 12) : new Border();
         var line = new Grid { ColumnDefinitions = { new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }, new ColumnDefinition { Width = GridLength.Auto } }, ColumnSpacing = 8 };
         line.Children.Add(name);
         Grid.SetColumn(count, 1);
@@ -480,9 +465,10 @@ public sealed partial class PullRequestsPage
         if (scope.Count == all.Count) scope = []; // every repo: also the ones added later
         MergeDialog.Remember(s => s.PrRepoScope = [.. scope]);
         if (!Scope().Contains(_repoPick, StringComparer.OrdinalIgnoreCase)) _repoPick = "";
-        _counts.Clear();
+        _prsOf = null; // the list on screen is the other repos'
+        DrawSide();
         DrawFilters();
-        _ = LoadAsync(quiet: false, recount: true);
+        _ = LoadAsync(quiet: false);
     }
 
     private void PickView(SavedView v)
@@ -496,7 +482,7 @@ public sealed partial class PullRequestsPage
             Persist();
             DrawSide();
             DrawFilters();
-            _ = LoadAsync(quiet: false, recount: false); // up to its first wait: the cached list is on the table
+            _ = LoadAsync(quiet: false); // up to its first wait: the cached list is on the table
             _root.UpdateLayout(); // it would run right after anyway; here the rows it makes count in the time
         }
         Log.Write($"timing: pull requests {v.Name}: {_rowsBuilt} rows built, in {clicked.ElapsedMilliseconds} ms");
@@ -538,7 +524,6 @@ public sealed partial class PullRequestsPage
         var view = new SavedView(name, _filter);
         MergeDialog.Remember(s => s.PrSavedFilters = [.. s.PrSavedFilters, view]);
         _viewName = name;
-        _counts[name] = _prs.Count;
         Persist();
         DrawSide();
         DrawFilters();
@@ -549,7 +534,6 @@ public sealed partial class PullRequestsPage
     private void RenameView(SavedView v, string name)
     {
         MergeDialog.Remember(s => s.PrSavedFilters = s.PrSavedFilters.Select(x => x.Name == v.Name ? x with { Name = name } : x).ToList());
-        if (_counts.Remove(v.Name, out var n)) _counts[name] = n;
         if (_viewName == v.Name) { _viewName = name; Persist(); }
         DrawSide();
         DrawSubtitle();
@@ -558,7 +542,6 @@ public sealed partial class PullRequestsPage
     private void DeleteView(SavedView v)
     {
         MergeDialog.Remember(s => s.PrSavedFilters = s.PrSavedFilters.Where(x => x.Name != v.Name).ToList());
-        _counts.Remove(v.Name);
         if (_viewName == v.Name) { _viewName = MatchView(_filter)?.Name; Persist(); }
         DrawSide();
         DrawFilters();
@@ -640,7 +623,7 @@ public sealed partial class PullRequestsPage
         Persist();
         DrawSide();
         DrawFilters();
-        _ = LoadAsync(quiet: false, recount: false);
+        _ = LoadAsync(quiet: false);
     }
 
     /// <summary>Back to every open PR of every listed repo, with no search.</summary>
