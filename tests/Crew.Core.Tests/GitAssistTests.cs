@@ -84,6 +84,60 @@ public class GitAssistTests
     }
 
     [Fact]
+    public void A_model_that_reads_for_itself_is_told_where_to_look_not_sent_the_contents()
+    {
+        var state = new GitState("Crew", "ship", true, [B("ship", 1, 0, current: true), B("late", 0, 5)], [new StashEntry("stash@{0}", "WIP", Now)],
+            LastPullAll: [new BranchPull("jeff", PullOutcome.Skipped, Reason: "it would conflict")], SelectedBranch: "ship",
+            SelectedCommit: new LogCommit("00be11faaaa", ["f82e2f5"], "Souheir", Now.AddHours(-3), "Bank new flow"),
+            CommitFiles: [new CommitFile("z.py", null, "M", 1, 0)], CommitDiff: "+subject_id", OpenFile: "crud/offered_course.py");
+        var prompt = GitAssist.Prompt(state, [], "what does this do?", Now, reads: true);
+        Assert.Contains("Checked out: ship (uncommitted changes)", prompt);
+        Assert.Contains("Selected commit: 00be11f", prompt);
+        Assert.Contains("Open on screen: crud/offered_course.py, its diff in 00be11f", prompt);
+        Assert.Contains("jeff (it would conflict)", prompt); // Crew's own doing: git can't tell it
+        Assert.Contains("Only read", prompt);
+        foreach (var sent in new[] { "+subject_id", "Local branches", "WIP", "z.py" }) Assert.DoesNotContain(sent, prompt);
+    }
+
+    [Theory]
+    [InlineData("claude", "auto")]
+    [InlineData("codex", "auto")]
+    [InlineData("opencode", "readonly")]
+    [InlineData("deepcode", "readonly")]
+    [InlineData("claude-ollama-laptop", "readonly")]
+    public void Auto_only_for_the_providers_that_have_it(string provider, string mode)
+    {
+        Assert.Equal(mode, GitAssist.ModeFor(new ModelRef(provider, "m"), readOnly: false));
+        Assert.Equal("readonly", GitAssist.ModeFor(new ModelRef(provider, "m"), readOnly: true));
+    }
+
+    [Fact]
+    public async Task Each_model_is_asked_in_its_own_mode_in_the_repos_folder()
+    {
+        var relay = new ModeRelay();
+        var s = new Crew.Core.Settings.CrewSettings { GitModel = new ModelRef("claude", "opus"), AiChain = [new ModelRef("opencode", "free")] };
+        Assert.True(GitAssist.NeedsDiff(s, readOnly: false)); // the second one can't look for itself
+        var state = new GitState("Crew", "ship", false, [B("ship", 0, 0, current: true)], []);
+        var (answer, _, _) = await GitAssist.AskAsync(relay, state, [], "hi", s, CancellationToken.None, folder: "C:/repo");
+        Assert.Equal("fine", answer?.Text);
+        Assert.Equal([("claude", "auto", "C:/repo"), ("opencode", "readonly", "C:/repo")], relay.Asked.Select(r => (r.Provider, r.Mode, r.Cwd)));
+        Assert.DoesNotContain("Local branches", relay.Asked[0].Prompt);
+        Assert.Contains("Local branches", relay.Asked[1].Prompt);
+    }
+
+    /// <summary>The first model fails, the second answers.</summary>
+    private sealed class ModeRelay : IRelay
+    {
+        public List<AskRequest> Asked { get; } = [];
+        public Task<IReadOnlyList<RelayProviderModels>> ModelsAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<RelayProviderModels>>([]);
+        public Task<AskResult> AskAsync(AskRequest r, CancellationToken ct)
+        {
+            Asked.Add(r);
+            return Task.FromResult(new AskResult(Asked.Count == 1 ? null : "{\"answer\":\"fine\"}", null, r.Provider, r.Model, Asked.Count == 1 ? "busy" : null, 0));
+        }
+    }
+
+    [Fact]
     public void By_names_the_provider_and_model_that_answered()
     {
         static AskResult R(string? provider, string? model) => new("a", null, provider, model, null, 0);

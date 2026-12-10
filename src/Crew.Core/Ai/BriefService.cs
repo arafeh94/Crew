@@ -145,13 +145,14 @@ public static class RelayTargets
     /// <summary>
     /// Asks each model in the chain until one answers with something <paramref name="parse"/> accepts.
     /// Models locked or disabled by <paramref name="health"/> are skipped; failures are reported to it.
+    /// <paramref name="shape"/> fits the request to the model about to be asked (its mode, folder, prompt).
     /// </summary>
     /// <summary>Told about each model that failed and how long it took (the app logs it).</summary>
     public static Action<string>? Attempt { get; set; }
 
     public static async Task<((AskResult Result, T Parsed)? Ok, string? Error)> AskFirstAsync<T>(
         IRelay relay, string prompt, JsonElement? schema, CrewSettings s, Parser<T> parse, CancellationToken ct, IModelHealth? health = null,
-        Action<ModelRef>? trying = null, AiJob job = AiJob.Default) where T : class
+        Action<ModelRef>? trying = null, AiJob job = AiJob.Default, Func<ModelRef, AskRequest, AskRequest>? shape = null) where T : class
     {
         // Why each model didn't answer, so the error names them all (not just the last one tried).
         var reasons = new List<string>();
@@ -167,7 +168,7 @@ public static class RelayTargets
                 continue;
             }
             trying?.Invoke(model); // e.g. a progress line naming the model being asked
-            var r = await relay.AskAsync(req, ct);
+            var r = await relay.AskAsync(shape?.Invoke(model, req) ?? req, ct);
             if (r.Error is null && parse(r, out var parsed) && parsed is not null)
                 return ((r, parsed), null);
             if (r.Error is { } err) health?.ReportFailure(model, err, now);

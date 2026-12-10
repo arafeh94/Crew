@@ -32,7 +32,19 @@ public static class GitAssist
     public static IReadOnlyList<CommitFile> DiffFiles(IReadOnlyList<CommitFile> files, string? open, bool whole) =>
         !whole && files.FirstOrDefault(f => f.Path == open) is { } one ? [one] : files.OrderByDescending(f => f.Path == open).ToList();
 
-    public static string Prompt(GitState s, IReadOnlyList<(bool Mine, string Text)> history, string question, DateTimeOffset now)
+    /// <summary>
+    /// Auto, unless the developer picked Read only or the model has no auto mode of its own: OpenCode's and DeepCode's
+    /// "auto" is full access, an Ollama model's can't run git, and a Relay route may hold any of them.
+    /// </summary>
+    public static string ModeFor(ModelRef m, bool readOnly) =>
+        readOnly || m.IsAuto || m.Provider is not { Length: > 0 } p || p.StartsWith("opencode", StringComparison.OrdinalIgnoreCase)
+            || p.StartsWith("deepcode", StringComparison.OrdinalIgnoreCase) || p.Contains("ollama", StringComparison.OrdinalIgnoreCase) ? "readonly" : "auto";
+
+    /// <summary>Whether a model that may be asked can't run git, so a picked commit's diff has to be sent.</summary>
+    public static bool NeedsDiff(CrewSettings s, bool readOnly) => s.ChainFor(AiJob.Git).Any(m => ModeFor(m, readOnly) == "readonly");
+
+    /// <param name="reads">The model runs git in the repo's folder: it's told where to look, not sent what's there.</param>
+    public static string Prompt(GitState s, IReadOnlyList<(bool Mine, string Text)> history, string question, DateTimeOffset now, bool reads = false)
     {
         var b = new StringBuilder();
         b.AppendLine("You help a developer with git in Crew's Git tab, a GUI git client. Answer their question about this repository.");
@@ -45,21 +57,29 @@ public static class GitAssist
         b.AppendLine($"Repository: {s.Repo}");
         b.AppendLine($"Checked out: {(s.Current.Length > 0 ? s.Current : "detached HEAD")}{(s.Dirty ? " (uncommitted changes)" : "")}");
         // Explaining a commit needs none of the rest of the repo.
-        if (!s.WholeCommit) AppendRepo(b, s, question, now);
+        if (!s.WholeCommit && !reads) AppendRepo(b, s, question, now);
+        // What Crew did isn't in git: the branches it left out of the last Pull all.
+        if (reads && s.LastPullAll?.Where(p => p.Outcome == PullOutcome.Skipped).ToList() is { Count: > 0 } skipped)
+            b.AppendLine("Skipped by the last Pull all: " + string.Join(", ", skipped.Select(p => $"{p.Branch} ({p.Reason})")));
         if (s.SelectedBranch is { } sel) b.AppendLine($"On screen: branch {sel}");
         if (s.SelectedCommit is { } c)
         {
             b.AppendLine($"Selected commit: {c.Short} \"{c.Subject}\" by {c.Author}, {Ago(c.At, now)}{(c.Parents.Count > 1 ? " (a merge)" : "")}");
-            if (s.CommitFiles is { Count: > 0 } files)
+            if (!reads && s.CommitFiles is { Count: > 0 } files)
                 b.AppendLine("Files: " + string.Join(", ", files.Take(15).Select(f => $"{f.Status} {f.Path} +{f.Added} −{f.Removed}")) + (files.Count > 15 ? $", and {files.Count - 15} more" : ""));
             if (s.OpenFile is { Length: > 0 } open)
-                b.AppendLine($"Open on screen: {open}, its diff in this commit. \"This file\", \"this\" or \"here\" means it.");
-            if (s.CommitDiff is { Length: > 0 } diff)
+                b.AppendLine($"Open on screen: {open}, its diff in {c.Short}. \"This file\", \"this\" or \"here\" means it.");
+            if (!reads && s.CommitDiff is { Length: > 0 } diff)
             {
                 var max = s.WholeCommit ? MaxDiff : ShortDiff;
                 b.AppendLine((s.OpenFile is not { Length: > 0 } ? "Its diff" : s.WholeCommit ? "Its diff, the open file first" : "The open file's diff") + (diff.Length > max ? " (only the start: it's long)" : "") + ":");
                 b.AppendLine(diff.Length > max ? diff[..max] : diff);
             }
+        }
+        if (reads)
+        {
+            b.AppendLine("You're in the repository's folder. Look up only what the question needs, yourself: git show, diff, log, blame,");
+            b.AppendLine("branch -vv, stash list, or the files. Only read: no edits, commits, checkouts or fetches. A change goes in the plan.");
         }
         if (history.Count > 0)
         {
@@ -108,16 +128,25 @@ public static class GitAssist
         return d.TotalHours < 1 ? $"{Math.Max(1, (int)d.TotalMinutes)}m ago" : d.TotalDays < 1 ? $"{(int)d.TotalHours}h ago" : $"{(int)d.TotalDays}d ago";
     }
 
-    /// <summary>Asks; a change comes back with a plan from the branch on screen (else the one checked out).</summary>
+    /// <summary>
+    /// Asks, in the repo's <paramref name="folder"/>; a change comes back with a plan from the branch on screen (else the
+    /// one checked out). A model in Auto looks things up itself; one that only reads is sent them, briefly.
+    /// </summary>
     public static async Task<(GitAnswer? Answer, string? By, string? Error)> AskAsync(IRelay relay, GitState state, IReadOnlyList<(bool Mine, string Text)> history,
-        string question, CrewSettings s, CancellationToken ct, IModelHealth? health = null)
+        string question, CrewSettings s, CancellationToken ct, IModelHealth? health = null, string? folder = null)
     {
         using var aiLabel = AiLog.As("Git", state.Repo);
         var from = state.SelectedBranch ?? state.Current;
         var names = state.Branches.Select(b => b.Name).ToHashSet();
         bool Parse(AskResult r, out GitAnswer? answer) => (answer = GitAgent.Parse(r, from, names)) is not null;
-        var (ok, error) = await RelayTargets.AskFirstAsync<GitAnswer>(relay, Prompt(state, history, question, DateTimeOffset.Now), GitAgent.Schema, s,
-            Parse, ct, health, job: AiJob.Git);
+        var now = DateTimeOffset.Now;
+        AskRequest Shape(ModelRef m, AskRequest r)
+        {
+            var mode = folder is null ? "readonly" : ModeFor(m, s.GitAskReadOnly);
+            return r with { Mode = mode, Cwd = folder, Prompt = mode == "auto" ? Prompt(state, history, question, now, reads: true) : r.Prompt };
+        }
+        var (ok, error) = await RelayTargets.AskFirstAsync<GitAnswer>(relay, Prompt(state, history, question, now), GitAgent.Schema, s,
+            Parse, ct, health, job: AiJob.Git, shape: Shape);
         return ok is { } r ? (r.Parsed, By(r.Result), null) : (null, null, error);
     }
 

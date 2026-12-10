@@ -260,6 +260,9 @@ public class CrewSettings
     /// <summary>The Git button and tab (branches, pull, stash, cherry-pick, AI help): on unless turned off in Settings → Git.</summary>
     public bool GitUi { get; set; } = true;
 
+    /// <summary>Ask Claude in the Git tab only reads. Off: Auto, for the models that have it (<see cref="Git.GitAssist.ModeFor"/>).</summary>
+    public bool GitAskReadOnly { get; set; }
+
     /// <summary>
     /// Deleting a branch in the Git tab: "ask" (a dialog each time), "delete" (its copy on origin goes too) or "keep"
     /// (only this PC's). The dialog's Don't ask again sets it; Settings → Git changes it.

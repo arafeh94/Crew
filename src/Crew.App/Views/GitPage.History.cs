@@ -532,7 +532,7 @@ internal sealed partial class GitPage
                 var log = await _git.LogAsync(_repo, [$"refs/heads/{target}..refs/heads/{branch}"], 30, CancellationToken.None);
                 var question = $"Write a pull request from {branch} into {target}. Its commits: " + string.Join("; ", log.Select(c => c.Subject)) +
                     ". First line: the title (under 70 characters, no prefix). Then a blank line and the description: what changed and why, as short bullet points. Only the pull request text.";
-                var (answer, _, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, State(), [], question, _host.Settings, CancellationToken.None, _host.Health));
+                var (answer, _, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, State(), [], question, _host.Settings, CancellationToken.None, _host.Health, _repo));
                 if (answer is null) { Toast(_root, "AI couldn't write it: " + error, error: true); return; }
                 var lines = answer.Text.Trim().Split('\n');
                 title.Text = lines[0].Trim().TrimStart('#', ' ');

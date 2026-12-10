@@ -182,7 +182,9 @@ internal sealed partial class GitPage
             var (repo, commit, open) = (_repo, _selCommit, _openFile);
             // Asked now: files may have changed in an editor since the page was read, and a new file counts.
             state = state with { Dirty = await Task.Run(() => _git.DirtyAsync(repo, CancellationToken.None, newFiles: true)) };
-            if (commit is { } c)
+            state = state with { OpenFile = commit is null ? null : open, WholeCommit = whole && commit is not null };
+            // Read only for a model that can't run git: one in Auto looks the commit up itself.
+            if (commit is { } c && GitAssist.NeedsDiff(_host.Settings, _host.Settings.GitAskReadOnly))
             {
                 if (_commitDiffForAi is not { } kept || kept.Commit != c.Hash || kept.Open != open || kept.Whole != whole)
                 {
@@ -191,9 +193,9 @@ internal sealed partial class GitPage
                     state = state with { CommitFiles = files };
                     _commitDiffForAi = kept;
                 }
-                state = state with { CommitDiff = kept.Text, OpenFile = open, WholeCommit = whole };
+                state = state with { CommitDiff = kept.Text };
             }
-            var (answer, by, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, question, _host.Settings, CancellationToken.None, _host.Health));
+            var (answer, by, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, question, _host.Settings, CancellationToken.None, _host.Health, repo));
             _turns.Add(answer is not null ? new ChatTurn(ChatTurn.Claude, answer.Text, DateTimeOffset.Now, By: by) : new ChatTurn(ChatTurn.Claude, "", DateTimeOffset.Now, Error: error ?? "No answer."));
             if (answer?.Plan is { } plan) _turns.Add(new ChatTurn(ChangeRole, NewCard(plan, question), DateTimeOffset.Now));
         }
