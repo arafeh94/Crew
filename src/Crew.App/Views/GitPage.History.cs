@@ -140,7 +140,7 @@ internal sealed partial class GitPage
         _detail.Children.Add(detailBody);
         _cherry.Click += async (_, _) => await CherryPickAsync();
         _revert.Click += async (_, _) => await RevertAsync();
-        _explain.Click += (_, _) => { if (_selCommit is { } c) Ask($"Explain commit {c.Short} \"{c.Subject}\": what it changes and why, and anything risky."); };
+        _explain.Click += (_, _) => { if (_selCommit is { } c) Ask($"Explain commit {c.Short} \"{c.Subject}\": what it changes and why, and anything risky.", whole: true); };
 
         var col = new Grid();
         var graphRow = new RowDefinition { Height = ResizeGrip.RowHeight(GraphHeight, new GridLength(1, GridUnitType.Star)), MinHeight = 100 };

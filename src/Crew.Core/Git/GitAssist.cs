@@ -5,10 +5,13 @@ using Crew.Core.Settings;
 
 namespace Crew.Core.Git;
 
-/// <summary>What the Git tab shows, for the assistant: the repo's state and what's selected.</summary>
+/// <summary>
+/// What the Git tab shows, for the assistant: the repo's state and what's selected. <c>WholeCommit</c>: the question is
+/// about the commit itself (Explain), so its whole diff goes; otherwise only the open file's, and cut short.
+/// </summary>
 public sealed record GitState(string Repo, string Current, bool Dirty, IReadOnlyList<LocalBranch> Branches, IReadOnlyList<StashEntry> Stashes,
     IReadOnlyList<BranchPull>? LastPullAll = null, string? SelectedBranch = null, LogCommit? SelectedCommit = null,
-    IReadOnlyList<CommitFile>? CommitFiles = null, string? CommitDiff = null, string? OpenFile = null);
+    IReadOnlyList<CommitFile>? CommitFiles = null, string? CommitDiff = null, string? OpenFile = null, bool WholeCommit = false);
 
 /// <summary>
 /// The Git tab's assistant: answers a question about the repo from its state (branches, ahead/behind, stashes, the
@@ -17,12 +20,17 @@ public sealed record GitState(string Repo, string Current, bool Dirty, IReadOnly
 /// </summary>
 public static class GitAssist
 {
-    /// <summary>The most diff text sent: a big commit is cut, and the answer says it saw only the start.</summary>
-    public const int MaxDiff = 14000;
+    /// <summary>The most diff text sent: all of a commit to explain it, little for any other question (every question pays for it).</summary>
+    public const int MaxDiff = 14000, ShortDiff = 4000;
 
-    /// <summary>A commit's files in the order their diffs are sent: the open one first, so a big commit's cut never drops it.</summary>
-    public static IReadOnlyList<CommitFile> DiffOrder(IReadOnlyList<CommitFile> files, string? open) =>
-        files.OrderByDescending(f => f.Path == open).ToList();
+    /// <summary>The earlier messages sent, and the most of each.</summary>
+    private const int Turns = 6, TurnLength = 600;
+
+    private static string Cut(string text, int max) => text.Length > max ? text[..max] + "…" : text;
+
+    /// <summary>The files whose diffs are sent, in order: all of a commit to explain, the open one first; else the open one alone.</summary>
+    public static IReadOnlyList<CommitFile> DiffFiles(IReadOnlyList<CommitFile> files, string? open, bool whole) =>
+        !whole && files.FirstOrDefault(f => f.Path == open) is { } one ? [one] : files.OrderByDescending(f => f.Path == open).ToList();
 
     public static string Prompt(GitState s, IReadOnlyList<(bool Mine, string Text)> history, string question, DateTimeOffset now)
     {
@@ -36,12 +44,49 @@ public static class GitAssist
         b.AppendLine();
         b.AppendLine($"Repository: {s.Repo}");
         b.AppendLine($"Checked out: {(s.Current.Length > 0 ? s.Current : "detached HEAD")}{(s.Dirty ? " (uncommitted changes)" : "")}");
+        // Explaining a commit needs none of the rest of the repo.
+        if (!s.WholeCommit) AppendRepo(b, s, question, now);
+        if (s.SelectedBranch is { } sel) b.AppendLine($"On screen: branch {sel}");
+        if (s.SelectedCommit is { } c)
+        {
+            b.AppendLine($"Selected commit: {c.Short} \"{c.Subject}\" by {c.Author}, {Ago(c.At, now)}{(c.Parents.Count > 1 ? " (a merge)" : "")}");
+            if (s.CommitFiles is { Count: > 0 } files)
+                b.AppendLine("Files: " + string.Join(", ", files.Take(15).Select(f => $"{f.Status} {f.Path} +{f.Added} −{f.Removed}")) + (files.Count > 15 ? $", and {files.Count - 15} more" : ""));
+            if (s.OpenFile is { Length: > 0 } open)
+                b.AppendLine($"Open on screen: {open}, its diff in this commit. \"This file\", \"this\" or \"here\" means it.");
+            if (s.CommitDiff is { Length: > 0 } diff)
+            {
+                var max = s.WholeCommit ? MaxDiff : ShortDiff;
+                b.AppendLine((s.OpenFile is not { Length: > 0 } ? "Its diff" : s.WholeCommit ? "Its diff, the open file first" : "The open file's diff") + (diff.Length > max ? " (only the start: it's long)" : "") + ":");
+                b.AppendLine(diff.Length > max ? diff[..max] : diff);
+            }
+        }
+        if (history.Count > 0)
+        {
+            b.AppendLine();
+            b.AppendLine("The conversation so far (the developer may have moved on since: the question is about what's on screen now, above):");
+            foreach (var (mine, text) in history.TakeLast(Turns)) b.AppendLine((mine ? "Developer: " : "You: ") + Cut(text, TurnLength));
+        }
+        b.AppendLine();
+        b.AppendLine("Question: " + question.Trim());
+        b.AppendLine("Reply as JSON: {\"answer\": \"...\"}, adding \"plan\": {\"branch\", \"steps\", \"message\"} only for a change.");
+        return b.ToString();
+    }
+
+    /// <summary>The branches, stashes and last Pull all, briefly: in full only the branches a question is likely about.</summary>
+    private static void AppendRepo(StringBuilder b, GitState s, string question, DateTimeOffset now)
+    {
+        bool First(LocalBranch x) => x.Current || x.Name == s.SelectedBranch || question.Contains(x.Name, StringComparison.OrdinalIgnoreCase);
+        bool Matters(LocalBranch x) => First(x) || x.Ahead > 0 || x.Behind > 0 || x.UpstreamGone;
         b.AppendLine("Local branches (upstream, ahead/behind, last commit):");
-        foreach (var br in s.Branches.Take(40))
+        foreach (var br in s.Branches.Where(Matters).OrderByDescending(First).Take(10))
         {
             var up = br.Upstream is null ? "no upstream" : br.UpstreamGone ? $"{br.Upstream} (gone)" : $"{br.Upstream} ↑{br.Ahead} ↓{br.Behind}";
             b.AppendLine($"- {br.Name}{(br.Current ? " [current]" : "")}: {up}; \"{br.Subject}\" {Ago(br.At, now)}{(br.Worktree.Length > 0 && !br.Current ? " (checked out in another worktree)" : "")}");
         }
+        var (more, quiet) = (s.Branches.Count(Matters) - 10, s.Branches.Where(x => !Matters(x)).ToList());
+        if (more > 0) b.AppendLine($"and {more} more ahead or behind");
+        if (quiet.Count > 0) b.AppendLine($"{quiet.Count} more, in sync or never pushed: " + string.Join(", ", quiet.Take(12).Select(x => x.Name)) + (quiet.Count > 12 ? "…" : ""));
         if (s.Stashes.Count > 0)
         {
             b.AppendLine("Stashes:");
@@ -50,33 +95,10 @@ public static class GitAssist
         if (s.LastPullAll is { Count: > 0 } pulls)
         {
             b.AppendLine("Last Pull all branches:");
-            foreach (var p in pulls)
-                b.AppendLine($"- {p.Branch}: {p.Outcome switch { PullOutcome.Pulled => $"pulled {p.Commits} commit(s)", PullOutcome.UpToDate => "up to date", _ => "skipped, " + p.Reason }}");
+            foreach (var p in pulls.Where(p => p.Outcome != PullOutcome.UpToDate))
+                b.AppendLine($"- {p.Branch}: {(p.Outcome == PullOutcome.Pulled ? $"pulled {p.Commits} commit(s)" : "skipped, " + p.Reason)}");
+            if (pulls.Count(p => p.Outcome == PullOutcome.UpToDate) is > 0 and var same) b.AppendLine($"- {same} already up to date");
         }
-        if (s.SelectedBranch is { } sel) b.AppendLine($"On screen: branch {sel}");
-        if (s.SelectedCommit is { } c)
-        {
-            b.AppendLine($"Selected commit: {c.Short} \"{c.Subject}\" by {c.Author}, {Ago(c.At, now)}{(c.Parents.Count > 1 ? " (a merge)" : "")}");
-            if (s.CommitFiles is { Count: > 0 } files)
-                b.AppendLine("Files: " + string.Join(", ", files.Take(30).Select(f => $"{f.Status} {f.Path} +{f.Added} −{f.Removed}")));
-            if (s.OpenFile is { Length: > 0 } open)
-                b.AppendLine($"Open on screen: {open}, its diff in this commit. \"This file\", \"this\" or \"here\" means it.");
-            if (s.CommitDiff is { Length: > 0 } diff)
-            {
-                b.AppendLine("Its diff" + (s.OpenFile is { Length: > 0 } ? ", the open file first" : "") + (diff.Length > MaxDiff ? " (only the start: it's long)" : "") + ":");
-                b.AppendLine(diff.Length > MaxDiff ? diff[..MaxDiff] : diff);
-            }
-        }
-        if (history.Count > 0)
-        {
-            b.AppendLine();
-            b.AppendLine("The conversation so far (the developer may have moved on since: the question is about what's on screen now, above):");
-            foreach (var (mine, text) in history.TakeLast(10)) b.AppendLine((mine ? "Developer: " : "You: ") + text);
-        }
-        b.AppendLine();
-        b.AppendLine("Question: " + question.Trim());
-        b.AppendLine("Reply as JSON: {\"answer\": \"...\"}, adding \"plan\": {\"branch\", \"steps\", \"message\"} only for a change.");
-        return b.ToString();
     }
 
     private static string Ago(DateTimeOffset at, DateTimeOffset now)

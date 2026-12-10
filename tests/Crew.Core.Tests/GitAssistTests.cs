@@ -47,16 +47,40 @@ public class GitAssistTests
     }
 
     [Fact]
-    public void The_open_file_is_named_and_its_diff_goes_first()
+    public void The_open_file_is_named_and_only_its_diff_is_sent()
     {
         CommitFile[] files = [new("a.py", null, "M", 1, 0), new("crud/offered_course.py", null, "M", 1, 0), new("z.py", null, "M", 1, 0)];
-        Assert.Equal(["crud/offered_course.py", "a.py", "z.py"], GitAssist.DiffOrder(files, "crud/offered_course.py").Select(f => f.Path));
-        Assert.Equal(files, GitAssist.DiffOrder(files, null));
+        Assert.Equal(["crud/offered_course.py"], GitAssist.DiffFiles(files, "crud/offered_course.py", whole: false).Select(f => f.Path));
+        Assert.Equal(["crud/offered_course.py", "a.py", "z.py"], GitAssist.DiffFiles(files, "crud/offered_course.py", whole: true).Select(f => f.Path)); // Explain
+        Assert.Equal(files, GitAssist.DiffFiles(files, null, whole: false));
 
         var state = new GitState("Crew", "ship", false, [B("ship", 0, 0, current: true)], [],
             SelectedCommit: new LogCommit("00be11faaaa", ["f82e2f5"], "Souheir", Now.AddHours(-3), "Bank new flow"), CommitFiles: files, CommitDiff: "+subject_id", OpenFile: "crud/offered_course.py");
         Assert.Contains("Open on screen: crud/offered_course.py", GitAssist.Prompt(state, [], "what does this do?", Now));
         Assert.DoesNotContain("Open on screen", GitAssist.Prompt(state with { OpenFile = null }, [], "what does this do?", Now));
+    }
+
+    [Fact]
+    public void An_ordinary_question_carries_little()
+    {
+        var commit = new LogCommit("9c1f2b0aaaa", ["1e44d6a"], "Ahmad", Now.AddHours(-3), "Refit");
+        var branches = Enumerable.Range(0, 25).Select(i => B("quiet" + i, 0, 0)).Append(B("ship", 1, 0, current: true)).Append(B("late", 0, 5)).ToList();
+        var state = new GitState("Crew", "ship", false, branches, [], SelectedCommit: commit,
+            CommitFiles: Enumerable.Range(0, 40).Select(i => new CommitFile($"f{i}.cs", null, "M", 1, 0)).ToList(), CommitDiff: new string('x', GitAssist.MaxDiff));
+        var prompt = GitAssist.Prompt(state, [(false, new string('y', 5000))], "why?", Now);
+        Assert.DoesNotContain(new string('x', GitAssist.ShortDiff + 1), prompt);
+        Assert.DoesNotContain(new string('y', 601), prompt);
+        Assert.Contains("- late: origin/x ↑0 ↓5", prompt);
+        Assert.DoesNotContain("- quiet0", prompt);
+        Assert.Contains("25 more, in sync or never pushed: quiet0, quiet1", prompt);
+        Assert.Contains("and 25 more", prompt);
+        Assert.Contains("- quiet7: ", GitAssist.Prompt(state, [], "is quiet7 old?", Now)); // named in the question
+        var explain = GitAssist.Prompt(state with { WholeCommit = true }, [], "Explain it", Now);
+        Assert.Contains(new string('x', GitAssist.MaxDiff), explain);
+        Assert.DoesNotContain("Local branches", explain);
+        var pulled = GitAssist.Prompt(state with { LastPullAll = [new("a", PullOutcome.UpToDate), new("b", PullOutcome.UpToDate), new("late", PullOutcome.Skipped, Reason: "it would conflict")] }, [], "why?", Now);
+        Assert.Contains("- late: skipped, it would conflict", pulled);
+        Assert.Contains("- 2 already up to date", pulled);
     }
 
     [Fact]

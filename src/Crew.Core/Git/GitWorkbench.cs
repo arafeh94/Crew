@@ -43,9 +43,9 @@ public sealed class GitWorkbench(IGitRunner git)
     public async Task<string> CurrentAsync(string repo, CancellationToken ct) =>
         (await git.RunAsync(repo, ["branch", "--show-current"], ct)).Trim();
 
-    /// <summary>Uncommitted changes to tracked files.</summary>
-    public async Task<bool> DirtyAsync(string repo, CancellationToken ct) =>
-        (await git.RunAsync(repo, ["status", "--porcelain", "--untracked-files=no"], ct)).Trim().Length > 0;
+    /// <summary>Uncommitted changes to tracked files; with <paramref name="newFiles"/>, files git doesn't know yet count too.</summary>
+    public async Task<bool> DirtyAsync(string repo, CancellationToken ct, bool newFiles = false) =>
+        (await git.RunAsync(repo, ["status", "--porcelain", newFiles ? "--untracked-files=normal" : "--untracked-files=no"], ct)).Trim().Length > 0;
 
     /// <summary>Every local branch, the current one first, then the most recently changed.</summary>
     public async Task<IReadOnlyList<LocalBranch>> BranchesAsync(string repo, CancellationToken ct)

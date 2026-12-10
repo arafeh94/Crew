@@ -39,7 +39,7 @@ internal sealed partial class GitPage
     private readonly Dictionary<string, Button> _suggestionButtons = [];
     private readonly TextBlock _askWhere = new() { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     /// <summary>The picked commit's diff for the assistant, and the open file it starts with (null: not read yet).</summary>
-    private (string Commit, string? Open, string Text)? _commitDiffForAi;
+    private (string Commit, string? Open, bool Whole, string Text)? _commitDiffForAi;
     private bool _asking;
 
     // Ask Claude folds to a strip on the right edge (kept between runs).
@@ -161,10 +161,11 @@ internal sealed partial class GitPage
 
     /// <summary>What the assistant sees: the repo's state and what's picked on screen.</summary>
     private GitState State() => new(Name(_repo), _current, _dirty, _branches, _stashes, _lastPullAll, _selBranch, _selCommit,
-        _selCommit is null ? null : _commitFiles, _commitDiffForAi is { } d && d.Commit == _selCommit?.Hash ? d.Text : null, _selCommit is null ? null : _openFile);
+        _selCommit is null ? null : _commitFiles);
 
     /// <summary>Asks the assistant (a toast's Ask AI, a suggestion, Explain, or the box).</summary>
-    private async void Ask(string question)
+    /// <param name="whole">About the commit itself: its whole diff goes, not only the open file's.</param>
+    private async void Ask(string question, bool whole = false)
     {
         question = question.Trim();
         if (question.Length == 0 || _asking || _repo.Length == 0) return;
@@ -178,17 +179,19 @@ internal sealed partial class GitPage
         {
             // What's on screen when the question is sent: picking something else while its diff is read doesn't change it.
             var state = State();
-            if (_selCommit is { } c)
+            var (repo, commit, open) = (_repo, _selCommit, _openFile);
+            // Asked now: files may have changed in an editor since the page was read, and a new file counts.
+            state = state with { Dirty = await Task.Run(() => _git.DirtyAsync(repo, CancellationToken.None, newFiles: true)) };
+            if (commit is { } c)
             {
-                var open = _openFile;
-                if (_commitDiffForAi is not { } kept || kept.Commit != c.Hash || kept.Open != open)
+                if (_commitDiffForAi is not { } kept || kept.Commit != c.Hash || kept.Open != open || kept.Whole != whole)
                 {
-                    var files = await _git.FilesAsync(_repo, c.Hash, CancellationToken.None); // remembered: the list may still be loading
-                    kept = (c.Hash, open, await CommitDiffAsync(c, GitAssist.DiffOrder(files, open)));
+                    var files = await _git.FilesAsync(repo, c.Hash, CancellationToken.None); // remembered: the list may still be loading
+                    kept = (c.Hash, open, whole, await CommitDiffAsync(repo, c, GitAssist.DiffFiles(files, open, whole), whole ? GitAssist.MaxDiff : GitAssist.ShortDiff));
                     state = state with { CommitFiles = files };
                     _commitDiffForAi = kept;
                 }
-                state = state with { CommitDiff = kept.Text };
+                state = state with { CommitDiff = kept.Text, OpenFile = open, WholeCommit = whole };
             }
             var (answer, by, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, question, _host.Settings, CancellationToken.None, _host.Health));
             _turns.Add(answer is not null ? new ChatTurn(ChatTurn.Claude, answer.Text, DateTimeOffset.Now, By: by) : new ChatTurn(ChatTurn.Claude, "", DateTimeOffset.Now, Error: error ?? "No answer."));
@@ -353,14 +356,13 @@ internal sealed partial class GitPage
         }
     }
 
-    /// <summary>The picked commit's diff for the assistant, file by file, up to <see cref="GitAssist.MaxDiff"/>.</summary>
-    private async Task<string> CommitDiffAsync(LogCommit c, IReadOnlyList<CommitFile> files)
+    /// <summary>The picked commit's diff for the assistant, file by file, until it's over <paramref name="max"/> characters.</summary>
+    private async Task<string> CommitDiffAsync(string repo, LogCommit c, IReadOnlyList<CommitFile> files, int max)
     {
         var text = new System.Text.StringBuilder();
-        var repo = _repo;
         foreach (var f in files)
         {
-            if (text.Length > GitAssist.MaxDiff) break;
+            if (text.Length > max) break;
             try
             {
                 var unified = await new ProcessGitRunner().RunAsync(repo, ["diff-tree", "-p", "-M", "--root", "-m", "--first-parent", "--unified=3", "--no-commit-id", c.Hash, "--", f.Path], CancellationToken.None);

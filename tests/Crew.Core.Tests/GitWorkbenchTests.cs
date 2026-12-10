@@ -24,6 +24,16 @@ public class GitWorkbenchTests : IDisposable
         catch (IOException) { }
     }
 
+    [Fact]
+    public async Task A_new_file_counts_as_uncommitted_only_when_asked()
+    {
+        await SetUp();
+        Assert.False(await Bench.DirtyAsync(Mine, CancellationToken.None, newFiles: true));
+        await File.WriteAllTextAsync(Path.Combine(Mine, "new.txt"), "x");
+        Assert.True(await Bench.DirtyAsync(Mine, CancellationToken.None, newFiles: true));
+        Assert.False(await Bench.DirtyAsync(Mine, CancellationToken.None));
+    }
+
     private Task<string> Git(string repo, params string[] args) => _git.RunAsync(repo, args, CancellationToken.None);
 
     private async Task Commit(string repo, string file, string text, string message)
