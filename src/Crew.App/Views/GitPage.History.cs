@@ -20,7 +20,6 @@ internal sealed partial class GitPage
 
     private string? _selBranch;
     private LogCommit? _selCommit;
-    private string? _historyBranch;
     private IReadOnlyList<CommitFile> _commitFiles = [];
     private int _commitLoad, _branchLoad;
     private CancellationTokenSource? _branchCts;
@@ -397,7 +396,6 @@ internal sealed partial class GitPage
         _detailOf = DetailOf(c);
         _commitDiffForAi = null;
         MarkCommit();
-        MarkHistory();
         var load = ++_commitLoad;
         var now = DateTimeOffset.Now;
         _detail.Visibility = Visibility.Visible;
@@ -495,74 +493,6 @@ internal sealed partial class GitPage
         if (!await ConfirmAsync(_root.XamlRoot, $"Revert {c.Short}?", $"A new commit on {_current} undoes \"{c.Subject}\". If it would conflict, nothing changes.", "Revert", "Cancel")) return;
         await RunAsync($"Reverted {c.Short}", ct => _git.RevertAsync(_repo, c, ct),
             $"Reverting {c.Short} \"{c.Subject}\" conflicts. What would I have to resolve?");
-    }
-
-    // ---- History (left tab): the checked-out branch's commits --------------------------------------------------
-
-    private async Task LoadHistoryAsync()
-    {
-        if (_repo.Length == 0 || _current.Length == 0) return;
-        try
-        {
-            var repo = _repo;
-            var commits = await Task.Run(() => _git.LogAsync(repo, ["HEAD"], 100, CancellationToken.None));
-            if (repo != _repo) return;
-            _historyBranch = _current;
-            var now = DateTimeOffset.Now;
-            foreach (var gone in _historyRows.Keys.Except(commits.Select(c => c.Hash)).ToList())
-            {
-                _historyList.Children.Remove(_historyRows[gone]);
-                _historyRows.Remove(gone);
-            }
-            for (var i = 0; i < commits.Count; i++)
-            {
-                var c = commits[i];
-                if (!_historyRows.TryGetValue(c.Hash, out var row)) _historyRows[c.Hash] = row = HistoryRow(c, now);
-                if (_historyList.Children.IndexOf(row) != i)
-                {
-                    _historyList.Children.Remove(row);
-                    _historyList.Children.Insert(i, row);
-                }
-            }
-            MarkHistory();
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException) { Log.Error("git history", ex); }
-    }
-
-    private Border HistoryRow(LogCommit c, DateTimeOffset now)
-    {
-        var p = P;
-        var mark = new Border { Background = Theme.Soft(p.Accent), CornerRadius = new CornerRadius(6), Visibility = Visibility.Collapsed, IsHitTestVisible = false };
-        var text = new StackPanel
-        {
-            Spacing = 2,
-            Padding = new Thickness(12, 7, 10, 7),
-            Children =
-            {
-                new TextBlock { Text = c.Subject, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis },
-                new TextBlock
-                {
-                    FontSize = 11.5,
-                    Inlines =
-                    {
-                        new Microsoft.UI.Xaml.Documents.Run { Text = c.Short + "  ", FontFamily = Mono, Foreground = Theme.B(p.AccentText) },
-                        new Microsoft.UI.Xaml.Documents.Run { Text = $"{c.Author} · {Ago(c.At, now)}", Foreground = Theme.B(p.Text2) },
-                    },
-                },
-            },
-        };
-        var card = new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(p.Card, 0), Child = new Grid { Children = { mark, text } }, Tag = mark };
-        return Pressable(card, () =>
-        {
-            if (_selBranch != _current) { _selBranch = _current; MarkSelectedBranch(); _selCommit = c; _ = ShowBranchAsync(keepCommit: true); }
-            else _ = SelectCommitAsync(c);
-        });
-    }
-
-    private void MarkHistory()
-    {
-        foreach (var (hash, row) in _historyRows)
-            ((Border)row.Tag).Visibility = hash == _selCommit?.Hash ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // ---- Create PR ----------------------------------------------------------------------------------------------

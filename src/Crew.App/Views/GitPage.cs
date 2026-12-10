@@ -11,8 +11,8 @@ namespace Crew.App.Views;
 
 /// <summary>
 /// The Git tab: a GUI git client for the configured repos. Across the top the repository, the branch and Pull; on
-/// the left Branches (with Pull all branches at the bottom: it skips a branch that would conflict), Stashes and
-/// History; in the middle the picked branch, its commit graph and the picked commit's files and diff; on the right
+/// the left Branches (with Pull all branches at the bottom: it skips a branch that would conflict) and Stashes;
+/// in the middle the picked branch, its commit graph and the picked commit's files and diff; on the right
 /// the assistant (<see cref="GitAssist"/>), which knows what's on screen. Every action is the user's click, and one
 /// that would conflict is undone and said (<see cref="GitWorkbench"/>). Rows are built once per branch, stash or
 /// commit and changed in place.
@@ -63,12 +63,11 @@ internal sealed partial class GitPage
     private readonly Button _stash = CrewButton("\uE8F1", "Stash");
 
     // Left
-    private readonly Segments _tabs = new([("", "Branches"), ("", "Stashes"), ("", "History")], new Thickness(0));
+    private readonly Segments _tabs = new([("", "Branches"), ("", "Stashes")], new Thickness(0));
     private readonly TextBox _filter = new() { PlaceholderText = "Filter branches", Padding = new Thickness(0, 6, 8, 6) };
     private Grid _filterBox = null!; // the filter with its icon (Parent is null until the page is on screen)
     private readonly StackPanel _branchList = new() { Spacing = 2 };
     private readonly StackPanel _stashList = new() { Spacing = 6 };
-    private readonly StackPanel _historyList = new() { Spacing = 0 };
     private readonly ScrollViewer _leftScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     private readonly Button _pullAll = CrewButton("\uE896", "Pull all branches");
     private readonly StackPanel _branchFoot = new() { Spacing = 8 };
@@ -76,7 +75,6 @@ internal sealed partial class GitPage
     // Each repo's rows stay in memory (GitPage.Memory.cs): coming back to a repo shows them at once.
     private Dictionary<string, BranchRow> _branchRows = [];
     private Dictionary<string, Border> _stashRows = [];
-    private readonly Dictionary<string, Border> _historyRows = [];
 
     public UIElement Root => _root;
 
@@ -292,7 +290,7 @@ internal sealed partial class GitPage
 
     // ---- Left column --------------------------------------------------------------------------------------------
 
-    // The branches, stashes and history fold to a strip on the left edge (kept between runs), as Ask Claude does on the right.
+    // The branches and stashes fold to a strip on the left edge (kept between runs), as Ask Claude does on the right.
     private readonly ColumnDefinition _leftColumn = new();
     private Grid _leftPanel = null!;
     private Border _leftStrip = null!;
@@ -327,7 +325,7 @@ internal sealed partial class GitPage
         var filter = _filterBox = SearchField(_filter);
         filter.Margin = new Thickness(12, 0, 12, 8);
         _leftEmpty.Foreground = Theme.B(P.Text3);
-        _leftScroll.Content = new StackPanel { Padding = new Thickness(8, 0, 8, 12), Children = { _branchList, _stashList, _historyList, _leftEmpty } };
+        _leftScroll.Content = new StackPanel { Padding = new Thickness(8, 0, 8, 12), Children = { _branchList, _stashList, _leftEmpty } };
         _pullAll.HorizontalAlignment = HorizontalAlignment.Left;
         _branchFoot.Padding = new Thickness(16, 12, 16, 14);
         _branchFoot.BorderBrush = Theme.B(P.Border);
@@ -365,12 +363,10 @@ internal sealed partial class GitPage
         var tab = _tabs.Selected;
         _branchList.Visibility = tab == 0 ? Visibility.Visible : Visibility.Collapsed;
         _stashList.Visibility = tab == 1 ? Visibility.Visible : Visibility.Collapsed;
-        _historyList.Visibility = tab == 2 ? Visibility.Visible : Visibility.Collapsed;
         _branchFoot.Visibility = tab == 0 ? Visibility.Visible : Visibility.Collapsed;
         _filterBox.Visibility = tab == 0 ? Visibility.Visible : Visibility.Collapsed;
         _leftEmpty.Visibility = Visibility.Collapsed;
         if (tab == 1 && _stashes.Count == 0) Empty("No stashes. Stash (at the top) puts your uncommitted changes aside.");
-        if (tab == 2) _ = LoadHistoryAsync();
     }
 
     private void Empty(string text)
@@ -802,9 +798,6 @@ internal sealed partial class GitPage
         _fetched = false;
         _lastPullAll = null;
         var known = Recall(path);
-        _historyList.Children.Clear();
-        _historyRows.Clear();
-        _historyBranch = null;
         Repos();
         ResetAssistant();
         if (path.Length == 0)
@@ -889,7 +882,6 @@ internal sealed partial class GitPage
             ShowStashes();
             if (_selBranch is null || _branches.All(b => b.Name != _selBranch)) SelectBranch(_current.Length > 0 ? _current : _branches.FirstOrDefault()?.Name);
             else await ShowBranchAsync(keepCommit: true);
-            if (_tabs.Selected == 2) _ = LoadHistoryAsync();
             ShowSuggestions();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
