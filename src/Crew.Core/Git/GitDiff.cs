@@ -5,6 +5,9 @@ namespace Crew.Core.Git;
 /// <summary>A branch compared with the base branch it came from, in one repo.</summary>
 public record DiffRange(string Repo, string RepoPath, string Branch, string Ref, string BaseName, string Base);
 
+/// <summary>A pull request's range, and its newest commit on this PC.</summary>
+public record PrRange(DiffRange Range, string Head);
+
 /// <summary>A changed file. Status: A added, M modified, D deleted, R renamed. Added/Removed are -1 for a binary file.</summary>
 public record DiffFile(DiffRange Range, string Path, string? OldPath, char Status, int Added, int Removed)
 {
@@ -77,14 +80,33 @@ public sealed class GitDiffService(IGitRunner git)
     /// so a deleted or forked branch still works) against where it left the base branch. Only fetches; never touches
     /// the working tree or a branch.
     /// </summary>
-    public async Task<DiffRange> PrRangeAsync(string repoPath, int number, string baseBranch, CancellationToken ct)
+    public async Task<PrRange> PrRangeAsync(string repoPath, int number, string baseBranch, CancellationToken ct)
     {
+        // Both in one fetch: nearly all of a fetch is connecting and asking what's new, and two at once share FETCH_HEAD.
+        await git.RunAsync(repoPath, ["fetch", "origin", $"+pull/{number}/head:{PrRef(number)}", baseBranch], ct);
+        return await PrRangeHereAsync(repoPath, number, baseBranch, ct);
+    }
+
+    /// <summary>
+    /// The same without asking GitHub, when this PC already has the pull request's newest commit
+    /// (<paramref name="headSha"/>): a diff opened before shows at once. Null when it doesn't.
+    /// </summary>
+    public async Task<PrRange?> PrRangeOnDiskAsync(string repoPath, int number, string baseBranch, string headSha, CancellationToken ct)
+    {
+        if (headSha.Length == 0) return null;
+        try { return await PrRangeHereAsync(repoPath, number, baseBranch, ct) is { } r && r.Head == headSha ? r : null; }
+        catch (InvalidOperationException) { return null; } // never fetched here
+    }
+
+    private static string PrRef(int number) => $"refs/crew/pr/{number}";
+
+    private async Task<PrRange> PrRangeHereAsync(string repoPath, int number, string baseBranch, CancellationToken ct)
+    {
+        var fork = git.RunAsync(repoPath, ["merge-base", $"refs/remotes/origin/{baseBranch}", PrRef(number)], ct);
+        var head = git.RunAsync(repoPath, ["rev-parse", "--verify", PrRef(number)], ct);
+        await Task.WhenAll(fork, head);
         var repo = System.IO.Path.GetFileName(repoPath.TrimEnd('\\', '/'));
-        var head = $"refs/crew/pr/{number}";
-        await git.RunAsync(repoPath, ["fetch", "origin", $"+pull/{number}/head:{head}"], ct);
-        await git.RunAsync(repoPath, ["fetch", "origin", baseBranch], ct);
-        var mergeBase = (await git.RunAsync(repoPath, ["merge-base", $"refs/remotes/origin/{baseBranch}", head], ct)).Trim();
-        return new DiffRange(repo, repoPath, $"#{number}", head, baseBranch, mergeBase);
+        return new PrRange(new DiffRange(repo, repoPath, $"#{number}", PrRef(number), baseBranch, (await fork).Trim()), (await head).Trim());
     }
 
     /// <summary>
@@ -155,9 +177,10 @@ public sealed class GitDiffService(IGitRunner git)
     public async Task<IReadOnlyList<DiffFile>> FilesAsync(DiffRange range, CancellationToken ct)
     {
         var span = $"{range.Base}...{range.Ref}";
-        var names = await git.RunAsync(range.RepoPath, ["diff", "-M", "--name-status", "-z", span], ct);
-        var stats = await git.RunAsync(range.RepoPath, ["diff", "-M", "--numstat", "-z", span], ct);
-        return Files(range, names, stats);
+        var names = git.RunAsync(range.RepoPath, ["diff", "-M", "--name-status", "-z", span], ct);
+        var stats = git.RunAsync(range.RepoPath, ["diff", "-M", "--numstat", "-z", span], ct);
+        await Task.WhenAll(names, stats);
+        return Files(range, await names, await stats);
     }
 
     /// <summary>Joins `git diff --name-status -z` and `--numstat -z` output into files.</summary>

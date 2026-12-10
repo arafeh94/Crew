@@ -10,9 +10,9 @@ public enum PrReviewState { Pending, Commented, ChangesRequested, Approved }
 
 public record PrReviewer(string Login, PrReviewState State);
 
-/// <summary>A pull request as the Pull Requests page lists it. Repo: the repo's folder on this PC.</summary>
+/// <summary>A pull request as the Pull Requests page lists it. Repo: the repo's folder on this PC. HeadSha: its newest commit ("" when not known).</summary>
 public record PrDetails(PullRequest Pr, string Repo, IReadOnlyList<string> Labels, IReadOnlyList<string> Assignees, IReadOnlyList<PrReviewer> Reviewers,
-    string ReviewDecision, string Mergeable, int Comments, int Additions, int Deletions, DateTimeOffset UpdatedAt, string State)
+    string ReviewDecision, string Mergeable, int Comments, int Additions, int Deletions, DateTimeOffset UpdatedAt, string State, string HeadSha = "")
 {
     /// <summary>
     /// Merges when GitHub would let it: not a draft, nobody asking for changes, no review still required, and no
@@ -64,7 +64,7 @@ public sealed class PullRequests(IGitRunner gh)
         Parse(await gh.RunAsync(repo, ["pr", "list", "--state", "open", "--limit", "50", "--json", "number,title,headRefName,baseRefName,url,author,isDraft"], ct));
 
     /// <summary>The fields the Pull Requests page shows.</summary>
-    public const string DetailFields = "number,title,headRefName,baseRefName,url,author,isDraft,labels,assignees,reviewRequests,latestReviews,reviewDecision,comments,additions,deletions,updatedAt,mergeable,state";
+    public const string DetailFields = "number,title,headRefName,baseRefName,url,author,isDraft,labels,assignees,reviewRequests,latestReviews,reviewDecision,comments,additions,deletions,updatedAt,mergeable,state,headRefOid";
 
     /// <summary>
     /// gh's arguments for a filtered list: at most 100 open PRs, or the 40 most recent closed / merged ones (asking
@@ -180,7 +180,7 @@ public sealed class PullRequests(IGitRunner gh)
             Items(p, "assignees").Select(Login).Where(n => n.Length > 0).ToList(),
             reviewers, Str(p, "reviewDecision"), Str(p, "mergeable"), Int(p, "comments"), Int(p, "additions"), Int(p, "deletions"),
             DateTimeOffset.TryParse(Str(p, "updatedAt"), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var u) ? u : DateTimeOffset.MinValue,
-            Str(p, "state"));
+            Str(p, "state"), Str(p, "headRefOid"));
     }
 
     public static IReadOnlyList<PullRequest> Parse(string json)

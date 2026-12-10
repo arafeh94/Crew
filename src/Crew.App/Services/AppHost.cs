@@ -105,19 +105,19 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         IEnumerable<Crew.Core.Git.GitBranch> branches, CancellationToken ct, string? baseBranch = null) => Task.Run(async () =>
     {
         var repos = Settings.GitRepos();
-        var result = new List<(Crew.Core.Git.DiffRange, IReadOnlyList<Crew.Core.Git.DiffFile>)>();
-        foreach (var b in branches)
+        var read = await Task.WhenAll(branches.Select(async b =>
         {
+            (Crew.Core.Git.DiffRange, IReadOnlyList<Crew.Core.Git.DiffFile>)? none = null;
             var path = repos.FirstOrDefault(r => Path.GetFileName(r.TrimEnd('\\', '/')).Equals(b.Repo, StringComparison.OrdinalIgnoreCase));
-            if (path is null) continue;
+            if (path is null) return none;
             try
             {
-                if (await Diff.RangeAsync(path, b.Name, baseBranch is null ? Settings.BaseBranches : [baseBranch], ct) is not { } range) continue;
-                result.Add((range, await Diff.FilesAsync(range, ct)));
+                if (await Diff.RangeAsync(path, b.Name, baseBranch is null ? Settings.BaseBranches : [baseBranch], ct) is not { } range) return none;
+                return (range, await Diff.FilesAsync(range, ct));
             }
-            catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write($"diff: {b.Repo}/{b.Name}: {ex.Message}"); }
-        }
-        return (IReadOnlyList<(Crew.Core.Git.DiffRange, IReadOnlyList<Crew.Core.Git.DiffFile>)>)result;
+            catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write($"diff: {b.Repo}/{b.Name}: {ex.Message}"); return none; }
+        }));
+        return (IReadOnlyList<(Crew.Core.Git.DiffRange, IReadOnlyList<Crew.Core.Git.DiffFile>)>)read.Where(r => r is not null).Select(r => r!.Value).ToList();
     }, ct);
 
     /// <summary>The issue, its history and transitions, plus what git says about it when repos are set.</summary>

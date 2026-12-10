@@ -89,16 +89,27 @@ public class PrCommentsTests
     }
 
     [Fact]
-    public void Reads_the_latest_verdict()
+    public async Task One_call_reads_the_pull_request_its_threads_and_the_latest_verdict()
     {
-        var v = PrComments.ParseVerdict("""
-            {"comments":[
-              {"body":"**Claude's review**\n\nNot ready.\n\n<!-- crew-review-summary -->","createdAt":"2026-12-02T10:00:00Z"},
-              {"body":"LGTM","createdAt":"2026-12-02T11:00:00Z"},
-              {"body":"**Claude's review**\n\nReady after one fix.\n\n<!-- crew-review-summary -->","createdAt":"2026-12-03T10:00:00Z"}]}
+        var gh = new FakeGh();
+        gh.Answers.Enqueue(() => """
+            {"data":{"repository":{"pullRequest":{"number":891,"title":"t","headRefName":"h","headRefOid":"4f7f867","baseRefName":"dev","url":"u","isDraft":false,
+              "author":{"__typename":"User","login":"ann"},"mergeable":"MERGEABLE","state":"OPEN","comments":{"totalCount":3},
+              "talk":{"nodes":[
+                {"body":"**Claude's review**\n\nNot ready.\n\n<!-- crew-review-summary -->","createdAt":"2026-12-02T10:00:00Z"},
+                {"body":"LGTM","createdAt":"2026-12-02T11:00:00Z"},
+                {"body":"**Claude's review**\n\nReady after one fix.\n\n<!-- crew-review-summary -->","createdAt":"2026-12-03T10:00:00Z"}]},
+              "reviewThreads":{"nodes":[{"id":"T1","isResolved":false,"path":"a.py","line":4,"diffSide":"RIGHT",
+                "comments":{"nodes":[{"databaseId":5,"body":"Why?","createdAt":"2026-12-03T10:00:00Z","author":{"login":"sam"}}]}}]}}}}}
             """);
-        Assert.Equal("Ready after one fix.", v!.Value.Text);
-        Assert.Null(PrComments.ParseVerdict("""{"comments":[]}"""));
+        var r = await new PrComments(gh).ReviewAsync("C:/r", 891, CancellationToken.None);
+        var query = Assert.Single(gh.Calls).Last();
+        Assert.Contains("talk:comments(last:100)", query);
+        Assert.Contains("fragment Full on PullRequest", query);
+        Assert.Equal("Ready after one fix.", r.Verdict!.Value.Text);
+        Assert.Equal(("T1", 4), (Assert.Single(r.Threads).Id, r.Threads[0].Line));
+        Assert.Equal(("4f7f867", 3, "C:/r"), (r.Details!.HeadSha, r.Details.Comments, r.Details.Repo));
+        Assert.Null(PrComments.ParseReview("C:/r", """{"data":{"repository":{"pullRequest":null}}}""").Details);
     }
 
     [Fact]

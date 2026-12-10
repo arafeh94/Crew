@@ -98,7 +98,7 @@ public class GitDiffServiceTests : IDisposable
         catch (IOException) { }
     }
 
-    private Task Git(params string[] args) => _git.RunAsync(_repo, args, CancellationToken.None);
+    private Task<string> Git(params string[] args) => _git.RunAsync(_repo, args, CancellationToken.None);
     private Task Commit(string m) => Git("-c", "user.name=Sam", "-c", "user.email=s@e.com", "commit", "-q", "-m", m);
     private Task Write(string path, string text)
     {
@@ -148,6 +148,45 @@ public class GitDiffServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task One_fetch_brings_the_pull_request_and_its_base()
+    {
+        // _repo is "GitHub": dev, and a pull request whose branch is gone (only pull/7/head has it).
+        await Git("init", "-q", "-b", "dev");
+        await Write("a.txt", "one\n");
+        await Git("add", ".");
+        await Commit("initial");
+        var mine = _repo + "-clone";
+        await _git.RunAsync(_repo, ["clone", "-q", _repo, mine], CancellationToken.None);
+        try
+        {
+            var diff = new GitDiffService(_git);
+            Assert.Null(await diff.PrRangeOnDiskAsync(mine, 7, "dev", "4f7f867", CancellationToken.None)); // never fetched here
+
+            await Write("dev.txt", "dev moved on\n");
+            await Git("add", ".");
+            await Commit("dev moved");
+            var fork = (await Git("rev-parse", "HEAD")).Trim();
+            await Git("checkout", "-q", "--detach");
+            await Write("a.txt", "two\n");
+            await Git("add", ".");
+            await Commit("the change");
+            var head = (await Git("rev-parse", "HEAD")).Trim();
+            await Git("update-ref", "refs/pull/7/head", head);
+            await Git("checkout", "-q", "dev");
+
+            var r = await diff.PrRangeAsync(mine, 7, "dev", CancellationToken.None);
+            Assert.Equal((fork, head), (r.Range.Base, r.Head)); // the base's new commit came too
+            Assert.Equal(["a.txt"], (await diff.FilesAsync(r.Range, CancellationToken.None)).Select(f => f.Path));
+            Assert.Equal(r, await diff.PrRangeOnDiskAsync(mine, 7, "dev", head, CancellationToken.None)); // the same again, without GitHub
+        }
+        finally
+        {
+            foreach (var f in Directory.EnumerateFiles(mine, "*", SearchOption.AllDirectories)) File.SetAttributes(f, FileAttributes.Normal);
+            Directory.Delete(mine, true);
+        }
+    }
+
+    [Fact]
     public async Task Blank_lines_keep_the_numbers_when_git_suppresses_their_space()
     {
         await Git("init", "-q", "-b", "main");
@@ -172,7 +211,7 @@ public class GitDiffServiceTests : IDisposable
 
 public class GitDiffPrRangeTests
 {
-    /// <summary>Records each git call and answers merge-base with a sha.</summary>
+    /// <summary>Records each git call and answers merge-base and rev-parse with a sha.</summary>
     private sealed class RecordingGit : IGitRunner
     {
         public List<string[]> Calls { get; } = [];
@@ -180,7 +219,7 @@ public class GitDiffPrRangeTests
         public Task<string> RunAsync(string repo, IReadOnlyList<string> args, CancellationToken ct)
         {
             Calls.Add([.. args]);
-            return Task.FromResult(args[0] == "merge-base" ? "3f9c2e1aaaa\n" : "");
+            return Task.FromResult(args[0] switch { "merge-base" => "3f9c2e1aaaa\n", "rev-parse" => "4f7f867bbbb\n", _ => "" });
         }
     }
 
@@ -188,12 +227,22 @@ public class GitDiffPrRangeTests
     public async Task Pr_range_uses_the_pull_ref_not_the_branch_name()
     {
         var git = new RecordingGit();
-        var r = await new GitDiffService(git).PrRangeAsync("C:/x/schools_backend", 843, "dev", default);
-        Assert.Equal(["fetch", "origin", "+pull/843/head:refs/crew/pr/843"], git.Calls[0]);
-        Assert.Equal(["fetch", "origin", "dev"], git.Calls[1]);
-        Assert.Equal(["merge-base", "refs/remotes/origin/dev", "refs/crew/pr/843"], git.Calls[2]);
+        var (r, head) = await new GitDiffService(git).PrRangeAsync("C:/x/schools_backend", 843, "dev", default);
+        Assert.Equal(["fetch", "origin", "+pull/843/head:refs/crew/pr/843", "dev"], Assert.Single(git.Calls, c => c[0] == "fetch")); // one fetch for both
+        Assert.Contains(git.Calls, c => c.SequenceEqual(["merge-base", "refs/remotes/origin/dev", "refs/crew/pr/843"]));
         Assert.Equal(("schools_backend", "refs/crew/pr/843", "dev", "3f9c2e1aaaa"), (r.Repo, r.Ref, r.BaseName, r.Base));
-        Assert.Equal("#843", r.Branch);
+        Assert.Equal(("#843", "4f7f867bbbb"), (r.Branch, head));
+    }
+
+    [Fact]
+    public async Task Shows_what_is_on_disk_without_a_fetch_only_when_it_is_the_newest_commit()
+    {
+        var git = new RecordingGit();
+        var diff = new GitDiffService(git);
+        Assert.Equal("3f9c2e1aaaa", (await diff.PrRangeOnDiskAsync("C:/x/r", 843, "dev", "4f7f867bbbb", default))!.Range.Base);
+        Assert.Null(await diff.PrRangeOnDiskAsync("C:/x/r", 843, "dev", "newer", default));
+        Assert.Null(await diff.PrRangeOnDiskAsync("C:/x/r", 843, "dev", "", default)); // a list from before Crew kept the commit
+        Assert.DoesNotContain(git.Calls, c => c[0] == "fetch");
     }
 
     [Fact]

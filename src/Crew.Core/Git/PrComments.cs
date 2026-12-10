@@ -21,6 +21,9 @@ public sealed record ReviewThread(string Id, string Path, int Line, bool Resolve
     public bool Local => Id.Length == 0;
 }
 
+/// <summary>A pull request as it is now (null when GitHub has none by that number), its review threads, and Claude's latest verdict.</summary>
+public sealed record PrReview(PrDetails? Details, IReadOnlyList<ReviewThread> Threads, (string Text, DateTimeOffset At)? Verdict);
+
 /// <summary>
 /// The review on GitHub, through its CLI (gh) in the repo's folder: Claude's comments are posted on the pull request's
 /// diff lines (each one a thread, from the user's GitHub account, marked as Claude's), replies go under them,
@@ -84,20 +87,42 @@ public sealed partial class PrComments(IGitRunner gh)
     public Task ResolveAsync(string repo, string threadId, CancellationToken ct) =>
         gh.RunAsync(repo, ["api", "graphql", "-f", "query=mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}", "-f", "id=" + threadId], ct);
 
-    private const string ThreadsQuery = "query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){pullRequest(number:$n){" +
-        "reviewThreads(first:100){nodes{id isResolved resolvedBy{login} path line originalLine diffSide " +
-        "comments(first:50){nodes{databaseId body createdAt author{login}}}}}}}}";
+    private const string ThreadFields = "reviewThreads(first:100){nodes{id isResolved resolvedBy{login} path line originalLine diffSide " +
+        "comments(first:50){nodes{databaseId body createdAt author{login}}}}}";
+
+    private static string Query(string fields) =>
+        "query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){pullRequest(number:$n){" + fields + "}}}";
+
+    private Task<string> AskAsync(string repo, int number, string query, CancellationToken ct) =>
+        gh.RunAsync(repo, ["api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-F", "n=" + number, "-f", "query=" + query], ct);
+
+    /// <summary>Everything the diff shows of a pull request beside its code, in one call: the pull request as it is now, its threads and Claude's latest verdict.</summary>
+    public async Task<PrReview> ReviewAsync(string repo, int number, CancellationToken ct) =>
+        ParseReview(repo, await AskAsync(repo, number, Query("...Full talk:comments(last:100){nodes{body createdAt}} " + ThreadFields) + PrBatch.Full, ct));
+
+    public static PrReview ParseReview(string repo, string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        if (!doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object) return new PrReview(null, [], null);
+        var pr = data.GetProperty("repository").GetProperty("pullRequest");
+        if (pr.ValueKind != JsonValueKind.Object) return new PrReview(null, [], null);
+        return new PrReview(PullRequests.Details(repo, pr), Threads(pr), Verdict(pr.GetProperty("talk").GetProperty("nodes")));
+    }
 
     /// <summary>The pull request's review threads, on lines of files.</summary>
     public async Task<IReadOnlyList<ReviewThread>> ThreadsAsync(string repo, int number, CancellationToken ct) =>
-        ParseThreads(await gh.RunAsync(repo, ["api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-F", "n=" + number, "-f", "query=" + ThreadsQuery], ct));
+        ParseThreads(await AskAsync(repo, number, Query(ThreadFields), ct));
 
     public static IReadOnlyList<ReviewThread> ParseThreads(string json)
     {
         using var doc = JsonDocument.Parse(json);
         if (!doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object) return [];
         var pr = data.GetProperty("repository").GetProperty("pullRequest");
-        if (pr.ValueKind != JsonValueKind.Object) return [];
+        return pr.ValueKind == JsonValueKind.Object ? Threads(pr) : [];
+    }
+
+    private static List<ReviewThread> Threads(JsonElement pr)
+    {
         var threads = new List<ReviewThread>();
         foreach (var t in pr.GetProperty("reviewThreads").GetProperty("nodes").EnumerateArray())
         {
@@ -145,16 +170,11 @@ public sealed partial class PrComments(IGitRunner gh)
     public Task PostVerdictAsync(string repo, int number, string verdict, CancellationToken ct) =>
         gh.RunAsync(repo, ["pr", "comment", number.ToString(), "--body", $"**Claude's review**\n\n{verdict}\n\n{Summary}"], ct);
 
-    /// <summary>Claude's latest verdict on the pull request, if any.</summary>
-    public async Task<(string Text, DateTimeOffset At)?> VerdictAsync(string repo, int number, CancellationToken ct) =>
-        ParseVerdict(await gh.RunAsync(repo, ["pr", "view", number.ToString(), "--json", "comments"], ct));
-
-    public static (string Text, DateTimeOffset At)? ParseVerdict(string prViewJson)
+    /// <summary>Claude's latest verdict among the pull request's comments (oldest first), if any.</summary>
+    private static (string Text, DateTimeOffset At)? Verdict(JsonElement comments)
     {
-        using var doc = JsonDocument.Parse(prViewJson);
-        if (!doc.RootElement.TryGetProperty("comments", out var list) || list.ValueKind != JsonValueKind.Array) return null;
         (string, DateTimeOffset)? last = null;
-        foreach (var c in list.EnumerateArray())
+        foreach (var c in comments.EnumerateArray())
         {
             var body = Str(c, "body");
             if (!body.Contains(Summary)) continue;

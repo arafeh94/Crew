@@ -317,12 +317,20 @@ public sealed partial class DiffPage
         _fileList.Children.Add(SkeletonLines(8));
         ShowMessage(null);
         _summary.Text = "Comparing the branches with their base…";
+        if (_pr is { } pr) { await LoadPrAsync(pr, cts.Token); return; }
         IReadOnlyList<(DiffRange Range, IReadOnlyList<DiffFile> Files)> diffs;
-        try { diffs = _pr is { } prMode ? await PrDiffAsync(prMode, cts.Token) : await _host.DiffAsync(_branches, cts.Token, _compareBase); }
+        try { diffs = await _host.DiffAsync(_branches, cts.Token, _compareBase); }
         catch (OperationCanceledException) { return; }
-        catch (Exception ex) { _fileList.Children.Clear(); _summary.Text = "Couldn't compare: " + ex.Message; CompareFailed(ex); return; }
+        catch (Exception ex) { _fileList.Children.Clear(); _summary.Text = "Couldn't compare: " + ex.Message; return; }
         if (cts.IsCancellationRequested) return;
+        ShowDiffs(diffs);
+        _prsLoaded = LoadReviewAsync(); // the pull requests' threads, from GitHub
+        await OpenFirstAsync(cts.Token);
+    }
 
+    /// <summary>The compared branches' files in the list, and the header's counts.</summary>
+    private void ShowDiffs(IReadOnlyList<(DiffRange Range, IReadOnlyList<DiffFile> Files)> diffs)
+    {
         _diffs = diffs;
         _rowCache.Clear();
         _ranges = diffs.Where(d => d.Files.Count > 0).Select(d => d.Range).ToList();
@@ -330,8 +338,6 @@ public sealed partial class DiffPage
         using (Crew.App.Services.UiWatch.Doing($"diff file list ({diffs.Sum(d => d.Files.Count)} files)")) RenderFiles();
         ShowVerdict();
         UpdateFooter();
-        _prsLoaded = LoadReviewAsync(); // the pull requests' threads, from GitHub
-        if (_pr is { } conflicted && diffs.Count > 0) _ = LoadConflictsAsync(conflicted, diffs[0].Range, cts.Token);
         var added = _files.Where(f => !f.Binary).Sum(f => f.Added);
         var removed = _files.Where(f => !f.Binary).Sum(f => f.Removed);
         _summary.Text = diffs.Count == 0
@@ -339,6 +345,11 @@ public sealed partial class DiffPage
             : $"{_files.Count} file{(_files.Count == 1 ? "" : "s")} changed · +{added} −{removed} · " +
               string.Join(", ", diffs.Select(d => $"{d.Range.Branch} → {d.Range.BaseName}"));
         ShowPrFiles();
+    }
+
+    /// <summary>Opens the file that was open before, else the first, then reads the others' diffs.</summary>
+    private async Task OpenFirstAsync(CancellationToken ct)
+    {
         if (_files.Count == 0)
         {
             _fileList.Children.Add(Text("No changes against the base branch (merged already, or nothing pushed yet).", "BodyTextBlockStyle", "TextFillColorTertiaryBrush"));
@@ -347,7 +358,7 @@ public sealed partial class DiffPage
         }
         var keep = _current is { } c ? _files.FirstOrDefault(f => f.Range.RepoPath == c.Range.RepoPath && f.Path == c.Path) : null;
         await OpenAsync(keep ?? _files[0]);
-        _ = WarmAsync(cts.Token);
+        _ = WarmAsync(ct);
     }
 
     /// <summary>

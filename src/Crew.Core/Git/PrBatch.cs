@@ -62,11 +62,14 @@ public static class PrBatch
         }
         var query = $"query({vars}) {{ viewer {{ login }} repository(owner:$owner,name:$name) {{ mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed"
             + $" open: pullRequests(states:OPEN,first:{MostOpen},orderBy:{{field:CREATED_AT,direction:DESC}}) {{ nodes {{ ...Full }} }}{inRepo} }}{searches} }}"
-            + Fragment("Full", " mergeable") + (done ? Fragment("Done", "") : "");
+            + Full + (done ? Fragment("Done", "") : "");
         return ["api", "graphql", "-f", "query=" + query, "-F", "owner={owner}", "-F", "name={repo}", .. args];
     }
 
-    private static string Fragment(string name, string more) => $" fragment {name} on PullRequest {{ number title headRefName baseRefName url isDraft"
+    /// <summary>The GraphQL fragment "Full": every field <see cref="PullRequests.Details"/> reads of a pull request.</summary>
+    internal static readonly string Full = Fragment("Full", " mergeable");
+
+    private static string Fragment(string name, string more) => $" fragment {name} on PullRequest {{ number title headRefName headRefOid baseRefName url isDraft"
         + $" reviewDecision additions deletions updatedAt state{more} author {{ __typename login }} labels(first:20) {{ nodes {{ name }} }}"
         + " assignees(first:20) { nodes { login } }"
         + " reviewRequests(first:20) { nodes { requestedReviewer { ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { slug } } } }"

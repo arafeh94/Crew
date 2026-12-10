@@ -146,25 +146,31 @@ public sealed partial class DiffPage
         ShowOpenTalks();
     }
 
-    /// <summary>The pull requests of the compared branches, and their threads and Claude's verdict, from GitHub.</summary>
+    /// <summary>The pull requests of the issue's compared branches, and their threads and Claude's verdict, from GitHub: the repos side by side.</summary>
     private async Task LoadReviewAsync()
     {
-        foreach (var range in _ranges.DistinctBy(r => r.RepoPath, StringComparer.OrdinalIgnoreCase).ToList())
+        await Task.WhenAll(_ranges.DistinctBy(r => r.RepoPath, StringComparer.OrdinalIgnoreCase).ToList().Select(async range =>
         {
             var repo = Repo(range.RepoPath);
             try
             {
-                // PR mode compares one known pull request; an issue's is found by its key or branch.
-                repo.Pr = _pr is { } fixedPr ? fixedPr.Pr
-                    : PullRequests.ForIssue(await Task.Run(() => Prs.OpenAsync(range.RepoPath, CancellationToken.None)), _key, range.Branch);
-                if (repo.Pr is not { } pr) continue;
-                var threads = await Task.Run(() => Gh.ThreadsAsync(range.RepoPath, pr.Number, CancellationToken.None));
-                repo.Threads = [.. threads, .. repo.Threads.Where(t => t.Local)];
-                var verdict = await Task.Run(() => Gh.VerdictAsync(range.RepoPath, pr.Number, CancellationToken.None));
-                if (verdict is { } v && (Review.Verdict is null || v.At > Review.At)) (Review.Verdict, Review.At) = (v.Text, v.At.ToLocalTime());
+                repo.Pr = PullRequests.ForIssue(await Task.Run(() => Prs.OpenAsync(range.RepoPath, CancellationToken.None)), _key, range.Branch);
+                if (repo.Pr is { } pr) TakeReview(repo, await Task.Run(() => Gh.ReviewAsync(range.RepoPath, pr.Number, CancellationToken.None)));
             }
             catch (Exception ex) { Log.Write($"diff {_key}: pull request of {range.Repo}: {ex.Message}"); } // no gh, or not GitHub
-        }
+        }));
+        ReviewLoaded();
+    }
+
+    private void TakeReview(RepoReview repo, PrReview read)
+    {
+        repo.Threads = [.. read.Threads, .. repo.Threads.Where(t => t.Local)];
+        if (read.Verdict is { } v && (Review.Verdict is null || v.At > Review.At)) (Review.Verdict, Review.At) = (v.Text, v.At.ToLocalTime());
+    }
+
+    /// <summary>The threads and the verdict are read: on the files, the open diff and the footer.</summary>
+    private void ReviewLoaded()
+    {
         PickUpBackgroundReview();
         foreach (var f in _files) UpdateBadge(f);
         ShowVerdict();
@@ -660,10 +666,8 @@ public sealed partial class DiffPage
             await ReloadPrAsync();
             return _pr is { } fresh && PrCanMerge() ? [fresh] : [];
         }
-        var list = new List<PrDetails>();
-        foreach (var (path, pr) in OpenPrs())
-            if (await Task.Run(() => Prs.DetailsAsync(path, pr.Number, CancellationToken.None)) is { } d) list.Add(d);
-        return list;
+        var read = await Task.WhenAll(OpenPrs().Select(x => Task.Run(() => Prs.DetailsAsync(x.RepoPath, x.Pr.Number, CancellationToken.None))));
+        return read.OfType<PrDetails>().ToList();
     }
 
     /// <summary>

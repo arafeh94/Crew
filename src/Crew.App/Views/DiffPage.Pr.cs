@@ -18,10 +18,8 @@ namespace Crew.App.Views;
 /// </summary>
 public sealed partial class DiffPage
 {
-    private static readonly ProcessGitRunner GitCli = new();
-
-    /// <summary>The PR head's short sha, for the right side's header.</summary>
-    private string? _headShort;
+    /// <summary>The PR's newest commit on this PC, for the right side's header.</summary>
+    private string? _headSha;
     private bool _prMerged;
     /// <summary>The target branch pill; reads "merged into …" after a merge.</summary>
     private readonly Border _target = new() { VerticalAlignment = VerticalAlignment.Center };
@@ -162,7 +160,7 @@ public sealed partial class DiffPage
         });
 
         var refresh = IconButton("\uE72C", "Refresh");
-        refresh.Click += async (_, _) => await Task.WhenAll(LoadAsync(), ReloadPrAsync());
+        refresh.Click += async (_, _) => await LoadAsync();
         var github = IconButton("\uE8A7", "Open on GitHub");
         github.Click += async (_, _) => { if (Uri.TryCreate(pr.Pr.Url, UriKind.Absolute, out var url)) await OpenLinkAsync(url); };
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Top, Children = { refresh, github } };
@@ -183,25 +181,86 @@ public sealed partial class DiffPage
         return header;
     }
 
-    /// <summary>Fetches the PR's head and base (fetch only) and compares the merge-base with the head.</summary>
-    private Task<IReadOnlyList<(DiffRange Range, IReadOnlyList<DiffFile> Files)>> PrDiffAsync(PrDetails pr, CancellationToken ct) =>
-        Task.Run<IReadOnlyList<(DiffRange Range, IReadOnlyList<DiffFile> Files)>>(async () =>
-        {
-            var range = await _host.Diff.PrRangeAsync(pr.Repo, pr.Pr.Number, pr.Pr.Base, ct);
-            var files = await _host.Diff.FilesAsync(range, ct);
-            try { _headShort = (await GitCli.RunAsync(pr.Repo, ["rev-parse", "--short", range.Ref], ct)).Trim(); }
-            catch (Exception ex) when (ex is not OperationCanceledException) { _headShort = null; }
-            return [(range, files)];
-        }, ct);
+    private sealed record PrDiff(PrRange Range, IReadOnlyList<DiffFile> Files);
 
-    /// <summary>PR mode: the compare failed (gh/git error, offline): a toast, and a note where the diff would be.</summary>
-    private void CompareFailed(Exception ex)
+    /// <summary>
+    /// PR mode, in two calls that start together: one fetch (the PR and its base) and one query (the PR as it is now, its
+    /// conversations, Claude's verdict). When this PC has the PR's newest commit already, its diff shows without waiting
+    /// for either, and the fetch redraws it only if it brings something new.
+    /// </summary>
+    private async Task LoadPrAsync(PrDetails pr, CancellationToken ct)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        _conflicts = [];
+        _conflictsLoaded = false;
+        var onScreen = new TaskCompletionSource();
+        _prsLoaded = LoadPrReviewAsync(pr, onScreen.Task, ct);
+        PrDiff? shown = null;
+        var opened = Task.CompletedTask;
+        Task Show(PrDiff diff, string from)
+        {
+            shown = diff;
+            _headSha = diff.Range.Head;
+            ShowDiffs([(diff.Range.Range, diff.Files)]);
+            onScreen.TrySetResult();
+            Log.Write($"timing: diff of #{pr.Pr.Number}: {diff.Files.Count} file(s) {from} in {watch.ElapsedMilliseconds} ms");
+            return OpenFirstAsync(ct);
+        }
+        try
+        {
+            var here = await Task.Run(async () =>
+                await _host.Diff.PrRangeOnDiskAsync(pr.Repo, pr.Pr.Number, pr.Pr.Base, pr.HeadSha, ct) is { } r
+                    ? new PrDiff(r, await _host.Diff.FilesAsync(r.Range, ct)) : null, ct);
+            if (ct.IsCancellationRequested) return;
+            if (here is not null) opened = Show(here, "on this PC");
+
+            var newer = await Task.Run(async () =>
+            {
+                var r = await _host.Diff.PrRangeAsync(pr.Repo, pr.Pr.Number, pr.Pr.Base, ct);
+                return r == here?.Range ? null : new PrDiff(r, await _host.Diff.FilesAsync(r.Range, ct));
+            }, ct);
+            await opened;
+            if (ct.IsCancellationRequested) return;
+            if (newer is not null) await Show(newer, "fetched");
+            await _prsLoaded; // whether it conflicts, as GitHub says now
+            if (!ct.IsCancellationRequested && _pr is { } now && shown is { } s) _ = LoadConflictsAsync(now, s.Range.Range, ct);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            if (shown is null)
+            {
+                _fileList.Children.Clear();
+                _summary.Text = "Couldn't compare: " + ex.Message;
+            }
+            CompareFailed(ex, keep: shown is not null);
+        }
+        finally { onScreen.TrySetResult(); }
+    }
+
+    /// <summary>PR mode: the query of <see cref="LoadPrAsync"/>, shown once the files are on screen.</summary>
+    private async Task LoadPrReviewAsync(PrDetails pr, Task onScreen, CancellationToken ct)
+    {
+        PrReview? read = null;
+        try { read = await Task.Run(() => Gh.ReviewAsync(pr.Repo, pr.Pr.Number, CancellationToken.None)); }
+        catch (Exception ex) { Log.Write($"diff {_key}: review of #{pr.Pr.Number}: {ex.Message}"); } // no gh, or not GitHub
+        await onScreen;
+        if (ct.IsCancellationRequested) return;
+        var repo = Repo(pr.Repo);
+        repo.Pr = pr.Pr;
+        if (read is not null) TakeReview(repo, read);
+        if (read?.Details is { } fresh && _pr is { } had && !PullRequestBoard.SameContent(fresh, had)) ShowPr(fresh);
+        ReviewLoaded();
+    }
+
+    /// <summary>PR mode: the compare failed (gh/git error, offline): a toast, and a note where the diff would be unless one shows already (<paramref name="keep"/>).</summary>
+    private void CompareFailed(Exception ex, bool keep)
     {
         if (_pr is not { } pr) return;
         Log.Write($"diff {_key}: {ex.Message}");
         var line = ex.Message.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? ex.Message;
-        Toast(_view, $"Couldn't compare #{pr.Pr.Number}: {line}", error: true);
-        ShowMessage("Couldn't fetch the pull request.");
+        Toast(_view, keep ? $"Couldn't check #{pr.Pr.Number} for new commits: {line}" : $"Couldn't compare #{pr.Pr.Number}: {line}", error: true);
+        if (!keep) ShowMessage("Couldn't fetch the pull request.");
     }
 
     /// <summary>PR mode: "N files" in the header once the files are known.</summary>
@@ -217,7 +276,7 @@ public sealed partial class DiffPage
         static string Short(string sha) => sha.Length > 7 ? sha[..7] : sha;
         if (_pr is not { } pr) return left ? f.Range.BaseName : f.Range.Branch;
         if (left) return $"{f.Range.BaseName} · merge-base {Short(f.Range.Base)}";
-        return _headShort is { Length: > 0 } h ? $"{pr.Pr.Head} · {h}" : pr.Pr.Head;
+        return _headSha is { Length: > 0 } h ? $"{pr.Pr.Head} · {Short(h)}" : pr.Pr.Head;
     }
 
     /// <summary>What Claude reviews the change against in PR mode (no Jira task): the pull request itself.</summary>
@@ -247,7 +306,12 @@ public sealed partial class DiffPage
         PrDetails? fresh;
         try { fresh = await Task.Run(() => Prs.DetailsAsync(pr.Repo, pr.Pr.Number, CancellationToken.None)); }
         catch (Exception ex) { Log.Write($"diff {_key}: details of #{pr.Pr.Number}: {ex.Message}"); return; }
-        if (fresh is null) return;
+        if (fresh is not null) ShowPr(fresh);
+    }
+
+    /// <summary>PR mode: the header and Merge, drawn again from what GitHub says now.</summary>
+    private void ShowPr(PrDetails fresh)
+    {
         _pr = fresh;
         // The header's kept parts move into the new header.
         foreach (var part in new FrameworkElement[] { _target, _prFiles, _openTalks })
