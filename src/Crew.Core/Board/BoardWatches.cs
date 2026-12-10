@@ -11,10 +11,13 @@ public sealed record WatchEdit(JiraIssue Issue, bool On, DateTimeOffset At);
 /// </summary>
 public static class BoardWatches
 {
-    /// <summary>Everything the user watches, done ones too: a row's menu says Unwatch on those as well.</summary>
-    public const string Jql = "watcher = currentUser() ORDER BY updated DESC";
+    /// <summary>The watched issues the card lists. Jira watches for the user what they create or comment on, so these run to hundreds.</summary>
+    public const string Jql = "watcher = currentUser() AND statusCategory != Done ORDER BY updated DESC";
 
-    public const int Max = 200;
+    /// <summary>The done ones, read as keys only: they aren't listed, but their row's menu says Unwatch.</summary>
+    public const string DoneJql = "watcher = currentUser() AND statusCategory = Done ORDER BY updated DESC";
+
+    public const int Max = 1000;
 
     /// <summary>How long a Watch or Unwatch made here wins over Jira's search, whose index lags a moment behind it.</summary>
     public static readonly TimeSpan EditHolds = TimeSpan.FromMinutes(2);
@@ -30,6 +33,16 @@ public static class BoardWatches
             else if (!e.On && at >= 0) list.RemoveAt(at);
         }
         return list;
+    }
+
+    /// <summary>
+    /// Whether an issue left Jira's open list without an Unwatch made here: it was finished, or unwatched in Jira, and
+    /// only the done list tells which.
+    /// </summary>
+    public static bool Left(IEnumerable<JiraIssue> before, IEnumerable<JiraIssue> now, IReadOnlyDictionary<string, WatchEdit> edits)
+    {
+        var still = now.Select(i => i.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return before.Any(i => !still.Contains(i.Key) && !(edits.TryGetValue(i.Key, out var e) && !e.On));
     }
 
     /// <summary>The ones the Watching card lists: not done, and not of a retired type.</summary>

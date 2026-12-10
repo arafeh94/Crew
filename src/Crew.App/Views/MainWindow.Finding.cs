@@ -58,18 +58,18 @@ public sealed partial class MainWindow
     private JiraIssue? CopyOf(string key)
     {
         if (_drawnIssues.TryGetValue(key, out var drawn)) return drawn;
-        return _watched?.FirstOrDefault(Is) ?? _findSeen.GetValueOrDefault(key) ?? _aiSearch?.Issues?.FirstOrDefault(Is) ?? _pinnedHeld.GetValueOrDefault(key);
+        return Watched(key) ?? _findSeen.GetValueOrDefault(key) ?? _aiSearch?.Issues?.FirstOrDefault(Is) ?? _pinnedHeld.GetValueOrDefault(key);
         bool Is(JiraIssue i) => i.Key.Equals(key, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Whether Watching or the search results show the issue: those read its changes by key, as the pins do.</summary>
-    private bool IsCopied(string key) => _findSeen.ContainsKey(key) || IsWatched(key);
+    private bool IsCopied(string key) => _findSeen.ContainsKey(key) || Watched(key) is not null;
 
     /// <summary>Jira's newer copy of an issue, for Watching and the search results. (An edit made here shows through <see cref="_edits"/>.)</summary>
     private void PatchCopies(IssuePatch p)
     {
         if (p.Updated is null) return;
-        if (IsWatched(p.Key)) _watched = Patched(_watched!);
+        if (Watched(p.Key) is not null) _watched = Patched(_watched!);
         if (!_findSeen.TryGetValue(p.Key, out var seen)) return;
         _findSeen[p.Key] = p.ApplyTo(seen);
         _findJira = Patched(_findJira);
@@ -81,7 +81,7 @@ public sealed partial class MainWindow
     /// <summary>The issue changed: Watching and the search results take it in their kept rows.</summary>
     private void ShowCopies(string key)
     {
-        if (IsWatched(key)) PlaceBoardSoon();
+        if (Watched(key) is not null) PlaceBoardSoon();
         if (_findText.Length > 0 && _findRows.ContainsKey(key)) (_findHold ??= new RedrawHold(Content)).Run(RenderFound);
     }
 
@@ -255,13 +255,16 @@ public sealed partial class MainWindow
         RenderBoard();
     }
 
-    private IReadOnlyList<JiraIssue>? _watched; // everything watched in Jira, done ones too; null until read
+    private IReadOnlyList<JiraIssue>? _watched; // the open issues watched in Jira; null until read
+    private HashSet<string> _watchedDone = new(StringComparer.OrdinalIgnoreCase); // keys of the done ones
     private readonly Dictionary<string, WatchEdit> _watchEdits = new(StringComparer.OrdinalIgnoreCase);
     private static readonly TimeSpan WatchedEvery = TimeSpan.FromMinutes(1);
     private DateTimeOffset _watchedAt;
     private bool _readingWatched;
 
-    private bool IsWatched(string key) => _watched?.Any(i => i.Key.Equals(key, StringComparison.OrdinalIgnoreCase)) == true;
+    private JiraIssue? Watched(string key) => _watched?.FirstOrDefault(i => i.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
+
+    private bool IsWatched(string key) => Watched(key) is not null || _watchedDone.Contains(key);
 
     /// <summary>The Watching card; null when nothing open is watched.</summary>
     private UIElement? WatchingCard(IReadOnlyList<JiraIssue> watched)
@@ -285,17 +288,31 @@ public sealed partial class MainWindow
             var list = await Task.Run(() => _host.Jira.SearchAsync(BoardWatches.Jql, CancellationToken.None, max: BoardWatches.Max));
             var now = DateTimeOffset.UtcNow;
             foreach (var old in _watchEdits.Where(e => now - e.Value.At >= BoardWatches.EditHolds).Select(e => e.Key).ToList()) _watchEdits.Remove(old);
-            list = BoardWatches.With(list, _watchEdits.Values, now);
+            list = BoardWatches.With(list, _watchEdits.Values.Where(e => !BoardWatches.IsDone(e.Issue)), now);
+            if (force || _watched is null || BoardWatches.Left(_watched, list, _watchEdits))
+            {
+                var done = await Task.Run(() => _host.Jira.UpdatedKeysAsync(BoardWatches.DoneJql, CancellationToken.None));
+                _watchedDone = done.Select(d => d.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                foreach (var e in _watchEdits.Values) MarkDone(e);
+                list = BoardWatches.With(list, _watchEdits.Values.Where(e => !BoardWatches.IsDone(e.Issue)), now); // an edit made meanwhile
+            }
             var same = _watched is { } had && had.Select(Face).SequenceEqual(list.Select(Face));
             _watched = list;
             if (same) return;
-            Log.Write($"watching: {list.Count} issues, {BoardWatches.Open(list).Count} open");
+            Log.Write($"watching: {list.Count} open issues, {_watchedDone.Count} done");
             PlaceBoardSoon();
         }
         catch (Exception ex) { Log.Write("watching: " + ex.Message); }
         finally { _readingWatched = false; }
 
         static (string, DateTimeOffset, string) Face(JiraIssue i) => (i.Key, i.Updated, i.Status);
+    }
+
+    /// <summary>A Watch or Unwatch made here, on the done issues' keys.</summary>
+    private void MarkDone(WatchEdit e)
+    {
+        if (!e.On) _watchedDone.Remove(e.Issue.Key);
+        else if (BoardWatches.IsDone(e.Issue)) _watchedDone.Add(e.Issue.Key);
     }
 
     /// <summary>Watches the issue in Jira, or stops watching it: shown at once, put back if Jira refuses.</summary>
@@ -322,7 +339,8 @@ public sealed partial class MainWindow
         void Show(WatchEdit e)
         {
             _watchEdits[key] = e;
-            _watched = BoardWatches.With(_watched ?? [], [e], e.At);
+            MarkDone(e);
+            if (!e.On || !BoardWatches.IsDone(e.Issue)) _watched = BoardWatches.With(_watched ?? [], [e], e.At);
             PlaceBoardSoon();
         }
     }

@@ -80,6 +80,15 @@ public class HomeSearchTests
     }
 
     [Fact]
+    public void An_issue_that_left_the_list_is_looked_for_among_the_done_unless_unwatched_here()
+    {
+        var edits = new Dictionary<string, WatchEdit> { ["P-1"] = new(I("P-1"), false, Now) };
+        Assert.True(BoardWatches.Left([I("P-1"), I("P-2")], [I("P-1")], edits));
+        Assert.False(BoardWatches.Left([I("P-1"), I("P-2")], [I("P-2")], edits));
+        Assert.False(BoardWatches.Left([I("P-2")], [I("P-2"), I("P-3")], edits));
+    }
+
+    [Fact]
     public void Done_issues_are_watched_but_not_listed() =>
         Assert.Equal(["P-1", "P-3"], BoardWatches.Open([I("P-1", "new"), I("P-2", "done"), I("P-3")]).Select(i => i.Key));
 
