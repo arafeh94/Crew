@@ -21,6 +21,8 @@ internal sealed partial class GitPage
     private string? _selBranch;
     private LogCommit? _selCommit;
     private IReadOnlyList<CommitFile> _commitFiles = [];
+    /// <summary>The picked commit's file whose diff is on screen (Ask Claude is told it).</summary>
+    private string? _openFile;
     private int _commitLoad, _branchLoad;
     private CancellationTokenSource? _branchCts;
 
@@ -394,7 +396,7 @@ internal sealed partial class GitPage
     {
         _selCommit = c;
         _detailOf = DetailOf(c);
-        _commitDiffForAi = null;
+        _openFile = null;
         MarkCommit();
         var load = ++_commitLoad;
         var now = DateTimeOffset.Now;
@@ -436,6 +438,7 @@ internal sealed partial class GitPage
     {
         var load = _commitLoad;
         _files.Pick(f);
+        _openFile = f.Path;
         try
         {
             var repo = _repo;

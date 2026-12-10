@@ -38,7 +38,8 @@ internal sealed partial class GitPage
     private readonly StackPanel _suggestions = new() { Spacing = 6 };
     private readonly Dictionary<string, Button> _suggestionButtons = [];
     private readonly TextBlock _askWhere = new() { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-    private string? _commitDiffForAi;
+    /// <summary>The picked commit's diff for the assistant, and the open file it starts with (null: not read yet).</summary>
+    private (string Commit, string? Open, string Text)? _commitDiffForAi;
     private bool _asking;
 
     // Ask Claude folds to a strip on the right edge (kept between runs).
@@ -160,7 +161,7 @@ internal sealed partial class GitPage
 
     /// <summary>What the assistant sees: the repo's state and what's picked on screen.</summary>
     private GitState State() => new(Name(_repo), _current, _dirty, _branches, _stashes, _lastPullAll, _selBranch, _selCommit,
-        _selCommit is null ? null : _commitFiles, _commitDiffForAi);
+        _selCommit is null ? null : _commitFiles, _commitDiffForAi is { } d && d.Commit == _selCommit?.Hash ? d.Text : null, _selCommit is null ? null : _openFile);
 
     /// <summary>Asks the assistant (a toast's Ask AI, a suggestion, Explain, or the box).</summary>
     private async void Ask(string question)
@@ -175,8 +176,20 @@ internal sealed partial class GitPage
         _ask.Clear();
         try
         {
-            if (_selCommit is { } c && _commitDiffForAi is null) _commitDiffForAi = await CommitDiffAsync(c);
+            // What's on screen when the question is sent: picking something else while its diff is read doesn't change it.
             var state = State();
+            if (_selCommit is { } c)
+            {
+                var open = _openFile;
+                if (_commitDiffForAi is not { } kept || kept.Commit != c.Hash || kept.Open != open)
+                {
+                    var files = await _git.FilesAsync(_repo, c.Hash, CancellationToken.None); // remembered: the list may still be loading
+                    kept = (c.Hash, open, await CommitDiffAsync(c, GitAssist.DiffOrder(files, open)));
+                    state = state with { CommitFiles = files };
+                    _commitDiffForAi = kept;
+                }
+                state = state with { CommitDiff = kept.Text };
+            }
             var (answer, by, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, question, _host.Settings, CancellationToken.None, _host.Health));
             _turns.Add(answer is not null ? new ChatTurn(ChatTurn.Claude, answer.Text, DateTimeOffset.Now, By: by) : new ChatTurn(ChatTurn.Claude, "", DateTimeOffset.Now, Error: error ?? "No answer."));
             if (answer?.Plan is { } plan) _turns.Add(new ChatTurn(ChangeRole, NewCard(plan, question), DateTimeOffset.Now));
@@ -318,6 +331,7 @@ internal sealed partial class GitPage
         if (!_runs.TryGetValue(card, out var run)) return;
         if (_aiWide) WidenAssistant(false);
         _files.Pick(null);
+        _openFile = null;
         try
         {
             var rows = GitDiffService.Rows(await _git.WorktreeFileDiffAsync(run.Folder, run.Start, f.Path, f.OldPath, CancellationToken.None));
@@ -340,15 +354,16 @@ internal sealed partial class GitPage
     }
 
     /// <summary>The picked commit's diff for the assistant, file by file, up to <see cref="GitAssist.MaxDiff"/>.</summary>
-    private async Task<string> CommitDiffAsync(LogCommit c)
+    private async Task<string> CommitDiffAsync(LogCommit c, IReadOnlyList<CommitFile> files)
     {
         var text = new System.Text.StringBuilder();
-        foreach (var f in _commitFiles)
+        var repo = _repo;
+        foreach (var f in files)
         {
             if (text.Length > GitAssist.MaxDiff) break;
             try
             {
-                var unified = await new ProcessGitRunner().RunAsync(_repo, ["diff-tree", "-p", "-M", "--root", "-m", "--first-parent", "--unified=3", "--no-commit-id", c.Hash, "--", f.Path], CancellationToken.None);
+                var unified = await new ProcessGitRunner().RunAsync(repo, ["diff-tree", "-p", "-M", "--root", "-m", "--first-parent", "--unified=3", "--no-commit-id", c.Hash, "--", f.Path], CancellationToken.None);
                 text.AppendLine(unified);
             }
             catch (Exception ex) when (ex is not OperationCanceledException) { text.AppendLine($"({f.Path}: {First(ex.Message)})"); }

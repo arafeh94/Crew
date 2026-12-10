@@ -47,6 +47,19 @@ public class GitAssistTests
     }
 
     [Fact]
+    public void The_open_file_is_named_and_its_diff_goes_first()
+    {
+        CommitFile[] files = [new("a.py", null, "M", 1, 0), new("crud/offered_course.py", null, "M", 1, 0), new("z.py", null, "M", 1, 0)];
+        Assert.Equal(["crud/offered_course.py", "a.py", "z.py"], GitAssist.DiffOrder(files, "crud/offered_course.py").Select(f => f.Path));
+        Assert.Equal(files, GitAssist.DiffOrder(files, null));
+
+        var state = new GitState("Crew", "ship", false, [B("ship", 0, 0, current: true)], [],
+            SelectedCommit: new LogCommit("00be11faaaa", ["f82e2f5"], "Souheir", Now.AddHours(-3), "Bank new flow"), CommitFiles: files, CommitDiff: "+subject_id", OpenFile: "crud/offered_course.py");
+        Assert.Contains("Open on screen: crud/offered_course.py", GitAssist.Prompt(state, [], "what does this do?", Now));
+        Assert.DoesNotContain("Open on screen", GitAssist.Prompt(state with { OpenFile = null }, [], "what does this do?", Now));
+    }
+
+    [Fact]
     public void By_names_the_provider_and_model_that_answered()
     {
         static AskResult R(string? provider, string? model) => new("a", null, provider, model, null, 0);

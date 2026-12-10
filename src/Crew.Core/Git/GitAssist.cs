@@ -8,17 +8,21 @@ namespace Crew.Core.Git;
 /// <summary>What the Git tab shows, for the assistant: the repo's state and what's selected.</summary>
 public sealed record GitState(string Repo, string Current, bool Dirty, IReadOnlyList<LocalBranch> Branches, IReadOnlyList<StashEntry> Stashes,
     IReadOnlyList<BranchPull>? LastPullAll = null, string? SelectedBranch = null, LogCommit? SelectedCommit = null,
-    IReadOnlyList<CommitFile>? CommitFiles = null, string? CommitDiff = null);
+    IReadOnlyList<CommitFile>? CommitFiles = null, string? CommitDiff = null, string? OpenFile = null);
 
 /// <summary>
 /// The Git tab's assistant: answers a question about the repo from its state (branches, ahead/behind, stashes, the
-/// last Pull all, the commit on screen and its diff). It explains and advises; the user runs the actions from the
+/// last Pull all, the commit on screen, its diff and the file open in it). It explains and advises; the user runs the actions from the
 /// tab's buttons, so the answer names them (Pull, Pull all branches, Cherry-pick, Merge, Revert, Stash, Create PR).
 /// </summary>
 public static class GitAssist
 {
     /// <summary>The most diff text sent: a big commit is cut, and the answer says it saw only the start.</summary>
     public const int MaxDiff = 14000;
+
+    /// <summary>A commit's files in the order their diffs are sent: the open one first, so a big commit's cut never drops it.</summary>
+    public static IReadOnlyList<CommitFile> DiffOrder(IReadOnlyList<CommitFile> files, string? open) =>
+        files.OrderByDescending(f => f.Path == open).ToList();
 
     public static string Prompt(GitState s, IReadOnlyList<(bool Mine, string Text)> history, string question, DateTimeOffset now)
     {
@@ -55,16 +59,18 @@ public static class GitAssist
             b.AppendLine($"Selected commit: {c.Short} \"{c.Subject}\" by {c.Author}, {Ago(c.At, now)}{(c.Parents.Count > 1 ? " (a merge)" : "")}");
             if (s.CommitFiles is { Count: > 0 } files)
                 b.AppendLine("Files: " + string.Join(", ", files.Take(30).Select(f => $"{f.Status} {f.Path} +{f.Added} −{f.Removed}")));
+            if (s.OpenFile is { Length: > 0 } open)
+                b.AppendLine($"Open on screen: {open}, its diff in this commit. \"This file\", \"this\" or \"here\" means it.");
             if (s.CommitDiff is { Length: > 0 } diff)
             {
-                b.AppendLine("Its diff" + (diff.Length > MaxDiff ? " (only the start: it's long)" : "") + ":");
+                b.AppendLine("Its diff" + (s.OpenFile is { Length: > 0 } ? ", the open file first" : "") + (diff.Length > MaxDiff ? " (only the start: it's long)" : "") + ":");
                 b.AppendLine(diff.Length > MaxDiff ? diff[..MaxDiff] : diff);
             }
         }
         if (history.Count > 0)
         {
             b.AppendLine();
-            b.AppendLine("The conversation so far:");
+            b.AppendLine("The conversation so far (the developer may have moved on since: the question is about what's on screen now, above):");
             foreach (var (mine, text) in history.TakeLast(10)) b.AppendLine((mine ? "Developer: " : "You: ") + text);
         }
         b.AppendLine();
