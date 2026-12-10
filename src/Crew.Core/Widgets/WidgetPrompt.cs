@@ -42,7 +42,9 @@ public static class WidgetPrompt
         in this prompt. Don't try to open their paths.
         Talk it through with the user: answer their questions, suggest what would work well, and ask about anything
         unclear. Don't create or change any files: the user presses Build when they are ready, and the widget is built
-        from this conversation then. Keep replies short: a few sentences of plain text, no headings.
+        from this conversation then. Keep replies short: a few sentences, with **bold** or "- " lists only where they
+        help, no headings. The user sees your words as you write them: read what you need without saying so, and write
+        only the reply itself.
 
         The conversation so far:
         {Transcript(turns)}

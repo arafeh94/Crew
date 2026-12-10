@@ -9,7 +9,7 @@ using static Crew.App.Views.WindowHelpers;
 
 namespace Crew.App.Views;
 
-/// <summary>Jira text (Crew's Markup) as WinUI blocks, shared by the issue page, side panel and report overviews.</summary>
+/// <summary>Jira text and AI answers (Crew's Markup) as WinUI blocks, shared by the issue page, side panel, report overviews and the agent conversations.</summary>
 public static class RichText
 {
     /// <summary>How many unnamed pictures and files the pieces drawn so far have taken (see Render's cursor).</summary>
@@ -91,8 +91,12 @@ public static class RichText
     /// Where the unnamed pictures and files are up to, when one text is drawn in pieces (a description between its
     /// Crew blocks): each piece takes the next ones, not the first ones again.
     /// </param>
+    /// <param name="whole">
+    /// An AI answer: its paragraphs, headings and lists are one text, so a selection can run across them.
+    /// </param>
     public static StackPanel Render(string text, IReadOnlyList<Crew.Core.Jira.JiraAttachment> attachments, IReadOnlyList<Crew.Core.Jira.JiraAttachment> unnamed, Action<string>? onError = null,
-        IReadOnlyList<Crew.Core.Jira.JiraAttachment>? unnamedFiles = null, string? issueKey = null, Cursor? cursor = null, bool highlight = false, References? refs = null)
+        IReadOnlyList<Crew.Core.Jira.JiraAttachment>? unnamedFiles = null, string? issueKey = null, Cursor? cursor = null, bool highlight = false, References? refs = null,
+        bool whole = false)
     {
         var panel = new StackPanel { Spacing = 8 };
         // Jira's editor leaves paragraphs holding only invisible characters (zero-width space, joiners, BOM). They
@@ -140,6 +144,7 @@ public static class RichText
         // A line that is only attachments (how Jira places pasted images and files): shown as previews, like Jira.
         bool MediaLine(string line)
         {
+            if (whole) return false; // an answer has no attachments
             if (refs is not null) return false; // references stay in the text; the cards go under it
             var rest = line;
             foreach (var (m, _) in Tokens(line).Reverse()) rest = rest.Remove(m.Index, m.Length);
@@ -317,6 +322,25 @@ public static class RichText
             }
         }
 
+        // whole: the text so far that the next paragraph, heading or list joins; anything else drawn in between ends it.
+        RichTextBlock? flow = null;
+        Paragraph Flow(string? marker = null, bool next = false)
+        {
+            if (flow is null || !ReferenceEquals(panel.Children[^1], flow))
+                panel.Children.Add(flow = new RichTextBlock { FontSize = 14, LineHeight = 21, Foreground = Theme.B(Theme.Current.Text1), TextWrapping = TextWrapping.Wrap });
+            var para = new Paragraph { Margin = new Thickness(marker is null ? 0 : 22, flow.Blocks.Count == 0 ? 0 : next ? 2 : 8, 0, 0) };
+            if (marker is not null)
+            {
+                // The marker hangs left of the item, so its wrapped lines start under its words.
+                var mark = new TextBlock { Text = marker, FontSize = 14 };
+                mark.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+                para.TextIndent = -(mark.DesiredSize.Width + 7); // 7: the en space after it
+                para.Inlines.Add(new Run { Text = marker + "\u2002", Foreground = Theme.B(Theme.Current.Text2) });
+            }
+            flow.Blocks.Add(para);
+            return para;
+        }
+
         UIElement ListItem(string marker, string item) => ListRow(Text(marker, "BodyTextBlockStyle", "TextFillColorSecondaryBrush"), item);
 
         UIElement ListRow(FrameworkElement marker, string item, bool done = false)
@@ -344,12 +368,32 @@ public static class RichText
         };
 
         // A piece of Markup inside a panel or an expand: drawn the same way, taking the pictures in turn.
-        StackPanel Inner(string inner) => Render(inner, attachments, unnamed, onError, unnamedFiles, issueKey, cur, highlight, refs);
+        StackPanel Inner(string inner) => Render(inner, attachments, unnamed, onError, unnamedFiles, issueKey, cur, highlight, refs, whole);
 
         foreach (var block in Markup.Parse(text))
         {
             switch (block)
             {
+                case Markup.Paragraph p when whole:
+                    var said = Flow();
+                    for (var i = 0; i < p.Lines.Count; i++)
+                    {
+                        if (i > 0) said.Inlines.Add(new LineBreak());
+                        AddLine(said.Inlines, p.Lines[i]);
+                    }
+                    break;
+                case Markup.BulletList l when whole:
+                    for (var i = 0; i < l.Items.Count; i++) AddLine(Flow("•", next: i > 0).Inlines, l.Items[i]);
+                    break;
+                case Markup.OrderedList l when whole:
+                    for (var i = 0; i < l.Items.Count; i++) AddLine(Flow(l.Start + i + ".", next: i > 0).Inlines, l.Items[i]);
+                    break;
+                case Markup.Heading h when whole:
+                    var title = Flow();
+                    title.FontWeight = FontWeights.SemiBold;
+                    title.FontSize = h.Level <= 1 ? 18 : h.Level == 2 ? 16 : 14.5;
+                    AddLine(title.Inlines, h.Text);
+                    break;
                 case Markup.Paragraph p:
                     var tb = Block();
                     foreach (var line in p.Lines)
@@ -383,7 +427,7 @@ public static class RichText
                 case Markup.OrderedList l:
                     strip = null;
                     var numbers = new StackPanel { Spacing = 2 };
-                    for (var i = 0; i < l.Items.Count; i++) numbers.Children.Add(ListItem((i + 1) + ".", l.Items[i]));
+                    for (var i = 0; i < l.Items.Count; i++) numbers.Children.Add(ListItem(l.Start + i + ".", l.Items[i]));
                     panel.Children.Add(numbers);
                     break;
                 case Markup.Heading h:

@@ -61,14 +61,15 @@ public sealed class WidgetChat(WidgetStore store, IRelay relay, Func<string?> bu
     /// <see cref="ChatTurn.Error"/> when Relay couldn't answer). It is handed the files attached to the user's last
     /// message (a read-only agent can't open them where they are saved, outside the widget's folder) and, while the
     /// widget is being tried, <paramref name="screen"/>: what it shows now, so it sees what the user sees.
+    /// <paramref name="onText"/> gets the reply while it is written (all of it so far, from a background thread).
     /// </summary>
-    public async Task<ChatTurn> AnswerAsync(string id, CancellationToken ct, WidgetScreen? screen = null)
+    public async Task<ChatTurn> AnswerAsync(string id, CancellationToken ct, WidgetScreen? screen = null, Action<string>? onText = null)
     {
         var turns = store.Chat(id);
         var files = new List<string>();
         if (screen?.Image is { } shot && File.Exists(shot)) files.Add(shot);
         if (turns.LastOrDefault(t => t.IsUser) is { } said) files.AddRange(AgentAttachments.ForModel(AgentAttachments.Paths(said.Text)));
-        var answer = await AskAsync(id, WidgetPrompt.Chat(turns, Built(id), screen), null, ct, files);
+        var answer = await AskAsync(id, WidgetPrompt.Chat(turns, Built(id), screen), null, ct, files, onText);
         var turn = answer.Error is { } error || string.IsNullOrWhiteSpace(answer.Answer)
             ? new ChatTurn(ChatTurn.Claude, "", DateTimeOffset.Now, Error: answer.Error ?? "No answer came back.")
             : new ChatTurn(ChatTurn.Claude, answer.Answer.Trim(), DateTimeOffset.Now);
@@ -124,7 +125,8 @@ public sealed class WidgetChat(WidgetStore store, IRelay relay, Func<string?> bu
 
     private bool Built(string id) => File.Exists(Path.Combine(store.CurrentDir(id), "index.html"));
 
-    private async Task<AskResult> AskAsync(string id, string prompt, JsonElement? schema, CancellationToken ct, IReadOnlyList<string>? files = null)
+    private async Task<AskResult> AskAsync(string id, string prompt, JsonElement? schema, CancellationToken ct, IReadOnlyList<string>? files = null,
+        Action<string>? onText = null)
     {
         using var aiLabel = Crew.Core.Ai.AiLog.Default("Widget chat");
         // The crew API reference, for the agent to read (a build round writes it too). The ask runs from the widget's
@@ -134,7 +136,7 @@ public sealed class WidgetChat(WidgetStore store, IRelay relay, Func<string?> bu
         var (route, provider, model) = AgentTask.Target(builderSetting());
         try
         {
-            return await relay.AskAsync(new AskRequest(prompt, route, provider, model, "readonly", schema, files is { Count: > 0 } ? files : null, store.Dir(id)), ct);
+            return await relay.AskAsync(new AskRequest(prompt, route, provider, model, "readonly", schema, files is { Count: > 0 } ? files : null, store.Dir(id), onText), ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

@@ -10,6 +10,26 @@ public class MarkupTests
     private const string Sample = "@sam add `config` to **membership**:\n\n- column `config`\n- helper `have('x')`\n\n1. first\n2. second\n\n```python\ndef have(p):\n    return p in perms\n```";
 
     [Fact]
+    public void Numbered_items_apart_count_on()
+    {
+        var lists = Markup.Parse("1. Where?\n\n2. When?\nText\n3) Who?\n4) Why?").OfType<Markup.OrderedList>().ToList();
+        Assert.Equal([1, 2, 3], lists.Select(l => l.Start));
+        Assert.Equal(["Who?", "Why?"], lists[2].Items);
+    }
+
+    [Theory]
+    [InlineData("Got it.\n\n**Sta", "Got it.\n\n**Sta**")]
+    [InlineData("**Stats:** the top", "**Stats:** the top")]
+    [InlineData("a **", "a")]
+    [InlineData("a *", "a")]
+    [InlineData("**Stats:*", "**Stats:**")]
+    [InlineData("run `git lo", "run `git lo`")]
+    [InlineData("**run `git", "**run `git`**")]
+    [InlineData("`a ** b` and", "`a ** b` and")]
+    [InlineData("```\nx = `", "```\nx = `")]
+    public void Text_still_being_written_closes_its_open_marks(string soFar, string shown) => Assert.Equal(shown, Markup.CloseOpen(soFar));
+
+    [Fact]
     public void Parse_FindsParagraphsListsAndCode()
     {
         var blocks = Markup.Parse(Sample);

@@ -19,6 +19,9 @@ internal sealed class AgentConversation
     private readonly StackPanel _list = new() { Spacing = 14 };
     private readonly List<(ChatTurn Turn, Action<ChatTurn> Update)> _shown = [];
     private readonly FrameworkElement _thinking;
+    /// <summary>The answer being written, in place of the skeleton: the same element an answer turn gets.</summary>
+    private readonly FrameworkElement _writing;
+    private readonly Action<ChatTurn> _write;
     private readonly TextBlock _empty;
     private bool _bottomPending;
 
@@ -31,7 +34,10 @@ internal sealed class AgentConversation
         _empty = new TextBlock { Text = empty, FontSize = 13, Foreground = Theme.B(p.Text3), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 24, 0, 0) };
         // The agent's answer on its way: its name over a skeleton.
         _thinking = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed, Children = { Label("CLAUDE", p.Text3), SkeletonLines(2) } };
-        var column = new StackPanel { Spacing = 14, Padding = new Thickness(2, 4, 2, 12), Children = { _empty, _list, _thinking } };
+        (_writing, _write) = Agent();
+        _writing.Visibility = Visibility.Collapsed;
+        // The right side is the scrollbar's: it was drawn over the ends of the lines.
+        var column = new StackPanel { Spacing = 14, Padding = new Thickness(2, 4, 14, 12), Children = { _empty, _list, _thinking, _writing } };
         Root = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = column };
         // Content added while the panel wasn't laid out (hidden, or just moved) scrolls down once it is.
         Root.SizeChanged += (_, _) => { if (_bottomPending) ScrollToEnd(); };
@@ -48,6 +54,8 @@ internal sealed class AgentConversation
             _list.Children.Clear();
             _shown.Clear();
         }
+        var writing = _writing.Visibility == Visibility.Visible;
+        var follow = !writing || AtEnd(); // the user scrolled up while it was written: stay there
         var added = false;
         for (var i = 0; i < turns.Count; i++)
         {
@@ -67,11 +75,28 @@ internal sealed class AgentConversation
             _shown.Add((turn, update));
             added = true;
         }
-        var wasThinking = _thinking.Visibility == Visibility.Visible;
-        _thinking.Visibility = thinking ? Visibility.Visible : Visibility.Collapsed;
+        var wasThinking = writing || _thinking.Visibility == Visibility.Visible;
+        if (!thinking) _writing.Visibility = Visibility.Collapsed;
+        _thinking.Visibility = thinking && !writing ? Visibility.Visible : Visibility.Collapsed;
         _empty.Visibility = turns.Count == 0 && !thinking ? Visibility.Visible : Visibility.Collapsed;
-        if (added || thinking && !wasThinking) ScrollToEnd();
+        if ((added || thinking && !wasThinking) && follow) ScrollToEnd();
     }
+
+    /// <summary>
+    /// The answer on its way, as far as it is written: it takes the skeleton's place, and the turn that comes with the
+    /// next <see cref="Show"/> takes its. The end stays in view unless the user scrolled up.
+    /// </summary>
+    public void Write(string soFar)
+    {
+        if (string.IsNullOrWhiteSpace(soFar) || _thinking.Visibility == Visibility.Collapsed && _writing.Visibility == Visibility.Collapsed) return;
+        var follow = AtEnd();
+        _write(new ChatTurn(ChatTurn.Claude, Crew.Core.Jira.Markup.CloseOpen(soFar.Trim()), DateTimeOffset.Now));
+        _thinking.Visibility = Visibility.Collapsed;
+        _writing.Visibility = Visibility.Visible;
+        if (follow) ScrollToEnd();
+    }
+
+    private bool AtEnd() => Root.VerticalOffset >= Root.ScrollableHeight - 24;
 
     private void ScrollToEnd()
     {
@@ -138,13 +163,12 @@ internal sealed class AgentConversation
     private static (FrameworkElement, Action<ChatTurn>) Agent()
     {
         var p = Theme.Current;
-        var text = new TextBlock { FontSize = 14, LineHeight = 21, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+        var said = new Border();
         var who = Label("CLAUDE", p.Text3);
-        return (new StackPanel { Spacing = 6, Children = { who, text } }, turn =>
+        return (new StackPanel { Spacing = 6, Children = { who, said } }, turn =>
         {
             who.Text = turn.By is { Length: > 0 } by ? by.ToUpperInvariant() : "CLAUDE";
-            text.Text = turn.Error is { } error ? "Couldn't answer: " + error : turn.Text;
-            text.Foreground = Theme.B(turn.Error is null ? p.Text1 : Theme.TextOn(p.Critical));
+            said.Child = turn.Error is { } error ? Plain("Couldn't answer: " + error, Theme.TextOn(p.Critical)) : Answer(turn.Text);
         });
     }
 
@@ -176,7 +200,7 @@ internal sealed class AgentConversation
         var steps = new TextBlock { FontSize = 14, LineHeight = 22, Foreground = Theme.B(p.Text1), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
         var statusIcon = new FontIcon { FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
         var statusText = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-        var answer = new TextBlock { FontSize = 14, LineHeight = 21, Foreground = Theme.B(p.Text1), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+        var answer = new Border();
         var card = new Border
         {
             Background = Theme.B(p.Card2),
@@ -203,7 +227,7 @@ internal sealed class AgentConversation
             making.Visibility = turn.Plan is null ? Visibility.Visible : Visibility.Collapsed;
             steps.Visibility = turn.Plan is null ? Visibility.Collapsed : Visibility.Visible;
             steps.Text = turn.Plan is { Count: > 0 } plan
-                ? string.Join("\n", plan.Select((s, i) => $"{i + 1}   {s}"))
+                ? string.Join("\n", plan.Select((s, i) => $"{i + 1}   {Crew.Core.Jira.Markup.PlainText(s)}"))
                 : "Built from the conversation.";
             steps.Foreground = Theme.B(turn.Plan is { Count: > 0 } ? p.Text1 : p.Text2);
 
@@ -214,12 +238,27 @@ internal sealed class AgentConversation
             statusIcon.Glyph = glyph;
             statusIcon.Foreground = statusText.Foreground = Theme.B(color);
             statusText.Text = word;
-            answer.Text = turn.Error is { } error && error != WidgetChat.StoppedText ? error : turn.Text;
-            answer.Visibility = answer.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            var why = turn.Error is { } error && error != WidgetChat.StoppedText ? error : null;
+            answer.Child = why is not null ? Plain(why, p.Text1) : Answer(turn.Text);
+            answer.Visibility = (why ?? turn.Text).Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         });
     }
 
     // ---- parts
+
+    /// <summary>What the agent said, its markdown drawn (bold, lists, headings, code, tables, links), selectable as one text.</summary>
+    private static UIElement Answer(string text) => RichText.Render(text, [], [], whole: true);
+
+    /// <summary>Words as they are (an error can hold any characters).</summary>
+    private static TextBlock Plain(string text, string color) => new()
+    {
+        Text = text,
+        FontSize = 14,
+        LineHeight = 21,
+        Foreground = Theme.B(color),
+        TextWrapping = TextWrapping.Wrap,
+        IsTextSelectionEnabled = true,
+    };
 
     private static TextBlock Label(string text, string color) => new()
     {

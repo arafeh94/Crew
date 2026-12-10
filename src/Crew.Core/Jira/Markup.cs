@@ -20,7 +20,8 @@ public static partial class Markup
     public abstract record Block;
     public sealed record Paragraph(IReadOnlyList<string> Lines) : Block;
     public sealed record BulletList(IReadOnlyList<string> Items) : Block;
-    public sealed record OrderedList(IReadOnlyList<string> Items) : Block;
+    /// <param name="Start">The first item's number as written: items with text or blank lines between them are lists of their own, and count on.</param>
+    public sealed record OrderedList(IReadOnlyList<string> Items, int Start = 1) : Block;
     public sealed record CodeBlock(string? Language, string Text) : Block;
     public sealed record Heading(int Level, string Text) : Block;
     public sealed record Quote(IReadOnlyList<string> Lines) : Block;
@@ -57,6 +58,7 @@ public static partial class Markup
         var lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'); // WinUI TextBox lines end in a lone \r
         var para = new List<string>();
         List<string>? bullets = null, numbers = null, quote = null;
+        var start = 1;
         List<TaskItem>? tasks = null;
         List<IReadOnlyList<string>>? rows = null;
         var header = false;
@@ -65,7 +67,7 @@ public static partial class Markup
         {
             if (para.Count > 0) { blocks.Add(new Paragraph(para.ToList())); para.Clear(); }
             if (bullets is not null) { blocks.Add(new BulletList(bullets)); bullets = null; }
-            if (numbers is not null) { blocks.Add(new OrderedList(numbers)); numbers = null; }
+            if (numbers is not null) { blocks.Add(new OrderedList(numbers, start)); numbers = null; }
             if (quote is not null) { blocks.Add(new Quote(quote)); quote = null; }
             if (tasks is not null) { blocks.Add(new TaskList(tasks)); tasks = null; }
             if (rows is not null) { blocks.Add(new Table(rows, header)); rows = null; header = false; }
@@ -140,7 +142,11 @@ public static partial class Markup
             }
             if (NumberedItem().Match(line) is { Success: true } n)
             {
-                if (numbers is null) Flush();
+                if (numbers is null)
+                {
+                    Flush();
+                    start = int.TryParse(string.Concat(trimmed.TakeWhile(char.IsAsciiDigit)), out var first) ? first : 1;
+                }
                 (numbers ??= []).Add(n.Groups[1].Value.Trim());
                 continue;
             }
@@ -167,6 +173,24 @@ public static partial class Markup
         }
         cells.Add(cell.ToString().Trim());
         return cells;
+    }
+
+    /// <summary>
+    /// Text still being written, its last line's open marks closed, so "**Sta" already reads as bold instead of showing
+    /// its asterisks until the rest comes. A mark with nothing after it yet is left out.
+    /// </summary>
+    public static string CloseOpen(string text)
+    {
+        var lines = text.Split('\n');
+        if (lines.Count(l => l.TrimStart().StartsWith("```")) % 2 == 1) return text; // in a code block: as it is
+        var line = lines[^1].TrimEnd();
+        if (line.Count(c => c == '`') % 2 == 1) line = line.EndsWith('`') ? line[..^1].TrimEnd() : line + "`";
+        var outside = Regex.Replace(line, "`[^`]*`", "");
+        if (Regex.Matches(outside, @"\*\*").Count % 2 == 1)
+            line = line.EndsWith("**") ? line[..^2].TrimEnd() : line.EndsWith('*') ? line + "*" : line + "**";
+        else if (outside.EndsWith('*') && !outside.EndsWith("**") && line.EndsWith('*')) line = line[..^1].TrimEnd(); // the first of "**"
+        lines[^1] = line;
+        return string.Join("\n", lines);
     }
 
     /// <summary>A table cell as Markup writes it: one line, "|" escaped.</summary>

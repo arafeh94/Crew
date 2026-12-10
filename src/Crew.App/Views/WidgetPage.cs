@@ -504,14 +504,17 @@ public sealed partial class WidgetPage
         _asking = true;
         Refresh();
         OpenChat();
+        var writing = true;
+        var ui = _root.DispatcherQueue;
         try
         {
             // While it is being tried, the agent sees the widget as the user does: a screenshot and its text.
             var screen = _mode == Mode.Editing && _loaded ? await _view.ScreenAsync() : null;
-            await chat.AnswerAsync(Id, CancellationToken.None, screen);
+            await chat.AnswerAsync(Id, CancellationToken.None, screen,
+                soFar => ui.TryEnqueue(() => { if (writing && !_closed) _conversation.Write(soFar); }));
         }
         catch (Exception ex) { Log.Write($"widget {Id}: answer: {ex.Message}"); }
-        finally { _asking = false; }
+        finally { writing = _asking = false; }
         if (_closed) return;
         Refresh();
     }

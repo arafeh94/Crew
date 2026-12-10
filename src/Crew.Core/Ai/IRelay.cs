@@ -14,8 +14,10 @@ public record RelayProviderModels(string Provider, string? Default, IReadOnlyLis
 /// <param name="Attachments">Images or files on this PC handed to the model.</param>
 /// <param name="Cwd">The model's working folder (Relay's default: an empty scratch folder).</param>
 /// <param name="Mode">readonly | ask | auto | allow; null sends none (a decision provider, which runs no tools, takes no mode).</param>
+/// <param name="OnText">Gets the answer while it is written: all its text so far, from a background thread. What comes
+/// back at the end is the answer (a model that looks something up first may have written a line before it).</param>
 public record AskRequest(string Prompt, string? Route, string? Provider, string? Model, string? Mode, JsonElement? Schema,
-    IReadOnlyList<string>? Attachments = null, string? Cwd = null);
+    IReadOnlyList<string>? Attachments = null, string? Cwd = null, Action<string>? OnText = null);
 
 public record AskResult(string? Answer, JsonElement? Json, string? Provider, string? Model, string? Error, long DurationMs,
     long TokensIn = 0, long TokensOut = 0);

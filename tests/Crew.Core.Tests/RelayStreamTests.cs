@@ -1,0 +1,118 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
+using Crew.Core.Ai;
+
+namespace Crew.Core.Tests;
+
+/// <summary>An ask's text while it is written, over the real MCP client: a small server answers the way Relay does.</summary>
+public class RelayStreamTests
+{
+    [Fact]
+    public async Task An_ask_that_wants_its_text_gets_it_before_the_answer()
+    {
+        using var relay = new StreamingRelay();
+        await using var client = new RelayClient(relay.Address, "key");
+        var seen = new List<string>();
+        var answer = await client.AskAsync(new AskRequest("hi", null, "claude", null, "readonly", null, OnText: s => { lock (seen) seen.Add(s); }), CancellationToken.None);
+
+        Assert.Null(answer.Error);
+        Assert.Equal("Which → repos?", answer.Answer);
+        Assert.True(relay.Streamed);
+        lock (seen)
+        {
+            Assert.NotEmpty(seen);
+            Assert.Equal("Which → repos", seen[^1]); // the pieces came out of order
+            Assert.All(seen, s => Assert.StartsWith(s, "Which → repos"));
+        }
+    }
+
+    [Fact]
+    public async Task An_ask_that_does_not_want_it_is_sent_as_before()
+    {
+        using var relay = new StreamingRelay();
+        await using var client = new RelayClient(relay.Address, "key");
+        var answer = await client.AskAsync(new AskRequest("hi", null, "claude", null, "readonly", null), CancellationToken.None);
+        Assert.Equal("Which → repos?", answer.Answer);
+        Assert.False(relay.Streamed);
+    }
+
+    private sealed class StreamingRelay : IDisposable
+    {
+        private readonly HttpListener _http = new();
+        public Uri Address { get; }
+        /// <summary>The ask came with stream = true.</summary>
+        public bool Streamed { get; private set; }
+
+        public StreamingRelay()
+        {
+            var probe = new TcpListener(IPAddress.Loopback, 0);
+            probe.Start();
+            var port = ((IPEndPoint)probe.LocalEndpoint).Port;
+            probe.Stop();
+            Address = new Uri($"http://127.0.0.1:{port}/mcp");
+            _http.Prefixes.Add($"http://127.0.0.1:{port}/");
+            _http.Start();
+            _ = Task.Run(async () =>
+            {
+                while (_http.IsListening)
+                {
+                    HttpListenerContext ctx;
+                    try { ctx = await _http.GetContextAsync(); } catch { return; }
+                    _ = Task.Run(() => HandleAsync(ctx));
+                }
+            });
+        }
+
+        private async Task HandleAsync(HttpListenerContext ctx)
+        {
+            try
+            {
+                if (ctx.Request.HttpMethod != "POST") { ctx.Response.StatusCode = 405; ctx.Response.Close(); return; }
+                using var doc = await JsonDocument.ParseAsync(ctx.Request.InputStream);
+                var r = doc.RootElement;
+                if (!r.TryGetProperty("id", out var id)) { ctx.Response.StatusCode = 202; ctx.Response.Close(); return; }
+                var p = r.TryGetProperty("params", out var ps) ? ps : default;
+                switch (r.GetProperty("method").GetString())
+                {
+                    case "initialize":
+                        await SendAsync(ctx, new { jsonrpc = "2.0", id, result = new { protocolVersion = p.GetProperty("protocolVersion").GetString(), capabilities = new { tools = new { } }, serverInfo = new { name = "relay", version = "1" } } });
+                        break;
+                    case "tools/call":
+                        var messages = new List<object>();
+                        if (p.GetProperty("arguments").TryGetProperty("stream", out var s) && s.GetBoolean())
+                        {
+                            Streamed = true;
+                            var token = p.GetProperty("_meta").GetProperty("progressToken");
+                            // "→" is 3 bytes: positions count bytes, not letters.
+                            foreach (var (end, text) in new[] { (6, "Which "), (15, "repos"), (10, "→ ") })
+                                messages.Add(new { jsonrpc = "2.0", method = "notifications/progress", @params = new { progressToken = token, progress = (double)end, message = text } });
+                        }
+                        var body = JsonSerializer.Serialize(new { answer = "Which → repos?", provider = "claude", model = "opus", duration_ms = 5 });
+                        messages.Add(new { jsonrpc = "2.0", id, result = new { content = new[] { new { type = "text", text = body } } } });
+                        await SendAsync(ctx, [.. messages]);
+                        break;
+                    default:
+                        await SendAsync(ctx, new { jsonrpc = "2.0", id, error = new { code = -32601, message = "no such method" } });
+                        break;
+                }
+            }
+            catch { try { ctx.Response.Abort(); } catch { } }
+        }
+
+        private static async Task SendAsync(HttpListenerContext ctx, params object[] messages)
+        {
+            ctx.Response.ContentType = "text/event-stream";
+            foreach (var m in messages)
+            {
+                await ctx.Response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes($"event: message\ndata: {JsonSerializer.Serialize(m)}\n\n"));
+                await ctx.Response.OutputStream.FlushAsync();
+                await Task.Delay(60); // apart, as Relay sends them
+            }
+            ctx.Response.Close();
+        }
+
+        public void Dispose() => _http.Close();
+    }
+}

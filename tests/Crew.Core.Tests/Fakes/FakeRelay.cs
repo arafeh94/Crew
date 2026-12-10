@@ -7,6 +7,8 @@ public class FakeRelay : IRelay, IRelayTasks
     public List<AskRequest> Requests { get; } = [];
     public Queue<AskResult> Results { get; } = new();
     public List<RelayProviderModels> Models { get; } = [];
+    /// <summary>What an ask that wants its text as it is written gets, before the answer.</summary>
+    public List<string> Writes { get; } = [];
 
     public Task<IReadOnlyList<RelayProviderModels>> ModelsAsync(CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<RelayProviderModels>>(Models);
@@ -14,6 +16,7 @@ public class FakeRelay : IRelay, IRelayTasks
     public Task<AskResult> AskAsync(AskRequest r, CancellationToken ct)
     {
         Requests.Add(r);
+        foreach (var soFar in Writes) r.OnText?.Invoke(soFar);
         return Task.FromResult(Results.Dequeue());
     }
 

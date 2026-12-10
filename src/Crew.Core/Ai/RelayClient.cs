@@ -92,11 +92,12 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
         if (r.Schema is { } schema) args["schema"] = schema;
         if (r.Attachments is { Count: > 0 } files) args["attachments"] = files.Select(f => new Dictionary<string, object?> { ["path"] = f }).ToList();
         if (r.Cwd is not null) args["cwd"] = r.Cwd;
+        if (r.OnText is not null) args["stream"] = true; // else Relay sends no text before the answer
 
         var sw = Stopwatch.StartNew();
         try
         {
-            var (text, isError) = await CallAsync("ask", args, ct);
+            var (text, isError) = await CallAsync("ask", args, ct, r.OnText);
             if (!isError) return ParseAsk(text, sw.ElapsedMilliseconds);
             // A refused ask comes back as Relay's whole answer (JSON): show its message, not the JSON.
             var refused = ParseAsk(text, sw.ElapsedMilliseconds);
@@ -205,14 +206,14 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
         return new RelayTaskResult(Str(r, "task_id") ?? "", Str(r, "state") ?? "", Str(r, "answer"), Str(r, "error"), List("added"), List("modified"));
     }
 
-    private async Task<(string Text, bool IsError)> CallAsync(string tool, Dictionary<string, object?> args, CancellationToken ct)
+    private async Task<(string Text, bool IsError)> CallAsync(string tool, Dictionary<string, object?> args, CancellationToken ct, Action<string>? onText = null)
     {
         for (var attempt = 0; ; attempt++)
         {
             var client = await ConnectAsync(ct);
             try
             {
-                var result = await client.CallToolAsync(tool, args, cancellationToken: ct);
+                var result = await client.CallToolAsync(tool, args, onText is null ? null : new TextProgress(new StreamedText(onText)), cancellationToken: ct);
                 var text = string.Concat(result.Content.OfType<TextContentBlock>().Select(c => c.Text));
                 return (text, result.IsError == true);
             }
@@ -221,6 +222,12 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
                 await ResetAsync();
             }
         }
+    }
+
+    /// <summary>An ask's progress messages: each carries new text, and the position it ends at.</summary>
+    private sealed class TextProgress(StreamedText text) : IProgress<ProgressNotificationValue>
+    {
+        public void Report(ProgressNotificationValue value) => text.Add((long)value.Progress, value.Message);
     }
 
     private async Task<McpClient> ConnectAsync(CancellationToken ct)

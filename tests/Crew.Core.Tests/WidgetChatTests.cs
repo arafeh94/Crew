@@ -101,6 +101,20 @@ public sealed class WidgetChatTests : IDisposable
     }
 
     [Fact]
+    public async Task The_reply_is_shown_as_it_is_written_and_kept_as_it_ended()
+    {
+        var id = _store.Create().Id;
+        _relay.Writes.AddRange(["Which", "Which repos"]);
+        _relay.Results.Enqueue(Answer("Which repos?"));
+        _chat.Say(id, "a widget for my PRs");
+        var seen = new List<string>();
+        var reply = await _chat.AnswerAsync(id, CancellationToken.None, onText: seen.Add);
+        Assert.Equal(["Which", "Which repos"], seen);
+        Assert.Equal("Which repos?", reply.Text);
+        Assert.Equal(2, _store.Chat(id).Count); // no turn for the pieces
+    }
+
+    [Fact]
     public async Task An_answer_that_fails_is_kept_as_an_error_turn()
     {
         var id = _store.Create().Id;
