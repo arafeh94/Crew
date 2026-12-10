@@ -17,7 +17,15 @@ public class SettingsStore(string path)
     /// <summary>Settings Crew removed on purpose: not kept with the ones this build doesn't know.</summary>
     private static readonly string[] Retired = ["feedColumns"];
 
+    /// <summary>The saved settings (the defaults when there are none), with Crew's default Inbox rules added once.</summary>
     public CrewSettings Load()
+    {
+        var s = Read();
+        s.AddDefaultRules();
+        return s;
+    }
+
+    private CrewSettings Read()
     {
         if (!File.Exists(Path)) return new CrewSettings();
         try

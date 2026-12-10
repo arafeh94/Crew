@@ -54,8 +54,8 @@ public static class InboxRuleWriter
         b.AppendLine("A rule is a list of conditions. Each condition is a few words; it matches when the notification's title or text contains those words (ignoring case).");
         b.AppendLine("There are three more kinds of condition, written exactly like this:");
         b.AppendLine("- \"{not} <words>\": the notification does NOT contain those words. For \"except\", \"but not\", \"without\", \"unless\" (\"replies, except from bots\": [\"replied on\", \"{not} bot\"]). On its own it matches every notification without them, so use it alone only when the lead wants exactly that.");
-        b.AppendLine($"- \"{InboxRule.AboutMe}\": the notification is about the lead: their own task started, moved, assigned to them or unassigned, a reply to them, or their review.");
-        b.AppendLine($"- \"{InboxRule.NotAboutMe}\": it isn't about the lead (\"mute everything that isn't about me\": [\"{InboxRule.NotAboutMe}\"] with ignore).");
+        b.AppendLine($"- \"{InboxRule.AboutMe}\": the notification is about the lead (their own task started, moved, assigned to them or unassigned, a reply to them, their review) or has their name in it.");
+        b.AppendLine($"- \"{InboxRule.NotAboutMe}\": a change to the team's issues that isn't about the lead; never Crew's own messages to them (\"mute everything that isn't about me\": [\"{InboxRule.NotAboutMe}\"] with ignore).");
         b.AppendLine($"Use these two for \"me\", \"mine\", \"my tasks\", \"other people's\" instead of the lead's name, with words when they narrow it (\"my tasks moving to review\": [\"{InboxRule.AboutMe}\", \"→ In Review\"]). Never put {{not}} before them.");
         b.AppendLine("A notification matches a rule when it matches EVERY condition of that rule. For \"this OR that\", write separate rules.");
         b.AppendLine("A rule also has actions, done to every notification it matches (one or more; leave them out and it goes to Focused):");

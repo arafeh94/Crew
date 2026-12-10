@@ -15,8 +15,9 @@ public static partial class InboxRules
     /// ignoring case and extra spaces. A move's arrow also reads as "to" ("In Progress → In Review" matches
     /// "to In Review"), and "->" in a rule is the arrow. Blank conditions are left out; a rule with none matches nothing.
     /// A "not" condition is met when its words are in neither.
-    /// The about-me conditions read the title as the Inbox's Mine tab does, with <paramref name="me"/> (your name);
-    /// "not about me" matches nothing while your name isn't known.
+    /// The about-me conditions (<see cref="InboxMine.IsAbout"/>, <see cref="InboxMine.IsOthers"/>) go by
+    /// <paramref name="me"/>, your name; "not about me" matches only the team's changes, and nothing while your name
+    /// isn't known.
     /// </summary>
     public static bool Matches(InboxRule rule, string title, string body, string? me = null)
     {
@@ -25,8 +26,8 @@ public static partial class InboxRules
             .Where(c => c.Words.Length > 0).ToList();
         return conditions.Count > 0 && conditions.All(c => c.Words switch
         {
-            InboxRule.AboutMe => InboxMine.IsMine(title, me),
-            InboxRule.NotAboutMe => !string.IsNullOrWhiteSpace(me) && !InboxMine.IsMine(title, me),
+            InboxRule.AboutMe => InboxMine.IsAbout(title, body, me),
+            InboxRule.NotAboutMe => InboxMine.IsOthers(title, body, me),
             _ => (Has(title, c.Words) || Has(body, c.Words)) != c.Not,
         });
     }

@@ -62,11 +62,11 @@ public record InboxRule(string Contains, string Action = "focus", List<string>? 
     /// <summary>The rules after this one are not applied to what it matches.</summary>
     public const string Stop = "stop";
 
-    /// <summary>A condition that isn't words: the notification is about you, as the Inbox's Mine tab reads it
-    /// (InboxMine: your task started, moved, assigned to you or unassigned, a reply to you, your reviews).</summary>
+    /// <summary>A condition that isn't words: the notification is about you (your task started, moved, assigned to you
+    /// or unassigned, a reply to you, your reviews) or has your name in it.</summary>
     public const string AboutMe = "{about me}";
-    /// <summary>A condition that isn't words: the notification isn't about you. Matches nothing while Crew doesn't
-    /// know who you are, so a Delete rule with it can't empty the Inbox.</summary>
+    /// <summary>A condition that isn't words: a change to the team's issues that isn't about you. Never Crew's own
+    /// messages to you, and nothing while Crew doesn't know who you are, so a Delete rule can't empty the Inbox.</summary>
     public const string NotAboutMe = "{not about me}";
 
     /// <summary>The condition is one of the about-me ones, not words.</summary>
@@ -427,6 +427,22 @@ public class CrewSettings
     public string InboxView { get; set; } = "";
     /// <summary>Inbox rules, like an email client's (Settings → Notifications): what they match goes to the Inbox's Focused tab.</summary>
     public List<InboxRule> InboxRules { get; set; } = [];
+
+    /// <summary>Crew's default rules were added (<see cref="AddDefaultRules"/>): never again, so one you delete stays deleted.</summary>
+    public bool DefaultRulesAdded { get; set; }
+
+    /// <summary>
+    /// The default rule, once: a change that isn't about you shows no Windows notification (it's still in the Inbox).
+    /// An ordinary rule, switched off or deleted in Settings → Notifications. Last in the list, so a rule of yours with
+    /// Stop here makes an exception; not added when a rule already silences those (even one switched off).
+    /// </summary>
+    public void AddDefaultRules()
+    {
+        if (DefaultRulesAdded) return;
+        DefaultRulesAdded = true;
+        if (!InboxRules.Any(r => r.Conditions is [InboxRule.NotAboutMe] && r.Actions.Any(a => a is InboxRule.Ignore or InboxRule.Delete)))
+            InboxRules.Add(new InboxRule(InboxRule.NotAboutMe, InboxRule.Ignore));
+    }
 
     /// <summary>Saved commands per project, run from the home page's Run button (Settings → Projects → Commands).</summary>
     public List<ProjectCommand> ProjectCommands { get; set; } = [];

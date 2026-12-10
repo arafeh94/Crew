@@ -27,6 +27,44 @@ public class InboxAboutMeTests
     public void Not_about_me_keeps_what_is_mine(string title) =>
         Assert.False(InboxRules.Apply(title, "", [DeleteNotMine], Me).Delete);
 
+    [Theory]
+    [InlineData("Couldn't merge #12", "web: conflicts")]
+    [InlineData("#12 merged into dev", "web · Export")]
+    [InlineData("Your Jira token has probably expired", "Make a new one")]
+    [InlineData("3 things need you", "")]
+    [InlineData("Crew updated", "Now on version 1.0.343.")]
+    [InlineData("Teams clock", "Couldn't clock you in")]
+    [InlineData("Standup in 5 minutes", "A widget's note")]
+    public void Not_about_me_never_catches_crews_own_messages(string title, string body)
+    {
+        var rule = new InboxRule(InboxRule.NotAboutMe, InboxRule.Ignore);
+        Assert.False(InboxRules.Matches(rule, title, body, Me));
+        Assert.Same(InboxRules.Outcome.None, InboxRules.Apply(title, body, [rule], Me));
+    }
+
+    [Fact]
+    public void My_name_anywhere_in_it_makes_it_about_me()
+    {
+        const string title = "Sara commented on INSTRUCT-12", body = "“ask mohamad arafeh first” · Export";
+        Assert.True(InboxRules.Matches(new InboxRule(InboxRule.AboutMe), title, body, Me));
+        Assert.False(InboxRules.Matches(DeleteNotMine, title, body, Me));
+        Assert.True(InboxRules.Matches(DeleteNotMine, title, "“ask Bo first” · Export", Me));
+        Assert.False(InboxRules.Matches(new InboxRule(InboxRule.AboutMe), title, "", Me));
+    }
+
+    [Fact]
+    public void Every_team_change_crew_writes_is_caught()
+    {
+        var (sara, bo) = (new Crew.Core.Jira.JiraUser("1", "Sara"), new Crew.Core.Jira.JiraUser("2", "Bo"));
+        foreach (var kind in Enum.GetValues<Crew.Core.State.EventKind>().Where(k => k is not (Crew.Core.State.EventKind.Notice or Crew.Core.State.EventKind.Replied)))
+            foreach (var actor in new[] { sara, bo })
+            {
+                var (title, body) = EventText.For(new Crew.Core.State.CrewEvent("1", "INSTRUCT-12", "Export", kind, sara, actor, "To Do", "In Review", DateTimeOffset.Now, false));
+                Assert.True(InboxRules.Matches(DeleteNotMine, title, body, Me), title);
+            }
+        Assert.True(InboxRules.Matches(DeleteNotMine, EventText.Batch(12).Title, "", Me));
+    }
+
     [Fact]
     public void Not_about_me_matches_nothing_while_my_name_is_unknown() =>
         Assert.False(InboxRules.Apply("Sara commented on INSTRUCT-12", "", [DeleteNotMine], me: null).Delete);

@@ -316,8 +316,8 @@ public sealed class InboxPage
             next.Add(Card(Text(view switch
             {
                 "mine" => "Nothing about you yet. Changes to your tasks and replies to you show up here; All has the rest of the team's.",
-                "focused" => _host.Settings.InboxRules.Count == 0
-                    ? "No rules yet. Right-click a notification and pick Create rule to send ones like it here."
+                "focused" => !_host.Settings.InboxRules.Any(r => r.Enabled && r.Actions.Contains(Crew.Core.Settings.InboxRule.Focus))
+                    ? "No rule sends anything here yet. Right-click a notification and pick Create rule to send ones like it here."
                     : "Nothing your rules catch yet. Notifications they match show up here.",
                 _ when Crew.Core.Settings.InboxRule.TabOf(view) is { } tab => $"Nothing your rules send to {tab} yet. Notifications they match show up here.",
                 _ => "No notifications yet. Changes to your team's issues show up here as Crew notifies you.",

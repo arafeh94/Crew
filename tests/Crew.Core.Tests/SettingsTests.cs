@@ -66,10 +66,39 @@ public class SettingsTests
         var store = new SettingsStore(Path.Combine(TempDir(), "settings.json"));
         store.Save(new CrewSettings { InboxRules = [new("→ In Review"), new("replied on", InboxRule.Focus, ["INSTRUCT-4"])], InboxView = "focused" });
         var loaded = store.Load();
-        Assert.Equal([["→ In Review"], ["replied on", "INSTRUCT-4"]], loaded.InboxRules.Select(r => r.Conditions));
-        Assert.All(loaded.InboxRules, r => Assert.Equal(InboxRule.Focus, r.Action));
+        Assert.Equal([["→ In Review"], ["replied on", "INSTRUCT-4"], [InboxRule.NotAboutMe]], loaded.InboxRules.Select(r => r.Conditions));
+        Assert.All(loaded.InboxRules.Take(2), r => Assert.Equal(InboxRule.Focus, r.Action));
         Assert.Equal("focused", loaded.InboxView);
-        Assert.Empty(new SettingsStore(Path.Combine(TempDir(), "settings.json")).Load().InboxRules);
+    }
+
+    [Fact]
+    public void The_default_rule_is_added_once_on_and_stays_as_you_leave_it()
+    {
+        var store = new SettingsStore(Path.Combine(TempDir(), "settings.json"));
+        var s = store.Load(); // a new install
+        var rule = Assert.Single(s.InboxRules);
+        Assert.Equal([InboxRule.NotAboutMe], rule.Conditions);
+        Assert.Equal([InboxRule.Ignore], rule.Actions);
+        Assert.True(rule.Enabled);
+
+        s.InboxRules = [rule with { Enabled = false }];
+        store.Save(s);
+        Assert.False(Assert.Single(store.Load().InboxRules).Enabled);
+
+        s.InboxRules = [];
+        store.Save(s);
+        Assert.Empty(store.Load().InboxRules);
+    }
+
+    [Theory]
+    [InlineData(InboxRule.Ignore, 1)]
+    [InlineData(InboxRule.Delete, 1)]
+    [InlineData(InboxRule.Read, 2)] // only marks them read: they'd still notify
+    public void The_default_rule_is_not_added_beside_your_own(string action, int rules)
+    {
+        var s = new CrewSettings { InboxRules = [new(InboxRule.NotAboutMe, action) { Enabled = false }] };
+        s.AddDefaultRules();
+        Assert.Equal(rules, s.InboxRules.Count);
     }
 
     [Fact]
