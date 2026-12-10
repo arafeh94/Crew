@@ -419,7 +419,7 @@ public sealed partial class DiffPage
         if (_current is { } c && _files.FirstOrDefault(f => f.Range.RepoPath == c.Range.RepoPath && f.Path == c.Path) is { } same)
         {
             _current = same;
-            if (_fileRows.TryGetValue(same, out var row)) row.Background = Brush("CardBackgroundFillColorSecondaryBrush");
+            if (_fileRows.TryGetValue(same, out var row)) row.Selected = true;
         }
     }
 

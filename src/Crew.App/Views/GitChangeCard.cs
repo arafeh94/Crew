@@ -32,7 +32,7 @@ internal sealed class GitChangeCard
     private readonly TextBlock _liveMeta = new() { FontSize = 11.5 };
     private readonly StackPanel _done = new() { Spacing = 10, Visibility = Visibility.Collapsed };
     private readonly TextBlock _summary = new() { FontSize = 14, LineHeight = 21, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
-    private readonly StackPanel _files = new() { Spacing = 2 };
+    private readonly FileTreeView<CommitFile> _files;
     private readonly TextBlock _filesTitle;
     private readonly TextBox _message = new() { AcceptsReturn = false, TextWrapping = TextWrapping.Wrap };
     private readonly StackPanel _doneButtons = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -54,6 +54,7 @@ internal sealed class GitChangeCard
         _liveText.Foreground = Theme.B(p.Text1);
         _liveMeta.Foreground = Theme.B(p.Text3);
         _summary.Foreground = Theme.B(p.Text1);
+        _files = new FileTreeView<CommitFile>(GitPage.ChangedFile, f => ShowFile?.Invoke(f));
         _filesTitle = Caps("Changes on " + plan.Branch, p.Text3);
         _message.Text = plan.Message;
         _message.Header = null;
@@ -157,7 +158,7 @@ internal sealed class GitChangeCard
         _done.Children.Add(Line());
         _done.Children.Add(_summary);
         _done.Children.Add(_filesTitle);
-        _done.Children.Add(_files);
+        _done.Children.Add(_files.Root);
         _done.Children.Add(_message);
         _done.Children.Add(_doneButtons);
         _status.Children.Add(_statusIcon);
@@ -235,32 +236,9 @@ internal sealed class GitChangeCard
         _done.Visibility = Visibility.Visible;
         _changed = files;
         _summary.Text = answer is { Length: > 0 } a ? a : files.Count > 0 ? "Done." : "Done, without changing any file.";
-        _files.Children.Clear();
-        foreach (var f in files) _files.Children.Add(FileRow(f));
-        _filesTitle.Visibility = _files.Visibility = _message.Visibility = files.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _files.Show(files);
+        _filesTitle.Visibility = _files.Root.Visibility = _message.Visibility = files.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         foreach (var b in _doneButtons.Children.Take(2)) b.Visibility = files.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private Border FileRow(CommitFile f)
-    {
-        var p = Theme.Current;
-        var grid = new Grid { ColumnSpacing = 10, Padding = new Thickness(6, 4, 6, 4) };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var status = new TextBlock
-        {
-            Text = f.Status, FontSize = 12, FontWeight = FontWeights.Bold,
-            Foreground = Theme.B(f.Status switch { "A" => p.SuccessText, "D" => p.CriticalText, "R" => p.InfoText, _ => p.WarningText }),
-        };
-        var path = new TextBlock { Text = f.Path, FontSize = 12.5, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis };
-        var counts = new TextBlock { Text = $"+{f.Added} −{f.Removed}", FontSize = 11.5, Foreground = Theme.B(p.SuccessText) };
-        Grid.SetColumn(path, 1);
-        Grid.SetColumn(counts, 2);
-        grid.Children.Add(status);
-        grid.Children.Add(path);
-        grid.Children.Add(counts);
-        return Pressable(new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(p.Card2, 0), Child = grid }, () => ShowFile?.Invoke(f));
     }
 
     /// <summary>It ended without a result: why (Stopped, or the error), and the worktree is cleaned up by the page.</summary>

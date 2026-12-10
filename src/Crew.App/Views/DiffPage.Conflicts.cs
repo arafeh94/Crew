@@ -112,7 +112,7 @@ public sealed partial class DiffPage
         {
             Padding = new Thickness(6, 5, 8, 5),
             CornerRadius = new CornerRadius(6),
-            Background = c == _shownConflict ? Brush("CardBackgroundFillColorSecondaryBrush") : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            Background = c == _shownConflict ? Theme.Soft(p.Accent) : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
             Child = grid,
         };
         row.Tapped += (_, _) => OpenConflict(c);
@@ -128,7 +128,7 @@ public sealed partial class DiffPage
         _shownFile = null;
         _shownConflict = c;
         var clear = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        foreach (var row in _fileRows.Values) row.Background = clear;
+        foreach (var row in _fileRows.Values) row.Selected = false;
         foreach (var (file, row) in _conflictRows) row.Background = file == c ? Brush("CardBackgroundFillColorSecondaryBrush") : clear;
         SetToolbar(ConflictToolbar(c));
         _shownChange = (-1, c.Spots);

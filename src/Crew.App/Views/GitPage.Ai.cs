@@ -98,23 +98,30 @@ internal sealed partial class GitPage
         _aiPanel = panel;
 
         // Folded: a strip with the panel's mark; a click opens it again.
-        var open = IconButton(new Viewbox { Width = 16, Height = 16, Child = ClaudeIcon() }, "Open Ask Claude");
-        open.Click += (_, _) => { FoldAssistant(false); AiFolded.Save(0); };
-        var openArrow = IconButton("\uE76B", "Open Ask Claude");
-        openArrow.Click += (_, _) => { FoldAssistant(false); AiFolded.Save(0); };
-        _aiStrip = new Border
+        _aiStrip = FoldedStrip("\uE76B", new Viewbox { Width = 16, Height = 16, Child = ClaudeIcon() }, "Open Ask Claude", new Thickness(0, 12, 12, 12), () => { FoldAssistant(false); AiFolded.Save(0); });
+        return new Grid { Children = { panel, _aiStrip } };
+    }
+
+    /// <summary>A side panel folded (Ask Claude, the branches): an arrow and the panel's icon, and either opens it again.</summary>
+    private static Border FoldedStrip(string arrow, UIElement icon, string name, Thickness margin, Action open)
+    {
+        var p = P;
+        var byArrow = IconButton(arrow, name);
+        var byIcon = IconButton(icon, name);
+        byArrow.Click += (_, _) => open();
+        byIcon.Click += (_, _) => open();
+        return new Border
         {
             Width = 44,
-            Margin = new Thickness(0, 12, 12, 12),
+            Margin = margin,
             Padding = new Thickness(0, 8, 0, 8),
             Background = Theme.B(p.Card),
             BorderBrush = Theme.B(p.Border),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(10),
             Visibility = Visibility.Collapsed,
-            Child = new StackPanel { Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center, Children = { openArrow, open } },
+            Child = new StackPanel { Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center, Children = { byArrow, byIcon } },
         };
-        return new Grid { Children = { panel, _aiStrip } };
     }
 
     /// <summary>Folds Ask Claude to its strip (the middle takes the room) or opens it at its kept width.</summary>
@@ -310,7 +317,7 @@ internal sealed partial class GitPage
     {
         if (!_runs.TryGetValue(card, out var run)) return;
         if (_aiWide) WidenAssistant(false);
-        foreach (var mark in _fileMarks.Values) mark.Visibility = Visibility.Collapsed;
+        _files.Pick(null);
         try
         {
             var rows = GitDiffService.Rows(await _git.WorktreeFileDiffAsync(run.Folder, run.Start, f.Path, f.OldPath, CancellationToken.None));

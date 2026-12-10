@@ -21,9 +21,10 @@ internal sealed partial class GitPage
 {
     private static string? _lastRepo; // the repo shown last, while Crew runs
 
-    // Sizes the user dragged, kept between runs (LocalState), and whether Ask Claude is folded.
+    // Sizes the user dragged, kept between runs (LocalState), and whether Ask Claude and the branches are folded.
     private static readonly SavedWidth LeftWidth = new("git-left-width.txt"), AiWidth = new("git-assistant-width.txt"),
-        GraphHeight = new("git-graph-height.txt"), FilesWidth = new("git-files-width.txt"), AiFolded = new("git-assistant-folded.txt");
+        GraphHeight = new("git-graph-height.txt"), FilesWidth = new("git-files-width.txt"), AiFolded = new("git-assistant-folded.txt"),
+        LeftFolded = new("git-branches-folded.txt");
 
     private readonly AppHost _host = AppHost.Instance;
     private readonly GitWorkbench _git = new(new ProcessGitRunner());
@@ -89,8 +90,7 @@ internal sealed partial class GitPage
         _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         var top = TopBar();
         var body = new Grid();
-        var leftCol = new ColumnDefinition { Width = ResizeGrip.ColumnWidth(LeftWidth, 320, 220, 600) };
-        body.ColumnDefinitions.Add(leftCol);
+        body.ColumnDefinitions.Add(_leftColumn);
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         body.ColumnDefinitions.Add(_aiColumn);
         var left = LeftColumn();
@@ -102,9 +102,10 @@ internal sealed partial class GitPage
         body.Children.Add(middle);
         body.Children.Add(right);
         // Every panel resizes: drag the line between two (the sizes are kept).
-        ResizeGrip.LeftColumn(body, () => leftCol, LeftWidth, 220, 600, 420, "Resize branches");
+        _leftGrip = ResizeGrip.LeftColumn(body, () => _leftColumn, LeftWidth, 220, 600, 420, "Resize branches");
         _aiGrip = ResizeGrip.RightColumn(body, _aiColumn, 2, AiWidth, 280, 760, 420, "Resize Ask Claude");
         FoldAssistant(AiFolded.Value == 1);
+        FoldBranches(LeftFolded.Value == 1);
         Grid.SetRow(body, 1);
         _root.Children.Add(top);
         _root.Children.Add(body);
@@ -291,6 +292,21 @@ internal sealed partial class GitPage
 
     // ---- Left column --------------------------------------------------------------------------------------------
 
+    // The branches, stashes and history fold to a strip on the left edge (kept between runs), as Ask Claude does on the right.
+    private readonly ColumnDefinition _leftColumn = new();
+    private Grid _leftPanel = null!;
+    private Border _leftStrip = null!;
+    private ResizeGrip? _leftGrip;
+
+    /// <summary>Folds the branch panel to its strip (the middle takes the room) or opens it at its kept width.</summary>
+    private void FoldBranches(bool fold)
+    {
+        _leftPanel.Visibility = fold ? Visibility.Collapsed : Visibility.Visible;
+        _leftStrip.Visibility = fold ? Visibility.Visible : Visibility.Collapsed;
+        if (_leftGrip is not null) _leftGrip.Visibility = _leftPanel.Visibility;
+        _leftColumn.Width = fold ? GridLength.Auto : ResizeGrip.ColumnWidth(LeftWidth, 320, 220, 600);
+    }
+
     private Grid LeftColumn()
     {
         var col = new Grid { BorderBrush = Theme.B(P.Border), BorderThickness = new Thickness(0, 0, 1, 0) };
@@ -298,7 +314,16 @@ internal sealed partial class GitPage
         col.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         col.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         col.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        _tabs.Root.Margin = new Thickness(12, 12, 12, 8);
+        // The tabs, and at their end the arrow that folds the panel.
+        var tabsRow = new Grid { ColumnSpacing = 4, Margin = new Thickness(12, 12, 8, 8) };
+        tabsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        tabsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var fold = IconButton("\uE76B", "Fold branches");
+        fold.VerticalAlignment = VerticalAlignment.Center;
+        fold.Click += (_, _) => { FoldBranches(true); LeftFolded.Save(1); };
+        Grid.SetColumn(fold, 1);
+        tabsRow.Children.Add(_tabs.Root);
+        tabsRow.Children.Add(fold);
         var filter = _filterBox = SearchField(_filter);
         filter.Margin = new Thickness(12, 0, 12, 8);
         _leftEmpty.Foreground = Theme.B(P.Text3);
@@ -319,14 +344,19 @@ internal sealed partial class GitPage
         Grid.SetRow(filter, 1);
         Grid.SetRow(_leftScroll, 2);
         Grid.SetRow(_branchFoot, 3);
-        col.Children.Add(_tabs.Root);
+        col.Children.Add(tabsRow);
         col.Children.Add(filter);
         col.Children.Add(_leftScroll);
         col.Children.Add(_branchFoot);
         _tabs.Picked += _ => ShowLeft();
         _filter.TextChanged += (_, _) => ArrangeBranches();
         ShowLeft();
-        return col;
+        _leftPanel = col;
+        var mark = BranchIcon();
+        mark.Width = mark.Height = 16;
+        mark.Foreground = Theme.B(P.AccentText);
+        _leftStrip = FoldedStrip("\uE76C", mark, "Open branches", new Thickness(12, 12, 0, 12), () => { FoldBranches(false); LeftFolded.Save(0); });
+        return new Grid { Children = { col, _leftStrip } };
     }
 
     /// <summary>The picked left tab: its kept list shows, the others hide (nothing is rebuilt).</summary>

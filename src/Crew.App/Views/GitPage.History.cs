@@ -72,8 +72,8 @@ internal sealed partial class GitPage
     private readonly Button _cherry = CrewButton("", "Cherry-pick");
     private readonly Button _revert = CrewButton("", "Revert");
     private readonly Button _explain = CrewButton(ClaudeIcon(), "Explain");
-    private readonly Dictionary<string, Border> _fileMarks = [];
-    private readonly StackPanel _files = new() { Spacing = 2 };
+    /// <summary>The commit's files, as folders that fold.</summary>
+    private FileTreeView<CommitFile> _files = null!;
     private readonly MonacoDiffView _diff = new();
     private readonly TextBlock _diffNote = new() { FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(16), Visibility = Visibility.Collapsed };
     private readonly Grid _detail = new() { Visibility = Visibility.Collapsed };
@@ -115,7 +115,8 @@ internal sealed partial class GitPage
         Grid.SetColumn(commitButtons, 1);
         metaRow.Children.Add(_commitMeta);
         metaRow.Children.Add(commitButtons);
-        var filesScroll = new ScrollViewer { Content = new StackPanel { Padding = new Thickness(12, 0, 8, 8), Children = { _files } }, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        _files = new FileTreeView<CommitFile>(ChangedFile, f => { if (_selCommit is { } c) _ = ShowFileAsync(c, f); });
+        var filesScroll = new ScrollViewer { Content = new StackPanel { Padding = new Thickness(12, 0, 8, 8), Children = { _files.Root } }, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalAnchorRatio = double.NaN };
         var diffHost = new Grid { Margin = new Thickness(0, 0, 12, 12), CornerRadius = new CornerRadius(8), BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(1), Children = { _diff.Root, _diffNote } };
         var detailBody = new Grid();
         var filesCol = new ColumnDefinition { Width = ResizeGrip.ColumnWidth(FilesWidth, 230, 130, 520) };
@@ -412,15 +413,14 @@ internal sealed partial class GitPage
         _revert.Visibility = onCurrent ? Visibility.Visible : Visibility.Collapsed;
         _cherry.Visibility = !onCurrent && _current.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         Relabel(_cherry, "", "Cherry-pick");
-        _files.Children.Clear();
-        _fileMarks.Clear();
+        _files.Show([]);
         try
         {
             var repo = _repo;
             var files = await Task.Run(() => _git.FilesAsync(repo, c.Hash, CancellationToken.None));
             if (load != _commitLoad) return;
             _commitFiles = files;
-            foreach (var f in files) _files.Children.Add(FileRow(c, f));
+            _files.Show(files);
             // A diff loads only on a click: drawing a big commit's first file at once held the page up.
             ShowDiffNote(files.Count > 0 ? "Click a file to view its diff." : "This commit changes no files.");
         }
@@ -431,34 +431,12 @@ internal sealed partial class GitPage
         }
     }
 
-    private Border FileRow(LogCommit c, CommitFile f)
-    {
-        var p = P;
-        var statusHex = f.Status switch { "A" => p.SuccessText, "D" => p.CriticalText, "R" => p.InfoText, _ => p.WarningText };
-        var name = System.IO.Path.GetFileName(f.Path);
-        var grid = new Grid { ColumnSpacing = 8, Padding = new Thickness(8, 5, 8, 5) };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var status = new TextBlock { Text = f.Status, FontWeight = FontWeights.Bold, FontSize = 12, Foreground = Theme.B(statusHex), VerticalAlignment = VerticalAlignment.Center };
-        var label = new TextBlock { Text = name, FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(label, f.Path);
-        var counts = new TextBlock { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Foreground = Theme.B(p.SuccessText), Text = $"+{f.Added} −{f.Removed}" };
-        Grid.SetColumn(label, 1);
-        Grid.SetColumn(counts, 2);
-        grid.Children.Add(status);
-        grid.Children.Add(label);
-        grid.Children.Add(counts);
-        var mark = new Border { Background = Theme.Soft(p.Accent), CornerRadius = new CornerRadius(6), Visibility = Visibility.Collapsed, IsHitTestVisible = false };
-        _fileMarks[f.Path] = mark;
-        var card = new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(p.Card, 0), Child = new Grid { Children = { mark, grid } } };
-        return Pressable(card, () => _ = ShowFileAsync(c, f));
-    }
+    internal static FileLook ChangedFile(CommitFile f) => new(f.Path, f.Status, f.Added, f.Removed);
 
     private async Task ShowFileAsync(LogCommit c, CommitFile f)
     {
         var load = _commitLoad;
-        foreach (var (path, mark) in _fileMarks) mark.Visibility = path == f.Path ? Visibility.Visible : Visibility.Collapsed;
+        _files.Pick(f);
         try
         {
             var repo = _repo;

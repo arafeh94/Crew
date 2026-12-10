@@ -1,0 +1,72 @@
+namespace Crew.Core.Git;
+
+/// <summary>
+/// Changed files as a folder tree, as in PyCharm's changes view: each level under its parent, a chain of folders with
+/// nothing else in them on one line ("app/modules"), folders before files, both by name. The Diff tab, a commit's files
+/// and Ask Claude's changes all list their files with it.
+/// </summary>
+public sealed class FileTree<T>
+{
+    /// <summary>A line of the list: a folder (with its <see cref="Folder"/>) or a file.</summary>
+    public abstract record Row(int Depth);
+    public sealed record FolderRow(Folder Node, string Name, int Depth) : Row(Depth);
+    public sealed record FileRow(T File, string Name, int Depth) : Row(Depth);
+
+    public sealed class Folder
+    {
+        internal readonly SortedDictionary<string, Folder> Folders = new(StringComparer.OrdinalIgnoreCase);
+        internal readonly List<(string Name, T File)> Files = [];
+        /// <summary>Folded: its insides aren't in <see cref="Rows"/>.</summary>
+        public bool Closed { get; set; }
+    }
+
+    private readonly Folder _root = new();
+
+    public FileTree(IEnumerable<T> files, Func<T, string> path)
+    {
+        foreach (var f in files)
+        {
+            var parts = path(f).Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 0) continue;
+            var node = _root;
+            foreach (var part in parts[..^1])
+            {
+                if (!node.Folders.TryGetValue(part, out var child)) node.Folders[part] = child = new Folder();
+                node = child;
+            }
+            node.Files.Add((parts[^1], f));
+        }
+    }
+
+    /// <summary>The lines as they show now, without what's in folded folders.</summary>
+    public IReadOnlyList<Row> Rows()
+    {
+        var rows = new List<Row>();
+        Walk(_root, 0, rows, all: false);
+        return rows;
+    }
+
+    /// <summary>Every file in the order listed, folded or not (previous / next file).</summary>
+    public IReadOnlyList<T> Files()
+    {
+        var rows = new List<Row>();
+        Walk(_root, 0, rows, all: true);
+        return rows.OfType<FileRow>().Select(r => r.File).ToList();
+    }
+
+    private static void Walk(Folder folder, int depth, List<Row> rows, bool all)
+    {
+        foreach (var (first, sub) in folder.Folders)
+        {
+            var (name, node) = (first, sub);
+            while (node.Files.Count == 0 && node.Folders.Count == 1)
+            {
+                (var next, node) = node.Folders.First();
+                name += "/" + next;
+            }
+            rows.Add(new FolderRow(node, name, depth));
+            if (all || !node.Closed) Walk(node, depth + 1, rows, all);
+        }
+        foreach (var (name, file) in folder.Files.OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase)) rows.Add(new FileRow(file, name, depth));
+    }
+}

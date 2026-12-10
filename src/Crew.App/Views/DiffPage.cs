@@ -28,7 +28,7 @@ public sealed partial class DiffPage
     private readonly TextBlock _summary = Text("", "BodyTextBlockStyle", "TextFillColorSecondaryBrush");
     private readonly Grid _view = new();
     private readonly List<DiffFile> _files = [];
-    private readonly Dictionary<DiffFile, Border> _fileRows = [];
+    private readonly Dictionary<DiffFile, ChangedFileRow> _fileRows = [];
     private DiffFile? _current;
     private CancellationTokenSource? _loading;
 
@@ -347,21 +347,9 @@ public sealed partial class DiffPage
     /// <summary>One branch's files: the repo (in its colour) with "branch → base", then folders with their files.</summary>
     private void RenderGroup(DiffRange range, IReadOnlyList<DiffFile> files)
     {
-        // Folders as a tree, as in PyCharm's changes view: each level indented under its parent, and a chain of
-        // folders with nothing else in them on one line ("app/modules"), so every line stays short.
-        var root = new Folder("");
-        foreach (var f in files)
-        {
-            var node = root;
-            foreach (var part in f.Folder.Split('/', StringSplitOptions.RemoveEmptyEntries))
-            {
-                if (!node.Folders.TryGetValue(part, out var child)) node.Folders[part] = child = new Folder(part);
-                node = child;
-            }
-            node.Files.Add(f);
-        }
-        _groups.Add((range, files.Count, root));
-        Walk(root, 0, null, _files); // in the order shown, for previous / next file
+        var tree = new FileTree<DiffFile>(files, f => f.Path);
+        _groups.Add((range, files.Count, tree));
+        _files.AddRange(tree.Files()); // in the order shown, for previous / next file
     }
 
     /// <summary>
@@ -370,21 +358,19 @@ public sealed partial class DiffPage
     /// </summary>
     private readonly ItemsRepeater _fileRepeater = new() { Layout = new StackLayout { Spacing = 2 } };
     /// <summary>Each compared branch's files as a folder tree.</summary>
-    private readonly List<(DiffRange Range, int Count, Folder Root)> _groups = [];
+    private readonly List<(DiffRange Range, int Count, FileTree<DiffFile> Tree)> _groups = [];
 
     private sealed record GroupItem(DiffRange Range, int Count, bool First);
-    private sealed record FolderItem(Folder Node, string Name, int Depth);
-    private sealed record FileItem(DiffFile File, double Left);
 
     /// <summary>The list's rows as they are now (a folded folder's insides left out), in place of the ones shown.</summary>
     private void ShowFileItems()
     {
         var items = new List<object>();
         AddConflictItems(items); // a pull request's conflicts with its base, above the files
-        foreach (var (range, count, root) in _groups)
+        foreach (var (range, count, tree) in _groups)
         {
             items.Add(new GroupItem(range, count, !items.Any(i => i is GroupItem)));
-            Walk(root, 0, items, null);
+            items.AddRange(tree.Rows());
         }
         _fileRepeater.ItemTemplate ??= new RowFactory(FileListElement, release: true);
         _fileRepeater.ItemsSource = items;
@@ -394,8 +380,12 @@ public sealed partial class DiffPage
     private UIElement FileListElement(object item) => item switch
     {
         GroupItem g => GroupHead(g),
-        FolderItem d => FolderRow(d),
-        FileItem f => FileRow(f.File, f.Left),
+        FileTree<DiffFile>.FolderRow d => ChangedFileRow.Folder(d.Name, d.Depth, d.Node.Closed, () =>
+        {
+            d.Node.Closed = !d.Node.Closed;
+            ShowFileItems(); // the list again, one swap
+        }),
+        FileTree<DiffFile>.FileRow f => FileRow(f),
         ConflictHead h => ConflictHeadRow(h),
         ConflictItem c => ConflictRow(c.File),
         _ => new Border(),
@@ -413,98 +403,14 @@ public sealed partial class DiffPage
         return new StackPanel { Spacing = 2, Children = { head, branch } };
     }
 
-    private sealed class Folder(string name)
+    /// <summary>A file in the list; a click opens it.</summary>
+    private Border FileRow(FileTree<DiffFile>.FileRow r)
     {
-        public string Name = name;
-        public readonly SortedDictionary<string, Folder> Folders = new(StringComparer.OrdinalIgnoreCase);
-        public readonly List<DiffFile> Files = [];
-        /// <summary>Folded in the list (its row's click).</summary>
-        public bool Closed;
-    }
-
-    private const double Indent = 16;
-
-    /// <summary>
-    /// A folder's subfolders (each with a row that folds it on click), then its files: as rows into
-    /// <paramref name="shown"/> (a folded folder's insides left out), and every file into <paramref name="all"/>.
-    /// </summary>
-    private static void Walk(Folder folder, int depth, List<object>? shown, List<DiffFile>? all)
-    {
-        if (shown is null && all is null) return;
-        foreach (var sub in folder.Folders.Values)
-        {
-            var node = sub;
-            var name = node.Name;
-            while (node.Files.Count == 0 && node.Folders.Count == 1)
-            {
-                node = node.Folders.Values.First();
-                name += "/" + node.Name;
-            }
-            shown?.Add(new FolderItem(node, name, depth));
-            Walk(node, depth + 1, node.Closed ? null : shown, all);
-        }
-        foreach (var f in folder.Files.OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase))
-        {
-            all?.Add(f);
-            shown?.Add(new FileItem(f, 6 + depth * Indent + (depth > 0 ? 4 : 0)));
-        }
-    }
-
-    /// <summary>A folder in the list: a click folds it (or opens it again).</summary>
-    private Border FolderRow(FolderItem d)
-    {
-        var chevron = new FontIcon { Glyph = d.Node.Closed ? "\uE76C" : "\uE70D", FontSize = 10, Foreground = Brush("TextFillColorTertiaryBrush"), VerticalAlignment = VerticalAlignment.Center };
-        var label = new TextBlock { Text = d.Name, FontSize = 12.5, Foreground = Brush("TextFillColorSecondaryBrush"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-        var head = new Border
-        {
-            Padding = new Thickness(6 + d.Depth * Indent, 5, 8, 3),
-            CornerRadius = new CornerRadius(6),
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            Child = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 6,
-                Children = { chevron, new FontIcon { Glyph = "\uE8B7", FontSize = 12, Foreground = Brush("TextFillColorTertiaryBrush"), VerticalAlignment = VerticalAlignment.Center }, label },
-            },
-        };
-        head.Tapped += (_, _) =>
-        {
-            d.Node.Closed = !d.Node.Closed;
-            ShowFileItems(); // the list again, one swap
-        };
-        return head;
-    }
-
-    /// <summary>A file in the list: status letter, name, +added −removed; click opens it.</summary>
-    private Border FileRow(DiffFile f, double left)
-    {
-        var grid = new Grid { ColumnSpacing = 8 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var status = new TextBlock { Text = f.Status.ToString(), FontWeight = FontWeights.Bold, FontSize = 12, Width = 12, Foreground = StatusBrush(f.Status), VerticalAlignment = VerticalAlignment.Center };
-        var name = new TextBlock { Text = f.Name, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-        if (f.Status == 'D') name.TextDecorations = Windows.UI.Text.TextDecorations.Strikethrough;
-        var counts = Counts(f, 11.5);
-        var badge = new Border { VerticalAlignment = VerticalAlignment.Center };
-        _badges[f] = badge;
-        counts.Children.Insert(0, badge);
+        var f = r.File;
+        var row = _fileRows[f] = new ChangedFileRow(new FileLook(f.Path, f.Status.ToString(), f.Added, f.Removed), r.Name, r.Depth, f == _current, () => _ = OpenAsync(f));
+        _badges[f] = row.Badge;
         UpdateBadge(f);
-        Grid.SetColumn(name, 1);
-        Grid.SetColumn(counts, 2);
-        grid.Children.Add(status);
-        grid.Children.Add(name);
-        grid.Children.Add(counts);
-        var row = new Border
-        {
-            Padding = new Thickness(left, 5, 8, 5),
-            CornerRadius = new CornerRadius(6),
-            Background = f == _current ? Brush("CardBackgroundFillColorSecondaryBrush") : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            Child = grid,
-        };
-        row.Tapped += async (_, _) => await OpenAsync(f);
-        _fileRows[f] = row;
-        return row;
+        return row.Root;
     }
 
     private const double ListMin = 220, ListMax = 520;
@@ -517,34 +423,17 @@ public sealed partial class DiffPage
         var any = new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity);
         var widest = 0.0;
         if (_fileRepeater.ItemsSource is List<object> shown)
-            foreach (var item in shown.OfType<FileItem>())
+            foreach (var item in shown.OfType<FileTree<DiffFile>.FileRow>())
             {
                 var name = new TextBlock { Text = item.File.Name, FontSize = 13 };
                 name.Measure(any);
-                var counts = Counts(item.File, 11.5);
+                var counts = ChangedFileRow.Counts(item.File.Added, item.File.Removed, 11.5);
                 counts.Measure(any);
                 // indent + status letter + gaps + name + counts + comment badge + the row's right padding
-                widest = Math.Max(widest, item.Left + 12 + 16 + name.DesiredSize.Width + counts.DesiredSize.Width + 36 + 8);
+                widest = Math.Max(widest, ChangedFileRow.Left(item.Depth) + 12 + 16 + name.DesiredSize.Width + counts.DesiredSize.Width + 36 + 8);
             }
         return widest + 16 + 12 + margins; // the card's padding, the scroll bar, the card's margins
     }
-
-    private static StackPanel Counts(DiffFile f, double size)
-    {
-        var p = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        if (f.Binary) { p.Children.Add(new TextBlock { Text = "binary", FontSize = size, Foreground = Brush("TextFillColorTertiaryBrush") }); return p; }
-        if (f.Added > 0) p.Children.Add(new TextBlock { Text = "+" + f.Added, FontSize = size, Foreground = Theme.B(Theme.Current.Success) });
-        if (f.Removed > 0) p.Children.Add(new TextBlock { Text = "−" + f.Removed, FontSize = size, Foreground = Theme.B(Theme.Current.Critical) });
-        return p;
-    }
-
-    private static Brush StatusBrush(char status) => Theme.B(status switch
-    {
-        'A' => Theme.Current.Success,
-        'D' => Theme.Current.Critical,
-        'R' => Theme.Current.Review,
-        _ => Theme.Current.Info,
-    });
 
     private void StepFile(int by)
     {
@@ -590,10 +479,10 @@ public sealed partial class DiffPage
         _shownConflict = null;
         foreach (var row in _conflictRows.Values) row.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         foreach (var (file, row) in _fileRows)
-            row.Background = file == f ? Brush("CardBackgroundFillColorSecondaryBrush") : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            row.Selected = file == f;
         // Only rows on screen exist: make the file's, then scroll it into view (not in a folded folder).
         if (_fileRepeater.IsLoaded && _fileRepeater.ItemsSource is List<object> listed
-            && listed.FindIndex(x => x is FileItem fi && fi.File == f) is >= 0 and var at)
+            && listed.FindIndex(x => x is FileTree<DiffFile>.FileRow fi && fi.File == f) is >= 0 and var at)
         {
             // Already drawn (the usual case, a click in the list): no extra layout pass needed.
             if (_fileRepeater.TryGetElement(at) is { } drawn) drawn.StartBringIntoView();
@@ -645,7 +534,7 @@ public sealed partial class DiffPage
         var path = new TextBlock { FontFamily = Mono, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         if (f.OldPath is { } old) path.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = old + "  →  ", Foreground = Brush("TextFillColorTertiaryBrush") });
         path.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = f.Path });
-        var left = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { StatusChip(f.Status), path, Counts(f, 12.5) } };
+        var left = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { StatusChip(f.Status), path, ChangedFileRow.Counts(f.Added, f.Removed, 12.5) } };
         bar.Children.Add(left);
 
         var differences = GitDiffService.Differences(rows);
@@ -690,10 +579,10 @@ public sealed partial class DiffPage
     {
         var (label, hex) = status switch
         {
-            'A' => ("Added", Theme.Current.Success),
-            'D' => ("Deleted", Theme.Current.Critical),
-            'R' => ("Renamed", Theme.Current.Review),
-            _ => ("Modified", Theme.Current.Info),
+            'A' => ("Added", ChangedFileRow.StatusColor("A")),
+            'D' => ("Deleted", ChangedFileRow.StatusColor("D")),
+            'R' => ("Renamed", ChangedFileRow.StatusColor("R")),
+            _ => ("Modified", ChangedFileRow.StatusColor("M")),
         };
         return new Border
         {
