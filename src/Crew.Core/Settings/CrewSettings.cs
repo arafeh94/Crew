@@ -496,6 +496,9 @@ public class CrewSettings
     /// <summary>Issues pinned on the Home board (right-click a row → Pin), in pin order: shown at the top whatever the filters.</summary>
     public List<string> PinnedIssues { get; set; } = [];
 
+    /// <summary>The Home board's sections folded to their header ("pinned", "watching"): a click on the header folds or opens one.</summary>
+    public List<string> FoldedSections { get; set; } = [];
+
     /// <summary>
     /// The tabs open when Crew last ran, besides the pinned ones, in order: the tab area's (OpenTabs), the bottom
     /// panel's (DockedTabs), and the one selected. Ids as in PinnedTabs, plus "compare:…", "prdiff:…", "pull_requests"

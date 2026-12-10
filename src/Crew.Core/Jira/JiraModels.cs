@@ -75,6 +75,23 @@ public interface IJiraClient
         catch (Exception e) when (e is System.Text.Json.JsonException or FormatException) { return null; }
     }
 
+    /// <summary>Watches the issue as the user, or stops watching it (the eye on Jira's issue page).</summary>
+    /// <param name="me">The user's own account id.</param>
+    async Task WatchAsync(string issueKey, string me, bool on, CancellationToken ct)
+    {
+        var path = $"/rest/api/3/issue/{Uri.EscapeDataString(issueKey)}/watchers";
+        var (status, _) = on
+            ? await RawAsync("POST", path, System.Text.Json.JsonSerializer.Serialize(me), ct)
+            : await RawAsync("DELETE", path + "?accountId=" + Uri.EscapeDataString(me), null, ct);
+        if (status is < 200 or >= 300)
+            throw new JiraException(status, status switch
+            {
+                401 or 403 => $"Jira doesn't let you change who watches it ({status})",
+                404 => "Jira doesn't find the issue, or watching is turned off on this site (404)",
+                _ => $"Jira answered {status}",
+            });
+    }
+
     /// <summary>
     /// The issues a query finds with only their key and when they last changed: the small "what changed?" read, so
     /// only the issues that really changed are read whole. Pages of 100 (a long absence can have more).

@@ -493,6 +493,13 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     Task Crew.Core.Api.ICrewApiHost.AssignAsync(string issueKey, TeamMember member, CancellationToken ct) => AssignAsync(issueKey, member, ct);
     Task<CreatedIssue> Crew.Core.Api.ICrewApiHost.CreateIssueAsync(IssueDraft draft, CancellationToken ct) => CreateIssueAsync(draft, ct);
 
+    /// <summary>Watches the issue in Jira as the user, or stops watching it.</summary>
+    public async Task WatchAsync(string issueKey, bool on, CancellationToken ct)
+    {
+        var jira = Jira;
+        await jira.WatchAsync(issueKey, (await jira.MyselfAsync(ct)).AccountId, on, ct);
+    }
+
     public async Task AssignAsync(string issueKey, TeamMember member, CancellationToken ct, Crew.Core.Issues.TaskPlan? plan = null)
     {
         await Assignments.AssignAsync(issueKey, member, ct, plan);
