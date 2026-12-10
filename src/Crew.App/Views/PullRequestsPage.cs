@@ -199,6 +199,7 @@ public sealed partial class PullRequestsPage
     /// </summary>
     private async Task LoadAsync(bool quiet, bool recount = false)
     {
+        if (recount) _changedAt = DateTimeOffset.Now; // Refresh, a merge: no list from before it is fresh any more
         _load?.Cancel();
         var cts = _load = new CancellationTokenSource();
         var scope = Scope();
@@ -217,6 +218,16 @@ public sealed partial class PullRequestsPage
         {
             shown = [.. cached.Prs];
             Show(shown, cached.FetchedAt, count: true);
+            // Going through the views asks GitHub nothing while their lists are fresh, and otherwise only once the view
+            // is on screen and the clicks have paused: each answer draws, and it used to land in the middle of this one.
+            if (!recount)
+            {
+                var fresh = cached.FetchedAt > _changedAt && DateTimeOffset.Now - cached.FetchedAt < FreshFor;
+                if (fresh && _countedAt is { } last && DateTimeOffset.Now - last <= CountsLast) return;
+                try { await Task.Delay(300, cts.Token); }
+                catch (OperationCanceledException) { return; }
+                if (fresh) { _ = CountViewsAsync(scope, filter); return; }
+            }
         }
         else if (!quiet || _fetchedAt is null) DrawSkeleton();
         else shown = [.. _prs];
@@ -259,6 +270,12 @@ public sealed partial class PullRequestsPage
 
     /// <summary>How long the other views' counts are kept before a load counts them again (Refresh always does).</summary>
     private static readonly TimeSpan CountsLast = TimeSpan.FromMinutes(5);
+
+    /// <summary>A view picked again this soon after its list came shows that list and asks GitHub nothing (Refresh always asks).</summary>
+    private static readonly TimeSpan FreshFor = TimeSpan.FromMinutes(1);
+
+    /// <summary>When the pull requests last changed from here (a merge) or were asked for with Refresh.</summary>
+    private DateTimeOffset _changedAt;
 
     /// <summary>Puts a list on the table. <paramref name="count"/>: it's the whole list, so it's also the view's count.</summary>
     private void Show(IReadOnlyList<PrDetails> prs, DateTimeOffset fetchedAt, bool count)

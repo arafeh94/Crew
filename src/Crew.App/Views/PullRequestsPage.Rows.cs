@@ -279,6 +279,7 @@ public sealed partial class PullRequestsPage
     /// <summary>A merge from the row's dialog: the row leaves the list and the views are counted again.</summary>
     private void Merged(PrDetails pr)
     {
+        _changedAt = DateTimeOffset.Now; // the other views' lists are from before it
         _prs = _prs.Where(x => !(x.Repo.Equals(pr.Repo, StringComparison.OrdinalIgnoreCase) && x.Pr.Number == pr.Pr.Number)).ToList();
         if (_viewName is not null && _counts.TryGetValue(_viewName, out var c) && c > 0) _counts[_viewName] = c - 1;
         DrawRows();
