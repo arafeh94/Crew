@@ -126,6 +126,45 @@ public class GitAssistTests
     }
 
     [Fact]
+    public async Task A_question_is_asked_read_only_where_that_can_run_git_and_may_still_plan_a_change()
+    {
+        var relay = new Fakes.FakeRelay();
+        relay.Results.Enqueue(new AskResult("""{"answer":"Sure.","plan":{"branch":"x","steps":["Edit"],"message":"Edit"}}""", null, "claude", "m", null, 0));
+        var s = new Crew.Core.Settings.CrewSettings { GitModel = new ModelRef("claude", "m") };
+        var state = new GitState("Crew", "ship", false, [B("ship", 0, 0, current: true)], []);
+        var (answer, _, _) = await GitAssist.AskAsync(relay, state, [], "edit it", s, CancellationToken.None, folder: "C:/repo", readsGit: p => p == "claude");
+        Assert.Equal("ship", answer?.Plan?.From);
+        Assert.Equal("readonly", relay.Requests[0].Mode);
+        Assert.DoesNotContain("Local branches", relay.Requests[0].Prompt); // it looks for itself, as in Auto
+    }
+
+    [Fact]
+    public void A_reply_wrapped_twice_is_read_as_one()
+    {
+        static AskResult Reply(string answer) => new(null, System.Text.Json.JsonSerializer.SerializeToElement(new { answer }), null, null, null, 0);
+        var twice = GitAgent.Parse(Reply("""{"answer":"Sure.","plan":{"branch":"x","steps":["Edit"],"message":"Edit it"}}"""), "ship", []);
+        Assert.Equal("Sure.", twice?.Text);
+        Assert.Equal(("ship", "Edit it"), (twice?.Plan?.From, twice?.Plan?.Message));
+        var half = GitAgent.Parse(new AskResult("""{"answer":"{\"answer\":\"Sure.\"}","plan":{"branch":"x","steps":["Edit"],"message":"Edit it"}}""", null, null, null, null, 0), "ship", []);
+        Assert.Equal(("Sure.", "Edit it"), (half?.Text, half?.Plan?.Message)); // only its words wrapped, the plan outside
+        Assert.Equal("{\"a\": 1}", GitAgent.Parse(Reply("{\"a\": 1}"), "ship", [])?.Text); // an answer that is JSON stays as it is
+    }
+
+    [Theory]
+    [InlineData("readonly = [\"--tools\", \"Read,Grep,Glob,Bash\", \"--permission-mode\", \"default\"]", true)]
+    [InlineData("readonly = [\"--tools\", \"Read,Grep,Glob\"]", false)]
+    [InlineData("readonly = [\"--sandbox\", \"read-only\"]", false)]
+    [InlineData("max = \"auto\"", false)]
+    public void Read_only_runs_git_when_its_tools_have_a_shell(string line, bool runs)
+    {
+        string? Read(string p) => p == "claude" ? "name = \"claude\"\n[permissions]\n" + line : p == "work" ? "extends = \"claude\"" : null;
+        Assert.Equal(runs, RelayAgents.ReadOnlyRunsGit("claude", Read));
+        Assert.Equal(runs, RelayAgents.ReadOnlyRunsGit("work", Read));
+        Assert.False(RelayAgents.ReadOnlyRunsGit("gone", Read));
+        Assert.False(RelayAgents.ReadOnlyRunsGit(null, Read));
+    }
+
+    [Fact]
     public async Task Read_only_never_comes_back_with_a_change()
     {
         const string reply = """{"answer":"Sure.","plan":{"branch":"x","steps":["Edit"],"message":"Edit"}}""";

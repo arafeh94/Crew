@@ -69,6 +69,10 @@ public static partial class GitAgent
         using (doc)
         {
             var answer = DiffReview.S(root, "answer").Trim();
+            // The reply a second time inside "answer" (Claude does it with a schema): its words are read, and its plan
+            // when there's none outside.
+            var inner = answer.StartsWith('{') && Inner(answer) is { } i ? Parse(new AskResult(null, i, null, null, null, 0), from, branches) : null;
+            if (inner is not null) answer = inner.Text;
             GitPlan? plan = null;
             if (from.Length > 0 && root.TryGetProperty("plan", out var p) && p.ValueKind == JsonValueKind.Object)
             {
@@ -80,8 +84,20 @@ public static partial class GitAgent
                 if (steps.Count > 0)
                     plan = new GitPlan(BranchName(name, branches), from, steps, message.Length > 0 ? message : steps[0]);
             }
+            plan ??= inner?.Plan;
             return answer.Length > 0 || plan is not null ? new GitAnswer(answer.Length > 0 ? answer : "Working on it.", plan) : null;
         }
+    }
+
+    /// <summary>Text that is itself a reply: an object whose "answer" is text. Null for anything else, such as an answer about JSON.</summary>
+    private static JsonElement? Inner(string text)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(text);
+            return doc.RootElement.ValueKind == JsonValueKind.Object && DiffReview.S(doc.RootElement, "answer").Length > 0 ? doc.RootElement.Clone() : null;
+        }
+        catch (JsonException) { return null; }
     }
 
     [GeneratedRegex(@"[^a-z0-9._/-]+")]

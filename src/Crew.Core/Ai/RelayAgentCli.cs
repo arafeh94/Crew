@@ -61,6 +61,27 @@ public static partial class RelayAgents
         return new RelayAgentCli(provider, model, cli, env, args);
     }
 
+    /// <summary>
+    /// The provider's read-only mode has a shell ("--tools" "…,Bash"), so it can look things up with git by itself.
+    /// Relay's own Claude provider has none: a question that needs git goes to it in another mode.
+    /// </summary>
+    public static bool ReadOnlyRunsGit(string? provider, Func<string, string?>? read = null)
+    {
+        read ??= ReadFile;
+        for (var depth = 0; depth <= 4 && provider is { Length: > 0 } && read(provider) is { } text; depth++)
+        {
+            var file = Parse(text);
+            if (file.GetValueOrDefault("permissions")?.GetValueOrDefault("readonly") is { } own)
+            {
+                var args = Strings(own);
+                var at = args.IndexOf("--tools");
+                return at >= 0 && at + 1 < args.Count && args[at + 1].Split(',').Contains("Bash");
+            }
+            provider = file[""].TryGetValue("extends", out var parent) ? Unquote(parent) : null;
+        }
+        return false;
+    }
+
     private static string? ReadFile(string provider)
     {
         try

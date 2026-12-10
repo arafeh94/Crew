@@ -221,7 +221,7 @@ internal sealed partial class GitPage
                 }
                 state = state with { CommitDiff = kept.Text };
             }
-            var (answer, by, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, question, _host.Settings, CancellationToken.None, _host.Health, repo));
+            var (answer, by, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, question, _host.Settings, CancellationToken.None, _host.Health, repo, p => Crew.Core.Ai.RelayAgents.ReadOnlyRunsGit(p)));
             if (repo != _repo) // another repo's conversation is on screen now
             {
                 if (answer?.Plan is not null) Toast(_root, $"Not started: you left {Name(repo)}. Ask again there.", error: true);

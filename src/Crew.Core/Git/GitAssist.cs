@@ -96,7 +96,7 @@ public static class GitAssist
         }
         b.AppendLine();
         b.AppendLine("Question: " + question.Trim());
-        b.AppendLine("Reply as JSON: {\"answer\": \"...\"}" + (changes ? ", adding \"plan\": {\"branch\", \"steps\", \"message\"} only for a change." : "."));
+        b.AppendLine("Reply as JSON: {\"answer\": \"...\"}" + (changes ? ", adding \"plan\": {\"branch\", \"steps\", \"message\"} only for a change." : ".") + " \"answer\" holds only your words, never this JSON again.");
         return b.ToString();
     }
 
@@ -139,8 +139,12 @@ public static class GitAssist
     /// Asks, in the repo's <paramref name="folder"/>; a change comes back with a plan from the branch on screen (else the
     /// one checked out). A model in Auto looks things up itself; one that only reads is sent them, briefly.
     /// </summary>
+    /// <param name="readsGit">
+    /// Whether a provider's read-only mode can run git (<see cref="RelayAgents.ReadOnlyRunsGit"/>): the question is then
+    /// asked in it, which loads a fifth of what Auto does. A change it plans is made in Auto all the same.
+    /// </param>
     public static async Task<(GitAnswer? Answer, string? By, string? Error)> AskAsync(IRelay relay, GitState state, IReadOnlyList<(bool Mine, string Text)> history,
-        string question, CrewSettings s, CancellationToken ct, IModelHealth? health = null, string? folder = null)
+        string question, CrewSettings s, CancellationToken ct, IModelHealth? health = null, string? folder = null, Func<string?, bool>? readsGit = null)
     {
         using var aiLabel = AiLog.As("Git", state.Repo);
         var from = state.SelectedBranch ?? state.Current;
@@ -151,7 +155,8 @@ public static class GitAssist
         AskRequest Shape(ModelRef m, AskRequest r)
         {
             var mode = folder is null ? "readonly" : ModeFor(m, s.GitAskReadOnly);
-            return r with { Mode = mode, Cwd = folder, Prompt = mode == "auto" ? Prompt(state, history, question, now, reads: true, changes) : r.Prompt };
+            var ask = mode == "auto" && readsGit?.Invoke(m.Provider) == true ? "readonly" : mode;
+            return r with { Mode = ask, Cwd = folder, Prompt = mode == "auto" ? Prompt(state, history, question, now, reads: true, changes) : r.Prompt };
         }
         var (ok, error) = await RelayTargets.AskFirstAsync<GitAnswer>(relay, Prompt(state, history, question, now, changes: changes), GitAgent.Schema, s,
             Parse, ct, health, job: AiJob.Git, shape: Shape);
