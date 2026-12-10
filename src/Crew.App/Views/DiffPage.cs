@@ -191,7 +191,7 @@ public sealed partial class DiffPage
         _monaco.Resolve += ResolveFromView;
         _monaco.Mention += MentionFromView;
         _monaco.Discuss += DiscussFromView;
-        _monaco.Define += DefineFromView;
+        _monaco.Place = PlaceAsync;
         _monaco.OpenFile += OpenDefinitionFile;
         // The keys Crew handles while the diff has the focus (its accelerators above don't get them then).
         _monaco.Key += key =>
@@ -678,39 +678,15 @@ public sealed partial class DiffPage
         return t;
     }
 
-    /// <summary>
-    /// Ctrl+hover / Ctrl+click on a name defined in another file: git grep at the commit the side shows, the best
-    /// match (the module the file imports it from first), and that file's text for the page to show read-only.
-    /// </summary>
-    private async void DefineFromView(int req, string name, bool left, string from, string imports)
+    /// <summary>The code a side of the open file's diff shows: the branch's head, or where it left the base.</summary>
+    private async Task<CodePlace?> PlaceAsync(bool left)
     {
-        object? found = null;
-        if (_current is { } f && CodeLookup.IsName(name))
-        {
-            try
-            {
-                var range = f.Range;
-                var commit = await CommitAsync(range, left);
-                var hits = await Task.Run(() => Lookup.FindAsync(range.RepoPath, commit, name, from, imports, CancellationToken.None));
-                if (hits.Count > 0)
-                {
-                    var hit = hits[0];
-                    var text = await Task.Run(() => Lookup.ShowAsync(range.RepoPath, commit, hit.Path, CancellationToken.None));
-                    var shortSha = commit.Length > 8 ? commit[..8] : commit;
-                    found = new
-                    {
-                        path = hit.Path,
-                        line = hit.Line,
-                        text,
-                        inDiff = _files.Any(x => x.Range == range && x.Path == hit.Path),
-                        where = left ? $"{range.BaseName} · merge-base {shortSha}" : $"{range.Branch} · {shortSha}",
-                    };
-                }
-                Log.Write($"diff {_key}: definition of {name} ({(left ? "base" : "branch")}): {(hits.Count > 0 ? $"{hits[0].Path}:{hits[0].Line}" : "none")}");
-            }
-            catch (Exception ex) { Log.Write($"diff {_key}: definition of {name}: {ex.Message}"); }
-        }
-        _monaco.Definition(req, found);
+        if (_current is not { } f) return null;
+        var range = f.Range;
+        var commit = await CommitAsync(range, left);
+        var shortSha = commit.Length > 8 ? commit[..8] : commit;
+        return new CodePlace(range.RepoPath, commit, left ? $"{range.BaseName} · merge-base {shortSha}" : $"{range.Branch} · {shortSha}",
+            path => _files.Any(x => x.Range == range && x.Path == path));
     }
 
     /// <summary>Ctrl+click on a definition in another file of this diff: that file opens, the cursor on the definition.</summary>

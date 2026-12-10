@@ -325,6 +325,11 @@ internal sealed partial class GitPage
             var (oldText, newText) = GitDiffService.Sides(rows);
             _diffNote.Visibility = Visibility.Collapsed;
             _diff.Root.Visibility = Visibility.Visible;
+            var files = card.Changed;
+            bool Changed(string path) => files.Any(x => x.Path == path);
+            // Not committed yet: the right side is the worktree's files as they are.
+            _diff.Place = left => Task.FromResult<CodePlace?>(left ? new CodePlace(run.Folder, run.Start, card.Plan.From, Changed) : new CodePlace(run.Folder, "", card.Plan.Branch, Changed));
+            _openInDiff = path => files.FirstOrDefault(x => x.Path == path) is { } other ? ShowChangeFileAsync(card, other) : Task.CompletedTask;
             _diff.Show(f.Path, card.Plan.From, card.Plan.Branch, oldText, newText, false, []);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

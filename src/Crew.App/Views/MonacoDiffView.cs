@@ -1,11 +1,18 @@
 using System.Text.Json;
 using Crew.App.Services;
+using Crew.Core.Git;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.Web.WebView2.Core;
 
 namespace Crew.App.Views;
+
+/// <summary>
+/// The code a side of a diff shows, for Ctrl+click: the repo, the commit (empty: the folder's files as they are), what to
+/// call it, and whether a file is in the diff (it opens there then, instead of read-only over it).
+/// </summary>
+internal sealed record CodePlace(string Repo, string Commit, string Where, Func<string, bool> InDiff);
 
 /// <summary>
 /// The Diff tab's line view: Monaco's diff editor (the editor in VS Code) in a WebView2, served from the DiffView
@@ -44,12 +51,9 @@ internal sealed class MonacoDiffView
     public event Action<string, string, int>? Mention;
     /// <summary>Discuss in a thread: post the reply, then Claude answers (its key, the text).</summary>
     public event Action<string, string>? Discuss;
-    /// <summary>
-    /// Ctrl+hover or Ctrl+click on a name not defined in the file: the request number to answer with (<see cref="Definition"/>),
-    /// the name, the side (left: the base's), the file it's in, and that file's import lines.
-    /// </summary>
-    public event Action<int, string, bool, string, string>? Define;
-    /// <summary>Ctrl+click on a definition in another file of this diff: open it at this line (of the branch's version).</summary>
+    /// <summary>The code a side shows (left: the base's), which Ctrl+click looks names up in; null: it looks nowhere.</summary>
+    public Func<bool, Task<CodePlace?>>? Place { get; set; }
+    /// <summary>Ctrl+click led to another file of this diff: open it at this line (of the branch's version).</summary>
     public event Action<string, int>? OpenFile;
     /// <summary>The code size changed (in this diff or another one).</summary>
     public event Action? Resized;
@@ -115,8 +119,47 @@ internal sealed class MonacoDiffView
     /// <summary>A reply or resolve didn't go through: its buttons work again.</summary>
     public void Failed(string thread) => Post(Json(new { type = "failed", thread }));
 
-    /// <summary>The answer to a <see cref="Define"/>: the file, line and text of the definition, or null (none found).</summary>
-    public void Definition(int req, object? found) => Post(Json(new { type = "definition", req, found }));
+    private static readonly CodeLookup Lookup = new(new ProcessGitRunner());
+
+    /// <summary>Answers a lookup from the page (null: nothing found, or the diff shows no repo's code).</summary>
+    private async void Answer(int req, string what, string name, bool left, Func<CodePlace, Task<object?>> find)
+    {
+        object? found = null;
+        try
+        {
+            if (CodeLookup.IsName(name) && Place is { } ask && await ask(left) is { } place)
+            {
+                found = await Task.Run(() => find(place));
+                Log.Write($"diff view: {what} of {name} in {place.Where}: {(found is null ? "none" : "found")}");
+            }
+        }
+        catch (Exception ex) { Log.Write($"diff view: {what} of {name}: {ex.Message}"); }
+        Post(Json(new { type = "definition", req, found }));
+    }
+
+    /// <summary>Ctrl+hover or Ctrl+click on a name: the best match for its definition, with that file's text to show.</summary>
+    private static async Task<object?> DefinitionAsync(CodePlace p, string name, string from, string imports, string before)
+    {
+        var hits = await Lookup.FindAsync(p.Repo, p.Commit, name, from, imports, CancellationToken.None, CodeLookup.Receiver(before));
+        if (hits.Count == 0) return null;
+        var hit = hits[0];
+        var texts = await Lookup.TextsAsync(p.Repo, p.Commit, [hit.Path], CancellationToken.None);
+        return texts.TryGetValue(hit.Path, out var text) ? new { path = hit.Path, line = hit.Line, text, inDiff = p.InDiff(hit.Path), where = p.Where } : null;
+    }
+
+    /// <summary>Ctrl+click on a definition: where it's used, file by file, with each file's text to show.</summary>
+    private static async Task<object?> UsagesAsync(CodePlace p, string name, string from, string owner)
+    {
+        var hits = await Lookup.UsagesAsync(p.Repo, p.Commit, name, from, owner, CancellationToken.None);
+        if (hits.Count == 0) return null;
+        var files = hits.GroupBy(h => h.Path).ToList();
+        var texts = await Lookup.TextsAsync(p.Repo, p.Commit, files.Select(f => f.Key).ToList(), CancellationToken.None);
+        return new
+        {
+            files = files.Where(f => texts.ContainsKey(f.Key))
+                .Select(f => new { path = f.Key, text = texts[f.Key], inDiff = p.InDiff(f.Key), where = p.Where, lines = f.Select(h => h.Line).ToList() }).ToList(),
+        };
+    }
 
     /// <summary>Puts the cursor on a line of the file just shown (and unfolds it), as Ctrl+click lands on a definition.</summary>
     public void Reveal(int line, bool left) => Post(Json(new { type = "reveal", line, left }));
@@ -208,7 +251,18 @@ internal sealed class MonacoDiffView
                 case "resolve": Resolve?.Invoke(S("thread")); break;
                 case "mention": Mention?.Invoke(S("thread"), S("partial"), I("req")); break;
                 case "discuss": Discuss?.Invoke(S("thread"), S("text")); break;
-                case "define": Define?.Invoke(I("req"), S("name"), B("left"), S("from"), S("imports")); break;
+                case "define":
+                {
+                    var (name, from, imports, before) = (S("name"), S("from"), S("imports"), S("before"));
+                    Answer(I("req"), "definition", name, B("left"), p => DefinitionAsync(p, name, from, imports, before));
+                    break;
+                }
+                case "usages":
+                {
+                    var (name, from, owner) = (S("name"), S("from"), S("owner"));
+                    Answer(I("req"), "usages", name, B("left"), p => UsagesAsync(p, name, from, owner));
+                    break;
+                }
                 case "openFile": OpenFile?.Invoke(S("path"), I("line")); break;
                 case "key" when S("key") is "zoomIn" or "zoomOut": DiffText.By(S("key") == "zoomIn" ? +1 : -1); break;
                 case "key": Key?.Invoke(S("key")); break;

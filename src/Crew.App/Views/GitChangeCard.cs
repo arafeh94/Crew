@@ -44,6 +44,8 @@ internal sealed class GitChangeCard
     private DateTimeOffset _started;
     private string? _by;
     private IReadOnlyList<CommitFile> _changed = [];
+    /// <summary>The files the agent changed, once it finished.</summary>
+    public IReadOnlyList<CommitFile> Changed => _changed;
 
     /// <param name="current">The branch checked out in the repo's own folder: it stays as it is.</param>
     public GitChangeCard(GitPlan plan, string request, string current)

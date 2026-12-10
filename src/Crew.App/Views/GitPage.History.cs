@@ -115,6 +115,7 @@ internal sealed partial class GitPage
         Grid.SetColumn(commitButtons, 1);
         metaRow.Children.Add(_commitMeta);
         metaRow.Children.Add(commitButtons);
+        _diff.OpenFile += OpenInDiff;
         _files = new FileTreeView<CommitFile>(ChangedFile, f => { if (_selCommit is { } c) _ = ShowFileAsync(c, f); });
         var filesScroll = new ScrollViewer { Content = new StackPanel { Padding = new Thickness(12, 0, 8, 8), Children = { _files.Root } }, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalAnchorRatio = double.NaN };
         var diffHost = new Grid { Margin = new Thickness(0, 0, 12, 12), CornerRadius = new CornerRadius(8), BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(1), Children = { _diff.Root, _diffNote } };
@@ -448,6 +449,11 @@ internal sealed partial class GitPage
             _diffNote.Visibility = Visibility.Collapsed;
             _diff.Root.Visibility = Visibility.Visible;
             var parent = c.Parents.Count > 0 ? c.Parents[0][..Math.Min(7, c.Parents[0].Length)] : "empty";
+            var files = _commitFiles;
+            bool InCommit(string path) => files.Any(x => x.Path == path);
+            _diff.Place = left => Task.FromResult(!left ? new CodePlace(repo, c.Hash, c.Short, InCommit)
+                : c.Parents.Count > 0 ? new CodePlace(repo, c.Parents[0], parent, InCommit) : null);
+            _openInDiff = path => files.FirstOrDefault(x => x.Path == path) is { } other ? ShowFileAsync(c, other) : Task.CompletedTask;
             _diff.Show(f.Path, parent, c.Short, oldText, newText, false, []);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -455,6 +461,17 @@ internal sealed partial class GitPage
             Log.Error("git file diff", ex);
             ShowDiffNote("Couldn't read the diff: " + First(ex.Message));
         }
+    }
+
+    /// <summary>Opens another file of the diff on screen (a commit's, or of Claude's change), by its path.</summary>
+    private Func<string, Task>? _openInDiff;
+
+    /// <summary>Ctrl+click led to another file of the diff: that file opens, the cursor on the line.</summary>
+    private async void OpenInDiff(string path, int line)
+    {
+        if (_openInDiff is not { } open) return;
+        await open(path);
+        if (_diff.Root.Visibility == Visibility.Visible) _diff.Reveal(line, left: false);
     }
 
     private void ShowDiffNote(string text)

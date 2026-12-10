@@ -65,6 +65,68 @@ public class CodeLookupTests
         Assert.Equal(new[] { "merge-base refs/remotes/origin/dev refs/heads/feat/x", "rev-parse refs/heads/feat/x" }, git.Ran);
     }
 
+    [Theory]
+    [InlineData("        return FederationService(db).", "FederationService")]
+    [InlineData("        modules = self.repository.", "repository")]
+    [InlineData("x = rows[a(1)](2).", "rows")]
+    [InlineData("  return api?.", "api")]
+    [InlineData("self.", "self")]
+    [InlineData("return ", null)]
+    [InlineData("    .", "")]
+    public void What_a_method_is_called_on(string before, string? on) => Assert.Equal(on, CodeLookup.Receiver(before));
+
+    private const string Dir = "app/modules/federation/";
+
+    [Fact]
+    public void A_method_is_looked_for_where_its_receiver_comes_from()
+    {
+        var hits = new[] { new CodeHit("app/x.py", 1, "def list_all(self):"), new CodeHit(Dir + "repository.py", 25, "    def list_all(self):"), new CodeHit(Dir + "service.py", 67, "    def list_all(self):") };
+        string Best(string from, string source, string on) => CodeLookup.Rank(hits, "list_all", Dir + from, source, on)[0].Path;
+        Assert.Equal(Dir + "service.py", Best("router.py", "from app.modules.federation.service import FederationService\n", "FederationService"));
+        Assert.Equal(Dir + "repository.py", Best("service.py", "from app.modules.federation.repository import FederationRepository\n", "repository")); // not itself
+        Assert.Equal(Dir + "service.py", Best("router.py", "from app.modules.federation.service import FederationService\n", "svc")); // a variable: an imported module
+    }
+
+    [Fact]
+    public async Task Usages_leave_out_calls_on_another_class_with_the_same_method()
+    {
+        var git = new Canned(args => args.Contains("-E") ? $"c:{Dir}repository.py:25:    def list_all(self):\nc:{Dir}service.py:67:    def list_all(self):\n"
+            : args.Contains("FederationService") ? $"c:{Dir}router.py:9:import\nc:{Dir}service.py:30:class FederationService:\n"
+            : $"c:{Dir}repository.py:25:    def list_all(self):\nc:{Dir}router.py:41:        return FederationService(db).list_all()\n"
+              + $"c:{Dir}service.py:67:    def list_all(self):\nc:{Dir}service.py:68:        modules = self.repository.list_all()\nc:app/other.py:3:    things.list_all()\n");
+        var used = await new CodeLookup(git).UsagesAsync("repo", "c", "list_all", Dir + "service.py", "FederationService", CancellationToken.None);
+        Assert.Equal([new CodeHit(Dir + "router.py", 41, "        return FederationService(db).list_all()")], used);
+        Assert.All(git.Ran, r => Assert.EndsWith("-- *.py", r));
+    }
+
+    [Fact]
+    public async Task A_functions_usages_skip_its_definition_comments_and_imports_of_files_that_use_it()
+    {
+        var git = new Canned(args => args.Contains("-E") ? "c:a.py:1:def make():\n" : "c:a.py:1:def make():\nc:b.py:1:from a import make\nc:b.py:5:x = make()\nc:c.py:2:from a import make\nc:d.py:9:# make\n");
+        var used = await new CodeLookup(git).UsagesAsync("repo", "c", "make", "a.py", "", CancellationToken.None);
+        Assert.Equal(["b.py:5", "c.py:2"], used.Select(h => $"{h.Path}:{h.Line}"));
+    }
+
+    [Fact]
+    public async Task Files_are_read_whole_in_one_command_also_before_a_commit()
+    {
+        var git = new Canned(_ => "a.py:1:one\na.py:2:\na.py:3:x: int\nb.py:1:two\n");
+        var texts = await new CodeLookup(git).TextsAsync("repo", "", ["a.py", "b.py"], CancellationToken.None);
+        Assert.Equal("one\n\nx: int", texts["a.py"]);
+        Assert.Equal("two", texts["b.py"]);
+        Assert.Equal("grep -I -n -e  -- :(literal)a.py :(literal)b.py", Assert.Single(git.Ran));
+    }
+
+    private sealed class Canned(Func<IReadOnlyList<string>, string> answer) : IGitRunner
+    {
+        public List<string> Ran { get; } = [];
+        public Task<string> RunAsync(string repo, IReadOnlyList<string> args, CancellationToken ct)
+        {
+            lock (Ran) Ran.Add(string.Join(" ", args));
+            return Task.FromResult(answer(args));
+        }
+    }
+
     private sealed class GrepRunner : IGitRunner
     {
         public List<string> Ran { get; } = [];

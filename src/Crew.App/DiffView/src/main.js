@@ -19,6 +19,7 @@ import 'monaco-editor/features/smartSelect/register';
 import 'monaco-editor/features/cursorUndo/register';
 import 'monaco-editor/features/readOnlyMessage/register';
 import 'monaco-editor/features/gotoSymbol/register'; // Ctrl+click: go to a definition
+import 'monaco-editor/features/referenceSearch/register'; // Ctrl+click on a definition: the list of its usages
 import 'monaco-editor/features/hover/register'; // Ctrl+hover: the definition's first lines
 import 'monaco-editor/languages/definitions/register.all';
 
@@ -128,13 +129,20 @@ let changeAt = -1;
 let firstJump = false;
 let themeData = null;
 
+/** Where the line between the two sides was left (the left side's share), for every diff. */
+function keptSplit() {
+  const r = Number(localStorage.getItem('split'));
+  return r >= 0.05 && r <= 0.95 ? r : 0.5;
+}
+
 const diff = monaco.editor.createDiffEditor($('editor'), {
   readOnly: true,
   originalEditable: false,
   automaticLayout: true,
   renderSideBySide: true,
   useInlineViewWhenSpaceIsLimited: false,
-  enableSplitViewResizing: false,
+  enableSplitViewResizing: true, // drag the line between the two sides; a double-click evens them
+  splitViewDefaultRatio: keptSplit(),
   ignoreTrimWhitespace: false,
   renderIndicators: false,
   renderMarginRevertIcon: false,
@@ -163,6 +171,8 @@ const diff = monaco.editor.createDiffEditor($('editor'), {
   domReadOnly: true,
   readOnlyMessage: { value: 'This is a diff: edit the file in your editor.' },
 });
+/** Every option change goes through here: Monaco evens the sides again on one that doesn't say where they split. */
+const setOptions = (o) => diff.updateOptions({ splitViewDefaultRatio: keptSplit(), ...o });
 const sides = () => [diff.getOriginalEditor(), diff.getModifiedEditor()];
 
 // ---------------------------------------------------------------- the file
@@ -203,12 +213,12 @@ function showFile(m) {
 }
 
 function setWhole(on) {
-  diff.updateOptions({ hideUnchangedRegions: { enabled: !on, contextLineCount: 3, minimumLineCount: 3, revealLineCount: 20 } });
+  setOptions({ hideUnchangedRegions: { enabled: !on, contextLineCount: 3, minimumLineCount: 3, revealLineCount: 20 } });
 }
 
 function setFont(px) {
   fontSize = px;
-  diff.updateOptions({ fontSize: px });
+  setOptions({ fontSize: px });
   peekEditor?.updateOptions({ fontSize: px });
 }
 
@@ -259,8 +269,25 @@ function alignHeaders() {
   const [o, m] = sides();
   $('left').style.paddingLeft = o.getLayoutInfo().contentLeft + 'px';
   $('right').style.paddingLeft = m.getLayoutInfo().contentLeft + 'px';
+  $('left').style.flex = `0 0 ${o.getLayoutInfo().width}px`;
 }
 for (const ed of sides()) ed.onDidLayoutChange(alignHeaders);
+
+// The line between the sides: where it's dropped is kept; a double-click puts it back in the middle.
+const onSplit = (e) => e.target instanceof Element && e.target.closest('#editor .monaco-diff-editor > .monaco-sash.vertical');
+$('editor').addEventListener('pointerdown', (e) => {
+  if (!onSplit(e)) return;
+  const was = diff.getOriginalEditor().getLayoutInfo().width;
+  window.addEventListener('pointerup', () => setTimeout(() => {
+    const [left, right] = sides().map((ed) => ed.getLayoutInfo().width);
+    if (left !== was) localStorage.setItem('split', (left / (left + right)).toFixed(4));
+  }), { once: true, capture: true });
+}, true);
+$('editor').addEventListener('dblclick', (e) => {
+  if (!onSplit(e)) return;
+  localStorage.removeItem('split');
+  setOptions({});
+}, true);
 
 // ---------------------------------------------------------------- the selection, lit up on both sides
 
@@ -296,8 +323,7 @@ function highlightOccurrences(from) {
 }
 for (const ed of sides()) ed.onDidChangeCursorSelection(() => highlightOccurrences(ed));
 
-// ---------------------------------------------------------------- Ctrl+click: go to a definition
-
+// ---------------------------------------------------------------- Ctrl+click: go to a definition, or from it to its usages
 let currentPath = '';
 const NAME = /^[A-Za-z_]\w*$/;
 const NOT_NAMES = new Set([...PY_KEYWORDS, 'self', 'cls', 'this', 'function', 'return', 'const', 'let', 'var', 'new']);
@@ -365,42 +391,87 @@ function forgetDefinitions() {
   for (const m of monaco.editor.getModels()) if (m.uri.scheme === 'crewdef') m.dispose();
 }
 
-/** Crew looks the name up in the repo (git grep at the side's commit) and answers with the file. */
-function askCrew(name, left, from, model) {
-  const key = `${model.uri}|${name}`;
+/** Crew looks the name up in the repo (git grep at the side's commit) and answers with the file, or the usages' files. */
+function askCrew(model, question) {
+  const pair = diff.getModel();
+  const info = defInfo.get(model.uri.toString());
+  let left, from;
+  if (pair && model === pair.original) [left, from] = [true, currentPath];
+  else if (pair && model === pair.modified) [left, from] = [false, currentPath];
+  else if (info) [left, from] = [info.left, info.path];
+  else return Promise.resolve(null);
+  const key = `${model.uri}|${JSON.stringify(question)}`;
   if (!asked.has(key)) {
     asked.set(key, new Promise((resolve) => {
       const req = ++defReq;
       defWaiting.set(req, resolve);
-      send({ type: 'define', req, name, left, from, imports: importsOf(model) });
+      send({ ...question, req, left, from, ...(question.type === 'define' ? { imports: importsOf(model) } : {}) });
       setTimeout(() => { if (defWaiting.delete(req)) resolve(null); }, 15000);
-    }));
+    }).then((found) => found && { ...found, left, from }));
   }
   return asked.get(key);
 }
 
-monaco.languages.registerDefinitionProvider(['python', 'javascript', 'typescript'], {
+/** A file Crew answered with, as a model to show (made once). */
+function foreignModel(found, left, name, kind) {
+  const uri = monaco.Uri.from({ scheme: 'crewdef', path: '/' + found.path, query: found.where });
+  const m = monaco.editor.getModel(uri) ?? monaco.editor.createModel(found.text, languageOf(found.path), uri);
+  defInfo.set(uri.toString(), { ...found, left, name, kind });
+  return m;
+}
+
+const LOOKED_UP = ['python', 'javascript', 'typescript'];
+monaco.languages.registerDefinitionProvider(LOOKED_UP, {
   async provideDefinition(model, position) {
     const w = model.getWordAtPosition(position);
     if (!w || !NAME.test(w.word) || NOT_NAMES.has(w.word)) return null;
     const local = localDefinition(model, w.word);
-    if (local) return definitionAt(model, local);
-    const pair = diff.getModel();
-    const info = defInfo.get(model.uri.toString());
-    let left, from;
-    if (pair && model === pair.original) [left, from] = [true, currentPath];
-    else if (pair && model === pair.modified) [left, from] = [false, currentPath];
-    else if (info) [left, from] = [info.left, info.path];
-    else return null;
-    const found = await askCrew(w.word, left, from, model);
-    if (!found) return null;
-    const uri = monaco.Uri.from({ scheme: 'crewdef', path: '/' + found.path, query: found.where });
-    const m = monaco.editor.getModel(uri) ?? monaco.editor.createModel(found.text, languageOf(found.path), uri);
-    defInfo.set(uri.toString(), { ...found, left, name: w.word });
+    // Called on something else (repository.list_all()): this file's own list_all may not be the one, so Crew is asked
+    // first. A name on its own, or on self: this file's is it.
+    const before = model.getLineContent(position.lineNumber).slice(0, w.startColumn - 1);
+    const onOther = /\.\s*$/.test(before) && !/(^|[^.\w])(self|cls|this)\s*\??\.\s*$/.test(before);
+    if (local && !onOther) return definitionAt(model, local);
+    const found = await askCrew(model, { type: 'define', name: w.word, before });
+    if (!found) return local ? definitionAt(model, local) : null;
+    if (found.path === found.from) return local ? definitionAt(model, local) : null;
+    const m = foreignModel(found, found.left, w.word, 'Definition');
     const line = Math.min(Math.max(1, found.line), m.getLineCount());
     const at = m.getLineContent(line).search(new RegExp(`\\b${w.word}\\b`));
     const col = at >= 0 ? at + 1 : 1;
     return definitionAt(m, new monaco.Range(line, col, line, col + (at >= 0 ? w.word.length : 0)));
+  },
+});
+
+/** The class a method's definition on this line belongs to ('' for a function, or any other line). */
+function classAround(model, line) {
+  const text = model.getLineContent(line);
+  const indent = text.length - text.trimStart().length;
+  if (!indent || !/^\s*(async\s+)?def\s/.test(text)) return '';
+  for (let i = line - 1; i > 0; i--) {
+    const t = model.getLineContent(i);
+    if (t.trim() === '' || t.length - t.trimStart().length >= indent) continue;
+    return /^\s*class\s+(\w+)/.exec(t)?.[1] ?? '';
+  }
+  return '';
+}
+
+// Ctrl+click on a definition itself (Monaco goes to its references then): the one place it's used opens; several are
+// listed in Monaco's own list, under the line.
+monaco.languages.registerReferenceProvider(LOOKED_UP, {
+  async provideReferences(model, position) {
+    const w = model.getWordAtPosition(position);
+    if (!w || !NAME.test(w.word) || NOT_NAMES.has(w.word)) return null;
+    const found = await askCrew(model, { type: 'usages', name: w.word, owner: classAround(model, position.lineNumber) });
+    const out = [];
+    for (const f of found?.files ?? []) {
+      const m = f.path === found.from ? model : foreignModel(f, found.left, w.word, 'Usage');
+      for (const line of f.lines) {
+        if (line > m.getLineCount()) continue;
+        const at = m.getLineContent(line).search(new RegExp(`\\b${w.word}\\b`));
+        if (at >= 0) out.push({ uri: m.uri, range: new monaco.Range(line, at + 1, line, at + 1 + w.word.length) });
+      }
+    }
+    return out;
   },
 });
 
@@ -439,7 +510,7 @@ function showPeek(uri, line, info) {
   peekEditor.setModel(model);
   peekMarks[0].set([{ range: new monaco.Range(line, 1, line, 1), options: { isWholeLine: true, className: 'def-line' } }]);
   $('peekFrom').textContent = currentPath.slice(currentPath.lastIndexOf('/') + 1);
-  $('peekTitle').textContent = `Definition of ${info.name}`;
+  $('peekTitle').textContent = `${info.kind} of ${info.name}`;
   $('peekChip').textContent = info.inDiff ? 'base version' : 'not in this diff';
   $('peekWhere').textContent = info.where + ' · read-only';
   $('peekPath').textContent = info.path;
@@ -846,6 +917,23 @@ function setTheme(t) {
       'input.border': t.border,
       'inputOption.activeBorder': t.accent,
       'focusBorder': t.accent,
+      'sash.hoverBorder': t.accent,
+      'peekView.border': t.accent,
+      'peekViewTitle.background': t.card2,
+      'peekViewTitleLabel.foreground': t.text1,
+      'peekViewTitleDescription.foreground': t.text2,
+      'peekViewEditor.background': t.page,
+      'peekViewEditorGutter.background': t.page,
+      'peekViewEditor.matchHighlightBackground': t.accent + '55',
+      'peekViewResult.background': t.card,
+      'peekViewResult.fileForeground': t.text1,
+      'peekViewResult.lineForeground': t.text2,
+      'peekViewResult.matchHighlightBackground': t.accent + '55',
+      'peekViewResult.selectionBackground': t.accent + '40',
+      'peekViewResult.selectionForeground': t.text1,
+      'list.hoverBackground': t.card2,
+      'list.activeSelectionBackground': t.accent + '40',
+      'list.activeSelectionForeground': t.text1,
       'scrollbarSlider.background': t.text3 + '40',
       'scrollbarSlider.hoverBackground': t.text3 + '66',
       'scrollbarSlider.activeBackground': t.text3 + '88',
