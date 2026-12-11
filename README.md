@@ -110,10 +110,10 @@ cd Crew
    ```powershell
    powershell -ExecutionPolicy Bypass -File build\package.ps1 -Install
    ```
-   Runs the tests, builds a signed MSIX with a new version number and installs it. It also notes which folder and
+   Builds a signed MSIX with a new version number and installs it. It also notes which folder and
    commit Crew was built from, for updates. The first build downloads about 450 MB of NuGet packages.
 
-**Updating:** Crew looks for new commits on GitHub's `main` when it starts and every three hours (`git fetch` only; your folder doesn't change). When there are some, a Windows notification says so. Its **Update** button, or **Update** in Settings → General, closes Crew and runs `build\update.ps1` in its own window: it puts your folder on GitHub's `main`, then runs `build\package.ps1 -Install -NoTests`, then Crew starts again and says how it went. It does so whatever the folder holds, and keeps your own work: local changes go to the stash (`git stash list`), commits that aren't on GitHub stay on a branch (`before-update-…` for those on `main`).
+**Updating:** Crew looks for new commits on GitHub's `main` when it starts and every three hours (`git fetch` only; your folder doesn't change). When there are some, a Windows notification says so. Its **Update** button, or **Update** in Settings → General, closes Crew and runs `build\update.ps1` in its own window: it puts your folder on GitHub's `main`, then runs `build\package.ps1 -Install` (no tests), then Crew starts again and says how it went. It does so whatever the folder holds, and keeps your own work: local changes go to the stash (`git stash list`), commits that aren't on GitHub stay on a branch (`before-update-…` for those on `main`).
 
 ### 3. First run
 
@@ -140,7 +140,7 @@ container or another tool's task, never installs Crew (see [AGENTS.md](AGENTS.md
 6. **Relay route and key.** `relay-route.ps1` (from the release) restarts Relay and prints Crew's key once. Ask the user to run it in their own terminal (the key is a secret: don't capture it in logs or files). They paste it into Crew's Settings later. The route lists providers some PCs don't have (such as `claude-ollama-laptop`): Relay skips those on its own. **Don't install Ollama or download any model for Crew**; it uses whatever providers already pass `relay test`.
 7. **Hand over** the first-run steps to the user: the Jira API token and the Relay key are theirs to enter in Settings. Never put them in files, the repo or chat.
 8. If something fails, read `crew.log` in `%LOCALAPPDATA%\Packages\Crew_<id>\LocalState` and report the error. If Windows reports that part of an app was blocked ("can't confirm who published"), that is Smart App Control: stop and tell the user.
-9. **From source instead** (only when asked): follow "2b. Crew from source"; it also needs the .NET 8 SDK (`dotnet --list-sdks` shows 8.x). The first `package.ps1` downloads about 450 MB of NuGet packages and runs the tests: tell the user it takes a while; don't cancel and retry.
+9. **From source instead** (only when asked): follow "2b. Crew from source"; it also needs the .NET 8 SDK (`dotnet --list-sdks` shows 8.x). The first `package.ps1` downloads about 450 MB of NuGet packages: tell the user it takes a while; don't cancel and retry.
 
 ### Where things are stored
 

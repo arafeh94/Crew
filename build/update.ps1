@@ -11,8 +11,7 @@ $ok = $false
 try {
     Write-Host '== Updating Crew'
     & (Join-Path $PSScriptRoot 'take-main.ps1') -Root $root
-    # No tests here: GitHub runs them on every push, and one that fails on a slow PC would stop the update.
-    & (Join-Path $PSScriptRoot 'package.ps1') -Install -NoTests
+    & (Join-Path $PSScriptRoot 'package.ps1') -Install # no tests
     $ok = $true
     [System.IO.File]::WriteAllText($result, "ok`n")
 } catch {
