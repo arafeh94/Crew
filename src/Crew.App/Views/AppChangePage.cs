@@ -61,7 +61,7 @@ internal sealed class AppChangePage
             Spacing = 0,
             Children = { _status, Gap(_statusText, 8), Gap(_rounds.Root, 28) },
         };
-        var content = _content = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = column };
+        var content = _content = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = Centred(column) };
 
         _bar = new AgentBar("", _primary, _drop);
         _bar.Send += () => _onSend?.Invoke();

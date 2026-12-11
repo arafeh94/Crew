@@ -52,7 +52,7 @@ internal static class AutoAssignPage
             Block($"Open issues ({run.OpenIssues.Count})", run.OpenIssues.Count == 0 ? "None." : string.Join("\n", run.OpenIssues))));
         page.Children.Add(Help($"Asked {run.At:ddd d MMM, HH:mm} · {AutoAssign.Function}"));
 
-        return new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        return new ScrollViewer { Content = WindowHelpers.Centred(page), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     }
 
     /// <summary>The Auto epic tab: the epic Jeff picked, how it scored every epic, and what it was given.</summary>
@@ -83,7 +83,7 @@ internal static class AutoAssignPage
             Block("Issue", $"{run.Issue.Title.Trim()}{(run.Issue.Type is { Length: > 0 } t ? $" ({t})" : "")}\n\n{(run.Issue.Description.Trim() is { Length: > 0 } d ? d : "No description.")}"),
             Block($"Epics ({run.Epics.Count})", string.Join("\n", run.Keys.Select(k => $"{k.Key}: {k.Value.Title}")))));
         page.Children.Add(Help($"Asked {run.At:ddd d MMM, HH:mm} · {AutoParent.Function}"));
-        return new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        return new ScrollViewer { Content = WindowHelpers.Centred(page), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     }
 
     private static string Percent(double v) => AutoUi.Percent(v);

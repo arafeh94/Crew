@@ -34,6 +34,8 @@ public sealed class AiLogPage
     private readonly (TextBlock Value, TextBlock Sub) _tokens, _calls, _errors, _time;
     private readonly DispatcherTimer _tick = new() { Interval = TimeSpan.FromSeconds(1) };
     private DateOnly _day;
+    private bool _dayPicked; // an older day was picked by hand: the page stays on it
+    private DateOnly _today; // the day the picker's "Today" was named for
     private string _filter = AllTag;
     private const int PageRows = 60;
     private int _limit = PageRows;
@@ -64,7 +66,7 @@ public sealed class AiLogPage
     {
         _log = log;
         var p = Theme.Current;
-        _day = AiLog.DayOf(DateTimeOffset.Now);
+        _day = log.LatestDay();
 
         var title = new TextBlock { Text = "AI log", FontSize = 26, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1) };
         var note = new TextBlock
@@ -84,6 +86,7 @@ public sealed class AiLogPage
         {
             if (!DateOnly.TryParse(tag, CultureInfo.InvariantCulture, out var d) || d == _day) return;
             _day = d;
+            _dayPicked = d != _log.LatestDay();
             _limit = PageRows;
             LoadDay();
         };
@@ -114,7 +117,7 @@ public sealed class AiLogPage
         _search.TextChanged += (_, _) => { searchDelay.Stop(); searchDelay.Start(); };
         _chips.Picked += tag => { _filter = tag; Arrange(); };
 
-        _empty = new TextBlock { Foreground = Theme.B(p.Text2), Margin = new Thickness(16), TextWrapping = TextWrapping.Wrap };
+        _empty = new TextBlock { Foreground = Theme.B(p.Text2), Margin = new Thickness(16, 72, 16, 72), HorizontalAlignment = HorizontalAlignment.Center, TextWrapping = TextWrapping.Wrap };
         _listBox = new Border
         {
             Background = Theme.B(p.Border), BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(1),
@@ -127,12 +130,26 @@ public sealed class AiLogPage
             Spacing = 16, Padding = new Thickness(28, 20, 28, 28), MaxWidth = 1280,
             Children = { head, stats, SearchField(_search), _chips.Root, _listBox, _older, _empty, _footer },
         };
-        Root = new Grid { Background = Theme.B(p.Page), Children = { new ScrollViewer { Content = column } } };
+        Root = new Grid { Background = Theme.B(p.Page), Children = { new ScrollViewer { Content = Centred(column) } } };
 
         _older.Click += (_, _) => { _limit += PageRows; Arrange(); };
         _tick.Tick += (_, _) => Tick();
         _log.Changed += call => _ui.TryEnqueue(() => OnChanged(call));
+        Root.Loaded += (_, _) => Follow();
         LoadDay();
+    }
+
+    /// <summary>
+    /// The newest day with calls, so the page isn't empty after midnight, until an older one is picked. Also names the
+    /// days again ("Today") when the date has changed. <paramref name="opened"/>: the tab was opened anew, so a day
+    /// picked before doesn't count.
+    /// </summary>
+    public void Follow(bool opened = false)
+    {
+        if (opened) _dayPicked = false;
+        var latest = _log.LatestDay();
+        if (!_dayPicked && latest != _day) { _day = latest; LoadDay(); }
+        else if (_today != AiLog.DayOf(DateTimeOffset.Now)) FillDays();
     }
 
     /// <summary>The day's calls from the log, and the page drawn for them (rows kept for calls already drawn).</summary>
@@ -147,7 +164,7 @@ public sealed class AiLogPage
 
     private void FillDays()
     {
-        var today = AiLog.DayOf(DateTimeOffset.Now);
+        var today = _today = AiLog.DayOf(DateTimeOffset.Now);
         string Name(DateOnly d) => d == today ? "Today" : d == today.AddDays(-1) ? "Yesterday" : d.ToString("ddd d MMM", CultureInfo.CurrentCulture);
         _dayPicker.Set([.. _log.Days().Select(d => (d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), Name(d), "\uE787"))],
             _day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
@@ -156,7 +173,9 @@ public sealed class AiLogPage
     /// <summary>A call started or ended: its row changes in place (or is built), and the totals and chips follow.</summary>
     private void OnChanged(AiCall call)
     {
-        if (AiLog.DayOf(call.At) != _day) return;
+        var day = AiLog.DayOf(call.At);
+        if (day > _day && !_dayPicked) { Follow(); return; } // the first call of a new day: the page moves on to it
+        if (day != _day) return;
         var at = _dayCalls.FindIndex(c => c.Id == call.Id);
         if (at >= 0) _dayCalls[at] = call;
         else _dayCalls.Add(call);

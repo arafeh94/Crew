@@ -221,6 +221,11 @@ public sealed partial class MainWindow : Window
         _aiButton.Click += (_, _) => OpenAiLogTab();
         ShowAiTokens();
         if (AiLog.Current is { } aiLog) aiLog.Changed += _ => DispatcherQueue.TryEnqueue(ShowAiTokens);
+        // Past midnight the count starts again, also when no AI call comes to say so.
+        _aiTokensDay = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+        _aiTokensDay.Tick += (_, _) => { if (_aiTokensOf != AiLog.DayOf(DateTimeOffset.Now)) ShowAiTokens(); };
+        _aiTokensDay.Start();
+        Closed += (_, _) => _aiTokensDay.Stop();
         _bellButton.Click += (_, _) => OpenInboxTab();
         _settingsButton.Click += (_, _) => OpenSettingsTab();
         _widgetButton.Click += (_, _) => App.EnterWidgetMode();
@@ -415,13 +420,16 @@ public sealed partial class MainWindow : Window
     private const double TitleDragMin = 368 + 84; // + the AI log button (its icon and today's tokens)
     private Button _aiButton = null!;
     private readonly TextBlock _aiTokens = new() { FontSize = 12, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+    private DateOnly _aiTokensOf;
+    private DispatcherTimer _aiTokensDay = null!;
     private AiLogPage? _aiLog;
     private TabViewItem? _aiLogTab;
 
     /// <summary>Today's tokens on the AI log button.</summary>
     private void ShowAiTokens()
     {
-        var (tin, tout) = AiLog.Current?.Tokens(AiLog.DayOf(DateTimeOffset.Now)) ?? (0, 0);
+        _aiTokensOf = AiLog.DayOf(DateTimeOffset.Now);
+        var (tin, tout) = AiLog.Current?.Tokens(_aiTokensOf) ?? (0, 0);
         _aiTokens.Text = AiLog.Short(tin + tout);
     }
 
@@ -432,6 +440,7 @@ public sealed partial class MainWindow : Window
         if (_aiLogTab is null || !_tabs.TabItems.Contains(_aiLogTab))
         {
             _aiLog ??= new AiLogPage(log);
+            _aiLog.Follow(opened: true);
             if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(_aiLog.Root) is Panel old) old.Children.Remove(_aiLog.Root);
             _aiLogTab = new TabViewItem
             {
@@ -1438,7 +1447,7 @@ public sealed partial class MainWindow : Window
     private readonly TextBox _search = new()
     {
         PlaceholderText = "Search all issues: key, words, status, type, priority, person",
-        Padding = new Thickness(0, 6, 130, 6), // room for the "Enter · ask AI" hint left of the box's clear (×); SearchField adds the icon's
+        Padding = new Thickness(0, 6, 0, 6), // SearchField adds the room at the sides
     };
     private DispatcherTimer? _searchDelay;
 
@@ -1471,11 +1480,6 @@ public sealed partial class MainWindow : Window
     /// <summary>The AI search's result: what it searched for, then the issues as one list (or why it failed).</summary>
     private void RenderAiSearch(AiSearch ai)
     {
-        var clear = CrewButton("\uE711", "Clear", text: true);
-        clear.Click += (_, _) => { _search.Text = ""; _aiSearch = null; Find(""); RenderBoard(); };
-        var head = new Grid { ColumnSpacing = 12 };
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var about = new StackPanel { Spacing = 2 };
         about.Children.Add(new StackPanel
         {
@@ -1490,10 +1494,7 @@ public sealed partial class MainWindow : Window
             q.TextWrapping = TextWrapping.Wrap;
             about.Children.Add(q);
         }
-        Grid.SetColumn(clear, 1);
-        head.Children.Add(about);
-        head.Children.Add(clear);
-        var top = new List<UIElement> { head };
+        var top = new List<UIElement> { about };
         if (ai.Busy) { top.Add(Card(SkeletonLines(4))); Sync(_members, top); return; }
         if (ai.Error is { } err)
         {
@@ -1526,9 +1527,7 @@ public sealed partial class MainWindow : Window
         };
         // While typing: a quiet hint that Enter asks the AI (no button).
         var hint = Text("Enter · ask AI", "CaptionTextBlockStyle", "TextFillColorTertiaryBrush");
-        hint.HorizontalAlignment = HorizontalAlignment.Right;
         hint.VerticalAlignment = VerticalAlignment.Center;
-        hint.Margin = new Thickness(0, 0, 40, 0); // left of the box's clear button
         hint.IsHitTestVisible = false;
         hint.Visibility = Visibility.Collapsed;
         _search.TextChanged += (_, _) => hint.Visibility = _search.Text.Trim().Length > 0 ? Visibility.Visible : Visibility.Collapsed;

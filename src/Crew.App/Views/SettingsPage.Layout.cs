@@ -106,13 +106,13 @@ public sealed partial class SettingsPage
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(4),
             Padding = new Thickness(5, 0, 5, 1),
-            Margin = new Thickness(0, 0, 8, 0),
-            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 0, 3, 0),
             VerticalAlignment = VerticalAlignment.Center,
             IsHitTestVisible = false,
             Child = new TextBlock { Text = "Ctrl F", FontSize = 11, Foreground = Theme.B(p.Text2) },
         };
-        _search.Padding = new Thickness(0, 6, 56, 6); // SearchField adds the icon's room
+        _search.Padding = new Thickness(0, 6, 0, 6); // SearchField adds the room at the sides
+        _search.TextChanged += (_, _) => hint.Visibility = _search.Text.Length > 0 ? Visibility.Collapsed : Visibility.Visible; // Clear takes its place
         _search.TextChanged += (_, _) => ApplySearch();
         _search.KeyDown += (_, e) =>
         {

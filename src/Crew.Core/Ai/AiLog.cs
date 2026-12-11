@@ -129,6 +129,13 @@ public sealed class AiLog
         return [.. days];
     }
 
+    /// <summary>The newest day that has calls: today once there is one, else the last day with some (today when none has).</summary>
+    public DateOnly LatestDay()
+    {
+        var days = Days();
+        return days.FirstOrDefault(d => Day(d).Count > 0, days[0]);
+    }
+
     /// <summary>Tokens spent on <paramref name="day"/>: in (prompts) and out (answers).</summary>
     public (long In, long Out) Tokens(DateOnly day)
     {

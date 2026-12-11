@@ -73,6 +73,18 @@ public class AiLogTests : IDisposable
     }
 
     [Fact]
+    public void The_latest_day_is_the_last_one_with_calls_until_today_has_one()
+    {
+        Assert.Equal(new DateOnly(2026, 12, 8), Log().LatestDay()); // nothing logged: today
+        var before = new AiLog(_dir, () => Now.AddDays(-2));
+        before.End(before.Start("ask", "p", null, null, null, null), "a", null, null, null, 10);
+        var log = Log();
+        Assert.Equal(new DateOnly(2026, 12, 6), log.LatestDay());
+        log.Start("ask", "p", null, null, null, null); // running counts too
+        Assert.Equal(new DateOnly(2026, 12, 8), log.LatestDay());
+    }
+
+    [Fact]
     public void Token_counts_are_short()
     {
         Assert.Equal(["940", "1.2k", "48k", "1.5M"], new long[] { 940, 1240, 48_200, 1_500_000 }.Select(AiLog.Short));

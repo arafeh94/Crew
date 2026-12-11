@@ -726,12 +726,21 @@ internal static partial class WindowHelpers
         icon.Glyph = glyph;
         text.Text = label.ToUpperInvariant();
     }
+
+    /// <summary>
+    /// A page's column (with a MaxWidth) for a ScrollViewer, in the middle of a wide tab. Put in the scroller by itself
+    /// the column was placed by its content's width but drawn at its MaxWidth: a page with little on it sat off to the right.
+    /// </summary>
+    public static Grid Centred(FrameworkElement column) => new() { Children = { column } };
+
     // ---- Skeleton loading: grey shapes in the layout of what is coming, gently pulsing. ----
 
     /// <summary>One pulsing placeholder block.</summary>
     /// <summary>
     /// A search box with its magnifier inside at the left (the board, Pull Requests, Settings): one look everywhere.
-    /// The box's text starts after the icon; <paramref name="over"/> lie over the box too (a key hint at the right).
+    /// The box's text starts after the icon. Clear shows at the right for as long as there is text, focused or not
+    /// (Windows' own × shows only while the box has focus, so it's hidden). <paramref name="over"/> sit left of Clear
+    /// (a key hint).
     /// </summary>
     public static Grid SearchField(TextBox box, params UIElement[] over)
     {
@@ -745,11 +754,56 @@ internal static partial class WindowHelpers
             Foreground = Theme.B(Theme.Current.Text2),
             IsHitTestVisible = false,
         };
+        var clear = Style(new Button
+        {
+            Content = new TextBlock { Text = "CLEAR", FontSize = 11, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, CharacterSpacing = 50 },
+            Padding = new Thickness(8, 0, 8, 1),
+            Height = 22,
+            MinHeight = 0,
+            MinWidth = 0,
+            VerticalAlignment = VerticalAlignment.Center,
+        }, ButtonKind.Outlined);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(clear, "Clear");
+        clear.Click += (_, _) => { box.Text = ""; box.Focus(FocusState.Programmatic); };
+        void ShowClear() => clear.Visibility = box.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        box.TextChanged += (_, _) => ShowClear();
+        ShowClear();
+
+        // The text stops where what lies over the box starts.
+        var right = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 10,
+            Margin = new Thickness(0, 0, 5, 0),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        foreach (var e in over) right.Children.Add(e);
+        right.Children.Add(clear);
         var pad = box.Padding;
-        box.Padding = new Thickness(34, pad.Top, pad.Right, pad.Bottom);
-        var grid = new Grid { Children = { box, icon } };
-        foreach (var e in over) grid.Children.Add(e);
-        return grid;
+        void Fit() => box.Padding = new Thickness(34, pad.Top, right.ActualWidth > 0 ? right.ActualWidth + 12 : 8, pad.Bottom);
+        Fit();
+        right.SizeChanged += (_, _) => Fit();
+        box.Loaded += (_, _) => HideOwnClear(box);
+        box.GotFocus += (_, _) => HideOwnClear(box); // loaded while hidden: it had no template then
+        return new Grid { Children = { box, icon, right } };
+    }
+
+    /// <summary>Takes away the × Windows puts in a text box with focus (its template shows it by Visibility, so it gets no width).</summary>
+    private static void HideOwnClear(DependencyObject node)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+        {
+            var child = VisualTreeHelper.GetChild(node, i);
+            if (child is Button { Name: "DeleteButton" } own)
+            {
+                own.MinWidth = 0;
+                own.Width = 0;
+                own.IsHitTestVisible = false;
+                return;
+            }
+            HideOwnClear(child);
+        }
     }
 
     /// <summary>

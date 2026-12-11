@@ -172,7 +172,7 @@ public sealed partial class SettingsPage
         var page = new StackPanel { Spacing = 24, MaxWidth = 760, Padding = new Thickness(24, 28, 24, 24), Children = { head, card } };
         var scroll = new ScrollViewer
         {
-            Content = page,
+            Content = Centred(page),
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             HorizontalScrollMode = ScrollMode.Disabled,
         };
