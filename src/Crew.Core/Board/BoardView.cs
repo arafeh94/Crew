@@ -9,11 +9,15 @@ public record TaskRow(string Key, string Summary, string Status, string? Priorit
     string? Reporter = null, string? Assignee = null, DateOnly? Due = null)
 {
     /// <summary>The row's second line: "Bug · New · 4h in status · Reporter · Assignee" (then subtasks when it has any).</summary>
-    public string Meta()
+    public string Meta() => string.Concat(MetaBefore, Status, MetaAfter());
+
+    /// <summary>The second line before the status ("Bug · "), which the app writes in the status's own colour.</summary>
+    public string MetaBefore => Type is { } type ? type + " · " : "";
+
+    /// <summary>The second line after the status (" · 4h in status · …").</summary>
+    public string MetaAfter()
     {
-        var meta = new List<string>();
-        if (Type is { } type) meta.Add(type);
-        meta.Add(Status);
+        var meta = new List<string> { "" };
         meta.Add(BoardView.FormatDuration(InStatus) + " in status");
         if (Due is { } due) meta.Add("Due " + Deadline.Short(due));
         if (Reporter is { Length: > 0 } reporter) meta.Add(reporter);

@@ -147,6 +147,7 @@ making them one shared component is part of the change. Never add a second versi
 and never change one copy without the others: a duplicate is a bug. Changing the shared one changes all of them:
 
 - people: `PeoplePicker` (`Multiple` for several people and groups)
+- a status inside a grey line of text: `ShowStatusLine` (the status in its own colour)
 - a view's other filters (priority, due date, epic, last update): `ViewFilterChips`
 - statuses, issue types and phases: `GridPicker` with icons from `Glyphs`
 - long lists (AI models, anything with many choices): `SearchPicker`, a dropdown with a search box. Never an

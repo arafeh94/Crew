@@ -262,7 +262,9 @@ public sealed partial class ReportsPage
                     }
                     else
                     {
-                        block.Children.Add(Text($"{issue.Type ?? "Issue"} · {issue.Status} · {PeopleNames.Of(issue.Assignee, "unassigned")}", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"));
+                        var line = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+                        ShowStatusLine(line, (issue.Type ?? "Issue") + " · ", issue.Status, " · " + PeopleNames.Of(issue.Assignee, "unassigned"));
+                        block.Children.Add(line);
                         // Rendered like the issue page: bold, code, lists, code blocks, links and images.
                         block.Children.Add(issue.Description.Trim().Length == 0
                             ? Text("No description.", "BodyTextBlockStyle", "TextFillColorTertiaryBrush")

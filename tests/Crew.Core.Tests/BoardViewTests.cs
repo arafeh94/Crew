@@ -13,6 +13,8 @@ public class BoardViewTests
         var row = BoardView.Rows([issue], TestSettings(), T0).Single();
         Assert.EndsWith("4h in status · Hani Sami · " + Sara.DisplayName, row.Meta());
         Assert.StartsWith("Bug · ", row.Meta());
+        Assert.Equal("Bug · ", row.MetaBefore);
+        Assert.StartsWith("Bug · " + row.Status + " · 4h in status", row.Meta());
         var nobody = BoardView.Rows([issue with { Assignee = null, Reporter = null }], TestSettings(), T0).Single();
         Assert.EndsWith("in status · Unassigned", nobody.Meta());
         Assert.Contains("in status · Due Dec 8 · ", (nobody with { Due = new DateOnly(2026, 12, 8) }).Meta());

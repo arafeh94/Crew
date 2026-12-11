@@ -241,7 +241,7 @@ public sealed class DeadlinesPanel
             }
             DateBottom.Visibility = DateBottom.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             Set(Title, i.Summary);
-            Set(Meta, $"{i.Status} · you: {string.Join(", ", d.Roles)}");
+            ShowStatusLine(Meta, "", i.Status, $" · you: {string.Join(", ", d.Roles)}");
             Mark.Visibility = d.WaitingForMe ? Visibility.Visible : Visibility.Collapsed;
         }
 

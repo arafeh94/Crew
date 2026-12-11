@@ -2828,7 +2828,8 @@ public sealed partial class MainWindow : Window
         line1.Children.Add(summaryText);
 
         var line2 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        var meta = Text(t.Meta(), "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+        var meta = Text("", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+        ShowStatusLine(meta, t.MetaBefore, t.Status, t.MetaAfter());
         line2.Children.Add(meta);
         // Marks the row whose issue is open in the side panel (see MarkOpen).
         var open = new Border
@@ -2960,7 +2961,7 @@ public sealed partial class MainWindow : Window
             p.Summary.Text = t.Summary;
             if (p.Highlight is { Count: > 0 } words) HighlightWords(p.Summary, words);
         }
-        SetText(p.Meta, t.Meta());
+        ShowStatusLine(p.Meta, t.MetaBefore, t.Status, t.MetaAfter());
         if (p.Row.Due != t.Due) ShowDue(p.Due, t.Due);
         if (t.Stale && p.Stale is null) p.Line2.Children.Add(p.Stale = StaleBadge());
         else if (!t.Stale && p.Stale is { } badge) { p.Line2.Children.Remove(badge); p.Stale = null; }

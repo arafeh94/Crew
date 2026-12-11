@@ -604,6 +604,28 @@ internal static partial class WindowHelpers
     }
 
     /// <summary>
+    /// A grey line with an issue's status in it ("Bug · In Progress · 4h in status"): the status in its own colour
+    /// (<c>Theme.StatusInk</c>), the rest in the line's. Called again, it changes the line in place.
+    /// </summary>
+    public static void ShowStatusLine(TextBlock line, string before, string status, string after)
+    {
+        if (line.Inlines.Count != 3)
+        {
+            line.Inlines.Clear();
+            for (var i = 0; i < 3; i++) line.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run());
+        }
+        void Set(int at, string text)
+        {
+            if (line.Inlines[at] is Microsoft.UI.Xaml.Documents.Run run && run.Text != text) run.Text = text;
+        }
+        Set(0, before);
+        if (line.Inlines[1] is Microsoft.UI.Xaml.Documents.Run middle && (middle.Text != status || status.Length == 0))
+            middle.Foreground = Crew.App.Services.Theme.StatusInk(status);
+        Set(1, status);
+        Set(2, after);
+    }
+
+    /// <summary>
     /// A grey pill for what isn't a status (a quoted comment, "Assigned", "+3"): the grey status tint
     /// (<c>Theme.Soft(Text2)</c>), an optional icon in Text2 and the text in Text1. Same size as <see cref="StatusPill"/>.
     /// </summary>

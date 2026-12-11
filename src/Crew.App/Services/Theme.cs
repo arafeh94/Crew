@@ -226,6 +226,13 @@ public static class Theme
         return Current.Text2;
     }
 
+    /// <summary>
+    /// A status written inside a grey line (Text2): its own colour, or the main text colour for one without (Paused, To
+    /// Do), whose grey would be the line's.
+    /// </summary>
+    public static SolidColorBrush StatusInk(string? status) =>
+        Status(status) is var hex && hex == Current.Text2 ? B(Current.Text1) : B(TextOn(hex));
+
     /// <summary>Pill colours for a status: soft tint background, coloured text.</summary>
     public static (SolidColorBrush Back, SolidColorBrush Fore) StatusPill(string? status)
     {
