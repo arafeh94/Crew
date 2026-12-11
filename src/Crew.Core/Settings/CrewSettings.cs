@@ -369,9 +369,26 @@ public class CrewSettings
     public string? BoardGroupBy { get; set; }
 
     /// <summary>
-    /// The grouping the board starts with and the reset button goes back to (Settings → Jira → Board). Null = by user.
+    /// The grouping the board started with before it had views: the In Progress view takes it over when it's made. Null = by user.
     /// </summary>
     public string? BoardGroupByDefault { get; set; }
+
+    /// <summary>
+    /// The board shows several of one kind (a view can; the board's own pickers pick one): the types, the exact statuses,
+    /// the people and groups (as in <see cref="Board.HomeView.People"/>). Empty: the single field above says it.
+    /// </summary>
+    public List<string> BoardTypes { get; set; } = [];
+    public List<string> BoardStatuses { get; set; } = [];
+    public List<string> BoardPeople { get; set; } = [];
+
+    /// <summary>The board's other filters (priority, due date, epic, last update), from the view it shows.</summary>
+    public Board.ViewFilters BoardFilters { get; set; } = new();
+
+    /// <summary>The view last picked on the board (its id); it counts while the board's filters are still its own.</summary>
+    public string? BoardView { get; set; }
+
+    /// <summary>Home's views, in order (Settings → Jira → Views); Crew's own two are added when missing.</summary>
+    public List<Board.HomeView> HomeViews { get; set; } = [];
 
     /// <summary>How the main page shows the team: "list" (one card per person, stacked) or "grid" (cards in columns).</summary>
     public string BoardLayout { get; set; } = "list";

@@ -1309,12 +1309,13 @@ public sealed partial class MainWindow : Window
 
     /// <summary>
     /// Whether a change can move the issue's row (to another card, place or filter): anything but its title or
-    /// priority, and the priority only when the board sorts by it.
+    /// priority, and the priority only when the board sorts or filters by it.
     /// </summary>
     private bool NeedsPlacing(Crew.Core.Jira.JiraIssue a, Crew.Core.Jira.JiraIssue b)
     {
         if (a with { Summary = b.Summary, Priority = b.Priority } != b) return true;
-        return a.Priority != b.Priority && Crew.Core.Board.BoardSort.Of(_host.Settings.BoardSort) == Crew.Core.Board.BoardSort.Priority;
+        return a.Priority != b.Priority && (Crew.Core.Board.BoardSort.Of(_host.Settings.BoardSort) == Crew.Core.Board.BoardSort.Priority
+            || _host.Settings.BoardFilters.Priorities.Count > 0);
     }
 
     private bool _placeSoon;
@@ -1433,13 +1434,9 @@ public sealed partial class MainWindow : Window
     /// <summary>The board view picked in the dropdown: "" everyone, "me", "group:Name", or a member's account id. Saved.</summary>
     private void SetView(string view)
     {
-        var mine = view == ViewMine;
-        var unassigned = view == ViewUnassigned;
-        var group = view.StartsWith(GroupTag, StringComparison.Ordinal) ? view[GroupTag.Length..] : null;
-        var member = mine || unassigned || group is not null || view == Everyone ? null : view;
-        var s = _host.Settings;
-        if (s.BoardMineOnly == mine && s.BoardUnassigned == unassigned && s.BoardMember == member && s.BoardGroup == group) return;
-        SaveBoardFilters(x => { x.BoardMineOnly = mine; x.BoardUnassigned = unassigned; x.BoardMember = member; x.BoardGroup = group; });
+        string[] people = view == Everyone ? [] : [view];
+        if (view == BoardFilter.Several || HomeViews.Now(_host.Settings).People.SequenceEqual(people)) return;
+        SaveBoardFilters(x => HomeViews.SetPeople(x, people));
     }
 
     private const string GroupTag = PeoplePicker.GroupTag;
@@ -1548,16 +1545,19 @@ public sealed partial class MainWindow : Window
         Find(text);
     }
 
-    /// <summary>Resets the board filters to All types, In Progress, Everyone and the default grouping; shown only when they differ.</summary>
-    private readonly Button _defaults = PickerIconButton(ResetIcon(), "Reset filters to default");
-
     /// <summary>
-    /// Shows everything: All types, All statuses, Everyone, No grouping, sorted by last update. Shown only when
-    /// something is narrower than that. A filter with an × badge, drawn like the sort and group buttons' icons.
+    /// The board's views (Settings → Jira → Views), left of the filters: a tile sets them all. Custom once a filter
+    /// differs from every view.
     /// </summary>
-    private readonly Button _clearFilters = PickerIconButton(GridPicker.Badge("\uE71C", "\uE711", 15), "Clear filters");
+    private readonly GridPicker _views = new() { Placeholder = "Custom", PlaceholderGlyph = "\uE71C" };
 
-    private static string SortGlyph(string sort) => sort switch
+    /// <summary>The shown view's other filters, under the toolbar; hidden when it has none.</summary>
+    private readonly ViewFilterChips _viewChips = new();
+
+    /// <summary>The view shown, as it was when last drawn: changed in Settings, the board follows it.</summary>
+    private HomeView? _viewShown;
+
+    internal static string SortGlyph(string sort) => sort switch
     {
         BoardSort.Priority => "\uE7C1",  // flag
         BoardSort.Status => "\uE8FD",    // list
@@ -1566,36 +1566,28 @@ public sealed partial class MainWindow : Window
         _ => "\uE81C",                   // history: last update
     };
 
-    /// <summary>Clear filters and Reset to default together in one box, as tall as the pickers beside it.</summary>
-    private Border FilterResets()
-    {
-        foreach (var b in new[] { _clearFilters, _defaults }) b.Width = b.Height = PickerHeight - 6;
-        return _resets = new Border
-        {
-            Height = PickerHeight,
-            Padding = new Thickness(2),
-            BorderThickness = new Thickness(1),
-            BorderBrush = Theme.B(Theme.Current.Border),
-            CornerRadius = new CornerRadius(8),
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { _clearFilters, _defaults } },
-        };
-    }
-
-    private Border? _resets;
-
-    private void ShowDefaults()
+    private void ShowViews()
     {
         var s = _host.Settings;
-        var isDefault = s.BoardType is null && BoardFilter.Status(s) == BoardFilter.DefaultStatus
-            && !s.BoardMineOnly && !s.BoardUnassigned && s.BoardMember is null && s.BoardGroup is null
-            && BoardGrouping.Current(s) == BoardGrouping.Default(s);
-        _defaults.Visibility = isDefault ? Visibility.Collapsed : Visibility.Visible;
-        var isClear = s.BoardType is null && BoardFilter.Status(s) == BoardFilter.All
-            && !s.BoardMineOnly && !s.BoardUnassigned && s.BoardMember is null && s.BoardGroup is null
-            && BoardGrouping.Current(s) == BoardGrouping.None && BoardSort.Of(s.BoardSort) == BoardSort.Updated;
-        _clearFilters.Visibility = isClear ? Visibility.Collapsed : Visibility.Visible;
-        if (_resets is not null) _resets.Visibility = isDefault && isClear ? Visibility.Collapsed : Visibility.Visible; // no empty box
+        _viewShown = HomeViews.Shown(s);
+        _views.Set(s.HomeViews.Select(v => (v.Id, v.Name, Glyphs.View(v.Icon))).ToList(), _viewShown?.Id ?? "");
+        _viewChips.Set(s.BoardFilters);
+    }
+
+    /// <summary>Puts a view's filters on the board, and every picker on them.</summary>
+    private void ShowView(HomeView view)
+    {
+        SaveBoardFilters(x => HomeViews.Show(x, view));
+        RenderGroupPicker();
+        RenderSortPicker();
+    }
+
+    /// <summary>Settings saved: the views as they are now, the board following the one it shows when that was changed.</summary>
+    private void ViewsSaved()
+    {
+        var now = _host.Settings.HomeViews.FirstOrDefault(v => v.Id == _viewShown?.Id);
+        if (now is not null && !HomeViews.Same(now, _viewShown!)) ShowView(now);
+        else ShowViews();
     }
 
     private void RenderSortPicker() =>
@@ -1608,7 +1600,7 @@ public sealed partial class MainWindow : Window
         var s = _host.SettingsStore.Load();
         change(s);
         _host.SettingsStore.Save(s);
-        ShowDefaults();
+        RenderViewFilter(); // the people, status and view pickers, and the chips
         RenderBoard();
         _boardScroll.ChangeView(null, 0, null, disableAnimation: true);
     }
@@ -1621,11 +1613,21 @@ public sealed partial class MainWindow : Window
             : s.Team.Any(m => m.AccountId == s.BoardMember) ? s.BoardMember!
             : s.BoardGroup is { } g && TeamGroups.Members(s.Team, g).Count > 0 ? GroupTag + TeamGroups.Names(s.Team).First(n => n.Equals(g.Trim(), StringComparison.OrdinalIgnoreCase))
             : Everyone;
-        _view.Set([(Everyone, "Everyone"), (ViewMine, "Assigned to me"), (ViewUnassigned, "Unassigned")], s.Team, current);
+        List<(string, string)> choices = [(Everyone, "Everyone"), (ViewMine, "Assigned to me"), (ViewUnassigned, "Unassigned")];
+        if (s.BoardPeople.Count > 0)
+        {
+            // Several, from a view: one more choice that says who, until another is picked.
+            choices.Add((BoardFilter.Several, HomeViews.PeopleLine(s.BoardPeople, PersonName)));
+            current = BoardFilter.Several;
+        }
+        _view.Set(choices, s.Team, current);
 
         RenderStatusFilter();
-        ShowDefaults();
+        ShowViews();
     }
+
+    private string? PersonName(string accountId) =>
+        _host.Settings.Team.FirstOrDefault(m => m.AccountId == accountId) is { } m ? PeopleNames.Of(m) : null;
 
     private IReadOnlyList<Crew.Core.Jira.JiraStatus>? _statusList;
     private bool _statusLoading;
@@ -1635,10 +1637,13 @@ public sealed partial class MainWindow : Window
     {
         var chosen = BoardFilter.Status(_host.Settings);
         var list = (_statusList ?? []).ToList();
-        var isExact = chosen != BoardFilter.All && !chosen.StartsWith(BoardFilter.CustomTag, StringComparison.Ordinal);
+        var isExact = chosen != BoardFilter.All && chosen != BoardFilter.Several && !chosen.StartsWith(BoardFilter.CustomTag, StringComparison.Ordinal);
         if (isExact && !list.Any(x => x.Name.Equals(chosen, StringComparison.OrdinalIgnoreCase))) list.Insert(0, new Crew.Core.Jira.JiraStatus(chosen, null));
         // All, then the projects' statuses in workflow order, then the custom filters from Settings → Jira.
         var tiles = new List<(string, string, string)> { (BoardFilter.All, "All", "\uE8FD") };
+        // Several, from a view: one tile that names them, until another is picked.
+        if (chosen == BoardFilter.Several && BoardFilter.StatusesShown(_host.Settings) is var several)
+            tiles.Add((chosen, string.Join(", ", several), Glyphs.Status(several[0])));
         tiles.AddRange(list.Select(x => (x.Name, x.Name, Glyphs.Status(x.Name, x.Category))));
         tiles.AddRange(_host.Settings.CustomStatusFilters.Where(f => f.Statuses.Count > 0)
             .Select(f => (BoardFilter.CustomTag + f.Name, f.Name, "\uE71C")));
@@ -1669,15 +1674,33 @@ public sealed partial class MainWindow : Window
         _ => "\uE716",                  // people
     };
 
-    /// <summary>The grouping the board was last drawn with: a new default in Settings redraws it only when this changes.</summary>
-    private string _groupingDrawn = BoardGrouping.Users;
+    private IReadOnlyList<string>? _typeList;
+    private bool _typesLoading;
+    private IReadOnlyList<Crew.Core.Jira.JiraIssue> _typesFrom = [];
 
-    /// <summary>"All" plus the types on the board (and the chosen one, so it stays selectable).</summary>
+    /// <summary>
+    /// "All", then the projects' types, those on the board and the chosen ones. The projects' own because the board's
+    /// search asks for the chosen type only: its issues can't name the others.
+    /// </summary>
     private void RenderTypeFilter(IReadOnlyList<Crew.Core.Jira.JiraIssue> issues)
     {
-        var chosen = _host.Settings.BoardType ?? "";
-        var types = BoardFilter.Types(issues, _host.Settings.BoardType).Select(t => (t, t, Glyphs.Type(t)));
-        _typeFilter.Set(types.Prepend(("", "All", Glyphs.Type(""))).ToList(), chosen);
+        _typesFrom = issues;
+        var shown = BoardFilter.TypesShown(_host.Settings);
+        var tiles = BoardFilter.Types(issues, shown.Concat(_typeList ?? [])).Select(t => (t, t, Glyphs.Type(t))).Prepend(("", "All", Glyphs.Type(""))).ToList();
+        if (shown.Count > 1) tiles.Insert(1, (BoardFilter.Several, string.Join(", ", shown), Glyphs.Type(shown[0]))); // several, from a view
+        _typeFilter.Set(tiles, shown.Count > 1 ? BoardFilter.Several : shown.FirstOrDefault() ?? "");
+        if (_typeList is not null || _typesLoading || !_host.IsConfigured) return;
+        _typesLoading = true;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var loaded = await _host.BoardTypesAsync(CancellationToken.None);
+                App.RunOnUi(() => { _typeList = loaded; RenderTypeFilter(_typesFrom); });
+            }
+            catch (Exception) { /* offline: the types on the board; tried again on the next draw */ }
+            finally { _typesLoading = false; }
+        });
     }
 
     /// <summary>Runs the board's Jira search for the current filters and redraws when it answers.</summary>
@@ -1781,7 +1804,8 @@ public sealed partial class MainWindow : Window
         _statusFilter.Add = ("New filter", () => OpenSettingsTab("StatusFilters")); // Settings → Jira → Status filters, writing a new one
         _statusFilter.Changed += v =>
         {
-            if (v != BoardFilter.Status(_host.Settings)) SaveBoardFilters(x => x.BoardStatus = v);
+            if (v == BoardFilter.Status(_host.Settings) || v == BoardFilter.Several) return;
+            SaveBoardFilters(x => { x.BoardStatuses = []; x.BoardStatus = v; });
         };
         RenderSortPicker();
         _sortPicker.Changed += v =>
@@ -1791,30 +1815,30 @@ public sealed partial class MainWindow : Window
         };
         _typeFilter.Changed += v =>
         {
-            var type = v.Length == 0 ? null : v;
-            if (type != _host.Settings.BoardType) SaveBoardFilters(x => x.BoardType = type);
+            string[] types = v.Length == 0 ? [] : [v];
+            if (v == BoardFilter.Several || BoardFilter.TypesShown(_host.Settings).SequenceEqual(types)) return;
+            SaveBoardFilters(x => HomeViews.SetTypes(x, types));
         };
         RenderGroupPicker();
         _groupPicker.Changed += v =>
         {
-            if (v == BoardGrouping.Current(_host.Settings)) return;
-            // The default (Settings → Jira → Board) is kept as none, so changing the default there moves the board too.
-            SaveBoardFilters(x => x.BoardGroupBy = v == BoardGrouping.Default(x) ? null : v);
+            if (v != BoardGrouping.Current(_host.Settings)) SaveBoardFilters(x => x.BoardGroupBy = v);
         };
-        // A new default in Settings: the picker, the reset button, and the board if its grouping is now another.
-        Action groupDefault = () => App.RunOnUi(() =>
+        _views.Changed += id =>
         {
-            RenderGroupPicker();
-            ShowDefaults();
-            if (BoardGrouping.Current(_host.Settings) != _groupingDrawn) RenderBoard();
-        });
-        Hook(() => _host.SettingsReloaded += groupDefault, () => _host.SettingsReloaded -= groupDefault);
+            if (_host.Settings.HomeViews.FirstOrDefault(v => v.Id == id) is { } view) ShowView(view);
+        };
+        _views.Add = ("New view", () => OpenSettingsTab("NewView")); // Settings → Jira → Views: one that starts with the filters here
+        _viewChips.Changed += filters => SaveBoardFilters(x => x.BoardFilters = filters);
+        Action viewsSaved = () => App.RunOnUi(ViewsSaved);
+        Hook(() => _host.SettingsReloaded += viewsSaved, () => _host.SettingsReloaded -= viewsSaved);
         _refresh.Click += async (_, _) =>
         {
             _refresh.IsEnabled = false;
             // The lists kept from Jira (statuses, priorities, parent issues) are read again too.
             _host.ForgetLists();
             _statusList = null;
+            _typeList = null;
             _ = _deadlines.ReloadAsync();
             _ = LoadWatchedAsync(force: true);
             try
@@ -1868,41 +1892,9 @@ public sealed partial class MainWindow : Window
             HorizontalAlignment = HorizontalAlignment.Left,
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(boardTitle, "Jira Dashboard");
-        boardHeader.Children.Add(boardTitle);
-        _defaults.Click += (_, _) =>
-        {
-            SaveBoardFilters(x =>
-            {
-                x.BoardType = null;
-                x.BoardStatus = null; // In Progress
-                x.BoardMineOnly = false;
-                x.BoardUnassigned = false;
-                x.BoardMember = null;
-                x.BoardGroup = null;
-                x.BoardGroupBy = null; // the default from Settings → Jira → Board
-            });
-            RenderGroupPicker();
-            RenderViewFilter();
-        };
-        _clearFilters.Click += (_, _) =>
-        {
-            SaveBoardFilters(x =>
-            {
-                x.BoardType = null;
-                x.BoardStatus = BoardFilter.All;
-                x.BoardMineOnly = false;
-                x.BoardUnassigned = false;
-                x.BoardMember = null;
-                x.BoardGroup = null;
-                // No grouping, kept as none when that is already the default (Settings → Jira → Board).
-                x.BoardGroupBy = BoardGrouping.Default(x) == BoardGrouping.None ? null : BoardGrouping.None;
-                x.BoardSort = null; // last update
-            });
-            RenderGroupPicker();
-            RenderSortPicker();
-            RenderViewFilter();
-        };
-        var filters = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { FilterResets(), _typeFilter.Root, _statusFilter.Root, _view.Root, _groupPicker.Root, _sortPicker.Root } };
+        var boardLeft = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14, HorizontalAlignment = HorizontalAlignment.Left, Children = { boardTitle, _views.Root } };
+        boardHeader.Children.Add(boardLeft);
+        var filters = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _typeFilter.Root, _statusFilter.Root, _view.Root, _groupPicker.Root, _sortPicker.Root } };
         Grid.SetColumn(filters, 1);
         boardHeader.Children.Add(filters);
         // The title on one line; when it and the filters don't fit side by side, the filters go under it (squeezed
@@ -1915,8 +1907,8 @@ public sealed partial class MainWindow : Window
             if (boardHeader.ActualWidth <= 0) return;
             var shown = filters.Children.OfType<FrameworkElement>().Where(c => c.Visibility == Visibility.Visible).ToList();
             var natural = shown.Sum(c => c.DesiredSize.Width) + filters.Spacing * Math.Max(0, shown.Count - 1);
-            boardTitle.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-            var stack = boardTitle.DesiredSize.Width + boardHeader.ColumnSpacing + natural > boardHeader.ActualWidth;
+            boardLeft.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+            var stack = boardLeft.DesiredSize.Width + boardHeader.ColumnSpacing + natural > boardHeader.ActualWidth;
             if (stacked == stack) return;
             stacked = stack;
             Grid.SetRow(filters, stack ? 1 : 0);
@@ -1926,12 +1918,13 @@ public sealed partial class MainWindow : Window
             boardHeader.RowSpacing = stack ? 10 : 0;
         }
         boardHeader.SizeChanged += (_, _) => FitBoardHeader();
-        filters.SizeChanged += (_, _) => FitBoardHeader(); // a longer label (a person's name) or the reset button showing
+        filters.SizeChanged += (_, _) => FitBoardHeader(); // a longer label (a person's name)
+        boardLeft.SizeChanged += (_, _) => FitBoardHeader(); // another view's name
         // The space under each column is inside what scrolls: as padding it stayed below the scrolling area, so cards
         // were cut off above a blank band (plain to see over the bottom panel).
         var left = _boardScroll = new ScrollViewer
         {
-            Content = new StackPanel { Spacing = 16, Margin = new Thickness(0, 0, 0, 24), Children = { boardHeader, SearchBox(), _foundPanel, _members } },
+            Content = new StackPanel { Spacing = 16, Margin = new Thickness(0, 0, 0, 24), Children = { boardHeader, _viewChips.Root, SearchBox(), _foundPanel, _members } },
             Padding = new Thickness(24, 8, 12, 0),
             // See-through but hit: a right-click on the board's empty space (beside a narrow list) opens its menu.
             Background = Theme.B(Theme.Current.Card, 0),
@@ -2335,24 +2328,8 @@ public sealed partial class MainWindow : Window
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(c.Head, name);
     }
 
-    private void ShowPersonBoard(string accountId)
-    {
-        SaveBoardFilters(x =>
-        {
-            x.BoardType = null;
-            x.BoardStatus = BoardFilter.All;
-            x.BoardMineOnly = false;
-            x.BoardUnassigned = false;
-            x.BoardMember = accountId;
-            x.BoardGroup = null;
-            // By status, kept as none when that is already the default (Settings → Jira → Board).
-            x.BoardGroupBy = BoardGrouping.Default(x) == BoardGrouping.Status ? null : BoardGrouping.Status;
-            x.BoardSort = null; // last update
-        });
-        RenderGroupPicker();
-        RenderSortPicker();
-        RenderViewFilter();
-    }
+    private void ShowPersonBoard(string accountId) =>
+        ShowView(new HomeView { Id = "", People = [accountId], GroupBy = BoardGrouping.Status });
 
     private readonly Dictionary<string, BoardCard> _boardCards = [];
 
@@ -2431,6 +2408,7 @@ public sealed partial class MainWindow : Window
         return string.Join("\n", rows.Prepend(System.Text.Json.JsonSerializer.Serialize(new
         {
             s.BoardMineOnly, s.BoardUnassigned, s.BoardMember, s.BoardGroup, s.BoardType, s.BoardLayout, s.BoardGroupBy, s.BoardSort,
+            s.BoardTypes, s.BoardStatuses, s.BoardPeople, s.BoardFilters, Day = DateTime.Today, // a new day: other issues are overdue
             Status = BoardFilter.Status(s), Searched = BoardFilter.NeedsSearch(s),
             Team = s.Team.Select(m => m.AccountId + PeopleNames.Of(m)),
             Assignees = all.Select(i => i.Key + ":" + i.Assignee?.AccountId),
@@ -2483,7 +2461,6 @@ public sealed partial class MainWindow : Window
 
     private void DrawBoardParts()
     {
-        _groupingDrawn = BoardGrouping.Current(_host.Settings);
         if (_aiSearch is { } aiSearch) { RenderAiSearch(aiSearch); CarryFlash(); return; }
         var s = _host.Settings;
         if (!s.BoardMineOnly && !BoardFilter.Unassigned(s) && s.Team.Count == 0)
@@ -2531,7 +2508,7 @@ public sealed partial class MainWindow : Window
         // Watched issues next, as rows of their own: they stay in their usual cards too.
         var watched = BoardWatches.Open(BoardFilter.WithEdits(_watched ?? [], _edits, DateTimeOffset.UtcNow));
         if (WatchingCard(watched) is { } watching) top.Add(watching);
-        var typed = BoardFilter.ByType(all, s.BoardType);
+        var typed = BoardFilter.ByView(all, s, DateTimeOffset.Now);
         var listView = s.BoardMineOnly || BoardFilter.Unassigned(s);
         var grouping = BoardGrouping.Current(s);
         if (grouping != BoardGrouping.Users && !listView)
@@ -2559,9 +2536,10 @@ public sealed partial class MainWindow : Window
             RenderList(top, s.BoardMineOnly ? "Assigned to me" : "Unassigned", typed);
             return;
         }
-        var working = !BoardFilter.NeedsSearch(s); // the live snapshot of who is working
+        // The live snapshot of who is working; with a type or another filter on, no rows doesn't mean no work.
+        var working = !BoardFilter.NeedsSearch(s) && BoardFilter.TypesShown(s).Count == 0 && s.BoardFilters.Set().Count == 0;
         var rows = BoardView.Build(typed, s, DateTimeOffset.UtcNow, PeopleNames.Of);
-        if (s.BoardMember is not null || s.BoardGroup is not null)
+        if (BoardFilter.SomeOfTheTeam(s))
         {
             var shown = BoardFilter.Shown(s).Select(m => m.AccountId).ToHashSet();
             var only = rows.Where(r => shown.Contains(r.Member.AccountId)).ToList();
@@ -2674,7 +2652,7 @@ public sealed partial class MainWindow : Window
     private void SetGrouping(string grouping)
     {
         if (grouping == BoardGrouping.Current(_host.Settings)) return;
-        SaveBoardFilters(x => x.BoardGroupBy = grouping == BoardGrouping.Default(x) ? null : grouping);
+        SaveBoardFilters(x => x.BoardGroupBy = grouping);
         RenderGroupPicker();
     }
 

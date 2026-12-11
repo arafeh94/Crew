@@ -590,6 +590,17 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         return _types = types.Where(t => !t.Subtask).Select(t => t.Name).ToList();
     }
 
+    private IReadOnlyList<string>? _boardTypes;
+
+    /// <summary>Every issue type of the projects, subtasks too, once each: what the board or a view can filter on. Read once, again after Home's refresh.</summary>
+    public async Task<IReadOnlyList<string>> BoardTypesAsync(CancellationToken ct)
+    {
+        if (_boardTypes is { } kept) return kept;
+        var all = new List<string>();
+        foreach (var project in Settings.ProjectKeys.ToList()) all.AddRange((await Jira.IssueTypesAsync(project, ct)).Select(t => t.Name));
+        return _boardTypes = all.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
     /// <summary>Jira's own text search (summary, description, comments) in the projects, newest first; for New issue's similar issues.</summary>
     public Task<IReadOnlyList<JiraIssue>> TextSearchAsync(string text, CancellationToken ct, int max = 10)
     {
@@ -683,6 +694,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         _priorities = null;
         OpenIssues.Forget();
         _types = null;
+        _boardTypes = null;
     }
 
     /// <summary>Sets the issue another one belongs to (Jira's parent), or removes it with null.</summary>

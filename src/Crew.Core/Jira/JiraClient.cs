@@ -126,6 +126,15 @@ public partial class JiraClient : IJiraClient
         }
     }
 
+    /// <summary>About how many issues a search finds (Jira's approximate count), without reading them.</summary>
+    public async Task<int> CountAsync(string jql, CancellationToken ct)
+    {
+        var order = jql.IndexOf(" ORDER BY ", StringComparison.OrdinalIgnoreCase);
+        var body = JsonSerializer.Serialize(new { jql = order < 0 ? jql : jql[..order] });
+        using var doc = await SendAsync(HttpMethod.Post, "/rest/api/3/search/approximate-count", body, ct);
+        return doc.RootElement.TryGetProperty("count", out var n) && n.TryGetInt32(out var count) ? count : 0;
+    }
+
     public async Task<IReadOnlyList<DetailedIssue>> SearchDetailedAsync(string jql, CancellationToken ct, int descriptionChars = 600, int max = 1000)
     {
         var result = new List<DetailedIssue>();

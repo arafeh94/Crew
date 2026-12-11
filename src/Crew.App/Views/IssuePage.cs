@@ -1693,7 +1693,7 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         };
     }
 
-    private static string PriorityGlyph(string name) => name.ToLowerInvariant() switch
+    internal static string PriorityGlyph(string name) => name.ToLowerInvariant() switch
     {
         "highest" or "blocker" or "critical" => "\uE74A", // up arrow
         "high" => "\uE70E",                               // chevron up

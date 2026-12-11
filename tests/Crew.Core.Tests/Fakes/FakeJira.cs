@@ -37,6 +37,8 @@ public class FakeJira : IJiraClient
         return Task.FromResult(new JiraUser("me", "Me"));
     }
 
+    public async Task<int> CountAsync(string jql, CancellationToken ct) => (await SearchAsync(jql, ct)).Count;
+
     public Task<IReadOnlyList<JiraIssue>> SearchAsync(string jql, CancellationToken ct, int max = int.MaxValue)
     {
         if (Throw != null) throw Throw;

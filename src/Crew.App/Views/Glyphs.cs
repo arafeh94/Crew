@@ -27,6 +27,17 @@ public static class Glyphs
         moves.Select(t => (t.Id, moves.Count(x => x.ToStatus.Equals(t.ToStatus, StringComparison.OrdinalIgnoreCase)) > 1 ? t.Name : t.ToStatus,
             Status(t.ToStatus, t.ToCategory))).ToList();
 
+    /// <summary>The icons a user can pick for a view (Settings → Jira → Views): some of its own, then the statuses' ones.</summary>
+    public static List<(string Id, string Label, string Glyph)> ViewIconChoices() =>
+    [
+        ("funnel", "Filter", "\uE71C"), ("person", "Person", "\uE77B"), ("people", "People", "\uE716"), ("flag", "Flag", "\uE7C1"),
+        ("calendar", "Calendar", "\uE787"), ("star", "Star", "\uE734"), ("bug", "Bug", Type("Bug")), ("epic", "Epic", Type("Epic")),
+        .. StatusIconChoices(),
+    ];
+
+    /// <summary>A view's icon.</summary>
+    public static string View(string id) => ViewIconChoices().FirstOrDefault(i => i.Id == id).Glyph ?? "\uE71C";
+
     private static string Icon(string id) => id switch
     {
         "cancelled" => "\uE711",   // x

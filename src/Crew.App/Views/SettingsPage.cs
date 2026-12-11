@@ -122,7 +122,6 @@ public sealed partial class SettingsPage
     private readonly ComboBox _theme = new() { Header = "Theme", MinWidth = 260 };
     private readonly ComboBox _boardLayout = new() { Header = "Board view", MinWidth = 260 };
     /// <summary>Settings → Jira → Board: the board's default grouping (BoardGrouping tag).</summary>
-    private string _groupByDefault = Crew.Core.Board.BoardGrouping.Users;
     private readonly TextBox _reportPrompt = new()
     {
         Header = "Report prompt",
@@ -163,6 +162,7 @@ public sealed partial class SettingsPage
         }
         if (label == "StatusFilters") OpenFilterBox(); // the board's + tile: straight to writing a new one
         if (_tabList.Count > 0) Jump(label);
+        if (label == "NewView") NewView(); // Home's New view tile: one with the board's filters, open to name it
     }
 
     /// <param name="onboarding">First run: only these steps (Onboarding.*), one page each, instead of the whole page.</param>
@@ -286,8 +286,8 @@ public sealed partial class SettingsPage
             if (string.Equals(key, _s.BoardLayout, StringComparison.OrdinalIgnoreCase)) _boardLayout.SelectedItem = item;
         }
         _boardLayout.SelectedItem ??= _boardLayout.Items[0];
-        _groupByDefault = Crew.Core.Board.BoardGrouping.Default(_s);
         foreach (var sf in _s.CustomStatusFilters) AddFilterRow(sf);
+        LoadViews(_s.HomeViews);
         _reportPrompt.Text = _s.ReportPrompt.Replace("\r\n", "\r").Replace("\n", "\r");
         foreach (var (id, label) in ClaudeLauncher.Providers)
         {
@@ -736,7 +736,7 @@ public sealed partial class SettingsPage
         _s.CustomStatusFilters = FiltersNow();
         _s.ReportPrompt = _reportPrompt.Text.Replace("\r", "\n").Trim();
         _s.BoardLayout = (_boardLayout.SelectedItem as ComboBoxItem)?.Tag as string ?? "list";
-        _s.BoardGroupByDefault = _groupByDefault == Crew.Core.Board.BoardGrouping.Users ? null : _groupByDefault;
+        _s.HomeViews = ViewsNow();
         _s.Team = TeamNow();
         _s.StaleDays = double.IsNaN(_staleDays.Value) ? 3 : (int)_staleDays.Value;
         _s.PollSeconds = double.IsNaN(_poll.Value) ? 60 : Math.Max(30, (int)_poll.Value);

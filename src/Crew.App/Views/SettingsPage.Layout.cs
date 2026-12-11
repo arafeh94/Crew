@@ -361,6 +361,8 @@ public sealed partial class SettingsPage
             "microsoft" or "teams" => ("microsoft", (FrameworkElement?)null),
             "team" or "people" => ("jira", _people),
             "statusfilters" => ("jira", _filtersRow.Root),
+            "views" => ("jira", _viewsTitle),
+            "newview" => ("jira", null), // NewView brings its own row into view
             "rules" or "notifications" => ("notifications", null),
             "ai" or "relay" => ("relay", null),
             "vision" or "conflict" or "review" or "report" or "git ai" => ("models", null),
@@ -552,11 +554,8 @@ public sealed partial class SettingsPage
         _staleDays.Width = 130;
         var filtersBlock = StatusFiltersBlock(); // the chips (Add filter last), the AI box and the editors
         _filtersRow = SRow("Status filters", "Each adds a tile to the board's status filter. Click one to change it.").Under(filtersBlock);
-        var (groupBy, selectGroupBy) = Segmented(Crew.Core.Board.BoardGrouping.All.Select(g => (g.Tag, g.Label)).ToList(), _groupByDefault, key => _groupByDefault = key);
-        _afterLoad.Add(() => selectGroupBy(_groupByDefault));
-        Track(() => _groupByDefault, v => { _groupByDefault = v; selectGroupBy(v); });
+        var views = ViewsSection();
         var board = Group(
-            SRow("Group the board", "How the board starts, and where its reset button goes back to", groupBy).Root,
             SRow("Mark issues stale after", "Days past the due date", _staleDays).Root, _filtersRow.Root);
 
         // People: load, filter by name or group, then the table.
@@ -632,6 +631,7 @@ public sealed partial class SettingsPage
         return Page(
             SectionTitle("Jira configuration", "The site, sign-in and projects Crew reads."),
             Label("Connection"), connection,
+            views[0], views[1],
             Label("Board"), board,
             Label("Checking"), checking,
             Label("Claude"), claude,

@@ -527,26 +527,6 @@ internal static partial class WindowHelpers
     }
 
     /// <summary>
-    /// An icon-only button in the picker style (same height and outline), square: e.g. the board's reset filters.
-    /// </summary>
-    public static Button PickerIconButton(UIElement icon, string name)
-    {
-        var b = new Button
-        {
-            Content = icon,
-            Width = PickerHeight,
-            Height = PickerHeight,
-            MinWidth = 0,
-            MinHeight = 0,
-            Padding = new Thickness(0),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, name);
-        ToolTipService.SetToolTip(b, name);
-        return b;
-    }
-
-    /// <summary>
     /// A (!) at the end of a row, its <paramref name="text"/> shown as a hint on hover: what a control does, kept off
     /// the page (the Git tab's Pull all branches).
     /// </summary>
@@ -563,32 +543,6 @@ internal static partial class WindowHelpers
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(icon, text);
         ToolTipService.SetToolTip(icon, new ToolTip { Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, MaxWidth = 280 } });
         return icon;
-    }
-
-    /// <summary>"Back to default": a counter-clockwise arrow whose last stretch is dotted (16px).</summary>
-    public static UIElement ResetIcon()
-    {
-        var ink = Brush("TextFillColorPrimaryBrush");
-        var canvas = new Canvas { Width = 24, Height = 24 };
-        canvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
-        {
-            Data = (Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Geometry),
-                "M3,12 A9,9 0 0 0 16.5,19.79 M12,3 A9.75,9.75 0 0 0 5.26,5.74 L3,8 M3,3 L3,8 L8,8"),
-            Stroke = ink,
-            StrokeThickness = 2,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            StrokeLineJoin = PenLineJoin.Round,
-        });
-        // The dotted stretch, from the solid arc's end round the right side to the top.
-        foreach (var (x, y) in new[] { (19.79, 16.5), (21.0, 12.0), (19.79, 7.5), (16.5, 4.21) })
-        {
-            var dot = new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 2.4, Height = 2.4, Fill = ink };
-            Canvas.SetLeft(dot, x - 1.2);
-            Canvas.SetTop(dot, y - 1.2);
-            canvas.Children.Add(dot);
-        }
-        return new Viewbox { Width = 16, Height = 16, Child = canvas };
     }
 
     /// <summary>Every picker button's height.</summary>

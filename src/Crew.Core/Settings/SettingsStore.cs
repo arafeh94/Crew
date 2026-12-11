@@ -22,6 +22,7 @@ public class SettingsStore(string path)
     {
         var s = Read();
         s.AddDefaultRules();
+        Board.HomeViews.AddBuiltIn(s);
         return s;
     }
 

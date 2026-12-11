@@ -69,6 +69,12 @@ public sealed class GridPicker : IPicker
     /// <summary>Shown while nothing is chosen. With it, <see cref="Set"/> leaves the picker empty instead of taking the first choice.</summary>
     public string? Placeholder { get; init; }
 
+    /// <summary>The icon beside the <see cref="Placeholder"/> (Home's views: Custom has a funnel).</summary>
+    public string? PlaceholderGlyph { get; init; }
+
+    /// <summary>The button shows only the chosen choice's icon (a view's icon); its label is its accessible name.</summary>
+    public bool IconOnly { get; init; }
+
     public void Open() => _flyout.ShowAt(_button);
 
     /// <summary>Opens the tiles from another element (a command picker: its own button isn't shown).</summary>
@@ -123,7 +129,7 @@ public sealed class GridPicker : IPicker
     /// <summary>A <see cref="Badged"/> that draws <see cref="WindowHelpers.SortIcon"/> (no font glyph is a sort icon).</summary>
     public const string SortArt = "sort:";
 
-    /// <summary><paramref name="glyph"/> with <paramref name="badge"/> in a small circle at its bottom right (also the board's Clear filters icon).</summary>
+    /// <summary><paramref name="glyph"/> with <paramref name="badge"/> in a small circle at its bottom right.</summary>
     internal static FrameworkElement Badge(string glyph, string badge, double size)
     {
         var p = Crew.App.Services.Theme.Current;
@@ -212,8 +218,14 @@ public sealed class GridPicker : IPicker
         _label.Foreground = Brush(c is null ? "TextFillColorSecondaryBrush" : "TextFillColorPrimaryBrush");
         _iconHost.Children.Clear();
         _iconHost.Children.Add(c is { Glyph: "" } && Icon is not null ? IconOf("", 13) : _icon);
-        _icon.Glyph = c?.Glyph ?? "";
-        _iconHost.Visibility = c is null ? Visibility.Collapsed : Visibility.Visible;
+        _icon.Glyph = c?.Glyph ?? PlaceholderGlyph ?? "";
+        if (PlaceholderGlyph is not null) _icon.Foreground = _label.Foreground;
+        _iconHost.Visibility = c is null && PlaceholderGlyph is null ? Visibility.Collapsed : Visibility.Visible;
+        if (IconOnly)
+        {
+            _label.Visibility = Visibility.Collapsed;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_button, c?.Label ?? Placeholder ?? "");
+        }
         if (Badged is { } badged)
         {
             _label.Visibility = Visibility.Collapsed;

@@ -57,6 +57,16 @@ public class JiraClientTests
     }
 
     [Fact]
+    public async Task Count_asks_Jira_for_the_number_only()
+    {
+        var (c, h) = Client();
+        h.Respond("""{"count":153}""");
+        Assert.Equal(153, await c.CountAsync("status = \"Done\" ORDER BY updated DESC", CancellationToken.None));
+        Assert.Equal("https://x.atlassian.net/rest/api/3/search/approximate-count", h.Requests[0].RequestUri!.ToString());
+        Assert.Equal("status = \"Done\"", System.Text.Json.JsonDocument.Parse(h.Bodies[0]!).RootElement.GetProperty("jql").GetString());
+    }
+
+    [Fact]
     public async Task Search_FollowsNextPageToken()
     {
         var (c, h) = Client();

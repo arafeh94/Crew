@@ -188,6 +188,7 @@ public sealed partial class SettingsPage
                         var picked = picker.Picked.ToList();
                         picker.SetMany(ChoicesWith(picked), picked);
                     }
+                    FillOpenView();
                 });
             }
             catch (Exception ex) { Log.Write($"settings: statuses for the filters: {ex.Message}"); }

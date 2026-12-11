@@ -51,6 +51,8 @@ public class BoardFilterTests
     {
         Assert.Equal("In Progress", BoardFilter.Status(S()));
         Assert.Equal("In Progress", BoardFilter.Status(S(s => s.BoardStatus = "working"))); // old saved key
+        Assert.Equal("In Progress", BoardFilter.Status(S(s => s.BoardStatus = "done"))); // also an old key...
+        Assert.Equal("Done", BoardFilter.Status(S(s => s.BoardStatus = "Done"))); // ...but this is Jira's status
         Assert.False(BoardFilter.NeedsSearch(S()));
         Assert.True(BoardFilter.NeedsSearch(S(s => s.BoardMineOnly = true)));
         Assert.True(BoardFilter.NeedsSearch(S(s => s.BoardStatus = "To Do")));
@@ -118,9 +120,9 @@ public class BoardFilterTests
     public void Types_AndByType()
     {
         var issues = new[] { I("P-1", "Bug"), I("P-2", "Task"), I("P-3", "bug"), I("P-4", null) };
-        Assert.Equal(["Bug", "Story", "Task"], BoardFilter.Types(issues, "Story"));
-        Assert.Equal(["P-1", "P-3"], BoardFilter.ByType(issues, "BUG").Select(i => i.Key));
-        Assert.Equal(4, BoardFilter.ByType(issues, null).Count);
+        Assert.Equal(["Bug", "Story", "Task"], BoardFilter.Types(issues, ["Story"]));
+        Assert.Equal(["P-1", "P-3"], BoardFilter.ByView(issues, S(s => s.BoardType = "BUG"), DateTimeOffset.Now).Select(i => i.Key));
+        Assert.Equal(4, BoardFilter.ByView(issues, S(), DateTimeOffset.Now).Count);
     }
 }
 

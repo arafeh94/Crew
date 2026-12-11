@@ -220,6 +220,7 @@ public interface IJiraClient
         if (status is < 200 or >= 300) throw new JiraException(status, AssignmentFields.Errors(status, text));
     }
     Task<IReadOnlyList<JiraIssue>> SearchAsync(string jql, CancellationToken ct, int max = int.MaxValue);
+    Task<int> CountAsync(string jql, CancellationToken ct);
     Task<IReadOnlyList<ChangeHistory>> ChangelogAsync(string issueKey, CancellationToken ct);
     Task<IReadOnlyList<JiraUser>> AssignableUsersAsync(string projectKey, CancellationToken ct);
     /// <summary>The assignable people's emails by account id, where Jira shows them (none by default).</summary>

@@ -305,7 +305,10 @@ public sealed partial class MainWindow
     private ContextBoard Board()
     {
         var s = _host.Settings;
-        var filter = new ContextFilter(s.BoardMember, s.BoardGroup, BoardFilter.Status(s), s.BoardType, s.BoardMineOnly, BoardFilter.Unassigned(s),
+        // Several statuses or types (a view's) as their names, comma-separated.
+        var filter = new ContextFilter(s.BoardMember, s.BoardGroup,
+            BoardFilter.Status(s) is var status && status == BoardFilter.Several ? string.Join(", ", BoardFilter.StatusesShown(s)) : status,
+            s.BoardTypes.Count > 0 ? string.Join(", ", s.BoardTypes) : s.BoardType, s.BoardMineOnly, BoardFilter.Unassigned(s),
             _search.Text.Length > 0 ? _search.Text : null);
         return new ContextBoard(filter, _shownIssues.Select(WidgetHost.Issue).ToList());
     }

@@ -33,10 +33,10 @@ public static class BoardGrouping
     /// <summary>A known tag as given, else <see cref="Users"/>.</summary>
     public static string Of(string? saved) => All.Any(a => a.Tag == saved) ? saved! : Users;
 
-    /// <summary>The grouping the reset button goes back to (Settings → Jira → Board).</summary>
+    /// <summary>The grouping of a board none was picked for.</summary>
     public static string Default(CrewSettings s) => Of(s.BoardGroupByDefault);
 
-    /// <summary>The board's grouping now: the one picked on the board, else the default from Settings.</summary>
+    /// <summary>The board's grouping now: the view's or the one picked on the board, else the default.</summary>
     public static string Current(CrewSettings s) => s.BoardGroupBy is { } g ? Of(g) : Default(s);
 
     /// <summary>One card's issues: its key (an epic key, or "" for the rest) and title.</summary>

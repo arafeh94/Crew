@@ -12,7 +12,7 @@ namespace Crew.App.Views;
 /// A dropdown of fixed choices (Everyone, Assigned to me) and the team, with a search box on top.
 /// With groups, each group is a pickable header with its members indented under it; people without a group
 /// come last under "No group". Typing filters by person or group name (a matching group shows all its members);
-/// Enter picks the first match. Tags: the fixed tags, <see cref="GroupTag"/> + name, or a member's account id.
+/// Enter picks the first match. <see cref="Multiple"/>: rows toggle and the button lists them. Tags: the fixed tags, <see cref="GroupTag"/> + name, or a member's account id.
 /// </summary>
 public sealed class PeoplePicker : IPicker
 {
@@ -76,7 +76,9 @@ public sealed class PeoplePicker : IPicker
         };
         _list.KeyDown += (_, e) =>
         {
-            if (e.Key == VirtualKey.Enter && (_list.SelectedItem as ListViewItem)?.Tag is string tag) { Choose(tag); e.Handled = true; }
+            // Several: nothing is selected (the checks say what's chosen), so the keys act on the row in focus.
+            var row = (Multiple ? e.OriginalSource : _list.SelectedItem) as ListViewItem;
+            if ((e.Key == VirtualKey.Enter || (Multiple && e.Key == VirtualKey.Space)) && row?.Tag is string tag) { Choose(tag); e.Handled = true; }
         };
     }
 
@@ -172,10 +174,77 @@ public sealed class PeoplePicker : IPicker
         ShowLabel();
     }
 
+    /// <summary>
+    /// Several people and groups: a row toggles (a check at its right edge) and the list stays open. A fixed choice
+    /// (Everyone, Assigned to me) stands alone: it clears the others, and they clear it. Fill with <see cref="SetMany"/>.
+    /// </summary>
+    public bool Multiple { get; init; }
+
+    /// <summary>The chosen tags in <see cref="Multiple"/> mode; empty for the first fixed choice (Everyone).</summary>
+    public IReadOnlyList<string> Picked => _picked;
+    private readonly List<string> _picked = [];
+    private readonly List<(string Tag, FontIcon Check)> _checks = [];
+
+    /// <summary>A row was toggled in <see cref="Multiple"/> mode: the chosen tags now.</summary>
+    public event Action<IReadOnlyList<string>>? PickedChanged;
+
+    /// <summary><see cref="Multiple"/> mode: fills the choices and chooses <paramref name="picked"/>; someone who left the team isn't shown.</summary>
+    public void SetMany(IReadOnlyList<(string Tag, string Label)> fixedChoices, IReadOnlyList<TeamMember> team, IEnumerable<string> picked)
+    {
+        _fixed = fixedChoices;
+        _team = team;
+        var there = Entries("").Select(e => e.Tag).OfType<string>().ToHashSet();
+        var on = picked.Where(t => t.Length > 0 && there.Contains(t)).ToList();
+        _picked.Clear();
+        _picked.AddRange(on);
+        ShowMany();
+    }
+
+    private void Toggle(string tag)
+    {
+        var alone = _fixed.Select(f => f.Tag).ToHashSet();
+        if (alone.Contains(tag))
+        {
+            _picked.Clear();
+            if (tag.Length > 0) _picked.Add(tag);
+        }
+        else
+        {
+            _picked.RemoveAll(alone.Contains);
+            if (!_picked.Remove(tag)) _picked.Add(tag);
+        }
+        ShowMany();
+        PickedChanged?.Invoke(_picked);
+    }
+
+    private void ShowMany()
+    {
+        foreach (var (tag, check) in _checks) check.Opacity = IsPicked(tag) ? 1 : 0;
+        var chosen = Entries("").Where(e => e.Tag is { } t && IsPicked(t)).DistinctBy(e => e.Tag).ToList();
+        _label.Text = string.Join(", ", chosen.Select(e => e.Text));
+        _label.Foreground = Brush("TextFillColorPrimaryBrush");
+        _lead.Child = chosen is [{ Kind: 2 } one] ? Avatar(one.Text) : new FontIcon { Glyph = "\uE716", FontSize = 13 };
+    }
+
+    private bool IsPicked(string tag) => tag.Length == 0 ? _picked.Count == 0 : _picked.Contains(tag);
+
+    /// <summary>A row's content with its check at the right edge (<see cref="Multiple"/>).</summary>
+    private Grid Checked(UIElement content, string tag)
+    {
+        var check = new FontIcon { Glyph = "\uE73E", FontSize = 12, Foreground = Theme.B(Theme.Current.AccentText), VerticalAlignment = VerticalAlignment.Center, Opacity = IsPicked(tag) ? 1 : 0 };
+        _checks.Add((tag, check));
+        Grid.SetColumn(check, 1);
+        var row = new Grid { ColumnSpacing = 12, Children = { content, check } };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        return row;
+    }
+
     /// <summary>A row's click or Enter: Auto asks; anything else is picked.</summary>
     private void Choose(string tag)
     {
-        if (tag == AutoTag) _ = RunAutoAsync();
+        if (Multiple) Toggle(tag);
+        else if (tag == AutoTag) _ = RunAutoAsync();
         else Pick(tag);
     }
 
@@ -343,7 +412,7 @@ public sealed class PeoplePicker : IPicker
         var shown = Entries(query).Select(KeyOf).ToHashSet();
         foreach (var (key, item) in _rows) item.Visibility = shown.Contains(key) ? Visibility.Visible : Visibility.Collapsed;
         _noMatch!.Visibility = shown.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        _list.SelectedItem = _rows.Values.FirstOrDefault(i => i.Tag is string t && t == Selected && i.Visibility == Visibility.Visible);
+        if (!Multiple) _list.SelectedItem = _rows.Values.FirstOrDefault(i => i.Tag is string t && t == Selected && i.Visibility == Visibility.Visible);
     }
 
     /// <summary>Builds every row (all entries, no search) once; <see cref="Fill"/> shows the ones that match.</summary>
@@ -353,6 +422,8 @@ public sealed class PeoplePicker : IPicker
         _builtFor = signature;
         _rows.Clear();
         _pills.Clear();
+        _checks.Clear();
+        if (Multiple) _list.SelectionMode = ListViewSelectionMode.None;
         _list.Items.Clear();
         var entries = Entries("");
         var indent = TeamGroups.Names(_team).Count > 0;
@@ -383,6 +454,11 @@ public sealed class PeoplePicker : IPicker
                 2 when Counts is not null && e.Tag is { } id => PersonRow(e.Text, id),
                 _ => new TextBlock { Text = e.Text },
             };
+            if (Multiple && e.Tag is { } many && item.Content is UIElement plain)
+            {
+                item.Content = null; // an element has one parent
+                item.Content = Checked(plain, many);
+            }
             if (e.Tag is null) item.IsEnabled = false;
             else item.Tapped += (_, _) => Choose(e.Tag);
             _rows[KeyOf(e)] = item;
