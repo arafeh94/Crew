@@ -8,18 +8,19 @@ namespace Crew.Core.Terminal;
 /// <summary>
 /// A program running in a Windows pseudo-console (ConPTY, as in Windows Terminal): what it prints comes out as UTF-8
 /// text with VT escape codes (for xterm.js to draw), what is typed goes in the same way, and Ctrl+C typed as \x03
-/// reaches the program as a real Ctrl+C. <see cref="Output"/> and <see cref="Exited"/> are raised on background threads;
-/// Exited comes after the last output.
+/// reaches the program as a real Ctrl+C. <see cref="Output"/> and <see cref="Exited"/> are raised on background threads,
+/// from <see cref="Listen"/> on; Exited comes after the last output.
 /// </summary>
 public sealed class PseudoConsole : IDisposable
 {
     private readonly object _gate = new();
     private IntPtr _console;
     private readonly SafeFileHandle _input;
+    private readonly SafeFileHandle _output;
     private readonly FileStream _writer;
     private readonly IntPtr _process;
     private readonly IntPtr _thread;
-    private readonly RegisteredWaitHandle _wait;
+    private RegisteredWaitHandle? _wait;
     private readonly ManualResetEvent _exitHandle;
     private int _exited;
     private bool _disposed;
@@ -38,21 +39,34 @@ public sealed class PseudoConsole : IDisposable
     {
         _console = console;
         _input = input;
+        _output = output;
         _writer = new FileStream(input, FileAccess.Write, 1);
         _process = pi.hProcess;
         _thread = pi.hThread;
         ProcessId = pi.dwProcessId;
-        var reader = new Thread(() => ReadLoop(output)) { IsBackground = true, Name = "pty read " + pi.dwProcessId };
-        reader.Start();
         _exitHandle = new ManualResetEvent(false) { SafeWaitHandle = new SafeWaitHandle(pi.hProcess, ownsHandle: false) };
-        _wait = ThreadPool.RegisterWaitForSingleObject(_exitHandle, (_, _) => _ = OnProcessExitAsync(), null, Timeout.Infinite, executeOnlyOnce: true);
+    }
+
+    /// <summary>
+    /// Starts raising <see cref="Output"/> and <see cref="Exited"/>: call it once, after adding the handlers. Until then
+    /// the console keeps what the program prints, so nothing a quick program says (or its end) is missed.
+    /// </summary>
+    public void Listen()
+    {
+        lock (_gate)
+        {
+            if (_disposed || _wait is not null) return;
+            new Thread(() => ReadLoop(_output)) { IsBackground = true, Name = "pty read " + ProcessId }.Start();
+            _wait = ThreadPool.RegisterWaitForSingleObject(_exitHandle, (_, _) => _ = OnProcessExitAsync(), null, Timeout.Infinite, executeOnlyOnce: true);
+        }
     }
 
     private readonly TaskCompletionSource _readDone = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>
     /// Starts <paramref name="commandLine"/> (program and arguments, quoted as Windows expects, see
-    /// <see cref="CommandLine"/>) in <paramref name="folder"/>. Throws Win32Exception when it can't.
+    /// <see cref="CommandLine"/>) in <paramref name="folder"/>; <see cref="Listen"/> then raises what it prints. Throws
+    /// Win32Exception when it can't.
     /// </summary>
     public static PseudoConsole Start(string commandLine, string folder, int cols, int rows)
     {
@@ -166,8 +180,9 @@ public sealed class PseudoConsole : IDisposable
             _disposed = true;
         }
         Kill();
+        if (_wait is null) _output.Dispose(); // nobody reads it: closing the console would wait for a reader
         CloseConsole();
-        _wait.Unregister(null);
+        _wait?.Unregister(null);
         try { _writer.Dispose(); } catch (IOException) { }
         _input.Dispose();
         _exitHandle.Dispose();
