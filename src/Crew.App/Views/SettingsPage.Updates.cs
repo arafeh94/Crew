@@ -9,20 +9,18 @@ public sealed partial class SettingsPage
 {
     /// <summary>
     /// Settings → General → About: the installed version and, when GitHub has newer commits, Update. It looks again
-    /// (git fetch) each time the page opens, and on Check now. When this clone can't take the update (another branch,
-    /// local changes), Update shows in outline and a click says why.
+    /// (git fetch) each time the page opens, and on Check now. Update always installs GitHub's version,
+    /// whatever the clone holds.
     /// </summary>
     private SettingRow AboutRow(Button setup)
     {
         var update = CrewButton(Updates.Glyph, "Update", primary: true);
-        var blocked = CrewButton(Updates.Glyph, "Update");
         var check = CrewButton("\uE72C", "Check now");
         update.Click += (_, _) =>
         {
             if (Updates.Run() is { } why) Toast(update, why, error: true);
         };
-        blocked.Click += (_, _) => Toast(blocked, "Can't update: " + (Updates.Status?.Blocker ?? "unknown reason"));
-        var row = SRow("Crew", null, update, blocked, check, setup);
+        var row = SRow("Crew", null, update, check, setup);
 
         void Show()
         {
@@ -35,9 +33,7 @@ public sealed partial class SettingsPage
                 : s.Version is { } newer ? $"Version {newer} is out"
                 : $"{s.Behind} new change{(s.Behind == 1 ? "" : "s")} on GitHub";
             row.Help.Visibility = row.Help.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-            var any = s is { Behind: > 0 } && Updates.Error is null;
-            update.Visibility = any && s!.Blocker is null ? Visibility.Visible : Visibility.Collapsed;
-            blocked.Visibility = any && s!.Blocker is not null ? Visibility.Visible : Visibility.Collapsed;
+            update.Visibility = s is { Ready: true } && Updates.Error is null ? Visibility.Visible : Visibility.Collapsed;
             check.Visibility = Updates.Source is null && !Updates.FromRelease ? Visibility.Collapsed : Visibility.Visible;
         }
         void Changed() => row.Root.DispatcherQueue?.TryEnqueue(Show);

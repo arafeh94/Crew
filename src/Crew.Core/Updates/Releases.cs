@@ -55,8 +55,8 @@ public sealed class ReleaseChecker(HttpClient http, string repo = ReleaseChecker
     /// <summary>The status a check reports: one new version when the release is newer than what's installed.</summary>
     public static UpdateStatus StatusOf(Release? latest, Version installed) =>
         latest is not null && latest.Version > installed
-            ? new UpdateStatus(1, latest.Tag, latest.Title, null, latest.Version.ToString())
-            : new UpdateStatus(0, latest?.Tag ?? "", latest?.Title ?? "", null, latest?.Version.ToString());
+            ? new UpdateStatus(1, latest.Tag, latest.Title, latest.Version.ToString())
+            : new UpdateStatus(0, latest?.Tag ?? "", latest?.Title ?? "", latest?.Version.ToString());
 
     private static string? Str(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 }
