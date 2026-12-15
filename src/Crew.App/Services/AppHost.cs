@@ -785,45 +785,32 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     }
 
     /// <summary>
-    /// The image viewer's AI button: hands the picture with its marks and notes to Vision AI (Settings → Models; Relay's
-    /// default when none is picked, tried in order until one saves a picture), which applies what they ask for. Returns the new picture's path and
-    /// the model's short note on what it changed and suggests, or an error to show.
+    /// The image viewer's AI button: Vision AI (Settings → Models, then Relay's default) sees the marked picture once,
+    /// without tools, and answers with a short list of edits (<see cref="ImageEdits"/>), which Crew draws on the clean
+    /// picture. Returns the new picture's path and the model's short note on what it changed and suggests, or an error.
     /// </summary>
-    public async Task<(string? Path, string? Note, string? Error)> EditImageAsync(string markedPng, CancellationToken ct)
+    /// <param name="cleanPng">The picture without the marks: the edits are drawn on it.</param>
+    /// <param name="markedPng">The same picture with the marks, as the person sees it.</param>
+    /// <param name="marks">The marks in <paramref name="cleanPng"/>'s pixels, so the model gets their exact places.</param>
+    public async Task<(string? Path, string? Note, string? Error)> EditImageAsync(string cleanPng, string markedPng, IReadOnlyList<ImageMark> marks, CancellationToken ct)
     {
         using var aiLabel = Crew.Core.Ai.AiLog.As("Image edit");
-        var models = Settings.ChainFor(Crew.Core.Ai.AiJob.Vision).Where(m => !m.IsAuto).ToList();
-        if (models.Count == 0) return (null, null, "Pick a model for Vision AI in Settings → Models");
         var folder = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(markedPng)!, "ai-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(folder);
+        // The model sees a copy no larger than it would shrink it to, so its pixels are the ones it answers in.
+        var (w, h) = await ImageEditor.SizeAsync(cleanPng);
+        var scale = ImageEdits.SendScale(w, h);
+        int sw = Math.Max(1, (int)Math.Round(w * scale)), sh = Math.Max(1, (int)Math.Round(h * scale));
+        var sent = System.IO.Path.Combine(folder, "sent.png");
+        await ImageEditor.ResizeAsync(markedPng, sw, sh, sent);
+        var prompt = ImageEdits.Prompt(sw, sh, marks, (double)sw / w);
+        var (ok, error) = await Task.Run(() => RelayTargets.AskFirstAsync(Relay, prompt, ImageEdits.Schema, Settings, ImageEdits.Parser(sw, sh), ct, Health,
+            job: Crew.Core.Ai.AiJob.Vision, shape: (_, r) => r with { Attachments = [sent] }), ct);
+        if (ok is not { } done) return (null, null, error ?? "The AI suggested no change");
         var output = System.IO.Path.Combine(folder, "result.png");
-        var prompt = $"""
-            The attached picture has marks drawn on it (lines, circles, arrows) and short text notes placed on it.
-            They are requests for changes to the picture.
-
-            Make a new version of the picture:
-            - Apply every change the marks and notes ask for.
-            - Leave out the marks and notes themselves; they are not part of the picture.
-            - Keep everything else as it is: layout, style, colours, text, size.
-            - Where the request leaves room, make the result look its best.
-
-            Save the new picture as a PNG file at: {output}
-
-            Then answer in at most two short sentences: what you changed, and one further improvement you suggest.
-            """;
-        string? error = null;
-        foreach (var model in models)
-        {
-            var r = await Task.Run(() => Relay.AskAsync(
-                new Crew.Core.Ai.AskRequest(prompt, null, model.Provider, model.Model, "allow", null, [markedPng], folder), ct), ct);
-            // The file is what counts: some models report an error after saving, others save under another name.
-            var made = File.Exists(output) ? output
-                : Directory.EnumerateFiles(folder).Where(Images.IsImage).OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
-            if (made is not null) return (made, r.Answer?.Trim(), null);
-            Log.Write($"image edit: {model} made no picture: {r.Error ?? "no file"}");
-            error ??= r.Error;
-        }
-        return (null, null, error ?? "The model answered but made no picture: pick a model that can edit images for Vision AI in Settings → Models");
+        await ImageEditor.ApplyAsync(cleanPng, done.Parsed.Edits.Select(e => e.Scaled((double)w / sw)).ToList(), output);
+        Log.Write($"image edit: {done.Parsed.Edits.Count} edits from {done.Result.Provider}/{done.Result.Model}, {done.Result.TokensIn} tokens in, {done.Result.TokensOut} out");
+        return (output, done.Parsed.Note, null);
     }
 
     /// <summary>The comment box's AI button: writes a comment for the issue, or improves <paramref name="draft"/>.</summary>

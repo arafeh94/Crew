@@ -363,7 +363,7 @@ public sealed class ImageViewer
             using (var stream = await RenderAsync(pic))
             using (var output = System.IO.File.Create(marked))
                 await stream.AsStreamForRead().CopyToAsync(output);
-            var (path, note, error) = await AppHost.Instance.EditImageAsync(marked, CancellationToken.None);
+            var (path, note, error) = await AppHost.Instance.EditImageAsync(pic.Shown!, marked, Marks(pic), CancellationToken.None);
             if (path is null) { Fail(error ?? "The AI made no picture"); return; }
             var list = pic.Versions[file.Id];
             var at = DateTimeOffset.Now;
@@ -601,6 +601,18 @@ public sealed class ImageViewer
     {
         if (_stroke is null) return;
         foreach (var p in e.GetIntermediatePoints(pic.Ink).Reverse()) _stroke.Points.Add(p.Position);
+    }
+
+    /// <summary>The marks on the picture, in its pixels: each stroke's points and each note's text and corner.</summary>
+    private static List<Crew.Core.Ai.ImageMark> Marks(Pic pic)
+    {
+        var marks = new List<Crew.Core.Ai.ImageMark>();
+        foreach (var child in pic.Ink.Children)
+            if (child is Polyline line && line.Points.Count > 0)
+                marks.Add(new(line.Points.Select(p => (p.X, p.Y)).ToList()));
+            else if (child is TextBox box && box.Text.Trim().Length > 0)
+                marks.Add(new([(Canvas.GetLeft(box), Canvas.GetTop(box))], box.Text));
+        return marks;
     }
 
     /// <summary>The picture with its marks, at the picture's size, as PNG.</summary>
