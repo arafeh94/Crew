@@ -122,7 +122,8 @@ public sealed partial class PullRequestsPage
         return false;
     }
 
-    private MenuFlyout RowMenu(PrDetails pr)
+    /// <param name="row">Where Close's box opens.</param>
+    private MenuFlyout RowMenu(PrDetails pr, FrameworkElement row)
     {
         var diff = new MenuFlyoutItem { Text = "Open diff", Icon = new FontIcon { Glyph = "\uE8A0" } };
         var tab = new MenuFlyoutItem { Text = "Open in tab", Icon = new FontIcon { Glyph = "\uE8A7" } };
@@ -141,6 +142,11 @@ public sealed partial class PullRequestsPage
             jira.Click += (_, _) => IssueDialog.Show(_root, issue);
             menu.Items.Add(jira);
         }
+        // The same Close as the Merge button's arrow: a comment, then it leaves the list as a merged one does.
+        menu.Items.Add(new MenuFlyoutSeparator());
+        var close = new MenuFlyoutItem { Text = "Close pull request", Icon = new FontIcon { Glyph = "\uE711" } };
+        close.Click += (_, _) => MergeDialog.ShowClose(row, [pr], closed => { foreach (var c in closed) Merged(c); });
+        menu.Items.Add(close);
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(RefreshMenuItem(_refresh, () =>
         {

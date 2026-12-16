@@ -117,7 +117,7 @@ public sealed partial class PullRequestsPage
         g.ContextRequested += (_, e) =>
         {
             e.Handled = true;
-            var menu = RowMenu(pr);
+            var menu = RowMenu(pr, g);
             if (e.TryGetPosition(g, out var at)) menu.ShowAt(g, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = at });
             else menu.ShowAt(g);
         };
