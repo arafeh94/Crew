@@ -14,8 +14,14 @@ public sealed record GitPlan(string Branch, string From, IReadOnlyList<string> S
 /// <summary>How an agent's run ended: what it said, and "passed", "failed" or "not run" for its tests (null: it didn't say).</summary>
 public sealed record GitReport(string Text, string? Tests);
 
-/// <summary>What Ask Claude answered: its words, and a plan when the question asked for a change.</summary>
-public sealed record GitAnswer(string Text, GitPlan? Plan);
+/// <summary>
+/// What Ask Claude answered: its words, a plan when the question asked for a change, the agents it starts for parts of
+/// the work that can run beside it, and the follow-ups it offers.
+/// </summary>
+public sealed record GitAnswer(string Text, GitPlan? Plan, IReadOnlyList<GitAgentTask>? Agents = null, IReadOnlyList<string>? Next = null);
+
+/// <summary>An agent Claude starts: its own thread and its own change (<paramref name="Plan"/>), from what it was asked.</summary>
+public sealed record GitAgentTask(string Title, string Task, GitPlan Plan);
 
 /// <summary>
 /// Ask Claude acting on a repo, in Auto: an agent task (Relay) works in a new worktree of the branch on screen, on a
@@ -41,7 +47,16 @@ public static partial class GitAgent
                 "message": { "type": "string" }
               },
               "required": ["branch", "steps", "message"]
-            }
+            },
+            "agents": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": { "title": { "type": "string" }, "task": { "type": "string" } },
+                "required": ["title", "task"]
+              }
+            },
+            "next": { "type": "array", "items": { "type": "string" } }
           },
           "required": ["answer"]
         }
@@ -55,7 +70,21 @@ public static partial class GitAgent
         kebab-case name for the copy, e.g. push-retry), "steps" (1 to 6 short steps, in order) and "message" (the commit's
         subject: what changes, under 70 characters). Then "answer" says in one sentence what you'll do. No plan for a
         question or advice; if what they want isn't clear, ask instead of planning.
+        When part of the work is separate and can run at the same time (tests for code that exists, another module), you
+        can hand it to an agent: "agents": [{"title", "task"}], at most 3. Each is a coding agent on its own copy of the
+        branch; its work is its own commit on that branch, and it reports back here. "title" is short (under 50
+        characters), "task" says everything it needs, since it doesn't see this conversation. Only for parts that don't
+        touch the same files as your plan or as each other; most changes need none.
         """;
+
+    /// <summary>The prompt's part that asks for follow-ups (every answer may offer them).</summary>
+    public const string NextGuide = """
+        Add "next": up to 3 follow-ups the developer is likely to want after this answer, each an instruction under 45
+        characters ("Add a test for it", "Open a PR"). None when nothing obvious follows.
+        """;
+
+    /// <summary>The most agents one answer starts, and the most follow-ups shown.</summary>
+    public const int MaxAgents = 3, MaxNext = 3;
 
     /// <summary>The same place in the prompt when Claude only reads.</summary>
     public const string ReadOnlyGuide =
@@ -85,8 +114,80 @@ public static partial class GitAgent
                     plan = new GitPlan(BranchName(name, branches), from, steps, message.Length > 0 ? message : steps[0]);
             }
             plan ??= inner?.Plan;
-            return answer.Length > 0 || plan is not null ? new GitAnswer(answer.Length > 0 ? answer : "Working on it.", plan) : null;
+            var agents = from.Length > 0 ? Agents(root, from, branches, plan) : [];
+            if (agents.Count == 0 && inner?.Agents is { } innerAgents) agents = innerAgents;
+            var next = Strings(root, "next").Where(n => n.Length <= 80).Take(MaxNext).ToList();
+            if (next.Count == 0 && inner?.Next is { } innerNext) next = [.. innerNext];
+            return answer.Length > 0 || plan is not null || agents.Count > 0
+                ? new GitAnswer(answer.Length > 0 ? answer : "Working on it.", plan, agents.Count > 0 ? agents : null, next.Count > 0 ? next : null)
+                : null;
         }
+    }
+
+    /// <summary>The agents asked for, each with a branch of its own (none taken by the plan or another agent).</summary>
+    private static IReadOnlyList<GitAgentTask> Agents(JsonElement root, string from, IReadOnlyCollection<string> branches, GitPlan? plan)
+    {
+        if (!root.TryGetProperty("agents", out var list) || list.ValueKind != JsonValueKind.Array) return [];
+        var taken = new HashSet<string>(branches);
+        if (plan is not null) taken.Add(plan.Branch);
+        var agents = new List<GitAgentTask>();
+        foreach (var a in list.EnumerateArray())
+        {
+            if (a.ValueKind != JsonValueKind.Object) continue;
+            var (title, task) = (DiffReview.S(a, "title").Trim(), DiffReview.S(a, "task").Trim());
+            if (task.Length == 0) continue;
+            if (title.Length == 0) title = task.Split('\n')[0];
+            if (title.Length > 60) title = title[..57].TrimEnd() + "…";
+            var branch = BranchName(title, taken);
+            taken.Add(branch);
+            agents.Add(new GitAgentTask(title, task, new GitPlan(branch, from, [task], title)));
+            if (agents.Count == MaxAgents) break;
+        }
+        return agents;
+    }
+
+    private static IEnumerable<string> Strings(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var list) && list.ValueKind == JsonValueKind.Array
+            ? list.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!.Trim()).Where(x => x.Length > 0)
+            : [];
+
+    /// <summary>
+    /// The answer as far as it's written, from the reply streaming in: the text of its "answer" so far when the reply is
+    /// JSON (an escape cut in half waits for the rest), the text itself when it isn't. Empty until the answer starts.
+    /// </summary>
+    public static string AnswerSoFar(string streamed)
+    {
+        var text = streamed.TrimStart();
+        if (text.StartsWith("```"))
+        {
+            var line = text.IndexOf('\n');
+            text = line < 0 ? "" : text[(line + 1)..].TrimStart();
+        }
+        if (!text.StartsWith('{')) return streamed.StartsWith("```") ? "" : streamed;
+        var key = Regex.Match(text, "\"answer\"\\s*:\\s*\"");
+        if (!key.Success) return "";
+        var b = new StringBuilder();
+        for (var i = key.Index + key.Length; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (c == '"') break;
+            if (c != '\\') { b.Append(c); continue; }
+            if (i + 1 >= text.Length) break;
+            var e = text[++i];
+            switch (e)
+            {
+                case 'n': b.Append('\n'); break;
+                case 't': b.Append('\t'); break;
+                case 'r': break;
+                case 'u':
+                    if (i + 4 >= text.Length) return b.ToString();
+                    if (int.TryParse(text.AsSpan(i + 1, 4), System.Globalization.NumberStyles.HexNumber, null, out var code)) b.Append((char)code);
+                    i += 4;
+                    break;
+                default: b.Append(e); break; // \" \\ \/
+            }
+        }
+        return b.ToString();
     }
 
     /// <summary>Text that is itself a reply: an object whose "answer" is text. Null for anything else, such as an answer about JSON.</summary>

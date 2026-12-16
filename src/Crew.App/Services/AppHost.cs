@@ -1168,6 +1168,9 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     /// </summary>
     public IssueHub Issues { get; } = new();
 
+    /// <summary>Ask Claude's threads in the Git tab, one file a repo.</summary>
+    public Crew.Core.Git.GitThreadStore GitThreads { get; } = new(System.IO.Path.Combine(Paths.LocalState, "git-threads"));
+
     /// <summary>The saved in-progress board gained or lost an issue (the board places its rows again, building none it has).</summary>
     public event Action<string>? BoardIssueChanged;
 

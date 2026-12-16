@@ -36,8 +36,11 @@ public static class MentionPopup
             .Where(p => p.Name.StartsWith(partial, StringComparison.OrdinalIgnoreCase))
             .Select(p => new MentionSuggestion(p.Name, p.Description, false)).ToList(), '{');
 
-    /// <summary>The same popup over any suggestions: <paramref name="suggest"/> gets what follows the trigger (@ or {).</summary>
-    public static void Attach(TextBox box, Func<string, IReadOnlyList<MentionSuggestion>> suggest, char trigger = '@')
+    /// <summary>
+    /// The same popup over any suggestions: <paramref name="suggest"/> gets what follows the trigger (@ or {). Returns
+    /// whether it's open now, for a box whose Enter does something else (an agent's box sends with it).
+    /// </summary>
+    public static Func<bool> Attach(TextBox box, Func<string, IReadOnlyList<MentionSuggestion>> suggest, char trigger = '@')
     {
         var list = new ListView { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 260, MinWidth = 240 };
         var flyout = new Flyout
@@ -148,12 +151,32 @@ public static class MentionPopup
                     break;
             }
         };
+        return () => open && shown.Count > 0;
     }
 
     /// <summary>The base branches (Settings → Projects) starting with what was typed: "@dev · dev branch".</summary>
     public static IEnumerable<MentionSuggestion> BranchSuggestions(string partial, IReadOnlyList<string> branches) =>
         branches.Where(b => b.StartsWith(partial, StringComparison.OrdinalIgnoreCase))
             .Select(b => new MentionSuggestion(b, $"@{b} · {b} branch", true));
+
+    /// <summary>A thing of some kind (a file, a branch, an issue): its icon, its name, and a quieter word after it.</summary>
+    private static UIElement KindView(MentionSuggestion s, string glyph)
+    {
+        var p = Crew.App.Services.Theme.Current;
+        var row = new Grid { ColumnSpacing = 10, MinWidth = 300 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var icon = new FontIcon { Glyph = glyph, FontSize = 13, Foreground = Crew.App.Services.Theme.B(p.Text2), VerticalAlignment = VerticalAlignment.Center };
+        var name = new TextBlock { Text = s.Handle, FontSize = 13, Foreground = Crew.App.Services.Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        var detail = new TextBlock { Text = s.Detail ?? "", FontSize = 11.5, Foreground = Crew.App.Services.Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(name, 1);
+        Grid.SetColumn(detail, 2);
+        row.Children.Add(icon);
+        row.Children.Add(name);
+        row.Children.Add(detail);
+        return row;
+    }
 
     /// <summary>"{base}" with what it puts in, quieter, after it.</summary>
     private static UIElement PlaceholderView(MentionSuggestion s) => new StackPanel
@@ -169,6 +192,7 @@ public static class MentionPopup
 
     private static UIElement SuggestionView(MentionSuggestion s)
     {
+        if (s.Glyph is { } glyph) return KindView(s, glyph);
         // Label is "@handle · Display Name": show the name, with the handle quieter after it. A bare handle shows once.
         var parts = s.Label.Split(" · ", 2);
         if (parts.Length == 1) return new TextBlock { Text = "@" + s.Handle };

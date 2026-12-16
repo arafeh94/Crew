@@ -10,44 +10,55 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// The Git tab's assistant (the right column): a conversation about this repo, with what's on screen as its context
-/// (<see cref="GitAssist"/>), and the repo's own suggestions under it, each a click away (pull, pull all, push, PR).
+/// The Git tab's assistant (the right column): conversations about this repo, each a thread kept with the repo
+/// (<see cref="GitThreadStore"/>), with what's on screen as their context (<see cref="GitAssist"/>). The answer streams
+/// in as it's written; while Claude works, the line over the box says what it's on, and the box's Send is Stop. A change
+/// becomes a commit (<see cref="GitChangeCard"/>), and Claude can hand parts of the work to agents, each a thread of its
+/// own under the one that started it. The threads list, and an agent's thread, are in GitPage.Threads.cs.
 /// </summary>
 internal sealed partial class GitPage
 {
-    private readonly AgentConversation _chat = new("Ask about this repo (why a pull was skipped, what a commit does), or ask for a change: Claude makes it and commits it on this branch, for you to review.");
     private readonly AgentBar _ask = new("Ask, or ask for a change…");
 
     /// <summary>Auto or Read only, in the ask box (kept between runs). A model without an auto mode has Read only alone.</summary>
     private readonly SearchPicker _mode = new("", "") { NoSearch = true };
+    private readonly TextBlock _modelName = new() { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
 
-    /// <summary>A change card's turn in the conversation (its text is the card's id).</summary>
-    private const string ChangeRole = "change";
-    private readonly Dictionary<string, GitChangeCard> _cards = [];
+    /// <summary>What Claude is on now, over the box, for the thread on screen.</summary>
+    private readonly AgentStatus _status = new();
 
-    /// <summary>A change under way, or made and waiting to get onto its branch: the worktree it's in, and how to stop it.</summary>
-    private sealed class ChangeRun(string folder, string? provider)
+    /// <summary>The thread on screen's conversation (one kept a thread, by repo and id: switching back shows it as it was).</summary>
+    private readonly Grid _convHolder = new();
+    private readonly Dictionary<string, AgentConversation> _convs = [];
+
+    /// <summary>The thread on screen, and the new one not saved yet (no turns): it's saved with its first question.</summary>
+    private string _threadId = "";
+    private GitThread? _draft;
+
+    /// <summary>A question being answered: how to stop it, and what the status line says meanwhile.</summary>
+    private sealed class AskRun
     {
-        public string Folder { get; } = folder;
-        public string? Provider { get; } = provider;
         public CancellationTokenSource Stop { get; } = new();
-
-        /// <summary>The commit the worktree started at: what changed is counted from here.</summary>
-        public string Start { get; set; } = "HEAD";
-
-        /// <summary>What the agent said at the end, and whether its change is committed in the worktree.</summary>
-        public GitReport Report { get; set; } = new("", null);
-        public bool Committed { get; set; }
+        public bool Writing { get; set; }
     }
 
-    private readonly Dictionary<GitChangeCard, ChangeRun> _runs = [];
-    private readonly List<ChatTurn> _turns = [];
-    private readonly StackPanel _suggestions = new() { Spacing = 6 };
-    private readonly Dictionary<string, Button> _suggestionButtons = [];
-    private readonly TextBlock _askWhere = new() { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly Dictionary<string, AskRun> _asks = [];
+
+    /// <summary>What each working thread is on, for the status line: label, detail, since when, by which model.</summary>
+    private readonly Dictionary<string, (string Label, string Detail, DateTimeOffset Since, string? By)> _activity = [];
+
+    // Header: the thread's title under its repo and branch; the threads list, a new thread, wider, fold.
+    private readonly TextBlock _crumb = new() { FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly TextBlock _title = new() { FontSize = 14, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+    private Button _listButton = null!, _backButton = null!, _newThread = null!, _newPrimary = null!;
+    private Border _agentChip = null!;
+
+    // Follow-ups Claude offered after its last answer, each a click away (kept by their text).
+    private readonly StackPanel _next = new() { Spacing = 4, Visibility = Visibility.Collapsed };
+    private readonly Dictionary<string, Button> _nextButtons = [];
+
     /// <summary>The picked commit's diff for the assistant, and the open file it starts with (null: not read yet).</summary>
     private (string Commit, string? Open, bool Whole, string Text)? _commitDiffForAi;
-    private bool _asking;
 
     // Ask Claude folds to a strip on the right edge (kept between runs).
     private readonly ColumnDefinition _aiColumn = new();
@@ -59,57 +70,93 @@ internal sealed partial class GitPage
     private Grid _middle = null!;
     private readonly FontIcon _wideIcon = new() { Glyph = "\uE72B", FontSize = 14 }; // ← grows left; → back
 
+    private const string AutoTag = "auto", ReadOnlyTag = "read";
+
     private Grid AssistantColumn()
     {
         var p = P;
-        _askWhere.Foreground = Theme.B(p.Text3);
-        var head = new Grid { ColumnSpacing = 8, Padding = new Thickness(16, 12, 16, 12), BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(0, 0, 0, 1) };
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var title = new TextBlock { Text = "Ask Claude", FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-        _askWhere.HorizontalAlignment = HorizontalAlignment.Right;
-        var fold = IconButton("\uE76C", "Fold Ask Claude");
-        fold.Margin = new Thickness(0, -6, -8, -6);
-        fold.Click += (_, _) => { FoldAssistant(true); AiFolded.Save(1); };
-        // First, at the left edge it moves: expand over the middle (the graph and commit step aside), or back.
+        _crumb.Foreground = Theme.B(p.Text3);
+        _title.Foreground = Theme.B(p.Text1);
+        _modelName.Foreground = Theme.B(p.Text3);
+
+        var head = new Grid { ColumnSpacing = 6, Padding = new Thickness(12, 10, 12, 10), BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(0, 0, 0, 1) };
+        foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto })
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
+        _listButton = IconButton("\uE700", "Threads");
+        _listButton.Click += (_, _) => ShowList(true);
+        _backButton = IconButton("\uE72B", "Back to the thread that started it");
+        _backButton.Click += (_, _) => { if (Thread(_threadId)?.ParentId is { } parent) OpenThread(parent); };
+        var lead = new Grid { Children = { _listButton, _backButton } };
+        var words = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center, Children = { _crumb, _title } };
+        _agentChip = new Border
+        {
+            Background = Theme.B(p.Card2),
+            CornerRadius = new CornerRadius(11),
+            Padding = new Thickness(8, 3, 10, 4),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 5,
+                Children =
+                {
+                    new FontIcon { Glyph = "\uE99A", FontSize = 11, Foreground = Theme.B(p.Text2) },
+                    new TextBlock { Text = "Agent", FontSize = 11.5, Foreground = Theme.B(p.Text2) },
+                },
+            },
+        };
+        _newThread = IconButton("\uE710", "New thread");
+        _newThread.Click += (_, _) => NewThread();
+        _newPrimary = CrewButton("\uE710", "New", primary: true);
+        _newPrimary.Click += (_, _) => NewThread();
+        _newPrimary.VerticalAlignment = VerticalAlignment.Center;
+        // Across the middle too (the graph and commit step aside), or back.
         var wide = IconButton(_wideIcon, "Expand Ask Claude");
-        wide.Margin = new Thickness(-8, -6, 0, -6);
         wide.Click += (_, _) => WidenAssistant(!_aiWide);
-        Grid.SetColumn(title, 1);
-        Grid.SetColumn(_askWhere, 2);
-        Grid.SetColumn(fold, 3);
-        head.Children.Add(title);
-        head.Children.Add(wide);
-        head.Children.Add(_askWhere);
-        head.Children.Add(fold);
-        _chat.Root.Padding = new Thickness(14, 8, 14, 0);
-        _chat.Custom = turn => turn.Role == ChangeRole && _cards.TryGetValue(turn.Text, out var card) ? card.Root : null;
-        var suggested = new StackPanel { Spacing = 6, Padding = new Thickness(16, 4, 16, 4), Children = { DescriptionView.Caps("Suggested", p.Text3), _suggestions } };
+        var fold = IconButton("\uE76C", "Fold Ask Claude");
+        fold.Click += (_, _) => { FoldAssistant(true); AiFolded.Save(1); };
+        var column = 0;
+        foreach (var e in new FrameworkElement[] { lead, words, _agentChip, _newThread, wide, _newPrimary, fold })
+        {
+            Grid.SetColumn(e, column++);
+            head.Children.Add(e);
+        }
+
         _ask.Root.Margin = new Thickness(10, 6, 10, 12);
         _ask.Root.MaxWidth = double.PositiveInfinity;
-        _ask.Send += () => Ask(_ask.Request());
-        _ask.AddTool((FrameworkElement)_mode.Root);
+        _ask.Send += () => Ask(_ask.Request(), fromBox: true);
+        _ask.AddTool(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { (FrameworkElement)_mode.Root, _modelName } });
+        _ask.Holding = MentionPopup.Attach(_ask.Input, Mentions);
+        _ask.Input.GotFocus += (_, _) => _ = LoadFilesAsync(_repo);
         _mode.Changed += tag => { _host.SaveGitAskReadOnly(tag == ReadOnlyTag); ShowMode(); };
         ShowMode();
+        _status.Root.Margin = new Thickness(10, 4, 10, 0);
+        _next.Margin = new Thickness(14, 4, 14, 2);
+
+        var list = ThreadsList();
+        var body = new Grid { Children = { _convHolder, list } };
         var panel = new Grid { Background = Theme.B(p.Card), BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Margin = new Thickness(8, 12, 12, 12) };
         panel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         panel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         panel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         panel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        Grid.SetRow(_chat.Root, 1);
-        Grid.SetRow(suggested, 2);
-        Grid.SetRow(_ask.Root, 3);
+        panel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(body, 1);
+        Grid.SetRow(_next, 2);
+        Grid.SetRow(_status.Root, 3);
+        Grid.SetRow(_ask.Root, 4);
         panel.Children.Add(head);
-        panel.Children.Add(_chat.Root);
-        panel.Children.Add(suggested);
+        panel.Children.Add(body);
+        panel.Children.Add(_next);
+        panel.Children.Add(_status.Root);
         panel.Children.Add(_ask.Root);
-        _suggestions.Tag = suggested;
+        // Files dragged anywhere over the panel attach to the box.
+        _ask.AcceptDropsOn(panel);
         _aiPanel = panel;
 
         // Folded: a strip with the panel's mark; a click opens it again.
         _aiStrip = FoldedStrip("\uE76B", new Viewbox { Width = 16, Height = 16, Child = ClaudeIcon() }, "Open Ask Claude", new Thickness(0, 12, 12, 12), () => { FoldAssistant(false); AiFolded.Save(0); });
+        ShowList(false);
         return new Grid { Children = { panel, _aiStrip } };
     }
 
@@ -143,7 +190,7 @@ internal sealed partial class GitPage
         _aiPanel.Visibility = fold ? Visibility.Collapsed : Visibility.Visible;
         _aiStrip.Visibility = fold ? Visibility.Visible : Visibility.Collapsed;
         if (_aiGrip is not null) _aiGrip.Visibility = _aiPanel.Visibility;
-        _aiColumn.Width = fold ? GridLength.Auto : ResizeGrip.ColumnWidth(AiWidth, 390, 280, 760);
+        _aiColumn.Width = fold ? GridLength.Auto : ResizeGrip.ColumnWidth(AiWidth, 440, 280, 760);
     }
 
     /// <summary>Ask Claude across the middle too (the branch's graph and commit step aside), or back beside them.</summary>
@@ -158,14 +205,12 @@ internal sealed partial class GitPage
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName((UIElement)_wideIcon.Parent ?? _wideIcon, wide ? "Back beside the graph" : "Expand Ask Claude");
     }
 
-    /// <summary>The header's "repo · branch": the branch Claude is looking at (the one picked, else the one checked out).</summary>
+    /// <summary>The header's "repo · branch" over the thread's title (the branch Claude is looking at for a new one).</summary>
     private void ShowAskWhere()
     {
         ShowMode(); // Settings may have another model now
-        _askWhere.Text = _repo.Length == 0 ? "" : (_selBranch ?? _current) is { Length: > 0 } b ? $"{Name(_repo)} · {b}" : Name(_repo);
+        ShowHeader();
     }
-
-    private const string AutoTag = "auto", ReadOnlyTag = "read";
 
     private void ShowMode()
     {
@@ -175,37 +220,182 @@ internal sealed partial class GitPage
         var readOnly = new SearchPicker.Choice(ReadOnlyTag, "Read only", Sub: can ? "Answers questions, changes nothing" : $"{model.Provider ?? "Relay's default route"} has no Auto", Icon: Glyph("\uE890"));
         var auto = GitAssist.Auto(_host.Settings);
         _mode.Set(can ? [new(AutoTag, "Auto", Sub: "Edits the code and commits on this branch", Icon: Glyph("\uE945")), readOnly] : [readOnly], auto ? AutoTag : ReadOnlyTag);
-        _ask.Input.PlaceholderText = auto ? "Ask, or ask for a change…" : "Ask about this repo…";
+        _modelName.Text = model.Model ?? model.Provider ?? "";
+        ShowBox();
     }
 
+    // ---- Threads: which is on screen, its conversation, saving it ----------------------------------------------------
+
+    /// <summary>A repo was opened: its threads (any left working when Crew closed say they stopped), the newest on screen.</summary>
     private void ResetAssistant()
     {
-        _turns.Clear();
-        _chat.Show(_turns);
-        ShowAskWhere();
+        if (_repo.Length == 0) return;
+        if (_threadsChecked.Add(_repo)) _host.GitThreads.Interrupted(_repo);
+        ForgetThreadRows();
+        _draft = null; // the empty thread on screen was the other repo's
+        var newest = _host.GitThreads.All(_repo).FirstOrDefault(t => !t.IsAgent);
+        if (newest is not null && DateTimeOffset.Now - newest.Updated < TimeSpan.FromHours(12)) OpenThread(newest.Id);
+        else NewThread();
+        _ = LoadFilesAsync(_repo);
     }
+
+    private readonly HashSet<string> _threadsChecked = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The thread with this id in the repo on screen (the draft included).</summary>
+    private GitThread? Thread(string id) => _draft is { } d && d.Id == id ? d : _repo.Length == 0 ? null : _host.GitThreads.Get(_repo, id);
+
+    private GitThread? Thread(string repo, string id) => repo == _repo ? Thread(id) : _host.GitThreads.Get(repo, id);
+
+    /// <summary>A new, empty thread on screen (about the branch picked, else the one checked out).</summary>
+    private void NewThread()
+    {
+        if (_draft is { } d && _threadId == d.Id && _listView.Visibility != Visibility.Visible) { _ask.Focus(); return; }
+        _draft = GitThread.New(_selBranch ?? _current, DateTimeOffset.Now);
+        OpenThread(_draft.Id);
+        _ask.Focus();
+    }
+
+    /// <summary>Shows the thread: its conversation (kept, or built the first time), its header, status and box.</summary>
+    private void OpenThread(string id)
+    {
+        if (Thread(id) is not { } thread) return;
+        _threadId = id;
+        var conv = Conversation(_repo, id);
+        if (!ReferenceEquals(_convHolder.Children.FirstOrDefault(), conv.Root))
+        {
+            _convHolder.Children.Clear();
+            _convHolder.Children.Add(conv.Root);
+        }
+        conv.Show(thread.Turns, thinking: _asks.ContainsKey(id));
+        if (thread.Turns.Count == 0) ShowStarters(conv);
+        ShowList(false);
+        ShowHeader();
+        ShowWorking();
+        ShowNext(thread);
+        ShowBox();
+    }
+
+    private AgentConversation Conversation(string repo, string id)
+    {
+        var key = repo + "|" + id;
+        if (_convs.TryGetValue(key, out var conv)) return conv;
+        conv = new AgentConversation("Ask about this repo, or ask for a change: Claude makes it and commits it on this branch, for you to review.");
+        conv.Root.Padding = new Thickness(14, 8, 14, 0);
+        conv.Custom = turn => OwnTurn(repo, turn);
+        return _convs[key] = conv;
+    }
+
+    /// <summary>The thread changed (a turn, its state): saved, and shown where it shows (its conversation, its row, its card).</summary>
+    private GitThread? Change(string repo, string id, Func<GitThread, GitThread> change)
+    {
+        GitThread? changed;
+        if (repo == _repo && _draft is { } d && d.Id == id)
+        {
+            changed = change(d) with { Updated = DateTimeOffset.Now };
+            if (changed.Turns.Count > 0) { _draft = null; _host.GitThreads.Put(repo, changed); }
+            else _draft = changed;
+        }
+        else changed = _host.GitThreads.Change(repo, id, t => change(t) with { Updated = DateTimeOffset.Now });
+        if (changed is null) return null;
+        if (_convs.TryGetValue(repo + "|" + id, out var conv))
+            conv.Show(changed.Turns, thinking: _asks.ContainsKey(id));
+        if (repo != _repo) return changed;
+        ThreadChanged(changed);
+        if (id == _threadId)
+        {
+            ShowHeader();
+            ShowNext(changed);
+            ShowBox();
+        }
+        return changed;
+    }
+
+    private void ShowHeader()
+    {
+        var thread = Thread(_threadId);
+        var list = _listView.Visibility == Visibility.Visible;
+        var agent = !list && thread?.IsAgent == true;
+        _listButton.Visibility = !agent && !list ? Visibility.Visible : Visibility.Collapsed;
+        _backButton.Visibility = agent ? Visibility.Visible : Visibility.Collapsed;
+        _agentChip.Visibility = agent ? Visibility.Visible : Visibility.Collapsed;
+        _newThread.Visibility = !list && !agent ? Visibility.Visible : Visibility.Collapsed;
+        _newPrimary.Visibility = list ? Visibility.Visible : Visibility.Collapsed;
+        var p = P;
+        if (list)
+        {
+            _crumb.Text = _repo.Length > 0 ? Name(_repo) : "";
+            _title.Text = "Threads";
+            _crumb.Foreground = Theme.B(p.Text3);
+            return;
+        }
+        if (agent && Thread(thread!.ParentId!) is { } parent)
+        {
+            _crumb.Text = parent.Title;
+            _crumb.Foreground = Theme.B(p.AccentText);
+        }
+        else
+        {
+            var branch = thread is { Turns.Count: > 0 } ? thread.Branch : _selBranch ?? _current;
+            _crumb.Text = _repo.Length == 0 ? "" : branch is { Length: > 0 } ? $"{Name(_repo)} · {branch}" : Name(_repo);
+            _crumb.Foreground = Theme.B(p.Text3);
+        }
+        _title.Text = thread is { Turns.Count: > 0 } ? thread.Title : "Ask Claude";
+    }
+
+    /// <summary>The box for the thread on screen: an agent takes its work from Claude, so its box only stops it.</summary>
+    private void ShowBox()
+    {
+        var thread = Thread(_threadId);
+        var agent = thread?.IsAgent == true;
+        var list = _listView.Visibility == Visibility.Visible;
+        _ask.Input.IsReadOnly = agent && !list;
+        _ask.Input.PlaceholderText = list ? "Ask in a new thread…"
+            : agent ? "Agents take their work from Claude"
+            : _ask.Working ? "Claude is working: Stop, or start a new thread"
+            : GitAssist.Auto(_host.Settings) ? "Ask, or ask for a change…  (@ for files, branches, issues)" : "Ask about this repo…";
+    }
+
+    // ---- Asking -----------------------------------------------------------------------------------------------------
 
     /// <summary>What the assistant sees: the repo's state and what's picked on screen.</summary>
     private GitState State() => new(Name(_repo), _current, _dirty, _branches, _stashes, _lastPullAll, _selBranch, _selCommit,
         _selCommit is null ? null : _commitFiles);
 
-    /// <summary>Asks the assistant (a toast's Ask AI, a suggestion, Explain, or the box).</summary>
+    /// <summary>
+    /// Asks the assistant (the box, a follow-up, a toast's Ask AI, a starter, Explain), in the thread on screen; one
+    /// that's working, or an agent's, leaves it be and a new thread asks.
+    /// </summary>
     /// <param name="whole">About the commit itself: its whole diff goes, not only the open file's.</param>
-    private async void Ask(string question, bool whole = false)
+    private async void Ask(string question, bool whole = false, bool fromBox = false)
     {
         question = question.Trim();
-        if (question.Length == 0 || _asking || _repo.Length == 0) return;
+        if (question.Length == 0 || _repo.Length == 0) return;
         if (_aiFolded) { FoldAssistant(false); AiFolded.Save(0); }
-        _asking = true;
-        var history = _turns.Select(t => (Mine: t.Role == ChatTurn.User, Text: t.Role == ChangeRole ? _cards.GetValueOrDefault(t.Text)?.Note ?? "" : t.Text)).Where(t => t.Text.Length > 0).ToList();
-        _turns.Add(new ChatTurn(ChatTurn.User, question, DateTimeOffset.Now));
-        _chat.Show(_turns, thinking: true);
-        _ask.Clear();
+        // From the list, a thread that's working, or an agent's: a new thread asks.
+        if (_listView.Visibility == Visibility.Visible || Thread(_threadId) is not { } current || Busy(_repo, current.Id) || current.IsAgent) NewThread();
+        var (repo, id) = (_repo, _threadId);
+        var thread = Thread(id)!;
+        var history = thread.Turns.Select(t => (Mine: t.Role == ChatTurn.User, Text: ForClaude(t))).Where(t => t.Text.Length > 0).ToList();
+        var run = _asks[id] = new AskRun();
+        var model = GitAssist.Model(_host.Settings);
+        _activity[id] = ("Thinking", "", DateTimeOffset.Now, model.Model ?? model.Provider);
+        Change(repo, id, t => t with
+        {
+            Title = t.Turns.Count == 0 ? GitThread.TitleOf(question) : t.Title,
+            Branch = t.Turns.Count == 0 ? _selBranch ?? _current : t.Branch,
+            Turns = [.. t.Turns, new ChatTurn(ChatTurn.User, question, DateTimeOffset.Now)],
+            State = GitThreadState.Working,
+            Status = "Thinking",
+            Next = null,
+        });
+        if (fromBox) _ask.Clear();
+        ShowWorking();
+        var ui = _root.DispatcherQueue;
         try
         {
             // What's on screen when the question is sent: picking something else while its diff is read doesn't change it.
             var state = State();
-            var (repo, commit, open) = (_repo, _selCommit, _openFile);
+            var (commit, open) = (_selCommit, _openFile);
             // Asked now: files may have changed in an editor since the page was read, and a new file counts.
             state = state with { Dirty = await Task.Run(() => _git.DirtyAsync(repo, CancellationToken.None, newFiles: true)) };
             state = state with { OpenFile = commit is null ? null : open, WholeCommit = whole && commit is not null };
@@ -221,185 +411,297 @@ internal sealed partial class GitPage
                 }
                 state = state with { CommitDiff = kept.Text };
             }
-            var (answer, by, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, question, _host.Settings, CancellationToken.None, _host.Health, repo, p => Crew.Core.Ai.RelayAgents.ReadOnlyRunsGit(p)));
-            if (repo != _repo) // another repo's conversation is on screen now
+            var images = AgentAttachments.ForModel(AgentAttachments.Paths(question)).Where(AgentAttachments.IsImage).ToList();
+            void Written(string soFar) => ui.TryEnqueue(() =>
             {
-                if (answer?.Plan is not null) Toast(_root, $"Not started: you left {Name(repo)}. Ask again there.", error: true);
-                return;
-            }
-            _turns.Add(answer is not null ? new ChatTurn(ChatTurn.Claude, answer.Text, DateTimeOffset.Now, By: by) : new ChatTurn(ChatTurn.Claude, "", DateTimeOffset.Now, Error: error ?? "No answer."));
+                if (!_asks.TryGetValue(id, out var now) || !ReferenceEquals(now, run)) return;
+                if (!run.Writing)
+                {
+                    run.Writing = true;
+                    _activity[id] = _activity[id] with { Label = "Writing", Detail = "the answer" };
+                    if (id == _threadId && repo == _repo) ShowWorking();
+                }
+                if (_convs.TryGetValue(repo + "|" + id, out var conv)) conv.Write(soFar);
+            });
+            var (answer, by, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, question, _host.Settings, run.Stop.Token, _host.Health, repo,
+                p => RelayAgents.ReadOnlyRunsGit(p), Written, images));
+            run.Stop.Token.ThrowIfCancellationRequested();
+            _asks.Remove(id);
+            var turn = answer is not null ? new ChatTurn(ChatTurn.Claude, answer.Text, DateTimeOffset.Now, By: by) : new ChatTurn(ChatTurn.Claude, "", DateTimeOffset.Now, Error: error ?? "No answer.");
+            var cards = new List<ChatTurn>();
             if (answer?.Plan is { } plan)
             {
-                var card = NewCard(repo, plan, question);
-                _turns.Add(new ChatTurn(ChangeRole, card.Id, DateTimeOffset.Now));
-                _ = RunChangeAsync(card); // Auto: it starts at once
+                var card = NewCard(repo, id, plan, question);
+                cards.Add(new ChatTurn(ChangeRole, card.Id, DateTimeOffset.Now, Plan: [plan.Message, ""]));
             }
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            Log.Error("git ask", ex);
-            _turns.Add(new ChatTurn(ChatTurn.Claude, "", DateTimeOffset.Now, Error: First(ex.Message)));
-        }
-        finally
-        {
-            _asking = false;
-            _chat.Show(_turns);
-        }
-    }
-
-    // ---- Changes: Claude works in a worktree of its own, and the result is a commit on the branch -------------------
-
-    /// <summary>A change Claude is about to make: its card, kept by id for the conversation; its buttons run here.</summary>
-    private GitChangeCard NewCard(string repo, GitPlan plan, string request)
-    {
-        var card = new GitChangeCard(repo, plan, request);
-        card.Stop += () => { if (_runs.TryGetValue(card, out var run)) run.Stop.Cancel(); };
-        card.Review += () => _ = ReviewAsync(card);
-        card.Undo += () => _ = UndoChangeAsync(card);
-        // Made but not on the branch yet: only that step again. Else the whole change.
-        card.Retry += () => _ = _runs.TryGetValue(card, out var run) ? LandChangeAsync(card, run) : RunChangeAsync(card);
-        card.Discard += () => _ = DiscardChangeAsync(card);
-        return _cards[card.Id] = card;
-    }
-
-    /// <summary>
-    /// Makes the change: a worktree of the branch on screen, an agent task (Relay, in Auto) in it with its steps on the
-    /// card as they happen, then <see cref="LandChangeAsync"/>. A stop or a failure throws the worktree away.
-    /// </summary>
-    private async Task RunChangeAsync(GitChangeCard card)
-    {
-        if (_runs.ContainsKey(card)) return;
-        if (_host.RelayTasks is not { } tasks)
-        {
-            card.Failed("Relay isn't set up for agent tasks: Settings → AI analysis.", stopped: false);
-            return;
-        }
-        var (repo, plan) = (card.Repo, card.Plan);
-        var model = GitAssist.Model(_host.Settings);
-        var run = _runs[card] = new ChangeRun(GitAgent.Folder(repo, plan.Branch), model.Provider);
-        card.Working(model.Model ?? model.Provider);
-        var agent = new AgentTask(tasks);
-        string? taskId = null;
-        var made = false;
-        try
-        {
-            run.Start = await _git.AddWorktreeAsync(repo, run.Folder, plan.Branch, plan.From, run.Stop.Token);
-            made = true;
-            Log.Write($"git: Claude works on {plan.From} in {run.Folder}");
-            taskId = await tasks.RunTaskAsync(new RelayTaskRequest(GitAgent.TaskPrompt(Name(repo), plan, card.Request), run.Folder, null, model.Provider, model.Model, "auto"), CancellationToken.None);
-            var result = await agent.WaitAsync(taskId, 0, step => App.RunOnUi(() => card.Step(step)), run.Stop.Token);
-            if (result.State != "done") throw new RelayTaskException(result.Error ?? "the agent stopped (" + result.State + ")");
-            run.Report = GitAgent.Report(result.Answer);
-            if ((await _git.WorktreeChangesAsync(run.Folder, run.Start, CancellationToken.None)).Count > 0)
+            var agents = answer?.Agents ?? [];
+            var children = agents.Select(a => GitThread.New(a.Plan.From, DateTimeOffset.Now, parentId: id, task: a.Task, title: a.Title)).ToList();
+            foreach (var child in children) cards.Add(new ChatTurn(AgentRole, child.Id, DateTimeOffset.Now));
+            var working = cards.Count > 0;
+            Change(repo, id, t => t with
             {
-                await LandChangeAsync(card, run);
-                return;
-            }
-            card.NoChange();
-            SayOn(card, run.Report.Text);
+                Turns = [.. t.Turns, turn, .. cards],
+                State = answer is null ? GitThreadState.Failed : working ? GitThreadState.Working : answer.Text.TrimEnd().EndsWith('?') ? GitThreadState.Waiting : GitThreadState.Done,
+                Status = answer is null ? "Couldn't answer" : working ? "Working" : answer.Text.TrimEnd().EndsWith('?') ? "Waiting for you · a question" : "Answered",
+                Next = answer?.Next,
+            });
+            if (cards.FirstOrDefault(c => c.Role == ChangeRole) is { } first) _ = RunChangeAsync(_cards[first.Text]); // Auto: it starts at once
+            for (var i = 0; i < children.Count; i++) StartAgent(repo, id, children[i], agents[i], question);
         }
-        catch (Exception) when (run.Stop.IsCancellationRequested)
+        catch (OperationCanceledException) when (run.Stop.IsCancellationRequested)
         {
-            if (taskId is not null) await agent.StopAsync(taskId);
-            card.Failed("", stopped: true);
+            _asks.Remove(id);
+            Change(repo, id, t => t with { Turns = [.. t.Turns, new ChatTurn(ChatTurn.Claude, "", DateTimeOffset.Now, Error: "Stopped.")], State = GitThreadState.Stopped, Status = "Stopped" });
         }
         catch (Exception ex)
         {
-            Log.Error("git change", ex);
-            card.Failed(First(ex.Message), stopped: false);
+            Log.Error("git ask", ex);
+            _asks.Remove(id);
+            Change(repo, id, t => t with { Turns = [.. t.Turns, new ChatTurn(ChatTurn.Claude, "", DateTimeOffset.Now, Error: First(ex.Message))], State = GitThreadState.Failed, Status = "Couldn't answer" });
         }
-        // Nothing to keep: the worktree and its branch go, so Try again can start over.
-        _runs.Remove(card);
-        if (made) await DropWorktreeAsync(card, run);
+        finally
+        {
+            if (_asks.TryGetValue(id, out var still) && ReferenceEquals(still, run)) _asks.Remove(id);
+            Settle(repo, id);
+        }
     }
+
+    /// <summary>A turn as Claude is sent it in the conversation so far: a change by what became of it, an agent by what it reported.</summary>
+    private string ForClaude(ChatTurn t) => t.Role switch
+    {
+        ChangeRole => _cards.GetValueOrDefault(t.Text)?.Note ?? (t.Plan is [_, { Length: > 0 } note] ? note : ""),
+        AgentRole => Thread(t.Text) is { } child ? $"(You started an agent: {child.Title}. {child.Status})" : "",
+        ReportRole => $"(The agent \"{t.By}\" reported back: {t.Text})",
+        TaskRole => "",
+        _ => t.Text,
+    };
+
+    /// <summary>Whether anything still runs for the thread: its question, a change, or an agent it started.</summary>
+    private bool Busy(string repo, string id) =>
+        _asks.ContainsKey(id)
+        || _cardThread.Any(c => c.Value == (repo, id) && _cards.TryGetValue(c.Key, out var card) && card.IsWorking)
+        || _host.GitThreads.All(repo).Any(t => t.ParentId == id && t.IsWorking);
 
     /// <summary>
-    /// The finished change as one commit on its branch. When it can't get there (uncommitted changes in the same file, a
-    /// clash with newer commits, a commit hook) the worktree stays, and the card says why with Try again.
+    /// After something for the thread ended: while anything still runs for it, it stays working (waiting for its agents,
+    /// if that's all); else its state stays what the end set. The status line and box follow.
     /// </summary>
-    private async Task LandChangeAsync(GitChangeCard card, ChangeRun run)
+    private void Settle(string repo, string id)
     {
-        var (repo, plan) = (card.Repo, card.Plan);
-        card.Committing();
-        try
+        var thread = Thread(repo, id);
+        if (thread is null) return;
+        var waiting = _host.GitThreads.All(repo).Where(t => t.ParentId == id && t.IsWorking).ToList();
+        var ownWork = _asks.ContainsKey(id) || _cardThread.Any(c => c.Value == (repo, id) && _cards.TryGetValue(c.Key, out var card) && card.IsWorking);
+        if (!ownWork && waiting.Count > 0)
         {
-            if (!run.Committed) await _git.CommitWorktreeAsync(run.Folder, run.Start, plan.Message, GitAgent.Trailer(run.Provider), CancellationToken.None);
-            run.Committed = true;
-            var hash = await _git.LandAsync(repo, run.Folder, plan.From, CancellationToken.None);
-            var commit = (await _git.LogAsync(repo, [hash], 1, CancellationToken.None))[0];
-            card.Committed(commit, await _git.FilesAsync(repo, hash, CancellationToken.None), run.Report.Tests);
-            Log.Write($"git: Claude committed {commit.Short} on {plan.From}");
-            SayOn(card, run.Report.Text);
-            if (repo != _repo) Toast(_root, $"{Name(repo)}: Claude committed \"{commit.Subject}\" on {plan.From}");
+            _activity[id] = ("Waiting", $"for {waiting.Count} agent{(waiting.Count == 1 ? "" : "s")} · {string.Join(", ", waiting.Select(w => w.Title))}", waiting.Min(w => w.Created), null);
+            if (!thread.IsWorking || thread.Status != "Waiting for agents")
+                Change(repo, id, t => t with { State = GitThreadState.Working, Status = "Waiting for agents" });
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        else if (!ownWork)
         {
-            Log.Error("git change commit", ex);
-            card.Blocked(First(ex.Message));
-            // Its card is gone with that repo's conversation: say where the change is.
-            if (repo != _repo) Toast(_root, $"{Name(repo)}: Claude's change is on {plan.Branch}, not on {plan.From}. {First(ex.Message)}", error: true);
-            return;
+            _activity.Remove(id);
+            if (thread.IsWorking) Change(repo, id, t => t with { State = GitThreadState.Done, Status = t.Status is "Working" or "Waiting for agents" or "Thinking" ? "Done" : t.Status });
         }
-        _runs.Remove(card);
-        await DropWorktreeAsync(card, run);
-        if (repo == _repo) await RefreshAsync();
+        if (repo == _repo && id == _threadId) ShowWorking();
     }
 
-    private async Task DropWorktreeAsync(GitChangeCard card, ChangeRun run)
+    /// <summary>The status line and Stop for the thread on screen: what it's on while anything runs for it.</summary>
+    private void ShowWorking()
     {
-        try { await _git.DiscardWorktreeAsync(card.Repo, run.Folder, card.Plan.Branch, CancellationToken.None); }
-        catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write($"git: couldn't remove {run.Folder}: {First(ex.Message)}"); }
-    }
-
-    /// <summary>What the agent said at the end, in place of what Claude said it would do (the turn over the card).</summary>
-    private void SayOn(GitChangeCard card, string text)
-    {
-        var at = _turns.FindIndex(t => t.Role == ChangeRole && t.Text == card.Id);
-        if (text.Length == 0 || at < 1 || _turns[at - 1].Role != ChatTurn.Claude) return;
-        _turns[at - 1] = _turns[at - 1] with { Text = text };
-        _chat.Show(_turns, thinking: _asking);
-    }
-
-    /// <summary>Review: the commit in its branch's graph, with its first file's diff open (Ask Claude steps back beside it).</summary>
-    private async Task ReviewAsync(GitChangeCard card)
-    {
-        if (card.Commit is not { } c || card.Repo != _repo) return;
-        if (_aiWide) WidenAssistant(false);
-        _selBranch = card.Plan.From;
-        _selCommit = c;
-        _picked.Clear();
-        MarkSelectedBranch();
-        ShowAskWhere();
-        await ShowBranchAsync(keepCommit: true);
-        if (_selBranch != card.Plan.From) return; // another branch was picked meanwhile
-        if (_selCommit?.Hash != c.Hash) await SelectCommitAsync(c); // further back than the graph goes
-        if (_openFile is null && _selCommit?.Hash == c.Hash && _commitFiles.Count > 0) await ShowFileAsync(c, _commitFiles[0]);
-    }
-
-    /// <summary>Undo: a new commit takes this one back.</summary>
-    private async Task UndoChangeAsync(GitChangeCard card)
-    {
-        if (card.Commit is not { } c || card.Repo != _repo) return;
-        card.Busy(true);
-        try
+        var id = _threadId;
+        var list = _listView.Visibility == Visibility.Visible;
+        if (!list && _repo.Length > 0 && _activity.TryGetValue(id, out var a) && Busy(_repo, id))
         {
-            await RunAsync("", async ct =>
+            _status.Show(a.Label, a.Detail, a.Since, a.By);
+            _ask.SetStop(() => StopThread(_repo, id));
+        }
+        else
+        {
+            _status.Hide();
+            _ask.SetStop(null);
+        }
+        ShowBox();
+    }
+
+    /// <summary>Stop: the question being answered, the changes being made, and the agents it started.</summary>
+    private void StopThread(string repo, string id)
+    {
+        if (_asks.TryGetValue(id, out var run)) run.Stop.Cancel();
+        foreach (var (cardId, at) in _cardThread.ToList())
+            if (at == (repo, id) && _cards.TryGetValue(cardId, out var card) && _runs.TryGetValue(card, out var change)) change.Stop.Cancel();
+        foreach (var child in _host.GitThreads.All(repo).Where(t => t.ParentId == id && t.IsWorking)) StopThread(repo, child.Id);
+    }
+
+    // ---- Follow-ups and starters -------------------------------------------------------------------------------------
+
+    /// <summary>The follow-ups Claude offered after its last answer, under the conversation, while nothing runs.</summary>
+    private void ShowNext(GitThread thread)
+    {
+        var list = thread.IsWorking || thread.IsAgent ? [] : thread.Next ?? [];
+        foreach (var gone in _nextButtons.Keys.Where(k => !list.Contains(k)).ToList())
+        {
+            _next.Children.Remove(_nextButtons[gone]);
+            _nextButtons.Remove(gone);
+        }
+        for (var i = 0; i < list.Count; i++)
+        {
+            var text = list[i];
+            if (!_nextButtons.TryGetValue(text, out var button))
             {
-                await _git.UndoAsync(card.Repo, card.Plan.From, c, ct);
-                card.Undone();
-            }, $"Undoing {c.Short} \"{c.Subject}\" clashes with later commits. Which lines, and how do I take it back?");
+                button = SentenceButton(text);
+                button.Click += (_, _) => Ask(text);
+                _nextButtons[text] = button;
+            }
+            if (_next.Children.IndexOf(button) != i)
+            {
+                _next.Children.Remove(button);
+                _next.Children.Insert(i, button);
+            }
         }
-        finally { card.Busy(false); }
+        _next.Visibility = list.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    /// <summary>Discard: a change that couldn't get onto its branch goes, with its worktree.</summary>
-    private async Task DiscardChangeAsync(GitChangeCard card)
+    /// <summary>A suggestion as a button that reads as a sentence: Claude's mark, then the words (not a label in capitals).</summary>
+    private static Button SentenceButton(string text)
     {
-        if (!_runs.TryGetValue(card, out var run)) return;
-        if (!await ConfirmAsync(_root.XamlRoot, "Discard this change?", $"What Claude did for \"{card.Plan.Message}\" is deleted.", "Discard", "Cancel")) return;
-        _runs.Remove(card);
-        card.Discarded();
-        await DropWorktreeAsync(card, run);
+        var button = CrewButton(ClaudeIcon(), text, text: true);
+        button.HorizontalAlignment = HorizontalAlignment.Left;
+        if (button.Content is StackPanel { Children: [_, TextBlock label] }) { label.Text = text; label.CharacterSpacing = 0; label.FontWeight = FontWeights.Normal; }
+        return button;
+    }
+
+    // An empty thread starts from the repo's suggestions: one element, moved to whichever empty thread is on screen.
+    private StackPanel? _starters;
+    private readonly StackPanel _starterList = new() { Spacing = 8 };
+    private readonly Dictionary<string, Border> _starterCards = [];
+
+    private void ShowStarters(AgentConversation conv)
+    {
+        var p = P;
+        _starters ??= new StackPanel
+        {
+            Spacing = 6,
+            Margin = new Thickness(8, 40, 8, 0),
+            Children =
+            {
+                new Viewbox { Width = 22, Height = 22, HorizontalAlignment = HorizontalAlignment.Center, Child = ClaudeIcon() },
+                new TextBlock { Text = "What should Claude do on this branch?", FontSize = 16, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = "It reads the repo, and in Auto commits each change for you to review.", FontSize = 12.5, Foreground = Theme.B(p.Text3), HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 16) },
+                _starterList,
+            },
+        };
+        // One element, so it leaves the empty thread it was in before.
+        if (_starters.Parent is Border old && !ReferenceEquals(conv.EmptyContent, _starters)) old.Child = null;
+        if (!ReferenceEquals(conv.EmptyContent, _starters)) conv.EmptyContent = _starters;
+        ShowSuggestions();
+    }
+
+    /// <summary>The repo's suggestions as an empty thread's starters, kept by their text; a click runs it.</summary>
+    private void ShowSuggestions()
+    {
+        var list = GitAssist.Suggestions(State(), MainBranch(), DateTimeOffset.Now).ToList();
+        if (_repo.Length > 0 && GitAssist.Auto(_host.Settings)) list.Add(new GitSuggestion(GitSuggestionKind.Ask, "Run the tests and fix what fails"));
+        var texts = list.Select(s => s.Text).ToHashSet();
+        foreach (var gone in _starterCards.Keys.Where(k => !texts.Contains(k)).ToList())
+        {
+            _starterList.Children.Remove(_starterCards[gone]);
+            _starterCards.Remove(gone);
+        }
+        for (var i = 0; i < list.Count; i++)
+        {
+            var s = list[i];
+            if (!_starterCards.TryGetValue(s.Text, out var card))
+            {
+                var p = P;
+                var glyph = s.Kind switch
+                {
+                    GitSuggestionKind.Pull or GitSuggestionKind.PullAll => "\uE896",
+                    GitSuggestionKind.Push => "\uE898",
+                    GitSuggestionKind.CreatePr => "\uE8AB",
+                    GitSuggestionKind.Stashes => "\uE7B8",
+                    _ => "\uE945",
+                };
+                var row = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 10,
+                    Children =
+                    {
+                        new FontIcon { Glyph = glyph, FontSize = 14, Foreground = Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center },
+                        new TextBlock { Text = s.Text, FontSize = 13, Foreground = Theme.B(p.Text1), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center },
+                    },
+                };
+                card = Pressable(new Border
+                {
+                    Background = Theme.B(p.Card),
+                    BorderBrush = Theme.B(p.Border),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(14, 10, 14, 10),
+                    Child = row,
+                }, async () => await RunSuggestionAsync(s));
+                _starterCards[s.Text] = card;
+            }
+            if (_starterList.Children.IndexOf(card) != i)
+            {
+                _starterList.Children.Remove(card);
+                _starterList.Children.Insert(i, card);
+            }
+        }
+    }
+
+    private async Task RunSuggestionAsync(GitSuggestion s)
+    {
+        switch (s.Kind)
+        {
+            case GitSuggestionKind.Pull: await PullAsync(); break;
+            case GitSuggestionKind.PullAll: await PullAllAsync(); break;
+            case GitSuggestionKind.Push: await PushAsync(); break;
+            case GitSuggestionKind.CreatePr: CreatePr(_createPr.Visibility == Visibility.Visible ? _createPr : _root, _current); break;
+            case GitSuggestionKind.Stashes: _tabs.Select(1); ShowLeft(); break;
+            case GitSuggestionKind.Ask: Ask(s.Text); break;
+        }
+    }
+
+    // ---- @ in the box: files, branches, issues ------------------------------------------------------------------------
+
+    private readonly Dictionary<string, IReadOnlyList<string>> _repoFiles = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The repo's files (git ls-files), read once a repo, the first time the box is used.</summary>
+    private async Task LoadFilesAsync(string repo)
+    {
+        if (repo.Length == 0 || _repoFiles.ContainsKey(repo)) return;
+        _repoFiles[repo] = [];
+        try
+        {
+            var text = await Task.Run(() => new ProcessGitRunner().RunAsync(repo, ["ls-files"], CancellationToken.None));
+            _repoFiles[repo] = text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write($"git: no file list for @: {First(ex.Message)}"); _repoFiles.Remove(repo); }
+    }
+
+    /// <summary>What an @word may be: files and folders of the repo, its branches, and open issues Crew knows (no Jira call).</summary>
+    private IReadOnlyList<Crew.Core.Issues.MentionSuggestion> Mentions(string partial)
+    {
+        if (_repo.Length == 0) return [];
+        var list = new List<Crew.Core.Issues.MentionSuggestion>();
+        bool Has(string s) => s.Contains(partial, StringComparison.OrdinalIgnoreCase);
+        int Rank(string s) => s.StartsWith(partial, StringComparison.OrdinalIgnoreCase) ? 0 : System.IO.Path.GetFileName(s.TrimEnd('/')).StartsWith(partial, StringComparison.OrdinalIgnoreCase) ? 1 : 2;
+        var files = _repoFiles.GetValueOrDefault(_repo) ?? [];
+        if (partial.Length > 0)
+        {
+            var folders = files.Select(f => f.LastIndexOf('/') is var at and > 0 ? f[..(at + 1)] : null).OfType<string>()
+                .GroupBy(f => f).Where(g => Has(g.Key)).OrderBy(g => Rank(g.Key)).ThenBy(g => g.Key.Length).Take(2);
+            list.AddRange(folders.Select(g => new Crew.Core.Issues.MentionSuggestion(g.Key, g.Key, false, "\uE8B7", $"folder · {g.Count()} files")));
+            list.AddRange(files.Where(Has).OrderBy(Rank).ThenBy(f => f.Length).Take(5).Select(f => new Crew.Core.Issues.MentionSuggestion(f, f, false, "\uE8A5", "file")));
+        }
+        list.AddRange(_branches.Select(b => b.Name).Where(b => partial.Length == 0 || Has(b)).OrderBy(Rank).Take(3)
+            .Select(b => new Crew.Core.Issues.MentionSuggestion(b, b, false, "\uE8AB", b == _current ? "branch · checked out" : "branch")));
+        if (_host.OpenIssues.Kept is { } issues)
+            list.AddRange(issues.Where(i => partial.Length > 0 && (i.Key.StartsWith(partial, StringComparison.OrdinalIgnoreCase) || i.Summary.Contains(partial, StringComparison.OrdinalIgnoreCase))).Take(3)
+                .Select(i => new Crew.Core.Issues.MentionSuggestion(i.Key, i.Key, false, "\uE7C3", i.Summary.Length > 40 ? i.Summary[..39] + "…" : i.Summary)));
+        return list.Take(10).ToList();
     }
 
     /// <summary>The picked commit's diff for the assistant, file by file, until it's over <paramref name="max"/> characters.</summary>
@@ -417,49 +719,5 @@ internal sealed partial class GitPage
             catch (Exception ex) when (ex is not OperationCanceledException) { text.AppendLine($"({f.Path}: {First(ex.Message)})"); }
         }
         return text.ToString();
-    }
-
-    /// <summary>The repo's suggestions as buttons, kept by their text; a click runs it.</summary>
-    private void ShowSuggestions()
-    {
-        var list = GitAssist.Suggestions(State(), MainBranch(), DateTimeOffset.Now);
-        var texts = list.Select(s => s.Text).ToHashSet();
-        foreach (var gone in _suggestionButtons.Keys.Where(k => !texts.Contains(k)).ToList())
-        {
-            _suggestions.Children.Remove(_suggestionButtons[gone]);
-            _suggestionButtons.Remove(gone);
-        }
-        for (var i = 0; i < list.Count; i++)
-        {
-            var s = list[i];
-            if (!_suggestionButtons.TryGetValue(s.Text, out var button))
-            {
-                button = CrewButton(ClaudeIcon(), s.Text, text: true);
-                button.HorizontalAlignment = HorizontalAlignment.Left;
-                // A suggestion reads as a sentence, not a button label in capitals.
-                if (button.Content is StackPanel { Children: [_, TextBlock label] }) { label.Text = s.Text; label.CharacterSpacing = 0; label.FontWeight = FontWeights.Normal; }
-                button.Click += async (_, _) => await RunSuggestionAsync(s);
-                _suggestionButtons[s.Text] = button;
-            }
-            if (_suggestions.Children.IndexOf(button) != i)
-            {
-                _suggestions.Children.Remove(button);
-                _suggestions.Children.Insert(i, button);
-            }
-        }
-        ((FrameworkElement)_suggestions.Tag).Visibility = list.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private async Task RunSuggestionAsync(GitSuggestion s)
-    {
-        switch (s.Kind)
-        {
-            case GitSuggestionKind.Pull: await PullAsync(); break;
-            case GitSuggestionKind.PullAll: await PullAllAsync(); break;
-            case GitSuggestionKind.Push: await PushAsync(); break;
-            case GitSuggestionKind.CreatePr: CreatePr(_createPr.Visibility == Visibility.Visible ? _createPr : _root, _current); break;
-            case GitSuggestionKind.Stashes: _tabs.Select(1); ShowLeft(); break;
-            case GitSuggestionKind.Ask: Ask(s.Text); break;
-        }
     }
 }

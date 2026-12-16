@@ -22,7 +22,7 @@ internal sealed class AgentConversation
     /// <summary>The answer being written, in place of the skeleton: the same element an answer turn gets.</summary>
     private readonly FrameworkElement _writing;
     private readonly Action<ChatTurn> _write;
-    private readonly TextBlock _empty;
+    private readonly Border _empty;
     private bool _bottomPending;
 
     public ScrollViewer Root { get; }
@@ -31,7 +31,7 @@ internal sealed class AgentConversation
     public AgentConversation(string empty)
     {
         var p = Theme.Current;
-        _empty = new TextBlock { Text = empty, FontSize = 13, Foreground = Theme.B(p.Text3), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 24, 0, 0) };
+        _empty = new Border { Child = new TextBlock { Text = empty, FontSize = 13, Foreground = Theme.B(p.Text3), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 24, 0, 0) } };
         // The agent's answer on its way: its name over a skeleton.
         _thinking = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed, Children = { Label("CLAUDE", p.Text3), SkeletonLines(2) } };
         (_writing, _write) = Agent();
@@ -94,6 +94,13 @@ internal sealed class AgentConversation
         _thinking.Visibility = Visibility.Collapsed;
         _writing.Visibility = Visibility.Visible;
         if (follow) ScrollToEnd();
+    }
+
+    /// <summary>What shows while there are no turns yet, in place of the words given at the start (a page's own starters).</summary>
+    public UIElement EmptyContent
+    {
+        get => _empty.Child;
+        set => _empty.Child = value;
     }
 
     private bool AtEnd() => Root.VerticalOffset >= Root.ScrollableHeight - 24;

@@ -580,7 +580,7 @@ public static class ActionControls
     /// Image files dragged onto the card are attached. Registered with handledEventsToo: the comment box
     /// handles drags itself (for text) and would otherwise swallow file drops.
     /// </summary>
-    internal static void AcceptImageDrops(Border card, Action<IReadOnlyList<UploadFile>> add, Action<string> showError, bool anyFile = false)
+    internal static void AcceptImageDrops(UIElement card, Action<IReadOnlyList<UploadFile>> add, Action<string> showError, bool anyFile = false)
     {
         card.AllowDrop = true;
         card.AddHandler(UIElement.DragOverEvent, new DragEventHandler((_, e) =>

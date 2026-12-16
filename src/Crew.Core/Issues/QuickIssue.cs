@@ -9,7 +9,9 @@ using Crew.Core.Settings;
 namespace Crew.Core.Issues;
 
 /// <summary>A suggestion shown after typing @: a team member or an issue type.</summary>
-public record MentionSuggestion(string Handle, string Label, bool IsType);
+/// <param name="Glyph">An icon for the kind of thing it is (a file, a branch, an issue), shown before it; null for people.</param>
+/// <param name="Detail">A quieter word after it ("folder · 6 files", "In Progress").</param>
+public record MentionSuggestion(string Handle, string Label, bool IsType, string? Glyph = null, string? Detail = null);
 
 /// <summary>Short @handles for team members, e.g. "sam.astor" → @sam; unique across the team.</summary>
 public static class Handles

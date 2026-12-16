@@ -19,6 +19,13 @@ public static class AgentAttachments
             .Select(l => l.Trim()).Where(l => l.StartsWith("- ")).Select(l => l[2..].Trim()).Where(l => l.Length > 0)];
     }
 
+    /// <summary>The request's own words: what comes before its list of attached files.</summary>
+    public static string Words(string request)
+    {
+        var at = request.IndexOf(Heading, StringComparison.Ordinal);
+        return (at < 0 ? request : request[..at]).Trim();
+    }
+
     public static bool IsImage(string path) => Images.Contains(Path.GetExtension(path).ToLowerInvariant());
 
     /// <summary>

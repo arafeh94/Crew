@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices.WindowsRuntime;
 using Crew.App.Services;
 using Crew.Core.Issues;
 using Crew.Core.Jira;
@@ -9,9 +10,9 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// Files attached to a box before it is sent (a Jira comment, a request to the widget builder, Self heal or Idea!):
-/// listed under the box as clickable names (an image opens in the image viewer) with an ×. One row per file, built
-/// when it is added and removed alone; nothing else is redrawn.
+/// Files attached to a box before it is sent (a Jira comment, a request to the widget builder, Self heal, Idea! or
+/// Ask Claude): an image as a thumbnail, any other file as its name, each with an × and a click to open it (an image
+/// in the image viewer). One element per file, built when it is added and removed alone; nothing else is redrawn.
 /// </summary>
 internal sealed class AttachedFiles
 {
@@ -22,14 +23,31 @@ internal sealed class AttachedFiles
     private readonly Dictionary<UploadFile, FrameworkElement> _rows = new(ReferenceEqualityComparer.Instance);
     private readonly Action<string> _error;
 
-    public StackPanel Root { get; } = new() { Spacing = 2, Visibility = Visibility.Collapsed };
+    public StackPanel Root { get; } = new() { Spacing = 4, Visibility = Visibility.Collapsed };
+
+    /// <summary>The images, side by side, before the other files' names.</summary>
+    private readonly StackPanel _tiles = new() { Orientation = Orientation.Horizontal, Spacing = 8, Visibility = Visibility.Collapsed };
     public IReadOnlyList<UploadFile> Files => _files;
     public int Count => _files.Count;
     /// <summary>A file was added or removed.</summary>
     public event Action? Changed;
 
     /// <param name="error">Shows a failure (a file that won't open), the way the box around it shows errors.</param>
-    public AttachedFiles(Action<string> error) => _error = error;
+    public AttachedFiles(Action<string> error)
+    {
+        _error = error;
+        Root.Children.Add(new ScrollViewer
+        {
+            Content = _tiles,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollMode = ScrollMode.Enabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollMode = ScrollMode.Disabled,
+            Padding = new Thickness(0, 6, 0, 2), // room for the ×, which stands out over the corner
+        });
+    }
+
+    private static bool IsImage(UploadFile f) => CommentService.IsImage(f.FileName);
 
     /// <summary>Adds files at the end, or at <paramref name="at"/> (0: back in front, after a failed send).</summary>
     public void Add(IEnumerable<UploadFile> files, int at = -1)
@@ -38,7 +56,7 @@ internal sealed class AttachedFiles
         if (added.Count == 0) return;
         var index = at < 0 ? _files.Count : Math.Min(at, _files.Count);
         _files.InsertRange(index, added);
-        for (var i = 0; i < added.Count; i++) Root.Children.Insert(index + i, Row(added[i]));
+        foreach (var file in added) Place(file);
         Shown();
     }
 
@@ -55,7 +73,8 @@ internal sealed class AttachedFiles
         if (_files.Count == 0) return;
         _files.Clear();
         _rows.Clear();
-        Root.Children.Clear();
+        _tiles.Children.Clear();
+        while (Root.Children.Count > 1) Root.Children.RemoveAt(1);
         Shown();
     }
 
@@ -63,14 +82,81 @@ internal sealed class AttachedFiles
     {
         if (!_rows.Remove(file, out var row)) return;
         _files.Remove(file);
-        Root.Children.Remove(row);
+        if (!_tiles.Children.Remove(row)) Root.Children.Remove(row);
         Shown();
     }
 
     private void Shown()
     {
         Root.Visibility = _files.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        ((FrameworkElement)Root.Children[0]).Visibility = _tiles.Visibility = _files.Any(IsImage) ? Visibility.Visible : Visibility.Collapsed;
         Changed?.Invoke();
+    }
+
+    /// <summary>The file's element, where its place in the list puts it: among the thumbnails, or the names.</summary>
+    private void Place(UploadFile file)
+    {
+        var before = _files.TakeWhile(f => !ReferenceEquals(f, file)).ToList();
+        if (IsImage(file)) _tiles.Children.Insert(before.Count(IsImage), Tile(file));
+        else Root.Children.Insert(1 + before.Count(f => !IsImage(f)), Row(file));
+    }
+
+    /// <summary>An image: its thumbnail (a click opens it), with an × at its corner.</summary>
+    private FrameworkElement Tile(UploadFile file)
+    {
+        var p = Theme.Current;
+        var picture = new Microsoft.UI.Xaml.Controls.Image { Stretch = Microsoft.UI.Xaml.Media.Stretch.UniformToFill };
+        _ = ShowAsync(picture, file.Data);
+        var open = Pressable(new Border
+        {
+            Width = 56,
+            Height = 56,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1),
+            BorderBrush = Theme.B(p.Border),
+            Background = Theme.B(p.Card2),
+            Child = new Border { CornerRadius = new CornerRadius(7), Child = picture },
+        }, async () =>
+        {
+            try { await Images.OpenAsync(file.FileName, file.Data); }
+            catch (Exception ex) { _error("Couldn't open the file: " + ex.Message); }
+        });
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(open, "Open " + file.FileName);
+        var remove = IconButton("\uE711", "Remove " + file.FileName);
+        remove.Width = remove.Height = 20;
+        ((FontIcon)remove.Content).FontSize = 9;
+        remove.Click += (_, _) => Remove(file);
+        // The × on a disc of its own, so it reads over any picture.
+        var corner = new Border
+        {
+            Background = Theme.B(p.Card2),
+            BorderBrush = Theme.B(p.Border),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(11),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, -6, -6, 0),
+            Child = remove,
+        };
+        var tile = new Grid { Margin = new Thickness(0, 0, 6, 0), Children = { open, corner } };
+        _rows[file] = tile;
+        return tile;
+    }
+
+    /// <summary>The picture, decoded small (a thumbnail doesn't need a 4K screenshot's pixels).</summary>
+    private static async Task ShowAsync(Microsoft.UI.Xaml.Controls.Image image, byte[] data)
+    {
+        try
+        {
+            using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+            await stream.WriteAsync(data.AsBuffer());
+            stream.Seek(0);
+            var bitmap = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage { DecodePixelWidth = 112 };
+            await bitmap.SetSourceAsync(stream);
+            image.Source = bitmap;
+        }
+        catch (Exception ex) { Log.Write("attach: no thumbnail: " + ex.Message); }
     }
 
     private FrameworkElement Row(UploadFile file)

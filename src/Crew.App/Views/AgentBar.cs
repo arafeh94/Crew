@@ -1,21 +1,31 @@
 using Crew.App.Services;
+using Microsoft.UI.Input;
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Shapes;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.System;
+using Windows.UI.Core;
 using static Crew.App.Views.WindowHelpers;
 
 namespace Crew.App.Views;
 
 /// <summary>
 /// The bar floating at the bottom of an agent's page once a round is done (a widget being tried, a Self heal or
-/// Idea! change): a box to ask the agent for more (Enter sends; pasted or dropped screenshots and files attach), and
-/// Send (or Enter) for it, and the page's buttons for that step (Undo, Cancel, Save; Restart; Fixed; Drop…). The page makes its buttons once and
-/// shows or hides them; the bar only lays them out.
+/// Idea! change, Ask Claude): a box to ask the agent for more, as many lines as it takes (Enter sends, Shift+Enter
+/// starts a new line; pasted or dropped screenshots and files attach, shown as thumbnails), Send (Stop while the agent
+/// works), and the page's buttons for that step (Undo, Cancel, Save; Restart; Fixed; Drop…). The page makes its
+/// buttons once and shows or hides them; the bar only lays them out.
 /// </summary>
 internal sealed class AgentBar
 {
     private readonly Button _attach = IconButton("\uE723", "Attach files");
     private readonly Button _send = IconButton("\uE724", "Send");
     private readonly Grid _inputRow, _row;
+    private readonly FontIcon _sendIcon;
+    private readonly Border _drop;
+    private Action? _stop;
 
     public Border Root { get; }
     public TextBox Input { get; }
@@ -27,9 +37,16 @@ internal sealed class AgentBar
     /// <summary>Something to send: text in the box or a file attached.</summary>
     public bool HasRequest => Input.Text.Trim().Length > 0 || Files.Count > 0;
 
+    /// <summary>Something open over the box that Enter is for (the suggestions popup): Enter doesn't send then.</summary>
+    public Func<bool>? Holding { get; set; }
+
+    /// <summary>The agent works: Send is Stop, and Enter sends nothing.</summary>
+    public bool Working => _stop is not null;
+
     public AgentBar(string placeholder, params FrameworkElement[] buttons)
     {
-        Input = new TextBox { PlaceholderText = placeholder, AcceptsReturn = false, MinWidth = 160 };
+        Input = new TextBox { PlaceholderText = placeholder, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinWidth = 160, MaxHeight = 170 };
+        ScrollViewer.SetVerticalScrollBarVisibility(Input, ScrollBarVisibility.Auto);
         Error = new TextBlock
         {
             Foreground = Theme.B(Theme.Current.Critical),
@@ -41,17 +58,25 @@ internal sealed class AgentBar
         Files = new AttachedFiles(ShowError);
         Files.AcceptPaste(Input);
         _attach.Click += async (_, _) => await Files.PickAsync();
-        Input.KeyDown += (_, e) =>
+        // Enter sends, Shift+Enter is a new line. Before the box sees it (it would add the line), and not while the
+        // suggestions popup has Enter for a pick.
+        Input.PreviewKeyDown += (_, e) =>
         {
-            if (e.Key != Windows.System.VirtualKey.Enter || !HasRequest) return;
+            if (e.Key != VirtualKey.Enter || e.Handled || Holding?.Invoke() == true) return;
+            if (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down)) return;
             e.Handled = true;
-            Send?.Invoke();
+            if (HasRequest && !Working) Send?.Invoke();
         };
 
-        _send.Click += (_, _) => { if (HasRequest) Send?.Invoke(); };
+        _sendIcon = (FontIcon)_send.Content;
+        _send.Click += (_, _) =>
+        {
+            if (_stop is { } stop) stop();
+            else if (HasRequest) Send?.Invoke();
+        };
         _send.IsEnabled = false;
-        Input.TextChanged += (_, _) => _send.IsEnabled = HasRequest;
-        Files.Changed += () => _send.IsEnabled = HasRequest;
+        Input.TextChanged += (_, _) => _send.IsEnabled = HasRequest || Working;
+        Files.Changed += () => _send.IsEnabled = HasRequest || Working;
         // The box takes the width the buttons leave (the bar is as wide as its place allows, up to 820), so the
         // buttons are never pushed off its edge: a fixed-width box pushed them out of a narrow tab.
         _inputRow = Columns(4, _attach, Input, _send);
@@ -69,9 +94,78 @@ internal sealed class AgentBar
             Margin = new Thickness(12, 12, 12, 24),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Bottom,
-            Child = new StackPanel { Spacing = 6, Children = { _row, Files.Root, Error } },
         };
-        ActionControls.AcceptImageDrops(Root, files => Files.Add(files), ShowError, anyFile: true);
+        _drop = DropZone();
+        Root.Child = new Grid { Children = { new StackPanel { Spacing = 6, Children = { Files.Root, _row, Error } }, _drop } };
+        AcceptDropsOn(Root);
+    }
+
+    /// <summary>
+    /// Files dropped anywhere on <paramref name="area"/> attach here (the bar itself, or the whole panel it's in); while
+    /// they're dragged over it, the bar says where they'll go.
+    /// </summary>
+    public void AcceptDropsOn(UIElement area)
+    {
+        ActionControls.AcceptImageDrops(area, files => { _drop.Visibility = Visibility.Collapsed; Files.Add(files); }, ShowError, anyFile: true);
+        area.AddHandler(UIElement.DragOverEvent, new DragEventHandler((_, e) =>
+        {
+            if (e.DataView.Contains(StandardDataFormats.StorageItems)) _drop.Visibility = Visibility.Visible;
+        }), handledEventsToo: true);
+        // A leave bubbles up from each child crossed: only one past the area's edge ends the drag here.
+        area.AddHandler(UIElement.DragLeaveEvent, new DragEventHandler((_, e) =>
+        {
+            if (area is not FrameworkElement f) return;
+            var at = e.GetPosition(f);
+            if (at.X <= 0 || at.Y <= 0 || at.X >= f.ActualWidth || at.Y >= f.ActualHeight) _drop.Visibility = Visibility.Collapsed;
+        }), handledEventsToo: true);
+        area.AddHandler(UIElement.DropEvent, new DragEventHandler((_, _) => _drop.Visibility = Visibility.Collapsed), handledEventsToo: true);
+    }
+
+    /// <summary>Over the bar while files are dragged: a dashed outline, and what a drop does.</summary>
+    private static Border DropZone()
+    {
+        var p = Theme.Current;
+        var outline = new Rectangle
+        {
+            Stroke = Theme.B(p.AccentText),
+            StrokeThickness = 1.5,
+            StrokeDashArray = [5, 4],
+            RadiusX = 10,
+            RadiusY = 10,
+        };
+        var words = new StackPanel
+        {
+            Spacing = 4,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                new FontIcon { Glyph = "\uEB9F", FontSize = 20, Foreground = Theme.B(p.AccentText) },
+                new TextBlock { Text = "Drop to attach", FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), HorizontalAlignment = HorizontalAlignment.Center },
+                new TextBlock { Text = "Images and files", FontSize = 12, Foreground = Theme.B(p.Text2), HorizontalAlignment = HorizontalAlignment.Center },
+            },
+        };
+        return new Border
+        {
+            Background = Theme.B(p.Card),
+            CornerRadius = new CornerRadius(10),
+            Margin = new Thickness(-4),
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
+            Child = new Grid { Children = { outline, words } },
+        };
+    }
+
+    /// <summary>
+    /// The agent works (<paramref name="stop"/> stops it): Send turns into Stop, and Enter sends nothing. Null when it's
+    /// done: Send again.
+    /// </summary>
+    public void SetStop(Action? stop)
+    {
+        _stop = stop;
+        _sendIcon.Glyph = stop is null ? "\uE724" : "\uE71A";
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_send, stop is null ? "Send" : "Stop");
+        _send.IsEnabled = HasRequest || Working;
     }
 
     /// <summary>

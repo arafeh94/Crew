@@ -60,6 +60,7 @@ public static class GitAssist
         b.AppendLine("New branch, Stash, Apply/Pop/Drop on a stash, Cherry-pick, Revert, Merge into <current>, Create PR. For a conflict,");
         b.AppendLine("explain which files clash and how to resolve them (git commands are fine there).");
         b.AppendLine(changes ? GitAgent.PromptGuide : GitAgent.ReadOnlyGuide);
+        b.AppendLine(GitAgent.NextGuide);
         b.AppendLine();
         b.AppendLine($"Repository: {s.Repo}");
         b.AppendLine($"Checked out: {(s.Current.Length > 0 ? s.Current : "detached HEAD")}{(s.Dirty ? " (uncommitted changes)" : "")}");
@@ -96,7 +97,8 @@ public static class GitAssist
         }
         b.AppendLine();
         b.AppendLine("Question: " + question.Trim());
-        b.AppendLine("Reply as JSON: {\"answer\": \"...\"}" + (changes ? ", adding \"plan\": {\"branch\", \"steps\", \"message\"} only for a change." : ".") + " \"answer\" holds only your words, never this JSON again.");
+        b.AppendLine("Reply as JSON: {\"answer\": \"...\", \"next\": [...]}" + (changes ? ", adding \"plan\": {\"branch\", \"steps\", \"message\"} only for a change, and \"agents\" only for work an agent does beside it." : ".")
+            + " \"answer\" comes first and holds only your words, never this JSON again.");
         return b.ToString();
     }
 
@@ -143,8 +145,11 @@ public static class GitAssist
     /// Whether a provider's read-only mode can run git (<see cref="RelayAgents.ReadOnlyRunsGit"/>): the question is then
     /// asked in it, which loads a fifth of what Auto does. A change it plans is made in Auto all the same.
     /// </param>
+    /// <param name="onText">Gets the answer while it's written (its words so far, from a background thread).</param>
+    /// <param name="images">Images attached to the question, handed to the model to look at.</param>
     public static async Task<(GitAnswer? Answer, string? By, string? Error)> AskAsync(IRelay relay, GitState state, IReadOnlyList<(bool Mine, string Text)> history,
-        string question, CrewSettings s, CancellationToken ct, IModelHealth? health = null, string? folder = null, Func<string?, bool>? readsGit = null)
+        string question, CrewSettings s, CancellationToken ct, IModelHealth? health = null, string? folder = null, Func<string?, bool>? readsGit = null,
+        Action<string>? onText = null, IReadOnlyList<string>? images = null)
     {
         using var aiLabel = AiLog.As("Git", state.Repo);
         var from = state.SelectedBranch ?? state.Current;
@@ -156,7 +161,12 @@ public static class GitAssist
         {
             var mode = folder is null ? "readonly" : ModeFor(m, s.GitAskReadOnly);
             var ask = mode == "auto" && readsGit?.Invoke(m.Provider) == true ? "readonly" : mode;
-            return r with { Mode = ask, Cwd = folder, Prompt = mode == "auto" ? Prompt(state, history, question, now, reads: true, changes) : r.Prompt };
+            var written = onText is null ? null : (Action<string>)(soFar => { if (GitAgent.AnswerSoFar(soFar) is { Length: > 0 } words) onText(words); });
+            return r with
+            {
+                Mode = ask, Cwd = folder, Prompt = mode == "auto" ? Prompt(state, history, question, now, reads: true, changes) : r.Prompt,
+                OnText = written, Attachments = images is { Count: > 0 } ? images : r.Attachments,
+            };
         }
         var (ok, error) = await RelayTargets.AskFirstAsync<GitAnswer>(relay, Prompt(state, history, question, now, changes: changes), GitAgent.Schema, s,
             Parse, ct, health, job: AiJob.Git, shape: Shape, tools: true);

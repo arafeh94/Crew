@@ -101,7 +101,7 @@ internal sealed partial class GitPage
         body.Children.Add(right);
         // Every panel resizes: drag the line between two (the sizes are kept).
         _leftGrip = ResizeGrip.LeftColumn(body, () => _leftColumn, LeftWidth, 220, 600, 420, "Resize branches");
-        _aiGrip = ResizeGrip.RightColumn(body, _aiColumn, 2, AiWidth, 280, 760, 420, "Resize Ask Claude");
+        _aiGrip = ResizeGrip.RightColumn(body, _aiColumn, 2, AiWidth, 280, 760, 440, "Resize Ask Claude");
         FoldAssistant(AiFolded.Value == 1);
         FoldBranches(LeftFolded.Value == 1);
         Grid.SetRow(body, 1);
