@@ -990,7 +990,7 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
 
     /// <summary>What only this page shows of the issue (the shared fields change in place, see <see cref="ShowInPlace"/>).</summary>
     private static string Own(IssueDetail i) =>
-        $"{i.Type}|{i.Reporter?.AccountId}|{i.Description.Length}|{i.Description.GetHashCode()}|{i.Comments.Count}|{i.CommentTotal}|{i.Attachments?.Count}";
+        $"{IsSubtask(i.Type)}|{i.Reporter?.AccountId}|{i.Description.Length}|{i.Description.GetHashCode()}|{i.Comments.Count}|{i.CommentTotal}|{i.Attachments?.Count}";
 
     private static readonly TimeSpan WatchEvery = TimeSpan.FromSeconds(5);
     private bool _watching;
@@ -1692,6 +1692,28 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
             catch (Exception ex) { Failed("Couldn't change the priority: " + ex.Message); }
         };
     }
+
+    private readonly GridPicker _typePicker = new();
+    private bool _typeWired;
+
+    private void WireType()
+    {
+        if (_typeWired) return;
+        _typeWired = true;
+        _typePicker.Changed += async name =>
+        {
+            if (name.Length == 0 || name.Equals(_ctx?.Issue.Type, StringComparison.OrdinalIgnoreCase)) return;
+            try
+            {
+                await _host.SetTypeAsync(_key, name, CancellationToken.None);
+                Done($"{_key} is now: {name}.");
+            }
+            catch (Exception ex) { Failed("Couldn't change the type: " + ex.Message); }
+        };
+    }
+
+    /// <summary>A sub-task lives under its parent: Jira doesn't turn it into another type with an edit (nor the other way).</summary>
+    private static bool IsSubtask(string? type) => (type ?? "").Contains("sub", StringComparison.OrdinalIgnoreCase);
 
     internal static string PriorityGlyph(string name) => name.ToLowerInvariant() switch
     {

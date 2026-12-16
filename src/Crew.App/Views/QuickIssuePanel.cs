@@ -1301,9 +1301,9 @@ public sealed class QuickIssuePanel
         catch (JiraException ex) when (ex.Message.StartsWith("Created ", StringComparison.Ordinal))
         {
             // The issue exists (its images, tier or date failed): never leave a draft that would create it twice.
-            Toast((FrameworkElement)Root, ex.Message, error: true);
             Settle(null);
             ResetAll();
+            Show(ex.Message["Created ".Length..].Split(',')[0], ex.Message, error: true);
         }
         catch (JiraException ex) { ShowError(ex.Message); }
         catch (HttpRequestException ex) { ShowError("Can't reach Jira: " + ex.Message); }
@@ -1331,10 +1331,21 @@ public sealed class QuickIssuePanel
     private void Done(CreatedIssue created, int links = 0)
     {
         Settle(created);
-        var key = created.Key;
         var with = links switch { 0 => "", 1 => " with 1 link", var n => $" with {n} links" };
-        Toast((FrameworkElement)Root, $"Created {key}{with}", action: ("Open", () => App.OpenIssue(key)));
         ResetAll(); // the tiles, ready for the next one
+        Show(created.Key, $"Created {created.Key}{with}");
+    }
+
+    /// <summary>
+    /// Opens a new issue beside the board, to change the rest or comment on it at once. False when it didn't (another
+    /// issue was opened there meanwhile): the toast then has Open.
+    /// </summary>
+    public Func<string, bool>? ShowCreated { get; set; }
+
+    private void Show(string key, string message, bool error = false)
+    {
+        var shown = ShowCreated?.Invoke(key) == true;
+        Toast((FrameworkElement)Root, message, error, shown ? null : ("Open", () => App.OpenIssue(key)));
     }
 
     /// <summary>Back to an empty note; asks first when the title or description was typed by hand.</summary>

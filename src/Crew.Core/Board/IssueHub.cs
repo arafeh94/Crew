@@ -10,6 +10,7 @@ namespace Crew.Core.Board;
 public sealed record IssuePatch(string Key)
 {
     public string? Summary { get; init; }
+    public string? Type { get; init; }
     public string? Status { get; init; }
     public string? StatusCategory { get; init; }
     public DateTimeOffset? StatusChanged { get; init; }
@@ -30,6 +31,7 @@ public sealed record IssuePatch(string Key)
     public IssuePatch Then(IssuePatch next) => this with
     {
         Summary = next.Summary ?? Summary,
+        Type = next.Type ?? Type,
         Status = next.Status ?? Status,
         StatusCategory = next.Status is null ? StatusCategory : next.StatusCategory,
         StatusChanged = next.StatusChanged ?? StatusChanged,
@@ -51,6 +53,7 @@ public sealed record IssuePatch(string Key)
     /// <summary>Everything a board read knows of the issue (Jira's copy).</summary>
     public static IssuePatch Of(JiraIssue i) => new(i.Key)
     {
+        Type = i.Type,
         Summary = i.Summary,
         Status = i.Status,
         StatusCategory = i.StatusCategory,
@@ -69,6 +72,7 @@ public sealed record IssuePatch(string Key)
     /// <summary>Everything an issue read knows of the shared fields (Jira's copy).</summary>
     public static IssuePatch Of(IssueDetail i) => new(i.Key)
     {
+        Type = i.Type,
         Summary = i.Summary,
         Status = i.Status,
         StatusCategory = i.StatusCategory,
@@ -86,6 +90,7 @@ public sealed record IssuePatch(string Key)
 
     public JiraIssue ApplyTo(JiraIssue i) => i with
     {
+        Type = Type ?? i.Type,
         Summary = Summary ?? i.Summary,
         Status = Status ?? i.Status,
         StatusCategory = Status is null ? i.StatusCategory : StatusCategory ?? i.StatusCategory,
@@ -104,6 +109,7 @@ public sealed record IssuePatch(string Key)
     /// </summary>
     public IssueDetail ApplyTo(IssueDetail i) => i with
     {
+        Type = Type ?? i.Type,
         Summary = Summary ?? i.Summary,
         Status = Status ?? i.Status,
         StatusCategory = Status is null ? i.StatusCategory : StatusCategory ?? i.StatusCategory,

@@ -8,7 +8,8 @@ namespace Crew.App.Services;
 /// Updates, on a click. Looks at start and every few hours, notifies once per new version, and Update (the
 /// notification's button, or Settings → General) installs it:
 /// - installed from a clone (build\package.ps1 -Install wrote source.json): new commits on origin/main (git fetch only);
-///   Update runs build\update.ps1: pull, package.ps1 -Install, start Crew again.
+///   Update runs build\update.ps1: take GitHub's main whatever the clone holds (its own work is kept aside),
+///   package.ps1 -Install, start Crew again.
 /// - installed from a GitHub release (no source.json): the latest release; Update downloads its MSIX, checks it
 ///   against its SHA-256 and installs it, then starts Crew again.
 /// </summary>
@@ -115,7 +116,6 @@ public static class Updates
         WaitingForTerminals = false;
         if (FromRelease) return RunRelease();
         if (Source is not { } source) return "Crew wasn't installed with build\\package.ps1 -Install, so it can't update itself.";
-        if (Status?.Blocker is { } why) return why;
         var script = Path.Combine(source.Repo, "build", "update.ps1");
         if (!File.Exists(script)) return $"{script} is missing.";
         try

@@ -84,6 +84,7 @@ public sealed partial class IssuePage
         ToolTipService.SetToolTip(_title, i.Summary);
         TitleChanged?.Invoke(i.Summary);
         WirePriority();
+        WireType();
         WireParent();
         _currentPriority = i.Priority;
         _currentParent = i.Parent?.Key ?? "";
@@ -102,6 +103,7 @@ public sealed partial class IssuePage
         _linkPills.Clear();
         _statusTile = null;
         _priorityTile = null;
+        _typeTile = null;
         _assigneeTile = null;
         _rolesCount = null;
         _parentSlot = null;
@@ -422,7 +424,7 @@ public sealed partial class IssuePage
     /// <summary>The sub-tasks, inside the Details card (null for a sub-task, which has none).</summary>
     private Border? Subtasks(IssueDetail i)
     {
-        if ((i.Type ?? "").Contains("sub", StringComparison.OrdinalIgnoreCase)) return null;
+        if (IsSubtask(i.Type)) return null;
         var slot = new Border();
         _subtaskSlots.Add(slot);
         FillSubtasks(slot);
@@ -715,6 +717,7 @@ public sealed partial class IssuePage
     /// <summary>The Status tile's dot and value, changed in place when a move is announced (before the reload).</summary>
     private (Border Dot, TextBlock Value, TextBlock? Note)? _statusTile;
     private (StackPanel Meter, TextBlock Text)? _priorityTile;
+    private (FontIcon Icon, TextBlock Text, FrameworkElement Tile)? _typeTile;
     private (StackPanel Value, TextBlock Text)? _assigneeTile;
     private (Grid Grid, FrameworkElement Tile)? _parentSlot;
 
@@ -727,7 +730,7 @@ public sealed partial class IssuePage
 
     /// <summary>
     /// The issue's shared fields as they are now (an edit made in Crew, or Jira's copy), shown in the elements already
-    /// on the page: the title, the Status, Priority and Assignee tiles and the epic. Only what changed is touched;
+    /// on the page: the title, the Type, Status, Priority and Assignee tiles and the epic. Only what changed is touched;
     /// nothing else is drawn again, and an open dropdown stays open.
     /// </summary>
     private void ShowInPlace(IssueContext before, IssueContext now)
@@ -750,6 +753,16 @@ public sealed partial class IssuePage
                 t.Value.Text = b.Status;
                 t.Dot.Background = Theme.B(Theme.Status(b.Status));
                 if (t.Note is { } note) note.Text = StatusNote(b, now.History);
+            }
+        }
+        if (a.Type != b.Type)
+        {
+            _typeIcon.Glyph = Glyphs.Type(b.Type ?? "task");
+            if (_typeTile is { } ty)
+            {
+                ty.Icon.Glyph = Glyphs.Type(b.Type ?? "task");
+                ty.Text.Text = b.Type ?? "Unknown";
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ty.Tile, $"Type: {b.Type ?? "unknown"}. Change");
             }
         }
         if (a.Priority != b.Priority)
@@ -782,8 +795,8 @@ public sealed partial class IssuePage
             {
                 // The epic tile alone (its buttons differ with and without an epic); the card around it stays.
                 var tile = ParentTile(b);
-                Grid.SetRow(tile, 2);
-                Grid.SetColumn(tile, 1);
+                Grid.SetRow(tile, 3);
+                Grid.SetColumnSpan(tile, 2);
                 slot.Grid.Children[at] = tile;
                 _parentSlot = (slot.Grid, tile);
             }
@@ -867,8 +880,8 @@ public sealed partial class IssuePage
     }
 
     /// <summary>
-    /// Details: Status, Priority, Assignee and Reporter tiles, then the due date and the parent. Status, Priority,
-    /// Assignee and Parent open their pickers (the same ones as everywhere) and change the issue right on pick.
+    /// Details: Type, Status, Priority, Due date, Assignee and Reporter tiles, then the parent at full width. All but
+    /// Reporter open their pickers (the same ones as everywhere) and change the issue right on pick.
     /// </summary>
     private FrameworkElement DetailsCard(IssueContext ctx)
     {
@@ -876,7 +889,7 @@ public sealed partial class IssuePage
         var grid = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        for (var r = 0; r < 3; r++) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        for (var r = 0; r < 4; r++) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         void Place(FrameworkElement e, int row, int col, int span = 1)
         {
             Grid.SetRow(e, row);
@@ -885,13 +898,35 @@ public sealed partial class IssuePage
             grid.Children.Add(e);
         }
 
+        // Type: the project's own types in the tile picker. A sub-task's is shown only.
+        var typeIcon = new FontIcon { Glyph = Glyphs.Type(i.Type ?? "task"), FontSize = 14, Foreground = Theme.B(P.Text1) };
+        var typeText = new TextBlock { Text = i.Type ?? "Unknown" };
+        var typeTile = Tile("Type", Value(typeIcon, typeText));
+        _typeTile = (typeIcon, typeText, typeTile);
+        if (IsSubtask(i.Type)) Place(typeTile, 0, 0);
+        else
+        {
+            Place(Pressable(typeTile, async () =>
+            {
+                try
+                {
+                    var all = await _host.IssueTypeNamesAsync(_key[.._key.LastIndexOf('-')], CancellationToken.None);
+                    var current = _ctx?.Issue.Type ?? i.Type;
+                    _typePicker.Set(all.Select(n => (n, n, Glyphs.Type(n))).ToList(), all.FirstOrDefault(n => n.Equals(current, StringComparison.OrdinalIgnoreCase)) ?? "");
+                    _typePicker.OpenAt(typeTile);
+                }
+                catch (Exception ex) { Failed("Couldn't read the types: " + ex.Message); }
+            }), 0, 0);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(typeTile, $"Type: {i.Type ?? "unknown"}. Change");
+        }
+
         // Status: where it is, since when and from where.
         var dot = StatusDot(i.Status);
         var statusText = new TextBlock { Text = i.Status };
         var statusTile = Tile("Status", Value(dot, statusText), StatusNote(i, ctx.History));
         _statusTile = (dot, statusText, ((StackPanel)statusTile.Child).Children.OfType<TextBlock>().LastOrDefault());
         // The issue as it is at the click (a change since the draw is shown in place, not drawn again).
-        Place(Pressable(statusTile, () => _ = OpenStatusAsync(_ctx?.Issue ?? i, statusTile)), 0, 0);
+        Place(Pressable(statusTile, () => _ = OpenStatusAsync(_ctx?.Issue ?? i, statusTile)), 0, 1);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(statusTile, $"Status: {i.Status}. Change");
 
         // Priority: the meter and the name; Jira's priorities in the tile picker.
@@ -909,8 +944,10 @@ public sealed partial class IssuePage
                 _priorityPicker.OpenAt(priorityTile);
             }
             catch (Exception ex) { Failed("Couldn't read the priorities: " + ex.Message); }
-        }), 0, 1);
+        }), 1, 0);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(priorityTile, $"Priority: {i.Priority ?? "none"}. Change");
+
+        Place(DueTile(i.Due), 1, 1);
 
         // Assignee: one person (the shared people picker).
         var assigneeText = new TextBlock { Text = PeopleNames.Of(i.Assignee, "Unassigned") };
@@ -922,16 +959,15 @@ public sealed partial class IssuePage
         ShowRolesCount();
         if (_assignments is null) _ = LoadRolesAsync();
         // The people picker for the issue as it is at the click.
-        Place(Pressable(assignTile, () => { if (!_assigning) _ = OpenAssignmentsAsync(assignTile, AssignPicker(_ctx?.Issue ?? i)); }), 1, 0);
+        Place(Pressable(assignTile, () => { if (!_assigning) _ = OpenAssignmentsAsync(assignTile, AssignPicker(_ctx?.Issue ?? i)); }), 2, 0);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(assignTile, $"Assignee: {PeopleNames.Of(i.Assignee, "unassigned")}. Change");
 
         // Reporter: shown, not changed here.
-        Place(Tile("Reporter", Value(Avatar(i.Reporter is { } by ? PeopleNames.Of(by) : null, 20), new TextBlock { Text = PeopleNames.Of(i.Reporter, "Unknown") })), 1, 1);
+        Place(Tile("Reporter", Value(Avatar(i.Reporter is { } by ? PeopleNames.Of(by) : null, 20), new TextBlock { Text = PeopleNames.Of(i.Reporter, "Unknown") })), 2, 1);
 
-        // Due date, then the parent beside it (green when there is one, with Change and remove).
-        Place(DueTile(i.Due), 2, 0);
+        // The parent at full width, so its title has room (green when there is one, with Change and remove).
         var parentTile = ParentTile(i);
-        Place(parentTile, 2, 1);
+        Place(parentTile, 3, 0, 2);
         _parentSlot = (grid, parentTile);
 
         var body = new StackPanel { Spacing = 10, Children = { Head("Details"), grid } };

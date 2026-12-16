@@ -57,6 +57,12 @@ public sealed partial class MainWindow : Window
             w.Hide();
         };
         _actions.NewTaskFor = _quick.Prefill;
+        _quick.ShowCreated = key =>
+        {
+            if (_panel is { } open) return open.Key == key.ToUpperInvariant(); // opened while Jira was creating it: theirs stays
+            ShowTaskPanel(key);
+            return true;
+        };
         _deadlines.Open = (key, preview) => ShowTaskPanel(key, preview);
         Content = Tabs(Layout());
         WheelPassThrough((UIElement)Content);

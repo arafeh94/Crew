@@ -25,9 +25,6 @@ public class UpdateCheckerTests
         ["rev-parse origin/main"] = "abc123\n",
         ["rev-list --count"] = behind + "\n",
         ["log"] = "Pull Requests: side panel\n",
-        ["rev-parse --abbrev-ref"] = "main\n",
-        ["status"] = "",
-        ["rev-list --count origin/main..HEAD"] = "0",
     };
 
     [Fact] public async Task Counts_new_commits_on_main_and_only_fetches()
@@ -35,7 +32,7 @@ public class UpdateCheckerTests
         var answers = Clean();
         var git = new FakeGit(answers);
         var s = await new UpdateChecker(git).CheckAsync(new UpdateSource(Repo(), "old1"), CancellationToken.None);
-        Assert.Equal(new UpdateStatus(3, "abc123", "Pull Requests: side panel", null), s);
+        Assert.Equal(new UpdateStatus(3, "abc123", "Pull Requests: side panel"), s);
         Assert.True(s.Ready);
         Assert.Equal(["fetch", "--quiet", "origin", "main"], git.Calls[0]);
         Assert.Contains(git.Calls, c => c.SequenceEqual(["rev-list", "--count", "old1..origin/main"]));
@@ -46,24 +43,6 @@ public class UpdateCheckerTests
     {
         var s = await new UpdateChecker(new FakeGit(Clean("0"))).CheckAsync(new UpdateSource(Repo(), "abc123"), CancellationToken.None);
         Assert.False(s.Ready);
-        Assert.Null(s.Blocker);
-    }
-
-    [Fact] public async Task Another_branch_or_local_changes_block_the_update()
-    {
-        var branch = Clean(); branch["rev-parse --abbrev-ref"] = "feature/x\n";
-        var s = await new UpdateChecker(new FakeGit(branch)).CheckAsync(new UpdateSource(Repo(), "old1"), CancellationToken.None);
-        Assert.Equal("Crew's folder is on feature/x, not main.", s.Blocker);
-        Assert.False(s.Ready);
-
-        var dirty = Clean(); dirty["status"] = " M README.md\n";
-        Assert.Equal("Crew's folder has local changes.", (await new UpdateChecker(new FakeGit(dirty)).CheckAsync(new UpdateSource(Repo(), "old1"), CancellationToken.None)).Blocker);
-    }
-
-    [Fact] public void Unpushed_commits_on_main_block_the_update()
-    {
-        Assert.Equal("Crew's folder has 2 commits on main that aren't on GitHub.", UpdateChecker.Blocker("main", false, 2));
-        Assert.Null(UpdateChecker.Blocker("main", false, 0));
     }
 
     [Fact] public void Source_file_is_read_and_a_broken_one_is_ignored()

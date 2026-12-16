@@ -364,7 +364,7 @@
   };
   const live = () => S.mode !== "idle" && !S.result;
 
-  // ---------- the squares (built once; flipping only moves them)
+  // ---------- the squares (built once; turning the board only moves them)
   const sqEls = [];
   for (let s = 0; s < 64; s++) {
     const e = el("div", "sq" + (C.light(s) ? "" : " d"));
@@ -376,7 +376,8 @@
   }
   const colRow = s => S.orient === "w" ? [C.fileOf(s), 7 - C.rankOf(s)] : [7 - C.fileOf(s), C.rankOf(s)];
   const fromColRow = (col, row) => S.orient === "w" ? C.at(col, 7 - row) : C.at(7 - col, row);
-  function orientSquares() {
+  /** Turns the board to S.orient: the squares, and the pieces on them (one that stays on its square moves on screen too). */
+  function orientSquares(animate) {
     S.cursor = S.orient === "w" ? 12 : 52; // the keyboard cursor starts on the king's pawn of the side at the bottom
     for (let s = 0; s < 64; s++) {
       const [col, row] = colRow(s), e = sqEls[s];
@@ -384,6 +385,7 @@
       setText(e._rk, col === 0 ? String(C.rankOf(s) + 1) : "");
       setText(e._fl, row === 7 ? C.FILES[C.fileOf(s)] : "");
     }
+    for (const x of pieces.values()) placeEl(x, animate);
   }
 
   // ---------- the pieces: one element per piece, kept while it is on the board; a move slides it
@@ -1041,7 +1043,7 @@
       : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5zM22 9l-6 6M16 9l6 6"/></svg>`;
   }
   $("soundBtn").onclick = () => { prefs.sound = !prefs.sound; savePrefs(); renderHead(); if (prefs.sound) sound("move"); };
-  $("flipBtn").onclick = () => { S.orient = C.other(S.orient); orientSquares(); for (const x of pieces.values()) placeEl(x, true); renderBars(); renderMarks(); if (S.promo) hidePromo(true); };
+  $("flipBtn").onclick = () => { S.orient = C.other(S.orient); orientSquares(true); renderBars(); renderMarks(); if (S.promo) hidePromo(true); };
 
   function segment(box, items, value, onPick) {
     if (!box.children.length) for (const [v, label] of items) box.append(btn("", label, () => onPick(v)));

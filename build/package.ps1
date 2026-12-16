@@ -2,7 +2,9 @@
 #   build\package.ps1            -> prints the .msix path
 #   build\package.ps1 -Install   -> also installs (or updates) it for the current user, and records the clone and
 #                                   commit for Crew's update check (build\update.ps1 runs this after a pull)
-# -NoTests skips the test run: for a reload when the change's own tests already passed.
+# -Install skips the tests: GitHub runs them on every push, and one that fails on a slow PC would stop an update (also
+# one started by an older build\update.ps1). To run them: dotnet test tests\Crew.Core.Tests. Without -Install (the
+# release) they run, unless -NoTests.
 # Releases (.github/workflows/release.yml) sign with a certificate file instead of this PC's certificate:
 # CREW_PFX is its path and CREW_PFX_PASSWORD its password; -Version sets the version.
 param([switch]$Install, [switch]$NoTests, [string]$Version)
@@ -17,7 +19,7 @@ if ($env:CREW_PFX) {
     $signing = @("-p:PackageCertificateThumbprint=$((Get-Content $thumbFile -Raw).Trim())")
 }
 
-if (-not $NoTests) {
+if (-not $Install -and -not $NoTests) {
     Write-Host '== Tests'
     dotnet test (Join-Path $root 'tests\Crew.Core.Tests') --nologo
     if ($LASTEXITCODE -ne 0) { throw 'Tests failed; not packaging.' }

@@ -77,6 +77,7 @@ public sealed class TerminalSession
             Crew.Core.Signals.CrewBus.Publish(new Crew.Core.Signals.CrewSignal(Crew.Core.Signals.SignalKinds.TerminalDone,
                 $"{Title} finished", code == 0 ? "It finished without errors." : $"It stopped with exit code {code}.", null, ByMe: true, DateTimeOffset.UtcNow));
         };
+        pty.Listen();
         Changed?.Invoke();
         return null;
     }

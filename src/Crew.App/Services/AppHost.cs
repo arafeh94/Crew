@@ -532,6 +532,16 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         Edited(new IssuePatch(key) { Priority = priority });
     }
 
+    /// <summary>Changes an issue's type (Task, Bug, Epic…). Jira refuses one whose workflow lacks the issue's status.</summary>
+    public async Task SetTypeAsync(string issueKey, string type, CancellationToken ct)
+    {
+        await Jira.UpdateFieldsAsync(issueKey, new Dictionary<string, object?> { ["issuetype"] = new { name = type } }, ct);
+        var key = issueKey.ToUpperInvariant();
+        State.RecordAction(key, "type", type, Settings.IssueUrl(key), DateTimeOffset.UtcNow);
+        Changed(issueKey, what: $"type set to {type}");
+        Edited(new IssuePatch(key) { Type = type });
+    }
+
     /// <summary>Sets an issue's due date (Jira's Due date), or clears it with null.</summary>
     public async Task SetDueAsync(string issueKey, DateOnly? due, CancellationToken ct)
     {
@@ -578,16 +588,21 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     public Task<(DraftedText Text, Crew.Core.Issues.ClaudePicks? Picks, string? Error)> WatcherDraftAsync(string note, string type, CancellationToken ct) =>
         QuickIssues.WatcherDraftAsync(note, type, Settings, ct);
 
-    private IReadOnlyList<string>? _types;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, IReadOnlyList<string>> _types = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The first project's issue types that aren't subtasks (Task, Bug, Story, Epic…); read once, again after Home's refresh.</summary>
     public async Task<IReadOnlyList<string>> IssueTypeNamesAsync(CancellationToken ct)
     {
-        if (_types is { } kept) return kept;
         var project = Settings.ProjectKeys.FirstOrDefault();
-        if (project is null) return ["Task", "Bug"];
+        return project is null ? ["Task", "Bug"] : await IssueTypeNamesAsync(project, ct);
+    }
+
+    /// <summary>The types an issue of this project can have, subtasks left out. Read once per project, again after Home's refresh.</summary>
+    public async Task<IReadOnlyList<string>> IssueTypeNamesAsync(string project, CancellationToken ct)
+    {
+        if (_types.TryGetValue(project, out var kept)) return kept;
         var types = await Jira.IssueTypesAsync(project, ct);
-        return _types = types.Where(t => !t.Subtask).Select(t => t.Name).ToList();
+        return _types[project] = types.Where(t => !t.Subtask).Select(t => t.Name).ToList();
     }
 
     private IReadOnlyList<string>? _boardTypes;
@@ -693,7 +708,7 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         _statuses = null;
         _priorities = null;
         OpenIssues.Forget();
-        _types = null;
+        _types.Clear();
         _boardTypes = null;
     }
 

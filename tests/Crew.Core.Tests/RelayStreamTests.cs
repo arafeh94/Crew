@@ -20,6 +20,12 @@ public class RelayStreamTests
         Assert.Null(answer.Error);
         Assert.Equal("Which → repos?", answer.Answer);
         Assert.True(relay.Streamed);
+        // The client hands each piece over on its own thread: the last one can land just after the answer.
+        for (var i = 0; i < 100; i++)
+        {
+            lock (seen) if (seen.Count > 0 && seen[^1] == "Which → repos") break;
+            await Task.Delay(50);
+        }
         lock (seen)
         {
             Assert.NotEmpty(seen);

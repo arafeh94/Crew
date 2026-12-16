@@ -26,6 +26,17 @@ public class IssueHubTests
     }
 
     [Fact]
+    public void A_new_type_shows_on_both_copies_and_other_edits_keep_it()
+    {
+        var bug = new IssuePatch("PROJ-1") { Type = "Bug" };
+        Assert.Equal(Row() with { Type = "Bug" }, bug.ApplyTo(Row()));
+        Assert.Equal(Detail(null) with { Type = "Bug" }, bug.ApplyTo(Detail(null)));
+        Assert.Equal("Bug", bug.Then(new IssuePatch("PROJ-1") { Priority = "High" }).Type);
+        Assert.Equal("Task", new IssuePatch("PROJ-1") { Priority = "High" }.ApplyTo(Row()).Type);
+        Assert.Equal(("Bug", "Bug"), (IssuePatch.Of(bug.ApplyTo(Row())).Type, IssuePatch.Of(bug.ApplyTo(Detail(null))).Type));
+    }
+
+    [Fact]
     public void The_due_date_is_set_and_cleared_and_left_alone_otherwise()
     {
         var due = new DateOnly(2026, 12, 11);
