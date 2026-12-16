@@ -1832,22 +1832,7 @@ public sealed partial class MainWindow : Window
         _viewChips.Changed += filters => SaveBoardFilters(x => x.BoardFilters = filters);
         Action viewsSaved = () => App.RunOnUi(ViewsSaved);
         Hook(() => _host.SettingsReloaded += viewsSaved, () => _host.SettingsReloaded -= viewsSaved);
-        _refresh.Click += async (_, _) =>
-        {
-            _refresh.IsEnabled = false;
-            // The lists kept from Jira (statuses, priorities, parent issues) are read again too.
-            _host.ForgetLists();
-            _statusList = null;
-            _typeList = null;
-            _ = _deadlines.ReloadAsync();
-            _ = LoadWatchedAsync(force: true);
-            try
-            {
-                await App.RefreshNowAsync();
-                if (BoardFilter.NeedsSearch(_host.Settings)) await SearchBoardAsync(keepOld: true);
-            }
-            finally { _refresh.IsEnabled = true; Render(); }
-        };
+        _refresh.Click += async (_, _) => await RefreshHomeAsync();
         _filter.Changed += _ => { _activityShown = Crew.Core.Activity.ActivityFeed.PageSize; RenderFeed(read: false); };
 
         var header = new Grid { Padding = new Thickness(24, 16, 24, 8), ColumnSpacing = 12 };
@@ -2595,7 +2580,8 @@ public sealed partial class MainWindow : Window
     /// <summary>
     /// A board row's right-click menu, in three groups: Pin it to the top of the board and Watch it in Jira (or undo
     /// either); Group by, the grouping button's choices with the current one ticked; Switch view, the board between the list and the grid. Without a
-    /// <paramref name="key"/>, the board's own menu (a right-click on its empty space): Group by and Switch view.
+    /// <paramref name="key"/>, the board's own menu (a right-click on its empty space): Group by and Switch view. Both end
+    /// with Refresh, the header's Refresh now.
     /// </summary>
     private MenuFlyout PinMenu(string? key)
     {
@@ -2644,8 +2630,37 @@ public sealed partial class MainWindow : Window
                 SaveBoardFilters(x => x.BoardLayout = grid ? "list" : "grid");
             };
             menu.Items.Add(view);
+
+            menu.Items.Add(new MenuFlyoutSeparator());
+            menu.Items.Add(RefreshMenuItem(_refresh, () =>
+            {
+                Log.Write($"board: refresh from {(key is null ? "the board's" : "a row's")} menu");
+                return RefreshHomeAsync();
+            }));
         };
         return menu;
+    }
+
+    /// <summary>
+    /// Home's Refresh, the header's button and the board's menu alike: Jira read now, with the lists kept from it
+    /// (statuses, priorities, parent issues), the deadlines and the watched issues. One at a time: the button is off
+    /// while it runs, and the menu's item with it.
+    /// </summary>
+    private async Task RefreshHomeAsync()
+    {
+        if (!_refresh.IsEnabled) return;
+        _refresh.IsEnabled = false;
+        _host.ForgetLists();
+        _statusList = null;
+        _typeList = null;
+        _ = _deadlines.ReloadAsync();
+        _ = LoadWatchedAsync(force: true);
+        try
+        {
+            await App.RefreshNowAsync();
+            if (BoardFilter.NeedsSearch(_host.Settings)) await SearchBoardAsync(keepOld: true);
+        }
+        finally { _refresh.IsEnabled = true; Render(); }
     }
 
     /// <summary>The row menu's Group by: as the grouping button does, and the button shows it.</summary>

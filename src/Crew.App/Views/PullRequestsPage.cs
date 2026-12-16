@@ -113,8 +113,7 @@ public sealed partial class PullRequestsPage
         _title.TextTrimming = TextTrimming.CharacterEllipsis;
         _title.TextWrapping = TextWrapping.NoWrap;
         _subtitle.Foreground = Theme.B(Theme.Current.Text2);
-        // Pressed while a read is on its way: that answer is as new as another would be.
-        _refresh.Click += async (_, _) => { if (_reading is null) await LoadAsync(quiet: false, again: true); };
+        _refresh.Click += async (_, _) => await RefreshNowAsync();
         var head = new Grid { ColumnDefinitions = { new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }, new ColumnDefinition { Width = GridLength.Auto } } };
         head.Children.Add(new StackPanel { Children = { _title, _subtitle } });
         _refresh.VerticalAlignment = VerticalAlignment.Top;
@@ -148,6 +147,12 @@ public sealed partial class PullRequestsPage
         Grid.SetRow(card, 2);
         content.Children.Add(card);
         Grid.SetColumn(content, 1);
+        // A right-click on the page (a row has its own menu, which ends with Refresh too): Refresh.
+        content.ContextFlyout = RefreshMenu(_refresh, () =>
+        {
+            Log.Write("pull requests: refresh from the page's menu");
+            return RefreshNowAsync();
+        });
         _root.Children.Add(content);
 
         SetUpPanel();
@@ -173,6 +178,15 @@ public sealed partial class PullRequestsPage
 
     /// <summary>Fetches the list again without the skeleton (a PR was merged elsewhere, e.g. from its Diff tab).</summary>
     public void Refresh() => _ = LoadAsync(quiet: true, again: true);
+
+    /// <summary>
+    /// Refresh, the button's and the right-click menus': asks GitHub now. Pressed while a read is on its way, nothing:
+    /// that answer is as new as another would be.
+    /// </summary>
+    private async Task RefreshNowAsync()
+    {
+        if (_reading is null) await LoadAsync(quiet: false, again: true);
+    }
 
     private static readonly SavedView AllOpen = PullRequestBoard.BuiltInViews.First(v => v.Name == "All open");
 

@@ -141,6 +141,12 @@ public sealed partial class PullRequestsPage
             jira.Click += (_, _) => IssueDialog.Show(_root, issue);
             menu.Items.Add(jira);
         }
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(RefreshMenuItem(_refresh, () =>
+        {
+            Log.Write("pull requests: refresh from a row's menu");
+            return RefreshNowAsync();
+        }));
         return menu;
     }
 }

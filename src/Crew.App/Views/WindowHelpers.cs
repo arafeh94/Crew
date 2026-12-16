@@ -330,6 +330,25 @@ internal static partial class WindowHelpers
         return b;
     }
 
+    /// <summary>
+    /// A right-click menu's Refresh, the page's own refresh button in a menu (Home's board, the pull requests): the same
+    /// circling arrows, off while the button's refresh runs.
+    /// </summary>
+    public static MenuFlyoutItem RefreshMenuItem(Button button, Func<Task> refresh)
+    {
+        var item = new MenuFlyoutItem { Text = "Refresh", Icon = new FontIcon { Glyph = "\uE72C" }, IsEnabled = button.IsEnabled };
+        item.Click += async (_, _) => await refresh();
+        return item;
+    }
+
+    /// <summary>A menu with only <see cref="RefreshMenuItem"/>: a page's right-click on its empty space.</summary>
+    public static MenuFlyout RefreshMenu(Button button, Func<Task> refresh)
+    {
+        var menu = new MenuFlyout();
+        menu.Opening += (_, _) => { menu.Items.Clear(); menu.Items.Add(RefreshMenuItem(button, refresh)); };
+        return menu;
+    }
+
     /// <summary>MUI icon button: round, no fill until hovered (name is for screen readers).</summary>
     public static Button IconButton(string glyph, string name) => IconButton(new FontIcon { Glyph = glyph, FontSize = 16 }, name);
 
