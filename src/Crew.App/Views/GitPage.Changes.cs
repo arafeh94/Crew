@@ -48,20 +48,53 @@ internal sealed partial class GitPage
     // ---- Turns of Crew's own in the conversation ---------------------------------------------------------------------
 
     /// <summary>The element of a turn that isn't words: a change's card, an agent's card, a report, a task.</summary>
-    private FrameworkElement? OwnTurn(string repo, ChatTurn turn) => turn.Role switch
+    private FrameworkElement? OwnTurn(string repo, string threadId, ChatTurn turn) => turn.Role switch
     {
-        ChangeRole => _cards.TryGetValue(turn.Text, out var card) ? card.Root : EndedChange(turn),
+        ChangeRole => _cards.TryGetValue(turn.Text, out var card) ? card.Root : RestoredCard(repo, threadId, turn)?.Root ?? EndedChange(turn),
         AgentRole => AgentCard(repo, turn.Text),
         ReportRole => ReportCard(turn),
         TaskRole => TaskCard(turn),
         _ => null,
     };
 
+    /// <summary>Cards being built again from a saved turn: their end isn't news, so the thread isn't touched.</summary>
+    private readonly HashSet<string> _restoring = [];
+
+    /// <summary>
+    /// A commit Claude made before Crew restarted: its card again, with Review and Undo (or as undone), once the commit is
+    /// read from the repo. Null for a change that didn't become a commit.
+    /// </summary>
+    private GitChangeCard? RestoredCard(string repo, string threadId, ChatTurn turn)
+    {
+        if (turn.Plan is not [var message, _, var from, { Length: > 0 } hash, var outcome and ("committed" or "undone")]) return null;
+        var card = NewCard(repo, threadId, new GitPlan("", from, [], message), "", turn.Text);
+        _ = ShowRestoredAsync(card, hash, outcome == "undone");
+        return card;
+    }
+
+    private async Task ShowRestoredAsync(GitChangeCard card, string hash, bool undone)
+    {
+        _restoring.Add(card.Id);
+        try
+        {
+            var commits = await _git.LogAsync(card.Repo, [hash], 1, CancellationToken.None);
+            var files = await _git.FilesAsync(card.Repo, hash, CancellationToken.None);
+            card.Committed(commits[0], files, null);
+            if (undone) card.Undone();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log.Write($"git: commit {hash[..Math.Min(8, hash.Length)]} of a saved change isn't there: {First(ex.Message)}");
+            card.Gone($"Commit {hash[..Math.Min(8, hash.Length)]} isn't in the repo any more.");
+        }
+        finally { _restoring.Remove(card.Id); }
+    }
+
     /// <summary>A change from before Crew was restarted: its card is gone, so what became of it, as a line.</summary>
     private static FrameworkElement EndedChange(ChatTurn turn)
     {
         var p = P;
-        var (message, note) = turn.Plan is [var m, var n] ? (m, n.Trim('(', ')', '.')) : ("A change", "");
+        var (message, note) = turn.Plan is [var m, var n, ..] ? (m, n.Trim('(', ')', '.')) : ("A change", "");
         return new Border
         {
             Background = Theme.B(p.Card2),
@@ -241,9 +274,9 @@ internal sealed partial class GitPage
     // ---- Changes: Claude works in a worktree of its own, and the result is a commit on the branch -------------------
 
     /// <summary>A change Claude is about to make: its card, kept by id for the conversation; its buttons run here.</summary>
-    private GitChangeCard NewCard(string repo, string threadId, GitPlan plan, string request)
+    private GitChangeCard NewCard(string repo, string threadId, GitPlan plan, string request, string? id = null)
     {
-        var card = new GitChangeCard(repo, plan, request);
+        var card = new GitChangeCard(repo, plan, request, id);
         card.Review += () => _ = ReviewAsync(card);
         card.Undo += () => _ = UndoChangeAsync(card);
         // Made but not on the branch yet: only that step again. Else the whole change.
@@ -265,6 +298,7 @@ internal sealed partial class GitPage
     /// <summary>A change ended (or was undone, discarded): its turn keeps what became of it, and its thread says so.</summary>
     private void ChangeEnded(string repo, string threadId, GitChangeCard card)
     {
+        if (_restoring.Contains(card.Id)) return;
         var (state, status) = card.Outcome switch
         {
             "committed" => (GitThreadState.Done, $"Committed {card.Commit?.Short}"),
@@ -277,7 +311,7 @@ internal sealed partial class GitPage
         };
         var thread = Change(repo, threadId, t => t with
         {
-            Turns = [.. t.Turns.Select(x => x.Role == ChangeRole && x.Text == card.Id ? x with { Plan = [card.Plan.Message, card.Note ?? ""] } : x)],
+            Turns = [.. t.Turns.Select(x => x.Role == ChangeRole && x.Text == card.Id ? x with { Plan = [card.Plan.Message, card.Note ?? "", card.Plan.From, card.Commit?.Hash ?? "", card.Outcome ?? ""] } : x)],
             State = state,
             Status = status,
         });

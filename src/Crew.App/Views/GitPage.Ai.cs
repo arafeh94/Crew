@@ -281,7 +281,7 @@ internal sealed partial class GitPage
         if (_convs.TryGetValue(key, out var conv)) return conv;
         conv = new AgentConversation("Ask about this repo, or ask for a change: Claude makes it and commits it on this branch, for you to review.");
         conv.Root.Padding = new Thickness(14, 8, 14, 0);
-        conv.Custom = turn => OwnTurn(repo, turn);
+        conv.Custom = turn => OwnTurn(repo, id, turn);
         return _convs[key] = conv;
     }
 
@@ -362,17 +362,19 @@ internal sealed partial class GitPage
         _selCommit is null ? null : _commitFiles);
 
     /// <summary>
-    /// Asks the assistant (the box, a follow-up, a toast's Ask AI, a starter, Explain), in the thread on screen; one
-    /// that's working, or an agent's, leaves it be and a new thread asks.
+    /// Asks the assistant (the box, a follow-up, a toast's Ask AI, a starter, Explain). The box and a follow-up carry on
+    /// the thread on screen; anything else is a topic of its own, so a new thread asks (an empty one is used as it is).
+    /// One that's working, or an agent's, is left be too.
     /// </summary>
     /// <param name="whole">About the commit itself: its whole diff goes, not only the open file's.</param>
-    private async void Ask(string question, bool whole = false, bool fromBox = false)
+    private async void Ask(string question, bool whole = false, bool fromBox = false, bool followUp = false)
     {
         question = question.Trim();
         if (question.Length == 0 || _repo.Length == 0) return;
         if (_aiFolded) { FoldAssistant(false); AiFolded.Save(0); }
         // From the list, a thread that's working, or an agent's: a new thread asks.
-        if (_listView.Visibility == Visibility.Visible || Thread(_threadId) is not { } current || Busy(_repo, current.Id) || current.IsAgent) NewThread();
+        if (_listView.Visibility == Visibility.Visible || Thread(_threadId) is not { } current || Busy(_repo, current.Id) || current.IsAgent
+            || (!fromBox && !followUp && current.Turns.Count > 0)) NewThread();
         var (repo, id) = (_repo, _threadId);
         var thread = Thread(id)!;
         var history = thread.Turns.Select(t => (Mine: t.Role == ChatTurn.User, Text: ForClaude(t))).Where(t => t.Text.Length > 0).ToList();
@@ -469,7 +471,7 @@ internal sealed partial class GitPage
     /// <summary>A turn as Claude is sent it in the conversation so far: a change by what became of it, an agent by what it reported.</summary>
     private string ForClaude(ChatTurn t) => t.Role switch
     {
-        ChangeRole => _cards.GetValueOrDefault(t.Text)?.Note ?? (t.Plan is [_, { Length: > 0 } note] ? note : ""),
+        ChangeRole => _cards.GetValueOrDefault(t.Text)?.Note ?? (t.Plan is [_, { Length: > 0 } note, ..] ? note : ""),
         AgentRole => Thread(t.Text) is { } child ? $"(You started an agent: {child.Title}. {child.Status})" : "",
         ReportRole => $"(The agent \"{t.By}\" reported back: {t.Text})",
         TaskRole => "",
@@ -550,7 +552,7 @@ internal sealed partial class GitPage
             if (!_nextButtons.TryGetValue(text, out var button))
             {
                 button = SentenceButton(text);
-                button.Click += (_, _) => Ask(text);
+                button.Click += (_, _) => Ask(text, followUp: true);
                 _nextButtons[text] = button;
             }
             if (_next.Children.IndexOf(button) != i)

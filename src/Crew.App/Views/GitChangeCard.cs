@@ -17,7 +17,7 @@ namespace Crew.App.Views;
 /// </summary>
 internal sealed class GitChangeCard
 {
-    public string Id { get; } = Guid.NewGuid().ToString("N");
+    public string Id { get; }
     public string Repo { get; }
     public GitPlan Plan { get; }
     public string Request { get; }
@@ -64,9 +64,11 @@ internal sealed class GitChangeCard
     private int _count;
     private string? _by;
 
-    public GitChangeCard(string repo, GitPlan plan, string request)
+    /// <param name="id">The card's id in its conversation, for one built again after Crew restarted (null: a new one).</param>
+    public GitChangeCard(string repo, GitPlan plan, string request, string? id = null)
     {
         (Repo, Plan, Request) = (repo, plan, request);
+        Id = id ?? Guid.NewGuid().ToString("N");
         var p = Theme.Current;
         _title.Foreground = Theme.B(p.Text1);
         _meta.Foreground = Theme.B(p.Text2);
@@ -190,6 +192,14 @@ internal sealed class GitChangeCard
         Outcome = "undone";
         Note = $"(The developer undid commit {Commit?.Short}.)";
         End("\uE7A7", Theme.Current.Text3, Commit?.Subject ?? "", $"Undone: a new commit took {Commit?.Short} back.");
+    }
+
+    /// <summary>A commit from before Crew restarted that the repo no longer has (rebased, reset): what it was, no buttons.</summary>
+    public void Gone(string why)
+    {
+        Outcome = "gone";
+        Note = "(" + why + ")";
+        End("\uE7BA", Theme.Current.Text3, Plan.Message, why);
     }
 
     public void Discarded()
