@@ -312,6 +312,7 @@ internal sealed partial class GitPage
 
     private void ShowHeader()
     {
+        if (_listButton is null) return; // the column isn't built yet
         var thread = Thread(_threadId);
         var list = _listView.Visibility == Visibility.Visible;
         var agent = !list && thread?.IsAgent == true;

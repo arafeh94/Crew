@@ -14,7 +14,8 @@ namespace Crew.App.Views;
 /// </summary>
 internal sealed partial class GitPage
 {
-    private Grid _listView = null!;
+    /// <summary>Made with the page: the box and header ask whether it's on screen before the column is built.</summary>
+    private readonly Grid _listView = new() { Visibility = Visibility.Collapsed };
     private readonly StackPanel _rowsPanel = new() { Spacing = 4, Padding = new Thickness(10, 0, 10, 12) };
     private readonly TextBox _threadSearch = new() { PlaceholderText = "Search threads" };
     private Segments _threadFilter = null!;
@@ -32,7 +33,7 @@ internal sealed partial class GitPage
         _threadFilter.Picked += i => { _threadsShown = i; Arrange(); };
         var top = new StackPanel { Spacing = 8, Padding = new Thickness(10, 10, 10, 8), Children = { SearchField(_threadSearch), _threadFilter.Root } };
         var scroll = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = new StackPanel { Children = { _noThreads, _rowsPanel } } };
-        _listView = new Grid { Background = Theme.B(p.Card), Visibility = Visibility.Collapsed };
+        _listView.Background = Theme.B(p.Card);
         _listView.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _listView.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         Grid.SetRow(scroll, 1);
