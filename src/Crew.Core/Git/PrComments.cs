@@ -80,6 +80,29 @@ public sealed partial class PrComments(IGitRunner gh)
         catch (InvalidOperationException ex) when (ex.Message.Contains("422")) { await gh.RunAsync(repo, Args(true), ct); }
     }
 
+    /// <summary>
+    /// gh's arguments for a comment of your own on a file's lines: one line, or start..line, on the base's side (LEFT)
+    /// or the branch's (RIGHT), pinned to the pull request's head commit. The text goes as it was typed.
+    /// </summary>
+    public static IReadOnlyList<string> CommentArgs(int number, string head, string path, bool left, int start, int line, string text)
+    {
+        var side = left ? "LEFT" : "RIGHT";
+        var args = new List<string>
+        {
+            "api", $"repos/{{owner}}/{{repo}}/pulls/{number}/comments", "-X", "POST",
+            "-f", "body=" + text, "-f", "commit_id=" + head, "-f", "path=" + path, "-F", "line=" + line, "-f", "side=" + side,
+        };
+        if (start > 0 && start < line) args.AddRange(["-F", "start_line=" + start, "-f", "start_side=" + side]);
+        return args;
+    }
+
+    /// <summary>Posts a comment of your own on lines of a file (<see cref="CommentArgs"/>).</summary>
+    public async Task CommentAsync(string repo, int number, string path, bool left, int start, int line, string text, CancellationToken ct)
+    {
+        var head = await HeadAsync(repo, number, ct);
+        await gh.RunAsync(repo, CommentArgs(number, head, path, left, start, line, text), ct);
+    }
+
     /// <summary>Replies in a thread (under its first comment).</summary>
     public Task ReplyAsync(string repo, int number, long commentId, string text, CancellationToken ct) =>
         gh.RunAsync(repo, ["api", $"repos/{{owner}}/{{repo}}/pulls/{number}/comments/{commentId}/replies", "-X", "POST", "-f", "body=" + text], ct);

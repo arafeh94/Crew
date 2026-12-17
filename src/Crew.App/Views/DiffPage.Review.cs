@@ -360,7 +360,7 @@ public sealed partial class DiffPage
     /// <summary>The open file's threads changed: the diff draws new and changed cards, keeps the rest and where it's scrolled to.</summary>
     private void Redraw()
     {
-        if (_current is { } f && _shownFile == f) _monaco.SetThreads(WebThreads(f));
+        if (_current is { } f && _shownFile == f) _monaco.SetThreads(WebThreads(f), Commentable(f));
     }
 
     /// <summary>The comment count by a file: open threads, or a check when all are resolved.</summary>

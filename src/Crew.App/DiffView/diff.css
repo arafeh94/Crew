@@ -29,6 +29,11 @@ body { display: flex; flex-direction: column; }
 .thread-line { box-shadow: inset 0 1px var(--border), inset 0 -1px var(--border); }
 .thread-mark { color: var(--text3); font-size: 13px !important; display: flex; align-items: center; justify-content: center; }
 .thread-mark.open { color: var(--info); }
+/* Your own comment (design C1): an accent + in the gutter of the line under the pointer; a dragged range is tinted. */
+.add-comment { background: var(--accent); color: var(--onAccent); border-radius: 4px; font-size: 13px !important; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; margin: 1px 2px; }
+.comment-range { background: var(--occ); }
+.thread.draft > .head { display: flex; align-items: center; gap: 8px; }
 
 /* A thread's zone under its line: above Monaco's line layer, which covers the zones and would take their clicks. */
 .zone { box-sizing: border-box; padding: 6px 16px 10px 10px; z-index: 10; }

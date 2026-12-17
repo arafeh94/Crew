@@ -191,6 +191,7 @@ public sealed partial class DiffPage
         _monaco.Resolve += ResolveFromView;
         _monaco.Mention += MentionFromView;
         _monaco.Discuss += DiscussFromView;
+        _monaco.Comment += CommentFromView;
         _monaco.Place = PlaceAsync;
         _monaco.OpenFile += OpenDefinitionFile;
         // The keys Crew handles while the diff has the focus (its accelerators above don't get them then).
@@ -518,7 +519,7 @@ public sealed partial class DiffPage
         using var _ = Crew.App.Services.UiWatch.Doing($"diff show {f.Name} ({rows.Count} rows)");
         var (oldText, newText) = GitDiffService.Sides(rows);
         _shownFile = f;
-        _monaco.Show(f.Path, SideName(f, left: true), SideName(f, left: false), oldText, newText, _wholeFile, WebThreads(f));
+        _monaco.Show(f.Path, SideName(f, left: true), SideName(f, left: false), oldText, newText, _wholeFile, WebThreads(f), Commentable(f));
         HideMessage();
         if (rows is DiffRows { Truncated: true }) Toast(_view, $"{f.Name} is cut at {GitDiffService.MaxRows:N0} lines: the rest isn't shown.");
         Log.Write($"diff: open {f.Path} ({rows.Count} rows, whole file {_wholeFile})");
@@ -649,6 +650,33 @@ public sealed partial class DiffPage
     {
         if (_current is not { } f || !_shownThreads.TryGetValue(key, out var t) || !await ReplyAsync(f.Range.RepoPath, t, text))
             _monaco.Failed(key);
+    }
+
+    /// <summary>A pull request's diff takes comments of your own (a branch compared without one doesn't).</summary>
+    private bool Commentable(DiffFile f) => Repo(f.Range.RepoPath).Pr is not null;
+
+    /// <summary>
+    /// A comment of your own on lines (design C2): posted on the pull request, on the base's side or the branch's;
+    /// its box closes and the threads are read again, so it shows as a thread (C3).
+    /// </summary>
+    private async void CommentFromView(string key, bool left, int start, int line, string text)
+    {
+        if (_current is not { } f || Repo(f.Range.RepoPath).Pr is not { } pr) { _monaco.Failed(key); return; }
+        var repoPath = f.Range.RepoPath;
+        var path = left && f.OldPath is { Length: > 0 } old ? old : f.Path;
+        try
+        {
+            await Task.Run(() => Gh.CommentAsync(repoPath, pr.Number, path, left, start, line, text, CancellationToken.None));
+            _monaco.Posted(key);
+            await ReloadAsync(repoPath);
+            AfterThreadChange();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log.Write($"diff {_key}: comment: {ex.Message}");
+            Toast(_review, "Couldn't post the comment: " + ex.Message.Split('\n')[0], error: true);
+            _monaco.Failed(key);
+        }
     }
 
     private async void ResolveFromView(string key)

@@ -51,6 +51,8 @@ internal sealed class MonacoDiffView
     public event Action<string, string, int>? Mention;
     /// <summary>Discuss in a thread: post the reply, then Claude answers (its key, the text).</summary>
     public event Action<string, string>? Discuss;
+    /// <summary>A comment of your own (its box's key, base side?, first line, last line, text).</summary>
+    public event Action<string, bool, int, int, string>? Comment;
     /// <summary>The code a side shows (left: the base's), which Ctrl+click looks names up in; null: it looks nowhere.</summary>
     public Func<bool, Task<CodePlace?>>? Place { get; set; }
     /// <summary>Ctrl+click led to another file of this diff: open it at this line (of the branch's version).</summary>
@@ -85,15 +87,19 @@ internal sealed class MonacoDiffView
     }
 
     /// <summary>Shows a file side by side: the base's version on the left, the branch's on the right.</summary>
-    public void Show(string path, string left, string right, string oldText, string newText, bool whole, IReadOnlyList<object> threads)
+    /// <param name="commentable">A pull request's diff: a + on a line's gutter writes a comment on it (design C1-C3).</param>
+    public void Show(string path, string left, string right, string oldText, string newText, bool whole, IReadOnlyList<object> threads, bool commentable = false)
     {
         (_whole, _font, _threads) = (whole, DiffText.Px, null);
-        _file = Json(new { type = "file", path, left, right, old = oldText, @new = newText, whole, fontSize = _font, threads });
+        _file = Json(new { type = "file", path, left, right, old = oldText, @new = newText, whole, fontSize = _font, threads, commentable });
         Post(_file);
     }
 
     /// <summary>The open file's threads changed: new and changed cards are drawn, the rest (and replies being typed) stay.</summary>
-    public void SetThreads(IReadOnlyList<object> threads) => Post(_threads = Json(new { type = "threads", threads }));
+    public void SetThreads(IReadOnlyList<object> threads, bool commentable = false) => Post(_threads = Json(new { type = "threads", threads, commentable }));
+
+    /// <summary>A comment of your own went up: its box closes (the thread comes with the next threads).</summary>
+    public void Posted(string key) => Post(Json(new { type = "posted", key }));
 
     public void SetWhole(bool on)
     {
@@ -251,6 +257,7 @@ internal sealed class MonacoDiffView
                 case "resolve": Resolve?.Invoke(S("thread")); break;
                 case "mention": Mention?.Invoke(S("thread"), S("partial"), I("req")); break;
                 case "discuss": Discuss?.Invoke(S("thread"), S("text")); break;
+                case "comment": Comment?.Invoke(S("key"), B("left"), I("start"), I("line"), S("text")); break;
                 case "define":
                 {
                     var (name, from, imports, before) = (S("name"), S("from"), S("imports"), S("before"));

@@ -121,4 +121,32 @@ public class PrCommentsTests
         Assert.Equal(["rana-k", "arafeh94"], PrComments.Suggest("ra", [], people).Select(s => s.Handle)); // starts with, then contains
         Assert.DoesNotContain(PrComments.Suggest("dep", [], people), s => s.Handle.EndsWith("[bot]"));
     }
+    [Fact]
+    public void CommentArgs_OneLineOnTheBranch()
+    {
+        var args = PrComments.CommentArgs(913, "783d8c9", "app/services/ticket_service.py", left: false, start: 76, line: 76, "Why here?");
+        Assert.Equal(["api", "repos/{owner}/{repo}/pulls/913/comments", "-X", "POST", "-f", "body=Why here?", "-f", "commit_id=783d8c9",
+            "-f", "path=app/services/ticket_service.py", "-F", "line=76", "-f", "side=RIGHT"], args);
+    }
+
+    [Fact]
+    public void CommentArgs_ARangeOnTheBase()
+    {
+        var args = PrComments.CommentArgs(913, "abc", "a.py", left: true, start: 50, line: 54, "These go");
+        Assert.Contains("side=LEFT", args);
+        Assert.Equal(["-F", "start_line=50", "-f", "start_side=LEFT"], args.Skip(args.Count - 4));
+    }
+
+    [Fact]
+    public async Task CommentAsync_PinsItToTheHead()
+    {
+        var gh = new FakeGh();
+        gh.Answers.Enqueue(() => "783d8c9\n");
+        gh.Answers.Enqueue(() => "{}");
+        await new PrComments(gh).CommentAsync("repo", 913, "a.py", false, 0, 12, "@sam look", CancellationToken.None);
+        Assert.Equal(2, gh.Calls.Count);
+        Assert.Contains("commit_id=783d8c9", gh.Calls[1]);
+        Assert.Contains("body=@sam look", gh.Calls[1]);
+        Assert.DoesNotContain(gh.Calls[1], a => a.StartsWith("start_line", StringComparison.Ordinal));
+    }
 }

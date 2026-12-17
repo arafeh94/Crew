@@ -538,6 +538,7 @@ const lineMarks = new Map(); // editor → decorations collection
 
 function clearZones() {
   for (const key of [...zones.keys()]) removeZone(key);
+  for (const key of [...drafts.keys()]) removeDraft(key);
   for (const c of lineMarks.values()) c.clear();
 }
 
@@ -762,92 +763,207 @@ function threadCard(t) {
   reply.onclick = () => compose(false);
   discuss.onclick = () => compose(true);
   const compose = (withClaude) => {
-    const editor = el('div', 'reply');
-    const box = el('textarea');
-    box.placeholder = withClaude
-      ? 'Answer Claude, or ask it about this code'
-      : t.local ? 'Reply (kept in Crew: no pull request)' : 'Reply on the pull request';
-    box.setAttribute('aria-label', withClaude ? 'Message to Claude' : 'Reply');
-    const people = el('div', 'people');
-    people.setAttribute('role', 'listbox');
-    people.hidden = true;
-    const row = el('div', 'buttons');
-    const comment = withClaude ? button('Send to Claude', 'sparkle', true) : button('Comment', 'send', true);
-    const cancel = button('Cancel');
-    comment.disabled = true;
-    row.append(comment, cancel);
-    if (withClaude) row.appendChild(el('span', 'hint', t.local ? 'Kept in Crew; Claude answers here' : 'Posts your reply, then Claude answers'));
-    editor.append(box, people, row);
-    card.replaceChild(editor, actions);
-    box.focus();
-
-    const close = () => card.replaceChild(actions, editor);
-    const post = () => {
-      const text = box.value.trim();
-      if (!text) return;
-      comment.disabled = box.disabled = true;
-      failed.set(t.key, () => { comment.disabled = box.disabled = false; box.focus(); });
-      send({ type: withClaude ? 'discuss' : 'reply', thread: t.key, text });
-    };
-    const grow = () => { box.style.height = 'auto'; box.style.height = Math.min(220, Math.max(64, box.scrollHeight)) + 'px'; };
-
-    // @ suggests the thread's people, then the repo's on GitHub (asked of Crew: PrComments.Suggest).
-    let picks = [], picked = 0, asked = 0;
-    const mentionAt = () => /(^|\s)@([\w-]*)$/.exec(box.value.slice(0, box.selectionStart));
-    const showPeople = () => {
-      people.replaceChildren(...picks.map((login, i) => {
-        const p = el('div', 'person' + (i === picked ? ' on' : ''), '@' + login);
-        p.setAttribute('role', 'option');
-        p.onmousedown = (e) => { e.preventDefault(); choose(i); };
-        return p;
-      }));
-      people.hidden = picks.length === 0;
-    };
-    const choose = (i) => {
-      const m = mentionAt();
-      if (!m) return;
-      const end = box.selectionStart, start = end - m[2].length - 1;
-      box.setRangeText('@' + picks[i] + ' ', start, end, 'end');
-      picks = [];
-      showPeople();
-      box.dispatchEvent(new Event('input'));
-    };
-    mentionReplies.set(t.key, (req, list) => {
-      if (req !== asked) return;
-      picks = list;
-      picked = 0;
-      showPeople();
+    const c = composeBox({
+      key: t.key,
+      placeholder: withClaude
+        ? 'Answer Claude, or ask it about this code'
+        : t.local ? 'Reply (kept in Crew: no pull request)' : 'Reply on the pull request',
+      label: withClaude ? 'Message to Claude' : 'Reply',
+      primary: withClaude ? button('Send to Claude', 'sparkle', true) : button('Comment', 'send', true),
+      hint: withClaude ? (t.local ? 'Kept in Crew; Claude answers here' : 'Posts your reply, then Claude answers') : null,
+      onSend: (text) => send({ type: withClaude ? 'discuss' : 'reply', thread: t.key, text }),
+      onClose: () => card.replaceChild(actions, c.editor),
     });
-
-    box.oninput = () => {
-      comment.disabled = box.value.trim().length === 0;
-      grow();
-      const m = mentionAt();
-      if (m) send({ type: 'mention', thread: t.key, partial: m[2], req: ++asked });
-      else if (picks.length) { picks = []; showPeople(); }
-    };
-    box.onkeydown = (e) => {
-      e.stopPropagation(); // typing here never reaches the editor or the page's keys
-      if (picks.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
-        picked = (picked + (e.key === 'ArrowDown' ? 1 : picks.length - 1)) % picks.length;
-        showPeople();
-        e.preventDefault();
-      } else if (picks.length && (e.key === 'Enter' || e.key === 'Tab') && !e.ctrlKey) {
-        choose(picked);
-        e.preventDefault();
-      } else if (e.key === 'Escape') {
-        if (picks.length) { picks = []; showPeople(); } else close();
-        e.preventDefault();
-      } else if (e.key === 'Enter' && e.ctrlKey) {
-        post(); // Ctrl+Enter sends, as on GitHub
-        e.preventDefault();
-      }
-    };
-    box.onblur = () => setTimeout(() => { picks = []; showPeople(); }, 150);
-    comment.onclick = post;
-    cancel.onclick = close;
+    card.replaceChild(c.editor, actions);
+    c.box.focus();
   };
   return card;
+}
+
+/**
+ * The box a comment is written in: Reply, Discuss, and a new comment on lines. It grows with the text, @ suggests
+ * people (asked of Crew by key), Ctrl+Enter sends, Escape closes. A send Crew refuses gives the box back (failed).
+ */
+function composeBox({ key, placeholder, label, primary, hint, onSend, onClose }) {
+  const editor = el('div', 'reply');
+  const box = el('textarea');
+  box.placeholder = placeholder;
+  box.setAttribute('aria-label', label);
+  const people = el('div', 'people');
+  people.setAttribute('role', 'listbox');
+  people.hidden = true;
+  const row = el('div', 'buttons');
+  const comment = primary;
+  const cancel = button('Cancel');
+  comment.disabled = true;
+  row.append(comment, cancel);
+  if (hint) row.appendChild(el('span', 'hint', hint));
+  editor.append(box, people, row);
+
+  const close = () => onClose();
+  const post = () => {
+    const text = box.value.trim();
+    if (!text) return;
+    comment.disabled = box.disabled = true;
+    failed.set(key, () => { comment.disabled = box.disabled = false; box.focus(); });
+    onSend(text);
+  };
+  const grow = () => { box.style.height = 'auto'; box.style.height = Math.min(220, Math.max(64, box.scrollHeight)) + 'px'; };
+  // @ suggests the thread's people, then the repo's on GitHub (asked of Crew: PrComments.Suggest).
+  let picks = [], picked = 0, asked = 0;
+  const mentionAt = () => /(^|\s)@([\w-]*)$/.exec(box.value.slice(0, box.selectionStart));
+  const showPeople = () => {
+    people.replaceChildren(...picks.map((login, i) => {
+      const p = el('div', 'person' + (i === picked ? ' on' : ''), '@' + login);
+      p.setAttribute('role', 'option');
+      p.onmousedown = (e) => { e.preventDefault(); choose(i); };
+      return p;
+    }));
+    people.hidden = picks.length === 0;
+  };
+  const choose = (i) => {
+    const m = mentionAt();
+    if (!m) return;
+    const end = box.selectionStart, start = end - m[2].length - 1;
+    box.setRangeText('@' + picks[i] + ' ', start, end, 'end');
+    picks = [];
+    showPeople();
+    box.dispatchEvent(new Event('input'));
+  };
+  mentionReplies.set(key, (req, list) => {
+    if (req !== asked) return;
+    picks = list;
+    picked = 0;
+    showPeople();
+  });
+
+  box.oninput = () => {
+    comment.disabled = box.value.trim().length === 0;
+    grow();
+    const m = mentionAt();
+    if (m) send({ type: 'mention', thread: key, partial: m[2], req: ++asked });
+    else if (picks.length) { picks = []; showPeople(); }
+  };
+  box.onkeydown = (e) => {
+    e.stopPropagation(); // typing here never reaches the editor or the page's keys
+    if (picks.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      picked = (picked + (e.key === 'ArrowDown' ? 1 : picks.length - 1)) % picks.length;
+      showPeople();
+      e.preventDefault();
+    } else if (picks.length && (e.key === 'Enter' || e.key === 'Tab') && !e.ctrlKey) {
+      choose(picked);
+      e.preventDefault();
+    } else if (e.key === 'Escape') {
+      if (picks.length) { picks = []; showPeople(); } else close();
+      e.preventDefault();
+    } else if (e.key === 'Enter' && e.ctrlKey) {
+      post(); // Ctrl+Enter sends, as on GitHub
+      e.preventDefault();
+    }
+  };
+  box.onblur = () => setTimeout(() => { picks = []; showPeople(); }, 150);
+  comment.onclick = post;
+  cancel.onclick = close;
+  return { editor, box };
+}
+
+// ---------------------------------------------------------------- your own comments (design C1-C3)
+
+/** Crew can post on this diff's pull request: a + shows in the gutter of the line under the pointer. */
+let commentable = false;
+/** Comments being written, by key ("new:L:12"): their zones, kept apart from the threads' (a threads update leaves them). */
+const drafts = new Map();
+const addMarks = new Map(); // editor → the + (and a dragged range)
+let drag = null; // { ed, start, line } while the + is held and dragged down the gutter
+
+function setCommentable(on) {
+  commentable = !!on;
+  if (!commentable) for (const c of addMarks.values()) c.clear();
+}
+
+function hasThread(ed, line) {
+  const left = ed === diff.getOriginalEditor();
+  return pendingThreads.some((t) => t.left === left && t.line === line);
+}
+
+function showAdd(ed, line, from) {
+  if (!addMarks.has(ed)) addMarks.set(ed, ed.createDecorationsCollection());
+  for (const [other, c] of addMarks) if (other !== ed) c.clear();
+  const marks = [];
+  const [a, b] = from ? [Math.min(from, line), Math.max(from, line)] : [line, line];
+  if (from) marks.push({ range: new monaco.Range(a, 1, b, 1), options: { isWholeLine: true, className: 'comment-range' } });
+  if (!hasThread(ed, line) || from) marks.push({ range: new monaco.Range(line, 1, line, 1), options: { glyphMarginClassName: 'add-comment codicon codicon-add' } });
+  addMarks.get(ed).set(marks);
+}
+
+for (const ed of sides()) {
+  const lineOf = (e) => e.target?.position?.lineNumber ?? 0;
+  ed.onMouseMove((e) => {
+    if (!commentable) return;
+    const line = lineOf(e);
+    if (drag && drag.ed === ed) { if (line) { drag.line = line; showAdd(ed, line, drag.start); } return; }
+    if (line) showAdd(ed, line, 0);
+  });
+  ed.onMouseLeave(() => { if (!drag) addMarks.get(ed)?.clear(); });
+  ed.onMouseDown((e) => {
+    if (!commentable || e.target.type !== monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN) return;
+    if (!e.target.element?.classList.contains('add-comment')) return;
+    const line = lineOf(e);
+    if (line) drag = { ed, start: line, line };
+  });
+}
+window.addEventListener('mouseup', () => {
+  if (!drag) return;
+  const { ed, start, line } = drag;
+  drag = null;
+  addMarks.get(ed)?.clear();
+  newComment(ed, Math.min(start, line), Math.max(start, line));
+});
+
+/** The box for a comment on lines start..end, under the last one (design C2). */
+function newComment(ed, start, end) {
+  const left = ed === diff.getOriginalEditor();
+  const key = `new:${left ? 'L' : 'R'}:${end}`;
+  if (drafts.has(key)) { drafts.get(key).box.focus(); return; }
+  const lines = ed.getModel()?.getLineCount() ?? 0;
+  if (lines === 0) return;
+  const node = el('div', 'zone');
+  for (const type of ['pointerdown', 'mousedown', 'contextmenu']) node.addEventListener(type, (e) => e.stopPropagation());
+  const card = el('div', 'thread draft');
+  const head = el('div', 'head');
+  head.append(avatar({ author: 'You', color: themeData?.accent ?? '#c2410c' }, 26), el('span', 'who', 'Your comment'),
+    el('span', 'when', start === end ? `on line ${end}` : `on lines ${start}\u2013${end}`));
+  const c = composeBox({
+    key,
+    placeholder: 'Comment on the pull request',
+    label: 'Comment',
+    primary: button('Comment', 'send', true),
+    hint: 'Posts on the pull request \u00b7 @ to mention \u00b7 Ctrl+Enter',
+    onSend: (text) => send({ type: 'comment', key, left, start, line: end, text }),
+    onClose: () => removeDraft(key),
+  });
+  card.append(head, c.editor);
+  node.appendChild(card);
+  const zone = { afterLineNumber: Math.min(Math.max(1, end), lines), heightInPx: 190, domNode: node, suppressMouseDown: true };
+  const d = { ed, zone, id: null, observer: null, box: c.box };
+  ed.changeViewZones((a) => { d.id = a.addZone(zone); });
+  d.observer = new ResizeObserver(() => {
+    const h = card.offsetHeight;
+    if (h === 0 || Math.abs(h + PAD - zone.heightInPx) < 0.5) return;
+    zone.heightInPx = h + PAD;
+    ed.changeViewZones((a) => a.layoutZone(d.id));
+  });
+  d.observer.observe(card);
+  drafts.set(key, d);
+  c.box.focus();
+}
+
+function removeDraft(key) {
+  const d = drafts.get(key);
+  if (!d) return;
+  d.observer.disconnect();
+  d.ed.changeViewZones((a) => a.removeZone(d.id));
+  drafts.delete(key);
 }
 
 /** A reply or resolve that GitHub refused: its buttons work again (Crew shows the error). */
@@ -953,8 +1069,9 @@ host?.addEventListener('message', (e) => {
   const m = e.data;
   switch (m.type) {
     case 'theme': setTheme(m.theme); break;
-    case 'file': showFile(m); break;
-    case 'threads': pendingThreads = m.threads; setThreads(m.threads); break;
+    case 'file': setCommentable(m.commentable); showFile(m); break;
+    case 'threads': setCommentable(m.commentable); pendingThreads = m.threads; setThreads(m.threads); break;
+    case 'posted': removeDraft(m.key); break;
     case 'jump': jump(m.by); break;
     case 'whole': setWhole(m.on); break;
     case 'fontSize': setFont(m.px); break;
