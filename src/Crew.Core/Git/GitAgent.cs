@@ -204,6 +204,27 @@ public static partial class GitAgent
     [GeneratedRegex(@"[^a-z0-9._/-]+")]
     private static partial Regex Unsafe();
 
+    [GeneratedRegex(@"[\x00-\x20\x7f~^:?*\[\\]+")]
+    private static partial Regex GitRefuses();
+
+    /// <summary>
+    /// A branch name as the user types it, kept as git takes it (case kept): spaces become "-", what git refuses
+    /// (~ ^ : ? * [ \ and control characters) goes. <paramref name="whole"/>: the name as it's created, with no leading
+    /// "-" or "/", no "..", "@{", "//" or trailing "/", "." or ".lock".
+    /// </summary>
+    public static string TypedBranch(string typed, bool whole = false)
+    {
+        var name = GitRefuses().Replace(typed.Replace(' ', '-'), "");
+        if (!whole) return name;
+        name = Regex.Replace(name, "-{2,}", "-");
+        while (name.Contains("..")) name = name.Replace("..", ".");
+        while (name.Contains("//")) name = name.Replace("//", "/");
+        name = name.Replace("@{", "@");
+        name = name.TrimStart('-', '/', '.').TrimEnd('/', '.');
+        while (name.EndsWith(".lock", StringComparison.OrdinalIgnoreCase)) name = name[..^5].TrimEnd('/', '.');
+        return name == "@" ? "" : name;
+    }
+
     /// <summary>"Push Retry!" → claude/push-retry; a name taken already gets -2, -3….</summary>
     public static string BranchName(string raw, IReadOnlyCollection<string> taken)
     {

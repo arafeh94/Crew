@@ -81,4 +81,14 @@ public class GitAgentTests
         Assert.Contains("Read only", readOnly);
         Assert.DoesNotContain("plan", readOnly);
     }
+
+    [Fact]
+    public void A_typed_branch_name_is_kept_as_git_takes_it()
+    {
+        Assert.Equal("asdas-asdasd--asdas", GitAgent.TypedBranch("asdas asdasd  asdas"));
+        Assert.Equal("asdas-asdasd-asdas", GitAgent.TypedBranch("asdas asdasd  asdas", whole: true));
+        Assert.Equal("Feature/INSTRUCT-12-fix", GitAgent.TypedBranch("Feature/INSTRUCT-12 fix?*", whole: true));
+        Assert.Equal("a.b/c", GitAgent.TypedBranch("-a..b//c/.lock", whole: true));
+        Assert.Equal("", GitAgent.TypedBranch(" ~^: ", whole: true));
+    }
 }

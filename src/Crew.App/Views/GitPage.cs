@@ -1217,7 +1217,16 @@ internal sealed partial class GitPage
     /// <summary>The New branch box, starting from <paramref name="from"/> (the branch right-clicked).</summary>
     private Flyout NewBranchFlyout(string from)
     {
-        var name = new TextBox { PlaceholderText = "feature/my-change", Width = 280 };
+        var name = new TextBox { PlaceholderText = "feature/my-change", Width = 280, IsSpellCheckEnabled = false };
+        // Git takes no spaces: a space turns into "-" as it's typed, and what git refuses goes.
+        name.TextChanged += (_, _) =>
+        {
+            var kept = Crew.Core.Git.GitAgent.TypedBranch(name.Text);
+            if (kept == name.Text) return;
+            var caret = Math.Max(0, name.SelectionStart - (name.Text.Length - kept.Length));
+            name.Text = kept;
+            name.SelectionStart = Math.Min(caret, kept.Length);
+        };
         var note = new TextBlock { FontSize = 12, Foreground = Theme.B(P.Text2), TextWrapping = TextWrapping.Wrap, MaxWidth = 280 };
         var create = CrewButton("", "Create", primary: true);
         var flyout = new Flyout { Content = new StackPanel { Spacing = 10, Children = { new TextBlock { Text = "New branch", FontWeight = FontWeights.SemiBold, FontSize = 15 }, name, note, create } } };
@@ -1225,7 +1234,7 @@ internal sealed partial class GitPage
         flyout.Opened += (_, _) => name.Focus(FocusState.Programmatic);
         async Task Create()
         {
-            var n = name.Text.Trim();
+            var n = Crew.Core.Git.GitAgent.TypedBranch(name.Text.Trim(), whole: true);
             if (n.Length == 0) return;
             flyout.Hide();
             await RunAsync("Created and switched to " + n, async ct =>
