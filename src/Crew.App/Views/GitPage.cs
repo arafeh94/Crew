@@ -567,6 +567,20 @@ internal sealed partial class GitPage
                 menu.Items.Add(Item("Switch to " + MenuName(name), "\uE8AB", () => SwitchAsync(name)));
                 if (_current.Length > 0) menu.Items.Add(Item($"Merge into {MenuName(_current)}", "\uE8C8", () => MergeAsync(name)));
             }
+            // Compare with: this branch's changes against another (as a pull request between them would show), in a tab.
+            var against = new[] { _selBranch, _current }.Concat(pins).OfType<string>()
+                .Where(o => o.Length > 0 && o != name && _branches.Any(x => x.Name == o)).Distinct(StringComparer.Ordinal).ToList();
+            if (against.Count > 0)
+            {
+                var compare = new MenuFlyoutSubItem { Text = "Compare with", Icon = new FontIcon { Glyph = "\uE8A0" } };
+                foreach (var other in against)
+                {
+                    var with = new MenuFlyoutItem { Text = MenuName(other) };
+                    with.Click += (_, _) => App.OpenCompare(Name(_repo), name, other);
+                    compare.Items.Add(with);
+                }
+                menu.Items.Add(compare);
+            }
             menu.Items.Add(Item("Create pull request", "\uE710", () => { CreatePr(_branchRows.TryGetValue(name, out var r) ? r.Root : _root, name); return Task.CompletedTask; }));
             menu.Items.Add(Item("New branch\u2026", "\uE710", () => { NewBranchFlyout(name).ShowAt(_branchRows.TryGetValue(name, out var r) ? r.Root : _root); return Task.CompletedTask; }));
             // Push to origin (design 27): any branch, checked out or not; one with no upstream gets one. Greyed with nothing to push.
