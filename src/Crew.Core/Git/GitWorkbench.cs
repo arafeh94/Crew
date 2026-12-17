@@ -101,6 +101,17 @@ public sealed class GitWorkbench(IGitRunner git)
         return ParseLog(await git.RunAsync(repo, args, ct));
     }
 
+    /// <summary>
+    /// The branch's commits no remote has (only on this PC), among its newest <paramref name="max"/>: what git log
+    /// shows that git rev-list --not --remotes keeps. A repo without remotes: all of them.
+    /// </summary>
+    public async Task<IReadOnlySet<string>> LocalOnlyAsync(string repo, string branch, int max, CancellationToken ct) =>
+        (await git.RunAsync(repo, LocalOnlyArgs(branch, max), ct))
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    public static IReadOnlyList<string> LocalOnlyArgs(string branch, int max) =>
+        ["rev-list", "-n", max.ToString(CultureInfo.InvariantCulture), "refs/heads/" + branch, "--not", "--remotes", "--"];
+
     public static IReadOnlyList<LogCommit> ParseLog(string output)
     {
         var list = new List<LogCommit>();

@@ -40,7 +40,8 @@ internal sealed partial class GitPage
     }
 
     /// <summary>A commit's row in the graph and its selection mark.</summary>
-    private sealed record GraphCell(FrameworkElement Root, Border Mark);
+    /// <param name="Dot">The commit's ring: filled when a remote has the commit, hollow while it's only on this PC (design O1).</param>
+    private sealed record GraphCell(FrameworkElement Root, Border Mark, Ellipse Dot, string Lane, string Name);
 
     /// <summary>
     /// Every commit row built, keyed by what it draws (<see cref="RowKey"/>): a branch shown again, or one sharing
@@ -232,12 +233,13 @@ internal sealed partial class GitPage
             if (wait) await Task.Delay(140, cts.Token);
             var repo = _repo;
             var view = kept ?? new GraphView(name);
-            var (commits, me) = await Task.Run(async () => (await _git.LogAsync(repo, ["refs/heads/" + name], view.Limit, cts.Token),
-                _me.Repo == repo ? _me.Name : await _git.UserAsync(repo, cts.Token)));
+            var (commits, me, localOnly) = await Task.Run(async () => (await _git.LogAsync(repo, ["refs/heads/" + name], view.Limit, cts.Token),
+                _me.Repo == repo ? _me.Name : await _git.UserAsync(repo, cts.Token), await LocalOnlyAsync(repo, name, view.Limit, cts.Token)));
             if (load != _branchLoad || repo != _repo) return;
             _me = (repo, me);
             _tip = commits.FirstOrDefault()?.Hash;
             if (!await DrawGraphAsync(view, commits, load)) return;
+            PaintPushed(view, localOnly);
             ShowGraph(view);
             _middleSkeleton.Visibility = Visibility.Collapsed;
             _middleEmpty.Visibility = commits.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -252,6 +254,25 @@ internal sealed partial class GitPage
         {
             Log.Error("git log", ex);
             Toast(_root, $"Couldn't read {name}'s history: {First(ex.Message)}", error: true);
+        }
+    }
+
+    /// <summary>The branch's commits only on this PC; none when git can't say (the rings then all read as pushed).</summary>
+    private async Task<IReadOnlySet<string>> LocalOnlyAsync(string repo, string branch, int max, CancellationToken ct)
+    {
+        try { return await _git.LocalOnlyAsync(repo, branch, max, ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write($"git: not pushed of {branch}: {First(ex.Message)}"); return new HashSet<string>(); }
+    }
+
+    /// <summary>Each row's ring: filled when a remote has the commit, hollow while it's only on this PC. In place.</summary>
+    private void PaintPushed(GraphView view, IReadOnlySet<string> localOnly)
+    {
+        foreach (var key in view.Rows)
+        {
+            if (!_graphRows.TryGetValue(key, out var cell)) continue;
+            var local = localOnly.Contains(key[..key.IndexOf('|')]);
+            cell.Dot.Fill = Theme.B(local ? P.Page : cell.Lane);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(cell.Root, local ? cell.Name + ", not pushed" : cell.Name);
         }
     }
 
@@ -373,7 +394,8 @@ internal sealed partial class GitPage
                 canvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path { Data = geometry, Stroke = brush, StrokeThickness = 2 });
             }
         }
-        var dot = new Ellipse { Width = 10, Height = 10, Fill = Theme.B(r.Commit.Parents.Count > 1 || Claudes(r.Commit) ? LaneColor(r.Color) : p.Page), Stroke = Theme.B(LaneColor(r.Color)), StrokeThickness = 2 };
+        // Filled: on origin; hollow: only on this PC (PaintPushed sets it once that's read).
+        var dot = new Ellipse { Width = 10, Height = 10, Fill = Theme.B(LaneColor(r.Color)), Stroke = Theme.B(LaneColor(r.Color)), StrokeThickness = 2 };
         Canvas.SetLeft(dot, X(r.Lane) - 5);
         Canvas.SetTop(dot, RowHeight / 2 - 5);
         canvas.Children.Add(dot);
@@ -398,7 +420,7 @@ internal sealed partial class GitPage
         var card = new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(p.Card, 0), Child = new Grid { Children = { mark, grid } } };
         var root = Pressable(card, () => _ = SelectCommitAsync(c));
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(root, $"Commit {c.Short} {c.Subject}");
-        return new GraphCell(root, mark);
+        return new GraphCell(root, mark, dot, LaneColor(r.Color), $"Commit {c.Short} {c.Subject}");
     }
 
     private void MarkCommit()

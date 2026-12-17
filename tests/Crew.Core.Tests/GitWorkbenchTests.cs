@@ -596,4 +596,17 @@ public class GitWorkbenchTests : IDisposable
         var reflog = "checkout: moving from 1a2b3c4d5e to dev\ncommit: x\ncheckout: moving from dev to 1a2b3c4d5e\ncheckout: moving from feature/a to dev\n";
         Assert.Equal(["dev", "feature/a"], GitWorkbench.ParseRecent(reflog, 5));
     }
+
+    [Fact]
+    public async Task Local_only_commits_are_the_branch_minus_every_remote()
+    {
+        Assert.Equal(["rev-list", "-n", "200", "refs/heads/sandbox", "--not", "--remotes", "--"], GitWorkbench.LocalOnlyArgs("sandbox", 200));
+        var only = await new GitWorkbench(new Answer("7ba54f7aa\n72f79c1bb\n")).LocalOnlyAsync("r", "sandbox", 200, CancellationToken.None);
+        Assert.True(only.SetEquals(["7ba54f7aa", "72f79c1bb"]));
+    }
+
+    private sealed class Answer(string text) : IGitRunner
+    {
+        public Task<string> RunAsync(string repo, IReadOnlyList<string> args, CancellationToken ct) => Task.FromResult(text);
+    }
 }
