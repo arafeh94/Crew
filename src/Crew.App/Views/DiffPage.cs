@@ -240,6 +240,8 @@ public sealed partial class DiffPage
         close.Click += (_, _) => panel.Close();
         if (_fullScreen is { } full)
         {
+            // The Git tab: Branches (or a branch) closes the view, so × only shows in full screen, where they're hidden.
+            close.Visibility = _fullOn ? Visibility.Visible : Visibility.Collapsed;
             var icon = new FontIcon { Glyph = _fullOn ? "\uE73F" : "\uE740", FontSize = 14 };
             var whole = IconButton(icon, _fullOn ? "Exit full screen" : "Full screen");
             whole.Click += (_, _) =>
@@ -247,6 +249,7 @@ public sealed partial class DiffPage
                 _fullOn = !_fullOn;
                 icon.Glyph = _fullOn ? "\uE73F" : "\uE740";
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(whole, _fullOn ? "Exit full screen" : "Full screen");
+                close.Visibility = _fullOn ? Visibility.Visible : Visibility.Collapsed;
                 full(_fullOn);
             };
             tools.Children.Add(whole);

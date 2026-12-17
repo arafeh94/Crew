@@ -381,6 +381,8 @@ internal sealed partial class GitPage
         _filterBox.Visibility = branches ? Visibility.Visible : Visibility.Collapsed;
         _prHead.Visibility = branches ? Visibility.Collapsed : Visibility.Visible;
         _prScroll.Visibility = branches ? Visibility.Collapsed : Visibility.Visible;
+        // Branches is the way back from a pull request to the graph: the PR view has no close of its own beside it.
+        if (branches && _prShown is not null) ClosePrView();
         if (!branches)
         {
             ArrangePrs();
