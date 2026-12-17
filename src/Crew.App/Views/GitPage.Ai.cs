@@ -22,7 +22,15 @@ internal sealed partial class GitPage
 
     /// <summary>Auto or Read only, in the ask box (kept between runs). A model without an auto mode has Read only alone.</summary>
     private readonly SearchPicker _mode = new("", "") { NoSearch = true };
-    private readonly TextBlock _modelName = new() { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly TextBlock _modelName = new() { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 200 };
+
+    /// <summary>
+    /// The model, beside the mode (design M1): opens Settings → Models → Git AI's list (Relay default, then every model
+    /// under its provider, free / paid / local); a pick is saved there, for every thread's next ask.
+    /// </summary>
+    private readonly SearchPicker _modelPicker = new("\uE943", "Search models") { Placeholder = "Relay default", GroupFilters = true };
+    private Button? _modelButton;
+    private Dictionary<string, ModelRef> _modelRefs = [];
 
     /// <summary>What Claude is on now, over the box, for the thread on screen.</summary>
     private readonly AgentStatus _status = new();
@@ -132,7 +140,7 @@ internal sealed partial class GitPage
         _ask.Root.MaxWidth = double.PositiveInfinity;
         // "/new", "/clear", "/threads" run in Crew; a skill ("/code-review …") goes to Claude as that skill.
         _ask.Send += () => { if (!RunCrewCommand(_ask.Input.Text)) Ask(_ask.Request(), fromBox: true); };
-        _ask.AddTool(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { (FrameworkElement)_mode.Root, _modelName } });
+        _ask.AddTool(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { (FrameworkElement)_mode.Root, ModelButton() } });
         var mentioning = MentionPopup.Attach(_ask.Input, Mentions);
         var commanding = MentionPopup.Attach(_ask.Input, SlashCommands, '/', s => RunCrewCommand("/" + s.Handle));
         _ask.Holding = () => mentioning() || commanding();
@@ -217,6 +225,35 @@ internal sealed partial class GitPage
     {
         ShowMode(); // Settings may have another model now
         ShowHeader();
+    }
+
+    private Button ModelButton()
+    {
+        var chevron = new FontIcon { Glyph = "\uE70D", FontSize = 9, Foreground = Theme.B(P.Text3), VerticalAlignment = VerticalAlignment.Center };
+        var button = _modelButton = CrewButton("", "", text: true);
+        button.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { _modelName, chevron } };
+        button.Padding = new Thickness(8, 4, 8, 4);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, "Model");
+        button.Click += async (_, _) =>
+        {
+            var s = _host.Settings;
+            var models = (await BuilderAgents.ModelsAsync()).Where(m => !m.IsAuto).ToList();
+            _modelRefs = models.ToDictionary(m => new ModelRef(m.Provider, m.Model).Id, m => new ModelRef(m.Provider, m.Model));
+            var saved = s.JobModel(AiJob.Git);
+            var first = s.EffectiveChain().FirstOrDefault();
+            var choices = new List<SearchPicker.Choice> { new("", "Relay default", null, first is null ? "the models in Settings → Relay" : $"{first.Model ?? first.Provider} first") };
+            if (saved is not null && !_modelRefs.ContainsKey(saved.Id)) { choices.Add(new(saved.Id, saved.Model ?? saved.Id, saved.Provider, null)); _modelRefs[saved.Id] = saved; }
+            choices.AddRange(models.Select(m => BuilderAgents.Model(m, s)));
+            _modelPicker.Set(choices, saved?.Id ?? "");
+            _modelPicker.OpenAt(button);
+        };
+        _modelPicker.Changed += tag =>
+        {
+            var picked = tag.Length > 0 && _modelRefs.TryGetValue(tag, out var m) ? m : null;
+            MergeDialog.Remember(s => s.SetJobModel(AiJob.Git, picked));
+            ShowMode();
+        };
+        return button;
     }
 
     private void ShowMode()
