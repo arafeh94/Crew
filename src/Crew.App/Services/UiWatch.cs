@@ -18,8 +18,15 @@ public static class UiWatch
 
     private static string _doing = "";
 
+    /// <summary>Stuck this long, the UI thread's call stack goes to crew.log ("lag stack:"): what froze it.</summary>
+    public const int StackMs = 3000;
+
+    private static int _uiThread;
+    private static long _lastStack;
+
     public static void Start(DispatcherQueue ui)
     {
+        _uiThread = Environment.CurrentManagedThreadId; // Start runs on the UI thread (App.OnLaunched)
         var thread = new Thread(() => Watch(ui)) { IsBackground = true, Name = "crew-ui-watch", Priority = ThreadPriority.AboveNormal };
         thread.Start();
     }
@@ -34,9 +41,34 @@ public static class UiWatch
             if (!ui.TryEnqueue(DispatcherQueuePriority.High, answered.Set)) return; // the UI thread is gone
             if (answered.Wait(BlockedMs)) continue;
             var doing = Volatile.Read(ref _doing); // what the UI thread is busy with now
+            // A freeze people see ("Not responding" comes at 5 s): read what the UI thread runs, at most once a minute.
+            if (!answered.Wait(StackMs - BlockedMs) && Stopwatch.GetElapsedTime(_lastStack).TotalSeconds > 60)
+            {
+                _lastStack = Stopwatch.GetTimestamp();
+                LogStack();
+            }
             if (!answered.Wait(TimeSpan.FromSeconds(30))) { Log.Write($"lag: UI thread blocked over 30 s ({Name(doing)})"); continue; }
             Log.Write($"lag: UI thread blocked {Stopwatch.GetElapsedTime(asked).TotalMilliseconds:0} ms ({Name(doing)})");
         }
+    }
+
+    /// <summary>
+    /// The UI thread's managed call stack, read from a snapshot of this process (ClrMD): the snapshot is a copy, so the
+    /// UI thread isn't touched and Crew keeps running while it's read.
+    /// </summary>
+    private static void LogStack()
+    {
+        try
+        {
+            var watch = Stopwatch.StartNew();
+            using var target = Microsoft.Diagnostics.Runtime.DataTarget.CreateSnapshotAndAttach(Environment.ProcessId);
+            using var runtime = target.ClrVersions[0].CreateRuntime();
+            var thread = runtime.Threads.FirstOrDefault(t => t.ManagedThreadId == _uiThread);
+            if (thread is null) { Log.Write("lag stack: the UI thread wasn't found"); return; }
+            var frames = thread.EnumerateStackTrace().Take(80).Select(f => f.ToString()).Where(s => !string.IsNullOrWhiteSpace(s)).ToList();
+            Log.Write($"lag stack (read in {watch.ElapsedMilliseconds} ms):\n  " + string.Join("\n  ", frames));
+        }
+        catch (Exception e) { Log.Write("lag stack: couldn't read it: " + e.Message); }
     }
 
     private static string Name(string doing) => doing.Length == 0 ? "unnamed work" : doing;
