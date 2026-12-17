@@ -5,10 +5,15 @@ namespace Crew.Core.Git;
 
 public record PullRequest(int Number, string Title, string Head, string Base, string Url, string Author, bool Draft);
 
-/// <summary>Where one reviewer stands on a pull request: their latest review, or Pending while a review is asked of them.</summary>
-public enum PrReviewState { Pending, Commented, ChangesRequested, Approved }
+/// <summary>
+/// Where one reviewer stands on a pull request: their latest review, or Pending while a review is asked of them.
+/// ReviewAgain: they asked for changes, then the author pushed commits or asked them again: their turn (the changes
+/// they asked for still block the merge until they approve, as on GitHub).
+/// </summary>
+public enum PrReviewState { Pending, Commented, ChangesRequested, Approved, ReviewAgain }
 
-public record PrReviewer(string Login, PrReviewState State);
+/// <param name="NewCommits">ReviewAgain: the commits pushed since their review (0: the author asked them again).</param>
+public record PrReviewer(string Login, PrReviewState State, int NewCommits = 0);
 
 /// <summary>A pull request as the Pull Requests page lists it. Repo: the repo's folder on this PC. HeadSha: its newest commit ("" when not known).</summary>
 public record PrDetails(PullRequest Pr, string Repo, IReadOnlyList<string> Labels, IReadOnlyList<string> Assignees, IReadOnlyList<PrReviewer> Reviewers,
@@ -26,7 +31,7 @@ public record PrDetails(PullRequest Pr, string Repo, IReadOnlyList<string> Label
     [System.Text.Json.Serialization.JsonIgnore]
     public string? MergeBlocker =>
         Pr.Draft ? "draft"
-        : ReviewDecision == "CHANGES_REQUESTED" || Reviewers.Any(r => r.State == PrReviewState.ChangesRequested) ? "changes requested"
+        : ReviewDecision == "CHANGES_REQUESTED" || Reviewers.Any(r => r.State is PrReviewState.ChangesRequested or PrReviewState.ReviewAgain) ? "changes requested"
         : ReviewDecision == "REVIEW_REQUIRED" ? "needs approval"
         : Mergeable == "CONFLICTING" ? "conflicts with " + Pr.Base
         : Mergeable != "MERGEABLE" ? "GitHub is still checking it"
@@ -64,7 +69,7 @@ public sealed class PullRequests(IGitRunner gh)
         Parse(await gh.RunAsync(repo, ["pr", "list", "--state", "open", "--limit", "50", "--json", "number,title,headRefName,baseRefName,url,author,isDraft"], ct));
 
     /// <summary>The fields the Pull Requests page shows.</summary>
-    public const string DetailFields = "number,title,headRefName,baseRefName,url,author,isDraft,labels,assignees,reviewRequests,latestReviews,reviewDecision,comments,additions,deletions,updatedAt,mergeable,state,headRefOid";
+    public const string DetailFields = "number,title,headRefName,baseRefName,url,author,isDraft,labels,assignees,reviewRequests,latestReviews,reviewDecision,comments,additions,deletions,updatedAt,mergeable,state,headRefOid,commits";
 
     /// <summary>
     /// gh's arguments for a filtered list: at most 100 open PRs, or the 40 most recent closed / merged ones (asking
@@ -150,6 +155,8 @@ public sealed class PullRequests(IGitRunner gh)
         // gh names a bot "app/dependabot"; GraphQL says dependabot, a Bot.
         static string Login(JsonElement e) => Str(e, "login") is { Length: > 0 } l ? (Str(e, "__typename") == "Bot" ? "app/" + l : l)
             : Str(e, "name") is { Length: > 0 } n ? n : Str(e, "slug");
+        static DateTimeOffset? Time(JsonElement e, string name) => DateTimeOffset.TryParse(Str(e, name), System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AssumeUniversal, out var t) ? t : null;
         static string Asked(JsonElement e) => !e.TryGetProperty("requestedReviewer", out var r) ? Login(e) : r.ValueKind == JsonValueKind.Object ? Login(r) : "";
         var pr = new PullRequest(
             p.TryGetProperty("number", out var num) && num.ValueKind == JsonValueKind.Number ? num.GetInt32() : 0,
@@ -157,21 +164,29 @@ public sealed class PullRequests(IGitRunner gh)
             p.TryGetProperty("author", out var a) && a.ValueKind == JsonValueKind.Object ? Login(a) : "",
             p.TryGetProperty("isDraft", out var d) && d.ValueKind == JsonValueKind.True);
         var asked = Items(p, "reviewRequests").Select(Asked).Where(l => l.Length > 0).ToList();
+        // When each commit landed (gh: commits[].committedDate; GraphQL: commits.nodes[].commit.committedDate).
+        var commits = Items(p, "commits").Select(c => Time(c.TryGetProperty("commit", out var cc) && cc.ValueKind == JsonValueKind.Object ? cc : c, "committedDate"))
+            .Where(t => t is not null).Select(t => t!.Value).ToList();
         var reviewers = new List<PrReviewer>();
         foreach (var r in Items(p, "latestReviews"))
         {
             // A bot that reviews keeps its plain name here, as gh writes it.
             var login = r.TryGetProperty("author", out var ra) && ra.ValueKind == JsonValueKind.Object ? Str(ra, "login") is { Length: > 0 } l ? l : Login(ra) : "";
             if (login.Length == 0) continue;
-            var state = asked.Contains(login, StringComparer.OrdinalIgnoreCase) ? PrReviewState.Pending : Str(r, "state") switch
-            {
-                "APPROVED" => PrReviewState.Approved,
-                "CHANGES_REQUESTED" => PrReviewState.ChangesRequested,
-                "PENDING" => PrReviewState.Pending,
-                _ => PrReviewState.Commented,
-            };
+            var again = asked.Contains(login, StringComparer.OrdinalIgnoreCase);
+            var newCommits = Time(r, "submittedAt") is { } sent ? commits.Count(c => c > sent) : 0;
+            var state = Str(r, "state") == "CHANGES_REQUESTED" && (again || newCommits > 0) ? PrReviewState.ReviewAgain
+                : again ? PrReviewState.Pending
+                : Str(r, "state") switch
+                {
+                    "APPROVED" => PrReviewState.Approved,
+                    "CHANGES_REQUESTED" => PrReviewState.ChangesRequested,
+                    "PENDING" => PrReviewState.Pending,
+                    _ => PrReviewState.Commented,
+                };
+            var reviewer = new PrReviewer(login, state, state == PrReviewState.ReviewAgain ? newCommits : 0);
             var at = reviewers.FindIndex(x => x.Login.Equals(login, StringComparison.OrdinalIgnoreCase));
-            if (at >= 0) reviewers[at] = new PrReviewer(login, state); else reviewers.Add(new PrReviewer(login, state));
+            if (at >= 0) reviewers[at] = reviewer; else reviewers.Add(reviewer);
         }
         foreach (var login in asked)
             if (!reviewers.Any(x => x.Login.Equals(login, StringComparison.OrdinalIgnoreCase))) reviewers.Add(new PrReviewer(login, PrReviewState.Pending));
@@ -283,6 +298,21 @@ public sealed class PullRequests(IGitRunner gh)
     /// </summary>
     public async Task CloseAsync(string repo, int number, string? comment, CancellationToken ct) =>
         await gh.RunAsync(repo, CloseArgs(number, comment), ct);
+
+    /// <summary>gh's arguments for your own review: Approve (a comment optional) or Request changes (GitHub needs one).</summary>
+    public static IReadOnlyList<string> ReviewArgs(int number, bool approve, string? comment)
+    {
+        var args = new List<string> { "pr", "review", number.ToString(System.Globalization.CultureInfo.InvariantCulture), approve ? "--approve" : "--request-changes" };
+        if (!string.IsNullOrWhiteSpace(comment)) args.AddRange(["--body", comment.Trim()]);
+        return args;
+    }
+
+    /// <summary>Sends your review of the pull request (<see cref="ReviewArgs"/>).</summary>
+    public async Task ReviewAsync(string repo, int number, bool approve, string? comment, CancellationToken ct)
+    {
+        if (!approve && string.IsNullOrWhiteSpace(comment)) throw new ArgumentException("Say what to change: GitHub needs a comment to request changes.");
+        await gh.RunAsync(repo, ReviewArgs(number, approve, comment), ct);
+    }
 
     /// <summary>Opens a pull request from <paramref name="head"/> into <paramref name="baseBranch"/>; returns its number (0 if gh didn't say).</summary>
     public async Task<int> CreateAsync(string repo, string head, string baseBranch, string title, string body, bool draft, CancellationToken ct) =>

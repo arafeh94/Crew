@@ -98,7 +98,7 @@ public class PullRequestsTests
             Assert.Contains(f, json.Split(','));
     }
 
-    [Fact] public void Reviewer_states_latest_wins_and_rerequest_is_pending()
+    [Fact] public void Reviewer_states_latest_wins_and_rerequest_after_changes_is_review_again()
     {
         var d = PullRequests.ParseDetails("C:/r", """
             [{"number":1,"title":"t","headRefName":"h","baseRefName":"dev","url":"u","author":{"login":"ann"},"isDraft":false,
@@ -107,9 +107,47 @@ public class PullRequestsTests
               "latestReviews":[{"author":{"login":"sam"},"state":"APPROVED"},{"author":{"login":"moe"},"state":"CHANGES_REQUESTED"}],
               "reviewRequests":[{"login":"moe"},{"login":"zed"}]}]
             """)[0];
-        Assert.Equal([("sam", PrReviewState.Approved), ("moe", PrReviewState.Pending), ("zed", PrReviewState.Pending)],
+        Assert.Equal([("sam", PrReviewState.Approved), ("moe", PrReviewState.ReviewAgain), ("zed", PrReviewState.Pending)],
                      d.Reviewers.Select(r => (r.Login, r.State)));
         Assert.Equal(["bug"], d.Labels); Assert.Equal(2, d.Comments); Assert.Equal(5, d.Additions);
+    }
+
+    [Fact] public void Commits_after_changes_requested_mean_review_again()
+    {
+        PrDetails D(string commitAt) => PullRequests.ParseDetails("r", $$"""
+            [{"number":905,"title":"t","headRefName":"h","baseRefName":"dev","url":"u","author":{"login":"marwa"},"isDraft":false,
+              "reviewDecision":"CHANGES_REQUESTED","mergeable":"MERGEABLE",
+              "latestReviews":[{"author":{"login":"arafeh94"},"state":"CHANGES_REQUESTED","submittedAt":"2026-12-15T20:37:26Z"}],
+              "commits":[{"committedDate":"2026-12-15T13:09:28Z"},{"committedDate":"{{commitAt}}"}]}]
+            """)[0];
+        var after = D("2026-12-15T21:14:25Z");
+        Assert.Equal(new PrReviewer("arafeh94", PrReviewState.ReviewAgain, 1), after.Reviewers[0]);
+        Assert.Equal("changes requested", after.MergeBlocker); // still blocked until approved, as on GitHub
+        Assert.Equal(PrReviewState.ChangesRequested, D("2026-12-15T19:00:00Z").Reviewers[0].State);
+    }
+
+    [Fact] public void Commits_read_from_graphql_too()
+    {
+        var d = PullRequests.ParseDetails("r", """
+            [{"number":1,"title":"t","headRefName":"h","baseRefName":"dev","url":"u","author":{"login":"a"},"isDraft":false,"reviewDecision":"CHANGES_REQUESTED","mergeable":"MERGEABLE",
+              "latestReviews":{"nodes":[{"author":{"__typename":"User","login":"me"},"state":"CHANGES_REQUESTED","submittedAt":"2026-12-15T20:00:00Z"}]},
+              "commits":{"nodes":[{"commit":{"committedDate":"2026-12-15T21:00:00Z"}},{"commit":{"committedDate":"2026-12-15T22:00:00Z"}}]}}]
+            """)[0];
+        Assert.Equal(new PrReviewer("me", PrReviewState.ReviewAgain, 2), d.Reviewers[0]);
+    }
+
+    [Fact] public void Review_args()
+    {
+        Assert.Equal(["pr", "review", "905", "--approve"], PullRequests.ReviewArgs(905, true, null));
+        Assert.Equal(["pr", "review", "905", "--request-changes", "--body", "Hash the secret"], PullRequests.ReviewArgs(905, false, "  Hash the secret "));
+    }
+
+    [Fact] public async Task Request_changes_needs_a_comment() =>
+        await Assert.ThrowsAsync<ArgumentException>(() => new PullRequests(new NoGh()).ReviewAsync("r", 1, false, " ", CancellationToken.None));
+
+    private sealed class NoGh : IGitRunner
+    {
+        public Task<string> RunAsync(string repo, IReadOnlyList<string> args, CancellationToken ct) => throw new InvalidOperationException("gh not expected");
     }
 
     [Fact] public void Cannot_merge_when_conflicting_or_unknown()

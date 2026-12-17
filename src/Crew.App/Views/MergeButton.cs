@@ -237,6 +237,11 @@ public sealed class MergeButton
         SetLabel(options.FirstOrDefault(o => o.Id == chosen)?.Label ?? "Merge");
         if (prs.Count == 0) return;
         _menu.Items.Add(new MenuFlyoutSeparator());
+        if (prs.Count == 1 && prs[0].State.Equals("OPEN", StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (var item in MergeDialog.ReviewItems(prs[0], Root)) _menu.Items.Add(item);
+            _menu.Items.Add(new MenuFlyoutSeparator());
+        }
         var claude = new MenuFlyoutItem { Text = "Open with Claude" };
         claude.Click += (_, _) => OpenWithClaude(prs);
         _menu.Items.Add(claude);

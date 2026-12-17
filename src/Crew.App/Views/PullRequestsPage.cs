@@ -803,7 +803,7 @@ public sealed partial class PullRequestsPage
     /// <summary>A PR's worst reviewer state, for sorting: changes requested, pending, commented, approved, then none.</summary>
     private static int Worst(PrDetails x) => x.Reviewers.Count == 0 ? 4 : x.Reviewers.Min(r => r.State switch
     {
-        PrReviewState.ChangesRequested => 0,
+        PrReviewState.ReviewAgain or PrReviewState.ChangesRequested => 0,
         PrReviewState.Pending => 1,
         PrReviewState.Commented => 2,
         _ => 3,

@@ -50,7 +50,7 @@ internal sealed partial class GitPage
     // Header: the thread's title under its repo and branch; the threads list, a new thread, wider, fold.
     private readonly TextBlock _crumb = new() { FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TextBlock _title = new() { FontSize = 14, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
-    private Button _listButton = null!, _backButton = null!, _newThread = null!, _newPrimary = null!;
+    private Button _listButton = null!, _backButton = null!, _newThread = null!;
     private Border _agentChip = null!;
 
     // Follow-ups Claude offered after its last answer, each a click away (kept by their text).
@@ -80,7 +80,7 @@ internal sealed partial class GitPage
         _modelName.Foreground = Theme.B(p.Text3);
 
         var head = new Grid { ColumnSpacing = 6, Padding = new Thickness(12, 10, 12, 10), BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(0, 0, 0, 1) };
-        foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto })
+        foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto })
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
         _listButton = IconButton("\uE700", "Threads");
         _listButton.Click += (_, _) => ShowList(true);
@@ -112,16 +112,13 @@ internal sealed partial class GitPage
         };
         _newThread = IconButton("\uE710", "New thread");
         _newThread.Click += (_, _) => NewThread();
-        _newPrimary = CrewButton("\uE710", "New", primary: true);
-        _newPrimary.Click += (_, _) => NewThread();
-        _newPrimary.VerticalAlignment = VerticalAlignment.Center;
         // Across the middle too (the graph and commit step aside), or back.
         var wide = IconButton(_wideIcon, "Expand Ask Claude");
         wide.Click += (_, _) => WidenAssistant(!_aiWide);
         var fold = IconButton(new FontIcon { Glyph = "\uE89F", FontSize = 14 }, "Fold Ask Claude");
         fold.Click += (_, _) => { FoldAssistant(true); AiFolded.Save(1); };
         var column = 0;
-        foreach (var e in new FrameworkElement[] { lead, words, _agentChip, _newThread, wide, _newPrimary, fold })
+        foreach (var e in new FrameworkElement[] { lead, words, _agentChip, _newThread, wide, fold })
         {
             Grid.SetColumn(e, column++);
             head.Children.Add(e);
@@ -327,8 +324,8 @@ internal sealed partial class GitPage
         _listButton.Visibility = !agent && !list ? Visibility.Visible : Visibility.Collapsed;
         _backButton.Visibility = agent || list ? Visibility.Visible : Visibility.Collapsed;
         _agentChip.Visibility = agent ? Visibility.Visible : Visibility.Collapsed;
-        _newThread.Visibility = !list && !agent ? Visibility.Visible : Visibility.Collapsed;
-        _newPrimary.Visibility = list ? Visibility.Visible : Visibility.Collapsed;
+        // One plain + for a new thread, in a conversation and on the threads list alike.
+        _newThread.Visibility = !agent ? Visibility.Visible : Visibility.Collapsed;
         var p = P;
         if (list)
         {

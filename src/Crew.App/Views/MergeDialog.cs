@@ -351,8 +351,116 @@ public static class MergeDialog
             PrReviewState.Pending => Pill("Pending", Theme.Soft(p.Warning), Theme.B(Theme.TextOn(p.Warning))),
             PrReviewState.ChangesRequested => Pill("Changes requested", Theme.Soft(p.Critical), Theme.B(Theme.TextOn(p.Critical))),
             PrReviewState.Approved => Pill("Approved", Theme.Soft(p.Success), Theme.B(Theme.TextOn(p.Success))),
+            PrReviewState.ReviewAgain => Pill("Review again", Theme.Soft(p.Warning), Theme.B(Theme.TextOn(p.Warning))),
             _ => Pill("Commented", Theme.B(p.Card2), Theme.B(p.Text2)),
         };
+    }
+
+    /// <summary>Under a Review again pill (design R4): why it's the reviewer's turn. Null for every other state.</summary>
+    public static TextBlock? AgainNote(PrReviewer r) => r.State != PrReviewState.ReviewAgain ? null : new TextBlock
+    {
+        Text = r.NewCommits switch { 0 => "Asked again", 1 => "1 new commit since the review", var n => $"{n} new commits since the review" },
+        FontSize = 11.5,
+        Foreground = Theme.B(Theme.Current.Text3),
+        TextTrimming = TextTrimming.CharacterEllipsis,
+    };
+
+    // ---- Your own review (design R1-R3) ----------------------------------------------------------------------------------
+
+    /// <summary>A pull request you reviewed (repo folder, number): every view showing it reads it again.</summary>
+    public static event Action<string, int>? Reviewed;
+
+    /// <summary>
+    /// Approve and Request changes… for one pull request, the same in every menu that has them (the Merge button's
+    /// arrow, the Pull Requests rows, the Git tab's pull requests). Both send your GitHub review.
+    /// </summary>
+    public static IEnumerable<MenuFlyoutItem> ReviewItems(PrDetails pr, FrameworkElement anchor)
+    {
+        var approve = new MenuFlyoutItem { Text = "Approve", Icon = new FontIcon { Glyph = "\uE73E" } };
+        approve.Click += async (_, _) => await SendReviewAsync(anchor, pr, approve: true, null);
+        var changes = new MenuFlyoutItem { Text = "Request changes\u2026", Icon = new FontIcon { Glyph = "\uE8F2" } };
+        changes.Click += (_, _) => ShowRequestChanges(anchor, pr);
+        return [approve, changes];
+    }
+
+    /// <summary>Request changes (design R2): GitHub needs a comment, so the box won't send without one.</summary>
+    public static void ShowRequestChanges(FrameworkElement anchor, PrDetails pr)
+    {
+        var p = Theme.Current;
+        var comment = new TextBox
+        {
+            Header = "What to change",
+            PlaceholderText = "Posted on GitHub as your review",
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            MinHeight = 88,
+            MaxHeight = 220,
+        };
+        var cancel = CrewButton("", "Cancel", text: true);
+        var confirm = CrewButton("", "Request changes", primary: true);
+        confirm.IsEnabled = false;
+        comment.TextChanged += (_, _) => confirm.IsEnabled = !string.IsNullOrWhiteSpace(comment.Text);
+        var buttons = new Grid
+        {
+            ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) } },
+            Children = { cancel, confirm },
+        };
+        Grid.SetColumn(confirm, 1);
+        confirm.HorizontalAlignment = HorizontalAlignment.Right;
+        var content = new StackPanel
+        {
+            Spacing = 12,
+            Width = 420,
+            Children =
+            {
+                new TextBlock { Text = "Request changes", FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1) },
+                Where(pr, System.IO.Path.GetFileName(pr.Repo.TrimEnd('\\', '/'))),
+                comment,
+                new TextBlock { Text = "The merge waits until you approve.", FontSize = 12, Foreground = Theme.B(p.Text3), TextWrapping = TextWrapping.Wrap },
+                buttons,
+            },
+        };
+        var flyout = new Flyout
+        {
+            Content = content,
+            Placement = FlyoutPlacementMode.BottomEdgeAlignedRight,
+            FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
+            {
+                BasedOn = FlyoutBase(),
+                Setters = { new Setter(FrameworkElement.MaxWidthProperty, 480), new Setter(Control.PaddingProperty, new Thickness(18, 16, 18, 16)) },
+            },
+        };
+        cancel.Click += (_, _) => flyout.Hide();
+        var started = false; // a double click sends once
+        confirm.Click += async (_, _) =>
+        {
+            if (started || string.IsNullOrWhiteSpace(comment.Text)) return;
+            started = true;
+            var text = comment.Text;
+            flyout.Hide();
+            await SendReviewAsync(anchor, pr, approve: false, text);
+        };
+        flyout.Opened += (_, _) => comment.Focus(FocusState.Programmatic);
+        IssueDialog.CloseWhenHidden(flyout, anchor);
+        flyout.ShowAt(anchor);
+    }
+
+    private static async Task SendReviewAsync(FrameworkElement anchor, PrDetails pr, bool approve, string? comment)
+    {
+        var n = pr.Pr.Number;
+        try
+        {
+            await Task.Run(() => Prs.ReviewAsync(pr.Repo, n, approve, comment, CancellationToken.None));
+            Toast(anchor, approve ? $"Approved #{n}" : $"Requested changes on #{n}");
+            Log.Write($"review {pr.Repo}#{n}: {(approve ? "approved" : "changes requested")}");
+            Reviewed?.Invoke(pr.Repo, n);
+            App.RefreshPullRequests();
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"review {pr.Repo}#{n}: {ex.Message}");
+            Toast(anchor, $"Couldn't {(approve ? "approve" : "request changes on")} #{n}: {FirstLine(ex.Message)}", error: true);
+        }
     }
 
     /// <summary>

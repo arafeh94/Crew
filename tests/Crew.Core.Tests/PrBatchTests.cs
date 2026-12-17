@@ -56,7 +56,7 @@ public class PrBatchTests
         PrFilter mine = new(Author: "@me"), bugs = new(Label: "bug"), drafts = new(Search: "draft:true"), bots = new(Author: "app/dependabot"), bob = new(Assignee: "Bob");
         var r = PrBatch.Read("C:/r", [mine, bugs, drafts, bots, bob], json);
         var pr = Assert.Single(r.Lists[mine]);
-        Assert.Equal([("sam", PrReviewState.Approved), ("moe", PrReviewState.Pending), ("backend", PrReviewState.Pending)], pr.Reviewers.Select(x => (x.Login, x.State)));
+        Assert.Equal([("sam", PrReviewState.Approved), ("moe", PrReviewState.ReviewAgain), ("backend", PrReviewState.Pending)], pr.Reviewers.Select(x => (x.Login, x.State)));
         Assert.Equal((3, 5, 2, "", "MERGEABLE"), (pr.Comments, pr.Additions, pr.Deletions, pr.ReviewDecision, pr.Mergeable));
         Assert.Equal(1, Assert.Single(r.Lists[bugs]).Pr.Number);
         Assert.Equal(1, Assert.Single(r.Lists[drafts]).Pr.Number);

@@ -206,6 +206,8 @@ public sealed partial class DiffPage
         _monaco.Broken += reason => ShowMessage($"Couldn't start the diff view: {reason}. The Microsoft Edge WebView2 Runtime may be missing.");
 
         Root = _zoom = new ZoomPanel(root, _inPanel is null || layer ? 1.0 : PanelZoom);
+        _zoom.Loaded += (_, _) => { MergeDialog.Reviewed -= PrReviewed; MergeDialog.Reviewed += PrReviewed; };
+        _zoom.Unloaded += (_, _) => { if (!_zoom.IsLoaded) MergeDialog.Reviewed -= PrReviewed; };
         _ = LoadAsync();
     }
 

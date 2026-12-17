@@ -567,7 +567,7 @@ internal sealed partial class GitPage
                 if (_current.Length > 0) menu.Items.Add(Item($"Merge into {MenuName(_current)}", "\uE8C8", () => MergeAsync(name)));
             }
             menu.Items.Add(Item("Create pull request", "\uE710", () => { CreatePr(_branchRows.TryGetValue(name, out var r) ? r.Root : _root, name); return Task.CompletedTask; }));
-            menu.Items.Add(Item($"New branch from {MenuName(name)}\u2026", "\uE710", () => { NewBranchFlyout(name).ShowAt(_branchRows.TryGetValue(name, out var r) ? r.Root : _root); return Task.CompletedTask; }));
+            menu.Items.Add(Item("New branch\u2026", "\uE710", () => { NewBranchFlyout(name).ShowAt(_branchRows.TryGetValue(name, out var r) ? r.Root : _root); return Task.CompletedTask; }));
             // Push to origin (design 27): any branch, checked out or not; one with no upstream gets one. Greyed with nothing to push.
             var b = _branches.FirstOrDefault(x => x.Name == name);
             var push = Item("Push to origin" + (b is { Ahead: > 0 } ? $"  \u2191{b.Ahead}" : ""), "\uE898", () => RunAsync($"Pushed {name} to origin", ct => _git.PushBranchAsync(_repo, name, ct)));
@@ -589,7 +589,7 @@ internal sealed partial class GitPage
     }
 
     /// <summary>A branch name in a menu item, cut with "\u2026" so the menu keeps its width (design M1: at most 300).</summary>
-    private static string MenuName(string name) => name.Length <= 26 ? name : name[..25] + "\u2026";
+    private static string MenuName(string name) => name.Length <= 20 ? name : name[..19] + "\u2026";
 
     /// <summary>Update pulls it from origin: it tracks a remote branch that's still there.</summary>
     private static bool Updatable(LocalBranch b) => b.Upstream is not null && !b.UpstreamGone;

@@ -73,7 +73,8 @@ public static class PrBatch
         + $" reviewDecision additions deletions updatedAt state{more} author {{ __typename login }} labels(first:20) {{ nodes {{ name }} }}"
         + " assignees(first:20) { nodes { login } }"
         + " reviewRequests(first:20) { nodes { requestedReviewer { ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { slug } } } }"
-        + " latestReviews(first:20) { nodes { state author { __typename login } } } comments { totalCount } }";
+        + " latestReviews(first:20) { nodes { state submittedAt author { __typename login } } }"
+        + " commits(last:30) { nodes { commit { committedDate } } } comments { totalCount } }";
 
     /// <summary>The filter as GitHub search text, newest first as gh lists them.</summary>
     public static string SearchText(PrFilter f)

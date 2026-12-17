@@ -142,8 +142,14 @@ public sealed partial class PullRequestsPage
             jira.Click += (_, _) => IssueDialog.Show(_root, issue);
             menu.Items.Add(jira);
         }
-        // The same Close as the Merge button's arrow: a comment, then it leaves the list as a merged one does.
+        // Your review (the same items as the Merge button's arrow), then Close.
         menu.Items.Add(new MenuFlyoutSeparator());
+        if (pr.State.Equals("OPEN", StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (var item in MergeDialog.ReviewItems(pr, row)) menu.Items.Add(item);
+            menu.Items.Add(new MenuFlyoutSeparator());
+        }
+        // The same Close as the Merge button's arrow: a comment, then it leaves the list as a merged one does.
         var close = new MenuFlyoutItem { Text = "Close pull request", Icon = new FontIcon { Glyph = "\uE711" } };
         close.Click += (_, _) => MergeDialog.ShowClose(row, [pr], closed => { foreach (var c in closed) Merged(c); });
         menu.Items.Add(close);

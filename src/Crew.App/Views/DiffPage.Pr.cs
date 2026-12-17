@@ -309,6 +309,13 @@ public sealed partial class DiffPage
         if (fresh is not null) ShowPr(fresh);
     }
 
+    /// <summary>A review sent from any menu: this page's pull request is read again (pill, Merge).</summary>
+    private void PrReviewed(string repo, int number)
+    {
+        if (_pr is not { } pr || pr.Pr.Number != number || !string.Equals(pr.Repo, repo, StringComparison.OrdinalIgnoreCase)) return;
+        _zoom.DispatcherQueue.TryEnqueue(async () => await ReloadPrAsync());
+    }
+
     /// <summary>PR mode: the header and Merge, drawn again from what GitHub says now.</summary>
     private void ShowPr(PrDetails fresh)
     {

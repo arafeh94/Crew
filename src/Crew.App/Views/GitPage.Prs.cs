@@ -47,6 +47,8 @@ internal sealed partial class GitPage
     /// <summary>The Pull requests tab's head (search, state, author, into) and list, put in the left column's cells.</summary>
     private void PrColumn(Grid col)
     {
+        _root.Loaded += (_, _) => { MergeDialog.Reviewed -= PrReviewed; MergeDialog.Reviewed += PrReviewed; };
+        _root.Unloaded += (_, _) => { if (!_root.IsLoaded) MergeDialog.Reviewed -= PrReviewed; };
         var p = P;
         _prEmpty.Foreground = Theme.B(p.Text3);
         for (var i = 0; i < 4; i++) _prSkeleton.Children.Add(SkeletonLines(3));
@@ -310,13 +312,22 @@ internal sealed partial class GitPage
         var refresh = new MenuFlyoutItem { Text = "Refresh", Icon = new FontIcon { Glyph = "\uE72C" } };
         refresh.Click += (_, _) => _ = LoadPrsAsync(force: true);
         menu.Items.Add(open);
+        if (pr.State.Equals("OPEN", StringComparison.OrdinalIgnoreCase))
+        {
+            menu.Items.Add(new MenuFlyoutSeparator());
+            foreach (var item in MergeDialog.ReviewItems(pr, row)) menu.Items.Add(item);
+            menu.Items.Add(new MenuFlyoutSeparator());
+        }
         menu.Items.Add(refresh);
         row.ContextFlyout = menu;
         return (row, mark);
     }
 
-    /// <summary>The PR's state as GitHub draws it: open green, draft grey, merged in the review colour, closed red.</summary>
-    private static FrameworkElement StateIcon(PrDetails pr)
+    /// <summary>
+    /// The PR's state as GitHub draws it: open green, draft grey, merged in the review colour, closed red. A PathIcon
+    /// draws its 16-unit shape unscaled (cut off when smaller), so the icon is sized by a Viewbox around it.
+    /// </summary>
+    private static FrameworkElement StateIcon(PrDetails pr, double size = 16)
     {
         var p = P;
         var state = pr.State.ToUpperInvariant();
@@ -328,12 +339,13 @@ internal sealed partial class GitPage
         };
         try
         {
-            return new PathIcon { Data = merged ? MergeDialog.MergeGeometry() : PrGeometry(), Width = 16, Height = 16, Foreground = Theme.B(colour) };
+            var path = new PathIcon { Data = merged ? MergeDialog.MergeGeometry() : PrGeometry(), Width = 16, Height = 16, Foreground = Theme.B(colour) };
+            return new Viewbox { Width = size, Height = size, Child = path, VerticalAlignment = VerticalAlignment.Center };
         }
         catch (Exception ex)
         {
             Log.Error("git pull request icon", ex);
-            return new FontIcon { Glyph = "\uE8AB", FontSize = 14, Foreground = Theme.B(colour) };
+            return new FontIcon { Glyph = "\uE8AB", FontSize = size - 2, Foreground = Theme.B(colour) };
         }
     }
 
@@ -352,6 +364,9 @@ internal sealed partial class GitPage
         var p = P;
         if (pr.MergeBlocker is not { } blocker)
             return MergeDialog.Pill(pr.ReviewDecision == "APPROVED" ? "Approved" : "Ready", Theme.Soft(p.Success), Theme.B(Theme.TextOn(p.Success)), caps: false);
+        // The author pushed after changes were asked for (or asked again): a reviewer's turn (design R4).
+        if (pr.Reviewers.Any(r => r.State == PrReviewState.ReviewAgain) && PrDetails.BlockerLabel(blocker) == "Changes requested")
+            return MergeDialog.Pill("Review again", Theme.Soft(p.Warning), Theme.B(Theme.TextOn(p.Warning)), caps: false);
         var label = PrDetails.BlockerLabel(blocker);
         var hex = label switch
         {
@@ -423,12 +438,18 @@ internal sealed partial class GitPage
         row.PrLine.Children.Clear();
         row.PrLine.Visibility = pr is null ? Visibility.Collapsed : Visibility.Visible;
         if (pr is null) return;
-        var icon = StateIcon(pr);
-        icon.Width = icon.Height = 12;
+        var icon = StateIcon(pr, 12);
         row.PrLine.Children.Add(icon);
         row.PrLine.Children.Add(new TextBlock { Text = $"#{pr.Pr.Number} into", FontSize = 11.5, Foreground = Theme.B(P.Text2), VerticalAlignment = VerticalAlignment.Center });
         row.PrLine.Children.Add(MergeDialog.BranchPill(pr.Pr.Base, pr.Pr.Base));
         if (pr.MergeBlocker is { } blocker && StatusPill(pr) is { } status && PrDetails.BlockerLabel(blocker) is "Conflicts" or "Changes requested" or "Draft") row.PrLine.Children.Add(status);
+    }
+
+    /// <summary>A review sent from any menu: this repo's pull requests are read again (its pill and status follow).</summary>
+    private void PrReviewed(string repo, int number)
+    {
+        if (!string.Equals(repo, _prsRepo, StringComparison.OrdinalIgnoreCase)) return;
+        _root.DispatcherQueue.TryEnqueue(() => _ = LoadPrsAsync("open", force: true));
     }
 
     /// <summary>The stashes' flyout, under Stashes at the top.</summary>

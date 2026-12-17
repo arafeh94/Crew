@@ -242,6 +242,7 @@ public sealed partial class PullRequestsPage
             avatar.VerticalAlignment = VerticalAlignment.Center;
             entry.Children.Add(avatar);
             var lines = new StackPanel { Spacing = 3, Children = { name, MergeDialog.ReviewPill(r.State) } };
+            if (MergeDialog.AgainNote(r) is { } again) lines.Children.Add(again);
             Grid.SetColumn(lines, 1);
             entry.Children.Add(lines);
             stack.Children.Add(entry);
