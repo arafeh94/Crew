@@ -40,8 +40,21 @@ internal sealed class AgentBar
     /// <summary>Something open over the box that Enter is for (the suggestions popup): Enter doesn't send then.</summary>
     public Func<bool>? Holding { get; set; }
 
-    /// <summary>The agent works: Send is Stop, and Enter sends nothing.</summary>
+    /// <summary>The agent works: Send is Stop, and Enter sends nothing (or queues, for a page that handles <see cref="Queue"/>).</summary>
     public bool Working => _stop is not null;
+
+    /// <summary>
+    /// A page that queues (Ask Claude, design Q3): while the agent works and something is typed, Queue and Send now take
+    /// Stop's place; Enter queues, Ctrl+Enter sends now. A page that doesn't handle it keeps Stop alone.
+    /// </summary>
+    public event Action? Queue;
+
+    /// <summary>Send now (Ctrl+Enter) while the agent works: the page stops it and sends this at once.</summary>
+    public event Action? SendNow;
+
+    private readonly Button _queue = CrewButton("", "Queue", primary: true);
+    private readonly Button _now = CrewButton("", "Send now");
+    private readonly StackPanel _sendHolder = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
 
     public AgentBar(string placeholder, params FrameworkElement[] buttons)
     {
@@ -66,6 +79,11 @@ internal sealed class AgentBar
             if (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down)) return;
             e.Handled = true;
             if (HasRequest && !Working) Send?.Invoke();
+            else if (HasRequest && Queue is not null)
+            {
+                if (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down)) SendNow?.Invoke();
+                else Queue.Invoke();
+            }
         };
 
         _sendIcon = (FontIcon)_send.Content;
@@ -75,11 +93,17 @@ internal sealed class AgentBar
             else if (HasRequest) Send?.Invoke();
         };
         _send.IsEnabled = false;
-        Input.TextChanged += (_, _) => _send.IsEnabled = HasRequest || Working;
-        Files.Changed += () => _send.IsEnabled = HasRequest || Working;
+        _queue.Click += (_, _) => Queue?.Invoke();
+        _now.Click += (_, _) => SendNow?.Invoke();
+        _queue.Visibility = _now.Visibility = Visibility.Collapsed;
+        _sendHolder.Children.Add(_now);
+        _sendHolder.Children.Add(_queue);
+        _sendHolder.Children.Add(_send);
+        Input.TextChanged += (_, _) => ShowSend();
+        Files.Changed += ShowSend;
         // The box takes the width the buttons leave (the bar is as wide as its place allows, up to 820), so the
         // buttons are never pushed off its edge: a fixed-width box pushed them out of a narrow tab.
-        _inputRow = Columns(4, _attach, Input, _send);
+        _inputRow = Columns(4, _attach, Input, _sendHolder);
         _inputRow.ColumnDefinitions[1].Width = new GridLength(1, GridUnitType.Star);
         _row = Columns(8, [_inputRow, .. buttons]);
         _row.ColumnDefinitions[0].Width = new GridLength(1, GridUnitType.Star);
@@ -165,7 +189,16 @@ internal sealed class AgentBar
         _stop = stop;
         _sendIcon.Glyph = stop is null ? "\uE724" : "\uE71A";
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_send, stop is null ? "Send" : "Stop");
+        ShowSend();
+    }
+
+    /// <summary>Send, or Stop while it works; Queue and Send now instead while it works and something is typed (a page that queues).</summary>
+    private void ShowSend()
+    {
         _send.IsEnabled = HasRequest || Working;
+        var queueing = Working && HasRequest && Queue is not null;
+        _queue.Visibility = _now.Visibility = queueing ? Visibility.Visible : Visibility.Collapsed;
+        _send.Visibility = queueing ? Visibility.Collapsed : Visibility.Visible;
     }
 
     /// <summary>
@@ -185,8 +218,8 @@ internal sealed class AgentBar
         Grid.SetColumn(Input, 0);
         Grid.SetColumnSpan(Input, 4);
         Grid.SetColumn(tool, 1);
-        Grid.SetColumn(_send, 3);
-        foreach (var item in new[] { _attach, tool, _send }) Grid.SetRow(item, 1);
+        Grid.SetColumn(_sendHolder, 3);
+        foreach (var item in new FrameworkElement[] { _attach, tool, _sendHolder }) Grid.SetRow(item, 1);
     }
 
     /// <summary>What to send the agent: the box's text, with the attached files saved and listed after it.</summary>

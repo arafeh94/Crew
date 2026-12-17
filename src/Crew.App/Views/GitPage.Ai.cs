@@ -140,6 +140,8 @@ internal sealed partial class GitPage
         _ask.Root.MaxWidth = double.PositiveInfinity;
         // "/new", "/clear", "/threads" run in Crew; a skill ("/code-review …") goes to Claude as that skill.
         _ask.Send += () => { if (!RunCrewCommand(_ask.Input.Text)) Ask(_ask.Request(), fromBox: true); };
+        _ask.Queue += () => QueueAsk(now: false);
+        _ask.SendNow += () => QueueAsk(now: true);
         _ask.AddTool(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { (FrameworkElement)_mode.Root, ModelButton() } });
         var mentioning = MentionPopup.Attach(_ask.Input, Mentions);
         var commanding = MentionPopup.Attach(_ask.Input, SlashCommands, '/', s => RunCrewCommand("/" + s.Handle));
@@ -161,9 +163,11 @@ internal sealed partial class GitPage
         panel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         panel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Grid.SetRow(body, 1);
+        Grid.SetRow(QueueView(), 3);
         Grid.SetRow(_ask.Root, 4);
         panel.Children.Add(head);
         panel.Children.Add(body);
+        panel.Children.Add(_queueView);
         panel.Children.Add(_ask.Root);
         // Files dragged anywhere over the panel attach to the box.
         _ask.AcceptDropsOn(panel);
@@ -324,7 +328,9 @@ internal sealed partial class GitPage
         ShowHeader();
         ShowWorking();
         ShowNext(thread);
+        ShowQueue();
         ShowBox();
+        SendQueued(_repo, id); // left waiting while another repo was on screen
     }
 
     private AgentConversation Conversation(string repo, string id)
@@ -421,15 +427,17 @@ internal sealed partial class GitPage
     /// One that's working, or an agent's, is left be too.
     /// </summary>
     /// <param name="whole">About the commit itself: its whole diff goes, not only the open file's.</param>
-    private async void Ask(string question, bool whole = false, bool fromBox = false, bool followUp = false)
+    /// <param name="into">A queued message's thread: it asks there, whatever is on screen.</param>
+    private async void Ask(string question, bool whole = false, bool fromBox = false, bool followUp = false, string? into = null)
     {
         question = question.Trim();
         if (question.Length == 0 || _repo.Length == 0) return;
         if (_aiFolded) { FoldAssistant(false); AiFolded.Save(0); }
         // From the list, a thread that's working, or an agent's: a new thread asks.
-        if (_listView.Visibility == Visibility.Visible || Thread(_threadId) is not { } current || Busy(_repo, current.Id) || current.IsAgent
-            || (!fromBox && !followUp && current.Turns.Count > 0)) NewThread();
-        var (repo, id) = (_repo, _threadId);
+        if (into is null && (_listView.Visibility == Visibility.Visible || Thread(_threadId) is not { } current || Busy(_repo, current.Id) || current.IsAgent
+            || (!fromBox && !followUp && current.Turns.Count > 0))) NewThread();
+        var (repo, id) = (_repo, into ?? _threadId);
+        if (Thread(id) is null) return;
         var thread = Thread(id)!;
         var history = thread.Turns.Select(t => (Mine: t.Role == ChatTurn.User, Text: ForClaude(t))).Where(t => t.Text.Length > 0).ToList();
         var run = _asks[id] = new AskRun();
@@ -567,8 +575,135 @@ internal sealed partial class GitPage
         {
             _activity.Remove(id);
             if (thread.IsWorking) Change(repo, id, t => t with { State = GitThreadState.Done, Status = t.Status is "Working" or "Waiting for agents" or "Thinking" ? "Done" : t.Status });
+            SendQueued(repo, id);
         }
         if (repo == _repo && id == _threadId) ShowWorking();
+    }
+
+    // ---- Queued messages (design Q3-Q4) ------------------------------------------------------------------------------
+
+    private sealed record Queued(string Id, string Text);
+
+    /// <summary>Messages typed while Claude worked, by repo|thread, sent in order once it's done.</summary>
+    private readonly Dictionary<string, List<Queued>> _queued = [];
+    private readonly Border _queueView = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(10, 4, 10, 0) };
+    private readonly StackPanel _queueRows = new() { Spacing = 2 };
+    private readonly TextBlock _queueCount = new() { FontSize = 10, FontWeight = FontWeights.SemiBold, CharacterSpacing = 100 };
+    /// <summary>One row per queued message, by its id, built once and kept; and the number on it.</summary>
+    private readonly Dictionary<string, (FrameworkElement Row, TextBlock Number)> _queueRowViews = [];
+
+    private Border QueueView()
+    {
+        var p = P;
+        _queueCount.Foreground = Theme.B(p.Text3);
+        var head = new Grid { Padding = new Thickness(6, 2, 6, 4) };
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var when = new TextBlock { Text = "sent in order when Claude finishes", FontSize = 11, Foreground = Theme.B(p.Text3) };
+        Grid.SetColumn(when, 1);
+        head.Children.Add(_queueCount);
+        head.Children.Add(when);
+        _queueView.Background = Theme.B(p.Card2);
+        _queueView.BorderBrush = Theme.B(p.Border);
+        _queueView.BorderThickness = new Thickness(1);
+        _queueView.CornerRadius = new CornerRadius(10);
+        _queueView.Padding = new Thickness(6, 8, 6, 6);
+        _queueView.Child = new StackPanel { Children = { head, _queueRows } };
+        return _queueView;
+    }
+
+    private List<Queued> QueueOf(string repo, string id) =>
+        _queued.TryGetValue(repo + "|" + id, out var list) ? list : _queued[repo + "|" + id] = [];
+
+    /// <summary>The box's Queue (Enter) or Send now (Ctrl+Enter) while Claude works: Send now goes first and stops the answer.</summary>
+    private void QueueAsk(bool now)
+    {
+        if (RunCrewCommand(_ask.Input.Text)) return;
+        var text = _ask.Request().Trim();
+        if (text.Length == 0 || _repo.Length == 0) return;
+        var (repo, id) = (_repo, _threadId);
+        var list = QueueOf(repo, id);
+        var item = new Queued(Guid.NewGuid().ToString("N"), text);
+        if (now) list.Insert(0, item); else list.Add(item);
+        _ask.Clear();
+        ShowQueue();
+        if (now) SendNow(repo, id, item);
+    }
+
+    /// <summary>Stops what runs in the thread; once it's settled, the first queued message (this one) goes.</summary>
+    private void SendNow(string repo, string id, Queued item)
+    {
+        var list = QueueOf(repo, id);
+        list.Remove(item);
+        list.Insert(0, item);
+        ShowQueue();
+        if (Busy(repo, id)) StopThread(repo, id);
+        else SendQueued(repo, id);
+    }
+
+    /// <summary>The thread is done: its next queued message is asked there (once, on the page's next turn).</summary>
+    private void SendQueued(string repo, string id)
+    {
+        if (repo != _repo || Busy(repo, id) || !_queued.TryGetValue(repo + "|" + id, out var list) || list.Count == 0) return;
+        var next = list[0];
+        list.RemoveAt(0);
+        ShowQueue();
+        _root.DispatcherQueue.TryEnqueue(() => Ask(next.Text, followUp: true, into: id));
+    }
+
+    /// <summary>The thread on screen's queue over the box: kept rows re-arranged, new ones built, gone ones dropped.</summary>
+    private void ShowQueue()
+    {
+        var list = _repo.Length > 0 && _listView.Visibility != Visibility.Visible && _queued.TryGetValue(_repo + "|" + _threadId, out var l) ? l : [];
+        var ids = list.Select(q => q.Id).ToHashSet();
+        foreach (var gone in _queueRowViews.Keys.Where(k => !ids.Contains(k)).ToList())
+        {
+            _queueRows.Children.Remove(_queueRowViews[gone].Row);
+            _queueRowViews.Remove(gone);
+        }
+        for (var i = 0; i < list.Count; i++)
+        {
+            if (!_queueRowViews.TryGetValue(list[i].Id, out var view)) view = _queueRowViews[list[i].Id] = QueueRow(_repo, _threadId, list[i]);
+            view.Number.Text = (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var at = _queueRows.Children.IndexOf(view.Row);
+            if (at == i) continue;
+            if (at >= 0) _queueRows.Children.RemoveAt(at);
+            _queueRows.Children.Insert(i, view.Row);
+        }
+        _queueCount.Text = $"QUEUED \u00B7 {list.Count}";
+        _queueView.Visibility = list.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>A queued message: its number and words (a click puts them back in the box), then Send now and × on hover.</summary>
+    private (FrameworkElement, TextBlock) QueueRow(string repo, string id, Queued item)
+    {
+        var p = P;
+        var number = new TextBlock { FontSize = 12, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
+        var words = new TextBlock { Text = item.Text.ReplaceLineEndings(" "), FontSize = 13, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        var now = CrewButton("\uE724", "Send now", text: true);
+        now.Click += (_, _) => SendNow(repo, id, item);
+        var drop = IconButton("\uE711", "Remove from the queue");
+        drop.Click += (_, _) => { QueueOf(repo, id).Remove(item); ShowQueue(); };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Opacity = 0, Children = { now, drop } };
+        var row = new Grid { ColumnSpacing = 10, Padding = new Thickness(8, 2, 4, 2), CornerRadius = new CornerRadius(6), Background = Theme.B(p.Card2, 0) };
+        foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto })
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
+        var edit = Pressable(new Border { Background = Theme.B(p.Card2, 0), Child = words }, () =>
+        {
+            // Back in the box to change it; what was typed there stays after it.
+            QueueOf(repo, id).Remove(item);
+            _ask.Input.Text = _ask.Input.Text.Trim().Length == 0 ? item.Text : item.Text + "\n" + _ask.Input.Text;
+            _ask.Focus();
+            ShowQueue();
+        });
+        Grid.SetColumn(edit, 1);
+        Grid.SetColumn(actions, 2);
+        row.Children.Add(number);
+        row.Children.Add(edit);
+        row.Children.Add(actions);
+        Hover(row, () => { actions.Opacity = 1; row.Background = Theme.Soft(p.Text3); }, () => { actions.Opacity = 0; row.Background = Theme.B(p.Card2, 0); });
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(row, "Queued: " + item.Text);
+        return (row, number);
     }
 
     /// <summary>The status line and Stop for the thread on screen: what it's on while anything runs for it.</summary>
