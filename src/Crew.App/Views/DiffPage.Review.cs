@@ -103,6 +103,9 @@ public sealed partial class DiffPage
         return b;
     }
 
+    /// <summary>Approve and Request changes, shown for an open pull request only.</summary>
+    private Grid _reviewRow = null!;
+
     /// <summary>Mark all read (resolves every comment of Claude's), then Squash and merge, under the files.</summary>
     private StackPanel ReviewFooter()
     {
@@ -114,7 +117,31 @@ public sealed partial class DiffPage
         // The shared merge button: the tab's pull request, or the issue's open ones.
         _merge = new MergeButton(() => _pr is { } pr ? [pr.Repo] : OpenPrs().Select(x => x.RepoPath).ToList(), MergeTargetsAsync, MergedHere, ClosedHere);
         _merge.Fill(); // as wide as Mark all read above it
-        var footer = new StackPanel { Spacing = 8, Margin = new Thickness(0, 4, 0, 0), Children = { _resolveAll, _merge.Root } };
+        // Your review of the tab's pull request (design R1-R2), the same as the Merge arrow's items: side by side above Merge.
+        var approve = CrewButton("\uE73E", "Approve");
+        var changes = CrewButton("\uE8F2", "Request changes");
+        foreach (var b in new[] { approve, changes })
+        {
+            b.HorizontalAlignment = HorizontalAlignment.Stretch;
+            b.HorizontalContentAlignment = HorizontalAlignment.Center;
+            b.Padding = new Thickness(10, 8, 12, 8);
+        }
+        approve.Click += async (_, _) =>
+        {
+            if (_pr is not { } pr) return;
+            approve.IsEnabled = false;
+            try { await MergeDialog.ApproveAsync(approve, pr); }
+            finally { approve.IsEnabled = true; }
+        };
+        changes.Click += (_, _) => { if (_pr is { } pr) MergeDialog.ShowRequestChanges(changes, pr); };
+        _reviewRow = new Grid
+        {
+            ColumnSpacing = 8,
+            ColumnDefinitions = { new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }, new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) } },
+            Children = { approve, changes },
+        };
+        Grid.SetColumn(changes, 1);
+        var footer = new StackPanel { Spacing = 8, Margin = new Thickness(0, 4, 0, 0), Children = { _resolveAll, _reviewRow, _merge.Root } };
         UpdateFooter();
         return footer;
     }
@@ -139,6 +166,7 @@ public sealed partial class DiffPage
     {
         if (_resolveAll is null) return;
         _resolveAll.IsEnabled = OpenClaude().Count > 0;
+        _reviewRow.Visibility = _pr is { } open && open.State.Equals("OPEN", StringComparison.OrdinalIgnoreCase) && !_prMerged ? Visibility.Visible : Visibility.Collapsed;
         _merge.Refresh();
         if (_pr is not { } pr) _merge.IsEnabled = OpenPrs().Count > 0;
         else _merge.Blocker = PrCanMerge() ? null

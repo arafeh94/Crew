@@ -307,20 +307,58 @@ internal sealed partial class GitPage
         var row = Pressable(card, () => ShowPrByNumber(number_));
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(row, $"Pull request #{pr.Pr.Number} {pr.Pr.Title}");
         var menu = new MenuFlyout();
-        var open = new MenuFlyoutItem { Text = "Open in Pull Requests", Icon = new FontIcon { Glyph = "\uE8A7" } };
-        open.Click += (_, _) => _openPr(_prsRepo, number_);
-        var refresh = new MenuFlyoutItem { Text = "Refresh", Icon = new FontIcon { Glyph = "\uE72C" } };
-        refresh.Click += (_, _) => _ = LoadPrsAsync(force: true);
-        menu.Items.Add(open);
-        if (pr.State.Equals("OPEN", StringComparison.OrdinalIgnoreCase))
-        {
-            menu.Items.Add(new MenuFlyoutSeparator());
-            foreach (var item in MergeDialog.ReviewItems(pr, row)) menu.Items.Add(item);
-            menu.Items.Add(new MenuFlyoutSeparator());
-        }
-        menu.Items.Add(refresh);
+        // Filled as it opens, from the pull request as last read (its state may have changed since the row was built).
+        menu.Opening += (_, _) => FillPrMenu(menu, row, _prLists.Values.SelectMany(l => l).FirstOrDefault(x => x.Pr.Number == number_) ?? pr);
         row.ContextFlyout = menu;
         return (row, mark);
+    }
+
+    /// <summary>
+    /// A pull request row's menu: open it here or in Pull Requests, the shared links, switch to its branch, merge it
+    /// when GitHub would, your review, Close (MergeDialog's shared items), Refresh.
+    /// </summary>
+    private void FillPrMenu(MenuFlyout menu, FrameworkElement row, PrDetails pr)
+    {
+        menu.Items.Clear();
+        var number = pr.Pr.Number;
+        var repo = _prsRepo;
+        var here = new MenuFlyoutItem { Text = "Open", Icon = new FontIcon { Glyph = "\uE8A0" } };
+        here.Click += (_, _) => ShowPrByNumber(number);
+        var open = new MenuFlyoutItem { Text = "Open in Pull Requests", Icon = new FontIcon { Glyph = "\uE8A7" } };
+        open.Click += (_, _) => _openPr(repo, number);
+        menu.Items.Add(here);
+        menu.Items.Add(open);
+        foreach (var item in MergeDialog.PrLinks(pr, row)) menu.Items.Add(item);
+        var isOpen = pr.State.Equals("OPEN", StringComparison.OrdinalIgnoreCase);
+        var head = pr.Pr.Head;
+        var local = _branches.Any(b => b.Name == head);
+        var remote = _remotes.Any(r => r.Branch == head);
+        if (isOpen && head != _current && (local || remote))
+        {
+            menu.Items.Add(new MenuFlyoutSeparator());
+            var sw = new MenuFlyoutItem { Text = "Switch to " + MenuName(head), Icon = new FontIcon { Glyph = "\uE8AB" } };
+            sw.Click += async (_, _) =>
+            {
+                if (_branches.Any(b => b.Name == head)) await SwitchAsync(head);
+                else if (_remotes.FirstOrDefault(r => r.Branch == head) is { } r) await CheckOutAsync(r.Name);
+            };
+            menu.Items.Add(sw);
+        }
+        if (isOpen)
+        {
+            // Merge: the merge box with the method picked last (a project command runs from the Merge button only).
+            var method = _host.Settings.MergeMethod is "merge" or "squash" or "rebase" ? _host.Settings.MergeMethod : "squash";
+            var merge = new MenuFlyoutItem { Text = "Merge\u2026", Icon = new FontIcon { Glyph = "\uE8C8" }, IsEnabled = pr.CanMerge };
+            merge.Click += (_, _) => MergeDialog.Show(row, [pr], method, merged => { ClosePrView(); _ = LoadPrsAsync("open", force: true); });
+            if (!(head != _current && (local || remote))) menu.Items.Add(new MenuFlyoutSeparator());
+            menu.Items.Add(merge);
+        }
+        foreach (var item in MergeDialog.PrActions(pr, row, closed => { if (_prShown?.Pr.Number == number) ClosePrView(); _ = LoadPrsAsync("open", force: true); }))
+            menu.Items.Add(item);
+        menu.Items.Add(new MenuFlyoutSeparator());
+        var refresh = new MenuFlyoutItem { Text = "Refresh", Icon = new FontIcon { Glyph = "\uE72C" } };
+        refresh.Click += (_, _) => _ = LoadPrsAsync(force: true);
+        menu.Items.Add(refresh);
     }
 
     /// <summary>

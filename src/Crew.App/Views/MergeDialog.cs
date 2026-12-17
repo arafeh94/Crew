@@ -367,6 +367,36 @@ public static class MergeDialog
 
     // ---- Your own review (design R1-R3) ----------------------------------------------------------------------------------
 
+    /// <summary>The links every pull request menu shares: Open on GitHub, and its Jira issue when its title or branch names one.</summary>
+    public static IEnumerable<MenuFlyoutItem> PrLinks(PrDetails pr, FrameworkElement anchor)
+    {
+        var github = new MenuFlyoutItem { Text = "Open on GitHub", Icon = new FontIcon { Glyph = "\uE774" } };
+        github.Click += async (_, _) => { if (Uri.TryCreate(pr.Pr.Url, UriKind.Absolute, out var url)) await OpenLinkAsync(url); };
+        yield return github;
+        if (PullRequests.IssueKeyOf(pr.Pr) is { } issue)
+        {
+            var jira = new MenuFlyoutItem { Text = $"Open {issue}", Icon = new FontIcon { Glyph = "\uE8A5" } };
+            jira.Click += (_, _) => IssueDialog.Show(anchor, issue);
+            yield return jira;
+        }
+    }
+
+    /// <summary>
+    /// What every pull request menu offers on an open one, after its own items: your review (Approve, Request
+    /// changes…), then Close pull request (<paramref name="closed"/> gets it once GitHub closed it). Nothing for a
+    /// merged or closed one.
+    /// </summary>
+    public static IEnumerable<MenuFlyoutItemBase> PrActions(PrDetails pr, FrameworkElement anchor, Action<IReadOnlyList<PrDetails>> closed)
+    {
+        if (!pr.State.Equals("OPEN", StringComparison.OrdinalIgnoreCase)) yield break;
+        yield return new MenuFlyoutSeparator();
+        foreach (var item in ReviewItems(pr, anchor)) yield return item;
+        yield return new MenuFlyoutSeparator();
+        var close = new MenuFlyoutItem { Text = "Close pull request", Icon = new FontIcon { Glyph = "\uE711" } };
+        close.Click += (_, _) => ShowClose(anchor, [pr], closed);
+        yield return close;
+    }
+
     /// <summary>A pull request you reviewed (repo folder, number): every view showing it reads it again.</summary>
     public static event Action<string, int>? Reviewed;
 
@@ -377,7 +407,7 @@ public static class MergeDialog
     public static IEnumerable<MenuFlyoutItem> ReviewItems(PrDetails pr, FrameworkElement anchor)
     {
         var approve = new MenuFlyoutItem { Text = "Approve", Icon = new FontIcon { Glyph = "\uE73E" } };
-        approve.Click += async (_, _) => await SendReviewAsync(anchor, pr, approve: true, null);
+        approve.Click += async (_, _) => await ApproveAsync(anchor, pr);
         var changes = new MenuFlyoutItem { Text = "Request changes\u2026", Icon = new FontIcon { Glyph = "\uE8F2" } };
         changes.Click += (_, _) => ShowRequestChanges(anchor, pr);
         return [approve, changes];
@@ -444,6 +474,9 @@ public static class MergeDialog
         IssueDialog.CloseWhenHidden(flyout, anchor);
         flyout.ShowAt(anchor);
     }
+
+    /// <summary>Approve: your GitHub review, at once (no box: a comment is optional on GitHub).</summary>
+    public static Task ApproveAsync(FrameworkElement anchor, PrDetails pr) => SendReviewAsync(anchor, pr, approve: true, null);
 
     private static async Task SendReviewAsync(FrameworkElement anchor, PrDetails pr, bool approve, string? comment)
     {

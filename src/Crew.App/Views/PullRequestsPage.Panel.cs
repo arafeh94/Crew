@@ -127,32 +127,16 @@ public sealed partial class PullRequestsPage
     {
         var diff = new MenuFlyoutItem { Text = "Open diff", Icon = new FontIcon { Glyph = "\uE8A0" } };
         var tab = new MenuFlyoutItem { Text = "Open in tab", Icon = new FontIcon { Glyph = "\uE8A7" } };
-        var github = new MenuFlyoutItem { Text = "Open on GitHub", Icon = new FontIcon { Glyph = "\uE774" } };
         diff.Click += (_, _) => ShowPanel(pr);
         tab.Click += (_, _) => OpenTab(pr);
-        github.Click += async (_, _) => { if (Uri.TryCreate(pr.Pr.Url, UriKind.Absolute, out var url)) await OpenLinkAsync(url); };
         // Hidden on this PC only: the PR leaves every view but Hidden (and comes back from there).
         var isHidden = _host.Settings.PrHidden.Contains(PullRequestBoard.SeenKey(pr));
         var hide = new MenuFlyoutItem { Text = isHidden ? "Unhide" : "Hide", Icon = new FontIcon { Glyph = isHidden ? "\uE7B3" : "\uED1A" } };
         hide.Click += (_, _) => SetHidden(pr, !isHidden);
-        var menu = new MenuFlyout { Items = { diff, tab, github, hide } };
-        if (PullRequests.IssueKeyOf(pr.Pr) is { } issue)
-        {
-            var jira = new MenuFlyoutItem { Text = $"Open {issue}", Icon = new FontIcon { Glyph = "\uE8A5" } };
-            jira.Click += (_, _) => IssueDialog.Show(_root, issue);
-            menu.Items.Add(jira);
-        }
-        // Your review (the same items as the Merge button's arrow), then Close.
-        menu.Items.Add(new MenuFlyoutSeparator());
-        if (pr.State.Equals("OPEN", StringComparison.OrdinalIgnoreCase))
-        {
-            foreach (var item in MergeDialog.ReviewItems(pr, row)) menu.Items.Add(item);
-            menu.Items.Add(new MenuFlyoutSeparator());
-        }
-        // The same Close as the Merge button's arrow: a comment, then it leaves the list as a merged one does.
-        var close = new MenuFlyoutItem { Text = "Close pull request", Icon = new FontIcon { Glyph = "\uE711" } };
-        close.Click += (_, _) => MergeDialog.ShowClose(row, [pr], closed => { foreach (var c in closed) Merged(c); });
-        menu.Items.Add(close);
+        var menu = new MenuFlyout { Items = { diff, tab, hide } };
+        // The links, your review and Close: the same in every pull request menu (MergeDialog). Closed, it leaves the list as a merged one does.
+        foreach (var item in MergeDialog.PrLinks(pr, row)) menu.Items.Add(item);
+        foreach (var item in MergeDialog.PrActions(pr, row, closed => { foreach (var c in closed) Merged(c); })) menu.Items.Add(item);
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(RefreshMenuItem(_refresh, () =>
         {
