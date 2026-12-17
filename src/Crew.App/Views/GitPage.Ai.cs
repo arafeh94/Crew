@@ -84,8 +84,13 @@ internal sealed partial class GitPage
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
         _listButton = IconButton("\uE700", "Threads");
         _listButton.Click += (_, _) => ShowList(true);
-        _backButton = IconButton("\uE72B", "Back to the thread that started it");
-        _backButton.Click += (_, _) => { if (Thread(_threadId)?.ParentId is { } parent) OpenThread(parent); };
+        _backButton = IconButton("\uE72B", "Back");
+        // From the threads list: back to the conversation it was opened from. From an agent: to the thread that started it.
+        _backButton.Click += (_, _) =>
+        {
+            if (_listView.Visibility == Visibility.Visible) ShowList(false);
+            else if (Thread(_threadId)?.ParentId is { } parent) OpenThread(parent);
+        };
         var lead = new Grid { Children = { _listButton, _backButton } };
         var words = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center, Children = { _crumb, _title } };
         _agentChip = new Border
@@ -320,7 +325,7 @@ internal sealed partial class GitPage
         var list = _listView.Visibility == Visibility.Visible;
         var agent = !list && thread?.IsAgent == true;
         _listButton.Visibility = !agent && !list ? Visibility.Visible : Visibility.Collapsed;
-        _backButton.Visibility = agent ? Visibility.Visible : Visibility.Collapsed;
+        _backButton.Visibility = agent || list ? Visibility.Visible : Visibility.Collapsed;
         _agentChip.Visibility = agent ? Visibility.Visible : Visibility.Collapsed;
         _newThread.Visibility = !list && !agent ? Visibility.Visible : Visibility.Collapsed;
         _newPrimary.Visibility = list ? Visibility.Visible : Visibility.Collapsed;
