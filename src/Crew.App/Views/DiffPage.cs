@@ -237,6 +237,7 @@ public sealed partial class DiffPage
     {
         if (_inPanel is not { } panel) return;
         var close = IconButton("\uE711", "Close");
+        close.Click += (_, _) => panel.Close();
         if (_fullScreen is { } full)
         {
             var icon = new FontIcon { Glyph = _fullOn ? "\uE73F" : "\uE740", FontSize = 14 };
@@ -255,7 +256,6 @@ public sealed partial class DiffPage
         // Elsewhere (Home's side panel, over a terminal) it opens the diff in a tab of its own.
         var tab = IconButton("\uE8A7", "Open in tab");
         tab.Click += (_, _) => panel.OpenInTab();
-        close.Click += (_, _) => panel.Close();
         tools.Children.Add(tab);
         tools.Children.Add(close);
     }
