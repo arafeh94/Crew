@@ -126,9 +126,12 @@ internal sealed partial class GitPage
 
         _ask.Root.Margin = new Thickness(10, 6, 10, 12);
         _ask.Root.MaxWidth = double.PositiveInfinity;
-        _ask.Send += () => Ask(_ask.Request(), fromBox: true);
+        // "/new", "/clear", "/threads" run in Crew; a skill ("/code-review …") goes to Claude as that skill.
+        _ask.Send += () => { if (!RunCrewCommand(_ask.Input.Text)) Ask(_ask.Request(), fromBox: true); };
         _ask.AddTool(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { (FrameworkElement)_mode.Root, _modelName } });
-        _ask.Holding = MentionPopup.Attach(_ask.Input, Mentions);
+        var mentioning = MentionPopup.Attach(_ask.Input, Mentions);
+        var commanding = MentionPopup.Attach(_ask.Input, SlashCommands, '/', s => RunCrewCommand("/" + s.Handle));
+        _ask.Holding = () => mentioning() || commanding();
         _ask.Input.GotFocus += (_, _) => _ = LoadFilesAsync(_repo);
         _mode.Changed += tag => { _host.SaveGitAskReadOnly(tag == ReadOnlyTag); ShowMode(); };
         ShowMode();
@@ -431,7 +434,7 @@ internal sealed partial class GitPage
                 }
                 if (_convs.TryGetValue(repo + "|" + id, out var conv)) conv.Write(soFar);
             });
-            var (answer, by, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, question, _host.Settings, run.Stop.Token, _host.Health, repo,
+            var (answer, by, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, ForSkill(question), _host.Settings, run.Stop.Token, _host.Health, repo,
                 p => RelayAgents.ReadOnlyRunsGit(p), Written, images));
             run.Stop.Token.ThrowIfCancellationRequested();
             _asks.Remove(id);
@@ -695,6 +698,54 @@ internal sealed partial class GitPage
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write($"git: no file list for @: {First(ex.Message)}"); _repoFiles.Remove(repo); }
     }
+
+    // ---- "/" commands (design S1) ----------------------------------------------------------------------------------------
+
+    private (string Key, IReadOnlyList<SlashCommand> All)? _slash;
+
+    /// <summary>
+    /// Crew's commands and Claude's skills for this repo and model: the repo's .claude/skills, then the skills of the
+    /// Claude profile its Relay provider runs with. Read once per repo and provider.
+    /// </summary>
+    private IReadOnlyList<SlashCommand> SlashAll()
+    {
+        var provider = GitAssist.Model(_host.Settings).Provider;
+        var key = _repo + "|" + provider;
+        if (_slash is { } kept && kept.Key == key) return kept.All;
+        using var _ui = Crew.App.Services.UiWatch.Doing("git ask: / commands");
+        string? toml = null;
+        if (provider is { Length: > 0 })
+        {
+            var file = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Relay", "providers", provider + ".toml");
+            try { if (System.IO.File.Exists(file)) toml = System.IO.File.ReadAllText(file); }
+            catch (System.IO.IOException) { }
+        }
+        var profile = ClaudeSkills.ConfigDir(toml, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        var dirs = new List<string>();
+        if (_repo.Length > 0) dirs.Add(System.IO.Path.Combine(_repo, ".claude", "skills"));
+        dirs.Add(System.IO.Path.Combine(profile, "skills"));
+        var all = ClaudeSkills.All(ClaudeSkills.Read(dirs));
+        _slash = (key, all);
+        return all;
+    }
+
+    private IReadOnlyList<Crew.Core.Issues.MentionSuggestion> SlashCommands(string partial) =>
+        ClaudeSkills.Matching(SlashAll(), partial).Select(c => new Crew.Core.Issues.MentionSuggestion(c.Name, c.Description, c.Crew,
+            Glyph: c.Crew ? (c.Name == "threads" ? "\uE700" : "\uE710") : "\uE945")).ToList();
+
+    /// <summary>Runs one of Crew's own commands typed or picked ("/new", "/clear", "/threads"); false for anything else.</summary>
+    private bool RunCrewCommand(string text)
+    {
+        if (ClaudeSkills.Typed(text, ClaudeSkills.CrewCommands) is not { } typed) return false;
+        _ask.Clear();
+        if (typed.Command.Name == "threads") ShowList(true);
+        else NewThread();
+        return true;
+    }
+
+    /// <summary>A skill typed as "/name …" goes to Claude as a request to use that skill; anything else as it was typed.</summary>
+    private string ForSkill(string question) =>
+        ClaudeSkills.Typed(question, SlashAll()) is { Command.Crew: false } skill ? ClaudeSkills.Request(skill.Command, skill.Args) : question;
 
     /// <summary>What an @word may be: files and folders of the repo, its branches, and open issues Crew knows (no Jira call).</summary>
     private IReadOnlyList<Crew.Core.Issues.MentionSuggestion> Mentions(string partial)

@@ -1,3 +1,4 @@
+using Crew.App.Services;
 using Crew.Core.Issues;
 using Crew.Core.Settings;
 using Microsoft.UI.Xaml;
@@ -37,10 +38,12 @@ public static class MentionPopup
             .Select(p => new MentionSuggestion(p.Name, p.Description, false)).ToList(), '{');
 
     /// <summary>
-    /// The same popup over any suggestions: <paramref name="suggest"/> gets what follows the trigger (@ or {). Returns
-    /// whether it's open now, for a box whose Enter does something else (an agent's box sends with it).
+    /// The same popup over any suggestions: <paramref name="suggest"/> gets what follows the trigger (@, { or /).
+    /// Returns whether it's open now, for a box whose Enter does something else (an agent's box sends with it).
+    /// "/" counts only at the very start of the box (a command, design S1). <paramref name="picked"/>: a pick it
+    /// handles itself (a command run at once) returns true, and nothing is put in the box.
     /// </summary>
-    public static Func<bool> Attach(TextBox box, Func<string, IReadOnlyList<MentionSuggestion>> suggest, char trigger = '@')
+    public static Func<bool> Attach(TextBox box, Func<string, IReadOnlyList<MentionSuggestion>> suggest, char trigger = '@', Func<MentionSuggestion, bool>? picked = null)
     {
         var list = new ListView { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 260, MinWidth = 240 };
         var flyout = new Flyout
@@ -68,6 +71,13 @@ public static class MentionPopup
                 if (open < 0 || text[open..caret].IndexOfAny(['}', ' ', '\t', '\n', '\r']) >= 0) return null;
                 return (open, caret, text[open..caret]);
             }
+            if (trigger == '/')
+            {
+                // "/name" at the start of the box, the caret still in it.
+                if (caret == 0 || !text.StartsWith('/') || text[..caret].IndexOfAny(Space) >= 0) return null;
+                var stop = text.IndexOfAny(Space);
+                return (0, stop < 0 ? text.Length : stop, text[..caret]);
+            }
             if (caret == 0 || char.IsWhiteSpace(text[caret - 1])) return null;
             var start = text.LastIndexOfAny(Space, caret - 1) + 1;
             var end = text.IndexOfAny(Space, caret);
@@ -85,6 +95,7 @@ public static class MentionPopup
         void Insert(MentionSuggestion s)
         {
             if (Token() is not { } at) { Close(); return; }
+            if (picked?.Invoke(s) == true) { Close(); return; }
             var text = box.Text;
             if (trigger == '{')
             {
@@ -98,7 +109,7 @@ public static class MentionPopup
                 return;
             }
             var after = text[at.End..];
-            var insert = "@" + s.Handle + (after.StartsWith(' ') ? "" : " ");
+            var insert = (trigger == '/' ? "/" : "@") + s.Handle + (after.StartsWith(' ') ? "" : " ");
             box.Text = text[..at.Start] + insert + after;
             box.SelectionStart = at.Start + insert.Length + (after.StartsWith(' ') ? 1 : 0);
             Close();
@@ -113,7 +124,7 @@ public static class MentionPopup
             list.Items.Clear();
             foreach (var s in shown)
             {
-                var item = new ListViewItem { Padding = new Thickness(10, 6, 10, 6), MinHeight = 0, Content = trigger == '{' ? PlaceholderView(s) : SuggestionView(s) };
+                var item = new ListViewItem { Padding = new Thickness(10, 6, 10, 6), MinHeight = 0, Content = trigger switch { '{' => PlaceholderView(s), '/' => CommandView(s), _ => SuggestionView(s) } };
                 item.Tapped += (_, e) => { Insert(s); e.Handled = true; };
                 list.Items.Add(item);
             }
@@ -189,6 +200,23 @@ public static class MentionPopup
             new TextBlock { Text = s.Label, Foreground = Brush("TextFillColorTertiaryBrush") },
         },
     };
+
+    /// <summary>A "/" command: its icon, "/name", and what it does, quieter.</summary>
+    private static UIElement CommandView(MentionSuggestion s)
+    {
+        var p = Theme.Current;
+        return new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 10,
+            Children =
+            {
+                new FontIcon { Glyph = s.Glyph ?? "\uE756", FontSize = 13, Foreground = Theme.B(s.IsType ? p.Text2 : p.AccentText), VerticalAlignment = VerticalAlignment.Center },
+                new TextBlock { Text = "/" + s.Handle, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Theme.B(p.Text1), FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono, Consolas") },
+                new TextBlock { Text = s.Label, Foreground = Theme.B(p.Text3), TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 360 },
+            },
+        };
+    }
 
     private static UIElement SuggestionView(MentionSuggestion s)
     {
