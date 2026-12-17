@@ -535,39 +535,79 @@ internal sealed partial class GitPage
         return _host.Settings.BaseBranches.Concat(["main", "master", "develop", "dev"]).FirstOrDefault(names.Contains);
     }
 
+    /// <summary>
+    /// A pull request being written, by repo and branch: what's in the box (kept when it closes, filled in when it opens
+    /// again) and Claude's writing, which carries on with the box closed and lands here.
+    /// </summary>
+    private sealed class PrDraft
+    {
+        public string? Into { get; set; }
+        public string? Title { get; set; }
+        public string? Body { get; set; }
+        public bool Draft { get; set; }
+        public bool Writing { get; set; }
+
+        /// <summary>The open box shows what Claude wrote (or stops waiting for it); null while the box is closed.</summary>
+        public Action? Done { get; set; }
+    }
+
+    private readonly Dictionary<(string Repo, string Branch), PrDraft> _prDrafts = [];
+
     /// <summary>Create PR: into which branch, the title and description (AI can write them), draft or not.</summary>
     private void CreatePr(FrameworkElement anchor, string branch)
     {
         var p = P;
+        var repo = _repo;
+        var key = (repo, branch);
+        var d = _prDrafts.GetValueOrDefault(key) ?? new PrDraft();
         var b = _branches.FirstOrDefault(x => x.Name == branch);
-        var into = new ComboBox { MinWidth = 220 };
+        var into = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach (var name in _branches.Select(x => x.Name).Where(n => n != branch)) into.Items.Add(name);
-        into.SelectedItem = MainBranch() is { } main && main != branch ? main : into.Items.FirstOrDefault();
-        var title = new TextBox { Header = "Title", Text = b?.Subject ?? branch, Width = 420 };
-        var body = new TextBox { Header = "Description", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 150, Width = 420 };
-        var draft = new CheckBox { Content = "Draft" };
+        into.SelectedItem = d.Into is { } kept && into.Items.Contains(kept) ? kept : MainBranch() is { } main && main != branch ? main : into.Items.FirstOrDefault();
+        var title = new TextBox { Header = "Title", Text = d.Title ?? b?.Subject ?? branch };
+        var body = new TextBox { Header = "Description", Text = d.Body ?? "", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 150 };
+        var draft = new CheckBox { Content = "Draft", IsChecked = d.Draft };
         var write = CrewButton(ClaudeIcon(), "Write with Claude");
         var create = CrewButton("", "Create PR", primary: true);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { create, write, draft } };
-        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new TextBlock { Text = branch, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center }, new TextBlock { Text = "into", Foreground = Theme.B(p.Text2), VerticalAlignment = VerticalAlignment.Center }, into } };
-        var flyout = new Flyout { Content = new StackPanel { Spacing = 12, Children = { new TextBlock { Text = "Create pull request", FontSize = 16, FontWeight = FontWeights.SemiBold }, head, title, body, buttons } } };
-        write.Click += async (_, _) =>
+        // One width for the whole box (a flyout is at most 456 wide): a long branch name, on either side, is cut short
+        // (…) instead of widening the row, which pushed the box past its edge with a scroll bar under it.
+        var head = new Grid { ColumnSpacing = 8 };
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MaxWidth = 200 });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var from = new TextBlock { Text = branch, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        var word = new TextBlock { Text = "into", Foreground = Theme.B(p.Text2), VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(word, 1);
+        Grid.SetColumn(into, 2);
+        head.Children.Add(from);
+        head.Children.Add(word);
+        head.Children.Add(into);
+        var flyout = new Flyout { Content = new StackPanel { Width = 420, Spacing = 12, Children = { new TextBlock { Text = "Create pull request", FontSize = 16, FontWeight = FontWeights.SemiBold }, head, title, body, buttons } } };
+
+        // What's in the box goes into the draft when it closes; Claude's writing keeps going and lands in the draft.
+        void Keep() => (d.Into, d.Title, d.Body, d.Draft) = (into.SelectedItem as string, title.Text, body.Text, draft.IsChecked == true);
+        void Show()
         {
-            if (into.SelectedItem is not string target) return;
+            write.IsEnabled = !d.Writing;
+            if (d.Writing) return;
+            title.Text = d.Title ?? title.Text;
+            body.Text = d.Body ?? body.Text;
+        }
+        _prDrafts[key] = d;
+        d.Done = Show;
+        write.IsEnabled = !d.Writing;
+        flyout.Closed += (_, _) =>
+        {
+            Keep();
+            d.Done = null;
+        };
+        write.Click += (_, _) =>
+        {
+            if (into.SelectedItem is not string target || d.Writing) return;
+            Keep();
+            _ = WritePrAsync(anchor, repo, branch, target, d);
             write.IsEnabled = false;
-            try
-            {
-                var log = await _git.LogAsync(_repo, [$"refs/heads/{target}..refs/heads/{branch}"], 30, CancellationToken.None);
-                var question = $"Write a pull request from {branch} into {target}. Its commits: " + string.Join("; ", log.Select(c => c.Subject)) +
-                    ". First line: the title (under 70 characters, no prefix). Then a blank line and the description: what changed and why, as short bullet points. Only the pull request text.";
-                var (answer, _, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, State(), [], question, _host.Settings, CancellationToken.None, _host.Health, _repo, p => Crew.Core.Ai.RelayAgents.ReadOnlyRunsGit(p)));
-                if (answer is null) { Toast(_root, "AI couldn't write it: " + error, error: true); return; }
-                var lines = answer.Text.Trim().Split('\n');
-                title.Text = lines[0].Trim().TrimStart('#', ' ');
-                body.Text = string.Join("\n", lines.Skip(1)).Trim();
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException) { Toast(_root, "AI couldn't write it: " + First(ex.Message), error: true); }
-            finally { write.IsEnabled = true; }
         };
         create.Click += async (_, _) =>
         {
@@ -576,13 +616,49 @@ internal sealed partial class GitPage
             var number = 0;
             await RunAsync("", async ct =>
             {
-                if (b is null || b.Upstream is null || b.UpstreamGone || b.Ahead > 0) await _git.PushBranchAsync(_repo, branch, ct);
-                number = await _prs.CreateAsync(_repo, branch, target, title.Text, body.Text, draft.IsChecked == true, ct);
-                var repo = _repo;
+                if (b is null || b.Upstream is null || b.UpstreamGone || b.Ahead > 0) await _git.PushBranchAsync(repo, branch, ct);
+                number = await _prs.CreateAsync(repo, branch, target, title.Text, body.Text, draft.IsChecked == true, ct);
+                if (!d.Writing) _prDrafts.Remove(key); // done with it (a write still running lands nowhere now)
                 if (number > 0) Toast(_root, $"Opened pull request #{number}: {title.Text.Trim()}", action: ("Open", () => _openPr(repo, number)));
                 else Toast(_root, "Opened the pull request");
             });
         };
         flyout.ShowAt(anchor);
+    }
+
+    /// <summary>
+    /// Claude writes the pull request's title and description into the draft. With the box open they show at once;
+    /// closed, a toast says they're ready and opens the box with them.
+    /// </summary>
+    private async Task WritePrAsync(FrameworkElement anchor, string repo, string branch, string target, PrDraft d)
+    {
+        d.Writing = true;
+        string? failed = null;
+        try
+        {
+            var log = await _git.LogAsync(repo, [$"refs/heads/{target}..refs/heads/{branch}"], 30, CancellationToken.None);
+            var question = $"Write a pull request from {branch} into {target}. Its commits: " + string.Join("; ", log.Select(c => c.Subject)) +
+                ". First line: the title (under 70 characters, no prefix). Then a blank line and the description: what changed and why, as short bullet points. Only the pull request text.";
+            var state = State();
+            var (answer, _, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, [], question, _host.Settings, CancellationToken.None, _host.Health, repo, p => Crew.Core.Ai.RelayAgents.ReadOnlyRunsGit(p)));
+            if (answer is null) failed = error ?? "no answer";
+            else
+            {
+                var lines = answer.Text.Trim().Split('\n');
+                d.Title = lines[0].Trim().TrimStart('#', ' ');
+                d.Body = string.Join("\n", lines.Skip(1)).Trim();
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { failed = First(ex.Message); }
+        finally { d.Writing = false; }
+        if (failed is not null) Toast(_root, $"Claude couldn't write the pull request for {branch}: {failed}", error: true);
+        if (d.Done is { } open) { open(); return; }
+        if (failed is not null || !_prDrafts.ContainsKey((repo, branch))) return;
+        // The box was closed meanwhile: what Claude wrote waits in the draft.
+        Toast(_root, $"Claude wrote the pull request for {branch}", action: ("Open", () =>
+        {
+            if (_repo != repo) { Toast(_root, $"It's in {Name(repo)}: open that repo, then Create PR on {branch}."); return; }
+            CreatePr(anchor.XamlRoot is not null ? anchor : _root, branch);
+        }));
     }
 }
