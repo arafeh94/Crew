@@ -136,6 +136,12 @@ public class PullRequestsTests
         Assert.Equal(new PrReviewer("me", PrReviewState.ReviewAgain, 2), d.Reviewers[0]);
     }
 
+    [Fact] public void A_list_never_asks_for_commits_one_pull_request_does()
+    {
+        Assert.DoesNotContain("commits", PullRequests.ListFields.Split(','));
+        Assert.Contains("commits", PullRequests.DetailFields.Split(','));
+    }
+
     [Fact] public void Review_args()
     {
         Assert.Equal(["pr", "review", "905", "--approve"], PullRequests.ReviewArgs(905, true, null));

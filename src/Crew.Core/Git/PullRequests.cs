@@ -68,8 +68,14 @@ public sealed class PullRequests(IGitRunner gh)
     public async Task<IReadOnlyList<PullRequest>> OpenAsync(string repo, CancellationToken ct) =>
         Parse(await gh.RunAsync(repo, ["pr", "list", "--state", "open", "--limit", "50", "--json", "number,title,headRefName,baseRefName,url,author,isDraft"], ct));
 
-    /// <summary>The fields the Pull Requests page shows.</summary>
-    public const string DetailFields = "number,title,headRefName,baseRefName,url,author,isDraft,labels,assignees,reviewRequests,latestReviews,reviewDecision,comments,additions,deletions,updatedAt,mergeable,state,headRefOid,commits";
+    /// <summary>
+    /// The fields a list of pull requests reads. Not commits: gh expands each commit's authors, and 100 pull requests'
+    /// commits' authors pass GitHub's 500,000-node limit (the whole list then fails).
+    /// </summary>
+    public const string ListFields = "number,title,headRefName,baseRefName,url,author,isDraft,labels,assignees,reviewRequests,latestReviews,reviewDecision,comments,additions,deletions,updatedAt,mergeable,state,headRefOid";
+
+    /// <summary>One pull request's fields: the list's, and its commits (whether some came after a review: Review again).</summary>
+    public const string DetailFields = ListFields + ",commits";
 
     /// <summary>
     /// gh's arguments for a filtered list: at most 100 open PRs, or the 40 most recent closed / merged ones (asking
@@ -79,7 +85,7 @@ public sealed class PullRequests(IGitRunner gh)
     public static IReadOnlyList<string> ListArgs(PrFilter f)
     {
         var state = string.IsNullOrWhiteSpace(f.State) ? "open" : f.State;
-        var args = new List<string> { "pr", "list", "--state", state, "--limit", state == "open" ? "100" : "40", "--json", DetailFields };
+        var args = new List<string> { "pr", "list", "--state", state, "--limit", state == "open" ? "100" : "40", "--json", ListFields };
         void Add(string flag, string? value) { if (!string.IsNullOrWhiteSpace(value)) args.AddRange([flag, value.Trim()]); }
         Add("--author", f.Author);
         Add("--label", f.Label);
