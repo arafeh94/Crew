@@ -23,7 +23,7 @@ internal sealed class AgentConversation
     private readonly FrameworkElement _writing;
     private readonly Action<ChatTurn> _write;
     private readonly TextBlock _empty;
-    private bool _bottomPending, _expecting, _follow = true;
+    private bool _bottomPending, _expecting, _follow = true, _endQueued;
 
     public ScrollViewer Root { get; }
 
@@ -51,7 +51,17 @@ internal sealed class AgentConversation
         // Content added while the panel wasn't laid out (hidden, or just moved) scrolls down once it is.
         Root.SizeChanged += (_, _) => { if (_bottomPending) ScrollToEnd(); };
         Root.ViewChanged += (_, e) => { if (!e.IsIntermediate) _follow = AtEnd(); };
-        Footer.SizeChanged += (_, _) => { if (_follow) ScrollToEnd(); };
+        // Not from inside layout: ScrollToEnd lays the page out again, which ran layout over and over (the Git tab froze 30 s).
+        Footer.SizeChanged += (_, _) =>
+        {
+            if (!_follow || _endQueued) return;
+            _endQueued = true;
+            Root.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                _endQueued = false;
+                if (Root.ActualHeight > 0) Root.ChangeView(null, Root.ScrollableHeight, null, disableAnimation: true);
+            });
+        };
     }
 
     /// <summary>

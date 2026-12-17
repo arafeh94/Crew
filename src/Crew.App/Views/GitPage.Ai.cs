@@ -65,6 +65,7 @@ internal sealed partial class GitPage
     private readonly StackPanel _next = new() { Spacing = 4, Visibility = Visibility.Collapsed };
     /// <summary>Under the thread's last message (design T1): what Claude is doing, then the follow-ups it offers.</summary>
     private readonly StackPanel _footer = new() { Spacing = 10 };
+    private Border? _footerHolder;
     /// <summary>The steps of the ask running in each thread, as Relay reports them ("Reading src/app.rs").</summary>
     private readonly Dictionary<string, List<string>> _steps = [];
     private readonly Dictionary<string, Button> _nextButtons = [];
@@ -317,10 +318,12 @@ internal sealed partial class GitPage
             _convHolder.Children.Add(conv.Root);
         }
         // The status and follow-ups go under this thread's last message (one set, moved with the thread on screen).
-        if (!ReferenceEquals(conv.Footer.Child, _footer))
+        if (!ReferenceEquals(_footerHolder, conv.Footer))
         {
-            if (_footer.Parent is Border was) was.Child = null;
+            // Out of the conversation that had it first: WinUI's Parent doesn't say (a hidden repo's conversation), so it's kept here.
+            if (_footerHolder is { } was) was.Child = null;
             conv.Footer.Child = _footer;
+            _footerHolder = conv.Footer;
         }
         conv.Show(thread.Turns, thinking: _asks.ContainsKey(id));
         ShowStarters(thread.Turns.Count == 0);
