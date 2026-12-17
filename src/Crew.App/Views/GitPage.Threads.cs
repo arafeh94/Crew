@@ -55,6 +55,7 @@ internal sealed partial class GitPage
         }
         ShowHeader();
         ShowWorking();
+        ShowQueue(); // the list has no queue over its box
     }
 
     /// <summary>Another repo: its rows are its own.</summary>
