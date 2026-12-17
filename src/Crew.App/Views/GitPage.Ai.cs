@@ -55,6 +55,10 @@ internal sealed partial class GitPage
 
     // Follow-ups Claude offered after its last answer, each a click away (kept by their text).
     private readonly StackPanel _next = new() { Spacing = 4, Visibility = Visibility.Collapsed };
+    /// <summary>Under the thread's last message (design T1): what Claude is doing, then the follow-ups it offers.</summary>
+    private readonly StackPanel _footer = new() { Spacing = 10 };
+    /// <summary>The steps of the ask running in each thread, as Relay reports them ("Reading src/app.rs").</summary>
+    private readonly Dictionary<string, List<string>> _steps = [];
     private readonly Dictionary<string, Button> _nextButtons = [];
 
     /// <summary>The picked commit's diff for the assistant, and the open file it starts with (null: not read yet).</summary>
@@ -135,8 +139,10 @@ internal sealed partial class GitPage
         _ask.Input.GotFocus += (_, _) => _ = LoadFilesAsync(_repo);
         _mode.Changed += tag => { _host.SaveGitAskReadOnly(tag == ReadOnlyTag); ShowMode(); };
         ShowMode();
-        _status.Root.Margin = new Thickness(10, 4, 10, 0);
-        _next.Margin = new Thickness(14, 4, 14, 2);
+        _status.Root.Margin = new Thickness(2, 0, 0, 0);
+        _next.Margin = new Thickness(0, 0, 0, 4);
+        _footer.Children.Add(_status.Root);
+        _footer.Children.Add(_next);
 
         var list = ThreadsList();
         var body = new Grid { Children = { _convHolder, StartersView(), list } };
@@ -147,13 +153,9 @@ internal sealed partial class GitPage
         panel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         panel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Grid.SetRow(body, 1);
-        Grid.SetRow(_next, 2);
-        Grid.SetRow(_status.Root, 3);
         Grid.SetRow(_ask.Root, 4);
         panel.Children.Add(head);
         panel.Children.Add(body);
-        panel.Children.Add(_next);
-        panel.Children.Add(_status.Root);
         panel.Children.Add(_ask.Root);
         // Files dragged anywhere over the panel attach to the box.
         _ask.AcceptDropsOn(panel);
@@ -273,6 +275,12 @@ internal sealed partial class GitPage
             _convHolder.Children.Clear();
             _convHolder.Children.Add(conv.Root);
         }
+        // The status and follow-ups go under this thread's last message (one set, moved with the thread on screen).
+        if (!ReferenceEquals(conv.Footer.Child, _footer))
+        {
+            if (_footer.Parent is Border was) was.Child = null;
+            conv.Footer.Child = _footer;
+        }
         conv.Show(thread.Turns, thinking: _asks.ContainsKey(id));
         ShowStarters(thread.Turns.Count == 0);
         ShowList(false);
@@ -286,7 +294,7 @@ internal sealed partial class GitPage
     {
         var key = repo + "|" + id;
         if (_convs.TryGetValue(key, out var conv)) return conv;
-        conv = new AgentConversation(""); // an empty thread shows the starters over it
+        conv = new AgentConversation("") { OwnStatus = true }; // an empty thread shows the starters over it
         conv.Root.Padding = new Thickness(14, 8, 14, 0);
         conv.Custom = turn => OwnTurn(repo, id, turn);
         return _convs[key] = conv;
@@ -390,6 +398,7 @@ internal sealed partial class GitPage
         var run = _asks[id] = new AskRun();
         var model = GitAssist.Model(_host.Settings);
         _activity[id] = ("Thinking", "", DateTimeOffset.Now, model.Model ?? model.Provider);
+        _steps[id] = [];
         Change(repo, id, t => t with
         {
             Title = t.Turns.Count == 0 ? GitThread.TitleOf(question) : t.Title,
@@ -434,10 +443,17 @@ internal sealed partial class GitPage
                 }
                 if (_convs.TryGetValue(repo + "|" + id, out var conv)) conv.Write(soFar);
             });
+            void Stepped(string step) => ui.TryEnqueue(() =>
+            {
+                if (!_asks.TryGetValue(id, out var now) || !ReferenceEquals(now, run) || !_steps.TryGetValue(id, out var steps)) return;
+                steps.Add(step);
+                if (id == _threadId && repo == _repo) ShowWorking();
+            });
             var (answer, by, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, ForSkill(question), _host.Settings, run.Stop.Token, _host.Health, repo,
-                p => RelayAgents.ReadOnlyRunsGit(p), Written, images));
+                p => RelayAgents.ReadOnlyRunsGit(p), Written, images, Stepped));
             run.Stop.Token.ThrowIfCancellationRequested();
             _asks.Remove(id);
+            _steps.Remove(id);
             var turn = answer is not null ? new ChatTurn(ChatTurn.Claude, answer.Text, DateTimeOffset.Now, By: by) : new ChatTurn(ChatTurn.Claude, "", DateTimeOffset.Now, Error: error ?? "No answer.");
             var cards = new List<ChatTurn>();
             if (answer?.Plan is { } plan)
@@ -473,6 +489,7 @@ internal sealed partial class GitPage
         finally
         {
             if (_asks.TryGetValue(id, out var still) && ReferenceEquals(still, run)) _asks.Remove(id);
+            if (!_asks.ContainsKey(id)) _steps.Remove(id); // stopped or failed: its steps go with it
             Settle(repo, id);
         }
     }
@@ -524,7 +541,7 @@ internal sealed partial class GitPage
         var list = _listView.Visibility == Visibility.Visible;
         if (!list && _repo.Length > 0 && _activity.TryGetValue(id, out var a) && Busy(_repo, id))
         {
-            _status.Show(a.Label, a.Detail, a.Since, a.By);
+            _status.Show(a.Label, a.Detail, a.Since, a.By, _steps.GetValueOrDefault(id) ?? NoSteps);
             _ask.SetStop(() => StopThread(_repo, id));
         }
         else
@@ -534,6 +551,8 @@ internal sealed partial class GitPage
         }
         ShowBox();
     }
+
+    private static readonly List<string> NoSteps = [];
 
     /// <summary>Stop: the question being answered, the changes being made, and the agents it started.</summary>
     private void StopThread(string repo, string id)

@@ -2,72 +2,153 @@ using Crew.App.Services;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Xaml.Shapes;
 
 namespace Crew.App.Views;
 
 /// <summary>
-/// What an agent is doing right now, on one line over its box: a ring, what it's on ("Running" pytest tests/…), and
-/// how long it has been at it (with the model). Shown while it works, hidden once it's done; the page tells it each step.
+/// What an agent is doing, in its conversation right under the last message (design T1): its name, the steps it took
+/// (quiet, with a tick), the one it's on (bold, a pulsing dot), and how long it has been at it with the model. Once the
+/// answer is being written the steps fold into "N steps", which opens them. One row per step, built when the step
+/// comes and kept; hidden once it's done. The page tells it each step and what it's on.
 /// </summary>
 internal sealed class AgentStatus
 {
-    private readonly TextBlock _label = new() { FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _detail = new() { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly TextBlock _meta = new() { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
+    /// <summary>Steps shown before the older ones fold into "N steps".</summary>
+    private const int Shown = 5;
+
+    private readonly TextBlock _name;
+    private readonly StackPanel _done = new() { Spacing = 6 };
+    private readonly Button _fold;
+    private readonly TextBlock _foldText = new() { FontSize = 12.5 };
+    private readonly FontIcon _foldIcon = new() { Glyph = "\uE76C", FontSize = 9 };
+    private readonly TextBlock _label = new() { FontSize = 13.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _detail = new() { FontSize = 13, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly TextBlock _meta = new() { FontSize = 11.5, Margin = new Thickness(20, 0, 0, 0) };
     private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly Storyboard _pulse = new();
+    private readonly List<FrameworkElement> _rows = [];
+    private IReadOnlyList<string> _steps = [];
     private DateTimeOffset _started;
     private string? _by;
+    private bool _writing, _open;
 
-    public Border Root { get; }
+    public StackPanel Root { get; }
 
     public AgentStatus()
     {
         var p = Theme.Current;
+        _name = new TextBlock { Text = "CLAUDE", FontSize = 10, FontWeight = FontWeights.SemiBold, CharacterSpacing = 100, Foreground = Theme.B(p.Text3) };
         _label.Foreground = Theme.B(p.Text1);
         _detail.Foreground = Theme.B(p.Text2);
         _meta.Foreground = Theme.B(p.Text3);
-        var row = new Grid { ColumnSpacing = 8 };
-        foreach (var w in new[] { GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto })
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
-        var ring = new ProgressRing { Width = 14, Height = 14, IsActive = true, VerticalAlignment = VerticalAlignment.Center };
+        _foldText.Foreground = _foldIcon.Foreground = Theme.B(p.Text3);
+        _fold = WindowHelpers.CrewButton("", "", text: true);
+        _fold.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { Tick(), _foldText, _foldIcon } };
+        _fold.HorizontalAlignment = HorizontalAlignment.Left;
+        _fold.Padding = new Thickness(0, 2, 6, 2);
+        _fold.Click += (_, _) => { _open = !_open; Arrange(); };
+
+        var dot = new Ellipse { Width = 8, Height = 8, Fill = Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center };
+        var fade = new DoubleAnimation { From = 1, To = 0.25, Duration = TimeSpan.FromMilliseconds(800), AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever };
+        Storyboard.SetTarget(fade, dot);
+        Storyboard.SetTargetProperty(fade, "Opacity");
+        _pulse.Children.Add(fade);
+        var current = new Grid { ColumnSpacing = 8 };
+        foreach (var w in new[] { new GridLength(12), GridLength.Auto, new GridLength(1, GridUnitType.Star) })
+            current.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
         Grid.SetColumn(_label, 1);
         Grid.SetColumn(_detail, 2);
-        Grid.SetColumn(_meta, 3);
-        row.Children.Add(ring);
-        row.Children.Add(_label);
-        row.Children.Add(_detail);
-        row.Children.Add(_meta);
-        Root = new Border
-        {
-            Background = Theme.B(p.Card2),
-            BorderBrush = Theme.B(p.Border),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(12, 9, 12, 9),
-            Visibility = Visibility.Collapsed,
-            Child = row,
-        };
+        current.Children.Add(dot);
+        current.Children.Add(_label);
+        current.Children.Add(_detail);
+
+        Root = new StackPanel { Spacing = 6, Visibility = Visibility.Collapsed, Children = { _name, _fold, _done, current, _meta } };
         _clock.Tick += (_, _) => ShowClock();
-        // Not ticking for a page that isn't on screen.
-        Root.Unloaded += (_, _) => _clock.Stop();
-        Root.Loaded += (_, _) => { if (Root.Visibility == Visibility.Visible) _clock.Start(); };
+        // Not ticking or pulsing for a page that isn't on screen.
+        Root.Unloaded += (_, _) => { _clock.Stop(); _pulse.Stop(); };
+        Root.Loaded += (_, _) => { if (Root.Visibility == Visibility.Visible) { _clock.Start(); _pulse.Begin(); } };
     }
 
-    /// <summary>It works: since <paramref name="since"/>, by <paramref name="by"/> (the model), on this.</summary>
-    public void Show(string label, string detail, DateTimeOffset since, string? by)
+    /// <summary>
+    /// It works: since <paramref name="since"/>, by <paramref name="by"/> (the model), on this. <paramref name="steps"/>:
+    /// the steps it took so far, oldest first (the last is the one it's on while it's still "Thinking"); "Writing" folds them.
+    /// </summary>
+    public void Show(string label, string detail, DateTimeOffset since, string? by, IReadOnlyList<string> steps)
     {
         (_started, _by) = (since, by);
-        _label.Text = label;
-        _detail.Text = detail;
+        _writing = label == "Writing";
+        // A list that isn't the one shown, grown, is another run's: its rows start over (a few, at most once a thread switch).
+        if (!ReferenceEquals(steps, _steps) || steps.Count < _rows.Count)
+        {
+            _done.Children.Clear();
+            _rows.Clear();
+            _open = false;
+        }
+        _steps = steps;
+        var onStep = label == "Thinking" && steps.Count > 0;
+        var done = onStep ? steps.Count - 1 : steps.Count;
+        for (var i = _rows.Count; i < done; i++)
+        {
+            var row = StepRow(steps[i]);
+            _rows.Add(row);
+            _done.Children.Add(row);
+        }
+        if (onStep) (_label.Text, _detail.Text) = Split(steps[^1]);
+        else (_label.Text, _detail.Text) = (label, detail);
+        _name.Visibility = _writing ? Visibility.Collapsed : Visibility.Visible; // the answer above it carries the name
+        Arrange();
         Root.Visibility = Visibility.Visible;
         ShowClock();
         _clock.Start();
+        _pulse.Begin();
     }
 
     public void Hide()
     {
         _clock.Stop();
+        _pulse.Stop();
         Root.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>Which step rows show: the last few while it works, none once it writes, all when "N steps" is open.</summary>
+    private void Arrange()
+    {
+        var keep = _open ? _rows.Count : _writing ? 0 : Shown;
+        for (var i = 0; i < _rows.Count; i++) _rows[i].Visibility = i >= _rows.Count - keep ? Visibility.Visible : Visibility.Collapsed;
+        var hidden = _rows.Count - Math.Min(keep, _rows.Count);
+        _fold.Visibility = _rows.Count > 0 && (hidden > 0 || _open) ? Visibility.Visible : Visibility.Collapsed;
+        _foldText.Text = _rows.Count == 1 ? "1 step" : $"{_rows.Count} steps";
+        _foldIcon.Glyph = _open ? "\uE70D" : "\uE76C";
+        _done.Visibility = _rows.Count - hidden > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private FrameworkElement StepRow(string step)
+    {
+        var p = Theme.Current;
+        var (verb, what) = Split(step);
+        var row = new Grid { ColumnSpacing = 8 };
+        foreach (var w in new[] { new GridLength(12), GridLength.Auto, new GridLength(1, GridUnitType.Star) })
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
+        var v = new TextBlock { Text = verb, FontSize = 13, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
+        var t = new TextBlock { Text = what, FontSize = 12.5, Foreground = Theme.B(p.Text3), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(v, 1);
+        Grid.SetColumn(t, 2);
+        row.Children.Add(Tick());
+        row.Children.Add(v);
+        row.Children.Add(t);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(row, step);
+        return row;
+    }
+
+    private static FontIcon Tick() => new() { Glyph = "\uE73E", FontSize = 11, Foreground = Theme.B(Theme.Current.Text3), VerticalAlignment = VerticalAlignment.Center };
+
+    /// <summary>"Reading src/app.rs" → ("Reading", "src/app.rs"): the verb, and what it acts on.</summary>
+    private static (string Verb, string What) Split(string step)
+    {
+        var space = step.IndexOf(' ');
+        return space < 0 ? (step, "") : (step[..space], step[(space + 1)..]);
     }
 
     private void ShowClock()

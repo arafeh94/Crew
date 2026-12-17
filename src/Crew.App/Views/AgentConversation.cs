@@ -23,9 +23,18 @@ internal sealed class AgentConversation
     private readonly FrameworkElement _writing;
     private readonly Action<ChatTurn> _write;
     private readonly TextBlock _empty;
-    private bool _bottomPending;
+    private bool _bottomPending, _expecting, _follow = true;
 
     public ScrollViewer Root { get; }
+
+    /// <summary>
+    /// Under the last turn, scrolling with them: what the page shows there (the Git tab's working steps and follow-ups).
+    /// Its growing keeps the end in view unless the user scrolled up.
+    /// </summary>
+    public Border Footer { get; } = new();
+
+    /// <summary>The page shows its own working status in <see cref="Footer"/>: no skeleton while an answer is on its way.</summary>
+    public bool OwnStatus { get; set; }
 
     /// <param name="empty">Said while there are no turns yet.</param>
     public AgentConversation(string empty)
@@ -37,10 +46,12 @@ internal sealed class AgentConversation
         (_writing, _write) = Agent();
         _writing.Visibility = Visibility.Collapsed;
         // The right side is the scrollbar's: it was drawn over the ends of the lines.
-        var column = new StackPanel { Spacing = 14, Padding = new Thickness(2, 4, 14, 12), Children = { _empty, _list, _thinking, _writing } };
+        var column = new StackPanel { Spacing = 14, Padding = new Thickness(2, 4, 14, 12), Children = { _empty, _list, _thinking, _writing, Footer } };
         Root = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = column };
         // Content added while the panel wasn't laid out (hidden, or just moved) scrolls down once it is.
         Root.SizeChanged += (_, _) => { if (_bottomPending) ScrollToEnd(); };
+        Root.ViewChanged += (_, e) => { if (!e.IsIntermediate) _follow = AtEnd(); };
+        Footer.SizeChanged += (_, _) => { if (_follow) ScrollToEnd(); };
     }
 
     /// <summary>
@@ -77,7 +88,8 @@ internal sealed class AgentConversation
         }
         var wasThinking = writing || _thinking.Visibility == Visibility.Visible;
         if (!thinking) _writing.Visibility = Visibility.Collapsed;
-        _thinking.Visibility = thinking && !writing ? Visibility.Visible : Visibility.Collapsed;
+        _expecting = thinking;
+        _thinking.Visibility = thinking && !writing && !OwnStatus ? Visibility.Visible : Visibility.Collapsed;
         _empty.Visibility = turns.Count == 0 && !thinking ? Visibility.Visible : Visibility.Collapsed;
         if ((added || thinking && !wasThinking) && follow) ScrollToEnd();
     }
@@ -88,7 +100,7 @@ internal sealed class AgentConversation
     /// </summary>
     public void Write(string soFar)
     {
-        if (string.IsNullOrWhiteSpace(soFar) || _thinking.Visibility == Visibility.Collapsed && _writing.Visibility == Visibility.Collapsed) return;
+        if (string.IsNullOrWhiteSpace(soFar) || !_expecting) return;
         var follow = AtEnd();
         _write(new ChatTurn(ChatTurn.Claude, Crew.Core.Jira.Markup.CloseOpen(soFar.Trim()), DateTimeOffset.Now));
         _thinking.Visibility = Visibility.Collapsed;

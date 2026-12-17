@@ -27,4 +27,17 @@ public class StreamedTextTests
         text.Add(6, "ok");
         Assert.Equal("→ ok", seen[^1]);
     }
+
+    [Fact]
+    public void Steps_go_to_their_own_callback_and_leave_the_text_alone()
+    {
+        var (text, steps) = ("", new List<string>());
+        var s = new StreamedText(t => text = t, steps.Add);
+        s.Add(5, "Hello");
+        s.Add(5, "\u001eReading src/app.rs");
+        s.Add(11, " world");
+        s.Add(11, "\u001e");
+        Assert.Equal("Hello world", text);
+        Assert.Equal(["Reading src/app.rs"], steps);
+    }
 }

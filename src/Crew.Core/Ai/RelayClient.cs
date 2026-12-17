@@ -96,12 +96,12 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
         if (r.Attachments is { Count: > 0 } files) args["attachments"] = files.Select(f => new Dictionary<string, object?> { ["path"] = f }).ToList();
         var cwd = r.Cwd ?? (r.Tools || NoToolsFolder is null ? null : NoTools.Folder(NoToolsFolder));
         if (cwd is not null) args["cwd"] = cwd;
-        if (r.OnText is not null) args["stream"] = true; // else Relay sends no text before the answer
+        if (r.OnText is not null || r.OnStep is not null) args["stream"] = true; // else Relay sends nothing before the answer
 
         var sw = Stopwatch.StartNew();
         try
         {
-            var (text, isError) = await CallAsync("ask", args, ct, r.OnText);
+            var (text, isError) = await CallAsync("ask", args, ct, r.OnText, r.OnStep);
             if (!isError) return ParseAsk(text, sw.ElapsedMilliseconds);
             // A refused ask comes back as Relay's whole answer (JSON): show its message, not the JSON.
             var refused = ParseAsk(text, sw.ElapsedMilliseconds);
@@ -210,14 +210,15 @@ public sealed class RelayClient(Uri endpoint, string key) : IRelay, IRelayTasks,
         return new RelayTaskResult(Str(r, "task_id") ?? "", Str(r, "state") ?? "", Str(r, "answer"), Str(r, "error"), List("added"), List("modified"));
     }
 
-    private async Task<(string Text, bool IsError)> CallAsync(string tool, Dictionary<string, object?> args, CancellationToken ct, Action<string>? onText = null)
+    private async Task<(string Text, bool IsError)> CallAsync(string tool, Dictionary<string, object?> args, CancellationToken ct, Action<string>? onText = null, Action<string>? onStep = null)
     {
         for (var attempt = 0; ; attempt++)
         {
             var client = await ConnectAsync(ct);
             try
             {
-                var result = await client.CallToolAsync(tool, args, onText is null ? null : new TextProgress(new StreamedText(onText)), cancellationToken: ct);
+                var progress = onText is null && onStep is null ? null : new TextProgress(new StreamedText(onText ?? (_ => { }), onStep));
+                var result = await client.CallToolAsync(tool, args, progress, cancellationToken: ct);
                 var text = string.Concat(result.Content.OfType<TextContentBlock>().Select(c => c.Text));
                 return (text, result.IsError == true);
             }

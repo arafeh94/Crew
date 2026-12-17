@@ -147,9 +147,10 @@ public static class GitAssist
     /// </param>
     /// <param name="onText">Gets the answer while it's written (its words so far, from a background thread).</param>
     /// <param name="images">Images attached to the question, handed to the model to look at.</param>
+    /// <param name="onStep">Gets each thing the model starts doing while it works (from a background thread).</param>
     public static async Task<(GitAnswer? Answer, string? By, string? Error)> AskAsync(IRelay relay, GitState state, IReadOnlyList<(bool Mine, string Text)> history,
         string question, CrewSettings s, CancellationToken ct, IModelHealth? health = null, string? folder = null, Func<string?, bool>? readsGit = null,
-        Action<string>? onText = null, IReadOnlyList<string>? images = null)
+        Action<string>? onText = null, IReadOnlyList<string>? images = null, Action<string>? onStep = null)
     {
         using var aiLabel = AiLog.As("Git", state.Repo);
         var from = state.SelectedBranch ?? state.Current;
@@ -165,7 +166,7 @@ public static class GitAssist
             return r with
             {
                 Mode = ask, Cwd = folder, Prompt = mode == "auto" ? Prompt(state, history, question, now, reads: true, changes) : r.Prompt,
-                OnText = written, Attachments = images is { Count: > 0 } ? images : r.Attachments,
+                OnText = written, OnStep = onStep, Attachments = images is { Count: > 0 } ? images : r.Attachments,
             };
         }
         var (ok, error) = await RelayTargets.AskFirstAsync<GitAnswer>(relay, Prompt(state, history, question, now, changes: changes), GitAgent.Schema, s,
