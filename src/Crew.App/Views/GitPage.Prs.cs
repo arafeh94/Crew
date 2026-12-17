@@ -112,7 +112,10 @@ internal sealed partial class GitPage
         try
         {
             var started = System.Diagnostics.Stopwatch.StartNew();
-            var list = await Task.Run(() => _prs.ListAsync(repo, new PrFilter(State: state), CancellationToken.None));
+            // One GraphQL call, the Pull Requests page's: each PR's commit dates come with it (Review again) at a cost
+            // GitHub takes; gh pr list --json commits asks for every commit's authors too and is refused.
+            var filter = new PrFilter(State: state);
+            var list = (await Task.Run(() => _prs.ReadAsync(repo, [filter], CancellationToken.None))).Lists[PrBatch.Asked(filter)];
             if (repo != _prsRepo) return;
             _prLists[state] = list;
             Log.Write($"git: {Name(repo)} {list.Count} {state} pull requests read in {started.ElapsedMilliseconds} ms");

@@ -359,7 +359,8 @@ public static class MergeDialog
     /// <summary>Under a Review again pill (design R4): why it's the reviewer's turn. Null for every other state.</summary>
     public static TextBlock? AgainNote(PrReviewer r) => r.State != PrReviewState.ReviewAgain ? null : new TextBlock
     {
-        Text = r.NewCommits switch { 0 => "Asked again", 1 => "1 new commit since the review", var n => $"{n} new commits since the review" },
+        // A list reads only each PR's newest commit, so it knows there are new ones, not how many.
+        Text = r.NewCommits == 0 ? "Asked again" : "New commits since the review",
         FontSize = 11.5,
         Foreground = Theme.B(Theme.Current.Text3),
         TextTrimming = TextTrimming.CharacterEllipsis,
