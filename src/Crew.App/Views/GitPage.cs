@@ -318,9 +318,7 @@ internal sealed partial class GitPage
         var tabsRow = new Grid { ColumnSpacing = 4, Margin = new Thickness(12, 12, 8, 8) };
         tabsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         tabsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var fold = IconButton("\uE76B", "Fold branches");
-        fold.VerticalAlignment = VerticalAlignment.Center;
-        fold.Click += (_, _) => { FoldBranches(true); LeftFolded.Save(1); };
+        var fold = FoldButton(toLeft: true, "Fold branches", () => { FoldBranches(true); LeftFolded.Save(1); });
         Grid.SetColumn(fold, 1);
         tabsRow.Children.Add(_tabs.Root);
         tabsRow.Children.Add(fold);
@@ -368,7 +366,7 @@ internal sealed partial class GitPage
         var mark = BranchIcon();
         mark.Width = mark.Height = 16;
         mark.Foreground = Theme.B(P.AccentText);
-        _leftStrip = FoldedStrip("\uE76C", mark, "Open branches", new Thickness(12, 12, 0, 12), () => { FoldBranches(false); LeftFolded.Save(0); });
+        _leftStrip = FoldedStrip("\uEA5B", mark, "Open branches", new Thickness(12, 12, 0, 12), () => { FoldBranches(false); LeftFolded.Save(0); });
         return new Grid { Children = { col, _leftStrip } };
     }
 

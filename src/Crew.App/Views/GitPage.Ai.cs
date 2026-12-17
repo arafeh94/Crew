@@ -128,8 +128,7 @@ internal sealed partial class GitPage
         // Across the middle too (the graph and commit step aside), or back.
         var wide = IconButton(_wideIcon, "Expand Ask Claude");
         wide.Click += (_, _) => WidenAssistant(!_aiWide);
-        var fold = IconButton(new FontIcon { Glyph = "\uE89F", FontSize = 14 }, "Fold Ask Claude");
-        fold.Click += (_, _) => { FoldAssistant(true); AiFolded.Save(1); };
+        var fold = FoldButton(toLeft: false, "Fold Ask Claude", () => { FoldAssistant(true); AiFolded.Save(1); });
         var column = 0;
         foreach (var e in new FrameworkElement[] { lead, words, _agentChip, _newThread, wide, fold })
         {
@@ -175,16 +174,34 @@ internal sealed partial class GitPage
         _aiPanel = panel;
 
         // Folded: a strip with the panel's mark; a click opens it again.
-        _aiStrip = FoldedStrip("\uE76B", new Viewbox { Width = 16, Height = 16, Child = ClaudeIcon() }, "Open Ask Claude", new Thickness(0, 12, 12, 12), () => { FoldAssistant(false); AiFolded.Save(0); });
+        _aiStrip = FoldedStrip("\uE8A0", new Viewbox { Width = 16, Height = 16, Child = ClaudeIcon() }, "Open Ask Claude", new Thickness(0, 12, 12, 12), () => { FoldAssistant(false); AiFolded.Save(0); });
         ShowList(false);
         return new Grid { Children = { panel, _aiStrip } };
     }
 
     /// <summary>A side panel folded (Ask Claude, the branches): an arrow and the panel's icon, and either opens it again.</summary>
+    /// <summary>
+    /// Folds a side panel, the same for both: Fluent's ClosePane (an arrow into the panel's bar), mirrored for the left
+    /// one (the font has no left ClosePane). Its folded <see cref="FoldedStrip"/> opens with the matching OpenPane.
+    /// </summary>
+    private static Button FoldButton(bool toLeft, string name, Action fold)
+    {
+        var icon = new FontIcon { Glyph = "\uE89F", FontSize = 14 };
+        if (toLeft)
+        {
+            icon.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
+            icon.RenderTransform = new Microsoft.UI.Xaml.Media.ScaleTransform { ScaleX = -1 };
+        }
+        var button = IconButton(icon, name);
+        button.VerticalAlignment = VerticalAlignment.Center;
+        button.Click += (_, _) => fold();
+        return button;
+    }
+
     private static Border FoldedStrip(string arrow, UIElement icon, string name, Thickness margin, Action open)
     {
         var p = P;
-        var byArrow = IconButton(arrow, name);
+        var byArrow = IconButton(new FontIcon { Glyph = arrow, FontSize = 14 }, name);
         var byIcon = IconButton(icon, name);
         byArrow.Click += (_, _) => open();
         byIcon.Click += (_, _) => open();
