@@ -79,6 +79,7 @@ internal sealed partial class GitPage
     /// </summary>
     private void Arrange(bool refresh = false)
     {
+        using var _ui = Crew.App.Services.UiWatch.Doing("git ask: threads list");
         if (_repo.Length == 0) { ForgetThreadRows(); _noThreads.Text = "Open a repo to see its threads."; return; }
         var all = _host.GitThreads.All(_repo);
         var children = all.Where(t => t.IsAgent).GroupBy(t => t.ParentId!).ToDictionary(g => g.Key, g => g.OrderBy(t => t.Created).ToList());

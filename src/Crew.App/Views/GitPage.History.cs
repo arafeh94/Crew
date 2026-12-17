@@ -261,6 +261,7 @@ internal sealed partial class GitPage
     /// </summary>
     private void ShowGraph(GraphView view)
     {
+        using var _ui = Crew.App.Services.UiWatch.Doing("git graph show");
         var moved = _graphView?.Branch != view.Branch;
         _graphView = view;
         List<UIElement> order = [.. view.Rows.Select(k => (UIElement)_graphRows[k].Root)];

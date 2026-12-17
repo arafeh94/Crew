@@ -462,7 +462,14 @@ internal sealed partial class GitPage
             },
             Root = null!,
         };
-        var nameLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { row.Name, row.Current } };
+        // The name gives way (…) so "current" stays whole beside it: a left-aligned grid's star column takes only what's
+        // left after the pill (a horizontal StackPanel gave the name all the width it wanted and cut the pill off).
+        var nameLine = new Grid { ColumnSpacing = 6, HorizontalAlignment = HorizontalAlignment.Left };
+        nameLine.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        nameLine.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(row.Current, 1);
+        nameLine.Children.Add(row.Name);
+        nameLine.Children.Add(row.Current);
         var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { nameLine, row.Meta } };
         var grid = new Grid { ColumnSpacing = 10, Padding = new Thickness(12, 8, 10, 8) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -563,6 +570,7 @@ internal sealed partial class GitPage
     /// </summary>
     private void ClickBranch(string name)
     {
+        using var _ui = Crew.App.Services.UiWatch.Doing("git branch click");
         static bool Down(Windows.System.VirtualKey k) =>
             Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(k).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
         var ctrl = Down(Windows.System.VirtualKey.Control);
@@ -621,6 +629,7 @@ internal sealed partial class GitPage
     /// <summary>The kept branch rows updated in place, new ones built, gone ones dropped, then the filter applied.</summary>
     private void ShowBranches()
     {
+        using var _ui = Crew.App.Services.UiWatch.Doing("git branch list");
         var started = Stopwatch.StartNew();
         var now = DateTimeOffset.Now;
         foreach (var b in _branches)
@@ -718,6 +727,7 @@ internal sealed partial class GitPage
     /// <summary>Marks the picked rows. A selected branch that isn't among them (a switch, a new branch) is picked alone.</summary>
     private void MarkSelectedBranch()
     {
+        using var _ui = Crew.App.Services.UiWatch.Doing("git mark branch");
         if (_selBranch is { } sel && !_picked.Contains(sel))
         {
             _picked.Clear();
@@ -734,6 +744,7 @@ internal sealed partial class GitPage
 
     private void ShowStashes()
     {
+        using var _ui = Crew.App.Services.UiWatch.Doing("git stash list");
         var now = DateTimeOffset.Now;
         var keys = _stashes.Select(StashKey).ToList();
         foreach (var gone in _stashRows.Keys.Except(keys).ToList())
@@ -951,6 +962,7 @@ internal sealed partial class GitPage
 
     private void ShowTop()
     {
+        using var _ui = Crew.App.Services.UiWatch.Doing("git top bar");
         _branchPicker.Set(BranchChoices(), _current);
         var cur = _branches.FirstOrDefault(b => b.Current);
         if (!_switching) _branchValue.Text = _current.Length > 0 ? _current : "Detached HEAD"; // while switching it names the target

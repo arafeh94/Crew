@@ -229,6 +229,7 @@ internal sealed partial class GitPage
     /// <summary>A repo was opened: its threads (any left working when Crew closed say they stopped), the newest on screen.</summary>
     private void ResetAssistant()
     {
+        using var _ui = Crew.App.Services.UiWatch.Doing("git ask: repo's threads");
         if (_repo.Length == 0) return;
         if (_threadsChecked.Add(_repo)) _host.GitThreads.Interrupted(_repo);
         ForgetThreadRows();
@@ -258,6 +259,7 @@ internal sealed partial class GitPage
     /// <summary>Shows the thread: its conversation (kept, or built the first time), its header, status and box.</summary>
     private void OpenThread(string id)
     {
+        using var _ui = Crew.App.Services.UiWatch.Doing("git ask: open thread");
         if (Thread(id) is not { } thread) return;
         _threadId = id;
         var conv = Conversation(_repo, id);
@@ -610,6 +612,7 @@ internal sealed partial class GitPage
     /// <summary>The repo's suggestions as an empty thread's starters, kept by their text; a click runs it.</summary>
     private void ShowSuggestions()
     {
+        using var _ui = Crew.App.Services.UiWatch.Doing("git ask: starters");
         var list = GitAssist.Suggestions(State(), MainBranch(), DateTimeOffset.Now).ToList();
         if (_repo.Length > 0 && GitAssist.Auto(_host.Settings)) list.Add(new GitSuggestion(GitSuggestionKind.Ask, "Run the tests and fix what fails"));
         var texts = list.Select(s => s.Text).ToHashSet();
@@ -694,6 +697,7 @@ internal sealed partial class GitPage
     /// <summary>What an @word may be: files and folders of the repo, its branches, and open issues Crew knows (no Jira call).</summary>
     private IReadOnlyList<Crew.Core.Issues.MentionSuggestion> Mentions(string partial)
     {
+        using var _ui = Crew.App.Services.UiWatch.Doing("git ask: @ suggestions");
         if (_repo.Length == 0) return [];
         var list = new List<Crew.Core.Issues.MentionSuggestion>();
         bool Has(string s) => s.Contains(partial, StringComparison.OrdinalIgnoreCase);
