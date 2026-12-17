@@ -68,7 +68,7 @@ internal sealed partial class GitPage
     private bool _aiFolded, _aiWide;
     private Grid _aiHolder = null!;
     private Grid _middle = null!;
-    private readonly FontIcon _wideIcon = new() { Glyph = "\uE72B", FontSize = 14 }; // ← grows left; → back
+    private readonly FontIcon _wideIcon = new() { Glyph = "\uE740", FontSize = 14 }; // outward arrows widen; inward ones go back
 
     private const string AutoTag = "auto", ReadOnlyTag = "read";
 
@@ -113,7 +113,7 @@ internal sealed partial class GitPage
         // Across the middle too (the graph and commit step aside), or back.
         var wide = IconButton(_wideIcon, "Expand Ask Claude");
         wide.Click += (_, _) => WidenAssistant(!_aiWide);
-        var fold = IconButton("\uE76C", "Fold Ask Claude");
+        var fold = IconButton(new FontIcon { Glyph = "\uE89F", FontSize = 14 }, "Fold Ask Claude");
         fold.Click += (_, _) => { FoldAssistant(true); AiFolded.Save(1); };
         var column = 0;
         foreach (var e in new FrameworkElement[] { lead, words, _agentChip, _newThread, wide, _newPrimary, fold })
@@ -201,7 +201,7 @@ internal sealed partial class GitPage
         Grid.SetColumn(_aiHolder, wide ? 1 : 2);
         Grid.SetColumnSpan(_aiHolder, wide ? 2 : 1);
         if (_aiGrip is not null) _aiGrip.Visibility = wide || _aiFolded ? Visibility.Collapsed : Visibility.Visible;
-        _wideIcon.Glyph = wide ? "\uE72A" : "\uE72B";
+        _wideIcon.Glyph = wide ? "\uE73F" : "\uE740";
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName((UIElement)_wideIcon.Parent ?? _wideIcon, wide ? "Back beside the graph" : "Expand Ask Claude");
     }
 
@@ -672,7 +672,7 @@ internal sealed partial class GitPage
             case GitSuggestionKind.PullAll: await PullAllAsync(); break;
             case GitSuggestionKind.Push: await PushAsync(); break;
             case GitSuggestionKind.CreatePr: CreatePr(_createPr.Visibility == Visibility.Visible ? _createPr : _root, _current); break;
-            case GitSuggestionKind.Stashes: _tabs.Select(1); ShowLeft(); break;
+            case GitSuggestionKind.Stashes: ShowStashMenu(); break;
             case GitSuggestionKind.Ask: Ask(s.Text); break;
         }
     }

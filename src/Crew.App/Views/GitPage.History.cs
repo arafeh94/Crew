@@ -104,7 +104,7 @@ internal sealed partial class GitPage
         var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { icon, _branchTitle } };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 6, 0, 0), Children = { _createPr, _switchTo, _mergeInto } };
         var head = new StackPanel { Spacing = 4, Padding = new Thickness(20, 14, 20, 10), Children = { titleRow, _branchSub, actions } };
-        _createPr.Click += (_, _) => { if (_selBranch is { } b) CreatePr(_createPr, b); };
+        _createPr.Click += (_, _) => { if (_selBranch is { } b) CreateOrViewPr(b); };
         _switchTo.Click += async (_, _) => { if (_selBranch is { } b) await SwitchAsync(b); };
         _mergeInto.Click += async (_, _) => { if (_selBranch is { } b) await MergeAsync(b); };
 
@@ -165,6 +165,7 @@ internal sealed partial class GitPage
         col.Children.Add(_graphScroll);
         col.Children.Add(_detail);
         ResizeGrip.TopRow(col, graphRow, 1, detailRow, GraphHeight, 100, 160, "Resize commit graph");
+        PrViewIn(col);
         return col;
     }
 
@@ -212,6 +213,7 @@ internal sealed partial class GitPage
         _mergeInto.Visibility = b is { Current: false } && _current.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         Relabel(_mergeInto, "", $"Merge into {_current}");
         _createPr.Visibility = MainBranch() is { } main && name != main ? Visibility.Visible : Visibility.Collapsed;
+        ShowPrButton(name);
         var load = ++_branchLoad;
         _branchCts?.Cancel();
         var cts = _branchCts = new CancellationTokenSource();
@@ -621,6 +623,7 @@ internal sealed partial class GitPage
                 if (!d.Writing) _prDrafts.Remove(key); // done with it (a write still running lands nowhere now)
                 if (number > 0) Toast(_root, $"Opened pull request #{number}: {title.Text.Trim()}", action: ("Open", () => _openPr(repo, number)));
                 else Toast(_root, "Opened the pull request");
+                _ = LoadPrsAsync("open", force: true); // its branch gets its line, its list its row
             });
         };
         flyout.ShowAt(anchor);

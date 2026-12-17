@@ -58,12 +58,14 @@ internal sealed partial class GitPage
     private Border _branchFill = null!;
     private bool _canPull, _pulling, _switching;
     private double _pullFraction;
-    private readonly Button _push = CrewButton("\uE898", "Push");
-    private readonly Button _newBranch = CrewButton("\uE710", "New branch");
     private readonly Button _stash = CrewButton("\uE8F1", "Stash");
+    /// <summary>Beside Stash: the stashes, in a flyout (design 24); its label counts them.</summary>
+    private readonly Button _stashMenu = CrewButton("\uE70D", "Stashes");
+    private readonly Flyout _stashFlyout = new() { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight };
+    private readonly TextBlock _stashEmpty = new() { Text = "No stashes. Stash puts your uncommitted changes aside.", FontSize = 13, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
 
     // Left
-    private readonly Segments _tabs = new([("", "Branches"), ("", "Stashes")], new Thickness(0));
+    private readonly Segments _tabs = new([("", "Branches"), ("", "Pull requests")], new Thickness(0));
     private readonly TextBox _filter = new() { PlaceholderText = "Filter branches", Padding = new Thickness(0, 6, 8, 6) };
     private Grid _filterBox = null!; // the filter with its icon (Parent is null until the page is on screen)
     private readonly StackPanel _branchList = new() { Spacing = 2 };
@@ -114,9 +116,8 @@ internal sealed partial class GitPage
             if (name.StartsWith(OriginTag, StringComparison.Ordinal)) _ = CheckOutAsync(name[OriginTag.Length..]);
             else if (name != _current) _ = SwitchAsync(name);
         };
-        _push.Click += async (_, _) => await PushAsync();
         _stash.Click += async (_, _) => await StashAsync();
-        _newBranch.Flyout = NewBranchFlyout();
+        _stashMenu.Flyout = _stashFlyout;
         _pullAll.Click += async (_, _) => await PullAllAsync();
 
         Repos();
@@ -154,7 +155,7 @@ internal sealed partial class GitPage
         _repoPicker.Closed += () => repoCell!.Background = Theme.B(P.Card, 0);
         _branchPicker.Closed += () => branchCell!.Background = Theme.B(P.Card, 0);
         var cells = new FrameworkElement[] { repoCell, branchCell, _pullCell };
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center, Children = { _push, _newBranch, _stash } };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center, Children = { _stash, _stashMenu } };
         for (var i = 0; i < cells.Length; i++)
         {
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -325,7 +326,19 @@ internal sealed partial class GitPage
         var filter = _filterBox = SearchField(_filter);
         filter.Margin = new Thickness(12, 0, 12, 8);
         _leftEmpty.Foreground = Theme.B(P.Text3);
-        _leftScroll.Content = new StackPanel { Padding = new Thickness(8, 0, 8, 12), Children = { _branchList, _stashList, _leftEmpty } };
+        _leftScroll.Content = new StackPanel { Padding = new Thickness(8, 0, 8, 12), Children = { _branchList, _leftEmpty } };
+        _stashEmpty.Foreground = Theme.B(P.Text3);
+        _stashFlyout.Content = new StackPanel
+        {
+            Width = 360,
+            Spacing = 10,
+            Children =
+            {
+                new TextBlock { Text = "Stashes", FontSize = 15, FontWeight = FontWeights.SemiBold },
+                _stashEmpty,
+                new ScrollViewer { MaxHeight = 460, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = _stashList },
+            },
+        };
         _pullAll.HorizontalAlignment = HorizontalAlignment.Left;
         _branchFoot.Padding = new Thickness(16, 12, 16, 14);
         _branchFoot.BorderBrush = Theme.B(P.Border);
@@ -346,6 +359,7 @@ internal sealed partial class GitPage
         col.Children.Add(filter);
         col.Children.Add(_leftScroll);
         col.Children.Add(_branchFoot);
+        PrColumn(col);
         _tabs.Picked += _ => ShowLeft();
         _filter.TextChanged += (_, _) => ArrangeBranches();
         ShowLeft();
@@ -360,13 +374,17 @@ internal sealed partial class GitPage
     /// <summary>The picked left tab: its kept list shows, the others hide (nothing is rebuilt).</summary>
     private void ShowLeft()
     {
-        var tab = _tabs.Selected;
-        _branchList.Visibility = tab == 0 ? Visibility.Visible : Visibility.Collapsed;
-        _stashList.Visibility = tab == 1 ? Visibility.Visible : Visibility.Collapsed;
-        _branchFoot.Visibility = tab == 0 ? Visibility.Visible : Visibility.Collapsed;
-        _filterBox.Visibility = tab == 0 ? Visibility.Visible : Visibility.Collapsed;
-        _leftEmpty.Visibility = Visibility.Collapsed;
-        if (tab == 1 && _stashes.Count == 0) Empty("No stashes. Stash (at the top) puts your uncommitted changes aside.");
+        var branches = _tabs.Selected == 0;
+        _leftScroll.Visibility = branches ? Visibility.Visible : Visibility.Collapsed;
+        _branchFoot.Visibility = branches ? Visibility.Visible : Visibility.Collapsed;
+        _filterBox.Visibility = branches ? Visibility.Visible : Visibility.Collapsed;
+        _prHead.Visibility = branches ? Visibility.Collapsed : Visibility.Visible;
+        _prScroll.Visibility = branches ? Visibility.Collapsed : Visibility.Visible;
+        if (!branches)
+        {
+            ArrangePrs();
+            _ = LoadPrsAsync();
+        }
     }
 
     private void Empty(string text)
@@ -383,6 +401,8 @@ internal sealed partial class GitPage
         public required TextBlock Name { get; init; }
         public required Border Current { get; init; }
         public required TextBlock Meta { get; init; }
+        /// <summary>"#921 into dev" and its status, when the branch has an open pull request (design 26).</summary>
+        public required StackPanel PrLine { get; init; }
         public required TextBlock Counts { get; init; }
         /// <summary>Where a delete is for this branch (design S5): shown in the counts' place while set.</summary>
         public required Border Chip { get; init; }
@@ -441,6 +461,7 @@ internal sealed partial class GitPage
             Name = new TextBlock { Text = name, FontWeight = FontWeights.SemiBold, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis },
             Current = Pill("current", P.AccentText),
             Meta = new TextBlock { FontSize = 11.5, Foreground = Theme.B(P.Text2), TextTrimming = TextTrimming.CharacterEllipsis },
+            PrLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, Margin = new Thickness(0, 3, 0, 0), Visibility = Visibility.Collapsed },
             Counts = new TextBlock { FontSize = 11.5, Foreground = Theme.B(P.Text3), VerticalAlignment = VerticalAlignment.Center },
             // The delete's chip (S5), as a Pill with an icon: built once, hidden until a delete.
             Chip = new Border
@@ -470,7 +491,7 @@ internal sealed partial class GitPage
         Grid.SetColumn(row.Current, 1);
         nameLine.Children.Add(row.Name);
         nameLine.Children.Add(row.Current);
-        var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { nameLine, row.Meta } };
+        var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { nameLine, row.Meta, row.PrLine } };
         var grid = new Grid { ColumnSpacing = 10, Padding = new Thickness(12, 8, 10, 8) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -485,7 +506,7 @@ internal sealed partial class GitPage
         grid.Children.Add(row.Counts);
         grid.Children.Add(row.Chip);
         var card = new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(P.Card, 0), Child = new Grid { Children = { row.Mark, grid } } };
-        var built = new BranchRow { Root = Pressable(card, () => ClickBranch(name)), Mark = row.Mark, Icon = icon, Name = row.Name, Current = row.Current, Meta = row.Meta, Counts = row.Counts, Chip = row.Chip };
+        var built = new BranchRow { Root = Pressable(card, () => ClickBranch(name)), Mark = row.Mark, Icon = icon, Name = row.Name, Current = row.Current, Meta = row.Meta, PrLine = row.PrLine, Counts = row.Counts, Chip = row.Chip };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(built.Root, "Branch " + name);
         // A double-click switches to it.
         built.Root.DoubleTapped += (_, e) =>
@@ -505,6 +526,12 @@ internal sealed partial class GitPage
             };
             row.Name.DoubleTapped += (_, e) => e.Handled = true; // not a switch
         }
+        row.PrLine.Tapped += (_, e) =>
+        {
+            e.Handled = true;
+            if (OpenPrOf(name) is { } pr) ShowPrOfBranch(pr);
+        };
+        ShowRowPr(built, name);
         var menu = new MenuFlyout();
         menu.Opening += (_, _) => BranchMenu(menu, name);
         built.Root.ContextFlyout = menu;
@@ -540,6 +567,12 @@ internal sealed partial class GitPage
                 if (_current.Length > 0) menu.Items.Add(Item($"Merge into {MenuName(_current)}", "\uE8C8", () => MergeAsync(name)));
             }
             menu.Items.Add(Item("Create pull request", "\uE710", () => { CreatePr(_branchRows.TryGetValue(name, out var r) ? r.Root : _root, name); return Task.CompletedTask; }));
+            menu.Items.Add(Item($"New branch from {MenuName(name)}\u2026", "\uE710", () => { NewBranchFlyout(name).ShowAt(_branchRows.TryGetValue(name, out var r) ? r.Root : _root); return Task.CompletedTask; }));
+            // Push to origin (design 27): any branch, checked out or not; one with no upstream gets one. Greyed with nothing to push.
+            var b = _branches.FirstOrDefault(x => x.Name == name);
+            var push = Item("Push to origin" + (b is { Ahead: > 0 } ? $"  \u2191{b.Ahead}" : ""), "\uE898", () => RunAsync($"Pushed {name} to origin", ct => _git.PushBranchAsync(_repo, name, ct)));
+            push.IsEnabled = b is not null && (b.Upstream is null || b.UpstreamGone || b.Ahead > 0);
+            menu.Items.Add(push);
         }
         var chosen = _branches.Where(b => names.Contains(b.Name)).ToList();
         var update = chosen.Where(Updatable).Select(b => b.Name).ToList();
@@ -571,6 +604,7 @@ internal sealed partial class GitPage
     private void ClickBranch(string name)
     {
         using var _ui = Crew.App.Services.UiWatch.Doing("git branch click");
+        ClosePrView();
         static bool Down(Windows.System.VirtualKey k) =>
             Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(k).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
         var ctrl = Down(Windows.System.VirtualKey.Control);
@@ -764,8 +798,8 @@ internal sealed partial class GitPage
                 _stashList.Children.Insert(i, row);
             }
         }
-        _tabs.SetLabel(1, _stashes.Count > 0 ? $"Stashes  {_stashes.Count}" : "Stashes");
-        if (_tabs.Selected == 1) ShowLeft();
+        Relabel(_stashMenu, "\uE70D", _stashes.Count > 0 ? $"Stashes {_stashes.Count}" : "Stashes");
+        _stashEmpty.Visibility = _stashes.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private static string StashKey(StashEntry s) => s.Message + "|" + s.At.ToUnixTimeSeconds();
@@ -824,6 +858,7 @@ internal sealed partial class GitPage
         // Ask Claude's threads: a fault there mustn't keep the repo from showing.
         try { ResetAssistant(); }
         catch (Exception ex) { Log.Error("git assistant " + Name(path), ex); }
+        ResetPrs(path);
         if (path.Length == 0)
         {
             ClearMiddle();
@@ -973,7 +1008,6 @@ internal sealed partial class GitPage
         }
         _canPull = cur?.Upstream is not null;
         _pullCell.Opacity = _canPull ? 1 : 0.55;
-        _push.IsEnabled = _current.Length > 0;
         var behind = _branches.Count(b => b.Behind > 0 && !b.UpstreamGone);
         _tabs.SetLabel(0, "Branches");
         Relabel(_pullAll, "\uE896", behind > 0 ? $"Pull all branches ({behind})" : "Pull all branches");
@@ -1032,9 +1066,7 @@ internal sealed partial class GitPage
             return;
         }
         await _git.StashAsync(_repo, $"WIP on {_current}", ct);
-        Toast(_root, $"Stashed your changes on {_current}");
-        _tabs.Select(1);
-        ShowLeft();
+        Toast(_root, $"Stashed your changes on {_current}", action: ("Show", ShowStashMenu));
     });
 
     /// <summary>
@@ -1091,7 +1123,7 @@ internal sealed partial class GitPage
                 {
                     await Task.Run(() => _git.StashAndSwitchAsync(repo, from, name, ct));
                     ShowCheckedOut(name);
-                    Toast(_root, $"Switched to {name} · your changes on {from} are in Stashes", action: ("Show", () => { _tabs.Select(1); ShowLeft(); }));
+                    Toast(_root, $"Switched to {name} · your changes on {from} are in Stashes", action: ("Show", ShowStashMenu));
                 });
         }
         finally { if (_switching) ShowSwitching(null); }
@@ -1167,13 +1199,14 @@ internal sealed partial class GitPage
     }
 
     /// <summary>New branch: a name, from the branch checked out; creating it switches to it.</summary>
-    private Flyout NewBranchFlyout()
+    /// <summary>The New branch box, starting from <paramref name="from"/> (the branch right-clicked).</summary>
+    private Flyout NewBranchFlyout(string from)
     {
         var name = new TextBox { PlaceholderText = "feature/my-change", Width = 280 };
-        var from = new TextBlock { FontSize = 12, Foreground = Theme.B(P.Text2) };
+        var note = new TextBlock { FontSize = 12, Foreground = Theme.B(P.Text2), TextWrapping = TextWrapping.Wrap, MaxWidth = 280 };
         var create = CrewButton("", "Create", primary: true);
-        var flyout = new Flyout { Content = new StackPanel { Spacing = 10, Children = { new TextBlock { Text = "New branch", FontWeight = FontWeights.SemiBold, FontSize = 15 }, name, from, create } } };
-        flyout.Opening += (_, _) => { name.Text = ""; from.Text = $"From {(_current.Length > 0 ? _current : "HEAD")}; switches to it, your uncommitted changes come along."; };
+        var flyout = new Flyout { Content = new StackPanel { Spacing = 10, Children = { new TextBlock { Text = "New branch", FontWeight = FontWeights.SemiBold, FontSize = 15 }, name, note, create } } };
+        flyout.Opening += (_, _) => { name.Text = ""; note.Text = $"From {from}; switches to it, your uncommitted changes come along."; };
         flyout.Opened += (_, _) => name.Focus(FocusState.Programmatic);
         async Task Create()
         {
@@ -1182,7 +1215,7 @@ internal sealed partial class GitPage
             flyout.Hide();
             await RunAsync("Created and switched to " + n, async ct =>
             {
-                await _git.CreateBranchAsync(_repo, n, _current.Length > 0 ? _current : "HEAD", ct);
+                await _git.CreateBranchAsync(_repo, n, from, ct);
                 _selBranch = n;
             });
         }
