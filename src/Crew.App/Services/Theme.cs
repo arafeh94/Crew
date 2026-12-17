@@ -92,6 +92,36 @@ public static class Theme
             Success = "#4ADE80", Warning = "#E9B949", Critical = "#F26D6D", Info = "#60A5FA", Review = "#A78BFA",
             SuccessText = "#4ADE80", WarningText = "#E9B949", CriticalText = "#F58D8D", InfoText = "#73B0FB", ReviewText = "#B59EFB",
         },
+        // Deep green-black, a jade accent with dark text on it.
+        new()
+        {
+            Name = "Forest", Dark = true,
+            Strip = "#0A100D", Page = "#0F1612", Card = "#151F1A", Card2 = "#1C2822", Border = "#26352D",
+            Text1 = "#E7F0EA", Text2 = "#A2B5AA", Text3 = "#6E8277",
+            Accent = "#34D399", AccentHover = "#4ADEA8", AccentPressed = "#22B884", AccentText = "#5EE3AE", OnAccent = "#04170F",
+            Success = "#7BD88F", Warning = "#E9C46A", Critical = "#F2706A", Info = "#6CB8F0", Review = "#B49CF0",
+            SuccessText = "#7BD88F", WarningText = "#E9C46A", CriticalText = "#F2827E", InfoText = "#6CB8F0", ReviewText = "#B49CF0",
+        },
+        // Aubergine surfaces, a rose accent.
+        new()
+        {
+            Name = "Plum", Dark = true,
+            Strip = "#120C16", Page = "#18111D", Card = "#211827", Card2 = "#2A1F32", Border = "#3A2B45",
+            Text1 = "#F3EAF6", Text2 = "#B9A8C2", Text3 = "#85728F",
+            Accent = "#C4285F", AccentHover = "#CC3468", AccentPressed = "#A82152", AccentText = "#FF8FB8", OnAccent = "#FFFFFF",
+            Success = "#5FD3A0", Warning = "#F2C063", Critical = "#FF6B6B", Info = "#7AA7FF", Review = "#C9A2FF",
+            SuccessText = "#5FD3A0", WarningText = "#F2C063", CriticalText = "#FF7575", InfoText = "#7AA7FF", ReviewText = "#C9A2FF",
+        },
+        // Deep teal-navy, a bright cyan accent with dark text on it.
+        new()
+        {
+            Name = "Abyss", Dark = true,
+            Strip = "#06111A", Page = "#091722", Card = "#0E202D", Card2 = "#142A39", Border = "#1D3849",
+            Text1 = "#E2F1F7", Text2 = "#98B3C2", Text3 = "#62808F",
+            Accent = "#2DD4E8", AccentHover = "#4ADDEE", AccentPressed = "#1AB8CC", AccentText = "#67E3F2", OnAccent = "#03222A",
+            Success = "#4ADE9B", Warning = "#F7C35F", Critical = "#FF7070", Info = "#7FB2FF", Review = "#B79CFF",
+            SuccessText = "#4ADE9B", WarningText = "#F7C35F", CriticalText = "#FF7A7A", InfoText = "#7FB2FF", ReviewText = "#B79CFF",
+        },
         new()
         {
             Name = "Light", Dark = false,
@@ -109,6 +139,26 @@ public static class Theme
             Accent = "#2F6E5B", AccentHover = "#3A8169", AccentPressed = "#265A4A", AccentText = "#2F6E5B", OnAccent = "#FFFFFF",
             Success = "#2F7D4B", Warning = "#8A5A00", Critical = "#C9362F", Info = "#2D5DA8", Review = "#6D4BB8",
             SuccessText = "#296E42", WarningText = "#845600", CriticalText = "#B13029", InfoText = "#2D5DA8", ReviewText = "#6D4BB8",
+        },
+        // Light: pink-cream surfaces, a berry accent.
+        new()
+        {
+            Name = "Blossom", Dark = false,
+            Strip = "#F2E4E6", Page = "#FBF4F4", Card = "#FFFFFF", Card2 = "#F8EDEE", Border = "#EBD8DB",
+            Text1 = "#2A1A20", Text2 = "#5E4A52", Text3 = "#8E7880",
+            Accent = "#B4235A", AccentHover = "#C2306A", AccentPressed = "#9A1B4B", AccentText = "#A11F51", OnAccent = "#FFFFFF",
+            Success = "#1E8A5A", Warning = "#A86200", Critical = "#D0342C", Info = "#2C62D6", Review = "#7A3FD0",
+            SuccessText = "#176E45", WarningText = "#8F5300", CriticalText = "#B42D25", InfoText = "#2659C8", ReviewText = "#773BCF",
+        },
+        // Light: sand surfaces, a terracotta accent.
+        new()
+        {
+            Name = "Dune", Dark = false,
+            Strip = "#E9DFCF", Page = "#F6F0E6", Card = "#FFFCF6", Card2 = "#F1E9DB", Border = "#E0D4C0",
+            Text1 = "#2A2118", Text2 = "#5C4F40", Text3 = "#8A7B68",
+            Accent = "#B5482A", AccentHover = "#C25433", AccentPressed = "#9A3B21", AccentText = "#A13F24", OnAccent = "#FFFFFF",
+            Success = "#3B7D3A", Warning = "#9A6400", Critical = "#C23A2E", Info = "#2F6597", Review = "#7A4AA8",
+            SuccessText = "#316B30", WarningText = "#815500", CriticalText = "#AA3428", InfoText = "#2D5F8F", ReviewText = "#7446A0",
         },
     ];
 
