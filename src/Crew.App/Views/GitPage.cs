@@ -93,7 +93,7 @@ internal sealed partial class GitPage
         body.ColumnDefinitions.Add(_leftColumn);
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         body.ColumnDefinitions.Add(_aiColumn);
-        var left = LeftColumn();
+        var left = _leftRoot = LeftColumn();
         var middle = _middle = MiddleColumn();
         var right = _aiHolder = AssistantColumn();
         Grid.SetColumn(middle, 1);
@@ -294,6 +294,7 @@ internal sealed partial class GitPage
     // The branches and stashes fold to a strip on the left edge (kept between runs), as Ask Claude does on the right.
     private readonly ColumnDefinition _leftColumn = new();
     private Grid _leftPanel = null!;
+    private FrameworkElement _leftRoot = null!;
     private Border _leftStrip = null!;
     private ResizeGrip? _leftGrip;
 

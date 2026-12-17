@@ -66,6 +66,9 @@ public sealed partial class DiffPage
     /// <summary>PR mode in the Pull Requests page's side panel: compact, with Open in tab and close in place of the back link.</summary>
     public DiffPage(PrDetails pr, Action openInTab, Action close) : this($"{RepoNameOf(pr.Repo)}#{pr.Pr.Number}", [], pr, (openInTab, close)) { }
 
+    /// <summary>A pull request on a page that can give it all its room: ⤢ is full screen there (<paramref name="fullScreen"/>).</summary>
+    public DiffPage(PrDetails pr, Action close, Action<bool> fullScreen) : this($"{RepoNameOf(pr.Repo)}#{pr.Pr.Number}", [], pr, (() => { }, close), fullScreen: fullScreen) { }
+
     /// <summary>Two branches of one repo, no pull request needed: <paramref name="branch"/> against where it left
     /// <paramref name="baseBranch"/> (as a pull request between them would show it).</summary>
     public DiffPage(string repoName, string branch, string baseBranch)
@@ -90,8 +93,10 @@ public sealed partial class DiffPage
     public static DiffPage OverTerminal(string repoName, string branch, string baseBranch, Action openInTab, Action close) =>
         new($"{repoName}: {baseBranch} ← {branch}", [new GitBranch(repoName, branch, default)], null, (openInTab, close), baseBranch, layer: true);
 
-    private DiffPage(string key, IReadOnlyList<GitBranch> branches, PrDetails? pr, (Action OpenInTab, Action Close)? inPanel, string? compareBase = null, bool layer = false)
+    private DiffPage(string key, IReadOnlyList<GitBranch> branches, PrDetails? pr, (Action OpenInTab, Action Close)? inPanel, string? compareBase = null, bool layer = false,
+        Action<bool>? fullScreen = null)
     {
+        _fullScreen = fullScreen;
         _key = key;
         _branches = branches;
         _compareBase = compareBase;
@@ -231,9 +236,25 @@ public sealed partial class DiffPage
     private void PanelButtons(Panel tools)
     {
         if (_inPanel is not { } panel) return;
-        var tab = IconButton("\uE740", "Open in tab");
-        tab.Click += (_, _) => panel.OpenInTab();
         var close = IconButton("\uE711", "Close");
+        if (_fullScreen is { } full)
+        {
+            var icon = new FontIcon { Glyph = _fullOn ? "\uE73F" : "\uE740", FontSize = 14 };
+            var whole = IconButton(icon, _fullOn ? "Exit full screen" : "Full screen");
+            whole.Click += (_, _) =>
+            {
+                _fullOn = !_fullOn;
+                icon.Glyph = _fullOn ? "\uE73F" : "\uE740";
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(whole, _fullOn ? "Exit full screen" : "Full screen");
+                full(_fullOn);
+            };
+            tools.Children.Add(whole);
+            tools.Children.Add(close);
+            return;
+        }
+        // Elsewhere (Home's side panel, over a terminal) it opens the diff in a tab of its own.
+        var tab = IconButton("\uE8A7", "Open in tab");
+        tab.Click += (_, _) => panel.OpenInTab();
         close.Click += (_, _) => panel.Close();
         tools.Children.Add(tab);
         tools.Children.Add(close);

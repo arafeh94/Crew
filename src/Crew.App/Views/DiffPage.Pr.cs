@@ -28,6 +28,13 @@ public sealed partial class DiffPage
     /// <summary>Shown in the Pull Requests page's side panel: Open in tab and close instead of the back link.</summary>
     private readonly (Action OpenInTab, Action Close)? _inPanel;
 
+    /// <summary>
+    /// The page it's on can give it the whole page (the Git tab: the branches and Ask Claude step aside): its ⤢ then
+    /// does that, and ⤡ gives the room back, instead of opening a tab.
+    /// </summary>
+    private readonly Action<bool>? _fullScreen;
+    private bool _fullOn;
+
     private static string RepoNameOf(string repoPath) => System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(repoPath));
 
     private static TextBlock Dim(string text) => new()
@@ -161,7 +168,7 @@ public sealed partial class DiffPage
 
         var refresh = IconButton("\uE72C", "Refresh");
         refresh.Click += async (_, _) => await LoadAsync();
-        var github = IconButton("\uE8A7", "Open on GitHub");
+        var github = IconButton("\uE774", "Open on GitHub");
         github.Click += async (_, _) => { if (Uri.TryCreate(pr.Pr.Url, UriKind.Absolute, out var url)) await OpenLinkAsync(url); };
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Top, Children = { refresh, github } };
         PanelButtons(tools);

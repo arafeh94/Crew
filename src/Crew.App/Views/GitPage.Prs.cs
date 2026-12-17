@@ -397,14 +397,30 @@ internal sealed partial class GitPage
         var repo = _prsRepo;
         var number = pr.Pr.Number;
         // Closed (its X, or after a merge or close there): the list is read again, so the row shows what happened.
-        var page = new DiffPage(pr, openInTab: () => _openPr(repo, number), close: () => { ClosePrView(); _ = LoadPrsAsync(force: true); if (PrStateNow != "open") _ = LoadPrsAsync("open", force: true); });
+        var page = new DiffPage(pr, close: () => { ClosePrView(); _ = LoadPrsAsync(force: true); if (PrStateNow != "open") _ = LoadPrsAsync("open", force: true); },
+            fullScreen: WidenPrView);
         _prView.Children.Add(page.Root);
         _prView.Visibility = Visibility.Visible;
         foreach (var (n, kept) in _prRows) kept.Mark.Visibility = n == number ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    /// <summary>The pull request's ⤢: it takes the whole page (the branches and Ask Claude step aside), or gives it back.</summary>
+    private void WidenPrView(bool wide)
+    {
+        _prWide = wide;
+        Grid.SetColumn(_middle, wide ? 0 : 1);
+        Grid.SetColumnSpan(_middle, wide ? 3 : 1);
+        _leftRoot.Visibility = wide ? Visibility.Collapsed : Visibility.Visible;
+        _aiHolder.Visibility = wide ? Visibility.Collapsed : Visibility.Visible;
+        if (_leftGrip is not null) _leftGrip.Visibility = wide ? Visibility.Collapsed : _leftPanel.Visibility;
+        if (_aiGrip is not null) _aiGrip.Visibility = wide || _aiFolded || _aiWide ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private bool _prWide;
+
     private void ClosePrView()
     {
+        if (_prWide) WidenPrView(false);
         _prShown = null;
         _prView.Children.Clear();
         _prView.Visibility = Visibility.Collapsed;
