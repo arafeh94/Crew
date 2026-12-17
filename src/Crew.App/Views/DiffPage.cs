@@ -42,8 +42,29 @@ public sealed partial class DiffPage
     private DiffFile? _shownFile;
     /// <summary>Monaco's changes: the one shown (−1: none yet) and how many (it works out the diff itself).</summary>
     private (int At, int Count) _shownChange = (-1, 0);
-    /// <summary>Whole file: every line shown, no folds (kept while moving between files).</summary>
-    private static bool _wholeFile;
+    /// <summary>Whole file: every line shown, no folds. One setting for every diff view, kept while moving between files.</summary>
+    internal static bool WholeFile { get; private set; }
+
+    /// <summary>
+    /// Whole file / Changes only, the one button every diff view has (the Diff tab, a PR, the Git tab's commit): it
+    /// flips <see cref="WholeFile"/>, relabels itself and tells its view, which redraws in place.
+    /// </summary>
+    internal static Button WholeFileButton(Action<bool> changed)
+    {
+        var button = CrewButton("", "", text: true);
+        ShowWhole(button);
+        button.Click += (_, _) =>
+        {
+            WholeFile = !WholeFile;
+            ShowWhole(button);
+            changed(WholeFile);
+        };
+        return button;
+    }
+
+    /// <summary>The button's icon and label for the setting now (another view may have flipped it).</summary>
+    internal static void ShowWhole(Button button) =>
+        Relabel(button, WholeFile ? "\uE73F" : "\uE740", WholeFile ? "Changes only" : "Whole file");
     private TextBlock? _position;
     /// <summary>The compared branches (repo, branch → base) and their files, for Review with Claude.</summary>
     private IReadOnlyList<DiffRange> _ranges = [];
@@ -545,10 +566,10 @@ public sealed partial class DiffPage
         using var _ = Crew.App.Services.UiWatch.Doing($"diff show {f.Name} ({rows.Count} rows)");
         var (oldText, newText) = GitDiffService.Sides(rows);
         _shownFile = f;
-        _monaco.Show(f.Path, SideName(f, left: true), SideName(f, left: false), oldText, newText, _wholeFile, WebThreads(f), Commentable(f));
+        _monaco.Show(f.Path, SideName(f, left: true), SideName(f, left: false), oldText, newText, WholeFile, WebThreads(f), Commentable(f));
         HideMessage();
         if (rows is DiffRows { Truncated: true }) Toast(_view, $"{f.Name} is cut at {GitDiffService.MaxRows:N0} lines: the rest isn't shown.");
-        Log.Write($"diff: open {f.Path} ({rows.Count} rows, whole file {_wholeFile})");
+        Log.Write($"diff: open {f.Path} ({rows.Count} rows, whole file {WholeFile})");
     }
 
     /// <summary>Top bar: path, status, counts, then differences with ↑ ↓, and files with ← n/N →.</summary>
@@ -581,14 +602,11 @@ public sealed partial class DiffPage
         var fileCount = new TextBlock { Text = $"{index + 1}/{_files.Count} files", FontSize = 12.5, Foreground = Brush("TextFillColorSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center };
         var divider = new Border { Width = 1, Height = 18, Background = Brush("CardStrokeColorDefaultBrush"), Margin = new Thickness(4, 0, 4, 0) };
         // Whole file / changes only: draws every line, or folds unchanged stretches again.
-        var whole = CrewButton(_wholeFile ? "\uE73F" : "\uE740", _wholeFile ? "Changes only" : "Whole file", text: true);
-        whole.Click += (_, _) =>
+        var whole = WholeFileButton(on =>
         {
-            _wholeFile = !_wholeFile;
-            _monaco.SetWhole(_wholeFile); // in place: the file isn't read or sent again
-            SetToolbar(Toolbar(f, rows)); // the button's label and icon
+            _monaco.SetWhole(on); // in place: the file isn't read or sent again
             UpdatePosition();
-        };
+        });
         var divider0 = new Border { Width = 1, Height = 18, Background = Brush("CardStrokeColorDefaultBrush"), Margin = new Thickness(4, 0, 4, 0) };
         _smaller = IconButton("\uE8E7", "Smaller text (Ctrl -)");
         _larger = IconButton("\uE8E8", "Larger text (Ctrl +)");
