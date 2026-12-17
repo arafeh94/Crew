@@ -108,7 +108,7 @@ internal sealed partial class GitPage
         _root.Children.Add(top);
         _root.Children.Add(body);
 
-        _repoPicker.Changed += path => { if (path != _repo) _ = OpenRepoAsync(path); };
+        _repoPicker.Changed += path => { if (path != _repo) _ = OpenRepoLoggedAsync(path); };
         _branchPicker.Changed += name =>
         {
             if (name.StartsWith(OriginTag, StringComparison.Ordinal)) _ = CheckOutAsync(name[OriginTag.Length..]);
@@ -120,14 +120,14 @@ internal sealed partial class GitPage
         _pullAll.Click += async (_, _) => await PullAllAsync();
 
         Repos();
-        _ = OpenRepoAsync(_lastRepo is { } last && _host.Settings.GitRepos().Contains(last) ? last : _host.Settings.GitRepos().FirstOrDefault() ?? "");
+        _ = OpenRepoLoggedAsync(_lastRepo is { } last && _host.Settings.GitRepos().Contains(last) ? last : _host.Settings.GitRepos().FirstOrDefault() ?? "");
     }
 
     /// <summary>The tab shown again: the repos may have changed in Settings, and the repo on disk may have moved on.</summary>
     public void Reopened()
     {
         Repos();
-        if (!_host.Settings.GitRepos().Contains(_repo)) _ = OpenRepoAsync(_host.Settings.GitRepos().FirstOrDefault() ?? "");
+        if (!_host.Settings.GitRepos().Contains(_repo)) _ = OpenRepoLoggedAsync(_host.Settings.GitRepos().FirstOrDefault() ?? "");
         else _ = RefreshAsync();
     }
 
@@ -789,6 +789,17 @@ internal sealed partial class GitPage
 
     // ---- Loading ------------------------------------------------------------------------------------------------
 
+    /// <summary>Opening a repo nobody awaits: a failure goes to the log and a toast, not nowhere.</summary>
+    private async Task OpenRepoLoggedAsync(string path)
+    {
+        try { await OpenRepoAsync(path); }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log.Error("git open " + Name(path), ex);
+            Toast(_root, $"Couldn't open {Name(path)}: {First(ex.Message)}", error: true);
+        }
+    }
+
     private async Task OpenRepoAsync(string path)
     {
         var started = Stopwatch.StartNew();
@@ -799,7 +810,9 @@ internal sealed partial class GitPage
         _lastPullAll = null;
         var known = Recall(path);
         Repos();
-        ResetAssistant();
+        // Ask Claude's threads: a fault there mustn't keep the repo from showing.
+        try { ResetAssistant(); }
+        catch (Exception ex) { Log.Error("git assistant " + Name(path), ex); }
         if (path.Length == 0)
         {
             ClearMiddle();

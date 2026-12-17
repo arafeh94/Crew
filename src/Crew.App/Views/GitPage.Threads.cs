@@ -50,6 +50,7 @@ internal sealed partial class GitPage
         if (list)
         {
             _next.Visibility = Visibility.Collapsed;
+            _starters.Visibility = Visibility.Collapsed;
             Arrange(refresh: true);
         }
         ShowHeader();

@@ -134,7 +134,7 @@ internal sealed partial class GitPage
         _next.Margin = new Thickness(14, 4, 14, 2);
 
         var list = ThreadsList();
-        var body = new Grid { Children = { _convHolder, list } };
+        var body = new Grid { Children = { _convHolder, StartersView(), list } };
         var panel = new Grid { Background = Theme.B(p.Card), BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Margin = new Thickness(8, 12, 12, 12) };
         panel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         panel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -267,7 +267,7 @@ internal sealed partial class GitPage
             _convHolder.Children.Add(conv.Root);
         }
         conv.Show(thread.Turns, thinking: _asks.ContainsKey(id));
-        if (thread.Turns.Count == 0) ShowStarters(conv);
+        ShowStarters(thread.Turns.Count == 0);
         ShowList(false);
         ShowHeader();
         ShowWorking();
@@ -279,7 +279,7 @@ internal sealed partial class GitPage
     {
         var key = repo + "|" + id;
         if (_convs.TryGetValue(key, out var conv)) return conv;
-        conv = new AgentConversation("Ask about this repo, or ask for a change: Claude makes it and commits it on this branch, for you to review.");
+        conv = new AgentConversation(""); // an empty thread shows the starters over it
         conv.Root.Padding = new Thickness(14, 8, 14, 0);
         conv.Custom = turn => OwnTurn(repo, id, turn);
         return _convs[key] = conv;
@@ -303,6 +303,7 @@ internal sealed partial class GitPage
         ThreadChanged(changed);
         if (id == _threadId)
         {
+            ShowStarters(changed.Turns.Count == 0);
             ShowHeader();
             ShowNext(changed);
             ShowBox();
@@ -574,18 +575,19 @@ internal sealed partial class GitPage
         return button;
     }
 
-    // An empty thread starts from the repo's suggestions: one element, moved to whichever empty thread is on screen.
-    private StackPanel? _starters;
+    // An empty thread starts from the repo's suggestions: one layer over the conversation, shown while the thread on
+    // screen has no turns (never moved between conversations: an element moved while it still has a parent throws).
+    private readonly ScrollViewer _starters = new() { Visibility = Visibility.Collapsed, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     private readonly StackPanel _starterList = new() { Spacing = 8 };
     private readonly Dictionary<string, Border> _starterCards = [];
 
-    private void ShowStarters(AgentConversation conv)
+    private ScrollViewer StartersView()
     {
         var p = P;
-        _starters ??= new StackPanel
+        _starters.Content = new StackPanel
         {
             Spacing = 6,
-            Margin = new Thickness(8, 40, 8, 0),
+            Padding = new Thickness(22, 40, 22, 12),
             Children =
             {
                 new Viewbox { Width = 22, Height = 22, HorizontalAlignment = HorizontalAlignment.Center, Child = ClaudeIcon() },
@@ -594,10 +596,15 @@ internal sealed partial class GitPage
                 _starterList,
             },
         };
-        // One element, so it leaves the empty thread it was in before.
-        if (_starters.Parent is Border old && !ReferenceEquals(conv.EmptyContent, _starters)) old.Child = null;
-        if (!ReferenceEquals(conv.EmptyContent, _starters)) conv.EmptyContent = _starters;
-        ShowSuggestions();
+        return _starters;
+    }
+
+    /// <summary>The starters, for an empty thread on screen (not over the threads list).</summary>
+    private void ShowStarters(bool empty)
+    {
+        var show = empty && _listView.Visibility != Visibility.Visible;
+        _starters.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (show) ShowSuggestions();
     }
 
     /// <summary>The repo's suggestions as an empty thread's starters, kept by their text; a click runs it.</summary>
