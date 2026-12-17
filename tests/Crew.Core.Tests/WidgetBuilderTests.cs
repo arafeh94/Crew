@@ -185,6 +185,23 @@ public sealed class WidgetBuilderTests : IDisposable
     }
 
     [Fact]
+    public async Task A_round_the_time_limit_stopped_keeps_its_work_and_the_next_carries_on_in_its_task()
+    {
+        var id = _store.Create().Id;
+        Writes("v1");
+        await _builder.RunRoundAsync(id, "a clock", CancellationToken.None);
+        var task = _store.Get(id).TaskId;
+        Writes("half a castle");
+        _relay.TaskResults.Enqueue(new RelayTaskResult("", "failed", null, "timeout: no output for 1800s", [], []));
+        var r = await _builder.RunRoundAsync(id, "a castle game", CancellationToken.None);
+        Assert.False(r.Ok);
+        Assert.Equal("Stopped at the time limit (no output for 1800s). What it made so far is kept: build again to carry on.", r.Error);
+        Assert.Equal("half a castle", Read(id));
+        Assert.Equal(task, _store.Get(id).TaskId);
+        Assert.Equal(1, _store.Get(id).Round);
+    }
+
+    [Fact]
     public async Task Cancelled_round_stops_the_relay_task_and_writes_nothing_more()
     {
         var id = _store.Create().Id;

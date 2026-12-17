@@ -49,7 +49,11 @@ public sealed class WidgetBuilder(WidgetStore store, IRelayTasks relay, Func<str
             var result = await agent.WaitAsync(taskId, since, onStep, ct);
 
             ct.ThrowIfCancellationRequested();
-            if (result.State != "done") return Fail(id, result.Error ?? "the agent stopped (" + result.State + ")");
+            if (result.State != "done")
+            {
+                var error = result.Error ?? "the agent stopped (" + result.State + ")";
+                return TimedOut(error) ? Kept(id, error) : Fail(id, error);
+            }
             if (!File.Exists(Path.Combine(store.CurrentDir(id), "index.html"))) return Fail(id, NoIndex);
             answer = result.Answer?.Trim();
         }
@@ -75,6 +79,16 @@ public sealed class WidgetBuilder(WidgetStore store, IRelayTasks relay, Func<str
         var (route, provider, model) = AgentTask.Target(builderSetting());
         return relay.RunTaskAsync(new RelayTaskRequest(prompt, store.CurrentDir(id), route, provider, model), ct);
     }
+
+    /// <summary>Relay's time limit stopped the round ("timeout: no output for 1800s").</summary>
+    public static bool TimedOut(string? error) => error?.StartsWith("timeout:", StringComparison.OrdinalIgnoreCase) == true;
+
+    /// <summary>
+    /// A round the time limit stopped keeps what the agent wrote, and its task: the next round goes on in the same
+    /// session, which remembers those files (undoing them would leave it carrying on from files that are gone).
+    /// </summary>
+    private static RoundResult Kept(string id, string error) =>
+        new(false, $"Stopped at the time limit ({error["timeout:".Length..].Trim()}). What it made so far is kept: build again to carry on.");
 
     private RoundResult Fail(string id, string error)
     {
