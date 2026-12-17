@@ -593,7 +593,7 @@ public sealed partial class DiffPage
         _larger.Click += (_, _) => DiffText.By(+1);
         ZoomButtons();
         var dividerZ = new Border { Width = 1, Height = 18, Background = Brush("CardStrokeColorDefaultBrush"), Margin = new Thickness(4, 0, 4, 0) };
-        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Children = { _smaller, _larger, dividerZ, whole, divider0, _position, up, down, divider, prev, fileCount, next } };
+        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Children = { CommentNav(), _smaller, _larger, dividerZ, whole, divider0, _position, up, down, divider, prev, fileCount, next } };
         Grid.SetColumn(right, 1);
         bar.Children.Add(right);
         return bar;
@@ -665,7 +665,53 @@ public sealed partial class DiffPage
                 }).ToList(),
             });
         }
+        UpdateCommentNav();
         return list;
+    }
+
+    // ---- Comments in the file: ↑ ↓ between them (only when it has some) --------------------------------------------------
+
+    private StackPanel? _commentNav;
+    private TextBlock? _commentPos;
+    private int _commentAt = -1;
+    private string? _commentFile;
+
+    /// <summary>The file's comment threads in reading order (by line, the base's side first).</summary>
+    private List<ReviewThread> CommentsHere() => _shownThreads.Values.Distinct().OrderBy(t => t.Line).ThenBy(t => t.Left ? 0 : 1).ToList();
+
+    private StackPanel CommentNav()
+    {
+        _commentPos = new TextBlock { FontSize = 12.5, Foreground = Brush("TextFillColorSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 2, 0) };
+        var up = IconButton("\uE70E", "Previous comment");
+        var down = IconButton("\uE70D", "Next comment");
+        up.Click += (_, _) => JumpComment(-1);
+        down.Click += (_, _) => JumpComment(+1);
+        var icon = new FontIcon { Glyph = "\uE8BD", FontSize = 13, Foreground = Theme.B(Theme.Current.Info), VerticalAlignment = VerticalAlignment.Center };
+        var divider = new Border { Width = 1, Height = 18, Background = Brush("CardStrokeColorDefaultBrush"), Margin = new Thickness(4, 0, 4, 0) };
+        _commentNav = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Children = { icon, _commentPos, up, down, divider } };
+        UpdateCommentNav();
+        return _commentNav;
+    }
+
+    /// <summary>Shown with "N comments" (or "2 of 5" once stepped through), hidden when the file has none.</summary>
+    private void UpdateCommentNav()
+    {
+        if (_commentNav is null || _commentPos is null) return;
+        if (_commentFile != _current?.Path) { _commentFile = _current?.Path; _commentAt = -1; }
+        var count = CommentsHere().Count;
+        _commentNav.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (_commentAt >= count) _commentAt = -1;
+        _commentPos.Text = _commentAt >= 0 ? $"{_commentAt + 1} of {count}" : count == 1 ? "1 comment" : $"{count} comments";
+    }
+
+    private void JumpComment(int by)
+    {
+        var list = CommentsHere();
+        if (list.Count == 0) return;
+        _commentAt = _commentAt < 0 ? (by > 0 ? 0 : list.Count - 1) : (_commentAt + by + list.Count) % list.Count;
+        var t = list[_commentAt];
+        _monaco.Reveal(t.Line, t.Left);
+        UpdateCommentNav();
     }
 
     /// <summary>Reply typed in a thread card: on the pull request (or in Crew); the card is drawn again with it.</summary>
