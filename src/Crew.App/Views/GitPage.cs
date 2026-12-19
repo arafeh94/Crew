@@ -956,7 +956,7 @@ internal sealed partial class GitPage
             ShowStashes();
             if (_selBranch is null || _branches.All(b => b.Name != _selBranch)) SelectBranch(_current.Length > 0 ? _current : _branches.FirstOrDefault()?.Name);
             else await ShowBranchAsync(keepCommit: true);
-            ShowSuggestions();
+            ShowAskContext(); // the chips, and an empty thread's starters, from what was just read
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

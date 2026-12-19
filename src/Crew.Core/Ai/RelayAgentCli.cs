@@ -17,6 +17,30 @@ public sealed record RelayAgentCli(string Provider, string? Model, string Cli, I
     public static string ShortModel(string model) =>
         Regex.Match(model, @"^claude-([a-z]+)-(\d+)-(\d+)$") is { Success: true } x ? $"{x.Groups[1].Value} {x.Groups[2].Value}.{x.Groups[3].Value}" : model;
 
+    /// <summary>
+    /// The model as people read it ("Opus 5.5"), from a model id or from who answered ("claude · claude-opus-5-5"): the
+    /// model alone, a Claude id as its name and version, a Claude family name capitalised; anything else as it is.
+    /// </summary>
+    public static string ModelName(string modelOrBy)
+    {
+        var model = modelOrBy.Split(" · ")[^1].Trim();
+        var shortName = ShortModel(model);
+        return shortName != model || Regex.IsMatch(model, "^(opus|sonnet|haiku|fable)$") ? char.ToUpperInvariant(shortName[0]) + shortName[1..] : model;
+    }
+
+    /// <summary>
+    /// Who answered, as an answer's header says it: "Claude" and its model ("Opus 5.5") for a Claude model or provider;
+    /// another model by its own name, alone. Nobody named (Relay didn't say): Claude.
+    /// </summary>
+    public static (string Name, string? Model, bool IsClaude) Speaker(string? by)
+    {
+        if (string.IsNullOrWhiteSpace(by)) return ("Claude", null, true);
+        var model = ModelName(by);
+        var claude = by.Contains("claude", StringComparison.OrdinalIgnoreCase) || Regex.IsMatch(model, @"^(Opus|Sonnet|Haiku|Fable)\b");
+        if (!claude) return (model, null, false);
+        return ("Claude", model.Equals("claude", StringComparison.OrdinalIgnoreCase) ? null : model, true);
+    }
+
     /// <summary>The arguments that start it in a terminal on <paramref name="prompt"/>, as its first message.</summary>
     public List<string> InteractiveArgs(string title, string prompt) => Cli switch
     {

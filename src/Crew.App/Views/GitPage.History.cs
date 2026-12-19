@@ -152,7 +152,7 @@ internal sealed partial class GitPage
         _cherry.Click += async (_, _) => await CherryPickAsync();
         _revert.Click += async (_, _) => await RevertAsync();
         _restore.Click += async (_, _) => await RestoreAsync();
-        _explain.Click += (_, _) => { if (_selCommit is { } c) Ask($"Explain commit {c.Short} \"{c.Subject}\": what it changes and why, and anything risky.", whole: true); };
+        _explain.Click += (_, _) => { if (_selCommit is { } c) Ask(GitAssist.ExplainPrompt(c), whole: true); };
 
         var col = new Grid();
         var graphRow = new RowDefinition { Height = ResizeGrip.RowHeight(GraphHeight, new GridLength(1, GridUnitType.Star)), MinHeight = 100 };
@@ -191,8 +191,8 @@ internal sealed partial class GitPage
         _selBranch = name;
         _picked.Clear(); // a plain pick: this branch alone
         MarkSelectedBranch();
-        ShowAskWhere();
         if (changed) _selCommit = null;
+        ShowAskWhere();
         _ = ShowBranchAsync(keepCommit: !changed, wait: changed);
     }
 
@@ -437,6 +437,7 @@ internal sealed partial class GitPage
         _detailOf = DetailOf(c);
         _openFile = null;
         MarkCommit();
+        ShowAskContext();
         var load = ++_commitLoad;
         var now = DateTimeOffset.Now;
         _detail.Visibility = Visibility.Visible;
@@ -480,6 +481,7 @@ internal sealed partial class GitPage
         var load = _commitLoad;
         _files.Pick(f);
         _openFile = f.Path;
+        ShowAskContext();
         try
         {
             var repo = _repo;

@@ -300,7 +300,7 @@ public sealed partial class IssuePage
             CornerRadius = new CornerRadius(6),
             Background = Theme.Soft(P.Accent),
             VerticalAlignment = VerticalAlignment.Center,
-            Child = new Viewbox { Width = 14, Height = 14, Child = ClaudeIcon() },
+            Child = ClaudeMark(14),
         };
         var words = new StackPanel
         {

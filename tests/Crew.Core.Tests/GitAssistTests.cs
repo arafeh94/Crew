@@ -203,4 +203,63 @@ public class GitAssistTests
         Assert.Equal("codex", GitAssist.By(R("codex", "codex")));
         Assert.Null(GitAssist.By(R(null, null)));
     }
+
+    [Fact]
+    public void Starters_are_about_the_picked_commit()
+    {
+        var commit = new LogCommit("6f13b17aaaa", ["1e44d6a"], "Arafeh", Now.AddHours(-11), "Fix lockdown check");
+        var state = new GitState("Crew", "dev", true, [B("dev", 0, 0, current: true)], [], SelectedCommit: commit);
+        var auto = GitAssist.Starters(state, "main", auto: true);
+        Assert.Equal("For the commit you picked · 6f13b17", auto.Label);
+        Assert.Equal([GitStarterKind.Review, GitStarterKind.Explain, GitStarterKind.Tests, GitStarterKind.RunTests], auto.Items.Select(s => s.Kind));
+        Assert.Equal("Bugs and risks in 6f13b17", auto.Items[0].Sub);
+        Assert.True(auto.Items[0].Whole);
+        Assert.Equal(GitAssist.ExplainPrompt(commit), auto.Items[1].Prompt); // the same question as the Explain button
+        Assert.Contains("6f13b17 \"Fix lockdown check\"", auto.Items[2].Prompt);
+        // Read only changes nothing: no tests to write or run.
+        Assert.Equal([GitStarterKind.Review, GitStarterKind.Explain], GitAssist.Starters(state, "main", auto: false).Items.Select(s => s.Kind));
+    }
+
+    [Fact]
+    public void Starters_on_a_branch_review_it_against_main_and_the_uncommitted_changes_first()
+    {
+        var state = new GitState("Crew", "dev", true, [B("dev", 2, 0, current: true)], []);
+        var starters = GitAssist.Starters(state, "main", auto: true);
+        Assert.Equal("On dev", starters.Label);
+        Assert.Equal([GitStarterKind.ReviewChanges, GitStarterKind.Review, GitStarterKind.Describe, GitStarterKind.Tests], starters.Items.Select(s => s.Kind));
+        Assert.Equal("Review dev", starters.Items[1].Title);
+        Assert.Contains("against main", starters.Items[1].Prompt);
+
+        // Another branch picked: the uncommitted changes are the checked-out one's, so they aren't offered.
+        var other = GitAssist.Starters(state with { SelectedBranch = "feature" }, "main", auto: false);
+        Assert.Equal("On feature", other.Label);
+        Assert.Equal([GitStarterKind.Review, GitStarterKind.Describe], other.Items.Select(s => s.Kind));
+    }
+
+    [Fact]
+    public void Starters_on_the_main_branch_look_around()
+    {
+        var state = new GitState("Crew", "main", false, [B("main", 0, 0, current: true)], []);
+        Assert.Equal([GitStarterKind.Explain, GitStarterKind.Tour, GitStarterKind.RunTests], GitAssist.Starters(state, "main", auto: true).Items.Select(s => s.Kind));
+        Assert.Equal([GitStarterKind.Explain, GitStarterKind.Tour], GitAssist.Starters(state, null, auto: false).Items.Select(s => s.Kind));
+    }
+
+    [Theory]
+    [InlineData("claude-opus-5-5", "Opus 5.5")]
+    [InlineData("claude · claude-sonnet-5-5", "Sonnet 5.5")]
+    [InlineData("claude-work · opus", "Opus")]
+    [InlineData("ollama · qwen3:8b", "qwen3:8b")]
+    [InlineData("codex", "codex")]
+    public void Model_names_read_as_people_say_them(string modelOrBy, string expected) =>
+        Assert.Equal(expected, RelayAgentCli.ModelName(modelOrBy));
+
+    [Fact]
+    public void An_answer_is_Claudes_with_its_model_or_another_models_by_name()
+    {
+        Assert.Equal(("Claude", "Opus 5.5", true), RelayAgentCli.Speaker("claude-work · claude-opus-5-5"));
+        Assert.Equal(("Claude", null, true), RelayAgentCli.Speaker("claude"));
+        Assert.Equal(("Claude", null, true), RelayAgentCli.Speaker(null));
+        Assert.Equal(("Claude", "Sonnet", true), RelayAgentCli.Speaker("work · sonnet"));
+        Assert.Equal(("qwen3:8b", null, false), RelayAgentCli.Speaker("ollama · qwen3:8b"));
+    }
 }

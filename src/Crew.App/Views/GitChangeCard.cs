@@ -158,7 +158,9 @@ internal sealed class GitChangeCard
         End("\uE73E", p.Accent, commit.Subject, "", _review, _undo);
         _meta.Inlines.Clear();
         _meta.Inlines.Add(new Run { Text = commit.Short, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.AccentText) });
-        _meta.Inlines.Add(new Run { Text = $"   {files.Count} file{(files.Count == 1 ? "" : "s")} · +{files.Sum(f => f.Added)} −{files.Sum(f => f.Removed)}" });
+        _meta.Inlines.Add(new Run { Text = $"   {files.Count} file{(files.Count == 1 ? "" : "s")} · " });
+        _meta.Inlines.Add(new Run { Text = $"+{files.Sum(f => f.Added)}", FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.SuccessText) });
+        _meta.Inlines.Add(new Run { Text = $" −{files.Sum(f => f.Removed)}", FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.CriticalText) });
         if (tests is null) return;
         _meta.Inlines.Add(new Run { Text = " · " });
         _meta.Inlines.Add(new Run { Text = "tests " + tests, Foreground = Theme.B(tests == "failed" ? p.CriticalText : p.Text2) });

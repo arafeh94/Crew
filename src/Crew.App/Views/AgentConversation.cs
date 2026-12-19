@@ -42,7 +42,7 @@ internal sealed class AgentConversation
         var p = Theme.Current;
         _empty = new TextBlock { Text = empty, FontSize = 13, Foreground = Theme.B(p.Text3), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 24, 0, 0) };
         // The agent's answer on its way: its name over a skeleton.
-        _thinking = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed, Children = { Label("CLAUDE", p.Text3), SkeletonLines(2) } };
+        _thinking = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed, Children = { Who().Item1, SkeletonLines(2) } };
         (_writing, _write) = Agent();
         _writing.Visibility = Visibility.Collapsed;
         // The right side is the scrollbar's: it was drawn over the ends of the lines.
@@ -181,17 +181,40 @@ internal sealed class AgentConversation
         });
     }
 
-    /// <summary>The agent's answer: who answered (the Relay provider and model, when known), then what it said (or why it couldn't answer).</summary>
+    /// <summary>The agent's answer: who answered (<see cref="Who"/>), then what it said (or why it couldn't answer).</summary>
     private static (FrameworkElement, Action<ChatTurn>) Agent()
     {
         var p = Theme.Current;
         var said = new Border();
-        var who = Label("CLAUDE", p.Text3);
-        return (new StackPanel { Spacing = 6, Children = { who, said } }, turn =>
+        var (who, showWho) = Who();
+        return (new StackPanel { Spacing = 8, Children = { who, said } }, turn =>
         {
-            who.Text = turn.By is { Length: > 0 } by ? by.ToUpperInvariant() : "CLAUDE";
+            showWho(turn.By);
             said.Child = turn.Error is { } error ? Plain("Couldn't answer: " + error, Theme.TextOn(p.Critical)) : Answer(turn.Text);
         });
+    }
+
+    /// <summary>
+    /// Over an answer, who gave it (design L2): Claude's mark in the accent, "Claude" and its model ("Opus 5.5"); a
+    /// model that isn't Claude by its own name, without the mark. The setter takes who answered, as Relay named it.
+    /// </summary>
+    private static (FrameworkElement, Action<string?>) Who()
+    {
+        var p = Theme.Current;
+        var mark = ClaudeMark(13, accent: true);
+        var name = new TextBlock { FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), VerticalAlignment = VerticalAlignment.Center };
+        var model = new TextBlock { FontSize = 12, Foreground = Theme.B(p.Text2), VerticalAlignment = VerticalAlignment.Center };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { mark, name, model } };
+        void Show(string? by)
+        {
+            var (who, which, claude) = Crew.Core.Ai.RelayAgentCli.Speaker(by);
+            name.Text = who;
+            model.Text = which ?? "";
+            model.Visibility = which is null ? Visibility.Collapsed : Visibility.Visible;
+            mark.Visibility = claude ? Visibility.Visible : Visibility.Collapsed;
+        }
+        Show(null);
+        return (row, Show);
     }
 
     /// <summary>

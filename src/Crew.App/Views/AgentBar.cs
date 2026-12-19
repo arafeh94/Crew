@@ -12,21 +12,32 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// The bar floating at the bottom of an agent's page once a round is done (a widget being tried, a Self heal or
-/// Idea! change, Ask Claude): a box to ask the agent for more, as many lines as it takes (Enter sends, Shift+Enter
-/// starts a new line; pasted or dropped screenshots and files attach, shown as thumbnails), Send (Stop while the agent
-/// works), and the page's buttons for that step (Undo, Cancel, Save; Restart; Fixed; Drop…). The page makes its
-/// buttons once and shows or hides them; the bar only lays them out.
+/// The bar at the bottom of an agent's page (a widget being tried, a Self heal or Idea! change, Ask Claude): one
+/// rounded box, the look of every box you ask an agent in (<see cref="ComposerKit"/>). In it, top to bottom: what the
+/// agent works with, as chips (the page sets them: Ask Claude's branch, commit and file), attached files, the prompt
+/// (as many lines as it takes: Enter sends, Shift+Enter starts a new line; pasted or dropped screenshots and files
+/// attach), then a row with the paperclip, the page's own tools (Ask Claude's mode and model), the page's buttons for
+/// that step (Build; Restart, Drop…) and the round Send (Stop while the agent works). The page makes its buttons once
+/// and shows or hides them; the bar only lays them out.
 /// </summary>
 internal sealed class AgentBar
 {
+    /// <summary>A chip over the prompt: what the agent works with. <paramref name="Remove"/> null: it can't be taken off.</summary>
+    public sealed record ContextItem(string Key, string Glyph, string Label, Action? Remove);
+
     private readonly Button _attach = IconButton("\uE723", "Attach files");
-    private readonly Button _send = IconButton("\uE724", "Send");
-    private readonly Grid _inputRow, _row;
-    private readonly FontIcon _sendIcon;
+    private readonly Button _send = RoundButton("\uE74A", "Send");
+    private readonly Button _stopButton = RoundButton("\uE71A", "Stop");
+    private readonly StackPanel _tools = new() { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+    private readonly StackPanel _buttons = new() { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+    private readonly PullRequestsPage.WrapRow _context = new() { Spacing = 6, LineSpacing = 6, Visibility = Visibility.Collapsed };
+    private readonly Dictionary<string, Button> _contextChips = [];
+    private readonly Dictionary<string, Action?> _removers = [];
     private readonly Border _drop;
     private Action? _stop;
+    private bool _inputShown = true;
 
+    /// <summary>The bar: the rounded box and the ring it takes while the prompt has focus (place this one).</summary>
     public Border Root { get; }
     public TextBox Input { get; }
     public TextBlock Error { get; }
@@ -54,22 +65,24 @@ internal sealed class AgentBar
 
     private readonly Button _queue = CrewButton("", "Queue", primary: true);
     private readonly Button _now = CrewButton("", "Send now");
-    private readonly StackPanel _sendHolder = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
+    private readonly StackPanel _sendHolder = new() { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
 
     public AgentBar(string placeholder, params FrameworkElement[] buttons)
     {
-        Input = new TextBox { PlaceholderText = placeholder, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinWidth = 160, MaxHeight = 170 };
-        ScrollViewer.SetVerticalScrollBarVisibility(Input, ScrollBarVisibility.Auto);
+        var p = Theme.Current;
+        Input = ComposerKit.Prompt(placeholder, 14, 20, 1, 7);
+        Input.MinWidth = 160;
         Error = new TextBlock
         {
-            Foreground = Theme.B(Theme.Current.Critical),
+            Foreground = Theme.B(p.Critical),
             TextWrapping = TextWrapping.Wrap,
-            MaxWidth = 520,
-            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(4, 0, 4, 0),
             Visibility = Visibility.Collapsed,
         };
         Files = new AttachedFiles(ShowError);
         Files.AcceptPaste(Input);
+        _attach.Width = _attach.Height = 32;
+        _attach.CornerRadius = new CornerRadius(16);
         _attach.Click += async (_, _) => await Files.PickAsync();
         // Enter sends, Shift+Enter is a new line. Before the box sees it (it would add the line), and not while the
         // suggestions popup has Enter for a pick.
@@ -86,42 +99,60 @@ internal sealed class AgentBar
             }
         };
 
-        _sendIcon = (FontIcon)_send.Content;
-        _send.Click += (_, _) =>
-        {
-            if (_stop is { } stop) stop();
-            else if (HasRequest) Send?.Invoke();
-        };
+        // Send: accent once there's something to send. Stop: a soft accent while the agent works. Two buttons, each
+        // painted once (a button's colours can't be set twice).
+        Paint(_send, Theme.B(p.Accent), Theme.B(p.AccentHover), Theme.B(p.AccentPressed), Theme.B(p.OnAccent), Theme.B(p.OnAccent),
+            Theme.B(p.Accent, 0), Theme.B(p.Accent, 0), bgDisabled: Theme.B(p.Card), fgDisabled: Theme.B(p.Text3));
+        Paint(_stopButton, Theme.Soft(p.Accent), Theme.B(p.Accent, 0x55), Theme.B(p.Accent, 0x77), Theme.B(p.AccentText), Theme.B(p.AccentText),
+            Theme.B(p.Accent, 0), Theme.B(p.Accent, 0));
+        _send.Click += (_, _) => { if (HasRequest && !Working) Send?.Invoke(); };
+        _stopButton.Click += (_, _) => _stop?.Invoke();
         _send.IsEnabled = false;
+        _stopButton.Visibility = Visibility.Collapsed;
         _queue.Click += (_, _) => Queue?.Invoke();
         _now.Click += (_, _) => SendNow?.Invoke();
         _queue.Visibility = _now.Visibility = Visibility.Collapsed;
-        _sendHolder.Children.Add(_now);
-        _sendHolder.Children.Add(_queue);
-        _sendHolder.Children.Add(_send);
+        foreach (var b in new[] { _now, _queue, _send, _stopButton }) _sendHolder.Children.Add(b);
         Input.TextChanged += (_, _) => ShowSend();
         Files.Changed += ShowSend;
-        // The box takes the width the buttons leave (the bar is as wide as its place allows, up to 820), so the
-        // buttons are never pushed off its edge: a fixed-width box pushed them out of a narrow tab.
-        _inputRow = Columns(4, _attach, Input, _sendHolder);
-        _inputRow.ColumnDefinitions[1].Width = new GridLength(1, GridUnitType.Star);
-        _row = Columns(8, [_inputRow, .. buttons]);
-        _row.ColumnDefinitions[0].Width = new GridLength(1, GridUnitType.Star);
-        Root = new Border
+
+        foreach (var b in buttons) { b.VerticalAlignment = VerticalAlignment.Center; _buttons.Children.Add(b); }
+        // The row under the prompt: the paperclip and the page's tools at the left; its buttons and Send at the right.
+        var toolbar = new Grid { ColumnSpacing = 6 };
+        foreach (var w in new[] { GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto })
+            toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
+        foreach (var (e, column) in new (FrameworkElement, int)[] { (_attach, 0), (_tools, 1), (_buttons, 3), (_sendHolder, 4) })
         {
-            Background = Theme.B(Theme.Current.Card),
-            BorderBrush = Theme.B(Theme.Current.Border),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(8),
-            MaxWidth = 820,
-            Margin = new Thickness(12, 12, 12, 24),
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            VerticalAlignment = VerticalAlignment.Bottom,
-        };
+            e.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(e, column);
+            toolbar.Children.Add(e);
+        }
         _drop = DropZone();
-        Root.Child = new Grid { Children = { new StackPanel { Spacing = 6, Children = { Files.Root, _row, Error } }, _drop } };
+        var content = new Grid { Children = { new StackPanel { Spacing = 8, Children = { _context, Files.Root, Input, toolbar, Error } }, _drop } };
+        (Root, _) = ComposerKit.Frame(content, Input, p.Card2, 12, new Thickness(10, 10, 8, 8), 3);
+        Root.MaxWidth = 820;
+        Root.Margin = new Thickness(12, 12, 12, 24);
+        Root.HorizontalAlignment = HorizontalAlignment.Stretch;
+        Root.VerticalAlignment = VerticalAlignment.Bottom;
         AcceptDropsOn(Root);
+    }
+
+    /// <summary>A round icon button for Send and Stop, painted by the bar.</summary>
+    private static Button RoundButton(string glyph, string name)
+    {
+        var b = new Button
+        {
+            Content = new FontIcon { Glyph = glyph, FontSize = 14 },
+            Width = 32,
+            Height = 32,
+            Padding = new Thickness(0),
+            MinWidth = 0,
+            MinHeight = 0,
+            CornerRadius = new CornerRadius(16),
+            BorderThickness = new Thickness(0),
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, name);
+        return b;
     }
 
     /// <summary>
@@ -171,7 +202,7 @@ internal sealed class AgentBar
         };
         return new Border
         {
-            Background = Theme.B(p.Card),
+            Background = Theme.B(p.Card2),
             CornerRadius = new CornerRadius(10),
             Margin = new Thickness(-4),
             IsHitTestVisible = false,
@@ -181,45 +212,69 @@ internal sealed class AgentBar
     }
 
     /// <summary>
+    /// What the agent works with, as accent chips over the prompt, in this order. Each is kept by its key and changed
+    /// in place; a click on one that can be taken off (×) runs its Remove.
+    /// </summary>
+    public void SetContext(IReadOnlyList<ContextItem> items)
+    {
+        var keys = items.Select(i => i.Key).ToHashSet();
+        foreach (var gone in _contextChips.Keys.Where(k => !keys.Contains(k)).ToList())
+        {
+            _context.Children.Remove(_contextChips[gone]);
+            _contextChips.Remove(gone);
+            _removers.Remove(gone);
+        }
+        for (var i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            var text = item.Remove is null ? item.Label : item.Label + "  ×";
+            if (!_contextChips.TryGetValue(item.Key, out var chip))
+            {
+                var key = item.Key;
+                chip = _contextChips[key] = ComposerKit.Chip(text, accent: true, glyph: item.Glyph, small: true);
+                chip.Click += (_, _) => { if (_removers.GetValueOrDefault(key) is { } remove) remove(); };
+            }
+            else ComposerKit.SetChip(chip, item.Glyph, text);
+            _removers[item.Key] = item.Remove;
+            // One that can't be taken off is only a label: no hover, no click, no tab stop.
+            chip.IsHitTestVisible = chip.IsTabStop = item.Remove is not null;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(chip, item.Remove is null ? item.Label : "Take off " + item.Label);
+            var at = _context.Children.IndexOf(chip);
+            if (at == i) continue;
+            if (at >= 0) _context.Children.RemoveAt(at);
+            _context.Children.Insert(i, chip);
+        }
+        ShowContext();
+    }
+
+    private void ShowContext() =>
+        _context.Visibility = _inputShown && _contextChips.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>
     /// The agent works (<paramref name="stop"/> stops it): Send turns into Stop, and Enter sends nothing. Null when it's
     /// done: Send again.
     /// </summary>
     public void SetStop(Action? stop)
     {
         _stop = stop;
-        _sendIcon.Glyph = stop is null ? "\uE724" : "\uE71A";
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_send, stop is null ? "Send" : "Stop");
         ShowSend();
     }
 
     /// <summary>Send, or Stop while it works; Queue and Send now instead while it works and something is typed (a page that queues).</summary>
     private void ShowSend()
     {
-        _send.IsEnabled = HasRequest || Working;
         var queueing = Working && HasRequest && Queue is not null;
         _queue.Visibility = _now.Visibility = queueing ? Visibility.Visible : Visibility.Collapsed;
-        _send.Visibility = queueing ? Visibility.Collapsed : Visibility.Visible;
+        _send.Visibility = !Working ? Visibility.Visible : Visibility.Collapsed;
+        _stopButton.Visibility = Working && !queueing ? Visibility.Visible : Visibility.Collapsed;
+        _send.IsEnabled = HasRequest;
     }
 
-    /// <summary>
-    /// A control of the page's own beside the paperclip (Ask Claude's mode): the box takes the first line whole, and the
-    /// buttons sit under it.
-    /// </summary>
+    /// <summary>A control of the page's own beside the paperclip (Ask Claude's mode and model).</summary>
     public void AddTool(FrameworkElement tool)
     {
-        _inputRow.ColumnDefinitions.Clear();
-        foreach (var width in new[] { GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto })
-            _inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
-        _inputRow.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        _inputRow.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        _inputRow.RowSpacing = 4;
         tool.VerticalAlignment = VerticalAlignment.Center;
-        _inputRow.Children.Add(tool);
-        Grid.SetColumn(Input, 0);
-        Grid.SetColumnSpan(Input, 4);
-        Grid.SetColumn(tool, 1);
-        Grid.SetColumn(_sendHolder, 3);
-        foreach (var item in new FrameworkElement[] { _attach, tool, _sendHolder }) Grid.SetRow(item, 1);
+        _tools.Children.Add(tool);
     }
 
     /// <summary>What to send the agent: the box's text, with the attached files saved and listed after it.</summary>
@@ -233,33 +288,20 @@ internal sealed class AgentBar
         Error.Visibility = Visibility.Collapsed;
     }
 
-    /// <summary>Shows the box (with this hint) or hides it, for a step with nothing to ask (Installing, Done).</summary>
+    /// <summary>Shows the box (with this hint) or hides it, for a step with nothing to ask (Installing, Done): the page's buttons alone, centred.</summary>
     public void ShowInput(string? placeholder)
     {
-        _inputRow.Visibility = placeholder is null ? Visibility.Collapsed : Visibility.Visible;
-        // Buttons alone: the bar hugs them, centred.
-        _row.ColumnDefinitions[0].Width = placeholder is null ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
-        Root.HorizontalAlignment = placeholder is null ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
+        _inputShown = placeholder is not null;
+        var shown = _inputShown ? Visibility.Visible : Visibility.Collapsed;
+        Input.Visibility = _attach.Visibility = _tools.Visibility = _sendHolder.Visibility = shown;
+        ShowContext();
+        Root.HorizontalAlignment = _inputShown ? HorizontalAlignment.Stretch : HorizontalAlignment.Center;
         if (placeholder is not null) Input.PlaceholderText = placeholder;
-    }
-
-    /// <summary>The elements side by side, each in its own column (sized to it), centred on the row's line.</summary>
-    private static Grid Columns(double spacing, params FrameworkElement[] items)
-    {
-        var grid = new Grid { ColumnSpacing = spacing };
-        foreach (var item in items)
-        {
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            Grid.SetColumn(item, grid.Children.Count);
-            item.VerticalAlignment = VerticalAlignment.Center;
-            grid.Children.Add(item);
-        }
-        return grid;
     }
 
     public void Focus()
     {
-        if (_inputRow.Visibility == Visibility.Visible) Input.Focus(FocusState.Programmatic);
+        if (Input.Visibility == Visibility.Visible) Input.Focus(FocusState.Programmatic);
     }
 
     public void ShowError(string message)

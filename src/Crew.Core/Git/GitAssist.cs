@@ -188,22 +188,76 @@ public static class GitAssist
         var current = s.Branches.FirstOrDefault(b => b.Current);
         if (current is { Behind: > 0 }) list.Add(new(GitSuggestionKind.Pull, $"Pull {current.Behind} new commit{(current.Behind == 1 ? "" : "s")} on {current.Name}"));
         var behind = s.Branches.Count(b => !b.Current && b.Behind > 0 && !b.UpstreamGone);
-        if (behind > 1) list.Add(new(GitSuggestionKind.PullAll, $"{behind} other branches are behind: pull all"));
+        if (behind > 1) list.Add(new(GitSuggestionKind.PullAll, $"Pull {behind} branches"));
         if (current is { Ahead: > 0 } && current.Upstream is not null)
             list.Add(new(GitSuggestionKind.Push, $"Push {current.Ahead} commit{(current.Ahead == 1 ? "" : "s")} on {current.Name}"));
         if (current is { Upstream: null } && current.Name.Length > 0 && current.Name != mainBranch)
             list.Add(new(GitSuggestionKind.Push, $"{current.Name} isn't on the remote yet: push it"));
         if (current is not null && mainBranch is not null && current.Name != mainBranch && current.Upstream is not null && !current.UpstreamGone)
-            list.Add(new(GitSuggestionKind.CreatePr, $"Open a pull request from {current.Name}"));
+            list.Add(new(GitSuggestionKind.CreatePr, $"Open a PR from {current.Name}"));
         var old = s.Stashes.Count(st => now - st.At > TimeSpan.FromDays(7));
         if (old > 0) list.Add(new(GitSuggestionKind.Stashes, $"{old} stash{(old == 1 ? " is" : "es are")} older than a week"));
         if (s.LastPullAll?.FirstOrDefault(p => p.Outcome == PullOutcome.Skipped && p.Reason == "it would conflict") is { } skipped)
             list.Add(new(GitSuggestionKind.Ask, $"Why was {skipped.Branch} skipped?"));
         return list;
     }
+
+    /// <summary>What Explain asks about a commit (the commit's Explain button and the starter of the same name).</summary>
+    public static string ExplainPrompt(LogCommit c) => $"Explain commit {c.Short} \"{c.Subject}\": what it changes and why, and anything risky.";
+
+    /// <summary>
+    /// An empty thread's starters: work for Claude about what's picked. The commit on screen (review, explain, and in
+    /// Auto tests for it and a test run); else the branch, with uncommitted changes to review first when there are
+    /// some. At most four. Tests are written and run only in Auto: Read only changes nothing.
+    /// </summary>
+    public static GitStarters Starters(GitState s, string? mainBranch, bool auto)
+    {
+        if (s.SelectedCommit is { } c)
+        {
+            var subject = $"commit {c.Short} \"{c.Subject}\"";
+            List<GitStarter> forCommit =
+            [
+                new(GitStarterKind.Review, "Review this commit", $"Bugs and risks in {c.Short}", $"Review {subject}: bugs, risks and anything missing. Say what you'd change.", Whole: true),
+                new(GitStarterKind.Explain, "Explain it", "What changed, and why", ExplainPrompt(c), Whole: true),
+            ];
+            if (auto)
+            {
+                forCommit.Add(new(GitStarterKind.Tests, "Write tests", $"For what {c.Short} changed", $"Write tests for what {subject} changed, run them, and commit them.", Whole: true));
+                forCommit.Add(RunTests);
+            }
+            return new($"For the commit you picked · {c.Short}", forCommit);
+        }
+        var branch = s.SelectedBranch ?? s.Current;
+        var list = new List<GitStarter>();
+        if (s.Dirty && (s.SelectedBranch is null || s.SelectedBranch == s.Current))
+            list.Add(new(GitStarterKind.ReviewChanges, "Review my changes", "The files not committed yet", "Review my uncommitted changes: bugs, risks and anything missing."));
+        if (mainBranch is not null && branch.Length > 0 && branch != mainBranch)
+        {
+            list.Add(new(GitStarterKind.Review, $"Review {branch}", $"What it changes against {mainBranch}", $"Review what {branch} changes against {mainBranch}: bugs, risks and anything missing."));
+            list.Add(new(GitStarterKind.Describe, "Describe it", "A pull request description", $"Write a pull request description for {branch}: what it changes against {mainBranch}, and why."));
+            if (auto) list.Add(new(GitStarterKind.Tests, "Write tests", $"For what {branch} changed", $"Write tests for what {branch} changes against {mainBranch}, run them, and commit them."));
+        }
+        else
+        {
+            list.Add(new(GitStarterKind.Explain, "What changed lately", $"The last few days on {branch}", $"What changed on {branch} in the last few days? The main changes, and who made them."));
+            list.Add(new(GitStarterKind.Tour, "Show me around", "How this repo is laid out", "Give me a short tour of this repo: what it is, how it's laid out, and where to start."));
+        }
+        if (auto) list.Add(RunTests);
+        return new($"On {branch}", list.Take(4).ToList());
+    }
+
+    private static readonly GitStarter RunTests = new(GitStarterKind.RunTests, "Run the tests", "And fix what fails", "Run the tests and fix what fails");
 }
 
 public enum GitSuggestionKind { Pull, PullAll, Push, CreatePr, Stashes, Ask }
 
 /// <summary>A nudge the Git tab shows under its assistant; a click runs it (Ask sends the text as a question).</summary>
 public sealed record GitSuggestion(GitSuggestionKind Kind, string Text);
+
+public enum GitStarterKind { Review, ReviewChanges, Explain, Describe, Tests, RunTests, Tour }
+
+/// <summary>A starter card: its title and the line under it, and what Claude is asked (<paramref name="Whole"/>: the commit's whole diff goes).</summary>
+public sealed record GitStarter(GitStarterKind Kind, string Title, string Sub, string Prompt, bool Whole = false);
+
+/// <summary>An empty thread's starters, under a label that says what they're about ("For the commit you picked · 6f13b17").</summary>
+public sealed record GitStarters(string Label, IReadOnlyList<GitStarter> Items);

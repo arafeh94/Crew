@@ -199,6 +199,18 @@ public sealed class SearchPicker : IPicker
 
     public void Open() => _flyout.ShowAt(_button);
 
+    /// <summary>
+    /// The button's icon from now on, for a picker whose icon follows its pick (Ask Claude's mode: Auto's lightning in
+    /// the accent, Read only's eye); empty hides it, a null colour gives the button's own.
+    /// </summary>
+    public void ShowGlyph(string glyph, Microsoft.UI.Xaml.Media.Brush? color = null)
+    {
+        _icon.Glyph = glyph;
+        _icon.Visibility = glyph.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        if (color is not null) _icon.Foreground = color;
+        else _icon.ClearValue(IconElement.ForegroundProperty);
+    }
+
     public void OpenAt(FrameworkElement anchor) => _flyout.ShowAt(anchor);
 
     /// <summary>The chosen tag ("" for none).</summary>

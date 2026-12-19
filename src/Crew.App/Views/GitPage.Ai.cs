@@ -62,7 +62,7 @@ internal sealed partial class GitPage
     private Border _agentChip = null!;
 
     // Follow-ups Claude offered after its last answer, each a click away (kept by their text).
-    private readonly StackPanel _next = new() { Spacing = 4, Visibility = Visibility.Collapsed };
+    private readonly PullRequestsPage.WrapRow _next = new() { Spacing = 8, LineSpacing = 8, Visibility = Visibility.Collapsed };
     /// <summary>Under the thread's last message (design T1): what Claude is doing, then the follow-ups it offers.</summary>
     private readonly StackPanel _footer = new() { Spacing = 10 };
     private Border? _footerHolder;
@@ -105,7 +105,15 @@ internal sealed partial class GitPage
             else if (Thread(_threadId)?.ParentId is { } parent) OpenThread(parent);
         };
         var lead = new Grid { Children = { _listButton, _backButton } };
-        var words = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center, Children = { _crumb, _title } };
+        // Claude's mark before the title, in the accent: the panel is Claude's (design L1).
+        var titleRow = new Grid { ColumnSpacing = 6 };
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var mark = Spark(13);
+        Grid.SetColumn(_title, 1);
+        titleRow.Children.Add(mark);
+        titleRow.Children.Add(_title);
+        var words = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center, Children = { _crumb, titleRow } };
         _agentChip = new Border
         {
             Background = Theme.B(p.Card2),
@@ -142,7 +150,8 @@ internal sealed partial class GitPage
         _ask.Send += () => { if (!RunCrewCommand(_ask.Input.Text)) Ask(_ask.Request(), fromBox: true); };
         _ask.Queue += () => QueueAsk(now: false);
         _ask.SendNow += () => QueueAsk(now: true);
-        _ask.AddTool(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { (FrameworkElement)_mode.Root, ModelButton() } });
+        _ask.AddTool((FrameworkElement)_mode.Root);
+        _ask.AddTool(ModelButton());
         var mentioning = MentionPopup.Attach(_ask.Input, Mentions);
         var commanding = MentionPopup.Attach(_ask.Input, SlashCommands, '/', s => RunCrewCommand("/" + s.Handle));
         _ask.Holding = () => mentioning() || commanding();
@@ -174,7 +183,7 @@ internal sealed partial class GitPage
         _aiPanel = panel;
 
         // Folded: a strip with the panel's mark; a click opens it again.
-        _aiStrip = FoldedStrip("\uE8A0", new Viewbox { Width = 16, Height = 16, Child = ClaudeIcon() }, "Open Ask Claude", new Thickness(0, 12, 12, 12), () => { FoldAssistant(false); AiFolded.Save(0); });
+        _aiStrip = FoldedStrip("\uE8A0", ClaudeMark(16), "Open Ask Claude", new Thickness(0, 12, 12, 12), () => { FoldAssistant(false); AiFolded.Save(0); });
         ShowList(false);
         return new Grid { Children = { panel, _aiStrip } };
     }
@@ -247,6 +256,7 @@ internal sealed partial class GitPage
     {
         ShowMode(); // Settings may have another model now
         ShowHeader();
+        ShowAskContext();
     }
 
     private Button ModelButton()
@@ -286,9 +296,15 @@ internal sealed partial class GitPage
         var readOnly = new SearchPicker.Choice(ReadOnlyTag, "Read only", Sub: can ? "Answers questions, changes nothing" : $"{model.Provider ?? "Relay's default route"} has no Auto", Icon: Glyph("\uE890"));
         var auto = GitAssist.Auto(_host.Settings);
         _mode.Set(can ? [new(AutoTag, "Auto", Sub: "Edits the code and commits on this branch", Icon: Glyph("\uE945")), readOnly] : [readOnly], auto ? AutoTag : ReadOnlyTag);
-        _modelName.Text = model.Model ?? model.Provider ?? "";
+        // The pick's icon on the button: Auto's lightning in the accent, Read only's eye.
+        var autoOn = _mode.Selected == AutoTag;
+        _mode.ShowGlyph(autoOn ? "\uE945" : "\uE890", autoOn ? Theme.B(P.AccentText) : null);
+        _modelName.Text = RelayAgentCli.ModelName(model.Model ?? model.Provider ?? "");
         ShowBox();
     }
+
+    /// <summary>Claude's mark in the accent (the header, the empty thread, a follow-up).</summary>
+    private static Viewbox Spark(double size) => ClaudeMark(size, accent: true);
 
     // ---- Threads: which is on screen, its conversation, saving it ----------------------------------------------------
 
@@ -432,14 +448,42 @@ internal sealed partial class GitPage
         _ask.Input.PlaceholderText = list ? "Ask in a new thread…"
             : agent ? "Agents take their work from Claude"
             : _ask.Working ? "Claude is working: Stop, or start a new thread"
-            : GitAssist.Auto(_host.Settings) ? "Ask, or ask for a change…  (@ for files, branches, issues)" : "Ask about this repo…";
+            : GitAssist.Auto(_host.Settings) ? "Ask Claude, or ask for a change…  (@ for files, branches, issues)" : "Ask Claude about this repo…";
+    }
+
+    // ---- What Claude sees: the chips over the box ----------------------------------------------------------------------
+
+    /// <summary>The commit and file taken off the box's chips (×): left out of what's asked until something else is picked.</summary>
+    private string? _dropCommit, _dropFile;
+
+    /// <summary>The commit Claude is asked about: the one picked, unless its chip was taken off.</summary>
+    private LogCommit? AskCommit => _selCommit is { } c && c.Hash != _dropCommit ? c : null;
+
+    /// <summary>The file open in that commit, unless its chip was taken off.</summary>
+    private string? AskFile => AskCommit is null ? null : _openFile is { } f && f != _dropFile ? f : null;
+
+    /// <summary>
+    /// The box's chips follow what's picked (design L1): the branch, the commit and the file open in it, the last two
+    /// with × to leave them out. An empty thread's starters follow too. Called when the branch, commit or file changes.
+    /// </summary>
+    private void ShowAskContext()
+    {
+        if (_aiPanel is null) return; // the column isn't built yet
+        if (_dropCommit is { } dc && _selCommit?.Hash != dc) _dropCommit = null;
+        if (_dropFile is { } df && _openFile != df) _dropFile = null;
+        var items = new List<AgentBar.ContextItem>();
+        if (_repo.Length > 0 && (_selBranch ?? _current) is { Length: > 0 } branch) items.Add(new("branch", "\uE8AB", branch, null));
+        if (AskCommit is { } c) items.Add(new("commit", "\uF003", c.Short, () => { _dropCommit = c.Hash; ShowAskContext(); }));
+        if (AskFile is { } file) items.Add(new("file", "\uE8A5", System.IO.Path.GetFileName(file), () => { _dropFile = file; ShowAskContext(); }));
+        _ask.SetContext(items);
+        if (_starters.Visibility == Visibility.Visible) ShowSuggestions();
     }
 
     // ---- Asking -----------------------------------------------------------------------------------------------------
 
     /// <summary>What the assistant sees: the repo's state and what's picked on screen.</summary>
-    private GitState State() => new(Name(_repo), _current, _dirty, _branches, _stashes, _lastPullAll, _selBranch, _selCommit,
-        _selCommit is null ? null : _commitFiles);
+    private GitState State() => new(Name(_repo), _current, _dirty, _branches, _stashes, _lastPullAll, _selBranch, AskCommit,
+        AskCommit is null ? null : _commitFiles);
 
     /// <summary>
     /// Asks the assistant (the box, a follow-up, a toast's Ask AI, a starter, Explain). The box and a follow-up carry on
@@ -480,7 +524,7 @@ internal sealed partial class GitPage
         {
             // What's on screen when the question is sent: picking something else while its diff is read doesn't change it.
             var state = State();
-            var (commit, open) = (_selCommit, _openFile);
+            var (commit, open) = (AskCommit, AskFile); // a chip taken off (×) leaves it out
             // Asked now: files may have changed in an editor since the page was read, and a new file counts.
             state = state with { Dirty = await Task.Run(() => _git.DirtyAsync(repo, CancellationToken.None, newFiles: true)) };
             state = state with { OpenFile = commit is null ? null : open, WholeCommit = whole && commit is not null };
@@ -784,38 +828,91 @@ internal sealed partial class GitPage
         _next.Visibility = list.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    /// <summary>A suggestion as a button that reads as a sentence: Claude's mark, then the words (not a label in capitals).</summary>
-    private static Button SentenceButton(string text)
-    {
-        var button = CrewButton(ClaudeIcon(), text, text: true);
-        button.HorizontalAlignment = HorizontalAlignment.Left;
-        if (button.Content is StackPanel { Children: [_, TextBlock label] }) { label.Text = text; label.CharacterSpacing = 0; label.FontWeight = FontWeights.Normal; }
-        return button;
-    }
+    /// <summary>A follow-up Claude offered: a round chip with Claude's mark, the words as a sentence (design L2).</summary>
+    private static Button SentenceButton(string text) => ComposerKit.Chip(text, Spark(12));
 
-    // An empty thread starts from the repo's suggestions: one layer over the conversation, shown while the thread on
-    // screen has no turns (never moved between conversations: an element moved while it still has a parent throws).
+    // An empty thread starts from what's picked (design L1): Claude's mark and the question, cards for Claude's work on
+    // the picked commit or the branch (GitAssist.Starters), then the repo's git chores as small chips. One layer over
+    // the conversation, shown while the thread on screen has no turns (never moved between conversations: an element
+    // moved while it still has a parent throws). Cards are kept by kind and changed in place; chores by their text.
     private readonly ScrollViewer _starters = new() { Visibility = Visibility.Collapsed, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-    private readonly StackPanel _starterList = new() { Spacing = 8 };
-    private readonly Dictionary<string, Border> _starterCards = [];
+    private readonly TextBlock _startTitle = new() { FontSize = 18, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 14, 0, 0) };
+    private readonly TextBlock _startSub = new() { FontSize = 12.5, MaxWidth = 340, HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
+    private readonly TextBlock _startLabel = new() { FontSize = 10.5, FontWeight = FontWeights.SemiBold, CharacterSpacing = 60, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(2, 26, 0, 0) };
+    private readonly Grid _starterGrid = new() { ColumnSpacing = 10, RowSpacing = 10, Margin = new Thickness(0, 8, 0, 0) };
+    private readonly PullRequestsPage.WrapRow _chores = new() { Spacing = 8, LineSpacing = 8, Margin = new Thickness(0, 14, 0, 0) };
+    private readonly Dictionary<GitStarterKind, (Border Card, FontIcon Icon, TextBlock Title, TextBlock Sub)> _starterCards = [];
+    private readonly Dictionary<GitStarterKind, GitStarter> _starterNow = [];
+    private readonly Dictionary<string, Button> _choreChips = [];
 
     private ScrollViewer StartersView()
     {
         var p = P;
-        _starters.Content = new StackPanel
+        _startTitle.Foreground = Theme.B(p.Text1);
+        _startSub.Foreground = Theme.B(p.Text2);
+        _startLabel.Foreground = Theme.B(p.Text2); // 10.5 pt: Text3 is under 4.5:1 on the page
+        _starterGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _starterGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var badge = new Border
         {
-            Spacing = 6,
-            Padding = new Thickness(22, 40, 22, 12),
-            Children =
-            {
-                new Viewbox { Width = 22, Height = 22, HorizontalAlignment = HorizontalAlignment.Center, Child = ClaudeIcon() },
-                new TextBlock { Text = "What should Claude do on this branch?", FontSize = 16, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap },
-                new TextBlock { Text = "It reads the repo, and in Auto commits each change for you to review.", FontSize = 12.5, Foreground = Theme.B(p.Text3), HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 16) },
-                _starterList,
-            },
+            Width = 44,
+            Height = 44,
+            CornerRadius = new CornerRadius(22),
+            Background = Theme.Soft(p.Accent),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Child = Spark(22),
         };
+        var column = new StackPanel
+        {
+            Padding = new Thickness(16, 20, 16, 16),
+            MaxWidth = 560,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { badge, _startTitle, _startSub, _startLabel, _starterGrid, _chores },
+        };
+        // In the middle of the panel when it fits, scrolling when it doesn't.
+        var holder = new Grid { Children = { column } };
+        _starters.SizeChanged += (_, e) => holder.MinHeight = e.NewSize.Height;
+        _starters.Content = holder;
         return _starters;
     }
+
+    private static string StarterGlyph(GitStarterKind kind) => kind switch
+    {
+        GitStarterKind.Review or GitStarterKind.ReviewChanges => "\uEA18", // shield
+        GitStarterKind.Explain => "\uEA80",                                // light bulb
+        GitStarterKind.Describe => "\uE70F",                               // pencil
+        GitStarterKind.Tests => "\uE9D5",                                  // checklist
+        GitStarterKind.RunTests => "\uE768",                               // play
+        _ => "\uE8B7",                                                     // folder: a tour
+    };
+
+    /// <summary>A starter card: its icon on a soft accent square, the title and the line under it; a click asks Claude.</summary>
+    private (Border, FontIcon, TextBlock, TextBlock) StarterCard(GitStarterKind kind)
+    {
+        var p = P;
+        var icon = new FontIcon { FontSize = 14, Foreground = Theme.B(p.AccentText) };
+        var square = new Border { Width = 28, Height = 28, CornerRadius = new CornerRadius(7), Background = Theme.Soft(p.Accent), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8), Child = icon };
+        var title = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis };
+        var sub = new TextBlock { FontSize = 11.5, Foreground = Theme.B(p.Text2), TextTrimming = TextTrimming.CharacterEllipsis };
+        var card = Pressable(new Border
+        {
+            Background = Theme.B(p.Card),
+            BorderBrush = Theme.B(p.Border),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(12, 12, 12, 11),
+            Child = new StackPanel { Spacing = 2, Children = { square, title, sub } },
+        }, () => { if (_starterNow.TryGetValue(kind, out var s)) Ask(s.Prompt, whole: s.Whole); });
+        return (card, icon, title, sub);
+    }
+
+    private static string ChoreGlyph(GitSuggestionKind kind) => kind switch
+    {
+        GitSuggestionKind.Pull or GitSuggestionKind.PullAll => "\uE896",
+        GitSuggestionKind.Push => "\uE898",
+        GitSuggestionKind.CreatePr => "\uE8AB",
+        _ => "\uE7B8",
+    };
 
     /// <summary>The starters, for an empty thread on screen (not over the threads list).</summary>
     private void ShowStarters(bool empty)
@@ -825,59 +922,69 @@ internal sealed partial class GitPage
         if (show) ShowSuggestions();
     }
 
-    /// <summary>The repo's suggestions as an empty thread's starters, kept by their text; a click runs it.</summary>
+    /// <summary>
+    /// An empty thread's starters (design L1): the question about the branch, Claude's work on what's picked as cards
+    /// (two a row), and the repo's chores (pull, push, a PR, old stashes) as small chips. Kept elements change in place.
+    /// </summary>
     private void ShowSuggestions()
     {
         using var _ui = Crew.App.Services.UiWatch.Doing("git ask: starters");
-        var list = GitAssist.Suggestions(State(), MainBranch(), DateTimeOffset.Now).ToList();
-        if (_repo.Length > 0 && GitAssist.Auto(_host.Settings)) list.Add(new GitSuggestion(GitSuggestionKind.Ask, "Run the tests and fix what fails"));
-        var texts = list.Select(s => s.Text).ToHashSet();
-        foreach (var gone in _starterCards.Keys.Where(k => !texts.Contains(k)).ToList())
+        var state = State();
+        var auto = GitAssist.Auto(_host.Settings);
+        var branch = _selBranch ?? _current;
+        _startTitle.Text = branch.Length > 0 ? $"What should Claude do on {branch}?" : "What should Claude do?";
+        _startSub.Text = auto ? "It reads the repo. In Auto it commits each change for you to review." : "It reads the repo and answers. Read only changes nothing.";
+
+        var starters = _repo.Length > 0 ? GitAssist.Starters(state, MainBranch(), auto) : new GitStarters("", []);
+        _startLabel.Text = starters.Label.ToUpperInvariant();
+        _startLabel.Visibility = _starterGrid.Visibility = starters.Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var kinds = starters.Items.Select(s => s.Kind).ToHashSet();
+        foreach (var gone in _starterCards.Keys.Where(k => !kinds.Contains(k)).ToList())
         {
-            _starterList.Children.Remove(_starterCards[gone]);
+            _starterGrid.Children.Remove(_starterCards[gone].Card);
             _starterCards.Remove(gone);
+            _starterNow.Remove(gone);
         }
-        for (var i = 0; i < list.Count; i++)
+        while (_starterGrid.RowDefinitions.Count < (starters.Items.Count + 1) / 2) _starterGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        while (_starterGrid.RowDefinitions.Count > (starters.Items.Count + 1) / 2) _starterGrid.RowDefinitions.RemoveAt(_starterGrid.RowDefinitions.Count - 1);
+        for (var i = 0; i < starters.Items.Count; i++)
         {
-            var s = list[i];
-            if (!_starterCards.TryGetValue(s.Text, out var card))
+            var s = starters.Items[i];
+            if (!_starterCards.TryGetValue(s.Kind, out var view))
             {
-                var p = P;
-                var glyph = s.Kind switch
-                {
-                    GitSuggestionKind.Pull or GitSuggestionKind.PullAll => "\uE896",
-                    GitSuggestionKind.Push => "\uE898",
-                    GitSuggestionKind.CreatePr => "\uE8AB",
-                    GitSuggestionKind.Stashes => "\uE7B8",
-                    _ => "\uE945",
-                };
-                var row = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    Spacing = 10,
-                    Children =
-                    {
-                        new FontIcon { Glyph = glyph, FontSize = 14, Foreground = Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center },
-                        new TextBlock { Text = s.Text, FontSize = 13, Foreground = Theme.B(p.Text1), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center },
-                    },
-                };
-                card = Pressable(new Border
-                {
-                    Background = Theme.B(p.Card),
-                    BorderBrush = Theme.B(p.Border),
-                    BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(8),
-                    Padding = new Thickness(14, 10, 14, 10),
-                    Child = row,
-                }, async () => await RunSuggestionAsync(s));
-                _starterCards[s.Text] = card;
+                view = _starterCards[s.Kind] = StarterCard(s.Kind);
+                _starterGrid.Children.Add(view.Card);
             }
-            if (_starterList.Children.IndexOf(card) != i)
-            {
-                _starterList.Children.Remove(card);
-                _starterList.Children.Insert(i, card);
-            }
+            _starterNow[s.Kind] = s;
+            view.Icon.Glyph = StarterGlyph(s.Kind);
+            view.Title.Text = s.Title;
+            view.Sub.Text = s.Sub;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(view.Card, $"{s.Title}: {s.Sub}");
+            Grid.SetRow(view.Card, i / 2);
+            Grid.SetColumn(view.Card, i % 2);
         }
+
+        var chores = _repo.Length > 0 ? GitAssist.Suggestions(state, MainBranch(), DateTimeOffset.Now) : [];
+        var texts = chores.Select(c => c.Text).ToHashSet();
+        foreach (var gone in _choreChips.Keys.Where(k => !texts.Contains(k)).ToList())
+        {
+            _chores.Children.Remove(_choreChips[gone]);
+            _choreChips.Remove(gone);
+        }
+        for (var i = 0; i < chores.Count; i++)
+        {
+            var c = chores[i];
+            if (!_choreChips.TryGetValue(c.Text, out var chip))
+            {
+                // A question for Claude (why a branch was skipped) carries Claude's mark; a git action its own icon.
+                chip = _choreChips[c.Text] = c.Kind == GitSuggestionKind.Ask ? ComposerKit.Chip(c.Text, Spark(12), small: true) : ComposerKit.Chip(c.Text, glyph: ChoreGlyph(c.Kind), small: true);
+                chip.Click += async (_, _) => await RunSuggestionAsync(c);
+            }
+            if (_chores.Children.IndexOf(chip) == i) continue;
+            _chores.Children.Remove(chip);
+            _chores.Children.Insert(i, chip);
+        }
+        _chores.Visibility = chores.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private async Task RunSuggestionAsync(GitSuggestion s)

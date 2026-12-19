@@ -394,6 +394,17 @@ internal static partial class WindowHelpers
         };
     }
 
+    /// <summary>
+    /// Claude's spark at <paramref name="size"/>, centred on the line it sits in: in the accent where it says "this is
+    /// Claude's" (Ask Claude's title, an answer's header, a follow-up), or in the text colour around it.
+    /// </summary>
+    public static Viewbox ClaudeMark(double size, bool accent = false)
+    {
+        var icon = ClaudeIcon();
+        if (accent) ((IconElement)icon).Foreground = Crew.App.Services.Theme.B(Crew.App.Services.Theme.Current.AccentText);
+        return new Viewbox { Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center, Child = icon };
+    }
+
     /// <summary>Claude's spark: ten rays of two lengths from the centre, widening outwards (16×16).</summary>
     public static IconElement ClaudeIcon()
     {

@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
+using static Crew.App.Views.ComposerKit;
 using static Crew.App.Views.WindowHelpers;
 
 namespace Crew.App.Views;
@@ -124,22 +125,8 @@ internal sealed class WidgetComposer
         subline.Children.Add(Words(", then build it."));
 
         // The prompt: no box of its own inside the rounded panel; 2 lines, growing to 6.
-        Input = new TextBox
-        {
-            PlaceholderText = "A widget that shows which of my PRs are waiting on review, oldest first…",
-            AcceptsReturn = true,
-            TextWrapping = TextWrapping.Wrap,
-            FontSize = 15,
-            BorderThickness = new Thickness(0),
-            Background = clear,
-            Padding = new Thickness(4, 2, 4, 2),
-            MinHeight = 2 * LineHeight + 8,
-            MaxHeight = 6 * LineHeight + 8,
-        };
-        foreach (var key in new[] { "TextControlBackgroundFocused", "TextControlBackgroundPointerOver", "TextControlBorderBrushFocused", "TextControlBorderBrushPointerOver", "TextControlBorderBrush" })
-            Input.Resources[key] = clear;
+        Input = ComposerKit.Prompt("A widget that shows which of my PRs are waiting on review, oldest first…", 15, LineHeight, 2, 6);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Input, "Describe the widget");
-        ScrollViewer.SetVerticalScrollBarVisibility(Input, ScrollBarVisibility.Auto);
         Files = new AttachedFiles(message => { Error!.Text = message; Error.Visibility = Visibility.Visible; });
         Files.AcceptPaste(Input);
         Files.Changed += () => Build!.IsEnabled = CanSend;
@@ -183,18 +170,9 @@ internal sealed class WidgetComposer
         footer.Children.Add(send);
         Grid.SetColumn(send, 1);
 
-        var box = new Border
-        {
-            Background = Theme.B(p.Card),
-            BorderBrush = Theme.B(p.Border),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(20),
-            Padding = new Thickness(18, 16, 16, 14),
-            Child = new StackPanel { Spacing = 14, Children = { Input, Files.Root, footer } },
-        };
+        // Focused: an accent border and a soft accent ring around the box (the look of every box you ask an agent in).
+        var (glow, box) = ComposerKit.Frame(new StackPanel { Spacing = 14, Children = { Input, Files.Root, footer } }, Input, p.Card, 20, new Thickness(18, 16, 16, 14), 4);
         ActionControls.AcceptImageDrops(box, files => Files.Add(files), message => { Error!.Text = message; Error.Visibility = Visibility.Visible; }, anyFile: true);
-        // Focused: an accent border and a soft accent ring around the box.
-        var glow = new Border { CornerRadius = new CornerRadius(24), Padding = new Thickness(4), Background = clear, Child = box };
         // layout: the box's sizes when they change (it drew shorter than its content: Build and the chips cut off).
         var lastLayout = "";
         box.LayoutUpdated += (_, _) =>
@@ -209,8 +187,6 @@ internal sealed class WidgetComposer
             lastLayout = line;
             Log.Write("layout: composer " + line);
         };
-        Input.GotFocus += (_, _) => { box.BorderBrush = Theme.B(p.Accent); glow.Background = Theme.Soft(p.Accent); };
-        Input.LostFocus += (_, _) => { box.BorderBrush = Theme.B(p.Border); glow.Background = clear; };
         Input.TextChanged += (_, _) => Build.IsEnabled = CanSend;
         Input.PreviewKeyDown += (_, e) =>
         {
@@ -592,43 +568,6 @@ internal sealed class WidgetComposer
         _chips.Children.Add(_selfHeal);
         _chips.Children.Add(_idea);
         _fitFooter();
-    }
-
-    /// <summary>
-    /// A round chip: outlined (+ Jira), filled (an example), or accent-filled (an added context, a picked mode); with
-    /// <paramref name="glyph"/> an icon before the text (Self heal, Idea!).
-    /// </summary>
-    private static Button Chip(string text, bool filled = false, bool accent = false, string? glyph = null)
-    {
-        var label = new TextBlock { Text = text, FontSize = 13 };
-        var b = new Button
-        {
-            Content = glyph is null ? label : new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 6,
-                Children = { new FontIcon { Glyph = glyph, FontSize = 13 }, label },
-            },
-            Padding = new Thickness(14, 6, 14, 7),
-            MinHeight = 0,
-            CornerRadius = new CornerRadius(16),
-            BorderThickness = new Thickness(1),
-        };
-        PaintChip(b, filled, accent);
-        return b;
-    }
-
-    /// <summary>A mode chip (Self heal, Idea!): accent-filled while picked, outlined otherwise.</summary>
-    private static void PaintChip(Button b, bool selected) => PaintChip(b, filled: false, accent: selected);
-
-    private static void PaintChip(Button b, bool filled, bool accent)
-    {
-        var p = Theme.Current;
-        var bg = accent ? Theme.Soft(p.Accent) : filled ? Theme.B(p.Card2) : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        var hover = accent ? Theme.B(p.Accent, 0x55) : Theme.B(p.Card2);
-        var fg = Theme.B(accent ? p.AccentText : p.Text1);
-        var border = accent || filled ? bg : Theme.B(p.Border);
-        Paint(b, bg, hover, hover, fg, fg, border, accent ? Theme.B(p.Accent) : Theme.B(p.Text3));
     }
 
     private static FrameworkElement Gap(FrameworkElement e, double top)
