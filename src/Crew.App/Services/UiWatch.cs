@@ -154,6 +154,9 @@ public static class UiWatch
 
     private static string Name(string doing) => doing.Length == 0 ? "unnamed work" : doing;
 
+    /// <summary>The UI work running now, as <see cref="Doing"/> named it ("unnamed work" when none did).</summary>
+    public static string Now => Name(Volatile.Read(ref _doing));
+
     /// <summary>Names UI work while it runs (for "lag:" lines) and logs its time when slower than <see cref="SlowMs"/>.</summary>
     public static Scope Doing(string what) => new(what);
 

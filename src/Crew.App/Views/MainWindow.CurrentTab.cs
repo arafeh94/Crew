@@ -19,6 +19,9 @@ public sealed partial class MainWindow
 
     private const int TabTextMax = 60_000, TerminalLines = 400;
 
+    /// <summary>The selected tab's title, for crew.log (what was on screen when layout stopped).</summary>
+    public string TabOnScreen => _tabs.SelectedItem is not TabViewItem tab || ReferenceEquals(tab, _home) ? "Home" : TabText(tab);
+
     public async Task<CrewTab> CurrentTabAsync(CancellationToken ct)
     {
         var tab = _tabs.SelectedItem as TabViewItem ?? _home;
