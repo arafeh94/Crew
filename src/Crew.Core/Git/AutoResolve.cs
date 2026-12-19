@@ -46,7 +46,9 @@ public static class AutoResolve
         Steps (print one short line per step, as below):
         1. git fetch origin, then make a folder of your own on a new branch: git worktree add "{{j.Folder}}" -b {{j.Branch}} origin/{{j.Head}}
            Work only in "{{j.Folder}}" from now on. Never change "{{j.Repo}}" or the branch checked out there.
-        2. In it: git merge --no-ff --no-commit origin/{{j.Base}}
+        2. In it: git -c merge.conflictStyle=zdiff3 merge --no-ff --no-commit origin/{{j.Base}}
+           (zdiff3: each conflict also shows the lines as they were when the branch left {{j.Base}}, between ||||||| and =======,
+           so you can see what each side changed: a line only one side has may be its addition or the other side's deletion)
         {{Resolving(j)}}
         """;
 
@@ -56,7 +58,7 @@ public static class AutoResolve
 
         Steps (print one short line per step, as below):
         1. If "{{j.Folder}}" doesn't exist: git worktree add "{{j.Folder}}" {{j.Branch}}. Work only there. Never change "{{j.Repo}}" or the branch checked out there.
-        2. If no merge is in progress there and origin/{{j.Base}} isn't merged yet: git fetch origin, then git merge --no-ff --no-commit origin/{{j.Base}}.
+        2. If no merge is in progress there and origin/{{j.Base}} isn't merged yet: git fetch origin, then git -c merge.conflictStyle=zdiff3 merge --no-ff --no-commit origin/{{j.Base}}.
            Read your questions on the pull request and their replies: gh api "repos/{owner}/{repo}/pulls/{{j.Number}}/comments" --paginate
            (yours hold "crew-review severity={{Severity}}"; replies have in_reply_to_id). For each answered one, resolve that conflict as the
            answer says, git add the file, and reply in the thread with what you did (body as in step 4, severity=answer, no line):

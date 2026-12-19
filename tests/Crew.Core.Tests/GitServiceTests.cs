@@ -85,6 +85,12 @@ public class GitServiceTests : IDisposable
         Assert.Equal(("nav.ts", 1), (conflict.Path, conflict.Spots));
         Assert.Equal("a\nmenu: my bank\nz\n", conflict.Ours);
         Assert.Equal("a\nmenu: gamification\nz\n", conflict.Theirs);
+        // What both changed: line 2 on each side, "menu: bank" when the branch left dev.
+        var spot = Assert.Single(conflict.At);
+        Assert.Equal((2, 1, 2, 1), (spot.OursLine, spot.OursCount, spot.TheirsLine, spot.TheirsCount));
+        Assert.Equal(["menu: bank"], spot.Before);
+        var start = (await _git.RunAsync(_repo, ["rev-parse", "--short", "dev~1"], CancellationToken.None)).Trim();
+        Assert.StartsWith(start, conflict.Ancestor);
         // Read only: still on dev, the folder as it was.
         Assert.Equal("dev", (await _git.RunAsync(_repo, ["branch", "--show-current"], CancellationToken.None)).Trim());
         Assert.Equal("", (await _git.RunAsync(_repo, ["status", "--porcelain"], CancellationToken.None)).Trim());
@@ -97,6 +103,81 @@ public class GitServiceTests : IDisposable
         var text = "top\n<<<<<<< dev\nmine\n||||||| base\nold\n=======\ntheirs\nmore\n>>>>>>> feat\nend";
         Assert.Equal(("top\nmine\nend", "top\ntheirs\nmore\nend", 1), GitDiffService.SplitConflicts(text));
         Assert.Equal(("<<<<<<<< not a marker", "<<<<<<<< not a marker", 0), GitDiffService.SplitConflicts("<<<<<<<< not a marker"));
+    }
+
+    [Fact]
+    public void Each_conflict_keeps_where_it_is_on_each_side_and_the_ancestors_lines()
+    {
+        // As in INSTRUCT-1243's pull request: dev added `attempts` beside `lockdownToken`, the branch took `lockdownToken` out.
+        var text = string.Join('\n',
+            "type Props = {",
+            "<<<<<<< refs/remotes/origin/dev",
+            "  attempts?: Attempt[];",
+            "  lockdownToken?: string | null;",
+            "||||||| 4b57acb0f",
+            "  lockdownToken?: string | null;",
+            "=======",
+            ">>>>>>> refs/crew/pr/958",
+            "};",
+            "<<<<<<< refs/remotes/origin/dev",
+            "  attempts = [],",
+            "||||||| 4b57acb0f",
+            "=======",
+            "  token,",
+            ">>>>>>> refs/crew/pr/958",
+            "end");
+
+        var s = GitDiffService.SplitConflictsAt(text);
+
+        Assert.Equal("type Props = {\n  attempts?: Attempt[];\n  lockdownToken?: string | null;\n};\n  attempts = [],\nend", s.Ours);
+        Assert.Equal("type Props = {\n};\n  token,\nend", s.Theirs);
+        Assert.Equal("4b57acb0f", s.Ancestor);
+        Assert.Equal(2, s.Spots.Count);
+        Assert.Equal((2, 2, 2, 0), (s.Spots[0].OursLine, s.Spots[0].OursCount, s.Spots[0].TheirsLine, s.Spots[0].TheirsCount));
+        Assert.Equal(["  lockdownToken?: string | null;"], s.Spots[0].Before);
+        Assert.Equal((5, 1, 3, 1), (s.Spots[1].OursLine, s.Spots[1].OursCount, s.Spots[1].TheirsLine, s.Spots[1].TheirsCount));
+        Assert.Equal([], s.Spots[1].Before); // nothing there before: both added lines
+
+        // What each side did: dev added `attempts` (line 2) and kept `lockdownToken`; the branch took it out.
+        var file = new ConflictFile("NewQuizForm.tsx", s.Spots.Count, s.Ours, s.Theirs) { At = s.Spots, Ancestor = s.Ancestor };
+        var changes = file.Changes();
+        Assert.Equal(2, changes.Count);
+        var (_, dev, pr) = changes[0];
+        Assert.Equal((2, 2), (dev.Line, pr.Line));
+        Assert.Equal([2], dev.Added);
+        Assert.Empty(dev.Removed);
+        Assert.Empty(pr.Added);
+        Assert.Equal([0], pr.Removed);
+        // Both added: each side's new line, at its own line number.
+        Assert.Equal([5], changes[1].Ours.Added);
+        Assert.Equal([3], changes[1].Theirs.Added);
+    }
+
+    [Fact]
+    public void A_conflict_without_the_ancestors_part_has_no_before()
+    {
+        var s = GitDiffService.SplitConflictsAt("<<<<<<< dev\nmine\n=======\ntheirs\n>>>>>>> feat");
+        var spot = Assert.Single(s.Spots);
+        Assert.Null(spot.Before);
+        Assert.Null(s.Ancestor);
+    }
+
+    [Fact]
+    public void A_sides_change_to_the_ancestors_lines_is_what_it_added_and_what_it_took_out()
+    {
+        string[] before = ["  lockdownToken?: string | null;"];
+        // dev: two new lines above the one it kept.
+        var dev = ConflictSpot.Change(before, ["  /** attempts */", "  attempts?: Attempt[];", "  lockdownToken?: string | null;"]);
+        Assert.Equal([0, 1], dev.Added);
+        Assert.Empty(dev.Removed);
+        // The pull request: took it out.
+        var pr = ConflictSpot.Change(before, []);
+        Assert.Empty(pr.Added);
+        Assert.Equal([0], pr.Removed);
+        // A changed line is the old one out and the new one in; a carriage return doesn't count.
+        var changed = ConflictSpot.Change(["a\r", "b", "c"], ["a", "B", "c"]);
+        Assert.Equal([1], changed.Added);
+        Assert.Equal([1], changed.Removed);
     }
 
     [Theory]

@@ -118,7 +118,7 @@ public class AutoResolveTests
         var job = new AutoResolveJob(@"C:\code\schools_backend", 142, "Bank flow", "feat/bank_new_flow", "dev", ["src/a.tsx", "src/b.ts"]);
         var start = AutoResolve.StartPrompt(job);
         Assert.Contains("git worktree add \"C:\\code\\schools_backend-resolve-142\" -b crew/resolve-142 origin/feat/bank_new_flow", start);
-        Assert.Contains("git merge --no-ff --no-commit origin/dev", start);
+        Assert.Contains("git -c merge.conflictStyle=zdiff3 merge --no-ff --no-commit origin/dev", start); // the ancestor's lines in each conflict
         Assert.Contains("<!-- crew-review severity=conflict line=<a> -->", start);
         Assert.Contains("repos/{owner}/{repo}/pulls/142/comments", start);
         Assert.Contains("git push origin crew/resolve-142:feat/bank_new_flow", start);

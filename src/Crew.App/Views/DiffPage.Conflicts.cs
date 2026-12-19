@@ -11,7 +11,8 @@ namespace Crew.App.Views;
 /// <summary>
 /// PR mode, a pull request GitHub won't merge for conflicts: which files conflict with the base branch, worked out
 /// locally (git merge-tree, read only). They head the file list and the header's chip lists them; one opens on its
-/// conflicts, the base branch's lines beside the pull request's (everything else is the same on both sides).
+/// conflicts, the base branch's lines beside the pull request's (everything else is the same on both sides), and above
+/// each conflict the lines when the branch left the base branch, so it shows which side did what.
 /// </summary>
 public sealed partial class DiffPage
 {
@@ -139,8 +140,27 @@ public sealed partial class DiffPage
             return;
         }
         var head = _pr?.Pr.Head ?? "this branch";
-        _monaco.Show(c.Path, $"{ConflictBase} · now", $"{head} · this pull request", c.Ours, c.Theirs, false, []);
+        _monaco.Show(c.Path, $"{ConflictBase} · now", $"{head} · this pull request", c.Ours, c.Theirs, false, [], conflict: ConflictView(c));
         HideMessage();
+    }
+
+    /// <summary>
+    /// What the diff page shows above each conflict: the lines when the branch left the base branch, and what each side
+    /// did to them (its new lines, the ones it took out). Null when git gave no ancestor's lines.
+    /// </summary>
+    private object? ConflictView(ConflictFile c)
+    {
+        var changes = c.Changes();
+        if (changes.Count == 0) return null;
+        static object Side(ConflictSide s) => new { line = s.Line, added = s.Added, removed = s.Removed };
+        return new
+        {
+            baseName = ConflictBase,
+            leftName = ConflictBase,
+            rightName = "this pull request",
+            ancestor = c.Ancestor,
+            spots = changes.Select(x => new { before = x.Spot.Before, left = Side(x.Ours), right = Side(x.Theirs) }).ToList(),
+        };
     }
 
     /// <summary>The conflict's bar: its path and a Conflict chip, ↑ ↓ through its conflicts, and what to do about them.</summary>
@@ -173,7 +193,7 @@ public sealed partial class DiffPage
         bar.Children.Add(right);
         var note = new TextBlock
         {
-            Text = $"Both sides changed these lines since the branch left {ConflictBase}. Resolve them in the branch (its author, or Open with Claude under Merge's arrow), then GitHub can merge.",
+            Text = $"Both sides changed these lines since the branch left {ConflictBase}. Above each conflict: the lines as they were then, and what each side did to them. Resolve them in the branch (its author, or Open with Claude under Merge's arrow), then GitHub can merge.",
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
             Foreground = Theme.B(p.Text2),

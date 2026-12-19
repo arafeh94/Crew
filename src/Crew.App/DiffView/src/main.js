@@ -210,6 +210,7 @@ function showFile(m) {
   $('right').textContent = m.right ?? '';
   pendingThreads = m.threads ?? [];
   setThreads(pendingThreads);
+  setConflict(m.conflict ?? null);
 }
 
 function setWhole(on) {
@@ -220,6 +221,7 @@ function setFont(px) {
   fontSize = px;
   setOptions({ fontSize: px });
   peekEditor?.updateOptions({ fontSize: px });
+  if (conflict) setConflict(conflict); // the lines before are in the code's size
 }
 
 // ---------------------------------------------------------------- changes (F7)
@@ -968,6 +970,127 @@ function removeDraft(key) {
 
 /** A reply or resolve that GitHub refused: its buttons work again (Crew shows the error). */
 const failed = new Map();
+
+// ---------------------------------------------------------------- a pull request's conflicts: the lines before
+
+/** The conflict shown (Crew's message), or null for an ordinary diff. */
+let conflict = null;
+/** Each conflict's two "before" blocks: { ed, id, zone, card }. */
+const beforeZones = [];
+const newMarks = new Map(); // editor → decorations collection: a side's own new lines
+
+function clearConflict() {
+  for (const z of beforeZones) {
+    z.observer?.disconnect();
+    z.ed.changeViewZones((a) => a.removeZone(z.id));
+  }
+  beforeZones.length = 0;
+  for (const c of newMarks.values()) c.clear();
+}
+
+/**
+ * A pull request's conflicts (Crew sends each one's place on both sides, the lines there when the branch left the
+ * base branch, and what each side did to them). Two sides alone can't say who did what: a line only dev has may be
+ * dev's addition or the branch's deletion. So above each conflict, on both sides, the lines as they were then, crossed
+ * out where that side took them out, with what the side did ("dev added 2 lines"); a side's own new lines get a bar in
+ * the margin. The sides' differences take one conflict colour: red and green would say "removed" and "added".
+ */
+function setConflict(c) {
+  clearConflict();
+  const was = conflict !== null;
+  conflict = c;
+  if (was !== (c !== null) && themeData) setTheme(themeData);
+  if (!c) return;
+  const [o, m] = sides();
+  for (const spot of c.spots) {
+    const pair = [
+      beforeZone(o, spot.left, c.leftName, spot.before, c),
+      beforeZone(m, spot.right, c.rightName, spot.before, c),
+    ].filter(Boolean);
+    // Both blocks as tall as the taller (a narrower side wraps more), so the two sides stay level.
+    const level = () => {
+      const h = Math.max(...pair.map((z) => z.card.offsetHeight));
+      if (h === 0) return;
+      for (const z of pair) {
+        if (Math.abs(z.zone.heightInPx - (h + BEFORE_PAD)) < 0.5) continue;
+        z.zone.heightInPx = h + BEFORE_PAD;
+        z.ed.changeViewZones((a) => a.layoutZone(z.id));
+      }
+    };
+    level();
+    for (const z of pair) {
+      z.observer = new ResizeObserver(level);
+      z.observer.observe(z.card);
+      beforeZones.push(z);
+    }
+  }
+  for (const [ed, side] of [[o, 'left'], [m, 'right']]) {
+    const lines = ed.getModel()?.getLineCount() ?? 0;
+    const marks = c.spots.flatMap((s) => s[side].added)
+      .filter((n) => n >= 1 && n <= lines)
+      .map((n) => ({ range: new monaco.Range(n, 1, n, 1), options: { isWholeLine: true, linesDecorationsClassName: 'conflict-new' } }));
+    if (!newMarks.has(ed)) newMarks.set(ed, ed.createDecorationsCollection());
+    newMarks.get(ed).set(marks);
+  }
+}
+
+const BEFORE_PAD = 8; // a block's room above and below (see .before-zone in diff.css)
+
+/** What a side did to the lines before: "dev added 2 lines", "this pull request removed 1 line". */
+function didText(name, added, removed) {
+  const n = (k) => `${k} line${k === 1 ? '' : 's'}`;
+  if (added > 0 && removed > 0) return `${name} added ${n(added)} and removed ${n(removed)}`;
+  if (added > 0) return `${name} added ${n(added)}`;
+  if (removed > 0) return `${name} removed ${n(removed)}`;
+  return `${name} kept these lines`;
+}
+
+/** One side's block above a conflict: the lines when the branch left, this side's removals crossed out. */
+function beforeZone(ed, side, name, before, c) {
+  const lines = ed.getModel()?.getLineCount() ?? 0;
+  if (lines === 0) return null;
+  const node = el('div', 'before-zone');
+  for (const type of ['pointerdown', 'mousedown', 'contextmenu']) node.addEventListener(type, (e) => e.stopPropagation());
+  const card = el('div', 'before');
+  card.setAttribute('role', 'group');
+  const head = el('div', 'before-head');
+  head.appendChild(el('span', 'codicon codicon-history'));
+  head.appendChild(el('span', null, `When the branch left ${c.baseName}`));
+  if (c.ancestor) head.appendChild(el('span', 'before-ref', c.ancestor));
+  const did = didText(name, side.added.length, side.removed.length);
+  head.appendChild(el('span', 'before-did', did));
+  card.setAttribute('aria-label', `When the branch left ${c.baseName}: ${did}`);
+  card.appendChild(head);
+  const code = el('div', 'before-lines');
+  const lineHeight = ed.getOption(monaco.editor.EditorOption.lineHeight);
+  code.style.fontSize = fontSize + 'px';
+  code.style.lineHeight = lineHeight + 'px';
+  const removed = new Set(side.removed);
+  if (before.length === 0) code.appendChild(el('div', 'before-none', 'Nothing here: both sides added lines.'));
+  before.forEach((text, i) => {
+    const line = el('div', removed.has(i) ? 'bl removed' : 'bl', text.length > 0 ? text : ' ');
+    if (removed.has(i)) line.setAttribute('aria-label', `removed: ${text}`);
+    code.appendChild(line);
+  });
+  card.appendChild(code);
+  node.appendChild(card);
+  // Measured at the text's width before it goes in, so the lines below don't jump when it first shows.
+  const probe = $('probe');
+  const info = ed.getLayoutInfo();
+  probe.style.width = Math.max(200, info.contentWidth - info.verticalScrollbarWidth) + 'px';
+  probe.appendChild(node);
+  const zone = {
+    afterLineNumber: Math.min(Math.max(0, side.line - 1), lines),
+    ordinal: 0, // above the diff's own filler on a side with no lines here, so both blocks start level
+    heightInPx: card.offsetHeight + BEFORE_PAD,
+    domNode: node,
+    suppressMouseDown: true,
+  };
+  probe.removeChild(node);
+  const z = { ed, zone, card, id: null, observer: null };
+  ed.changeViewZones((a) => { z.id = a.addZone(zone); });
+  return z;
+}
 /** @ suggestions coming back from Crew, by thread. */
 const mentionReplies = new Map();
 
@@ -978,9 +1101,13 @@ function setTheme(t) {
   const css = document.documentElement.style;
   for (const [k, v] of Object.entries(t)) if (typeof v === 'string') css.setProperty('--' + k, v);
   css.setProperty('--info-soft', tint(t.info));
+  css.setProperty('--critical-soft', tint(t.critical));
   css.setProperty('--occ', t.accent + (t.dark ? '55' : '40'));
   css.setProperty('--occ-on', t.accent + (t.dark ? '99' : '73'));
   const s = t.syntax;
+  // A conflict's two sides differ in one colour: red and green would say one side removed what the other added.
+  const added = conflict ? t.warning : t.success;
+  const removed = conflict ? t.warning : t.critical;
   const rule = (token, color, fontStyle) => ({ token, foreground: color.replace('#', ''), ...(fontStyle ? { fontStyle } : {}) });
   monaco.editor.defineTheme('crew', {
     base: t.dark ? 'vs-dark' : 'vs',
@@ -1011,19 +1138,19 @@ function setTheme(t) {
       'editor.wordHighlightBackground': t.accent + '26',
       'editor.findMatchBackground': t.warning + '80',
       'editor.findMatchHighlightBackground': t.warning + '40',
-      'diffEditor.insertedLineBackground': tint(t.success),
-      'diffEditor.removedLineBackground': tint(t.critical),
-      'diffEditor.insertedTextBackground': t.success + (t.dark ? '24' : '20'),
-      'diffEditor.removedTextBackground': t.critical + (t.dark ? '24' : '20'),
-      'diffEditorGutter.insertedLineBackground': tint(t.success),
-      'diffEditorGutter.removedLineBackground': tint(t.critical),
+      'diffEditor.insertedLineBackground': tint(added),
+      'diffEditor.removedLineBackground': tint(removed),
+      'diffEditor.insertedTextBackground': added + (t.dark ? '24' : '20'),
+      'diffEditor.removedTextBackground': removed + (t.dark ? '24' : '20'),
+      'diffEditorGutter.insertedLineBackground': tint(added),
+      'diffEditorGutter.removedLineBackground': tint(removed),
       'diffEditor.diagonalFill': t.text3 + '24',
       'diffEditor.border': t.border,
       'diffEditor.unchangedRegionBackground': t.card2,
       'diffEditor.unchangedRegionForeground': t.text2,
       'diffEditor.unchangedCodeBackground': t.card2 + '80',
-      'diffEditorOverview.insertedForeground': t.success + '99',
-      'diffEditorOverview.removedForeground': t.critical + '99',
+      'diffEditorOverview.insertedForeground': added + '99',
+      'diffEditorOverview.removedForeground': removed + '99',
       'editorOverviewRuler.border': '#00000000',
       'editorWidget.background': t.card2,
       'editorWidget.foreground': t.text1,

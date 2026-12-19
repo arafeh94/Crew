@@ -26,6 +26,78 @@ public sealed record ConflictFile(string Path, int Spots, string Ours, string Th
 {
     public string Name => Path[(Path.LastIndexOf('/') + 1)..];
     public string Folder => Path.Contains('/') ? Path[..Path.LastIndexOf('/')] : "";
+
+    /// <summary>Each conflict: where it is on each side and the lines there when the branch left the base branch.</summary>
+    public IReadOnlyList<ConflictSpot> At { get; init; } = [];
+
+    /// <summary>The commit the branch left the base branch at (git's short hash), when git named it.</summary>
+    public string? Ancestor { get; init; }
+
+    /// <summary>
+    /// What each side did at each conflict whose ancestor's lines git gave: its new lines (line numbers in
+    /// <see cref="Ours"/> or <see cref="Theirs"/>) and the ancestor's lines it took out (indexes into
+    /// <see cref="ConflictSpot.Before"/>).
+    /// </summary>
+    public IReadOnlyList<(ConflictSpot Spot, ConflictSide Ours, ConflictSide Theirs)> Changes()
+    {
+        var ours = Ours.Split('\n');
+        var theirs = Theirs.Split('\n');
+        ConflictSide Side(string[] lines, int first, int count, IReadOnlyList<string> before)
+        {
+            var start = Math.Clamp(first - 1, 0, lines.Length);
+            var mine = lines.AsSpan(start, Math.Clamp(count, 0, lines.Length - start)).ToArray();
+            var (added, removed) = ConflictSpot.Change(before, mine);
+            return new ConflictSide(first, added.Select(i => start + i + 1).ToList(), removed);
+        }
+        return At.Where(s => s.Before is not null)
+            .Select(s => (s, Side(ours, s.OursLine, s.OursCount, s.Before!), Side(theirs, s.TheirsLine, s.TheirsCount, s.Before!)))
+            .ToList();
+    }
+}
+
+/// <summary>One side at a conflict: where its lines start, its new ones (line numbers) and the ancestor's it took out.</summary>
+public sealed record ConflictSide(int Line, IReadOnlyList<int> Added, IReadOnlyList<int> Removed);
+
+/// <summary>
+/// One conflict of a <see cref="ConflictFile"/>: where its lines are on each side (first line, 1-based, and how many,
+/// in <see cref="ConflictFile.Ours"/> and <see cref="ConflictFile.Theirs"/>; a side with none has its lines where
+/// they would be) and the lines there when the branch left the base branch, the common ancestor's. Without those a
+/// conflict can't say which side did what: one side's extra line may be its own addition or the other's deletion.
+/// <see cref="Before"/> is null when git didn't give them.
+/// </summary>
+public sealed record ConflictSpot(int OursLine, int OursCount, int TheirsLine, int TheirsCount, IReadOnlyList<string>? Before)
+{
+    /// <summary>Lines compared by content: beyond this many pairs a side counts as having replaced them all.</summary>
+    private const int MaxPairs = 250_000;
+
+    /// <summary>
+    /// What one side did to the ancestor's lines: its lines that weren't there (indexes into <paramref name="after"/>)
+    /// and the ancestor's lines it took out (indexes into <paramref name="before"/>). Lines are matched as in a diff
+    /// (the longest run they share, in order), ignoring a trailing carriage return.
+    /// </summary>
+    public static (IReadOnlyList<int> Added, IReadOnlyList<int> Removed) Change(IReadOnlyList<string> before, IReadOnlyList<string> after)
+    {
+        int n = before.Count, m = after.Count;
+        if ((long)n * m > MaxPairs) return (Enumerable.Range(0, m).ToList(), Enumerable.Range(0, n).ToList());
+        static string Line(string s) => s.TrimEnd('\r');
+        // common[i, j]: how many lines before[i..] and after[j..] share, in order.
+        var common = new int[n + 1, m + 1];
+        for (var i = n - 1; i >= 0; i--)
+            for (var j = m - 1; j >= 0; j--)
+                common[i, j] = Line(before[i]) == Line(after[j]) ? common[i + 1, j + 1] + 1 : Math.Max(common[i + 1, j], common[i, j + 1]);
+        var added = new List<int>();
+        var removed = new List<int>();
+        int a = 0, b = 0;
+        while (a < n && b < m)
+        {
+            if (Line(before[a]) == Line(after[b])) { a++; b++; }
+            else if (common[a + 1, b] >= common[a, b + 1]) removed.Add(a++);
+            else added.Add(b++);
+        }
+        while (a < n) removed.Add(a++);
+        while (b < m) added.Add(b++);
+        return (added, removed);
+    }
 }
 
 public enum DiffKind { Same, Changed, Added, Removed }
@@ -119,7 +191,9 @@ public sealed class GitDiffService(IGitRunner git)
         string output;
         try
         {
-            await git.RunAsync(repoPath, ["merge-tree", "--write-tree", "--name-only", "--no-messages", baseRef, headRef], ct);
+            // zdiff3: each conflict also holds the common ancestor's lines (what was there when the branch left), with
+            // the lines both sides share at its ends kept out of it, as the default style does.
+            await git.RunAsync(repoPath, ["-c", "merge.conflictStyle=zdiff3", "merge-tree", "--write-tree", "--name-only", "--no-messages", baseRef, headRef], ct);
             return []; // exit 0: no conflicts
         }
         catch (GitException ex) when (ex.ExitCode == 1) { output = ex.Output; } // exit 1: the merged tree, then the conflicted files
@@ -132,35 +206,64 @@ public sealed class GitDiffService(IGitRunner git)
             string text;
             try { text = await git.RunAsync(repoPath, ["show", $"{tree}:{path}"], ct); }
             catch (InvalidOperationException) { result.Add(new ConflictFile(path, 0, "", "")); continue; } // not in the merged tree (deleted on one side)
-            var (ours, theirs, spots) = SplitConflicts(text);
-            result.Add(new ConflictFile(path, spots, ours, theirs));
+            var split = SplitConflictsAt(text);
+            result.Add(new ConflictFile(path, split.Spots.Count, split.Ours, split.Theirs) { At = split.Spots, Ancestor = split.Ancestor });
         }
         return result;
     }
 
     /// <summary>
     /// A file with git's conflict markers as two files: the first side's lines at each conflict, and the second side's.
-    /// The common ancestor's lines (the diff3 style's "|||||||" part) are left out.
+    /// The common ancestor's lines (the diff3 style's "|||||||" part) are left out; <see cref="SplitConflictsAt"/> keeps them.
     /// </summary>
     public static (string Ours, string Theirs, int Spots) SplitConflicts(string text)
+    {
+        var s = SplitConflictsAt(text);
+        return (s.Ours, s.Theirs, s.Spots.Count);
+    }
+
+    /// <summary>A file with conflict markers, split: both sides' files, each conflict, and the ancestor git named.</summary>
+    public sealed record ConflictSplit(string Ours, string Theirs, IReadOnlyList<ConflictSpot> Spots, string? Ancestor);
+
+    /// <summary>
+    /// A file with git's conflict markers as two files (as <see cref="SplitConflicts"/>), and each conflict: where it
+    /// is on each side and, in the diff3/zdiff3 styles, the common ancestor's lines there (null in the default style,
+    /// which leaves them out). <see cref="ConflictSplit.Ancestor"/> is the label of the first "|||||||" marker.
+    /// </summary>
+    public static ConflictSplit SplitConflictsAt(string text)
     {
         static bool Marker(string line, char c) =>
             line.Length >= 7 && line.AsSpan(0, 7).IndexOfAnyExcept(c) < 0 && (line.Length == 7 || line[7] == ' ');
         var ours = new List<string>();
         var theirs = new List<string>();
-        var spots = 0;
+        var spots = new List<ConflictSpot>();
+        string? ancestor = null;
+        List<string>? before = null;
+        int oursAt = 0, theirsAt = 0;
         var state = 0; // 0 both sides, 1 the first side, 2 the ancestor, 3 the second side
         foreach (var raw in text.Split('\n'))
         {
             var line = raw.TrimEnd('\r');
-            if (state == 0 && Marker(line, '<')) { state = 1; spots++; continue; }
-            if (state == 1 && Marker(line, '|')) { state = 2; continue; }
+            if (state == 0 && Marker(line, '<')) { state = 1; (oursAt, theirsAt, before) = (ours.Count, theirs.Count, null); continue; }
+            if (state == 1 && Marker(line, '|'))
+            {
+                state = 2;
+                before = [];
+                if (ancestor is null && line.Length > 8) ancestor = line[8..].Trim();
+                continue;
+            }
             if (state is 1 or 2 && line == "=======") { state = 3; continue; }
-            if (state == 3 && Marker(line, '>')) { state = 0; continue; }
+            if (state == 3 && Marker(line, '>'))
+            {
+                state = 0;
+                spots.Add(new ConflictSpot(oursAt + 1, ours.Count - oursAt, theirsAt + 1, theirs.Count - theirsAt, before));
+                continue;
+            }
+            if (state == 2) before!.Add(raw);
             if (state is 0 or 1) ours.Add(raw);
             if (state is 0 or 3) theirs.Add(raw);
         }
-        return (string.Join('\n', ours), string.Join('\n', theirs), spots);
+        return new ConflictSplit(string.Join('\n', ours), string.Join('\n', theirs), spots, string.IsNullOrEmpty(ancestor) ? null : ancestor);
     }
 
     private async Task<string?> FirstRefAsync(string repo, IEnumerable<string> refs, CancellationToken ct)

@@ -38,6 +38,37 @@ body { display: flex; flex-direction: column; }
 /* A thread's zone under its line: above Monaco's line layer, which covers the zones and would take their clicks. */
 .zone { box-sizing: border-box; padding: 6px 16px 10px 10px; z-index: 10; }
 [hidden] { display: none !important; }
+
+/* A pull request's conflict: above it, on each side, the lines when the branch left the base branch (BEFORE_PAD in
+   main.js is this zone's padding, top and bottom), the ones that side took out crossed out; a side's own new lines
+   have a bar in the margin. */
+.before-zone { box-sizing: border-box; padding: 4px 16px 4px 0; z-index: 10; }
+.before {
+  box-sizing: border-box;
+  background: var(--card2);
+  border-left: 3px solid var(--text3);
+  border-radius: 0 6px 6px 0;
+  padding: 6px 12px 8px 10px;
+  cursor: auto;
+  user-select: text;
+}
+.before-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text2);
+  margin-bottom: 4px;
+}
+.before-head .codicon { font-size: 13px; color: var(--text3); }
+.before-ref { font-family: 'Cascadia Mono', Consolas, monospace; color: var(--text2); }
+.before-did { margin-left: auto; font-weight: 600; color: var(--text1); }
+.before-lines { font-family: 'Cascadia Mono', Consolas, monospace; color: var(--text2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.bl.removed { text-decoration: line-through; background: var(--critical-soft); }
+.before-none { font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 12.5px; font-style: italic; color: var(--text3); }
+.conflict-new { background: var(--success); width: 3px !important; margin-left: 2px; }
 .thread {
   box-sizing: border-box;
   background: var(--page);

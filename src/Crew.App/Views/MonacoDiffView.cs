@@ -88,10 +88,11 @@ internal sealed class MonacoDiffView
 
     /// <summary>Shows a file side by side: the base's version on the left, the branch's on the right.</summary>
     /// <param name="commentable">A pull request's diff: a + on a line's gutter writes a comment on it (design C1-C3).</param>
-    public void Show(string path, string left, string right, string oldText, string newText, bool whole, IReadOnlyList<object> threads, bool commentable = false)
+    /// <param name="conflict">A pull request's conflicts (DiffPage.ConflictView): the lines before at each one.</param>
+    public void Show(string path, string left, string right, string oldText, string newText, bool whole, IReadOnlyList<object> threads, bool commentable = false, object? conflict = null)
     {
         (_whole, _font, _threads) = (whole, DiffText.Px, null);
-        _file = Json(new { type = "file", path, left, right, old = oldText, @new = newText, whole, fontSize = _font, threads, commentable });
+        _file = Json(new { type = "file", path, left, right, old = oldText, @new = newText, whole, fontSize = _font, threads, commentable, conflict });
         Post(_file);
     }
 
