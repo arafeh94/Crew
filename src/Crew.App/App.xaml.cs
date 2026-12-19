@@ -537,16 +537,21 @@ public partial class App : Application
     {
         if (_layoutStopped) return;
         _layoutStopped = true;
+        // WinUI names the elements that kept re-measuring only to a debugger: the scene, for finding the cause.
+        string tab;
+        try { tab = _main?.TabOnScreen ?? "none (main window not built)"; }
+        catch (Exception ex) { tab = "unknown: " + ex.Message; }
+        Log.Write($"layout stopped (layout cycle) on tab \"{tab}\", during {UiWatch.Now}");
         var running = Terminals.RunningCount;
         var last = Recovery.LastRestart;
         if (LayoutRecovery.Decide(running, last, DateTimeOffset.Now) == LayoutRecovery.Step.Restart)
         {
-            Log.Write("layout stopped (layout cycle): no window can draw any more, restarting Crew");
+            Log.Write("layout stopped: no window can draw any more, restarting Crew");
             Recovery.Restarting(DateTimeOffset.Now);
             if (_ui?.TryEnqueue(DispatcherQueuePriority.Low, RestartNow) != true) RestartNow();
             return;
         }
-        Log.Write($"layout stopped (layout cycle): no window can draw any more; asking to restart ({running} terminal(s) running, last restart for this {last:u})");
+        Log.Write($"layout stopped: no window can draw any more; asking to restart ({running} terminal(s) running, last restart for this {last:u})");
         Toasts.ShowLayoutStopped(running);
     }
 
