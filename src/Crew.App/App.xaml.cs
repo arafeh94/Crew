@@ -1,5 +1,6 @@
 using Crew.App.Services;
 using Crew.App.Views;
+using Crew.Core.Updates;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.Windows.AppLifecycle;
@@ -28,6 +29,7 @@ public partial class App : Application
         {
             Log.Error("unhandled (UI)", e.Exception);
             e.Handled = true;
+            if (e.Exception.HResult == LayoutRecovery.LayoutCycle) LayoutStopped();
         };
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Write("unhandled: " + e.ExceptionObject);
         TaskScheduler.UnobservedTaskException += (_, e) => { Log.Error("unobserved task", e.Exception); e.SetObserved(); };
@@ -73,6 +75,8 @@ public partial class App : Application
         Toasts.Register();
         ChatNotifications.Start(); // a chat read in Crew loses its Windows notification
         UiWatch.ReportRestart(); // Crew started again by itself because its window had stopped: says so
+        if (Recovery.TakeNotice()) // Crew restarted itself: its window had stopped drawing (LayoutStopped)
+            Toasts.ShowText("Crew restarted", "Its window had stopped drawing after a layout error. Your tabs are back.");
 
         var host = AppHost.Instance;
         _tray = new Tray();
@@ -589,7 +593,7 @@ public partial class App : Application
     public static void Quit()
     {
         if (_quitting || _askingToQuit) return; // a second Quit (tray clicked again while closing) must not stop things twice
-        if (Terminals.RunningCount is var n and > 0) { _ = AskToQuitAsync(n); return; }
+        if (Terminals.RunningCount is var n and > 0 && !_layoutStopped) { _ = AskToQuitAsync(n); return; } // stopped: no dialog can show
         QuitNow();
     }
 
@@ -614,7 +618,7 @@ public partial class App : Application
     public static async void Restart()
     {
         if (_quitting || _askingToQuit) return;
-        if (Terminals.RunningCount is var n and > 0)
+        if (Terminals.RunningCount is var n and > 0 && !_layoutStopped) // stopped: the dialog would never show (nor answer)
         {
             _askingToQuit = true;
             try
@@ -627,6 +631,13 @@ public partial class App : Application
             }
             finally { _askingToQuit = false; }
         }
+        RestartNow();
+    }
+
+    /// <summary>Quits and starts again without asking (the caller asked, or nothing can show a question).</summary>
+    public static void RestartNow()
+    {
+        if (_quitting) return;
         if (StartsAgainAfterExit()) QuitNow();
     }
 
@@ -661,6 +672,32 @@ public partial class App : Application
         // The terminals' programs end with their consoles; a few seconds at most, so a stuck one can't keep Crew stuck.
         Task.Run(Terminals.CloseAll).Wait(TimeSpan.FromSeconds(3));
         System.Diagnostics.Process.GetCurrentProcess().Kill();
+    }
+
+    private static readonly LayoutRecovery Recovery = new(Paths.LocalState);
+    private static bool _layoutStopped;
+
+    /// <summary>
+    /// WinUI threw "Layout cycle detected". From then on it lays out and draws none of Crew's windows, handled or not:
+    /// the window froze, and came back black around the diff's lines (a WebView2 paints on its own) until Crew was
+    /// started again. Crew restarts by itself (its tabs come back); while terminals run, or right after such a restart,
+    /// a Windows notification asks instead, since a dialog in a window can't show any more.
+    /// </summary>
+    private static void LayoutStopped()
+    {
+        if (_layoutStopped) return;
+        _layoutStopped = true;
+        var running = Terminals.RunningCount;
+        var last = Recovery.LastRestart;
+        if (LayoutRecovery.Decide(running, last, DateTimeOffset.Now) == LayoutRecovery.Step.Restart)
+        {
+            Log.Write("layout stopped (layout cycle): no window can draw any more, restarting Crew");
+            Recovery.Restarting(DateTimeOffset.Now);
+            if (_ui?.TryEnqueue(DispatcherQueuePriority.Low, RestartNow) != true) RestartNow();
+            return;
+        }
+        Log.Write($"layout stopped (layout cycle): no window can draw any more; asking to restart ({running} terminal(s) running, last restart for this {last:u})");
+        Toasts.ShowLayoutStopped(running);
     }
 
     private static void QuitNow()

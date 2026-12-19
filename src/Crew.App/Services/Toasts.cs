@@ -31,6 +31,8 @@ public static class Toasts
     private const string ReplyBox = "reply"; // a chat notification's Reply box
     private const string AwayTag = "away"; // the one "while you were away" notification: each update replaces it
     private const string ThreadArg = "thread"; // an Ask Claude thread (InboxTarget.Thread): a click opens it in the Git tab
+    private const string RestartAction = "restart"; // Crew's window stopped drawing (a layout cycle): restart it now
+    private const string LayoutTag = "layout-stopped"; // the one "window stopped drawing" notification
 
     /// <summary>Notifications while nobody is at the PC: one summary instead of a queue Windows plays back later.</summary>
     private static readonly AwayDigest Away = new();
@@ -193,6 +195,31 @@ public static class Toasts
             .AddButton(Button("Install", ToolsAction));
         if (notice.GetTeams) b.AddButton(Button("Get Teams", GetTeamsAction));
         Send(b, notice.Title);
+    }
+
+    /// <summary>
+    /// Crew's windows stopped drawing (WinUI's layout cycle, see App.LayoutStopped) and Crew didn't restart by itself:
+    /// terminals run, or it restarted for this a moment ago. The button restarts Crew. A reminder, so it stays on screen
+    /// until answered (also for someone away), and not kept for the Inbox, which can't show now.
+    /// </summary>
+    public static void ShowLayoutStopped(int runningTerminals)
+    {
+        var ends = runningTerminals switch
+        {
+            0 => "",
+            1 => " Restarting ends the running terminal.",
+            _ => $" Restarting ends the {runningTerminals} running terminals.",
+        };
+        var n = new AppNotificationBuilder()
+            .AddArgument(ActionArg, MainAction)
+            .SetScenario(AppNotificationScenario.Reminder)
+            .AddText("Crew's window stopped drawing")
+            .AddText("A layout error froze it. Restart Crew to bring it back." + ends)
+            .AddButton(new AppNotificationButton("Restart").AddArgument(ActionArg, RestartAction))
+            .BuildNotification();
+        n.Tag = LayoutTag;
+        n.Group = LayoutTag;
+        Show(n);
     }
 
     /// <summary>A merge GitHub refused: a click opens the pull request's diff in the Pull Requests page's side panel.</summary>
@@ -404,6 +431,8 @@ public static class Toasts
             });
         else if (a == GetTeamsAction)
             _ = GetTeamsAsync();
+        else if (a == RestartAction)
+            App.RunOnUi(App.RestartNow);
         else if (a == UpdateAction)
             App.RunOnUi(() =>
             {
