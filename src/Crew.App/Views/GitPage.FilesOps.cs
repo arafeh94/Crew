@@ -1,0 +1,514 @@
+using Crew.App.Services;
+using Crew.Core.Git;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Foundation;
+using Windows.Storage;
+using static Crew.App.Views.WindowHelpers;
+
+namespace Crew.App.Views;
+
+/// <summary>
+/// The Git tab's Files: what can be done to the folder, each on a click (right-click menu, toolbar, keys, drag): new
+/// file and folder, rename, duplicate, delete (to the Recycle Bin), cut, copy and paste (Explorer's clipboard too),
+/// drag to move (Ctrl copies; files from Explorer come in), undo, add to .gitignore, copy paths, open elsewhere.
+/// </summary>
+internal sealed partial class GitPage
+{
+    /// <summary>The changes made, newest last: Ctrl+Z undoes one batch (a paste of three files is one).</summary>
+    private readonly Stack<IReadOnlyList<FileChange>> _undo = new();
+    /// <summary>What Copy or Cut put on the clipboard (full paths), to know a paste is ours and whether it was a cut.</summary>
+    private (List<string> Full, bool Cut)? _clip;
+    private (string Path, Point At)? _press;
+    private string? _compareWith;
+    /// <summary>The files being dragged from the list (full paths), until the drop is done.</summary>
+    private string[]? _dragFiles;
+    private DispatcherTimerLite? _openOnHover;
+
+    private IEnumerable<string> CutRels() =>
+        _clip is { Cut: true } c ? c.Full.Select(f => RepoFileOps.Rel(_repo, f)).OfType<string>() : [];
+
+    /// <summary>Each row as it's built: its right-click menu, double-click (keeps a file's tab), and dragging.</summary>
+    private void BuiltRow(FrameworkElement row, string path, bool folder)
+    {
+        _rowEls[path] = row;
+        row.RightTapped += (_, e) =>
+        {
+            e.Handled = true;
+            if (!_sel.Contains(path)) { Pick([path]); _anchor = path; }
+            ShowMenu(row, e.GetPosition(row), path);
+        };
+        if (!folder) row.DoubleTapped += (_, _) => _ = OpenTabAsync(path, focus: true);
+        row.PointerPressed += (_, e) =>
+        {
+            var p = e.GetCurrentPoint(row);
+            _press = p.Properties.IsLeftButtonPressed ? (path, p.Position) : null;
+        };
+        row.PointerMoved += async (_, e) =>
+        {
+            if (_press is not { } press || press.Path != path) return;
+            var p = e.GetCurrentPoint(row);
+            if (!p.Properties.IsLeftButtonPressed) { _press = null; return; }
+            if (Math.Abs(p.Position.X - press.At.X) + Math.Abs(p.Position.Y - press.At.Y) < 8) return;
+            _press = null;
+            row.ReleasePointerCaptures();
+            if (!_sel.Contains(path)) { Pick([path]); _anchor = path; }
+            try { await row.StartDragAsync(p); }
+            catch (Exception ex) { Log.Write("git files: drag: " + ex.Message); }
+        };
+        row.DragStarting += DragStarting;
+        row.DropCompleted += (_, _) => _dragFiles = null;
+        DropTarget(row, () => folder ? path : RepoFileOps.Parent(path));
+    }
+
+    // ---- The right-click menu -------------------------------------------------------------------------------------------
+
+    /// <summary>The menu for the picked rows (or, with no path, for the folder's empty space: the top).</summary>
+    private void ShowMenu(FrameworkElement at, Point where, string? path)
+    {
+        var menu = new MenuFlyout();
+        var picked = path is null ? [] : _sel.ToList();
+        var many = picked.Count > 1;
+        var folder = path is not null && IsFolder(path);
+        var into = path is null ? "" : folder ? path : RepoFileOps.Parent(path);
+        void Add(string text, string glyph, Action run, string? keys = null, bool enabled = true) => menu.Items.Add(MenuItem(text, glyph, run, keys, enabled));
+        void Line() { if (menu.Items.Count > 0 && menu.Items[^1] is not MenuFlyoutSeparator) menu.Items.Add(new MenuFlyoutSeparator()); }
+
+        if (path is null || folder)
+        {
+            Add("New file", "\uE710", () => NewItem(into, folder: false, at));
+            Add("New folder", "\uE8F4", () => NewItem(into, folder: true, at));
+            Line();
+        }
+        if (path is not null && !folder && !many)
+        {
+            Add("Open", "\uE8E5", () => _ = OpenTabAsync(path, focus: true), "Enter");
+            Add("Open with app", "\uE7AC", () => OpenWithApp(FullOf(path)));
+            if (FileAt(path) is { Status: "M" or "R" }) Add("Show changes", "\uE8A0", () => _ = ShowChangesAsync(path));
+            Add("Ask Claude", "\uE8BD", () => _ = AskAboutAsync(path));
+            Line();
+        }
+        if (!many)
+        {
+            var target = path is null ? _repo : FullOf(folder ? path : RepoFileOps.Parent(path));
+            Add("Show in Explorer", "\uE838", () => Reveal(path is null ? _repo : FullOf(path), select: path is not null));
+            Add("Open in terminal", "\uE756", () => OpenTerminalAt(target));
+            if (AgentApps.CodeExe() is not null) Add("Open in VS Code", "\uE943", () => OpenInCode(path is null ? _repo : FullOf(path)));
+            if (path is null || folder) Add("Search in folder", "\uE721", () => { SetFinding(true, scope: path); });
+            Line();
+        }
+        if (picked.Count > 0)
+        {
+            Add("Cut", "\uE8C6", () => _ = ClipAsync(cut: true), "Ctrl+X");
+            Add("Copy", "\uE8C8", () => _ = ClipAsync(cut: false), "Ctrl+C");
+        }
+        Add("Paste", "\uE77F", () => _ = PasteAsync(into), "Ctrl+V", enabled: _clip is not null || ClipHasFiles());
+        if (path is not null && !many) Add("Duplicate", "\uE8C8", () => _ = DuplicateAsync(path), "Ctrl+D");
+        Line();
+        if (picked.Count > 0)
+        {
+            var paths = picked.Select(FullOf).ToList();
+            Add(many ? "Copy paths" : "Copy path", "\uE71B", () => CopyText(string.Join(Environment.NewLine, paths)), "Ctrl+Shift+C");
+            Add(many ? "Copy relative paths" : "Copy relative path", "\uE71B", () => CopyText(string.Join(Environment.NewLine, picked)));
+            if (!many) Add("Copy name", "\uE8C8", () => CopyText(RepoFileOps.NameOf(path!)));
+            Line();
+        }
+        // Compare: two files picked, or one picked for later, then another.
+        var files = picked.Where(p => !IsFolder(p)).ToList();
+        if (files.Count == 2 && picked.Count == 2) Add("Compare these", "\uE8A0", () => _ = CompareAsync(files[0], files[1]));
+        else if (files.Count == 1 && picked.Count == 1)
+        {
+            var f = files[0];
+            if (_compareWith is { } other && other != f) Add($"Compare with {RepoFileOps.NameOf(other)}", "\uE8A0", () => _ = CompareAsync(other, f));
+            Add("Pick to compare", "\uE8A0", () => { _compareWith = f; Toast(_root, $"Picked {RepoFileOps.NameOf(f)}: right-click another file to compare."); });
+        }
+        Line();
+        if (picked.Count > 0)
+        {
+            if (!many) Add("Rename", "\uE8AC", () => Rename(path!), "F2");
+            Add(many ? $"Delete {picked.Count} items" : "Delete", "\uE74D", () => _ = DeleteAsync(picked), "Delete");
+            var untracked = picked.Where(p => IsFolder(p) || FileAt(p) is { Untracked: true }).ToList();
+            if (untracked.Count == picked.Count) Add("Add to .gitignore", "\uE8F8", () => _ = IgnoreAsync(picked));
+            Line();
+        }
+        if (path is not null && folder)
+        {
+            Add("Expand all inside", "\uE740", () =>
+            {
+                _openDirs.Add(path);
+                _openDirs.UnionWith(_folderPaths.Where(f => RepoFileOps.Within(f, path)));
+                ShowDir();
+            });
+        }
+        if (path is null)
+        {
+            Add("Refresh", "\uE72C", () => _ = LoadDirAsync());
+            Add("Collapse all", "\uE73F", CollapseAll);
+            Add("Expand all", "\uE740", ExpandAll);
+        }
+        if (_undo.Count > 0) Add("Undo", "\uE7A7", () => _ = UndoAsync(), "Ctrl+Z");
+        while (menu.Items.Count > 0 && menu.Items[^1] is MenuFlyoutSeparator) menu.Items.RemoveAt(menu.Items.Count - 1);
+        menu.ShowAt(at, new FlyoutShowOptions { Position = where });
+    }
+
+    // ---- New, rename, duplicate, delete ------------------------------------------------------------------------------
+
+    private void NewItem(string into, bool folder, FrameworkElement at)
+    {
+        if (_repo.Length == 0) return;
+        var box = new NameBox(folder ? "New folder" : "New file", folder ? "Folder name" : "File name", "Create", RepoFileOps.NameProblem)
+        {
+            Note = "In " + (into.Length == 0 ? Name(_repo) : into) + (folder ? "" : " · a/b.txt makes folders"),
+        };
+        box.Done = async name =>
+        {
+            var rel = RepoFileOps.Join(into, name.Trim().Trim('/'));
+            try
+            {
+                var made = await Task.Run(() => folder ? RepoFileOps.NewFolder(_repo, rel) : RepoFileOps.NewFile(_repo, rel));
+                _undo.Push([made]);
+                OpenParents(rel);
+                if (folder) _openDirs.Add(rel);
+                await LoadDirAsync();
+                Pick([rel]);
+                _anchor = rel;
+                _dirTree.BringIntoView(rel);
+                if (!folder) await OpenTabAsync(rel, focus: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+            {
+                Toast(_root, First(ex.Message), error: true);
+            }
+        };
+        box.ShowAt(at);
+    }
+
+    private void Rename(string path)
+    {
+        var name = RepoFileOps.NameOf(path);
+        var folder = IsFolder(path);
+        var box = new NameBox("Rename", "New name", "Rename", n => n.Contains('/') ? "No / in a name." : RepoFileOps.NameProblem(n));
+        box.Done = async typed =>
+        {
+            if (typed == name) return;
+            try
+            {
+                var change = await Task.Run(() => RepoFileOps.Rename(_repo, path, typed));
+                _undo.Push([change]);
+                var to = RepoFileOps.Join(RepoFileOps.Parent(path), typed);
+                Moved(path, to);
+                await LoadDirAsync();
+                Pick([to]);
+                _anchor = to;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+            {
+                Toast(_root, First(ex.Message), error: true);
+            }
+        };
+        var dot = folder ? -1 : name.LastIndexOf('.');
+        box.ShowAt(_rowEls.TryGetValue(path, out var row) ? row : _dirScroll, name, (0, dot > 0 ? dot : name.Length));
+    }
+
+    private async Task DuplicateAsync(string path) => await MoveOrCopyAsync([FullOf(path)], RepoFileOps.Parent(path), copy: true, said: null);
+
+    private async Task DeleteAsync(IReadOnlyList<string> paths)
+    {
+        if (paths.Count == 0) return;
+        var name = RepoFileOps.NameOf(paths[0]);
+        var unsaved = OpenTabs(t => paths.Any(p => RepoFileOps.Within(t.Path, p)) && t.Dirty).Any();
+        var body = (paths.Count == 1 ? $"{name} goes to the Recycle Bin." : $"{paths.Count} items go to the Recycle Bin.")
+            + (unsaved ? " Unsaved changes in open files are lost." : "");
+        if (!await ConfirmAsync(_root.XamlRoot, paths.Count == 1 ? $"Delete {name}?" : $"Delete {paths.Count} items?", body, "Delete", "Cancel")) return;
+        var gone = 0;
+        foreach (var p in paths)
+        {
+            try
+            {
+                await Task.Run(() => RecycleBin.Send(FullOf(p)));
+                gone++;
+                foreach (var tab in OpenTabs(t => RepoFileOps.Within(t.Path, p)).ToList()) await CloseTabAsync(tab, ask: false);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Toast(_root, First(ex.Message), error: true);
+            }
+        }
+        Pick([]);
+        await LoadDirAsync();
+        if (gone > 0) Toast(_root, gone == 1 ? $"{name} is in the Recycle Bin." : $"{gone} items are in the Recycle Bin.");
+    }
+
+    private async Task IgnoreAsync(IReadOnlyList<string> paths)
+    {
+        try
+        {
+            var added = await Task.Run(() => RepoFileOps.AddToGitignore(_repo, paths.Select(p => (p, IsFolder(p)))));
+            Toast(_root, added == 0 ? ".gitignore has them already." : $"Added {added} line{(added == 1 ? "" : "s")} to .gitignore.");
+            await LoadDirAsync();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Toast(_root, First(ex.Message), error: true);
+        }
+    }
+
+    // ---- Cut, copy, paste, drag --------------------------------------------------------------------------------------
+
+    /// <summary>Puts the picked rows on the clipboard as files (Explorer can paste them too), cut ones faded.</summary>
+    private async Task ClipAsync(bool cut)
+    {
+        var full = _sel.Select(FullOf).ToList();
+        if (full.Count == 0) return;
+        _clip = (full, cut);
+        _dirTree.Dim(cut ? _sel : []);
+        var package = new DataPackage { RequestedOperation = cut ? DataPackageOperation.Move : DataPackageOperation.Copy };
+        package.SetText(string.Join(Environment.NewLine, full));
+        var items = await StorageItemsAsync(full);
+        if (items.Count > 0) package.SetStorageItems(items, readOnly: !cut);
+        try { Clipboard.SetContent(package); }
+        catch (Exception ex) { Log.Write("git files: clipboard: " + ex.Message); }
+    }
+
+    private static bool ClipHasFiles()
+    {
+        try { return Clipboard.GetContent().Contains(StandardDataFormats.StorageItems); }
+        catch (Exception) { return false; } // another app holds the clipboard
+    }
+
+    private static async Task<List<IStorageItem>> StorageItemsAsync(IEnumerable<string> full)
+    {
+        var items = new List<IStorageItem>();
+        foreach (var f in full)
+        {
+            try { items.Add(Directory.Exists(f) ? await StorageFolder.GetFolderFromPathAsync(f) : await StorageFile.GetFileFromPathAsync(f)); }
+            catch (Exception ex) { Log.Write("git files: storage item: " + ex.Message); }
+        }
+        return items;
+    }
+
+    /// <summary>Pastes files from the clipboard (ours, or copied in Explorer) into a folder: a cut moves them.</summary>
+    private async Task PasteAsync(string folder)
+    {
+        if (_repo.Length == 0) return;
+        var view = Clipboard.GetContent();
+        var paths = new List<string>();
+        var cut = false;
+        if (view.Contains(StandardDataFormats.StorageItems))
+        {
+            try
+            {
+                paths = (await view.GetStorageItemsAsync()).Select(i => i.Path).Where(p => p.Length > 0).ToList();
+                cut = view.RequestedOperation.HasFlag(DataPackageOperation.Move);
+            }
+            catch (Exception ex) { Log.Write("git files: paste: " + ex.Message); }
+        }
+        if (_clip is { } ours && (paths.Count == 0 || paths.Order(StringComparer.OrdinalIgnoreCase).SequenceEqual(ours.Full.Order(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase)))
+            (paths, cut) = (ours.Full, ours.Cut);
+        if (paths.Count == 0) { Toast(_root, "Nothing to paste: copy files first."); return; }
+        await MoveOrCopyAsync(paths, folder, copy: !cut, said: null);
+        if (cut)
+        {
+            _clip = null;
+            _dirTree.Dim([]);
+            try { Clipboard.Clear(); }
+            catch (Exception) { }
+        }
+    }
+
+    /// <summary>
+    /// Moves or copies files and folders (full paths, from the repo or outside it) into a folder of the repo. A name
+    /// taken there asks before replacing (the old one goes to the Recycle Bin). Open files follow a move. One undo for
+    /// all of it; <paramref name="said"/> toasts what happened with Undo on it (a drag), null says nothing.
+    /// </summary>
+    private async Task MoveOrCopyAsync(IReadOnlyList<string> sources, string folder, bool copy, string? said)
+    {
+        var changes = new List<FileChange>();
+        foreach (var source in sources)
+        {
+            var name = Path.GetFileName(source.TrimEnd(Path.DirectorySeparatorChar));
+            try
+            {
+                FileChange? change;
+                if (copy) change = await Task.Run(() => RepoFileOps.Copy(_repo, source, folder));
+                else
+                {
+                    var to = Path.Combine(FullOf(folder), name);
+                    var taken = !to.Equals(Path.GetFullPath(source), StringComparison.OrdinalIgnoreCase) && (File.Exists(to) || Directory.Exists(to));
+                    if (taken && !await ConfirmAsync(_root.XamlRoot, $"Replace {name}?", $"{(folder.Length == 0 ? Name(_repo) : folder)} has a {name} already. It goes to the Recycle Bin.", "Replace", "Skip"))
+                        continue;
+                    change = await Task.Run(() => RepoFileOps.Move(_repo, source, folder, replace: taken, remove: RecycleBin.Send));
+                    if (change is { From: { } from } && RepoFileOps.Rel(_repo, from) is { } fromRel && RepoFileOps.Rel(_repo, change.To) is { } toRel) Moved(fromRel, toRel);
+                }
+                if (change is not null) changes.Add(change);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                Toast(_root, First(ex.Message), error: true);
+            }
+        }
+        if (changes.Count == 0) return;
+        _undo.Push(changes);
+        OpenParents(RepoFileOps.Join(folder, "x"));
+        await LoadDirAsync();
+        Pick(changes.Select(c => RepoFileOps.Rel(_repo, c.To)).OfType<string>());
+        if (_sel.Count > 0) _dirTree.BringIntoView(_sel[^1]);
+        if (said is not null) Toast(_root, said, action: ("Undo", () => _ = UndoAsync()));
+    }
+
+    /// <summary>Undoes the last change (a move goes back, something made goes to the Recycle Bin).</summary>
+    private async Task UndoAsync()
+    {
+        if (!_undo.TryPop(out var changes)) return;
+        foreach (var c in changes.Reverse())
+        {
+            try
+            {
+                await Task.Run(() => RepoFileOps.Undo(c, RecycleBin.Send));
+                if (c.From is { } from && RepoFileOps.Rel(_repo, c.To) is { } toRel && RepoFileOps.Rel(_repo, from) is { } fromRel) Moved(toRel, fromRel);
+                else if (c.From is null && RepoFileOps.Rel(_repo, c.To) is { } made)
+                    foreach (var tab in OpenTabs(t => RepoFileOps.Within(t.Path, made)).ToList()) await CloseTabAsync(tab, ask: false);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                Toast(_root, "Couldn't undo: " + First(ex.Message), error: true);
+            }
+        }
+        await LoadDirAsync();
+    }
+
+    /// <summary>A file or folder moved or renamed: its open files, opened folders and picks follow it.</summary>
+    private void Moved(string from, string to)
+    {
+        string Follow(string p) => p.Equals(from, StringComparison.Ordinal) ? to : to + p[from.Length..];
+        foreach (var dir in _openDirs.Where(d => RepoFileOps.Within(d, from)).ToList())
+        {
+            _openDirs.Remove(dir);
+            _openDirs.Add(Follow(dir));
+        }
+        for (var i = 0; i < _sel.Count; i++) if (RepoFileOps.Within(_sel[i], from)) _sel[i] = Follow(_sel[i]);
+        foreach (var tab in OpenTabs(t => !t.Diff && RepoFileOps.Within(t.Path, from)).ToList()) RetitleTab(tab, Follow(tab.Path));
+        if (_compareWith is { } c && RepoFileOps.Within(c, from)) _compareWith = Follow(c);
+    }
+
+    private void DragStarting(UIElement sender, DragStartingEventArgs e)
+    {
+        var full = _sel.Select(FullOf).ToList();
+        if (full.Count == 0) { e.Cancel = true; return; }
+        _dragFiles = [.. full];
+        e.AllowedOperations = DataPackageOperation.Copy; // to Explorer: a copy, never a move out of the repo
+        e.Data.RequestedOperation = DataPackageOperation.Copy;
+        e.Data.Properties["crew.files"] = string.Join("\n", full);
+        e.Data.SetText(string.Join(Environment.NewLine, full));
+        e.DragUI.SetContentFromDataPackage();
+        var deferral = e.GetDeferral();
+        _ = Fill();
+        async Task Fill()
+        {
+            try { if (await StorageItemsAsync(full) is { Count: > 0 } items) e.Data.SetStorageItems(items); }
+            finally { deferral.Complete(); }
+        }
+    }
+
+    /// <summary>A row or the list's empty space as a place to drop files: its folder outlined, opened after a moment.</summary>
+    private void DropTarget(UIElement target, Func<string> folderOf)
+    {
+        target.AllowDrop = true;
+        target.DragOver += (_, e) =>
+        {
+            e.Handled = true;
+            var folder = folderOf();
+            var ours = Ours(e.DataView);
+            if (ours is not null)
+            {
+                var into = FullOf(folder);
+                var bad = ours.Any(f => (into + Path.DirectorySeparatorChar).StartsWith(f.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                    || ours.All(f => string.Equals(Path.GetDirectoryName(f.TrimEnd(Path.DirectorySeparatorChar)), into.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase));
+                var copy = e.Modifiers.HasFlag(Windows.ApplicationModel.DataTransfer.DragDrop.DragDropModifiers.Control);
+                if (bad && !copy) { e.AcceptedOperation = DataPackageOperation.None; _dirTree.Target(null); return; }
+                e.AcceptedOperation = DataPackageOperation.Copy;
+                e.DragUIOverride.Caption = (copy ? "Copy to " : "Move to ") + (folder.Length == 0 ? Name(_repo) : RepoFileOps.NameOf(folder));
+                e.DragUIOverride.IsGlyphVisible = copy;
+            }
+            else if (e.DataView.Contains(StandardDataFormats.StorageItems))
+            {
+                e.AcceptedOperation = DataPackageOperation.Copy;
+                e.DragUIOverride.Caption = "Copy to " + (folder.Length == 0 ? Name(_repo) : RepoFileOps.NameOf(folder));
+            }
+            else { e.AcceptedOperation = DataPackageOperation.None; return; }
+            _dirTree.Target(folder);
+            OpenAfterAWhile(folder);
+        };
+        target.DragLeave += (_, _) => { _dirTree.Target(null); _openOnHover?.Stop(); };
+        target.Drop += async (_, e) =>
+        {
+            e.Handled = true;
+            _dirTree.Target(null);
+            _openOnHover?.Stop();
+            var folder = folderOf();
+            var copy = e.Modifiers.HasFlag(Windows.ApplicationModel.DataTransfer.DragDrop.DragDropModifiers.Control);
+            if (Ours(e.DataView) is { } sources)
+            {
+                _dragFiles = null;
+                await MoveOrCopyAsync(sources, folder, copy, (copy ? "Copied " : "Moved ") + Count(sources.Length) + " to " + (folder.Length == 0 ? Name(_repo) : RepoFileOps.NameOf(folder)));
+            }
+            else if (e.DataView.Contains(StandardDataFormats.StorageItems))
+            {
+                var deferral = e.GetDeferral();
+                List<string> paths;
+                try { paths = (await e.DataView.GetStorageItemsAsync()).Select(i => i.Path).Where(p => p.Length > 0).ToList(); }
+                finally { deferral.Complete(); }
+                await MoveOrCopyAsync(paths, folder, copy: true, "Copied " + Count(paths.Count) + " in");
+            }
+        };
+    }
+
+    /// <summary>The files a drag carries when it started in this list (null: from elsewhere, such as Explorer).</summary>
+    private string[]? Ours(DataPackageView view) =>
+        _dragFiles ?? (view.Properties.TryGetValue("crew.files", out var v) && v is string s ? s.Split('\n') : null);
+
+    private static string Count(int n) => n == 1 ? "1 item" : $"{n} items";
+
+    /// <summary>A closed folder something is held over opens after a moment, as in Explorer.</summary>
+    private void OpenAfterAWhile(string folder)
+    {
+        if (folder.Length == 0 || _openDirs.Contains(folder) || Filtering) { _openOnHover?.Stop(); return; }
+        _openOnHover ??= new DispatcherTimerLite(_root.DispatcherQueue, TimeSpan.FromMilliseconds(700));
+        _openOnHover.Start(folder, () =>
+        {
+            _openDirs.Add(folder);
+            ShowDir();
+        });
+    }
+
+    /// <summary>A one-shot timer for one key: starting it again for the same key keeps it running.</summary>
+    private sealed class DispatcherTimerLite(Microsoft.UI.Dispatching.DispatcherQueue queue, TimeSpan after)
+    {
+        private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _timer = queue.CreateTimer();
+        private string? _key;
+
+        public void Start(string key, Action run)
+        {
+            if (_key == key && _timer.IsRunning) return;
+            _key = key;
+            _timer.Stop();
+            _timer.Interval = after;
+            _timer.IsRepeating = false;
+            _timer.Tick += Tick;
+            _timer.Start();
+            void Tick(Microsoft.UI.Dispatching.DispatcherQueueTimer t, object o)
+            {
+                t.Tick -= Tick;
+                if (_key == key) run();
+            }
+        }
+
+        public void Stop()
+        {
+            _key = null;
+            _timer.Stop();
+        }
+    }
+}

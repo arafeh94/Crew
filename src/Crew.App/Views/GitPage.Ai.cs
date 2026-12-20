@@ -18,7 +18,7 @@ namespace Crew.App.Views;
 /// </summary>
 internal sealed partial class GitPage
 {
-    private readonly AgentBar _ask = new("Ask, or ask for a change…");
+    private readonly AgentBar _ask = new("Ask Claude…");
 
     /// <summary>Auto or Read only, in the ask box (kept between runs). A model without an auto mode has Read only alone.</summary>
     private readonly SearchPicker _mode = new("", "") { NoSearch = true };
@@ -445,10 +445,10 @@ internal sealed partial class GitPage
         var agent = thread?.IsAgent == true;
         var list = _listView.Visibility == Visibility.Visible;
         _ask.Input.IsReadOnly = agent && !list;
-        _ask.Input.PlaceholderText = list ? "Ask in a new thread…"
-            : agent ? "Agents take their work from Claude"
-            : _ask.Working ? "Claude is working: Stop, or start a new thread"
-            : GitAssist.Auto(_host.Settings) ? "Ask Claude, or ask for a change…  (@ for files, branches, issues)" : "Ask Claude about this repo…";
+        _ask.Input.PlaceholderText = list ? "Start a thread…"
+            : agent ? "Agent thread"
+            : _ask.Working ? "Claude is working…"
+            : "Ask Claude…";
     }
 
     // ---- What Claude sees: the chips over the box ----------------------------------------------------------------------

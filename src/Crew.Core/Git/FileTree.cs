@@ -24,21 +24,41 @@ public sealed class FileTree<T>
 
     private readonly Folder _root = new();
 
-    public FileTree(IEnumerable<T> files, Func<T, string> path)
+    /// <param name="folders">Folders to show even with no file in them (the Files tab's new empty folder), by path.</param>
+    public FileTree(IEnumerable<T> files, Func<T, string> path, IEnumerable<string>? folders = null)
     {
         foreach (var f in files)
         {
             var parts = path(f).Split('/', StringSplitOptions.RemoveEmptyEntries);
             if (parts.Length == 0) continue;
-            var node = _root;
-            foreach (var part in parts[..^1])
-            {
-                if (!node.Folders.TryGetValue(part, out var child))
-                    node.Folders[part] = child = new Folder { Path = node.Path.Length == 0 ? part : node.Path + "/" + part };
-                node = child;
-            }
-            node.Files.Add((parts[^1], f));
+            At(parts[..^1]).Files.Add((parts[^1], f));
         }
+        foreach (var folder in folders ?? []) At(folder.Split('/', StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    /// <summary>The folder at these parts from the top, made on the way when missing.</summary>
+    private Folder At(IEnumerable<string> parts)
+    {
+        var node = _root;
+        foreach (var part in parts)
+        {
+            if (!node.Folders.TryGetValue(part, out var child))
+                node.Folders[part] = child = new Folder { Path = node.Path.Length == 0 ? part : node.Path + "/" + part };
+            node = child;
+        }
+        return node;
+    }
+
+    /// <summary>Every folder's path, inside folded ones too (Expand all).</summary>
+    public IReadOnlyList<string> FolderPaths()
+    {
+        var paths = new List<string>();
+        void Walk(Folder f)
+        {
+            foreach (var sub in f.Folders.Values) { paths.Add(sub.Path); Walk(sub); }
+        }
+        Walk(_root);
+        return paths;
     }
 
     /// <summary>

@@ -1,0 +1,847 @@
+using System.Text;
+using Crew.App.Services;
+using Crew.Core.Git;
+using Crew.Core.Handlers;
+using Microsoft.UI.Input;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Shapes;
+using Windows.System;
+using static Crew.App.Views.WindowHelpers;
+
+namespace Crew.App.Views;
+
+/// <summary>
+/// The Git tab's Files: the files opened from the tree, in tabs over the middle column, as a browser's. Each tab has
+/// its file's icon and name, and × (● while it has unsaved edits; middle-click closes too); the picked one joins the
+/// page below it. Tabs can be dragged into another order and have a right-click menu (Close others, Close to the right
+/// …). Text files are edited in place (Ctrl+S saves, in the file's own encoding and line endings); a file a viewer
+/// shows (Markdown, PDF, Word, images … from the Marketplace) opens in its viewer, with Code beside Preview. Show
+/// changes and Compare open a diff in a tab too. Each repo keeps its own tabs; Branches or PRs hide them, Files shows
+/// them again. A slim line at the foot says where the file is, the cursor's line and column, the language, encoding and
+/// line endings. The folder is watched: what changes there (another editor, Claude, Explorer) shows in the tree, and
+/// in an open file with no unsaved edits.
+/// </summary>
+internal sealed partial class GitPage
+{
+    private readonly Grid _fileView = new() { Visibility = Visibility.Collapsed };
+    private readonly MonacoDiffView _fileCode = new();
+    private readonly StackPanel _tabStrip = new() { Orientation = Orientation.Horizontal, Spacing = 2 };
+    private readonly ScrollViewer _tabScroll = new()
+    {
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+        HorizontalScrollMode = ScrollMode.Enabled,
+        VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        VerticalScrollMode = ScrollMode.Disabled,
+    };
+    private readonly StackPanel _fileNote = new() { Spacing = 14, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 420, Visibility = Visibility.Collapsed };
+    private readonly TextBlock _footPath = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _footInfo = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+    private Button _viewSwitch = null!, _wrapButton = null!;
+    private bool _wrapOn = true;
+
+    /// <summary>Each repo's open tabs (by its folder), and the ones shown now.</summary>
+    private readonly Dictionary<string, RepoTabs> _repoTabs = new(StringComparer.OrdinalIgnoreCase);
+    private RepoTabs _tabsHere = new();
+    /// <summary>Saves asked of the page, by the file's key: done when it answers (true: written).</summary>
+    private readonly Dictionary<string, TaskCompletionSource<bool>> _saves = new(StringComparer.Ordinal);
+
+    private sealed class RepoTabs
+    {
+        public List<FileTab> Tabs { get; } = [];
+        public FileTab? Active { get; set; }
+    }
+
+    /// <summary>One open tab: a file of the repo, or a diff (Show changes, Compare); its element is built once and kept.</summary>
+    private sealed class FileTab
+    {
+        public required string Repo { get; init; }
+        /// <summary>The file, from the repo's top ("docs/a.md"); for a diff, the right-hand file.</summary>
+        public required string Path { get; set; }
+        /// <summary>A diff's key and sides (null: a file).</summary>
+        public string? DiffKey { get; init; }
+        public (string Left, string Right, string Old, string New)? Sides { get; set; }
+        public string? Title { get; init; }
+        public bool Diff => DiffKey is not null;
+        /// <summary>The page's name for the file: its full path with "/" (two repos can't mix up their docs/a.md).</summary>
+        public string Key => DiffKey ?? (Repo.TrimEnd('\\', '/') + "/" + Path).Replace('\\', '/');
+        public bool Loaded, Dirty;
+        public string View = "code";
+        public FileHandler? Viewer;
+        public string? Text, Note;
+        public Encoding? Encoding;
+        public DateTime Stamp;
+        public long Size;
+        public (int Line, int Col, string Lang, string Eol) Cursor;
+        public Border Root = null!;
+        public TextBlock Name = null!;
+        public FontIcon Icon = null!;
+        public Button Close = null!;
+        public Ellipse Dot = null!;
+        public bool Hovered;
+    }
+
+    private FileTab? _activeTab => _tabsHere.Active;
+    /// <summary>The file on screen from Files (Ask Claude's file chip): the picked tab while the tabs show.</summary>
+    private FileTab? _dirShown => _fileView.Visibility == Visibility.Visible ? _activeTab : null;
+    private bool FilesShown => _tabs.Selected == FilesTab;
+
+    private IEnumerable<FileTab> OpenTabs(Func<FileTab, bool> which) => _tabsHere.Tabs.Where(which);
+
+    /// <summary>The middle column's cover for the open files: the tab strip, the file, and its foot.</summary>
+    private void FileViewIn(Grid middle)
+    {
+        var p = P;
+        _footPath.Foreground = _footInfo.Foreground = Theme.B(p.Text3);
+        _footPath.FontFamily = SettingsKit.Mono;
+
+        // The strip: the tabs (scrolling sideways when they don't fit), then the file's actions.
+        var strip = new Grid { Padding = new Thickness(8, 6, 6, 0), ColumnSpacing = 6 };
+        strip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        strip.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _tabScroll.Content = _tabStrip;
+        _tabScroll.PointerWheelChanged += (_, e) =>
+        {
+            var by = e.GetCurrentPoint(_tabScroll).Properties.MouseWheelDelta;
+            _tabScroll.ChangeView(_tabScroll.HorizontalOffset - by, null, null, disableAnimation: true);
+            e.Handled = true;
+        };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 4) };
+        Button Act(string glyph, string name, Action run)
+        {
+            var b = IconButton(new FontIcon { Glyph = glyph, FontSize = 13 }, name);
+            b.Width = b.Height = 28;
+            b.CornerRadius = new CornerRadius(6);
+            b.Click += (_, _) => run();
+            actions.Children.Add(b);
+            return b;
+        }
+        _viewSwitch = Act("\uE943", "Code", () => { if (_activeTab is { Viewer: not null, Text: not null } t) SetView(t, t.View == "preview" ? "code" : "preview"); });
+        _wrapButton = Act("\uE751", "Wrap lines", () =>
+        {
+            _wrapOn = !_wrapOn;
+            _fileCode.WrapDocs(_wrapOn);
+            ShowActions();
+        });
+        Act("\uE81D", "Locate", () => { if (_activeTab is { } t) Locate(t.Path, focus: false); });
+        var more = Act("\uE712", "More", () => { });
+        var moreMenu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
+        moreMenu.Opening += (_, _) => { if (_activeTab is { } t) FillTabMenu(moreMenu, t, full: true); };
+        more.Flyout = moreMenu;
+        Grid.SetColumn(actions, 1);
+        strip.Children.Add(_tabScroll);
+        strip.Children.Add(actions);
+
+        // What's open: the code or viewer, or a note for a file nothing here shows.
+        var body = new Grid
+        {
+            Margin = new Thickness(8, 0, 8, 0),
+            CornerRadius = new CornerRadius(0, 8, 8, 8),
+            Background = Theme.B(p.Card),
+            Children = { _fileCode.Root, _fileNote },
+        };
+
+        var foot = new Grid { Padding = new Thickness(18, 4, 18, 6), ColumnSpacing = 16 };
+        foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        foot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(_footInfo, 1);
+        foot.Children.Add(_footPath);
+        foot.Children.Add(_footInfo);
+
+        _fileView.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _fileView.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        _fileView.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(body, 1);
+        Grid.SetRow(foot, 2);
+        _fileView.Children.Add(strip);
+        _fileView.Children.Add(body);
+        _fileView.Children.Add(foot);
+        _fileView.Background = Theme.B(p.Page);
+        _fileView.PreviewKeyDown += FileKeys;
+        Grid.SetRowSpan(_fileView, 3);
+        middle.Children.Add(_fileView);
+
+        _fileCode.DocDirty += (key, dirty) =>
+        {
+            if (TabOf(key) is not { } t) return;
+            t.Dirty = dirty;
+            PaintTab(t);
+        };
+        _fileCode.DocSave += (key, text) => _ = SaveAsync(key, text);
+        _fileCode.DocCursor += (line, col, lang, eol) =>
+        {
+            if (_activeTab is not { Diff: false } t) return;
+            t.Cursor = (line, col, lang, eol);
+            ShowFoot();
+        };
+        _fileCode.ViewerOpen += (path, line) =>
+        {
+            var rel = path.Contains(':') || path.StartsWith('/') ? RepoFileOps.Rel(_repo, path.Replace('/', '\\')) : path.TrimStart('/');
+            if (rel is null) { Toast(_root, "That file isn't in this repository.", error: true); return; }
+            if (!File.Exists(FullOf(rel))) { Toast(_root, $"{RepoFileOps.NameOf(rel)} isn't in the folder.", error: true); return; }
+            _ = OpenTabAsync(rel, focus: true, line > 0 ? (line, 1, 0) : null);
+        };
+        _fileCode.Key += key =>
+        {
+            switch (key)
+            {
+                case "closeTab": if (_activeTab is { } t) _ = CloseTabAsync(t, ask: true); break;
+                case "nextTab": NextTab(+1); break;
+                case "prevTab": NextTab(-1); break;
+            }
+        };
+        FileHandlerHost.Changed += HandlersChanged;
+    }
+
+    private void HandlersChanged()
+    {
+        // A viewer installed or removed: the open files take it, the picked one now.
+        foreach (var t in _repoTabs.Values.SelectMany(r => r.Tabs)) t.Loaded = false;
+        if (_dirShown is { } on) _ = ShowTabAsync(on, null);
+    }
+
+    private void FileKeys(object sender, KeyRoutedEventArgs e)
+    {
+        if (!Down(VirtualKey.Control)) return;
+        var t = _activeTab;
+        switch (e.Key)
+        {
+            case VirtualKey.S when t is { Diff: false }: e.Handled = true; _fileCode.SaveDoc(t.Key); break;
+            case VirtualKey.W when t is not null: e.Handled = true; _ = CloseTabAsync(t, ask: true); break;
+            case VirtualKey.Tab or VirtualKey.PageDown: e.Handled = true; NextTab(Down(VirtualKey.Shift) ? -1 : +1); break;
+            case VirtualKey.PageUp: e.Handled = true; NextTab(-1); break;
+        }
+    }
+
+    private FileTab? TabOf(string key) => _repoTabs.Values.SelectMany(r => r.Tabs).FirstOrDefault(t => t.Key == key);
+
+    // ---- The tab's element -------------------------------------------------------------------------------------------
+
+    private void BuildTab(FileTab t)
+    {
+        var p = P;
+        t.Icon = new FontIcon { Glyph = t.Diff ? "\uE8A0" : FileGlyph(t.Path), FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+        t.Name = new TextBlock { FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 170 };
+        t.Dot = new Ellipse { Width = 8, Height = 8, Fill = Theme.B(p.Text2), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+        t.Close = IconButton(new FontIcon { Glyph = "\uE711", FontSize = 9 }, "Close tab");
+        t.Close.Width = t.Close.Height = 20;
+        t.Close.CornerRadius = new CornerRadius(4);
+        t.Close.Click += (_, _) => _ = CloseTabAsync(t, ask: true);
+        var grid = new Grid { ColumnSpacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
+        var end = new Grid { Children = { t.Dot, t.Close } };
+        Grid.SetColumn(t.Name, 1);
+        Grid.SetColumn(end, 2);
+        grid.Children.Add(t.Icon);
+        grid.Children.Add(t.Name);
+        grid.Children.Add(end);
+        t.Root = new Border
+        {
+            Height = 32,
+            MinWidth = 96,
+            Padding = new Thickness(10, 0, 6, 0),
+            CornerRadius = new CornerRadius(8, 8, 0, 0),
+            Child = grid,
+            Background = Theme.B(p.Card, 0),
+        };
+        AutomationProperties.SetName(t.Root, t.Path);
+        ShowName(t);
+        Hover(t.Root, () => { t.Hovered = true; PaintTab(t); }, () => { t.Hovered = false; PaintTab(t); });
+        t.Root.Tapped += (_, _) => { if (_tabsHere.Tabs.Contains(t)) _ = ShowTabAsync(t, null); };
+        t.Root.RightTapped += (_, e) =>
+        {
+            e.Handled = true;
+            var menu = new MenuFlyout();
+            FillTabMenu(menu, t, full: false);
+            menu.ShowAt(t.Root, e.GetPosition(t.Root));
+        };
+        DragToReorder(t);
+        PaintTab(t);
+    }
+
+    private static void ShowName(FileTab t) => t.Name.Text = t.Title ?? RepoFileOps.NameOf(t.Path);
+
+    /// <summary>The picked tab joins the file below it (the page's colour, its name bright); × shows on it and on hover, ● while unsaved.</summary>
+    private void PaintTab(FileTab t)
+    {
+        var p = P;
+        var on = t == _tabsHere.Active;
+        t.Root.Background = Theme.B(on ? p.Card : p.Card2, on || t.Hovered ? (byte)255 : (byte)0);
+        t.Name.Foreground = Theme.B(on ? p.Text1 : p.Text2);
+        t.Name.FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
+        t.Icon.Foreground = Theme.B(on ? p.AccentText : p.Text3);
+        var close = t.Hovered || (on && !t.Dirty);
+        t.Close.Visibility = close ? Visibility.Visible : Visibility.Collapsed;
+        t.Dot.Visibility = t.Dirty && !t.Hovered ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>A tab dragged sideways moves among the others, as in a browser.</summary>
+    private void DragToReorder(FileTab t)
+    {
+        double? from = null;
+        var dragging = false;
+        t.Root.PointerPressed += (_, e) =>
+        {
+            var pt = e.GetCurrentPoint(t.Root);
+            if (pt.Properties.IsMiddleButtonPressed) { e.Handled = true; _ = CloseTabAsync(t, ask: true); return; }
+            if (pt.Properties.IsLeftButtonPressed) from = e.GetCurrentPoint(_tabStrip).Position.X;
+        };
+        t.Root.PointerMoved += (_, e) =>
+        {
+            if (from is not { } start) return;
+            var pt = e.GetCurrentPoint(_tabStrip);
+            if (!pt.Properties.IsLeftButtonPressed) { from = null; return; }
+            if (!dragging && Math.Abs(pt.Position.X - start) < 8) return;
+            if (!dragging) { dragging = true; t.Root.CapturePointer(e.Pointer); }
+            // Past the middle of a neighbour: swap with it.
+            var tabs = _tabsHere.Tabs;
+            var at = tabs.IndexOf(t);
+            var x = pt.Position.X;
+            var to = at;
+            for (var i = 0; i < tabs.Count; i++)
+            {
+                if (i == at) continue;
+                var left = tabs[i].Root.TransformToVisual(_tabStrip).TransformPoint(default).X;
+                var mid = left + tabs[i].Root.ActualWidth / 2;
+                if (i < at && x < mid) { to = i; break; }
+                if (i > at && x > mid) to = i;
+            }
+            if (to == at) return;
+            tabs.RemoveAt(at);
+            tabs.Insert(to, t);
+            _tabStrip.Children.Remove(t.Root);
+            _tabStrip.Children.Insert(to, t.Root);
+        };
+        void End()
+        {
+            from = null;
+            dragging = false;
+        }
+        t.Root.PointerReleased += (_, e) => { if (dragging) t.Root.ReleasePointerCapture(e.Pointer); End(); };
+        t.Root.PointerCaptureLost += (_, _) => End();
+        t.Root.PointerCanceled += (_, _) => End();
+    }
+
+    private void FillTabMenu(MenuFlyout menu, FileTab t, bool full)
+    {
+        menu.Items.Clear();
+        var tabs = _tabsHere.Tabs;
+        var at = tabs.IndexOf(t);
+        void Add(string text, string glyph, Action run, string? keys = null, bool enabled = true) => menu.Items.Add(MenuItem(text, glyph, run, keys, enabled));
+        if (!t.Diff)
+        {
+            Add("Save", "\uE74E", () => _fileCode.SaveDoc(t.Key), "Ctrl+S", enabled: t.Dirty);
+            if (tabs.Any(o => o.Dirty)) Add("Save all", "\uE74E", () => { foreach (var o in tabs.Where(o => o.Dirty)) _fileCode.SaveDoc(o.Key); });
+            menu.Items.Add(new MenuFlyoutSeparator());
+        }
+        Add("Close", "\uE711", () => _ = CloseTabAsync(t, ask: true), "Ctrl+W");
+        Add("Close others", "\uE711", () => _ = CloseManyAsync(tabs.Where(o => o != t).ToList()), enabled: tabs.Count > 1);
+        Add("Close to the right", "\uE711", () => _ = CloseManyAsync(tabs.Skip(at + 1).ToList()), enabled: at < tabs.Count - 1);
+        Add("Close saved", "\uE711", () => _ = CloseManyAsync(tabs.Where(o => !o.Dirty).ToList()));
+        Add("Close all", "\uE711", () => _ = CloseManyAsync(tabs.ToList()));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        var full_ = FullOf(t.Path);
+        Add("Copy path", "\uE71B", () => CopyText(full_));
+        Add("Copy relative path", "\uE71B", () => CopyText(t.Path));
+        Add("Locate", "\uE81D", () => Locate(t.Path, focus: true));
+        Add("Show in Explorer", "\uE838", () => Reveal(full_, select: true));
+        if (full)
+        {
+            Add("Open with app", "\uE7AC", () => OpenWithApp(full_));
+            if (AgentApps.CodeExe() is not null) Add("Open in VS Code", "\uE943", () => OpenInCode(full_, t.Cursor.Line));
+        }
+        if (!t.Diff && FileAt(t.Path) is { Status: "M" or "R" }) Add("Show changes", "\uE8A0", () => _ = ShowChangesAsync(t.Path));
+    }
+
+    // ---- Opening, showing, closing -----------------------------------------------------------------------------------
+
+    /// <summary>Opens a file of the repo in a tab (or picks its tab), at a place in it if given (a search result).</summary>
+    private async Task OpenTabAsync(string rel, bool focus = false, (int Line, int Col, int Len)? at = null)
+    {
+        if (_repo.Length == 0) return;
+        var t = _tabsHere.Tabs.FirstOrDefault(o => !o.Diff && o.Path == rel);
+        if (t is null)
+        {
+            t = new FileTab { Repo = _repo, Path = rel };
+            AddTab(t);
+        }
+        await ShowTabAsync(t, at);
+        if (focus && at is null) _fileCode.Root.Focus(FocusState.Programmatic);
+    }
+
+    /// <summary>A new tab goes after the picked one, as a browser's link does.</summary>
+    private void AddTab(FileTab t)
+    {
+        BuildTab(t);
+        var at = _tabsHere.Active is { } on ? _tabsHere.Tabs.IndexOf(on) + 1 : _tabsHere.Tabs.Count;
+        _tabsHere.Tabs.Insert(at, t);
+        _tabStrip.Children.Insert(at, t.Root);
+    }
+
+    /// <summary>Picks a tab: the cover shows, and its file is read again if it changed in the folder since.</summary>
+    private async Task ShowTabAsync(FileTab t, (int Line, int Col, int Len)? at)
+    {
+        var was = _tabsHere.Active;
+        _tabsHere.Active = t;
+        if (was is not null && was != t) PaintTab(was);
+        PaintTab(t);
+        if (FilesShown) _fileView.Visibility = Visibility.Visible;
+        t.Root.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+        if (was != t) ShowAskContext();
+        if (_follow && !t.Diff) Locate(t.Path, focus: false);
+        if (t.Diff)
+        {
+            _fileNote.Visibility = Visibility.Collapsed;
+            _fileCode.Root.Visibility = Visibility.Visible;
+            if (t.Sides is { } s) _fileCode.Show(t.Path, s.Left, s.Right, s.Old, s.New, whole: false, []);
+            ShowActions();
+            ShowFoot();
+            return;
+        }
+        await LoadTabAsync(t, at);
+    }
+
+    /// <summary>
+    /// Reads the tab's file (unless it's unchanged in the folder since it was read) and shows it: in the code view, its
+    /// viewer, or a note with what can be done (install a viewer, open it in its app).
+    /// </summary>
+    private async Task LoadTabAsync(FileTab t, (int Line, int Col, int Len)? at)
+    {
+        var full = RepoFileOps.Full(t.Repo, t.Path);
+        var stamp = File.Exists(full) ? File.GetLastWriteTimeUtc(full) : default;
+        if (!t.Loaded || (stamp != t.Stamp && !t.Dirty))
+        {
+            FileText read;
+            try { read = await Task.Run(() => RepoFiles.Read(full)); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { read = new FileText(null, "Couldn't read this file: " + First(ex.Message), null, false, 0); }
+            if (_tabsHere.Active != t) { t.Loaded = false; return; } // another tab was picked meanwhile: read again when it shows
+            var first = !t.Loaded;
+            t.Viewer = FileHandlerHost.ViewerFor(t.Path);
+            (t.Text, t.Note, t.Size, t.Stamp, t.Loaded) = (read.Text, read.Note, read.Size, stamp, true);
+            t.Encoding = read.Encoding ?? t.Encoding;
+            if (first || t.Text is null) t.View = t.Viewer is { } v && (v.Preview || t.Text is null) ? "preview" : "code";
+            if (t.Viewer is not null || t.Text is not null)
+                _fileCode.OpenDoc(t.Key, t.Text, readOnly: false, t.View, ViewerOf(t), FileOf(t), Reveal(at));
+        }
+        else if (t.Viewer is not null || t.Text is not null) _fileCode.ShowDoc(t.Key, t.View, Reveal(at));
+        var shows = t.Viewer is not null || t.Text is not null;
+        _fileCode.Root.Visibility = shows ? Visibility.Visible : Visibility.Collapsed;
+        _fileNote.Visibility = shows ? Visibility.Collapsed : Visibility.Visible;
+        if (!shows) ShowNote(t);
+        ShowActions();
+        ShowFoot();
+    }
+
+    private static object? Reveal((int Line, int Col, int Len)? at) => at is { } a ? new { line = a.Line, col = a.Col, len = a.Len } : null;
+
+    private static object? ViewerOf(FileTab t) => t.Viewer is { } v ? new { slug = v.Slug, binary = v.Binary } : null;
+
+    /// <summary>Where a viewer reads the file and what's beside it (https://repo.crew/…).</summary>
+    private static object FileOf(FileTab t)
+    {
+        static string Url(string rel) => "https://repo.crew/" + string.Join("/", rel.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.EscapeDataString));
+        var folder = RepoFileOps.Parent(t.Path);
+        return new { url = Url(t.Path), @base = Url(folder).TrimEnd('/') + "/", size = t.Size };
+    }
+
+    /// <summary>A file nothing here shows (binary, too big, gone): why, and what can be done.</summary>
+    private void ShowNote(FileTab t)
+    {
+        var p = P;
+        _fileNote.Children.Clear();
+        _fileNote.Children.Add(new FontIcon { Glyph = FileGlyph(t.Path), FontSize = 40, Foreground = Theme.B(p.Text3), HorizontalAlignment = HorizontalAlignment.Center });
+        _fileNote.Children.Add(new TextBlock { Text = RepoFileOps.NameOf(t.Path), FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), HorizontalAlignment = HorizontalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+        _fileNote.Children.Add(new TextBlock { Text = t.Note ?? "Nothing here shows this file.", FontSize = 13, Foreground = Theme.B(p.Text2), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center });
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
+        var full = FullOf(t.Path);
+        if (File.Exists(full))
+        {
+            if (FileHandlerHost.GalleryViewerFor(t.Path) is { } offer && !FileHandlerHost.IsInstalled(offer.Slug))
+            {
+                var install = CrewButton("\uE896", "Install " + offer.Name, primary: true);
+                install.Click += (_, _) =>
+                {
+                    try { FileHandlerHost.Install(offer); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Toast(_root, "Couldn't install it: " + First(ex.Message), error: true); }
+                };
+                buttons.Children.Add(install);
+            }
+            else
+            {
+                var market = CrewButton("\uE719", "Marketplace");
+                market.Click += (_, _) => App.OpenWidgetStore();
+                buttons.Children.Add(market);
+            }
+            var app = CrewButton("\uE7AC", "Open in app");
+            app.Click += (_, _) => OpenWithApp(full);
+            buttons.Children.Add(app);
+        }
+        _fileNote.Children.Add(buttons);
+    }
+
+    private void SetView(FileTab t, string view)
+    {
+        t.View = view;
+        _fileCode.ShowDoc(t.Key, view);
+        ShowActions();
+        ShowFoot();
+    }
+
+    /// <summary>The strip's actions for the picked tab: Code/Preview only for a file with a viewer and text, Wrap for code.</summary>
+    private void ShowActions()
+    {
+        var t = _activeTab;
+        var both = t is { Diff: false, Viewer: not null, Text: not null };
+        _viewSwitch.Visibility = both ? Visibility.Visible : Visibility.Collapsed;
+        if (both && _viewSwitch.Content is FontIcon icon)
+        {
+            var preview = t!.View == "preview";
+            icon.Glyph = preview ? "\uE943" : "\uE890";
+            AutomationProperties.SetName(_viewSwitch, preview ? "Code" : "Preview");
+        }
+        var code = t is { Diff: false, Text: not null } && (t.Viewer is null || t.View == "code");
+        _wrapButton.Visibility = code ? Visibility.Visible : Visibility.Collapsed;
+        if (_wrapButton.Content is FontIcon wrap) wrap.Foreground = Theme.B(_wrapOn ? P.AccentText : P.Text2);
+    }
+
+    /// <summary>The foot: where the file is; the cursor, language, encoding and line endings (or the viewer and size).</summary>
+    private void ShowFoot()
+    {
+        if (_activeTab is not { } t) { _footPath.Text = _footInfo.Text = ""; return; }
+        _footPath.Text = Name(t.Repo) + "/" + t.Path;
+        if (t.Diff && t.Sides is { } s) { _footInfo.Text = $"{s.Left}  ↔  {s.Right}"; return; }
+        var parts = new List<string>();
+        if (t.Text is not null && (t.Viewer is null || t.View == "code"))
+        {
+            if (t.Cursor.Line > 0) parts.Add($"Ln {t.Cursor.Line}, Col {t.Cursor.Col}");
+            if (t.Cursor.Lang.Length > 0) parts.Add(t.Cursor.Lang);
+            if (t.Encoding is { } e) parts.Add(RepoFiles.EncodingName(e));
+            if (t.Cursor.Eol.Length > 0) parts.Add(t.Cursor.Eol);
+        }
+        else
+        {
+            if (t.Viewer is { } v) parts.Add(v.Name);
+            if (t.Size > 0) parts.Add(SizeText(t.Size));
+        }
+        if (t.Dirty) parts.Add("Unsaved");
+        _footInfo.Text = string.Join("    ", parts);
+    }
+
+    private static string SizeText(long bytes) => bytes switch
+    {
+        < 1024 => $"{bytes} B",
+        < 1024 * 1024 => $"{bytes / 1024.0:0.#} KB",
+        _ => $"{bytes / 1024.0 / 1024.0:0.#} MB",
+    };
+
+    private void NextTab(int by)
+    {
+        var tabs = _tabsHere.Tabs;
+        if (tabs.Count < 2 || _activeTab is not { } t) return;
+        var at = (tabs.IndexOf(t) + by + tabs.Count) % tabs.Count;
+        _ = ShowTabAsync(tabs[at], null);
+    }
+
+    /// <summary>Closes a tab (asking first if it has unsaved edits: Save, Don't save, Cancel); false when it stays.</summary>
+    private async Task<bool> CloseTabAsync(FileTab t, bool ask)
+    {
+        if (ask && t.Dirty)
+        {
+            if (_tabsHere.Active != t) await ShowTabAsync(t, null);
+            var answer = await ChoiceAsync(_root.XamlRoot, $"Save changes to {RepoFileOps.NameOf(t.Path)}?", "Your changes are lost if you don't save them.", "Save", "Don't save", "Cancel");
+            if (answer == ContentDialogResult.None) return false;
+            if (answer == ContentDialogResult.Primary && !await SaveTabAsync(t)) return false;
+        }
+        var list = _repoTabs.Values.FirstOrDefault(r => r.Tabs.Contains(t));
+        if (list is null) return true;
+        var at = list.Tabs.IndexOf(t);
+        list.Tabs.RemoveAt(at);
+        if (list == _tabsHere) _tabStrip.Children.Remove(t.Root);
+        if (!t.Diff) _fileCode.CloseDoc(t.Key);
+        if (list.Active == t)
+        {
+            list.Active = null;
+            if (list == _tabsHere)
+            {
+                if (list.Tabs.Count > 0) await ShowTabAsync(list.Tabs[Math.Min(at, list.Tabs.Count - 1)], null);
+                else
+                {
+                    _fileView.Visibility = Visibility.Collapsed;
+                    ShowAskContext();
+                }
+            }
+        }
+        return true;
+    }
+
+    private async Task CloseManyAsync(IReadOnlyList<FileTab> tabs)
+    {
+        foreach (var t in tabs)
+            if (!await CloseTabAsync(t, ask: true)) return; // Cancel stops the rest
+    }
+
+    /// <summary>A file moved or renamed while open: its tab and its page follow it.</summary>
+    private void RetitleTab(FileTab t, string rel)
+    {
+        var from = t.Key;
+        t.Path = rel;
+        _fileCode.RenameDoc(from, t.Key);
+        t.Icon.Glyph = FileGlyph(rel);
+        AutomationProperties.SetName(t.Root, rel);
+        ShowName(t);
+        t.Loaded = false; // its viewer and address may differ now
+        if (_dirShown == t) _ = ShowTabAsync(t, null);
+    }
+
+    /// <summary>Leaving Files hides the open files (kept with their repo); coming back shows them.</summary>
+    private void ShowFileCover(bool files)
+    {
+        var show = files && _tabsHere.Tabs.Count > 0;
+        if (show == (_fileView.Visibility == Visibility.Visible)) return;
+        _fileView.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (show && _tabsHere.Active is { } t) _ = ShowTabAsync(t, null);
+        ShowAskContext();
+    }
+
+    /// <summary>Another repo: its own tabs show (the others are kept for when it's back).</summary>
+    private void SwitchTabsTo(string repo)
+    {
+        if (!_repoTabs.TryGetValue(repo, out var tabs)) _repoTabs[repo] = tabs = new RepoTabs();
+        if (tabs == _tabsHere) return;
+        _tabsHere = tabs;
+        _tabStrip.Children.Clear();
+        foreach (var t in tabs.Tabs) _tabStrip.Children.Add(t.Root);
+        _fileCode.ServeRepo(repo.Length > 0 ? repo : null);
+        WatchFolder(repo);
+        _fileView.Visibility = Visibility.Collapsed;
+        if (FilesShown && tabs.Active is { } on) _ = ShowTabAsync(on, null);
+        ShowFoot();
+    }
+
+    /// <summary>The folder was read again: the picked tab takes in a change there (never over unsaved edits).</summary>
+    private async Task RefreshTabAsync(FileTab t)
+    {
+        if (_dirShown != t || t.Diff) return;
+        var full = RepoFileOps.Full(t.Repo, t.Path);
+        var stamp = File.Exists(full) ? File.GetLastWriteTimeUtc(full) : default;
+        if (t.Loaded && stamp == t.Stamp) return;
+        if (t.Dirty) return; // its edits win; saving asks before writing over the folder's change
+        await LoadTabAsync(t, null);
+    }
+
+    // ---- Saving -----------------------------------------------------------------------------------------------------
+
+    /// <summary>Asks the page for the tab's text and waits until it's written (false: it wasn't).</summary>
+    private async Task<bool> SaveTabAsync(FileTab t)
+    {
+        if (!t.Dirty) return true;
+        var done = new TaskCompletionSource<bool>();
+        _saves[t.Key] = done;
+        _fileCode.SaveDoc(t.Key);
+        var first = await Task.WhenAny(done.Task, Task.Delay(TimeSpan.FromSeconds(10)));
+        _saves.Remove(t.Key);
+        return first == done.Task && done.Task.Result;
+    }
+
+    /// <summary>
+    /// Writes a file the page sent (Ctrl+S, Save): in the encoding it was read in. If it changed in the folder since it
+    /// was read, asks before writing over that.
+    /// </summary>
+    private async Task SaveAsync(string key, string text)
+    {
+        var ok = false;
+        try
+        {
+            if (TabOf(key) is not { } t) return;
+            var full = RepoFileOps.Full(t.Repo, t.Path);
+            if (File.Exists(full) && File.GetLastWriteTimeUtc(full) != t.Stamp)
+            {
+                string? disk = null;
+                try { disk = (await Task.Run(() => RepoFiles.Read(full))).Text; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                if (disk != t.Text && !await ConfirmAsync(_root.XamlRoot, $"{RepoFileOps.NameOf(t.Path)} changed", "It was changed outside Crew since it was opened here. Save yours over it?", "Save", "Cancel"))
+                    return;
+            }
+            try
+            {
+                var encoding = t.Encoding ?? new UTF8Encoding(false);
+                await Task.Run(() => RepoFiles.Save(full, text, encoding));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Toast(_root, $"Couldn't save {RepoFileOps.NameOf(t.Path)}: {First(ex.Message)}", error: true);
+                return;
+            }
+            (t.Text, t.Stamp, t.Size, t.Loaded) = (text, File.GetLastWriteTimeUtc(full), new FileInfo(full).Length, true);
+            _fileCode.SavedDoc(key, text);
+            ok = true;
+            if (t.Repo == _repo) _ = LoadDirAsync(); // its status letter
+        }
+        finally
+        {
+            if (_saves.TryGetValue(key, out var waiting)) waiting.TrySetResult(ok);
+        }
+    }
+
+    // ---- Diffs, Ask Claude -------------------------------------------------------------------------------------------
+
+    /// <summary>The file's changes since the last commit, in a tab of their own.</summary>
+    private async Task ShowChangesAsync(string rel)
+    {
+        var repo = _repo;
+        try
+        {
+            var head = await Task.Run(() => _git.AtHeadAsync(repo, rel, CancellationToken.None));
+            var now = await Task.Run(() => RepoFiles.Read(RepoFileOps.Full(repo, rel)));
+            if (repo != _repo) return;
+            if (now.Text is null) { Toast(_root, now.Note ?? "This file can't be compared.", error: true); return; }
+            OpenDiff("changes:" + rel, rel, RepoFileOps.NameOf(rel) + " · changes", ("Last commit", "Working copy", head ?? "", now.Text));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or GitException)
+        {
+            Toast(_root, "Couldn't read the changes: " + First(ex.Message), error: true);
+        }
+    }
+
+    /// <summary>Two files of the repo side by side.</summary>
+    private async Task CompareAsync(string left, string right)
+    {
+        var repo = _repo;
+        var a = await Task.Run(() => RepoFiles.Read(RepoFileOps.Full(repo, left)));
+        var b = await Task.Run(() => RepoFiles.Read(RepoFileOps.Full(repo, right)));
+        if (repo != _repo) return;
+        if (a.Text is null || b.Text is null) { Toast(_root, "Only text files can be compared.", error: true); return; }
+        _compareWith = null;
+        OpenDiff($"compare:{left}|{right}", right, $"{RepoFileOps.NameOf(left)} ↔ {RepoFileOps.NameOf(right)}", (left, right, a.Text, b.Text));
+    }
+
+    private void OpenDiff(string key, string rel, string title, (string Left, string Right, string Old, string New) sides)
+    {
+        var t = _tabsHere.Tabs.FirstOrDefault(o => o.DiffKey == key);
+        if (t is null)
+        {
+            t = new FileTab { Repo = _repo, Path = rel, DiffKey = key, Title = title };
+            AddTab(t);
+        }
+        t.Sides = sides;
+        _ = ShowTabAsync(t, null);
+    }
+
+    /// <summary>Ask Claude about a file: it opens, Ask Claude opens with the file on its chip, and the box takes the question.</summary>
+    private async Task AskAboutAsync(string rel)
+    {
+        await OpenTabAsync(rel);
+        if (_aiFolded) FoldAssistant(false);
+        _dropFile = null;
+        ShowAskContext();
+        _ask.Input.Focus(FocusState.Programmatic);
+    }
+
+    // ---- Watching the folder -------------------------------------------------------------------------------------------
+
+    private FileSystemWatcher? _watch;
+    private string? _watching;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _watchSoon;
+    /// <summary>A change is on its way to the UI thread (one at a time, however many the folder sends).</summary>
+    private int _watchQueued;
+    /// <summary>When the first change of a burst came: a busy folder (a build) is read at least every 2 s.</summary>
+    private DateTime _watchFirst;
+
+    /// <summary>
+    /// Watches the repo's folder for files made, deleted, renamed or written outside Crew (Explorer, an editor, Claude,
+    /// a build): the tree is read again half a second after the last change, and the open file with it. Git's own
+    /// folder is left out (the Git tab reads that).
+    /// </summary>
+    private void WatchFolder(string repo)
+    {
+        if (_watching == repo) return;
+        _watch?.Dispose();
+        (_watch, _watching) = (null, repo);
+        if (repo.Length == 0 || !Directory.Exists(repo)) return;
+        try
+        {
+            var w = new FileSystemWatcher(repo)
+            {
+                IncludeSubdirectories = true,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
+                InternalBufferSize = 64 * 1024,
+            };
+            void Seen(string full)
+            {
+                var rel = full.Length > repo.Length ? full[repo.Length..].TrimStart('\\', '/') : "";
+                if (rel.Equals(".git", StringComparison.OrdinalIgnoreCase) || rel.StartsWith(".git\\", StringComparison.OrdinalIgnoreCase)) return;
+                if (Interlocked.Exchange(ref _watchQueued, 1) == 0)
+                    _root.DispatcherQueue.TryEnqueue(() => { _watchQueued = 0; FolderChanged(repo); });
+            }
+            w.Created += (_, e) => Seen(e.FullPath);
+            w.Deleted += (_, e) => Seen(e.FullPath);
+            w.Changed += (_, e) => Seen(e.FullPath);
+            w.Renamed += (_, e) => { Seen(e.OldFullPath); Seen(e.FullPath); };
+            w.Error += (_, _) => _root.DispatcherQueue.TryEnqueue(() => FolderChanged(repo)); // too much at once: read it all
+            w.EnableRaisingEvents = FilesShown;
+            _watch = w;
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            Log.Write($"git files: can't watch {Name(repo)}: {First(ex.Message)}");
+        }
+    }
+
+    private void FolderChanged(string repo)
+    {
+        if (repo != _repo || !FilesShown) return; // Files reads the folder when it shows
+        if (_watchSoon is null)
+        {
+            _watchSoon = _root.DispatcherQueue.CreateTimer();
+            _watchSoon.Interval = TimeSpan.FromMilliseconds(500);
+            _watchSoon.IsRepeating = false;
+            _watchSoon.Tick += (_, _) =>
+            {
+                if (FilesShown) _ = LoadDirAsync();
+            };
+        }
+        if (_watchSoon.IsRunning && DateTime.UtcNow - _watchFirst > TimeSpan.FromSeconds(2)) return; // let it run
+        if (!_watchSoon.IsRunning) _watchFirst = DateTime.UtcNow;
+        _watchSoon.Stop();
+        _watchSoon.Start();
+    }
+
+    /// <summary>The folder is watched only while Files shows (it's read again when it shows).</summary>
+    private void WatchWhile(bool files)
+    {
+        if (_watch is null) return;
+        try { _watch.EnableRaisingEvents = files; }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException) { Log.Write("git files: watch: " + ex.Message); }
+    }
+
+    // ---- Icons -------------------------------------------------------------------------------------------------------
+
+    /// <summary>A file's icon by its kind (Segoe Fluent): code, document, picture, sound, video, archive, data …</summary>
+    internal static string FileGlyph(string path)
+    {
+        var name = RepoFileOps.NameOf(path).ToLowerInvariant();
+        var ext = System.IO.Path.GetExtension(name);
+        if (name is "dockerfile" or "makefile" or ".gitignore" or ".gitattributes" or ".editorconfig" || name.StartsWith(".env")) return "\uE713";
+        return ext switch
+        {
+            ".md" or ".markdown" or ".txt" or ".rst" or ".adoc" or ".doc" or ".docx" or ".odt" or ".rtf" => "\uE8A5",
+            ".pdf" => "\uEA90",
+            ".png" or ".jpg" or ".jpeg" or ".gif" or ".bmp" or ".webp" or ".ico" or ".svg" or ".tif" or ".tiff" or ".avif" => "\uEB9F",
+            ".mp3" or ".wav" or ".ogg" or ".flac" or ".m4a" or ".aac" => "\uE8D6",
+            ".mp4" or ".webm" or ".mov" or ".mkv" or ".avi" => "\uE714",
+            ".zip" or ".7z" or ".rar" or ".tar" or ".gz" or ".tgz" or ".nupkg" or ".jar" => "\uF012",
+            ".csv" or ".tsv" or ".xlsx" or ".xls" or ".ods" => "\uE80A",
+            ".json" or ".yaml" or ".yml" or ".toml" or ".xml" or ".ini" or ".cfg" or ".conf" or ".config" or ".props" or ".csproj" or ".sln" => "\uE713",
+            ".ttf" or ".otf" or ".woff" or ".woff2" => "\uE8D2",
+            ".html" or ".htm" => "\uE774",
+            ".exe" or ".dll" or ".so" or ".dylib" or ".bin" => "\uE7B8",
+            "" => "\uE8A5",
+            _ => "\uE943",
+        };
+    }
+}

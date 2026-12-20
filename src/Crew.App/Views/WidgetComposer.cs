@@ -125,7 +125,7 @@ internal sealed class WidgetComposer
         subline.Children.Add(Words(", then build it."));
 
         // The prompt: no box of its own inside the rounded panel; 2 lines, growing to 6.
-        Input = ComposerKit.Prompt("A widget that shows which of my PRs are waiting on review, oldest first…", 15, LineHeight, 2, 6);
+        Input = ComposerKit.Prompt("Describe a widget…", 15, LineHeight, 2, 6);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Input, "Describe the widget");
         Files = new AttachedFiles(message => { Error!.Text = message; Error.Visibility = Visibility.Visible; });
         Files.AcceptPaste(Input);
@@ -424,8 +424,8 @@ internal sealed class WidgetComposer
         Input.PlaceholderText = mode switch
         {
             null => _placeholder,
-            _ when heal => "Optional: what's wrong. Empty: Claude reads Crew's log and fixes what it finds…",
-            _ => "A feature for Crew: a button on each board card that copies the issue key…",
+            _ when heal => "What's wrong?",
+            _ => "Describe a feature…",
         };
         ShowBuildLabel();
         Build.IsEnabled = CanSend;

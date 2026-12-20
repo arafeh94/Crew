@@ -22,14 +22,14 @@ public class RepoFilesTests : IDisposable
     }
 
     [Fact]
-    public void Each_file_once_with_its_letter_and_a_rename_by_its_new_path()
+    public void Each_file_once_with_its_letter_a_rename_by_its_new_path_and_none_deleted_from_the_folder()
     {
         var listed = "README.md\0src/app.cs\0src/app.cs\0src/new.cs\0notes.txt\0src/gone.cs\0src/moved.cs\0clash.cs\0";
         var status = " M src/app.cs\0?? notes.txt\0A  src/new.cs\0 D src/gone.cs\0R  src/moved.cs\0src/old.cs\0UU clash.cs\0";
         Assert.Equal(
         [
-            new("README.md", ""), new("src/app.cs", "M"), new("src/new.cs", "A"), new("notes.txt", "A"),
-            new("src/gone.cs", "D"), new("src/moved.cs", "R"), new("clash.cs", "C"),
+            new("README.md", ""), new("src/app.cs", "M"), new("src/new.cs", "A"), new("notes.txt", "A") { Untracked = true },
+            new("src/moved.cs", "R"), new("clash.cs", "C"),
         ], RepoFiles.Parse(listed, status));
     }
 
@@ -37,7 +37,6 @@ public class RepoFilesTests : IDisposable
     [InlineData("AM", "A")] // new, then edited: still new
     [InlineData("RM", "R")]
     [InlineData("MM", "M")]
-    [InlineData("AD", "D")] // added, then deleted from the folder
     [InlineData(" T", "M")]
     [InlineData("AA", "C")]
     public void A_letter_says_what_the_folder_has_now(string xy, string letter) =>
@@ -52,13 +51,14 @@ public class RepoFilesTests : IDisposable
 
         var binary = Path.Combine(_root, "logo.png");
         File.WriteAllBytes(binary, [0x89, 0x50, 0x4E, 0x47, 0x00, 0x01]);
-        Assert.Equal((null, "A binary file: not shown here."), RepoFiles.ReadForView(binary));
+        Assert.Equal((null, "A binary file."), RepoFiles.ReadForView(binary));
+        Assert.True(RepoFiles.Read(binary).Binary);
 
         var big = Path.Combine(_root, "big.log");
         File.WriteAllText(big, new string('x', (int)RepoFiles.MaxShown + 1));
         var (none, note) = RepoFiles.ReadForView(big);
         Assert.Null(none);
-        Assert.StartsWith("Too big to show here (2 MB)", note);
+        Assert.StartsWith("Too big to show here (5 MB)", note);
 
         Assert.Null(RepoFiles.ReadForView(Path.Combine(_root, "gone.cs")).Text);
     }
@@ -100,7 +100,77 @@ public class RepoFilesTests : IDisposable
 
         Assert.Equal(
         [
-            new(".gitignore", ""), new("docs/new/plan.md", "A"), new("src/app.cs", "M"), new("src/renamed.cs", "R"),
+            new(".gitignore", ""), new("docs/new/plan.md", "A") { Untracked = true }, new("src/app.cs", "M"), new("src/renamed.cs", "R"),
         ], files.OrderBy(f => f.Path, StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void A_file_keeps_its_encoding_when_saved()
+    {
+        var bom = Path.Combine(_root, "bom.txt");
+        File.WriteAllText(bom, "é one\r\n", new UTF8Encoding(true));
+        var read = RepoFiles.Read(bom);
+        Assert.Equal("UTF-8 BOM", RepoFiles.EncodingName(read.Encoding!));
+        RepoFiles.Save(bom, read.Text + "two\r\n", read.Encoding!);
+        Assert.Equal([0xEF, 0xBB, 0xBF], File.ReadAllBytes(bom)[..3]);
+        Assert.Equal("é one\r\ntwo\r\n", RepoFiles.Read(bom).Text);
+
+        var plain = Path.Combine(_root, "plain.txt");
+        File.WriteAllText(plain, "é\n", new UTF8Encoding(false));
+        var p = RepoFiles.Read(plain);
+        Assert.Equal("UTF-8", RepoFiles.EncodingName(p.Encoding!));
+        RepoFiles.Save(plain, "è\n", p.Encoding!);
+        Assert.Equal(Encoding.UTF8.GetBytes("è\n"), File.ReadAllBytes(plain));
+
+        var latin = Path.Combine(_root, "latin.txt");
+        File.WriteAllBytes(latin, [0x63, 0x61, 0x66, 0xE9]); // "café" in Latin-1: not valid UTF-8
+        var l = RepoFiles.Read(latin);
+        Assert.Equal(("café", "Latin-1"), (l.Text, RepoFiles.EncodingName(l.Encoding!)));
+        RepoFiles.Save(latin, l.Text + "!", l.Encoding!);
+        Assert.Equal([0x63, 0x61, 0x66, 0xE9, 0x21], File.ReadAllBytes(latin));
+
+        var utf16 = Path.Combine(_root, "u16.txt");
+        File.WriteAllText(utf16, "hi", new UnicodeEncoding(false, true));
+        var u = RepoFiles.Read(utf16);
+        Assert.Equal(("hi", "UTF-16 LE", false), (u.Text, RepoFiles.EncodingName(u.Encoding!), u.Binary)); // zero bytes, but a BOM: text
+    }
+
+    [Fact]
+    public void A_big_binary_file_is_still_known_as_binary_for_a_viewer()
+    {
+        var big = Path.Combine(_root, "video.mp4");
+        var bytes = new byte[RepoFiles.MaxShown + 10];
+        bytes[5] = 0;
+        bytes[0] = 1;
+        File.WriteAllBytes(big, bytes);
+        var read = RepoFiles.Read(big);
+        Assert.True(read.Binary);
+        Assert.Equal(bytes.Length, read.Size);
+    }
+
+    [Fact]
+    public void Empty_folders_show_with_the_folders_inside_them_but_not_ones_holding_files()
+    {
+        var files = new List<RepoFile> { new("src/app.cs", ""), new("new/a.md", "A") };
+        var inside = new Dictionary<string, string[]> { ["empty"] = ["empty/deeper"], ["empty/deeper"] = [] };
+        var found = RepoFiles.EmptyFolders("new/\0empty/\0top.txt\0", files, d => inside.GetValueOrDefault(d, []));
+        Assert.Equal(["empty", "empty/deeper"], found);
+
+        var tree = new FileTree<RepoFile>(files, f => f.Path, found);
+        Assert.Equal(["empty", "empty/deeper", "new", "src"], tree.FolderPaths().Order(StringComparer.Ordinal));
+        Assert.Contains(tree.Rows(), r => r is FileTree<RepoFile>.FolderRow { Name: "empty/deeper" });
+    }
+
+    [Fact]
+    public async Task A_new_empty_folder_is_listed_but_an_ignored_one_isnt()
+    {
+        Task<string> Git(params string[] args) => _git.RunAsync(_root, args, CancellationToken.None);
+        await Git("init", "-q", "-b", "main");
+        await File.WriteAllTextAsync(Path.Combine(_root, ".gitignore"), "out/\n");
+        Directory.CreateDirectory(Path.Combine(_root, "made", "inner"));
+        Directory.CreateDirectory(Path.Combine(_root, "out", "x"));
+        var (files, folders) = await new GitWorkbench(_git).FolderAsync(_root, CancellationToken.None);
+        Assert.Equal([".gitignore"], files.Select(f => f.Path));
+        Assert.Equal(["made", "made/inner"], folders.Order(StringComparer.Ordinal));
     }
 }

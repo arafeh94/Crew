@@ -23,6 +23,7 @@ public sealed partial class MainWindow
 
     private void StartWidgets()
     {
+        FileHandlerHost.Start();
         var host = WidgetHost.Instance;
         host.Snapshot = Snapshot;
         host.FocusIssue = key =>

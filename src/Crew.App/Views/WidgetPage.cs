@@ -129,7 +129,7 @@ public sealed partial class WidgetPage
         var (buildRow, agentArrow) = SplitButton(_build, "Builder agent", primary: true);
         BuilderAgents.Arrow(agentArrow);
         _build.Click += (_, _) => _ = BuildAsync();
-        _bar = new AgentBar("Ask anything or describe a change", buildRow);
+        _bar = new AgentBar("Ask Claude…", buildRow);
         _bar.Send += () => _ = AskAsync(_bar.Request(), fromBar: true);
         _bar.Input.TextChanged += (_, _) => UpdateBuild();
         _bar.Files.Changed += UpdateBuild;

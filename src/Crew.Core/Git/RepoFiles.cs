@@ -4,23 +4,31 @@ namespace Crew.Core.Git;
 
 /// <summary>
 /// A file of the repo's folder, as the Git tab's Files lists it: its path from the top ("/"-separated) and its git
-/// status letter, as the changed-file rows show them: M changed, A new (added or not tracked yet), D deleted from the
-/// folder (git still has it), R renamed, C in conflict; "" unchanged.
+/// status letter, as the changed-file rows show them: M changed, A new (added or not tracked yet), R renamed, C in
+/// conflict; "" unchanged. <see cref="Untracked"/>: git doesn't know it yet (the "Add to .gitignore" kind).
 /// </summary>
-public sealed record RepoFile(string Path, string Status);
+public sealed record RepoFile(string Path, string Status)
+{
+    public bool Untracked { get; init; }
+}
 
-/// <summary>The Git tab's Files: what the folder holds (from git) and a file's text to show, read only.</summary>
+/// <summary>A file's text as the Files tab edits it, the encoding to save it in, or why it can't be shown as text.</summary>
+/// <param name="Binary">A zero byte near its start: a viewer may show it, the code view can't.</param>
+public sealed record FileText(string? Text, string? Note, Encoding? Encoding, bool Binary, long Size);
+
+/// <summary>The Git tab's Files: what the folder holds (from git), a file's text to show and edit, and saving it back.</summary>
 public static class RepoFiles
 {
-    /// <summary>The largest file Files shows; a bigger one gets a note instead.</summary>
-    public const long MaxShown = 2 * 1024 * 1024;
+    /// <summary>The largest file the code view opens; a bigger one gets a note instead.</summary>
+    public const long MaxShown = 5 * 1024 * 1024;
 
     /// <summary>How far a file is looked into for a zero byte, the mark of a binary file (as git does).</summary>
     private const int BinaryProbe = 8000;
 
     /// <summary>
     /// The files from <c>git ls-files -z --cached --others --exclude-standard</c> (tracked, and new ones not ignored), each
-    /// once, with its letter from <c>git status --porcelain=v1 -z --untracked-files=all</c>.
+    /// once, with its letter from <c>git status --porcelain=v1 -z --untracked-files=all</c>. A file deleted from the
+    /// folder isn't listed: the folder doesn't have it (the branch's changes still show it).
     /// </summary>
     public static IReadOnlyList<RepoFile> Parse(string listed, string status)
     {
@@ -28,14 +36,43 @@ public static class RepoFiles
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var files = new List<RepoFile>();
         foreach (var path in listed.Split('\0', StringSplitOptions.RemoveEmptyEntries))
-            if (seen.Add(path)) files.Add(new RepoFile(path, letters.GetValueOrDefault(path, "")));
+        {
+            if (!seen.Add(path)) continue;
+            var (letter, untracked) = letters.GetValueOrDefault(path, ("", false));
+            if (letter == "D") continue;
+            files.Add(new RepoFile(path, letter) { Untracked = untracked });
+        }
         return files;
     }
 
-    /// <summary>Each changed path's letter, from porcelain v1 with -z: "XY path", a rename's old path as the next entry.</summary>
-    private static Dictionary<string, string> Letters(string status)
+    /// <summary>
+    /// The folders with nothing listed in them, from <c>git ls-files -z --others --exclude-standard --directory</c>
+    /// (a folder of new files is one "dir/" entry there, and so is an empty one): those with no file of
+    /// <paramref name="files"/> under them, and the folders inside those (<paramref name="inside"/>: a folder's
+    /// subfolders, by path from the top), so a new folder made in Files shows before it has a file.
+    /// </summary>
+    public static IReadOnlyList<string> EmptyFolders(string directories, IReadOnlyList<RepoFile> files, Func<string, IEnumerable<string>> inside, int max = 500)
     {
-        var letters = new Dictionary<string, string>(StringComparer.Ordinal);
+        var holding = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var f in files)
+            for (var slash = f.Path.IndexOf('/'); slash > 0; slash = f.Path.IndexOf('/', slash + 1)) holding.Add(f.Path[..slash]);
+        var found = new List<string>();
+        var queue = new Queue<string>();
+        foreach (var entry in directories.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+            if (entry.EndsWith('/') && entry.TrimEnd('/') is { Length: > 0 } dir && !holding.Contains(dir)) queue.Enqueue(dir);
+        while (queue.Count > 0 && found.Count < max)
+        {
+            var dir = queue.Dequeue();
+            found.Add(dir);
+            foreach (var sub in inside(dir)) queue.Enqueue(sub);
+        }
+        return found;
+    }
+
+    /// <summary>Each changed path's letter, from porcelain v1 with -z: "XY path", a rename's old path as the next entry.</summary>
+    private static Dictionary<string, (string Letter, bool Untracked)> Letters(string status)
+    {
+        var letters = new Dictionary<string, (string, bool)>(StringComparer.Ordinal);
         var entries = status.Split('\0');
         for (var i = 0; i < entries.Length; i++)
         {
@@ -43,7 +80,7 @@ public static class RepoFiles
             if (e.Length < 4) continue;
             var (x, y, path) = (e[0], e[1], e[3..]);
             if (x is 'R' or 'C') i++; // the old path follows: not a file of its own
-            letters[path] = Letter(x, y);
+            letters[path] = (Letter(x, y), x == '?');
         }
         return letters;
     }
@@ -58,18 +95,61 @@ public static class RepoFiles
         return "M"; // M, T (type changed)
     }
 
-    /// <summary>
-    /// A file's text to show (null with a note when it can't be): a missing file, one over <see cref="MaxShown"/>, or a
-    /// binary one (a zero byte near its start) gets a note. Text is read as UTF-8 unless it starts with another BOM.
-    /// </summary>
+    /// <summary>A file's text to show (null with a note when it can't be), as <see cref="Read"/> without the encoding.</summary>
     public static (string? Text, string? Note) ReadForView(string fullPath)
     {
-        var info = new FileInfo(fullPath);
-        if (!info.Exists) return (null, "This file isn't in the folder now: git still has it, as it was last committed.");
-        if (info.Length > MaxShown) return (null, $"Too big to show here ({info.Length / (1024.0 * 1024.0):0.#} MB). Open it in your editor.");
-        var bytes = File.ReadAllBytes(fullPath);
-        if (Array.IndexOf(bytes, (byte)0, 0, Math.Min(bytes.Length, BinaryProbe)) >= 0) return (null, "A binary file: not shown here.");
-        using var reader = new StreamReader(new MemoryStream(bytes), new UTF8Encoding(false), detectEncodingFromByteOrderMarks: true);
-        return (reader.ReadToEnd(), null);
+        var read = Read(fullPath);
+        return (read.Text, read.Note);
     }
+
+    /// <summary>
+    /// A file's text and the encoding it's in: UTF-8 (with or without a BOM), UTF-16 or UTF-32 with a BOM, or Latin-1
+    /// when it isn't valid UTF-8, so saving it writes back the same bytes for what wasn't edited. A missing file, one
+    /// over <see cref="MaxShown"/>, or a binary one (a zero byte near its start) gets a note.
+    /// </summary>
+    public static FileText Read(string fullPath)
+    {
+        var info = new FileInfo(fullPath);
+        if (!info.Exists) return new(null, "This file isn't in the folder now.", null, false, 0);
+        byte[] bytes;
+        if (info.Length > MaxShown)
+        {
+            // Only its start, to tell a binary file (a viewer may show it) from text too big for the code view.
+            using var s = File.OpenRead(fullPath);
+            bytes = new byte[BinaryProbe];
+            bytes = bytes[..s.ReadAtLeast(bytes, BinaryProbe, throwOnEndOfStream: false)];
+        }
+        else bytes = File.ReadAllBytes(fullPath);
+        var bom = Bom(bytes);
+        if (bom is null && Array.IndexOf(bytes, (byte)0, 0, Math.Min(bytes.Length, BinaryProbe)) >= 0)
+            return new(null, "A binary file.", null, true, info.Length);
+        if (info.Length > MaxShown) return new(null, $"Too big to show here ({info.Length / (1024.0 * 1024.0):0.#} MB).", null, false, info.Length);
+        if (bom is { Encoding: var encoding, Skip: var skip }) return new(encoding.GetString(bytes, skip, bytes.Length - skip), null, encoding, false, info.Length);
+        try { return new(Strict.GetString(bytes), null, new UTF8Encoding(false), false, info.Length); }
+        catch (DecoderFallbackException) { return new(Encoding.Latin1.GetString(bytes), null, Encoding.Latin1, false, info.Length); }
+    }
+
+    private static readonly UTF8Encoding Strict = new(false, throwOnInvalidBytes: true);
+
+    private static (Encoding Encoding, int Skip)? Bom(byte[] b) => b switch
+    {
+        [0xEF, 0xBB, 0xBF, ..] => (new UTF8Encoding(true), 3),
+        [0xFF, 0xFE, 0x00, 0x00, ..] => (new UTF32Encoding(false, true), 4),
+        [0xFF, 0xFE, ..] => (new UnicodeEncoding(false, true), 2),
+        [0xFE, 0xFF, ..] => (new UnicodeEncoding(true, true), 2),
+        _ => null,
+    };
+
+    /// <summary>Writes the text back in the encoding it was read in (a BOM only if it had one).</summary>
+    public static void Save(string fullPath, string text, Encoding encoding) => File.WriteAllText(fullPath, text, encoding);
+
+    /// <summary>The encoding's name as the file view's foot shows it.</summary>
+    public static string EncodingName(Encoding e) => e switch
+    {
+        UTF8Encoding u => u.GetPreamble().Length > 0 ? "UTF-8 BOM" : "UTF-8",
+        UnicodeEncoding u => u.GetPreamble() is [0xFE, ..] ? "UTF-16 BE" : "UTF-16 LE",
+        UTF32Encoding => "UTF-32",
+        _ when e.CodePage == 28591 => "Latin-1",
+        _ => e.WebName,
+    };
 }

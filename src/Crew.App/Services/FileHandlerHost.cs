@@ -1,0 +1,98 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Crew.App.Views;
+using Crew.Core.Handlers;
+
+namespace Crew.App.Services;
+
+/// <summary>
+/// The Marketplace's file handlers for this user: viewers (Markdown, PDF, Word, pictures…) the Git tab's Files shows a
+/// file with, and language packs every code view (Files and the Diff tab) colours code with. The gallery ships in
+/// HandlerGallery; installed copies live in LocalState\FileHandlers, synced at start (newer gallery copies, and the
+/// preinstalled ones once).
+/// </summary>
+internal static class FileHandlerHost
+{
+    public static readonly string GalleryRoot = Path.Combine(AppContext.BaseDirectory, "HandlerGallery");
+    public static readonly HandlerStore Store = new(Path.Combine(Paths.LocalState, "FileHandlers"));
+
+    private static IReadOnlyList<FileHandler> _installed = [];
+    private static bool _started;
+
+    /// <summary>Installed or removed (also after the start's sync): on the UI thread.</summary>
+    public static event Action? Changed;
+
+    public static IReadOnlyList<FileHandler> Installed => _installed;
+    public static IReadOnlyList<FileHandler> Gallery() => HandlerGallery.List(GalleryRoot);
+
+    /// <summary>At start, in the background: the sync, then the language packs to the code views.</summary>
+    public static void Start()
+    {
+        if (_started) return; // a new window (theme change) starts the widgets again
+        _started = true;
+        MonacoDiffView.HandlersRoot = Store.Root;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var changed = Store.Sync(GalleryRoot);
+                if (changed.Count > 0) Log.Write($"file handlers: {string.Join(", ", changed)} put in");
+            }
+            catch (Exception ex) { Log.Write("file handlers: sync: " + ex.Message); }
+            Reload();
+        });
+    }
+
+    public static void Install(FileHandler item)
+    {
+        Store.Install(item);
+        Log.Write($"file handlers: {item.Slug} installed");
+        Reload();
+    }
+
+    public static void Remove(string slug)
+    {
+        Store.Remove(slug);
+        Log.Write($"file handlers: {slug} removed");
+        Reload();
+    }
+
+    public static bool IsInstalled(string slug) => _installed.Any(h => h.Slug == slug);
+
+    /// <summary>The installed viewer for a file (by its name), or null.</summary>
+    public static FileHandler? ViewerFor(string path) => HandlerGallery.For(_installed, path, HandlerKinds.Viewer);
+
+    /// <summary>The gallery's viewer that would show a file, installed or not (to offer it in Marketplace).</summary>
+    public static FileHandler? GalleryViewerFor(string path) => HandlerGallery.For(Gallery(), path, HandlerKinds.Viewer);
+
+    private static void Reload()
+    {
+        var installed = Store.Installed();
+        var packs = installed.Where(h => !h.IsViewer).Select(Pack).OfType<object>().ToList();
+        App.RunOnUi(() =>
+        {
+            _installed = installed;
+            MonacoDiffView.SetLanguages(packs);
+            Changed?.Invoke();
+        });
+    }
+
+    /// <summary>A language pack as the code page takes it: language.json with meta.json's file names.</summary>
+    private static object? Pack(FileHandler h)
+    {
+        try
+        {
+            if (JsonNode.Parse(File.ReadAllText(Path.Combine(h.Dir, "language.json"))) is not JsonObject lang) return null;
+            lang["extensions"] = new JsonArray(h.Extensions.Select(e => (JsonNode)e).ToArray());
+            lang["filenames"] = new JsonArray(h.Filenames.Select(e => (JsonNode)e).ToArray());
+            lang["prefixes"] = new JsonArray(h.Prefixes.Select(e => (JsonNode)e).ToArray());
+            lang["id"] ??= h.Slug;
+            return lang;
+        }
+        catch (Exception ex) when (ex is JsonException or IOException)
+        {
+            Log.Write($"file handlers: {h.Slug}: {ex.Message}");
+            return null;
+        }
+    }
+}

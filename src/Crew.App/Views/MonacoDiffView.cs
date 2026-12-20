@@ -75,6 +75,8 @@ internal sealed class MonacoDiffView
             _idle.Stop();
             DiffText.Changed -= TakeSize; // Loaded can come twice
             DiffText.Changed += TakeSize;
+            LanguagesChanged -= TakeLanguages;
+            LanguagesChanged += TakeLanguages;
             TakeSize(); // it may have changed in another diff meanwhile
             if (_web is null) Start();
         };
@@ -82,6 +84,7 @@ internal sealed class MonacoDiffView
         {
             if (_root.IsLoaded) return;
             DiffText.Changed -= TakeSize;
+            LanguagesChanged -= TakeLanguages;
             _idle.Start();
         };
     }
@@ -96,14 +99,105 @@ internal sealed class MonacoDiffView
         Post(_file);
     }
 
-    /// <summary>Shows one file as it is, read only, in one column (the Git tab's Files): no sides, no changes, no threads.</summary>
-    public void ShowOne(string path, string text)
+    // ---- The Git tab's Files: open files to edit, viewers, language packs -------------------------------------------
+
+    /// <summary>An open file as the page was last told: sent again to a new browser.</summary>
+    private sealed record DocState(string? Text, bool ReadOnly, object? Viewer, object? File);
+
+    private readonly Dictionary<string, DocState> _docs = new(StringComparer.Ordinal);
+    private (string Path, string View)? _docOn;
+    private string? _repoFolder;
+    private bool _wrap = true;
+
+    /// <summary>An open file's edits were saved or undone back (false) or it has unsaved ones (true).</summary>
+    public event Action<string, bool>? DocDirty;
+    /// <summary>Save this file with this text (Ctrl+S, or <see cref="SaveDoc"/>).</summary>
+    public event Action<string, string>? DocSave;
+    /// <summary>The cursor in the open file: line, column, language, line endings (0 and "": a viewer shows).</summary>
+    public event Action<int, int, string, string>? DocCursor;
+    /// <summary>A viewer's link to another file of the repo (path from the top, line or 0).</summary>
+    public event Action<string, int>? ViewerOpen;
+
+    /// <summary>
+    /// Opens a file of the folder, or takes it in again after it changed there: its text in the code view (null: a file
+    /// only its viewer shows), its viewer ({ slug, binary } or null) with the file's address ({ url, base, size }), shown
+    /// as "code" or "preview"; <paramref name="reveal"/> ({ line, col, len }) selects a search result.
+    /// </summary>
+    public void OpenDoc(string path, string? text, bool readOnly, string view, object? viewer, object? file, object? reveal = null)
     {
-        (_whole, _font, _threads) = (true, DiffText.Px, null);
-        Place = null;
-        _file = Json(new { type = "file", path, left = "", right = "", old = "", @new = text, whole = true, fontSize = _font, threads = Array.Empty<object>(), commentable = false, conflict = (object?)null, single = true });
-        Post(_file);
+        _docs[path] = new DocState(text, readOnly, viewer, file);
+        _docOn = (path, view);
+        Post(Json(new { type = "doc", path, text, readOnly, view, viewer, file, reveal, fontSize = _font }));
     }
+
+    /// <summary>Shows an open file again (another tab picked), as code or its preview, at a search result if given.</summary>
+    public void ShowDoc(string path, string view, object? reveal = null)
+    {
+        _docOn = (path, view);
+        Post(Json(new { type = "docShow", path, view, reveal }));
+    }
+
+    public void CloseDoc(string path)
+    {
+        _docs.Remove(path);
+        if (_docOn?.Path == path) _docOn = null;
+        Post(Json(new { type = "docClose", path }));
+    }
+
+    /// <summary>A file renamed or moved while open: its edits and place go with it.</summary>
+    public void RenameDoc(string from, string to)
+    {
+        if (_docs.Remove(from, out var d)) _docs[to] = d;
+        if (_docOn is { } on && on.Path == from) _docOn = (to, on.View);
+        Post(Json(new { type = "docRename", from, to }));
+    }
+
+    /// <summary>Asks the page for the file's text to save (it answers with <see cref="DocSave"/>).</summary>
+    public void SaveDoc(string path) => Post(Json(new { type = "docSaveNow", path }));
+
+    /// <summary>The file was written with the text the page sent last.</summary>
+    public void SavedDoc(string path, string text)
+    {
+        if (_docs.TryGetValue(path, out var d)) _docs[path] = d with { Text = text };
+        Post(Json(new { type = "docSaved", path }));
+    }
+
+    public void WrapDocs(bool on) => Post(Json(new { type = "docWrap", on = _wrap = on }));
+
+    /// <summary>
+    /// The repo whose files viewers read (https://repo.crew/&lt;path&gt;): set when the Files tab shows another repo.
+    /// </summary>
+    public void ServeRepo(string? folder)
+    {
+        if (_repoFolder == folder) return;
+        _repoFolder = folder;
+        if (_web?.CoreWebView2 is { } core) MapRepo(core);
+    }
+
+    private void MapRepo(CoreWebView2 core)
+    {
+        try { core.ClearVirtualHostNameToFolderMapping(RepoHost); }
+        catch (Exception) { } // none yet
+        if (_repoFolder is { } f && Directory.Exists(f))
+            core.SetVirtualHostNameToFolderMapping(RepoHost, f, CoreWebView2HostResourceAccessKind.Allow);
+    }
+
+    private const string RepoHost = "repo.crew", HandlersHost = "handlers.crew";
+
+    /// <summary>Where the installed file handlers are (https://handlers.crew/&lt;slug&gt;/): set once at start.</summary>
+    public static string? HandlersRoot { get; set; }
+
+    /// <summary>The installed language packs, for every code view (the Diff tab's too): the "languages" message.</summary>
+    private static string _languages = Json(new { type = "languages", packs = Array.Empty<object>() });
+    private static event Action? LanguagesChanged;
+
+    public static void SetLanguages(IReadOnlyList<object> packs)
+    {
+        _languages = Json(new { type = "languages", packs });
+        LanguagesChanged?.Invoke();
+    }
+
+    private void TakeLanguages() => Post(_languages);
 
     /// <summary>The open file's threads changed: new and changed cards are drawn, the rest (and replies being typed) stay.</summary>
     public void SetThreads(IReadOnlyList<object> threads, bool commentable = false) => Post(_threads = Json(new { type = "threads", threads, commentable }));
@@ -207,6 +301,12 @@ internal sealed class MonacoDiffView
             s.AreBrowserAcceleratorKeysEnabled = false; // no reload, print or the browser's find bar; copy still works
             s.IsStatusBarEnabled = false;
             core.SetVirtualHostNameToFolderMapping(Host, Path.Combine(AppContext.BaseDirectory, "DiffView"), CoreWebView2HostResourceAccessKind.Allow);
+            if (HandlersRoot is { } handlers)
+            {
+                Directory.CreateDirectory(handlers);
+                core.SetVirtualHostNameToFolderMapping(HandlersHost, handlers, CoreWebView2HostResourceAccessKind.Allow);
+            }
+            MapRepo(core);
             core.NavigationStarting += (_, e) => { if (!e.Uri.StartsWith($"https://{Host}/", StringComparison.OrdinalIgnoreCase)) e.Cancel = true; };
             core.NewWindowRequested += (_, e) => e.Handled = true;
             core.WebMessageReceived += (_, e) => Received(web, e.WebMessageAsJson);
@@ -254,6 +354,7 @@ internal sealed class MonacoDiffView
                 case "ready":
                     _ready = true;
                     Post(ThemeMessage());
+                    Post(_languages);
                     if (_file is not null)
                     {
                         Post(_file);
@@ -261,6 +362,22 @@ internal sealed class MonacoDiffView
                         Post(Json(new { type = "whole", on = _whole }));
                         Post(Json(new { type = "fontSize", px = _font }));
                     }
+                    if (_docs.Count > 0)
+                    {
+                        // A new browser: the open files as last saved or read (edits not saved were in the old one).
+                        if (!_wrap) Post(Json(new { type = "docWrap", on = false }));
+                        foreach (var (path, d) in _docs)
+                            if (path != _docOn?.Path) Post(Json(new { type = "doc", path, text = d.Text, readOnly = d.ReadOnly, view = "code", viewer = d.Viewer, file = d.File, fontSize = _font }));
+                        if (_docOn is { } on && _docs.TryGetValue(on.Path, out var shown))
+                            Post(Json(new { type = "doc", path = on.Path, text = shown.Text, readOnly = shown.ReadOnly, view = on.View, viewer = shown.Viewer, file = shown.File, fontSize = _font }));
+                    }
+                    break;
+                case "docDirty": DocDirty?.Invoke(S("path"), B("dirty")); break;
+                case "docSave": DocSave?.Invoke(S("path"), S("text")); break;
+                case "docCursor": DocCursor?.Invoke(I("line"), I("col"), S("lang"), S("eol")); break;
+                case "viewerOpen": ViewerOpen?.Invoke(S("path"), I("line")); break;
+                case "link" when Uri.TryCreate(S("href"), UriKind.Absolute, out var link) && link.Scheme is "https" or "http" or "mailto":
+                    _ = Windows.System.Launcher.LaunchUriAsync(link);
                     break;
                 case "position": Position?.Invoke(I("at"), I("count")); break;
                 case "reply": Reply?.Invoke(S("thread"), S("text")); break;
@@ -313,6 +430,7 @@ internal sealed class MonacoDiffView
             type = "theme",
             theme = new
             {
+                css = Crew.Core.Widgets.WidgetContext.CssVariables(WidgetHost.CurrentTheme()), // a viewer's --crew-* colours
                 dark = p.Dark, page = p.Page, card = p.Card, card2 = p.Card2, border = p.Border,
                 text1 = p.Text1, text2 = p.Text2, text3 = p.Text3,
                 accent = p.Accent, accentHover = p.AccentHover, accentPressed = p.AccentPressed, accentText = p.AccentText, onAccent = p.OnAccent,

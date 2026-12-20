@@ -697,6 +697,26 @@ internal static partial class WindowHelpers
     }
 
     /// <summary>
+    /// <see cref="ConfirmAsync"/> with a second answer (Save · Don't save · Cancel): Primary for <paramref name="yes"/>,
+    /// Secondary for <paramref name="other"/>, None for <paramref name="no"/>.
+    /// </summary>
+    public static async Task<ContentDialogResult> ChoiceAsync(XamlRoot root, string title, string body, string yes, string other, string no)
+    {
+        var dialog = new ContentDialog
+        {
+            XamlRoot = root,
+            RequestedTheme = Crew.App.Services.Theme.ElementTheme,
+            Title = title,
+            Content = body,
+            PrimaryButtonText = yes,
+            SecondaryButtonText = other,
+            CloseButtonText = no,
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        return await dialog.ShowAsync();
+    }
+
+    /// <summary>
     /// Crew''s standard (MUI) button: icon + uppercase label. primary = contained; text = text-only; otherwise outlined.
     /// </summary>
     public static Button CrewButton(string glyph, string label, bool primary = false, bool text = false) =>

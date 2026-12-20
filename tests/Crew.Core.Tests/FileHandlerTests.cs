@@ -1,0 +1,120 @@
+using Crew.Core.Handlers;
+
+namespace Crew.Core.Tests;
+
+/// <summary>File handlers: the gallery's meta.json, which handler takes a file, and the installed copies.</summary>
+public class FileHandlerTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "crew-handlers-" + Guid.NewGuid().ToString("N")[..8]);
+    private readonly string _gallery;
+    private readonly string _installed;
+
+    public FileHandlerTests()
+    {
+        _gallery = Path.Combine(_root, "gallery");
+        _installed = Path.Combine(_root, "installed");
+        Viewer("markdown", """{"name":"Markdown","type":"viewer","extensions":[".md","MARKDOWN"],"mode":"text","start":"preview","preinstalled":true,"version":"1.0","color":"info"}""");
+        Viewer("pdf", """{"name":"PDF","type":"viewer","extensions":[".pdf"],"mode":"binary"}""");
+        Viewer("env", """{"name":"Env","type":"viewer","prefixes":[".env"],"filenames":[".envrc"],"mode":"text","start":"preview"}""");
+        Language("dotenv", """{"name":"dotenv","type":"language","prefixes":[".env"],"preinstalled":true}""");
+        Language("makefile", """{"name":"Makefile","type":"language","filenames":["Makefile"],"extensions":[".mk"]}""");
+        Language("ignore", """{"name":"Ignore files","type":"language","extensions":[".gitignore"]}""");
+        Directory.CreateDirectory(Path.Combine(_gallery, "broken"));
+        File.WriteAllText(Path.Combine(_gallery, "broken", "meta.json"), """{"name":"No page","type":"viewer"}""");
+        Directory.CreateDirectory(Path.Combine(_gallery, HandlerGallery.Shared));
+        File.WriteAllText(Path.Combine(_gallery, HandlerGallery.Shared, "crew-handler.js"), "// v1");
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_root, true); }
+        catch (IOException) { }
+    }
+
+    private void Viewer(string slug, string meta)
+    {
+        var dir = Path.Combine(_gallery, slug);
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "meta.json"), meta);
+        File.WriteAllText(Path.Combine(dir, "index.html"), "<html></html>");
+    }
+
+    private void Language(string slug, string meta)
+    {
+        var dir = Path.Combine(_gallery, slug);
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "meta.json"), meta);
+        File.WriteAllText(Path.Combine(dir, "language.json"), """{"id":"x"}""");
+    }
+
+    [Fact]
+    public void The_gallery_lists_handlers_with_their_page_or_grammar_and_skips_the_rest()
+    {
+        var all = HandlerGallery.List(_gallery);
+        Assert.Equal(["dotenv", "env", "ignore", "makefile", "markdown", "pdf"], all.Select(h => h.Slug).Order(StringComparer.Ordinal));
+        var md = all.Single(h => h.Slug == "markdown");
+        Assert.Equal([".md", ".markdown"], md.Extensions);
+        Assert.Equal((true, false, true, "info", "1.0"), (md.Preview, md.Binary, md.Preinstalled, md.Color, md.Version));
+        Assert.True(all.Single(h => h.Slug == "pdf").Binary);
+        Assert.Equal(HandlerKinds.Language, all.Single(h => h.Slug == "makefile").Kind);
+    }
+
+    [Theory]
+    [InlineData("docs/README.md", "viewer", "markdown")]
+    [InlineData("NOTES.MD", "viewer", "markdown")]
+    [InlineData("spec.pdf", "viewer", "pdf")]
+    [InlineData(".env", "viewer", "env")]
+    [InlineData("app/.env.local", "viewer", "env")]
+    [InlineData(".envrc", "viewer", "env")]
+    [InlineData("main.cs", "viewer", null)]
+    [InlineData(".env.production", "language", "dotenv")]
+    [InlineData("Makefile", "language", "makefile")]
+    [InlineData("rules.mk", "language", "makefile")]
+    [InlineData(".gitignore", "language", "ignore")]
+    [InlineData("README", "language", null)]
+    public void A_file_goes_to_its_name_then_prefix_then_extension(string path, string kind, string? slug) =>
+        Assert.Equal(slug, HandlerGallery.For(HandlerGallery.List(_gallery), path, kind)?.Slug);
+
+    [Fact]
+    public void Start_installs_the_preinstalled_once_with_shared_files_and_a_removed_one_stays_removed()
+    {
+        var store = new HandlerStore(_installed);
+        Assert.Equal(["dotenv", "markdown"], store.Sync(_gallery).Order(StringComparer.Ordinal));
+        Assert.True(File.Exists(Path.Combine(_installed, "markdown", "index.html")));
+        Assert.True(File.Exists(Path.Combine(_installed, HandlerGallery.Shared, "crew-handler.js")));
+        Assert.Equal(["dotenv", "markdown"], store.Installed().Select(h => h.Slug).Order(StringComparer.Ordinal));
+
+        store.Remove("markdown");
+        Assert.False(store.IsInstalled("markdown"));
+        Assert.Empty(store.Sync(_gallery)); // not put back
+
+        store.Install(HandlerGallery.List(_gallery).Single(h => h.Slug == "pdf"));
+        Assert.True(store.IsInstalled("pdf"));
+        Assert.Empty(store.Sync(_gallery)); // nothing new in the gallery
+    }
+
+    [Fact]
+    public void A_newer_gallery_copy_replaces_an_installed_one_and_its_shared_files()
+    {
+        var store = new HandlerStore(_installed);
+        store.Sync(_gallery);
+        File.WriteAllText(Path.Combine(_gallery, "markdown", "index.html"), "<html>v2</html>");
+        File.WriteAllText(Path.Combine(_gallery, "markdown", "extra.js"), "x");
+        File.WriteAllText(Path.Combine(_gallery, HandlerGallery.Shared, "crew-handler.js"), "// v2");
+        Assert.Equal(["markdown"], store.Sync(_gallery));
+        Assert.Equal("<html>v2</html>", File.ReadAllText(Path.Combine(_installed, "markdown", "index.html")));
+        Assert.True(File.Exists(Path.Combine(_installed, "markdown", "extra.js")));
+        Assert.Equal("// v2", File.ReadAllText(Path.Combine(_installed, HandlerGallery.Shared, "crew-handler.js")));
+    }
+
+    [Fact]
+    public void Shipped_handlers_all_read_and_take_some_file()
+    {
+        var shipped = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "Crew.App", "HandlerGallery"));
+        if (!Directory.Exists(shipped)) return;
+        var folders = Directory.GetDirectories(shipped).Where(d => !Path.GetFileName(d).StartsWith('_')).ToList();
+        var listed = HandlerGallery.List(shipped);
+        Assert.Equal(folders.Count, listed.Count);
+        Assert.All(listed, h => Assert.True(h.Extensions.Count + h.Filenames.Count + h.Prefixes.Count > 0, h.Slug + " takes no file"));
+    }
+}

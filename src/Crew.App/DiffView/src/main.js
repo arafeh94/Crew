@@ -182,6 +182,9 @@ function languageOf(path) {
   const name = path.slice(path.lastIndexOf('/') + 1).toLowerCase();
   const dot = name.lastIndexOf('.');
   const ext = dot >= 0 ? name.slice(dot) : '';
+  // Installed language packs first: by name, then name prefix (.env.local), then extension.
+  const packed = packs.names.get(name) ?? packs.prefixes.find(([p]) => name.startsWith(p))?.[1] ?? (ext ? packs.exts.get(ext) : undefined);
+  if (packed) return packed;
   const langs = monaco.languages.getLanguages();
   for (const l of langs) if (l.filenames?.some((f) => f.toLowerCase() === name)) return l.id;
   if (ext) for (const l of langs) if (l.extensions?.some((e) => e.toLowerCase() === ext)) return l.id;
@@ -196,15 +199,7 @@ function showFile(m) {
   currentPath = m.path;
   pendingReveal = null;
   const lang = languageOf(m.path);
-  // One file as it is (the Git tab's Files): a plain editor in the diff's place, no sides' names.
-  const single = !!m.single;
-  $('sides').style.display = $('editor').style.display = single ? 'none' : '';
-  $('one').style.display = single ? '' : 'none';
-  if (single) {
-    if (m.fontSize) setFont(m.fontSize);
-    showOne(m.new ?? '', lang);
-    return;
-  }
+  showPane('diff');
   const was = diff.getModel();
   const original = monaco.editor.createModel(m.old ?? '', lang);
   const modified = monaco.editor.createModel(m.new ?? '', lang);
@@ -222,34 +217,265 @@ function showFile(m) {
   setConflict(m.conflict ?? null);
 }
 
-/** The one-file view (the Git tab's Files): read only, one line-number column, made the first time it's needed. */
-let one = null;
+/** What fills the page: the diff (with its sides' names), one open file's code, or a viewer. */
+function showPane(which) {
+  $('sides').style.display = $('editor').style.display = which === 'diff' ? '' : 'none';
+  $('one').style.display = which === 'one' ? '' : 'none';
+  $('frames').style.display = which === 'frame' ? '' : 'none';
+}
 
-function showOne(text, lang) {
-  one ??= monaco.editor.create($('one'), {
-    readOnly: true,
-    domReadOnly: true,
-    readOnlyMessage: { value: 'Read only: edit the file in your editor.' },
+const filesShown = () => $('one').style.display !== 'none' || $('frames').style.display !== 'none';
+
+// ---------------------------------------------------------------- the Git tab's Files: open files, viewers, languages
+
+/**
+ * The open files by path: the text being edited (a model; null for a file only a viewer shows), where it was scrolled,
+ * the version last saved, and its viewer (a Marketplace file handler) with the file's address for it.
+ */
+const docs = new Map();
+let docOn = null;
+let one = null;
+let wrap = true;
+
+function oneEditor() {
+  if (one) return one;
+  one = monaco.editor.create($('one'), {
     automaticLayout: true,
-    wordWrap: 'on',
+    wordWrap: wrap ? 'on' : 'off',
     minimap: { enabled: false },
     scrollBeyondLastLine: false,
     glyphMargin: false,
-    folding: false,
+    folding: true,
     lineNumbersMinChars: 4,
     lineDecorationsWidth: 10,
     fontFamily: "'Cascadia Mono', Consolas, monospace",
     fontSize,
-    renderLineHighlight: 'none',
-    occurrencesHighlight: 'off',
+    renderLineHighlight: 'line',
+    occurrencesHighlight: 'singleFile',
     stickyScroll: { enabled: false },
     scrollbar: { verticalScrollbarSize: 12, horizontalScrollbarSize: 12, useShadows: false, alwaysConsumeMouseWheel: false },
     fixedOverflowWidgets: true,
+    readOnlyMessage: { value: 'Read only.' },
   });
-  const was = one.getModel();
-  one.setModel(monaco.editor.createModel(text, lang));
-  was?.dispose();
-  one.setScrollTop(0);
+  one.onDidChangeModelContent(markDirty);
+  one.onDidChangeCursorPosition(cursorSoon);
+  return one;
+}
+
+/** A file opened (or read again from the folder): its text, viewer and how to show it. */
+function openDoc(m) {
+  let d = docs.get(m.path);
+  if (!d) {
+    d = { path: m.path, model: null, view: null, saved: 0, dirty: false, saving: null };
+    docs.set(m.path, d);
+  }
+  d.viewer = m.viewer ?? null;
+  d.file = m.file ?? null;
+  d.readOnly = !!m.readOnly;
+  if (typeof m.text === 'string') {
+    if (!d.model) {
+      d.model = monaco.editor.createModel(m.text, languageOf(m.path));
+      d.saved = d.model.getAlternativeVersionId();
+    } else if (!d.dirty && d.model.getValue() !== m.text) {
+      // Changed in the folder (another editor, Claude): taken in where it's scrolled; unsaved edits are never replaced.
+      const view = one && one.getModel() === d.model ? one.saveViewState() : null;
+      d.model.setValue(m.text);
+      d.saved = d.model.getAlternativeVersionId();
+      if (view) one.restoreViewState(view);
+    }
+  } else if (d.model && !m.viewer) {
+    d.model.dispose();
+    d.model = null;
+  }
+  if (m.fontSize && m.fontSize !== fontSize) setFont(m.fontSize);
+  showDoc(m.path, m.view, m.reveal);
+}
+
+function showDoc(path, view, at) {
+  const d = docs.get(path);
+  if (!d) return;
+  if (one && docOn && docOn !== path) {
+    const was = docs.get(docOn);
+    if (was?.model && one.getModel() === was.model) was.view = one.saveViewState();
+  }
+  docOn = path;
+  if ((view === 'preview' || !d.model) && d.viewer) {
+    showPane('frame');
+    showViewer(d);
+  } else if (d.model) {
+    showPane('one');
+    const ed = oneEditor();
+    if (ed.getModel() !== d.model) {
+      ed.setModel(d.model);
+      if (d.view) ed.restoreViewState(d.view);
+    }
+    ed.updateOptions({ readOnly: d.readOnly });
+    if (at) revealDoc(at);
+  }
+  sendCursor();
+}
+
+function markDirty() {
+  const d = docs.get(docOn);
+  if (!d?.model || one.getModel() !== d.model) return;
+  const dirty = d.model.getAlternativeVersionId() !== d.saved;
+  if (dirty !== d.dirty) {
+    d.dirty = dirty;
+    send({ type: 'docDirty', path: d.path, dirty });
+  }
+}
+
+function saveDoc(path) {
+  const d = docs.get(path);
+  if (!d?.model || d.readOnly) return;
+  d.saving = d.model.getAlternativeVersionId();
+  send({ type: 'docSave', path, text: d.model.getValue() });
+}
+
+/** Crew wrote the file: the version sent is the saved one (an edit made meanwhile stays unsaved). */
+function savedDoc(path) {
+  const d = docs.get(path);
+  if (!d?.model) return;
+  d.saved = d.saving ?? d.model.getAlternativeVersionId();
+  d.saving = null;
+  const dirty = d.model.getAlternativeVersionId() !== d.saved;
+  if (dirty !== d.dirty || !dirty) { d.dirty = dirty; send({ type: 'docDirty', path, dirty }); }
+}
+
+function closeDoc(path) {
+  const d = docs.get(path);
+  if (!d) return;
+  if (one && one.getModel() === d.model) one.setModel(null);
+  d.model?.dispose();
+  docs.delete(path);
+  if (docOn === path) docOn = null;
+}
+
+function renameDoc(from, to) {
+  const d = docs.get(from);
+  if (!d || docs.has(to)) return;
+  docs.delete(from);
+  d.path = to;
+  docs.set(to, d);
+  if (d.model) monaco.editor.setModelLanguage(d.model, languageOf(to));
+  if (docOn === from) docOn = to;
+}
+
+/** A search result: the match selected and in the middle of the screen. */
+function revealDoc(at) {
+  const ed = oneEditor();
+  const line = Math.max(1, at.line | 0);
+  const col = Math.max(1, at.col | 0);
+  ed.setSelection(new monaco.Selection(line, col, line, col + Math.max(0, at.len | 0)));
+  ed.revealLineInCenter(line, monaco.editor.ScrollType.Immediate);
+  ed.focus();
+}
+
+let cursorQueued = false;
+function cursorSoon() {
+  if (cursorQueued) return;
+  cursorQueued = true;
+  requestAnimationFrame(() => { cursorQueued = false; sendCursor(); });
+}
+
+/** The foot of Crew's file view: line and column, language, line endings (none for a viewer). */
+function sendCursor() {
+  const d = docs.get(docOn);
+  if (!d) return;
+  if (!d.model || $('one').style.display === 'none') { send({ type: 'docCursor', line: 0, col: 0, lang: '', eol: '' }); return; }
+  const p = one.getPosition();
+  const id = d.model.getLanguageId();
+  const lang = monaco.languages.getLanguages().find((l) => l.id === id)?.aliases?.[0] ?? id;
+  send({ type: 'docCursor', line: p?.lineNumber ?? 1, col: p?.column ?? 1, lang, eol: d.model.getEOL() === '\r\n' ? 'CRLF' : 'LF' });
+}
+
+// Viewers: a Marketplace file handler's page in a frame (one per handler, kept), told which file to show.
+const frames = new Map();
+
+function viewerTheme() {
+  return { css: themeData?.css ?? '', dark: !!themeData?.dark, syntax: themeData?.syntax ?? {} };
+}
+
+function showViewer(d) {
+  const slug = d.viewer.slug;
+  for (const [s, f] of frames) f.el.style.display = s === slug ? '' : 'none';
+  let f = frames.get(slug);
+  if (!f) {
+    const el = document.createElement('iframe');
+    el.className = 'viewer';
+    el.setAttribute('allow', 'fullscreen; autoplay; clipboard-write');
+    el.src = `https://handlers.crew/${encodeURIComponent(slug)}/index.html`;
+    f = { el, ready: false, pending: null };
+    frames.set(slug, f);
+    $('frames').append(el);
+  }
+  const name = d.path.slice(d.path.lastIndexOf('/') + 1);
+  const dot = name.lastIndexOf('.');
+  const message = {
+    type: 'crew:file',
+    file: { path: d.path, name, ext: dot >= 0 ? name.slice(dot).toLowerCase() : '', url: d.file?.url ?? '', base: d.file?.base ?? '', text: d.model ? d.model.getValue() : null, size: d.file?.size ?? 0 },
+    theme: viewerTheme(),
+    fontSize,
+  };
+  if (f.ready) f.el.contentWindow.postMessage(message, '*');
+  else f.pending = message;
+}
+
+window.addEventListener('message', (e) => {
+  for (const f of frames.values()) {
+    if (e.source !== f.el.contentWindow) continue;
+    const m = e.data ?? {};
+    if (m.type === 'crew:ready') {
+      f.ready = true;
+      if (f.pending) { f.el.contentWindow.postMessage(f.pending, '*'); f.pending = null; }
+    } else if (m.type === 'crew:open' && typeof m.path === 'string') send({ type: 'viewerOpen', path: m.path, line: m.line | 0 });
+    else if (m.type === 'crew:link' && typeof m.href === 'string') send({ type: 'link', href: m.href });
+  }
+});
+
+// Language packs from the Marketplace: grammars Monaco doesn't have (GDScript, TOML…) and more names for its own.
+let packs = { names: new Map(), prefixes: [], exts: new Map() };
+const registered = new Set();
+
+function languageConfig(c) {
+  const out = { ...c };
+  if (typeof c.wordPattern === 'string') out.wordPattern = new RegExp(c.wordPattern);
+  if (c.indentationRules) {
+    out.indentationRules = Object.fromEntries(Object.entries(c.indentationRules).map(([k, v]) => [k, typeof v === 'string' ? new RegExp(v) : v]));
+  }
+  delete out.onEnterRules; // its patterns would need RegExps too: Monaco's defaults do
+  return out;
+}
+
+function setLanguages(list) {
+  const next = { names: new Map(), prefixes: [], exts: new Map() };
+  for (const p of list ?? []) {
+    try {
+      if (!p.existing) {
+        if (!registered.has(p.id)) {
+          monaco.languages.register({ id: p.id, aliases: p.aliases?.length ? p.aliases : [p.id] });
+          registered.add(p.id);
+        }
+        if (p.grammar) monaco.languages.setMonarchTokensProvider(p.id, p.grammar);
+        if (p.configuration) monaco.languages.setLanguageConfiguration(p.id, languageConfig(p.configuration));
+      }
+      for (const n of p.filenames ?? []) next.names.set(n.toLowerCase(), p.id);
+      for (const x of p.prefixes ?? []) next.prefixes.push([x.toLowerCase(), p.id]);
+      for (const x of p.extensions ?? []) next.exts.set(x.toLowerCase(), p.id);
+    } catch (err) {
+      console.warn('language pack', p.id, err);
+    }
+  }
+  next.prefixes.sort((a, b) => b[0].length - a[0].length);
+  packs = next;
+  // Files open now take their language again (a pack installed or removed while they're open).
+  const again = (model, path) => {
+    const id = languageOf(path);
+    if (model && model.getLanguageId() !== id) monaco.editor.setModelLanguage(model, id);
+  };
+  for (const d of docs.values()) again(d.model, d.path);
+  const dm = diff.getModel();
+  if (dm && currentPath) { again(dm.original, currentPath); again(dm.modified, currentPath); }
 }
 
 function setWhole(on) {
@@ -261,6 +487,7 @@ function setFont(px) {
   setOptions({ fontSize: px });
   peekEditor?.updateOptions({ fontSize: px });
   one?.updateOptions({ fontSize: px });
+  for (const f of frames.values()) if (f.ready) f.el.contentWindow.postMessage({ type: 'crew:font', px }, '*');
   if (conflict) setConflict(conflict); // the lines before are in the code's size
 }
 
@@ -1246,6 +1473,14 @@ host?.addEventListener('message', (e) => {
     case 'failed': failed.get(m.thread)?.(); break;
     case 'definition': defWaiting.get(m.req)?.(m.found ?? null); defWaiting.delete(m.req); break;
     case 'reveal': reveal(m.line, !!m.left); break;
+    case 'doc': openDoc(m); break;
+    case 'docShow': showDoc(m.path, m.view, m.reveal); break;
+    case 'docClose': closeDoc(m.path); break;
+    case 'docRename': renameDoc(m.from, m.to); break;
+    case 'docSaveNow': saveDoc(m.path); break;
+    case 'docSaved': savedDoc(m.path); break;
+    case 'docWrap': wrap = !!m.on; one?.updateOptions({ wordWrap: wrap ? 'on' : 'off' }); break;
+    case 'languages': setLanguages(m.packs); break;
   }
 });
 
@@ -1254,7 +1489,11 @@ host?.addEventListener('message', (e) => {
 window.addEventListener('keydown', (e) => {
   const typing = e.target instanceof HTMLTextAreaElement && e.target.closest('.zone');
   let key = null;
-  if (e.key === 'Escape' && !typing && closePeek()) key = 'handled';
+  const tabs = filesShown(); // the Git tab's Files: its keys for the open files
+  if (tabs && e.ctrlKey && !e.altKey && (e.key === 's' || e.key === 'S')) { saveDoc(docOn); key = 'handled'; }
+  else if (tabs && e.ctrlKey && !e.altKey && (e.key === 'w' || e.key === 'W')) key = 'closeTab';
+  else if (tabs && e.ctrlKey && (e.key === 'Tab' || e.key === 'PageDown' || e.key === 'PageUp')) key = e.shiftKey || e.key === 'PageUp' ? 'prevTab' : 'nextTab';
+  else if (e.key === 'Escape' && !typing && closePeek()) key = 'handled';
   else if (e.key === 'F7' && !e.ctrlKey && !e.altKey) { jump(e.shiftKey ? -1 : 1); key = 'handled'; }
   else if (!typing && e.altKey && e.key === 'ArrowRight') key = 'nextFile';
   else if (!typing && e.altKey && e.key === 'ArrowLeft') key = 'prevFile';

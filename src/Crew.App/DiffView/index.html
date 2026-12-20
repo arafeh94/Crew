@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <title>Diff</title>
   <link rel="icon" href="data:,">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; frame-src https://handlers.crew">
   <link rel="stylesheet" href="dist/app.css">
   <link rel="stylesheet" href="diff.css">
 </head>
@@ -12,6 +12,7 @@
   <div id="sides"><div id="left"></div><div id="right"></div></div>
   <div id="editor"></div>
   <div id="one" style="display: none"></div>
+  <div id="frames" style="display: none"></div>
   <div id="probe" aria-hidden="true"></div>
   <div id="peek" hidden role="dialog" aria-labelledby="peekTitle">
     <div id="peekBar">

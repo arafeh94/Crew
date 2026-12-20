@@ -379,10 +379,11 @@ internal sealed partial class GitPage
         static Visibility Shown(bool on) => on ? Visibility.Visible : Visibility.Collapsed;
         _leftScroll.Visibility = _branchFoot.Visibility = _filterBox.Visibility = Shown(branches);
         _prHead.Visibility = _prScroll.Visibility = Shown(prs);
-        _dirFilterBox.Visibility = _dirScroll.Visibility = _dirFoot.Visibility = Shown(files);
+        _dirHead.Visibility = _dirBody.Visibility = Shown(files);
         // Another tab is the way back from a pull request to the graph: the PR view has no close of its own beside it.
         if (!prs && _prShown is not null) ClosePrView();
-        if (!files) CloseFileView(); // a file from Files belongs to its tab
+        ShowFileCover(files); // the open files belong to Files: hidden (kept) while another tab shows
+        WatchWhile(files);
         if (prs)
         {
             ArrangePrs();
@@ -1222,35 +1223,22 @@ internal sealed partial class GitPage
     /// <summary>The New branch box, starting from <paramref name="from"/> (the branch right-clicked).</summary>
     private Flyout NewBranchFlyout(string from)
     {
-        var name = new TextBox { PlaceholderText = "feature/my-change", Width = 280, IsSpellCheckEnabled = false };
         // Git takes no spaces: a space turns into "-" as it's typed, and what git refuses goes.
-        name.TextChanged += (_, _) =>
+        var box = new NameBox("New branch", "feature/my-change", "Create", typed: t => Crew.Core.Git.GitAgent.TypedBranch(t))
         {
-            var kept = Crew.Core.Git.GitAgent.TypedBranch(name.Text);
-            if (kept == name.Text) return;
-            var caret = Math.Max(0, name.SelectionStart - (name.Text.Length - kept.Length));
-            name.Text = kept;
-            name.SelectionStart = Math.Min(caret, kept.Length);
+            Note = $"From {from}; switches to it, your uncommitted changes come along.",
         };
-        var note = new TextBlock { FontSize = 12, Foreground = Theme.B(P.Text2), TextWrapping = TextWrapping.Wrap, MaxWidth = 280 };
-        var create = CrewButton("", "Create", primary: true);
-        var flyout = new Flyout { Content = new StackPanel { Spacing = 10, Children = { new TextBlock { Text = "New branch", FontWeight = FontWeights.SemiBold, FontSize = 15 }, name, note, create } } };
-        flyout.Opening += (_, _) => { name.Text = ""; note.Text = $"From {from}; switches to it, your uncommitted changes come along."; };
-        flyout.Opened += (_, _) => name.Focus(FocusState.Programmatic);
-        async Task Create()
+        box.Done = async typed =>
         {
-            var n = Crew.Core.Git.GitAgent.TypedBranch(name.Text.Trim(), whole: true);
+            var n = Crew.Core.Git.GitAgent.TypedBranch(typed, whole: true);
             if (n.Length == 0) return;
-            flyout.Hide();
             await RunAsync("Created and switched to " + n, async ct =>
             {
                 await _git.CreateBranchAsync(_repo, n, from, ct);
                 _selBranch = n;
             });
-        }
-        create.Click += async (_, _) => await Create();
-        name.KeyDown += async (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) { e.Handled = true; await Create(); } };
-        return flyout;
+        };
+        return box.Flyout;
     }
 
     internal static string Ago(DateTimeOffset at, DateTimeOffset now)

@@ -1,129 +1,140 @@
 using System.Diagnostics;
 using Crew.App.Services;
 using Crew.Core.Git;
+using Microsoft.UI.Input;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Windows.System;
+using Windows.UI.Core;
 using static Crew.App.Views.WindowHelpers;
 
 namespace Crew.App.Views;
 
 /// <summary>
-/// The Git tab's Files (the left column's third tab): the repo's folder as it is on disk, as a tree (tracked files and
-/// new ones git doesn't ignore, each with its git status letter), folders closed until opened. A picked file shows over
-/// the middle column, read only, until its ×, Branches or PRs takes it away; Ask Claude sees it as the file on screen.
-/// The list is read when the tab shows and after the repo is read again, and drawn again only when it changed.
+/// The Git tab's Files (the left column's third tab): the repo's folder as an explorer. A tree of the files git lists
+/// (tracked, and new ones it doesn't ignore; folders closed until opened) with each one's status letter. Above it,
+/// New file, New folder, Refresh, Locate, Collapse and Expand all, and Search in files, with a ⋯ menu. Rows pick one
+/// at a time, or several with Ctrl and Shift; arrow keys move, Enter opens, F2 renames, Delete deletes. Ctrl+C, X
+/// and V copy, cut and paste (with Explorer too); Ctrl+Z undoes the last change. A right-click menu offers all of it,
+/// and dragging moves files (Ctrl copies, and files dropped from Explorer come in). Picked files open in tabs over
+/// the middle column (GitPage.FileTabs).
 /// </summary>
 internal sealed partial class GitPage
 {
+    private const int FilesTab = 2;
+
     private readonly TextBox _dirFilter = new() { PlaceholderText = "Filter files", Padding = new Thickness(0, 6, 8, 6) };
+    private readonly StackPanel _dirHead = new() { Spacing = 6, Margin = new Thickness(12, 0, 12, 8), Visibility = Visibility.Collapsed };
+    private readonly Grid _dirBody = new() { Visibility = Visibility.Collapsed };
     private FrameworkElement _dirFilterBox = null!;
+    private readonly TextBlock _dirTitle = new() { FontSize = 11, FontWeight = FontWeights.SemiBold, CharacterSpacing = 60, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+    private Button _findToggle = null!;
     private FileTreeView<RepoFile> _dirTree = null!;
-    private readonly ScrollViewer _dirScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Visibility = Visibility.Collapsed };
+    private readonly ScrollViewer _dirScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, IsTabStop = true, UseSystemFocusVisuals = false };
     private readonly StackPanel _dirSkeleton = new() { Spacing = 14, Margin = new Thickness(12, 8, 12, 0), Visibility = Visibility.Collapsed };
     private readonly TextBlock _dirEmpty = new() { FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(12, 16, 12, 0), Visibility = Visibility.Collapsed };
-    private readonly Grid _dirFoot = new() { Visibility = Visibility.Collapsed };
 
-    /// <summary>The folder's files as last read, for the repo in <see cref="_dirRepo"/>.</summary>
+    /// <summary>The folder as last read, for the repo in <see cref="_dirRepo"/>: its files and its folders with none in them.</summary>
     private IReadOnlyList<RepoFile> _dirFiles = [];
+    private IReadOnlyList<string> _dirFolders = [];
+    private HashSet<string> _folderPaths = new(StringComparer.Ordinal);
     private string _dirRepo = "";
     private int _dirLoad;
     /// <summary>The folders opened by hand, by path: still open when the list is read again.</summary>
     private readonly HashSet<string> _openDirs = new(StringComparer.Ordinal);
+    /// <summary>The rows picked (files and folders, by path), and where a Shift+click range starts.</summary>
+    private readonly List<string> _sel = [];
+    private string? _anchor;
+    /// <summary>The row elements built last, by path: where a rename box or menu opens.</summary>
+    private readonly Dictionary<string, FrameworkElement> _rowEls = new(StringComparer.Ordinal);
+    private bool _changedOnly;
+    private bool _follow;
 
-    // The picked file, over the middle column.
-    private readonly Grid _fileView = new() { Visibility = Visibility.Collapsed };
-    private readonly MonacoDiffView _fileCode = new();
-    private readonly TextBlock _fileNote = new() { FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(16), Visibility = Visibility.Collapsed };
-    private readonly TextBlock _fileName = new() { FontSize = 14, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly TextBlock _fileWhere = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis };
-    /// <summary>The file on screen (null: none), and the text it shows (read again only if the folder's copy changed).</summary>
-    private RepoFile? _dirShown;
-    private string? _dirShownText;
-    private int _fileLoad;
-
-    private const int FilesTab = 2;
-
-    /// <summary>The Files tab's filter, list and foot (Open folder), put in the left column's cells.</summary>
+    /// <summary>The Files tab's head (toolbar, filter or search) and its list, put in the left column's cells.</summary>
     private void DirColumn(Grid col)
     {
         var p = P;
-        _dirTree = new FileTreeView<RepoFile>(f => new FileLook(f.Path, f.Status, 0, 0), f => _ = OpenDirFileAsync(f));
+        _dirTree = new FileTreeView<RepoFile>(f => new FileLook(f.Path, f.Status, 0, 0), ClickFile)
+        {
+            FolderClick = ClickFolder,
+            Built = BuiltRow,
+        };
         _dirTree.Folded += (path, closed) =>
         {
-            if (_dirFilter.Text.Trim().Length > 0) return; // a filter opens every folder for a moment: not kept
+            if (Filtering) return; // a filter opens every folder for a moment: not kept
             if (closed) _openDirs.Remove(path);
             else _openDirs.Add(path);
         };
         _dirEmpty.Foreground = Theme.B(p.Text3);
+        _dirTitle.Foreground = Theme.B(p.Text2);
         for (var i = 0; i < 6; i++) _dirSkeleton.Children.Add(SkeletonLines(1));
+
+        // The toolbar: the repo's name, then the buttons (VS Code's explorer row).
+        var bar = new Grid { ColumnSpacing = 2 };
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 0 };
+        Button Tool(string glyph, string name, Action run)
+        {
+            var b = IconButton(new FontIcon { Glyph = glyph, FontSize = 13 }, name);
+            b.Width = b.Height = 28;
+            b.CornerRadius = new CornerRadius(6);
+            b.Click += (_, _) => run();
+            tools.Children.Add(b);
+            return b;
+        }
+        Tool("\uE710", "New file", () => NewItem(TargetFolder(), folder: false, _dirHead));
+        Tool("\uE8F4", "New folder", () => NewItem(TargetFolder(), folder: true, _dirHead));
+        Tool("\uE72C", "Refresh", () => _ = LoadDirAsync());
+        Tool("\uE81D", "Locate", () => Locate(_activeTab?.Path, focus: true));
+        Tool("\uE73F", "Collapse all", CollapseAll);
+        Tool("\uE740", "Expand all", ExpandAll);
+        _findToggle = Tool("\uE721", "Search in files", () => SetFinding(!_finding));
+        var more = Tool("\uE712", "More", () => { });
+        var moreMenu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
+        moreMenu.Opening += (_, _) => FillMoreMenu(moreMenu);
+        more.Flyout = moreMenu;
+        Grid.SetColumn(tools, 1);
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        bar.Children.Add(_dirTitle);
+        bar.Children.Add(tools);
+
         _dirFilterBox = SearchField(_dirFilter);
-        _dirFilterBox.Margin = new Thickness(12, 0, 12, 8);
-        _dirFilterBox.Visibility = Visibility.Collapsed;
         _dirFilter.TextChanged += (_, _) => ShowDir();
-        _dirScroll.Content = new StackPanel { Padding = new Thickness(8, 0, 8, 12), Children = { _dirSkeleton, _dirTree.Root, _dirEmpty } };
-        var open = CrewButton("\uE838", "Open folder");
-        open.HorizontalAlignment = HorizontalAlignment.Left;
-        open.Click += (_, _) => Reveal(_repo, select: false);
-        _dirFoot.Padding = new Thickness(16, 12, 16, 14);
-        _dirFoot.BorderBrush = Theme.B(p.Border);
-        _dirFoot.BorderThickness = new Thickness(0, 1, 0, 0);
-        _dirFoot.Children.Add(open);
-        Grid.SetRow(_dirFilterBox, 1);
-        Grid.SetRow(_dirScroll, 2);
-        Grid.SetRow(_dirFoot, 3);
-        col.Children.Add(_dirFilterBox);
-        col.Children.Add(_dirScroll);
-        col.Children.Add(_dirFoot);
+        _dirFilter.KeyDown += (_, e) =>
+        {
+            if (e.Key == VirtualKey.Down) { e.Handled = true; FocusTree(); MoveSel(+1, extend: false); }
+            else if (e.Key == VirtualKey.Escape && _dirFilter.Text.Length > 0) { e.Handled = true; _dirFilter.Text = ""; }
+        };
+        _dirHead.Children.Add(bar);
+        _dirHead.Children.Add(_dirFilterBox);
+        FindHead(_dirHead);
+
+        _dirScroll.Content = new StackPanel { Padding = new Thickness(8, 0, 8, 12), Children = { _dirSkeleton, _dirTree.Root, _dirEmpty }, Background = Theme.B(p.Card, 0) };
+        _dirScroll.PreviewKeyDown += TreeKey;
+        _dirScroll.RightTapped += (_, e) =>
+        {
+            e.Handled = true;
+            Pick([]);
+            ShowMenu(_dirScroll, e.GetPosition(_dirScroll), null);
+        };
+        DropTarget(_dirScroll, () => "");
+        _dirBody.Children.Add(_dirScroll);
+        FindBody(_dirBody);
+
+        Grid.SetRow(_dirHead, 1);
+        Grid.SetRow(_dirBody, 2);
+        Grid.SetRowSpan(_dirBody, 2);
+        col.Children.Add(_dirHead);
+        col.Children.Add(_dirBody);
     }
 
-    /// <summary>The middle column's cover for a picked file (over the branch's header, graph and commit), as the PR's.</summary>
-    private void FileViewIn(Grid middle)
-    {
-        var p = P;
-        _fileName.Foreground = Theme.B(p.Text1);
-        _fileWhere.Foreground = Theme.B(p.Text2);
-        _fileWhere.FontFamily = SettingsKit.Mono;
-        _fileNote.Foreground = Theme.B(p.Text3);
-        var icon = new FontIcon { Glyph = "\uE8A5", FontSize = 16, Foreground = Theme.B(p.Text2), VerticalAlignment = VerticalAlignment.Center };
-        var words = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { _fileName, _fileWhere } };
-        var reveal = IconButton("\uE838", "Show in Explorer");
-        reveal.Click += (_, _) => { if (_dirShown is { } f) Reveal(FullPath(f), select: true); };
-        var close = IconButton("\uE711", "Close file");
-        close.Click += (_, _) => CloseFileView();
-        var head = new Grid { ColumnSpacing = 10, Padding = new Thickness(20, 14, 12, 10) };
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(words, 1);
-        Grid.SetColumn(reveal, 2);
-        Grid.SetColumn(close, 3);
-        head.Children.Add(icon);
-        head.Children.Add(words);
-        head.Children.Add(reveal);
-        head.Children.Add(close);
-        var body = new Grid
-        {
-            Margin = new Thickness(12, 0, 12, 12),
-            CornerRadius = new CornerRadius(8),
-            BorderBrush = Theme.B(p.Border),
-            BorderThickness = new Thickness(1),
-            Children = { _fileCode.Root, _fileNote },
-        };
-        _fileView.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        _fileView.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        Grid.SetRow(body, 1);
-        _fileView.Children.Add(head);
-        _fileView.Children.Add(body);
-        _fileView.Background = Theme.B(p.Page);
-        Grid.SetRowSpan(_fileView, 3);
-        middle.Children.Add(_fileView);
-    }
+    private bool Filtering => _dirFilter.Text.Trim().Length > 0 || _changedOnly;
 
     /// <summary>
-    /// Another repo: its files aren't these. The list and the open file go; Files reads the new one when it shows, or
-    /// after the repo is read (which follows a switch).
+    /// Another repo: its files aren't these. The list goes (the open files stay with their repo, in their tabs); Files
+    /// reads the new one when it shows, or after the repo is read (which follows a switch).
     /// </summary>
     private void ResetDir(string repo)
     {
@@ -131,16 +142,21 @@ internal sealed partial class GitPage
         _dirRepo = repo;
         _dirLoad++;
         _dirFiles = [];
+        _dirFolders = [];
         _openDirs.Clear();
+        _sel.Clear();
+        _undo.Clear();
         _dirFilter.Text = "";
         _dirTree?.Show([]);
         _dirEmpty.Visibility = Visibility.Collapsed;
-        CloseFileView();
+        _dirTitle.Text = repo.Length == 0 ? "" : Name(repo).ToUpperInvariant();
+        ResetFind();
+        SwitchTabsTo(repo);
     }
 
     /// <summary>
-    /// Reads the folder's files (skeletons only the first time) and draws the list only if it changed; a file on screen
-    /// is read again too, and redrawn only if its text changed.
+    /// Reads the folder (skeletons only the first time) and draws the list only if it changed; the open file is read
+    /// again too, and taken in if it changed there and has no unsaved edits.
     /// </summary>
     private async Task LoadDirAsync()
     {
@@ -152,21 +168,20 @@ internal sealed partial class GitPage
             return;
         }
         var load = ++_dirLoad;
-        if (_dirFiles.Count == 0) { _dirSkeleton.Visibility = Visibility.Visible; _dirEmpty.Visibility = Visibility.Collapsed; }
+        if (_dirFiles.Count == 0 && _dirFolders.Count == 0) { _dirSkeleton.Visibility = Visibility.Visible; _dirEmpty.Visibility = Visibility.Collapsed; }
         try
         {
             var watch = Stopwatch.StartNew();
-            var files = await Task.Run(() => _git.FilesOnDiskAsync(repo, CancellationToken.None));
+            var (files, folders) = await Task.Run(() => _git.FolderAsync(repo, CancellationToken.None));
             if (load != _dirLoad || repo != _repo) return;
             _dirSkeleton.Visibility = Visibility.Collapsed;
-            if (!files.SequenceEqual(_dirFiles))
+            if (!files.SequenceEqual(_dirFiles) || !folders.SequenceEqual(_dirFolders) || files.Count + folders.Count == 0)
             {
-                _dirFiles = files;
+                (_dirFiles, _dirFolders) = (files, folders);
                 ShowDir();
                 Log.Write($"timing: git files of {Name(repo)}: {files.Count} listed in {watch.ElapsedMilliseconds} ms");
             }
-            else if (files.Count == 0) ShowDir();
-            if (_dirShown is { } shown) await ShowDirFileAsync(_dirFiles.FirstOrDefault(f => f.Path == shown.Path) ?? shown);
+            if (_activeTab is { Diff: false } tab) await RefreshTabAsync(tab);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -181,11 +196,18 @@ internal sealed partial class GitPage
     private void ShowDir()
     {
         var q = _dirFilter.Text.Trim();
-        var shown = q.Length == 0 ? _dirFiles : _dirFiles.Where(f => f.Path.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
-        _dirTree.Show(shown, q.Length == 0 ? path => !_openDirs.Contains(path) : _ => false);
-        _dirTree.Pick(_dirShown is { } on ? shown.FirstOrDefault(f => f.Path == on.Path) : null);
-        if (_dirFiles.Count == 0 && _dirRepo.Length > 0) DirNote("No files in this folder yet.");
-        else if (shown.Count == 0) DirNote("No file matches.");
+        IEnumerable<RepoFile> files = _dirFiles;
+        if (_changedOnly) files = files.Where(f => f.Status.Length > 0);
+        if (q.Length > 0) files = files.Where(f => f.Path.Contains(q, StringComparison.OrdinalIgnoreCase));
+        var shown = files.ToList();
+        _rowEls.Clear();
+        _dirTree.Show(shown, Filtering ? _ => false : path => !_openDirs.Contains(path), Filtering ? null : _dirFolders);
+        _folderPaths = new HashSet<string>(_dirTree.FolderPaths(), StringComparer.Ordinal);
+        _sel.RemoveAll(s => !_folderPaths.Contains(s) && !shown.Any(f => f.Path == s));
+        _dirTree.Select(_sel);
+        _dirTree.Dim(CutRels());
+        if (_dirFiles.Count + _dirFolders.Count == 0 && _dirRepo.Length > 0) DirNote("No files in this folder yet.");
+        else if (shown.Count == 0 && Filtering) DirNote("No file matches.");
         else _dirEmpty.Visibility = Visibility.Collapsed;
     }
 
@@ -195,57 +217,213 @@ internal sealed partial class GitPage
         _dirEmpty.Visibility = Visibility.Visible;
     }
 
-    private string FullPath(RepoFile f) => System.IO.Path.Combine(_repo, f.Path.Replace('/', System.IO.Path.DirectorySeparatorChar));
+    private string FullOf(string rel) => RepoFileOps.Full(_repo, rel);
+    private string FullPath(RepoFile f) => FullOf(f.Path);
+    private bool IsFolder(string rel) => _folderPaths.Contains(rel) || (rel.Length > 0 && Directory.Exists(FullOf(rel)));
+    private RepoFile? FileAt(string rel) => _dirFiles.FirstOrDefault(f => f.Path == rel);
 
-    /// <summary>A file picked in the list: its name and folder over the middle column, then its text (or why it can't show).</summary>
-    private async Task OpenDirFileAsync(RepoFile f)
+    /// <summary>Where New file and Paste go: the folder picked, or the picked file's folder, or the top.</summary>
+    private string TargetFolder()
     {
-        using var _ui = UiWatch.Doing("git files: open");
-        var changed = _dirShown?.Path != f.Path;
-        _dirShown = f;
-        _dirTree.Pick(f);
-        var slash = f.Path.LastIndexOf('/');
-        _fileName.Text = slash < 0 ? f.Path : f.Path[(slash + 1)..];
-        _fileWhere.Text = slash < 0 ? Name(_repo) : Name(_repo) + "/" + f.Path[..slash];
-        _fileView.Visibility = Visibility.Visible;
-        if (changed) { _dirShownText = null; ShowAskContext(); }
-        await ShowDirFileAsync(f);
+        if (_sel.Count == 0) return "";
+        var last = _sel[^1];
+        return IsFolder(last) ? last : RepoFileOps.Parent(last);
     }
 
-    /// <summary>Reads the file from the folder and shows it, unless the same text is already on screen.</summary>
-    private async Task ShowDirFileAsync(RepoFile f)
+    // ---- Picking rows ----------------------------------------------------------------------------------------------
+
+    private static bool Down(VirtualKey key) => InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
+
+    private void ClickFile(RepoFile f)
     {
-        var load = ++_fileLoad;
-        var full = FullPath(f);
-        (string? Text, string? Note) read;
-        try { read = await Task.Run(() => RepoFiles.ReadForView(full)); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { read = (null, "Couldn't read this file: " + First(ex.Message)); }
-        if (load != _fileLoad || _dirShown?.Path != f.Path) return;
-        if (read.Text is not { } text)
+        FocusTree();
+        if (Down(VirtualKey.Control)) { Toggle(f.Path); return; }
+        if (Down(VirtualKey.Shift)) { Range(f.Path); return; }
+        Pick([f.Path]);
+        _anchor = f.Path;
+        _ = OpenTabAsync(f.Path);
+    }
+
+    /// <summary>A folder clicked: Ctrl or Shift pick it (true: not folded); a plain click picks it and folds it.</summary>
+    private bool ClickFolder(string path)
+    {
+        FocusTree();
+        if (Down(VirtualKey.Control)) { Toggle(path); return true; }
+        if (Down(VirtualKey.Shift)) { Range(path); return true; }
+        Pick([path]);
+        _anchor = path;
+        return false;
+    }
+
+    private void Pick(IEnumerable<string> paths)
+    {
+        _sel.Clear();
+        _sel.AddRange(paths);
+        _dirTree.Select(_sel);
+    }
+
+    private void Toggle(string path)
+    {
+        if (!_sel.Remove(path)) _sel.Add(path);
+        _anchor = path;
+        _dirTree.Select(_sel);
+    }
+
+    private void Range(string path)
+    {
+        var order = _dirTree.Order.Select(o => o.Path).ToList();
+        var from = _anchor is { } a ? order.IndexOf(a) : -1;
+        var to = order.IndexOf(path);
+        if (from < 0 || to < 0) { Pick([path]); _anchor = path; return; }
+        Pick(order.GetRange(Math.Min(from, to), Math.Abs(to - from) + 1));
+    }
+
+    private void FocusTree() => _dirScroll.Focus(FocusState.Pointer);
+
+    private void MoveSel(int by, bool extend)
+    {
+        var order = _dirTree.Order;
+        if (order.Count == 0) return;
+        var at = _sel.Count > 0 ? order.ToList().FindIndex(o => o.Path == _sel[^1]) : -1;
+        var next = Math.Clamp(at < 0 ? (by > 0 ? 0 : order.Count - 1) : at + by, 0, order.Count - 1);
+        var path = order[next].Path;
+        if (extend) Range(path);
+        else { Pick([path]); _anchor = path; }
+        if (extend && _sel.Remove(path)) _sel.Add(path); // the moving end is the last
+        _dirTree.BringIntoView(path);
+    }
+
+    /// <summary>The explorer's keys, while its list has focus.</summary>
+    private void TreeKey(object sender, KeyRoutedEventArgs e)
+    {
+        var ctrl = Down(VirtualKey.Control);
+        var shift = Down(VirtualKey.Shift);
+        var last = _sel.Count > 0 ? _sel[^1] : null;
+        var handled = true;
+        switch (e.Key)
         {
-            _dirShownText = null;
-            _fileNote.Text = read.Note ?? "";
-            _fileNote.Visibility = Visibility.Visible;
-            _fileCode.Root.Visibility = Visibility.Collapsed;
-            return;
+            case VirtualKey.Down: MoveSel(+1, shift); break;
+            case VirtualKey.Up: MoveSel(-1, shift); break;
+            case VirtualKey.Home: MoveSel(-100000, shift); break;
+            case VirtualKey.End: MoveSel(+100000, shift); break;
+            case VirtualKey.Right when last is not null && _folderPaths.Contains(last):
+                if (!_openDirs.Contains(last)) { _openDirs.Add(last); ShowDir(); _dirTree.BringIntoView(last); }
+                else MoveSel(+1, false);
+                break;
+            case VirtualKey.Left when last is not null:
+                if (_folderPaths.Contains(last) && _openDirs.Contains(last)) { _openDirs.Remove(last); ShowDir(); _dirTree.BringIntoView(last); }
+                else if (RepoFileOps.Parent(last) is { Length: > 0 } up && _folderPaths.Contains(up)) { Pick([up]); _anchor = up; _dirTree.BringIntoView(up); }
+                break;
+            case VirtualKey.Enter when last is not null:
+                if (_folderPaths.Contains(last)) { if (!_openDirs.Remove(last)) _openDirs.Add(last); ShowDir(); }
+                else _ = OpenTabAsync(last, focus: true);
+                break;
+            case VirtualKey.F2 when last is not null: Rename(last); break;
+            case VirtualKey.Delete when _sel.Count > 0: _ = DeleteAsync([.. _sel]); break;
+            case VirtualKey.C when ctrl && shift && last is not null: CopyText(FullOf(last)); break;
+            case VirtualKey.C when ctrl && _sel.Count > 0: _ = ClipAsync(cut: false); break;
+            case VirtualKey.X when ctrl && _sel.Count > 0: _ = ClipAsync(cut: true); break;
+            case VirtualKey.V when ctrl: _ = PasteAsync(TargetFolder()); break;
+            case VirtualKey.Z when ctrl: _ = UndoAsync(); break;
+            case VirtualKey.D when ctrl && last is not null: _ = DuplicateAsync(last); break;
+            case VirtualKey.A when ctrl: Pick(_dirTree.Order.Select(o => o.Path)); break;
+            case VirtualKey.F when ctrl && shift: SetFinding(true); break;
+            case VirtualKey.Escape when _clip is { Cut: true }: _clip = null; _dirTree.Dim([]); break;
+            case VirtualKey.Escape: Pick([]); break;
+            default:
+                handled = !ctrl && TypeAhead(e.Key);
+                break;
         }
-        _fileNote.Visibility = Visibility.Collapsed;
-        _fileCode.Root.Visibility = Visibility.Visible;
-        if (text == _dirShownText) return; // read again, unchanged: the view (and where it's scrolled) stays
-        _dirShownText = text;
-        _fileCode.ShowOne(f.Path, text);
+        e.Handled = handled;
     }
 
-    /// <summary>The file's ×, Branches or PRs: the middle shows the branch again.</summary>
-    private void CloseFileView()
+    private string _typed = "";
+    private DateTime _typedAt;
+
+    /// <summary>Typing a name's first letters jumps to the next row that starts with them.</summary>
+    private bool TypeAhead(VirtualKey key)
     {
-        if (_dirShown is null && _fileView.Visibility == Visibility.Collapsed) return;
-        _dirShown = null;
-        _dirShownText = null;
-        _fileLoad++;
-        _fileView.Visibility = Visibility.Collapsed;
-        _dirTree?.Pick(null);
-        ShowAskContext();
+        char c;
+        if (key is >= VirtualKey.A and <= VirtualKey.Z) c = (char)('a' + (key - VirtualKey.A));
+        else if (key is >= VirtualKey.Number0 and <= VirtualKey.Number9) c = (char)('0' + (key - VirtualKey.Number0));
+        else return false;
+        _typed = DateTime.UtcNow - _typedAt > TimeSpan.FromMilliseconds(800) ? c.ToString() : _typed + c;
+        _typedAt = DateTime.UtcNow;
+        var order = _dirTree.Order;
+        var at = _sel.Count > 0 ? order.ToList().FindIndex(o => o.Path == _sel[^1]) : -1;
+        for (var i = 1; i <= order.Count; i++)
+        {
+            var o = order[(at + (_typed.Length > 1 ? 0 : 1) + i - 1 + order.Count) % order.Count];
+            if (!RepoFileOps.NameOf(o.Path).StartsWith(_typed, StringComparison.OrdinalIgnoreCase)) continue;
+            Pick([o.Path]);
+            _anchor = o.Path;
+            _dirTree.BringIntoView(o.Path);
+            break;
+        }
+        return true;
+    }
+
+    // ---- Folders open and closed -------------------------------------------------------------------------------------
+
+    private void CollapseAll()
+    {
+        _openDirs.Clear();
+        ShowDir();
+    }
+
+    private void ExpandAll()
+    {
+        if (_dirTree.FolderPaths().Count > 2000) { Toast(_root, "Too many folders to open them all.", error: true); return; }
+        _openDirs.UnionWith(_dirTree.FolderPaths());
+        ShowDir();
+    }
+
+    /// <summary>Opens the folders a path is in.</summary>
+    private void OpenParents(string rel)
+    {
+        for (var up = RepoFileOps.Parent(rel); up.Length > 0; up = RepoFileOps.Parent(up)) _openDirs.Add(up);
+    }
+
+    /// <summary>Locate: the open file's row in the list, its folders opened, picked and in the middle.</summary>
+    private void Locate(string? rel, bool focus)
+    {
+        if (rel is null || _repo.Length == 0) return;
+        if (_finding) SetFinding(false);
+        if (_dirFilter.Text.Length > 0 || _changedOnly) { _changedOnly = false; _dirFilter.Text = ""; }
+        OpenParents(rel);
+        ShowDir();
+        Pick([rel]);
+        _anchor = rel;
+        _dirTree.BringIntoView(rel);
+        if (focus) FocusTree();
+    }
+
+    private void FillMoreMenu(MenuFlyout menu)
+    {
+        menu.Items.Clear();
+        menu.Items.Add(MenuItem("Open in Explorer", "\uE838", () => Reveal(_repo, select: false)));
+        menu.Items.Add(MenuItem("Open in terminal", "\uE756", () => OpenTerminalAt(_repo)));
+        if (AgentApps.CodeExe() is not null) menu.Items.Add(MenuItem("Open in VS Code", "\uE943", () => OpenInCode(_repo)));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        var changed = new ToggleMenuFlyoutItem { Text = "Changed only", IsChecked = _changedOnly };
+        changed.Click += (_, _) => { _changedOnly = changed.IsChecked; ShowDir(); };
+        var follow = new ToggleMenuFlyoutItem { Text = "Follow open file", IsChecked = _follow };
+        follow.Click += (_, _) => { _follow = follow.IsChecked; if (_follow) Locate(_activeTab?.Path, focus: false); };
+        menu.Items.Add(changed);
+        menu.Items.Add(follow);
+        if (_undo.Count > 0)
+        {
+            menu.Items.Add(new MenuFlyoutSeparator());
+            menu.Items.Add(MenuItem("Undo", "\uE7A7", () => _ = UndoAsync(), "Ctrl+Z"));
+        }
+    }
+
+    private static MenuFlyoutItem MenuItem(string text, string glyph, Action run, string? keys = null, bool enabled = true)
+    {
+        var item = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph }, IsEnabled = enabled };
+        if (keys is not null) item.KeyboardAcceleratorTextOverride = keys;
+        item.Click += (_, _) => run();
+        return item;
     }
 
     /// <summary>Opens Explorer on a folder, or on the folder of a file with the file picked.</summary>
@@ -257,5 +435,48 @@ internal sealed partial class GitPage
         {
             Toast(_root, "Couldn't open Explorer: " + First(ex.Message), error: true);
         }
+    }
+
+    /// <summary>A file with the app Windows opens it with.</summary>
+    private void OpenWithApp(string full)
+    {
+        try { Process.Start(new ProcessStartInfo(full) { UseShellExecute = true }); }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            Toast(_root, "No app opens this file: " + First(ex.Message), error: true);
+        }
+    }
+
+    /// <summary>Crew's own terminal (the default one in Settings → Terminals), started in a folder.</summary>
+    private void OpenTerminalAt(string folder)
+    {
+        var p = Terminals.DefaultProfile(_host.Settings);
+        if (Crew.Core.Settings.CommandInputs.Parse(p.Command).Count > 0) p = Terminals.DefaultProfiles()[0]; // one that asks for inputs first: the plain one
+        var here = new Crew.Core.Settings.TerminalProfile { Name = Name(folder), Command = p.Command, Folder = folder, CrewTools = p.CrewTools };
+        if (Terminals.OpenProfile(here) is { } why) Toast(_root, why, error: true);
+    }
+
+    /// <summary>VS Code on a folder, or on a file at a line.</summary>
+    private void OpenInCode(string full, int line = 0)
+    {
+        if (AgentApps.CodeExe() is not { } code) { Toast(_root, "VS Code isn't installed.", error: true); return; }
+        try
+        {
+            var start = new ProcessStartInfo(code) { UseShellExecute = false };
+            if (Directory.Exists(full)) start.ArgumentList.Add(full);
+            else { start.ArgumentList.Add("-g"); start.ArgumentList.Add(full + (line > 0 ? ":" + line : "")); }
+            Process.Start(start);
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            Toast(_root, "Couldn't open VS Code: " + First(ex.Message), error: true);
+        }
+    }
+
+    private void CopyText(string text)
+    {
+        var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
+        package.SetText(text);
+        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
     }
 }

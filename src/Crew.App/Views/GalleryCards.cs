@@ -1,4 +1,5 @@
 using Crew.App.Services;
+using Crew.Core.Handlers;
 using Crew.Core.Widgets;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -103,6 +104,28 @@ internal static class GalleryCards
         element.Unloaded += (_, _) => Changed -= On;
     }
 
+    // ---- File handlers (viewers, language packs): the same rows, installed into the Files tab, not as a widget ----
+
+    /// <summary>A file handler's slug in the Marketplace's list (beside the widgets', which could share a name).</summary>
+    internal const string HandlerPrefix = "file:";
+
+    internal static bool IsHandler(GalleryItem item) => item.Slug.StartsWith(HandlerPrefix, StringComparison.Ordinal);
+
+    /// <summary>A file handler as a Marketplace item: its type is its kind (viewer, language).</summary>
+    internal static GalleryItem ItemOf(FileHandler h) => new(HandlerPrefix + h.Slug, h.Name, h.Icon, h.Description, h.Dir, h.Color, h.Version, h.Kind);
+
+    internal static bool IsInstalled(GalleryItem item) =>
+        IsHandler(item) ? FileHandlerHost.IsInstalled(item.Slug[HandlerPrefix.Length..]) : WidgetHost.Instance.Store.Installed(item) is not null;
+
+    /// <summary>A file handler installed or removed (its list is read again in the background): every row follows.</summary>
+    static GalleryCards() => FileHandlerHost.Changed += () => Raise("");
+
+    private static void InstallHandler(GalleryItem item)
+    {
+        if (HandlerGallery.Read(item.Dir) is { } h) FileHandlerHost.Install(h);
+        Raise(item.Slug);
+    }
+
     private static void Raise(string slug)
     {
         _changes++;
@@ -112,6 +135,7 @@ internal static class GalleryCards
     /// <summary>Installs a gallery widget (a pinned tab, brought to the front when <paramref name="select"/>). Its id.</summary>
     internal static string Install(GalleryItem item, bool select)
     {
+        if (IsHandler(item)) { InstallHandler(item); return ""; }
         var id = WidgetHost.Instance.Store.Install(item.Dir).Id;
         App.ShowInstalledWidget(id, select);
         Raise(item.Slug);
@@ -121,6 +145,7 @@ internal static class GalleryCards
     /// <summary>Puts the gallery's copy over the installed one (Update, Reinstall): its id, or null if it's gone.</summary>
     internal static string? Reinstall(GalleryItem item, bool select)
     {
+        if (IsHandler(item)) { InstallHandler(item); return ""; }
         var store = WidgetHost.Instance.Store;
         if (store.Installed(item) is not { } had) { Raise(item.Slug); return null; }
         var id = store.Reinstall(had.Id, item.Dir).Id;
@@ -132,6 +157,12 @@ internal static class GalleryCards
     /// <summary>Uninstalls it, after asking. True when it went.</summary>
     internal static async Task<bool> RemoveAsync(GalleryItem item)
     {
+        if (IsHandler(item))
+        {
+            FileHandlerHost.Remove(item.Slug[HandlerPrefix.Length..]);
+            Raise(item.Slug);
+            return true;
+        }
         if (WidgetHost.Instance.Store.Installed(item) is not { } had) { Raise(item.Slug); return false; }
         if (!await App.UninstallWidgetAsync(had.Id)) return false;
         Raise(item.Slug);
@@ -220,19 +251,29 @@ internal static class GalleryCards
 
         // What's installed is read once per change (an update check reads the files), not on every hover.
         WidgetInfo? installed = null;
+        var has = false;
         var newer = false;
         var managing = false;
         void Show()
         {
-            var plain = installed is not null && !newer;
-            install.Visibility = installed is null ? Visibility.Visible : Visibility.Collapsed;
+            var plain = has && !newer;
+            install.Visibility = has ? Visibility.Collapsed : Visibility.Visible;
             update.Visibility = newer ? Visibility.Visible : Visibility.Collapsed;
             done.Visibility = plain && !managing ? Visibility.Visible : Visibility.Collapsed;
             manage.Visibility = plain && managing ? Visibility.Visible : Visibility.Collapsed;
         }
         void Refresh()
         {
+            if (IsHandler(item))
+            {
+                // A handler nobody changed takes the gallery's copy at start: there's never an update to offer.
+                has = IsInstalled(item);
+                version.Text = Version(item.Version, null);
+                Show();
+                return;
+            }
             installed = store.Installed(item);
+            has = installed is not null;
             newer = installed is not null && store.UpdateAvailable(installed, item);
             version.Text = Version(item.Version, newer ? store.InstalledVersion(installed!) : null);
             Show();
@@ -299,6 +340,8 @@ internal static class GalleryCards
         "chat" => Theme.Current.Info,
         "utility" => Theme.Current.Success,
         "report" => Theme.Current.Warning,
+        HandlerKinds.Viewer => Theme.Current.Info,
+        HandlerKinds.Language => Theme.Current.Accent,
         _ => null,
     };
 

@@ -48,11 +48,52 @@ public sealed class GitWorkbench(IGitRunner git)
     /// The folder's files as the Files tab lists them (<see cref="RepoFiles.Parse"/>): tracked ones and new ones git
     /// doesn't ignore, each with its status. Reads only.
     /// </summary>
-    public async Task<IReadOnlyList<RepoFile>> FilesOnDiskAsync(string repo, CancellationToken ct)
+    public async Task<IReadOnlyList<RepoFile>> FilesOnDiskAsync(string repo, CancellationToken ct) => (await FolderAsync(repo, ct)).Files;
+
+    /// <summary>
+    /// The Files tab's listing: <see cref="FilesOnDiskAsync"/>'s files and the folders with nothing listed in them (a
+    /// new empty folder), not ignored ones. Reads only.
+    /// </summary>
+    public async Task<(IReadOnlyList<RepoFile> Files, IReadOnlyList<string> Folders)> FolderAsync(string repo, CancellationToken ct)
     {
         var listed = git.RunAsync(repo, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], ct);
         var status = git.RunAsync(repo, ["status", "--porcelain=v1", "-z", "--untracked-files=all"], ct);
-        return RepoFiles.Parse(await listed, await status);
+        var dirs = git.RunAsync(repo, ["ls-files", "-z", "--others", "--exclude-standard", "--directory"], ct);
+        var files = RepoFiles.Parse(await listed, await status);
+        IEnumerable<string> Inside(string dir)
+        {
+            try
+            {
+                return Directory.GetDirectories(RepoFileOps.Full(repo, dir))
+                    .Where(d => !Path.GetFileName(d).Equals(".git", StringComparison.OrdinalIgnoreCase))
+                    .Select(d => dir + "/" + Path.GetFileName(d));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
+        }
+        return (files, RepoFiles.EmptyFolders(await dirs, files, Inside));
+    }
+
+    /// <summary>
+    /// Search in files (git grep), under <paramref name="folder"/> when given. No match is an empty result; a regular
+    /// expression goes to git as Perl's, or as extended when this git has no Perl ones.
+    /// </summary>
+    public async Task<SearchResult> SearchAsync(string repo, string query, SearchOptions options, string? folder, CancellationToken ct)
+    {
+        if (query.Length == 0) return new([], false);
+        try { return RepoSearch.Parse(await git.RunAsync(repo, RepoSearch.Args(query, options, folder), ct)); }
+        catch (GitException ex) when (ex.ExitCode == 1) { return new([], false); } // no match
+        catch (GitException ex) when (options.Regex && ex.Message.Contains("perl", StringComparison.OrdinalIgnoreCase))
+        {
+            try { return RepoSearch.Parse(await git.RunAsync(repo, RepoSearch.Args(query, options, folder, perl: false), ct)); }
+            catch (GitException again) when (again.ExitCode == 1) { return new([], false); }
+        }
+    }
+
+    /// <summary>A file as the last commit has it, or null when it has none (a new file, or no commit yet).</summary>
+    public async Task<string?> AtHeadAsync(string repo, string path, CancellationToken ct)
+    {
+        try { return await git.RunAsync(repo, ["show", "HEAD:" + path], ct); }
+        catch (GitException) { return null; }
     }
 
     /// <summary>The name my commits carry in this repo ("" when none is set).</summary>
