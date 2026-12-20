@@ -29,8 +29,6 @@ internal sealed partial class GitPage
     private readonly StackPanel _dirHead = new() { Spacing = 6, Margin = new Thickness(12, 0, 12, 8), Visibility = Visibility.Collapsed };
     private readonly Grid _dirBody = new() { Visibility = Visibility.Collapsed };
     private FrameworkElement _dirFilterBox = null!;
-    private readonly TextBlock _dirTitle = new() { FontSize = 11, FontWeight = FontWeights.SemiBold, CharacterSpacing = 60, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-    private Button _findToggle = null!;
     private FileTreeView<RepoFile> _dirTree = null!;
     private readonly ScrollViewer _dirScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, IsTabStop = true, UseSystemFocusVisuals = false };
     private readonly StackPanel _dirSkeleton = new() { Spacing = 14, Margin = new Thickness(12, 8, 12, 0), Visibility = Visibility.Collapsed };
@@ -68,13 +66,10 @@ internal sealed partial class GitPage
             else _openDirs.Add(path);
         };
         _dirEmpty.Foreground = Theme.B(p.Text3);
-        _dirTitle.Foreground = Theme.B(p.Text2);
         for (var i = 0; i < 6; i++) _dirSkeleton.Children.Add(SkeletonLines(1));
 
-        // The toolbar: the repo's name, then the buttons (VS Code's explorer row).
-        var bar = new Grid { ColumnSpacing = 2 };
-        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 0 };
+        // The toolbar: the buttons, on the right (VS Code's explorer row, without the folder's name).
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 0, HorizontalAlignment = HorizontalAlignment.Right };
         Button Tool(string glyph, string name, Action run)
         {
             var b = IconButton(new FontIcon { Glyph = glyph, FontSize = 13 }, name);
@@ -90,15 +85,11 @@ internal sealed partial class GitPage
         Tool("\uE81D", "Locate", () => Locate(_activeTab?.Path, focus: true));
         Tool("\uE73F", "Collapse all", CollapseAll);
         Tool("\uE740", "Expand all", ExpandAll);
-        _findToggle = Tool("\uE721", "Search in files", () => SetFinding(!_finding));
+        Tool("\uE721", "Search", () => OpenFind());
         var more = Tool("\uE712", "More", () => { });
         var moreMenu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
         moreMenu.Opening += (_, _) => FillMoreMenu(moreMenu);
         more.Flyout = moreMenu;
-        Grid.SetColumn(tools, 1);
-        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        bar.Children.Add(_dirTitle);
-        bar.Children.Add(tools);
 
         _dirFilterBox = SearchField(_dirFilter);
         _dirFilter.TextChanged += (_, _) => ShowDir();
@@ -107,9 +98,8 @@ internal sealed partial class GitPage
             if (e.Key == VirtualKey.Down) { e.Handled = true; FocusTree(); MoveSel(+1, extend: false); }
             else if (e.Key == VirtualKey.Escape && _dirFilter.Text.Length > 0) { e.Handled = true; _dirFilter.Text = ""; }
         };
-        _dirHead.Children.Add(bar);
+        _dirHead.Children.Add(tools);
         _dirHead.Children.Add(_dirFilterBox);
-        FindHead(_dirHead);
 
         _dirScroll.Content = new StackPanel { Padding = new Thickness(8, 0, 8, 12), Children = { _dirSkeleton, _dirTree.Root, _dirEmpty }, Background = Theme.B(p.Card, 0) };
         _dirScroll.PreviewKeyDown += TreeKey;
@@ -121,7 +111,6 @@ internal sealed partial class GitPage
         };
         DropTarget(_dirScroll, () => "");
         _dirBody.Children.Add(_dirScroll);
-        FindBody(_dirBody);
 
         Grid.SetRow(_dirHead, 1);
         Grid.SetRow(_dirBody, 2);
@@ -149,7 +138,6 @@ internal sealed partial class GitPage
         _dirFilter.Text = "";
         _dirTree?.Show([]);
         _dirEmpty.Visibility = Visibility.Collapsed;
-        _dirTitle.Text = repo.Length == 0 ? "" : Name(repo).ToUpperInvariant();
         ResetFind();
         SwitchTabsTo(repo);
     }
@@ -179,6 +167,7 @@ internal sealed partial class GitPage
             {
                 (_dirFiles, _dirFolders) = (files, folders);
                 ShowDir();
+                foreach (var t in _tabsHere.Tabs) PaintTab(t); // their names take the files' git status
                 Log.Write($"timing: git files of {Name(repo)}: {files.Count} listed in {watch.ElapsedMilliseconds} ms");
             }
             if (_activeTab is { Diff: false } tab) await RefreshTabAsync(tab);
@@ -327,7 +316,8 @@ internal sealed partial class GitPage
             case VirtualKey.Z when ctrl: _ = UndoAsync(); break;
             case VirtualKey.D when ctrl && last is not null: _ = DuplicateAsync(last); break;
             case VirtualKey.A when ctrl: Pick(_dirTree.Order.Select(o => o.Path)); break;
-            case VirtualKey.F when ctrl && shift: SetFinding(true); break;
+            case VirtualKey.F when ctrl && shift: OpenFind(); break;
+            case VirtualKey.F11 when ctrl: OpenFind(kind: FindKind.Bookmarks); break;
             case VirtualKey.Escape when _clip is { Cut: true }: _clip = null; _dirTree.Dim([]); break;
             case VirtualKey.Escape: Pick([]); break;
             default:
@@ -388,7 +378,6 @@ internal sealed partial class GitPage
     private void Locate(string? rel, bool focus)
     {
         if (rel is null || _repo.Length == 0) return;
-        if (_finding) SetFinding(false);
         if (_dirFilter.Text.Length > 0 || _changedOnly) { _changedOnly = false; _dirFilter.Text = ""; }
         OpenParents(rel);
         ShowDir();

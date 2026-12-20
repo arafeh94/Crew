@@ -225,3 +225,6 @@ body { display: flex; flex-direction: column; }
 .def-line { background: var(--info-soft); box-shadow: inset 3px 0 var(--accent); }
 
 @media (prefers-reduced-motion: reduce) { .btn { transition: none; } .bone { animation: none; } }
+
+/* A bookmark (F11) in an open file's gutter. */
+.monaco-editor .bookmark { color: var(--accent); font-size: 14px !important; display: flex !important; align-items: center; justify-content: center; }

@@ -192,7 +192,25 @@ internal sealed partial class GitPage
                 case "closeTab": if (_activeTab is { } t) _ = CloseTabAsync(t, ask: true); break;
                 case "nextTab": NextTab(+1); break;
                 case "prevTab": NextTab(-1); break;
+                case "bookmarks": OpenFind(kind: FindKind.Bookmarks); break;
             }
+        };
+        _fileCode.Find += text => OpenFind(text);
+        _fileCode.DocBookmarks += (key, lines) => { if (TabOf(key) is { Diff: false } t) Bookmarks.Set(t.Repo, t.Path, lines); };
+        // Ctrl+Space: the repo's classes and functions matching what's typed, beside the file's own words.
+        _fileCode.Names = async prefix =>
+        {
+            var symbols = await SymbolsAsync(_repo);
+            return RepoSymbols.Find(symbols, prefix, max: 80).DistinctBy(s => s.Name).Take(40)
+                .Select(s => (object)new { name = s.Name, kind = s.Kind == SymbolKind.Class ? "class" : "function", path = s.Path }).ToList();
+        };
+        // Ctrl+click in an open file, as in the Diff tab: the name is looked up in the folder as it is, and a definition
+        // or usage in another file opens in its tab at that line (a diff's base side looks nowhere).
+        _fileCode.Place = left => Task.FromResult<CodePlace?>(left || _repo.Length == 0 ? null : new CodePlace(_repo, "", "the folder", _ => true));
+        _fileCode.OpenFile += (path, line) =>
+        {
+            if (File.Exists(FullOf(path))) _ = OpenTabAsync(path, focus: true, line > 0 ? (line, 1, 0) : null);
+            else Toast(_root, $"{RepoFileOps.NameOf(path)} isn't in the folder.", error: true);
         };
         FileHandlerHost.Changed += HandlersChanged;
     }
@@ -210,6 +228,8 @@ internal sealed partial class GitPage
         var t = _activeTab;
         switch (e.Key)
         {
+            case VirtualKey.F when Down(VirtualKey.Shift): e.Handled = true; OpenFind(); break;
+            case VirtualKey.F11: e.Handled = true; OpenFind(kind: FindKind.Bookmarks); break;
             case VirtualKey.S when t is { Diff: false }: e.Handled = true; _fileCode.SaveDoc(t.Key); break;
             case VirtualKey.W when t is not null: e.Handled = true; _ = CloseTabAsync(t, ask: true); break;
             case VirtualKey.Tab or VirtualKey.PageDown: e.Handled = true; NextTab(Down(VirtualKey.Shift) ? -1 : +1); break;
@@ -224,7 +244,7 @@ internal sealed partial class GitPage
     private void BuildTab(FileTab t)
     {
         var p = P;
-        t.Icon = new FontIcon { Glyph = t.Diff ? "\uE8A0" : FileGlyph(t.Path), FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+        t.Icon = new FontIcon { Glyph = t.Diff ? "\uE8A0" : FileIcons.Glyph(t.Path), FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
         t.Name = new TextBlock { FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 170 };
         t.Dot = new Ellipse { Width = 8, Height = 8, Fill = Theme.B(p.Text2), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
         t.Close = IconButton(new FontIcon { Glyph = "\uE711", FontSize = 9 }, "Close tab");
@@ -267,15 +287,20 @@ internal sealed partial class GitPage
 
     private static void ShowName(FileTab t) => t.Name.Text = t.Title ?? RepoFileOps.NameOf(t.Path);
 
-    /// <summary>The picked tab joins the file below it (the page's colour, its name bright); × shows on it and on hover, ● while unsaved.</summary>
+    /// <summary>
+    /// The picked tab joins the file below it (the page's colour, its name bright); × shows on it and on hover, ● while
+    /// unsaved. The icon has its file type's colour, and the name its git status's (changed, new, renamed, in
+    /// conflict), as the Files tree's status letters do; an unchanged file's name stays plain.
+    /// </summary>
     private void PaintTab(FileTab t)
     {
         var p = P;
         var on = t == _tabsHere.Active;
         t.Root.Background = Theme.B(on ? p.Card : p.Card2, on || t.Hovered ? (byte)255 : (byte)0);
-        t.Name.Foreground = Theme.B(on ? p.Text1 : p.Text2);
+        var status = t.Diff || t.Repo != _dirRepo ? "" : FileAt(t.Path)?.Status ?? "";
+        t.Name.Foreground = Theme.B(status.Length > 0 ? ChangedFileRow.StatusColor(status) : on ? p.Text1 : p.Text2);
         t.Name.FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
-        t.Icon.Foreground = Theme.B(on ? p.AccentText : p.Text3);
+        t.Icon.Foreground = Theme.B(t.Diff ? (on ? p.AccentText : p.Text3) : FileIcons.Tint(t.Path));
         var close = t.Hovered || (on && !t.Dirty);
         t.Close.Visibility = close ? Visibility.Visible : Visibility.Collapsed;
         t.Dot.Visibility = t.Dirty && !t.Hovered ? Visibility.Visible : Visibility.Collapsed;
@@ -427,7 +452,7 @@ internal sealed partial class GitPage
             t.Encoding = read.Encoding ?? t.Encoding;
             if (first || t.Text is null) t.View = t.Viewer is { } v && (v.Preview || t.Text is null) ? "preview" : "code";
             if (t.Viewer is not null || t.Text is not null)
-                _fileCode.OpenDoc(t.Key, t.Text, readOnly: false, t.View, ViewerOf(t), FileOf(t), Reveal(at));
+                _fileCode.OpenDoc(t.Key, t.Text, readOnly: false, t.View, ViewerOf(t), FileOf(t), Reveal(at), Bookmarks.Lines(t.Repo, t.Path));
         }
         else if (t.Viewer is not null || t.Text is not null) _fileCode.ShowDoc(t.Key, t.View, Reveal(at));
         var shows = t.Viewer is not null || t.Text is not null;
@@ -455,7 +480,7 @@ internal sealed partial class GitPage
     {
         var p = P;
         _fileNote.Children.Clear();
-        _fileNote.Children.Add(new FontIcon { Glyph = FileGlyph(t.Path), FontSize = 40, Foreground = Theme.B(p.Text3), HorizontalAlignment = HorizontalAlignment.Center });
+        _fileNote.Children.Add(new FontIcon { Glyph = FileIcons.Glyph(t.Path), FontSize = 40, Foreground = Theme.B(p.Text3), HorizontalAlignment = HorizontalAlignment.Center });
         _fileNote.Children.Add(new TextBlock { Text = RepoFileOps.NameOf(t.Path), FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), HorizontalAlignment = HorizontalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
         _fileNote.Children.Add(new TextBlock { Text = t.Note ?? "Nothing here shows this file.", FontSize = 13, Foreground = Theme.B(p.Text2), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center });
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
@@ -592,7 +617,7 @@ internal sealed partial class GitPage
         var from = t.Key;
         t.Path = rel;
         _fileCode.RenameDoc(from, t.Key);
-        t.Icon.Glyph = FileGlyph(rel);
+        t.Icon.Glyph = FileIcons.Glyph(rel);
         AutomationProperties.SetName(t.Root, rel);
         ShowName(t);
         t.Loaded = false; // its viewer and address may differ now
@@ -818,31 +843,5 @@ internal sealed partial class GitPage
         if (_watch is null) return;
         try { _watch.EnableRaisingEvents = files; }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException) { Log.Write("git files: watch: " + ex.Message); }
-    }
-
-    // ---- Icons -------------------------------------------------------------------------------------------------------
-
-    /// <summary>A file's icon by its kind (Segoe Fluent): code, document, picture, sound, video, archive, data …</summary>
-    internal static string FileGlyph(string path)
-    {
-        var name = RepoFileOps.NameOf(path).ToLowerInvariant();
-        var ext = System.IO.Path.GetExtension(name);
-        if (name is "dockerfile" or "makefile" or ".gitignore" or ".gitattributes" or ".editorconfig" || name.StartsWith(".env")) return "\uE713";
-        return ext switch
-        {
-            ".md" or ".markdown" or ".txt" or ".rst" or ".adoc" or ".doc" or ".docx" or ".odt" or ".rtf" => "\uE8A5",
-            ".pdf" => "\uEA90",
-            ".png" or ".jpg" or ".jpeg" or ".gif" or ".bmp" or ".webp" or ".ico" or ".svg" or ".tif" or ".tiff" or ".avif" => "\uEB9F",
-            ".mp3" or ".wav" or ".ogg" or ".flac" or ".m4a" or ".aac" => "\uE8D6",
-            ".mp4" or ".webm" or ".mov" or ".mkv" or ".avi" => "\uE714",
-            ".zip" or ".7z" or ".rar" or ".tar" or ".gz" or ".tgz" or ".nupkg" or ".jar" => "\uF012",
-            ".csv" or ".tsv" or ".xlsx" or ".xls" or ".ods" => "\uE80A",
-            ".json" or ".yaml" or ".yml" or ".toml" or ".xml" or ".ini" or ".cfg" or ".conf" or ".config" or ".props" or ".csproj" or ".sln" => "\uE713",
-            ".ttf" or ".otf" or ".woff" or ".woff2" => "\uE8D2",
-            ".html" or ".htm" => "\uE774",
-            ".exe" or ".dll" or ".so" or ".dylib" or ".bin" => "\uE7B8",
-            "" => "\uE8A5",
-            _ => "\uE943",
-        };
     }
 }

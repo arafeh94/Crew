@@ -96,7 +96,7 @@ internal sealed partial class GitPage
             Add("Show in Explorer", "\uE838", () => Reveal(path is null ? _repo : FullOf(path), select: path is not null));
             Add("Open in terminal", "\uE756", () => OpenTerminalAt(target));
             if (AgentApps.CodeExe() is not null) Add("Open in VS Code", "\uE943", () => OpenInCode(path is null ? _repo : FullOf(path)));
-            if (path is null || folder) Add("Search in folder", "\uE721", () => { SetFinding(true, scope: path); });
+            if (path is null || folder) Add("Search in folder", "\uE721", () => OpenFind(scope: path));
             Line();
         }
         if (picked.Count > 0)
@@ -391,6 +391,7 @@ internal sealed partial class GitPage
         for (var i = 0; i < _sel.Count; i++) if (RepoFileOps.Within(_sel[i], from)) _sel[i] = Follow(_sel[i]);
         foreach (var tab in OpenTabs(t => !t.Diff && RepoFileOps.Within(t.Path, from)).ToList()) RetitleTab(tab, Follow(tab.Path));
         if (_compareWith is { } c && RepoFileOps.Within(c, from)) _compareWith = Follow(c);
+        Bookmarks.Move(_repo, from, to);
     }
 
     private void DragStarting(UIElement sender, DragStartingEventArgs e)

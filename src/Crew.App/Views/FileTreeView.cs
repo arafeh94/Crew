@@ -12,9 +12,9 @@ namespace Crew.App.Views;
 internal readonly record struct FileLook(string Path, string Status, int Added, int Removed);
 
 /// <summary>
-/// A changed file in a list: status letter, name, +added −removed; the picked one is tinted. The one row for changed
-/// files everywhere (the Diff tab, a commit's files, Ask Claude's changes, the Git tab's Files), as is
-/// <see cref="Folder"/> for their folders.
+/// A changed file in a list: status letter, the file's type icon (<see cref="FileIcons"/>), name, +added −removed; the
+/// picked one is tinted. The one row for changed files everywhere (the Diff tab, a commit's files, Ask Claude's
+/// changes, the Git tab's Files), as is <see cref="Folder"/> for their folders.
 /// </summary>
 internal sealed class ChangedFileRow
 {
@@ -33,19 +33,23 @@ internal sealed class ChangedFileRow
 
     public ChangedFileRow(FileLook f, string name, int depth, bool selected, Action open)
     {
-        var grid = new Grid { ColumnSpacing = 8, Padding = new Thickness(Left(depth), 5, 8, 5) };
+        var grid = new Grid { ColumnSpacing = 6, Padding = new Thickness(Left(depth), 5, 8, 5) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var status = new TextBlock { Text = f.Status, FontWeight = FontWeights.Bold, FontSize = 12, Width = 12, Foreground = Theme.B(StatusColor(f.Status)), VerticalAlignment = VerticalAlignment.Center };
+        var icon = FileIcons.Icon(f.Path);
         var label = new TextBlock { Text = name, FontSize = 13, Foreground = Theme.B(Theme.Current.Text1), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         if (f.Status == "D") label.TextDecorations = Windows.UI.Text.TextDecorations.Strikethrough;
         AutomationProperties.SetName(label, f.Path);
         var counts = Counts(f.Added, f.Removed, 11.5);
         counts.Children.Insert(0, Badge);
-        Grid.SetColumn(label, 1);
-        Grid.SetColumn(counts, 2);
+        Grid.SetColumn(icon, 1);
+        Grid.SetColumn(label, 2);
+        Grid.SetColumn(counts, 3);
         grid.Children.Add(status);
+        grid.Children.Add(icon);
         grid.Children.Add(label);
         grid.Children.Add(counts);
         Root = Pressable(new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(Theme.Current.Card, 0), Child = new Grid { Children = { _mark, grid } } }, open);

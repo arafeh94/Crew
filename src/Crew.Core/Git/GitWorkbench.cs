@@ -89,6 +89,13 @@ public sealed class GitWorkbench(IGitRunner git)
         }
     }
 
+    /// <summary>The repo's classes and functions (<see cref="RepoSymbols"/>), from the folder as it is. Reads only.</summary>
+    public async Task<IReadOnlyList<RepoSymbol>> SymbolsAsync(string repo, CancellationToken ct)
+    {
+        try { return RepoSymbols.Parse(RepoSearch.Parse(await git.RunAsync(repo, RepoSymbols.Args(), ct), RepoSymbols.MaxSymbols).Hits); }
+        catch (GitException ex) when (ex.ExitCode == 1) { return []; } // no definition anywhere
+    }
+
     /// <summary>A file as the last commit has it, or null when it has none (a new file, or no commit yet).</summary>
     public async Task<string?> AtHeadAsync(string repo, string path, CancellationToken ct)
     {

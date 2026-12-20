@@ -6,75 +6,147 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
+using Microsoft.UI.Xaml.Input;
 using Windows.System;
 using static Crew.App.Views.WindowHelpers;
 
 namespace Crew.App.Views;
 
 /// <summary>
-/// The Git tab's Files: Search in files (its toolbar's magnifier, Ctrl+Shift+F, or a folder's Search in folder). The
-/// box takes the filter's place and the results the tree's: grouped by file, each line with its number and the match
-/// marked; a click opens the file at the match. Aa matches case, ab whole words, .* a regular expression. It searches
-/// as you type (git grep, through tracked and new files) and stops at <see cref="RepoSearch.MaxHits"/>.
+/// The Git tab's Files search, as PyCharm's: a popup over the page (Ctrl+Shift+F in an open file or the tree, the
+/// toolbar's magnifier, a folder's Search in folder) with one box for the repo's classes, functions, files and text,
+/// each in its own tab or together under All; Bookmarks (Ctrl+F11) lists the lines F11 marked. ↑ ↓ pick a result and
+/// its file shows below at that line, read-only; Enter or a double-click opens it in a tab there; Tab moves to the next
+/// tab; Esc or a click outside closes it. Text is git grep's as you type (Aa matches case, ab whole words, .* a regular
+/// expression), at most <see cref="RepoSearch.MaxHits"/> lines; classes and functions come from one git grep of the
+/// definition lines (<see cref="RepoSymbols"/>), kept for half a minute, and match as PyCharm's do (STR finds
+/// SttTokenResponse).
 /// </summary>
 internal sealed partial class GitPage
 {
-    private bool _finding;
-    private readonly TextBox _find = new() { PlaceholderText = "Search", Padding = new Thickness(0, 6, 8, 6) };
-    private FrameworkElement _findBox = null!;
-    private readonly Grid _findScope = new() { Visibility = Visibility.Collapsed };
+    private enum FindKind { All, Classes, Functions, Files, Text, Bookmarks }
+
+    private static readonly BookmarkStore Bookmarks = new(Path.Combine(Paths.LocalState, "bookmarks.json"));
+
+    /// <summary>A result (or, under All, a group's head): what it is, where it is, and the words it shows.</summary>
+    private sealed record FindRow(FindKind Kind, string Path, int Line = 0, int Col = 1, int Len = 0, string Text = "", string Name = "", bool Head = false);
+
+    private readonly Grid _findLayer = new() { Visibility = Visibility.Collapsed };
+    private readonly Border _findCard = new();
+    private readonly TextBox _find = new() { PlaceholderText = "Search everything", Padding = new Thickness(0, 6, 8, 6) };
+    private Segments _findTabs = null!;
+    private FindKind _findKind = FindKind.All;
+    private readonly List<FrameworkElement> _findSwitches = [];
+    private readonly Grid _findScope = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 6, 0, 0) };
     private readonly TextBlock _findScopeText = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _findSummary = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly ItemsRepeater _findList = new() { Layout = new StackLayout { Spacing = 1 } };
-    private readonly ScrollViewer _findScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Visibility = Visibility.Collapsed };
-    private readonly TextBlock _findSummary = new() { FontSize = 12, Margin = new Thickness(12, 2, 12, 6), TextWrapping = TextWrapping.Wrap };
-    private readonly StackPanel _findSkeleton = new() { Spacing = 14, Margin = new Thickness(12, 8, 12, 0), Visibility = Visibility.Collapsed };
+    private readonly ScrollViewer _findScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+    private readonly StackPanel _findSkeleton = new() { Spacing = 12, Margin = new Thickness(8, 8, 8, 0), Visibility = Visibility.Collapsed };
+    private readonly TextBlock _findEmpty = new() { FontSize = 13, Margin = new Thickness(10, 12, 10, 0), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+    private readonly StackPanel _previewHead = new() { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(2, 10, 2, 6) };
+    private readonly TextBlock _previewName = new() { FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _previewPath = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly TextBlock _previewNote = new() { FontSize = 13, Margin = new Thickness(14), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+    private readonly MonacoDiffView _preview = new();
+    private string? _previewKey;
+    private int _previewRead;
     private SearchOptions _findOptions = new();
     private string? _findIn;
     private CancellationTokenSource? _findRun;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _findSoon;
-    private IReadOnlyList<SearchHit> _hits = [];
-    private readonly HashSet<string> _foldedHits = new(StringComparer.Ordinal);
+    private IReadOnlyList<FindRow> _found = [];
+    private int _pick = -1;
+    /// <summary>The tint of each result row on screen (rows are built only where they show), by row.</summary>
+    private readonly Dictionary<FindRow, Border> _foundMarks = new(ReferenceEqualityComparer.Instance);
+    /// <summary>The repo's classes and functions, as last read (and when): read again after half a minute.</summary>
+    private (string Repo, Task<IReadOnlyList<RepoSymbol>> Load, DateTime At)? _symbols;
 
-    /// <summary>A file's head in the results (folds its lines), or one line of it.</summary>
-    private sealed record HitFile(string Path, int Count, bool Folded);
-    private sealed record HitLine(SearchHit Hit);
+    private bool FindOpen => _findLayer.Visibility == Visibility.Visible;
 
-    private void FindHead(StackPanel head)
+    /// <summary>The popup's layer over the page's columns (below the top bar), built once.</summary>
+    private void FindLayerIn(Grid body)
     {
         var p = P;
-        _findBox = SearchField(_find, Toggle("Aa", "Match case", o => o with { MatchCase = !o.MatchCase }, o => o.MatchCase),
-            Toggle("ab", "Whole word", o => o with { WholeWord = !o.WholeWord }, o => o.WholeWord, underline: true),
-            Toggle(".*", "Regex", o => o with { Regex = !o.Regex }, o => o.Regex));
-        _findBox.Visibility = Visibility.Collapsed;
+        _findTabs = new Segments([("", "All"), ("", "Classes"), ("", "Functions"), ("", "Files"), ("", "Text"), ("", "Bookmarks")], new Thickness(0));
+        _findTabs.Picked += i => { SetFindKind((FindKind)i); FocusFind(); };
+        _findSummary.Foreground = Theme.B(p.Text3);
+        var head = new Grid { ColumnSpacing = 12 };
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(_findSummary, 1);
+        head.Children.Add(_findTabs.Root);
+        head.Children.Add(_findSummary);
+
+        _findSwitches.Add(Toggle("Aa", "Match case", o => o with { MatchCase = !o.MatchCase }, o => o.MatchCase));
+        _findSwitches.Add(Toggle("ab", "Whole word", o => o with { WholeWord = !o.WholeWord }, o => o.WholeWord, underline: true));
+        _findSwitches.Add(Toggle(".*", "Regex", o => o with { Regex = !o.Regex }, o => o.Regex));
+        var box = SearchField(_find, [.. _findSwitches]);
+        box.Margin = new Thickness(0, 10, 0, 0);
         _find.TextChanged += (_, _) => FindSoon();
-        _find.KeyDown += (_, e) =>
-        {
-            if (e.Key == VirtualKey.Enter) { e.Handled = true; _ = FindAsync(); }
-            else if (e.Key == VirtualKey.Escape) { e.Handled = true; SetFinding(false); }
-            else if (e.Key == VirtualKey.Down && _hits.Count > 0) { e.Handled = true; _ = OpenHitAsync(_hits[0], focus: false); }
-        };
+        _find.PreviewKeyDown += FindKey;
+
         _findScopeText.Foreground = Theme.B(p.Text2);
-        var drop = IconButton(new FontIcon { Glyph = "\uE711", FontSize = 10 }, "Whole folder");
+        var drop = IconButton(new FontIcon { Glyph = "\uE711", FontSize = 10 }, "Whole repository");
         drop.Width = drop.Height = 22;
         drop.CornerRadius = new CornerRadius(11);
-        drop.Click += (_, _) => { _findIn = null; ShowScope(); _ = FindAsync(); };
+        drop.Click += (_, _) => { _findIn = null; ShowScope(); _ = FindAsync(); FocusFind(); };
         _findScope.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         _findScope.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _findScope.Padding = new Thickness(4, 0, 0, 0);
         Grid.SetColumn(drop, 1);
         _findScope.Children.Add(_findScopeText);
         _findScope.Children.Add(drop);
-        head.Children.Add(_findBox);
-        head.Children.Add(_findScope);
-    }
 
-    private void FindBody(Grid body)
-    {
-        _findSummary.Foreground = Theme.B(P.Text3);
-        for (var i = 0; i < 6; i++) _findSkeleton.Children.Add(SkeletonLines(2));
-        _findList.ItemTemplate = new RowFactory(HitRow, release: true);
-        _findScroll.Content = new StackPanel { Padding = new Thickness(8, 0, 8, 12), Children = { _findSummary, _findSkeleton, _findList } };
-        body.Children.Add(_findScroll);
+        _findEmpty.Foreground = Theme.B(p.Text3);
+        for (var i = 0; i < 6; i++) _findSkeleton.Children.Add(SkeletonLines(1));
+        _findList.ItemTemplate = new RowFactory(FoundRow, release: true);
+        _findScroll.Content = new StackPanel { Padding = new Thickness(0, 4, 4, 4), Children = { _findSkeleton, _findEmpty, _findList } };
+        var results = new Border { Margin = new Thickness(0, 10, 0, 0), Child = _findScroll };
+
+        _previewName.Foreground = Theme.B(p.Text1);
+        _previewPath.Foreground = Theme.B(p.Text3);
+        _previewNote.Foreground = Theme.B(p.Text3);
+        _previewHead.Children.Add(_previewName);
+        _previewHead.Children.Add(_previewPath);
+        var preview = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            BorderBrush = Theme.B(p.Border),
+            BorderThickness = new Thickness(1),
+            Background = Theme.B(p.Card),
+            Child = new Grid { Children = { _preview.Root, _previewNote } },
+        };
+
+        var grid = new Grid();
+        foreach (var h in new[] { GridLength.Auto, GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, new GridLength(1.2, GridUnitType.Star) })
+            grid.RowDefinitions.Add(new RowDefinition { Height = h });
+        UIElement[] parts = [head, box, _findScope, results, _previewHead, preview];
+        for (var i = 0; i < parts.Length; i++) { Grid.SetRow((FrameworkElement)parts[i], i); grid.Children.Add(parts[i]); }
+
+        _findCard.Child = grid;
+        _findCard.Padding = new Thickness(12);
+        _findCard.CornerRadius = new CornerRadius(10);
+        _findCard.BorderThickness = new Thickness(1);
+        _findCard.BorderBrush = Theme.B(p.Border);
+        _findCard.Background = Theme.B(p.Card);
+        _findCard.HorizontalAlignment = HorizontalAlignment.Center;
+        _findCard.VerticalAlignment = VerticalAlignment.Top;
+        _findCard.Margin = new Thickness(0, 14, 0, 14);
+        AutomationProperties.SetName(_findCard, "Search");
+
+        // A click beside the popup closes it (the layer is see-through but takes the click).
+        _findLayer.Background = Theme.B(p.Page, 0);
+        _findLayer.Children.Add(_findCard);
+        _findLayer.PointerPressed += (_, e) => { if (ReferenceEquals(e.OriginalSource, _findLayer)) { e.Handled = true; CloseFind(); } };
+        _findLayer.PreviewKeyDown += (_, e) => { if (e.Key == VirtualKey.Escape) { e.Handled = true; CloseFind(); } };
+        _findLayer.SizeChanged += (_, e) =>
+        {
+            _findCard.Width = Math.Max(320, Math.Min(920, e.NewSize.Width - 48));
+            _findCard.Height = Math.Max(300, Math.Min(780, e.NewSize.Height - 28));
+        };
+        Grid.SetColumnSpan(_findLayer, 3);
+        body.Children.Add(_findLayer);
     }
 
     /// <summary>A switch inside the search box (Aa, ab, .*): tinted while on.</summary>
@@ -97,6 +169,7 @@ internal sealed partial class GitPage
             _findOptions = flip(_findOptions);
             Show();
             _ = FindAsync();
+            FocusFind();
         });
         chip.Margin = new Thickness(1, 0, 1, 0);
         chip.VerticalAlignment = VerticalAlignment.Center;
@@ -104,32 +177,75 @@ internal sealed partial class GitPage
         return chip;
     }
 
-    /// <summary>Search in files on (the filter and tree give way) or off; <paramref name="scope"/> searches one folder.</summary>
-    private void SetFinding(bool on, string? scope = null)
+    /// <summary>
+    /// Opens the search: with <paramref name="text"/> in the box (the selected text), under <paramref name="scope"/> (a
+    /// folder; none: the whole repo), on the tab <paramref name="kind"/> (none: the last one, or All after Bookmarks).
+    /// </summary>
+    private void OpenFind(string? text = null, string? scope = null, FindKind? kind = null)
     {
-        if (on && scope is not null) _findIn = scope.Length == 0 ? null : scope;
-        if (_finding == on)
-        {
-            if (on) { ShowScope(); FocusFind(); if (scope is not null) _ = FindAsync(); }
-            return;
-        }
-        _finding = on;
-        var find = on ? Visibility.Visible : Visibility.Collapsed;
-        var tree = on ? Visibility.Collapsed : Visibility.Visible;
-        _findBox.Visibility = _findScroll.Visibility = find;
-        _dirFilterBox.Visibility = _dirScroll.Visibility = tree;
+        if (_repo.Length == 0) return;
+        _findIn = scope is { Length: > 0 } ? scope : null;
+        SetFindKind(kind ?? (_findKind == FindKind.Bookmarks ? FindKind.All : _findKind), search: false);
+        if (!string.IsNullOrEmpty(text)) _find.Text = text;
         ShowScope();
-        if (_findToggle.Content is FontIcon icon) icon.Foreground = Theme.B(on ? P.AccentText : P.Text2);
-        if (on)
+        _findLayer.Visibility = Visibility.Visible;
+        FocusFind();
+        _ = FindAsync();
+    }
+
+    /// <summary>Closes the search; <paramref name="back"/>: the open file (or the tree) has the keys again.</summary>
+    private void CloseFind(bool back = true)
+    {
+        if (!FindOpen) return;
+        _findLayer.Visibility = Visibility.Collapsed;
+        _findRun?.Cancel();
+        _findSoon?.Stop();
+        _previewRead++;
+        if (_previewKey is { } key) { _preview.CloseDoc(key); _previewKey = null; }
+        if (!back) return;
+        if (_fileView.Visibility == Visibility.Visible && _activeTab is not null) _fileCode.Root.Focus(FocusState.Programmatic);
+        else FocusTree();
+    }
+
+    private void SetFindKind(FindKind kind, bool search = true)
+    {
+        _findKind = kind;
+        _findTabs.Select((int)kind);
+        _find.PlaceholderText = kind switch
         {
-            FocusFind();
-            if (_find.Text.Trim().Length > 0) _ = FindAsync();
-        }
-        else
+            FindKind.Classes => "Class name",
+            FindKind.Functions => "Function name",
+            FindKind.Files => "File name",
+            FindKind.Text => "Text",
+            FindKind.Bookmarks => "Filter bookmarks",
+            _ => "Search everything",
+        };
+        var text = kind is FindKind.All or FindKind.Text ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var s in _findSwitches) s.Visibility = text;
+        if (search) _ = FindAsync();
+    }
+
+    private void FindKey(object sender, KeyRoutedEventArgs e)
+    {
+        var handled = true;
+        switch (e.Key)
         {
-            _findRun?.Cancel();
-            FocusTree();
+            case VirtualKey.Escape: CloseFind(); break;
+            case VirtualKey.Enter:
+                if (_pick >= 0) OpenFound(_found[_pick]);
+                else _ = FindAsync();
+                break;
+            case VirtualKey.Down: MovePick(+1); break;
+            case VirtualKey.Up: MovePick(-1); break;
+            case VirtualKey.PageDown: MovePick(+10); break;
+            case VirtualKey.PageUp: MovePick(-10); break;
+            case VirtualKey.Tab:
+                var count = Enum.GetValues<FindKind>().Length;
+                SetFindKind((FindKind)(((int)_findKind + (Down(VirtualKey.Shift) ? count - 1 : 1)) % count));
+                break;
+            default: handled = false; break;
         }
+        e.Handled = handled;
     }
 
     private void FocusFind()
@@ -140,20 +256,22 @@ internal sealed partial class GitPage
 
     private void ShowScope()
     {
-        _findScope.Visibility = _finding && _findIn is not null ? Visibility.Visible : Visibility.Collapsed;
+        _findScope.Visibility = _findIn is not null ? Visibility.Visible : Visibility.Collapsed;
         _findScopeText.Text = "In " + _findIn;
     }
 
-    /// <summary>Another repo: its results aren't these.</summary>
+    /// <summary>Another repo: its results and names aren't these.</summary>
     private void ResetFind()
     {
+        CloseFind(back: false);
         _findRun?.Cancel();
-        _hits = [];
-        _findIn = null;
-        _foldedHits.Clear();
+        _found = [];
+        _pick = -1;
+        _foundMarks.Clear();
         _findList.ItemsSource = null;
         _findSummary.Text = "";
-        if (_finding) SetFinding(false);
+        _findIn = null;
+        _symbols = null;
     }
 
     /// <summary>Searches a moment after typing stops.</summary>
@@ -162,7 +280,7 @@ internal sealed partial class GitPage
         if (_findSoon is null)
         {
             _findSoon = _root.DispatcherQueue.CreateTimer();
-            _findSoon.Interval = TimeSpan.FromMilliseconds(300);
+            _findSoon.Interval = TimeSpan.FromMilliseconds(250);
             _findSoon.IsRepeating = false;
             _findSoon.Tick += (_, _) => _ = FindAsync();
         }
@@ -170,144 +288,363 @@ internal sealed partial class GitPage
         _findSoon.Start();
     }
 
+    /// <summary>The repo's classes and functions: read once, then kept for half a minute (Ctrl+Space asks often).</summary>
+    private Task<IReadOnlyList<RepoSymbol>> SymbolsAsync(string repo)
+    {
+        if (_symbols is { } s && s.Repo == repo && DateTime.UtcNow - s.At < TimeSpan.FromSeconds(30) && (s.Load.IsCompletedSuccessfully || !s.Load.IsCompleted)) return s.Load;
+        var load = Task.Run(async () =>
+        {
+            var watch = Stopwatch.StartNew();
+            try
+            {
+                var list = await _git.SymbolsAsync(repo, CancellationToken.None);
+                Log.Write($"timing: git symbols of {Name(repo)}: {list.Count} in {watch.ElapsedMilliseconds} ms");
+                return list;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Log.Write($"git: {Name(repo)} symbols: {First(ex.Message)}");
+                return (IReadOnlyList<RepoSymbol>)[];
+            }
+        });
+        _symbols = (repo, load, DateTime.UtcNow);
+        return load;
+    }
+
     private async Task FindAsync()
     {
         _findSoon?.Stop();
         _findRun?.Cancel();
-        var query = _find.Text;
-        if (query.Trim().Length == 0 || _repo.Length == 0)
-        {
-            _hits = [];
-            _findList.ItemsSource = null;
-            _findSummary.Text = "";
-            _findSkeleton.Visibility = Visibility.Collapsed;
-            return;
-        }
+        if (!FindOpen || _repo.Length == 0) return;
         var run = _findRun = new CancellationTokenSource();
-        var (repo, options, folder) = (_repo, _findOptions, _findIn);
-        if (_hits.Count == 0) _findSkeleton.Visibility = Visibility.Visible;
+        var (repo, query, kind, options, folder) = (_repo, _find.Text, _findKind, _findOptions, _findIn);
         try
         {
+            if (kind == FindKind.Bookmarks)
+            {
+                var marks = await Task.Run(() => BookmarkRows(repo, query, folder), run.Token);
+                if (run.IsCancellationRequested || repo != _repo) return;
+                ShowFound(marks, marks.Count == 0 ? "" : $"{marks.Count} bookmark{(marks.Count == 1 ? "" : "s")}",
+                    marks.Count == 0 ? (query.Trim().Length > 0 ? "No bookmark matches." : "No bookmarks yet. F11 marks a line.") : "");
+                return;
+            }
+            var q = query.Trim();
+            if (q.Length == 0) { ShowFound([], "", ""); return; }
+            if (_found.Count == 0) { _findSkeleton.Visibility = Visibility.Visible; _findEmpty.Visibility = Visibility.Collapsed; }
             var watch = Stopwatch.StartNew();
-            var result = await Task.Run(() => _git.SearchAsync(repo, query, options, folder, run.Token), run.Token);
+            var all = kind == FindKind.All;
+            bool In(string path) => folder is null || RepoFileOps.Within(path, folder);
+            var text = kind is FindKind.All or FindKind.Text ? Task.Run(() => _git.SearchAsync(repo, query, options, folder, run.Token), run.Token) : null;
+            var symbols = kind is FindKind.All or FindKind.Classes or FindKind.Functions ? await SymbolsAsync(repo) : [];
             if (run.IsCancellationRequested || repo != _repo) return;
-            _findSkeleton.Visibility = Visibility.Collapsed;
-            _hits = result.Hits;
-            var files = _hits.Select(h => h.Path).Distinct().Count();
-            _findSummary.Text = _hits.Count == 0 ? "No results."
-                : $"{_hits.Count}{(result.More ? "+" : "")} result{(_hits.Count == 1 ? "" : "s")} in {files} file{(files == 1 ? "" : "s")}"
-                  + (result.More ? $" · the first {RepoSearch.MaxHits}" : "");
-            ShowHits();
-            Log.Write($"timing: git search in {Name(repo)}: {_hits.Count} hits in {watch.ElapsedMilliseconds} ms");
+            var take = all ? 6 : 300;
+            var rows = new List<FindRow>();
+            void Group(FindKind k, string title, string count, IReadOnlyList<FindRow> items)
+            {
+                if (items.Count == 0) return;
+                if (all) rows.Add(new FindRow(k, "", Text: title, Name: count, Head: true));
+                rows.AddRange(items);
+            }
+            var named = 0;
+            if (kind is FindKind.All or FindKind.Classes or FindKind.Functions)
+            {
+                foreach (var (k, symbol, title) in new[] { (FindKind.Classes, SymbolKind.Class, "Classes"), (FindKind.Functions, SymbolKind.Function, "Functions") })
+                {
+                    if (kind != FindKind.All && kind != k) continue;
+                    var found = RepoSymbols.Find(symbols.Where(s => In(s.Path)), q, symbol, take);
+                    named += found.Count;
+                    Group(k, title, "", found.Select(s => new FindRow(k, s.Path, s.Line, s.Column, s.Name.Length, s.Text, s.Name)).ToList());
+                }
+            }
+            if (kind is FindKind.All or FindKind.Files)
+            {
+                var files = RepoSymbols.Files(_dirFiles.Select(f => f.Path).Where(In), q, take);
+                named += files.Count;
+                Group(FindKind.Files, "Files", "", files.Select(f => new FindRow(FindKind.Files, f, Name: RepoFileOps.NameOf(f))).ToList());
+            }
+            var summary = kind switch
+            {
+                FindKind.Classes => Count(named, "class", "classes"),
+                FindKind.Functions => Count(named, "function", "functions"),
+                FindKind.Files => Count(named, "file", "files"),
+                _ => "",
+            };
+            if (text is not null)
+            {
+                var result = await text;
+                if (run.IsCancellationRequested || repo != _repo) return;
+                var lines = result.Hits.Select(h =>
+                {
+                    var marks = RepoSearch.Marks(h.Text, query, options);
+                    // git counts columns in bytes; the marks are in characters, so they place the match when they found it.
+                    var (col, len) = marks.Count > 0 ? (marks[0].Start + 1, marks[0].Length) : (Math.Max(1, h.Column), 0);
+                    return new FindRow(FindKind.Text, h.Path, h.Line, col, len, h.Text);
+                }).ToList();
+                var inFiles = result.Hits.Select(h => h.Path).Distinct().Count();
+                var matches = $"{lines.Count}{(result.More ? "+" : "")} match{(lines.Count == 1 ? "" : "es")} in {inFiles} file{(inFiles == 1 ? "" : "s")}";
+                Group(FindKind.Text, "Text", matches, lines);
+                summary = lines.Count > 0 ? matches + (result.More ? $" · the first {RepoSearch.MaxHits}" : "") : all && named > 0 ? Count(named, "name", "names") : "";
+            }
+            if (run.IsCancellationRequested || repo != _repo) return;
+            ShowFound(rows, summary, rows.Count == 0 ? "Nothing found." : "");
+            Log.Write($"timing: git find in {Name(repo)}: {rows.Count} rows in {watch.ElapsedMilliseconds} ms");
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
             if (run.IsCancellationRequested) return;
-            _findSkeleton.Visibility = Visibility.Collapsed;
-            _hits = [];
-            _findList.ItemsSource = null;
-            _findSummary.Text = "";
+            ShowFound([], "", "");
             Toast(_root, options.Regex ? "Not a regular expression git takes: " + First(ex.Message) : "Couldn't search: " + First(ex.Message), error: true);
         }
     }
 
-    /// <summary>The results as rows: each file's head, then its lines unless folded (only the rows on screen are built).</summary>
-    private void ShowHits()
+    private static string Count(int n, string one, string many) => n == 0 ? "" : $"{n} {(n == 1 ? one : many)}";
+
+    /// <summary>The repo's bookmarks with their lines' text, those matching <paramref name="query"/> (file or text).</summary>
+    private static List<FindRow> BookmarkRows(string repo, string query, string? folder)
     {
-        var rows = new List<object>();
-        foreach (var group in _hits.GroupBy(h => h.Path))
+        var q = query.Trim();
+        var rows = new List<FindRow>();
+        foreach (var file in Bookmarks.List(repo).GroupBy(b => b.Path))
         {
-            var folded = _foldedHits.Contains(group.Key);
-            rows.Add(new HitFile(group.Key, group.Count(), folded));
-            if (!folded) rows.AddRange(group.Select(h => new HitLine(h)));
+            if (folder is not null && !RepoFileOps.Within(file.Key, folder)) continue;
+            string[] lines;
+            try { lines = File.ReadAllLines(RepoFileOps.Full(repo, file.Key)); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; } // gone from the folder
+            foreach (var b in file)
+            {
+                var text = b.Line <= lines.Length ? lines[b.Line - 1] : "";
+                if (q.Length > 0 && !file.Key.Contains(q, StringComparison.OrdinalIgnoreCase) && !text.Contains(q, StringComparison.OrdinalIgnoreCase)) continue;
+                rows.Add(new FindRow(FindKind.Bookmarks, file.Key, b.Line, 1, 0, text));
+            }
         }
-        _findList.ItemsSource = rows;
+        return rows;
     }
 
-    private UIElement HitRow(object item)
+    /// <summary>New results: the list shows them (only the rows on screen are built), the first one picked and previewed.</summary>
+    private void ShowFound(IReadOnlyList<FindRow> rows, string summary, string empty)
+    {
+        _findSkeleton.Visibility = Visibility.Collapsed;
+        _found = rows;
+        _pick = -1;
+        _foundMarks.Clear();
+        _findList.ItemsSource = rows;
+        _findSummary.Text = summary;
+        _findEmpty.Text = empty;
+        _findEmpty.Visibility = empty.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _findScroll.ChangeView(null, 0, null, disableAnimation: true);
+        var first = rows.ToList().FindIndex(r => !r.Head);
+        if (first >= 0) Pick(first, scroll: false);
+        else ClearPreview();
+    }
+
+    /// <summary>Moves the pick by <paramref name="by"/> results (a group's head is skipped).</summary>
+    private void MovePick(int by)
+    {
+        if (_found.Count == 0) return;
+        var step = Math.Sign(by);
+        var at = _pick < 0 ? (step > 0 ? -1 : _found.Count) : _pick;
+        var next = _pick;
+        for (var moved = 0; moved < Math.Abs(by);)
+        {
+            at += step;
+            if (at < 0 || at >= _found.Count) break;
+            if (_found[at].Head) continue;
+            next = at;
+            moved++;
+        }
+        if (next >= 0) Pick(next);
+    }
+
+    /// <summary>Picks a result: its tint moves there (the two rows change in place) and its file shows below.</summary>
+    private void Pick(int index, bool scroll = true)
+    {
+        if (index == _pick) return;
+        if (_pick >= 0 && _pick < _found.Count && _foundMarks.TryGetValue(_found[_pick], out var was)) was.Visibility = Visibility.Collapsed;
+        _pick = index;
+        var r = _found[index];
+        if (_foundMarks.TryGetValue(r, out var now)) now.Visibility = Visibility.Visible;
+        if (scroll && _findList.GetOrCreateElement(index) is { } el)
+            el.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0.5 });
+        Preview(r);
+    }
+
+    /// <summary>The picked result's file, read-only, at its line with the match selected.</summary>
+    private async void Preview(FindRow r)
+    {
+        var read = ++_previewRead;
+        _previewName.Text = RepoFileOps.NameOf(r.Path);
+        _previewPath.Text = RepoFileOps.Parent(r.Path);
+        _previewHead.Visibility = Visibility.Visible;
+        FileText file;
+        try { file = await Task.Run(() => RepoFiles.Read(FullOf(r.Path))); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { file = new FileText(null, "Couldn't read this file: " + First(ex.Message), null, false, 0); }
+        if (read != _previewRead || !FindOpen) return;
+        if (file.Text is null)
+        {
+            _previewNote.Text = file.Note ?? "Nothing here shows this file.";
+            _previewNote.Visibility = Visibility.Visible;
+            _preview.Root.Visibility = Visibility.Collapsed;
+            return;
+        }
+        _previewNote.Visibility = Visibility.Collapsed;
+        _preview.Root.Visibility = Visibility.Visible;
+        var key = "find:" + r.Path;
+        var (line, col, len) = r.Kind == FindKind.Files ? (1, 1, 0) : (Math.Max(1, r.Line), Math.Max(1, r.Col), r.Len);
+        _preview.OpenDoc(key, file.Text, readOnly: true, "code", null, null, new { line, col, len, focus = false });
+        if (_previewKey is { } before && before != key) _preview.CloseDoc(before);
+        _previewKey = key;
+    }
+
+    private void ClearPreview()
+    {
+        _previewRead++;
+        _previewHead.Visibility = Visibility.Collapsed;
+        _previewNote.Visibility = Visibility.Collapsed;
+        if (_previewKey is { } key) { _preview.CloseDoc(key); _previewKey = null; }
+        _preview.Root.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>Opens a result in a tab at its line (a file: at its top), and the popup closes.</summary>
+    private void OpenFound(FindRow r)
+    {
+        if (r.Head) return;
+        CloseFind(back: false);
+        if (r.Kind == FindKind.Files) _ = OpenTabAsync(r.Path, focus: true);
+        else _ = OpenTabAsync(r.Path, focus: true, (Math.Max(1, r.Line), Math.Max(1, r.Col), r.Len));
+    }
+
+    /// <summary>
+    /// A result's row: an icon (C for a class, f for a function, the file's own for a file or a line), the name or the
+    /// line with what matched in bold, then where it is and its line number, dim.
+    /// </summary>
+    private UIElement FoundRow(object item)
     {
         var p = P;
-        if (item is HitFile f)
+        if (item is not FindRow r) return new Border();
+        if (r.Head)
         {
-            var line = new Grid { ColumnSpacing = 6, Padding = new Thickness(6, 5, 8, 5) };
-            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var chevron = new FontIcon { Glyph = f.Folded ? "\uE76C" : "\uE70D", FontSize = 10, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
-            var icon = new FontIcon { Glyph = FileGlyph(f.Path), FontSize = 13, Foreground = Theme.B(p.Text2), VerticalAlignment = VerticalAlignment.Center };
-            var words = new TextBlock { FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-            words.Inlines.Add(new Run { Text = RepoFileOps.NameOf(f.Path), Foreground = Theme.B(p.Text1), FontWeight = FontWeights.SemiBold });
-            if (RepoFileOps.Parent(f.Path) is { Length: > 0 } dir) words.Inlines.Add(new Run { Text = "  " + dir, Foreground = Theme.B(p.Text3), FontSize = 11.5 });
-            var count = new Border
-            {
-                CornerRadius = new CornerRadius(9),
-                Padding = new Thickness(7, 1, 7, 1),
-                Background = Theme.Soft(p.Text3),
-                VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock { Text = f.Count.ToString(), FontSize = 11, Foreground = Theme.B(p.Text2) },
-            };
-            Grid.SetColumn(icon, 1);
-            Grid.SetColumn(words, 2);
-            Grid.SetColumn(count, 3);
-            line.Children.Add(chevron);
-            line.Children.Add(icon);
-            line.Children.Add(words);
-            line.Children.Add(count);
-            var row = Pressable(new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(p.Card, 0), Child = line }, () =>
-            {
-                if (!_foldedHits.Remove(f.Path)) _foldedHits.Add(f.Path);
-                ShowHits();
-            });
-            AutomationProperties.SetName(row, f.Path);
-            row.RightTapped += (_, e) =>
-            {
-                e.Handled = true;
-                var menu = new MenuFlyout();
-                menu.Items.Add(MenuItem("Open", "\uE8E5", () => _ = OpenTabAsync(f.Path, focus: true)));
-                menu.Items.Add(MenuItem("Locate", "\uE81D", () => Locate(f.Path, focus: true)));
-                menu.Items.Add(MenuItem("Copy path", "\uE71B", () => CopyText(FullOf(f.Path))));
-                menu.Items.Add(new MenuFlyoutSeparator());
-                menu.Items.Add(MenuItem("Fold all", "\uE73F", () => { _foldedHits.UnionWith(_hits.Select(h => h.Path)); ShowHits(); }));
-                menu.Items.Add(MenuItem("Open all", "\uE740", () => { _foldedHits.Clear(); ShowHits(); }));
-                menu.ShowAt(row, e.GetPosition(row));
-            };
-            return row;
+            var head = new TextBlock { FontSize = 11.5, Margin = new Thickness(8, 10, 8, 3) };
+            head.Inlines.Add(new Run { Text = r.Text, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text2) });
+            if (r.Name.Length > 0) head.Inlines.Add(new Run { Text = "   " + r.Name, Foreground = Theme.B(p.Text3) });
+            return head;
         }
-        if (item is not HitLine { Hit: var h }) return new Border();
-        var text = new TextBlock { FontSize = 12.5, FontFamily = SettingsKit.Mono, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Foreground = Theme.B(p.Text2) };
-        var marks = RepoSearch.Marks(h.Text, _find.Text, _findOptions);
-        var first = marks.Count > 0 ? marks[0].Start : Math.Max(0, h.Column - 1);
-        var (shown, shift) = RepoSearch.Excerpt(h.Text, first);
+        var grid = new Grid { ColumnSpacing = 8, Padding = new Thickness(8, 4, 10, 4) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Auto) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        FrameworkElement icon = r.Kind switch
+        {
+            FindKind.Classes => Letter("C", p.InfoText),
+            FindKind.Functions => Letter("f", p.ReviewText),
+            FindKind.Bookmarks => new FontIcon { Glyph = "\uE8A4", FontSize = 13, Foreground = Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center },
+            _ => FileIcons.Icon(r.Path),
+        };
+        var main = new TextBlock { FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Foreground = Theme.B(p.Text1) };
+        if (r.Kind is FindKind.Text or FindKind.Bookmarks) LineText(main, r);
+        else Marked(main, r.Name, _find.Text.Trim());
+        var where = new TextBlock
+        {
+            Text = r.Kind == FindKind.Files ? RepoFileOps.Parent(r.Path) : r.Path,
+            FontSize = 11.5,
+            Foreground = Theme.B(p.Text3),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxWidth = 340,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var number = new TextBlock
+        {
+            Text = r.Kind == FindKind.Files ? "" : r.Line.ToString(),
+            FontSize = 11.5,
+            FontFamily = SettingsKit.Mono,
+            Foreground = Theme.B(p.Text3),
+            MinWidth = r.Kind == FindKind.Files ? 0 : 26,
+            TextAlignment = TextAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Grid.SetColumn(main, 1);
+        Grid.SetColumn(where, 2);
+        Grid.SetColumn(number, 3);
+        grid.Children.Add(icon);
+        grid.Children.Add(main);
+        grid.Children.Add(where);
+        grid.Children.Add(number);
+
+        var picked = _pick >= 0 && _pick < _found.Count && ReferenceEquals(_found[_pick], r);
+        var mark = new Border { Background = Theme.Soft(p.Accent), CornerRadius = new CornerRadius(6), IsHitTestVisible = false, Visibility = picked ? Visibility.Visible : Visibility.Collapsed };
+        _foundMarks[r] = mark;
+        var row = Pressable(new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(p.Card, 0), Child = new Grid { Children = { mark, grid } } }, () =>
+        {
+            var at = IndexOf(r);
+            if (at >= 0) Pick(at, scroll: false);
+            FocusFind();
+        });
+        row.DoubleTapped += (_, e) => { e.Handled = true; OpenFound(r); };
+        AutomationProperties.SetName(row, r.Kind switch
+        {
+            FindKind.Files => r.Path,
+            FindKind.Classes or FindKind.Functions => $"{r.Name}, {r.Path} line {r.Line}",
+            _ => $"{r.Path} line {r.Line}",
+        });
+        return row;
+    }
+
+    private int IndexOf(FindRow r)
+    {
+        for (var i = 0; i < _found.Count; i++) if (ReferenceEquals(_found[i], r)) return i;
+        return -1;
+    }
+
+    /// <summary>A class's C or a function's f, in a soft round badge of its colour.</summary>
+    private static Border Letter(string letter, string color) => new()
+    {
+        Width = 18,
+        Height = 18,
+        CornerRadius = new CornerRadius(9),
+        Background = Theme.Soft(color),
+        VerticalAlignment = VerticalAlignment.Center,
+        Child = new TextBlock
+        {
+            Text = letter,
+            FontSize = 11,
+            FontWeight = FontWeights.Bold,
+            Foreground = Theme.B(color),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        },
+    };
+
+    /// <summary>A name with the typed text in bold where it appears in it.</summary>
+    private static void Marked(TextBlock block, string name, string query)
+    {
+        var at = query.Length > 0 ? name.IndexOf(query, StringComparison.OrdinalIgnoreCase) : -1;
+        if (at < 0) { block.Inlines.Add(new Run { Text = name }); return; }
+        if (at > 0) block.Inlines.Add(new Run { Text = name[..at] });
+        block.Inlines.Add(new Run { Text = name.Substring(at, query.Length), FontWeight = FontWeights.Bold, Foreground = Theme.B(P.AccentText) });
+        if (at + query.Length < name.Length) block.Inlines.Add(new Run { Text = name[(at + query.Length)..] });
+    }
+
+    /// <summary>A line of code (a text result or a bookmark), mono, cut around its match with the matches in bold.</summary>
+    private void LineText(TextBlock block, FindRow r)
+    {
+        block.FontFamily = SettingsKit.Mono;
+        block.FontSize = 12.5;
+        block.Foreground = Theme.B(P.Text2);
+        var marks = r.Kind == FindKind.Text ? RepoSearch.Marks(r.Text, _find.Text, _findOptions) : [];
+        var first = marks.Count > 0 ? marks[0].Start : Math.Max(0, r.Col - 1);
+        var (shown, shift) = RepoSearch.Excerpt(r.Text, r.Kind == FindKind.Text ? first : r.Text.Length - r.Text.TrimStart().Length);
         var at = 0;
         foreach (var (start, length) in marks)
         {
             var s = start - shift;
             if (s < at || s >= shown.Length) continue;
-            if (s > at) text.Inlines.Add(new Run { Text = shown[at..s] });
+            if (s > at) block.Inlines.Add(new Run { Text = shown[at..s] });
             var end = Math.Min(shown.Length, s + length);
-            text.Inlines.Add(new Run { Text = shown[s..end], Foreground = Theme.B(p.AccentText), FontWeight = FontWeights.Bold });
+            block.Inlines.Add(new Run { Text = shown[s..end], Foreground = Theme.B(P.AccentText), FontWeight = FontWeights.Bold });
             at = end;
         }
-        if (at < shown.Length) text.Inlines.Add(new Run { Text = shown[at..] });
-        var number = new TextBlock { Text = h.Line.ToString(), FontSize = 11.5, FontFamily = SettingsKit.Mono, Foreground = Theme.B(p.Text3), MinWidth = 30, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
-        var grid = new Grid { ColumnSpacing = 10, Padding = new Thickness(22, 4, 8, 4) };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        Grid.SetColumn(text, 1);
-        grid.Children.Add(number);
-        grid.Children.Add(text);
-        var hitRow = Pressable(new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(p.Card, 0), Child = grid }, () => _ = OpenHitAsync(h, focus: true));
-        AutomationProperties.SetName(hitRow, $"{h.Path} line {h.Line}");
-        return hitRow;
-    }
-
-    private async Task OpenHitAsync(SearchHit h, bool focus)
-    {
-        var marks = RepoSearch.Marks(h.Text, _find.Text, _findOptions);
-        // git counts columns in bytes; the marks are in characters, so they place the match when they found it.
-        var (col, len) = marks.Count > 0 ? (marks[0].Start + 1, marks[0].Length) : (Math.Max(1, h.Column), 0);
-        await OpenTabAsync(h.Path, focus, (h.Line, col, len));
+        if (at < shown.Length) block.Inlines.Add(new Run { Text = shown[at..] });
     }
 }

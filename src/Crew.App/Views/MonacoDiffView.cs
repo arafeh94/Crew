@@ -102,10 +102,12 @@ internal sealed class MonacoDiffView
     // ---- The Git tab's Files: open files to edit, viewers, language packs -------------------------------------------
 
     /// <summary>An open file as the page was last told: sent again to a new browser.</summary>
-    private sealed record DocState(string? Text, bool ReadOnly, object? Viewer, object? File);
+    private sealed record DocState(string? Text, bool ReadOnly, object? Viewer, object? File, IReadOnlyList<int> Bookmarks);
 
     private readonly Dictionary<string, DocState> _docs = new(StringComparer.Ordinal);
     private (string Path, string View)? _docOn;
+    /// <summary>Where the shown file was last put (a search result), for a browser that starts after it was sent.</summary>
+    private object? _docReveal;
     private string? _repoFolder;
     private bool _wrap = true;
 
@@ -117,23 +119,33 @@ internal sealed class MonacoDiffView
     public event Action<int, int, string, string>? DocCursor;
     /// <summary>A viewer's link to another file of the repo (path from the top, line or 0).</summary>
     public event Action<string, int>? ViewerOpen;
+    /// <summary>Ctrl+Shift+F in an open file: search, starting from the selected text ("" when none).</summary>
+    public event Action<string>? Find;
+    /// <summary>F11 marked or cleared a line, or a save moved the marks: an open file's bookmarked lines now.</summary>
+    public event Action<string, IReadOnlyList<int>>? DocBookmarks;
+    /// <summary>Ctrl+Space: the repo's classes and functions matching what's typed ({ name, kind, path }).</summary>
+    public Func<string, Task<IReadOnlyList<object>>>? Names { get; set; }
 
     /// <summary>
     /// Opens a file of the folder, or takes it in again after it changed there: its text in the code view (null: a file
     /// only its viewer shows), its viewer ({ slug, binary } or null) with the file's address ({ url, base, size }), shown
-    /// as "code" or "preview"; <paramref name="reveal"/> ({ line, col, len }) selects a search result.
+    /// as "code" or "preview"; <paramref name="reveal"/> ({ line, col, len, focus }) selects a search result;
+    /// <paramref name="bookmarks"/> are its bookmarked lines (drawn when the file is first opened).
     /// </summary>
-    public void OpenDoc(string path, string? text, bool readOnly, string view, object? viewer, object? file, object? reveal = null)
+    public void OpenDoc(string path, string? text, bool readOnly, string view, object? viewer, object? file, object? reveal = null, IReadOnlyList<int>? bookmarks = null)
     {
-        _docs[path] = new DocState(text, readOnly, viewer, file);
+        bookmarks ??= _docs.TryGetValue(path, out var was) ? was.Bookmarks : [];
+        _docs[path] = new DocState(text, readOnly, viewer, file, bookmarks);
         _docOn = (path, view);
-        Post(Json(new { type = "doc", path, text, readOnly, view, viewer, file, reveal, fontSize = _font }));
+        _docReveal = reveal;
+        Post(Json(new { type = "doc", path, text, readOnly, view, viewer, file, reveal, bookmarks, fontSize = _font }));
     }
 
     /// <summary>Shows an open file again (another tab picked), as code or its preview, at a search result if given.</summary>
     public void ShowDoc(string path, string view, object? reveal = null)
     {
         _docOn = (path, view);
+        _docReveal = reveal;
         Post(Json(new { type = "docShow", path, view, reveal }));
     }
 
@@ -271,6 +283,14 @@ internal sealed class MonacoDiffView
         };
     }
 
+    private async void AnswerNames(int req, string prefix)
+    {
+        IReadOnlyList<object> list = [];
+        try { if (Names is { } names && prefix.Length > 0) list = await names(prefix); }
+        catch (Exception ex) { Log.Write("diff view: names: " + ex.Message); }
+        Post(Json(new { type = "names", req, list }));
+    }
+
     /// <summary>Puts the cursor on a line of the file just shown (and unfolds it), as Ctrl+click lands on a definition.</summary>
     public void Reveal(int line, bool left) => Post(Json(new { type = "reveal", line, left }));
 
@@ -367,15 +387,26 @@ internal sealed class MonacoDiffView
                         // A new browser: the open files as last saved or read (edits not saved were in the old one).
                         if (!_wrap) Post(Json(new { type = "docWrap", on = false }));
                         foreach (var (path, d) in _docs)
-                            if (path != _docOn?.Path) Post(Json(new { type = "doc", path, text = d.Text, readOnly = d.ReadOnly, view = "code", viewer = d.Viewer, file = d.File, fontSize = _font }));
+                            if (path != _docOn?.Path) Post(Json(new { type = "doc", path, text = d.Text, readOnly = d.ReadOnly, view = "code", viewer = d.Viewer, file = d.File, bookmarks = d.Bookmarks, fontSize = _font }));
                         if (_docOn is { } on && _docs.TryGetValue(on.Path, out var shown))
-                            Post(Json(new { type = "doc", path = on.Path, text = shown.Text, readOnly = shown.ReadOnly, view = on.View, viewer = shown.Viewer, file = shown.File, fontSize = _font }));
+                            Post(Json(new { type = "doc", path = on.Path, text = shown.Text, readOnly = shown.ReadOnly, view = on.View, viewer = shown.Viewer, file = shown.File, bookmarks = shown.Bookmarks, reveal = _docReveal, fontSize = _font }));
                     }
                     break;
                 case "docDirty": DocDirty?.Invoke(S("path"), B("dirty")); break;
                 case "docSave": DocSave?.Invoke(S("path"), S("text")); break;
                 case "docCursor": DocCursor?.Invoke(I("line"), I("col"), S("lang"), S("eol")); break;
                 case "viewerOpen": ViewerOpen?.Invoke(S("path"), I("line")); break;
+                case "find": Find?.Invoke(S("text")); break;
+                case "bookmarks":
+                {
+                    var lines = m.TryGetProperty("lines", out var l) && l.ValueKind == JsonValueKind.Array
+                        ? l.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Number).Select(x => x.GetInt32()).ToList() : [];
+                    var key = S("path");
+                    if (_docs.TryGetValue(key, out var d)) _docs[key] = d with { Bookmarks = lines };
+                    DocBookmarks?.Invoke(key, lines);
+                    break;
+                }
+                case "names": AnswerNames(I("req"), S("prefix")); break;
                 case "link" when Uri.TryCreate(S("href"), UriKind.Absolute, out var link) && link.Scheme is "https" or "http" or "mailto":
                     _ = Windows.System.Launcher.LaunchUriAsync(link);
                     break;

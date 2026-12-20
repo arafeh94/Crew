@@ -14,7 +14,8 @@ import 'monaco-editor/features/wordOperations/register';
 import 'monaco-editor/features/lineSelection/register';
 import 'monaco-editor/features/bracketMatching/register';
 import 'monaco-editor/features/wordHighlighter/register';
-import 'monaco-editor/features/gotoLine/register';
+import 'monaco-editor/features/gotoLine/register'; // Ctrl+G: go to a line
+import 'monaco-editor/editor/contrib/suggest/browser/suggestController'; // Ctrl+Space: the suggestions list
 import 'monaco-editor/features/smartSelect/register';
 import 'monaco-editor/features/cursorUndo/register';
 import 'monaco-editor/features/readOnlyMessage/register';
@@ -244,7 +245,7 @@ function oneEditor() {
     wordWrap: wrap ? 'on' : 'off',
     minimap: { enabled: false },
     scrollBeyondLastLine: false,
-    glyphMargin: false,
+    glyphMargin: true, // bookmarks (F11)
     folding: true,
     lineNumbersMinChars: 4,
     lineDecorationsWidth: 10,
@@ -256,6 +257,14 @@ function oneEditor() {
     scrollbar: { verticalScrollbarSize: 12, horizontalScrollbarSize: 12, useShadows: false, alwaysConsumeMouseWheel: false },
     fixedOverflowWidgets: true,
     readOnlyMessage: { value: 'Read only.' },
+    // Suggestions show only on Ctrl+Space, as a list to pick from: nothing pops up while typing, nothing goes in by itself.
+    quickSuggestions: false,
+    suggestOnTriggerCharacters: false,
+    acceptSuggestionOnCommitCharacter: false,
+    tabCompletion: 'off',
+    snippetSuggestions: 'none',
+    wordBasedSuggestions: 'matchingDocuments',
+    suggest: { showSnippets: false, preview: false, filterGraceful: true, localityBonus: true },
   });
   one.onDidChangeModelContent(markDirty);
   one.onDidChangeCursorPosition(cursorSoon);
@@ -272,15 +281,20 @@ function openDoc(m) {
   d.viewer = m.viewer ?? null;
   d.file = m.file ?? null;
   d.readOnly = !!m.readOnly;
+  docGen++; // the folder may have changed: Ctrl+click asks Crew again
   if (typeof m.text === 'string') {
     if (!d.model) {
       d.model = monaco.editor.createModel(m.text, languageOf(m.path));
       d.saved = d.model.getAlternativeVersionId();
+      d.sentBooks = (m.bookmarks ?? []).slice();
+      setBookmarks(d, d.sentBooks);
     } else if (!d.dirty && d.model.getValue() !== m.text) {
       // Changed in the folder (another editor, Claude): taken in where it's scrolled; unsaved edits are never replaced.
       const view = one && one.getModel() === d.model ? one.saveViewState() : null;
+      const marks = bookLines(d);
       d.model.setValue(m.text);
       d.saved = d.model.getAlternativeVersionId();
+      setBookmarks(d, marks);
       if (view) one.restoreViewState(view);
     }
   } else if (d.model && !m.viewer) {
@@ -338,8 +352,10 @@ function savedDoc(path) {
   if (!d?.model) return;
   d.saved = d.saving ?? d.model.getAlternativeVersionId();
   d.saving = null;
+  docGen++;
   const dirty = d.model.getAlternativeVersionId() !== d.saved;
   if (dirty !== d.dirty || !dirty) { d.dirty = dirty; send({ type: 'docDirty', path, dirty }); }
+  sendBookmarks(d); // lines above them may have come or gone
 }
 
 function closeDoc(path) {
@@ -361,14 +377,67 @@ function renameDoc(from, to) {
   if (docOn === from) docOn = to;
 }
 
-/** A search result: the match selected and in the middle of the screen. */
+/** A search result: the match selected and in the middle of the screen (focus: false for the search's preview). */
 function revealDoc(at) {
   const ed = oneEditor();
   const line = Math.max(1, at.line | 0);
   const col = Math.max(1, at.col | 0);
   ed.setSelection(new monaco.Selection(line, col, line, col + Math.max(0, at.len | 0)));
   ed.revealLineInCenter(line, monaco.editor.ScrollType.Immediate);
-  ed.focus();
+  if (at.focus !== false) ed.focus();
+}
+
+// ---------------------------------------------------------------- bookmarks (F11 marks the line, Ctrl+F11 lists them)
+
+/** The doc a model is the text of (null: a diff's side, or a definition's file). */
+function docOf(model) {
+  for (const d of docs.values()) if (d.model === model) return d;
+  return null;
+}
+
+/** A doc's bookmarks drawn: a mark in the gutter and the scroll bar; they move with the lines as they're edited. */
+function setBookmarks(d, lines) {
+  if (!d.model) return;
+  const n = d.model.getLineCount();
+  const decorations = [...new Set(lines.filter((l) => l >= 1 && l <= n))].map((l) => ({
+    range: new monaco.Range(l, 1, l, 1),
+    options: {
+      isWholeLine: true,
+      glyphMarginClassName: 'bookmark codicon codicon-bookmark',
+      glyphMarginHoverMessage: { value: 'Bookmark · F11' },
+      overviewRuler: { color: themeData?.accent ?? '#3574F0', position: monaco.editor.OverviewRulerLane.Left },
+      stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
+    },
+  }));
+  d.books = d.model.deltaDecorations(d.books ?? [], decorations);
+}
+
+/** A doc's bookmarked lines now (after its edits), in order. */
+function bookLines(d) {
+  if (!d.model) return [];
+  const lines = (d.books ?? []).map((id) => d.model.getDecorationRange(id)?.startLineNumber).filter((l) => l > 0);
+  return [...new Set(lines)].sort((a, b) => a - b);
+}
+
+/** Crew keeps the lines (per repo and file): sent when they change. */
+function sendBookmarks(d) {
+  const lines = bookLines(d);
+  if (JSON.stringify(lines) === JSON.stringify(d.sentBooks ?? [])) return;
+  d.sentBooks = lines;
+  send({ type: 'bookmarks', path: d.path, lines });
+}
+
+/** F11: the cursor's line gets a bookmark, or loses it. */
+function toggleBookmark() {
+  const d = docs.get(docOn);
+  if (!d?.model || !one || one.getModel() !== d.model || $('one').style.display === 'none') return;
+  const line = one.getPosition()?.lineNumber ?? 1;
+  const lines = bookLines(d);
+  const at = lines.indexOf(line);
+  if (at >= 0) lines.splice(at, 1);
+  else lines.push(line);
+  setBookmarks(d, lines);
+  sendBookmarks(d);
 }
 
 let cursorQueued = false;
@@ -651,6 +720,8 @@ const defInfo = new Map();
 const asked = new Map();
 const defWaiting = new Map();
 let defReq = 0;
+/** Bumped when an open file is read or saved: lookups from open files then ask Crew again (the folder changed). */
+let docGen = 0;
 
 function forgetDefinitions() {
   asked.clear();
@@ -661,16 +732,21 @@ function forgetDefinitions() {
   for (const m of monaco.editor.getModels()) if (m.uri.scheme === 'crewdef') m.dispose();
 }
 
-/** Crew looks the name up in the repo (git grep at the side's commit) and answers with the file, or the usages' files. */
+/**
+ * Crew looks the name up in the repo (git grep at the side's commit; for a file open in the Git tab's Files, the folder
+ * as it is) and answers with the file, or the usages' files.
+ */
 function askCrew(model, question) {
   const pair = diff.getModel();
   const info = defInfo.get(model.uri.toString());
+  const doc = docOf(model);
   let left, from;
   if (pair && model === pair.original) [left, from] = [true, currentPath];
   else if (pair && model === pair.modified) [left, from] = [false, currentPath];
+  else if (doc) [left, from] = [false, doc.file?.path ?? doc.path];
   else if (info) [left, from] = [info.left, info.path];
   else return Promise.resolve(null);
-  const key = `${model.uri}|${JSON.stringify(question)}`;
+  const key = `${model.uri}|${doc || info?.doc ? docGen : ''}|${JSON.stringify(question)}`;
   if (!asked.has(key)) {
     asked.set(key, new Promise((resolve) => {
       const req = ++defReq;
@@ -685,7 +761,9 @@ function askCrew(model, question) {
 /** A file Crew answered with, as a model to show (made once). */
 function foreignModel(found, left, name, kind) {
   const uri = monaco.Uri.from({ scheme: 'crewdef', path: '/' + found.path, query: found.where });
-  const m = monaco.editor.getModel(uri) ?? monaco.editor.createModel(found.text, languageOf(found.path), uri);
+  let m = monaco.editor.getModel(uri);
+  if (!m) m = monaco.editor.createModel(found.text, languageOf(found.path), uri);
+  else if (m.getValue() !== found.text) m.setValue(found.text); // the folder's file changed since
   defInfo.set(uri.toString(), { ...found, left, name, kind });
   return m;
 }
@@ -756,6 +834,56 @@ monaco.editor.registerEditorOpener({
     if (info.inDiff && !info.left && source !== peekEditor) send({ type: 'openFile', path: info.path, line });
     else showPeek(resource, line, info);
     return true;
+  },
+});
+
+// ---------------------------------------------------------------- Ctrl+Space: suggestions in an open file
+
+const SCRIPT_LANGS = ['javascript', 'typescript'];
+const JS_KEYWORDS = ['async', 'await', 'break', 'case', 'catch', 'class', 'const', 'continue', 'debugger', 'default', 'delete',
+  'do', 'else', 'export', 'extends', 'false', 'finally', 'for', 'from', 'function', 'if', 'import', 'in', 'instanceof', 'let',
+  'new', 'null', 'of', 'return', 'static', 'super', 'switch', 'this', 'throw', 'true', 'try', 'typeof', 'undefined', 'var',
+  'void', 'while', 'yield', 'interface', 'type', 'enum', 'implements', 'readonly', 'private', 'protected', 'public'];
+
+const namesWaiting = new Map();
+let namesReq = 0;
+
+/** The repo's classes and functions whose names match what's typed (Crew ranks them as its search does). */
+function askNames(prefix) {
+  return new Promise((resolve) => {
+    const req = ++namesReq;
+    namesWaiting.set(req, resolve);
+    send({ type: 'names', req, prefix });
+    setTimeout(() => { if (namesWaiting.delete(req)) resolve([]); }, 4000);
+  });
+}
+
+// Monaco adds the words of the open files of the same language (wordBasedSuggestions); this adds the language's
+// keywords and the project's names. Registered for every language ('*'), so both lists show together.
+monaco.languages.registerCompletionItemProvider('*', {
+  async provideCompletionItems(model, position) {
+    if (!docOf(model)) return { suggestions: [] };
+    const w = model.getWordUntilPosition(position);
+    const range = new monaco.Range(position.lineNumber, w.startColumn, position.lineNumber, w.endColumn);
+    const K = monaco.languages.CompletionItemKind;
+    const lang = model.getLanguageId();
+    const out = [];
+    // Monaco lists the file's own words already (wordBasedSuggestions): a keyword or name written here isn't added twice.
+    const seen = new Set(model.getValueLength() < 2_000_000 ? model.getValue().match(/[A-Za-z_]\w*/g) ?? [] : []);
+    seen.delete(w.word);
+    const add = (label, kind, detail, sort) => {
+      if (seen.has(label)) return;
+      seen.add(label);
+      out.push({ label: detail ? { label, description: detail } : label, kind, insertText: label, range, sortText: sort + label });
+    };
+    const keywords = lang === 'python' ? PY_KEYWORDS : SCRIPT_LANGS.includes(lang) ? JS_KEYWORDS : [];
+    for (const k of keywords) add(k, K.Keyword, '', '2');
+    if (lang === 'python') for (const b of PY_BUILTINS) add(b, K.Function, '', '3');
+    if (w.word.length > 0) {
+      for (const n of await askNames(w.word)) add(n.name, n.kind === 'class' ? K.Class : K.Function, n.path, '1');
+    }
+    // Typing on with the list open asks again: the names Crew gives depend on what's typed.
+    return { suggestions: out, incomplete: w.word.length > 0 };
   },
 });
 
@@ -1453,6 +1581,21 @@ function setTheme(t) {
       'menu.selectionBackground': t.accent,
       'menu.selectionForeground': t.onAccent,
       'menu.border': t.border,
+      // Ctrl+Space's list and Ctrl+G's box
+      'editorSuggestWidget.background': t.card2,
+      'editorSuggestWidget.border': t.border,
+      'editorSuggestWidget.foreground': t.text1,
+      'editorSuggestWidget.selectedBackground': t.accent + '40',
+      'editorSuggestWidget.selectedForeground': t.text1,
+      'editorSuggestWidget.highlightForeground': t.accentText,
+      'editorSuggestWidget.focusHighlightForeground': t.accentText,
+      'quickInput.background': t.card2,
+      'quickInput.foreground': t.text1,
+      'quickInputList.focusBackground': t.accent + '40',
+      'quickInputList.focusForeground': t.text1,
+      'pickerGroup.foreground': t.text2,
+      'widget.shadow': '#00000059',
+      'editorGlyphMargin.background': t.card,
     },
   });
   monaco.editor.setTheme('crew');
@@ -1482,16 +1625,30 @@ host?.addEventListener('message', (e) => {
     case 'docSaved': savedDoc(m.path); break;
     case 'docWrap': wrap = !!m.on; one?.updateOptions({ wordWrap: wrap ? 'on' : 'off' }); break;
     case 'languages': setLanguages(m.packs); break;
+    case 'names': namesWaiting.get(m.req)?.(m.list ?? []); namesWaiting.delete(m.req); break;
   }
 });
 
+/** The open file's selected text (one line), for Ctrl+Shift+F to search. */
+function selectedText() {
+  const sel = one?.getSelection();
+  const model = one?.getModel();
+  if (!sel || !model || sel.isEmpty() || sel.startLineNumber !== sel.endLineNumber || $('one').style.display === 'none') return '';
+  const text = model.getValueInRange(sel);
+  return text.length <= 200 ? text : '';
+}
+
 // IntelliJ's keys work while the diff has focus too: F7 / Shift+F7 move between changes (Monaco's own F7 opens
-// its accessible viewer), Alt+Right / Alt+Left change file, Ctrl + / Ctrl − size the text (not the page).
+// its accessible viewer), Alt+Right / Alt+Left change file, Ctrl + / Ctrl − size the text (not the page). In the Git
+// tab's Files also PyCharm's: Ctrl+Shift+F searches (Crew's popup, with the selected text), F11 marks the line with a
+// bookmark and Ctrl+F11 lists them; Ctrl+Space (suggestions) and Ctrl+G (go to line) are Monaco's own.
 window.addEventListener('keydown', (e) => {
   const typing = e.target instanceof HTMLTextAreaElement && e.target.closest('.zone');
   let key = null;
   const tabs = filesShown(); // the Git tab's Files: its keys for the open files
-  if (tabs && e.ctrlKey && !e.altKey && (e.key === 's' || e.key === 'S')) { saveDoc(docOn); key = 'handled'; }
+  if (tabs && e.ctrlKey && e.shiftKey && !e.altKey && (e.key === 'f' || e.key === 'F')) { send({ type: 'find', text: selectedText() }); key = 'handled'; }
+  else if (tabs && e.key === 'F11' && !e.altKey && !e.shiftKey) { if (e.ctrlKey) key = 'bookmarks'; else { toggleBookmark(); key = 'handled'; } }
+  else if (tabs && e.ctrlKey && !e.altKey && (e.key === 's' || e.key === 'S')) { saveDoc(docOn); key = 'handled'; }
   else if (tabs && e.ctrlKey && !e.altKey && (e.key === 'w' || e.key === 'W')) key = 'closeTab';
   else if (tabs && e.ctrlKey && (e.key === 'Tab' || e.key === 'PageDown' || e.key === 'PageUp')) key = e.shiftKey || e.key === 'PageUp' ? 'prevTab' : 'nextTab';
   else if (e.key === 'Escape' && !typing && closePeek()) key = 'handled';
