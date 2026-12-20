@@ -11,7 +11,8 @@ namespace Crew.Core.Git;
 /// </summary>
 public sealed record GitState(string Repo, string Current, bool Dirty, IReadOnlyList<LocalBranch> Branches, IReadOnlyList<StashEntry> Stashes,
     IReadOnlyList<BranchPull>? LastPullAll = null, string? SelectedBranch = null, LogCommit? SelectedCommit = null,
-    IReadOnlyList<CommitFile>? CommitFiles = null, string? CommitDiff = null, string? OpenFile = null, bool WholeCommit = false);
+    IReadOnlyList<CommitFile>? CommitFiles = null, string? CommitDiff = null, string? OpenFile = null, bool WholeCommit = false,
+    IReadOnlyList<string>? OpenTabs = null, int OpenLine = 0);
 
 /// <summary>
 /// The Git tab's assistant: answers a question about the repo from its state (branches, ahead/behind, stashes, the
@@ -60,6 +61,7 @@ public static class GitAssist
         b.AppendLine("New branch, Stash, Apply/Pop/Drop on a stash, Cherry-pick, Revert, Merge into <current>, Create PR. For a conflict,");
         b.AppendLine("explain which files clash and how to resolve them (git commands are fine there).");
         b.AppendLine(changes ? GitAgent.PromptGuide : GitAgent.ReadOnlyGuide);
+        b.AppendLine(GitAgent.CodeGuide);
         b.AppendLine(GitAgent.NextGuide);
         b.AppendLine();
         b.AppendLine($"Repository: {s.Repo}");
@@ -85,7 +87,9 @@ public static class GitAssist
             }
         }
         else if (s.OpenFile is { Length: > 0 } looking) // opened from the Files tab: the file in the folder, not a diff
-            b.AppendLine($"Open on screen: {looking}, as it is in the folder now. \"This file\", \"this\" or \"here\" means it: read it.");
+            b.AppendLine($"Open on screen: {looking}{(s.OpenLine > 0 ? $", the cursor on line {s.OpenLine}" : "")}, as it is in the folder now. \"This file\", \"this\" or \"here\" means it: read it.");
+        if (s.OpenTabs is { Count: > 0 } tabs)
+            b.AppendLine("Open in Files' tabs: " + string.Join(", ", tabs.Take(20)) + (tabs.Count > 20 ? $", and {tabs.Count - 20} more" : ""));
         if (reads)
         {
             b.AppendLine("You're in the repository's folder. Look up only what the question needs, yourself: git show, diff, log, blame,");
@@ -99,7 +103,7 @@ public static class GitAssist
         }
         b.AppendLine();
         b.AppendLine("Question: " + question.Trim());
-        b.AppendLine("Reply as JSON: {\"answer\": \"...\", \"next\": [...]}" + (changes ? ", adding \"plan\": {\"branch\", \"steps\", \"message\"} only for a change, and \"agents\" only for work an agent does beside it." : ".")
+        b.AppendLine("Reply as JSON: {\"answer\": \"...\", \"next\": [...]}, adding \"open\": [{\"path\", \"line\"}] only to open files for them" + (changes ? ", adding \"plan\": {\"branch\", \"steps\", \"message\"} only for a change, and \"agents\" only for work an agent does beside it." : ".")
             + " \"answer\" comes first and holds only your words, never this JSON again.");
         return b.ToString();
     }

@@ -94,9 +94,12 @@ public static class RichText
     /// <param name="whole">
     /// An AI answer: its paragraphs, headings and lists are one text, so a selection can run across them.
     /// </param>
+    /// <param name="codeLinks">
+    /// For inline code: what a click on it does (open the file it names at its line), or null when it's only code.
+    /// </param>
     public static StackPanel Render(string text, IReadOnlyList<Crew.Core.Jira.JiraAttachment> attachments, IReadOnlyList<Crew.Core.Jira.JiraAttachment> unnamed, Action<string>? onError = null,
         IReadOnlyList<Crew.Core.Jira.JiraAttachment>? unnamedFiles = null, string? issueKey = null, Cursor? cursor = null, bool highlight = false, References? refs = null,
-        bool whole = false)
+        bool whole = false, Func<string, Action?>? codeLinks = null)
     {
         var panel = new StackPanel { Spacing = 8 };
         // Jira's editor leaves paragraphs holding only invisible characters (zero-width space, joiners, BOM). They
@@ -316,7 +319,15 @@ public static class RichText
                     target.Add(link);
                     continue;
                 }
-                if (part.Has(Markup.Style.Code))
+                if (part.Has(Markup.Style.Code) && codeLinks?.Invoke(part.Text) is { } open)
+                {
+                    // A file of the repo (`app/main.py:42`): opens it at that line, underlined so it reads as a link.
+                    var link = new Hyperlink { UnderlineStyle = UnderlineStyle.Single, Foreground = Theme.B(Theme.Current.AccentText) };
+                    link.Inlines.Add(new Run { Text = part.Text, FontFamily = mono });
+                    link.Click += (_, _) => open();
+                    target.Add(link);
+                }
+                else if (part.Has(Markup.Style.Code))
                     target.Add(new Run { Text = part.Text, FontFamily = mono, Foreground = Brush("AccentTextFillColorPrimaryBrush") });
                 else AddText(target, part.Text, part.Has(Markup.Style.Bold));
             }
@@ -559,20 +570,55 @@ public static class RichText
                     {
                         Background = Brush("CrewChipBackground"),
                         CornerRadius = new CornerRadius(6),
-                        Padding = new Thickness(12, 8, 12, 8),
-                        Child = new ScrollViewer
+                        Child = new Grid
                         {
-                            Content = code,
-                            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                            HorizontalScrollMode = ScrollMode.Auto,
-                            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                            VerticalScrollMode = ScrollMode.Disabled,
+                            Children =
+                            {
+                                new ScrollViewer
+                                {
+                                    // Room on the right for Copy, so it never covers the end of a short line.
+                                    Padding = new Thickness(12, 8, 40, 8),
+                                    Content = code,
+                                    HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                                    HorizontalScrollMode = ScrollMode.Auto,
+                                    VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                                    VerticalScrollMode = ScrollMode.Disabled,
+                                },
+                                CopyCode(c.Text),
+                            },
                         },
                     });
                     break;
             }
         }
         return panel;
+    }
+
+    /// <summary>
+    /// A code block's Copy, in its top right corner: copies the code as it is (no fences), and shows a tick for a moment.
+    /// </summary>
+    private static Button CopyCode(string text)
+    {
+        var icon = new FontIcon { Glyph = "\uE8C8", FontSize = 13 };
+        var copy = IconButton(icon, "Copy");
+        copy.Width = copy.Height = 28;
+        copy.Margin = new Thickness(0, 4, 4, 0);
+        copy.HorizontalAlignment = HorizontalAlignment.Right;
+        copy.VerticalAlignment = VerticalAlignment.Top;
+        copy.CornerRadius = new CornerRadius(6);
+        copy.Click += (_, _) =>
+        {
+            var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            data.SetText(text.TrimEnd('\n', '\r'));
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+            icon.Glyph = "\uE73E";
+            var back = copy.DispatcherQueue.CreateTimer();
+            back.Interval = TimeSpan.FromSeconds(1.5);
+            back.IsRepeating = false;
+            back.Tick += (_, _) => icon.Glyph = "\uE8C8";
+            back.Start();
+        };
+        return copy;
     }
 
     /// <summary>True when the inlines show nothing: no letter, digit, symbol or picture, only spaces and invisible characters.</summary>

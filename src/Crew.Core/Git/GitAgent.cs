@@ -18,7 +18,8 @@ public sealed record GitReport(string Text, string? Tests);
 /// What Ask Claude answered: its words, a plan when the question asked for a change, the agents it starts for parts of
 /// the work that can run beside it, and the follow-ups it offers.
 /// </summary>
-public sealed record GitAnswer(string Text, GitPlan? Plan, IReadOnlyList<GitAgentTask>? Agents = null, IReadOnlyList<string>? Next = null);
+public sealed record GitAnswer(string Text, GitPlan? Plan, IReadOnlyList<GitAgentTask>? Agents = null, IReadOnlyList<string>? Next = null,
+    IReadOnlyList<CodeRef>? Open = null);
 
 /// <summary>An agent Claude starts: its own thread and its own change (<paramref name="Plan"/>), from what it was asked.</summary>
 public sealed record GitAgentTask(string Title, string Task, GitPlan Plan);
@@ -56,7 +57,15 @@ public static partial class GitAgent
                 "required": ["title", "task"]
               }
             },
-            "next": { "type": "array", "items": { "type": "string" } }
+            "next": { "type": "array", "items": { "type": "string" } },
+            "open": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": { "path": { "type": "string" }, "line": { "type": "integer" } },
+                "required": ["path"]
+              }
+            }
           },
           "required": ["answer"]
         }
@@ -78,6 +87,17 @@ public static partial class GitAgent
         """;
 
     /// <summary>The prompt's part that asks for follow-ups (every answer may offer them).</summary>
+    /// <summary>Files opened for the developer from one answer, at most.</summary>
+    public const int MaxOpen = 5;
+
+    /// <summary>How Ask Claude points at code and opens files in the Git tab's Files.</summary>
+    public const string CodeGuide = """
+        Point at code by its place, repo-relative, in backticks: `app/main.py:42` (or `app/main.py`). Crew turns it into
+        a link that opens the file at that line. When the developer asks to open, show or go to a file, a function or a
+        line, also list it in "open": [{"path": "app/main.py", "line": 42}] (at most 5, the one to look at first): Crew
+        opens each in a tab of Files, the first in front. A file a change of yours creates opens by itself when it lands.
+        """;
+
     public const string NextGuide = """
         Add "next": up to 3 follow-ups the developer is likely to want after this answer, each an instruction under 45
         characters ("Add a test for it", "Open a PR"). None when nothing obvious follows.
@@ -118,10 +138,34 @@ public static partial class GitAgent
             if (agents.Count == 0 && inner?.Agents is { } innerAgents) agents = innerAgents;
             var next = Strings(root, "next").Where(n => n.Length <= 80).Take(MaxNext).ToList();
             if (next.Count == 0 && inner?.Next is { } innerNext) next = [.. innerNext];
-            return answer.Length > 0 || plan is not null || agents.Count > 0
-                ? new GitAnswer(answer.Length > 0 ? answer : "Working on it.", plan, agents.Count > 0 ? agents : null, next.Count > 0 ? next : null)
+            var open = Opens(root);
+            if (open.Count == 0 && inner?.Open is { } innerOpen) open = [.. innerOpen];
+            return answer.Length > 0 || plan is not null || agents.Count > 0 || open.Count > 0
+                ? new GitAnswer(answer.Length > 0 ? answer : open.Count > 0 ? "Opened." : "Working on it.", plan, agents.Count > 0 ? agents : null,
+                    next.Count > 0 ? next : null, open.Count > 0 ? open : null)
                 : null;
         }
+    }
+
+    /// <summary>The files to open for the developer ("open": [{path, line}]), as many as <see cref="MaxOpen"/>.</summary>
+    private static List<CodeRef> Opens(JsonElement root)
+    {
+        if (!root.TryGetProperty("open", out var list) || list.ValueKind != JsonValueKind.Array) return [];
+        var opens = new List<CodeRef>();
+        foreach (var o in list.EnumerateArray())
+        {
+            var (path, line) = o.ValueKind switch
+            {
+                JsonValueKind.Object => (DiffReview.S(o, "path").Trim(), o.TryGetProperty("line", out var l) && l.TryGetInt32(out var n) ? n : 0),
+                JsonValueKind.String => (o.GetString()!.Trim(), 0),
+                _ => ("", 0),
+            };
+            if (CodeRef.Parse(path) is not { } at) continue;
+            at = line > 0 ? at with { Line = line } : at;
+            if (opens.All(x => x.Path != at.Path)) opens.Add(at);
+            if (opens.Count == MaxOpen) break;
+        }
+        return opens;
     }
 
     /// <summary>The agents asked for, each with a branch of its own (none taken by the plan or another agent).</summary>

@@ -19,9 +19,19 @@ internal sealed class AgentConversation
     private readonly StackPanel _list = new() { Spacing = 14 };
     private readonly List<(ChatTurn Turn, Action<ChatTurn> Update)> _shown = [];
     private readonly FrameworkElement _thinking;
-    /// <summary>The answer being written, in place of the skeleton: the same element an answer turn gets.</summary>
+    /// <summary>The answer being written, in place of the skeleton: the agent's name over <see cref="_streamed"/>.</summary>
     private readonly FrameworkElement _writing;
-    private readonly Action<ChatTurn> _write;
+    /// <summary>
+    /// The answer as far as it is written, one element per block (<see cref="Crew.Core.Jira.Markup.Blocks"/>): a block
+    /// already written stays, only the last one is drawn again as it grows. Drawing the whole answer again for every
+    /// piece that came blocked the UI thread for 170-500 ms at a time once it was long (scrolling stuttered).
+    /// </summary>
+    private readonly StackPanel _streamed = new() { Spacing = 10 };
+    private readonly List<(string Text, UIElement View)> _blocks = [];
+    /// <summary>Pieces coming close together are drawn together, at most every <see cref="WriteEvery"/>.</summary>
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _writeTimer;
+    private static readonly TimeSpan WriteEvery = TimeSpan.FromMilliseconds(120);
+    private string? _soFar;
     private readonly TextBlock _empty;
     private bool _bottomPending, _expecting, _follow = true, _endQueued;
 
@@ -36,6 +46,12 @@ internal sealed class AgentConversation
     /// <summary>The page shows its own working status in <see cref="Footer"/>: no skeleton while an answer is on its way.</summary>
     public bool OwnStatus { get; set; }
 
+    /// <summary>
+    /// What a click on inline code in an answer does, or null when that code is only code: the Git tab opens the file
+    /// it names (`app/main.py:42`) in Files at that line.
+    /// </summary>
+    public Func<string, Action?>? CodeLinks { get; set; }
+
     /// <param name="empty">Said while there are no turns yet.</param>
     public AgentConversation(string empty)
     {
@@ -43,8 +59,11 @@ internal sealed class AgentConversation
         _empty = new TextBlock { Text = empty, FontSize = 13, Foreground = Theme.B(p.Text3), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 24, 0, 0) };
         // The agent's answer on its way: its name over a skeleton.
         _thinking = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed, Children = { Who().Item1, SkeletonLines(2) } };
-        (_writing, _write) = Agent();
-        _writing.Visibility = Visibility.Collapsed;
+        _writing = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed, Children = { Who().Item1, _streamed } };
+        _writeTimer = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().CreateTimer();
+        _writeTimer.Interval = WriteEvery;
+        _writeTimer.IsRepeating = false;
+        _writeTimer.Tick += (_, _) => WriteNow();
         // The right side is the scrollbar's: it was drawn over the ends of the lines.
         var column = new StackPanel { Spacing = 14, Padding = new Thickness(2, 4, 14, 12), Children = { _empty, _list, _thinking, _writing, Footer } };
         Root = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = column };
@@ -52,16 +71,19 @@ internal sealed class AgentConversation
         Root.SizeChanged += (_, _) => { if (_bottomPending) ScrollToEnd(); };
         Root.ViewChanged += (_, e) => { if (!e.IsIntermediate) _follow = AtEnd(); };
         // Not from inside layout: ScrollToEnd lays the page out again, which ran layout over and over (the Git tab froze 30 s).
-        Footer.SizeChanged += (_, _) =>
+        Footer.SizeChanged += (_, _) => { if (_follow) EndSoon(); };
+    }
+
+    /// <summary>Scrolls to the end once the page is laid out (never from inside layout, never forcing one).</summary>
+    private void EndSoon()
+    {
+        if (_endQueued) return;
+        _endQueued = true;
+        Root.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
-            if (!_follow || _endQueued) return;
-            _endQueued = true;
-            Root.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
-            {
-                _endQueued = false;
-                if (Root.ActualHeight > 0) Root.ChangeView(null, Root.ScrollableHeight, null, disableAnimation: true);
-            });
-        };
+            _endQueued = false;
+            if (Root.ActualHeight > 0) Root.ChangeView(null, Root.ScrollableHeight, null, disableAnimation: true);
+        });
     }
 
     /// <summary>
@@ -97,7 +119,11 @@ internal sealed class AgentConversation
             added = true;
         }
         var wasThinking = writing || _thinking.Visibility == Visibility.Visible;
-        if (!thinking) _writing.Visibility = Visibility.Collapsed;
+        if (!thinking)
+        {
+            _writing.Visibility = Visibility.Collapsed;
+            ForgetWritten();
+        }
         _expecting = thinking;
         _thinking.Visibility = thinking && !writing && !OwnStatus ? Visibility.Visible : Visibility.Collapsed;
         _empty.Visibility = turns.Count == 0 && !thinking ? Visibility.Visible : Visibility.Collapsed;
@@ -111,11 +137,54 @@ internal sealed class AgentConversation
     public void Write(string soFar)
     {
         if (string.IsNullOrWhiteSpace(soFar) || !_expecting) return;
-        var follow = AtEnd();
-        _write(new ChatTurn(ChatTurn.Claude, Crew.Core.Jira.Markup.CloseOpen(soFar.Trim()), DateTimeOffset.Now));
+        _soFar = soFar;
+        if (!_writeTimer.IsRunning) _writeTimer.Start();
+    }
+
+    /// <summary>Draws what has come since the last time: the blocks that changed (the last one, mostly) and new ones.</summary>
+    private void WriteNow()
+    {
+        if (_soFar is not { } soFar || !_expecting) return;
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var follow = _writing.Visibility != Visibility.Visible || AtEnd();
+        var blocks = Crew.Core.Jira.Markup.Blocks(soFar.Trim());
+        var drawn = 0;
+        for (var i = 0; i < blocks.Count; i++)
+        {
+            var text = i == blocks.Count - 1 ? Crew.Core.Jira.Markup.CloseOpen(blocks[i]) : blocks[i];
+            if (i < _blocks.Count && _blocks[i].Text == text) continue;
+            var view = Answer(text);
+            drawn++;
+            if (i < _blocks.Count)
+            {
+                _streamed.Children[i] = view;
+                _blocks[i] = (text, view);
+            }
+            else
+            {
+                _streamed.Children.Add(view);
+                _blocks.Add((text, view));
+            }
+        }
+        while (_blocks.Count > blocks.Count)
+        {
+            _blocks.RemoveAt(_blocks.Count - 1);
+            _streamed.Children.RemoveAt(_streamed.Children.Count - 1);
+        }
         _thinking.Visibility = Visibility.Collapsed;
         _writing.Visibility = Visibility.Visible;
-        if (follow) ScrollToEnd();
+        if (follow) EndSoon();
+        var ms = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        if (ms > 50) Log.Write($"timing: answer written so far drew {drawn} of {blocks.Count} blocks in {ms:0} ms");
+    }
+
+    /// <summary>The answer came (or stopped): what was written so far goes, the turn shows it whole.</summary>
+    private void ForgetWritten()
+    {
+        _writeTimer.Stop();
+        _soFar = null;
+        _blocks.Clear();
+        _streamed.Children.Clear();
     }
 
     private bool AtEnd() => Root.VerticalOffset >= Root.ScrollableHeight - 24;
@@ -182,7 +251,7 @@ internal sealed class AgentConversation
     }
 
     /// <summary>The agent's answer: who answered (<see cref="Who"/>), then what it said (or why it couldn't answer).</summary>
-    private static (FrameworkElement, Action<ChatTurn>) Agent()
+    private (FrameworkElement, Action<ChatTurn>) Agent()
     {
         var p = Theme.Current;
         var said = new Border();
@@ -221,7 +290,7 @@ internal sealed class AgentConversation
     /// A press of Build: a Build chip on your side, then a card with the plan made from the chat (a skeleton while it is
     /// made) and how the build went: building, built with what the agent said, or why it didn't.
     /// </summary>
-    private static (FrameworkElement, Action<ChatTurn>) BuildCard()
+    private (FrameworkElement, Action<ChatTurn>) BuildCard()
     {
         var p = Theme.Current;
         var chip = new Border
@@ -292,7 +361,7 @@ internal sealed class AgentConversation
     // ---- parts
 
     /// <summary>What the agent said, its markdown drawn (bold, lists, headings, code, tables, links), selectable as one text.</summary>
-    private static UIElement Answer(string text) => RichText.Render(text, [], [], whole: true);
+    private UIElement Answer(string text) => RichText.Render(text, [], [], whole: true, codeLinks: CodeLinks);
 
     /// <summary>Words as they are (an error can hold any characters).</summary>
     private static TextBlock Plain(string text, string color) => new()

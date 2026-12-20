@@ -386,8 +386,13 @@ internal sealed partial class GitPage
             var hash = await _git.LandAsync(repo, run.Folder, plan.From, CancellationToken.None);
             var commit = (await _git.LogAsync(repo, [hash], 1, CancellationToken.None))[0];
             SayOn(card, run.Report.Text);
-            card.Committed(commit, await _git.FilesAsync(repo, hash, CancellationToken.None), run.Report.Tests);
+            var files = await _git.FilesAsync(repo, hash, CancellationToken.None);
+            card.Committed(commit, files, run.Report.Tests);
             Log.Write($"git: Claude committed {commit.Short} on {plan.From}");
+            // The files it made open in Files, when they're in the folder (its branch is the one checked out).
+            if (repo == _repo && files.Where(f => f.Status.StartsWith('A')).Take(GitAgent.MaxOpen).Select(f => new CodeRef(f.Path, 0, 0)).ToList() is { Count: > 0 } made
+                && made.Any(m => File.Exists(FullOf(m.Path))))
+                OpenAll(repo, made.Where(m => File.Exists(FullOf(m.Path))).ToList());
             if (repo != _repo) Toast(_root, $"{Name(repo)}: Claude committed \"{commit.Subject}\" on {plan.From}");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

@@ -193,6 +193,42 @@ public static partial class Markup
         return string.Join("\n", lines);
     }
 
+    /// <summary>
+    /// Text cut into the blocks that read on their own: at blank lines outside code blocks, unless what follows goes on
+    /// a list ("- ", "1. ") or is indented under it. An answer being written is drawn block by block, so the blocks
+    /// already written stay as they are and only the last one is drawn again as it grows.
+    /// </summary>
+    public static IReadOnlyList<string> Blocks(string text)
+    {
+        var blocks = new List<string>();
+        var lines = text.Replace("\r\n", "\n").Split('\n');
+        var block = new List<string>();
+        var inCode = false;
+        var blank = false;
+        foreach (var line in lines)
+        {
+            if (!inCode && line.Trim().Length == 0)
+            {
+                if (block.Count > 0) blank = true;
+                continue;
+            }
+            if (blank && !Continues(line) && block.Count > 0)
+            {
+                blocks.Add(string.Join("\n", block));
+                block.Clear();
+            }
+            else if (blank) block.Add("");
+            blank = false;
+            block.Add(line);
+            if (line.TrimStart().StartsWith("```", StringComparison.Ordinal)) inCode = !inCode;
+        }
+        if (block.Count > 0) blocks.Add(string.Join("\n", block));
+        return blocks;
+
+        static bool Continues(string line) =>
+            line.StartsWith(' ') || line.StartsWith('\t') || Regex.IsMatch(line, @"^([-*+]|\d+[.)])\s");
+    }
+
     /// <summary>A table cell as Markup writes it: one line, "|" escaped.</summary>
     public static string Cell(string text) => Regex.Replace(text.Trim(), @"\s*\n\s*", " ").Replace("|", "\\|");
 

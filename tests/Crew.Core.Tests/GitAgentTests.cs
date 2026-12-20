@@ -91,4 +91,34 @@ public class GitAgentTests
         Assert.Equal("a.b/c", GitAgent.TypedBranch("-a..b//c/.lock", whole: true));
         Assert.Equal("", GitAgent.TypedBranch(" ~^: ", whole: true));
     }
+    [Fact]
+    public void Files_to_open_are_read_with_their_lines_without_repeats()
+    {
+        var a = GitAgent.Parse(Json("""{"answer":"Opened the listener.","open":[{"path":"app/listeners.py","line":42},"tests/test_a.py",{"path":"app/listeners.py"},{"path":"not a path"}]}"""), "dev", [])!;
+
+        Assert.Equal([new CodeRef("app/listeners.py", 42, 0), new CodeRef("tests/test_a.py", 0, 0)], a.Open);
+    }
+
+    [Fact]
+    public void An_answer_that_only_opens_files_is_an_answer()
+    {
+        var a = GitAgent.Parse(Json("""{"answer":"","open":[{"path":"app/main.py","line":3}]}"""), "dev", [])!;
+
+        Assert.Equal("Opened.", a.Text);
+        Assert.Single(a.Open!);
+        Assert.Null(GitAgent.Parse(Json("""{"answer":"ok"}"""), "dev", [])!.Open);
+    }
+
+    [Fact]
+    public void The_prompt_says_how_to_point_at_code_and_names_the_open_tabs()
+    {
+        var s = new GitState("app", "dev", false, [], [], OpenFile: "app/main.py", OpenTabs: ["app/main.py", "tests/test_a.py"], OpenLine: 12);
+
+        var prompt = GitAssist.Prompt(s, [], "where is it?", DateTimeOffset.Now, reads: true);
+
+        Assert.Contains(GitAgent.CodeGuide, prompt);
+        Assert.Contains("Open on screen: app/main.py, the cursor on line 12", prompt);
+        Assert.Contains("Open in Files' tabs: app/main.py, tests/test_a.py", prompt);
+        Assert.Contains("\"open\": [{\"path\", \"line\"}]", prompt);
+    }
 }

@@ -375,6 +375,10 @@ internal sealed partial class GitPage
         if (_convs.TryGetValue(key, out var conv)) return conv;
         conv = new AgentConversation("") { OwnStatus = true }; // an empty thread shows the starters over it
         conv.Root.Padding = new Thickness(14, 8, 14, 0);
+        // `app/main.py:42` in an answer: a link to that line, when the repo has that file.
+        conv.CodeLinks = text => CodeRef.Parse(text) is { } at && at.In(repo, NearFile(repo), File.Exists) is { } rel
+            ? () => { if (repo == _repo) ShowCode(rel, at.Line, at.Col); }
+            : null;
         conv.Custom = turn => OwnTurn(repo, id, turn);
         return _convs[key] = conv;
     }
@@ -484,6 +488,56 @@ internal sealed partial class GitPage
 
     // ---- Asking -----------------------------------------------------------------------------------------------------
 
+    /// <summary>The file on screen in Files for <paramref name="repo"/> (a name in an answer is looked for beside it too).</summary>
+    private string? NearFile(string repo) => _activeTab is { Diff: false } t && t.Repo == repo ? t.Path : null;
+
+    /// <summary>
+    /// A file of the repo in Files, in front, at a line (0: where it was): an answer's link, a file Ask Claude opened or
+    /// made. Files comes forward if another left tab was showing.
+    /// </summary>
+    private void ShowCode(string rel, int line = 0, int col = 0)
+    {
+        if (!FilesShown)
+        {
+            _tabs.Select(FilesTab);
+            ShowLeft();
+        }
+        _ = OpenTabAsync(rel, focus: true, line > 0 ? (line, Math.Max(1, col), 0) : null);
+    }
+
+    /// <summary>The files an answer asked to open: each in a tab of Files, the first one in front.</summary>
+    private void OpenAll(string repo, IReadOnlyList<CodeRef> opens)
+    {
+        var found = opens.Select(o => (At: o, Rel: o.In(repo, NearFile(repo), File.Exists))).Where(x => x.Rel is not null).ToList();
+        var missing = opens.Count - found.Count;
+        if (missing > 0) Toast(_root, missing == 1 && opens.Count == 1 ? $"No file {opens[0].Path} in {Name(repo)}" : $"{missing} of the files to open aren't in {Name(repo)}", error: true);
+        if (found.Count == 0) return;
+        _ = Task.Run(async () =>
+        {
+            // In reverse, so the first one asked for ends up in front.
+            for (var i = found.Count - 1; i >= 0; i--)
+            {
+                var (at, rel, front) = (found[i].At, found[i].Rel!, i == 0);
+                var done = new TaskCompletionSource();
+                _root.DispatcherQueue.TryEnqueue(async () =>
+                {
+                    try
+                    {
+                        if (repo != _repo) return;
+                        if (!FilesShown)
+                        {
+                            _tabs.Select(FilesTab);
+                            ShowLeft();
+                        }
+                        await OpenTabAsync(rel, focus: front, at.Line > 0 ? (at.Line, Math.Max(1, at.Col), 0) : null);
+                    }
+                    finally { done.TrySetResult(); }
+                });
+                await done.Task;
+            }
+        });
+    }
+
     /// <summary>What the assistant sees: the repo's state and what's picked on screen.</summary>
     private GitState State() => new(Name(_repo), _current, _dirty, _branches, _stashes, _lastPullAll, _selBranch, AskCommit,
         AskCommit is null ? null : _commitFiles);
@@ -531,6 +585,13 @@ internal sealed partial class GitPage
             // Asked now: files may have changed in an editor since the page was read, and a new file counts.
             state = state with { Dirty = await Task.Run(() => _git.DirtyAsync(repo, CancellationToken.None, newFiles: true)) };
             state = state with { OpenFile = open, WholeCommit = whole && commit is not null }; // without a commit: a file from Files
+            // What else is open in Files, and where the cursor is in the open file: "open the other one", "this line".
+            var tabs = OpenTabs(t => !t.Diff && t.Repo == repo).Select(t => t.Path).Distinct().ToList();
+            state = state with
+            {
+                OpenTabs = tabs.Count > 0 ? tabs : null,
+                OpenLine = commit is null && _activeTab is { Diff: false } on && on.Path == open ? on.Cursor.Line : 0,
+            };
             // Read only for a model that can't run git: one in Auto looks the commit up itself.
             if (commit is { } c && GitAssist.NeedsDiff(_host.Settings, _host.Settings.GitAskReadOnly))
             {
@@ -585,6 +646,7 @@ internal sealed partial class GitPage
                 Next = answer?.Next,
             });
             if (cards.FirstOrDefault(c => c.Role == ChangeRole) is { } first) _ = RunChangeAsync(_cards[first.Text]); // Auto: it starts at once
+            if (answer?.Open is { Count: > 0 } opens && repo == _repo) OpenAll(repo, opens);
             for (var i = 0; i < children.Count; i++) StartAgent(repo, id, children[i], agents[i], question);
         }
         catch (OperationCanceledException) when (run.Stop.IsCancellationRequested)
