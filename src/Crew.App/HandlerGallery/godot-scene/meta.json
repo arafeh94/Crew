@@ -1,0 +1,14 @@
+{
+  "name": "Godot scene",
+  "version": "1.0",
+  "type": "viewer",
+  "icon": "",
+  "color": "info",
+  "description": "Godot scenes as their node tree, with resources and signal connections.",
+  "extensions": [".tscn", ".tres"],
+  "filenames": [],
+  "prefixes": [],
+  "preinstalled": false,
+  "mode": "text",
+  "start": "code"
+}

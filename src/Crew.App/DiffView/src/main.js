@@ -413,7 +413,8 @@ function showViewer(d) {
   const dot = name.lastIndexOf('.');
   const message = {
     type: 'crew:file',
-    file: { path: d.path, name, ext: dot >= 0 ? name.slice(dot).toLowerCase() : '', url: d.file?.url ?? '', base: d.file?.base ?? '', text: d.model ? d.model.getValue() : null, size: d.file?.size ?? 0 },
+    // The viewer reads links from the file's place in the repo (file.path), not from the page's own key for it.
+    file: { path: d.file?.path ?? d.path, name, ext: dot >= 0 ? name.slice(dot).toLowerCase() : '', url: d.file?.url ?? '', base: d.file?.base ?? '', text: d.model ? d.model.getValue() : null, size: d.file?.size ?? 0 },
     theme: viewerTheme(),
     fontSize,
   };

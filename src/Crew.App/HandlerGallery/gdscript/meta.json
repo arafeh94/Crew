@@ -1,0 +1,12 @@
+{
+  "name": "GDScript",
+  "version": "1.0",
+  "type": "language",
+  "icon": "",
+  "color": "info",
+  "description": "Colours GDScript, Godot's scripting language.",
+  "extensions": [".gd"],
+  "filenames": [],
+  "prefixes": [],
+  "preinstalled": true
+}

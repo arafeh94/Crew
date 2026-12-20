@@ -1,0 +1,13 @@
+{
+  "name": "Word",
+  "version": "1.0",
+  "type": "viewer",
+  "icon": "",
+  "color": "info",
+  "description": "Word documents (.docx) shown as a page of text, tables and pictures.",
+  "extensions": [".docx"],
+  "filenames": [],
+  "prefixes": [],
+  "preinstalled": true,
+  "mode": "binary"
+}

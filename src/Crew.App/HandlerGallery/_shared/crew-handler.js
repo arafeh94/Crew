@@ -1,0 +1,348 @@
+// Crew's file-handler helper. Every viewer page in the handler gallery loads it first (../_shared/crew-handler.js).
+// It speaks Crew's protocol with the code view around the page:
+//   in:  crew:file {file, theme, fontSize} · crew:text {text} · crew:theme {theme} · crew:font {px}
+//   out: crew:ready · crew:open {path, line} · crew:link {href}
+// It applies the theme (--crew-* from theme.css, --syntax-* from theme.syntax), follows links (#id in the page, http(s)
+// and mailto in the browser, anything else as a repo file in a Crew tab) and shows a message when a file can't be shown.
+// Loaded by the viewer pages (window.CrewHandler) and by the node tests (module.exports: the pure helpers only).
+(function (root, make) {
+  const api = make(typeof window !== "undefined" && typeof document !== "undefined" ? window : null);
+  if (typeof module === "object" && module.exports) module.exports = api;
+  else root.CrewHandler = api;
+})(typeof self !== "undefined" ? self : this, function (win) {
+  "use strict";
+
+  // ---------------------------------------------------------------- pure helpers (tested in node)
+
+  /** An href's path, query and hash (without their "?" and "#"). */
+  function split(href) {
+    const s = String(href == null ? "" : href);
+    const h = s.indexOf("#");
+    const hash = h >= 0 ? s.slice(h + 1) : "";
+    const rest = h >= 0 ? s.slice(0, h) : s;
+    const q = rest.indexOf("?");
+    return { path: q >= 0 ? rest.slice(0, q) : rest, query: q >= 0 ? rest.slice(q + 1) : "", hash };
+  }
+
+  const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+  const decode = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
+
+  /** True for links Crew opens in the browser: http, https and mailto. */
+  function isExternal(href) {
+    return /^(?:https?:|mailto:)/i.test(String(href == null ? "" : href).trim());
+  }
+
+  /**
+   * A relative href → the repo path it points at, read from the folder of the file at `from` (a repo path).
+   * "./" and "../" are followed, the query and hash dropped, %-escapes decoded, backslashes read as "/".
+   * A leading "/" starts at the repo's top, as GitHub reads it. Null when the href is absolute or external (it has a
+   * scheme, or starts with "//"), is only a hash or query, or climbs above the repo's top.
+   */
+  function resolvePath(from, href) {
+    if (href == null) return null;
+    const raw = split(String(href).trim()).path;
+    if (!raw || SCHEME.test(raw) || raw.startsWith("//") || raw.startsWith("\\\\")) return null;
+    const path = decode(raw).replace(/\\/g, "/");
+    const parts = path.startsWith("/") ? [] : String(from || "").replace(/\\/g, "/").split("/").slice(0, -1).filter(Boolean);
+    for (const seg of path.split("/")) {
+      if (seg === "" || seg === ".") continue;
+      if (seg === "..") {
+        if (!parts.length) return null;
+        parts.pop();
+      } else parts.push(seg);
+    }
+    return parts.length ? parts.join("/") : null;
+  }
+
+  /** The line a "#L12" / "#L12-L20" / "#L12C3" hash points at; null for any other hash. */
+  function lineOf(hash) {
+    const m = /^L(\d+)/i.exec(String(hash || "").replace(/^#/, ""));
+    return m && +m[1] > 0 ? +m[1] : null;
+  }
+
+  /** Text made safe to put in HTML. */
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  }
+
+  /** A byte count for people: 512 bytes, 2.4 KB, 13 MB, 1.1 GB. */
+  function size(n) {
+    if (!Number.isFinite(n) || n < 0) return "";
+    if (n < 1024) return n === 1 ? "1 byte" : `${n} bytes`;
+    const units = ["KB", "MB", "GB", "TB"];
+    let v = n, i = -1;
+    do { v /= 1024; i++; } while (v >= 1024 && i < units.length - 1);
+    return `${v < 10 ? v.toFixed(1).replace(/\.0$/, "") : Math.round(v)} ${units[i]}`;
+  }
+
+  /** A file name's last extension, lower case, with its dot (".md"); "" when it has none. */
+  function extOf(name) {
+    const base = String(name || "").split(/[\\/]/).pop();
+    const dot = base.lastIndexOf(".");
+    return dot > 0 ? base.slice(dot).toLowerCase() : "";
+  }
+
+  const api = { split, resolvePath, lineOf, isExternal, esc, size, extOf };
+  if (!win) return api;
+
+  // ---------------------------------------------------------------- the page side
+
+  const doc = win.document;
+  const parent = win.parent;
+  const embedded = !!parent && parent !== win;
+  const SYNTAX = ["plain", "keyword", "str", "number", "comment", "constant", "builtin", "self", "decorator", "tag", "function", "doc"];
+  const fns = { file: [], text: [], theme: [], font: [] };
+  let file = null;
+  let theme = null;
+  let fontSize = 13;
+  let failEl = null;
+
+  // Crew's page is the only parent, and nothing posted here is secret: "*" keeps the helper working whatever origin
+  // Crew serves the code view from.
+  const post = (m) => { if (embedded) parent.postMessage(m, "*"); };
+
+  function report(err) {
+    if (err) console.error(err);
+    fail("This file can't be shown here.", err && err.message ? err.message : "");
+  }
+
+  /** Runs a viewer's callback; a throw or a rejected promise shows the failure message instead of a blank page. */
+  function call(fn, ...args) {
+    try {
+      const r = fn(...args);
+      if (r && typeof r.then === "function") r.then(null, report);
+    } catch (err) {
+      report(err);
+    }
+  }
+
+  function applyTheme(t) {
+    if (!t || typeof t !== "object") return;
+    theme = t;
+    let el = doc.getElementById("crew-theme");
+    if (!el) {
+      el = doc.createElement("style");
+      el.id = "crew-theme";
+      doc.head.appendChild(el);
+    }
+    el.textContent = typeof t.css === "string" ? t.css : "";
+    const html = doc.documentElement;
+    html.classList.toggle("dark", !!t.dark);
+    html.classList.toggle("light", !t.dark);
+    const s = t.syntax && typeof t.syntax === "object" ? t.syntax : {};
+    for (const k of SYNTAX) {
+      if (typeof s[k] === "string" && /^#[0-9a-f]{3,8}$/i.test(s[k])) html.style.setProperty(`--syntax-${k}`, s[k]);
+      else html.style.removeProperty(`--syntax-${k}`);
+    }
+  }
+
+  function applyFont(px) {
+    const n = Number(px);
+    if (!Number.isFinite(n) || n < 6 || n > 72) return false;
+    fontSize = n;
+    doc.documentElement.style.setProperty("--crew-code-size", `${n}px`);
+    return true;
+  }
+
+  /** Relative src/href in rendered HTML (a README's images) resolve against the file's folder. */
+  function applyBase(href) {
+    let base = doc.querySelector("base");
+    if (!/^https?:\/\//i.test(href || "")) {
+      if (base) base.remove();
+      return;
+    }
+    if (!base) {
+      base = doc.createElement("base");
+      doc.head.insertBefore(base, doc.head.firstChild);
+    }
+    base.href = href;
+  }
+
+  const str = (v) => (typeof v === "string" ? v : "");
+
+  function receiveFile(m) {
+    const f = m.file;
+    if (!f || typeof f !== "object") return;
+    const prev = file;
+    const path = str(f.path).replace(/\\/g, "/");
+    const name = str(f.name) || path.split("/").pop() || "";
+    file = {
+      path,
+      name,
+      ext: (str(f.ext) || extOf(name)).toLowerCase(),
+      url: str(f.url),
+      base: str(f.base),
+      text: typeof f.text === "string" ? f.text : null,
+      size: Number.isFinite(f.size) ? f.size : null,
+    };
+    if (m.theme) applyTheme(m.theme);
+    if (m.fontSize != null) applyFont(m.fontSize);
+    applyBase(file.base);
+    clearFail();
+    const same = !!prev && prev.path === file.path;
+    if (!same) win.scrollTo(0, 0);
+    for (const fn of fns.file) call(fn, file, { same });
+  }
+
+  function receiveText(text) {
+    if (!file || typeof text !== "string") return;
+    file.text = text;
+    if (fns.text.length) for (const fn of fns.text) call(fn, text, file);
+    else for (const fn of fns.file) call(fn, file, { same: true, edited: true });
+  }
+
+  win.addEventListener("message", (e) => {
+    if (!embedded || e.source !== parent) return;
+    const m = e.data;
+    if (!m || typeof m !== "object" || typeof m.type !== "string") return;
+    if (m.type === "crew:file") receiveFile(m);
+    else if (m.type === "crew:text") receiveText(m.text);
+    else if (m.type === "crew:theme") {
+      applyTheme(m.theme);
+      for (const fn of fns.theme) call(fn, theme);
+    } else if (m.type === "crew:font") {
+      if (applyFont(m.px)) for (const fn of fns.font) call(fn, fontSize);
+    }
+  });
+
+  // ---------------------------------------------------------------- links
+
+  function scrollToId(id) {
+    if (!id) {
+      win.scrollTo(0, 0);
+      return;
+    }
+    let el = doc.getElementById(id) || doc.getElementById(`user-content-${id}`);
+    if (!el) for (const a of doc.getElementsByName(id)) { el = a; break; }
+    if (!el) el = doc.getElementById(id.toLowerCase());
+    if (el) el.scrollIntoView({ block: "start" });
+  }
+
+  /** Follows an href the way a click on a link in the page does. */
+  function follow(href) {
+    const h = String(href == null ? "" : href).trim();
+    if (!h) return;
+    if (h.startsWith("#")) scrollToId(decode(h.slice(1)));
+    else if (isExternal(h)) link(h);
+    else {
+      const p = resolve(h);
+      if (p) open(p, lineOf(split(h).hash));
+    }
+  }
+
+  function linkClick(e) {
+    if (e.defaultPrevented || (e.type === "click" && e.button !== 0) || (e.type === "auxclick" && e.button !== 1)) return;
+    const a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+    if (!a || a.closest("[data-crew-links=off]")) return;
+    e.preventDefault();
+    follow(a.getAttribute("href"));
+  }
+  doc.addEventListener("click", linkClick);
+  doc.addEventListener("auxclick", linkClick);
+
+  // ---------------------------------------------------------------- failure message
+
+  function fail(message, detail) {
+    if (!doc.body) return;
+    if (!failEl) {
+      failEl = doc.createElement("div");
+      failEl.className = "crew-empty crew-fail";
+      failEl.setAttribute("role", "alert");
+    }
+    failEl.innerHTML = `<span class="crew-ico crew-empty-icon" aria-hidden="true">\uE783</span>`
+      + `<p class="crew-empty-title">${esc(message || "This file can't be shown here.")}</p>`
+      + (detail ? `<p class="crew-empty-detail">${esc(detail)}</p>` : "");
+    doc.body.appendChild(failEl);
+  }
+
+  function clearFail() {
+    if (failEl) failEl.remove();
+  }
+
+  // ---------------------------------------------------------------- API
+
+  function onFile(fn) {
+    fns.file.push(fn);
+    if (file) call(fn, file, { same: false });
+  }
+  function onText(fn) { fns.text.push(fn); }
+  function onTheme(fn) {
+    fns.theme.push(fn);
+    if (theme) call(fn, theme);
+  }
+  function onFont(fn) { fns.font.push(fn); }
+
+  function open(path, line) {
+    if (typeof path !== "string" || !path) return;
+    const m = { type: "crew:open", path };
+    if (Number.isInteger(line) && line > 0) m.line = line;
+    post(m);
+  }
+
+  function link(href) {
+    if (isExternal(href)) post({ type: "crew:link", href: String(href).trim() });
+  }
+
+  function resolve(href) {
+    return resolvePath(file ? file.path : "", href);
+  }
+
+  /** The file's bytes (fetched from file.url). */
+  async function bytes() {
+    if (!file || !file.url) throw new Error("No file to read.");
+    const r = await fetch(file.url);
+    if (!r.ok) throw new Error(`The file couldn't be read (${r.status}).`);
+    return r.arrayBuffer();
+  }
+
+  /** The file's text: what Crew sent (unsaved edits included), else read from file.url. */
+  async function text() {
+    if (!file) throw new Error("No file to read.");
+    if (typeof file.text === "string") return file.text;
+    const r = await fetch(file.url);
+    if (!r.ok) throw new Error(`The file couldn't be read (${r.status}).`);
+    const t = await r.text();
+    file.text = t;
+    return t;
+  }
+
+  /** Runs fn (sync or async) and puts the scroll position of `el` (default: the page) back afterwards. */
+  async function keepScroll(fn, el) {
+    const box = el || doc.scrollingElement || doc.documentElement;
+    const top = box.scrollTop, left = box.scrollLeft;
+    await fn();
+    box.scrollTop = top;
+    box.scrollLeft = left;
+  }
+
+  /**
+   * Puts `html` in `container`, keeping the children that didn't change (same markup) and replacing only the run
+   * between the unchanged start and end. A live edit re-renders one block, and images elsewhere don't reload or jump.
+   */
+  function morph(container, html) {
+    const t = doc.createElement("template");
+    t.innerHTML = html;
+    const next = Array.from(t.content.childNodes);
+    const old = Array.from(container.childNodes);
+    let a = 0;
+    while (a < old.length && a < next.length && old[a].isEqualNode(next[a])) a++;
+    let b = 0;
+    while (b < old.length - a && b < next.length - a && old[old.length - 1 - b].isEqualNode(next[next.length - 1 - b])) b++;
+    const anchor = old[old.length - b] || null;
+    for (let i = a; i < old.length - b; i++) old[i].remove();
+    for (let i = a; i < next.length - b; i++) container.insertBefore(next[i], anchor);
+  }
+
+  function ready() { post({ type: "crew:ready" }); }
+  // After the page's own scripts (they register onFile) have run.
+  if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", ready, { once: true });
+  else setTimeout(ready, 0);
+
+  Object.assign(api, { onFile, onText, onTheme, onFont, open, link, resolve, follow, bytes, text, fail, clearFail, keepScroll, morph });
+  // Live getters: Object.assign would copy today's values (null) instead.
+  return Object.defineProperties(api, {
+    file: { get: () => file, enumerable: true },
+    theme: { get: () => theme, enumerable: true },
+    fontSize: { get: () => fontSize, enumerable: true },
+  });
+});

@@ -1,0 +1,14 @@
+{
+  "name": "CSV",
+  "version": "1.0",
+  "type": "viewer",
+  "icon": "",
+  "color": "success",
+  "description": "CSV and TSV files as a table you can sort and filter.",
+  "extensions": [".csv", ".tsv"],
+  "filenames": [],
+  "prefixes": [],
+  "preinstalled": true,
+  "mode": "text",
+  "start": "preview"
+}

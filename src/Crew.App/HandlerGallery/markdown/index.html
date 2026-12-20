@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Markdown</title>
+<link rel="stylesheet" href="../_shared/crew-handler.css">
+<link rel="stylesheet" href="../_shared/crew-markdown.css">
+<style>
+#doc{max-width:860px;margin:0 auto;padding:32px 40px 72px}
+</style>
+</head>
+<body>
+<article id="doc" class="crew-md"></article>
+<script src="../_shared/crew-handler.js"></script>
+<script src="../_shared/vendor/marked.umd.js"></script>
+<script src="../_shared/vendor/purify.min.js"></script>
+<script src="../_shared/vendor/highlight.min.js"></script>
+<script src="../_shared/crew-markdown.js"></script>
+<script>
+"use strict";
+// A markdown file rendered as GitHub shows it. Edits in Crew's Code view arrive as crew:text and re-render only the
+// blocks that changed, so the scroll position and images stay put.
+const doc = document.getElementById("doc");
+const md = CrewMarkdown.create({ marked, DOMPurify, hljs });
+let pending = null;
+
+function show(text, keep) {
+  const t0 = performance.now();
+  const html = md.render(text);
+  if (keep) CrewHandler.morph(doc, html);
+  else doc.innerHTML = html;
+  const ms = performance.now() - t0;
+  if (ms > 200) console.log(`timing: markdown render ${Math.round(ms)} ms`);
+}
+
+CrewHandler.onFile(async (file, info) => {
+  show(await CrewHandler.text(), info.same);
+});
+
+CrewHandler.onText((text) => {
+  // Typing sends a message per change: render once per frame.
+  if (pending == null) requestAnimationFrame(() => { show(pending, true); pending = null; });
+  pending = text;
+});
+</script>
+</body>
+</html>

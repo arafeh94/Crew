@@ -1,0 +1,12 @@
+{
+  "name": "TOML",
+  "version": "1.0",
+  "type": "language",
+  "icon": "",
+  "color": "accent",
+  "description": "Colours TOML files such as Cargo.toml and pyproject.toml.",
+  "extensions": [".toml"],
+  "filenames": ["Cargo.lock", "Pipfile", "poetry.lock"],
+  "prefixes": [],
+  "preinstalled": true
+}

@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Environment</title>
+<link rel="stylesheet" href="../_shared/crew-handler.css">
+<style>
+#list{width:100%;max-width:1100px;margin:0 auto;padding:8px 16px 48px}
+#vars{width:100%;table-layout:fixed}
+#vars col.key{width:34%}
+#vars col.acts{width:76px}
+#vars td{vertical-align:middle}
+.key{font-family:"Cascadia Mono",Consolas,monospace;font-size:13px;color:var(--syntax-constant,#c77dbb);overflow-wrap:anywhere}
+.key .ex{color:var(--syntax-keyword,#cf8e6d);margin-right:6px}
+.val{font-family:"Cascadia Mono",Consolas,monospace;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
+.val.mask{letter-spacing:2px;color:var(--crew-text2,#a3a3a3)}
+.val.none{font-family:inherit;font-style:italic;color:var(--crew-text2,#a3a3a3)}
+.note{display:block;margin-top:2px;font-family:"Segoe UI Variable Text","Segoe UI",sans-serif;font-size:12px;color:var(--crew-text2,#a3a3a3)}
+.flag{display:inline-flex;align-items:center;height:18px;padding:0 6px;margin-left:8px;border-radius:4px;font-family:"Segoe UI Variable Text","Segoe UI",sans-serif;
+  font-size:11px;font-weight:600;vertical-align:1px;white-space:nowrap}
+.flag.dup{background:color-mix(in srgb,var(--crew-warning,#e8b931) 18%,transparent);color:var(--crew-warning-text,#e8b931)}
+.flag.empty{background:color-mix(in srgb,var(--crew-info,#5ea2ff) 18%,transparent);color:var(--crew-info-text,#7bb3ff)}
+.flag.bad{background:color-mix(in srgb,var(--crew-critical,#f05252) 18%,transparent);color:var(--crew-critical-text,#f58989)}
+.acts{text-align:right;white-space:nowrap}
+tr.comment td{color:var(--crew-text2,#a3a3a3);font-family:"Cascadia Mono",Consolas,monospace;font-size:12.5px;padding-top:12px}
+tr.comment td::before{content:"# "}
+tr.invalid td{font-family:"Cascadia Mono",Consolas,monospace;font-size:12.5px}
+.ok .crew-ico{color:var(--crew-success-text,#4cc986)}
+</style>
+</head>
+<body>
+<div class="crew-bar">
+  <button type="button" class="crew-btn" id="all" aria-pressed="false"><span class="crew-ico" aria-hidden="true">&#xE890;</span><span>Show all</span></button>
+  <span class="crew-grow"></span>
+  <span id="count" class="crew-count"></span>
+</div>
+<div id="list">
+  <table id="vars" class="crew-table"><colgroup><col class="key"><col><col class="acts"></colgroup><tbody></tbody></table>
+  <div id="none" class="crew-empty crew-inline" hidden><p class="crew-empty-title">No variables in this file.</p></div>
+</div>
+<script src="../_shared/crew-handler.js"></script>
+<script src="dotenv.js"></script>
+<script>
+"use strict";
+// A .env file as a table of variables. Values are hidden until asked for, one by one (the eye) or all at once.
+// Duplicates and empty values are flagged; comments stay where they are, dimmed.
+const { esc } = CrewHandler;
+const body = document.querySelector("#vars tbody");
+const allBtn = document.getElementById("all");
+const countEl = document.getElementById("count");
+const none = document.getElementById("none");
+const MASK = "••••••••";
+let entries = [], shown = new Set(), showAll = false;
+
+function valueCell(e) {
+  if (e.empty) return `<span class="val none">empty</span>`;
+  const open = showAll || shown.has(e.line);
+  return `<span class="val${open ? "" : " mask"}">${open ? esc(e.value) : MASK}</span>`;
+}
+
+function row(e) {
+  if (e.kind === "comment") return `<tr class="comment"><td colspan="3">${esc(e.text)}</td></tr>`;
+  if (e.kind === "invalid") return `<tr class="invalid"><td colspan="3">${esc(e.text)}<span class="flag bad">Not KEY=value</span></td></tr>`;
+  if (e.kind !== "pair") return "";
+  const flags = (e.duplicate ? `<span class="flag dup">Duplicate</span>` : "") + (e.empty ? `<span class="flag empty">Empty</span>` : "")
+    + (e.unclosed ? `<span class="flag bad">Quote not closed</span>` : "");
+  const dupNote = e.duplicate ? `<span class="note">Also on line ${e.duplicate.filter((l) => l !== e.line).join(", ")}</span>` : "";
+  const open = showAll || shown.has(e.line);
+  const acts = e.empty ? "" : `<button type="button" class="crew-ibtn" data-eye="${e.line}" aria-label="${open ? "Hide value" : "Show value"}">`
+    + `<span class="crew-ico" aria-hidden="true">${open ? "&#xED1A;" : "&#xE890;"}</span></button>`
+    + `<button type="button" class="crew-ibtn" data-copy="${e.line}" aria-label="Copy value"><span class="crew-ico" aria-hidden="true">&#xE8C8;</span></button>`;
+  return `<tr data-line="${e.line}"><td><span class="key">${e.exported ? `<span class="ex">export</span>` : ""}${esc(e.key)}</span>${flags}${dupNote}</td>`
+    + `<td>${valueCell(e)}${e.comment ? `<span class="note"># ${esc(e.comment)}</span>` : ""}</td><td class="acts">${acts}</td></tr>`;
+}
+
+function draw() {
+  body.innerHTML = entries.map(row).join("");
+  const n = entries.filter((e) => e.kind === "pair").length;
+  countEl.textContent = `${n} ${n === 1 ? "variable" : "variables"}`;
+  none.hidden = entries.some((e) => e.kind !== "blank");
+  allBtn.setAttribute("aria-pressed", String(showAll));
+  allBtn.querySelector(".crew-ico").innerHTML = showAll ? "&#xED1A;" : "&#xE890;";
+  allBtn.lastElementChild.textContent = showAll ? "Hide all" : "Show all";
+  allBtn.disabled = !entries.some((e) => e.kind === "pair" && !e.empty);
+}
+
+/** Redraws one variable's row in place (after its eye is clicked). */
+function redrawRow(line) {
+  const e = entries.find((x) => x.kind === "pair" && x.line === line);
+  const tr = body.querySelector(`tr[data-line="${line}"]`);
+  if (!e || !tr) return;
+  const t = document.createElement("template");
+  t.innerHTML = `<table><tbody>${row(e)}</tbody></table>`;
+  tr.replaceWith(t.content.querySelector("tr"));
+}
+
+/** Copies text: the async clipboard when the frame may use it, else the classic copy command. */
+async function copy(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch { ok = false; }
+    ta.remove();
+    return ok;
+  }
+}
+
+body.addEventListener("click", async (ev) => {
+  const eye = ev.target.closest("[data-eye]");
+  if (eye) {
+    const line = +eye.dataset.eye;
+    if (showAll) {
+      // Hiding one value while all are shown: the rest stay shown.
+      showAll = false;
+      for (const e of entries) if (e.kind === "pair") shown.add(e.line);
+      shown.delete(line);
+      draw();
+    } else {
+      shown.has(line) ? shown.delete(line) : shown.add(line);
+      redrawRow(line);
+    }
+    return;
+  }
+  const c = ev.target.closest("[data-copy]");
+  if (c) {
+    const e = entries.find((x) => x.kind === "pair" && x.line === +c.dataset.copy);
+    if (!e) return;
+    const ok = await copy(e.value);
+    const ico = c.querySelector(".crew-ico");
+    ico.innerHTML = ok ? "&#xE73E;" : "&#xE783;";
+    c.classList.toggle("ok", ok);
+    setTimeout(() => { ico.innerHTML = "&#xE8C8;"; c.classList.remove("ok"); }, 1200);
+  }
+});
+
+allBtn.addEventListener("click", () => {
+  showAll = !showAll;
+  shown.clear();
+  draw();
+});
+
+CrewHandler.onFile(async (file, info) => {
+  const text = await CrewHandler.text();
+  if (!info.same) { showAll = false; shown.clear(); }
+  entries = Dotenv.parse(text);
+  draw();
+});
+
+let pending = null;
+CrewHandler.onText((text) => {
+  if (pending == null) setTimeout(() => {
+    const t = pending;
+    pending = null;
+    // Lines move when text is added above them: keep shown the keys that were shown.
+    const keys = new Set(entries.filter((e) => e.kind === "pair" && shown.has(e.line)).map((e) => e.key));
+    entries = Dotenv.parse(t);
+    shown = new Set(entries.filter((e) => e.kind === "pair" && keys.has(e.key)).map((e) => e.line));
+    CrewHandler.keepScroll(draw);
+  }, 150);
+  pending = text;
+});
+</script>
+</body>
+</html>

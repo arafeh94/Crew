@@ -1,0 +1,13 @@
+{
+  "name": "Archive",
+  "version": "1.0",
+  "type": "viewer",
+  "icon": "",
+  "color": "accent",
+  "description": "ZIP archives (and jar, apk, nupkg, vsix, whl) as a folder tree with sizes.",
+  "extensions": [".zip", ".jar", ".apk", ".nupkg", ".vsix", ".whl"],
+  "filenames": [],
+  "prefixes": [],
+  "preinstalled": false,
+  "mode": "binary"
+}

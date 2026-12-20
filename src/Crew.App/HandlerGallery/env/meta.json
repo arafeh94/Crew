@@ -1,0 +1,14 @@
+{
+  "name": "Environment file",
+  "version": "1.0",
+  "type": "viewer",
+  "icon": "",
+  "color": "critical",
+  "description": "Environment files as a table of variables, with the values hidden until you show them.",
+  "extensions": [],
+  "filenames": [".envrc"],
+  "prefixes": [".env"],
+  "preinstalled": true,
+  "mode": "text",
+  "start": "preview"
+}

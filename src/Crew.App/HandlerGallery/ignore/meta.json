@@ -1,0 +1,12 @@
+{
+  "name": "Ignore files",
+  "version": "1.0",
+  "type": "language",
+  "icon": "",
+  "color": "accent",
+  "description": "Colours .gitignore and other ignore files: patterns, negations and comments.",
+  "extensions": [".gitignore", ".dockerignore", ".npmignore", ".prettierignore", ".eslintignore", ".hgignore"],
+  "filenames": [".gitignore", ".dockerignore", ".npmignore", ".prettierignore", ".eslintignore", ".hgignore"],
+  "prefixes": [],
+  "preinstalled": true
+}

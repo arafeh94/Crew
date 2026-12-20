@@ -1,0 +1,12 @@
+{
+  "name": "Godot resource",
+  "version": "1.0",
+  "type": "language",
+  "icon": "",
+  "color": "info",
+  "description": "Colours Godot's scene, resource, project and import files.",
+  "extensions": [".tscn", ".tres", ".godot", ".import"],
+  "filenames": [],
+  "prefixes": [],
+  "preinstalled": true
+}

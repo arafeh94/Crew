@@ -1,0 +1,14 @@
+{
+  "name": "HTML preview",
+  "version": "1.0",
+  "type": "viewer",
+  "icon": "",
+  "color": "accent",
+  "description": "HTML pages drawn by the browser in a sandbox.",
+  "extensions": [".html", ".htm"],
+  "filenames": [],
+  "prefixes": [],
+  "preinstalled": false,
+  "mode": "text",
+  "start": "code"
+}

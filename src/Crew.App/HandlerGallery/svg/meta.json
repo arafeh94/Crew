@@ -1,0 +1,14 @@
+{
+  "name": "SVG",
+  "version": "1.0",
+  "type": "viewer",
+  "icon": "",
+  "color": "warning",
+  "description": "SVG drawings rendered from their text, with zoom and pan.",
+  "extensions": [".svg"],
+  "filenames": [],
+  "prefixes": [],
+  "preinstalled": true,
+  "mode": "text",
+  "start": "preview"
+}

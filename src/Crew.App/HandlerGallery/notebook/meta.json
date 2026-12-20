@@ -1,0 +1,14 @@
+{
+  "name": "Jupyter notebook",
+  "version": "1.0",
+  "type": "viewer",
+  "icon": "",
+  "color": "warning",
+  "description": "Jupyter notebooks with their text, code and saved outputs.",
+  "extensions": [".ipynb"],
+  "filenames": [],
+  "prefixes": [],
+  "preinstalled": true,
+  "mode": "text",
+  "start": "preview"
+}

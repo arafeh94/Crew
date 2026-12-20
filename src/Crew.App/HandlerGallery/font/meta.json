@@ -1,0 +1,13 @@
+{
+  "name": "Font",
+  "version": "1.0",
+  "type": "viewer",
+  "icon": "",
+  "color": "review",
+  "description": "Font files with a sample you can edit, sizes from 12 to 72 and their characters.",
+  "extensions": [".ttf", ".otf", ".woff", ".woff2"],
+  "filenames": [],
+  "prefixes": [],
+  "preinstalled": false,
+  "mode": "binary"
+}

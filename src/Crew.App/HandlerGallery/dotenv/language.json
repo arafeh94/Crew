@@ -1,0 +1,60 @@
+{
+  "id": "dotenv",
+  "aliases": ["Dotenv", "env"],
+  "existing": false,
+  "grammar": {
+    "defaultToken": "",
+    "tokenPostfix": ".env",
+    "tokenizer": {
+      "root": [
+        ["^\\s*#.*$", "comment"],
+        ["^(\\s*)(export)(\\s+)", ["", "keyword", ""]],
+        ["[A-Za-z_][\\w.-]*(?=\\s*(=|:\\s|:$))", "key"],
+        ["\\s*[=:]\\s*", "operator", "@value"],
+        ["\\s+", ""],
+        ["[^\\s=:#]+", "identifier"],
+        ["#.*$", "comment"]
+      ],
+      "value": [
+        ["^", "", "@pop"],
+        ["\"", "string", "@dq"],
+        ["'", "string", "@sq"],
+        ["`", "string", "@bq"],
+        ["\\s+#.*$", "comment"],
+        ["\\$\\{[^}]*\\}|\\$[A-Za-z_]\\w*", "variable"],
+        ["[^\\s$\"'`#]+", "string"],
+        ["\\s+", ""],
+        ["[#$]", "string"]
+      ],
+      "dq": [
+        ["[^\\\\\"$]+", "string"],
+        ["\\\\.", "string.escape"],
+        ["\\$\\{[^}]*\\}|\\$[A-Za-z_]\\w*", "variable"],
+        ["\\$", "string"],
+        ["\"", "string", "@pop"]
+      ],
+      "sq": [["[^']+", "string"], ["'", "string", "@pop"]],
+      "bq": [["[^`\\\\]+", "string"], ["\\\\.", "string.escape"], ["`", "string", "@pop"]]
+    }
+  },
+  "configuration": {
+    "comments": { "lineComment": "#" },
+    "brackets": [["{", "}"], ["[", "]"], ["(", ")"]],
+    "autoClosingPairs": [
+      { "open": "{", "close": "}" },
+      { "open": "[", "close": "]" },
+      { "open": "(", "close": ")" },
+      { "open": "\"", "close": "\"", "notIn": ["string", "comment"] },
+      { "open": "'", "close": "'", "notIn": ["string", "comment"] },
+      { "open": "`", "close": "`", "notIn": ["string", "comment"] }
+    ],
+    "surroundingPairs": [
+      { "open": "{", "close": "}" },
+      { "open": "[", "close": "]" },
+      { "open": "(", "close": ")" },
+      { "open": "\"", "close": "\"" },
+      { "open": "'", "close": "'" },
+      { "open": "`", "close": "`" }
+    ]
+  }
+}

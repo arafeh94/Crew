@@ -1,0 +1,12 @@
+{
+  "name": "Dockerfile names",
+  "version": "1.0",
+  "type": "language",
+  "icon": "",
+  "color": "info",
+  "description": "Colours Containerfile and Dockerfile.dev-style names as Dockerfiles.",
+  "extensions": [],
+  "filenames": ["Containerfile"],
+  "prefixes": ["Dockerfile."],
+  "preinstalled": true
+}

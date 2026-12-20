@@ -1,0 +1,91 @@
+/* The look every file viewer shares: Crew's palette (--crew-*, from the theme Crew sends; the fallbacks are the dark
+   Glance theme), its fonts, thin scrollbars, the bar / button / search box / table every viewer uses, the empty and
+   failure message, and code colours (--syntax-*, the code view's own) for highlight.js. */
+:root{color-scheme:dark;--crew-code-size:13px}
+:root.light{color-scheme:light}
+*,*::before,*::after{box-sizing:border-box}
+[hidden]{display:none !important}
+html,body{margin:0;min-height:100%;background:var(--crew-page,#1a1a1a);color:var(--crew-text1,#ededed);
+  font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;font-size:14px;line-height:1.5}
+code,pre,kbd,samp,.crew-mono{font-family:"Cascadia Mono",Consolas,monospace}
+button,input,select,textarea{font:inherit;color:inherit}
+a{color:var(--crew-accent-text,#ff9a66)}
+::selection{background:color-mix(in srgb,var(--crew-accent,#c2410c) 40%,transparent)}
+:focus-visible{outline:2px solid var(--crew-accent,#c2410c);outline-offset:1px}
+
+/* thin scrollbars in the page's colours */
+*{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--crew-text2,#a3a3a3) 35%,transparent) transparent}
+
+/* icons: Segoe Fluent Icons glyphs, as in Crew */
+.crew-ico{font-family:"Segoe Fluent Icons","Segoe MDL2 Assets";font-style:normal;font-weight:normal;line-height:1;
+  display:inline-block;speak:never;-webkit-font-smoothing:antialiased}
+
+/* a viewer's bar: buttons, a search box, a count */
+.crew-bar{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:8px;min-height:44px;padding:8px 16px;
+  background:var(--crew-page,#1a1a1a);border-bottom:1px solid var(--crew-border,#343434);flex-wrap:wrap}
+.crew-bar .crew-grow{flex:1}
+.crew-muted{color:var(--crew-text2,#a3a3a3)}
+.crew-count{color:var(--crew-text2,#a3a3a3);font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
+
+.crew-btn{height:28px;min-width:28px;padding:0 10px;display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  border-radius:6px;border:1px solid var(--crew-border,#343434);background:var(--crew-card2,#2b2b2b);color:var(--crew-text1,#ededed);
+  font-size:13px;cursor:pointer;white-space:nowrap;transition:background-color .12s,border-color .12s}
+.crew-btn:hover{background:color-mix(in srgb,var(--crew-text1,#ededed) 8%,var(--crew-card2,#2b2b2b))}
+.crew-btn:active{background:color-mix(in srgb,var(--crew-text1,#ededed) 14%,var(--crew-card2,#2b2b2b))}
+.crew-btn[aria-pressed=true]{background:color-mix(in srgb,var(--crew-accent,#c2410c) 22%,var(--crew-card2,#2b2b2b));
+  border-color:color-mix(in srgb,var(--crew-accent,#c2410c) 55%,var(--crew-border,#343434))}
+.crew-btn:disabled{opacity:.5;cursor:default}
+.crew-btn .crew-ico{font-size:14px}
+.crew-btn.crew-icon{padding:0;width:28px}
+/* a quiet icon button inside a row */
+.crew-ibtn{width:28px;height:28px;display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:6px;
+  background:transparent;color:var(--crew-text2,#a3a3a3);cursor:pointer;transition:background-color .12s,color .12s}
+.crew-ibtn:hover{background:color-mix(in srgb,var(--crew-text1,#ededed) 9%,transparent);color:var(--crew-text1,#ededed)}
+.crew-ibtn .crew-ico{font-size:14px}
+
+.crew-search{position:relative;display:inline-flex;align-items:center}
+.crew-search .crew-ico{position:absolute;left:9px;font-size:12px;color:var(--crew-text2,#a3a3a3);pointer-events:none}
+.crew-search input{height:28px;width:220px;max-width:100%;padding:0 10px 0 28px;border-radius:6px;
+  border:1px solid var(--crew-border,#343434);background:var(--crew-card,#222);color:var(--crew-text1,#ededed);font-size:13px;outline:none}
+.crew-search input::placeholder{color:var(--crew-text2,#a3a3a3)}
+.crew-search input:focus{border-color:var(--crew-accent,#c2410c)}
+/* The clear button of a search box, in the palette (the browser's own is blue). */
+.crew-search input::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none;width:12px;height:12px;cursor:pointer;
+  background:var(--crew-text2,#a3a3a3);-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 2l8 8M10 2l-8 8' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") center/12px no-repeat}
+.crew-search input::-webkit-search-cancel-button:hover{background:var(--crew-text1,#ededed)}
+
+/* tables (csv, sheets, .env, lists) */
+.crew-table{border-collapse:separate;border-spacing:0;font-size:13px}
+.crew-table th,.crew-table td{padding:5px 12px;border-bottom:1px solid var(--crew-border,#343434);text-align:left;vertical-align:top}
+.crew-table thead th{position:sticky;top:0;z-index:2;background:var(--crew-card2,#2b2b2b);font-weight:600;white-space:nowrap}
+.crew-table tbody tr:hover td{background:color-mix(in srgb,var(--crew-text1,#ededed) 4%,transparent)}
+.crew-num,.crew-table .crew-num{text-align:right;font-variant-numeric:tabular-nums}
+
+/* the empty / failure message */
+.crew-empty{position:fixed;inset:0;z-index:50;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;
+  padding:24px;text-align:center;background:var(--crew-page,#1a1a1a);color:var(--crew-text2,#a3a3a3)}
+.crew-empty.crew-inline{position:static;inset:auto;min-height:240px;background:transparent}
+.crew-empty-icon{font-size:28px;margin-bottom:6px;color:var(--crew-text2,#a3a3a3)}
+.crew-empty-title{margin:0;font-size:15px;color:var(--crew-text1,#ededed)}
+.crew-empty-detail{margin:0;font-size:13px;max-width:560px;overflow-wrap:anywhere}
+
+/* code blocks coloured like Crew's code view (highlight.js classes → --syntax-*) */
+.hljs{color:var(--syntax-plain,var(--crew-text1,#bcbec4))}
+.hljs-keyword,.hljs-selector-tag,.hljs-literal,.hljs-doctag,.hljs-section,.hljs-bullet,.hljs-selector-pseudo{color:var(--syntax-keyword,#cf8e6d)}
+.hljs-string,.hljs-regexp,.hljs-link,.hljs-char.escape_,.hljs-template-tag{color:var(--syntax-str,#6aab73)}
+.hljs-number{color:var(--syntax-number,#2aacb8)}
+.hljs-comment,.hljs-quote{color:var(--syntax-comment,#7a7e85);font-style:italic}
+.hljs-title,.hljs-title.function_{color:var(--syntax-function,#56a8f5)}
+.hljs-built_in{color:var(--syntax-builtin,#8888c6)}
+.hljs-type,.hljs-title.class_,.hljs-attr,.hljs-attribute,.hljs-property,.hljs-symbol{color:var(--syntax-constant,#c77dbb)}
+.hljs-variable.language_{color:var(--syntax-self,#94558d)}
+.hljs-meta,.hljs-meta .hljs-keyword{color:var(--syntax-decorator,#b3ae60)}
+.hljs-meta .hljs-string{color:var(--syntax-str,#6aab73)}
+.hljs-tag,.hljs-name,.hljs-selector-id,.hljs-selector-class{color:var(--syntax-tag,#d5b778)}
+.hljs-variable,.hljs-template-variable,.hljs-params,.hljs-subst,.hljs-punctuation,.hljs-operator{color:var(--syntax-plain,var(--crew-text1,#bcbec4))}
+.hljs-addition{color:var(--crew-success-text,#4cc986)}
+.hljs-deletion{color:var(--crew-critical-text,#f58989)}
+.hljs-emphasis{font-style:italic}
+.hljs-strong{font-weight:600}
+
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

@@ -1,0 +1,12 @@
+{
+  "name": "CMake",
+  "version": "1.0",
+  "type": "language",
+  "icon": "",
+  "color": "info",
+  "description": "Colours CMakeLists.txt and .cmake files.",
+  "extensions": [".cmake"],
+  "filenames": ["CMakeLists.txt"],
+  "prefixes": [],
+  "preinstalled": false
+}

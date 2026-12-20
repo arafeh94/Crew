@@ -1,0 +1,13 @@
+{
+  "name": "PDF",
+  "version": "1.0",
+  "type": "viewer",
+  "icon": "",
+  "color": "critical",
+  "description": "PDF documents in the browser's own PDF viewer.",
+  "extensions": [".pdf"],
+  "filenames": [],
+  "prefixes": [],
+  "preinstalled": true,
+  "mode": "binary"
+}

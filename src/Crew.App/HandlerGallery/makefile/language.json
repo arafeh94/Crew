@@ -1,0 +1,103 @@
+{
+  "id": "makefile",
+  "aliases": ["Makefile", "make"],
+  "existing": false,
+  "grammar": {
+    "defaultToken": "",
+    "tokenPostfix": ".make",
+    "tokenizer": {
+      "root": [
+        ["^\\t[@+-]*", "keyword", "@recipe"],
+        ["#.*$", "comment"],
+        ["^(\\s*)(ifeq|ifneq)(\\s*)", ["", "keyword", { "token": "", "next": "@cond" }]],
+        [
+          "^\\s*(?:-include|sinclude|include|ifeq|ifneq|ifdef|ifndef|else|endif|define|endef|export|unexport|override|vpath|undefine|private)\\b",
+          "keyword"
+        ],
+        [
+          "^(\\s*)([A-Za-z_][\\w.-]*)(\\s*)(\\+=|:=|::=|:::=|\\?=|!=|=)",
+          ["", "variable", "", { "token": "operator", "next": "@assign" }]
+        ],
+        ["^([^\\s:#=$][^:#=]*?)(\\s*)(::?)(?!=)", ["function", "", "delimiter"]],
+        { "include": "@vars" },
+        ["[^\\s$#:;|=]+", "identifier"],
+        ["[:;|]", "delimiter"],
+        ["\\s+", ""]
+      ],
+      "assign": [["^", "", "@pop"], ["#.*$", "comment"], { "include": "@vars" }, ["[^$#]+", "string"], ["[$#]", "string"]],
+      "cond": [
+        ["^", "", "@pop"],
+        ["#.*$", "comment"],
+        { "include": "@vars" },
+        ["[(),]", "delimiter"],
+        ["\"[^\"]*\"|'[^']*'", "string"],
+        ["[^$#(),\"']+", "string"],
+        ["[$#\"']", "string"]
+      ],
+      "vars": [
+        [
+          "\\$\\((?:shell|wildcard|patsubst|subst|filter|filter-out|foreach|call|if|or|and|eval|origin|notdir|dir|basename|suffix|addprefix|addsuffix|join|sort|strip|findstring|word|words|wordlist|firstword|lastword|realpath|abspath|error|warning|info|value|file|flavor|let|intcmp)(?=\\s)",
+          "predefined", "@fnParen"
+        ],
+        [
+          "\\$\\{(?:shell|wildcard|patsubst|subst|filter|filter-out|foreach|call|if|or|and|eval|origin|notdir|dir|basename|suffix|addprefix|addsuffix|join|sort|strip|findstring|word|words|wordlist|firstword|lastword|realpath|abspath|error|warning|info|value|file|flavor|let|intcmp)(?=\\s)",
+          "predefined", "@fnBrace"
+        ],
+        ["\\$\\(", "variable", "@varParen"],
+        ["\\$\\{", "variable", "@varBrace"],
+        ["\\$[@<^?*+%|$]", "variable.predefined"],
+        ["\\$[A-Za-z0-9]", "variable"]
+      ],
+      "varParen": [["\\)", "variable", "@pop"], { "include": "@vars" }, ["[^$)]+", "variable"], ["\\$", "variable"]],
+      "varBrace": [["\\}", "variable", "@pop"], { "include": "@vars" }, ["[^$}]+", "variable"], ["\\$", "variable"]],
+      "fnParen": [
+        ["\\)", "predefined", "@pop"],
+        ["\\(", "string", "@nestParen"],
+        [",", "delimiter"],
+        { "include": "@vars" },
+        ["[^$,()]+", "string"],
+        ["\\$", "string"]
+      ],
+      "fnBrace": [
+        ["\\}", "predefined", "@pop"],
+        [",", "delimiter"],
+        { "include": "@vars" },
+        ["[^$,}]+", "string"],
+        ["\\$", "string"]
+      ],
+      "nestParen": [
+        ["\\)", "string", "@pop"],
+        ["\\(", "string", "@nestParen"],
+        { "include": "@vars" },
+        ["[^$()]+", "string"],
+        ["\\$", "string"]
+      ],
+      "recipe": [
+        ["^", "", "@pop"],
+        { "include": "@vars" },
+        ["#.*$", "comment"],
+        ["\"(?:[^\"\\\\$]|\\\\.)*\"|'[^']*'", "string"],
+        ["[^$#\"']+", ""],
+        [".", ""]
+      ]
+    }
+  },
+  "configuration": {
+    "comments": { "lineComment": "#" },
+    "brackets": [["{", "}"], ["[", "]"], ["(", ")"]],
+    "autoClosingPairs": [
+      { "open": "{", "close": "}" },
+      { "open": "[", "close": "]" },
+      { "open": "(", "close": ")" },
+      { "open": "\"", "close": "\"", "notIn": ["string", "comment"] },
+      { "open": "'", "close": "'", "notIn": ["string", "comment"] }
+    ],
+    "surroundingPairs": [
+      { "open": "{", "close": "}" },
+      { "open": "[", "close": "]" },
+      { "open": "(", "close": ")" },
+      { "open": "\"", "close": "\"" },
+      { "open": "'", "close": "'" }
+    ]
+  }
+}

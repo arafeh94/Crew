@@ -1,0 +1,56 @@
+{
+  "id": "toml",
+  "aliases": ["TOML", "toml"],
+  "existing": false,
+  "grammar": {
+    "defaultToken": "",
+    "tokenPostfix": ".toml",
+    "tokenizer": {
+      "root": [["^\\s*\\[\\[[^\\]]*\\]\\]", "tag"], ["^\\s*\\[[^\\]]*\\]", "tag"], { "include": "@common" }],
+      "common": [
+        ["#.*$", "comment"],
+        [
+          "(?:[A-Za-z0-9_-]+|\"(?:[^\"\\\\]|\\\\.)*\"|'[^']*')(?=(?:\\s*\\.\\s*(?:[A-Za-z0-9_-]+|\"(?:[^\"\\\\]|\\\\.)*\"|'[^']*'))*\\s*=)",
+          "key"
+        ],
+        ["\"\"\"", "string", "@mlBasic"],
+        ["'''", "string", "@mlLiteral"],
+        ["\"", "string", "@basic"],
+        ["'[^']*'", "string"],
+        ["\\d{4}-\\d{2}-\\d{2}(?:[Tt ]\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?)?(?:[Zz]|[+-]\\d{2}:\\d{2})?", "number"],
+        ["\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?", "number"],
+        ["[+-]?(?:0x[0-9A-Fa-f_]+|0o[0-7_]+|0b[01_]+)", "number"],
+        ["[+-]?(?:inf|nan)\\b", "number"],
+        ["[+-]?\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d[\\d_]*)?", "number"],
+        ["\\b(true|false)\\b", "constant"],
+        ["=", "operator"],
+        ["[{}]", "delimiter.curly"],
+        ["[[\\]]", "delimiter.bracket"],
+        ["[,.]", "delimiter"],
+        ["\\s+", ""],
+        ["[^\\s#\"'=,.{}[\\]]+", "identifier"]
+      ],
+      "basic": [["[^\\\\\"]+", "string"], ["\\\\.", "string.escape"], ["\"", "string", "@pop"]],
+      "mlBasic": [["[^\\\\\"]+", "string"], ["\\\\.", "string.escape"], ["\"\"\"", "string", "@pop"], ["\"", "string"]],
+      "mlLiteral": [["[^']+", "string"], ["'''", "string", "@pop"], ["'", "string"]]
+    }
+  },
+  "configuration": {
+    "comments": { "lineComment": "#" },
+    "brackets": [["{", "}"], ["[", "]"], ["(", ")"]],
+    "autoClosingPairs": [
+      { "open": "{", "close": "}" },
+      { "open": "[", "close": "]" },
+      { "open": "(", "close": ")" },
+      { "open": "\"", "close": "\"", "notIn": ["string", "comment"] },
+      { "open": "'", "close": "'", "notIn": ["string", "comment"] }
+    ],
+    "surroundingPairs": [
+      { "open": "{", "close": "}" },
+      { "open": "[", "close": "]" },
+      { "open": "(", "close": ")" },
+      { "open": "\"", "close": "\"" },
+      { "open": "'", "close": "'" }
+    ]
+  }
+}

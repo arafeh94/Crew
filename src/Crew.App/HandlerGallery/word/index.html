@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Word</title>
+<link rel="stylesheet" href="../_shared/crew-handler.css">
+<style>
+body{padding:32px 24px 64px}
+/* The document keeps a paper's own colours whatever Crew's theme: it is a page, not part of Crew. */
+#paper{max-width:816px;min-height:600px;margin:0 auto;padding:72px 88px;background:#fff;color:#1f1f1f;border-radius:4px;
+  box-shadow:0 1px 3px rgba(0,0,0,.25),0 8px 28px rgba(0,0,0,.18);font-family:Aptos,Calibri,"Segoe UI",sans-serif;
+  font-size:11pt;line-height:1.45;overflow-wrap:break-word}
+#paper:empty{visibility:hidden}
+#paper>:first-child{margin-top:0}
+#paper h1,#paper h2,#paper h3,#paper h4{color:#0f2f57;line-height:1.25;margin:1.2em 0 .5em;font-weight:600}
+#paper h1{font-size:20pt}#paper h2{font-size:16pt}#paper h3{font-size:13pt}#paper h4{font-size:11.5pt}
+#paper p{margin:0 0 .7em}
+#paper a{color:#0b57d0}
+#paper img{max-width:100%;height:auto}
+#paper table{border-collapse:collapse;margin:0 0 1em;max-width:100%}
+#paper td,#paper th{border:1px solid #c9c9c9;padding:4px 8px;vertical-align:top}
+#paper th{background:#f2f2f2}
+#paper td>p:last-child,#paper th>p:last-child{margin-bottom:0}
+#paper ul,#paper ol{margin:0 0 .7em;padding-left:1.6em}
+#paper blockquote{margin:0 0 .7em;padding-left:1em;border-left:3px solid #c9c9c9;color:#444}
+#paper sup,#paper sub{line-height:0}
+#paper ::selection{background:#b3d1ff}
+@media (max-width:700px){#paper{padding:40px 28px}}
+</style>
+</head>
+<body>
+<article id="paper"></article>
+<script src="../_shared/crew-handler.js"></script>
+<script src="../_shared/vendor/purify.min.js"></script>
+<script src="vendor/mammoth.browser.min.js"></script>
+<script>
+"use strict";
+// A .docx turned into HTML by mammoth.js and shown on a paper page. Mammoth's notes about styles it couldn't map are
+// left out: the text is what matters here.
+const paper = document.getElementById("paper");
+
+CrewHandler.onFile(async () => {
+  paper.replaceChildren();
+  const buf = await CrewHandler.bytes();
+  let result;
+  try {
+    result = await mammoth.convertToHtml({ arrayBuffer: buf }, { includeDefaultStyleMap: true });
+  } catch (err) {
+    const zip = new Uint8Array(buf, 0, 2);
+    const msg = zip[0] === 0x50 && zip[1] === 0x4b
+      ? "This Word document couldn't be read. It may be damaged."
+      : "This file isn't a Word document (.docx). It may be an old .doc file or password-protected.";
+    CrewHandler.fail(msg, err && err.message ? err.message : "");
+    return;
+  }
+  const html = DOMPurify.sanitize(result.value || "", { FORBID_TAGS: ["style"], FORBID_ATTR: ["style"] });
+  if (!html.trim()) {
+    CrewHandler.fail("This Word document has no text to show.");
+    return;
+  }
+  paper.innerHTML = html;
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,87 @@
+{
+  "id": "cmake",
+  "aliases": ["CMake", "cmake"],
+  "existing": false,
+  "grammar": {
+    "defaultToken": "",
+    "tokenPostfix": ".cmake",
+    "flow": [
+      "if", "elseif", "else", "endif", "foreach", "endforeach", "while", "endwhile", "function", "endfunction",
+      "macro", "endmacro", "return", "break", "continue", "block", "endblock"
+    ],
+    "commands": [
+      "add_compile_definitions", "add_compile_options", "add_custom_command", "add_custom_target",
+      "add_definitions", "add_dependencies", "add_executable", "add_library", "add_link_options",
+      "add_subdirectory", "add_test", "cmake_minimum_required", "cmake_policy", "cmake_parse_arguments",
+      "configure_file", "enable_language", "enable_testing", "execute_process", "export", "file", "find_file",
+      "find_library", "find_package", "find_path", "find_program", "get_filename_component", "get_property",
+      "get_target_property", "include", "include_directories", "install", "link_directories", "link_libraries",
+      "list", "math", "message", "option", "project", "set", "set_property", "set_target_properties", "string",
+      "target_compile_definitions", "target_compile_features", "target_compile_options",
+      "target_include_directories", "target_link_libraries", "target_link_options", "target_sources", "try_compile",
+      "try_run", "unset", "FetchContent_Declare", "FetchContent_MakeAvailable", "include_guard", "cmake_path",
+      "separate_arguments", "source_group", "aux_source_directory"
+    ],
+    "operators": [
+      "AND", "OR", "NOT", "COMMAND", "POLICY", "TARGET", "TEST", "EXISTS", "IS_NEWER_THAN", "IS_DIRECTORY",
+      "IS_SYMLINK", "IS_ABSOLUTE", "MATCHES", "LESS", "GREATER", "EQUAL", "LESS_EQUAL", "GREATER_EQUAL", "STRLESS",
+      "STRGREATER", "STREQUAL", "STRLESS_EQUAL", "STRGREATER_EQUAL", "VERSION_LESS", "VERSION_GREATER",
+      "VERSION_EQUAL", "VERSION_LESS_EQUAL", "VERSION_GREATER_EQUAL", "DEFINED", "IN_LIST", "PATH_EQUAL"
+    ],
+    "tokenizer": {
+      "root": [
+        ["#\\[\\[", "comment", "@bracketComment"],
+        ["#.*$", "comment"],
+        [
+          "[A-Za-z_]\\w*(?=\\s*\\()",
+          { "cases": { "@flow": "keyword.flow", "@commands": "predefined", "@default": "function" } }
+        ],
+        ["\\(", "delimiter.parenthesis", "@args"],
+        ["\\s+", ""],
+        ["[^\\s(#]+", "identifier"]
+      ],
+      "args": [
+        ["\\)", "delimiter.parenthesis", "@pop"],
+        ["\\(", "delimiter.parenthesis", "@args"],
+        ["#\\[\\[", "comment", "@bracketComment"],
+        ["#.*$", "comment"],
+        ["\\[\\[", "string", "@bracketArg"],
+        ["\"", "string", "@str"],
+        ["\\$(?:ENV|CACHE)\\{[^}]*\\}", "variable"],
+        ["\\$\\{", "variable", "@var"],
+        ["\\$<[^>]*>", "variable.predefined"],
+        ["\\b[A-Z][A-Z0-9_]*\\b", { "cases": { "@operators": "keyword", "@default": "constant" } }],
+        ["\\b\\d+(\\.\\d+)*\\b", "number"],
+        ["[^\\s()\"#$[]+", "identifier"],
+        ["\\s+", ""],
+        ["[$[]", "identifier"]
+      ],
+      "var": [["\\}", "variable", "@pop"], ["\\$\\{", "variable", "@var"], ["[^}$]+", "variable"], ["\\$", "variable"]],
+      "str": [
+        ["[^\"\\\\$]+", "string"],
+        ["\\\\.", "string.escape"],
+        ["\\$\\{", "variable", "@var"],
+        ["\\$", "string"],
+        ["\"", "string", "@pop"]
+      ],
+      "bracketArg": [["\\]\\]", "string", "@pop"], ["[^\\]]+", "string"], ["\\]", "string"]],
+      "bracketComment": [["\\]\\]", "comment", "@pop"], ["[^\\]]+", "comment"], ["\\]", "comment"]]
+    }
+  },
+  "configuration": {
+    "comments": { "lineComment": "#", "blockComment": ["#[[", "]]"] },
+    "brackets": [["{", "}"], ["[", "]"], ["(", ")"]],
+    "autoClosingPairs": [
+      { "open": "{", "close": "}" },
+      { "open": "[", "close": "]" },
+      { "open": "(", "close": ")" },
+      { "open": "\"", "close": "\"", "notIn": ["string", "comment"] }
+    ],
+    "surroundingPairs": [
+      { "open": "{", "close": "}" },
+      { "open": "[", "close": "]" },
+      { "open": "(", "close": ")" },
+      { "open": "\"", "close": "\"" }
+    ]
+  }
+}

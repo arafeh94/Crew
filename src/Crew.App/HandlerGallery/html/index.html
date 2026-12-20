@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HTML</title>
+<link rel="stylesheet" href="../_shared/crew-handler.css">
+<style>
+html,body{height:100%;overflow:hidden}
+body{display:flex;flex-direction:column}
+#page{flex:1;min-height:0;width:100%;border:0;display:block;background:#fff}
+#name{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+</style>
+</head>
+<body>
+<div class="crew-bar">
+  <button type="button" class="crew-btn" id="reload"><span class="crew-ico" aria-hidden="true">&#xE72C;</span>Reload</button>
+  <span id="name" class="crew-muted"></span>
+</div>
+<iframe id="page" aria-label="Page preview" sandbox="allow-scripts"></iframe>
+<script src="../_shared/crew-handler.js"></script>
+<script>
+"use strict";
+// The page drawn by the browser, in a sandbox: its scripts run, but in an origin of their own, with no access to
+// Crew, this viewer or the repo beyond loading its own files. Relative links and images resolve from the file's folder.
+const frame = document.getElementById("page");
+let text = "", base = "";
+
+/** The page's HTML with a <base> first in its head, so "img/logo.png" loads from the file's folder. */
+function withBase(html, href) {
+  if (!href) return html;
+  const tag = `<base href="${CrewHandler.esc(href)}">`;
+  const head = /<head(\s[^>]*)?>/i.exec(html);
+  if (head) return html.slice(0, head.index + head[0].length) + tag + html.slice(head.index + head[0].length);
+  const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
+  if (doctype) return doctype[0] + tag + html.slice(doctype[0].length);
+  return tag + html;
+}
+
+function render() { frame.srcdoc = withBase(text, base); }
+
+document.getElementById("reload").addEventListener("click", render);
+
+CrewHandler.onFile(async (file) => {
+  text = await CrewHandler.text();
+  base = file.base;
+  document.getElementById("name").textContent = file.path;
+  render();
+});
+
+let pending = 0;
+CrewHandler.onText((t) => {
+  text = t;
+  clearTimeout(pending);
+  pending = setTimeout(render, 500);
+});
+</script>
+</body>
+</html>

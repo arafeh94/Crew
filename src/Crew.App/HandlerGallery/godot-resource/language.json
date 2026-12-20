@@ -1,0 +1,80 @@
+{
+  "id": "godot-resource",
+  "aliases": ["Godot resource", "tscn", "tres"],
+  "existing": false,
+  "grammar": {
+    "defaultToken": "",
+    "tokenPostfix": ".godot",
+    "tokenizer": {
+      "root": [
+        ["^\\s*;.*$", "comment"],
+        ["^(\\s*)(\\[)([a-z_]+)", ["", "delimiter.bracket", { "token": "tag", "next": "@section" }]],
+        ["^\\s*[A-Za-z_][\\w/.:-]*(?=\\s*=)", "key"],
+        ["\\[", "delimiter.bracket", "@array"],
+        ["\\]", "delimiter.bracket"],
+        ["[&^]?\"", "string", "@str"],
+        ["-?(\\d+\\.?\\d*|\\.\\d+)([eE][-+]?\\d+)?\\b", "number"],
+        ["\\b(inf|inf_neg|nan)\\b", "number"],
+        ["\\b(true|false|null)\\b", "constant"],
+        ["\\b(ExtResource|SubResource|Resource)(?=\\s*\\()", "predefined"],
+        ["[A-Z]\\w*(?=\\s*\\()", "type"],
+        ["[A-Za-z_][\\w]*", "identifier"],
+        ["[{}]", "delimiter.curly"],
+        ["[()]", "delimiter.parenthesis"],
+        ["[,:]", "delimiter"],
+        ["=", "operator"],
+        ["\\s+", ""]
+      ],
+      "section": [
+        ["\\]", "delimiter.bracket", "@pop"],
+        ["([A-Za-z_][\\w]*)(\\s*)(=)", ["attribute.name", "", "operator"]],
+        ["\\[", "delimiter.bracket", "@array"],
+        ["[&^]?\"", "string", "@str"],
+        ["-?(\\d+\\.?\\d*|\\.\\d+)([eE][-+]?\\d+)?\\b", "number"],
+        ["\\b(inf|inf_neg|nan)\\b", "number"],
+        ["\\b(true|false|null)\\b", "constant"],
+        ["\\b(ExtResource|SubResource|Resource)(?=\\s*\\()", "predefined"],
+        ["[A-Z]\\w*(?=\\s*\\()", "type"],
+        ["[A-Za-z_][\\w]*", "identifier"],
+        ["[{}]", "delimiter.curly"],
+        ["[()]", "delimiter.parenthesis"],
+        ["[,:]", "delimiter"],
+        ["=", "operator"],
+        ["\\s+", ""]
+      ],
+      "array": [
+        ["\\]", "delimiter.bracket", "@pop"],
+        ["\\[", "delimiter.bracket", "@array"],
+        ["[&^]?\"", "string", "@str"],
+        ["-?(\\d+\\.?\\d*|\\.\\d+)([eE][-+]?\\d+)?\\b", "number"],
+        ["\\b(inf|inf_neg|nan)\\b", "number"],
+        ["\\b(true|false|null)\\b", "constant"],
+        ["\\b(ExtResource|SubResource|Resource)(?=\\s*\\()", "predefined"],
+        ["[A-Z]\\w*(?=\\s*\\()", "type"],
+        ["[A-Za-z_][\\w]*", "identifier"],
+        ["[{}]", "delimiter.curly"],
+        ["[()]", "delimiter.parenthesis"],
+        ["[,:]", "delimiter"],
+        ["=", "operator"],
+        ["\\s+", ""]
+      ],
+      "str": [["[^\\\\\"]+", "string"], ["\\\\.", "string.escape"], ["\"", "string", "@pop"]]
+    }
+  },
+  "configuration": {
+    "comments": { "lineComment": ";" },
+    "brackets": [["{", "}"], ["[", "]"], ["(", ")"]],
+    "autoClosingPairs": [
+      { "open": "{", "close": "}" },
+      { "open": "[", "close": "]" },
+      { "open": "(", "close": ")" },
+      { "open": "\"", "close": "\"", "notIn": ["string", "comment"] }
+    ],
+    "surroundingPairs": [
+      { "open": "{", "close": "}" },
+      { "open": "[", "close": "]" },
+      { "open": "(", "close": ")" },
+      { "open": "\"", "close": "\"" }
+    ]
+  }
+}

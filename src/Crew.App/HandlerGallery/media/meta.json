@@ -1,0 +1,13 @@
+{
+  "name": "Audio and video",
+  "version": "1.0",
+  "type": "viewer",
+  "icon": "",
+  "color": "accent",
+  "description": "Sound and video files in the browser's own player.",
+  "extensions": [".mp3", ".wav", ".ogg", ".oga", ".m4a", ".flac", ".aac", ".opus", ".mp4", ".webm", ".mov", ".m4v", ".ogv"],
+  "filenames": [],
+  "prefixes": [],
+  "preinstalled": true,
+  "mode": "binary"
+}

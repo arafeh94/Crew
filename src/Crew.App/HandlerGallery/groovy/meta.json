@@ -1,0 +1,12 @@
+{
+  "name": "Groovy",
+  "version": "1.0",
+  "type": "language",
+  "icon": "",
+  "color": "success",
+  "description": "Colours Groovy, Gradle build scripts and Jenkinsfiles.",
+  "extensions": [".groovy", ".gradle", ".gvy"],
+  "filenames": ["Jenkinsfile"],
+  "prefixes": [],
+  "preinstalled": false
+}

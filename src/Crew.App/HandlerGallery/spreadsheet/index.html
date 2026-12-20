@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spreadsheet</title>
+<link rel="stylesheet" href="../_shared/crew-handler.css">
+<style>
+html,body{height:100%;overflow:hidden}
+body{display:flex;flex-direction:column}
+#wrap{flex:1;min-height:0;overflow:auto;background:var(--crew-card,#222)}
+#wrap>*{display:none}
+#wrap>table.on{display:table}
+#wrap>div.on{display:flex}
+.sheet{border-collapse:separate;border-spacing:0;font-size:13px}
+.sheet td,.sheet th{height:24px;padding:3px 8px;border-right:1px solid var(--crew-border,#343434);border-bottom:1px solid var(--crew-border,#343434);
+  vertical-align:bottom;white-space:pre-wrap;overflow-wrap:anywhere;max-width:420px;min-width:56px}
+.sheet thead th{position:sticky;top:0;z-index:2;background:var(--crew-card2,#2b2b2b);color:var(--crew-text2,#a3a3a3);
+  font-weight:600;font-size:12px;text-align:center;vertical-align:middle;white-space:nowrap}
+.sheet tbody th{position:sticky;left:0;z-index:1;min-width:48px;background:var(--crew-card2,#2b2b2b);color:var(--crew-text2,#a3a3a3);
+  font-weight:400;font-size:12px;text-align:right;vertical-align:middle;font-variant-numeric:tabular-nums}
+.sheet thead th.corner{left:0;z-index:3}
+.sheet td.right{text-align:right;font-variant-numeric:tabular-nums}
+.sheet td.center{text-align:center}
+.sheet td.formula{color:var(--crew-text2,#a3a3a3);font-family:"Cascadia Mono",Consolas,monospace;font-size:12px}
+.sheet td.err{color:var(--crew-critical-text,#f58989)}
+.sheet tbody tr:hover td{background:color-mix(in srgb,var(--crew-text1,#ededed) 4%,transparent)}
+#bar{display:flex;align-items:center;gap:8px;height:40px;padding:0 8px;border-top:1px solid var(--crew-border,#343434);background:var(--crew-page,#1a1a1a)}
+#tabs{display:flex;gap:2px;flex:1;min-width:0;overflow-x:auto;height:100%;align-items:center}
+.tab{height:30px;padding:0 14px;border:0;border-radius:6px;background:transparent;color:var(--crew-text2,#a3a3a3);cursor:pointer;
+  white-space:nowrap;font-size:13px;transition:background-color .12s,color .12s}
+.tab:hover{background:color-mix(in srgb,var(--crew-text1,#ededed) 7%,transparent);color:var(--crew-text1,#ededed)}
+.tab[aria-selected=true]{background:var(--crew-card2,#2b2b2b);color:var(--crew-text1,#ededed);box-shadow:inset 0 -2px 0 var(--crew-accent,#c2410c)}
+#note{padding:0 8px}
+</style>
+</head>
+<body>
+<div id="wrap"></div>
+<div id="bar"><div id="tabs" role="tablist" aria-label="Sheets"></div><span id="note" class="crew-count"></span></div>
+<script src="../_shared/crew-handler.js"></script>
+<script src="vendor/xlsx.full.min.js"></script>
+<script src="sheet.js"></script>
+<script>
+"use strict";
+// Excel and OpenDocument sheets read by SheetJS: a grid with column letters and row numbers (both stay in view while
+// scrolling) and the sheets as tabs at the bottom. Each sheet's table is built the first time it is shown and kept.
+const wrap = document.getElementById("wrap");
+const tabs = document.getElementById("tabs");
+const note = document.getElementById("note");
+const { esc } = CrewHandler;
+let wb = null, built = new Map(), current = null, scrolls = new Map();
+
+function tableOf(name) {
+  let el = built.get(name);
+  if (el) return el;
+  const t0 = performance.now();
+  const g = SheetGrid.grid(wb.Sheets[name], XLSX);
+  el = document.createElement("table");
+  el.className = "sheet";
+  el.dataset.total = g.totalRows;
+  el.dataset.shown = g.shownRows;
+  if (!g.rows.length) {
+    el = document.createElement("div");
+    el.className = "crew-empty crew-inline";
+    el.innerHTML = `<p class="crew-empty-title">This sheet is empty.</p>`;
+    el.dataset.total = 0;
+    el.dataset.shown = 0;
+  } else {
+    const head = `<colgroup><col>${g.cols.map((c) => (c.width ? `<col style="width:${c.width}px">` : "<col>")).join("")}</colgroup>`
+      + `<thead><tr><th class="corner"></th>${g.cols.map((c) => `<th scope="col">${c.name}</th>`).join("")}</tr></thead>`;
+    const body = g.rows.map((r) => `<tr><th scope="row">${r.n}</th>${r.cells.map((c) => {
+      const cls = [c.align !== "left" ? c.align : "", c.kind === "e" ? "err" : c.kind === "f" ? "formula" : ""].filter(Boolean).join(" ");
+      return `<td${cls ? ` class="${cls}"` : ""}${c.colspan > 1 ? ` colspan="${c.colspan}"` : ""}${c.rowspan > 1 ? ` rowspan="${c.rowspan}"` : ""}>${esc(c.text)}</td>`;
+    }).join("")}</tr>`).join("");
+    el.innerHTML = `${head}<tbody>${body}</tbody>`;
+  }
+  wrap.appendChild(el);
+  built.set(name, el);
+  const ms = performance.now() - t0;
+  if (ms > 200) console.log(`timing: sheet "${name}" ${g.shownRows}×${g.cols.length} in ${Math.round(ms)} ms`);
+  return el;
+}
+
+function select(name) {
+  if (current) {
+    scrolls.set(current, [wrap.scrollTop, wrap.scrollLeft]);
+    built.get(current)?.classList.remove("on");
+  }
+  current = name;
+  const el = tableOf(name);
+  el.classList.add("on");
+  const [top, left] = scrolls.get(name) || [0, 0];
+  wrap.scrollTop = top;
+  wrap.scrollLeft = left;
+  for (const b of tabs.children) b.setAttribute("aria-selected", b.dataset.name === name ? "true" : "false");
+  const total = +el.dataset.total, shown = +el.dataset.shown;
+  note.textContent = shown < total
+    ? `First ${shown.toLocaleString()} of ${total.toLocaleString()} rows`
+    : total ? `${total.toLocaleString()} ${total === 1 ? "row" : "rows"}` : "";
+}
+
+CrewHandler.onFile(async () => {
+  const buf = await CrewHandler.bytes();
+  try {
+    wb = XLSX.read(new Uint8Array(buf), { type: "array", dense: true, cellStyles: true });
+  } catch (err) {
+    const locked = /password|encrypt/i.test(String(err && err.message));
+    CrewHandler.fail(locked ? "This workbook is password-protected." : "This spreadsheet couldn't be read.", locked ? "" : String(err && err.message || ""));
+    return;
+  }
+  for (const el of built.values()) el.remove();
+  built = new Map();
+  scrolls = new Map();
+  current = null;
+  const sheets = SheetGrid.visibleSheets(wb);
+  tabs.replaceChildren(...sheets.map((s) => {
+    const b = document.createElement("button");
+    b.className = "tab";
+    b.type = "button";
+    b.setAttribute("role", "tab");
+    b.dataset.name = s.name;
+    b.textContent = s.name;
+    b.addEventListener("click", () => select(s.name));
+    return b;
+  }));
+  if (!sheets.length) {
+    CrewHandler.fail("This workbook has no sheets to show.");
+    return;
+  }
+  select(sheets[0].name);
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CSV</title>
+<link rel="stylesheet" href="../_shared/crew-handler.css">
+<style>
+html,body{height:100%;overflow:hidden}
+body{display:flex;flex-direction:column}
+#wrap{flex:1;min-height:0;overflow:auto}
+#grid{min-width:100%}
+#grid td{white-space:pre-wrap;overflow-wrap:anywhere;max-width:480px}
+#grid th.n,#grid td.n{position:sticky;left:0;z-index:1;width:1%;min-width:44px;padding:5px 10px;text-align:right;color:var(--crew-text2,#a3a3a3);
+  background:var(--crew-page,#1a1a1a);font-size:12px;font-variant-numeric:tabular-nums;border-right:1px solid var(--crew-border,#343434)}
+#grid thead th.n{z-index:3;background:var(--crew-card2,#2b2b2b)}
+#grid thead th.col{padding:0}
+#grid thead th.col button{display:flex;align-items:center;gap:6px;width:100%;height:32px;padding:0 12px;border:0;background:transparent;
+  color:var(--crew-text1,#ededed);font-weight:600;font-size:13px;cursor:pointer;text-align:left;white-space:nowrap}
+#grid thead th.col button:hover{background:color-mix(in srgb,var(--crew-text1,#ededed) 7%,transparent)}
+#grid thead th.col.crew-num button{justify-content:flex-end}
+#grid thead th.col .crew-ico{font-size:10px;color:var(--crew-accent-text,#ff9a66)}
+#grid thead th.col .blank{color:var(--crew-text2,#a3a3a3);font-weight:400}
+#none{display:none}
+#none.on{display:flex}
+#more{margin:0;padding:10px 16px;color:var(--crew-text2,#a3a3a3);font-size:12px}
+#more:empty{display:none}
+</style>
+</head>
+<body>
+<div class="crew-bar">
+  <label class="crew-search"><span class="crew-ico" aria-hidden="true">&#xE721;</span><input id="q" type="search" placeholder="Filter rows" aria-label="Filter rows" spellcheck="false"></label>
+  <span class="crew-grow"></span>
+  <span id="count" class="crew-count" aria-live="polite"></span>
+</div>
+<div id="wrap">
+  <table id="grid" class="crew-table"><thead></thead><tbody></tbody></table>
+  <p id="more"></p>
+  <div id="none" class="crew-empty crew-inline"><p class="crew-empty-title">No rows match.</p></div>
+</div>
+<script src="../_shared/crew-handler.js"></script>
+<script src="csv.js"></script>
+<script>
+"use strict";
+// A CSV / TSV file as a table: the first row is the header (it stays in view), a click on a column sorts by it
+// (numbers by value), the box filters rows. Each row's element is built once and kept: sorting and filtering only
+// put the kept rows in another order.
+const SHOW = 5000;
+const { esc } = CrewHandler;
+const wrap = document.getElementById("wrap");
+const thead = document.querySelector("#grid thead");
+const tbody = document.querySelector("#grid tbody");
+const q = document.getElementById("q");
+const count = document.getElementById("count");
+const more = document.getElementById("more");
+const none = document.getElementById("none");
+
+let header = [], rows = [], width = 0, numeric = [], trs = [];
+let sortCol = null, sortDir = null;
+
+function rowEl(i) {
+  let tr = trs[i];
+  if (tr) return tr;
+  const r = rows[i];
+  let html = `<td class="n">${i + 1}</td>`;
+  for (let c = 0; c < width; c++) html += `<td${numeric[c] ? ' class="crew-num"' : ""}>${esc(r[c] == null ? "" : r[c])}</td>`;
+  tr = document.createElement("tr");
+  tr.innerHTML = html;
+  trs[i] = tr;
+  return tr;
+}
+
+function drawHead() {
+  let html = `<tr><th class="n" scope="col">#</th>`;
+  for (let c = 0; c < width; c++) {
+    const name = header[c] == null || header[c] === "" ? `<span class="blank">Column ${c + 1}</span>` : esc(header[c]);
+    const arrow = sortCol === c ? `<span class="crew-ico" aria-hidden="true">${sortDir === "asc" ? "&#xE70E;" : "&#xE70D;"}</span>` : "";
+    const sort = sortCol === c ? (sortDir === "asc" ? "ascending" : "descending") : "none";
+    html += `<th class="col${numeric[c] ? " crew-num" : ""}" scope="col" aria-sort="${sort}"><button type="button" data-c="${c}">${name}${arrow}</button></th>`;
+  }
+  thead.innerHTML = html + "</tr>";
+}
+
+function arrange() {
+  const t0 = performance.now();
+  const idx = Csv.filter(rows, Csv.order(rows, sortCol, sortDir), q.value);
+  const shown = idx.slice(0, SHOW);
+  tbody.replaceChildren(...shown.map(rowEl));
+  const total = rows.length;
+  count.textContent = q.value.trim()
+    ? `${idx.length.toLocaleString()} of ${total.toLocaleString()} rows`
+    : `${total.toLocaleString()} ${total === 1 ? "row" : "rows"}`;
+  more.textContent = idx.length > SHOW ? `Showing the first ${SHOW.toLocaleString()} rows. Filter or sort to see others.` : "";
+  none.classList.toggle("on", total > 0 && idx.length === 0);
+  const ms = performance.now() - t0;
+  if (ms > 200) console.log(`timing: csv arrange ${shown.length} rows in ${Math.round(ms)} ms`);
+}
+
+function load(text, ext) {
+  const all = Csv.parse(text, Csv.detect(text, ext));
+  header = all[0] || [];
+  rows = all.slice(1);
+  width = Math.min(1000, all.reduce((m, r) => Math.max(m, r.length), 0));
+  numeric = Array.from({ length: width }, (_, c) => Csv.numericColumn(rows, c));
+  trs = [];
+  if (sortCol != null && sortCol >= width) sortCol = sortDir = null;
+  drawHead();
+  arrange();
+}
+
+thead.addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-c]");
+  if (!b) return;
+  const c = +b.dataset.c;
+  if (sortCol !== c) { sortCol = c; sortDir = "asc"; }
+  else if (sortDir === "asc") sortDir = "desc";
+  else sortCol = sortDir = null;
+  drawHead();
+  arrange();
+});
+
+let typing = 0;
+q.addEventListener("input", () => {
+  clearTimeout(typing);
+  typing = setTimeout(arrange, rows.length > 20000 ? 200 : 60);
+});
+
+CrewHandler.onFile(async (file, info) => {
+  const text = await CrewHandler.text();
+  if (!info.same) { sortCol = sortDir = null; q.value = ""; }
+  await CrewHandler.keepScroll(() => load(text, file.ext), wrap);
+  if (!info.same) wrap.scrollTo(0, 0);
+});
+
+let pending = null;
+CrewHandler.onText((text) => {
+  if (pending == null) setTimeout(() => {
+    const t = pending;
+    pending = null;
+    CrewHandler.keepScroll(() => load(t, CrewHandler.file.ext), wrap);
+  }, 150);
+  pending = text;
+});
+</script>
+</body>
+</html>

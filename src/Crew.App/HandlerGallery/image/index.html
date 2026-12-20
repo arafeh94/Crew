@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Image</title>
+<link rel="stylesheet" href="../_shared/crew-handler.css">
+</head>
+<body>
+<script src="../_shared/crew-handler.js"></script>
+<script src="../_shared/crew-zoom.js"></script>
+<script>
+"use strict";
+// A picture from the repo, fitted to the window; zoom and pan with the bar, Ctrl+wheel and drag.
+const viewer = CrewZoom.mount();
+
+CrewHandler.onFile(async (file, info) => {
+  const ok = await viewer.show(file.url, { bytes: file.size, keep: info.same });
+  if (!ok) CrewHandler.fail("This image can't be shown.", "The file may be damaged or in a format the browser doesn't read.");
+});
+</script>
+</body>
+</html>

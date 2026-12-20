@@ -1,0 +1,13 @@
+{
+  "name": "Image",
+  "version": "1.0",
+  "type": "viewer",
+  "icon": "",
+  "color": "review",
+  "description": "Pictures fitted to the window, with zoom, pan and their size in pixels.",
+  "extensions": [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".avif"],
+  "filenames": [],
+  "prefixes": [],
+  "preinstalled": true,
+  "mode": "binary"
+}

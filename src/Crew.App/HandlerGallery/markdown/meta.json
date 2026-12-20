@@ -1,0 +1,14 @@
+{
+  "name": "Markdown",
+  "version": "1.0",
+  "type": "viewer",
+  "icon": "",
+  "color": "info",
+  "description": "Markdown as GitHub shows it: headings, tables, task lists, alerts and highlighted code.",
+  "extensions": [".md", ".markdown", ".mdown", ".mkd"],
+  "filenames": [],
+  "prefixes": [],
+  "preinstalled": true,
+  "mode": "text",
+  "start": "preview"
+}

@@ -1,0 +1,56 @@
+/* Rendered markdown (the markdown viewer, a notebook's text cells), GitHub's layout in Crew's palette. */
+.crew-md{font-size:15px;line-height:1.65;overflow-wrap:break-word;color:var(--crew-text1,#ededed)}
+.crew-md>:first-child{margin-top:0!important}
+.crew-md>:last-child{margin-bottom:0!important}
+.crew-md p,.crew-md ul,.crew-md ol,.crew-md blockquote,.crew-md pre,.crew-md details,.crew-md .crew-table-wrap,
+.crew-md .markdown-alert,.crew-md dl{margin:0 0 16px}
+.crew-md h1,.crew-md h2,.crew-md h3,.crew-md h4,.crew-md h5,.crew-md h6{margin:24px 0 16px;font-weight:600;line-height:1.25;scroll-margin-top:16px}
+.crew-md h1{font-size:2em;padding-bottom:.3em;border-bottom:1px solid var(--crew-border,#343434)}
+.crew-md h2{font-size:1.5em;padding-bottom:.3em;border-bottom:1px solid var(--crew-border,#343434)}
+.crew-md h3{font-size:1.25em}
+.crew-md h4{font-size:1em}
+.crew-md h5{font-size:.875em}
+.crew-md h6{font-size:.85em;color:var(--crew-text2,#a3a3a3)}
+.crew-md a{color:var(--crew-accent-text,#ff9a66);text-decoration:none}
+.crew-md a:hover{text-decoration:underline}
+.crew-md strong{font-weight:600}
+.crew-md ul,.crew-md ol{padding-left:2em}
+.crew-md li+li{margin-top:.25em}
+.crew-md li>p{margin-top:16px}
+.crew-md ul ul,.crew-md ul ol,.crew-md ol ol,.crew-md ol ul{margin-top:.25em;margin-bottom:0}
+.crew-md .task-list-item{list-style:none}
+.crew-md .task-list-item-checkbox{margin:0 .4em .2em -1.5em;vertical-align:middle;accent-color:var(--crew-accent,#c2410c)}
+.crew-md blockquote{padding:0 1em;color:var(--crew-text2,#a3a3a3);border-left:.25em solid var(--crew-border,#343434)}
+.crew-md hr{height:.25em;margin:24px 0;padding:0;border:0;background:var(--crew-border,#343434)}
+.crew-md img{max-width:100%;box-sizing:content-box}
+.crew-md code{font-size:.875em;padding:.2em .4em;border-radius:6px;background:var(--crew-card2,#2b2b2b);white-space:break-spaces}
+.crew-md pre{padding:14px 16px;overflow:auto;border-radius:8px;border:1px solid var(--crew-border,#343434);
+  background:var(--crew-card,#222);line-height:1.45}
+.crew-md pre code{font-size:var(--crew-code-size,13px);padding:0;border-radius:0;background:transparent;white-space:pre}
+.crew-md kbd{display:inline-block;padding:2px 5px;font-size:.8em;line-height:1.2;border-radius:6px;
+  border:1px solid var(--crew-border,#343434);border-bottom-width:2px;background:var(--crew-card,#222)}
+.crew-md .crew-table-wrap{overflow:auto;max-width:100%}
+.crew-md table{border-collapse:collapse;border-spacing:0}
+.crew-md th,.crew-md td{padding:6px 13px;border:1px solid var(--crew-border,#343434)}
+.crew-md th{font-weight:600;background:var(--crew-card2,#2b2b2b)}
+.crew-md tbody tr:nth-child(2n){background:var(--crew-card,#222)}
+.crew-md details summary{cursor:pointer}
+.crew-md dl dt{font-weight:600;margin-top:16px}
+.crew-md dl dd{margin:0 0 16px;padding:0 16px}
+
+/* front matter: a small key/value table above the text */
+.crew-md table.crew-front{margin:0 0 24px;font-size:13px;line-height:1.5;display:table}
+.crew-md table.crew-front th{background:var(--crew-card2,#2b2b2b);color:var(--crew-text2,#a3a3a3);text-align:left;white-space:nowrap;vertical-align:top}
+.crew-md table.crew-front td{white-space:pre-wrap;background:var(--crew-card,#222)}
+
+/* GitHub alerts: > [!NOTE] / [!TIP] / [!IMPORTANT] / [!WARNING] / [!CAUTION] */
+.crew-md .markdown-alert{padding:8px 16px;border-left:.25em solid var(--a,var(--crew-info,#5ea2ff));color:inherit}
+.crew-md .markdown-alert>:last-child{margin-bottom:0}
+.crew-md .markdown-alert-title{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-weight:600;line-height:1;
+  color:var(--at,var(--crew-info-text,#7bb3ff))}
+.crew-md .markdown-alert-title .crew-ico{font-size:16px}
+.crew-md .markdown-alert-note{--a:var(--crew-info,#5ea2ff);--at:var(--crew-info-text,#7bb3ff)}
+.crew-md .markdown-alert-tip{--a:var(--crew-success,#3cc47c);--at:var(--crew-success-text,#4cc986)}
+.crew-md .markdown-alert-important{--a:var(--crew-review,#a78bfa);--at:var(--crew-review-text,#b9a2fb)}
+.crew-md .markdown-alert-warning{--a:var(--crew-warning,#e8b931);--at:var(--crew-warning-text,#e8b931)}
+.crew-md .markdown-alert-caution{--a:var(--crew-critical,#f05252);--at:var(--crew-critical-text,#f58989)}

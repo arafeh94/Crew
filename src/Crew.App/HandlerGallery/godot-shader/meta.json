@@ -1,0 +1,12 @@
+{
+  "name": "Godot shader",
+  "version": "1.0",
+  "type": "language",
+  "icon": "",
+  "color": "review",
+  "description": "Colours Godot shaders and shader includes.",
+  "extensions": [".gdshader", ".gdshaderinc"],
+  "filenames": [],
+  "prefixes": [],
+  "preinstalled": true
+}

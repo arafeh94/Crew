@@ -1,0 +1,75 @@
+{
+  "id": "nginx",
+  "aliases": ["nginx"],
+  "existing": false,
+  "grammar": {
+    "defaultToken": "",
+    "tokenPostfix": ".nginx",
+    "blocks": [
+      "http", "server", "location", "upstream", "events", "map", "geo", "types", "stream", "mail", "limit_except",
+      "split_clients", "if", "match"
+    ],
+    "tokenizer": {
+      "root": [
+        ["#.*$", "comment"],
+        ["\\}", "delimiter.curly"],
+        [
+          "[A-Za-z_][\\w.-]*",
+          {
+            "cases": { "@blocks": { "token": "type", "next": "@args" }, "@default": { "token": "keyword", "next": "@args" } }
+          }
+        ],
+        [";", "delimiter"],
+        ["\\s+", ""]
+      ],
+      "args": [
+        [";", "delimiter", "@pop"],
+        ["\\{", "delimiter.curly", "@pop"],
+        ["#.*$", "comment"],
+        ["\\$\\{?[A-Za-z_]\\w*\\}?", "variable"],
+        ["\"", "string", "@dq"],
+        ["'", "string", "@sq"],
+        ["\\b(on|off)\\b", "constant"],
+        ["(~\\*?)(\\s+)([^\\s{;\"']+)", ["operator", "", "regexp"]],
+        ["(~\\*?|\\^~|=)(?=\\s)", "operator"],
+        ["\\b\\d+(\\.\\d+)?[kKmMgGsShHdDwWyY]?(?=[\\s;])", "number"],
+        ["\\b\\d{1,3}(\\.\\d{1,3}){3}(\\/\\d+)?(:\\d+)?", "number"],
+        ["[^\\s;{}\"'$#]+", "identifier"],
+        ["\\s+", ""],
+        ["[$]", "identifier"]
+      ],
+      "dq": [
+        ["[^\\\\\"$]+", "string"],
+        ["\\\\.", "string.escape"],
+        ["\\$\\{?[A-Za-z_]\\w*\\}?", "variable"],
+        ["\\$", "string"],
+        ["\"", "string", "@pop"]
+      ],
+      "sq": [
+        ["[^\\\\'$]+", "string"],
+        ["\\\\.", "string.escape"],
+        ["\\$\\{?[A-Za-z_]\\w*\\}?", "variable"],
+        ["\\$", "string"],
+        ["'", "string", "@pop"]
+      ]
+    }
+  },
+  "configuration": {
+    "comments": { "lineComment": "#" },
+    "brackets": [["{", "}"], ["[", "]"], ["(", ")"]],
+    "autoClosingPairs": [
+      { "open": "{", "close": "}" },
+      { "open": "[", "close": "]" },
+      { "open": "(", "close": ")" },
+      { "open": "\"", "close": "\"", "notIn": ["string", "comment"] },
+      { "open": "'", "close": "'", "notIn": ["string", "comment"] }
+    ],
+    "surroundingPairs": [
+      { "open": "{", "close": "}" },
+      { "open": "[", "close": "]" },
+      { "open": "(", "close": ")" },
+      { "open": "\"", "close": "\"" },
+      { "open": "'", "close": "'" }
+    ]
+  }
+}

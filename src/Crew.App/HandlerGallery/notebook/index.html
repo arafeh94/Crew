@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Notebook</title>
+<link rel="stylesheet" href="../_shared/crew-handler.css">
+<link rel="stylesheet" href="../_shared/crew-markdown.css">
+<style>
+#nb{max-width:1040px;margin:0 auto;padding:24px 32px 72px}
+.cell{display:grid;grid-template-columns:64px minmax(0,1fr);gap:0 12px;margin:0 0 14px}
+.gutter{padding-top:9px;text-align:right;font-family:"Cascadia Mono",Consolas,monospace;font-size:12px;color:var(--crew-text2,#a3a3a3);white-space:nowrap}
+.cell.md .body{padding:4px 2px}
+.src{margin:0;padding:10px 14px;border-radius:8px;border:1px solid var(--crew-border,#343434);background:var(--crew-card,#222);
+  font-size:var(--crew-code-size,13px);line-height:1.5;overflow:auto}
+.src code{white-space:pre}
+.raw{margin:0;padding:10px 14px;border-radius:8px;border:1px dashed var(--crew-border,#343434);font-size:var(--crew-code-size,13px);white-space:pre-wrap;color:var(--crew-text2,#a3a3a3)}
+.outs{display:flex;flex-direction:column;gap:8px;margin-top:8px;min-width:0}
+.out{margin:0;padding:2px 14px;font-family:"Cascadia Mono",Consolas,monospace;font-size:var(--crew-code-size,13px);line-height:1.45;
+  white-space:pre-wrap;overflow-wrap:anywhere;max-height:520px;overflow:auto}
+.out.stderr{padding:8px 14px;border-radius:6px;background:color-mix(in srgb,var(--crew-warning,#e8b931) 10%,transparent)}
+.out.error{padding:10px 14px;border-radius:6px;background:color-mix(in srgb,var(--crew-critical,#f05252) 10%,transparent);
+  border-left:3px solid var(--crew-critical,#f05252)}
+.out.error b{color:var(--crew-critical-text,#f58989)}
+.img{padding:0 14px}
+.img img{max-width:100%;height:auto;border-radius:4px;background:#fff}
+.html{padding:0 14px;overflow:auto;font-size:13px}
+.html table{border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums}
+.html th,.html td{padding:4px 10px;border:1px solid var(--crew-border,#343434);text-align:right}
+.html thead th{background:var(--crew-card2,#2b2b2b)}
+.html tbody th{text-align:left;background:var(--crew-card,#222)}
+.html tbody tr:nth-child(2n) td{background:color-mix(in srgb,var(--crew-text1,#ededed) 3%,transparent)}
+.html img{max-width:100%}
+.mdout{padding:0 14px}
+</style>
+</head>
+<body>
+<main id="nb"></main>
+<script src="../_shared/crew-handler.js"></script>
+<script src="../_shared/vendor/marked.umd.js"></script>
+<script src="../_shared/vendor/purify.min.js"></script>
+<script src="../_shared/vendor/highlight.min.js"></script>
+<script src="../_shared/crew-markdown.js"></script>
+<script src="ipynb.js"></script>
+<script>
+"use strict";
+// A Jupyter notebook as Jupyter shows it: text cells rendered, code cells highlighted with their run number, and the
+// outputs they saved (text, pictures, tables, errors). Nothing runs. Edits re-render only the cells that changed.
+const { esc } = CrewHandler;
+const nb = document.getElementById("nb");
+const md = CrewMarkdown.create({ marked, DOMPurify, hljs });
+const PURIFY = { FORBID_TAGS: ["style", "script", "form"], FORBID_ATTR: ["style"] };
+
+function code(source, lang) {
+  if (lang && hljs.getLanguage(lang)) {
+    try { return hljs.highlight(source, { language: lang, ignoreIllegals: true }).value; } catch { /* plain below */ }
+  }
+  return esc(source);
+}
+
+function output(o, slug) {
+  switch (o.kind) {
+    case "stream": return `<pre class="out ${o.name === "stderr" ? "stderr" : ""}">${esc(o.text)}</pre>`;
+    case "text": return `<pre class="out">${esc(o.text)}</pre>`;
+    case "error": return `<pre class="out error"><b>${esc(o.ename)}</b>${o.evalue ? `: ${esc(o.evalue)}` : ""}\n${esc(o.text)}</pre>`;
+    case "image": return `<div class="img"><img alt="" src="data:${o.mime};base64,${o.data}"></div>`;
+    case "svg": return `<div class="img"><img alt="" src="data:image/svg+xml;charset=utf-8,${encodeURIComponent(o.text)}"></div>`;
+    case "html": {
+      const html = DOMPurify.sanitize(o.html, PURIFY);
+      return html.trim() ? `<div class="html">${html}</div>` : o.plain ? `<pre class="out">${esc(o.plain)}</pre>` : "";
+    }
+    case "markdown": return `<div class="mdout crew-md">${md.render(o.text, { frontMatter: false, slug })}</div>`;
+    default: return "";
+  }
+}
+
+function render(text) {
+  const t0 = performance.now();
+  const book = Ipynb.parse(text);
+  const slug = CrewMarkdown.slugger();
+  const html = book.cells.map((c) => {
+    if (c.type === "markdown") return `<section class="cell md"><div class="gutter"></div><div class="body crew-md">${md.render(c.source, { frontMatter: false, slug })}</div></section>`;
+    if (c.type === "raw") return `<section class="cell"><div class="gutter"></div><pre class="raw">${esc(c.source)}</pre></section>`;
+    const outs = c.outputs.map((o) => output(o, slug)).join("");
+    return `<section class="cell code"><div class="gutter">[${c.count == null ? "&nbsp;" : c.count}]</div><div class="body">`
+      + `<pre class="src"><code class="hljs">${code(c.source, book.language)}</code></pre>${outs ? `<div class="outs">${outs}</div>` : ""}</div></section>`;
+  }).join("");
+  CrewHandler.morph(nb, html);
+  const ms = performance.now() - t0;
+  if (ms > 200) console.log(`timing: notebook ${book.cells.length} cells in ${Math.round(ms)} ms`);
+}
+
+CrewHandler.onFile(async () => {
+  const text = await CrewHandler.text();
+  try {
+    render(text);
+  } catch (err) {
+    nb.replaceChildren();
+    CrewHandler.fail("This notebook can't be shown.", err.message);
+  }
+});
+
+let pending = null;
+CrewHandler.onText((text) => {
+  if (pending == null) setTimeout(() => {
+    const t = pending;
+    pending = null;
+    try { render(t); CrewHandler.clearFail(); } catch { /* a half-typed edit: keep what's on screen */ }
+  }, 250);
+  pending = text;
+});
+</script>
+</body>
+</html>

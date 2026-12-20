@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Godot scene</title>
+<link rel="stylesheet" href="../_shared/crew-handler.css">
+<style>
+#page{max-width:1100px;margin:0 auto;padding:22px 28px 64px}
+h1{margin:0;font-size:18px;font-weight:600;display:flex;align-items:center;gap:10px}
+h1 .crew-ico{font-size:18px;color:var(--crew-info-text,#7bb3ff)}
+.sub{margin:4px 0 18px;font-size:12px;color:var(--crew-text2,#a3a3a3)}
+h2{margin:26px 0 8px;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--crew-text2,#a3a3a3)}
+.tree{border:1px solid var(--crew-border,#343434);border-radius:8px;background:var(--crew-card,#222);padding:6px 0}
+.n{display:flex;align-items:center;gap:8px;min-height:30px;padding:2px 12px 2px calc(var(--d) * 22px + 12px);position:relative}
+.n:hover{background:color-mix(in srgb,var(--crew-text1,#ededed) 4%,transparent)}
+.n::before{content:"";position:absolute;left:calc(var(--d) * 22px - 4px);top:0;bottom:0;border-left:1px solid var(--crew-border,#343434)}
+.n.top::before{display:none}
+.n .crew-ico{font-size:14px;color:var(--crew-text2,#a3a3a3);flex:none;width:16px;text-align:center}
+.n .crew-ico.inst{color:var(--crew-accent-text,#ff9a66)}
+.n .crew-ico.root{color:var(--crew-info-text,#7bb3ff)}
+.n .crew-ico.dot{font-size:7px}
+.name{font-weight:600;white-space:nowrap}
+.n.ph .name{font-weight:400;color:var(--crew-text2,#a3a3a3)}
+.type{color:var(--syntax-constant,#c77dbb);font-family:"Cascadia Mono",Consolas,monospace;font-size:12.5px;white-space:nowrap}
+.chip{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:4px;font-size:11.5px;white-space:nowrap;
+  background:var(--crew-card2,#2b2b2b);color:var(--crew-text2,#a3a3a3)}
+.link{border:0;background:none;padding:0;font:inherit;color:var(--crew-accent-text,#ff9a66);cursor:pointer;text-align:left}
+.link:hover{text-decoration:underline}
+.mono{font-family:"Cascadia Mono",Consolas,monospace;font-size:12.5px}
+.box{overflow:auto;border:1px solid var(--crew-border,#343434);border-radius:8px}
+.box .crew-table{width:100%}
+.box .crew-table tr:last-child td{border-bottom:0}
+.dim{color:var(--crew-text2,#a3a3a3)}
+.val{white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<main id="page"></main>
+<script src="../_shared/crew-handler.js"></script>
+<script src="tscn.js"></script>
+<script>
+"use strict";
+// A Godot scene (.tscn) as its node tree, with each node's type, the scenes it instances, its script and groups; then
+// the external resources, sub-resources and signal connections. A resource (.tres) shows its properties.
+// res:// paths open in Crew from the folder that holds project.godot.
+const { esc } = CrewHandler;
+const page = document.getElementById("page");
+const projectDirs = new Map();
+let projectDir = "";
+
+/** The repo folder holding project.godot, looking up from the file's folder; "" (the repo's top) if none is found. */
+async function findProject(file) {
+  const parts = file.path.split("/").slice(0, -1);
+  const key = parts.join("/");
+  if (projectDirs.has(key)) return projectDirs.get(key);
+  let origin = "";
+  try { origin = new URL(file.url).origin; } catch { return ""; }
+  let found = "";
+  for (let n = parts.length; n >= 0; n--) {
+    const dir = parts.slice(0, n).join("/");
+    try {
+      const r = await fetch(`${origin}/${dir ? dir.split("/").map(encodeURIComponent).join("/") + "/" : ""}project.godot`, { cache: "no-store" });
+      if (r.ok) { found = dir; break; }
+    } catch { /* not there */ }
+  }
+  projectDirs.set(key, found);
+  return found;
+}
+
+const res = (path, label) => (/^res:\/\//.test(path)
+  ? `<button type="button" class="link mono" data-res="${esc(path)}">${esc(label || path)}</button>`
+  : `<span class="mono">${esc(label || path)}</span>`);
+const short = (p) => String(p).replace(/^res:\/\//, "").split("/").pop();
+
+function nodeRows(n, depth, out) {
+  const icon = n.placeholder ? "&#xE8A5;" : n.instancePath ? "&#xE8A7;" : depth === 0 ? "&#xF003;" : "&#xE91F;";
+  const iconCls = n.placeholder ? "" : n.instancePath ? "inst" : depth === 0 ? "root" : "dot";
+  let what = "";
+  if (n.placeholder) what = `<span class="dim">from an instanced scene</span>`;
+  else if (n.instancePath) what = `<span class="dim">instance of</span> ${res(n.instancePath, short(n.instancePath))}`;
+  else if (n.type) what = `<span class="type">${esc(n.type)}</span>`;
+  else what = `<span class="dim">inherited</span>`;
+  const script = n.script ? `<span class="chip"><span class="crew-ico" aria-hidden="true" style="font-size:11px;width:auto">&#xE943;</span>${res(n.script, short(n.script))}</span>` : "";
+  const groups = n.groups.map((g) => `<span class="chip">${esc(g)}</span>`).join("");
+  out.push(`<div class="n${depth === 0 ? " top" : ""}${n.placeholder ? " ph" : ""}" style="--d:${depth}" role="treeitem" aria-level="${depth + 1}">`
+    + `<span class="crew-ico ${iconCls}" aria-hidden="true">${icon}</span><span class="name">${esc(n.name)}</span>${what}${script}${groups}</div>`);
+  for (const c of n.children) nodeRows(c, depth + 1, out);
+}
+
+function table(head, rows) {
+  return `<div class="box"><table class="crew-table"><thead><tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
+}
+
+function draw(file, scene) {
+  const html = [];
+  const isScene = scene.kind === "scene" || (scene.kind === "unknown" && scene.nodes.length);
+  const kind = isScene ? "Scene" : scene.kind === "resource" ? `Resource${scene.header.type ? ` · ${esc(scene.header.type)}` : ""}` : "Godot file";
+  const facts = [kind];
+  if (isScene) { const c = Tscn.count(scene.root); facts.push(`${c} ${c === 1 ? "node" : "nodes"}`); }
+  if (scene.header.format) facts.push(`format ${esc(scene.header.format)}`);
+  html.push(`<h1><span class="crew-ico" aria-hidden="true">${isScene ? "&#xF003;" : "&#xE8A5;"}</span>${esc(file.name)}</h1><p class="sub">${facts.join(" · ")}</p>`);
+
+  if (scene.root) {
+    const rows = [];
+    nodeRows(scene.root, 0, rows);
+    html.push(`<h2>Nodes</h2><div class="tree" role="tree">${rows.join("")}</div>`);
+  }
+  if (scene.resource && scene.resource.props.length) {
+    html.push(`<h2>Properties</h2>` + table(["Property", "Value"], scene.resource.props.map(([k, v]) =>
+      `<tr><td class="mono">${esc(k)}</td><td class="mono val">${esc(v.length > 400 ? v.slice(0, 400) + "…" : v)}</td></tr>`)));
+  }
+  if (scene.ext.length) {
+    html.push(`<h2>External resources</h2>` + table(["Id", "Type", "Path"], scene.ext.map((e) =>
+      `<tr><td class="mono dim">${esc(e.id)}</td><td class="type">${esc(e.type)}</td><td>${res(e.path)}</td></tr>`)));
+  }
+  if (scene.sub.length) {
+    html.push(`<h2>Sub-resources</h2>` + table(["Id", "Type", "Properties"], scene.sub.map((s) =>
+      `<tr><td class="mono dim">${esc(s.id)}</td><td class="type">${esc(s.type)}</td><td class="dim">${s.props.map(([k]) => esc(k)).join(", ") || "none"}</td></tr>`)));
+  }
+  if (scene.connections.length) {
+    html.push(`<h2>Signals</h2>` + table(["Signal", "From", "To", "Method"], scene.connections.map((c) =>
+      `<tr><td class="mono">${esc(c.signal)}</td><td class="mono">${esc(c.from)}</td><td class="mono">${esc(c.to)}</td><td class="mono" style="color:var(--syntax-function,#56a8f5)">${esc(c.method)}</td></tr>`)));
+  }
+  if (html.length === 1) html.push(`<div class="crew-empty crew-inline"><p class="crew-empty-title">Nothing to show in this file.</p></div>`);
+  page.innerHTML = html.join("");
+}
+
+page.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-res]");
+  if (!b) return;
+  const p = Tscn.resPath(b.dataset.res, projectDir);
+  if (p) CrewHandler.open(p);
+});
+
+CrewHandler.onFile(async (file) => {
+  const text = await CrewHandler.text();
+  draw(file, Tscn.parse(text));
+  projectDir = await findProject(file);
+});
+
+let pending = null;
+CrewHandler.onText((text) => {
+  if (pending == null) setTimeout(() => {
+    const t = pending;
+    pending = null;
+    CrewHandler.keepScroll(() => draw(CrewHandler.file, Tscn.parse(t)));
+  }, 200);
+  pending = text;
+});
+</script>
+</body>
+</html>

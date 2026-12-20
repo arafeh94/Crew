@@ -1,0 +1,121 @@
+{
+  "id": "gdshader",
+  "aliases": ["Godot shader", "gdshader"],
+  "existing": false,
+  "grammar": {
+    "defaultToken": "",
+    "tokenPostfix": ".gdshader",
+    "keywords": [
+      "shader_type", "render_mode", "uniform", "varying", "const", "in", "out", "inout", "struct", "global",
+      "instance", "group_uniforms", "flat", "smooth", "lowp", "mediump", "highp", "precision", "stencil_mode"
+    ],
+    "flow": ["if", "else", "for", "while", "do", "switch", "case", "default", "break", "continue", "return", "discard"],
+    "types": [
+      "void", "bool", "bvec2", "bvec3", "bvec4", "int", "ivec2", "ivec3", "ivec4", "uint", "uvec2", "uvec3",
+      "uvec4", "float", "vec2", "vec3", "vec4", "mat2", "mat3", "mat4", "sampler2D", "isampler2D", "usampler2D",
+      "sampler2DArray", "isampler2DArray", "usampler2DArray", "sampler3D", "isampler3D", "usampler3D",
+      "samplerCube", "samplerCubeArray", "samplerExternalOES"
+    ],
+    "hints": [
+      "source_color", "hint_range", "hint_normal", "hint_default_white", "hint_default_black",
+      "hint_default_transparent", "hint_anisotropy", "hint_roughness_r", "hint_roughness_g", "hint_roughness_b",
+      "hint_roughness_a", "hint_roughness_normal", "hint_roughness_gray", "hint_screen_texture",
+      "hint_depth_texture", "hint_normal_roughness_texture", "hint_enum", "filter_nearest", "filter_linear",
+      "filter_nearest_mipmap", "filter_linear_mipmap", "filter_nearest_mipmap_anisotropic",
+      "filter_linear_mipmap_anisotropic", "repeat_enable", "repeat_disable", "instance_index",
+      "color_conversion_disable"
+    ],
+    "constants": ["true", "false", "spatial", "canvas_item", "particles", "sky", "fog"],
+    "builtins": [
+      "radians", "degrees", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh",
+      "atanh", "pow", "exp", "log", "exp2", "log2", "sqrt", "inversesqrt", "abs", "sign", "floor", "round",
+      "roundEven", "trunc", "ceil", "fract", "mod", "modf", "min", "max", "clamp", "mix", "step", "smoothstep",
+      "isnan", "isinf", "floatBitsToInt", "floatBitsToUint", "intBitsToFloat", "uintBitsToFloat", "length",
+      "distance", "dot", "cross", "normalize", "reflect", "refract", "faceforward", "matrixCompMult",
+      "outerProduct", "transpose", "determinant", "inverse", "lessThan", "greaterThan", "lessThanEqual",
+      "greaterThanEqual", "equal", "notEqual", "any", "all", "not", "textureSize", "texture", "textureProj",
+      "textureLod", "textureProjLod", "textureGrad", "textureProjGrad", "texelFetch", "textureQueryLod",
+      "textureQueryLevels", "dFdx", "dFdy", "fwidth", "packHalf2x16", "unpackHalf2x16", "packUnorm2x16",
+      "unpackUnorm2x16", "packSnorm2x16", "unpackSnorm2x16", "packUnorm4x8", "unpackUnorm4x8", "packSnorm4x8",
+      "unpackSnorm4x8", "fma", "frexp", "ldexp"
+    ],
+    "tokenizer": {
+      "root": [
+        ["^\\s*#\\s*\\w+", "metatag", "@directive"],
+        ["\\/\\/.*$", "comment"],
+        ["\\/\\*\\*(?!\\/)", "comment.doc", "@docComment"],
+        ["\\/\\*", "comment", "@comment"],
+        ["\"", "string", "@str"],
+        ["(render_mode)\\b", "keyword", "@modes"],
+        ["0[xX][0-9a-fA-F]+[uU]?", "number"],
+        ["(\\d+\\.?\\d*|\\.\\d+)([eE][-+]?\\d+)?[fFuU]?", "number"],
+        ["[A-Z][A-Z0-9_]*\\b", "variable.predefined"],
+        [
+          "[A-Za-z_]\\w*(?=\\s*\\()",
+          {
+            "cases": {
+              "@types": "type",
+              "@builtins": "predefined",
+              "@flow": "keyword.flow",
+              "@keywords": "keyword",
+              "@hints": "annotation",
+              "@default": "function"
+            }
+          }
+        ],
+        [
+          "[A-Za-z_]\\w*",
+          {
+            "cases": {
+              "@keywords": "keyword",
+              "@flow": "keyword.flow",
+              "@types": "type",
+              "@hints": "annotation",
+              "@constants": "constant",
+              "@default": "identifier"
+            }
+          }
+        ],
+        ["[{}]", "delimiter.curly"],
+        ["[[\\]]", "delimiter.bracket"],
+        ["[()]", "delimiter.parenthesis"],
+        ["[-+*/%=<>!&|^~?]+", "operator"],
+        ["[,.:;]", "delimiter"],
+        ["\\s+", ""]
+      ],
+      "modes": [
+        [";", "delimiter", "@pop"],
+        ["[A-Za-z_]\\w*", "constant"],
+        [",", "delimiter"],
+        ["\\/\\/.*$", "comment"],
+        ["\\s+", ""]
+      ],
+      "directive": [
+        ["^", "", "@pop"],
+        ["\"[^\"]*\"|<[^>]*>", "string"],
+        ["\\/\\/.*$", "comment"],
+        ["[^\"<\\/]+", "metatag"],
+        [".", "metatag"]
+      ],
+      "comment": [["[^*/]+", "comment"], ["\\*\\/", "comment", "@pop"], ["[*/]", "comment"]],
+      "docComment": [["[^*/]+", "comment.doc"], ["\\*\\/", "comment.doc", "@pop"], ["[*/]", "comment.doc"]],
+      "str": [["[^\\\\\"]+", "string"], ["\\\\.", "string.escape"], ["\"", "string", "@pop"]]
+    }
+  },
+  "configuration": {
+    "comments": { "lineComment": "//", "blockComment": ["/*", "*/"] },
+    "brackets": [["{", "}"], ["[", "]"], ["(", ")"]],
+    "autoClosingPairs": [
+      { "open": "{", "close": "}" },
+      { "open": "[", "close": "]" },
+      { "open": "(", "close": ")" },
+      { "open": "\"", "close": "\"", "notIn": ["string", "comment"] }
+    ],
+    "surroundingPairs": [
+      { "open": "{", "close": "}" },
+      { "open": "[", "close": "]" },
+      { "open": "(", "close": ")" },
+      { "open": "\"", "close": "\"" }
+    ]
+  }
+}

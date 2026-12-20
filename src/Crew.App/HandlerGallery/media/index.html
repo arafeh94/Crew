@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Media</title>
+<link rel="stylesheet" href="../_shared/crew-handler.css">
+<style>
+html,body{height:100%}
+body{display:flex;align-items:center;justify-content:center;padding:24px}
+.frame{display:none;max-width:100%;max-height:100%;border-radius:10px;border:1px solid var(--crew-border,#343434);
+  background:var(--crew-card,#222);overflow:hidden;box-shadow:0 8px 28px rgba(0,0,0,.25)}
+.frame.on{display:block}
+#video{display:block;max-width:calc(100vw - 50px);max-height:calc(100vh - 50px);background:#000}
+#audioBox{width:min(560px,100%);padding:20px}
+#audioBox.on{display:flex;flex-direction:column;gap:14px}
+.head{display:flex;align-items:center;gap:14px;min-width:0}
+.badge{flex:none;width:44px;height:44px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:20px;
+  background:color-mix(in srgb,var(--crew-accent,#c2410c) 18%,transparent);color:var(--crew-accent-text,#ff9a66)}
+.name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.meta{font-size:12px;color:var(--crew-text2,#a3a3a3)}
+#audio{width:100%}
+</style>
+</head>
+<body>
+<div id="videoBox" class="frame"><video id="video" controls preload="metadata"></video></div>
+<div id="audioBox" class="frame">
+  <div class="head"><span class="badge crew-ico" aria-hidden="true">&#xE8D6;</span><div style="min-width:0"><div class="name" id="name"></div><div class="meta" id="meta"></div></div></div>
+  <audio id="audio" controls preload="metadata"></audio>
+</div>
+<script src="../_shared/crew-handler.js"></script>
+<script>
+"use strict";
+// Sound and video with the browser's own player, centred in a frame.
+const AUDIO = new Set([".mp3", ".wav", ".ogg", ".oga", ".m4a", ".flac", ".aac", ".opus"]);
+const video = document.getElementById("video"), audio = document.getElementById("audio");
+const videoBox = document.getElementById("videoBox"), audioBox = document.getElementById("audioBox");
+
+function failed() {
+  CrewHandler.fail("This file can't be played here.", "Its format or codec isn't one the browser plays.");
+}
+video.addEventListener("error", () => { if (video.getAttribute("src")) failed(); });
+audio.addEventListener("error", () => { if (audio.getAttribute("src")) failed(); });
+audio.addEventListener("loadedmetadata", () => {
+  const d = audio.duration;
+  const parts = [];
+  if (Number.isFinite(d)) parts.push(`${Math.floor(d / 60)}:${String(Math.floor(d % 60)).padStart(2, "0")}`);
+  if (CrewHandler.file && CrewHandler.file.size != null) parts.push(CrewHandler.size(CrewHandler.file.size));
+  document.getElementById("meta").textContent = parts.join(" · ");
+});
+
+CrewHandler.onFile((file) => {
+  const isAudio = AUDIO.has(file.ext);
+  const [on, off] = isAudio ? [audio, video] : [video, audio];
+  off.pause();
+  off.removeAttribute("src");
+  off.load();
+  videoBox.classList.toggle("on", !isAudio);
+  audioBox.classList.toggle("on", isAudio);
+  document.getElementById("name").textContent = file.name;
+  document.getElementById("meta").textContent = file.size != null ? CrewHandler.size(file.size) : "";
+  on.src = file.url;
+});
+</script>
+</body>
+</html>

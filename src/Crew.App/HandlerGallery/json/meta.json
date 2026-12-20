@@ -1,0 +1,14 @@
+{
+  "name": "JSON tree",
+  "version": "1.0",
+  "type": "viewer",
+  "icon": "",
+  "color": "warning",
+  "description": "JSON as a tree you can open, close and filter by key.",
+  "extensions": [".json", ".geojson", ".webmanifest"],
+  "filenames": [],
+  "prefixes": [],
+  "preinstalled": false,
+  "mode": "text",
+  "start": "code"
+}

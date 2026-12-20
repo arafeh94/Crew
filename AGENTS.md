@@ -106,6 +106,11 @@ Crew is a WinUI 3 / .NET 8 app: `src/Crew.App` is the UI, `src/Crew.Core` the lo
 - **Widget versions:** a change to a gallery widget's files bumps the `version` in its `meta.json` (1.0 → 1.1; 2.0
   for a big change). Each widget shows it beside its name, and the gallery card shows it. When Crew starts, an
   installed widget nobody changed takes the new gallery files by itself; one with edits shows **Update** on its card.
+- **File handlers:** the Git tab's Files opens files with viewers (Markdown, PDF, Word, images …) and colours code
+  with language packs, both from the Marketplace. Each is a folder in `src/Crew.App/HandlerGallery/<slug>/`: `meta.json`
+  (name, version, `type` viewer or language, the extensions and file names it takes) with `index.html` for a viewer
+  (it talks to the page through `_shared/crew-handler.js`) or `language.json` (a Monarch grammar) for a language.
+  Their logic is tested with `node --test tests/handlers`; a change bumps the `version`, as for widgets.
 - **Diff view:** the Diff tab's lines are a web page, Monaco's diff editor in a WebView2 (`src/Crew.App/DiffView`,
   driven by `MonacoDiffView`). After changing `DiffView/src/main.js`, run `npm ci` then `npm run build` in
   `DiffView/src` and commit `DiffView/dist` (Crew ships the bundle, not `node_modules`).
@@ -156,6 +161,9 @@ and never change one copy without the others: a duplicate is a bug. Changing the
   column; built on `Segments`, the shared row of tabs)
 - merging a pull request: `MergeDialog` (with its `RepoChip`, `BranchPill` and `ReviewPill`)
 - pasted text in a box that posts to Jira: `PasteText` (a paste over 200 characters can become a file)
+- asking for a name (New branch, New file, Rename): `NameBox`
+- files as folders that fold (a commit's files, Ask Claude's changes, the Git tab's Files): `FileTreeView` with
+  `ChangedFileRow`
 
 Before adding a control, look for the shared one. When changing a picker, find the other places that choose the same
 thing and change them too.

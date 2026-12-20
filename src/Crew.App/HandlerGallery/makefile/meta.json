@@ -1,0 +1,12 @@
+{
+  "name": "Makefile",
+  "version": "1.0",
+  "type": "language",
+  "icon": "",
+  "color": "success",
+  "description": "Colours makefiles: targets, variables, directives and recipes.",
+  "extensions": [".mk", ".mak"],
+  "filenames": ["Makefile", "GNUmakefile"],
+  "prefixes": [],
+  "preinstalled": true
+}

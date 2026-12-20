@@ -1,0 +1,12 @@
+{
+  "name": "nginx",
+  "version": "1.0",
+  "type": "language",
+  "icon": "",
+  "color": "success",
+  "description": "Colours nginx configuration: directives, blocks, variables and comments.",
+  "extensions": [".nginx"],
+  "filenames": ["nginx.conf"],
+  "prefixes": [],
+  "preinstalled": false
+}

@@ -1,0 +1,12 @@
+{
+  "name": "Dotenv",
+  "version": "1.0",
+  "type": "language",
+  "icon": "",
+  "color": "warning",
+  "description": "Colours .env files: keys, values, quotes, ${VAR} and comments.",
+  "extensions": [],
+  "filenames": [".envrc"],
+  "prefixes": [".env"],
+  "preinstalled": true
+}

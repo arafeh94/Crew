@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SVG</title>
+<link rel="stylesheet" href="../_shared/crew-handler.css">
+</head>
+<body>
+<script src="../_shared/crew-handler.js"></script>
+<script src="../_shared/crew-zoom.js"></script>
+<script>
+"use strict";
+// An SVG drawn from its text (so unsaved edits in Crew's Code view show), in the same viewer as pictures.
+// It is shown as an image: its scripts don't run and it can't reach the page.
+const viewer = CrewZoom.mount();
+let url = null;
+
+async function draw(text, keep) {
+  const next = URL.createObjectURL(new Blob([text], { type: "image/svg+xml" }));
+  const ok = await viewer.show(next, { size: CrewZoom.svgSize(text), bytes: new Blob([text]).size, keep });
+  if (url && url !== next) URL.revokeObjectURL(url);
+  url = next;
+  if (ok) CrewHandler.clearFail();
+  else CrewHandler.fail("This SVG can't be drawn.", "Check the file for a mistake in its markup.");
+}
+
+CrewHandler.onFile(async (file, info) => draw(await CrewHandler.text(), info.same));
+
+let pending = null;
+CrewHandler.onText((text) => {
+  if (pending == null) setTimeout(() => { const t = pending; pending = null; draw(t, true); }, 120);
+  pending = text;
+});
+</script>
+</body>
+</html>

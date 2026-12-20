@@ -1,0 +1,101 @@
+{
+  "id": "groovy",
+  "aliases": ["Groovy", "groovy", "gradle"],
+  "existing": false,
+  "grammar": {
+    "defaultToken": "",
+    "tokenPostfix": ".groovy",
+    "keywords": [
+      "abstract", "as", "assert", "boolean", "byte", "char", "class", "const", "def", "double", "enum", "extends",
+      "final", "float", "goto", "implements", "import", "in", "instanceof", "int", "interface", "long", "native",
+      "new", "package", "private", "protected", "public", "short", "static", "strictfp", "super", "synchronized",
+      "threadsafe", "throws", "trait", "transient", "var", "void", "volatile", "record", "sealed", "permits",
+      "non-sealed"
+    ],
+    "flow": [
+      "break", "case", "catch", "continue", "default", "do", "else", "finally", "for", "if", "return", "switch",
+      "throw", "try", "while", "yield"
+    ],
+    "constants": ["true", "false", "null"],
+    "tokenizer": {
+      "root": [["^#!.*$", "comment"], { "include": "@code" }],
+      "code": [
+        ["\\/\\*\\*(?!\\/)", "comment.doc", "@docComment"],
+        ["\\/\\*", "comment", "@comment"],
+        ["\\/\\/.*$", "comment"],
+        ["@@[A-Za-z_][\\w.]*", "annotation"],
+        ["\"\"\"", "string", "@tdq"],
+        ["'''", "string", "@tsq"],
+        ["\"", "string", "@dq"],
+        ["'", "string", "@sq"],
+        ["\\b(this)\\b", "variable.predefined"],
+        ["0[xX][0-9a-fA-F_]+[lLgGiI]?", "number"],
+        ["0[bB][01_]+[lLgGiI]?", "number"],
+        ["(\\d[\\d_]*)?\\.\\d[\\d_]*([eE][-+]?\\d+)?[fFdDgG]?", "number"],
+        ["\\d[\\d_]*([eE][-+]?\\d+)?[lLgGiIfFdD]?", "number"],
+        ["(class|interface|trait|enum)(\\s+)([A-Za-z_]\\w*)", ["keyword", "", "type.identifier"]],
+        ["(def)(\\s+)([A-Za-z_]\\w*)(?=\\s*\\()", ["keyword", "", "function"]],
+        [
+          "[a-z_$][\\w$]*(?=\\s*[({])",
+          { "cases": { "@keywords": "keyword", "@flow": "keyword.flow", "@default": "function" } }
+        ],
+        ["[A-Z][A-Z0-9_]*\\b(?![\\w$])", "constant"],
+        ["[A-Z][\\w$]*", "type.identifier"],
+        [
+          "[a-z_$][\\w$]*",
+          {
+            "cases": { "@keywords": "keyword", "@flow": "keyword.flow", "@constants": "constant", "@default": "identifier" }
+          }
+        ],
+        ["\\{", "delimiter.curly", "@block"],
+        ["\\}", "delimiter.curly"],
+        ["[[\\]]", "delimiter.bracket"],
+        ["[()]", "delimiter.parenthesis"],
+        ["[-+*/%=<>!&|^~?:]+", "operator"],
+        ["[,.;]", "delimiter"],
+        ["\\s+", ""]
+      ],
+      "block": [["\\}", "delimiter.curly", "@pop"], { "include": "@code" }],
+      "interp": [["\\}", "string.escape", "@pop"], { "include": "@code" }],
+      "comment": [["[^*/]+", "comment"], ["\\*\\/", "comment", "@pop"], ["[*/]", "comment"]],
+      "docComment": [["[^*/]+", "comment.doc"], ["\\*\\/", "comment.doc", "@pop"], ["[*/]", "comment.doc"]],
+      "dq": [
+        ["[^\\\\\"$]+", "string"],
+        ["\\\\.", "string.escape"],
+        ["\\$\\{", "string.escape", "@interp"],
+        ["\\$[A-Za-z_][\\w.]*", "variable"],
+        ["\\$", "string"],
+        ["\"", "string", "@pop"]
+      ],
+      "tdq": [
+        ["[^\\\\\"$]+", "string"],
+        ["\\\\.", "string.escape"],
+        ["\\$\\{", "string.escape", "@interp"],
+        ["\\$[A-Za-z_][\\w.]*", "variable"],
+        ["\\$", "string"],
+        ["\"\"\"", "string", "@pop"],
+        ["\"", "string"]
+      ],
+      "sq": [["[^\\\\']+", "string"], ["\\\\.", "string.escape"], ["'", "string", "@pop"]],
+      "tsq": [["[^\\\\']+", "string"], ["\\\\.", "string.escape"], ["'''", "string", "@pop"], ["'", "string"]]
+    }
+  },
+  "configuration": {
+    "comments": { "lineComment": "//", "blockComment": ["/*", "*/"] },
+    "brackets": [["{", "}"], ["[", "]"], ["(", ")"]],
+    "autoClosingPairs": [
+      { "open": "{", "close": "}" },
+      { "open": "[", "close": "]" },
+      { "open": "(", "close": ")" },
+      { "open": "\"", "close": "\"", "notIn": ["string", "comment"] },
+      { "open": "'", "close": "'", "notIn": ["string", "comment"] }
+    ],
+    "surroundingPairs": [
+      { "open": "{", "close": "}" },
+      { "open": "[", "close": "]" },
+      { "open": "(", "close": ")" },
+      { "open": "\"", "close": "\"" },
+      { "open": "'", "close": "'" }
+    ]
+  }
+}

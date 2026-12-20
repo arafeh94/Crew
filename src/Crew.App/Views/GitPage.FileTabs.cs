@@ -179,7 +179,8 @@ internal sealed partial class GitPage
         };
         _fileCode.ViewerOpen += (path, line) =>
         {
-            var rel = path.Contains(':') || path.StartsWith('/') ? RepoFileOps.Rel(_repo, path.Replace('/', '\\')) : path.TrimStart('/');
+            // A viewer names files from the repo's top ("docs/a.md"); a path with a drive is a full one.
+            var rel = path.Contains(':') ? RepoFileOps.Rel(_repo, path.Replace('/', '\\')) : path.TrimStart('/');
             if (rel is null) { Toast(_root, "That file isn't in this repository.", error: true); return; }
             if (!File.Exists(FullOf(rel))) { Toast(_root, $"{RepoFileOps.NameOf(rel)} isn't in the folder.", error: true); return; }
             _ = OpenTabAsync(rel, focus: true, line > 0 ? (line, 1, 0) : null);
@@ -446,7 +447,7 @@ internal sealed partial class GitPage
     {
         static string Url(string rel) => "https://repo.crew/" + string.Join("/", rel.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.EscapeDataString));
         var folder = RepoFileOps.Parent(t.Path);
-        return new { url = Url(t.Path), @base = Url(folder).TrimEnd('/') + "/", size = t.Size };
+        return new { path = t.Path, url = Url(t.Path), @base = Url(folder).TrimEnd('/') + "/", size = t.Size };
     }
 
     /// <summary>A file nothing here shows (binary, too big, gone): why, and what can be done.</summary>

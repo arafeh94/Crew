@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JSON</title>
+<link rel="stylesheet" href="../_shared/crew-handler.css">
+<style>
+#tree{padding:10px 8px 48px;font-family:"Cascadia Mono",Consolas,monospace;font-size:var(--crew-code-size,13px);line-height:1.6}
+.line{display:flex;align-items:flex-start;gap:2px;padding:0 8px 0 calc(var(--d,0) * 18px + 4px);border-radius:4px;min-height:1.6em}
+.line:hover{background:color-mix(in srgb,var(--crew-text1,#ededed) 5%,transparent)}
+.tog{flex:none;width:18px;height:1.6em;padding:0;border:0;background:transparent;color:var(--crew-text2,#a3a3a3);cursor:pointer;
+  display:inline-flex;align-items:center;justify-content:center;border-radius:4px}
+.tog .crew-ico{font-size:9px;transition:transform .12s}
+.tog[aria-expanded=false] .crew-ico{transform:rotate(-90deg)}
+.gap{flex:none;width:18px}
+.k{color:var(--syntax-constant,#c77dbb);white-space:nowrap}
+.k.i{color:var(--crew-text2,#a3a3a3)}
+.colon{color:var(--syntax-plain,var(--crew-text1,#bcbec4));margin-right:6px}
+.v{white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
+.v.s{color:var(--syntax-str,#6aab73)}
+.v.n{color:var(--syntax-number,#2aacb8)}
+.v.b,.v.z{color:var(--syntax-keyword,#cf8e6d)}
+.sum{color:var(--crew-text2,#a3a3a3);font-family:"Segoe UI Variable Text","Segoe UI",sans-serif;font-size:12px;padding-top:.15em}
+.br{color:var(--syntax-plain,var(--crew-text1,#bcbec4));margin-right:6px}
+.kids[hidden]{display:none}
+mark{background:color-mix(in srgb,var(--crew-warning,#e8b931) 35%,transparent);color:inherit;border-radius:2px}
+#err{max-width:860px;margin:40px auto;padding:0 24px}
+#err h1{font-size:16px;font-weight:600;margin:0 0 6px;display:flex;align-items:center;gap:8px}
+#err h1 .crew-ico{color:var(--crew-critical-text,#f58989)}
+#err p{margin:0 0 14px;color:var(--crew-text2,#a3a3a3)}
+#err pre{margin:0;padding:12px 0;border-radius:8px;border:1px solid var(--crew-border,#343434);background:var(--crew-card,#222);
+  font-size:var(--crew-code-size,13px);line-height:1.5;overflow:auto}
+#err .ln{display:inline-block;width:5ch;padding-right:12px;text-align:right;color:var(--crew-text2,#a3a3a3);user-select:none}
+#err .bad{background:color-mix(in srgb,var(--crew-critical,#f05252) 16%,transparent);display:block}
+#err .caret{color:var(--crew-critical-text,#f58989);display:block}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="crew-bar" id="bar">
+  <button type="button" class="crew-btn" id="expand">Expand all</button>
+  <button type="button" class="crew-btn" id="collapse">Collapse all</button>
+  <label class="crew-search"><span class="crew-ico" aria-hidden="true">&#xE721;</span><input id="q" type="search" placeholder="Filter keys" aria-label="Filter keys" spellcheck="false"></label>
+  <span class="crew-grow"></span>
+  <span id="count" class="crew-count" aria-live="polite"></span>
+</div>
+<div id="tree" role="tree"></div>
+<div id="err" hidden></div>
+<script src="../_shared/crew-handler.js"></script>
+<script src="jsontree.js"></script>
+<script>
+"use strict";
+// A JSON file as a tree: objects and arrays open and close (with their counts), values in the code view's colours.
+// Children are built the first time their parent opens. The open branches are remembered by path, so an edit in
+// Crew's Code view re-reads the file and opens the same branches again.
+const { esc } = CrewHandler;
+const tree = document.getElementById("tree"), errBox = document.getElementById("err"), bar = document.getElementById("bar");
+const q = document.getElementById("q"), countEl = document.getElementById("count");
+const EXPAND_CAP = 60000;
+let data, opened = new Set(), built = 0;
+
+const keyPath = (path) => path.map((k) => String(k).replace(/~/g, "~0").replace(/\//g, "~1")).join("/");
+
+function valueHtml(v) {
+  if (typeof v === "string") return `<span class="v s">${esc(JSON.stringify(v))}</span>`;
+  if (typeof v === "number") return `<span class="v n">${esc(String(v))}</span>`;
+  if (typeof v === "boolean") return `<span class="v b">${v}</span>`;
+  return `<span class="v z">null</span>`;
+}
+
+function keyHtml(key, isIndex, mark) {
+  if (key == null) return "";
+  let k = isIndex ? esc(key) : esc(JSON.stringify(key));
+  if (mark) {
+    const at = key.toLowerCase().indexOf(mark);
+    if (at >= 0) k = esc(JSON.stringify(key.slice(0, at)).slice(0, -1)) + `<mark>${esc(key.slice(at, at + mark.length))}</mark>` + esc(JSON.stringify(key.slice(at + mark.length)).slice(1));
+  }
+  return `<span class="k${isIndex ? " i" : ""}">${k}</span><span class="colon">:</span>`;
+}
+
+/** One value's element: a line, and for a container its children (built when it first opens). */
+function node(key, value, isIndex, depth, path, opts) {
+  const o = opts || {};
+  built++;
+  const el = document.createElement("div");
+  el.setAttribute("role", "treeitem");
+  const line = document.createElement("div");
+  line.className = "line";
+  line.style.setProperty("--d", depth);
+  el.appendChild(line);
+  if (!JsonTree.isBox(value)) {
+    line.innerHTML = `<span class="gap"></span>${keyHtml(key, isIndex, o.mark)}${valueHtml(value)}`;
+    return el;
+  }
+  const arr = Array.isArray(value);
+  line.innerHTML = `<button type="button" class="tog" aria-expanded="false" aria-label="Open or close"><span class="crew-ico" aria-hidden="true">&#xE70D;</span></button>`
+    + `${keyHtml(key, isIndex, o.mark)}<span class="br">${arr ? "[ ]" : "{ }"}</span><span class="sum">${JsonTree.summary(value)}</span>`;
+  const kids = document.createElement("div");
+  kids.className = "kids";
+  kids.hidden = true;
+  kids.setAttribute("role", "group");
+  el.appendChild(kids);
+  const tog = line.firstChild;
+  let filled = false;
+  el.crewOpen = (open, deep) => {
+    if (open && !filled) {
+      filled = true;
+      const list = o.sub || JsonTree.entries(value).map(([k, v, ix]) => ({ key: k, value: v, isIndex: ix }));
+      const frag = document.createDocumentFragment();
+      for (const e of list) {
+        if (deep && built > EXPAND_CAP) break;
+        frag.appendChild(node(e.key, e.value, e.isIndex, depth + 1, path.concat(e.key), e.sub ? { sub: e.sub, mark: o.mark } : { mark: e.hit ? o.mark : null }));
+      }
+      kids.appendChild(frag);
+    }
+    kids.hidden = !open;
+    tog.setAttribute("aria-expanded", String(open));
+    if (!o.sub) (open ? opened.add(keyPath(path)) : opened.delete(keyPath(path)));
+    if (deep) for (const c of kids.children) if (c.crewOpen && !(open && built > EXPAND_CAP)) c.crewOpen(open, true);
+  };
+  tog.addEventListener("click", () => el.crewOpen(kids.hidden, false));
+  if (o.sub || (!o.mark && opened.has(keyPath(path)))) el.crewOpen(true, false);
+  return el;
+}
+
+function draw() {
+  const t0 = performance.now();
+  built = 0;
+  const query = q.value.trim().toLowerCase();
+  tree.replaceChildren();
+  if (query) {
+    const m = JsonTree.match(data, query);
+    countEl.textContent = m ? `${m.hits.toLocaleString()} ${m.hits === 1 ? "match" : "matches"}` : "No matches";
+    if (m) tree.appendChild(node(null, data, false, 0, [], { sub: m.list, mark: query }));
+  } else {
+    countEl.textContent = "";
+    tree.appendChild(node(null, data, false, 0, []));
+  }
+  const ms = performance.now() - t0;
+  if (ms > 200) console.log(`timing: json tree ${built} nodes in ${Math.round(ms)} ms`);
+}
+
+function showError(text, r) {
+  tree.hidden = true;
+  bar.hidden = true;
+  errBox.hidden = false;
+  const lines = text.split(/\r\n|\r|\n/);
+  const from = Math.max(1, r.line - 3), to = Math.min(lines.length, r.line + 2);
+  let pre = "";
+  for (let n = from; n <= to; n++) {
+    const l = lines[n - 1] || "";
+    pre += `<span${n === r.line ? ' class="bad"' : ""}><span class="ln">${n}</span>${esc(l)}</span>${n === r.line ? "" : "\n"}`;
+    if (n === r.line) pre += `<span class="caret"><span class="ln"></span>${" ".repeat(Math.max(0, r.column - 1))}^</span>`;
+  }
+  errBox.innerHTML = `<h1><span class="crew-ico" aria-hidden="true">&#xE783;</span>This JSON has a mistake</h1>`
+    + `<p>${esc(r.message)} Line ${r.line}, column ${r.column}.</p><pre>${pre}</pre>`;
+}
+
+function load(text, keep) {
+  const r = JsonTree.parse(text);
+  if (!r.ok) { showError(text, r); return; }
+  tree.hidden = false;
+  bar.hidden = false;
+  errBox.hidden = true;
+  data = r.value;
+  if (!keep) {
+    opened = new Set([keyPath([])]);
+    // A small file opens whole; a big one shows its top level.
+    if (JsonTree.count(data, 300) < 300) {
+      const walk = (v, path) => { if (JsonTree.isBox(v)) { opened.add(keyPath(path)); for (const [k, x] of JsonTree.entries(v)) walk(x, path.concat(k)); } };
+      walk(data, []);
+    }
+  }
+  draw();
+}
+
+document.getElementById("expand").addEventListener("click", () => {
+  const root = tree.firstChild;
+  if (root && root.crewOpen) { built = 0; root.crewOpen(true, true); }
+});
+document.getElementById("collapse").addEventListener("click", () => {
+  const root = tree.firstChild;
+  if (!root || !root.crewOpen) return;
+  opened = new Set();
+  root.crewOpen(false, true);
+  root.crewOpen(true, false);
+});
+let typing = 0;
+q.addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(draw, 120); });
+
+CrewHandler.onFile(async (file, info) => {
+  const text = await CrewHandler.text();
+  if (!info.same) q.value = "";
+  load(text, info.same);
+});
+let pending = null;
+CrewHandler.onText((text) => {
+  if (pending == null) setTimeout(() => { const t = pending; pending = null; CrewHandler.keepScroll(() => load(t, true)); }, 200);
+  pending = text;
+});
+</script>
+</body>
+</html>

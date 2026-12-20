@@ -1,0 +1,27 @@
+{
+  "id": "ignore",
+  "aliases": ["Ignore", "gitignore"],
+  "existing": false,
+  "grammar": {
+    "defaultToken": "",
+    "tokenPostfix": ".ignore",
+    "tokenizer": {
+      "root": [
+        ["^\\s*#.*$", "comment"],
+        ["^\\s*!", "keyword"],
+        ["\\\\.", "string.escape"],
+        ["\\*\\*|\\*|\\?", "regexp"],
+        ["\\[(?:\\\\.|[^\\]\\\\])*\\]", "regexp"],
+        ["\\/", "delimiter"],
+        ["[^\\\\*?[/\\s]+", "identifier"],
+        ["\\s+", ""]
+      ]
+    }
+  },
+  "configuration": {
+    "comments": { "lineComment": "#" },
+    "brackets": [["[", "]"]],
+    "autoClosingPairs": [{ "open": "[", "close": "]" }],
+    "surroundingPairs": [{ "open": "[", "close": "]" }]
+  }
+}

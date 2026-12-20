@@ -1,0 +1,13 @@
+{
+  "name": "Spreadsheet",
+  "version": "1.0",
+  "type": "viewer",
+  "icon": "",
+  "color": "success",
+  "description": "Excel and OpenDocument sheets as a grid, with a tab for each sheet.",
+  "extensions": [".xlsx", ".xlsm", ".xls", ".ods"],
+  "filenames": [],
+  "prefixes": [],
+  "preinstalled": true,
+  "mode": "binary"
+}

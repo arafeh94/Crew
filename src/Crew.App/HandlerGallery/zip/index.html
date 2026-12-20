@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Archive</title>
+<link rel="stylesheet" href="../_shared/crew-handler.css">
+<style>
+#page{max-width:1100px;margin:0 auto;padding:22px 28px 64px}
+h1{margin:0;font-size:18px;font-weight:600;display:flex;align-items:center;gap:10px}
+h1 .crew-ico{font-size:18px;color:var(--crew-accent-text,#ff9a66)}
+.sub{margin:4px 0 16px;font-size:12px;color:var(--crew-text2,#a3a3a3)}
+.list{border:1px solid var(--crew-border,#343434);border-radius:8px;background:var(--crew-card,#222);overflow:hidden}
+.head,.row{display:grid;grid-template-columns:minmax(0,1fr) 110px 150px;align-items:center;column-gap:12px;padding:0 14px}
+.head{height:32px;background:var(--crew-card2,#2b2b2b);font-size:12px;font-weight:600;color:var(--crew-text2,#a3a3a3);border-bottom:1px solid var(--crew-border,#343434)}
+.row{min-height:30px;font-size:13px}
+.row:hover{background:color-mix(in srgb,var(--crew-text1,#ededed) 4%,transparent)}
+.nm{display:flex;align-items:center;gap:6px;min-width:0;padding-left:calc(var(--d) * 20px)}
+.nm span.t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tog{flex:none;width:20px;height:22px;border:0;padding:0;background:transparent;color:var(--crew-text2,#a3a3a3);cursor:pointer;border-radius:4px;
+  display:inline-flex;align-items:center;justify-content:center}
+.tog:hover{background:color-mix(in srgb,var(--crew-text1,#ededed) 9%,transparent)}
+.tog .crew-ico{font-size:9px;transition:transform .12s}
+.tog[aria-expanded=false] .crew-ico{transform:rotate(-90deg)}
+.sp{flex:none;width:20px}
+.ic{flex:none;font-size:15px;color:var(--crew-text2,#a3a3a3)}
+.ic.dir{color:var(--crew-warning-text,#e8b931)}
+.sz,.tm{font-size:12px;color:var(--crew-text2,#a3a3a3);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.cnt{margin-left:6px;font-size:12px;color:var(--crew-text2,#a3a3a3);white-space:nowrap}
+.lock{font-size:11px;color:var(--crew-warning-text,#e8b931)}
+.kids[hidden]{display:none}
+@media (max-width:640px){.head,.row{grid-template-columns:minmax(0,1fr) 90px}.tm{display:none}}
+</style>
+</head>
+<body>
+<main id="page"></main>
+<script src="../_shared/crew-handler.js"></script>
+<script src="zipdir.js"></script>
+<script>
+"use strict";
+// An archive's contents as a folder tree with sizes, read from the ZIP directory (nothing is unpacked). A folder's
+// rows are built the first time it opens.
+const { esc, size } = CrewHandler;
+const page = document.getElementById("page");
+
+function rowEl(item, depth) {
+  const wrap = document.createElement("div");
+  const row = document.createElement("div");
+  row.className = "row";
+  wrap.appendChild(row);
+  const lock = item.encrypted ? ` <span class="crew-ico lock" aria-label="Encrypted">&#xE72E;</span>` : "";
+  if (!item.dir) {
+    row.innerHTML = `<div class="nm" style="--d:${depth}"><span class="sp"></span><span class="crew-ico ic" aria-hidden="true">&#xE8A5;</span><span class="t">${esc(item.name)}</span>${lock}</div>`
+      + `<div class="sz">${size(item.size)}</div><div class="tm">${esc(item.modified)}</div>`;
+    return wrap;
+  }
+  row.innerHTML = `<div class="nm" style="--d:${depth}"><button type="button" class="tog" aria-expanded="false" aria-label="Open or close"><span class="crew-ico" aria-hidden="true">&#xE70D;</span></button>`
+    + `<span class="crew-ico ic dir" aria-hidden="true">&#xE8B7;</span><span class="t">${esc(item.name)}</span><span class="cnt">${item.files.toLocaleString()} ${item.files === 1 ? "file" : "files"}</span></div>`
+    + `<div class="sz">${size(item.size)}</div><div class="tm">${esc(item.modified)}</div>`;
+  const kids = document.createElement("div");
+  kids.className = "kids";
+  kids.hidden = true;
+  wrap.appendChild(kids);
+  const tog = row.querySelector(".tog");
+  let filled = false;
+  wrap.crewOpen = (open) => {
+    if (open && !filled) {
+      filled = true;
+      const frag = document.createDocumentFragment();
+      for (const c of item.children) frag.appendChild(rowEl(c, depth + 1));
+      kids.appendChild(frag);
+    }
+    kids.hidden = !open;
+    tog.setAttribute("aria-expanded", String(open));
+  };
+  tog.addEventListener("click", () => wrap.crewOpen(kids.hidden));
+  row.addEventListener("dblclick", () => wrap.crewOpen(kids.hidden));
+  return wrap;
+}
+
+CrewHandler.onFile(async (file) => {
+  const buf = await CrewHandler.bytes();
+  let z;
+  try {
+    z = ZipDir.read(buf);
+  } catch (err) {
+    CrewHandler.fail("This archive can't be read.", err.message);
+    return;
+  }
+  const root = ZipDir.tree(z.entries);
+  const facts = [`${root.files.toLocaleString()} ${root.files === 1 ? "file" : "files"}`, `${size(root.size)} unpacked`, `${size(buf.byteLength)} packed`];
+  if (z.entries.some((e) => e.encrypted)) facts.push("password-protected");
+  if (z.truncated) facts.push("the list is cut short: the archive may be damaged");
+  page.innerHTML = `<h1><span class="crew-ico" aria-hidden="true">&#xF012;</span>${esc(file.name)}</h1><p class="sub">${esc(facts.join(" · "))}</p>`;
+  if (!root.children.length) {
+    page.insertAdjacentHTML("beforeend", `<div class="crew-empty crew-inline"><p class="crew-empty-title">This archive is empty.</p></div>`);
+    return;
+  }
+  const list = document.createElement("div");
+  list.className = "list";
+  list.innerHTML = `<div class="head"><span>Name</span><span style="text-align:right">Size</span><span class="tm">Modified</span></div>`;
+  for (const c of root.children) list.appendChild(rowEl(c, 0));
+  page.appendChild(list);
+  // One folder at the top (a project packed with its folder): open it.
+  const dirs = Array.from(list.children).filter((el) => el.crewOpen);
+  if (root.children.length === 1 && dirs.length === 1) dirs[0].crewOpen(true);
+});
+</script>
+</body>
+</html>
