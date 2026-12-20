@@ -272,7 +272,42 @@ function oneEditor() {
   one.onDidChangeModelContent(markDirty);
   one.onDidChangeCursorPosition(cursorSoon);
   one.onKeyDown(indentBlankLine);
+  addFileActions(one);
   return one;
+}
+
+/**
+ * The right-click menu's Run / Run Tests and Format Document, at its top, for a file Crew can run or format (Crew says
+ * which, per file: docTools). Their keys are handled before Monaco sees them (the keydown handler): listed here so the
+ * menu shows them.
+ */
+let runKey = null;
+let formatKey = null;
+function addFileActions(ed) {
+  runKey = ed.createContextKey('crewRun', '');
+  formatKey = ed.createContextKey('crewFormat', false);
+  const { KeyMod, KeyCode } = monaco;
+  const run = { contextMenuGroupId: '0_crew', keybindings: [KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.F10], run: () => send({ type: 'key', key: 'runFile' }) };
+  ed.addAction({ ...run, id: 'crew.run', label: 'Run', precondition: "crewRun == 'run'", contextMenuOrder: 1 });
+  ed.addAction({ ...run, id: 'crew.runTests', label: 'Run Tests', precondition: "crewRun == 'test'", contextMenuOrder: 1 });
+  ed.addAction({
+    id: 'crew.format', label: 'Format Document', precondition: 'crewFormat', contextMenuGroupId: '0_crew', contextMenuOrder: 2,
+    keybindings: [KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyL], run: () => formatDoc(docOn),
+  });
+}
+
+/** Whether the file runs ('run', 'test' or '') and formats, as Crew found when its tab loaded. */
+function setTools(path, run, format) {
+  const d = docs.get(path);
+  if (!d) return;
+  d.run = run || '';
+  d.format = !!format;
+  if (docOn === path) showTools(d);
+}
+
+function showTools(d) {
+  runKey?.set(d?.run ?? '');
+  formatKey?.set(!!d?.format);
 }
 
 /**
@@ -375,6 +410,7 @@ function showDoc(path, view, at) {
     ed.updateOptions({ readOnly: d.readOnly });
     if (at) revealDoc(at);
   }
+  showTools(d);
   sendCursor();
 }
 
@@ -1773,6 +1809,8 @@ host?.addEventListener('message', (e) => {
     case 'docSaved': savedDoc(m.path); break;
     case 'docSaveFailed': saveFailed(m.path); break;
     case 'docFormatted': formatted(m.path, m.text, m.version); break;
+    case 'docFormatNow': formatDoc(m.path); break;
+    case 'docTools': setTools(m.path, m.run, m.format); break;
     case 'docWrap': wrap = !!m.on; one?.updateOptions({ wordWrap: wrap ? 'on' : 'off' }); break;
     case 'languages': setLanguages(m.packs); break;
     case 'names': namesWaiting.get(m.req)?.(m.list ?? []); namesWaiting.delete(m.req); break;

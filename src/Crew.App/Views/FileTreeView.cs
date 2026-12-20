@@ -114,7 +114,9 @@ internal sealed class ChangedFileRow
 
 /// <summary>
 /// Files as folders that fold (<see cref="FileTree{T}"/>): a commit's files, Ask Claude's changes, the Git tab's Files.
-/// Rows are built only where they are on screen, so a list of thousands of files costs no more than a small one. The
+/// Rows are built only where they come on screen, once: each is kept by its path and shown again as it scrolls back,
+/// and a fresh list (the folder changed, a folder folded) keeps every row whose file or folder looks the same. Building
+/// rows as they scrolled in, and again for every look at the folder, made scrolling the Files tab stutter. The
 /// Files tab adds its explorer's parts through <see cref="Built"/> and <see cref="FolderClick"/>: rows picked several at
 /// once, cut ones faded, the folder something is dragged over outlined.
 /// </summary>
@@ -122,8 +124,12 @@ internal sealed class FileTreeView<T> where T : class
 {
     private readonly Func<T, FileLook> _look;
     private readonly Action<T> _open;
-    /// <summary>The rows on screen now, files and folders, by path.</summary>
+    /// <summary>The rows built, files and folders, by path: kept while their path is in the list.</summary>
     private readonly Dictionary<string, ChangedFileRow> _rows = new(StringComparer.Ordinal);
+    /// <summary>What each kept row shows (<see cref="Look"/>): one that looks different is built again.</summary>
+    private readonly Dictionary<string, string> _shows = new(StringComparer.Ordinal);
+    /// <summary>The list's files and folders now, by path: a kept row's click acts on the current one.</summary>
+    private readonly Dictionary<string, FileTree<T>.Row> _now = new(StringComparer.Ordinal);
     private readonly HashSet<string> _selected = new(StringComparer.Ordinal);
     private readonly HashSet<string> _dimmed = new(StringComparer.Ordinal);
     private string? _target;
@@ -136,7 +142,7 @@ internal sealed class FileTreeView<T> where T : class
     {
         (_look, _open) = (look, open);
         _tree = new FileTree<T>([], f => look(f).Path);
-        Root.ItemTemplate = new RowFactory(Row, release: true);
+        Root.ItemTemplate = new KeptRowFactory(Row);
     }
 
     /// <summary>A folder was folded (true) or opened, by its path ("app/modules").</summary>
@@ -217,37 +223,99 @@ internal sealed class FileTreeView<T> where T : class
         _ => "",
     };
 
+    /// <summary>
+    /// The list as the tree is now. The same lines looking the same (the folder looked at again, nothing changed) leave
+    /// it as it is; otherwise it's set again, and the rows that look the same are the kept ones (nothing is built).
+    /// </summary>
     private void List()
     {
-        _rows.Clear();
-        Root.ItemsSource = _list = _tree.Rows();
+        using var _ui = UiWatch.Doing("file tree list");
+        var rows = _tree.Rows();
+        // What the folded folders in the list hold, one level down: built ahead (Prepare), kept with the rest.
+        var ahead = rows.OfType<FileTree<T>.FolderRow>().Where(d => d.Node.Closed).SelectMany(_tree.Inside).ToList();
+        _now.Clear();
+        foreach (var r in ahead) _now[Key(r)] = r;
+        foreach (var r in rows) _now[Key(r)] = r;
+        foreach (var gone in _rows.Keys.Where(k => !_now.ContainsKey(k)).ToList())
+        {
+            _rows.Remove(gone);
+            _shows.Remove(gone);
+        }
+        var same = rows.Count == _list.Count && Root.ItemsSource is not null;
+        for (var i = 0; same && i < rows.Count; i++) same = Key(rows[i]) == Key(_list[i]) && Look(rows[i]) == Look(_list[i]);
+        _list = rows;
+        if (!same) Root.ItemsSource = rows;
+        Prepare(ahead);
     }
+
+    /// <summary>The rows <see cref="Prepare"/> still has to build; a newer list replaces them.</summary>
+    private Queue<FileTree<T>.Row> _ahead = new();
+    private bool _preparing;
+
+    /// <summary>
+    /// Builds the rows inside the folded folders in the list, a few at a time while nothing else waits (low priority),
+    /// so a folder opened shows rows that already exist instead of building them then (it felt stuck).
+    /// </summary>
+    private void Prepare(IReadOnlyList<FileTree<T>.Row> ahead)
+    {
+        _ahead = new Queue<FileTree<T>.Row>(ahead.Where(r => !_rows.TryGetValue(Key(r), out _) || _shows.GetValueOrDefault(Key(r)) != Look(r)).Take(MaxAhead));
+        if (_preparing || _ahead.Count == 0) return;
+        _preparing = true;
+        Root.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, PrepareSome);
+    }
+
+    /// <summary>Rows built ahead in one go: small enough that a click or a scroll never waits behind them.</summary>
+    private const int AheadAtOnce = 10;
+    /// <summary>Rows built ahead for one list at most (a folder of thousands is built as it shows).</summary>
+    private const int MaxAhead = 600;
+
+    private void PrepareSome()
+    {
+        for (var i = 0; i < AheadAtOnce && _ahead.Count > 0; i++) Row(_ahead.Dequeue());
+        if (_ahead.Count > 0) Root.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, PrepareSome);
+        else _preparing = false;
+    }
+
+    /// <summary>What a line shows: a kept row is used again only while this is the same.</summary>
+    private string Look(FileTree<T>.Row r) => r switch
+    {
+        FileTree<T>.FolderRow d => $"D|{d.Name}|{d.Depth}|{d.Node.Closed}",
+        FileTree<T>.FileRow f when _look(f.File) is var l => $"F|{f.Name}|{f.Depth}|{l.Status}|{l.Added}|{l.Removed}",
+        _ => "",
+    };
 
     private UIElement Row(object item)
     {
-        if (item is FileTree<T>.FolderRow d)
+        if (item is not FileTree<T>.Row r) return new Border();
+        var path = Key(r);
+        var look = Look(r);
+        if (!_rows.TryGetValue(path, out var row) || _shows.GetValueOrDefault(path) != look)
         {
-            var folder = ChangedFileRow.ForFolder(d.Name, d.Depth, d.Node.Closed, () =>
+            row = r switch
             {
-                if (FolderClick?.Invoke(d.Node.Path) == true) return;
-                d.Node.Closed = !d.Node.Closed;
-                Folded?.Invoke(d.Node.Path, d.Node.Closed);
-                List();
-            });
-            return Keep(folder, d.Node.Path, true);
+                // The click finds the folder and the file in the list as it is then: the row may outlive this one.
+                FileTree<T>.FolderRow d => ChangedFileRow.ForFolder(d.Name, d.Depth, d.Node.Closed, () => Toggle(path)),
+                FileTree<T>.FileRow f => new ChangedFileRow(_look(f.File), f.Name, f.Depth, _selected.Contains(path),
+                    () => { if (_now.GetValueOrDefault(path) is FileTree<T>.FileRow now) _open(now.File); }, TintNames),
+                _ => null,
+            };
+            if (row is null) return new Border();
+            _rows[path] = row;
+            _shows[path] = look;
+            Built?.Invoke(row.Root, path, r is FileTree<T>.FolderRow);
         }
-        if (item is not FileTree<T>.FileRow f) return new Border();
-        var path = _look(f.File).Path;
-        return Keep(new ChangedFileRow(_look(f.File), f.Name, f.Depth, _selected.Contains(path), () => _open(f.File), TintNames), path, false);
-    }
-
-    private Border Keep(ChangedFileRow row, string path, bool folder)
-    {
         row.Selected = _selected.Contains(path);
         row.Dim = _dimmed.Contains(path);
         row.Target = _target == path;
-        _rows[path] = row;
-        Built?.Invoke(row.Root, path, folder);
         return row.Root;
+    }
+
+    /// <summary>A folder's row clicked: folded, or opened again (unless the page took the click).</summary>
+    private void Toggle(string path)
+    {
+        if (FolderClick?.Invoke(path) == true || _now.GetValueOrDefault(path) is not FileTree<T>.FolderRow d) return;
+        d.Node.Closed = !d.Node.Closed;
+        Folded?.Invoke(path, d.Node.Closed);
+        List();
     }
 }

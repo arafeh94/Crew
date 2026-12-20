@@ -43,6 +43,12 @@ internal sealed partial class GitPage
     private IReadOnlyList<string> _ignoredFolders = [];
     private HashSet<string> _ignoredRoots = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (IReadOnlyList<RepoFile> Files, IReadOnlyList<string> Folders)> _ignoredOpen = new(StringComparer.Ordinal);
+    /// <summary>
+    /// What the folded ignored folders on screen hold, read from disk ahead (one level), so opening one shows it at once.
+    /// Taken into <see cref="_ignoredOpen"/> when it's opened; Files reads it again with the rest after that.
+    /// </summary>
+    private readonly Dictionary<string, (IReadOnlyList<RepoFile> Files, IReadOnlyList<string> Folders)> _ignoredAhead = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _ignoredReading = new(StringComparer.Ordinal);
     private HashSet<string> _folderPaths = new(StringComparer.Ordinal);
     private string _dirRepo = "";
     private int _dirLoad;
@@ -68,10 +74,24 @@ internal sealed partial class GitPage
         };
         _dirTree.Folded += (path, closed) =>
         {
-            if (!closed && IsIgnoredFolder(path) && !_ignoredOpen.ContainsKey(path)) _ = OpenIgnoredAsync(path);
-            if (Filtering) return; // a filter opens every folder for a moment: not kept
-            if (closed) _openDirs.Remove(path);
-            else _openDirs.Add(path);
+            if (!Filtering) // a filter opens every folder for a moment: not kept
+            {
+                if (closed) _openDirs.Remove(path);
+                else _openDirs.Add(path);
+            }
+            if (closed || !IsIgnoredFolder(path) || _ignoredOpen.ContainsKey(path)) return;
+            if (_ignoredAhead.Remove(path, out var ready))
+            {
+                // Read ahead: shown at once (after this click is done with the list).
+                var repo = _repo;
+                _root.DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (repo != _repo || repo != _dirRepo) return;
+                    _ignoredOpen[path] = ready;
+                    ShowDir();
+                });
+            }
+            else _ = OpenIgnoredAsync(path);
         };
         _dirEmpty.Foreground = Theme.B(p.Text3);
         for (var i = 0; i < 6; i++) _dirSkeleton.Children.Add(SkeletonLines(1));
@@ -170,7 +190,19 @@ internal sealed partial class GitPage
     }
 
     /// <summary>How a file of the repo runs (its type's program, Python in the project's venv), or null when it doesn't.</summary>
-    private FileRun? RunOf(string rel) => _repo.Length == 0 ? null : FileRuns.For(_repo, rel, File.Exists, CodeFormat.OnPath);
+    private FileRun? RunOf(string rel) => _repo.Length == 0 ? null : FileRuns.For(_repo, rel, File.Exists, CodeFormat.OnPath, SourceRoots(_repo));
+
+
+    /// <summary>The folders PyCharm marks as source roots in the repo's .idea (none without one): on PYTHONPATH for Run.</summary>
+    private static IReadOnlyList<string> SourceRoots(string repo)
+    {
+        try
+        {
+            var idea = System.IO.Path.Combine(repo, ".idea");
+            return Directory.Exists(idea) ? FileRuns.SourceRoots(repo, Directory.EnumerateFiles(idea, "*.iml").Select(File.ReadAllText)) : [];
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
+    }
 
     /// <summary>
     /// Runs a file in a new terminal in the bottom panel, in the repo's folder (Run in its menu, Ctrl+Shift+F10): saved
@@ -210,6 +242,7 @@ internal sealed partial class GitPage
         (_ignoredFiles, _ignoredFolders) = ([], []);
         _ignoredRoots = new(StringComparer.Ordinal);
         _ignoredOpen.Clear();
+        _ignoredAhead.Clear();
         _openDirs.Clear();
         _sel.Clear();
         _undo.Clear();
@@ -285,7 +318,6 @@ internal sealed partial class GitPage
         }
         if (q.Length > 0) files = files.Where(f => f.Path.Contains(q, StringComparison.OrdinalIgnoreCase));
         var shown = files.ToList();
-        _rowEls.Clear();
         _dirTree.Show(shown, Filtering ? _ => false : path => !_openDirs.Contains(path), Filtering ? null : folders.Distinct(StringComparer.Ordinal).ToList());
         _folderPaths = new HashSet<string>(_dirTree.FolderPaths(), StringComparer.Ordinal);
         _sel.RemoveAll(s => !_folderPaths.Contains(s) && !shown.Any(f => f.Path == s));
@@ -294,6 +326,29 @@ internal sealed partial class GitPage
         if (_dirFiles.Count + _dirFolders.Count == 0 && _dirRepo.Length > 0) DirNote("No files in this folder yet.");
         else if (shown.Count == 0 && Filtering) DirNote("No file matches.");
         else _dirEmpty.Visibility = Visibility.Collapsed;
+        if (!Filtering && !_changedOnly) ReadIgnoredAhead(folders.Distinct(StringComparer.Ordinal));
+    }
+
+    /// <summary>
+    /// The ignored folders on screen and folded (.venv, node_modules …): what each holds is read from disk now, off the
+    /// UI thread, one level, so opening one doesn't wait for the disk.
+    /// </summary>
+    private void ReadIgnoredAhead(IEnumerable<string> folders)
+    {
+        var repo = _repo;
+        var due = folders.Where(f => IsIgnoredFolder(f) && !_ignoredOpen.ContainsKey(f) && !_ignoredAhead.ContainsKey(f) && !_ignoredReading.Contains(f)
+                && !_openDirs.Contains(f) && RepoFileOps.Parent(f) is var parent && (parent.Length == 0 || _openDirs.Contains(parent)))
+            .Take(30).ToList();
+        if (due.Count == 0) return;
+        _ignoredReading.UnionWith(due);
+        _ = Task.Run(() => due.Select(f => (Folder: f, Read: RepoFiles.Children(repo, f, max: 2000))).ToList()).ContinueWith(t =>
+            _root.DispatcherQueue.TryEnqueue(() =>
+            {
+                _ignoredReading.ExceptWith(due);
+                if (repo != _repo || !t.IsCompletedSuccessfully) return;
+                var read = t.Result;
+                foreach (var (f, r) in read) _ignoredAhead[f] = r;
+            }), TaskScheduler.Default);
     }
 
     private void DirNote(string text)

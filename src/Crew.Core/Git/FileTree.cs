@@ -84,6 +84,17 @@ public sealed class FileTree<T>
         return rows;
     }
 
+    /// <summary>
+    /// The lines one level inside a folder's line, as they show once it's opened (folded or not now): the Files tab
+    /// builds them before it is opened, so opening it doesn't wait.
+    /// </summary>
+    public IReadOnlyList<Row> Inside(FolderRow folder)
+    {
+        var rows = new List<Row>();
+        Walk(folder.Node, folder.Depth + 1, rows, all: false, deep: false);
+        return rows;
+    }
+
     /// <summary>Every file in the order listed, folded or not (previous / next file).</summary>
     public IReadOnlyList<T> Files()
     {
@@ -92,7 +103,7 @@ public sealed class FileTree<T>
         return rows.OfType<FileRow>().Select(r => r.File).ToList();
     }
 
-    private static void Walk(Folder folder, int depth, List<Row> rows, bool all)
+    private static void Walk(Folder folder, int depth, List<Row> rows, bool all, bool deep = true)
     {
         foreach (var (first, sub) in folder.Folders)
         {
@@ -103,7 +114,7 @@ public sealed class FileTree<T>
                 name += "/" + next;
             }
             rows.Add(new FolderRow(node, name, depth));
-            if (all || !node.Closed) Walk(node, depth + 1, rows, all);
+            if (deep && (all || !node.Closed)) Walk(node, depth + 1, rows, all);
         }
         foreach (var (name, file) in folder.Files.OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase)) rows.Add(new FileRow(file, name, depth));
     }

@@ -58,6 +58,25 @@ public class FileRunTests
     }
 
     [Fact]
+    public void PyCharm_s_source_roots_go_on_PYTHONPATH_after_the_repo()
+    {
+        const string iml = """
+            <content url="file://$MODULE_DIR$">
+              <sourceFolder url="file://$MODULE_DIR$" isTestSource="false" />
+              <sourceFolder url="file://$MODULE_DIR$/core/rtc" isTestSource="false" />
+              <sourceFolder url="file://$MODULE_DIR$/../elsewhere" isTestSource="false" />
+              <excludeFolder url="file://$MODULE_DIR$/.venv" />
+            </content>
+            """;
+
+        var roots = FileRuns.SourceRoots(Repo, [iml]);
+        var run = FileRuns.For(Repo, "main.py", _ => false, _ => null, roots)!;
+
+        Assert.Equal([Path.Combine(Repo, "core", "rtc")], roots);
+        Assert.Contains($"set \"PYTHONPATH={Repo};{Repo}\\core\\rtc\"", run.Command);
+    }
+
+    [Fact]
     public void Files_that_don_t_run_have_no_command()
     {
         Assert.Null(For("README.md"));

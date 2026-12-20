@@ -114,6 +114,29 @@ public class WorkChangesTests : IDisposable
     }
 
     [Fact]
+    public async Task Files_leaves_out_what_IDEs_leave_out_and_keeps_other_ignored_files()
+    {
+        var work = await RepoAsync();
+        Write(".gitignore", "__pycache__/\n*.pyc\n.env\n");
+        Write("app/main.py", "x");
+        Write("app/__pycache__/main.cpython-312.pyc", "x");
+        Write("app/old.pyc", "x");
+        Write(".DS_Store", "x");
+        Write(".env", "x");
+
+        var (files, folders, ignoredFiles, ignoredFolders) = await work.FolderAsync(_root, CancellationToken.None);
+        var all = files.Concat(ignoredFiles).Select(f => f.Path).Concat(folders).Concat(ignoredFolders).ToList();
+
+        Assert.Contains("app/main.py", all);
+        Assert.Contains(".env", all);
+        Assert.DoesNotContain(all, p => p.Contains("__pycache__") || p.EndsWith(".pyc") || p == ".DS_Store");
+        Assert.True(RepoFiles.IdeHidden("a/b/__pycache__"));
+        Assert.True(RepoFiles.IdeHidden("notes.txt~"));
+        Assert.False(RepoFiles.IdeHidden(".venv"));
+        Assert.False(RepoFiles.IdeHidden(".env"));
+    }
+
+    [Fact]
     public void An_ignored_folder_is_read_from_disk_one_level_down()
     {
         Write(".venv/pyvenv.cfg", "x");

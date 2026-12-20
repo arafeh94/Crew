@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace Crew.Core.Git;
 
 /// <summary>A file to run: the title of its terminal and the command (cmd syntax), run in the repo's folder.</summary>
@@ -6,16 +8,31 @@ public sealed record FileRun(string Title, string Command);
 /// <summary>
 /// Run on a file in the Git tab's Files (its menu, Ctrl+Shift+F10 in the editor): the command its type runs with, as
 /// PyCharm does. Python runs with the project's virtual environment (.venv, venv or env): its python, its Scripts first
-/// on PATH (so a script that starts "python" itself gets the same one) and the repo on PYTHONPATH (so `import app`
-/// works from a file in a subfolder); a test file runs through pytest. Then node, tsx, PowerShell, cmd, bash, go run.
+/// on PATH (so a script that starts "python" itself gets the same one), and on PYTHONPATH the repo and the folders
+/// PyCharm marks as source roots (so `import app` works from a file in a subfolder, as when PyCharm runs it); a test
+/// file runs through pytest. Then node, tsx, PowerShell, cmd, bash, go run.
 /// </summary>
-public static class FileRuns
+public static partial class FileRuns
 {
+    [GeneratedRegex(@"<sourceFolder\s+url=""file://\$MODULE_DIR\$/?(?<dir>[^""]*)""")]
+    private static partial Regex SourceFolder();
+
+    /// <summary>
+    /// The folders PyCharm marks as source roots in the project's .idea/*.iml files (<paramref name="imls"/>, their
+    /// text), as full paths: the ones it puts on PYTHONPATH when it runs a file. The repo itself is left out.
+    /// </summary>
+    public static IReadOnlyList<string> SourceRoots(string repo, IEnumerable<string> imls) =>
+        imls.SelectMany(t => SourceFolder().Matches(t)).Select(m => m.Groups["dir"].Value.Trim('/'))
+            .Where(d => d.Length > 0 && !d.Split('/').Contains(".."))
+            .Select(d => Path.Combine(repo, d.Replace('/', Path.DirectorySeparatorChar)))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
     /// <summary>
     /// How <paramref name="rel"/> (repo-relative, "/") runs in <paramref name="repo"/>, or null when its type doesn't
     /// run. <paramref name="exists"/> says whether a file exists, <paramref name="onPath"/> finds a program on PATH.
     /// </summary>
-    public static FileRun? For(string repo, string rel, Func<string, bool> exists, Func<string, string?> onPath)
+    /// <param name="sourceRoots">More folders for PYTHONPATH after the repo (<see cref="SourceRoots"/>).</param>
+    public static FileRun? For(string repo, string rel, Func<string, bool> exists, Func<string, string?> onPath, IReadOnlyList<string>? sourceRoots = null)
     {
         var name = rel[(rel.LastIndexOf('/') + 1)..];
         var file = Quote(rel.Replace('/', '\\'));
@@ -27,7 +44,7 @@ public static class FileRuns
                     .FirstOrDefault(v => exists(Path.Combine(v, "Scripts", "python.exe")));
                 var python = venv is null ? "python" : Quote(Path.Combine(venv, "Scripts", "python.exe"));
                 var setup = (venv is null ? "" : $"set \"VIRTUAL_ENV={venv}\" && set \"PATH={Path.Combine(venv, "Scripts")};%PATH%\" && ")
-                    + $"set \"PYTHONPATH={repo}\" && set \"PYTHONIOENCODING=utf-8\" && ";
+                    + $"set \"PYTHONPATH={string.Join(";", [repo, .. sourceRoots ?? []])}\" && set \"PYTHONIOENCODING=utf-8\" && ";
                 return IsTest(name)
                     ? new FileRun("Test " + name, setup + $"{python} -m pytest {file}")
                     : new FileRun(title, setup + $"{python} {file}");

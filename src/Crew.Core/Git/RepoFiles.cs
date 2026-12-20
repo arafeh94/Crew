@@ -125,6 +125,22 @@ public static class RepoFiles
             folder.IgnoredFolders.Where(d => !Hidden(d)).ToList());
     }
 
+    /// <summary>
+    /// What IDEs leave out of a project's tree by default, as PyCharm and IntelliJ do ("Ignored files and folders"):
+    /// tool caches and other version controls' folders. Not every git-ignored file: .env and the like still show.
+    /// </summary>
+    private static readonly HashSet<string> IdeNames = new(StringComparer.OrdinalIgnoreCase)
+        { "__pycache__", ".DS_Store", ".git", ".hg", ".svn", "_svn", "CVS", "vssver.scc", "vssver2.scc" };
+
+    private static readonly string[] IdeEndings = [".pyc", ".pyo", ".rbc", ".yarb", "~"];
+
+    /// <summary>A file or folder an IDE leaves out of the tree by its name (<see cref="IdeNames"/>, *.pyc, *~ …).</summary>
+    public static bool IdeHidden(string rel)
+    {
+        var name = rel[(rel.LastIndexOf('/') + 1)..];
+        return IdeNames.Contains(name) || IdeEndings.Any(e => name.EndsWith(e, StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>The file or folder has Windows' Hidden attribute. One that isn't there (deleted) isn't hidden.</summary>
     public static bool HiddenOnDisk(string repo, string rel)
     {
@@ -145,7 +161,7 @@ public static class RepoFiles
             foreach (var entry in new DirectoryInfo(RepoFileOps.Full(repo, folder)).EnumerateFileSystemInfos())
             {
                 if (files.Count + folders.Count >= max) break;
-                if (entry.Name.Equals(".git", StringComparison.OrdinalIgnoreCase)) continue;
+                if (IdeHidden(entry.Name)) continue; // __pycache__, .git, *.pyc: left out, as IDEs do
                 if ((entry.Attributes & FileAttributes.Hidden) != 0) continue; // hidden by Windows: not shown, as in Explorer
                 var rel = folder + "/" + entry.Name;
                 if ((entry.Attributes & FileAttributes.Directory) != 0) folders.Add(rel);

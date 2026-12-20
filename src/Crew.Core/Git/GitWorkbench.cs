@@ -102,7 +102,7 @@ public sealed class GitWorkbench(IGitRunner git)
         }
         var ignored = RepoFiles.Ignored(await ignoredList);
         var all = new RepoFolder(files, RepoFiles.EmptyFolders(await dirs, files, Inside), ignored.Files, ignored.Folders);
-        return RepoFiles.WithoutHidden(all, rel => RepoFiles.HiddenOnDisk(repo, rel));
+        return RepoFiles.WithoutHidden(all, rel => RepoFiles.IdeHidden(rel) || RepoFiles.HiddenOnDisk(repo, rel));
     }
 
     /// <summary>The uncommitted changes (<see cref="RepoFiles.Changes"/>), new files and deleted ones too. Reads only.</summary>

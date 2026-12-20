@@ -169,6 +169,12 @@ internal sealed class MonacoDiffView
     /// <summary>Asks the page for the file's text to save (it answers with <see cref="DocSave"/>).</summary>
     public void SaveDoc(string path) => Post(Json(new { type = "docSaveNow", path }));
 
+    /// <summary>Formats the file (the Format button): the page sends its text as Ctrl+Alt+L does.</summary>
+    public void FormatDoc(string path) => Post(Json(new { type = "docFormatNow", path }));
+
+    /// <summary>What the file's right-click menu offers: Run or Run Tests (<paramref name="run"/> "run", "test" or ""), Format Document.</summary>
+    public void DocTools(string path, string run, bool format) => Post(Json(new { type = "docTools", path, run, format }));
+
     /// <summary>The formatted text for <see cref="DocFormat"/>: applied as one undoable edit, unless typed on since.</summary>
     public void Formatted(string path, string text, int version) => Post(Json(new { type = "docFormatted", path, text, version }));
 

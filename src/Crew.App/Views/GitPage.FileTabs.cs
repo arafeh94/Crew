@@ -62,6 +62,8 @@ internal sealed partial class GitPage
     /// <summary>One open tab: a file of the repo, or a diff (Show changes, Compare); its element is built once and kept.</summary>
     private sealed class FileTab
     {
+        /// <summary>How Ctrl+Alt+L formats it (null: no formatter, the strip's button wraps lines instead).</summary>
+        public Formatter? Formatter { get; set; }
         public required string Repo { get; init; }
         /// <summary>The file, from the repo's top ("docs/a.md"); for a diff, the right-hand file.</summary>
         public required string Path { get; set; }
@@ -136,9 +138,8 @@ internal sealed partial class GitPage
         actions.Children.Add(_viewSwitch.Root);
         _wrapButton = Act("\uE751", "Wrap lines", () =>
         {
-            _wrapOn = !_wrapOn;
-            _fileCode.WrapDocs(_wrapOn);
-            ShowActions();
+            if (_activeTab is { Diff: false, Formatter: not null } t) _fileCode.FormatDoc(t.Key);
+            else ToggleWrap();
         });
         Act("\uE81D", "Locate", () => { if (_activeTab is { } t) Locate(t.Path, focus: false); });
         var more = Act("\uE712", "More", () => { });
@@ -386,6 +387,11 @@ internal sealed partial class GitPage
             Add(run.Title.StartsWith("Test ") ? "Run tests" : "Run", "\uE768", () => RunFile(t.Path), "Ctrl+Shift+F10");
             menu.Items.Add(new MenuFlyoutSeparator());
         }
+        if (!t.Diff && t.Formatter is { } formatter)
+        {
+            Add("Format", "\uE8E4", () => _fileCode.FormatDoc(t.Key), "Ctrl+Alt+L");
+            if (full) Add(_wrapOn ? "Don't wrap lines" : "Wrap lines", "\uE751", ToggleWrap);
+        }
         if (!t.Diff)
         {
             Add("Save", "\uE74E", () => _fileCode.SaveDoc(t.Key), "Ctrl+S", enabled: t.Dirty);
@@ -483,7 +489,10 @@ internal sealed partial class GitPage
                     : _viewPick.TryGetValue(System.IO.Path.GetExtension(t.Path), out var picked) ? picked
                     : v.Preview ? "preview" : "code";
             if (t.Viewer is not null || t.Text is not null)
+            {
                 _fileCode.OpenDoc(t.Key, t.Text, readOnly: false, t.View, ViewerOf(t), FileOf(t), Reveal(at), Bookmarks.Lines(t.Repo, t.Path));
+                if (first && t.Text is not null) _ = ReadToolsAsync(t);
+            }
         }
         else if (t.Viewer is not null || t.Text is not null) _fileCode.ShowDoc(t.Key, t.View, Reveal(at));
         var shows = t.Viewer is not null || t.Text is not null;
@@ -549,7 +558,10 @@ internal sealed partial class GitPage
         ShowFoot();
     }
 
-    /// <summary>The strip's actions for the picked tab: Code/Preview only for a file with a viewer and text, Wrap for code.</summary>
+    /// <summary>
+    /// The strip's actions for the picked tab: Code/Preview only for a file with a viewer and text; for code, Format when
+    /// it has a formatter (Ctrl+Alt+L), else Wrap lines (then in ⋯ for a formatted one).
+    /// </summary>
     private void ShowActions()
     {
         var t = _activeTab;
@@ -558,7 +570,38 @@ internal sealed partial class GitPage
         if (both) _viewSwitch.Select(t!.View == "preview" ? 0 : 1);
         var code = t is { Diff: false, Text: not null } && (t.Viewer is null || t.View == "code");
         _wrapButton.Visibility = code ? Visibility.Visible : Visibility.Collapsed;
-        if (_wrapButton.Content is FontIcon wrap) wrap.Foreground = Theme.B(_wrapOn ? P.AccentText : P.Text2);
+        var format = code && t!.Formatter is not null;
+        AutomationProperties.SetName(_wrapButton, format ? $"Format with {t!.Formatter!.Name} · Ctrl+Alt+L" : "Wrap lines");
+        if (_wrapButton.Content is FontIcon icon)
+        {
+            icon.Glyph = format ? "\uE8E4" : "\uE751";
+            icon.Foreground = Theme.B(!format && _wrapOn ? P.AccentText : P.Text2);
+        }
+    }
+
+    /// <summary>Wrap lines on or off, for every file (the strip's button for a file with no formatter, or ⋯).</summary>
+    private void ToggleWrap()
+    {
+        _wrapOn = !_wrapOn;
+        _fileCode.WrapDocs(_wrapOn);
+        ShowActions();
+    }
+
+    /// <summary>
+    /// What a file can do besides being edited, read once when its tab first loads: a formatter (the strip's Format,
+    /// Ctrl+Alt+L) and a way to run it. The page's right-click menu offers them.
+    /// </summary>
+    private async Task ReadToolsAsync(FileTab t)
+    {
+        var (repo, path) = (t.Repo, t.Path);
+        var roots = SourceRoots(repo);
+        var (formatter, run) = await Task.Run(() => (
+            CodeFormat.For(repo, path, File.Exists, CodeFormat.OnPath, f => File.Exists(f) ? File.ReadAllText(f) : null),
+            FileRuns.For(repo, path, File.Exists, CodeFormat.OnPath, roots)));
+        if (t.Path != path) return; // renamed meanwhile: its new name is read when it loads
+        t.Formatter = formatter;
+        _fileCode.DocTools(t.Key, run is null ? "" : run.Title.StartsWith("Test ", StringComparison.Ordinal) ? "test" : "run", formatter is not null);
+        if (t == _activeTab) ShowActions();
     }
 
     /// <summary>The foot: where the file is; the cursor, language, encoding and line endings (or the viewer and size).</summary>

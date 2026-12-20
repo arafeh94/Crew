@@ -31,4 +31,18 @@ public class FileTreeTests
     [Fact]
     public void Files_without_folders_are_a_plain_list() =>
         Assert.Equal("a.cs\nb.cs", Show(new FileTree<string>(["b.cs", "a.cs"], f => f)));
+    [Fact]
+    public void What_a_folded_folder_holds_is_its_lines_once_opened_one_level()
+    {
+        var tree = new FileTree<string>(["app/main.py", "app/db/models.py", "app/modules/federation/service.py", "README.md"], f => f);
+        tree.Fold(_ => true);
+        var app = (FileTree<string>.FolderRow)tree.Rows()[0];
+
+        var inside = tree.Inside(app);
+
+        app.Node.Closed = false;
+        var opened = tree.Rows().Skip(1).Take(inside.Count).ToList();
+        Assert.Equal(opened, inside); // the same lines, depth and names: the rows built ahead are the ones shown
+        Assert.Equal(["db", "modules/federation", "main.py"], inside.Select(r => r is FileTree<string>.FolderRow d ? d.Name : ((FileTree<string>.FileRow)r).Name));
+    }
 }
