@@ -71,6 +71,49 @@ public class WorkChangesTests : IDisposable
     }
 
     [Fact]
+    public void What_Windows_hides_is_left_out_with_what_is_inside_it()
+    {
+        var folder = new RepoFolder(
+            [new RepoFile("app/main.py", ""), new RepoFile("app/secret.txt", ""), new RepoFile(".cache/x.json", "?")],
+            ["empty", ".cache/deep"],
+            [new RepoFile(".env", "") { Ignored = true }, new RepoFile(".cache/k.env", "") { Ignored = true }],
+            [".venv", ".cache/tmp"]);
+        var asked = new List<string>();
+        bool Hidden(string rel) { asked.Add(rel); return rel is "app/secret.txt" or ".cache"; }
+
+        var shown = RepoFiles.WithoutHidden(folder, Hidden);
+
+        Assert.Equal(["app/main.py"], shown.Files.Select(f => f.Path));
+        Assert.Equal(["empty"], shown.Folders);
+        Assert.Equal([".env"], shown.IgnoredFiles.Select(f => f.Path));
+        Assert.Equal([".venv"], shown.IgnoredFolders);
+        Assert.Equal(asked.Distinct().Count(), asked.Count); // each path asked once
+    }
+
+    [Fact]
+    public async Task Files_leaves_out_what_Windows_hides()
+    {
+        var work = await RepoAsync();
+        Write("app/main.py", "x");
+        Write("app/secret.txt", "x");
+        Write("tools/run.py", "x");
+        Write(".env", "x");
+        await Git("add", "-A");
+        await Git("commit", "-q", "-m", "second");
+        Write("notes/todo.md", "x");
+        File.SetAttributes(Path.Combine(_root, "app", "secret.txt"), FileAttributes.Hidden);
+        File.SetAttributes(Path.Combine(_root, "tools"), FileAttributes.Directory | FileAttributes.Hidden);
+
+        var (files, _, ignoredFiles, _) = await work.FolderAsync(_root, CancellationToken.None);
+
+        Assert.Contains("app/main.py", files.Select(f => f.Path));
+        Assert.Contains("notes/todo.md", files.Select(f => f.Path));
+        Assert.DoesNotContain("app/secret.txt", files.Select(f => f.Path));
+        Assert.DoesNotContain("tools/run.py", files.Select(f => f.Path));
+        Assert.Equal([".env"], ignoredFiles.Select(f => f.Path)); // ignored by git, not hidden: still listed
+    }
+
+    [Fact]
     public void An_ignored_folder_is_read_from_disk_one_level_down()
     {
         Write(".venv/pyvenv.cfg", "x");

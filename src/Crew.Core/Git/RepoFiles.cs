@@ -103,6 +103,36 @@ public static class RepoFiles
     }
 
     /// <summary>
+    /// The listing without what Windows hides, as Explorer shows a folder: a file or folder with the Hidden attribute, and
+    /// everything inside a hidden folder. <paramref name="hidden"/> says whether a path (relative, with "/") is hidden
+    /// itself; each folder is asked once.
+    /// </summary>
+    public static RepoFolder WithoutHidden(RepoFolder folder, Func<string, bool> hidden)
+    {
+        var known = new Dictionary<string, bool>(StringComparer.Ordinal);
+        bool Hidden(string rel)
+        {
+            if (known.TryGetValue(rel, out var was)) return was;
+            var parent = RepoFileOps.Parent(rel);
+            var now = (parent.Length > 0 && Hidden(parent)) || hidden(rel);
+            known[rel] = now;
+            return now;
+        }
+        return new RepoFolder(
+            folder.Files.Where(f => !Hidden(f.Path)).ToList(),
+            folder.Folders.Where(d => !Hidden(d)).ToList(),
+            folder.IgnoredFiles.Where(f => !Hidden(f.Path)).ToList(),
+            folder.IgnoredFolders.Where(d => !Hidden(d)).ToList());
+    }
+
+    /// <summary>The file or folder has Windows' Hidden attribute. One that isn't there (deleted) isn't hidden.</summary>
+    public static bool HiddenOnDisk(string repo, string rel)
+    {
+        try { return (File.GetAttributes(RepoFileOps.Full(repo, rel)) & FileAttributes.Hidden) != 0; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return false; }
+    }
+
+    /// <summary>
     /// What an ignored folder holds, read from disk one level down (its files, and its folders to open in turn), at most
     /// <paramref name="max"/> entries. A folder that can't be read holds nothing.
     /// </summary>
@@ -116,6 +146,7 @@ public static class RepoFiles
             {
                 if (files.Count + folders.Count >= max) break;
                 if (entry.Name.Equals(".git", StringComparison.OrdinalIgnoreCase)) continue;
+                if ((entry.Attributes & FileAttributes.Hidden) != 0) continue; // hidden by Windows: not shown, as in Explorer
                 var rel = folder + "/" + entry.Name;
                 if ((entry.Attributes & FileAttributes.Directory) != 0) folders.Add(rel);
                 else files.Add(new RepoFile(rel, "") { Ignored = true });

@@ -53,7 +53,7 @@ public sealed class GitWorkbench(IGitRunner git)
     /// <summary>
     /// The Files tab's listing: <see cref="FilesOnDiskAsync"/>'s files and the folders with nothing listed in them (a
     /// new empty folder), and apart from them what git ignores (<see cref="RepoFiles.Ignored"/>: .env, a whole .venv/ as
-    /// one folder). Reads only.
+    /// one folder). What Windows hides (the Hidden attribute) isn't listed, as in Explorer. Reads only.
     /// </summary>
     public async Task<RepoFolder> FolderAsync(string repo, CancellationToken ct)
     {
@@ -73,7 +73,8 @@ public sealed class GitWorkbench(IGitRunner git)
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
         }
         var ignored = RepoFiles.Ignored(await ignoredList);
-        return new RepoFolder(files, RepoFiles.EmptyFolders(await dirs, files, Inside), ignored.Files, ignored.Folders);
+        var all = new RepoFolder(files, RepoFiles.EmptyFolders(await dirs, files, Inside), ignored.Files, ignored.Folders);
+        return RepoFiles.WithoutHidden(all, rel => RepoFiles.HiddenOnDisk(repo, rel));
     }
 
     /// <summary>The uncommitted changes (<see cref="RepoFiles.Changes"/>), new files and deleted ones too. Reads only.</summary>
