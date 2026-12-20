@@ -65,7 +65,7 @@ internal sealed partial class GitPage
     private readonly TextBlock _stashEmpty = new() { Text = "No stashes. Stash puts your uncommitted changes aside.", FontSize = 13, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
 
     // Left
-    private readonly Segments _tabs = new([("", "Branches"), ("", "Pull requests")], new Thickness(0));
+    private readonly Segments _tabs = new([("", "Branches"), ("", "PRs"), ("", "Files")], new Thickness(0));
     private readonly TextBox _filter = new() { PlaceholderText = "Filter branches", Padding = new Thickness(0, 6, 8, 6) };
     private Grid _filterBox = null!; // the filter with its icon (Parent is null until the page is on screen)
     private readonly StackPanel _branchList = new() { Spacing = 2 };
@@ -360,6 +360,7 @@ internal sealed partial class GitPage
         col.Children.Add(_leftScroll);
         col.Children.Add(_branchFoot);
         PrColumn(col);
+        DirColumn(col);
         _tabs.Picked += _ => ShowLeft();
         _filter.TextChanged += (_, _) => ArrangeBranches();
         ShowLeft();
@@ -371,22 +372,23 @@ internal sealed partial class GitPage
         return new Grid { Children = { col, _leftStrip } };
     }
 
-    /// <summary>The picked left tab: its kept list shows, the others hide (nothing is rebuilt).</summary>
+    /// <summary>The picked left tab (Branches, PRs, Files): its kept list shows, the others hide (nothing is rebuilt).</summary>
     private void ShowLeft()
     {
-        var branches = _tabs.Selected == 0;
-        _leftScroll.Visibility = branches ? Visibility.Visible : Visibility.Collapsed;
-        _branchFoot.Visibility = branches ? Visibility.Visible : Visibility.Collapsed;
-        _filterBox.Visibility = branches ? Visibility.Visible : Visibility.Collapsed;
-        _prHead.Visibility = branches ? Visibility.Collapsed : Visibility.Visible;
-        _prScroll.Visibility = branches ? Visibility.Collapsed : Visibility.Visible;
-        // Branches is the way back from a pull request to the graph: the PR view has no close of its own beside it.
-        if (branches && _prShown is not null) ClosePrView();
-        if (!branches)
+        var (branches, prs, files) = (_tabs.Selected == 0, _tabs.Selected == 1, _tabs.Selected == FilesTab);
+        static Visibility Shown(bool on) => on ? Visibility.Visible : Visibility.Collapsed;
+        _leftScroll.Visibility = _branchFoot.Visibility = _filterBox.Visibility = Shown(branches);
+        _prHead.Visibility = _prScroll.Visibility = Shown(prs);
+        _dirFilterBox.Visibility = _dirScroll.Visibility = _dirFoot.Visibility = Shown(files);
+        // Another tab is the way back from a pull request to the graph: the PR view has no close of its own beside it.
+        if (!prs && _prShown is not null) ClosePrView();
+        if (!files) CloseFileView(); // a file from Files belongs to its tab
+        if (prs)
         {
             ArrangePrs();
             _ = LoadPrsAsync();
         }
+        if (files) _ = LoadDirAsync();
     }
 
     private void Empty(string text)
@@ -875,6 +877,7 @@ internal sealed partial class GitPage
         try { ResetAssistant(); }
         catch (Exception ex) { Log.Error("git assistant " + Name(path), ex); }
         ResetPrs(path);
+        ResetDir(path);
         if (path.Length == 0)
         {
             ClearMiddle();
@@ -958,6 +961,7 @@ internal sealed partial class GitPage
             if (_selBranch is null || _branches.All(b => b.Name != _selBranch)) SelectBranch(_current.Length > 0 ? _current : _branches.FirstOrDefault()?.Name);
             else await ShowBranchAsync(keepCommit: true);
             ShowAskContext(); // the chips, and an empty thread's starters, from what was just read
+            if (_tabs.Selected == FilesTab) _ = LoadDirAsync(); // a commit or checkout changes the folder
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

@@ -167,6 +167,7 @@ internal sealed partial class GitPage
         col.Children.Add(_detail);
         ResizeGrip.TopRow(col, graphRow, 1, detailRow, GraphHeight, 100, 160, "Resize commit graph");
         PrViewIn(col);
+        FileViewIn(col); // in the PR view's place: one of them shows at a time
         return col;
     }
 

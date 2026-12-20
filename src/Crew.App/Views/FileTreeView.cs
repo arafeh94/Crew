@@ -107,11 +107,18 @@ internal sealed class FileTreeView<T> where T : class
         Root.ItemTemplate = new RowFactory(Row, release: true);
     }
 
-    /// <summary>Other files, every folder open and none picked.</summary>
-    public void Show(IReadOnlyList<T> files)
+    /// <summary>A folder was folded (true) or opened, by its path ("app/modules").</summary>
+    public event Action<string, bool>? Folded;
+
+    /// <summary>
+    /// Other files, none picked: every folder open, or with <paramref name="closed"/> the folders it names by path folded
+    /// (the Git tab's Files: closed until opened).
+    /// </summary>
+    public void Show(IReadOnlyList<T> files, Func<string, bool>? closed = null)
     {
         _picked = null;
         _tree = new FileTree<T>(files, f => _look(f).Path);
+        if (closed is not null) _tree.Fold(closed);
         List();
     }
 
@@ -132,7 +139,7 @@ internal sealed class FileTreeView<T> where T : class
     private UIElement Row(object item)
     {
         if (item is FileTree<T>.FolderRow d)
-            return ChangedFileRow.Folder(d.Name, d.Depth, d.Node.Closed, () => { d.Node.Closed = !d.Node.Closed; List(); });
+            return ChangedFileRow.Folder(d.Name, d.Depth, d.Node.Closed, () => { d.Node.Closed = !d.Node.Closed; Folded?.Invoke(d.Node.Path, d.Node.Closed); List(); });
         if (item is not FileTree<T>.FileRow f) return new Border();
         var row = _rows[f.File] = new ChangedFileRow(_look(f.File), f.Name, f.Depth, f.File == _picked, () => _open(f.File));
         return row.Root;

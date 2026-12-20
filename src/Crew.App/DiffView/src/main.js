@@ -196,6 +196,15 @@ function showFile(m) {
   currentPath = m.path;
   pendingReveal = null;
   const lang = languageOf(m.path);
+  // One file as it is (the Git tab's Files): a plain editor in the diff's place, no sides' names.
+  const single = !!m.single;
+  $('sides').style.display = $('editor').style.display = single ? 'none' : '';
+  $('one').style.display = single ? '' : 'none';
+  if (single) {
+    if (m.fontSize) setFont(m.fontSize);
+    showOne(m.new ?? '', lang);
+    return;
+  }
   const was = diff.getModel();
   const original = monaco.editor.createModel(m.old ?? '', lang);
   const modified = monaco.editor.createModel(m.new ?? '', lang);
@@ -213,6 +222,36 @@ function showFile(m) {
   setConflict(m.conflict ?? null);
 }
 
+/** The one-file view (the Git tab's Files): read only, one line-number column, made the first time it's needed. */
+let one = null;
+
+function showOne(text, lang) {
+  one ??= monaco.editor.create($('one'), {
+    readOnly: true,
+    domReadOnly: true,
+    readOnlyMessage: { value: 'Read only: edit the file in your editor.' },
+    automaticLayout: true,
+    wordWrap: 'on',
+    minimap: { enabled: false },
+    scrollBeyondLastLine: false,
+    glyphMargin: false,
+    folding: false,
+    lineNumbersMinChars: 4,
+    lineDecorationsWidth: 10,
+    fontFamily: "'Cascadia Mono', Consolas, monospace",
+    fontSize,
+    renderLineHighlight: 'none',
+    occurrencesHighlight: 'off',
+    stickyScroll: { enabled: false },
+    scrollbar: { verticalScrollbarSize: 12, horizontalScrollbarSize: 12, useShadows: false, alwaysConsumeMouseWheel: false },
+    fixedOverflowWidgets: true,
+  });
+  const was = one.getModel();
+  one.setModel(monaco.editor.createModel(text, lang));
+  was?.dispose();
+  one.setScrollTop(0);
+}
+
 function setWhole(on) {
   setOptions({ hideUnchangedRegions: { enabled: !on, contextLineCount: 3, minimumLineCount: 3, revealLineCount: 20 } });
 }
@@ -221,6 +260,7 @@ function setFont(px) {
   fontSize = px;
   setOptions({ fontSize: px });
   peekEditor?.updateOptions({ fontSize: px });
+  one?.updateOptions({ fontSize: px });
   if (conflict) setConflict(conflict); // the lines before are in the code's size
 }
 

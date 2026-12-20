@@ -84,6 +84,8 @@ public static class GitAssist
                 b.AppendLine(diff.Length > max ? diff[..max] : diff);
             }
         }
+        else if (s.OpenFile is { Length: > 0 } looking) // opened from the Files tab: the file in the folder, not a diff
+            b.AppendLine($"Open on screen: {looking}, as it is in the folder now. \"This file\", \"this\" or \"here\" means it: read it.");
         if (reads)
         {
             b.AppendLine("You're in the repository's folder. Look up only what the question needs, yourself: git show, diff, log, blame,");

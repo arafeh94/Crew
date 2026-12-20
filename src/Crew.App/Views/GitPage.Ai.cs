@@ -456,11 +456,14 @@ internal sealed partial class GitPage
     /// <summary>The commit and file taken off the box's chips (×): left out of what's asked until something else is picked.</summary>
     private string? _dropCommit, _dropFile;
 
-    /// <summary>The commit Claude is asked about: the one picked, unless its chip was taken off.</summary>
-    private LogCommit? AskCommit => _selCommit is { } c && c.Hash != _dropCommit ? c : null;
+    /// <summary>The commit Claude is asked about: the one picked, unless its chip was taken off or a file from Files covers it.</summary>
+    private LogCommit? AskCommit => _dirShown is null && _selCommit is { } c && c.Hash != _dropCommit ? c : null;
 
-    /// <summary>The file open in that commit, unless its chip was taken off.</summary>
-    private string? AskFile => AskCommit is null ? null : _openFile is { } f && f != _dropFile ? f : null;
+    /// <summary>The file on screen: one opened from Files, else the one open in the picked commit.</summary>
+    private string? ViewedFile => _dirShown?.Path ?? (_selCommit is null ? null : _openFile);
+
+    /// <summary>The file Claude is asked about: the one on screen (a commit's only with its commit), unless its chip was taken off.</summary>
+    private string? AskFile => (_dirShown is not null || AskCommit is not null) && ViewedFile is { } f && f != _dropFile ? f : null;
 
     /// <summary>
     /// The box's chips follow what's picked (design L1): the branch, the commit and the file open in it, the last two
@@ -470,7 +473,7 @@ internal sealed partial class GitPage
     {
         if (_aiPanel is null) return; // the column isn't built yet
         if (_dropCommit is { } dc && _selCommit?.Hash != dc) _dropCommit = null;
-        if (_dropFile is { } df && _openFile != df) _dropFile = null;
+        if (_dropFile is { } df && ViewedFile != df) _dropFile = null;
         var items = new List<AgentBar.ContextItem>();
         if (_repo.Length > 0 && (_selBranch ?? _current) is { Length: > 0 } branch) items.Add(new("branch", "\uE8AB", branch, null));
         if (AskCommit is { } c) items.Add(new("commit", "\uF003", c.Short, () => { _dropCommit = c.Hash; ShowAskContext(); }));
@@ -527,7 +530,7 @@ internal sealed partial class GitPage
             var (commit, open) = (AskCommit, AskFile); // a chip taken off (×) leaves it out
             // Asked now: files may have changed in an editor since the page was read, and a new file counts.
             state = state with { Dirty = await Task.Run(() => _git.DirtyAsync(repo, CancellationToken.None, newFiles: true)) };
-            state = state with { OpenFile = commit is null ? null : open, WholeCommit = whole && commit is not null };
+            state = state with { OpenFile = open, WholeCommit = whole && commit is not null }; // without a commit: a file from Files
             // Read only for a model that can't run git: one in Auto looks the commit up itself.
             if (commit is { } c && GitAssist.NeedsDiff(_host.Settings, _host.Settings.GitAskReadOnly))
             {

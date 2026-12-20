@@ -47,6 +47,15 @@ public class GitAssistTests
     }
 
     [Fact]
+    public void A_file_open_from_Files_is_the_one_in_the_folder_not_a_diff()
+    {
+        var state = new GitState("Crew", "ship", false, [B("ship", 0, 0, current: true)], [], OpenFile: "docs/story.md");
+        var prompt = GitAssist.Prompt(state, [], "what's missing here?", Now);
+        Assert.Contains("Open on screen: docs/story.md, as it is in the folder now.", prompt);
+        Assert.DoesNotContain("its diff in", prompt);
+    }
+
+    [Fact]
     public void The_open_file_is_named_and_only_its_diff_is_sent()
     {
         CommitFile[] files = [new("a.py", null, "M", 1, 0), new("crud/offered_course.py", null, "M", 1, 0), new("z.py", null, "M", 1, 0)];

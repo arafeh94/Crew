@@ -18,6 +18,8 @@ public sealed class FileTree<T>
         internal readonly List<(string Name, T File)> Files = [];
         /// <summary>Folded: its insides aren't in <see cref="Rows"/>.</summary>
         public bool Closed { get; set; }
+        /// <summary>Where it is from the top ("app/modules"); "" for the top itself.</summary>
+        public string Path { get; internal init; } = "";
     }
 
     private readonly Folder _root = new();
@@ -31,10 +33,26 @@ public sealed class FileTree<T>
             var node = _root;
             foreach (var part in parts[..^1])
             {
-                if (!node.Folders.TryGetValue(part, out var child)) node.Folders[part] = child = new Folder();
+                if (!node.Folders.TryGetValue(part, out var child))
+                    node.Folders[part] = child = new Folder { Path = node.Path.Length == 0 ? part : node.Path + "/" + part };
                 node = child;
             }
             node.Files.Add((parts[^1], f));
+        }
+    }
+
+    /// <summary>
+    /// Folds every folder <paramref name="closed"/> says by its path, opens the others (the Files tab: folders closed
+    /// until opened, and the ones opened stay open when the list is read again).
+    /// </summary>
+    public void Fold(Func<string, bool> closed) => Fold(_root, closed);
+
+    private static void Fold(Folder folder, Func<string, bool> closed)
+    {
+        foreach (var sub in folder.Folders.Values)
+        {
+            sub.Closed = closed(sub.Path);
+            Fold(sub, closed);
         }
     }
 

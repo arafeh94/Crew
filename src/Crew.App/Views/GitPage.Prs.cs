@@ -90,7 +90,7 @@ internal sealed partial class GitPage
         _choicesOf = null;
         _prList.Children.Clear();
         ClosePrView();
-        _tabs.SetLabel(1, "Pull requests");
+        _tabs.SetLabel(1, "PRs");
         if (repo.Length == 0) return;
         ReadLogin(repo);
         _ = LoadPrsAsync("open");
@@ -163,7 +163,7 @@ internal sealed partial class GitPage
             return;
         }
         ShowPrSkeleton(false);
-        if (state == "open") _tabs.SetLabel(1, all.Count > 0 ? $"Pull requests  {all.Count}" : "Pull requests");
+        if (state == "open") _tabs.SetLabel(1, all.Count > 0 ? $"PRs  {all.Count}" : "PRs");
         for (var i = 0; i < PrStates.Length; i++)
             _prState.SetLabel(i, _prLists.TryGetValue(PrStates[i], out var l) && (i == 0 || l.Count < 40) ? $"{Cap(PrStates[i])}  {l.Count}" : Cap(PrStates[i]));
         ShowPrChoices(all);

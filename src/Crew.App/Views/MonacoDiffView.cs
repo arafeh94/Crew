@@ -96,6 +96,15 @@ internal sealed class MonacoDiffView
         Post(_file);
     }
 
+    /// <summary>Shows one file as it is, read only, in one column (the Git tab's Files): no sides, no changes, no threads.</summary>
+    public void ShowOne(string path, string text)
+    {
+        (_whole, _font, _threads) = (true, DiffText.Px, null);
+        Place = null;
+        _file = Json(new { type = "file", path, left = "", right = "", old = "", @new = text, whole = true, fontSize = _font, threads = Array.Empty<object>(), commentable = false, conflict = (object?)null, single = true });
+        Post(_file);
+    }
+
     /// <summary>The open file's threads changed: new and changed cards are drawn, the rest (and replies being typed) stay.</summary>
     public void SetThreads(IReadOnlyList<object> threads, bool commentable = false) => Post(_threads = Json(new { type = "threads", threads, commentable }));
 

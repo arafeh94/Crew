@@ -44,6 +44,17 @@ public sealed class GitWorkbench(IGitRunner git)
     public async Task<string> CurrentAsync(string repo, CancellationToken ct) =>
         (await git.RunAsync(repo, ["branch", "--show-current"], ct)).Trim();
 
+    /// <summary>
+    /// The folder's files as the Files tab lists them (<see cref="RepoFiles.Parse"/>): tracked ones and new ones git
+    /// doesn't ignore, each with its status. Reads only.
+    /// </summary>
+    public async Task<IReadOnlyList<RepoFile>> FilesOnDiskAsync(string repo, CancellationToken ct)
+    {
+        var listed = git.RunAsync(repo, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], ct);
+        var status = git.RunAsync(repo, ["status", "--porcelain=v1", "-z", "--untracked-files=all"], ct);
+        return RepoFiles.Parse(await listed, await status);
+    }
+
     /// <summary>The name my commits carry in this repo ("" when none is set).</summary>
     public async Task<string> UserAsync(string repo, CancellationToken ct)
     {
