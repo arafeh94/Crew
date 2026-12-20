@@ -78,7 +78,7 @@ public sealed class SuggestionChip
         _text.Text = text;
         _text.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_button, automationName);
-        ToolTipService.SetToolTip(_button, automationName);
+        Hint(_button, automationName ?? "");
         _button.Visibility = Visibility.Visible;
     }
 

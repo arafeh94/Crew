@@ -358,7 +358,7 @@ internal sealed partial class GitPage
             }
             if (kind is FindKind.All or FindKind.Files)
             {
-                var files = RepoSymbols.Files(_dirFiles.Select(f => f.Path).Where(In), q, take);
+                var files = RepoSymbols.Files(AllDirFiles().Select(f => f.Path).Where(In), q, take);
                 named += files.Count;
                 Group(FindKind.Files, "Files", "", files.Select(f => new FindRow(FindKind.Files, f, Name: RepoFileOps.NameOf(f))).ToList());
             }
@@ -597,24 +597,8 @@ internal sealed partial class GitPage
         return -1;
     }
 
-    /// <summary>A class's C or a function's f, in a soft round badge of its colour.</summary>
-    private static Border Letter(string letter, string color) => new()
-    {
-        Width = 18,
-        Height = 18,
-        CornerRadius = new CornerRadius(9),
-        Background = Theme.Soft(color),
-        VerticalAlignment = VerticalAlignment.Center,
-        Child = new TextBlock
-        {
-            Text = letter,
-            FontSize = 11,
-            FontWeight = FontWeights.Bold,
-            Foreground = Theme.B(color),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-        },
-    };
+    /// <summary>A class's C or a function's f: the file badges' look, round.</summary>
+    private static Border Letter(string letter, string color) => FileIcons.Badge(letter, color, 14, round: true);
 
     /// <summary>A name with the typed text in bold where it appears in it.</summary>
     private static void Marked(TextBlock block, string name, string query)

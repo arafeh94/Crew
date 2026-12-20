@@ -1282,7 +1282,7 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
             {
                 await _host.SetSummaryAsync(_key, text, CancellationToken.None);
                 _title.Text = text;
-                ToolTipService.SetToolTip(_title, text);
+                Hint(_title, text);
                 TitleChanged?.Invoke(text);
                 Editing(false);
                 Done($"{_key} renamed.");

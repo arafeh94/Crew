@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Crew.App.Services;
 using Crew.Core.Git;
+using Crew.Core.Settings;
 using Microsoft.UI.Input;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -37,6 +38,11 @@ internal sealed partial class GitPage
     /// <summary>The folder as last read, for the repo in <see cref="_dirRepo"/>: its files and its folders with none in them.</summary>
     private IReadOnlyList<RepoFile> _dirFiles = [];
     private IReadOnlyList<string> _dirFolders = [];
+    /// <summary>What git ignores (.env, a whole .venv/ as one folder), listed dimmed; an ignored folder's contents, read from disk once it's opened.</summary>
+    private IReadOnlyList<RepoFile> _ignoredFiles = [];
+    private IReadOnlyList<string> _ignoredFolders = [];
+    private HashSet<string> _ignoredRoots = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (IReadOnlyList<RepoFile> Files, IReadOnlyList<string> Folders)> _ignoredOpen = new(StringComparer.Ordinal);
     private HashSet<string> _folderPaths = new(StringComparer.Ordinal);
     private string _dirRepo = "";
     private int _dirLoad;
@@ -58,9 +64,11 @@ internal sealed partial class GitPage
         {
             FolderClick = ClickFolder,
             Built = BuiltRow,
+            TintNames = true, // a changed file's name in its status colour, as its tab's
         };
         _dirTree.Folded += (path, closed) =>
         {
+            if (!closed && IsIgnoredFolder(path) && !_ignoredOpen.ContainsKey(path)) _ = OpenIgnoredAsync(path);
             if (Filtering) return; // a filter opens every folder for a moment: not kept
             if (closed) _openDirs.Remove(path);
             else _openDirs.Add(path);
@@ -79,6 +87,9 @@ internal sealed partial class GitPage
             tools.Children.Add(b);
             return b;
         }
+        Button run = null!;
+        run = Tool("\uE768", "Run", () => RunProject(run)); // the project's Run command (Settings → Commands, ▶)
+        if (run.Content is FontIcon play) play.Foreground = Theme.B(p.SuccessText);
         Tool("\uE710", "New file", () => NewItem(TargetFolder(), folder: false, _dirHead));
         Tool("\uE8F4", "New folder", () => NewItem(TargetFolder(), folder: true, _dirHead));
         Tool("\uE72C", "Refresh", () => _ = LoadDirAsync());
@@ -122,6 +133,43 @@ internal sealed partial class GitPage
     private bool Filtering => _dirFilter.Text.Trim().Length > 0 || _changedOnly;
 
     /// <summary>
+    /// ▶: the project's Run command (a command in Settings → Commands marked ▶, for this project or any) in a new
+    /// terminal in the bottom panel, in the project's folder. A command with "{…}" inputs asks for them first, in the
+    /// shared prompt (as the merge button's commands do).
+    /// </summary>
+    private void RunProject(Button anchor)
+    {
+        if (_repo.Length == 0) return;
+        var s = _host.Settings;
+        if (ProjectCommand.RunFor(s.ProjectCommands, _repo) is not { } command)
+        {
+            Toast(_root, $"No Run command for {Name(_repo)} yet: mark one with ▶ in Settings → Commands.", error: true, ("Settings", () => App.ShowSettings("Commands")));
+            return;
+        }
+        var repo = _repo;
+        var title = string.IsNullOrWhiteSpace(command.Title) ? "Run " + Name(repo) : command.Title;
+        string? Run(IReadOnlyDictionary<string, string> values)
+        {
+            var run = command.In(repo, values.Count == 0 ? command.Command : CommandInputs.Fill(command.Command, values));
+            run.Title = title;
+            var terminal = Terminals.NewId();
+            MainWindow.OpenDocked(terminal);
+            if (CommandRunner.Run(run, s, terminal) is { } error) return error;
+            Log.Write($"git files: ran {title} in {Name(repo)}");
+            return null;
+        }
+        var inputs = CommandInputs.Parse(command.Command);
+        if (inputs.Count == 0)
+        {
+            if (Run(new Dictionary<string, string>()) is { } error) Toast(_root, error, error: true);
+            return;
+        }
+        var flyout = IssuePage.PickerFlyout(Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft);
+        CommandPrompt.Show(flyout, title, CommandRunner.Label(command.Program) + " · " + command.Command, inputs, s, Run);
+        flyout.ShowAt(anchor);
+    }
+
+    /// <summary>
     /// Another repo: its files aren't these. The list goes (the open files stay with their repo, in their tabs); Files
     /// reads the new one when it shows, or after the repo is read (which follows a switch).
     /// </summary>
@@ -132,6 +180,9 @@ internal sealed partial class GitPage
         _dirLoad++;
         _dirFiles = [];
         _dirFolders = [];
+        (_ignoredFiles, _ignoredFolders) = ([], []);
+        _ignoredRoots = new(StringComparer.Ordinal);
+        _ignoredOpen.Clear();
         _openDirs.Clear();
         _sel.Clear();
         _undo.Clear();
@@ -160,10 +211,19 @@ internal sealed partial class GitPage
         try
         {
             var watch = Stopwatch.StartNew();
-            var (files, folders) = await Task.Run(() => _git.FolderAsync(repo, CancellationToken.None));
+            var (files, folders, ignoredFiles, ignoredFolders) = await Task.Run(() => _git.FolderAsync(repo, CancellationToken.None));
+            // The ignored folders opened: read again too (a file made or gone in them).
+            var opened = _ignoredOpen.Keys.Where(_openDirs.Contains).ToList();
+            var reread = await Task.Run(() => opened.ToDictionary(d => d, d => RepoFiles.Children(repo, d)));
             if (load != _dirLoad || repo != _repo) return;
             _dirSkeleton.Visibility = Visibility.Collapsed;
-            if (!files.SequenceEqual(_dirFiles) || !folders.SequenceEqual(_dirFolders) || files.Count + folders.Count == 0)
+            var ignoredChanged = !ignoredFiles.SequenceEqual(_ignoredFiles) || !ignoredFolders.SequenceEqual(_ignoredFolders)
+                || reread.Any(r => !_ignoredOpen.TryGetValue(r.Key, out var was) || !was.Files.SequenceEqual(r.Value.Files) || !was.Folders.SequenceEqual(r.Value.Folders));
+            foreach (var gone in _ignoredOpen.Keys.Except(opened).ToList()) _ignoredOpen.Remove(gone); // closed: read again when opened
+            foreach (var (d, c) in reread) _ignoredOpen[d] = c;
+            (_ignoredFiles, _ignoredFolders) = (ignoredFiles, ignoredFolders);
+            _ignoredRoots = new HashSet<string>(ignoredFolders, StringComparer.Ordinal);
+            if (!files.SequenceEqual(_dirFiles) || !folders.SequenceEqual(_dirFolders) || ignoredChanged || files.Count + folders.Count == 0)
             {
                 (_dirFiles, _dirFolders) = (files, folders);
                 ShowDir();
@@ -181,20 +241,29 @@ internal sealed partial class GitPage
         }
     }
 
-    /// <summary>The list for the filter: every folder open while filtering, else the ones opened by hand.</summary>
+    /// <summary>
+    /// The list for the filter: every folder open while filtering, else the ones opened by hand. What git ignores is
+    /// listed too, dimmed (not under Changed only).
+    /// </summary>
     private void ShowDir()
     {
         var q = _dirFilter.Text.Trim();
         IEnumerable<RepoFile> files = _dirFiles;
+        IEnumerable<string> folders = _dirFolders;
         if (_changedOnly) files = files.Where(f => f.Status.Length > 0);
+        else
+        {
+            files = files.Concat(_ignoredFiles).Concat(_ignoredOpen.Values.SelectMany(c => c.Files));
+            folders = folders.Concat(_ignoredFolders).Concat(_ignoredOpen.Values.SelectMany(c => c.Folders));
+        }
         if (q.Length > 0) files = files.Where(f => f.Path.Contains(q, StringComparison.OrdinalIgnoreCase));
         var shown = files.ToList();
         _rowEls.Clear();
-        _dirTree.Show(shown, Filtering ? _ => false : path => !_openDirs.Contains(path), Filtering ? null : _dirFolders);
+        _dirTree.Show(shown, Filtering ? _ => false : path => !_openDirs.Contains(path), Filtering ? null : folders.Distinct(StringComparer.Ordinal).ToList());
         _folderPaths = new HashSet<string>(_dirTree.FolderPaths(), StringComparer.Ordinal);
         _sel.RemoveAll(s => !_folderPaths.Contains(s) && !shown.Any(f => f.Path == s));
         _dirTree.Select(_sel);
-        _dirTree.Dim(CutRels());
+        _dirTree.Dim(CutRels().Concat(shown.Where(f => f.Ignored).Select(f => f.Path)).Concat(_folderPaths.Where(IsIgnoredFolder)));
         if (_dirFiles.Count + _dirFolders.Count == 0 && _dirRepo.Length > 0) DirNote("No files in this folder yet.");
         else if (shown.Count == 0 && Filtering) DirNote("No file matches.");
         else _dirEmpty.Visibility = Visibility.Collapsed;
@@ -205,6 +274,27 @@ internal sealed partial class GitPage
         _dirEmpty.Text = text;
         _dirEmpty.Visibility = Visibility.Visible;
     }
+
+    /// <summary>A folder git ignores, or one inside one (what's in it is read from disk).</summary>
+    private bool IsIgnoredFolder(string rel)
+    {
+        for (var at = rel; at.Length > 0; at = RepoFileOps.Parent(at))
+            if (_ignoredRoots.Contains(at)) return true;
+        return false;
+    }
+
+    /// <summary>An ignored folder opened: what's in it, from disk, one level down (its folders read in turn when opened).</summary>
+    private async Task OpenIgnoredAsync(string folder)
+    {
+        var repo = _repo;
+        var read = await Task.Run(() => RepoFiles.Children(repo, folder));
+        if (repo != _repo || repo != _dirRepo) return;
+        _ignoredOpen[folder] = read;
+        ShowDir();
+    }
+
+    /// <summary>Every file Files knows: git's, and the ignored ones listed (not those inside an ignored folder).</summary>
+    private IEnumerable<RepoFile> AllDirFiles() => _dirFiles.Concat(_ignoredFiles);
 
     private string FullOf(string rel) => RepoFileOps.Full(_repo, rel);
     private string FullPath(RepoFile f) => FullOf(f.Path);
@@ -364,7 +454,7 @@ internal sealed partial class GitPage
     private void ExpandAll()
     {
         if (_dirTree.FolderPaths().Count > 2000) { Toast(_root, "Too many folders to open them all.", error: true); return; }
-        _openDirs.UnionWith(_dirTree.FolderPaths());
+        _openDirs.UnionWith(_dirTree.FolderPaths().Where(f => !IsIgnoredFolder(f))); // not .venv and the like: read only when opened by hand
         ShowDir();
     }
 

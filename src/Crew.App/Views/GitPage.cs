@@ -55,6 +55,7 @@ internal sealed partial class GitPage
     private Border _pullCell = null!, _pullFill = null!;
     private TextBlock _pullCaption = null!;
     private TextBlock _branchCaption = null!;
+    private Border _branchCell = null!;
     private Border _branchFill = null!;
     private bool _canPull, _pulling, _switching;
     private double _pullFraction;
@@ -150,13 +151,15 @@ internal sealed partial class GitPage
     {
         var bar = new Grid { ColumnSpacing = 0, Padding = new Thickness(0, 0, 16, 0), BorderBrush = Theme.B(P.Border), BorderThickness = new Thickness(0, 0, 0, 1) };
         Border? repoCell = null, branchCell = null;
-        (repoCell, _, _repoValue, _) = TopCell("\uE8B7", "Current repository", chevron: true, () => _repoPicker.OpenAt(repoCell!));
-        (branchCell, _branchCaption, _branchValue, _branchFill) = TopCell("\uE8AB", "Current branch", chevron: true, () => _branchPicker.OpenAt(branchCell!));
-        (_pullCell, _pullCaption, _pullValue, _pullFill) = TopCell("\uE896", "Pull origin", chevron: false, () => { if (_canPull) _ = PullAsync(); });
+        (repoCell, _, _repoValue, _, _) = TopCell("\uE8B7", "Current repository", chevron: true, () => _repoPicker.OpenAt(repoCell!));
+        (branchCell, _branchCaption, _branchValue, _branchFill, _) = TopCell("\uE8AB", "Current branch", chevron: true, () => _branchPicker.OpenAt(branchCell!));
+        (_pullCell, _pullCaption, _pullValue, _pullFill, _pullIcon) = TopCell("\uE896", "Pull origin", chevron: false, () => _ = SyncAsync());
+        Hint(repoCell, "Switch repository");
+        _branchCell = branchCell;
         // A picker's popup takes the pointer, so its block never hears it leave: unlit when the popup closes.
         _repoPicker.Closed += () => repoCell!.Background = Theme.B(P.Card, 0);
         _branchPicker.Closed += () => branchCell!.Background = Theme.B(P.Card, 0);
-        var cells = new FrameworkElement[] { repoCell, branchCell, _pullCell };
+        var cells = new FrameworkElement[] { repoCell, branchCell, _pullCell, CommitCell() };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center, Children = { _stash, _stashMenu } };
         for (var i = 0; i < cells.Length; i++)
         {
@@ -166,7 +169,7 @@ internal sealed partial class GitPage
         }
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(actions, 4);
+        Grid.SetColumn(actions, cells.Length + 1);
         bar.Children.Add(actions);
         return bar;
     }
@@ -176,7 +179,7 @@ internal sealed partial class GitPage
     /// the caption over the value, and a chevron when it opens a list; it lights on hover. Its fill (hidden) shows
     /// progress across the whole block.
     /// </summary>
-    private static (Border Root, TextBlock Caption, TextBlock Value, Border Fill) TopCell(string glyph, string caption, bool chevron, Action click)
+    private static (Border Root, TextBlock Caption, TextBlock Value, Border Fill, FontIcon Icon) TopCell(string glyph, string caption, bool chevron, Action click, double minWidth = 250)
     {
         var p = P;
         var tile = new Border
@@ -186,8 +189,9 @@ internal sealed partial class GitPage
             CornerRadius = new CornerRadius(9),
             Background = Theme.Soft(p.Accent),
             VerticalAlignment = VerticalAlignment.Center,
-            Child = new FontIcon { Glyph = glyph, FontSize = 15, Foreground = Theme.B(p.AccentText) },
         };
+        var icon = new FontIcon { Glyph = glyph, FontSize = 15, Foreground = Theme.B(p.AccentText) };
+        tile.Child = icon;
         var value = new TextBlock { FontSize = 14.5, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Theme.B(p.Text1) };
         var captionText = DescriptionView.Caps(caption, p.Text3);
         var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { captionText, value } };
@@ -214,7 +218,7 @@ internal sealed partial class GitPage
         };
         var card = new Border
         {
-            MinWidth = 250,
+            MinWidth = minWidth,
             MaxWidth = 340,
             Background = Theme.B(p.Card, 0),
             BorderBrush = Theme.B(p.Border),
@@ -223,7 +227,7 @@ internal sealed partial class GitPage
         };
         var root = Pressable(card, click);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(root, caption);
-        return (root, captionText, value, fill);
+        return (root, captionText, value, fill, icon);
     }
 
     /// <summary>While pulling, the Pull block fills from the left (as GitHub Desktop's does) and says git's step.</summary>
@@ -880,6 +884,7 @@ internal sealed partial class GitPage
         catch (Exception ex) { Log.Error("git assistant " + Name(path), ex); }
         ResetPrs(path);
         ResetDir(path);
+        ResetCommit();
         if (path.Length == 0)
         {
             ClearMiddle();
@@ -958,6 +963,7 @@ internal sealed partial class GitPage
             if (stateRead is not null) known = await stateRead;
             Log.Write($"git: {Name(repo)} read in {started.ElapsedMilliseconds} ms ({branches.Count} branches, {stashes.Count} stashes)");
             ShowTop();
+            _ = ReadChangesAsync(); // the Commit block's count
             ShowBranches();
             ShowStashes();
             if (_selBranch is null || _branches.All(b => b.Name != _selBranch)) SelectBranch(_current.Length > 0 ? _current : _branches.FirstOrDefault()?.Name);
@@ -1023,13 +1029,8 @@ internal sealed partial class GitPage
         _branchPicker.Set(BranchChoices(), _current);
         var cur = _branches.FirstOrDefault(b => b.Current);
         if (!_switching) _branchValue.Text = _current.Length > 0 ? _current : "Detached HEAD"; // while switching it names the target
-        if (!_pulling) // while pulling it says the pull's step
-        {
-            _pullValue.Text = cur is null || cur.Upstream is null ? "No upstream" : cur.Behind > 0 ? $"↓{cur.Behind} new on {cur.Upstream}" : "Up to date";
-            _pullValue.Foreground = Theme.B(cur?.Behind > 0 ? P.AccentText : cur?.Upstream is null ? P.Text3 : P.Text1);
-        }
-        _canPull = cur?.Upstream is not null;
-        _pullCell.Opacity = _canPull ? 1 : 0.55;
+        ShowSync(cur); // Pull origin, Push origin or Publish branch; while pulling it says the pull's step
+        ShowCommit(); // the branch's name in the changed colour while changes wait
         var behind = _branches.Count(b => b.Behind > 0 && !b.UpstreamGone);
         _tabs.SetLabel(0, "Branches");
         Relabel(_pullAll, "\uE896", behind > 0 ? $"Pull all branches ({behind})" : "Pull all branches");

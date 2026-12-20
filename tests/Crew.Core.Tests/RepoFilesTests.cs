@@ -169,7 +169,7 @@ public class RepoFilesTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(_root, ".gitignore"), "out/\n");
         Directory.CreateDirectory(Path.Combine(_root, "made", "inner"));
         Directory.CreateDirectory(Path.Combine(_root, "out", "x"));
-        var (files, folders) = await new GitWorkbench(_git).FolderAsync(_root, CancellationToken.None);
+        var (files, folders, _, _) = await new GitWorkbench(_git).FolderAsync(_root, CancellationToken.None);
         Assert.Equal([".gitignore"], files.Select(f => f.Path));
         Assert.Equal(["made", "made/inner"], folders.Order(StringComparer.Ordinal));
     }

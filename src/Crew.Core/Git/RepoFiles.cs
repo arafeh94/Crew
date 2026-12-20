@@ -10,7 +10,19 @@ namespace Crew.Core.Git;
 public sealed record RepoFile(string Path, string Status)
 {
     public bool Untracked { get; init; }
+
+    /// <summary>In the folder but ignored by git (.env, .venv/): listed dimmed, never committed.</summary>
+    public bool Ignored { get; init; }
 }
+
+/// <summary>The Files tab's listing of the folder: what git lists, the empty folders, and what git ignores.</summary>
+public sealed record RepoFolder(IReadOnlyList<RepoFile> Files, IReadOnlyList<string> Folders, IReadOnlyList<RepoFile> IgnoredFiles, IReadOnlyList<string> IgnoredFolders);
+
+/// <summary>
+/// An uncommitted change, as Commit lists it: the path, its letter (M changed, A new, D deleted, R renamed, C in
+/// conflict), the old path of a rename, and whether git doesn't track it yet.
+/// </summary>
+public sealed record WorkChange(string Path, string Status, string? From = null, bool Untracked = false);
 
 /// <summary>A file's text as the Files tab edits it, the encoding to save it in, or why it can't be shown as text.</summary>
 /// <param name="Binary">A zero byte near its start: a viewer may show it, the code view can't.</param>
@@ -67,6 +79,70 @@ public static class RepoFiles
             foreach (var sub in inside(dir)) queue.Enqueue(sub);
         }
         return found;
+    }
+
+    /// <summary>
+    /// What git ignores in the folder, from <c>git ls-files -z --others --ignored --exclude-standard --directory</c>: a
+    /// folder git ignores whole is one "dir/" entry (what's in it is read from disk when it's opened, <see cref="Children"/>),
+    /// so what's listed under it is left out here.
+    /// </summary>
+    public static (IReadOnlyList<RepoFile> Files, IReadOnlyList<string> Folders) Ignored(string listing)
+    {
+        var entries = listing.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        var roots = new HashSet<string>(entries.Where(e => e.EndsWith('/')).Select(e => e.TrimEnd('/')).Where(e => e.Length > 0), StringComparer.Ordinal);
+        bool Under(string path)
+        {
+            for (var slash = path.LastIndexOf('/'); slash > 0; slash = path.LastIndexOf('/', slash - 1))
+                if (roots.Contains(path[..slash])) return true;
+            return false;
+        }
+        var files = entries.Where(e => !e.EndsWith('/') && !Under(e)).Distinct(StringComparer.Ordinal)
+            .Select(e => new RepoFile(e, "") { Ignored = true }).ToList();
+        var folders = roots.Where(f => !Under(f)).Order(StringComparer.Ordinal).ToList();
+        return (files, folders);
+    }
+
+    /// <summary>
+    /// What an ignored folder holds, read from disk one level down (its files, and its folders to open in turn), at most
+    /// <paramref name="max"/> entries. A folder that can't be read holds nothing.
+    /// </summary>
+    public static (IReadOnlyList<RepoFile> Files, IReadOnlyList<string> Folders) Children(string repo, string folder, int max = 5000)
+    {
+        var files = new List<RepoFile>();
+        var folders = new List<string>();
+        try
+        {
+            foreach (var entry in new DirectoryInfo(RepoFileOps.Full(repo, folder)).EnumerateFileSystemInfos())
+            {
+                if (files.Count + folders.Count >= max) break;
+                if (entry.Name.Equals(".git", StringComparison.OrdinalIgnoreCase)) continue;
+                var rel = folder + "/" + entry.Name;
+                if ((entry.Attributes & FileAttributes.Directory) != 0) folders.Add(rel);
+                else files.Add(new RepoFile(rel, "") { Ignored = true });
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
+        return (files.OrderBy(f => f.Path, StringComparer.Ordinal).ToList(), folders.Order(StringComparer.Ordinal).ToList());
+    }
+
+    /// <summary>
+    /// The uncommitted changes from <c>git status --porcelain=v1 -z --untracked-files=all</c>, deleted files too, a
+    /// rename with its old path, by path.
+    /// </summary>
+    public static IReadOnlyList<WorkChange> Changes(string status)
+    {
+        var changes = new List<WorkChange>();
+        var entries = status.Split('\0');
+        for (var i = 0; i < entries.Length; i++)
+        {
+            var e = entries[i];
+            if (e.Length < 4) continue;
+            var (x, y, path) = (e[0], e[1], e[3..]);
+            string? from = null;
+            if (x is 'R' or 'C' && i + 1 < entries.Length) from = entries[++i];
+            changes.Add(new WorkChange(path, Letter(x, y), from, x == '?'));
+        }
+        return changes.OrderBy(c => c.Path, StringComparer.Ordinal).ToList();
     }
 
     /// <summary>Each changed path's letter, from porcelain v1 with -z: "XY path", a rename's old path as the next entry.</summary>

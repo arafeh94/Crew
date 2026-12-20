@@ -1,0 +1,176 @@
+{
+  "id": "jinja",
+  "aliases": ["Jinja2", "jinja", "jinja2", "j2"],
+  "existing": false,
+  "grammar": {
+    "defaultToken": "",
+    "tokenPostfix": ".jinja",
+    "keywords": [
+      "if", "elif", "else", "endif", "for", "in", "endfor", "block", "endblock", "extends", "include", "import", "from",
+      "as", "macro", "endmacro", "call", "endcall", "filter", "endfilter", "set", "endset", "with", "endwith",
+      "without", "context", "ignore", "missing", "raw", "endraw", "autoescape", "endautoescape", "trans", "endtrans",
+      "pluralize", "recursive", "scoped", "required", "do", "break", "continue", "debug", "not", "and", "or", "is"
+    ],
+    "constants": ["true", "false", "none", "True", "False", "None"],
+    "special": ["loop", "self", "super", "caller", "varargs", "kwargs"],
+    "builtins": ["range", "lipsum", "dict", "cycler", "joiner", "namespace"],
+    "loopAttributes": [
+      "index", "index0", "revindex", "revindex0", "first", "last", "length", "cycle", "depth", "depth0", "previtem",
+      "nextitem", "changed"
+    ],
+    "tokenizer": {
+      "root": [
+        { "include": "@jinja" },
+        ["<!--", "comment", "@htmlComment"],
+        ["<![A-Za-z][^>]*>", "metatag"],
+        ["(<)(script|style|SCRIPT|STYLE)(?![\\w:.-])", ["delimiter", { "token": "tag", "next": "@tag.rawtext" }]],
+        ["(<)([A-Za-z][\\w:.-]*)", ["delimiter", { "token": "tag", "next": "@tag" }]],
+        ["(<\\/)([A-Za-z][\\w:.-]*)(\\s*)(>)", ["delimiter", "tag", "", "delimiter"]],
+        ["[^<{]+", ""],
+        ["[<{]", ""]
+      ],
+      "tag": [
+        { "include": "@jinja" },
+        ["\\/>", "delimiter", "@pop"],
+        [
+          ">",
+          {
+            "cases": {
+              "$S2==rawtext": { "token": "delimiter", "switchTo": "@rawtext" },
+              "@default": { "token": "delimiter", "next": "@pop" }
+            }
+          }
+        ],
+        ["(=)(\\s*)([^\\s\"'=<>`{]+)", ["delimiter", "", "attribute.value"]],
+        ["=", "delimiter"],
+        ["\"", "attribute.value", "@attrDq"],
+        ["'", "attribute.value", "@attrSq"],
+        ["[^\\s\"'<>/={]+", "attribute.name"],
+        ["\\/", "delimiter"],
+        ["\\s+", ""],
+        ["[{<]", ""]
+      ],
+      "attrDq": [
+        { "include": "@jinja" },
+        ["\"", "attribute.value", "@pop"],
+        ["[^\"{]+", "attribute.value"],
+        ["\\{", "attribute.value"]
+      ],
+      "attrSq": [
+        { "include": "@jinja" },
+        ["'", "attribute.value", "@pop"],
+        ["[^'{]+", "attribute.value"],
+        ["\\{", "attribute.value"]
+      ],
+      "rawtext": [
+        ["(<\\/)(script|style|SCRIPT|STYLE)(\\s*)(>)", ["delimiter", "tag", "", { "token": "delimiter", "next": "@pop" }]],
+        { "include": "@jinja" },
+        ["[^<{]+", ""],
+        ["[<{]", ""]
+      ],
+      "htmlComment": [
+        ["-->", "comment", "@pop"],
+        { "include": "@jinja" },
+        ["[^-{]+", "comment"],
+        ["[-{]", "comment"]
+      ],
+      "jinja": [
+        ["\\{#", "comment", "@comment"],
+        [
+          "(\\{%[-+]?)(\\s*)(raw)(\\s*)([-+]?%\\})",
+          ["metatag", "", "keyword", "", { "token": "metatag", "next": "@raw" }]
+        ],
+        [
+          "(\\{%[-+]?)(\\s*)(filter)(\\s+)([A-Za-z_]\\w*)",
+          ["metatag", "", "keyword", "", { "token": "function", "next": "@statement" }]
+        ],
+        ["(\\{%[-+]?)(\\s*)([A-Za-z_]\\w*)", ["metatag", "", { "token": "keyword", "next": "@statement" }]],
+        ["\\{%[-+]?", "metatag", "@statement"],
+        ["\\{\\{[-+]?", "metatag", "@expression"]
+      ],
+      "comment": [
+        ["#\\}", "comment", "@pop"],
+        ["[^#]+", "comment"],
+        ["#", "comment"]
+      ],
+      "raw": [
+        [
+          "(\\{%[-+]?)(\\s*)(endraw)(\\s*)([-+]?%\\})",
+          ["metatag", "", "keyword", "", { "token": "metatag", "next": "@pop" }]
+        ],
+        ["[^{]+", ""],
+        ["\\{", ""]
+      ],
+      "expression": [["-?\\}\\}", "metatag", "@pop"], { "include": "@code" }],
+      "statement": [["[-+]?%\\}", "metatag", "@pop"], { "include": "@code" }],
+      "braces": [["\\}", "delimiter.curly", "@pop"], { "include": "@code" }],
+      "code": [
+        ["\"", "string", "@dq"],
+        ["'", "string", "@sq"],
+        ["0[xX][0-9a-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][-+]?\\d[\\d_]*)?", "number"],
+        ["(\\|)(\\s*)([A-Za-z_]\\w*)", ["operator", "", "function"]],
+        [
+          "(is)(\\s+)(not)(\\s+)([A-Za-z_]\\w*)",
+          ["keyword", "", "keyword", "", { "cases": { "@constants": "constant", "@default": "function" } }]
+        ],
+        ["(is)(\\s+)([A-Za-z_]\\w*)", ["keyword", "", { "cases": { "@constants": "constant", "@default": "function" } }]],
+        [
+          "(loop)(\\.)([A-Za-z_]\\w*)",
+          ["variable.predefined", "delimiter", { "cases": { "@loopAttributes": "variable.predefined", "@default": "variable" } }]
+        ],
+        [
+          "[A-Za-z_]\\w*(?=\\s*\\()",
+          {
+            "cases": {
+              "@keywords": "keyword",
+              "@special": "variable.predefined",
+              "@builtins": "predefined",
+              "@default": "function"
+            }
+          }
+        ],
+        [
+          "[A-Za-z_]\\w*",
+          {
+            "cases": {
+              "@keywords": "keyword",
+              "@constants": "constant",
+              "@special": "variable.predefined",
+              "@builtins": "predefined",
+              "@default": "variable"
+            }
+          }
+        ],
+        ["\\{", "delimiter.curly", "@braces"],
+        ["[()]", "delimiter.parenthesis"],
+        ["[[\\]]", "delimiter.bracket"],
+        ["\\/\\/|\\*\\*|==|!=|<=|>=|[-+*\\/%~<>=!|]", "operator"],
+        ["[.,:;]", "delimiter"],
+        ["\\s+", ""]
+      ],
+      "dq": [["[^\\\\\"]+", "string"], ["\\\\.", "string.escape"], ["\\\\", "string"], ["\"", "string", "@pop"]],
+      "sq": [["[^\\\\']+", "string"], ["\\\\.", "string.escape"], ["\\\\", "string"], ["'", "string", "@pop"]]
+    }
+  },
+  "configuration": {
+    "comments": { "blockComment": ["{#", "#}"] },
+    "brackets": [["<!--", "-->"], ["{#", "#}"], ["{%", "%}"], ["{{", "}}"], ["{", "}"], ["[", "]"], ["(", ")"]],
+    "autoClosingPairs": [
+      { "open": "{# ", "close": " #}" },
+      { "open": "{% ", "close": " %}" },
+      { "open": "{{ ", "close": " }}" },
+      { "open": "[", "close": "]" },
+      { "open": "(", "close": ")" },
+      { "open": "\"", "close": "\"", "notIn": ["string", "comment"] },
+      { "open": "'", "close": "'", "notIn": ["string", "comment"] }
+    ],
+    "surroundingPairs": [
+      { "open": "{", "close": "}" },
+      { "open": "[", "close": "]" },
+      { "open": "(", "close": ")" },
+      { "open": "\"", "close": "\"" },
+      { "open": "'", "close": "'" },
+      { "open": "<", "close": ">" }
+    ]
+  }
+}

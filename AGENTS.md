@@ -125,8 +125,10 @@ Crew is a WinUI 3 / .NET 8 app: `src/Crew.App` is the UI, `src/Crew.Core` the lo
 - **One palette.** Every colour comes from the theme chosen in Settings: `Theme.Current.*`, `Theme.B(...)`,
   `Theme.Soft(...)`. No hard-coded hex, and no WinUI text-colour resources such as `TextFillColorPrimaryBrush` (in a
   tab they came out grey, as if disabled). The diff view's code colours (`Syntax.cs`) are the one exception.
-- **Short buttons** through `CrewButton` (one or two words). No hover hint text. No status text left behind after a
-  click.
+- **Short buttons** through `CrewButton` (one or two words). No status text left behind after a click.
+- **Hints on a long hover, never on the page.** An icon-only button shows its name when the pointer rests on it
+  (`IconButton` does it, following the name when it changes); a block or button whose label doesn't say enough gets a
+  few words through `WindowHelpers.Hint`. One look (the card colour, a border); no hint that repeats a visible label.
 - **One issue, every view linked: `AppHost.Issues` (`IssueHub`).** The board's row, the issue's tab and Home's side
   panel show the same issue. An edit Jira accepted publishes an `IssuePatch` with the fields it changed (no Jira read
   after it); a read from Jira publishes `IssuePatch.Of(copy)`. Each view changes only those elements in place

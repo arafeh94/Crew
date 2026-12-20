@@ -40,7 +40,11 @@ internal sealed partial class GitPage
     private readonly StackPanel _fileNote = new() { Spacing = 14, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 420, Visibility = Visibility.Collapsed };
     private readonly TextBlock _footPath = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _footInfo = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
-    private Button _viewSwitch = null!, _wrapButton = null!;
+    private Button _wrapButton = null!;
+    /// <summary>Preview | Code, for a file a viewer shows that has text too (Markdown, SVG, CSV …).</summary>
+    private Segments _viewSwitch = null!;
+    /// <summary>The view last picked for a type ("preview" or "code", by extension): files of that type open in it, this run.</summary>
+    private readonly Dictionary<string, string> _viewPick = new(StringComparer.OrdinalIgnoreCase);
     private bool _wrapOn = true;
 
     /// <summary>Each repo's open tabs (by its folder), and the ones shown now.</summary>
@@ -78,7 +82,8 @@ internal sealed partial class GitPage
         public (int Line, int Col, string Lang, string Eol) Cursor = (0, 0, "", ""); // until the editor first tells (the footer reads it before)
         public Border Root = null!;
         public TextBlock Name = null!;
-        public FontIcon Icon = null!;
+        /// <summary>Holds the file's icon (<see cref="FileIcons.Icon"/>; a diff's, a glyph tinted when picked).</summary>
+        public Border Icon = null!;
         public Button Close = null!;
         public Ellipse Dot = null!;
         public bool Hovered;
@@ -119,7 +124,16 @@ internal sealed partial class GitPage
             actions.Children.Add(b);
             return b;
         }
-        _viewSwitch = Act("\uE943", "Code", () => { if (_activeTab is { Viewer: not null, Text: not null } t) SetView(t, t.View == "preview" ? "code" : "preview"); });
+        _viewSwitch = new Segments([("\uE890", "Preview"), ("\uE943", "Code")], new Thickness(0, 0, 6, 0));
+        _viewSwitch.Root.Padding = new Thickness(2);
+        _viewSwitch.Picked += i =>
+        {
+            if (_activeTab is not { Viewer: not null, Text: not null } t) return;
+            var view = i == 0 ? "preview" : "code";
+            _viewPick[System.IO.Path.GetExtension(t.Path)] = view;
+            SetView(t, view);
+        };
+        actions.Children.Add(_viewSwitch.Root);
         _wrapButton = Act("\uE751", "Wrap lines", () =>
         {
             _wrapOn = !_wrapOn;
@@ -241,10 +255,14 @@ internal sealed partial class GitPage
 
     // ---- The tab's element -------------------------------------------------------------------------------------------
 
+    /// <summary>A tab's icon: the file's own, or a diff's (tinted by <see cref="PaintTab"/>).</summary>
+    private static FrameworkElement TabIcon(FileTab t) =>
+        t.Diff ? new FontIcon { Glyph = "\uE8A0", FontSize = 13, VerticalAlignment = VerticalAlignment.Center } : FileIcons.Icon(t.Path);
+
     private void BuildTab(FileTab t)
     {
         var p = P;
-        t.Icon = new FontIcon { Glyph = t.Diff ? "\uE8A0" : FileIcons.Glyph(t.Path), FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+        t.Icon = new Border { VerticalAlignment = VerticalAlignment.Center, Child = TabIcon(t) };
         t.Name = new TextBlock { FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 170 };
         t.Dot = new Ellipse { Width = 8, Height = 8, Fill = Theme.B(p.Text2), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
         t.Close = IconButton(new FontIcon { Glyph = "\uE711", FontSize = 9 }, "Close tab");
@@ -297,10 +315,12 @@ internal sealed partial class GitPage
         var p = P;
         var on = t == _tabsHere.Active;
         t.Root.Background = Theme.B(on ? p.Card : p.Card2, on || t.Hovered ? (byte)255 : (byte)0);
+        // Its git status's colour; edits not saved yet count as changed already (as PyCharm's).
         var status = t.Diff || t.Repo != _dirRepo ? "" : FileAt(t.Path)?.Status ?? "";
+        if (status.Length == 0 && t.Dirty && !t.Diff) status = "M";
         t.Name.Foreground = Theme.B(status.Length > 0 ? ChangedFileRow.StatusColor(status) : on ? p.Text1 : p.Text2);
         t.Name.FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
-        t.Icon.Foreground = Theme.B(t.Diff ? (on ? p.AccentText : p.Text3) : FileIcons.Tint(t.Path));
+        if (t.Diff && t.Icon.Child is FontIcon diff) diff.Foreground = Theme.B(on ? p.AccentText : p.Text3);
         var close = t.Hovered || (on && !t.Dirty);
         t.Close.Visibility = close ? Visibility.Visible : Visibility.Collapsed;
         t.Dot.Visibility = t.Dirty && !t.Hovered ? Visibility.Visible : Visibility.Collapsed;
@@ -450,7 +470,11 @@ internal sealed partial class GitPage
             t.Viewer = FileHandlerHost.ViewerFor(t.Path);
             (t.Text, t.Note, t.Size, t.Stamp, t.Loaded) = (read.Text, read.Note, read.Size, stamp, true);
             t.Encoding = read.Encoding ?? t.Encoding;
-            if (first || t.Text is null) t.View = t.Viewer is { } v && (v.Preview || t.Text is null) ? "preview" : "code";
+            if (first || t.Text is null)
+                t.View = t.Viewer is not { } v ? "code"
+                    : t.Text is null ? "preview"
+                    : _viewPick.TryGetValue(System.IO.Path.GetExtension(t.Path), out var picked) ? picked
+                    : v.Preview ? "preview" : "code";
             if (t.Viewer is not null || t.Text is not null)
                 _fileCode.OpenDoc(t.Key, t.Text, readOnly: false, t.View, ViewerOf(t), FileOf(t), Reveal(at), Bookmarks.Lines(t.Repo, t.Path));
         }
@@ -523,13 +547,8 @@ internal sealed partial class GitPage
     {
         var t = _activeTab;
         var both = t is { Diff: false, Viewer: not null, Text: not null };
-        _viewSwitch.Visibility = both ? Visibility.Visible : Visibility.Collapsed;
-        if (both && _viewSwitch.Content is FontIcon icon)
-        {
-            var preview = t!.View == "preview";
-            icon.Glyph = preview ? "\uE943" : "\uE890";
-            AutomationProperties.SetName(_viewSwitch, preview ? "Code" : "Preview");
-        }
+        _viewSwitch.Root.Visibility = both ? Visibility.Visible : Visibility.Collapsed;
+        if (both) _viewSwitch.Select(t!.View == "preview" ? 0 : 1);
         var code = t is { Diff: false, Text: not null } && (t.Viewer is null || t.View == "code");
         _wrapButton.Visibility = code ? Visibility.Visible : Visibility.Collapsed;
         if (_wrapButton.Content is FontIcon wrap) wrap.Foreground = Theme.B(_wrapOn ? P.AccentText : P.Text2);
@@ -617,7 +636,7 @@ internal sealed partial class GitPage
         var from = t.Key;
         t.Path = rel;
         _fileCode.RenameDoc(from, t.Key);
-        t.Icon.Glyph = FileIcons.Glyph(rel);
+        t.Icon.Child = TabIcon(t);
         AutomationProperties.SetName(t.Root, rel);
         ShowName(t);
         t.Loaded = false; // its viewer and address may differ now
@@ -828,7 +847,9 @@ internal sealed partial class GitPage
             _watchSoon.IsRepeating = false;
             _watchSoon.Tick += (_, _) =>
             {
-                if (FilesShown) _ = LoadDirAsync();
+                if (!FilesShown) return;
+                _ = LoadDirAsync();
+                _ = ReadChangesAsync(); // an edit saved, a file made or deleted: the Commit block's count
             };
         }
         if (_watchSoon.IsRunning && DateTime.UtcNow - _watchFirst > TimeSpan.FromSeconds(2)) return; // let it run

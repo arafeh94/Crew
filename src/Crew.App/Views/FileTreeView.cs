@@ -31,16 +31,17 @@ internal sealed class ChangedFileRow
     public bool Target { set { _target = value; Paint(); } }
     private bool _selected, _target;
 
-    public ChangedFileRow(FileLook f, string name, int depth, bool selected, Action open)
+    /// <param name="tintName">The name in its status's colour too (the Git tab's Files, as its tabs), not only the letter.</param>
+    public ChangedFileRow(FileLook f, string name, int depth, bool selected, Action open, bool tintName = false)
     {
         var grid = new Grid { ColumnSpacing = 6, Padding = new Thickness(Left(depth), 5, 8, 5) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(FileIcons.Width) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var status = new TextBlock { Text = f.Status, FontWeight = FontWeights.Bold, FontSize = 12, Width = 12, Foreground = Theme.B(StatusColor(f.Status)), VerticalAlignment = VerticalAlignment.Center };
         var icon = FileIcons.Icon(f.Path);
-        var label = new TextBlock { Text = name, FontSize = 13, Foreground = Theme.B(Theme.Current.Text1), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        var label = new TextBlock { Text = name, FontSize = 13, Foreground = Theme.B(tintName && f.Status.Length > 0 ? StatusColor(f.Status) : Theme.Current.Text1), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         if (f.Status == "D") label.TextDecorations = Windows.UI.Text.TextDecorations.Strikethrough;
         AutomationProperties.SetName(label, f.Path);
         var counts = Counts(f.Added, f.Removed, 11.5);
@@ -147,6 +148,9 @@ internal sealed class FileTreeView<T> where T : class
     /// <summary>A folder row clicked: true when the click was taken (Ctrl or Shift picks it), false to fold it as usual.</summary>
     public Func<string, bool>? FolderClick { get; set; }
 
+    /// <summary>Changed files' names in their status colour (the Git tab's Files); else only the letter is.</summary>
+    public bool TintNames { get; init; }
+
     /// <summary>The lines in the order shown: each one's path and whether it's a folder (arrow keys, Shift+click).</summary>
     public IReadOnlyList<(string Path, bool Folder)> Order => _list.Select(r => (Key(r), r is FileTree<T>.FolderRow)).ToList();
 
@@ -234,7 +238,7 @@ internal sealed class FileTreeView<T> where T : class
         }
         if (item is not FileTree<T>.FileRow f) return new Border();
         var path = _look(f.File).Path;
-        return Keep(new ChangedFileRow(_look(f.File), f.Name, f.Depth, _selected.Contains(path), () => _open(f.File)), path, false);
+        return Keep(new ChangedFileRow(_look(f.File), f.Name, f.Depth, _selected.Contains(path), () => _open(f.File), TintNames), path, false);
     }
 
     private Border Keep(ChangedFileRow row, string path, bool folder)

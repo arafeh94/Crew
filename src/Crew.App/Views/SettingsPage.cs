@@ -98,7 +98,7 @@ public sealed partial class SettingsPage
     private readonly ComboBox _agentProvider = new() { Header = "Agent", MinWidth = 220 };
     private readonly TextBox _agentRunner = new() { Header = "Runner (optional)", PlaceholderText = "claude", MinWidth = 260 };
     private readonly StackPanel _commandRows = new() { Spacing = 8 };
-    private readonly List<(ComboBox Program, ComboBox Project, TextBox Title, TextBox Command, MergeToggle Merge, UIElement Row)> _commands = [];
+    private readonly List<(ComboBox Program, ComboBox Project, TextBox Title, TextBox Command, FlagToggle Merge, FlagToggle Run, UIElement Row)> _commands = [];
     private readonly ListView _terminalList = SettingsKit.ReorderList(6);
     private readonly Grid _terminalHead = TerminalGrid(new Border(),
         ColumnHead("Name"), ColumnHead("Command"), ColumnHead("Folder"), ColumnHead("Crew tools"), ColumnHead("Default"), new Border());
@@ -837,6 +837,7 @@ public sealed partial class SettingsPage
             Title = c.Title.Text.Trim(),
             Command = c.Command.Text.Trim(),
             Merge = c.Merge.IsChecked == true,
+            Run = c.Run.IsChecked == true,
         })
         .Where(c => c.Runnable)
         .ToList();
@@ -882,7 +883,7 @@ public sealed partial class SettingsPage
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(isDefault, "Opened by +");
         var tools = new CheckBox { IsChecked = p?.CrewTools == true, MinWidth = 0, Padding = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Center };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tools, "Give it Crew's tools (Claude Code)");
-        ToolTipService.SetToolTip(tools, "Adds --mcp-config with Crew's tools: open issues and diffs in Crew, Jira, pull requests. For Claude Code and its launchers.");
+        Hint(tools, "Adds --mcp-config with Crew's tools: open issues and diffs in Crew, Jira, pull requests. For Claude Code and its launchers.");
         var remove = IconButton("\uE74D", "Remove terminal");
         remove.VerticalAlignment = VerticalAlignment.Center;
         var grip = new FontIcon { Glyph = "\uE76F", FontSize = 12, Foreground = Theme.B(Theme.Current.Text3) };
@@ -1031,7 +1032,8 @@ public sealed partial class SettingsPage
         void Hint() => command.PlaceholderText = CommandRunner.IsAgent((program.SelectedItem as ComboBoxItem)?.Tag as string ?? "terminal") ? "First message (optional)" : "pytest -q";
         Hint();
         program.SelectionChanged += (_, _) => Hint();
-        var merge = new MergeToggle(c?.Merge == true);
+        var merge = new FlagToggle(MergeDialog.Glyph, "Offer on the merge button", c?.Merge == true);
+        var run = new FlagToggle("\uE768", "The project's Run (▶ in Files)", c?.Run == true);
         MentionPopup.AttachPlaceholders(command, () => CommandPlaceholders(merge.IsChecked == true));
         var remove = IconButton("\uE74D", "Remove command");
         remove.VerticalAlignment = VerticalAlignment.Center;
@@ -1039,11 +1041,11 @@ public sealed partial class SettingsPage
         // A table: the column names once above the rows, every row on the same columns.
         if (_commandRows.Children.Count == 0)
             _commandRows.Children.Add(CommandGrid(
-                ColumnHead("Program"), ColumnHead("Project"), ColumnHead("Title"), ColumnHead("Command"), EndHead("Merge")));
-        // The last column: the merge toggle, then the bin.
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Children = { merge.Root, remove } };
+                ColumnHead("Program"), ColumnHead("Project"), ColumnHead("Title"), ColumnHead("Command"), EndHead("Run · Merge")));
+        // The last column: the Run and merge toggles, then the bin.
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Children = { run.Root, merge.Root, remove } };
         var row = CommandGrid(program, project, title, command, actions);
-        var entry = (program, project, title, command, merge, (UIElement)row);
+        var entry = (program, project, title, command, merge, run, (UIElement)row);
         _commands.Add(entry);
         _commandRows.Children.Add(row);
         remove.Click += (_, _) =>
@@ -1084,27 +1086,30 @@ public sealed partial class SettingsPage
     ];
 
     /// <summary>
-    /// The Commands table's Merge: the merge icon is the toggle, tinted in the accent when the command is offered on
-    /// the merge button of its project's pull requests, grey when not. A click flips it.
+    /// A Commands row's flag (Run: ▶ in the Git tab's Files runs it; Merge: offered on the merge button of its
+    /// project's pull requests): its icon is the toggle, tinted in the accent when on, grey when off. A click flips it.
     /// </summary>
-    private sealed class MergeToggle
+    private sealed class FlagToggle
     {
         private readonly Border _back = new() { CornerRadius = new CornerRadius(6), VerticalAlignment = VerticalAlignment.Center };
-        private readonly FontIcon _icon = new() { Glyph = MergeDialog.Glyph, FontSize = 15 };
+        private readonly FontIcon _icon;
         private readonly Button _button;
+        private readonly string _name;
         private bool _on;
 
         public FrameworkElement Root => _back;
 
-        public MergeToggle(bool on)
+        public FlagToggle(string glyph, string name, bool on)
         {
-            _button = IconButton(_icon, "Offer on the merge button");
+            _name = name;
+            _icon = new FontIcon { Glyph = glyph, FontSize = 15 };
+            _button = IconButton(_icon, name);
             _button.Click += (_, _) => IsChecked = !_on;
             _back.Child = _button;
             IsChecked = on;
         }
 
-        /// <summary>On: offered on the merge button (the name a CheckBox would have, so saving reads it the same).</summary>
+        /// <summary>On or off (the name a CheckBox would have, so saving reads it the same).</summary>
         public bool? IsChecked
         {
             get => _on;
@@ -1114,7 +1119,7 @@ public sealed partial class SettingsPage
                 var p = Theme.Current;
                 _back.Background = _on ? Theme.Soft(p.Accent) : null;
                 _icon.Foreground = Theme.B(_on ? p.AccentText : p.Text3);
-                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_button, _on ? "Offered on the merge button (on)" : "Offer on the merge button (off)");
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_button, _name + (_on ? " (on)" : " (off)"));
             }
         }
     }
@@ -1128,7 +1133,7 @@ public sealed partial class SettingsPage
     }
 
     private static Grid CommandGrid(params FrameworkElement[] cells) =>
-        TableRow([new GridLength(120), new GridLength(155), new GridLength(120), new GridLength(1, GridUnitType.Star), new GridLength(96)], cells); // the command gets the room
+        TableRow([new GridLength(120), new GridLength(155), new GridLength(120), new GridLength(1, GridUnitType.Star), new GridLength(128)], cells); // the command gets the room; the last: ▶, merge, bin
 
     /// <summary>One row of a settings table (Commands, Terminals): fixed columns, cells centred vertically.</summary>
     private static Grid TableRow(GridLength[] widths, FrameworkElement[] cells)

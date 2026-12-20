@@ -1,5 +1,9 @@
 /* The diff view's own parts: side headers and review threads. Every colour is the Crew theme's (--card, --text1, …),
    set by main.js from Crew's theme message. */
+:root {
+  /* As main.js's CODE_FONT: JetBrains Mono when it's installed, else Cascadia Mono. */
+  --code-font: 'JetBrains Mono', 'JetBrainsMono Nerd Font Mono', 'JetBrainsMono NFM', 'Cascadia Mono', Consolas, monospace;
+}
 html, body {
   margin: 0;
   height: 100%;
@@ -14,7 +18,7 @@ body { display: flex; flex-direction: column; }
   display: flex;
   flex: none;
   border-bottom: 1px solid var(--border);
-  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-family: var(--code-font);
   font-size: 12.5px;
   color: var(--text2);
 }
@@ -65,9 +69,9 @@ body { display: flex; flex-direction: column; }
   margin-bottom: 4px;
 }
 .before-head .codicon { font-size: 13px; color: var(--text3); }
-.before-ref { font-family: 'Cascadia Mono', Consolas, monospace; color: var(--text2); }
+.before-ref { font-family: var(--code-font); color: var(--text2); }
 .before-did { margin-left: auto; font-weight: 600; color: var(--text1); }
-.before-lines { font-family: 'Cascadia Mono', Consolas, monospace; color: var(--text2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.before-lines { font-family: var(--code-font); color: var(--text2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .bl.removed { text-decoration: line-through; background: var(--critical-soft); }
 .before-none { font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; font-size: 12.5px; font-style: italic; color: var(--text3); }
 .conflict-new { background: var(--success); width: 3px !important; margin-left: 2px; }
@@ -93,7 +97,7 @@ body { display: flex; flex-direction: column; }
 .who.dim { color: var(--text2); font-size: 13px; }
 .when { font-size: 12.5px; color: var(--text3); }
 .body { margin-top: 4px; color: var(--text1); white-space: pre-wrap; overflow-wrap: anywhere; }
-.body code { font-family: 'Cascadia Mono', Consolas, monospace; font-size: 0.93em; color: var(--accentText); }
+.body code { font-family: var(--code-font); font-size: 0.93em; color: var(--accentText); }
 
 .avatar {
   border-radius: 50%;
@@ -219,7 +223,7 @@ body { display: flex; flex-direction: column; }
   font-size: 12.5px;
   color: var(--text2);
 }
-#peekWhere { font-family: 'Cascadia Mono', Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#peekWhere { font-family: var(--code-font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #peekPath { color: var(--text3); white-space: nowrap; }
 #peekEditor { flex: 1 1 auto; min-height: 0; }
 .def-line { background: var(--info-soft); box-shadow: inset 3px 0 var(--accent); }

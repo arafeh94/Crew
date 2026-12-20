@@ -52,13 +52,15 @@ public sealed class GitWorkbench(IGitRunner git)
 
     /// <summary>
     /// The Files tab's listing: <see cref="FilesOnDiskAsync"/>'s files and the folders with nothing listed in them (a
-    /// new empty folder), not ignored ones. Reads only.
+    /// new empty folder), and apart from them what git ignores (<see cref="RepoFiles.Ignored"/>: .env, a whole .venv/ as
+    /// one folder). Reads only.
     /// </summary>
-    public async Task<(IReadOnlyList<RepoFile> Files, IReadOnlyList<string> Folders)> FolderAsync(string repo, CancellationToken ct)
+    public async Task<RepoFolder> FolderAsync(string repo, CancellationToken ct)
     {
         var listed = git.RunAsync(repo, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], ct);
         var status = git.RunAsync(repo, ["status", "--porcelain=v1", "-z", "--untracked-files=all"], ct);
         var dirs = git.RunAsync(repo, ["ls-files", "-z", "--others", "--exclude-standard", "--directory"], ct);
+        var ignoredList = git.RunAsync(repo, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], ct);
         var files = RepoFiles.Parse(await listed, await status);
         IEnumerable<string> Inside(string dir)
         {
@@ -70,7 +72,57 @@ public sealed class GitWorkbench(IGitRunner git)
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
         }
-        return (files, RepoFiles.EmptyFolders(await dirs, files, Inside));
+        var ignored = RepoFiles.Ignored(await ignoredList);
+        return new RepoFolder(files, RepoFiles.EmptyFolders(await dirs, files, Inside), ignored.Files, ignored.Folders);
+    }
+
+    /// <summary>The uncommitted changes (<see cref="RepoFiles.Changes"/>), new files and deleted ones too. Reads only.</summary>
+    public async Task<IReadOnlyList<WorkChange>> ChangesAsync(string repo, CancellationToken ct) =>
+        RepoFiles.Changes(await git.RunAsync(repo, ["status", "--porcelain=v1", "-z", "--untracked-files=all"], ct));
+
+    /// <summary>
+    /// Commits the changes, as they are in the folder, on the checked-out branch: all of them, or only
+    /// <paramref name="only"/> (the others stay uncommitted, staged or not as they were). <paramref name="message"/>'s
+    /// first line is the summary. Refused while a file is in conflict. Returns the new commit's short hash.
+    /// </summary>
+    public async Task<string> CommitAsync(string repo, string message, IReadOnlyList<WorkChange>? only, CancellationToken ct)
+    {
+        var (summary, body) = SplitMessage(message);
+        if (summary.Length == 0) throw new InvalidOperationException("Write a summary for the commit.");
+        var changes = await ChangesAsync(repo, ct);
+        if (changes.Any(c => c.Status == "C")) throw new InvalidOperationException("Resolve the conflicts first: a file is still in conflict.");
+        var picked = only is null ? changes : changes.Where(c => only.Any(o => o.Path == c.Path)).ToList();
+        if (picked.Count == 0) throw new InvalidOperationException("Nothing to commit: no file has changes.");
+        List<string> args = ["commit", "--quiet", "-m", summary];
+        if (body.Length > 0) args.AddRange(["-m", body]);
+        if (picked.Count == changes.Count)
+        {
+            await git.RunAsync(repo, ["add", "-A"], ct);
+            await git.RunAsync(repo, args, ct);
+        }
+        else
+        {
+            // The picked paths, from a file (a long list is past what a command line holds): staged, then committed alone.
+            var list = Path.Combine(Path.GetTempPath(), "crew-commit-" + Guid.NewGuid().ToString("N")[..8]);
+            try
+            {
+                await File.WriteAllTextAsync(list, string.Join('\0', picked.Select(c => c.Path)), ct);
+                await git.RunAsync(repo, ["add", "-A", "--pathspec-from-file=" + list, "--pathspec-file-nul"], ct);
+                var paths = picked.Select(c => c.Path).Concat(picked.Where(c => c.From is not null).Select(c => c.From!));
+                await File.WriteAllTextAsync(list, string.Join('\0', paths), ct);
+                await git.RunAsync(repo, [.. args, "--pathspec-from-file=" + list, "--pathspec-file-nul"], ct);
+            }
+            finally { try { File.Delete(list); } catch (IOException) { } }
+        }
+        return (await git.RunAsync(repo, ["rev-parse", "--short", "HEAD"], ct)).Trim();
+    }
+
+    /// <summary>A commit message's summary (its first line) and the rest, each trimmed.</summary>
+    public static (string Summary, string Body) SplitMessage(string message)
+    {
+        var text = message.Replace("\r\n", "\n").Trim();
+        var cut = text.IndexOf('\n');
+        return cut < 0 ? (text, "") : (text[..cut].Trim(), text[(cut + 1)..].Trim());
     }
 
     /// <summary>

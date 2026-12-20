@@ -1,0 +1,12 @@
+{
+  "name": "Jinja2",
+  "version": "1.0",
+  "type": "language",
+  "icon": "",
+  "color": "critical",
+  "description": "Colours Jinja2 templates: tags, expressions, filters, comments and the HTML around them.",
+  "extensions": [".j2", ".jinja", ".jinja2"],
+  "filenames": [],
+  "prefixes": [],
+  "preinstalled": true
+}

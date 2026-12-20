@@ -136,6 +136,9 @@ function keptSplit() {
   return r >= 0.05 && r <= 0.95 ? r : 0.5;
 }
 
+// The code font: JetBrains Mono, IntelliJ's, when it's installed (as itself or a Nerd Font build), else Cascadia Mono.
+const CODE_FONT = "'JetBrains Mono', 'JetBrainsMono Nerd Font Mono', 'JetBrainsMono NFM', 'Cascadia Mono', Consolas, monospace";
+
 const diff = monaco.editor.createDiffEditor($('editor'), {
   readOnly: true,
   originalEditable: false,
@@ -161,7 +164,7 @@ const diff = monaco.editor.createDiffEditor($('editor'), {
   folding: false,
   lineNumbersMinChars: 4,
   lineDecorationsWidth: 6,
-  fontFamily: "'Cascadia Mono', Consolas, monospace",
+  fontFamily: CODE_FONT, disableLayerHinting: true,
   fontSize,
   renderLineHighlight: 'none',
   occurrencesHighlight: 'off',
@@ -249,7 +252,7 @@ function oneEditor() {
     folding: true,
     lineNumbersMinChars: 4,
     lineDecorationsWidth: 10,
-    fontFamily: "'Cascadia Mono', Consolas, monospace",
+    fontFamily: CODE_FONT, disableLayerHinting: true,
     fontSize,
     renderLineHighlight: 'line',
     occurrencesHighlight: 'singleFile',
@@ -268,7 +271,52 @@ function oneEditor() {
   });
   one.onDidChangeModelContent(markDirty);
   one.onDidChangeCursorPosition(cursorSoon);
+  one.onKeyDown(indentBlankLine);
   return one;
+}
+
+/**
+ * Typing on an empty line (a blank one clicked into, or the line Enter made under one) starts at the indent the code
+ * there has, as in PyCharm, not at the margin: the line gets that indent first, then the character.
+ */
+function indentBlankLine(e) {
+  const k = e.browserEvent;
+  if (k.ctrlKey || k.altKey || k.metaKey || k.isComposing || k.key.length !== 1 || k.key === ' ') return;
+  const model = one.getModel();
+  const sel = one.getSelections();
+  if (!model || !docOf(model) || one.getOption(monaco.editor.EditorOption.readOnly) || sel?.length !== 1 || !sel[0].isEmpty()) return;
+  const line = sel[0].positionLineNumber;
+  if (model.getLineLength(line) !== 0 || ['markdown', 'plaintext'].includes(model.getLanguageId())) return;
+  const indent = blankIndent(model, line, k.key);
+  if (!indent) return;
+  const at = new monaco.Selection(line, indent.length + 1, line, indent.length + 1);
+  one.executeEdits('crew-indent', [{ range: new monaco.Range(line, 1, line, 1), text: indent }], [at]);
+}
+
+/**
+ * An empty line's indent: a level more than the line above (the nearest with text) when that one opens a block (ends
+ * with : { [ or (), else the smaller of the lines above's and below's (a blank line between two functions is at the
+ * margin, one inside a body at the body's).
+ */
+function blankIndent(model, line, typed) {
+  const near = (step) => {
+    for (let n = line + step; n >= 1 && n <= model.getLineCount(); n += step) {
+      const text = model.getLineContent(n);
+      if (text.trim() !== '') return text;
+    }
+    return null;
+  };
+  const above = near(-1);
+  if (above === null) return '';
+  const indentOf = (text) => text.match(/^\s*/)[0];
+  const code = above.replace(/\s+(#|\/\/).*$/, '').trimEnd(); // a comment after it doesn't count
+  if (/[:{[(]$/.test(code) && !/[}\])]/.test(typed)) {
+    const o = model.getOptions();
+    return indentOf(above) + (o.insertSpaces ? ' '.repeat(o.indentSize || o.tabSize) : '\t');
+  }
+  const below = near(+1);
+  const a = indentOf(above);
+  return below !== null && indentOf(below).length < a.length ? indentOf(below) : a;
 }
 
 /** A file opened (or read again from the folder): its text, viewer and how to show it. */
@@ -897,7 +945,7 @@ function showPeek(uri, line, info) {
     peekEditor = monaco.editor.create($('peekEditor'), {
       readOnly: true, domReadOnly: true, automaticLayout: true, minimap: { enabled: false }, scrollBeyondLastLine: false,
       glyphMargin: false, folding: false, lineNumbersMinChars: 4, lineDecorationsWidth: 6, renderLineHighlight: 'none',
-      fontFamily: "'Cascadia Mono', Consolas, monospace", fontSize, occurrencesHighlight: 'off', selectionHighlight: true,
+      fontFamily: CODE_FONT, disableLayerHinting: true, fontSize, occurrencesHighlight: 'off', selectionHighlight: true,
       stickyScroll: { enabled: false }, fixedOverflowWidgets: true, wordWrap: 'on',
       scrollbar: { verticalScrollbarSize: 12, horizontalScrollbarSize: 12, useShadows: false },
       readOnlyMessage: { value: 'Read-only: the file as the branch has it.' },

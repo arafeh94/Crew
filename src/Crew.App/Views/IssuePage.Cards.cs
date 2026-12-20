@@ -81,7 +81,7 @@ public sealed partial class IssuePage
         _redraws.Drop(); // this is the redraw a closed dropdown would have run
         _title.Text = i.Summary;
         // The one hover hint the lead asked for: long titles are cut with "…", so hovering shows the whole title.
-        ToolTipService.SetToolTip(_title, i.Summary);
+        Hint(_title, i.Summary);
         TitleChanged?.Invoke(i.Summary);
         WirePriority();
         WireType();
@@ -742,7 +742,7 @@ public sealed partial class IssuePage
         if (a.Summary != b.Summary)
         {
             _title.Text = b.Summary;
-            ToolTipService.SetToolTip(_title, b.Summary);
+            Hint(_title, b.Summary);
             TitleChanged?.Invoke(b.Summary);
         }
         if (!a.Status.Equals(b.Status, StringComparison.OrdinalIgnoreCase) || a.StatusCategoryChanged != b.StatusCategoryChanged || before.History.Count != now.History.Count)

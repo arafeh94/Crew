@@ -531,7 +531,45 @@ internal static partial class WindowHelpers
         var clear = new SolidColorBrush(Colors.Transparent);
         Paint(b, clear, Hex(p.Text1, 0x14), Hex(p.Text1, 0x24), Hex(p.Text2), Hex(p.Text1), clear, clear);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, name);
+        NameHint(b); // an icon says little: its name shows when the pointer rests on it
         return b;
+    }
+
+    /// <summary>
+    /// A short hint shown when the pointer rests on <paramref name="e"/> (WinUI's tooltip, after its hover delay): what
+    /// an icon or a block does, in a few words, kept off the page. Empty text takes it away; calling again changes it.
+    /// One look everywhere: the card colour, a border, primary text.
+    /// </summary>
+    /// <param name="placement">Where it shows (the sidebar's, to the right); WinUI's own place when null.</param>
+    public static void Hint(FrameworkElement e, string text, Microsoft.UI.Xaml.Controls.Primitives.PlacementMode? placement = null)
+    {
+        if (text.Length == 0)
+        {
+            if (ToolTipService.GetToolTip(e) is not null) ToolTipService.SetToolTip(e, null);
+            return;
+        }
+        if (ToolTipService.GetToolTip(e) is ToolTip { Content: TextBlock shown })
+        {
+            shown.Text = text;
+            return;
+        }
+        var p = Crew.App.Services.Theme.Current;
+        var tip = new ToolTip
+        {
+            Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, MaxWidth = 280, FontSize = 12.5, Foreground = Crew.App.Services.Theme.B(p.Text1) },
+            Background = Crew.App.Services.Theme.B(p.Card),
+            BorderBrush = Crew.App.Services.Theme.B(p.Border),
+        };
+        if (placement is { } at) tip.Placement = at;
+        ToolTipService.SetToolTip(e, tip);
+    }
+
+    /// <summary>The element's accessible name as its <see cref="Hint"/>, following the name when it changes (Code → Preview).</summary>
+    public static void NameHint(FrameworkElement e)
+    {
+        void Show() => Hint(e, Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(e) ?? "");
+        Show();
+        e.RegisterPropertyChangedCallback(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, (_, _) => Show());
     }
 
     /// <summary>
@@ -571,7 +609,7 @@ internal static partial class WindowHelpers
             Margin = new Thickness(8, 0, 0, 0),
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(icon, text);
-        ToolTipService.SetToolTip(icon, new ToolTip { Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, MaxWidth = 280 } });
+        Hint(icon, text);
         return icon;
     }
 

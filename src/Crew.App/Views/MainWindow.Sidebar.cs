@@ -93,8 +93,7 @@ public sealed partial class MainWindow
     private static void Named(Button b, string name)
     {
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, name);
-        if (ToolTipService.GetToolTip(b) is ToolTip tip) tip.Content = name;
-        else ToolTipService.SetToolTip(b, new ToolTip { Content = name, Placement = Microsoft.UI.Xaml.Controls.Primitives.PlacementMode.Right });
+        Hint(b, name, Microsoft.UI.Xaml.Controls.Primitives.PlacementMode.Right);
     }
 
     /// <summary>

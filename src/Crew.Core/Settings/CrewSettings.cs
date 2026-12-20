@@ -625,6 +625,20 @@ public class ProjectCommand
     public string Command { get; set; } = "";
     /// <summary>Also offered on the merge button for this project's pull requests (Git.MergeMethods).</summary>
     public bool Merge { get; set; }
+    /// <summary>The project's Run: the ▶ in the Git tab's Files runs it, in a terminal in the bottom panel.</summary>
+    public bool Run { get; set; }
+
+    /// <summary>
+    /// The command ▶ runs in <paramref name="project"/>: the one marked Run for that project, else one marked Run for
+    /// any project; null when none is.
+    /// </summary>
+    public static ProjectCommand? RunFor(IEnumerable<ProjectCommand> commands, string project)
+    {
+        static string Norm(string path) => path.Trim().TrimEnd('\\', '/').Replace('/', '\\');
+        var marked = commands.Where(c => c.Run && c.Runnable).ToList();
+        return marked.FirstOrDefault(c => !c.ForCurrentProject && string.Equals(Norm(c.Project), Norm(project), StringComparison.OrdinalIgnoreCase))
+            ?? marked.FirstOrDefault(c => c.ForCurrentProject);
+    }
 
     [System.Text.Json.Serialization.JsonIgnore]
     public bool ForCurrentProject => Project == CurrentProject;
@@ -644,5 +658,5 @@ public class ProjectCommand
 
     /// <summary>This command run in <paramref name="folder"/>, with <paramref name="command"/> as its text when given.</summary>
     public ProjectCommand In(string folder, string? command = null) =>
-        new() { Program = Program, Project = folder, Title = Title, Command = command ?? Command, Merge = Merge };
+        new() { Program = Program, Project = folder, Title = Title, Command = command ?? Command, Merge = Merge, Run = Run };
 }

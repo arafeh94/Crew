@@ -64,7 +64,7 @@ public sealed class MergeButton
         root.VerticalAlignment = VerticalAlignment.Center;
         Root = root;
         // Right-click: ask GitHub again which methods the repos allow, and re-read their commands.
-        ToolTipService.SetToolTip(_main, "Right-click to refresh the merge methods");
+        Hint(_main, "Right-click to refresh the merge methods");
         Root.RightTapped += (_, e) => { e.Handled = true; Reload(); };
         _main.Click += async (_, _) => await RunAsync();
         // A pick on one merge button shows on all of them (it's one remembered choice).
