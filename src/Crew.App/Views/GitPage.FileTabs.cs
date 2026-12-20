@@ -189,6 +189,9 @@ internal sealed partial class GitPage
         };
         _fileCode.DocSave += (key, text) => _ = SaveAsync(key, text);
         _fileCode.DocFormat += (key, text, version) => _ = FormatAsync(key, text, version);
+        _fileCode.Blame += key => { if (TabOf(key) is { Diff: false } t) _ = BlameAsync(t, quiet: false); };
+        _fileCode.BlameOff += key => _blamed.Remove(key);
+        _fileCode.BlameCommit += (key, hash, action) => { if (TabOf(key) is { } t) _ = BlameCommitAsync(t, hash, action); };
         _fileCode.DocCursor += (line, col, lang, eol) =>
         {
             if (_activeTab is not { Diff: false } t) return;
@@ -668,6 +671,7 @@ internal sealed partial class GitPage
         list.Tabs.RemoveAt(at);
         if (list == _tabsHere) _tabStrip.Children.Remove(t.Root);
         if (!t.Diff) _fileCode.CloseDoc(t.Key);
+        (_, _) = (_blamed.Remove(t.Key), _blames.Remove(t.Key));
         PlaceChanged();
         if (list.Active == t)
         {
@@ -788,6 +792,7 @@ internal sealed partial class GitPage
             _fileCode.SavedDoc(key, text);
             ok = true;
             if (t.Repo == _repo) _ = LoadDirAsync(); // its status letter
+            if (_blamed.Contains(key)) _ = BlameAsync(t, quiet: true); // its annotations, as git now reads them
         }
         finally
         {
@@ -836,6 +841,67 @@ internal sealed partial class GitPage
         finally
         {
             _formatting.Remove(key);
+        }
+    }
+
+    // ---- Git blame (F10) ----------------------------------------------------------------------------------------------
+
+    /// <summary>The open files annotated with git blame (by key): read again each time one is saved.</summary>
+    private readonly HashSet<string> _blamed = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Blame> _blames = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Who last changed each line of the file, beside its line numbers (the file is saved first, so its lines are the
+    /// ones git reads). <paramref name="quiet"/>: read again after a save, saying nothing.
+    /// </summary>
+    private async Task BlameAsync(FileTab t, bool quiet)
+    {
+        if (!quiet && t.Dirty && !await SaveTabAsync(t)) { Toast(_root, "Save the file first: git blame reads it from the folder.", error: true); return; }
+        var (repo, path, key) = (t.Repo, t.Path, t.Key);
+        try
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var blame = await Task.Run(() => _git.BlameAsync(repo, path, CancellationToken.None));
+            if (TabOf(key) is null || (quiet && !_blamed.Contains(key))) return;
+            if (!quiet && blame.Commits.Count == 0)
+            {
+                Toast(_root, $"{RepoFileOps.NameOf(path)} isn't committed yet: no history to show.");
+                return;
+            }
+            _blamed.Add(key);
+            _blames[key] = blame;
+            _fileCode.ShowBlame(key, new
+            {
+                lines = blame.Lines,
+                commits = blame.Commits.ToDictionary(c => c.Key, c => new { author = c.Value.Author, time = c.Value.When.ToUnixTimeMilliseconds(), summary = c.Value.Summary }),
+            });
+            Log.Write($"timing: git blame {path}: {blame.Lines.Count} lines in {watch.ElapsedMilliseconds} ms");
+        }
+        catch (Exception ex) when (ex is GitException or IOException)
+        {
+            if (!quiet) Toast(_root, "Couldn't read git blame: " + First(ex.Message), error: true);
+        }
+    }
+
+    /// <summary>A blamed line's card: Copy hash, or Show commit (what it changed in this file, in a tab of its own).</summary>
+    private async Task BlameCommitAsync(FileTab t, string hash, string action)
+    {
+        if (action == "copy") { CopyText(hash); Toast(_root, "Copied " + hash[..Math.Min(8, hash.Length)]); return; }
+        if (!_blames.TryGetValue(t.Key, out var blame) || !blame.Commits.TryGetValue(hash, out var c)) return;
+        var repo = t.Repo;
+        try
+        {
+            var (old, now) = await Task.Run(async () => (
+                c.Previous is { } prev ? await _git.AtAsync(repo, prev, c.PreviousPath ?? c.Path, CancellationToken.None) : null,
+                await _git.AtAsync(repo, c.Hash, c.Path, CancellationToken.None)));
+            if (repo != _repo) return;
+            var shortHash = c.Hash[..8];
+            OpenDiff($"commit:{c.Hash}:{c.Path}", t.Path, $"{RepoFileOps.NameOf(c.Path)} · {shortHash}",
+                (c.Previous is { } p ? p[..8] : "Before", $"{shortHash} · {c.Summary}", old ?? "", now ?? ""));
+        }
+        catch (Exception ex) when (ex is GitException or IOException)
+        {
+            Toast(_root, "Couldn't read the commit: " + First(ex.Message), error: true);
         }
     }
 

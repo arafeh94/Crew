@@ -206,6 +206,18 @@ body { display: flex; flex-direction: column; }
 .occurrence.on { background: var(--occ-on); box-shadow: inset 0 0 0 1px var(--accent); }
 
 /* A definition in a file outside this diff: read-only over the diff, with Back. */
+/* git blame (F10): a line's commit, from a click on its annotation. */
+.blame-card {
+  position: fixed; z-index: 60; max-width: 440px; padding: 10px 12px 6px; display: flex; flex-direction: column; gap: 6px;
+  background: var(--card2); color: var(--text1); border: 1px solid var(--border); border-radius: 8px;
+  font: 12.5px/1.4 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+}
+.blame-when { color: var(--text3); }
+.blame-what { color: var(--text2); overflow-wrap: anywhere; }
+.blame-hash { font-family: var(--code-font); color: var(--accent); }
+.blame-acts { display: flex; gap: 4px; margin-left: -8px; }
+.blame-acts .btn { min-height: 28px; padding: 0 8px; }
+
 #peek { position: absolute; inset: 0; z-index: 50; display: flex; flex-direction: column; background: var(--card); }
 #peekBar { display: flex; align-items: center; gap: 12px; flex: none; padding: 8px 12px; border-bottom: 1px solid var(--border); }
 #peekBack { background: var(--card2); }

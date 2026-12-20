@@ -272,6 +272,9 @@ function oneEditor() {
   one.onDidChangeModelContent(markDirty);
   one.onDidChangeCursorPosition(cursorSoon);
   one.onKeyDown(indentBlankLine);
+  one.onDidChangeModelContent(shiftBlame);
+  one.onMouseDown(blameClick);
+  one.onDidScrollChange(closeBlameCard);
   addFileActions(one);
   return one;
 }
@@ -294,6 +297,135 @@ function addFileActions(ed) {
     id: 'crew.format', label: 'Format Document', precondition: 'crewFormat', contextMenuGroupId: '0_crew', contextMenuOrder: 2,
     keybindings: [KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyL], run: () => formatDoc(docOn),
   });
+  ed.addAction({ id: 'crew.blame', label: 'Git Blame', contextMenuGroupId: '0_crew', contextMenuOrder: 3, keybindings: [KeyCode.F10], run: toggleBlame });
+}
+
+// ---------------------------------------------------------------- git blame (F10): who last changed each line
+//
+// As PyCharm's Annotate with Git Blame: the date and the author's last name beside each line's number (nothing for a
+// line not committed yet). Crew reads git blame (docBlame); a click on a line's annotation shows its commit, with Show
+// commit and Copy hash. Typing moves the annotations with their lines (an edited line has none) until the file is
+// saved, when Crew reads them again. F10 again turns them off.
+
+function toggleBlame() {
+  const d = docs.get(docOn);
+  if (!d?.model) return;
+  closeBlameCard();
+  if (d.blame) {
+    d.blame = null;
+    applyBlame(d);
+    send({ type: 'blameOff', path: d.path });
+  } else send({ type: 'blame', path: d.path });
+}
+
+/** Crew's blame for a file (null: off). */
+function setBlame(path, blame) {
+  const d = docs.get(path);
+  if (!d) return;
+  if (blame) {
+    const commits = {};
+    let width = 0;
+    for (const [hash, c] of Object.entries(blame.commits ?? {})) {
+      const when = new Date(c.time);
+      const name = (c.author.trim().split(/\s+/).pop() || c.author).slice(0, 14);
+      const label = `${when.toLocaleDateString()} ${name}`;
+      commits[hash] = { ...c, hash, when, label };
+      width = Math.max(width, label.length);
+    }
+    d.blame = { lines: [...(blame.lines ?? [])], commits, width };
+  } else d.blame = null;
+  if (docOn === path) applyBlame(d);
+}
+
+/** The line numbers with the annotations before them, or plain. */
+function applyBlame(d) {
+  const ed = oneEditor();
+  const b = d?.blame;
+  if (!b) { ed.updateOptions({ lineNumbers: 'on', lineNumbersMinChars: 4 }); return; }
+  const pad = (s, n, left) => (left ? s.padStart(n) : s.padEnd(n)).replace(/ /g, '\u00a0'); // spaces collapse in HTML
+  const digits = Math.max(3, String(d.model.getLineCount()).length);
+  ed.updateOptions({
+    lineNumbers: (n) => pad(b.commits[b.lines[n - 1]]?.label ?? '', b.width, false) + '\u00a0\u00a0' + pad(String(n), digits, true),
+    lineNumbersMinChars: b.width + 2 + digits,
+  });
+}
+
+/** Typing moves the annotations with their lines; a line edited or added has none until Crew reads them again. */
+function shiftBlame(e) {
+  const d = docs.get(docOn);
+  if (!d?.blame || one.getModel() !== d.model) return;
+  const lines = d.blame.lines;
+  const one1 = e.changes.length === 1;
+  for (const c of [...e.changes].sort((a, b) => b.range.startLineNumber - a.range.startLineNumber)) {
+    const { startLineNumber: start, endLineNumber: end, startColumn, endColumn } = c.range;
+    const removed = end - start;
+    const segs = c.text.split('\n');
+    const added = segs.length - 1;
+    const nulls = (n) => new Array(n).fill(null);
+    if (one1 && c.rangeLength === 0 && added > 0 && d.model.getLineContent(start + added).length === segs[added].length) {
+      lines.splice(start, 0, ...nulls(added)); // Enter at a line's end: new lines below it, the line as it was
+    } else if (one1 && c.rangeLength === 0 && added > 0 && startColumn === 1 && c.text.endsWith('\n')) {
+      lines.splice(start - 1, 0, ...nulls(added)); // new lines above: the line itself moves down as it was
+    } else if (c.text === '' && startColumn === 1 && endColumn === 1 && removed > 0) {
+      lines.splice(start - 1, removed); // whole lines deleted: the ones after keep theirs
+    } else {
+      lines.splice(start - 1, removed + 1, ...nulls(added + 1)); // the lines edited have none until it's read again
+    }
+  }
+  applyBlame(d);
+}
+
+let blameCard = null;
+
+function blameClick(e) {
+  const d = docs.get(docOn);
+  if (!d?.blame || e.target.type !== monaco.editor.MouseTargetType.GUTTER_LINE_NUMBERS) { closeBlameCard(); return; }
+  const line = e.target.position?.lineNumber ?? 0;
+  const c = d.blame.commits[d.blame.lines[line - 1]];
+  showBlameCard(d, c, e.event.browserEvent.clientX, e.event.browserEvent.clientY);
+}
+
+function showBlameCard(d, c, x, y) {
+  closeBlameCard();
+  const card = el('div', 'blame-card');
+  card.id = 'blameCard';
+  if (!c) card.append(el('div', 'blame-who', 'Not committed yet'));
+  else {
+    const who = el('div', 'blame-who');
+    who.append(el('b', '', c.author), el('span', 'blame-when', ` · ${ago(c.when)} · ${c.when.toLocaleString()}`));
+    const what = el('div', 'blame-what');
+    what.append(el('span', 'blame-hash', c.hash.slice(0, 8)), el('span', '', ' ' + c.summary));
+    const acts = el('div', 'blame-acts');
+    const show = el('button', 'btn', 'Show commit');
+    show.onclick = () => { closeBlameCard(); send({ type: 'blameCommit', path: d.path, hash: c.hash, action: 'show' }); };
+    const copy = el('button', 'btn', 'Copy hash');
+    copy.onclick = () => { closeBlameCard(); send({ type: 'blameCommit', path: d.path, hash: c.hash, action: 'copy' }); };
+    acts.append(show, copy);
+    card.append(who, what, acts);
+  }
+  for (const type of ['pointerdown', 'mousedown']) card.addEventListener(type, (ev) => ev.stopPropagation());
+  document.body.append(card);
+  const r = card.getBoundingClientRect();
+  card.style.left = `${Math.max(8, Math.min(x + 8, innerWidth - r.width - 8))}px`;
+  card.style.top = `${y + 14 + r.height > innerHeight ? Math.max(8, y - r.height - 8) : y + 14}px`;
+  blameCard = card;
+}
+
+function closeBlameCard() {
+  blameCard?.remove();
+  blameCard = null;
+}
+
+/** "3 days ago", as Crew says it. */
+function ago(when) {
+  const s = (Date.now() - when.getTime()) / 1000;
+  const n = (v, u) => `${Math.floor(v)} ${u}${Math.floor(v) === 1 ? '' : 's'} ago`;
+  if (s < 60) return 'just now';
+  if (s < 3600) return n(s / 60, 'minute');
+  if (s < 86400) return n(s / 3600, 'hour');
+  if (s < 86400 * 30) return n(s / 86400, 'day');
+  if (s < 86400 * 365) return n(s / 86400 / 30, 'month');
+  return n(s / 86400 / 365, 'year');
 }
 
 /** Whether the file runs ('run', 'test' or '') and formats, as Crew found when its tab loaded. */
@@ -408,8 +540,10 @@ function showDoc(path, view, at) {
       if (d.view) ed.restoreViewState(d.view);
     }
     ed.updateOptions({ readOnly: d.readOnly });
+    applyBlame(d);
     if (at) revealDoc(at);
   }
+  closeBlameCard();
   showTools(d);
   sendCursor();
 }
@@ -1811,6 +1945,7 @@ host?.addEventListener('message', (e) => {
     case 'docFormatted': formatted(m.path, m.text, m.version); break;
     case 'docFormatNow': formatDoc(m.path); break;
     case 'docTools': setTools(m.path, m.run, m.format); break;
+    case 'docBlame': setBlame(m.path, m.blame); break;
     case 'docWrap': wrap = !!m.on; one?.updateOptions({ wordWrap: wrap ? 'on' : 'off' }); break;
     case 'languages': setLanguages(m.packs); break;
     case 'names': namesWaiting.get(m.req)?.(m.list ?? []); namesWaiting.delete(m.req); break;
@@ -1841,6 +1976,7 @@ window.addEventListener('keydown', (e) => {
   else if (tabs && e.ctrlKey && e.shiftKey && !e.altKey && e.key === 'F10') key = 'runFile';
   else if (tabs && e.ctrlKey && !e.altKey && (e.key === 'w' || e.key === 'W')) key = 'closeTab';
   else if (tabs && e.ctrlKey && (e.key === 'Tab' || e.key === 'PageDown' || e.key === 'PageUp')) key = e.shiftKey || e.key === 'PageUp' ? 'prevTab' : 'nextTab';
+  else if (e.key === 'Escape' && blameCard) { closeBlameCard(); key = 'handled'; }
   else if (e.key === 'Escape' && !typing && closePeek()) key = 'handled';
   else if (e.key === 'F7' && !e.ctrlKey && !e.altKey) { jump(e.shiftKey ? -1 : 1); key = 'handled'; }
   else if (!typing && e.altKey && e.key === 'ArrowRight') key = 'nextFile';
@@ -1872,6 +2008,7 @@ window.addEventListener('keyup', (e) => {
 // A middle click on a name does what Ctrl+click does: to its definition (or its usages, from the definition itself).
 window.addEventListener('mousedown', (e) => {
   shiftAlone = false;
+  if (blameCard && !blameCard.contains(e.target)) closeBlameCard();
   if (e.button !== 1) return;
   const ed = [one, ...sides()].find((x) => x?.getDomNode()?.contains(e.target));
   const at = ed?.getTargetAtClientPoint(e.clientX, e.clientY)?.position;

@@ -177,6 +177,23 @@ public sealed class GitWorkbench(IGitRunner git)
         catch (GitException ex) when (ex.ExitCode == 1) { return []; } // no definition anywhere
     }
 
+    /// <summary>
+    /// Who last changed each line of the file (as it is in the folder), for the editor's F10; a file git doesn't know
+    /// yet has no commits to show (<see cref="Blame.None"/>).
+    /// </summary>
+    public async Task<Blame> BlameAsync(string repo, string path, CancellationToken ct)
+    {
+        try { return GitBlame.Parse(await git.RunAsync(repo, GitBlame.Args(path), ct)); }
+        catch (GitException e) when (e.Message.Contains("no such path", StringComparison.OrdinalIgnoreCase)) { return Blame.None; }
+    }
+
+    /// <summary>A file as a commit has it (<paramref name="rev"/>: a hash, HEAD …), or null when it has none.</summary>
+    public async Task<string?> AtAsync(string repo, string rev, string path, CancellationToken ct)
+    {
+        try { return await git.RunAsync(repo, ["show", rev + ":" + path], ct); }
+        catch (GitException) { return null; }
+    }
+
     /// <summary>A file as the last commit has it, or null when it has none (a new file, or no commit yet).</summary>
     public async Task<string?> AtHeadAsync(string repo, string path, CancellationToken ct)
     {

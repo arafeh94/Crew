@@ -172,6 +172,16 @@ internal sealed class MonacoDiffView
     /// <summary>Asks the page for the file's text to save (it answers with <see cref="DocSave"/>).</summary>
     public void SaveDoc(string path) => Post(Json(new { type = "docSaveNow", path }));
 
+    /// <summary>F10 in an open file: who last changed its lines is asked for (<see cref="ShowBlame"/> answers).</summary>
+    public event Action<string>? Blame;
+    /// <summary>F10 again: the file's annotations are off.</summary>
+    public event Action<string>? BlameOff;
+    /// <summary>A blamed line's card: Show commit or Copy hash (the file, the commit, "show" or "copy").</summary>
+    public event Action<string, string, string>? BlameCommit;
+
+    /// <summary>The file's blame, beside its line numbers (null: none).</summary>
+    public void ShowBlame(string path, object? blame) => Post(Json(new { type = "docBlame", path, blame }));
+
     /// <summary>Formats the file (the Format button): the page sends its text as Ctrl+Alt+L does.</summary>
     public void FormatDoc(string path) => Post(Json(new { type = "docFormatNow", path }));
 
@@ -418,6 +428,9 @@ internal sealed class MonacoDiffView
                 case "docDirty": DocDirty?.Invoke(S("path"), B("dirty")); break;
                 case "docSave": DocSave?.Invoke(S("path"), S("text")); break;
                 case "docFormat": DocFormat?.Invoke(S("path"), S("text"), I("version")); break;
+                case "blame": Blame?.Invoke(S("path")); break;
+                case "blameOff": BlameOff?.Invoke(S("path")); break;
+                case "blameCommit": BlameCommit?.Invoke(S("path"), S("hash"), S("action")); break;
                 case "docCursor": DocCursor?.Invoke(I("line"), I("col"), S("lang"), S("eol")); break;
                 case "viewerOpen": ViewerOpen?.Invoke(S("path"), I("line")); break;
                 case "find": Find?.Invoke(S("text")); break;
