@@ -85,6 +85,7 @@ internal sealed partial class GitPage
         if (path is not null && !folder && !many)
         {
             Add("Open", "\uE8E5", () => _ = OpenTabAsync(path, focus: true), "Enter");
+            if (RunOf(path) is { } run) Add(run.Title.StartsWith("Test ") ? "Run tests" : "Run", "\uE768", () => RunFile(path), "Ctrl+Shift+F10");
             Add("Open with app", "\uE7AC", () => OpenWithApp(FullOf(path)));
             if (FileAt(path) is { Status: "M" or "R" }) Add("Show changes", "\uE8A0", () => _ = ShowChangesAsync(path));
             Add("Ask Claude", "\uE8BD", () => _ = AskAboutAsync(path));

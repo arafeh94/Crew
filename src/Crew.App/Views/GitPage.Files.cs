@@ -169,6 +169,33 @@ internal sealed partial class GitPage
         flyout.ShowAt(anchor);
     }
 
+    /// <summary>How a file of the repo runs (its type's program, Python in the project's venv), or null when it doesn't.</summary>
+    private FileRun? RunOf(string rel) => _repo.Length == 0 ? null : FileRuns.For(_repo, rel, File.Exists, CodeFormat.OnPath);
+
+    /// <summary>
+    /// Runs a file in a new terminal in the bottom panel, in the repo's folder (Run in its menu, Ctrl+Shift+F10): saved
+    /// first if its tab has edits, so what runs is what's on screen.
+    /// </summary>
+    private async void RunFile(string rel)
+    {
+        var repo = _repo;
+        if (RunOf(rel) is not { } run)
+        {
+            Toast(_root, $"Crew doesn't know how to run {RepoFileOps.NameOf(rel)}", error: true);
+            return;
+        }
+        if (OpenTabs(t => !t.Diff && t.Repo == repo && t.Path == rel && t.Dirty).FirstOrDefault() is { } edited && !await SaveTabAsync(edited))
+        {
+            Toast(_root, $"{RepoFileOps.NameOf(rel)} isn't saved: not run", error: true);
+            return;
+        }
+        var terminal = Terminals.NewId();
+        MainWindow.OpenDocked(terminal);
+        var command = new ProjectCommand { Program = "terminal", Project = repo, Title = run.Title, Command = run.Command };
+        if (CommandRunner.Run(command, _host.Settings, terminal) is { } error) Toast(_root, error, error: true);
+        else Log.Write($"git files: {run.Title} in {Name(repo)}");
+    }
+
     /// <summary>
     /// Another repo: its files aren't these. The list goes (the open files stay with their repo, in their tabs); Files
     /// reads the new one when it shows, or after the repo is read (which follows a switch).

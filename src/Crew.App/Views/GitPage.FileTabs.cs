@@ -205,6 +205,7 @@ internal sealed partial class GitPage
             switch (key)
             {
                 case "closeTab": if (_activeTab is { } t) _ = CloseTabAsync(t, ask: true); break;
+                case "runFile": if (_activeTab is { Diff: false } r) RunFile(r.Path); break;
                 case "nextTab": NextTab(+1); break;
                 case "prevTab": NextTab(-1); break;
                 case "bookmarks": OpenFind(kind: FindKind.Bookmarks); break;
@@ -380,6 +381,11 @@ internal sealed partial class GitPage
         var tabs = _tabsHere.Tabs;
         var at = tabs.IndexOf(t);
         void Add(string text, string glyph, Action run, string? keys = null, bool enabled = true) => menu.Items.Add(MenuItem(text, glyph, run, keys, enabled));
+        if (!t.Diff && RunOf(t.Path) is { } run)
+        {
+            Add(run.Title.StartsWith("Test ") ? "Run tests" : "Run", "\uE768", () => RunFile(t.Path), "Ctrl+Shift+F10");
+            menu.Items.Add(new MenuFlyoutSeparator());
+        }
         if (!t.Diff)
         {
             Add("Save", "\uE74E", () => _fileCode.SaveDoc(t.Key), "Ctrl+S", enabled: t.Dirty);
