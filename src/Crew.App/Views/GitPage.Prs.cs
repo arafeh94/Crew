@@ -432,7 +432,7 @@ internal sealed partial class GitPage
     private void ShowPrView(PrDetails pr)
     {
         using var _ui = UiWatch.Doing("git pull request open");
-        CloseWorkView();
+        CloseWorkDiff();
         if (_prShown is { } shown && shown.Pr.Number == pr.Pr.Number && _prView.Visibility == Visibility.Visible) return;
         _prShown = pr;
         _prView.Children.Clear();

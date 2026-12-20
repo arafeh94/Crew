@@ -452,7 +452,7 @@ internal sealed partial class GitPage
         var was = _tabsHere.Active;
         _tabsHere.Active = t;
         PlaceChanged();
-        CloseWorkView(); // a file picked: it shows, not the changes
+        CloseWorkDiff(); // a file picked: it shows, not the changes
         if (at is null && t.Resume is { } resume) (at, t.Resume) = ((resume.Line, resume.Col, 0), null);
         if (was is not null && was != t) PaintTab(was);
         PaintTab(t);

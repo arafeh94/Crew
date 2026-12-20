@@ -105,6 +105,24 @@ internal sealed class ResizeGrip : Grid
         return grip;
     }
 
+    /// <summary>
+    /// A panel along the bottom of <paramref name="grid"/> (row <paramref name="index"/>): the grip on its top edge sizes
+    /// it, and its height is kept, so the rows above take what the window gives or takes.
+    /// </summary>
+    public static ResizeGrip BottomRow(Grid grid, RowDefinition row, int index, RowDefinition above, SavedWidth kept, double min, double keepAbove, string name)
+    {
+        var grip = new ResizeGrip(vertical: true) { VerticalAlignment = VerticalAlignment.Top };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(grip, name);
+        Grid.SetRow(grip, index);
+        Grid.SetColumnSpan(grip, 20);
+        double both = 0;
+        grip.Drag(grid, () => { both = row.ActualHeight + above.ActualHeight; return row.ActualHeight; },
+            (start, moved) => row.Height = new GridLength(Math.Clamp(start - moved, min, Math.Max(min, both - keepAbove))),
+            () => kept.Save(row.ActualHeight));
+        grid.Children.Add(grip);
+        return grip;
+    }
+
     /// <summary>A row's height: the one the user dragged (kept), else <paramref name="fallback"/>.</summary>
     public static GridLength RowHeight(SavedWidth kept, GridLength fallback) => kept.Value is { } h ? new GridLength(h) : fallback;
 

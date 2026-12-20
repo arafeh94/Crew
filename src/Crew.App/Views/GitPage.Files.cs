@@ -149,6 +149,7 @@ internal sealed partial class GitPage
         };
         DropTarget(_dirScroll, () => "");
         _dirBody.Children.Add(_dirScroll);
+        WorkPanelIn(_dirBody); // the Commit panel's Diff: the changed files, under the tree
 
         Grid.SetRow(_dirHead, 1);
         Grid.SetRow(_dirBody, 2);

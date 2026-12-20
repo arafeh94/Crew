@@ -210,7 +210,7 @@ internal sealed partial class GitPage
         _commitList.ItemsSource = null;
         _commitSummary.Text = "";
         _commitBody.Text = "";
-        CloseWorkView();
+        CloseWorkPanel();
         if (_commitCell is not null) ShowCommit();
     }
 

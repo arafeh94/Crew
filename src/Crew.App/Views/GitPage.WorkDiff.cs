@@ -9,38 +9,48 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// The uncommitted changes, as PyCharm's commit window shows them: the Commit panel's Diff opens a view over the
-/// middle with the changed files as folders (the shared <see cref="FileTreeView{T}"/>) beside the picked one's diff
-/// against the last commit (<see cref="MonacoDiffView"/>, built the first time). It follows the changes while open (a
-/// file edited, committed or new) and closes with its ✕, Esc, or when something else takes the middle.
+/// The uncommitted changes, as PyCharm's commit window shows them: the Commit panel's Diff opens a panel at the bottom
+/// of Files with the changed files as folders (the shared <see cref="FileTreeView{T}"/>; its top edge drags, the height
+/// is kept, ✕ closes it), and a file picked there shows its diff against the last commit over the middle
+/// (<see cref="MonacoDiffView"/>, built the first time; ✕ or Esc closes it, as does anything else taking the middle).
+/// Both follow the changes while open: a file edited, committed or new.
 /// </summary>
 internal sealed partial class GitPage
 {
+    private static readonly SavedWidth ChangesHeight = new("git-changes-height.txt");
+
+    // The panel, at the bottom of Files.
+    private readonly Grid _workPanel = new() { Visibility = Visibility.Collapsed };
+    private readonly TextBlock _workCount = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+    private readonly RowDefinition _workRow = new() { Height = new GridLength(0) };
+    private ResizeGrip _workGrip = null!;
+    private FileTreeView<WorkChange> _workTree = null!;
+
+    // The diff, over the middle.
     private readonly Grid _workView = new() { Visibility = Visibility.Collapsed };
-    private readonly TextBlock _workCount = new() { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _workTitle = new() { FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly TextBlock _workSides = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TextBlock _workNote = new() { FontSize = 13, Margin = new Thickness(16), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
     private readonly Grid _workDiffHost = new();
-    private FileTreeView<WorkChange> _workTree = null!;
     private MonacoDiffView? _workDiff;
     private WorkChange? _workPicked;
     private (string Old, string New)? _workShown;
     private int _workRead;
 
-    private bool WorkViewOpen => _workView.Visibility == Visibility.Visible;
+    private bool WorkPanelOpen => _workPanel.Visibility == Visibility.Visible;
+    private bool WorkDiffOpen => _workView.Visibility == Visibility.Visible;
 
-    /// <summary>The view's place over the middle (built once, hidden until the Commit panel's Diff).</summary>
-    private void WorkViewIn(Grid middle)
+    /// <summary>The panel under the Files tree (<paramref name="body"/>: the tree's grid, the tree in its first row).</summary>
+    private void WorkPanelIn(Grid body)
     {
         var p = P;
-        _workView.Background = Theme.B(p.Page);
         _workCount.Foreground = Theme.B(p.Text3);
-        _workNote.Foreground = Theme.B(p.Text3);
-        var title = new TextBlock { Text = "Changes", FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), VerticalAlignment = VerticalAlignment.Center };
-        var close = IconButton(new FontIcon { Glyph = "\uE711", FontSize = 11 }, "Close (Esc)");
-        close.Width = close.Height = 28;
+        var title = new TextBlock { Text = "Changes", FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), VerticalAlignment = VerticalAlignment.Center };
+        var close = IconButton(new FontIcon { Glyph = "\uE711", FontSize = 10 }, "Close changes");
+        close.Width = close.Height = 26;
         close.CornerRadius = new CornerRadius(6);
-        close.Click += (_, _) => CloseWorkView();
-        var head = new Grid { ColumnSpacing = 10, Padding = new Thickness(20, 12, 12, 8) };
+        close.Click += (_, _) => CloseWorkPanel();
+        var head = new Grid { ColumnSpacing = 8, Padding = new Thickness(12, 8, 8, 4) };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -51,59 +61,113 @@ internal sealed partial class GitPage
         head.Children.Add(close);
 
         _workTree = new FileTreeView<WorkChange>(c => new FileLook(c.Path, c.Untracked ? "A" : c.Status, 0, 0), c => _ = ShowWorkFileAsync(c));
-        var filesScroll = new ScrollViewer { Content = new StackPanel { Padding = new Thickness(12, 0, 8, 8), Children = { _workTree.Root } }, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalAnchorRatio = double.NaN };
-        _workDiffHost.Children.Add(_workNote);
-        var diffHost = new Grid { Margin = new Thickness(0, 0, 12, 12), CornerRadius = new CornerRadius(8), BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(1), Children = { _workDiffHost } };
-        var body = new Grid();
-        var filesCol = new ColumnDefinition { Width = ResizeGrip.ColumnWidth(FilesWidth, 230, 130, 520) };
-        body.ColumnDefinitions.Add(filesCol);
-        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        Grid.SetColumn(diffHost, 1);
-        body.Children.Add(filesScroll);
-        body.Children.Add(diffHost);
-        ResizeGrip.LeftColumn(body, () => filesCol, FilesWidth, 130, 520, 240, "Resize files"); // the same width as a commit's files
+        var list = new ScrollViewer { Content = new StackPanel { Padding = new Thickness(8, 0, 8, 8), Children = { _workTree.Root } }, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalAnchorRatio = double.NaN };
+        _workPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _workPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        Grid.SetRow(list, 1);
+        _workPanel.Children.Add(head);
+        _workPanel.Children.Add(list);
+        _workPanel.BorderBrush = Theme.B(p.Border);
+        _workPanel.BorderThickness = new Thickness(0, 1, 0, 0);
 
+        var treeRow = new RowDefinition { Height = new GridLength(1, GridUnitType.Star) };
+        body.RowDefinitions.Add(treeRow);
+        body.RowDefinitions.Add(_workRow);
+        Grid.SetRow(_workPanel, 1);
+        body.Children.Add(_workPanel);
+        _workGrip = ResizeGrip.BottomRow(body, _workRow, 1, treeRow, ChangesHeight, 90, 120, "Resize changes");
+        _workGrip.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>The diff's place over the middle (built once, hidden until a changed file is picked).</summary>
+    private void WorkViewIn(Grid middle)
+    {
+        var p = P;
+        _workView.Background = Theme.B(p.Page);
+        _workTitle.Foreground = Theme.B(p.Text1);
+        _workSides.Foreground = Theme.B(p.Text3);
+        _workNote.Foreground = Theme.B(p.Text3);
+        var close = IconButton(new FontIcon { Glyph = "\uE711", FontSize = 11 }, "Close (Esc)");
+        close.Width = close.Height = 28;
+        close.CornerRadius = new CornerRadius(6);
+        close.Click += (_, _) => CloseWorkDiff();
+        var head = new Grid { ColumnSpacing = 10, Padding = new Thickness(20, 10, 12, 8) };
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(_workSides, 1);
+        Grid.SetColumn(close, 2);
+        head.Children.Add(_workTitle);
+        head.Children.Add(_workSides);
+        head.Children.Add(close);
+
+        _workDiffHost.Children.Add(_workNote);
+        var diffHost = new Grid { Margin = new Thickness(12, 0, 12, 12), CornerRadius = new CornerRadius(8), BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(1), Children = { _workDiffHost } };
         _workView.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _workView.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        Grid.SetRow(body, 1);
+        Grid.SetRow(diffHost, 1);
         _workView.Children.Add(head);
-        _workView.Children.Add(body);
+        _workView.Children.Add(diffHost);
         _workView.PreviewKeyDown += (_, e) =>
         {
             if (e.Key != VirtualKey.Escape) return;
             e.Handled = true;
-            CloseWorkView();
+            CloseWorkDiff();
         };
         Grid.SetRowSpan(_workView, 3);
         middle.Children.Add(_workView);
     }
 
-    /// <summary>The Commit panel's Diff: the view opens on the first changed file (or the one picked last).</summary>
+    /// <summary>The Commit panel's Diff: Files shows, with the changes panel under its tree and the first file's diff.</summary>
     private void OpenWorkView()
     {
         _commitFlyout.Hide();
         if (_changes.Count == 0) { Toast(_root, "No changes to show"); return; }
-        _workView.Visibility = Visibility.Visible;
+        if (_tabs.Selected != FilesTab)
+        {
+            _tabs.Select(FilesTab);
+            ShowLeft();
+            PlaceChanged();
+        }
+        _workPanel.Visibility = _workGrip.Visibility = Visibility.Visible;
+        _workRow.Height = new GridLength(Math.Max(90, ChangesHeight.Value ?? 240));
         ShowWorkChanges();
-    }
-
-    private void CloseWorkView()
-    {
-        if (!WorkViewOpen) return;
-        _workView.Visibility = Visibility.Collapsed;
-        _workPicked = null;
-        _workShown = null;
-    }
-
-    /// <summary>The changes were read again (or the view opened): the tree takes them, and the picked file's diff too.</summary>
-    private void ShowWorkChanges()
-    {
-        if (!WorkViewOpen) return;
-        _workCount.Text = _changes.Count == 1 ? "1 file" : $"{_changes.Count} files";
-        _workTree.Show(_changes);
-        if (_changes.Count == 0) { CloseWorkView(); return; } // all committed
         var pick = _workPicked is { } was ? _changes.FirstOrDefault(c => c.Path == was.Path) ?? _changes[0] : _changes[0];
         _ = ShowWorkFileAsync(pick);
+    }
+
+    /// <summary>The panel's ✕ (and another repo): the panel and its diff close.</summary>
+    private void CloseWorkPanel()
+    {
+        CloseWorkDiff();
+        if (!WorkPanelOpen) return;
+        _workPanel.Visibility = _workGrip.Visibility = Visibility.Collapsed;
+        _workRow.Height = new GridLength(0);
+        _workPicked = null;
+    }
+
+    /// <summary>The middle goes back to what it showed (the panel stays, its pick cleared).</summary>
+    private void CloseWorkDiff()
+    {
+        if (!WorkDiffOpen) return;
+        _workView.Visibility = Visibility.Collapsed;
+        _workShown = null;
+        _workRead++;
+        _workTree.Select([]);
+    }
+
+    /// <summary>The changes were read again (or the panel opened): the tree takes them, and the diff on screen too.</summary>
+    private void ShowWorkChanges()
+    {
+        if (!WorkPanelOpen) return;
+        _workCount.Text = _changes.Count == 1 ? "1 file" : $"{_changes.Count} files";
+        _workTree.Show(_changes);
+        if (_changes.Count == 0) { CloseWorkDiff(); return; } // all committed: the panel says so by its count
+        if (WorkDiffOpen && _workPicked is { } was)
+        {
+            if (_changes.FirstOrDefault(c => c.Path == was.Path) is { } now) _ = ShowWorkFileAsync(now);
+            else CloseWorkDiff(); // committed or undone
+        }
     }
 
     /// <summary>A changed file's diff: the last commit's (its old name's, when renamed) beside the folder's.</summary>
@@ -114,6 +178,10 @@ internal sealed partial class GitPage
         if (_workPicked?.Path != c.Path) _workShown = null;
         _workPicked = c;
         _workTree.Pick(c);
+        _workTitle.Text = RepoFileOps.NameOf(c.Path);
+        _workSides.Text = (c.From is { } from && from != c.Path ? from + " → " : "") + RepoFileOps.Parent(c.Path) + "   ·   last commit ↔ working copy";
+        Hint(_workSides, c.Path);
+        _workView.Visibility = Visibility.Visible;
         try
         {
             var (old, now) = await Task.Run(async () =>
@@ -122,7 +190,7 @@ internal sealed partial class GitPage
                 var after = c.Status == "D" ? new FileText("", null, null, false, 0) : RepoFiles.Read(RepoFileOps.Full(repo, c.Path));
                 return (before, after);
             });
-            if (read != _workRead || repo != _repo || !WorkViewOpen) return;
+            if (read != _workRead || repo != _repo || !WorkDiffOpen) return;
             if (c.Status != "D" && now.Text is null)
             {
                 ShowWorkNote(now.Note ?? "This file can't be compared.");
@@ -135,7 +203,7 @@ internal sealed partial class GitPage
             _workNote.Visibility = Visibility.Collapsed;
             diff.Root.Visibility = Visibility.Visible;
             diff.Place = left => Task.FromResult<CodePlace?>(left ? new CodePlace(repo, "HEAD", "the last commit", _ => false) : new CodePlace(repo, "", "the folder", _ => false));
-            diff.Show(c.Path, c.From is { } from && from != c.Path ? $"{from} · last commit" : "Last commit", "Working copy", sides.Item1, sides.Item2, false, []);
+            diff.Show(c.Path, "Last commit", "Working copy", sides.Item1, sides.Item2, false, []);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or GitException)
         {
@@ -158,7 +226,7 @@ internal sealed partial class GitPage
         _workDiff = new MonacoDiffView();
         _workDiff.OpenFile += (path, line) =>
         {
-            CloseWorkView();
+            CloseWorkDiff();
             ShowCode(path, line, 1);
         };
         _workDiffHost.Children.Insert(0, _workDiff.Root);

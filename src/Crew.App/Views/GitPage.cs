@@ -390,7 +390,7 @@ internal sealed partial class GitPage
         _dirHead.Visibility = _dirBody.Visibility = Shown(files);
         // Another tab is the way back from a pull request to the graph: the PR view has no close of its own beside it.
         if (!prs && _prShown is not null) ClosePrView();
-        CloseWorkView();
+        CloseWorkDiff();
         ShowFileCover(files); // the open files belong to Files: hidden (kept) while another tab shows
         WatchWhile(files);
         if (prs)
@@ -633,7 +633,7 @@ internal sealed partial class GitPage
     {
         using var _ui = Crew.App.Services.UiWatch.Doing("git branch click");
         ClosePrView();
-        CloseWorkView(); // the middle shows the branch again
+        CloseWorkDiff(); // the middle shows the branch again
         static bool Down(Windows.System.VirtualKey k) =>
             Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(k).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
         var ctrl = Down(Windows.System.VirtualKey.Control);
