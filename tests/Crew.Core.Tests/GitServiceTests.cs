@@ -206,6 +206,43 @@ public class GitServiceTests : IDisposable
         Assert.Contains("not merged yet", facts["PROJ-31"].ForPrompt(DateTimeOffset.UtcNow));
     }
 
+    [Fact]
+    public async Task Init_makes_a_repo_with_one_empty_commit_and_adds_none_of_the_files()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_repo, "notes.txt"), "mine\n");
+        var git = new CountingGit(new AsSam(_git));
+        await new GitService(git).InitAsync(_repo, CancellationToken.None);
+
+        Assert.True(Directory.Exists(Path.Combine(_repo, ".git")));
+        Assert.Equal("Initial commit", (await _git.RunAsync(_repo, ["log", "--format=%s"], CancellationToken.None)).Trim()); // one commit
+        Assert.Equal("", (await _git.RunAsync(_repo, ["show", "--format=", "--name-only", "HEAD"], CancellationToken.None)).Trim()); // empty
+        Assert.Equal("?? notes.txt", (await _git.RunAsync(_repo, ["status", "--porcelain"], CancellationToken.None)).Trim()); // still untracked
+        Assert.DoesNotContain(git.Commands, c => c.StartsWith("add", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Init_leaves_a_folder_that_already_is_a_repo_alone()
+    {
+        await Git("init", "-q", "-b", "main");
+        await Commit("initial");
+        var git = new CountingGit(_git);
+        await new GitService(git).InitAsync(_repo, CancellationToken.None);
+        Assert.Empty(git.Commands);
+        Assert.Equal("initial", (await _git.RunAsync(_repo, ["log", "--format=%s"], CancellationToken.None)).Trim());
+    }
+
+    /// <summary>Real git with a committer named for this call only (the PC's own git identity isn't needed).</summary>
+    private sealed class AsSam(IGitRunner inner) : IGitRunner
+    {
+        private static readonly Dictionary<string, string> Sam = new()
+        {
+            ["GIT_AUTHOR_NAME"] = "Sam Astor", ["GIT_AUTHOR_EMAIL"] = "sam@example.com",
+            ["GIT_COMMITTER_NAME"] = "Sam Astor", ["GIT_COMMITTER_EMAIL"] = "sam@example.com",
+        };
+        public Task<string> RunAsync(string repo, IReadOnlyList<string> args, CancellationToken ct) => inner.RunAsync(repo, args, Sam, ct);
+        public Task<string> RunAsync(string repo, IReadOnlyList<string> args, IReadOnlyDictionary<string, string>? env, CancellationToken ct) => inner.RunAsync(repo, args, Sam, ct);
+    }
+
     private sealed class CountingRunner(IGitRunner inner) : IGitRunner
     {
         public int Count;

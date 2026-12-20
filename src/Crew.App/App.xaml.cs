@@ -375,6 +375,16 @@ public partial class App : Application
         _main!.OpenSettingsTab(section);
     }
 
+    /// <summary>
+    /// Add project (the Git tab's repository list, Pull requests): Settings on Projects, its Add folder started (the
+    /// folder picker). The folder is kept on Save, like any other setting.
+    /// </summary>
+    public static void AddProject()
+    {
+        Views.SettingsPage.PendingAddProject = true;
+        ShowSettings("Projects");
+    }
+
     /// <summary>The Install Guide tab: what a decision model is and how to install one.</summary>
     public static void OpenDecisionGuide()
     {

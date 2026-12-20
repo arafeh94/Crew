@@ -296,6 +296,21 @@ public sealed class GitService(IGitRunner git)
         catch (Exception ex) when (ex is not OperationCanceledException) { return ex.Message; }
     }
 
+    /// <summary>
+    /// Makes <paramref name="folder"/> a git repo, on the user's click (Settings → Projects' Init Git): git init (on the
+    /// branch their git config names), then an empty first commit, so the branch exists and the Git tab can show it (a
+    /// repo with no commit has no branch to read). The folder's files stay as they were, untracked: nothing is added.
+    /// A folder that already is a repo is left alone.
+    /// </summary>
+    public async Task InitAsync(string folder, CancellationToken ct)
+    {
+        if (!Directory.Exists(folder)) throw new DirectoryNotFoundException("folder not found");
+        if (Directory.Exists(Path.Combine(folder, ".git")) || File.Exists(Path.Combine(folder, ".git"))) return;
+        await git.RunAsync(folder, ["init", "-q"], ct);
+        _main.TryRemove(folder, out _); // a "no main branch" read before the init doesn't hold now
+        await git.RunAsync(folder, ["commit", "-q", "--allow-empty", "-m", "Initial commit"], ct);
+    }
+
     /// <summary>Fetches each repo at most every <see cref="FetchEvery"/> (remote branches only; never touches the working copy).</summary>
     public async Task FetchAsync(IEnumerable<string> repos, DateTimeOffset now, CancellationToken ct)
     {

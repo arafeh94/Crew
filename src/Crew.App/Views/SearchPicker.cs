@@ -56,7 +56,8 @@ public sealed class SearchPicker : IPicker
         _more.Click += (_, _) =>
         {
             if (_moreAction is not { } more) return;
-            more.Run(); // sets the fuller choices (and usually clears More): the open list shows them
+            if (MoreCloses) _flyout.Hide(); // an action elsewhere (Add project opens Settings)
+            more.Run(); // Show more: sets the fuller choices (and usually clears More): the open list shows them
         };
 
         // A hard width: long labels are cut with "…" instead of widening the popup past the window (the presenter's
@@ -225,9 +226,16 @@ public sealed class SearchPicker : IPicker
     /// <summary>Raised when the list closes (picked or dismissed).</summary>
     public event Action? Closed;
 
+    /// <summary>The More button's icon: a chevron for Show more, a plus for an Add (the Git tab's Add project).</summary>
+    public string MoreGlyph { init => ((FontIcon)((StackPanel)_more.Content).Children[0]).Glyph = value; }
+
+    /// <summary>The More button closes the list before its action: it goes somewhere else instead of showing more here.</summary>
+    public bool MoreCloses { get; init; }
+
     /// <summary>
-    /// A "Show more" button under the list (the epic picker's other issue types): its action sets the fuller choices,
-    /// then the list shows them without closing. Null hides it.
+    /// A button under the list: "Show more" (the epic picker's other issue types: its action sets the fuller choices,
+    /// then the list shows them without closing), or an action elsewhere with <see cref="MoreCloses"/> (the Git tab's
+    /// Add project). Null hides it.
     /// </summary>
     public (string Label, Action Run)? More
     {

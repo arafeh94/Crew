@@ -111,6 +111,9 @@ public sealed partial class SettingsPage
     /// Settings shows its Rules section. Saved with the rest on Save.
     /// </summary>
     public static Crew.Core.Settings.InboxRule? PendingRule { get; set; }
+
+    /// <summary>Add project (<see cref="App.AddProject"/>): Projects' Add folder starts when Settings shows that section.</summary>
+    public static bool PendingAddProject { get; set; }
     private readonly TextBox _projectPaths = new() { Header = "Project folders (one per line)", AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, MinHeight = 64, PlaceholderText = @"C:\code\my-app" };
 
     // General
@@ -162,6 +165,12 @@ public sealed partial class SettingsPage
         }
         if (label == "StatusFilters") OpenFilterBox(); // the board's + tile: straight to writing a new one
         if (_tabList.Count > 0) Jump(label);
+        if (label == "Projects" && PendingAddProject)
+        {
+            PendingAddProject = false;
+            // After the section has drawn: the folder picker opens over Settings → Projects, where the folder will show.
+            Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread()?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, async () => await AddProjectAsync());
+        }
         if (label == "NewView") NewView(); // Home's New view tile: one with the board's filters, open to name it
     }
 
@@ -1186,8 +1195,14 @@ public sealed partial class SettingsPage
         };
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         if (!System.IO.Directory.Exists(path)) tools.Children.Add(SettingsKit.Pill("not found", p.Critical, p.CriticalText));
-        else if (System.IO.Directory.Exists(System.IO.Path.Combine(path, ".git")) || System.IO.File.Exists(System.IO.Path.Combine(path, ".git")))
-            tools.Children.Add(SettingsKit.Pill("git repo", p.Info, p.InfoText));
+        else if (IsGitRepo(path)) tools.Children.Add(GitRepoPill());
+        else
+        {
+            // Not a repo yet (Claude only): Init Git makes it one, on this click.
+            var init = CrewButton(BranchIcon(), "Init Git");
+            init.Click += async (_, _) => await InitGitAsync(path, shown, tools, init);
+            tools.Children.Add(init);
+        }
         var colour = CrewButton("\uE790", "Colour");
         colour.Click += (_, _) => PickColor(colour, name);
         colour.IsEnabled = name.Length > 0;
@@ -1211,6 +1226,38 @@ public sealed partial class SettingsPage
         Grid.SetColumn(tools, 2);
         grid.Children.Add(tools);
         return (new Border { BorderBrush = Theme.B(p.Border), Child = grid }, dot);
+    }
+
+    private static bool IsGitRepo(string folder) =>
+        System.IO.Directory.Exists(System.IO.Path.Combine(folder, ".git")) || System.IO.File.Exists(System.IO.Path.Combine(folder, ".git"));
+
+    private static Border GitRepoPill() => SettingsKit.Pill("git repo", Theme.Current.Info, Theme.Current.InfoText);
+
+    /// <summary>
+    /// Init Git on a project folder that isn't a repo: git init and an empty first commit (<c>GitService.InitAsync</c>;
+    /// the folder's files aren't added). The row's button becomes the git repo pill in place, and a toast says how it went.
+    /// </summary>
+    private async Task InitGitAsync(string path, string shown, Panel tools, Button init)
+    {
+        init.IsEnabled = false;
+        string? error = null;
+        try { await Task.Run(() => _host.Git.InitAsync(path, CancellationToken.None)); }
+        catch (Exception ex)
+        {
+            Log.Error("init git " + shown, ex);
+            error = ex.Message.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? ex.Message;
+        }
+        var repo = IsGitRepo(path);
+        if (repo && tools.Children.IndexOf(init) is var at and >= 0)
+        {
+            tools.Children.RemoveAt(at);
+            tools.Children.Insert(at, GitRepoPill());
+        }
+        else init.IsEnabled = true;
+        Toast(tools, error is null ? $"{shown} is a git repo now"
+            : repo ? $"{shown} is a git repo, but its first commit failed: {error}"
+            : $"Couldn't init git in {shown}: {error}", error: error is not null);
+        if (repo && _gitResult.Text.Length > 0) await CheckGitAsync(); // an earlier Check said "not a git repo"
     }
 
     private void PickColor(FrameworkElement anchor, string name)

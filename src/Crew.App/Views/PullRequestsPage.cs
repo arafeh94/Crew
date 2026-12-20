@@ -364,10 +364,10 @@ public sealed partial class PullRequestsPage
         }
         want.Add(SideItem("add", theme, () =>
         {
-            var add = CrewButton("\uE710", "Add repo");
+            var add = CrewButton("\uE710", "Add project");
             add.Margin = new Thickness(12, 8, 0, 0);
             add.HorizontalAlignment = HorizontalAlignment.Left;
-            add.Click += (_, _) => App.ShowSettings("Projects");
+            add.Click += (_, _) => App.AddProject();
             return add;
         }));
         if (_host.Settings.PrSavedFilters.Count > 0)
@@ -856,9 +856,9 @@ public sealed partial class PullRequestsPage
         panel.Children.Add(new TextBlock { Text = text, Foreground = Theme.B(Theme.Current.Text2), TextWrapping = TextWrapping.Wrap, HorizontalAlignment = HorizontalAlignment.Center });
         if (addRepo)
         {
-            var add = CrewButton("\uE710", "Add repo", primary: true);
+            var add = CrewButton("\uE710", "Add project", primary: true);
             add.HorizontalAlignment = HorizontalAlignment.Center;
-            add.Click += (_, _) => App.ShowSettings("Projects");
+            add.Click += (_, _) => App.AddProject();
             panel.Children.Add(add);
         }
         _body.Children.Add(panel);

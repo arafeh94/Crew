@@ -49,7 +49,7 @@ internal sealed partial class GitPage
     private bool _busy, _fetched;
 
     // Top bar
-    private readonly SearchPicker _repoPicker = new("\uE8B7", "Search repositories") { NoSearch = true };
+    private readonly SearchPicker _repoPicker = new("\uE8B7", "Search repositories") { NoSearch = true, MoreGlyph = "\uE710", MoreCloses = true };
     private readonly SearchPicker _branchPicker = new("\uE8AB", "Filter") { GroupInLabel = false, Tabs = ["Local", "Origin"] };
     private TextBlock _repoValue = null!, _branchValue = null!, _pullValue = null!;
     private Border _pullCell = null!, _pullFill = null!;
@@ -111,6 +111,7 @@ internal sealed partial class GitPage
         _root.Children.Add(body);
 
         _repoPicker.Changed += path => { if (path != _repo) _ = OpenRepoLoggedAsync(path); };
+        _repoPicker.More = ("Add project", App.AddProject); // under the repos: Settings → Projects, picking a folder
         _branchPicker.Changed += name =>
         {
             if (name.StartsWith(OriginTag, StringComparison.Ordinal)) _ = CheckOutAsync(name[OriginTag.Length..]);
