@@ -32,7 +32,12 @@ public sealed partial class MainWindow
             _saveTabs = DispatcherQueue.CreateTimer();
             _saveTabs.Interval = TimeSpan.FromSeconds(1.5);
             _saveTabs.IsRepeating = false;
-            _saveTabs.Tick += (_, _) => SaveTabs();
+            // A timer's exception ends Crew (WinUI fails fast, nothing in crew.log): a failed save is logged instead.
+            _saveTabs.Tick += (_, _) =>
+            {
+                try { SaveTabs(); }
+                catch (Exception ex) { Log.Error("tabs: saving", ex); }
+            };
             Closed += (_, _) => _saveTabs.Stop();
         }
         _saveTabs.Stop();

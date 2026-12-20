@@ -50,6 +50,13 @@ public sealed partial class WidgetStore(string root)
 
     public WidgetInfo Get(string id) => JsonSerializer.Deserialize<WidgetInfo>(File.ReadAllText(InfoPath(id)), Json)!;
 
+    /// <summary>Its widget.json, or null once the widget is gone (uninstalled, or thrown away before a save).</summary>
+    public WidgetInfo? Find(string id)
+    {
+        try { return Get(id); }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return null; }
+    }
+
     public void Put(WidgetInfo info) => File.WriteAllText(InfoPath(info.Id), JsonSerializer.Serialize(info, Json));
 
     public void Snapshot(string id)

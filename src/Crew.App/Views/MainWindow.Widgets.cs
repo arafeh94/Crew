@@ -80,7 +80,20 @@ public sealed partial class MainWindow
         _ => new("other", null),
     };
 
-    public void AddInstalledWidget(string id, bool select = true) => AddWidgetTab(new WidgetPage(id, isNew: false, Pinned, Removed), select);
+    /// <summary>
+    /// A widget's tab: one per widget. One already open (asleep, say, when its title-bar button is clicked) is shown,
+    /// which wakes it, never a second page over the same folder: uninstalling one of two left the other reading a
+    /// deleted folder, and Crew closed.
+    /// </summary>
+    public void AddInstalledWidget(string id, bool select = true)
+    {
+        if (_widgetPages.Values.Any(p => p.Id == id))
+        {
+            if (select) OpenWidget(id);
+            return;
+        }
+        AddWidgetTab(new WidgetPage(id, isNew: false, Pinned, Removed), select);
+    }
 
     public void ReloadWidget(string id, bool select = true)
     {

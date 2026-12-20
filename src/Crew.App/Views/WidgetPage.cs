@@ -102,7 +102,8 @@ public sealed partial class WidgetPage
     public string Id { get; }
     public string Name { get; private set; }
     public string Icon { get; private set; }
-    public bool Saved => _host.Store.Get(Id).SavedVersion is not null;
+    /// <summary>Saved (installed). False once its folder is gone: the tab strip asks this of every tab, even mid-uninstall.</summary>
+    public bool Saved => _host.Store.Find(Id)?.SavedVersion is not null;
     public event Action? HeaderChanged;
 
     public WidgetPage(string id, bool isNew, Action<WidgetPage> pinned, Action<WidgetPage> removed)

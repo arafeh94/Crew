@@ -508,4 +508,15 @@ public sealed class WidgetStoreTests : IDisposable
         _store.Delete(id);
         Assert.False(Directory.Exists(_store.Dir(id)));
     }
+
+    [Fact]
+    public void Find_is_null_once_the_widget_is_gone()
+    {
+        var id = SavedClock();
+        Assert.Equal("Clock", _store.Find(id)?.Name);
+        _store.Delete(id); // uninstalled while a tab still asks about it
+        Assert.Null(_store.Find(id));
+        Assert.Null(_store.Find("never-was"));
+        Assert.Throws<DirectoryNotFoundException>(() => _store.Get(id)); // Get still says so
+    }
 }
