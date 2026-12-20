@@ -69,11 +69,22 @@ public class FileRunTests
             </content>
             """;
 
-        var roots = FileRuns.SourceRoots(Repo, [iml]);
-        var run = FileRuns.For(Repo, "main.py", _ => false, _ => null, roots)!;
+        const string detected = """
+            <component name="PySourceRootDetectionService">
+              <option name="sourcePathsSet">
+                <set>
+                  <option value="$PROJECT_DIR$/app" />
+                  <option value="$PROJECT_DIR$/core/rtc" />
+                </set>
+              </option>
+            </component>
+            """;
 
-        Assert.Equal([Path.Combine(Repo, "core", "rtc")], roots);
-        Assert.Contains($"set \"PYTHONPATH={Repo};{Repo}\\core\\rtc\"", run.Command);
+        var roots = FileRuns.SourceRoots(Repo, [iml], detected);
+        var run = FileRuns.For(Repo, "playgrounds/playground.py", _ => false, _ => null, roots)!;
+
+        Assert.Equal([Path.Combine(Repo, "core", "rtc"), Path.Combine(Repo, "app")], roots);
+        Assert.Contains($"set \"PYTHONPATH={Repo};{Repo}\\core\\rtc;{Repo}\\app\"", run.Command);
     }
 
     [Fact]

@@ -105,6 +105,8 @@ internal sealed class MonacoDiffView
     private sealed record DocState(string? Text, bool ReadOnly, object? Viewer, object? File, IReadOnlyList<int> Bookmarks);
 
     private readonly Dictionary<string, DocState> _docs = new(StringComparer.Ordinal);
+    /// <summary>Each open file's right-click extras (<see cref="DocTools"/>), sent again to a new browser.</summary>
+    private readonly Dictionary<string, (string Run, bool Format)> _tools = new(StringComparer.Ordinal);
     private (string Path, string View)? _docOn;
     /// <summary>Where the shown file was last put (a search result), for a browser that starts after it was sent.</summary>
     private object? _docReveal;
@@ -154,6 +156,7 @@ internal sealed class MonacoDiffView
     public void CloseDoc(string path)
     {
         _docs.Remove(path);
+        _tools.Remove(path);
         if (_docOn?.Path == path) _docOn = null;
         Post(Json(new { type = "docClose", path }));
     }
@@ -173,7 +176,11 @@ internal sealed class MonacoDiffView
     public void FormatDoc(string path) => Post(Json(new { type = "docFormatNow", path }));
 
     /// <summary>What the file's right-click menu offers: Run or Run Tests (<paramref name="run"/> "run", "test" or ""), Format Document.</summary>
-    public void DocTools(string path, string run, bool format) => Post(Json(new { type = "docTools", path, run, format }));
+    public void DocTools(string path, string run, bool format)
+    {
+        _tools[path] = (run, format);
+        Post(Json(new { type = "docTools", path, run, format }));
+    }
 
     /// <summary>The formatted text for <see cref="DocFormat"/>: applied as one undoable edit, unless typed on since.</summary>
     public void Formatted(string path, string text, int version) => Post(Json(new { type = "docFormatted", path, text, version }));
@@ -404,6 +411,8 @@ internal sealed class MonacoDiffView
                             if (path != _docOn?.Path) Post(Json(new { type = "doc", path, text = d.Text, readOnly = d.ReadOnly, view = "code", viewer = d.Viewer, file = d.File, bookmarks = d.Bookmarks, fontSize = _font }));
                         if (_docOn is { } on && _docs.TryGetValue(on.Path, out var shown))
                             Post(Json(new { type = "doc", path = on.Path, text = shown.Text, readOnly = shown.ReadOnly, view = on.View, viewer = shown.Viewer, file = shown.File, bookmarks = shown.Bookmarks, reveal = _docReveal, fontSize = _font }));
+                        foreach (var (path, (run, format)) in _tools)
+                            if (_docs.ContainsKey(path)) Post(Json(new { type = "docTools", path, run, format }));
                     }
                     break;
                 case "docDirty": DocDirty?.Invoke(S("path"), B("dirty")); break;

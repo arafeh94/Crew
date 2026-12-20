@@ -17,12 +17,19 @@ public static partial class FileRuns
     [GeneratedRegex(@"<sourceFolder\s+url=""file://\$MODULE_DIR\$/?(?<dir>[^""]*)""")]
     private static partial Regex SourceFolder();
 
+    [GeneratedRegex(@"<option\s+value=""\$PROJECT_DIR\$/?(?<dir>[^""]*)""")]
+    private static partial Regex DetectedFolder();
+
     /// <summary>
-    /// The folders PyCharm marks as source roots in the project's .idea/*.iml files (<paramref name="imls"/>, their
-    /// text), as full paths: the ones it puts on PYTHONPATH when it runs a file. The repo itself is left out.
+    /// The folders PyCharm puts on PYTHONPATH when it runs a file, as full paths: the source roots marked in the
+    /// project's .idea/*.iml files (<paramref name="imls"/>, their text), then the ones it found by itself
+    /// (<paramref name="detected"/>: .idea/pySourceRootDetection.xml, say "app" for `from auth.services import …` with
+    /// the code in app/auth). The repo itself is left out.
     /// </summary>
-    public static IReadOnlyList<string> SourceRoots(string repo, IEnumerable<string> imls) =>
-        imls.SelectMany(t => SourceFolder().Matches(t)).Select(m => m.Groups["dir"].Value.Trim('/'))
+    public static IReadOnlyList<string> SourceRoots(string repo, IEnumerable<string> imls, string? detected = null) =>
+        imls.SelectMany(t => SourceFolder().Matches(t))
+            .Concat(detected is null ? [] : DetectedFolder().Matches(detected))
+            .Select(m => m.Groups["dir"].Value.Trim('/'))
             .Where(d => d.Length > 0 && !d.Split('/').Contains(".."))
             .Select(d => Path.Combine(repo, d.Replace('/', Path.DirectorySeparatorChar)))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();

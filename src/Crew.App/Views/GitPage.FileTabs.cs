@@ -82,6 +82,8 @@ internal sealed partial class GitPage
         public DateTime Stamp;
         public long Size;
         public (int Line, int Col, string Lang, string Eol) Cursor = (0, 0, "", ""); // until the editor first tells (the footer reads it before)
+        /// <summary>Where its cursor was when Crew last closed (GitPlace): it opens there the first time it shows.</summary>
+        public (int Line, int Col)? Resume;
         public Border Root = null!;
         public TextBlock Name = null!;
         /// <summary>Holds the file's icon (<see cref="FileIcons.Icon"/>; a diff's, a glyph tinted when picked).</summary>
@@ -192,6 +194,7 @@ internal sealed partial class GitPage
             if (_activeTab is not { Diff: false } t) return;
             t.Cursor = (line, col, lang, eol);
             ShowFoot();
+            PlaceChanged();
         };
         _fileCode.ViewerOpen += (path, line) =>
         {
@@ -447,6 +450,8 @@ internal sealed partial class GitPage
     {
         var was = _tabsHere.Active;
         _tabsHere.Active = t;
+        PlaceChanged();
+        if (at is null && t.Resume is { } resume) (at, t.Resume) = ((resume.Line, resume.Col, 0), null);
         if (was is not null && was != t) PaintTab(was);
         PaintTab(t);
         if (FilesShown) _fileView.Visibility = Visibility.Visible;
@@ -661,6 +666,7 @@ internal sealed partial class GitPage
         list.Tabs.RemoveAt(at);
         if (list == _tabsHere) _tabStrip.Children.Remove(t.Root);
         if (!t.Diff) _fileCode.CloseDoc(t.Key);
+        PlaceChanged();
         if (list.Active == t)
         {
             list.Active = null;
@@ -709,7 +715,7 @@ internal sealed partial class GitPage
     /// <summary>Another repo: its own tabs show (the others are kept for when it's back).</summary>
     private void SwitchTabsTo(string repo)
     {
-        if (!_repoTabs.TryGetValue(repo, out var tabs)) _repoTabs[repo] = tabs = new RepoTabs();
+        if (!_repoTabs.TryGetValue(repo, out var tabs)) _repoTabs[repo] = tabs = RestoreTabs(repo); // first time this run: as left
         if (tabs == _tabsHere) return;
         _tabsHere = tabs;
         _tabStrip.Children.Clear();

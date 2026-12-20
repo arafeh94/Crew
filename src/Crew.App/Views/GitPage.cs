@@ -124,7 +124,8 @@ internal sealed partial class GitPage
         _pullAll.Click += async (_, _) => await PullAllAsync();
 
         Repos();
-        _ = OpenRepoLoggedAsync(_lastRepo is { } last && _host.Settings.GitRepos().Contains(last) ? last : _host.Settings.GitRepos().FirstOrDefault() ?? "");
+        // The repo shown last (this run, or the last one: GitPlace), else the first.
+        _ = OpenRepoLoggedAsync((_lastRepo ?? LeftAt.Repo) is { } last && _host.Settings.GitRepos().Contains(last) ? last : _host.Settings.GitRepos().FirstOrDefault() ?? "");
     }
 
     /// <summary>The tab shown again: the repos may have changed in Settings, and the repo on disk may have moved on.</summary>
@@ -366,8 +367,9 @@ internal sealed partial class GitPage
         col.Children.Add(_branchFoot);
         PrColumn(col);
         DirColumn(col);
-        _tabs.Picked += _ => ShowLeft();
+        _tabs.Picked += _ => { ShowLeft(); PlaceChanged(); };
         _filter.TextChanged += (_, _) => ArrangeBranches();
+        if (LeftAt.Left is > 0 and <= FilesTab) _tabs.Select(LeftAt.Left); // the left tab as it was left
         ShowLeft();
         _leftPanel = col;
         var mark = BranchIcon();
@@ -911,6 +913,7 @@ internal sealed partial class GitPage
         Remember();
         _repo = path;
         _lastRepo = path;
+        PlaceChanged();
         _fetched = false;
         _lastPullAll = null;
         var known = Recall(path);
@@ -927,6 +930,7 @@ internal sealed partial class GitPage
             Empty("No git repositories yet: add your project folders in Settings → Projects.");
             return;
         }
+        if (_tabs.Selected == FilesTab) _ = LoadDirAsync(); // Files on screen: its list now, not after git's read
         if (known)
         {
             // Shown before git answers, as it was left; the read below changes only what moved.

@@ -60,6 +60,8 @@ internal sealed partial class GitPage
     /// <summary>The row elements built last, by path: where a rename box or menu opens.</summary>
     private readonly Dictionary<string, FrameworkElement> _rowEls = new(StringComparer.Ordinal);
     private bool _changedOnly;
+    /// <summary>What git ignores is left out of Files (⋯ → Hide ignored); kept between runs.</summary>
+    private bool _hideIgnored = LeftAt.HideIgnored;
     private bool _follow;
 
     /// <summary>The Files tab's head (toolbar, filter or search) and its list, put in the left column's cells.</summary>
@@ -78,6 +80,7 @@ internal sealed partial class GitPage
             {
                 if (closed) _openDirs.Remove(path);
                 else _openDirs.Add(path);
+                PlaceChanged();
             }
             if (closed || !IsIgnoredFolder(path) || _ignoredOpen.ContainsKey(path)) return;
             if (_ignoredAhead.Remove(path, out var ready))
@@ -193,13 +196,15 @@ internal sealed partial class GitPage
     private FileRun? RunOf(string rel) => _repo.Length == 0 ? null : FileRuns.For(_repo, rel, File.Exists, CodeFormat.OnPath, SourceRoots(_repo));
 
 
-    /// <summary>The folders PyCharm marks as source roots in the repo's .idea (none without one): on PYTHONPATH for Run.</summary>
+    /// <summary>The folders PyCharm puts on PYTHONPATH from the repo's .idea (none without one): on PYTHONPATH for Run.</summary>
     private static IReadOnlyList<string> SourceRoots(string repo)
     {
         try
         {
             var idea = System.IO.Path.Combine(repo, ".idea");
-            return Directory.Exists(idea) ? FileRuns.SourceRoots(repo, Directory.EnumerateFiles(idea, "*.iml").Select(File.ReadAllText)) : [];
+            if (!Directory.Exists(idea)) return [];
+            var detected = System.IO.Path.Combine(idea, "pySourceRootDetection.xml");
+            return FileRuns.SourceRoots(repo, Directory.EnumerateFiles(idea, "*.iml").Select(File.ReadAllText), File.Exists(detected) ? File.ReadAllText(detected) : null);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
     }
@@ -235,6 +240,7 @@ internal sealed partial class GitPage
     private void ResetDir(string repo)
     {
         if (repo == _dirRepo) return;
+        if (_dirRepo.Length > 0) LeftAt.For(_dirRepo).Open = [.. _openDirs]; // kept for when it's back
         _dirRepo = repo;
         _dirLoad++;
         _dirFiles = [];
@@ -244,6 +250,7 @@ internal sealed partial class GitPage
         _ignoredOpen.Clear();
         _ignoredAhead.Clear();
         _openDirs.Clear();
+        if (LeftAt.Find(repo) is { } saved) _openDirs.UnionWith(saved.Open); // the folders open when it was left
         _sel.Clear();
         _undo.Clear();
         _dirFilter.Text = "";
@@ -272,8 +279,16 @@ internal sealed partial class GitPage
         {
             var watch = Stopwatch.StartNew();
             var (files, folders, ignoredFiles, ignoredFolders) = await Task.Run(() => _git.FolderAsync(repo, CancellationToken.None));
-            // The ignored folders opened: read again too (a file made or gone in them).
-            var opened = _ignoredOpen.Keys.Where(_openDirs.Contains).ToList();
+            // The ignored folders opened: read again too (a file made or gone in them), and the ones open when the repo
+            // was left (GitPlace) read the first time.
+            var roots = new HashSet<string>(ignoredFolders, StringComparer.Ordinal);
+            bool InIgnored(string d)
+            {
+                for (var at = d; at.Length > 0; at = RepoFileOps.Parent(at))
+                    if (roots.Contains(at)) return true;
+                return false;
+            }
+            var opened = _openDirs.Where(d => _ignoredOpen.ContainsKey(d) || InIgnored(d)).ToList();
             var reread = await Task.Run(() => opened.ToDictionary(d => d, d => RepoFiles.Children(repo, d)));
             if (load != _dirLoad || repo != _repo) return;
             _dirSkeleton.Visibility = Visibility.Collapsed;
@@ -311,6 +326,7 @@ internal sealed partial class GitPage
         IEnumerable<RepoFile> files = _dirFiles;
         IEnumerable<string> folders = _dirFolders;
         if (_changedOnly) files = files.Where(f => f.Status.Length > 0);
+        else if (_hideIgnored) files = files.Where(f => !f.Ignored);
         else
         {
             files = files.Concat(_ignoredFiles).Concat(_ignoredOpen.Values.SelectMany(c => c.Files));
@@ -326,7 +342,8 @@ internal sealed partial class GitPage
         if (_dirFiles.Count + _dirFolders.Count == 0 && _dirRepo.Length > 0) DirNote("No files in this folder yet.");
         else if (shown.Count == 0 && Filtering) DirNote("No file matches.");
         else _dirEmpty.Visibility = Visibility.Collapsed;
-        if (!Filtering && !_changedOnly) ReadIgnoredAhead(folders.Distinct(StringComparer.Ordinal));
+        if (!Filtering && !_hideIgnored) ReadIgnoredAhead(folders.Distinct(StringComparer.Ordinal));
+        PlaceChanged(); // folders opened or closed (Expand all, Locate, the keys …)
     }
 
     /// <summary>
@@ -570,7 +587,10 @@ internal sealed partial class GitPage
         changed.Click += (_, _) => { _changedOnly = changed.IsChecked; ShowDir(); };
         var follow = new ToggleMenuFlyoutItem { Text = "Follow open file", IsChecked = _follow };
         follow.Click += (_, _) => { _follow = follow.IsChecked; if (_follow) Locate(_activeTab?.Path, focus: false); };
+        var hide = new ToggleMenuFlyoutItem { Text = "Hide ignored", IsChecked = _hideIgnored };
+        hide.Click += (_, _) => { _hideIgnored = hide.IsChecked; ShowDir(); };
         menu.Items.Add(changed);
+        menu.Items.Add(hide);
         menu.Items.Add(follow);
         if (_undo.Count > 0)
         {
