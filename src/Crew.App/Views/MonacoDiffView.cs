@@ -115,6 +115,8 @@ internal sealed class MonacoDiffView
     public event Action<string, bool>? DocDirty;
     /// <summary>Save this file with this text (Ctrl+S, or <see cref="SaveDoc"/>).</summary>
     public event Action<string, string>? DocSave;
+    /// <summary>Ctrl+Alt+L: format this file's text (path, text, the page's version of it).</summary>
+    public event Action<string, string, int>? DocFormat;
     /// <summary>The cursor in the open file: line, column, language, line endings (0 and "": a viewer shows).</summary>
     public event Action<int, int, string, string>? DocCursor;
     /// <summary>A viewer's link to another file of the repo (path from the top, line or 0).</summary>
@@ -166,6 +168,12 @@ internal sealed class MonacoDiffView
 
     /// <summary>Asks the page for the file's text to save (it answers with <see cref="DocSave"/>).</summary>
     public void SaveDoc(string path) => Post(Json(new { type = "docSaveNow", path }));
+
+    /// <summary>The formatted text for <see cref="DocFormat"/>: applied as one undoable edit, unless typed on since.</summary>
+    public void Formatted(string path, string text, int version) => Post(Json(new { type = "docFormatted", path, text, version }));
+
+    /// <summary>The file wasn't written (an error, or the user kept the folder's version): auto-save waits for Ctrl+S.</summary>
+    public void SaveFailed(string path) => Post(Json(new { type = "docSaveFailed", path }));
 
     /// <summary>The file was written with the text the page sent last.</summary>
     public void SavedDoc(string path, string text)
@@ -394,6 +402,7 @@ internal sealed class MonacoDiffView
                     break;
                 case "docDirty": DocDirty?.Invoke(S("path"), B("dirty")); break;
                 case "docSave": DocSave?.Invoke(S("path"), S("text")); break;
+                case "docFormat": DocFormat?.Invoke(S("path"), S("text"), I("version")); break;
                 case "docCursor": DocCursor?.Invoke(I("line"), I("col"), S("lang"), S("eol")); break;
                 case "viewerOpen": ViewerOpen?.Invoke(S("path"), I("line")); break;
                 case "find": Find?.Invoke(S("text")); break;

@@ -323,7 +323,7 @@ function blankIndent(model, line, typed) {
 function openDoc(m) {
   let d = docs.get(m.path);
   if (!d) {
-    d = { path: m.path, model: null, view: null, saved: 0, dirty: false, saving: null };
+    d = { path: m.path, model: null, view: null, saved: 0, dirty: false, saving: null, hold: false, autoTimer: null };
     docs.set(m.path, d);
   }
   d.viewer = m.viewer ?? null;
@@ -359,6 +359,7 @@ function showDoc(path, view, at) {
   if (one && docOn && docOn !== path) {
     const was = docs.get(docOn);
     if (was?.model && one.getModel() === was.model) was.view = one.saveViewState();
+    if (was) autoSave(was); // left with edits: written now
   }
   docOn = path;
   if ((view === 'preview' || !d.model) && d.viewer) {
@@ -385,13 +386,87 @@ function markDirty() {
     d.dirty = dirty;
     send({ type: 'docDirty', path: d.path, dirty });
   }
+  if (dirty) autoSaveSoon(d);
 }
 
-function saveDoc(path) {
+/** Auto-save: an edited file is written a second after the last change (and at once when the editor is left). */
+const AUTOSAVE_MS = 1000;
+
+function autoSaveSoon(d) {
+  clearTimeout(d.autoTimer);
+  d.autoTimer = setTimeout(() => autoSave(d), AUTOSAVE_MS);
+}
+
+/**
+ * Writes a file with unsaved edits, unless one of its saves is on its way or auto-save is held for it (a save failed,
+ * or the user kept the folder's version of a file changed outside Crew): then only Ctrl+S saves it.
+ */
+function autoSave(d) {
+  clearTimeout(d.autoTimer);
+  d.autoTimer = null;
+  if (!d.model || d.readOnly || !d.dirty || d.saving !== null || d.hold) return;
+  saveDoc(d.path, true);
+}
+
+/** Every file with unsaved edits written (the editor lost focus, the page was hidden). */
+function autoSaveAll() {
+  for (const d of docs.values()) autoSave(d);
+}
+
+window.addEventListener('blur', autoSaveAll);
+document.addEventListener('visibilitychange', () => { if (document.hidden) autoSaveAll(); });
+
+/** Sends the text to Crew to write. A save the user asked for (Ctrl+S, Save) lifts an auto-save hold. */
+function saveDoc(path, auto = false) {
   const d = docs.get(path);
   if (!d?.model || d.readOnly) return;
+  if (!auto) d.hold = false;
+  clearTimeout(d.autoTimer);
   d.saving = d.model.getAlternativeVersionId();
   send({ type: 'docSave', path, text: d.model.getValue() });
+}
+
+/**
+ * Ctrl+Alt+L: Crew formats the file with its language's standard tool (black or ruff, Prettier, rustfmt …) and sends
+ * the text back to {@link formatted}. The version says whether it was typed on in between.
+ */
+function formatDoc(path) {
+  const d = docs.get(path);
+  if (!d?.model || d.readOnly) return;
+  send({ type: 'docFormat', path, text: d.model.getValue(), version: d.model.getAlternativeVersionId() });
+}
+
+/**
+ * The formatted text, as one edit that Ctrl+Z takes back: only the stretch between the first and the last character
+ * that differ is replaced, so the cursor, folds and bookmarks outside it stay. Dropped when typed on meanwhile.
+ */
+function formatted(path, text, version) {
+  const d = docs.get(path);
+  if (!d?.model || d.model.getAlternativeVersionId() !== version) return;
+  const model = d.model;
+  const old = model.getValue();
+  const want = text.replace(/\r\n|\n/g, model.getEOL());
+  if (old === want) return; // already formatted
+  const most = Math.min(old.length, want.length);
+  let head = 0;
+  while (head < most && old[head] === want[head]) head++;
+  if (head > 0 && old[head - 1] === '\r') head--; // never between \r and \n
+  let tail = 0;
+  while (tail < most - head && old[old.length - 1 - tail] === want[want.length - 1 - tail]) tail++;
+  if (tail > 0 && old[old.length - tail] === '\n' && old[old.length - tail - 1] === '\r') tail--;
+  const range = monaco.Range.fromPositions(model.getPositionAt(head), model.getPositionAt(old.length - tail));
+  const shown = one && one.getModel() === model;
+  if (shown) one.pushUndoStop();
+  model.pushEditOperations(shown ? one.getSelections() : [], [{ range, text: want.slice(head, want.length - tail) }], () => null);
+  if (shown) one.pushUndoStop();
+}
+
+/** Crew didn't write it (an error, or the user kept the folder's version): auto-save waits for Ctrl+S. */
+function saveFailed(path) {
+  const d = docs.get(path);
+  if (!d) return;
+  d.saving = null;
+  d.hold = true;
 }
 
 /** Crew wrote the file: the version sent is the saved one (an edit made meanwhile stays unsaved). */
@@ -403,12 +478,14 @@ function savedDoc(path) {
   docGen++;
   const dirty = d.model.getAlternativeVersionId() !== d.saved;
   if (dirty !== d.dirty || !dirty) { d.dirty = dirty; send({ type: 'docDirty', path, dirty }); }
+  if (dirty) autoSaveSoon(d); // typed on while it was being written
   sendBookmarks(d); // lines above them may have come or gone
 }
 
 function closeDoc(path) {
   const d = docs.get(path);
   if (!d) return;
+  clearTimeout(d.autoTimer);
   if (one && one.getModel() === d.model) one.setModel(null);
   d.model?.dispose();
   docs.delete(path);
@@ -1647,6 +1724,29 @@ function setTheme(t) {
     },
   });
   monaco.editor.setTheme('crew');
+  shareThemeColours(t);
+}
+
+/**
+ * The right-click menu lives in a shadow root, where the page's theme rule (the --vscode-* colours, declared on
+ * .monaco-component) doesn't reach: it drew with no background, its items over the code. The theme's colours are
+ * copied onto the page itself, from where they inherit into the shadow root. Monaco 0.58's "frosted glass" menu
+ * (Windows with transparency effects on) paints from two more colours only VS Code sets: the menu's, here.
+ */
+function shareThemeColours(t) {
+  const root = document.documentElement.style;
+  for (const sheet of document.styleSheets) {
+    let rules;
+    try { rules = sheet.cssRules; } catch { continue; }
+    for (const rule of rules) {
+      if (!(rule instanceof CSSStyleRule) || !rule.selectorText?.includes('.monaco-component')) continue;
+      for (const name of rule.style) {
+        if (name.startsWith('--vscode-')) root.setProperty(name, rule.style.getPropertyValue(name));
+      }
+    }
+  }
+  root.setProperty('--modern-ui-solid-menu-background', t.card2);
+  root.setProperty('--modern-ui-glass-menu-background', t.card2);
 }
 
 // ---------------------------------------------------------------- Crew's messages and keys
@@ -1671,6 +1771,8 @@ host?.addEventListener('message', (e) => {
     case 'docRename': renameDoc(m.from, m.to); break;
     case 'docSaveNow': saveDoc(m.path); break;
     case 'docSaved': savedDoc(m.path); break;
+    case 'docSaveFailed': saveFailed(m.path); break;
+    case 'docFormatted': formatted(m.path, m.text, m.version); break;
     case 'docWrap': wrap = !!m.on; one?.updateOptions({ wordWrap: wrap ? 'on' : 'off' }); break;
     case 'languages': setLanguages(m.packs); break;
     case 'names': namesWaiting.get(m.req)?.(m.list ?? []); namesWaiting.delete(m.req); break;
@@ -1697,6 +1799,7 @@ window.addEventListener('keydown', (e) => {
   if (tabs && e.ctrlKey && e.shiftKey && !e.altKey && (e.key === 'f' || e.key === 'F')) { send({ type: 'find', text: selectedText() }); key = 'handled'; }
   else if (tabs && e.key === 'F11' && !e.altKey && !e.shiftKey) { if (e.ctrlKey) key = 'bookmarks'; else { toggleBookmark(); key = 'handled'; } }
   else if (tabs && e.ctrlKey && !e.altKey && (e.key === 's' || e.key === 'S')) { saveDoc(docOn); key = 'handled'; }
+  else if (tabs && e.ctrlKey && e.altKey && !e.shiftKey && e.code === 'KeyL') { formatDoc(docOn); key = 'handled'; }
   else if (tabs && e.ctrlKey && !e.altKey && (e.key === 'w' || e.key === 'W')) key = 'closeTab';
   else if (tabs && e.ctrlKey && (e.key === 'Tab' || e.key === 'PageDown' || e.key === 'PageUp')) key = e.shiftKey || e.key === 'PageUp' ? 'prevTab' : 'nextTab';
   else if (e.key === 'Escape' && !typing && closePeek()) key = 'handled';

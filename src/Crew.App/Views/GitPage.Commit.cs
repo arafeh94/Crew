@@ -33,7 +33,8 @@ internal sealed partial class GitPage
     private int _changesRead;
     private Border _commitCell = null!;
     private TextBlock _commitValue = null!;
-    private readonly Flyout _commitFlyout = new() { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
+    /// <summary>The shared panel flyout: WinUI's own caps the width at ~456 and scrolls sideways, which cut the boxes off.</summary>
+    private readonly Flyout _commitFlyout = IssuePage.PickerFlyout(FlyoutPlacementMode.BottomEdgeAlignedLeft);
     private readonly TextBlock _commitHead = new() { FontSize = 15, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _commitCount = new() { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
     private readonly CheckBox _commitAll = new() { MinWidth = 0, Padding = new Thickness(0), VerticalAlignment = VerticalAlignment.Center };

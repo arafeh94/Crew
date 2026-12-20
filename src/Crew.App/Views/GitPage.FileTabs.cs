@@ -185,6 +185,7 @@ internal sealed partial class GitPage
             PaintTab(t);
         };
         _fileCode.DocSave += (key, text) => _ = SaveAsync(key, text);
+        _fileCode.DocFormat += (key, text, version) => _ = FormatAsync(key, text, version);
         _fileCode.DocCursor += (line, col, lang, eol) =>
         {
             if (_activeTab is not { Diff: false } t) return;
@@ -592,10 +593,13 @@ internal sealed partial class GitPage
         _ = ShowTabAsync(tabs[at], null);
     }
 
-    /// <summary>Closes a tab (asking first if it has unsaved edits: Save, Don't save, Cancel); false when it stays.</summary>
+    /// <summary>
+    /// Closes a tab. Unsaved edits are saved first (as auto-save would); only when that fails does it ask (Save, Don't
+    /// save, Cancel). False when it stays.
+    /// </summary>
     private async Task<bool> CloseTabAsync(FileTab t, bool ask)
     {
-        if (ask && t.Dirty)
+        if (ask && t.Dirty && !await SaveTabAsync(t))
         {
             if (_tabsHere.Active != t) await ShowTabAsync(t, null);
             var answer = await ChoiceAsync(_root.XamlRoot, $"Save changes to {RepoFileOps.NameOf(t.Path)}?", "Your changes are lost if you don't save them.", "Save", "Don't save", "Cancel");
@@ -694,8 +698,9 @@ internal sealed partial class GitPage
     }
 
     /// <summary>
-    /// Writes a file the page sent (Ctrl+S, Save): in the encoding it was read in. If it changed in the folder since it
-    /// was read, asks before writing over that.
+    /// Writes a file the page sent (auto-save a second after the last edit, Ctrl+S, Save): in the encoding it was read
+    /// in. If it changed in the folder since it was read, asks before writing over that. Not written: the page holds
+    /// auto-save for it until Ctrl+S.
     /// </summary>
     private async Task SaveAsync(string key, string text)
     {
@@ -729,7 +734,51 @@ internal sealed partial class GitPage
         }
         finally
         {
+            if (!ok) _fileCode.SaveFailed(key);
             if (_saves.TryGetValue(key, out var waiting)) waiting.TrySetResult(ok);
+        }
+    }
+
+    /// <summary>Files being formatted (Ctrl+Alt+L): a second press while the formatter runs does nothing.</summary>
+    private readonly HashSet<string> _formatting = [];
+
+    /// <summary>
+    /// Ctrl+Alt+L: formats the file with its language's standard tool and the project's own settings (black or ruff
+    /// for Python, Prettier for web files, rustfmt, gofmt), run in the repo's folder; the page applies the result as
+    /// one undoable edit. A formatter that has to be fetched first (uvx, npx) says so.
+    /// </summary>
+    private async Task FormatAsync(string key, string text, int version)
+    {
+        if (TabOf(key) is not { } t || !_formatting.Add(key)) return;
+        var name = RepoFileOps.NameOf(t.Path);
+        try
+        {
+            var formatter = await Task.Run(() => CodeFormat.For(t.Repo, t.Path, File.Exists, CodeFormat.OnPath,
+                f => File.Exists(f) ? File.ReadAllText(f) : null));
+            if (formatter is null)
+            {
+                Toast(_root, $"No formatter for {System.IO.Path.GetExtension(t.Path)} files", error: true);
+                return;
+            }
+            if (formatter.Downloads) Toast(_root, $"Getting {formatter.Name} (first time only)…");
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var (ok, done, error) = await Task.Run(() => CodeFormat.RunAsync(formatter, text, t.Repo, CancellationToken.None));
+            Log.Write($"timing: {formatter.Name} formatted {t.Path} in {watch.ElapsedMilliseconds} ms ({(ok ? "ok" : error)})");
+            if (!ok)
+            {
+                Toast(_root, $"{formatter.Name}: {First(error)}", error: true);
+                return;
+            }
+            if (done == text) Toast(_root, $"{name} is already formatted");
+            else _fileCode.Formatted(key, done, version);
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            Toast(_root, $"Couldn't format {name}: {First(ex.Message)}", error: true);
+        }
+        finally
+        {
+            _formatting.Remove(key);
         }
     }
 

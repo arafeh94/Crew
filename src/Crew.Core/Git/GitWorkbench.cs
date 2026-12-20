@@ -21,7 +21,35 @@ public sealed record CommitFile(string Path, string? OldPath, string Status, int
 public sealed record RemoteBranch(string Name, string Branch, string Subject, string Author, DateTimeOffset At);
 
 /// <summary>A stash: stash@{0}, its message, when it was made.</summary>
-public sealed record StashEntry(string Ref, string Message, DateTimeOffset At);
+public sealed record StashEntry(string Ref, string Message, DateTimeOffset At)
+{
+    /// <summary>
+    /// The stash as people read it: the branch it was made on and its title, without git's wording ("On dev: Fix
+    /// login" → dev, "Fix login"; "WIP on dev: 1a2b3c4 Add tests" → dev, "Add tests"). A message git didn't word: as is.
+    /// </summary>
+    public (string Branch, string Title) Face()
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(Message, @"^(?:On (?<b>[^:]+): (?<t>.*)|(?:WIP|index) on (?<b>[^:]+): (?:[0-9a-f]{7,40} )?(?<t>.*))$");
+        if (!m.Success) return ("", Message);
+        var title = m.Groups["t"].Value.Trim();
+        return (m.Groups["b"].Value, title.Length > 0 ? title : Message);
+    }
+
+    /// <summary>
+    /// The message Crew stashes with: the files put aside ("main.py", "main.py, models.py", "main.py, models.py and 3
+    /// more"), so the list says what each stash holds.
+    /// </summary>
+    public static string MessageFor(IReadOnlyList<string> paths)
+    {
+        var names = paths.Select(p => p[(p.LastIndexOf('/') + 1)..]).Distinct().ToList();
+        return names.Count switch
+        {
+            0 => "Uncommitted changes",
+            <= 2 => string.Join(", ", names),
+            _ => $"{names[0]}, {names[1]} and {names.Count - 2} more",
+        };
+    }
+}
 
 public enum PullOutcome { Pulled, UpToDate, Skipped }
 

@@ -729,7 +729,8 @@ internal static partial class WindowHelpers
             Content = body,
             PrimaryButtonText = yes,
             CloseButtonText = no,
-            DefaultButton = ContentDialogButton.Close,
+            // The action is the highlighted button, as in ChoiceAsync (highlighting the cancel looked like the action).
+            DefaultButton = ContentDialogButton.Primary,
         };
         return await dialog.ShowAsync() == ContentDialogResult.Primary;
     }

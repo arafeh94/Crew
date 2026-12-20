@@ -1,0 +1,155 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Crew.Core.Git;
+
+/// <summary>
+/// A formatter for a file: the program and its arguments (it reads the text on stdin and writes it formatted on
+/// stdout), or <see cref="BuiltIn"/> for one Crew does itself. <see cref="Downloads"/>: run through uvx or npx, which
+/// fetch it the first time.
+/// </summary>
+public sealed record Formatter(string Name, string Exe, IReadOnlyList<string> Args, bool Downloads = false)
+{
+    public const string BuiltIn = "";
+}
+
+/// <summary>
+/// Ctrl+Alt+L in the Git tab's Files: formats a file the way its language expects, with the standard tool and the
+/// project's own settings (pyproject.toml, .prettierrc …). The project's tools first (.venv, node_modules), then the
+/// ones on PATH, then uvx / npx.
+/// </summary>
+public static class CodeFormat
+{
+    private static readonly string[] PrettierTypes =
+        [".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", ".json", ".jsonc", ".css", ".scss", ".less",
+         ".html", ".htm", ".vue", ".md", ".markdown", ".yaml", ".yml", ".graphql", ".gql"];
+
+    /// <summary>
+    /// The formatter for <paramref name="rel"/> in <paramref name="repo"/>, or null when Crew has none for its type.
+    /// <paramref name="exists"/> says whether a file exists, <paramref name="onPath"/> finds a program on PATH (its full
+    /// path, or null), <paramref name="read"/> reads a project file (null when it isn't there).
+    /// </summary>
+    public static Formatter? For(string repo, string rel, Func<string, bool> exists, Func<string, string?> onPath, Func<string, string?> read)
+    {
+        var ext = Path.GetExtension(rel).ToLowerInvariant();
+        if (ext is ".py" or ".pyi") return Python(repo, rel, exists, onPath, read);
+        if (PrettierTypes.Contains(ext))
+        {
+            var local = Path.Combine(repo, "node_modules", ".bin", "prettier.cmd");
+            if (exists(local)) return new Formatter("Prettier", local, ["--stdin-filepath", rel]);
+            if (onPath("prettier") is { } prettier) return new Formatter("Prettier", prettier, ["--stdin-filepath", rel]);
+            if (ext is ".json") return new Formatter("JSON", Formatter.BuiltIn, []);
+            if (onPath("npx") is { } npx) return new Formatter("Prettier", npx, ["--yes", "prettier", "--stdin-filepath", rel], Downloads: true);
+            return null;
+        }
+        if (ext is ".rs" && onPath("rustfmt") is { } rustfmt) return new Formatter("rustfmt", rustfmt, ["--emit", "stdout", "--edition", "2021"]);
+        if (ext is ".go" && onPath("gofmt") is { } gofmt) return new Formatter("gofmt", gofmt, []);
+        return null;
+    }
+
+    /// <summary>
+    /// black or ruff, whichever the project sets up (pyproject.toml's [tool.black] / [tool.ruff]; ruff when it says
+    /// neither): its .venv's, then PATH's, then the other one, then through uvx.
+    /// </summary>
+    private static Formatter? Python(string repo, string rel, Func<string, bool> exists, Func<string, string?> onPath, Func<string, string?> read)
+    {
+        var project = read(Path.Combine(repo, "pyproject.toml")) ?? "";
+        var black = project.Contains("[tool.black]", StringComparison.Ordinal) && !project.Contains("[tool.ruff", StringComparison.Ordinal);
+        string[] BlackArgs() => ["-q", "--stdin-filename", rel, "-"];
+        string[] RuffArgs() => ["format", "--stdin-filename", rel, "-"];
+        string? Local(string tool) => new[] { ".venv", "venv", "env" }
+            .Select(v => Path.Combine(repo, v, "Scripts", tool + ".exe")).FirstOrDefault(exists);
+        Formatter? Installed(string tool) => (Local(tool) ?? onPath(tool)) is { } exe
+            ? new Formatter(tool, exe, tool == "black" ? BlackArgs() : RuffArgs())
+            : null;
+        var (first, second) = black ? ("black", "ruff") : ("ruff", "black");
+        if ((Installed(first) ?? Installed(second)) is { } found) return found;
+        if (onPath("uvx") is { } uvx) return new Formatter(first, uvx, [first, .. first == "black" ? BlackArgs() : RuffArgs()], Downloads: true);
+        return null;
+    }
+
+    /// <summary>A program on PATH: its .exe, .cmd or .bat (null when there's none).</summary>
+    public static string? OnPath(string name)
+    {
+        foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+            foreach (var ext in new[] { ".exe", ".cmd", ".bat" })
+            {
+                try
+                {
+                    var full = Path.Combine(dir.Trim('"'), name + ext);
+                    if (File.Exists(full)) return full;
+                }
+                catch (ArgumentException) { }
+            }
+        return null;
+    }
+
+    /// <summary>
+    /// Runs the formatter on <paramref name="text"/> in <paramref name="folder"/> (where it finds the project's
+    /// settings). Ok with the formatted text, or not with the formatter's own words.
+    /// </summary>
+    public static async Task<(bool Ok, string Text, string Error)> RunAsync(Formatter f, string text, string folder, CancellationToken ct)
+    {
+        if (f.Exe == Formatter.BuiltIn) return Json(text);
+        var script = f.Exe.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || f.Exe.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
+        var start = new ProcessStartInfo(script ? Path.Combine(Environment.SystemDirectory, "cmd.exe") : f.Exe)
+        {
+            WorkingDirectory = folder,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardInputEncoding = new UTF8Encoding(false),
+            StandardOutputEncoding = new UTF8Encoding(false),
+            StandardErrorEncoding = new UTF8Encoding(false),
+        };
+        if (script) { start.ArgumentList.Add("/c"); start.ArgumentList.Add(f.Exe); }
+        foreach (var a in f.Args) start.ArgumentList.Add(a);
+        start.Environment["PYTHONIOENCODING"] = "utf-8";
+        start.Environment["NO_COLOR"] = "1";
+        using var p = Process.Start(start) ?? throw new InvalidOperationException($"{f.Name} didn't start.");
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(f.Downloads ? TimeSpan.FromMinutes(3) : TimeSpan.FromSeconds(60));
+        try
+        {
+            var output = p.StandardOutput.ReadToEndAsync(limit.Token);
+            var errors = p.StandardError.ReadToEndAsync(limit.Token);
+            await p.StandardInput.WriteAsync(text.AsMemory(), limit.Token);
+            p.StandardInput.Close();
+            await p.WaitForExitAsync(limit.Token);
+            var (o, e) = (await output, await errors);
+            return p.ExitCode == 0 && o.Length > 0 ? (true, o, "") : (false, text, FirstLine(e.Length > 0 ? e : o) ?? $"{f.Name} stopped with code {p.ExitCode}.");
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            try { p.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            return (false, text, $"{f.Name} took too long.");
+        }
+    }
+
+    /// <summary>The first line that says something (formatters print their error after a blank line or a banner).</summary>
+    private static string? FirstLine(string s) =>
+        s.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0 && !l.StartsWith("Installed ", StringComparison.Ordinal) && !l.StartsWith("Resolved ", StringComparison.Ordinal));
+
+    /// <summary>JSON laid out with the file's own indent (two spaces when it has none) and line ends.</summary>
+    public static (bool Ok, string Text, string Error) Json(string text)
+    {
+        JsonNode? node;
+        try { node = JsonNode.Parse(text, documentOptions: new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }); }
+        catch (JsonException ex) { return (false, text, ex.Message); }
+        var indent = text.Split('\n').Select(l => l.TrimEnd('\r')).Select(l => l[..^l.TrimStart().Length]).FirstOrDefault(i => i.Length > 0) ?? "  ";
+        var options = new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            IndentCharacter = indent[0] == '\t' ? '\t' : ' ',
+            IndentSize = indent[0] == '\t' ? 1 : Math.Clamp(indent.Length, 1, 8),
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        };
+        var eol = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        var laid = (node?.ToJsonString(options) ?? "null").Replace("\r\n", "\n").Replace("\n", eol);
+        return (true, laid + (text.EndsWith('\n') ? eol : ""), "");
+    }
+}

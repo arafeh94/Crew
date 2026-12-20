@@ -61,8 +61,8 @@ internal sealed partial class GitPage
     private double _pullFraction;
     private readonly Button _stash = CrewButton("\uE8F1", "Stash");
     /// <summary>Beside Stash: the stashes, in a flyout (design 24); its label counts them.</summary>
-    private readonly Button _stashMenu = CrewButton("\uE70D", "Stashes");
-    private readonly Flyout _stashFlyout = new() { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight };
+    private readonly Button _stashMenu = CrewButton("\uE8FD", "Stashes");
+    private readonly Flyout _stashFlyout = IssuePage.PickerFlyout(FlyoutPlacementMode.BottomEdgeAlignedRight);
     private readonly TextBlock _stashEmpty = new() { Text = "No stashes. Stash puts your uncommitted changes aside.", FontSize = 13, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
 
     // Left
@@ -70,7 +70,7 @@ internal sealed partial class GitPage
     private readonly TextBox _filter = new() { PlaceholderText = "Filter branches", Padding = new Thickness(0, 6, 8, 6) };
     private Grid _filterBox = null!; // the filter with its icon (Parent is null until the page is on screen)
     private readonly StackPanel _branchList = new() { Spacing = 2 };
-    private readonly StackPanel _stashList = new() { Spacing = 6 };
+    private readonly StackPanel _stashList = new() { Spacing = 2 };
     private readonly ScrollViewer _leftScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     private readonly Button _pullAll = CrewButton("\uE896", "Pull all branches");
     private readonly StackPanel _branchFoot = new() { Spacing = 8 };
@@ -335,11 +335,11 @@ internal sealed partial class GitPage
         _stashEmpty.Foreground = Theme.B(P.Text3);
         _stashFlyout.Content = new StackPanel
         {
-            Width = 360,
-            Spacing = 10,
+            Width = 420,
+            Spacing = 8,
             Children =
             {
-                new TextBlock { Text = "Stashes", FontSize = 15, FontWeight = FontWeights.SemiBold },
+                new TextBlock { Text = "Stashes", FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(P.Text1), Margin = new Thickness(0, 0, 0, 2) },
                 _stashEmpty,
                 new ScrollViewer { MaxHeight = 460, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = _stashList },
             },
@@ -822,37 +822,73 @@ internal sealed partial class GitPage
                 _stashList.Children.Insert(i, row);
             }
         }
-        Relabel(_stashMenu, "\uE70D", _stashes.Count > 0 ? $"Stashes {_stashes.Count}" : "Stashes");
+        Relabel(_stashMenu, "\uE8FD", _stashes.Count > 0 ? $"Stashes ({_stashes.Count})" : "Stashes");
         _stashEmpty.Visibility = _stashes.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private static string StashKey(StashEntry s) => s.Message + "|" + s.At.ToUnixTimeSeconds();
 
+    /// <summary>
+    /// A stash's row: its title (what it holds, without git's "On dev:") over the branch and when, then Apply, Pop and a
+    /// bin. The row lights on hover; the full message is its hint.
+    /// </summary>
     private Border BuildStashRow(StashEntry s, DateTimeOffset now)
     {
-        var card = new Border { CornerRadius = new CornerRadius(8), Background = Theme.B(P.Card2), Padding = new Thickness(12, 10, 10, 10) };
+        var p = P;
+        var (branch, title) = s.Face();
+        var card = new Border { CornerRadius = new CornerRadius(8), Background = Theme.B(p.Card2, 0), Padding = new Thickness(10, 8, 6, 8) };
         string Ref() => (string)card.Tag;
-        var apply = CrewButton("", "Apply");
-        var pop = CrewButton("", "Pop");
-        var drop = CrewButton("", "Drop", text: true);
-        apply.Click += async (_, _) => await RunAsync("Applied " + Ref(), ct => _git.ApplyStashAsync(_repo, Ref(), ct));
-        pop.Click += async (_, _) => await RunAsync("Popped " + Ref(), ct => _git.PopStashAsync(_repo, Ref(), ct));
+        Button Small(Button b)
+        {
+            b.MinHeight = 0;
+            b.Height = 28;
+            b.Padding = new Thickness(10, 0, 10, 0);
+            b.VerticalAlignment = VerticalAlignment.Center;
+            return b;
+        }
+        var apply = Small(CrewButton("", "Apply", text: true));
+        var pop = Small(CrewButton("", "Pop"));
+        var drop = IconButton(new FontIcon { Glyph = "\uE74D", FontSize = 13 }, "Drop");
+        drop.Width = drop.Height = 28;
+        drop.CornerRadius = new CornerRadius(6);
+        drop.VerticalAlignment = VerticalAlignment.Center;
+        Hint(apply, "Put the changes back, keep the stash");
+        Hint(pop, "Put the changes back and drop the stash");
+        Hint(drop, "Drop the stash");
+        apply.Click += async (_, _) => await RunAsync($"Applied {title}", ct => _git.ApplyStashAsync(_repo, Ref(), ct));
+        pop.Click += async (_, _) => await RunAsync($"Popped {title}", ct => _git.PopStashAsync(_repo, Ref(), ct));
         drop.Click += async (_, _) =>
         {
-            if (!await ConfirmAsync(_root.XamlRoot, "Drop this stash?", $"{Ref()}: {s.Message}\nIts changes are gone for good.", "Drop", "Keep")) return;
-            await RunAsync("Dropped " + Ref(), ct => _git.DropStashAsync(_repo, Ref(), ct));
+            _stashFlyout.Hide();
+            if (!await ConfirmAsync(_root.XamlRoot, "Drop this stash?", $"{title}\nIts changes are gone for good.", "Drop", "Keep")) return;
+            await RunAsync($"Dropped {title}", ct => _git.DropStashAsync(_repo, Ref(), ct));
         };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { apply, pop, drop } };
-        card.Child = new StackPanel
+
+        var icon = new Border
         {
-            Spacing = 8,
-            Children =
-            {
-                new TextBlock { Text = s.Message, FontWeight = FontWeights.SemiBold, FontSize = 13, TextWrapping = TextWrapping.Wrap },
-                new TextBlock { Text = Ago(s.At, now), FontSize = 11.5, Foreground = Theme.B(P.Text2) },
-                buttons,
-            },
+            Width = 28,
+            Height = 28,
+            CornerRadius = new CornerRadius(7),
+            Background = Theme.Soft(p.Accent),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new FontIcon { Glyph = "\uE8F1", FontSize = 13, Foreground = Theme.B(p.AccentText) },
         };
+        var name = new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, FontSize = 13, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
+        var sub = new TextBlock { Text = branch.Length > 0 ? $"{branch} · {Ago(s.At, now)}" : Ago(s.At, now), FontSize = 11.5, Foreground = Theme.B(p.Text3), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
+        var text = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center, Children = { name, sub } };
+        Hint(text, s.Message);
+        var row = new Grid { ColumnSpacing = 10 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { apply, pop, drop } };
+        Grid.SetColumn(text, 1);
+        Grid.SetColumn(buttons, 2);
+        row.Children.Add(icon);
+        row.Children.Add(text);
+        row.Children.Add(buttons);
+        card.Child = row;
+        Hover(card, () => card.Background = Theme.B(p.Card2), () => card.Background = Theme.B(p.Card2, 0));
         return card;
     }
 
@@ -1088,8 +1124,9 @@ internal sealed partial class GitPage
             Toast(_root, "Nothing to stash: no uncommitted changes");
             return;
         }
-        await _git.StashAsync(_repo, $"WIP on {_current}", ct);
-        Toast(_root, $"Stashed your changes on {_current}", action: ("Show", ShowStashMenu));
+        var changes = await _git.ChangesAsync(_repo, ct);
+        await _git.StashAsync(_repo, StashEntry.MessageFor(changes.Select(c => c.Path).ToList()), ct);
+        Toast(_root, $"Stashed {changes.Count} file{(changes.Count == 1 ? "" : "s")} from {_current}", action: ("Show", ShowStashMenu));
     });
 
     /// <summary>
