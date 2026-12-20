@@ -75,7 +75,7 @@ internal sealed partial class GitPage
         public Encoding? Encoding;
         public DateTime Stamp;
         public long Size;
-        public (int Line, int Col, string Lang, string Eol) Cursor;
+        public (int Line, int Col, string Lang, string Eol) Cursor = (0, 0, "", ""); // until the editor first tells (the footer reads it before)
         public Border Root = null!;
         public TextBlock Name = null!;
         public FontIcon Icon = null!;
