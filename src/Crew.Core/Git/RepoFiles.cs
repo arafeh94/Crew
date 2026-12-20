@@ -83,7 +83,8 @@ public static class RepoFiles
 
     /// <summary>
     /// What git ignores in the folder, from <c>git ls-files -z --others --ignored --exclude-standard --directory</c>: a
-    /// folder git ignores whole is one "dir/" entry (.venv/, __pycache__/), so what's listed under it is left out here.
+    /// folder git ignores whole is one "dir/" entry (what's in it is read from disk when it's opened, <see cref="Children"/>),
+    /// so what's listed under it is left out here.
     /// </summary>
     public static (IReadOnlyList<RepoFile> Files, IReadOnlyList<string> Folders) Ignored(string listing)
     {
@@ -99,6 +100,29 @@ public static class RepoFiles
             .Select(e => new RepoFile(e, "") { Ignored = true }).ToList();
         var folders = roots.Where(f => !Under(f)).Order(StringComparer.Ordinal).ToList();
         return (files, folders);
+    }
+
+    /// <summary>
+    /// What an ignored folder holds, read from disk one level down (its files, and its folders to open in turn), at most
+    /// <paramref name="max"/> entries. A folder that can't be read holds nothing.
+    /// </summary>
+    public static (IReadOnlyList<RepoFile> Files, IReadOnlyList<string> Folders) Children(string repo, string folder, int max = 5000)
+    {
+        var files = new List<RepoFile>();
+        var folders = new List<string>();
+        try
+        {
+            foreach (var entry in new DirectoryInfo(RepoFileOps.Full(repo, folder)).EnumerateFileSystemInfos())
+            {
+                if (files.Count + folders.Count >= max) break;
+                if (entry.Name.Equals(".git", StringComparison.OrdinalIgnoreCase)) continue;
+                var rel = folder + "/" + entry.Name;
+                if ((entry.Attributes & FileAttributes.Directory) != 0) folders.Add(rel);
+                else files.Add(new RepoFile(rel, "") { Ignored = true });
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
+        return (files.OrderBy(f => f.Path, StringComparer.Ordinal).ToList(), folders.Order(StringComparer.Ordinal).ToList());
     }
 
     /// <summary>

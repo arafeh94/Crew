@@ -71,6 +71,19 @@ public class WorkChangesTests : IDisposable
     }
 
     [Fact]
+    public void An_ignored_folder_is_read_from_disk_one_level_down()
+    {
+        Write(".venv/pyvenv.cfg", "x");
+        Write(".venv/Lib/site.py", "x");
+        Directory.CreateDirectory(Path.Combine(_root, ".venv", "Scripts"));
+        var (files, folders) = RepoFiles.Children(_root, ".venv");
+        Assert.Equal([".venv/pyvenv.cfg"], files.Select(f => f.Path));
+        Assert.True(files[0].Ignored);
+        Assert.Equal([".venv/Lib", ".venv/Scripts"], folders);
+        Assert.Empty(RepoFiles.Children(_root, "missing").Folders);
+    }
+
+    [Fact]
     public async Task The_folder_lists_ignored_files_and_folders_apart()
     {
         var git = await RepoAsync();

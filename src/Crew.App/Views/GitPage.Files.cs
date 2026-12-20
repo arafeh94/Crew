@@ -38,11 +38,11 @@ internal sealed partial class GitPage
     /// <summary>The folder as last read, for the repo in <see cref="_dirRepo"/>: its files and its folders with none in them.</summary>
     private IReadOnlyList<RepoFile> _dirFiles = [];
     private IReadOnlyList<string> _dirFolders = [];
-    /// <summary>
-    /// The files git ignores (.env, a key), listed dimmed. Ignored folders (.venv, .idea, caches, __pycache__) aren't
-    /// listed: what's hidden stays hidden.
-    /// </summary>
+    /// <summary>What git ignores (.env, a whole .venv/ as one folder), listed dimmed; an ignored folder's contents, read from disk once it's opened.</summary>
     private IReadOnlyList<RepoFile> _ignoredFiles = [];
+    private IReadOnlyList<string> _ignoredFolders = [];
+    private HashSet<string> _ignoredRoots = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (IReadOnlyList<RepoFile> Files, IReadOnlyList<string> Folders)> _ignoredOpen = new(StringComparer.Ordinal);
     private HashSet<string> _folderPaths = new(StringComparer.Ordinal);
     private string _dirRepo = "";
     private int _dirLoad;
@@ -68,6 +68,7 @@ internal sealed partial class GitPage
         };
         _dirTree.Folded += (path, closed) =>
         {
+            if (!closed && IsIgnoredFolder(path) && !_ignoredOpen.ContainsKey(path)) _ = OpenIgnoredAsync(path);
             if (Filtering) return; // a filter opens every folder for a moment: not kept
             if (closed) _openDirs.Remove(path);
             else _openDirs.Add(path);
@@ -179,7 +180,9 @@ internal sealed partial class GitPage
         _dirLoad++;
         _dirFiles = [];
         _dirFolders = [];
-        _ignoredFiles = [];
+        (_ignoredFiles, _ignoredFolders) = ([], []);
+        _ignoredRoots = new(StringComparer.Ordinal);
+        _ignoredOpen.Clear();
         _openDirs.Clear();
         _sel.Clear();
         _undo.Clear();
@@ -208,11 +211,18 @@ internal sealed partial class GitPage
         try
         {
             var watch = Stopwatch.StartNew();
-            var (files, folders, ignoredFiles, _) = await Task.Run(() => _git.FolderAsync(repo, CancellationToken.None));
+            var (files, folders, ignoredFiles, ignoredFolders) = await Task.Run(() => _git.FolderAsync(repo, CancellationToken.None));
+            // The ignored folders opened: read again too (a file made or gone in them).
+            var opened = _ignoredOpen.Keys.Where(_openDirs.Contains).ToList();
+            var reread = await Task.Run(() => opened.ToDictionary(d => d, d => RepoFiles.Children(repo, d)));
             if (load != _dirLoad || repo != _repo) return;
             _dirSkeleton.Visibility = Visibility.Collapsed;
-            var ignoredChanged = !ignoredFiles.SequenceEqual(_ignoredFiles);
-            _ignoredFiles = ignoredFiles;
+            var ignoredChanged = !ignoredFiles.SequenceEqual(_ignoredFiles) || !ignoredFolders.SequenceEqual(_ignoredFolders)
+                || reread.Any(r => !_ignoredOpen.TryGetValue(r.Key, out var was) || !was.Files.SequenceEqual(r.Value.Files) || !was.Folders.SequenceEqual(r.Value.Folders));
+            foreach (var gone in _ignoredOpen.Keys.Except(opened).ToList()) _ignoredOpen.Remove(gone); // closed: read again when opened
+            foreach (var (d, c) in reread) _ignoredOpen[d] = c;
+            (_ignoredFiles, _ignoredFolders) = (ignoredFiles, ignoredFolders);
+            _ignoredRoots = new HashSet<string>(ignoredFolders, StringComparer.Ordinal);
             if (!files.SequenceEqual(_dirFiles) || !folders.SequenceEqual(_dirFolders) || ignoredChanged || files.Count + folders.Count == 0)
             {
                 (_dirFiles, _dirFolders) = (files, folders);
@@ -233,7 +243,7 @@ internal sealed partial class GitPage
 
     /// <summary>
     /// The list for the filter: every folder open while filtering, else the ones opened by hand. What git ignores is
-    /// listed too, dimmed (not under Changed only); the folders it ignores aren't.
+    /// listed too, dimmed (not under Changed only).
     /// </summary>
     private void ShowDir()
     {
@@ -243,7 +253,8 @@ internal sealed partial class GitPage
         if (_changedOnly) files = files.Where(f => f.Status.Length > 0);
         else
         {
-            files = files.Concat(_ignoredFiles);
+            files = files.Concat(_ignoredFiles).Concat(_ignoredOpen.Values.SelectMany(c => c.Files));
+            folders = folders.Concat(_ignoredFolders).Concat(_ignoredOpen.Values.SelectMany(c => c.Folders));
         }
         if (q.Length > 0) files = files.Where(f => f.Path.Contains(q, StringComparison.OrdinalIgnoreCase));
         var shown = files.ToList();
@@ -252,7 +263,7 @@ internal sealed partial class GitPage
         _folderPaths = new HashSet<string>(_dirTree.FolderPaths(), StringComparer.Ordinal);
         _sel.RemoveAll(s => !_folderPaths.Contains(s) && !shown.Any(f => f.Path == s));
         _dirTree.Select(_sel);
-        _dirTree.Dim(CutRels().Concat(shown.Where(f => f.Ignored).Select(f => f.Path)));
+        _dirTree.Dim(CutRels().Concat(shown.Where(f => f.Ignored).Select(f => f.Path)).Concat(_folderPaths.Where(IsIgnoredFolder)));
         if (_dirFiles.Count + _dirFolders.Count == 0 && _dirRepo.Length > 0) DirNote("No files in this folder yet.");
         else if (shown.Count == 0 && Filtering) DirNote("No file matches.");
         else _dirEmpty.Visibility = Visibility.Collapsed;
@@ -264,7 +275,25 @@ internal sealed partial class GitPage
         _dirEmpty.Visibility = Visibility.Visible;
     }
 
-    /// <summary>Every file Files knows: git's, and the ignored files listed (not those inside an ignored folder).</summary>
+    /// <summary>A folder git ignores, or one inside one (what's in it is read from disk).</summary>
+    private bool IsIgnoredFolder(string rel)
+    {
+        for (var at = rel; at.Length > 0; at = RepoFileOps.Parent(at))
+            if (_ignoredRoots.Contains(at)) return true;
+        return false;
+    }
+
+    /// <summary>An ignored folder opened: what's in it, from disk, one level down (its folders read in turn when opened).</summary>
+    private async Task OpenIgnoredAsync(string folder)
+    {
+        var repo = _repo;
+        var read = await Task.Run(() => RepoFiles.Children(repo, folder));
+        if (repo != _repo || repo != _dirRepo) return;
+        _ignoredOpen[folder] = read;
+        ShowDir();
+    }
+
+    /// <summary>Every file Files knows: git's, and the ignored ones listed (not those inside an ignored folder).</summary>
     private IEnumerable<RepoFile> AllDirFiles() => _dirFiles.Concat(_ignoredFiles);
 
     private string FullOf(string rel) => RepoFileOps.Full(_repo, rel);
@@ -425,7 +454,7 @@ internal sealed partial class GitPage
     private void ExpandAll()
     {
         if (_dirTree.FolderPaths().Count > 2000) { Toast(_root, "Too many folders to open them all.", error: true); return; }
-        _openDirs.UnionWith(_dirTree.FolderPaths());
+        _openDirs.UnionWith(_dirTree.FolderPaths().Where(f => !IsIgnoredFolder(f))); // not .venv and the like: read only when opened by hand
         ShowDir();
     }
 
