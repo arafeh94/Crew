@@ -213,6 +213,7 @@ internal sealed partial class GitPage
                 case "nextTab": NextTab(+1); break;
                 case "prevTab": NextTab(-1); break;
                 case "bookmarks": OpenFind(kind: FindKind.Bookmarks); break;
+                case "searchEverywhere": SearchEverywhere(); break;
             }
         };
         _fileCode.Find += text => OpenFind(text);
@@ -222,7 +223,7 @@ internal sealed partial class GitPage
         {
             var symbols = await SymbolsAsync(_repo);
             return RepoSymbols.Find(symbols, prefix, max: 80).DistinctBy(s => s.Name).Take(40)
-                .Select(s => (object)new { name = s.Name, kind = s.Kind == SymbolKind.Class ? "class" : "function", path = s.Path }).ToList();
+                .Select(s => (object)new { name = s.Name, kind = s.Kind switch { SymbolKind.Class => "class", SymbolKind.Variable => "variable", _ => "function" }, path = s.Path }).ToList();
         };
         // Ctrl+click in an open file, as in the Diff tab: the name is looked up in the folder as it is, and a definition
         // or usage in another file opens in its tab at that line (a diff's base side looks nowhere).
@@ -451,6 +452,7 @@ internal sealed partial class GitPage
         var was = _tabsHere.Active;
         _tabsHere.Active = t;
         PlaceChanged();
+        CloseWorkView(); // a file picked: it shows, not the changes
         if (at is null && t.Resume is { } resume) (at, t.Resume) = ((resume.Line, resume.Col, 0), null);
         if (was is not null && was != t) PaintTab(was);
         PaintTab(t);

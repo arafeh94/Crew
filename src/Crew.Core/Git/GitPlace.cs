@@ -37,6 +37,7 @@ public sealed class GitPlace
             foreach (var r in p.Repos.Values)
             {
                 r.Open ??= [];
+                r.Hidden ??= [];
                 r.Tabs = (r.Tabs ?? []).Where(t => !string.IsNullOrEmpty(t?.Path)).ToList();
             }
             return p;
@@ -56,6 +57,8 @@ public sealed class RepoPlace
     public List<TabPlace> Tabs { get; set; } = [];
     /// <summary>The file in front.</summary>
     public string? Active { get; set; }
+    /// <summary>Files and folders hidden from Files by hand (right-click → Hide), from the repo's top.</summary>
+    public List<string> Hidden { get; set; } = [];
 }
 
 /// <summary>An open file and where its cursor was (0: not known).</summary>

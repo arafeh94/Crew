@@ -13,8 +13,9 @@ using static Crew.App.Views.WindowHelpers;
 namespace Crew.App.Views;
 
 /// <summary>
-/// The Git tab's Files search, as PyCharm's: a popup over the page (Ctrl+Shift+F in an open file or the tree, the
-/// toolbar's magnifier, a folder's Search in folder) with one box for the repo's classes, functions, files and text,
+/// The Git tab's Files search, as PyCharm's: a popup over the page (Ctrl+Shift+F in an open file or the tree, a double
+/// Shift anywhere on the tab, the toolbar's magnifier, a folder's Search in folder) with one box for the repo's
+/// classes, functions, variables, files and text,
 /// each in its own tab or together under All; Bookmarks (Ctrl+F11) lists the lines F11 marked. ↑ ↓ pick a result and
 /// its file shows below at that line, read-only; Enter or a double-click opens it in a tab there; Tab moves to the next
 /// tab; Esc or a click outside closes it. Text is git grep's as you type (Aa matches case, ab whole words, .* a regular
@@ -24,7 +25,7 @@ namespace Crew.App.Views;
 /// </summary>
 internal sealed partial class GitPage
 {
-    private enum FindKind { All, Classes, Functions, Files, Text, Bookmarks }
+    private enum FindKind { All, Classes, Functions, Variables, Files, Text, Bookmarks }
 
     private static readonly BookmarkStore Bookmarks = new(Path.Combine(Paths.LocalState, "bookmarks.json"));
 
@@ -68,7 +69,7 @@ internal sealed partial class GitPage
     private void FindLayerIn(Grid body)
     {
         var p = P;
-        _findTabs = new Segments([("", "All"), ("", "Classes"), ("", "Functions"), ("", "Files"), ("", "Text"), ("", "Bookmarks")], new Thickness(0));
+        _findTabs = new Segments([("", "All"), ("", "Classes"), ("", "Functions"), ("", "Variables"), ("", "Files"), ("", "Text"), ("", "Bookmarks")], new Thickness(0));
         _findTabs.Picked += i => { SetFindKind((FindKind)i); FocusFind(); };
         _findSummary.Foreground = Theme.B(p.Text3);
         var head = new Grid { ColumnSpacing = 12 };
@@ -193,6 +194,39 @@ internal sealed partial class GitPage
         _ = FindAsync();
     }
 
+    /// <summary>
+    /// A double Shift (two taps of Shift alone, close together) opens the search on All, as PyCharm's Search Everywhere:
+    /// on the page's own controls here; in an open file the editor's page says so ("searchEverywhere").
+    /// </summary>
+    private void DoubleShift(UIElement on)
+    {
+        var alone = false;
+        long tapped = 0;
+        static bool IsShift(VirtualKey k) => k is VirtualKey.Shift or VirtualKey.LeftShift or VirtualKey.RightShift;
+        on.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler((_, e) =>
+        {
+            if (!IsShift(e.Key)) { (alone, tapped) = (false, 0); return; }
+            if (!e.KeyStatus.WasKeyDown) alone = true;
+        }), handledEventsToo: true);
+        on.AddHandler(UIElement.KeyUpEvent, new KeyEventHandler((_, e) =>
+        {
+            if (!IsShift(e.Key) || !alone) return;
+            alone = false;
+            var now = Environment.TickCount64;
+            if (now - tapped < DoubleShiftMs) { tapped = 0; SearchEverywhere(); }
+            else tapped = now;
+        }), handledEventsToo: true);
+        on.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => (alone, tapped) = (false, 0)), handledEventsToo: true);
+    }
+
+    /// <summary>The longest gap between the two taps of a double Shift (as in PyCharm).</summary>
+    private const int DoubleShiftMs = 400;
+
+    private void SearchEverywhere()
+    {
+        if (!FindOpen) OpenFind(kind: FindKind.All);
+    }
+
     /// <summary>Closes the search; <paramref name="back"/>: the open file (or the tree) has the keys again.</summary>
     private void CloseFind(bool back = true)
     {
@@ -215,6 +249,7 @@ internal sealed partial class GitPage
         {
             FindKind.Classes => "Class name",
             FindKind.Functions => "Function name",
+            FindKind.Variables => "Variable name",
             FindKind.Files => "File name",
             FindKind.Text => "Text",
             FindKind.Bookmarks => "Filter bookmarks",
@@ -335,7 +370,7 @@ internal sealed partial class GitPage
             var all = kind == FindKind.All;
             bool In(string path) => folder is null || RepoFileOps.Within(path, folder);
             var text = kind is FindKind.All or FindKind.Text ? Task.Run(() => _git.SearchAsync(repo, query, options, folder, run.Token), run.Token) : null;
-            var symbols = kind is FindKind.All or FindKind.Classes or FindKind.Functions ? await SymbolsAsync(repo) : [];
+            var symbols = kind is FindKind.All or FindKind.Classes or FindKind.Functions or FindKind.Variables ? await SymbolsAsync(repo) : [];
             if (run.IsCancellationRequested || repo != _repo) return;
             var take = all ? 6 : 300;
             var rows = new List<FindRow>();
@@ -346,9 +381,9 @@ internal sealed partial class GitPage
                 rows.AddRange(items);
             }
             var named = 0;
-            if (kind is FindKind.All or FindKind.Classes or FindKind.Functions)
+            if (kind is FindKind.All or FindKind.Classes or FindKind.Functions or FindKind.Variables)
             {
-                foreach (var (k, symbol, title) in new[] { (FindKind.Classes, SymbolKind.Class, "Classes"), (FindKind.Functions, SymbolKind.Function, "Functions") })
+                foreach (var (k, symbol, title) in new[] { (FindKind.Classes, SymbolKind.Class, "Classes"), (FindKind.Functions, SymbolKind.Function, "Functions"), (FindKind.Variables, SymbolKind.Variable, "Variables") })
                 {
                     if (kind != FindKind.All && kind != k) continue;
                     var found = RepoSymbols.Find(symbols.Where(s => In(s.Path)), q, symbol, take);
@@ -366,6 +401,7 @@ internal sealed partial class GitPage
             {
                 FindKind.Classes => Count(named, "class", "classes"),
                 FindKind.Functions => Count(named, "function", "functions"),
+                FindKind.Variables => Count(named, "variable", "variables"),
                 FindKind.Files => Count(named, "file", "files"),
                 _ => "",
             };
@@ -539,6 +575,7 @@ internal sealed partial class GitPage
         {
             FindKind.Classes => Letter("C", p.InfoText),
             FindKind.Functions => Letter("f", p.ReviewText),
+            FindKind.Variables => Letter("v", p.WarningText),
             FindKind.Bookmarks => new FontIcon { Glyph = "\uE8A4", FontSize = 13, Foreground = Theme.B(p.AccentText), VerticalAlignment = VerticalAlignment.Center },
             _ => FileIcons.Icon(r.Path),
         };
@@ -585,7 +622,7 @@ internal sealed partial class GitPage
         AutomationProperties.SetName(row, r.Kind switch
         {
             FindKind.Files => r.Path,
-            FindKind.Classes or FindKind.Functions => $"{r.Name}, {r.Path} line {r.Line}",
+            FindKind.Classes or FindKind.Functions or FindKind.Variables => $"{r.Name}, {r.Path} line {r.Line}",
             _ => $"{r.Path} line {r.Line}",
         });
         return row;

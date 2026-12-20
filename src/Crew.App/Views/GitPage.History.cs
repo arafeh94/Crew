@@ -168,6 +168,7 @@ internal sealed partial class GitPage
         ResizeGrip.TopRow(col, graphRow, 1, detailRow, GraphHeight, 100, 160, "Resize commit graph");
         PrViewIn(col);
         FileViewIn(col); // in the PR view's place: one of them shows at a time
+        WorkViewIn(col); // the uncommitted changes (the Commit panel's Diff), over both while open
         return col;
     }
 

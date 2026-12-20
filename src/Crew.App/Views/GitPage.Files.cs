@@ -62,6 +62,10 @@ internal sealed partial class GitPage
     private bool _changedOnly;
     /// <summary>What git ignores is left out of Files (⋯ → Hide ignored); kept between runs.</summary>
     private bool _hideIgnored = LeftAt.HideIgnored;
+    /// <summary>The files and folders hidden by hand (right-click → Hide) in the repo shown, kept per repo (GitPlace).</summary>
+    private readonly HashSet<string> _hidden = new(StringComparer.Ordinal);
+    /// <summary>⋯ → Show hidden: the hidden ones show again for now, dimmed, with Unhide.</summary>
+    private bool _showHidden;
     private bool _follow;
 
     /// <summary>The Files tab's head (toolbar, filter or search) and its list, put in the left column's cells.</summary>
@@ -240,7 +244,7 @@ internal sealed partial class GitPage
     private void ResetDir(string repo)
     {
         if (repo == _dirRepo) return;
-        if (_dirRepo.Length > 0) LeftAt.For(_dirRepo).Open = [.. _openDirs]; // kept for when it's back
+        if (_dirRepo.Length > 0) (LeftAt.For(_dirRepo).Open, LeftAt.For(_dirRepo).Hidden) = ([.. _openDirs], [.. _hidden]); // kept for when it's back
         _dirRepo = repo;
         _dirLoad++;
         _dirFiles = [];
@@ -250,7 +254,13 @@ internal sealed partial class GitPage
         _ignoredOpen.Clear();
         _ignoredAhead.Clear();
         _openDirs.Clear();
-        if (LeftAt.Find(repo) is { } saved) _openDirs.UnionWith(saved.Open); // the folders open when it was left
+        _hidden.Clear();
+        _showHidden = false;
+        if (LeftAt.Find(repo) is { } saved)
+        {
+            _openDirs.UnionWith(saved.Open); // the folders open when it was left
+            _hidden.UnionWith(saved.Hidden);
+        }
         _sel.Clear();
         _undo.Clear();
         _dirFilter.Text = "";
@@ -332,13 +342,19 @@ internal sealed partial class GitPage
             files = files.Concat(_ignoredFiles).Concat(_ignoredOpen.Values.SelectMany(c => c.Files));
             folders = folders.Concat(_ignoredFolders).Concat(_ignoredOpen.Values.SelectMany(c => c.Folders));
         }
+        if (!_showHidden && _hidden.Count > 0)
+        {
+            files = files.Where(f => !HiddenByHand(f.Path));
+            folders = folders.Where(d => !HiddenByHand(d));
+        }
         if (q.Length > 0) files = files.Where(f => f.Path.Contains(q, StringComparison.OrdinalIgnoreCase));
         var shown = files.ToList();
         _dirTree.Show(shown, Filtering ? _ => false : path => !_openDirs.Contains(path), Filtering ? null : folders.Distinct(StringComparer.Ordinal).ToList());
         _folderPaths = new HashSet<string>(_dirTree.FolderPaths(), StringComparer.Ordinal);
         _sel.RemoveAll(s => !_folderPaths.Contains(s) && !shown.Any(f => f.Path == s));
         _dirTree.Select(_sel);
-        _dirTree.Dim(CutRels().Concat(shown.Where(f => f.Ignored).Select(f => f.Path)).Concat(_folderPaths.Where(IsIgnoredFolder)));
+        _dirTree.Dim(CutRels().Concat(shown.Where(f => f.Ignored).Select(f => f.Path)).Concat(_folderPaths.Where(IsIgnoredFolder))
+            .Concat(_hidden.Count == 0 ? [] : shown.Select(f => f.Path).Concat(_folderPaths).Where(HiddenByHand)));
         if (_dirFiles.Count + _dirFolders.Count == 0 && _dirRepo.Length > 0) DirNote("No files in this folder yet.");
         else if (shown.Count == 0 && Filtering) DirNote("No file matches.");
         else _dirEmpty.Visibility = Visibility.Collapsed;
@@ -372,6 +388,26 @@ internal sealed partial class GitPage
     {
         _dirEmpty.Text = text;
         _dirEmpty.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>Hidden by hand (right-click → Hide), or inside a folder that is.</summary>
+    private bool HiddenByHand(string rel)
+    {
+        for (var at = rel; at.Length > 0; at = RepoFileOps.Parent(at))
+            if (_hidden.Contains(at)) return true;
+        return false;
+    }
+
+    /// <summary>Hides the files and folders from Files (or shows them again), kept for the repo between runs.</summary>
+    private void SetHidden(IReadOnlyList<string> paths, bool hide)
+    {
+        if (hide) _hidden.UnionWith(paths);
+        else _hidden.ExceptWith(paths);
+        if (_hidden.Count == 0) _showHidden = false;
+        _sel.RemoveAll(s => hide && !_showHidden && HiddenByHand(s));
+        ShowDir();
+        PlaceChanged();
+        if (hide && !_showHidden) Toast(_root, paths.Count == 1 ? $"Hid {RepoFileOps.NameOf(paths[0])}. ⋯ → Show hidden brings it back." : $"Hid {paths.Count} items. ⋯ → Show hidden brings them back.");
     }
 
     /// <summary>A folder git ignores, or one inside one (what's in it is read from disk).</summary>
@@ -591,6 +627,12 @@ internal sealed partial class GitPage
         hide.Click += (_, _) => { _hideIgnored = hide.IsChecked; ShowDir(); };
         menu.Items.Add(changed);
         menu.Items.Add(hide);
+        if (_hidden.Count > 0)
+        {
+            var hidden = new ToggleMenuFlyoutItem { Text = $"Show hidden ({_hidden.Count})", IsChecked = _showHidden };
+            hidden.Click += (_, _) => { _showHidden = hidden.IsChecked; ShowDir(); };
+            menu.Items.Add(hidden);
+        }
         menu.Items.Add(follow);
         if (_undo.Count > 0)
         {

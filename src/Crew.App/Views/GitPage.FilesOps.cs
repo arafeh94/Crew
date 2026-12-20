@@ -132,6 +132,10 @@ internal sealed partial class GitPage
             Add(many ? $"Delete {picked.Count} items" : "Delete", "\uE74D", () => _ = DeleteAsync(picked), "Delete");
             var untracked = picked.Where(p => IsFolder(p) || FileAt(p) is { Untracked: true }).ToList();
             if (untracked.Count == picked.Count) Add("Add to .gitignore", "\uE8F8", () => _ = IgnoreAsync(picked));
+            // Out of the tree only (Crew's, kept for the repo): the file stays, git and the search still see it.
+            if (picked.All(HiddenByHand)) // what hid them: themselves, or a folder they're in
+                Add("Unhide", "\uE7B3", () => SetHidden(_hidden.Where(h => picked.Any(p => p == h || RepoFileOps.Within(p, h))).ToList(), hide: false));
+            else Add("Hide", "\uED1A", () => SetHidden(picked, hide: true));
             Line();
         }
         if (path is not null && folder)

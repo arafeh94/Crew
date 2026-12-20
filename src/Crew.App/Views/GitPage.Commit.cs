@@ -44,6 +44,7 @@ internal sealed partial class GitPage
     private readonly TextBox _commitBody = new() { PlaceholderText = "Description", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 76 };
     private readonly Button _commitButton = CrewButton("\uE73E", "Commit", primary: true);
     private readonly Button _commitPush = CrewButton("\uE898", "Commit & push");
+    private readonly Button _commitDiff = CrewButton("\uE8A0", "Diff");
 
     /// <summary>The Commit block and its panel, built once (the top bar's fourth block).</summary>
     private Border CommitCell()
@@ -107,7 +108,18 @@ internal sealed partial class GitPage
         _commitPush.Click += (_, _) => _ = CommitAsync(push: true);
         Hint(_commitButton, "Commit the ticked files (Ctrl+Enter)");
         Hint(_commitPush, "Commit, then push to origin");
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _commitButton, _commitPush } };
+        _commitDiff.Click += (_, _) => OpenWorkView();
+        Hint(_commitDiff, "See the changes, file by file");
+        var buttons = new Grid { ColumnSpacing = 8 };
+        buttons.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        buttons.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        buttons.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(_commitPush, 1);
+        Grid.SetColumn(_commitDiff, 2);
+        _commitDiff.HorizontalAlignment = HorizontalAlignment.Right;
+        buttons.Children.Add(_commitButton);
+        buttons.Children.Add(_commitPush);
+        buttons.Children.Add(_commitDiff);
 
         _commitFlyout.Content = new StackPanel
         {
@@ -180,6 +192,7 @@ internal sealed partial class GitPage
                 _commitList.ItemsSource = changes;
             }
             ShowCommit();
+            ShowWorkChanges(); // the changes view, when open: a file edited again shows its new diff
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -197,6 +210,7 @@ internal sealed partial class GitPage
         _commitList.ItemsSource = null;
         _commitSummary.Text = "";
         _commitBody.Text = "";
+        CloseWorkView();
         if (_commitCell is not null) ShowCommit();
     }
 

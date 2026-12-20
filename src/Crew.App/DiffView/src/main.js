@@ -1041,7 +1041,7 @@ monaco.languages.registerCompletionItemProvider('*', {
     for (const k of keywords) add(k, K.Keyword, '', '2');
     if (lang === 'python') for (const b of PY_BUILTINS) add(b, K.Function, '', '3');
     if (w.word.length > 0) {
-      for (const n of await askNames(w.word)) add(n.name, n.kind === 'class' ? K.Class : K.Function, n.path, '1');
+      for (const n of await askNames(w.word)) add(n.name, n.kind === 'class' ? K.Class : n.kind === 'variable' ? K.Variable : K.Function, n.path, '1');
     }
     // Typing on with the list open asks again: the names Crew gives depend on what's typed.
     return { suggestions: out, incomplete: w.word.length > 0 };
@@ -1852,6 +1852,37 @@ window.addEventListener('keydown', (e) => {
   e.stopPropagation();
   if (key !== 'handled') send({ type: 'key', key });
 }, true);
+
+// A double Shift (two taps of Shift alone, close together) opens the Files search, as PyCharm's Search Everywhere.
+let shiftAlone = false;
+let shiftTapAt = -1e9;
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Shift') { if (!e.repeat) shiftAlone = true; return; }
+  shiftAlone = false;
+  shiftTapAt = -1e9;
+}, true);
+window.addEventListener('keyup', (e) => {
+  if (e.key !== 'Shift' || !shiftAlone) return;
+  shiftAlone = false;
+  if (!filesShown()) return;
+  if (e.timeStamp - shiftTapAt < 400) { shiftTapAt = -1e9; send({ type: 'key', key: 'searchEverywhere' }); }
+  else shiftTapAt = e.timeStamp;
+}, true);
+
+// A middle click on a name does what Ctrl+click does: to its definition (or its usages, from the definition itself).
+window.addEventListener('mousedown', (e) => {
+  shiftAlone = false;
+  if (e.button !== 1) return;
+  const ed = [one, ...sides()].find((x) => x?.getDomNode()?.contains(e.target));
+  const at = ed?.getTargetAtClientPoint(e.clientX, e.clientY)?.position;
+  if (!at || !ed.getModel()) return;
+  e.preventDefault(); // no autoscroll
+  e.stopPropagation();
+  ed.setPosition(at);
+  ed.focus();
+  ed.trigger('mouse', 'editor.action.revealDefinition', null); // a command in 0.58, not an editor action
+}, true);
+window.addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); }, true);
 
 // Ctrl + wheel sizes the code, as in a browser: one step a notch. A touchpad sends many small moves, added up.
 let wheeled = 0;

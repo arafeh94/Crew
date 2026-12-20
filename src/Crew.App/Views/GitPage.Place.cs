@@ -43,7 +43,11 @@ internal sealed partial class GitPage
         if (_repo.Length > 0) p.Repo = _repo;
         p.Left = _tabs.Selected;
         p.HideIgnored = _hideIgnored;
-        if (_dirRepo.Length > 0) p.For(_dirRepo).Open = [.. _openDirs.Order(StringComparer.Ordinal)];
+        if (_dirRepo.Length > 0)
+        {
+            p.For(_dirRepo).Open = [.. _openDirs.Order(StringComparer.Ordinal)];
+            p.For(_dirRepo).Hidden = [.. _hidden.Order(StringComparer.Ordinal)];
+        }
         foreach (var (repo, tabs) in _repoTabs)
         {
             if (repo.Length == 0) continue;

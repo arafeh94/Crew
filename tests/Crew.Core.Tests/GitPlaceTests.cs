@@ -12,6 +12,7 @@ public class GitPlaceTests
         api.Open = ["app", "app/auth"];
         api.Tabs = [new TabPlace("app/main.py", 12, 5), new TabPlace(".env")];
         api.Active = "app/main.py";
+        api.Hidden = ["playgrounds", "notes.txt"];
 
         var back = GitPlace.Parse(place.ToJson());
 
@@ -22,6 +23,7 @@ public class GitPlaceTests
         Assert.Equal(["app", "app/auth"], r.Open);
         Assert.Equal([new TabPlace("app/main.py", 12, 5), new TabPlace(".env")], r.Tabs);
         Assert.Equal("app/main.py", r.Active);
+        Assert.Equal(["playgrounds", "notes.txt"], r.Hidden);
     }
 
     [Theory]
@@ -38,6 +40,7 @@ public class GitPlaceTests
         foreach (var r in place.Repos.Values)
         {
             Assert.NotNull(r.Open);
+            Assert.NotNull(r.Hidden);
             Assert.All(r.Tabs, t => Assert.False(string.IsNullOrEmpty(t.Path)));
         }
         Assert.Null(place.Find(@"C:\b"));

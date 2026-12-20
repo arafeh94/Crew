@@ -2,14 +2,16 @@ using System.Text.RegularExpressions;
 
 namespace Crew.Core.Git;
 
-public enum SymbolKind { Class, Function }
+public enum SymbolKind { Class, Function, Variable }
 
-/// <summary>A class or function defined in the repo: its name, kind, file, 1-based line, the line's text and where the name starts in it (1-based).</summary>
+/// <summary>A class, function or variable defined in the repo: its name, kind, file, 1-based line, the line's text and where the name starts in it (1-based).</summary>
 public sealed record RepoSymbol(string Name, SymbolKind Kind, string Path, int Line, string Text, int Column);
 
 /// <summary>
-/// The Files tab's search popup (Ctrl+Shift+F) and Ctrl+Space: the repo's classes and functions, read from their
-/// definition lines with one <c>git grep</c> (def, class, function, interface …, in code files), and how well a name or
+/// The Files tab's search popup (Ctrl+Shift+F, double Shift) and Ctrl+Space: the repo's classes, functions and
+/// variables, read from their definition lines with one <c>git grep</c> (def, class, function, interface …; a variable
+/// is one at a file's top level, as PyCharm's symbols are: <c>ROUTER = …</c>, <c>export const api = …</c>, Go's and
+/// Rust's const), in code files, and how well a name or
 /// a file matches what's typed, ranked as PyCharm's Search Everywhere does: the whole name, its start, its words'
 /// first letters (STR finds SttTokenResponse, gtu get_token_usage), then anywhere in it.
 /// </summary>
@@ -34,9 +36,33 @@ public static partial class RepoSymbols
     public static string Pattern =>
         $"^[[:space:]]*(({Modifiers})[[:space:]]+)*({Classes}|{Functions})[[:space:]]+[A-Za-z_][A-Za-z0-9_]*";
 
+    /// <summary>
+    /// The variable lines git grep looks for: a declaration at the line's start (export / pub const, let, var, val,
+    /// static), or a name assigned there (Python, Ruby, Lua: <c>NAME = …</c>, <c>name: Type = …</c>).
+    /// </summary>
+    public static IReadOnlyList<string> VariablePatterns =>
+    [
+        "^((export|pub)[[:space:]]+)?(const|let|var|val|static)[[:space:]]+[A-Za-z_$][A-Za-z0-9_$]*",
+        "^[A-Za-z_][A-Za-z0-9_]*[[:space:]]*(:[^=]*)?=[^=>]",
+    ];
+
     /// <summary>git grep's arguments: -z with line and column (as <see cref="RepoSearch.Parse"/> reads), new files too.</summary>
     public static IReadOnlyList<string> Args() =>
-        ["grep", "-z", "-n", "--column", "-I", "--untracked", "--no-color", "-E", "-e", Pattern, "--", .. CodeFiles];
+        ["grep", "-z", "-n", "--column", "-I", "--untracked", "--no-color", "-E", "-e", Pattern, .. VariablePatterns.SelectMany(p => new[] { "-e", p }), "--", .. CodeFiles];
+
+    [GeneratedRegex(@"^(?:(?:export|pub)\s+)?(?:const|let|var|val|static)\s+(?<name>[A-Za-z_$][\w$]*)(?<rest>.*)$")]
+    private static partial Regex DeclarationRx();
+
+    [GeneratedRegex(@"^(?<name>[A-Za-z_]\w*)(?<rest>\s*(?::[^=]*)?=(?![=>]).*)$")]
+    private static partial Regex AssignmentRx();
+
+    /// <summary>Words a line can start with that aren't a variable's name (`else: x = 1`, `mut` in static mut).</summary>
+    private static readonly HashSet<string> NotNames = new(StringComparer.Ordinal)
+    {
+        "if", "elif", "else", "for", "while", "try", "except", "finally", "with", "return", "lambda", "not", "and", "or",
+        "in", "is", "case", "match", "default", "async", "await", "yield", "del", "global", "nonlocal", "assert", "raise",
+        "pass", "import", "from", "mut", "type", "const", "let", "var", "self", "this",
+    };
 
     [GeneratedRegex($@"^\s*(?:(?:{Modifiers})\s+)*(?<kw>{Classes}|{Functions})\s+(?<name>[A-Za-z_]\w*)(?<rest>.*)$")]
     private static partial Regex DefinitionRx();
@@ -51,13 +77,35 @@ public static partial class RepoSymbols
         foreach (var h in lines)
         {
             var m = DefinitionRx().Match(h.Text);
-            if (!m.Success) continue;
+            if (!m.Success)
+            {
+                if (Variable(h) is { } v) found.Add(v);
+                continue;
+            }
             var rest = m.Groups["rest"].Value.TrimStart();
             if (rest.Length > 0 && !"(:{<=[;".Contains(rest[0]) && !Regex.IsMatch(rest, @"^(extends|implements|where|with|of)\b")) continue;
             var kind = m.Groups["kw"].Value is "def" or "function" or "fn" or "func" or "fun" ? SymbolKind.Function : SymbolKind.Class;
             found.Add(new RepoSymbol(m.Groups["name"].Value, kind, h.Path, h.Line, h.Text.Trim(), m.Groups["name"].Index + 1));
         }
         return found;
+    }
+
+    /// <summary>
+    /// A variable at the line's start, or null: what follows the name must be its type or value (`= …`, `: T = …`,
+    /// `;`): `const int x` (C) and `var x int` (Go) aren't read, and `==`, `=>` aren't an assignment.
+    /// </summary>
+    private static RepoSymbol? Variable(SearchHit h)
+    {
+        var text = h.Text.TrimEnd();
+        var m = DeclarationRx().Match(text);
+        if (!m.Success) m = AssignmentRx().Match(text);
+        if (!m.Success) return null;
+        var name = m.Groups["name"].Value;
+        var rest = m.Groups["rest"].Value.TrimStart();
+        if (NotNames.Contains(name) || name.StartsWith('$')) return null;
+        if (rest.Length > 0 && rest[0] is not ('=' or ':' or ';' or ',')) return null;
+        if (rest.StartsWith("==", StringComparison.Ordinal) || rest.StartsWith("=>", StringComparison.Ordinal)) return null;
+        return new RepoSymbol(name, SymbolKind.Variable, h.Path, h.Line, h.Text.Trim(), m.Groups["name"].Index + 1);
     }
 
     /// <summary>The symbols matching <paramref name="query"/>, best first (of one kind when given), at most <paramref name="max"/>.</summary>

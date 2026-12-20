@@ -47,7 +47,42 @@ public class RepoSymbolsTests : IDisposable
     [Fact]
     public void Prose_that_starts_like_a_definition_is_left_out()
     {
-        Assert.Empty(RepoSymbols.Parse([Line("    class names are matched by the router"), Line("def"), Line("classic = 1")]));
+        Assert.Empty(RepoSymbols.Parse([Line("    class names are matched by the router"), Line("def"), Line("classic is a word")]));
+    }
+
+    [Fact]
+    public void Variables_are_the_names_set_at_a_file_s_top()
+    {
+        var found = RepoSymbols.Parse([
+            Line("ROUTER = APIRouter(prefix='/auth')", "app/auth/router.py", 4),
+            Line("settings: Settings = get_settings()", "app/config.py", 9),
+            Line("export const apiBase = '/api';", "web/api.ts", 1),
+            Line("let count: number;", "web/a.ts", 2),
+            Line("pub static MAX_SIZE: usize = 10;", "src/lib.rs", 3),
+            Line("const Timeout = 5", "main.go", 7),
+            Line("val greeting = \"hi\"", "App.kt", 1),
+        ]);
+        Assert.Equal(
+        [
+            ("ROUTER", "app/auth/router.py", 1), ("settings", "app/config.py", 1), ("apiBase", "web/api.ts", 14),
+            ("count", "web/a.ts", 5), ("MAX_SIZE", "src/lib.rs", 12), ("Timeout", "main.go", 7), ("greeting", "App.kt", 5),
+        ], found.Select(s => (s.Name, s.Path, s.Column)));
+        Assert.All(found, s => Assert.Equal(SymbolKind.Variable, s.Kind));
+    }
+
+    [Fact]
+    public void Lines_that_only_look_like_a_variable_aren_t_one()
+    {
+        Assert.Empty(RepoSymbols.Parse([
+            Line("    local = 1"), // inside a function or class
+            Line("else: x = 1"),
+            Line("const int limit = 3;", "a.c"), // C: the type, not the name
+            Line("var timeout int", "main.go"),
+            Line("static mut COUNTER: u32 = 0;", "src/lib.rs"),
+            Line("key: a => b", "web/a.ts"),
+            Line("x == 1"),
+            Line("if x = 1"),
+        ]));
     }
 
     [Fact]
@@ -90,10 +125,10 @@ public class RepoSymbolsTests : IDisposable
     {
         await _git.RunAsync(_root, ["init", "-q"], CancellationToken.None);
         Directory.CreateDirectory(Path.Combine(_root, "app"));
-        File.WriteAllText(Path.Combine(_root, "app", "router.py"), "class Router:\n    def route(self):\n        pass\n");
+        File.WriteAllText(Path.Combine(_root, "app", "router.py"), "class Router:\n    def route(self):\n        pass\n\n\nROUTER = Router()\n");
         File.WriteAllText(Path.Combine(_root, "notes.md"), "class Router is described here\n");
         var symbols = await new GitWorkbench(_git).SymbolsAsync(_root, CancellationToken.None);
-        Assert.Equal([("Router", SymbolKind.Class, 1), ("route", SymbolKind.Function, 2)], symbols.Select(s => (s.Name, s.Kind, s.Line)));
+        Assert.Equal([("Router", SymbolKind.Class, 1), ("route", SymbolKind.Function, 2), ("ROUTER", SymbolKind.Variable, 6)], symbols.Select(s => (s.Name, s.Kind, s.Line)));
         Assert.All(symbols, s => Assert.Equal("app/router.py", s.Path));
     }
 }

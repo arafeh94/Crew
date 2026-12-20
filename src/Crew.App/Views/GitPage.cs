@@ -103,6 +103,7 @@ internal sealed partial class GitPage
         body.Children.Add(middle);
         body.Children.Add(right);
         FindLayerIn(body); // the Files search popup (Ctrl+Shift+F), over the three columns
+        DoubleShift(_root); // …and a double Shift anywhere on the tab
         // Every panel resizes: drag the line between two (the sizes are kept).
         _leftGrip = ResizeGrip.LeftColumn(body, () => _leftColumn, LeftWidth, 220, 600, 420, "Resize branches");
         _aiGrip = ResizeGrip.RightColumn(body, _aiColumn, 2, AiWidth, 280, 760, 440, "Resize Ask Claude");
@@ -389,6 +390,7 @@ internal sealed partial class GitPage
         _dirHead.Visibility = _dirBody.Visibility = Shown(files);
         // Another tab is the way back from a pull request to the graph: the PR view has no close of its own beside it.
         if (!prs && _prShown is not null) ClosePrView();
+        CloseWorkView();
         ShowFileCover(files); // the open files belong to Files: hidden (kept) while another tab shows
         WatchWhile(files);
         if (prs)
@@ -631,6 +633,7 @@ internal sealed partial class GitPage
     {
         using var _ui = Crew.App.Services.UiWatch.Doing("git branch click");
         ClosePrView();
+        CloseWorkView(); // the middle shows the branch again
         static bool Down(Windows.System.VirtualKey k) =>
             Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(k).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
         var ctrl = Down(Windows.System.VirtualKey.Control);
