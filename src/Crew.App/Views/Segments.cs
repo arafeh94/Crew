@@ -7,8 +7,11 @@ namespace Crew.App.Views;
 /// <summary>
 /// The segmented control: a row of equal segments (icon and label; one with no label is only as wide as its icon),
 /// the picked one raised like a card. One look for every row of tabs in Crew: <see cref="WindowHelpers.SectionTabs"/>
-/// (jump to a section of a scrolling column, Home's right column) and the issue page's tabs (each shows its own
-/// content). Segments are buttons: Tab reaches each one, Enter or Space picks it.
+/// (jump to a section of a scrolling column, Home's right column), the issue page's tabs (each shows its own
+/// content), the Marketplace's categories. A label is never cut: when they don't all fit, each segment is as wide as
+/// its label and the row scrolls sideways (<see cref="WindowHelpers.SidewaysScroll"/>: the wheel, touch, Tab), the
+/// side that has more fading out, and the picked segment is kept in sight. Segments are buttons: Tab reaches each
+/// one, Enter or Space picks it.
 /// </summary>
 public sealed class Segments
 {
@@ -18,19 +21,26 @@ public sealed class Segments
         Microsoft.UI.Xaml.Media.SolidColorBrush Fg, Microsoft.UI.Xaml.Media.SolidColorBrush FgHover,
         Microsoft.UI.Xaml.Media.SolidColorBrush Border);
 
+    /// <summary>How wide the fade at a scrolled row's edge is, and the room the picked segment keeps from that edge.</summary>
+    private const double Fade = 24;
+
     private readonly List<Item> _items = [];
+    private readonly Grid _row;
+    private readonly ScrollViewer _scroll;
+    private readonly Border _fadeLeft;
+    private readonly Border _fadeRight;
 
     /// <param name="margin">Lines the row up with the cards under it.</param>
     public Segments(IReadOnlyList<(string Glyph, string Label)> items, Thickness margin)
     {
         var p = Crew.App.Services.Theme.Current;
-        var row = new Grid { ColumnSpacing = 2 };
+        _row = new Grid { ColumnSpacing = 2 };
         for (var i = 0; i < items.Count; i++)
         {
             var index = i;
             // No Foreground of their own: they take the button's, which follows hover and the picked state.
             var icon = new FontIcon { Glyph = items[i].Glyph, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
-            var label = new TextBlock { Text = items[i].Label, FontSize = 13, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+            var label = new TextBlock { Text = items[i].Label, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
             var box = new Button
             {
                 CornerRadius = new CornerRadius(6),
@@ -39,6 +49,8 @@ public sealed class Segments
                 MinHeight = 0,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Center,
+                // The keyboard's focus ring inside the segment: the row's scroller would cut one drawn around it.
+                FocusVisualMargin = new Thickness(0),
                 Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, Children = { icon, label } },
             };
             var item = new Item(box, icon, label, Hex(p.Card, 0), Hex(p.Card), Hex(p.Text2), Hex(p.Text1), Hex(p.Card, 0));
@@ -53,12 +65,15 @@ public sealed class Segments
             if (items[i].Glyph.Length == 0) icon.Visibility = Visibility.Collapsed; // a label-only segment
             // No label = an icon-only segment (the "back to top" arrow): as narrow as its icon.
             if (items[i].Label.Length == 0) { label.Visibility = Visibility.Collapsed; box.Padding = new Thickness(12, 5, 12, 6); }
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = items[i].Label.Length == 0 ? GridLength.Auto : new GridLength(1, GridUnitType.Star) });
+            _row.ColumnDefinitions.Add(new ColumnDefinition { Width = items[i].Label.Length == 0 ? GridLength.Auto : new GridLength(1, GridUnitType.Star) });
             Grid.SetColumn(box, i);
-            row.Children.Add(box);
+            _row.Children.Add(box);
             _items.Add(item);
         }
         Repaint();
+        _scroll = SidewaysScroll(_row);
+        _fadeLeft = FadeEdge(p.Page, left: true);
+        _fadeRight = FadeEdge(p.Page, left: false);
         Root = new Border
         {
             Margin = margin,
@@ -67,33 +82,101 @@ public sealed class Segments
             BorderThickness = new Thickness(1),
             BorderBrush = Crew.App.Services.Theme.B(p.Border),
             Background = Crew.App.Services.Theme.B(p.Page),
-            Child = row,
+            Child = new Grid { Children = { _scroll, _fadeLeft, _fadeRight } },
         };
-        _row = row;
-        row.SizeChanged += (_, e) => { if (e.NewSize.Width != e.PreviousSize.Width) Balance(); };
+        _scroll.SizeChanged += (_, e) => { if (e.NewSize.Width != e.PreviousSize.Width) Balance(); };
+        _scroll.ViewChanged += (_, _) => ShowFades();
+        _row.SizeChanged += (_, _) => ShowFades();
+        // Tab onto a segment out of sight: WinUI scrolls it in; clear of the fade too, not just to the edge under it.
+        _row.BringIntoViewRequested += (_, e) =>
+        {
+            var r = e.TargetRect;
+            if (r.IsEmpty || double.IsInfinity(r.Width) || double.IsInfinity(r.X)) return;
+            e.TargetRect =new Windows.Foundation.Rect(r.X - Fade, r.Y, r.Width + 2 * Fade, r.Height);
+        };
     }
 
-    private readonly Grid _row;
-
     /// <summary>
-    /// Equal segments when every label fits its share; in a narrow row (the issue in Home's side panel) each takes room
-    /// in proportion to its label instead, so "Comments" and "History (1)" aren't cut while "Git" has room to spare.
+    /// Fits the segments to the row. Equal segments when every label fits its share; in a narrower row each takes room
+    /// in proportion to its label, so "Comments" and "History (1)" aren't cut while "Git" has room to spare; when even
+    /// that doesn't fit (the Marketplace's eight categories in a narrow list), each is as wide as its label and the row
+    /// scrolls.
     /// </summary>
     private void Balance()
     {
-        var labelled = _items.Select((it, i) => (it, i)).Where(x => x.it.Label.Visibility == Visibility.Visible).ToList();
-        if (labelled.Count == 0 || _row.ActualWidth <= 0) return;
-        var needs = labelled.Select(x => FeedRow.MeasuredWidth(x.it.Box.Content as UIElement ?? x.it.Label) + x.it.Box.Padding.Left + x.it.Box.Padding.Right + 2).ToList();
-        var others = _items.Where(it => it.Label.Visibility != Visibility.Visible).Sum(it => it.Box.ActualWidth);
-        var share = (_row.ActualWidth - others - _row.ColumnSpacing * (_items.Count - 1)) / labelled.Count;
-        var equal = needs.All(n => n <= share);
-        for (var k = 0; k < labelled.Count; k++)
+        var view = _scroll.ViewportWidth > 0 ? _scroll.ViewportWidth : _scroll.ActualWidth;
+        if (view <= 0) return;
+        var needs = _items.Select(it => FeedRow.MeasuredWidth(it.Box.Content as UIElement ?? it.Label) + it.Box.Padding.Left + it.Box.Padding.Right + 2).ToList();
+        var labelled = Enumerable.Range(0, _items.Count).Where(i => _items[i].Label.Visibility == Visibility.Visible).ToList();
+        var spacing = _row.ColumnSpacing * Math.Max(0, _items.Count - 1);
+        var fits = needs.Sum() + spacing <= view + 0.5;
+        if (fits && labelled.Count > 0)
         {
-            var width = new GridLength(equal ? 1 : needs[k], GridUnitType.Star);
-            var column = _row.ColumnDefinitions[labelled[k].i];
-            if (column.Width != width) column.Width = width;
+            var share = (view - spacing - Enumerable.Range(0, _items.Count).Except(labelled).Sum(i => needs[i])) / labelled.Count;
+            var equal = labelled.All(i => needs[i] <= share);
+            foreach (var i in labelled) SetWidth(i, new GridLength(equal ? 1 : needs[i], GridUnitType.Star));
         }
+        else foreach (var i in labelled) SetWidth(i, GridLength.Auto);
+        // Fitting, the row is exactly the scroller's width (its shares are of that); scrolling, it's as wide as its labels.
+        if (fits ? _row.Width != view : !double.IsNaN(_row.Width)) _row.Width = fits ? view : double.NaN;
+        // Once laid out again: keep the picked segment in sight and fade the side that has more.
+        _scroll.DispatcherQueue.TryEnqueue(() =>
+        {
+            Reveal(animate: false);
+            ShowFades();
+        });
     }
+
+    private void SetWidth(int column, GridLength width)
+    {
+        var definition = _row.ColumnDefinitions[column];
+        if (definition.Width != width) definition.Width = width;
+    }
+
+    /// <summary>Scrolls the row (only the row: not the page around it) to show the picked segment whole, clear of the fades.</summary>
+    private void Reveal(bool animate)
+    {
+        var over = _scroll.ExtentWidth - _scroll.ViewportWidth;
+        if (over <= 1 || Selected < 0 || Selected >= _items.Count || !_row.IsLoaded) return;
+        var box = _items[Selected].Box;
+        if (box.ActualWidth <= 0) return;
+        var left = box.TransformToVisual(_row).TransformPoint(default).X;
+        var right = left + box.ActualWidth;
+        var from = _scroll.HorizontalOffset;
+        var to = left - Fade < from ? left - Fade
+            : right + Fade > from + _scroll.ViewportWidth ? right + Fade - _scroll.ViewportWidth
+            : from;
+        to = Math.Clamp(to, 0, over);
+        if (Math.Abs(to - from) > 0.5) _scroll.ChangeView(to, null, null, disableAnimation: !animate);
+    }
+
+    /// <summary>The fades show only on a side the row goes on past: a segment cut there reads as "more", not as clipped.</summary>
+    private void ShowFades()
+    {
+        var over = _scroll.ExtentWidth - _scroll.ViewportWidth;
+        var x = _scroll.HorizontalOffset;
+        _fadeLeft.Visibility = over > 1 && x > 1 ? Visibility.Visible : Visibility.Collapsed;
+        _fadeRight.Visibility = over > 1 && x < over - 1 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>The row's own colour at the edge, clear inward. One smooth fade (not a repeating one: those dim the page).</summary>
+    private static Border FadeEdge(string page, bool left) => new()
+    {
+        Width = Fade,
+        HorizontalAlignment = left ? HorizontalAlignment.Left : HorizontalAlignment.Right,
+        IsHitTestVisible = false,
+        Visibility = Visibility.Collapsed,
+        Background = new Microsoft.UI.Xaml.Media.LinearGradientBrush
+        {
+            StartPoint = new Windows.Foundation.Point(left ? 1 : 0, 0.5),
+            EndPoint = new Windows.Foundation.Point(left ? 0 : 1, 0.5),
+            GradientStops =
+            {
+                new Microsoft.UI.Xaml.Media.GradientStop { Color = Color(page, 0), Offset = 0 },
+                new Microsoft.UI.Xaml.Media.GradientStop { Color = Color(page), Offset = 1 },
+            },
+        },
+    };
 
     public Border Root { get; }
 
@@ -102,11 +185,12 @@ public sealed class Segments
     /// <summary>The user picked a segment (not raised by <see cref="Select"/>).</summary>
     public event Action<int>? Picked;
 
-    /// <summary>Shows segment <paramref name="index"/> as the picked one.</summary>
+    /// <summary>Shows segment <paramref name="index"/> as the picked one (and scrolls a scrolling row to it).</summary>
     public void Select(int index)
     {
         Selected = index;
         Repaint();
+        Reveal(animate: true);
     }
 
     /// <summary>A segment's new label (a count that arrived: "Comments (4)").</summary>

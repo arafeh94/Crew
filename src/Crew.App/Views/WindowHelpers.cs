@@ -1243,11 +1243,12 @@ internal static partial class WindowHelpers
         Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().TryEnqueue(() => work());
 
     /// <summary>
-    /// A row that scrolls sideways when it doesn't fit, with a very lean bar: a 3px thumb under it (WinUI's own bar
-    /// is hidden: its size is fixed in its template), shown only while the row overflows, and draggable. The mouse
-    /// wheel scrolls the row while the pointer is on it and it overflows; otherwise the page scrolls as usual.
+    /// The scroller of a row that scrolls sideways when it doesn't fit, with no bar of its own (WinUI's is hidden):
+    /// the mouse wheel (a tilt wheel too) scrolls the row while the pointer is on it and it overflows; otherwise the
+    /// page scrolls as usual. Touch and touchpads pan it. <see cref="LeanScroll"/> puts a lean bar under it;
+    /// <see cref="Segments"/> fades the side that has more.
     /// </summary>
-    public static FrameworkElement LeanScroll(FrameworkElement content)
+    public static ScrollViewer SidewaysScroll(FrameworkElement content)
     {
         var scroll = new ScrollViewer
         {
@@ -1258,6 +1259,26 @@ internal static partial class WindowHelpers
             VerticalScrollMode = ScrollMode.Disabled,
             ZoomMode = ZoomMode.Disabled,
         };
+        scroll.PointerWheelChanged += (_, e) =>
+        {
+            var over = scroll.ExtentWidth - scroll.ViewportWidth;
+            if (over <= 1) return; // fits: the page scrolls
+            var wheel = e.GetCurrentPoint(scroll).Properties;
+            var delta = wheel.IsHorizontalMouseWheel ? -wheel.MouseWheelDelta : wheel.MouseWheelDelta;
+            scroll.ChangeView(Math.Clamp(scroll.HorizontalOffset - delta, 0, over), null, null, disableAnimation: true);
+            e.Handled = true;
+        };
+        return scroll;
+    }
+
+    /// <summary>
+    /// A row that scrolls sideways when it doesn't fit (<see cref="SidewaysScroll"/>), with a very lean bar: a 3px
+    /// thumb under it (WinUI's own bar is hidden: its size is fixed in its template), shown only while the row
+    /// overflows, and draggable.
+    /// </summary>
+    public static FrameworkElement LeanScroll(FrameworkElement content)
+    {
+        var scroll = SidewaysScroll(content);
         var thumb = new Microsoft.UI.Xaml.Shapes.Rectangle
         {
             Height = 3,
@@ -1280,14 +1301,6 @@ internal static partial class WindowHelpers
         scroll.ViewChanged += (_, _) => Place();
         scroll.SizeChanged += (_, _) => Place();
         content.SizeChanged += (_, _) => Place();
-        scroll.PointerWheelChanged += (_, e) =>
-        {
-            var over = scroll.ExtentWidth - scroll.ViewportWidth;
-            if (over <= 1) return; // fits: the page scrolls
-            var delta = e.GetCurrentPoint(scroll).Properties.MouseWheelDelta;
-            scroll.ChangeView(Math.Clamp(scroll.HorizontalOffset - delta, 0, over), null, null, disableAnimation: true);
-            e.Handled = true;
-        };
         // Drag the thumb (or click the track) to move along the row.
         double? grab = null;
         void ScrollTo(double x)
