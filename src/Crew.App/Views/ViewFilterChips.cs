@@ -59,10 +59,9 @@ internal sealed class ViewFilterChips
                 var set = Value.Set().Select(f => f.Kind).ToHashSet();
                 foreach (var (kind, label) in ViewFilters.Kinds)
                 {
-                    var item = new MenuFlyoutItem { Text = label, Icon = new FontIcon { Glyph = Glyph(kind) }, IsEnabled = !set.Contains(kind) };
                     // Once the menu has closed: a flyout opened while another closes can close with it.
-                    item.Click += (_, _) => _add.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => Edit(kind, _add));
-                    menu.Items.Add(item);
+                    menu.Items.Add(MenuItem(label, Glyph(kind), () => _add.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => Edit(kind, _add)),
+                        enabled: !set.Contains(kind)));
                 }
             };
             _add.Flyout = menu;

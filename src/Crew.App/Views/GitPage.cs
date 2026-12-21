@@ -462,17 +462,7 @@ internal sealed partial class GitPage
         icon.Width = icon.Height = 14;
         var row = new BranchRow
         {
-            // Picked: a tint behind the row and a bar on its edge, a layer of its own (Pressable owns the row's background).
-            Mark = new Grid
-            {
-                IsHitTestVisible = false,
-                Visibility = Visibility.Collapsed,
-                Children =
-                {
-                    new Border { Background = Theme.Soft(P.Accent), CornerRadius = new CornerRadius(6) },
-                    new Border { Width = 3, CornerRadius = new CornerRadius(1.5), Margin = new Thickness(0, 8, 0, 8), HorizontalAlignment = HorizontalAlignment.Left, Background = Theme.B(P.AccentText) },
-                },
-            },
+            Mark = PickedMark(), // a layer of its own: Pressable owns the row's background
             Icon = icon,
             Name = new TextBlock { Text = name, FontWeight = FontWeights.SemiBold, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis },
             Current = Pill("current", P.AccentText),
@@ -561,12 +551,7 @@ internal sealed partial class GitPage
     private void BranchMenu(MenuFlyout menu, string name)
     {
         menu.Items.Clear();
-        MenuFlyoutItem Item(string text, string glyph, Func<Task> run)
-        {
-            var item = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
-            item.Click += async (_, _) => await run();
-            return item;
-        }
+        MenuFlyoutItem Item(string text, string glyph, Func<Task> run) => MenuItem(text, glyph, async () => await run());
         var names = _picked.Count > 1 && _picked.Contains(name) ? _branches.Select(b => b.Name).Where(_picked.Contains).ToList() : [name];
         var many = names.Count > 1;
         string Count(int n) => many ? $" {n} branch{(n == 1 ? "" : "es")}" : "";
@@ -852,9 +837,7 @@ internal sealed partial class GitPage
         }
         var apply = Small(CrewButton("", "Apply", text: true));
         var pop = Small(CrewButton("", "Pop"));
-        var drop = IconButton(new FontIcon { Glyph = "\uE74D", FontSize = 13 }, "Drop");
-        drop.Width = drop.Height = 28;
-        drop.CornerRadius = new CornerRadius(6);
+        var drop = ToolButton("\uE74D", "Drop");
         drop.VerticalAlignment = VerticalAlignment.Center;
         Hint(apply, "Put the changes back, keep the stash");
         Hint(pop, "Put the changes back and drop the stash");

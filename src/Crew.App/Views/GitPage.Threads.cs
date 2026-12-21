@@ -181,13 +181,9 @@ internal sealed partial class GitPage
             var working = now is not null && Busy(_repo, id);
             if (working)
             {
-                var stop = new MenuFlyoutItem { Text = "Stop", Icon = new FontIcon { Glyph = "\uE71A" } };
-                stop.Click += (_, _) => StopThread(_repo, id);
-                menu.Items.Add(stop);
+                menu.Items.Add(MenuItem("Stop", "\uE71A", () => StopThread(_repo, id)));
             }
-            var delete = new MenuFlyoutItem { Text = "Delete", Icon = new FontIcon { Glyph = "\uE74D" }, IsEnabled = !working };
-            delete.Click += async (_, _) => await DeleteThreadAsync(id, row);
-            menu.Items.Add(delete);
+            menu.Items.Add(MenuItem("Delete", "\uE74D", async () => await DeleteThreadAsync(id, row), enabled: !working));
         };
         row.ContextFlyout = menu;
         void Show(GitThread t)

@@ -54,25 +54,18 @@ public static class TextFixes
             if (fixes is not null)
             {
                 foreach (var fix in fixes)
-                    menu.Items.Add(Item(fix, "\uE8AC", () =>
+                    menu.Items.Add(WindowHelpers.MenuItem(fix, "\uE8AC", () =>
                     {
                         box.Select(span.Start, span.Length);
                         box.SelectedText = fix; // through the box, so Ctrl+Z takes it back
                         box.Select(span.Start + fix.Length, 0);
                     }));
                 if (fixes.Count > 0) menu.Items.Add(new MenuFlyoutSeparator());
-                menu.Items.Add(Item($"Add \u201C{word}\u201D to dictionary", "\uE82D", () => _ = Spelling.AddAsync(word)));
+                menu.Items.Add(WindowHelpers.MenuItem($"Add \u201C{word}\u201D to dictionary", "\uE82D", () => _ = Spelling.AddAsync(word)));
             }
         }
         if (menu.Items.Count == 0) menu.Items.Add(new MenuFlyoutItem { Text = "Nothing to fix here", IsEnabled = false });
         menu.ShowAt(box, new FlyoutShowOptions { Position = Under(box, text, caret), ShowMode = FlyoutShowMode.Standard });
-    }
-
-    private static MenuFlyoutItem Item(string text, string glyph, Action run)
-    {
-        var item = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
-        item.Click += (_, _) => run();
-        return item;
     }
 
     /// <summary>Just under the caret, in the box's coordinates.</summary>

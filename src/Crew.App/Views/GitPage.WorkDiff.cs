@@ -55,13 +55,9 @@ internal sealed partial class GitPage
         var p = P;
         _workCount.Foreground = Theme.B(p.Text3);
         var title = new TextBlock { Text = "Changes", FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), VerticalAlignment = VerticalAlignment.Center };
-        var close = IconButton(new FontIcon { Glyph = "\uE711", FontSize = 10 }, "Close changes");
-        close.Width = close.Height = 26;
-        close.CornerRadius = new CornerRadius(6);
+        var close = ToolButton("\uE711", "Close changes", 10);
         close.Click += (_, _) => CloseWorkPanel();
-        var more = IconButton(new FontIcon { Glyph = "\uE712", FontSize = 12 }, "More");
-        more.Width = more.Height = 26;
-        more.CornerRadius = new CornerRadius(6);
+        var more = ToolButton("\uE712", "More", 12);
         var moreMenu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
         moreMenu.Opening += (_, _) => FillWorkMenu(moreMenu);
         more.Flyout = moreMenu;
@@ -191,9 +187,7 @@ internal sealed partial class GitPage
         _workTitle.Foreground = Theme.B(p.Text1);
         _workSides.Foreground = Theme.B(p.Text3);
         _workNote.Foreground = Theme.B(p.Text3);
-        var close = IconButton(new FontIcon { Glyph = "\uE711", FontSize = 11 }, "Close (Esc)");
-        close.Width = close.Height = 28;
-        close.CornerRadius = new CornerRadius(6);
+        var close = ToolButton("\uE711", "Close (Esc)", 11);
         close.Click += (_, _) => CloseWorkDiff();
         var head = new Grid { ColumnSpacing = 10, Padding = new Thickness(20, 10, 12, 8) };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });

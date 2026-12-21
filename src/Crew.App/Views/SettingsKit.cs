@@ -140,10 +140,11 @@ internal static class SettingsKit
     /// A segmented choice for a few fixed options (Board view): one pressed segment. <paramref name="changed"/> gets
     /// the picked key. <paramref name="wrap"/>: many options (a project's statuses) as a row of chips with no frame,
     /// wrapping onto more lines. <paramref name="marked"/>: an accent dot after the options it's true for (a status the
-    /// user changed); Select repaints the dots too.
+    /// user changed); Select repaints the dots too. <paramref name="hint"/>: a few words on a long hover over the options
+    /// whose label doesn't say enough (null for the others).
     /// </summary>
     public static (Border Root, Action<string> Select) Segmented(IReadOnlyList<(string Key, string Label)> options, string selected, Action<string> changed,
-        bool wrap = false, Func<string, bool>? marked = null)
+        bool wrap = false, Func<string, bool>? marked = null, Func<string, string?>? hint = null)
     {
         var p = Theme.Current;
         Panel row = wrap ? new PullRequestsPage.WrapRow { Spacing = 4, LineSpacing = 4 } : new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
@@ -174,6 +175,7 @@ internal static class SettingsKit
             };
             if (wrap) b.BorderThickness = new Thickness(1);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, label);
+            if (hint?.Invoke(key) is { Length: > 0 } words) Hint(b, words);
             b.Click += (_, _) => { Select(key); changed(key); };
             buttons.Add((key, b, dot));
             row.Children.Add(b);
@@ -417,12 +419,9 @@ internal sealed class ChipList
                 // In order: move it earlier or later, or remove it.
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(chip, value);
                 var menu = new MenuFlyout();
-                var earlier = new MenuFlyoutItem { Text = "Move earlier", Icon = new FontIcon { Glyph = "\uE76B" }, IsEnabled = i > 0 };
-                earlier.Click += (_, _) => { var l = Values(); (l[index - 1], l[index]) = (l[index], l[index - 1]); Write(l); };
-                var later = new MenuFlyoutItem { Text = "Move later", Icon = new FontIcon { Glyph = "\uE76C" }, IsEnabled = i < list.Count - 1 };
-                later.Click += (_, _) => { var l = Values(); (l[index + 1], l[index]) = (l[index], l[index + 1]); Write(l); };
-                var remove = new MenuFlyoutItem { Text = "Remove", Icon = new FontIcon { Glyph = "\uE711" } };
-                remove.Click += (_, _) => { var l = Values(); l.RemoveAt(index); Write(l); };
+                var earlier = MenuItem("Move earlier", "\uE76B", () => { var l = Values(); (l[index - 1], l[index]) = (l[index], l[index - 1]); Write(l); }, enabled: i > 0);
+                var later = MenuItem("Move later", "\uE76C", () => { var l = Values(); (l[index + 1], l[index]) = (l[index], l[index + 1]); Write(l); }, enabled: i < list.Count - 1);
+                var remove = MenuItem("Remove", "\uE711", () => { var l = Values(); l.RemoveAt(index); Write(l); });
                 menu.Items.Add(earlier);
                 menu.Items.Add(later);
                 menu.Items.Add(new MenuFlyoutSeparator());

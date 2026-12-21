@@ -54,12 +54,8 @@ public sealed partial class MainWindow
     }
 
     /// <summary>The menu's Pin tab / Unpin tab, the same for every tab, widgets included.</summary>
-    private static MenuFlyoutItem PinTabItem(bool pinned, Action toggle)
-    {
-        var item = new MenuFlyoutItem { Text = pinned ? UnpinTabText : PinTabText, Icon = new FontIcon { Glyph = pinned ? "\uE77A" : "\uE718" } };
-        item.Click += (_, _) => toggle();
-        return item;
-    }
+    private static MenuFlyoutItem PinTabItem(bool pinned, Action toggle) =>
+        WindowHelpers.MenuItem(pinned ? UnpinTabText : PinTabText, pinned ? "\uE77A" : "\uE718", toggle);
 
     private const string PinTabText = "Pin tab", UnpinTabText = "Unpin tab";
 

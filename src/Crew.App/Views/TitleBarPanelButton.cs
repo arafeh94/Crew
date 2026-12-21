@@ -157,13 +157,7 @@ internal sealed class TitleBarPanelButton
     }
 
     /// <summary>A dropdown header's icon button: 32 square, rounded, its name on a long hover.</summary>
-    public static Button HeaderButton(UIElement icon, string name)
-    {
-        var b = IconButton(icon, name);
-        b.Width = b.Height = 32;
-        b.CornerRadius = new CornerRadius(6);
-        return b;
-    }
+    public static Button HeaderButton(UIElement icon, string name) => ToolButton(icon, name, 32);
 
     private void Clicked()
     {

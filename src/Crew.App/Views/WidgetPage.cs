@@ -317,12 +317,7 @@ public sealed partial class WidgetPage
     private void FillMenu()
     {
         _menu.Items.Clear();
-        void Item(IconElement icon, string label, Action click)
-        {
-            var item = new MenuFlyoutItem { Text = label, Icon = icon };
-            item.Click += (_, _) => click();
-            _menu.Items.Add(item);
-        }
+        void Item(IconElement icon, string label, Action click) => _menu.Items.Add(MenuItem(label, icon, click));
         if (_mode == Mode.Paused)
         {
             Item(new FontIcon { Glyph = "\uE768" }, "Resume", Resume);

@@ -974,27 +974,21 @@ public sealed class RulesEditor
                 move.Items.Add(item);
             }
             move.Items.Add(new MenuFlyoutSeparator());
-            var named = new MenuFlyoutItem { Text = "New tab…", Icon = new FontIcon { Glyph = "\uE710" } };
-            named.Click += (_, _) => AskTab(chip);
-            move.Items.Add(named);
+            move.Items.Add(MenuItem("New tab…", "\uE710", () => AskTab(chip)));
             menu.Items.Add(move);
             foreach (var a in new[] { InboxRule.Important, InboxRule.Read, InboxRule.Quiet, InboxRule.Ignore, InboxRule.Delete, InboxRule.Stop })
             {
-                var item = new MenuFlyoutItem { Text = Label(a), Icon = new FontIcon { Glyph = Glyph(a) }, IsEnabled = !used.Contains(a) };
-                item.Click += (_, _) => _ = SetAsync(chip, a);
-                menu.Items.Add(item);
+                menu.Items.Add(MenuItem(Label(a), Glyph(a), () => _ = SetAsync(chip, a), enabled: !used.Contains(a)));
             }
             if (_actions.Count > 1)
             {
                 menu.Items.Add(new MenuFlyoutSeparator());
-                var remove = new MenuFlyoutItem { Text = "Remove", Icon = new FontIcon { Glyph = "\uE711" } };
-                remove.Click += (_, _) =>
+                menu.Items.Add(MenuItem("Remove", "\uE711", () =>
                 {
                     _actions.RemoveAll(x => x.Chip == chip);
                     Rebuild();
                     _ed.Changed(this, commit: true);
-                };
-                menu.Items.Add(remove);
+                }));
             }
         }
 
@@ -1035,12 +1029,7 @@ public sealed class RulesEditor
         private Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase MoreMenu()
         {
             var menu = new MenuFlyout();
-            void Item(string text, string glyph, Action run)
-            {
-                var item = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
-                item.Click += (_, _) => run();
-                menu.Items.Add(item);
-            }
+            void Item(string text, string glyph, Action run) => menu.Items.Add(MenuItem(text, glyph, run));
             Item("Duplicate", "\uE8C8", () =>
             {
                 if ((Current() ?? Partial()) is not { } r) return;

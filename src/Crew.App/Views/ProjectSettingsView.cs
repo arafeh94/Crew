@@ -344,9 +344,7 @@ internal sealed class ProjectSettingsView : ITabPage
         var rows = new List<UIElement>();
         var run = Box("Run command", 360, () => _run, v => _run = v, () =>
             ProjectCommand.RunFor(AppHost.Instance.Settings.ProjectCommands.Where(c => c.ForCurrentProject), _repo)?.Command is { Length: > 0 } any ? any : "None");
-        var commands = IconButton(new FontIcon { Glyph = "\uE713", FontSize = 13 }, "Settings → Commands");
-        commands.Width = commands.Height = 32;
-        commands.CornerRadius = new CornerRadius(6);
+        var commands = ToolButton("\uE713", "Settings → Commands");
         commands.Click += (_, _) => App.ShowSettings("Commands");
         var runRow = Row("▶ Run", "What ▶ runs, in the project's folder", run, commands);
         _fills.Add(() =>
@@ -477,12 +475,8 @@ internal sealed class ProjectSettingsView : ITabPage
         var value = new PasswordBox { PasswordRevealMode = PasswordRevealMode.Peek, MinWidth = 160, HorizontalAlignment = HorizontalAlignment.Stretch };
         Named(value, "Value");
         var lockIcon = new FontIcon { FontSize = 13 };
-        var lockButton = IconButton(lockIcon, "Secret");
-        lockButton.Width = lockButton.Height = 32;
-        lockButton.CornerRadius = new CornerRadius(6);
-        var remove = IconButton(new FontIcon { Glyph = "\uE74D", FontSize = 13 }, "Remove");
-        remove.Width = remove.Height = 32;
-        remove.CornerRadius = new CornerRadius(6);
+        var lockButton = ToolButton(lockIcon, "Secret");
+        var remove = ToolButton("\uE74D", "Remove");
 
         r.Show = () =>
         {

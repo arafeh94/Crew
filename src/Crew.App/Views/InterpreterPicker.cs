@@ -18,13 +18,16 @@ internal static class InterpreterPicker
     /// <summary>
     /// The picker: <paramref name="found"/> gives the choices (read each time it's refilled), <paramref name="current"/>
     /// the value set ("" picks a choice tagged "", an Auto), <paramref name="set"/> gets a pick or a browsed program.
-    /// Refresh fills it again (call it after the found list is read, and to show the value again).
+    /// Refresh fills it again (call it after the found list is read, and to show the value again). <paramref name="looking"/>:
+    /// true while the found list is still being read (a skeleton row where its choices will show).
     /// </summary>
-    public static (UIElement Root, Action Refresh) Create(string glyph, string fallback, Func<List<SearchPicker.Choice>> found, Func<string> current, Action<string> set)
+    public static (UIElement Root, Action Refresh) Create(string glyph, string fallback, Func<List<SearchPicker.Choice>> found, Func<string> current, Action<string> set,
+        Func<bool>? looking = null)
     {
         var picker = new SearchPicker(glyph, "Search") { Placeholder = fallback, GroupInLabel = false, MoreCloses = true };
         void Refresh()
         {
+            picker.Loading(looking?.Invoke() == true);
             var list = found();
             var now = current().Trim();
             if (now.Length > 0 && list.All(x => !x.Tag.Equals(now, StringComparison.OrdinalIgnoreCase)))
@@ -52,12 +55,11 @@ internal static class InterpreterPicker
         return Path.GetFileNameWithoutExtension(p);
     }
 
-    /// <summary>A small folder button that runs <paramref name="pick"/> (a form's Browse beside its box).</summary>
+    /// <summary>A small folder button that runs <paramref name="pick"/> (a form's Browse beside its box): a <see cref="ToolButton"/>.</summary>
     public static Button BrowseButton(string name, Func<Task> pick)
     {
-        var b = IconButton(new FontIcon { Glyph = "\uE838", FontSize = 13 }, name);
-        b.Width = b.Height = 32;
-        b.CornerRadius = new CornerRadius(6);
+        var b = ToolButton("\uE838", name);
+        b.VerticalAlignment = VerticalAlignment.Center;
         b.Click += async (_, _) => await pick();
         return b;
     }

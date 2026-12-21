@@ -350,8 +350,7 @@ public sealed partial class IssuePage
         var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
         void Item(string glyph, string label, Func<string> url, string copied)
         {
-            var item = new MenuFlyoutItem { Text = label, Icon = new FontIcon { Glyph = glyph } };
-            item.Click += (_, _) =>
+            menu.Items.Add(MenuItem(label, glyph, () =>
             {
                 var link = url();
                 var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
@@ -360,8 +359,7 @@ public sealed partial class IssuePage
                 data.SetHtmlFormat(Windows.ApplicationModel.DataTransfer.HtmlFormatHelper.CreateHtmlFormat($"<a href=\"{safe}\">{safe}</a>"));
                 Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
                 WindowHelpers.Toast(share, copied);
-            };
-            menu.Items.Add(item);
+            }));
         }
         Item("\uE774", "Copy Jira link", () => _host.Settings.IssueUrl(_key), "Jira link copied");
         Item("\uE71B", "Copy Crew link", () => Crew.Core.Issues.IssueLinks.Crew(_key), "Crew link copied");
@@ -450,14 +448,10 @@ public sealed partial class IssuePage
         foreach (var path in paths)
         {
             var duplicate = paths.Count(p => FolderName(p).Equals(FolderName(path), StringComparison.OrdinalIgnoreCase)) > 1;
-            var item = new MenuFlyoutItem { Text = duplicate ? path : FolderName(path), Icon = new FontIcon { Glyph = "\uE8B7" } };
-            item.Click += (_, _) => StartClaude(path);
-            menu.Items.Add(item);
+            menu.Items.Add(MenuItem(duplicate ? path : FolderName(path), "\uE8B7", () => StartClaude(path)));
         }
         menu.Items.Add(new MenuFlyoutSeparator());
-        var add = new MenuFlyoutItem { Text = "Add project folder", Icon = new FontIcon { Glyph = "\uE710" } };
-        add.Click += async (_, _) => { if (await AddProjectAsync() is { } added) StartClaude(added); };
-        menu.Items.Add(add);
+        menu.Items.Add(MenuItem("Add project folder", "\uE710", async () => { if (await AddProjectAsync() is { } added) StartClaude(added); }));
         menu.ShowAt(anchor);
     }
 

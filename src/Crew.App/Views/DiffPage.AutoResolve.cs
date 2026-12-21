@@ -39,15 +39,7 @@ public sealed partial class DiffPage
         IconElement icon = resume ? new FontIcon { Glyph = "\uE768" } : ClaudeIcon();
         icon.Foreground = Theme.B(Theme.Current.AccentText);
         var waiting = AutoResolve.Waiting(AllThreads());
-        var item = new MenuFlyoutItem
-        {
-            Text = resume ? "Resume auto resolve" : "Auto resolve",
-            Icon = icon,
-            KeyboardAcceleratorTextOverride = resume
-                ? waiting > 0 ? $"{waiting} answer{(waiting == 1 ? "" : "s")} waiting" : job.Branch
-                : cli?.Short ?? "",
-        };
-        item.Click += (_, _) =>
+        return MenuItem(resume ? "Resume auto resolve" : "Auto resolve", icon, () =>
         {
             if (cli is null)
             {
@@ -57,8 +49,9 @@ public sealed partial class DiffPage
             }
             if (resume || _host.Settings.AutoResolveIntroHidden) StartAutoResolve(at, job, cli, resume);
             else ShowAutoResolveIntro(at, job, cli);
-        };
-        return item;
+        }, resume
+            ? waiting > 0 ? $"{waiting} answer{(waiting == 1 ? "" : "s")} waiting" : job.Branch
+            : cli?.Short ?? "");
     }
 
     /// <summary>Opens the model in a terminal in the bottom panel: in the repo for a new run, in the branch's folder to resume.</summary>

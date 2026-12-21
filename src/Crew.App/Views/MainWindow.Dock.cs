@@ -292,9 +292,7 @@ public sealed partial class MainWindow
         _dockWatch[t] = (
             t.RegisterPropertyChangedCallback(TabViewItem.HeaderProperty, (_, _) => title.Text = TabText(t)),
             t.RegisterPropertyChangedCallback(TabViewItem.IconSourceProperty, (_, _) => proxy.IconSource = t.IconSource));
-        var back = new MenuFlyoutItem { Text = "Move back to tabs", Icon = new FontIcon { Glyph = "\uE740" } };
-        back.Click += (_, _) => UndockTab(t);
-        proxy.ContextFlyout = new MenuFlyout { Items = { back } };
+        proxy.ContextFlyout = new MenuFlyout { Items = { MenuItem("Move back to tabs", "\uE740", () => UndockTab(t)) } };
         proxy.Tapped += (_, _) => // the shown tab clicked while minimized
         {
             if (!_dockFolded) return;
@@ -434,10 +432,8 @@ public sealed partial class MainWindow
     private void AddDockItem(MenuFlyout menu, TabViewItem t, bool separate = true)
     {
         if (!CanDock(t)) return;
-        var dock = new MenuFlyoutItem { Text = "Move to bottom panel", Icon = new FontIcon { Glyph = "\uE90E" } };
-        dock.Click += (_, _) => DockTab(t);
         if (separate && menu.Items.Count > 0) menu.Items.Add(new MenuFlyoutSeparator());
-        menu.Items.Add(dock);
+        menu.Items.Add(MenuItem("Move to bottom panel", "\uE90E", () => DockTab(t)));
     }
 
     /// <summary>

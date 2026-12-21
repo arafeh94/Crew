@@ -20,7 +20,7 @@ namespace Crew.App.Views;
 internal sealed class WidgetStorePage
 {
     private readonly IReadOnlyList<GalleryItem> _items;
-    private readonly Dictionary<string, (Grid Cell, Border Back, Border Mark)> _cells = [];
+    private readonly Dictionary<string, (Grid Cell, Grid Mark)> _cells = [];
     private readonly List<(string Key, string Label)> _filters = [("all", "All"), ("installed", "Installed")];
     private readonly TextBox _search = new() { PlaceholderText = "Search Marketplace", Padding = new Thickness(0, 6, 8, 6) };
     private readonly TextBlock _featuredHead = Head("Featured");
@@ -123,24 +123,12 @@ internal sealed class WidgetStorePage
     /// <summary>A widget's row in the list (built once): the gallery's row over a background and mark for the picked one.</summary>
     private Grid Cell(GalleryItem item)
     {
-        var p = Theme.Current;
         var row = GalleryCards.Row(item, onboarding: false, installedNow: id => Installed(item, id), changed: () => { }, select: false);
         row.CornerRadius = new CornerRadius(8);
-        var back = new Border { CornerRadius = new CornerRadius(8) };
-        var mark = new Border
-        {
-            Width = 3,
-            Height = 26,
-            CornerRadius = new CornerRadius(1.5),
-            Background = Theme.B(p.Accent),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Center,
-            Visibility = Visibility.Collapsed,
-            IsHitTestVisible = false,
-        };
-        var cell = new Grid { Children = { back, row, mark } };
+        var mark = PickedMark(radius: 8); // the picked row's mark, as in the Git tab's lists
+        var cell = new Grid { Children = { mark, row } };
         cell.Tapped += (_, _) => Select(item.Slug);
-        _cells[item.Slug] = (cell, back, mark);
+        _cells[item.Slug] = (cell, mark);
         return cell;
     }
 
@@ -153,13 +141,10 @@ internal sealed class WidgetStorePage
 
     private void Select(string? slug)
     {
+        // The mark moves: only the row that had it and the one that gets it change.
+        if (_selected is { } was && _cells.TryGetValue(was, out var old)) old.Mark.Visibility = Visibility.Collapsed;
         _selected = slug;
-        foreach (var (key, (_, back, mark)) in _cells)
-        {
-            var on = key == slug;
-            back.Background = on ? Theme.B(Theme.Current.Card2) : null;
-            mark.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-        }
+        if (slug is not null && _cells.TryGetValue(slug, out var now)) now.Mark.Visibility = Visibility.Visible;
         ShowDetails();
     }
 

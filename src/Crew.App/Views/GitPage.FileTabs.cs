@@ -141,9 +141,7 @@ internal sealed partial class GitPage
         var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 4) };
         Button Act(string glyph, string name, Action run)
         {
-            var b = IconButton(new FontIcon { Glyph = glyph, FontSize = 13 }, name);
-            b.Width = b.Height = 28;
-            b.CornerRadius = new CornerRadius(6);
+            var b = ToolButton(glyph, name);
             b.Click += (_, _) => run();
             actions.Children.Add(b);
             return b;

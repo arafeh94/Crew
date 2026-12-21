@@ -108,9 +108,7 @@ internal sealed partial class GitPage
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 0, HorizontalAlignment = HorizontalAlignment.Right };
         Button Tool(string glyph, string name, Action run)
         {
-            var b = IconButton(new FontIcon { Glyph = glyph, FontSize = 13 }, name);
-            b.Width = b.Height = 28;
-            b.CornerRadius = new CornerRadius(6);
+            var b = ToolButton(glyph, name);
             b.Click += (_, _) => run();
             tools.Children.Add(b);
             return b;
@@ -620,14 +618,6 @@ internal sealed partial class GitPage
             menu.Items.Add(new MenuFlyoutSeparator());
             menu.Items.Add(MenuItem("Undo", "\uE7A7", () => _ = UndoAsync(), "Ctrl+Z"));
         }
-    }
-
-    private static MenuFlyoutItem MenuItem(string text, string glyph, Action run, string? keys = null, bool enabled = true)
-    {
-        var item = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph }, IsEnabled = enabled };
-        if (keys is not null) item.KeyboardAcceleratorTextOverride = keys;
-        item.Click += (_, _) => run();
-        return item;
     }
 
     /// <summary>Opens Explorer on a folder, or on the folder of a file with the file picked.</summary>

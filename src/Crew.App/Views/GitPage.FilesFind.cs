@@ -59,7 +59,7 @@ internal sealed partial class GitPage
     private IReadOnlyList<FindRow> _found = [];
     private int _pick = -1;
     /// <summary>The tint of each result row on screen (rows are built only where they show), by row.</summary>
-    private readonly Dictionary<FindRow, Border> _foundMarks = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<FindRow, Grid> _foundMarks = new(ReferenceEqualityComparer.Instance);
     /// <summary>The repo's classes and functions, as last read (and when): read again after half a minute.</summary>
     private (string Repo, Task<IReadOnlyList<RepoSymbol>> Load, DateTime At)? _symbols;
 
@@ -612,7 +612,8 @@ internal sealed partial class GitPage
         grid.Children.Add(number);
 
         var picked = _pick >= 0 && _pick < _found.Count && ReferenceEquals(_found[_pick], r);
-        var mark = new Border { Background = Theme.Soft(p.Accent), CornerRadius = new CornerRadius(6), IsHitTestVisible = false, Visibility = picked ? Visibility.Visible : Visibility.Collapsed };
+        var mark = PickedMark(); // the picked result, marked as the Git tab's other lists mark theirs
+        if (picked) mark.Visibility = Visibility.Visible;
         _foundMarks[r] = mark;
         var row = Pressable(new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(p.Card, 0), Child = new Grid { Children = { mark, grid } } }, () =>
         {

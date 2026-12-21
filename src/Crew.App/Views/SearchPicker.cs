@@ -269,6 +269,21 @@ public sealed class SearchPicker : IPicker
         if (onRow && !NoSearch) _search.Focus(FocusState.Programmatic); // its row was replaced
     }
 
+    private bool _loading;
+    private string? _loadingGroup;
+
+    /// <summary>
+    /// More choices are on their way (a look through the project): a skeleton row at the end of the list, under
+    /// <paramref name="group"/>'s label when there is one, until this is called with false. An open list shows it, and
+    /// loses it, in place.
+    /// </summary>
+    public void Loading(bool on, string? group = null)
+    {
+        if (_loading == on && _loadingGroup == group) return;
+        (_loading, _loadingGroup) = (on, group);
+        if (_open) Fill(_search.Text);
+    }
+
     private static (string, string, string?, string?, string?, int, string?) Shown(Choice c) => (c.Tag, c.Label, c.Group, c.Note, c.Sub, c.Tab, c.Action);
 
     private void ShowLabel()
@@ -433,9 +448,30 @@ public sealed class SearchPicker : IPicker
             _list.ScrollIntoView(marked);
             if (_focusPick) marked.Focus(FocusState.Programmatic); // Enter confirms
         }
+        // Still looking for more: their group's label and a skeleton row where they'll show.
+        var loading = _loading && _groupFilter.Length == 0;
+        if (loading)
+        {
+            if (_loadingGroup is { } later && later != group)
+                _list.Items.Add(new ListViewItem
+                {
+                    IsEnabled = false,
+                    MinHeight = 0,
+                    Padding = new Thickness(12, 10, 12, 2),
+                    Content = DescriptionView.Caps(later, Theme.Current.Text3),
+                });
+            _list.Items.Add(new ListViewItem
+            {
+                IsEnabled = false,
+                MinHeight = 0,
+                Padding = new Thickness(_loadingGroup is null ? 12 : 24, 7, 12, 7),
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Content = new StackPanel { Spacing = 6, Children = { Bone(140, 12), Bone(220, 10) } },
+            });
+        }
         if (matches.Count > MaxShown)
             _list.Items.Add(new ListViewItem { IsEnabled = false, Content = Text($"{matches.Count - MaxShown} more: type to narrow down", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text3)) });
-        if (matches.Count == 0)
+        if (matches.Count == 0 && !loading)
             _list.Items.Add(new ListViewItem { IsEnabled = false, Content = Text("Nothing matches.", "BodyTextBlockStyle", Theme.B(Theme.Current.Text3)) });
     }
 

@@ -390,9 +390,7 @@ public sealed class ClockButton
         foreach (var placed in buttons)
         {
             var button = placed.Button;
-            var item = new MenuFlyoutItem { Text = button.Label.Length > 0 ? button.Label : button.Id, Icon = WidgetButtonRow.MenuIconOf(button) };
-            item.Click += (_, _) => placed.Click(ClockPayload());
-            menu.Items.Add(item);
+            menu.Items.Add(MenuItem(button.Label.Length > 0 ? button.Label : button.Id, WidgetButtonRow.MenuIconOf(button), () => placed.Click(ClockPayload())));
         }
     }
 

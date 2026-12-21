@@ -236,13 +236,8 @@ public sealed partial class DiffPage
         }
         foreach (var c in _conflicts)
         {
-            var item = new MenuFlyoutItem
-            {
-                Text = c.Spots > 1 ? $"{c.Name}  ·  {c.Spots} places" : c.Name,
-                Icon = new FontIcon { Glyph = "\uE7BA", Foreground = Theme.B(Theme.TextOn(Theme.Current.Critical)) },
-            };
-            item.Click += (_, _) => OpenConflict(c);
-            menu.Items.Add(item);
+            menu.Items.Add(MenuItem(c.Spots > 1 ? $"{c.Name}  ·  {c.Spots} places" : c.Name,
+                new FontIcon { Glyph = "\uE7BA", Foreground = Theme.B(Theme.TextOn(Theme.Current.Critical)) }, () => OpenConflict(c)));
         }
         menu.ShowAt(at);
     }

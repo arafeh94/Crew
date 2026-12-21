@@ -82,20 +82,12 @@ public sealed partial class MainWindow
             menu.Items.Clear();
             foreach (var p in Terminals.Profiles(_host.Settings))
             {
-                var item = new MenuFlyoutItem
-                {
-                    Text = string.IsNullOrWhiteSpace(p.Name) ? p.Command : p.Name,
-                    Icon = new FontIcon { Glyph = TerminalView.Glyph },
-                    KeyboardAcceleratorTextOverride = p.Default ? "Default" : "",
-                };
                 var profile = p;
-                item.Click += (_, _) => OpenTerminalProfile(profile, button, dock);
-                menu.Items.Add(item);
+                menu.Items.Add(MenuItem(string.IsNullOrWhiteSpace(p.Name) ? p.Command : p.Name, TerminalView.Glyph,
+                    () => OpenTerminalProfile(profile, button, dock), p.Default ? "Default" : ""));
             }
             menu.Items.Add(new MenuFlyoutSeparator());
-            var settings = new MenuFlyoutItem { Text = "Terminal settings…", Icon = new FontIcon { Glyph = "" } };
-            settings.Click += (_, _) => OpenSettingsTab("Terminals");
-            menu.Items.Add(settings);
+            menu.Items.Add(MenuItem("Terminal settings…", "", () => OpenSettingsTab("Terminals")));
         };
         button.Flyout = menu;
         return button;

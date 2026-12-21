@@ -125,15 +125,17 @@ public sealed partial class PullRequestsPage
     /// <param name="row">Where Close's box opens.</param>
     private MenuFlyout RowMenu(PrDetails pr, FrameworkElement row)
     {
-        var diff = new MenuFlyoutItem { Text = "Open diff", Icon = new FontIcon { Glyph = "\uE8A0" } };
-        var tab = new MenuFlyoutItem { Text = "Open in tab", Icon = new FontIcon { Glyph = "\uE8A7" } };
-        diff.Click += (_, _) => ShowPanel(pr);
-        tab.Click += (_, _) => OpenTab(pr);
         // Hidden on this PC only: the PR leaves every view but Hidden (and comes back from there).
         var isHidden = _host.Settings.PrHidden.Contains(PullRequestBoard.SeenKey(pr));
-        var hide = new MenuFlyoutItem { Text = isHidden ? "Unhide" : "Hide", Icon = new FontIcon { Glyph = isHidden ? "\uE7B3" : "\uED1A" } };
-        hide.Click += (_, _) => SetHidden(pr, !isHidden);
-        var menu = new MenuFlyout { Items = { diff, tab, hide } };
+        var menu = new MenuFlyout
+        {
+            Items =
+            {
+                MenuItem("Open diff", "\uE8A0", () => ShowPanel(pr)),
+                MenuItem("Open in tab", "\uE8A7", () => OpenTab(pr)),
+                MenuItem(isHidden ? "Unhide" : "Hide", isHidden ? "\uE7B3" : "\uED1A", () => SetHidden(pr, !isHidden)),
+            },
+        };
         // The links, your review and Close: the same in every pull request menu (MergeDialog). Closed, it leaves the list as a merged one does.
         foreach (var item in MergeDialog.PrLinks(pr, row)) menu.Items.Add(item);
         foreach (var item in MergeDialog.PrActions(pr, row, closed => { foreach (var c in closed) Merged(c); })) menu.Items.Add(item);

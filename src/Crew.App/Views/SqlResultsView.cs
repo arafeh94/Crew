@@ -107,14 +107,15 @@ internal sealed partial class SqlResultsView
         {
             if (_job is { } job && _cts is null) Start(job);
         };
-        var exportMenu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
-        foreach (var (label, ext) in new[] { ("CSV", "csv"), ("JSON", "json") })
+        _export.Flyout = new MenuFlyout
         {
-            var item = new MenuFlyoutItem { Text = label, Icon = new FontIcon { Glyph = ext == "csv" ? "\uE80A" : "\uE943" } };
-            item.Click += async (_, _) => await ExportAsync(ext);
-            exportMenu.Items.Add(item);
-        }
-        _export.Flyout = exportMenu;
+            Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight,
+            Items =
+            {
+                MenuItem("CSV", "\uE80A", () => _ = ExportAsync("csv")),
+                MenuItem("JSON", "\uE943", () => _ = ExportAsync("json")),
+            },
+        };
 
         var head = new Grid { ColumnSpacing = 10 };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -191,16 +192,15 @@ internal sealed partial class SqlResultsView
         Run(job);
     }
 
-    /// <summary>A first run that was asked about and cancelled: the header says so, Rerun asks again.</summary>
+    /// <summary>A first run that was asked about and cancelled: a toast says so; the header keeps its title and Rerun (it asks again).</summary>
     private void NotRun(SqlJob job)
     {
-        var p = Theme.Current;
         _job = job;
         ShowHead(job);
-        _status.Text = "Not run";
-        _status.Foreground = Theme.B(p.Text2);
+        _status.Text = "";
         _stop.Visibility = _export.Visibility = Visibility.Collapsed;
         _rerun.Visibility = Visibility.Visible;
+        Toast(_root, "Not run");
     }
 
     private async void Run(SqlJob job)
@@ -650,12 +650,7 @@ internal sealed partial class SqlResultsView
         private MenuFlyout Menu(int i, int cell)
         {
             var menu = new MenuFlyout();
-            void Item(string text, string glyph, Action run)
-            {
-                var item = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
-                item.Click += (_, _) => run();
-                menu.Items.Add(item);
-            }
+            void Item(string text, string glyph, Action run) => menu.Items.Add(MenuItem(text, glyph, run));
             var values = Set.Rows[i];
             if (cell >= 0 && cell < values.Length) Item("Copy value", "\uE8C8", () => Copy(values[cell] ?? ""));
             Item("Copy row", "\uE8C8", () => Copy(SqlExport.Tsv(values)));

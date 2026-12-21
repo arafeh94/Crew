@@ -337,6 +337,23 @@ internal static partial class WindowHelpers
     }
 
     /// <summary>
+    /// A menu's item: its words, its icon, the keys that do the same shown on its right (<paramref name="keys"/>), and
+    /// off when it can't be used now. One look for every menu (the Git tab's files and changes, Run configurations,
+    /// Export, the spelling fixes).
+    /// </summary>
+    public static MenuFlyoutItem MenuItem(string text, string glyph, Action run, string? keys = null, bool enabled = true) =>
+        MenuItem(text, new FontIcon { Glyph = glyph }, run, keys, enabled);
+
+    /// <summary>A menu's item with an icon of its own (a coloured one, Claude's, a widget button's): as the one above.</summary>
+    public static MenuFlyoutItem MenuItem(string text, IconElement icon, Action run, string? keys = null, bool enabled = true)
+    {
+        var item = new MenuFlyoutItem { Text = text, Icon = icon, IsEnabled = enabled };
+        if (keys is not null) item.KeyboardAcceleratorTextOverride = keys;
+        item.Click += (_, _) => run();
+        return item;
+    }
+
+    /// <summary>
     /// A right-click menu's Refresh, the page's own refresh button in a menu (Home's board, the pull requests): the same
     /// circling arrows, off while the button's refresh runs.
     /// </summary>
@@ -553,6 +570,56 @@ internal static partial class WindowHelpers
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, name);
         NameHint(b); // an icon says little: its name shows when the pointer rests on it
         return b;
+    }
+
+    /// <summary>A toolbar's icon buttons are all this size (<see cref="ToolButton"/>).</summary>
+    public const double ToolSize = 28;
+
+    /// <summary>
+    /// A small square icon button in a strip or a form's row: the Git tab's Files strip, a file's actions and the
+    /// changes panel, a stash's Drop, Run configurations' list tools, Browse, Project settings' row buttons, the status
+    /// menu's arrows. One size (<see cref="ToolSize"/>) and shape for all of them; <paramref name="glyphSize"/> for a
+    /// glyph that's drawn bigger than others (✕).
+    /// </summary>
+    public static Button ToolButton(string glyph, string name, double glyphSize = 13) =>
+        ToolButton(new FontIcon { Glyph = glyph, FontSize = glyphSize }, name);
+
+    /// <summary>A <see cref="ToolButton(string, string, double)"/> around an icon of its own (one that changes); <paramref name="size"/> only for a dropdown header's (<see cref="TitleBarPanelButton.HeaderButton"/>).</summary>
+    public static Button ToolButton(UIElement icon, string name, double size = ToolSize)
+    {
+        var b = IconButton(icon, name);
+        b.Width = b.Height = size;
+        b.CornerRadius = new CornerRadius(6);
+        return b;
+    }
+
+    /// <summary>
+    /// A picked row's mark: a soft accent tint behind the row with a bar on its left edge. A layer of its own, under the
+    /// row's content (<see cref="Pressable"/> owns the row's background); hidden until its row is picked (set its
+    /// Visibility). One look for the lists that keep a picked row: the Git tab's branches and pull requests, Run
+    /// configurations, the widget store, and Home's deadlines for the ones waiting for you. <paramref name="radius"/>: the
+    /// row's own corners; <paramref name="inset"/>: how far the bar stays from the row's top and bottom.
+    /// </summary>
+    public static Grid PickedMark(double radius = 6, double inset = 8)
+    {
+        var p = Crew.App.Services.Theme.Current;
+        return new Grid
+        {
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
+            Children =
+            {
+                new Border { Background = Crew.App.Services.Theme.Soft(p.Accent), CornerRadius = new CornerRadius(radius) },
+                new Border
+                {
+                    Width = 3,
+                    CornerRadius = new CornerRadius(1.5),
+                    Margin = new Thickness(0, inset, 0, inset),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    Background = Crew.App.Services.Theme.B(p.AccentText),
+                },
+            },
+        };
     }
 
     /// <summary>

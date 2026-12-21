@@ -242,16 +242,7 @@ internal sealed partial class GitPage
     private (Border Row, Grid Mark) BuildPrRow(PrDetails pr, DateTimeOffset now)
     {
         var p = P;
-        var mark = new Grid
-        {
-            IsHitTestVisible = false,
-            Visibility = Visibility.Collapsed,
-            Children =
-            {
-                new Border { Background = Theme.Soft(p.Accent), CornerRadius = new CornerRadius(6) },
-                new Border { Width = 3, CornerRadius = new CornerRadius(1.5), Margin = new Thickness(0, 8, 0, 8), HorizontalAlignment = HorizontalAlignment.Left, Background = Theme.B(p.AccentText) },
-            },
-        };
+        var mark = PickedMark();
         var icon = StateIcon(pr);
         icon.VerticalAlignment = VerticalAlignment.Top;
         icon.Margin = new Thickness(0, 2, 0, 0);
@@ -325,12 +316,8 @@ internal sealed partial class GitPage
         menu.Items.Clear();
         var number = pr.Pr.Number;
         var repo = _prsRepo;
-        var here = new MenuFlyoutItem { Text = "Open", Icon = new FontIcon { Glyph = "\uE8A0" } };
-        here.Click += (_, _) => ShowPrByNumber(number);
-        var open = new MenuFlyoutItem { Text = "Open in Pull Requests", Icon = new FontIcon { Glyph = "\uE8A7" } };
-        open.Click += (_, _) => _openPr(repo, number);
-        menu.Items.Add(here);
-        menu.Items.Add(open);
+        menu.Items.Add(MenuItem("Open", "\uE8A0", () => ShowPrByNumber(number)));
+        menu.Items.Add(MenuItem("Open in Pull Requests", "\uE8A7", () => _openPr(repo, number)));
         foreach (var item in MergeDialog.PrLinks(pr, row)) menu.Items.Add(item);
         var isOpen = pr.State.Equals("OPEN", StringComparison.OrdinalIgnoreCase);
         var head = pr.Pr.Head;
@@ -339,29 +326,25 @@ internal sealed partial class GitPage
         if (isOpen && head != _current && (local || remote))
         {
             menu.Items.Add(new MenuFlyoutSeparator());
-            var sw = new MenuFlyoutItem { Text = "Switch to " + MenuName(head), Icon = new FontIcon { Glyph = "\uE8AB" } };
-            sw.Click += async (_, _) =>
+            menu.Items.Add(MenuItem("Switch to " + MenuName(head), "\uE8AB", async () =>
             {
                 if (_branches.Any(b => b.Name == head)) await SwitchAsync(head);
                 else if (_remotes.FirstOrDefault(r => r.Branch == head) is { } r) await CheckOutAsync(r.Name);
-            };
-            menu.Items.Add(sw);
+            }));
         }
         if (isOpen)
         {
             // Merge: the merge box with the method picked last (a project command runs from the Merge button only).
             var method = _host.Settings.MergeMethod is "merge" or "squash" or "rebase" ? _host.Settings.MergeMethod : "squash";
-            var merge = new MenuFlyoutItem { Text = "Merge\u2026", Icon = new FontIcon { Glyph = "\uE8C8" }, IsEnabled = pr.CanMerge };
-            merge.Click += (_, _) => MergeDialog.Show(row, [pr], method, merged => { ClosePrView(); _ = LoadPrsAsync("open", force: true); });
+            var merge = MenuItem("Merge\u2026", "\uE8C8", () => MergeDialog.Show(row, [pr], method, merged => { ClosePrView(); _ = LoadPrsAsync("open", force: true); }),
+                enabled: pr.CanMerge);
             if (!(head != _current && (local || remote))) menu.Items.Add(new MenuFlyoutSeparator());
             menu.Items.Add(merge);
         }
         foreach (var item in MergeDialog.PrActions(pr, row, closed => { if (_prShown?.Pr.Number == number) ClosePrView(); _ = LoadPrsAsync("open", force: true); }))
             menu.Items.Add(item);
         menu.Items.Add(new MenuFlyoutSeparator());
-        var refresh = new MenuFlyoutItem { Text = "Refresh", Icon = new FontIcon { Glyph = "\uE72C" } };
-        refresh.Click += (_, _) => _ = LoadPrsAsync(force: true);
-        menu.Items.Add(refresh);
+        menu.Items.Add(MenuItem("Refresh", "\uE72C", () => _ = LoadPrsAsync(force: true)));
     }
 
     /// <summary>

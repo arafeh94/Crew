@@ -60,8 +60,12 @@ internal sealed class RunConfigView : ITabPage
     private readonly HashSet<string> _removed = [];
     private IReadOnlyList<FoundConnection> _found = [];
     private IReadOnlyList<(string Path, string Label)> _pythons = [];
-    private bool _looked, _filling, _saving, _dirty;
+    private bool _looked, _lookDone, _filling, _saving, _dirty;
     private string? _picked;
+    /// <summary>The configuration whose row shows the picked mark: a pick changes only that row and the new one.</summary>
+    private string? _marked;
+    /// <summary>A row's name being renamed in place.</summary>
+    private InlineRename? _renaming;
 
     private readonly Dictionary<string, Row> _rows = [];
     private readonly Dictionary<string, Form> _forms = [];
@@ -84,8 +88,10 @@ internal sealed class RunConfigView : ITabPage
     private sealed class Row
     {
         public required Border Root;
-        public required Border Bar;
+        public required Grid Mark;
         public required TextBlock Name, Sub;
+        /// <summary>What it shows (its name, the line under it and that line's colour): a repaint that changes nothing is skipped.</summary>
+        public (string Name, string Sub, string Tone)? Shown;
     }
 
     private sealed class Form
@@ -113,19 +119,17 @@ internal sealed class RunConfigView : ITabPage
 
         // Left: the configurations, with New, Duplicate, Rename, Delete over them.
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        Button Tool(string glyph, string name, Action<Button> run)
+        Button Tool(string glyph, string name, Action run)
         {
-            var b = IconButton(new FontIcon { Glyph = glyph, FontSize = 13 }, name);
-            b.Width = b.Height = 28;
-            b.CornerRadius = new CornerRadius(6);
-            b.Click += (_, _) => run(b);
+            var b = ToolButton(glyph, name);
+            b.Click += (_, _) => run();
             tools.Children.Add(b);
             return b;
         }
-        Tool("\uE710", "New", _ => AddNew());
-        _duplicate = Tool("\uE8C8", "Duplicate", _ => Duplicate());
+        Tool("\uE710", "New", AddNew);
+        _duplicate = Tool("\uE8C8", "Duplicate", Duplicate);
         _rename = Tool("\uE8AC", "Rename", Rename);
-        _delete = Tool("\uE74D", "Delete", _ => Delete());
+        _delete = Tool("\uE74D", "Delete", Delete);
         var head = new Grid { Padding = new Thickness(16, 10, 8, 6) };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -180,6 +184,7 @@ internal sealed class RunConfigView : ITabPage
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log.Write("run configs: look: " + ex.Message); }
+        _lookDone = true; // the pickers lose their skeleton row
         FillPicked();
     }
 
@@ -313,6 +318,7 @@ internal sealed class RunConfigView : ITabPage
             _connections = runs.Connections.Select(c => c.Copy()).ToList();
             foreach (var c in _configs)
                 if (runs.Configs.FirstOrDefault(x => x.Id == c.Id) is { } kept) c.LastUsed = kept.LastUsed;
+            // Only the rows whose line changed (their connection's name or environment): PaintRow skips the others.
             foreach (var c in _configs) if (_rows.TryGetValue(c.Id, out var row)) PaintRow(row, c);
             FillPicked();
         });
@@ -349,18 +355,21 @@ internal sealed class RunConfigView : ITabPage
         Add(copy, _configs.IndexOf(c) + 1);
     }
 
-    private void Rename(FrameworkElement at)
+    /// <summary>Rename (the list's button, a row's menu or double-click): the picked row's name turns into a box in place.</summary>
+    private void Rename()
     {
-        if (Picked() is not { } c) return;
-        var box = new NameBox("Rename", "Name", "Rename",
-            name => _configs.Any(o => o != c && o.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) ? "Another one has that name" : null);
-        box.Done = name =>
-        {
-            c.Name = name;
-            Changed(c);
-            return Task.CompletedTask;
-        };
-        box.ShowAt(_rows.TryGetValue(c.Id, out var row) ? row.Root : at, c.Name);
+        if (_renaming is not null || Picked() is not { } c || !_rows.TryGetValue(c.Id, out var row)) return;
+        var edit = InlineRename.Start(row.Name, name =>
+            {
+                c.Name = name;
+                Changed(c);
+                return Task.FromResult(true);
+            },
+            problem: name => _configs.Any(o => o != c && o.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) ? "Another one has that name" : null,
+            name: c.Name);
+        if (edit is null) return;
+        _renaming = edit;
+        edit.Ended += () => { if (_renaming == edit) _renaming = null; };
     }
 
     /// <summary>Delete (the list's button, a row's menu): asked at the configuration's row first.</summary>
@@ -369,6 +378,7 @@ internal sealed class RunConfigView : ITabPage
         if (Picked() is not { } c) return;
         FrameworkElement where = _rows.TryGetValue(c.Id, out var shown) ? shown.Root : _delete;
         if (!await InlineConfirm.AtAsync(where, $"Delete {c.Name}?", "Delete") || !_configs.Contains(c)) return;
+        _renaming?.Cancel();
         var at = _configs.IndexOf(c);
         _configs.RemoveAt(at);
         if (_rows.Remove(c.Id, out var row)) _list.Children.Remove(row.Root);
@@ -381,40 +391,43 @@ internal sealed class RunConfigView : ITabPage
     private Row BuildRow(RunConfig c)
     {
         var p = Theme.Current;
-        var bar = new Border { Width = 3, CornerRadius = new CornerRadius(2), Background = Theme.B(p.Accent), Margin = new Thickness(0, 4, 0, 4) };
-        var name = new TextBlock { FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis };
+        var mark = PickedMark(); // as the Git tab's branches and pull requests show theirs
+        var name = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text1), TextTrimming = TextTrimming.CharacterEllipsis };
         var sub = new TextBlock { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis };
         var icon = new FontIcon { Glyph = KindGlyph(c.Kind), FontSize = 13, Foreground = Theme.B(p.Text2), VerticalAlignment = VerticalAlignment.Center };
-        var grid = new Grid { ColumnSpacing = 10 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var grid = new Grid { ColumnSpacing = 10, Padding = new Thickness(12, 6, 10, 6) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var text = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center, Children = { name, sub } };
-        Grid.SetColumn(icon, 1);
-        Grid.SetColumn(text, 2);
-        grid.Children.Add(bar);
+        // The name in a cell of its own: Rename's box (InlineRename) takes its place there, and the row keeps its height.
+        var text = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center, Children = { new Grid { Children = { name } }, sub } };
+        Grid.SetColumn(text, 1);
         grid.Children.Add(icon);
         grid.Children.Add(text);
-        var root = new Border { Padding = new Thickness(4, 6, 10, 6), CornerRadius = new CornerRadius(6), Background = Theme.B(p.Card, 0), Child = grid };
-        var row = new Row { Root = root, Bar = bar, Name = name, Sub = sub };
+        var root = new Border { CornerRadius = new CornerRadius(6), Background = Theme.B(p.Card, 0), Child = new Grid { Children = { mark, grid } } };
+        var row = new Row { Root = root, Mark = mark, Name = name, Sub = sub };
         Pressable(root, () => Select(c.Id));
-        root.DoubleTapped += (_, _) => { Select(c.Id); Rename(root); };
+        root.DoubleTapped += (_, e) =>
+        {
+            if (InlineRename.IsBox(e.OriginalSource)) return;
+            Select(c.Id);
+            Rename();
+        };
         root.RightTapped += (_, e) =>
         {
             e.Handled = true;
+            if (InlineRename.IsBox(e.OriginalSource)) return;
             Select(c.Id);
-            var menu = new MenuFlyout();
-            void Item(string label, string glyph, Action run)
+            var menu = new MenuFlyout
             {
-                var item = new MenuFlyoutItem { Text = label, Icon = new FontIcon { Glyph = glyph } };
-                item.Click += (_, _) => run();
-                menu.Items.Add(item);
-            }
-            Item("Run", "\uE768", RunPicked);
-            menu.Items.Add(new MenuFlyoutSeparator());
-            Item("Duplicate", "\uE8C8", Duplicate);
-            Item("Rename", "\uE8AC", () => Rename(root));
-            Item("Delete", "\uE74D", Delete);
+                Items =
+                {
+                    MenuItem("Run", "\uE768", RunPicked, "Ctrl+Shift+F10"),
+                    new MenuFlyoutSeparator(),
+                    MenuItem("Duplicate", "\uE8C8", Duplicate),
+                    MenuItem("Rename", "\uE8AC", Rename),
+                    Danger(MenuItem("Delete", "\uE74D", Delete)),
+                },
+            };
             menu.ShowAt(root, e.GetPosition(root));
         };
         _rows[c.Id] = row;
@@ -422,24 +435,30 @@ internal sealed class RunConfigView : ITabPage
         return row;
     }
 
+    /// <summary>A row says its configuration's name and what it runs on; nothing is touched when that's what it shows.</summary>
     private void PaintRow(Row row, RunConfig c)
     {
         var p = Theme.Current;
-        var on = c.Id == _picked;
-        row.Bar.Opacity = on ? 1 : 0;
-        row.Name.Text = c.Name;
-        row.Name.FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
-        row.Name.Foreground = Theme.B(on ? p.Text1 : p.Text2);
-        row.Sub.Text = Describe(c, _connections);
         var missing = c.Kind == RunKinds.Sql && _connections.All(x => x.Id != c.Connection);
         var env = c.Kind == RunKinds.Sql ? _connections.FirstOrDefault(x => x.Id == c.Connection)?.Environment ?? "" : "";
-        row.Sub.Foreground = Theme.B(missing ? p.WarningText : env.Length > 0 ? SqlResultsView.EnvColor(env) : p.Text3);
+        var shown = (c.Name, Describe(c, _connections), missing ? p.WarningText : env.Length > 0 ? SqlResultsView.EnvColor(env) : p.Text3);
+        if (row.Shown == shown) return;
+        row.Shown = shown;
+        row.Name.Text = shown.Name;
+        row.Sub.Text = shown.Item2;
+        row.Sub.Foreground = Theme.B(shown.Item3);
     }
 
     /// <summary>Shows the picked configuration's form (built the first time, then kept), or New when there are none.</summary>
     private void ShowPicked()
     {
-        foreach (var c in _configs) if (_rows.TryGetValue(c.Id, out var row)) PaintRow(row, c);
+        // The mark moves: only the row that had it and the one that gets it change.
+        if (_marked != _picked)
+        {
+            if (_marked is { } was && _rows.TryGetValue(was, out var old)) old.Mark.Visibility = Visibility.Collapsed;
+            if (_picked is { } now && _rows.TryGetValue(now, out var row)) row.Mark.Visibility = Visibility.Visible;
+            _marked = _picked;
+        }
         var picked = Picked();
         _duplicate.IsEnabled = _rename.IsEnabled = _delete.IsEnabled = picked is not null;
         if (picked is null)
@@ -565,7 +584,7 @@ internal sealed class RunConfigView : ITabPage
         {
             case RunKinds.Python:
                 rows.Add(RowOf("Interpreter", ProgramPicker(c, fills, "\uE943", "python",
-                    () => _pythons.Select(x => new SearchPicker.Choice(x.Path, x.Label, Sub: x.Path)).ToList())).Root);
+                    () => _pythons.Select(x => new SearchPicker.Choice(x.Path, x.Label, Sub: x.Path)).ToList(), looking: () => !_lookDone)).Root);
                 var (tests, pickTest) = SettingsKit.Segmented([("none", "Script"), ("pytest", "pytest"), ("unittest", "unittest")],
                     c.TestRunner is "pytest" or "unittest" ? c.TestRunner : "none", v => { if (c.TestRunner == v) return; c.TestRunner = v; Changed(c); });
                 fills.Add(() => pickTest(c.TestRunner is "pytest" or "unittest" ? c.TestRunner : "none"));
@@ -657,10 +676,14 @@ internal sealed class RunConfigView : ITabPage
         column.Children.Add(SettingsKit.Group([.. rows]));
     }
 
-    /// <summary>What runs the file: the choices found (venvs, PATH), what's set if it's another, and Browse (the shared <see cref="InterpreterPicker"/>).</summary>
-    private UIElement ProgramPicker(RunConfig c, List<Action> fills, string glyph, string fallback, Func<List<SearchPicker.Choice>> found)
+    /// <summary>
+    /// What runs the file: the choices found (venvs, PATH), what's set if it's another, and Browse (the shared
+    /// <see cref="InterpreterPicker"/>). <paramref name="looking"/>: true while they're still being looked for (a
+    /// skeleton row where they'll show).
+    /// </summary>
+    private UIElement ProgramPicker(RunConfig c, List<Action> fills, string glyph, string fallback, Func<List<SearchPicker.Choice>> found, Func<bool>? looking = null)
     {
-        var (root, refresh) = InterpreterPicker.Create(glyph, fallback, found, () => c.Interpreter, tag =>
+        var (root, refresh) = InterpreterPicker.Create(glyph, fallback, found, () => c.Interpreter, looking: looking, set: tag =>
         {
             c.Interpreter = tag;
             Changed(c);
@@ -671,22 +694,30 @@ internal sealed class RunConfigView : ITabPage
 
     // ---- A .sql file's form ----------------------------------------------------------------------------------------
 
-    private static readonly IReadOnlyList<(string Tag, string Label, string Glyph)> Engines =
+    // The form's short fixed choices (engine, SSL, environment, transaction, how it runs) are all SettingsKit.Segmented.
+    private static readonly IReadOnlyList<(string Key, string Label)> Engines =
     [
-        (nameof(SqlEngine.PostgreSql), "PostgreSQL", DatabaseGlyph),
-        (nameof(SqlEngine.MySql), "MySQL / MariaDB", DatabaseGlyph),
-        (nameof(SqlEngine.SqlServer), "SQL Server", DatabaseGlyph),
-        (nameof(SqlEngine.Sqlite), "SQLite", "\uE8A5"),
+        (nameof(SqlEngine.PostgreSql), "PostgreSQL"),
+        (nameof(SqlEngine.MySql), "MySQL / MariaDB"),
+        (nameof(SqlEngine.SqlServer), "SQL Server"),
+        (nameof(SqlEngine.Sqlite), "SQLite"),
     ];
 
-    private static readonly IReadOnlyList<SearchPicker.Choice> SslChoices =
+    private static readonly IReadOnlyList<(string Key, string Label)> SslChoices =
     [
-        new(nameof(SqlSsl.Default), "Default", Sub: "The engine's own; Verify on Prod"),
-        new(nameof(SqlSsl.Disable), "Off"),
-        new(nameof(SqlSsl.Prefer), "Prefer"),
-        new(nameof(SqlSsl.Require), "Require"),
-        new(nameof(SqlSsl.VerifyFull), "Verify", Sub: "Certificate and host checked"),
+        (nameof(SqlSsl.Default), "Default"),
+        (nameof(SqlSsl.Disable), "Off"),
+        (nameof(SqlSsl.Prefer), "Prefer"),
+        (nameof(SqlSsl.Require), "Require"),
+        (nameof(SqlSsl.VerifyFull), "Verify"),
     ];
+
+    private static string? SslHint(string key) => key switch
+    {
+        nameof(SqlSsl.Default) => "The engine's own; Verify on Prod",
+        nameof(SqlSsl.VerifyFull) => "Certificate and host checked",
+        _ => null,
+    };
 
     /// <summary>
     /// A .sql file's form: the database (the repo's connections, the ones the project names, New connection) and how
@@ -698,15 +729,17 @@ internal sealed class RunConfigView : ITabPage
         SqlConnectionInfo? Conn() => _connections.FirstOrDefault(x => x.Id == c.Connection);
 
         var picker = new SearchPicker(DatabaseGlyph, "Search") { Placeholder = "Pick one", GroupInLabel = false, MoreCloses = true };
+        const string Found = "Found in this project";
         void Choices()
         {
+            picker.Loading(!_lookDone, Found); // the project's files are still being read: a skeleton row under Found
             var list = _connections.Select(x => new SearchPicker.Choice(x.Id, x.Name, "This repository",
                 Note: x.Environment.Length > 0 ? x.Environment : null, Sub: SqlConnectionInfo.EngineName(x.Engine) + " · " + x.Where())).ToList();
             for (var i = 0; i < _found.Count; i++)
             {
                 var f = _found[i];
                 if (_connections.Any(x => x.SameAs(f.Connection))) continue;
-                list.Add(new SearchPicker.Choice("found:" + i, f.Connection.Name, "Found in this project", Sub: f.Source + " · " + f.Connection.Where()));
+                list.Add(new SearchPicker.Choice("found:" + i, f.Connection.Name, Found, Sub: f.Source + " · " + f.Connection.Where()));
             }
             picker.Set(list, c.Connection);
         }
@@ -738,8 +771,9 @@ internal sealed class RunConfigView : ITabPage
         });
         fills.Add(Choices);
 
-        var (mode, pickMode) = SettingsKit.Segmented([(nameof(SqlRunMode.Auto), "Selection or statement"), (nameof(SqlRunMode.Script), "Whole script")],
-            c.Mode.ToString(), v => { if (c.Mode.ToString() == v) return; c.Mode = Enum.Parse<SqlRunMode>(v); Changed(c); });
+        var (mode, pickMode) = SettingsKit.Segmented([(nameof(SqlRunMode.Auto), "Statement"), (nameof(SqlRunMode.Script), "Script")],
+            c.Mode.ToString(), v => { if (c.Mode.ToString() == v) return; c.Mode = Enum.Parse<SqlRunMode>(v); Changed(c); },
+            hint: v => v == nameof(SqlRunMode.Auto) ? "The selection, else the statement at the cursor" : null);
         fills.Add(() => pickMode(c.Mode.ToString()));
         var limit = new NumberBox { Minimum = 1, Maximum = 1_000_000, SmallChange = 100, LargeChange = 1000, Width = 140, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
         AutomationName(limit, "Row limit");
@@ -810,8 +844,17 @@ internal sealed class RunConfigView : ITabPage
         }
 
         var name = Field("Name", 300, x => x.Name, (x, v) => x.Name = v);
-        var engine = new GridPicker(columns: 2);
-        engine.Set(Engines, nameof(SqlEngine.PostgreSql));
+        // What the engine shows and hides (set once the rows below are built).
+        Action<SqlEngine> showEngine = _ => { };
+        var (engine, pickEngine) = SettingsKit.Segmented(Engines, nameof(SqlEngine.PostgreSql), v =>
+        {
+            if (conn() is not { } now || now.Engine.ToString() == v) return;
+            Edit(x =>
+            {
+                x.Engine = Enum.Parse<SqlEngine>(v);
+                showEngine(x.Engine);
+            });
+        });
         var host = Field("localhost", 230, x => x.Host, (x, v) => x.Host = v);
         var port = new NumberBox { Minimum = 0, Maximum = 65535, Width = 120, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Hidden };
         AutomationName(port, "Port");
@@ -834,9 +877,8 @@ internal sealed class RunConfigView : ITabPage
             _passwords[x.Id] = password.Password;
             Changed(c);
         };
-        var ssl = new SearchPicker("\uE72E", "Search") { NoSearch = true, GroupInLabel = false };
-        ssl.Set(SslChoices, nameof(SqlSsl.Default));
-        ssl.Changed += tag => Edit(x => x.Ssl = Enum.Parse<SqlSsl>(tag));
+        var (ssl, pickSsl) = SettingsKit.Segmented(SslChoices, nameof(SqlSsl.Default),
+            v => { if (conn()?.Ssl.ToString() != v) Edit(x => x.Ssl = Enum.Parse<SqlSsl>(v)); }, hint: SslHint);
         var (env, pickEnv) = SettingsKit.Segmented([("", "None"), (SqlConnectionInfo.Dev, "Dev"), (SqlConnectionInfo.Staging, "Staging"), (SqlConnectionInfo.Prod, "Prod")],
             "", v => { if (conn()?.Environment != v) Edit(x => x.Environment = v); });
         var readOnly = SettingsKit.Switch(new ToggleSwitch(), "Read only");
@@ -866,9 +908,9 @@ internal sealed class RunConfigView : ITabPage
         var databaseRow = RowOf("Database", database, browseFile);
         var userRow = RowOf("User", user);
         var passwordRow = RowOf("Password", password);
-        var sslRow = RowOf("SSL", ssl.Root);
+        var sslRow = RowOf("SSL", ssl);
         var readOnlyRow = RowOf("Read only", readOnly);
-        void ShowEngine(SqlEngine e)
+        showEngine = e =>
         {
             var file = e == SqlEngine.Sqlite;
             // SQL Server has no read-only session: its Read only is a run rolled back at the end (and Prod still asks).
@@ -878,16 +920,11 @@ internal sealed class RunConfigView : ITabPage
             database.PlaceholderText = file ? "app.db" : "Database";
             browseFile.Visibility = file ? Visibility.Visible : Visibility.Collapsed;
             port.PlaceholderText = file ? "" : SqlConnectionInfo.DefaultPort(e).ToString(System.Globalization.CultureInfo.InvariantCulture);
-        }
-        engine.Changed += tag => Edit(x =>
-        {
-            x.Engine = Enum.Parse<SqlEngine>(tag);
-            ShowEngine(x.Engine);
-        });
+        };
 
         var group = SettingsKit.Group(
             RowOf("Name", name).Root,
-            RowOf("Engine", engine.Root).Root,
+            RowOf("Engine", engine).Root,
             hostRow.Root,
             databaseRow.Root,
             userRow.Root,
@@ -913,10 +950,10 @@ internal sealed class RunConfigView : ITabPage
                 return;
             }
             holder.Visibility = Visibility.Visible;
-            engine.Set(Engines, x.Engine.ToString());
-            ShowEngine(x.Engine);
+            pickEngine(x.Engine.ToString());
+            showEngine(x.Engine);
             port.Value = x.Port > 0 ? x.Port : double.NaN;
-            ssl.Set(SslChoices, x.Ssl.ToString());
+            pickSsl(x.Ssl.ToString());
             pickEnv(x.Environment);
             readOnly.IsOn = x.ReadOnly;
             // The password itself never shows: whether one is kept (or typed, not saved yet).

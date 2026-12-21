@@ -188,13 +188,7 @@ public sealed partial class SettingsPage
         var number = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.Text3), MinWidth = 14, VerticalAlignment = VerticalAlignment.Center };
         var pill = StatusPill(m.ToStatus);
         var name = new TextBlock { Text = m.Name, FontSize = 12.5, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-        Button Arrow(string glyph, string label)
-        {
-            var b = IconButton(new FontIcon { Glyph = glyph, FontSize = 12 }, label);
-            b.Width = b.Height = 30;
-            b.CornerRadius = new CornerRadius(6);
-            return b;
-        }
+        Button Arrow(string glyph, string label) => ToolButton(glyph, label, 12);
         var up = Arrow("", $"Move {m.ToStatus} up");
         var down = Arrow("", $"Move {m.ToStatus} down");
         var left = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, VerticalAlignment = VerticalAlignment.Center, Children = { grip, number, pill, name } };

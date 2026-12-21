@@ -2611,18 +2611,11 @@ public sealed partial class MainWindow : Window
             if (key is not null)
             {
                 var pinned = BoardPins.Has(s.PinnedIssues, key);
-                var pin = new MenuFlyoutItem { Text = pinned ? "Unpin" : "Pin", Icon = new FontIcon { Glyph = pinned ? "\uE77A" : "\uE718" } };
-                pin.Click += (_, _) => TogglePin(key);
-                menu.Items.Add(pin);
+                menu.Items.Add(MenuItem(pinned ? "Unpin" : "Pin", pinned ? "\uE77A" : "\uE718", () => TogglePin(key)));
                 var watched = IsWatched(key);
-                var watch = new MenuFlyoutItem
-                {
-                    Text = watched ? "Unwatch" : "Watch",
-                    Icon = new FontIcon { Glyph = watched ? "\uED1A" : "\uE7B3" }, // an eye, crossed out to stop
-                    IsEnabled = _watched is not null, // not read from Jira yet: it can't say which of the two
-                };
-                watch.Click += async (_, _) => await ToggleWatchAsync(key);
-                menu.Items.Add(watch);
+                // An eye, crossed out to stop; off until it's read from Jira (it can't say which of the two yet).
+                menu.Items.Add(MenuItem(watched ? "Unwatch" : "Watch", watched ? "\uED1A" : "\uE7B3", async () => await ToggleWatchAsync(key),
+                    enabled: _watched is not null));
                 menu.Items.Add(new MenuFlyoutSeparator());
             }
             menu.Items.Add(new MenuFlyoutItem { Text = "Group by", IsEnabled = false });
@@ -2636,18 +2629,11 @@ public sealed partial class MainWindow : Window
 
             menu.Items.Add(new MenuFlyoutSeparator());
             var grid = string.Equals(s.BoardLayout, "grid", StringComparison.OrdinalIgnoreCase);
-            var view = new MenuFlyoutItem
-            {
-                Text = "Switch view",
-                Icon = new FontIcon { Glyph = grid ? "\uE8FD" : "\uF0E2" },
-                KeyboardAcceleratorTextOverride = grid ? "to list" : "to grid",
-            };
-            view.Click += (_, _) =>
+            menu.Items.Add(MenuItem("Switch view", grid ? "\uE8FD" : "\uF0E2", () =>
             {
                 Log.Write($"board: view {(grid ? "list" : "grid")} from {(key is null ? "the board's" : "a row's")} menu");
                 SaveBoardFilters(x => x.BoardLayout = grid ? "list" : "grid");
-            };
-            menu.Items.Add(view);
+            }, grid ? "to list" : "to grid"));
 
             menu.Items.Add(new MenuFlyoutSeparator());
             menu.Items.Add(RefreshMenuItem(_refresh, () =>

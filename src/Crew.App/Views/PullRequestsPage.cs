@@ -456,11 +456,11 @@ public sealed partial class PullRequestsPage
         var more = IconButton(new FontIcon { Glyph = "\uE712", FontSize = 14 }, $"Options for {v.Name}");
         more.Width = more.Height = 30;
         more.CornerRadius = new CornerRadius(4);
-        var rename = new MenuFlyoutItem { Text = "Rename", Icon = new FontIcon { Glyph = "\uE8AC" } };
-        var delete = new MenuFlyoutItem { Text = "Delete", Icon = new FontIcon { Glyph = "\uE74D" } };
-        rename.Click += (_, _) => RenameInPlace(v, name, b);
-        delete.Click += (_, _) => DeleteView(v);
-        more.Flyout = new MenuFlyout { Items = { rename, delete }, Placement = FlyoutPlacementMode.BottomEdgeAlignedRight };
+        more.Flyout = new MenuFlyout
+        {
+            Items = { MenuItem("Rename", "\uE8AC", () => RenameInPlace(v, name, b)), MenuItem("Delete", "\uE74D", () => DeleteView(v)) },
+            Placement = FlyoutPlacementMode.BottomEdgeAlignedRight,
+        };
         var row = new Grid { ColumnDefinitions = { new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }, new ColumnDefinition { Width = GridLength.Auto } } };
         row.Children.Add(b);
         more.VerticalAlignment = VerticalAlignment.Center;

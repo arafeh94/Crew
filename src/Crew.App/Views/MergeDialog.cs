@@ -371,14 +371,10 @@ public static class MergeDialog
     /// <summary>The links every pull request menu shares: Open on GitHub, and its Jira issue when its title or branch names one.</summary>
     public static IEnumerable<MenuFlyoutItem> PrLinks(PrDetails pr, FrameworkElement anchor)
     {
-        var github = new MenuFlyoutItem { Text = "Open on GitHub", Icon = new FontIcon { Glyph = "\uE774" } };
-        github.Click += async (_, _) => { if (Uri.TryCreate(pr.Pr.Url, UriKind.Absolute, out var url)) await OpenLinkAsync(url); };
-        yield return github;
+        yield return MenuItem("Open on GitHub", "\uE774", async () => { if (Uri.TryCreate(pr.Pr.Url, UriKind.Absolute, out var url)) await OpenLinkAsync(url); });
         if (PullRequests.IssueKeyOf(pr.Pr) is { } issue)
         {
-            var jira = new MenuFlyoutItem { Text = $"Open {issue}", Icon = new FontIcon { Glyph = "\uE8A5" } };
-            jira.Click += (_, _) => IssueDialog.Show(anchor, issue);
-            yield return jira;
+            yield return MenuItem($"Open {issue}", "\uE8A5", () => IssueDialog.Show(anchor, issue));
         }
     }
 
@@ -393,9 +389,7 @@ public static class MergeDialog
         yield return new MenuFlyoutSeparator();
         foreach (var item in ReviewItems(pr, anchor)) yield return item;
         yield return new MenuFlyoutSeparator();
-        var close = new MenuFlyoutItem { Text = "Close pull request", Icon = new FontIcon { Glyph = "\uE711" } };
-        close.Click += (_, _) => ShowClose(anchor, [pr], closed);
-        yield return close;
+        yield return MenuItem("Close pull request", "\uE711", () => ShowClose(anchor, [pr], closed));
     }
 
     /// <summary>A pull request you reviewed (repo folder, number): every view showing it reads it again.</summary>
@@ -407,11 +401,11 @@ public static class MergeDialog
     /// </summary>
     public static IEnumerable<MenuFlyoutItem> ReviewItems(PrDetails pr, FrameworkElement anchor)
     {
-        var approve = new MenuFlyoutItem { Text = "Approve", Icon = new FontIcon { Glyph = "\uE73E" } };
-        approve.Click += async (_, _) => await ApproveAsync(anchor, pr);
-        var changes = new MenuFlyoutItem { Text = "Request changes\u2026", Icon = new FontIcon { Glyph = "\uE8F2" } };
-        changes.Click += (_, _) => ShowRequestChanges(anchor, pr);
-        return [approve, changes];
+        return
+        [
+            MenuItem("Approve", "\uE73E", async () => await ApproveAsync(anchor, pr)),
+            MenuItem("Request changes\u2026", "\uE8F2", () => ShowRequestChanges(anchor, pr)),
+        ];
     }
 
     /// <summary>Request changes (design R2): GitHub needs a comment, so the box won't send without one.</summary>

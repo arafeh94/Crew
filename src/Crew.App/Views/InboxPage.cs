@@ -535,13 +535,11 @@ public sealed class InboxPage
         // Right-click: a rule for notifications like this one: a new rule in Settings → Notifications with its words
         // filled in from it; picking what it does there saves it.
         var menu = new MenuFlyout();
-        var createRule = new MenuFlyoutItem { Text = "Create rule", Icon = new FontIcon { Glyph = "\uE71C" } };
-        createRule.Click += (_, _) =>
+        menu.Items.Add(MenuItem("Create rule", "\uE71C", () =>
         {
             SettingsPage.PendingRule = new Crew.Core.Settings.InboxRule(Crew.Core.Changes.InboxRules.Suggest(t.Title));
             App.ShowSettings("Rules");
-        };
-        menu.Items.Add(createRule);
+        }));
         card.ContextFlyout = menu;
         row = new RowView { Card = card, Dot = dot, Title = title, Ago = ago, Read = read, Important = important, Widgets = widgetRow };
         SetNew(row, !t.Read); // new until opened here (or "Mark all read")

@@ -152,17 +152,8 @@ public sealed class DeadlinesPanel
             Key = new TextBlock { Text = key, FontWeight = FontWeights.SemiBold, Foreground = Theme.B(p.AccentText) },
             Title = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Theme.B(p.Text1) },
             Meta = new TextBlock { FontSize = 12, Foreground = Theme.B(p.Text2), TextTrimming = TextTrimming.CharacterEllipsis },
-            // My turn (the user picked option A): a faint accent tint behind the row and a bar on its left edge.
-            Mark = new Grid
-            {
-                IsHitTestVisible = false,
-                Visibility = Visibility.Collapsed,
-                Children =
-                {
-                    new Border { Background = Theme.B(p.Accent, 0x18), CornerRadius = new CornerRadius(8) },
-                    new Border { Width = 3, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 7, 0, 7), CornerRadius = new CornerRadius(1.5), Background = Theme.B(p.AccentText) },
-                },
-            },
+            // My turn (the user picked option A): the shared mark, an accent tint behind the row and a bar on its left edge.
+            Mark = PickedMark(radius: 8, inset: 7),
         };
         row.Block = new Border
         {
