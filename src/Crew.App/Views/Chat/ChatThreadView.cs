@@ -29,7 +29,8 @@ internal sealed class ChatThreadView
     private readonly StackPanel _actions = new() { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button _back;
     private readonly ScrollViewer _scroll;
-    private readonly StackPanel _list = new() { Spacing = 2, Padding = new Thickness(4, 4, 4, 10) };
+    // The conversation in one column, at most ChatComposer.ChatThreadMax wide and centred, the box under it the same.
+    private readonly StackPanel _list = new() { Spacing = 2, Padding = new Thickness(4, 4, 4, 10), MaxWidth = ChatComposer.ChatThreadMax };
     private readonly StackPanel _skeleton;
     private readonly TextBlock _empty;
     private readonly Dictionary<string, ChatMessageView> _views = [];
@@ -510,7 +511,7 @@ internal sealed class ChatThreadView
 
     private void SetBubbleWidth(double width)
     {
-        var max = Math.Max(180, Math.Floor((width - 40) * 0.78));
+        var max = Math.Max(180, Math.Floor((Math.Min(width, ChatComposer.ChatThreadMax) - 40) * 0.78));
         if (Math.Abs(max - _bubbleMax) < 1) return;
         _bubbleMax = max;
         foreach (var view in _views.Values) view.SetMaxWidth(max);
@@ -552,18 +553,46 @@ internal sealed class ChatThreadView
     }
 
     /// <summary>The composer's send: into the chat on screen; false (the box keeps its text) when it didn't go.</summary>
+    /// <summary>
+    /// Sends at once, as Teams does: the message shows in the chat straight away, faded, while Teams takes it; its answer
+    /// turns that same element into the message (no redraw). Failed: the faded one goes and the box gets the text back.
+    /// </summary>
     private async Task<bool> SendAsync(string text)
     {
         if (Chat is not { } chat) return false;
-        var sent = await TeamsChat.Instance.SendAsync(chat.Id, text, ChatView.Mentioned(text, chat.Members));
-        if (!sent.Ok)
-        {
-            Toast(_root, sent.Error ?? "Couldn't send.", error: true);
-            return false;
-        }
-        if (Chat?.Id != chat.Id) return false; // another chat came meanwhile: the box is its draft now
+        var now = DateTimeOffset.Now;
+        var me = _posts.FirstOrDefault(p => p.Mine);
+        var pending = new ChatPost("\u0003sending:" + Guid.NewGuid().ToString("N"), chat.Id, me?.FromId ?? "", me?.FromName ?? TeamsClock.Instance.MyName ?? "",
+            now, text, Mine: true, now, [], []);
         _drafts.Remove(chat.Id);
-        Take([sent.Value!], toEnd: true);
+        Take([pending], toEnd: true);
+        if (_views.TryGetValue(pending.Id, out var shown)) shown.Root.Opacity = 0.55;
+        var sent = await TeamsChat.Instance.SendAsync(chat.Id, text, ChatView.Mentioned(text, chat.Members));
+        var at = _posts.FindIndex(p => p.Id == pending.Id);
+        if (!sent.Ok || Chat?.Id != chat.Id)
+        {
+            if (at >= 0) { _posts.RemoveAt(at); _views.Remove(pending.Id); Layout(); }
+            if (!sent.Ok) Toast(_root, sent.Error ?? "Couldn't send.", error: true);
+            return sent.Ok; // another chat came meanwhile: it was sent, the box is that chat's draft now
+        }
+        var real = sent.Value!;
+        if (at >= 0)
+        {
+            _posts.RemoveAt(at);
+            var view = _views[pending.Id];
+            _views.Remove(pending.Id);
+            if (!_posts.Exists(p => p.Id == real.Id))
+            {
+                // The faded element becomes the message: same place, now solid.
+                _posts.Add(real);
+                _posts.Sort((a, b) => a.At.CompareTo(b.At));
+                _views[real.Id] = view;
+                view.Show(real);
+                view.Root.Opacity = 1;
+            }
+            Layout();
+        }
+        Take([real], toEnd: true);
         Sent?.Invoke(chat);
         // Nothing checks for messages (the checker is off): read the chat again for replies that came meanwhile.
         if (!TeamsChat.Instance.Checking) _ = OpenAsync(chat);

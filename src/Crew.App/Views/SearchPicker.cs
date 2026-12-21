@@ -123,10 +123,10 @@ public sealed class SearchPicker : IPicker
                 e.Handled = true;
             }
         };
-        _list.KeyDown += (_, e) =>
-        {
-            if (e.Key == VirtualKey.Enter && (_list.SelectedItem as ListViewItem)?.Tag is string tag) { Choose(tag); e.Handled = true; }
-        };
+        // A row is picked as the list reports it: a click, or Enter / Space on the focused row (focused is enough, it
+        // needn't be selected first; a row's own button doesn't pick it).
+        _list.IsItemClickEnabled = true;
+        _list.ItemClick += (_, e) => { if (e.ClickedItem is ListViewItem { Tag: string tag }) Choose(tag); };
     }
 
     public UIElement Root => _button;
@@ -390,7 +390,6 @@ public sealed class SearchPicker : IPicker
                 Padding = new Thickness(12, 6, 12, 6),
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
             };
-            auto.Tapped += (_, _) => Choose(AutoUi.Tag);
             _list.Items.Add(auto);
         }
         ListViewItem? marked = null;
@@ -435,7 +434,6 @@ public sealed class SearchPicker : IPicker
             };
             // A row with an icon shows it's chosen by its fill and the icon in the accent, without the list's side bar.
             if (rich) item.Resources["ListViewItemSelectionIndicatorVisualEnabled"] = false;
-            item.Tapped += (_, _) => Pick(c.Tag);
             if (action is not null) Hover(item, () => action.Visibility = Visibility.Visible, () => action.Visibility = Visibility.Collapsed);
             _list.Items.Add(item);
             if (c.Tag == Selected) _list.SelectedItem = item;

@@ -418,7 +418,12 @@ internal sealed class ChatDetails
                 if (!_issueCards.TryGetValue(i.Key, out var card))
                 {
                     _issueCards[i.Key] = card = new ChatIssueCard(i.Key, Theme.Current.Card2, who: false);
-                    card.Clicked += () => _issuesFlyout?.Hide();
+                    var key = i.Key;
+                    card.Clicked += () =>
+                    {
+                        _issuesFlyout?.Hide();
+                        IssueDialog.Show(_issues, key); // the list closed: at its button
+                    };
                     built++;
                 }
                 row.Add(card.Root);

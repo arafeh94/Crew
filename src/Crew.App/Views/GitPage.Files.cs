@@ -117,8 +117,17 @@ internal sealed partial class GitPage
         run.Click += (_, _) => RunProject(run);
         if (run.Content is FontIcon play) play.Foreground = Theme.B(p.SuccessText);
         // Run file: the file shown in the tab, with its default configuration (Ctrl+Shift+F10): ▶ with a small file.
-        var fileMark = GridPicker.Badge("\uE768", "\uE8A5", 13);
-        if (fileMark is Grid { Children: [FontIcon filePlay, ..] }) filePlay.Foreground = Theme.B(p.SuccessText);
+        // The same ▶ as Run, in the same place; a small page in the free corner under its tip (no circle).
+        var fileMark = new Grid
+        {
+            Width = 13,
+            Height = 13,
+            Children =
+            {
+                new FontIcon { Glyph = "\uE768", FontSize = 13, Foreground = Theme.B(p.SuccessText) },
+                new FontIcon { Glyph = "\uE7C3", FontSize = 8, Foreground = Theme.B(p.Text1), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, -3, -3) },
+            },
+        };
         var runFile = ToolButton(fileMark, "Run file");
         runFile.Click += (_, _) =>
         {

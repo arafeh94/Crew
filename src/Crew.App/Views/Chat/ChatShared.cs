@@ -46,7 +46,7 @@ internal static class ChatWith
 internal static class ChatGlyphs
 {
     public const string Message = "\uE8BD";
-    public const string Send = "\uE724";
+    public const string Send = "\uE72A"; // an arrow, as the design's
     public const string NewChat = "\uE70F";
     public const string Back = "\uE72B";
     public const string Details = "\uE946";
@@ -320,7 +320,10 @@ internal sealed class ChatIssueCard
 
     public string Key { get; }
 
-    /// <summary>The card was clicked (its issue is opening): a popup holding it closes.</summary>
+    /// <summary>
+    /// The card was clicked: instead of the issue's popup at the card, the holder opens it (a popup holding the card
+    /// closes first, and shows the issue at its own button).
+    /// </summary>
     public event Action? Clicked;
     public JiraIssue? Issue { get; private set; }
     public Border Root { get; }
@@ -366,10 +369,11 @@ internal sealed class ChatIssueCard
             Padding = new Thickness(12, 10, 12, 12),
             Child = new StackPanel { Spacing = 6, Children = { head, _summary, _meta } },
         };
+        // The issue in its popup, at the card (the tab is one click away in it).
         Root = Pressable(card, () =>
         {
-            App.OpenIssue(Key);
-            Clicked?.Invoke();
+            if (Clicked is { } held) held();
+            else IssueDialog.Show(card, Key);
         });
         Show(ChatIssues.Find(key));
         ChatIssues.Track(this);

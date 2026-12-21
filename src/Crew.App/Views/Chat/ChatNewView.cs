@@ -28,7 +28,7 @@ internal sealed class ChatNewView
     private readonly FontIcon _noOne;
     private readonly TextBlock _names;
     private readonly TextBlock _line;
-    private readonly ChatComposer _composer = new();
+    private readonly ChatComposer _composer = new() { OneAtATime = true }; // the first message makes the chat
     private readonly Grid _fresh = new();
     private readonly ChatThreadView _existing;
     private bool _busy;

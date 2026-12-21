@@ -36,7 +36,7 @@ internal sealed class ChatComposer
         _hash.Click += async (_, _) => { _hashAt = null; await OpenIssuesAsync(_hash); };
         _send = new Button
         {
-            Content = new FontIcon { Glyph = ChatGlyphs.Send, FontSize = 14 },
+            Content = new FontIcon { Glyph = ChatGlyphs.Send, FontSize = 15 },
             Width = 36,
             Height = 36,
             Padding = new Thickness(0),
@@ -46,14 +46,18 @@ internal sealed class ChatComposer
             Margin = new Thickness(0, 0, 0, 2),
             IsEnabled = false,
         };
-        Style(_send, ButtonKind.Contained);
+        // A solid accent circle with a white arrow; nothing to send: a flat grey circle (no outline, no faded accent).
+        Paint(_send, Theme.B(t.Accent), Theme.B(t.AccentHover), Theme.B(t.AccentPressed), Theme.B(t.OnAccent), Theme.B(t.OnAccent),
+            Theme.B(t.Page, 0), Theme.B(t.Page, 0), bgDisabled: Theme.B(t.Card2), fgDisabled: Theme.B(t.Text3));
+        _send.BorderThickness = new Thickness(0);
         _send.CornerRadius = new CornerRadius(18);
         _send.Translation = default; // flat beside the box: no raised shadow
         _send.Shadow = null;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_send, "Send");
         NameHint(_send);
         _send.Click += async (_, _) => await SendAsync();
-        var root = new Grid { ColumnSpacing = 6, Padding = new Thickness(0, 8, 0, 0) };
+        // One column with the messages: at most as wide as theirs, centred in a wide window.
+        var root = new Grid { ColumnSpacing = 6, Padding = new Thickness(0, 8, 0, 0), MaxWidth = ChatThreadMax };
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -98,6 +102,9 @@ internal sealed class ChatComposer
 
     public FrameworkElement Root { get; }
 
+    /// <summary>The conversation's widest: messages and the box share it, centred in a wide window.</summary>
+    public const double ChatThreadMax = 880;
+
     /// <summary>The text in the box (a chat's draft going in or out).</summary>
     public string Text
     {
@@ -141,22 +148,31 @@ internal sealed class ChatComposer
 
     private void ShowSend() => _send.IsEnabled = !_sending && _canSend && _box.Text.Trim().Length > 0;
 
+    /// <summary>
+    /// The box empties at once (the chat shows the message while it goes); if it couldn't go, the text comes back.
+    /// <see cref="OneAtATime"/> (a new chat being made): no second send until the first is done.
+    /// </summary>
     private async Task SendAsync()
     {
         var text = _box.Text.Trim();
         if (text.Length == 0 || _sending || !_canSend || Send is not { } send) return;
-        _sending = true;
-        ShowSend();
+        _sending = OneAtATime;
+        _box.Text = "";
+        var ok = false;
         try
         {
-            if (await send(text)) _box.Text = "";
+            ok = await send(text);
         }
         finally
         {
             _sending = false;
+            if (!ok && _box.Text.Length == 0) _box.Text = text;
             ShowSend();
         }
     }
+
+    /// <summary>No second message until the first is sent (the first makes the chat).</summary>
+    public bool OneAtATime { get; init; }
 
     /// <summary>@ in the box: the members, by the word that mentions them.</summary>
     private IReadOnlyList<Crew.Core.Issues.MentionSuggestion> Suggest(string partial)

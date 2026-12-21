@@ -53,14 +53,17 @@ internal sealed class ChatMessageView
         {
             FontSize = 13,
             TextWrapping = TextWrapping.Wrap,
+            HorizontalAlignment = HorizontalAlignment.Center, // a short one in the middle of its bubble's least width
             IsTextSelectionEnabled = true,
             Foreground = Theme.B(mine ? t.OnAccent : t.Text1),
         };
         _bubble = new Border
         {
             Background = Theme.B(mine ? t.Accent : t.Card2),
-            CornerRadius = mine ? new CornerRadius(14, 14, 4, 14) : new CornerRadius(14, 14, 14, 4),
-            Padding = new Thickness(12, 8, 12, 9),
+            // Rounded, not a pill: a one-word message was a blob at 14. The tail corner points at the sender's side.
+            CornerRadius = mine ? new CornerRadius(12, 12, 4, 12) : new CornerRadius(12, 12, 12, 4),
+            Padding = new Thickness(12, 7, 12, 8),
+            MinWidth = 36,
             MaxWidth = maxWidth,
             HorizontalAlignment = mine ? HorizontalAlignment.Right : HorizontalAlignment.Left,
             Child = _text,
@@ -176,7 +179,7 @@ internal sealed class ChatMessageView
                 case ChatSpanKind.Issue when span.Value is { } key:
                     var issue = new Hyperlink { Foreground = link, UnderlineStyle = UnderlineStyle.None };
                     issue.Inlines.Add(new Run { Text = span.Text, FontWeight = FontWeights.SemiBold });
-                    issue.Click += (_, _) => App.OpenIssue(key);
+                    issue.Click += (_, _) => IssueDialog.Show(_text, key); // its popup, as the card's
                     _text.Inlines.Add(issue);
                     break;
                 case ChatSpanKind.Link when span.Value is { } url && Uri.TryCreate(url, UriKind.Absolute, out var uri):

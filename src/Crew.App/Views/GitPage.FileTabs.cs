@@ -518,6 +518,7 @@ internal sealed partial class GitPage
             _fileNote.Visibility = Visibility.Collapsed;
             _fileCode.Root.Visibility = Visibility.Collapsed;
             _runsHost.Child = t.PageRoot;
+            LogPageWidths(body: _runsHost.Parent as FrameworkElement, t.PageRoot);
             page.Shown();
             ShowActions();
             ShowFoot();
@@ -705,6 +706,34 @@ internal sealed partial class GitPage
     }
 
     /// <summary>The foot: where the file is; the cursor, language, encoding and line endings (or the viewer and size).</summary>
+    /// <summary>
+    /// Logs, once after it's laid out, the widths from the files view down to a page tab's deepest wide element: what
+    /// cut a run configuration's form at the right wasn't found by reading the code.
+    /// </summary>
+    private static void LogPageWidths(FrameworkElement? body, FrameworkElement? page)
+    {
+        if (body is null || page is null) return;
+        void Once(object? s, object e)
+        {
+            page.LayoutUpdated -= Once;
+            var line = new List<string>();
+            for (DependencyObject? d = body; d is FrameworkElement f && line.Count < 6; d = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(d))
+                line.Insert(0, $"{f.GetType().Name} {f.ActualWidth:0}/{f.DesiredSize.Width:0}");
+            void Down(FrameworkElement f, int depth)
+            {
+                line.Add($"{new string('>', depth)}{f.GetType().Name} {f.ActualWidth:0}/{f.DesiredSize.Width:0}");
+                if (depth >= 9) return;
+                var n = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(f);
+                for (var i = 0; i < n; i++)
+                    if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(f, i) is FrameworkElement c && c.Visibility == Visibility.Visible
+                        && c.DesiredSize.Width > 300) Down(c, depth + 1);
+            }
+            Down(page, 1);
+            Crew.App.Services.Log.Write("layout: page tab widths (actual/desired) " + string.Join(" | ", line));
+        }
+        page.LayoutUpdated += Once;
+    }
+
     private void ShowFoot()
     {
         if (_activeTab is not { } t) { _footPath.Text = _footInfo.Text = ""; return; }
