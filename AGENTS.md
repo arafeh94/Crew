@@ -169,7 +169,9 @@ and never change one copy without the others: a duplicate is a bug. Changing the
   column; built on `Segments`, the shared row of tabs)
 - merging a pull request: `MergeDialog` (with its `RepoChip`, `BranchPill` and `ReviewPill`)
 - pasted text in a box that posts to Jira: `PasteText` (a paste over 200 characters can become a file)
-- asking for a name (New branch, New file, Rename): `NameBox`
+- asking for a name where no row exists yet (New branch, New file, New folder, Pull Requests' Save view): `NameBox`
+- renaming something shown in a list or tree (the Git tab's Files, Pull Requests' saved filters): `InlineRename`, the
+  name turned into a box in its row (`FileTreeView.Rename` in trees)
 - files as folders that fold (a commit's files, Ask Claude's changes, the Git tab's Files): `FileTreeView` with
   `ChangedFileRow`
 - folding long text with Show more / Show less (Ask Claude's questions, an issue's description, Home's deadlines):
@@ -187,6 +189,8 @@ thing and change them too.
 - A `TabViewItem` keeps showing the content it had when it was selected: setting its `Content` later doesn't show.
   Give the tab a fixed holder (`Grid`) and change the holder's children.
 - A popup that shouldn't take focus (so typing carries on): show it with `FlyoutShowMode.Transient`.
+- A text box inside a list whose parent has a `PreviewKeyDown` (the Files tree's keys, the Git page's Ctrl+N) gets
+  every key there first: skip keys whose `OriginalSource` is a `TextBox`.
 - A flyout closes when the element it's shown at leaves the tree. A redraw of the card it's anchored to (a reload after a change, the 10 s Jira check) closes it after every pick: hold the redraw while it's open and run it when it closes (`IssuePage` `_redrawWhenClosed`).
 - `PointerEntered` / `PointerExited` bubble up from the controls inside an element: moving between a row's buttons
   "leaves" the row, so anything it shows or tints on hover flashes. Use `WindowHelpers.Hover` (or `Pressable`).
