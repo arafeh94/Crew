@@ -130,7 +130,7 @@ internal sealed partial class GitPage
             PlaceChanged();
         }
         _workPanel.Visibility = _workGrip.Visibility = Visibility.Visible;
-        _workRow.Height = new GridLength(Math.Max(90, ChangesHeight.Value ?? 240));
+        _workRow.Height = ResizeGrip.Size(ChangesHeight, new GridLength(240));
         ShowWorkChanges();
         var pick = _workPicked is { } was ? _changes.FirstOrDefault(c => c.Path == was.Path) ?? _changes[0] : _changes[0];
         _ = ShowWorkFileAsync(pick);

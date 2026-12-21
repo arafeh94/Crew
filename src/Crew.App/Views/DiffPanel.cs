@@ -96,13 +96,16 @@ internal sealed class DiffPanel
     }
 
     /// <summary>
-    /// The width dragged on the left edge (kept in LocalState), or about 60% of the page, never under 640 px; always
-    /// leaving a strip of the page to click.
+    /// The share of the page dragged on the left edge (kept in LocalState), or about 60% of the page, never under
+    /// 640 px; always leaving a strip of the page to click. A share, so a bigger window keeps the proportion.
     /// </summary>
     private static double Width(double page)
     {
+        // A width kept in pixels before shares: its share of the page it first shows on.
+        if (Chosen.Share is null && Chosen.Value is { } px && page > 0) Chosen.Remember(px / page);
         var most = Math.Max(320, page - 48);
-        return Math.Clamp(Chosen.Value ?? Math.Max(640, page * 0.6), Math.Min(420, most), most);
+        var want = Chosen.Share is { } share ? share * page : Math.Max(640, page * 0.6);
+        return Math.Clamp(want, Math.Min(420, most), most);
     }
 
     private static readonly SavedWidth Chosen = new("pr-panel-width.txt");
@@ -113,8 +116,13 @@ internal sealed class DiffPanel
         var grip = new ResizeGrip { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(-4, 0, 0, 0) };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(grip, "Resize the diff panel");
         grip.Drag(_host, () => _panel.ActualWidth,
-            (start, moved) => { Chosen.Value = start - moved; _panel.Width = Width(_host.ActualWidth); },
-            () => Chosen.Save(_panel.Width));
+            (start, moved) =>
+            {
+                if (_host.ActualWidth <= 0) return;
+                Chosen.Remember((start - moved) / _host.ActualWidth);
+                _panel.Width = Width(_host.ActualWidth);
+            },
+            () => { if (_host.ActualWidth > 0) Chosen.SaveShare(_panel.Width / _host.ActualWidth); });
         return grip;
     }
 }

@@ -26,7 +26,9 @@ public sealed partial class MainWindow
     private readonly Grid _dockPages = new();
     private readonly Grid _dockPanel = new() { Visibility = Visibility.Collapsed };
     private readonly RowDefinition _dockRow = new() { Height = new GridLength(0) };
-    private readonly DockHandle _dockHandle = new() { Visibility = Visibility.Collapsed };
+    /// <summary>The line above the panel: drag it to size the panel (the shared grip; its share of the height is kept).</summary>
+    private ResizeGrip? _dockGrip;
+    private static readonly SavedWidth DockHeight = new("bottom-panel-height.txt");
     private readonly Border _dropZone = new() { Visibility = Visibility.Collapsed };
     private readonly Button _dockFold = IconButton("\uE70D", "Minimize panel");
     private Button _dockTerminalMenu = null!;
@@ -62,12 +64,10 @@ public sealed partial class MainWindow
         // The panel is a card of its own (as an IDE's tool window): rounded, apart from the page by a gap in the tab
         // bar's colour, its strip and its terminal on one surface, no line between them.
         var content = new Grid { Background = Brush("CrewStripBackground") };
-        content.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var pagesRow = new RowDefinition { Height = new GridLength(1, GridUnitType.Star) };
+        content.RowDefinitions.Add(pagesRow);
         content.RowDefinitions.Add(_dockRow);
         content.Children.Add(pages);
-        Grid.SetRow(_dockHandle, 1);
-        content.Children.Add(_dockHandle);
 
         // The panel: its strip (tabs, +, ⌄ … minimize), then the docked pages.
         var p = Theme.Current;
@@ -111,8 +111,13 @@ public sealed partial class MainWindow
         _dockPages.Margin = new Thickness(6, 0, 6, 0); // inside the rounded corners
         Grid.SetRow(_dockPages, 1);
         _dockPanel.Children.Add(_dockPages);
-        Grid.SetRow(_dockPanel, 2);
+        Grid.SetRow(_dockPanel, 1);
         content.Children.Add(_dockPanel);
+        // Its height is a share of the window's (the shared grip, as every line between two panes): maximized, the
+        // panel keeps its proportion. Before shares it was kept in Settings in pixels, shown once and turned into one.
+        _dockGrip = ResizeGrip.BottomRow(content, _dockRow, 1, pagesRow, DockHeight, DockMin, PagesMin, "Resize the bottom panel");
+        _dockGrip.Margin = new Thickness(0, -2, 0, 0); // over the gap above the panel
+        _dockGrip.Visibility = Visibility.Collapsed;
 
         _dock.SelectionChanged += (_, _) => ShowDockPage();
         _dock.TabItemsChanged += (_, _) => SaveTabsSoon();
@@ -121,10 +126,6 @@ public sealed partial class MainWindow
         {
             if (e.Tab.Tag is TabViewItem t && await CloseWidgetTabAsync(t) && await CloseTerminalTabAsync(t)) _tabs.TabItems.Remove(t);
         };
-        _dockHandle.Resized += height => SizeDock(height, save: false);
-        _dockHandle.Done += () => SizeDock(_dockRow.Height.Value, save: true);
-        _dockHandle.Height0 = () => _dockRow.Height.Value;
-        content.SizeChanged += (_, _) => { if (!_dockFolded && _docked.Count > 0) SizeDock(_dockRow.Height.Value, save: false); };
 
         // Dragging: a main tab onto the bottom panel (or the drop zone that shows while dragging), a docked tab onto
         // the main strip or off the panel.
@@ -211,7 +212,7 @@ public sealed partial class MainWindow
             _pressedTab = null;
             if (Take(ref t) is { } tab) DockTab(tab);
         };
-        Grid.SetRowSpan(_dropZone, 3);
+        Grid.SetRowSpan(_dropZone, 2);
         Canvas.SetZIndex(_dropZone, 20);
         content.Children.Add(_dropZone);
         return content;
@@ -362,42 +363,27 @@ public sealed partial class MainWindow
         to.Children.Add(page);
     }
 
-    /// <summary>Shown when it has tabs; its height from Settings (dragged last time), or just its strip when minimized.</summary>
+    /// <summary>Shown when it has tabs; its share of the height (dragged last time), or just its strip when minimized.</summary>
     private void UpdateDock()
     {
         var any = _docked.Count > 0;
         _dockPanel.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
-        _dockHandle.Visibility = any && !_dockFolded ? Visibility.Visible : Visibility.Collapsed;
+        if (_dockGrip is not null) _dockGrip.Visibility = any && !_dockFolded ? Visibility.Visible : Visibility.Collapsed;
         _dockPages.Visibility = _dockFolded ? Visibility.Collapsed : Visibility.Visible;
         _dockFold.Content = new FontIcon { Glyph = _dockFolded ? "\uE70E" : "\uE70D", FontSize = 14 };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_dockFold, _dockFolded ? "Restore panel" : "Minimize panel");
         if (!any) _dockRow.Height = new GridLength(0);
         else if (_dockFolded) _dockRow.Height = GridLength.Auto;
-        else SizeDock(_host.Settings.BottomPanelHeight, save: false);
+        else _dockRow.Height = ResizeGrip.Size(DockHeight, new GridLength(Math.Max(DockMin, _host.Settings.BottomPanelHeight)));
     }
 
     /// <summary>Minimized: only the panel's strip (a click on a tab brings it back up).</summary>
     private void FoldDock(bool fold)
     {
-        if (_dockFolded == fold && _dockRow.Height.IsAbsolute == !fold) { ShowDockPage(); return; }
+        if (_dockFolded == fold && _dockRow.Height.IsAuto == fold) { ShowDockPage(); return; }
         _dockFolded = fold;
         UpdateDock();
         ShowDockPage();
-    }
-
-    /// <summary>The panel's height, kept between the strip's minimum and leaving room for the page above.</summary>
-    private void SizeDock(double height, bool save)
-    {
-        if (_docked.Count == 0 || _dockFolded) return;
-        var room = (_dockPanel.Parent as FrameworkElement)?.ActualHeight ?? 0;
-        var max = room > 0 ? Math.Max(DockMin, room - PagesMin) : double.MaxValue;
-        height = Math.Clamp(height, DockMin, max);
-        if (Math.Abs(_dockRow.Height.Value - height) > 0.5 || !_dockRow.Height.IsAbsolute) _dockRow.Height = new GridLength(height);
-        if (!save) return;
-        _host.Settings.BottomPanelHeight = height;
-        var onDisk = _host.SettingsStore.Load();
-        onDisk.BottomPanelHeight = height;
-        _host.SettingsStore.Save(onDisk);
     }
 
     /// <summary>Shows the panel's selected tab's page (none while minimized); a widget there hears it shows or hides.</summary>
@@ -470,48 +456,5 @@ public sealed partial class MainWindow
         view.ShowLayer(shown);
         _tabs.SelectedItem = tab; // in the panel when docked (TrackMainSelection)
         return true;
-    }
-}
-
-/// <summary>The line between the page and the bottom panel: drag it to size the panel (the resize cursor shows it).</summary>
-internal sealed class DockHandle : Grid
-{
-    /// <summary>The new height while dragging, then Done once let go (to save it).</summary>
-    public event Action<double>? Resized;
-    public event Action? Done;
-    public Func<double> Height0 { get; set; } = () => 0;
-    private double _startY, _startHeight;
-    private bool _dragging;
-
-    public DockHandle()
-    {
-        Height = 6;
-        Margin = new Thickness(0, 0, 0, -6); // over the gap between the page and the panel
-        Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        Canvas.SetZIndex(this, 5);
-        ProtectedCursor = Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.SizeNorthSouth);
-        PointerPressed += (_, e) =>
-        {
-            if (!CapturePointer(e.Pointer)) return;
-            _dragging = true;
-            _startY = e.GetCurrentPoint(XamlRoot.Content).Position.Y;
-            _startHeight = Height0();
-            e.Handled = true;
-        };
-        PointerMoved += (_, e) =>
-        {
-            if (!_dragging) return;
-            Resized?.Invoke(_startHeight - (e.GetCurrentPoint(XamlRoot.Content).Position.Y - _startY));
-            e.Handled = true;
-        };
-        void End(object _, PointerRoutedEventArgs e)
-        {
-            if (!_dragging) return;
-            _dragging = false;
-            ReleasePointerCapture(e.Pointer);
-            Done?.Invoke();
-        }
-        PointerReleased += End;
-        PointerCaptureLost += (_, _) => { if (_dragging) { _dragging = false; Done?.Invoke(); } };
     }
 }

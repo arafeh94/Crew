@@ -1937,27 +1937,16 @@ public sealed partial class MainWindow : Window
         _rightNormal = [jump, rightScroll];
 
         var body = new Grid();
-        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
-        var side = new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) }; // 3:2 until its edge is dragged
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        // 3:2 until its edge is dragged, then the share dragged: a bigger window keeps the proportion.
+        var side = new ColumnDefinition { Width = ResizeGrip.Size(HomeSide, new GridLength(2.0 / 3, GridUnitType.Star)) };
         body.ColumnDefinitions.Add(side);
         Grid.SetColumn(right, 1);
         body.Children.Add(left);
         body.Children.Add(right);
-        // The side panel's left edge drags it wider or narrower (the shared grip); the width is kept, always leaving
-        // the board room.
-        void SideWidth(double width, double page)
-        {
-            var most = Math.Max(320, page - 420);
-            side.Width = new GridLength(Math.Clamp(width, Math.Min(320, most), most));
-        }
-        body.SizeChanged += (_, e) => { if (HomeSide.Value is { } w) SideWidth(w, e.NewSize.Width); };
-        var sideGrip = new ResizeGrip { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(-4, 0, 0, 0) };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(sideGrip, "Resize the side panel");
-        Grid.SetColumn(sideGrip, 1);
-        sideGrip.Drag(body, () => right.ActualWidth,
-            (start, moved) => { HomeSide.Value = start - moved; SideWidth(start - moved, body.ActualWidth); },
-            () => HomeSide.Save(right.ActualWidth));
-        body.Children.Add(sideGrip);
+        // The side panel's left edge drags it wider or narrower (the shared grip), always leaving the board room.
+        var sideGrip = ResizeGrip.RightColumn(body, side, 1, HomeSide, 320, double.PositiveInfinity, 420, "Resize the side panel");
+        sideGrip.Margin = new Thickness(-4, 0, 0, 0);
         // The side panel's Diff slides in over Home's right side (the same diff panel as the issue page and Pull Requests).
         _homeDiff = new DiffPanel(body, new Thickness(0));
 
