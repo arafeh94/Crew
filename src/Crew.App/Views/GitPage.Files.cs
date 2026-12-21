@@ -18,9 +18,9 @@ namespace Crew.App.Views;
 /// (tracked, and new ones it doesn't ignore; folders closed until opened) with each one's status letter. Above it,
 /// New file, New folder, Refresh, Locate, Collapse and Expand all, and Search in files, with a ⋯ menu. Rows pick one
 /// at a time, or several with Ctrl and Shift; arrow keys move, Enter opens, F2 renames, Delete deletes. Ctrl+C, X
-/// and V copy, cut and paste (with Explorer too); Ctrl+Z undoes the last change. A right-click menu offers all of it,
-/// and dragging moves files (Ctrl copies, and files dropped from Explorer come in). Picked files open in tabs over
-/// the middle column (GitPage.FileTabs).
+/// and V copy, cut and paste (with Explorer too); Ctrl+Z undoes the last change; Ctrl+N makes a file. A right-click
+/// menu offers all of it, and dragging moves files (Ctrl copies, and files dropped from Explorer come in). Picked files
+/// open in tabs over the middle column (GitPage.FileTabs).
 /// </summary>
 internal sealed partial class GitPage
 {
@@ -117,8 +117,8 @@ internal sealed partial class GitPage
         Button run = null!;
         run = Tool("\uE768", "Run", () => RunProject(run)); // the project's Run command (Settings → Commands, ▶)
         if (run.Content is FontIcon play) play.Foreground = Theme.B(p.SuccessText);
-        Tool("\uE710", "New file", () => NewItem(TargetFolder(), folder: false, _dirHead));
-        Tool("\uE8F4", "New folder", () => NewItem(TargetFolder(), folder: true, _dirHead));
+        Tool("\uE710", "New file", () => NewItem(NewTarget(), folder: false, _dirHead)); // Ctrl+N too, in the middle of the page
+        Tool("\uE8F4", "New folder", () => NewItem(NewTarget(), folder: true, _dirHead));
         Tool("\uE72C", "Refresh", () => _ = LoadDirAsync());
         Tool("\uE81D", "Locate", () => Locate(_activeTab?.Path, focus: true));
         Tool("\uE73F", "Collapse all", CollapseAll);

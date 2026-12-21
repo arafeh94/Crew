@@ -3,9 +3,11 @@ using Crew.Core.Git;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
 using Windows.Storage;
+using Windows.System;
 using static Crew.App.Views.WindowHelpers;
 
 namespace Crew.App.Views;
@@ -14,6 +16,8 @@ namespace Crew.App.Views;
 /// The Git tab's Files: what can be done to the folder, each on a click (right-click menu, toolbar, keys, drag): new
 /// file and folder, rename, duplicate, delete (to the Recycle Bin), cut, copy and paste (Explorer's clipboard too),
 /// drag to move (Ctrl copies; files from Explorer come in), undo, add to .gitignore, copy paths, open elsewhere.
+/// Ctrl+N anywhere on the tab while Files shows (an open file too) asks for a new file's name in the middle of the page;
+/// no name makes one named after the time.
 /// </summary>
 internal sealed partial class GitPage
 {
@@ -26,6 +30,8 @@ internal sealed partial class GitPage
     /// <summary>The files being dragged from the list (full paths), until the drop is done.</summary>
     private string[]? _dragFiles;
     private DispatcherTimerLite? _openOnHover;
+    /// <summary>Ctrl+N's box is open: the key again (from the window and the editor's page both) opens no second one.</summary>
+    private bool _newByKey;
 
     private IEnumerable<string> CutRels() =>
         _clip is { Cut: true } c ? c.Full.Select(f => RepoFileOps.Rel(_repo, f)).OfType<string>() : [];
@@ -78,7 +84,7 @@ internal sealed partial class GitPage
 
         if (path is null || folder)
         {
-            Add("New file", "\uE710", () => NewItem(into, folder: false, at));
+            Add("New file", "\uE710", () => NewItem(into, folder: false, at), "Ctrl+N");
             Add("New folder", "\uE8F4", () => NewItem(into, folder: true, at));
             Line();
         }
@@ -160,16 +166,39 @@ internal sealed partial class GitPage
 
     // ---- New, rename, duplicate, delete ------------------------------------------------------------------------------
 
-    private void NewItem(string into, bool folder, FrameworkElement at)
+    /// <summary>Where New file and New folder go: the folder picked (or the picked file's), else the open file's, else the top.</summary>
+    private string NewTarget() => _sel.Count > 0 ? TargetFolder() : _activeTab is { Diff: false } t ? RepoFileOps.Parent(t.Path) : "";
+
+    /// <summary>Ctrl+N anywhere on the tab while Files shows (the tree, its toolbar, the tabs): a new file.</summary>
+    private void NewFileKey(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != VirtualKey.N || !Down(VirtualKey.Control) || Down(VirtualKey.Shift) || Down(VirtualKey.Menu) || !FilesShown || FindOpen) return;
+        e.Handled = true;
+        NewFileByKey();
+    }
+
+    /// <summary>A new file from Ctrl+N (the window's key, or the editor's page saying so): its box in the middle of the page.</summary>
+    private void NewFileByKey()
+    {
+        if (!FilesShown || FindOpen || _newByKey) return;
+        NewItem(NewTarget(), folder: false, at: null);
+    }
+
+    /// <param name="at">The button or row that asked; null: a key did (Ctrl+N), and the box opens in the middle of the page.</param>
+    private void NewItem(string into, bool folder, FrameworkElement? at)
     {
         if (_repo.Length == 0) return;
+        var repo = _repo;
         var box = new NameBox(folder ? "New folder" : "New file", folder ? "Folder name" : "File name", "Create", RepoFileOps.NameProblem)
         {
             Note = "In " + (into.Length == 0 ? Name(_repo) : into) + (folder ? "" : " · a/b.txt makes folders"),
         };
+        // A file needs no name: nothing typed makes "2026-12-21_14-32-05.txt" (-2, -3… if it's there), the placeholder says which.
+        bool Taken(string name) => RepoFileOps.Full(repo, RepoFileOps.Join(into, name)) is var full && (File.Exists(full) || Directory.Exists(full));
+        if (!folder) box.Blank = () => RepoFileOps.NewFileName("", DateTime.Now, Taken);
         box.Done = async name =>
         {
-            var rel = RepoFileOps.Join(into, name.Trim().Trim('/'));
+            var rel = RepoFileOps.Join(into, folder ? name.Trim().Trim('/') : RepoFileOps.NewFileName(name, DateTime.Now, Taken));
             try
             {
                 var made = await Task.Run(() => folder ? RepoFileOps.NewFolder(_repo, rel) : RepoFileOps.NewFile(_repo, rel));
@@ -187,7 +216,10 @@ internal sealed partial class GitPage
                 Toast(_root, First(ex.Message), error: true);
             }
         };
-        box.ShowAt(at);
+        if (at is not null) { box.ShowAt(at); return; }
+        _newByKey = true;
+        box.Flyout.Closed += (_, _) => _newByKey = false;
+        box.ShowCentred(_root);
     }
 
     private void Rename(string path)

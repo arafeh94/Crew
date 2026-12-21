@@ -1,3 +1,4 @@
+using System.Globalization;
 using Crew.Core.Git;
 
 namespace Crew.Core.Tests;
@@ -112,6 +113,54 @@ public class RepoFileOpsTests : IDisposable
         RepoFileOps.Undo(cut, Remove);
         Assert.True(File.Exists(outside));
         Assert.False(File.Exists(F("docs/outside.txt")));
+    }
+
+    private static readonly DateTime At = new(2026, 12, 21, 14, 32, 5);
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("/")]
+    public void A_new_file_with_no_name_is_named_after_the_time(string typed)
+    {
+        var name = RepoFileOps.NewFileName(typed, At, _ => false);
+        Assert.Equal("2026-12-21_14-32-05.txt", name);
+        Assert.Null(RepoFileOps.NameProblem(name)); // nothing Windows refuses (no ':')
+    }
+
+    [Fact]
+    public void A_time_name_taken_gets_2_then_3_before_the_extension()
+    {
+        var taken = new HashSet<string> { "2026-12-21_14-32-05.txt", "2026-12-21_14-32-05-2.txt" };
+        Assert.Equal("2026-12-21_14-32-05-3.txt", RepoFileOps.NewFileName("", At, taken.Contains));
+
+        // In a folder on disk, as Files asks: the name of a folder counts too.
+        File.WriteAllText(F("docs/2026-12-21_14-32-05.txt"), "");
+        bool There(string n) => File.Exists(F("docs/" + n)) || Directory.Exists(F("docs/" + n));
+        Assert.Equal("2026-12-21_14-32-05-2.txt", RepoFileOps.NewFileName("", At, There));
+        Directory.CreateDirectory(F("docs/2026-12-21_14-32-05-2.txt"));
+        Assert.Equal("2026-12-21_14-32-05-3.txt", RepoFileOps.NewFileName("", At, There));
+        Assert.Equal("2026-12-21_14-32-05.txt", RepoFileOps.NewFileName("", At, n => File.Exists(F(n)))); // another folder: free
+    }
+
+    [Theory]
+    [InlineData("notes", "notes")] // no extension added: as typed
+    [InlineData("  notes.md ", "notes.md")]
+    [InlineData("src/app/main.cs", "src/app/main.cs")]
+    [InlineData("Makefile", "Makefile")]
+    public void A_typed_name_is_kept_as_typed(string typed, string made) =>
+        Assert.Equal(made, RepoFileOps.NewFileName(typed, At, _ => true)); // a typed name that's taken is refused when it's made, not renamed
+
+    [Theory]
+    [InlineData("th-TH")] // the Buddhist era: 2026 is 2569
+    [InlineData("fi-FI")] // times with '.'
+    [InlineData("ar-SA")]
+    public void The_time_name_is_the_same_in_every_culture(string culture)
+    {
+        var was = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = new CultureInfo(culture);
+        try { Assert.Equal("2026-12-21_14-32-05.txt", RepoFileOps.NewFileName("", At, _ => false)); }
+        finally { CultureInfo.CurrentCulture = was; }
     }
 
     [Fact]

@@ -217,6 +217,7 @@ internal sealed partial class GitPage
                 case "prevTab": NextTab(-1); break;
                 case "bookmarks": OpenFind(kind: FindKind.Bookmarks); break;
                 case "searchEverywhere": SearchEverywhere(); break;
+                case "newFile": NewFileByKey(); break;
             }
         };
         _fileCode.Find += text => OpenFind(text);

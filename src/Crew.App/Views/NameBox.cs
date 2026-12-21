@@ -2,6 +2,8 @@ using Crew.App.Services;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Windows.Foundation;
 using static Crew.App.Views.WindowHelpers;
 
 namespace Crew.App.Views;
@@ -9,23 +11,35 @@ namespace Crew.App.Views;
 /// <summary>
 /// The small box that asks for a name: a title, the name (typed, or given to edit with part of it picked), a line under
 /// it (a note, or why the name won't do), and one button; Enter does the same. The one name box everywhere: New branch,
-/// and the Git tab's Files (New file, New folder, Rename).
+/// and the Git tab's Files (New file, New folder, Rename). It opens at the button or row that asked, or in the middle of
+/// the page when a key did (Ctrl+N in Files). With <see cref="Blank"/> nothing typed is fine too: the name it then takes
+/// shows as the placeholder.
 /// </summary>
 internal sealed class NameBox
 {
+    /// <summary>The name's width; the box is this plus the popup's padding and border (<see cref="ShowCentred"/>).</summary>
+    private const double NameWidth = 280;
     private readonly TextBox _name;
-    private readonly TextBlock _line = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, MaxWidth = 280 };
+    private readonly string _placeholder;
+    private readonly TextBlock _line = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, MaxWidth = NameWidth };
     private readonly Button _go;
     private readonly Func<string, string?>? _problem;
     private string _start = "";
     private (int Start, int Length)? _pick;
     private string _note = "";
+    private string? _blank;
     private bool _busy;
 
     public Flyout Flyout { get; }
 
     /// <summary>Called with the name (trimmed) when it's fine: the box closes first.</summary>
     public Func<string, Task>? Done { get; set; }
+
+    /// <summary>
+    /// With nothing typed, the name to take (asked each time the box opens, shown as its placeholder; null: a name must
+    /// be typed). New file: the time, "2026-12-21_14-32-05.txt".
+    /// </summary>
+    public Func<string>? Blank { get; set; }
 
     /// <summary>The line under the name while nothing is wrong with it ("" none).</summary>
     public string Note
@@ -39,7 +53,8 @@ internal sealed class NameBox
     public NameBox(string title, string placeholder, string button, Func<string, string?>? problem = null, Func<string, string>? typed = null)
     {
         _problem = problem;
-        _name = new TextBox { PlaceholderText = placeholder, Width = 280, IsSpellCheckEnabled = false };
+        _placeholder = placeholder;
+        _name = new TextBox { PlaceholderText = placeholder, Width = NameWidth, IsSpellCheckEnabled = false };
         _go = CrewButton("", button, primary: true);
         if (typed is not null)
             _name.TextChanged += (_, _) =>
@@ -53,7 +68,7 @@ internal sealed class NameBox
         _name.TextChanged += (_, _) =>
         {
             var text = _name.Text.Trim();
-            _go.IsEnabled = text.Length > 0;
+            _go.IsEnabled = text.Length > 0 || _blank is not null;
             Show(text.Length == 0 ? null : _problem?.Invoke(text));
         };
         Flyout = new Flyout
@@ -66,8 +81,10 @@ internal sealed class NameBox
         };
         Flyout.Opening += (_, _) =>
         {
+            _blank = Blank?.Invoke();
+            _name.PlaceholderText = _blank ?? _placeholder;
             _name.Text = _start;
-            _go.IsEnabled = _start.Trim().Length > 0;
+            _go.IsEnabled = _start.Trim().Length > 0 || _blank is not null;
             Show(null);
         };
         Flyout.Opened += (_, _) =>
@@ -93,6 +110,18 @@ internal sealed class NameBox
         Flyout.ShowAt(at);
     }
 
+    /// <summary>
+    /// Opens in the middle of an element, for a key with no button to hang from (Ctrl+N in Files): to the right of a point
+    /// half the box's width left of the middle, which centres it up and down as well.
+    /// </summary>
+    public void ShowCentred(FrameworkElement over, string start = "")
+    {
+        (_start, _pick) = (start, null);
+        const double wide = NameWidth + 2 * 16 + 2; // the popup's padding (16 a side) and border
+        var middle = new Point(Math.Max(0, (over.ActualWidth - wide) / 2), over.ActualHeight / 2);
+        Flyout.ShowAt(over, new FlyoutShowOptions { Position = middle, Placement = FlyoutPlacementMode.Right });
+    }
+
     private void Show(string? problem)
     {
         _line.Text = problem ?? _note;
@@ -103,6 +132,7 @@ internal sealed class NameBox
     private async Task Go()
     {
         var text = _name.Text.Trim();
+        if (text.Length == 0) text = _blank ?? ""; // nothing typed: the name the placeholder shows
         if (text.Length == 0 || _busy) return;
         if (_problem?.Invoke(text) is { } why) { Show(why); return; }
         Flyout.Hide();

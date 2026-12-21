@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Crew.Core.Git;
 
 /// <summary>
@@ -69,6 +71,21 @@ public static class RepoFileOps
     /// <summary>The path is the folder or something in it.</summary>
     public static bool Within(string rel, string folder) =>
         folder.Length == 0 || rel.Equals(folder, StringComparison.OrdinalIgnoreCase) || rel.StartsWith(folder + "/", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The name New file makes: what was typed, as it is (trimmed; "notes" stays without an extension), or, with nothing
+    /// typed, the local time as a .txt ("2026-12-21_14-32-05.txt", no character Windows refuses), with -2, -3… before
+    /// the .txt while <paramref name="taken"/> says the folder has that name.
+    /// </summary>
+    public static string NewFileName(string typed, DateTime now, Func<string, bool> taken)
+    {
+        var name = typed.Trim().Trim('/');
+        if (name.Length > 0) return name;
+        var stem = now.ToString("yyyy-MM-dd_HH-mm-ss", CultureInfo.InvariantCulture);
+        name = stem + ".txt";
+        for (var i = 2; taken(name); i++) name = $"{stem}-{i}.txt";
+        return name;
+    }
 
     /// <summary>Makes an empty file (and the folders on the way); refuses a name that's there already.</summary>
     public static FileChange NewFile(string repo, string rel)

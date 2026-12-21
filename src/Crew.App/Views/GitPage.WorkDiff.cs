@@ -229,6 +229,7 @@ internal sealed partial class GitPage
             CloseWorkDiff();
             ShowCode(path, line, 1);
         };
+        _workDiff.Key += key => { if (key == "newFile") NewFileByKey(); }; // Ctrl+N in the diff: Files' new file
         _workDiffHost.Children.Insert(0, _workDiff.Root);
         return _workDiff;
     }
