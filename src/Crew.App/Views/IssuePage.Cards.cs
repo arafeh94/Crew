@@ -111,9 +111,7 @@ public sealed partial class IssuePage
         if (_tabs is { } tabs)
         {
             tabs.SetLabel(TabComments, i.CommentTotal > 0 ? $"Comments ({i.CommentTotal})" : "Comments");
-            tabs.SetLabel(TabGit, ctx.Git is { Branches.Count: > 0 } g
-                ? _panel ? $"Git ({g.Branches.Count})" : $"Git ({g.Branches.Count} {(g.Branches.Count == 1 ? "branch" : "branches")})"
-                : "Git");
+            tabs.SetLabel(TabGit, GitLabel(ctx.Git));
             tabs.SetLabel(TabHistory, partial ? "History" : HistoryItems(ctx) is { Count: > 0 } h ? $"History ({h.Count})" : "History");
         }
         ShowOverview();
@@ -1258,6 +1256,26 @@ public sealed partial class IssuePage
     }
 
     // ---------------------------------------------------------------- Git
+
+    private string GitLabel(Crew.Core.Git.GitFacts? g) => g is { Branches.Count: > 0 }
+        ? _panel ? $"Git ({g.Branches.Count})" : $"Git ({g.Branches.Count} {(g.Branches.Count == 1 ? "branch" : "branches")})"
+        : "Git";
+
+    /// <summary>
+    /// The issue's git came in while Jira's history is still coming: its card takes the skeleton's place, that element
+    /// alone (the History card keeps its skeleton until the rest arrives and the issue is drawn whole).
+    /// </summary>
+    private void ShowGitFirst(Crew.Core.Git.GitFacts g)
+    {
+        if (!_drawnPartial || _drawn is not { } drawn || _secGit is not { Parent: Panel parent } skeleton) return;
+        var at = parent.Children.IndexOf(skeleton);
+        var ctx = drawn with { Git = g };
+        if (at < 0 || GitSection(ctx, partial: true, mini: _panel) is not { } card) return;
+        parent.Children[at] = card;
+        _secGit = card;
+        _drawn = ctx;
+        _tabs?.SetLabel(TabGit, GitLabel(g));
+    }
 
     /// <summary>The Git card, a skeleton while git runs, or null when no repo is set up.</summary>
     private FrameworkElement? GitSection(IssueContext ctx, bool partial, bool mini) =>

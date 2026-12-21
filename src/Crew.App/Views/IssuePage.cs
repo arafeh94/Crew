@@ -1031,7 +1031,8 @@ WindowHelpers.Toast(_title, $"Getting {files.Count} attachment{(files.Count == 1
         {
             // The issue's own text first (description, people, comments); history, moves and git fill in after.
             fresh = await _host.LoadIssueAsync(_key, CancellationToken.None,
-                issueFirst: shown is null ? i => RenderFacts(new IssueContext(i, [], []) { Git = _host.KnownGit(_key) }, partial: true) : null);
+                issueFirst: shown is null ? i => RenderFacts(new IssueContext(i, [], []) { Git = _host.KnownGit(_key) }, partial: true) : null,
+                gitFirst: shown is null ? ShowGitFirst : null);
         }
         catch (Exception ex)
         {

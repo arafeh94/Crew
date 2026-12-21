@@ -127,15 +127,33 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
     /// Called with the issue itself as soon as Jira returns it, before its history, moves and git facts (which load
     /// at the same time), so a page can show the description and comments without waiting for the slowest part.
     /// </param>
-    public async Task<IssueContext> LoadIssueAsync(string issueKey, CancellationToken ct, Action<IssueDetail>? issueFirst = null)
+    /// <param name="issueFirst">Told the issue as soon as Jira gives it, before its history, moves and git.</param>
+    /// <param name="gitFirst">Told the issue's git as soon as it's read, when Jira's history and moves are still coming
+    /// (they can take seconds; git alone shouldn't wait on them).</param>
+    public async Task<IssueContext> LoadIssueAsync(string issueKey, CancellationToken ct, Action<IssueDetail>? issueFirst = null,
+        Action<Crew.Core.Git.GitFacts>? gitFirst = null)
     {
         var key = issueKey.Trim().ToUpperInvariant();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var took = new long[4]; // ms: the issue, its history, its moves, its git
+        Task Timed(Task t, int part) => t.ContinueWith(_ => took[part] = watch.ElapsedMilliseconds, TaskScheduler.Default);
         var issue = Jira.GetIssueAsync(key, ct);
         var history = Jira.ChangelogAsync(key, ct);
         var transitions = Jira.TransitionsAsync(key, ct);
         var git = GitFactsAsync([key], ct, fetch: false, urgent: true); // opening a tab never waits on the network, nor on the poll
+        var timed = Task.WhenAll(Timed(issue, 0), Timed(history, 1), Timed(transitions, 2), Timed(git, 3));
         if (issueFirst is not null) issueFirst(await issue);
+        if (gitFirst is not null)
+        {
+            var jira = Task.WhenAll(history, transitions);
+            if (await Task.WhenAny(git, jira) == git && !jira.IsCompleted && git.IsCompletedSuccessfully && git.Result?.TryGetValue(key, out var first) == true)
+                gitFirst(first);
+        }
         await Task.WhenAll(issue, history, transitions, git);
+        await timed;
+        // Which part a slow issue waited on: Jira's history or moves, or git.
+        if (watch.ElapsedMilliseconds > 2000)
+            Log.Write($"timing: issue {key} read in {watch.ElapsedMilliseconds} ms (issue {took[0]}, history {took[1]}, moves {took[2]}, git {took[3]})");
         var ctx = new IssueContext(issue.Result, history.Result, transitions.Result);
         RememberMoves(key, issue.Result.Status, transitions.Result);
         if (git.Result is { } facts && facts.TryGetValue(key, out var g)) ctx = ctx with { Git = g };
