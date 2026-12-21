@@ -4,9 +4,10 @@ using Crew.Core.Sql;
 namespace Crew.Core.Runs;
 
 /// <summary>
-/// Where run configurations and database connections are kept: one JSON file in Crew's local state
-/// (run-configs.json, by repo folder), never in the repo. Database passwords are never in it: they go to the
-/// credential locker (<see cref="ISecretStore"/>) under <see cref="SecretName"/>, keyed by the connection.
+/// Where run configurations, database connections and Project settings are kept: one JSON file in Crew's local state
+/// (run-configs.json, by repo folder), never in the repo. Database passwords and secret project variables are never in
+/// it: they go to the credential locker (<see cref="ISecretStore"/>) under <see cref="SecretName"/> (by connection)
+/// and <see cref="ProjectSecretName"/> (by repo and variable).
 /// </summary>
 public sealed class RunConfigStore
 {
@@ -73,6 +74,29 @@ public sealed class RunConfigStore
         if (_secrets is null) return;
         if (string.IsNullOrEmpty(password)) _secrets.Remove(SecretName(connectionId));
         else _secrets.Set(SecretName(connectionId), password);
+    }
+
+    /// <summary>
+    /// A project secret's name in the locker: "Crew/Project/&lt;repo&gt;/&lt;variable&gt;", the repo as a short hash of its
+    /// folder (any case, either slash), so two repos' DATABASE_URL never meet.
+    /// </summary>
+    public static string ProjectSecretName(string repo, string variable) => $"Crew/Project/{RepoKey(repo)}/{variable.Trim()}";
+
+    private static string RepoKey(string repo)
+    {
+        var folder = repo.Trim().TrimEnd('\\', '/').Replace('/', '\\').ToLowerInvariant();
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(folder)))[..12].ToLowerInvariant();
+    }
+
+    /// <summary>A secret project variable's value from the locker (null: none kept).</summary>
+    public string? ProjectSecret(string repo, string variable) => _secrets?.Get(ProjectSecretName(repo, variable));
+
+    /// <summary>Keeps a secret project variable's value in the locker (empty or null: removes it). Never in the JSON file.</summary>
+    public void SetProjectSecret(string repo, string variable, string? value)
+    {
+        if (_secrets is null) return;
+        if (string.IsNullOrEmpty(value)) _secrets.Remove(ProjectSecretName(repo, variable));
+        else _secrets.Set(ProjectSecretName(repo, variable), value);
     }
 
     /// <summary>Removes a connection and its password; configurations that used it need another.</summary>

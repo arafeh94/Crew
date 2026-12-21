@@ -218,7 +218,8 @@ public static class Terminals
     /// as a function from the PowerShell profile, runs through Windows PowerShell. Returns why it couldn't, or null.
     /// </summary>
     /// <param name="id">The new terminal's id, when the caller needs it first (to open it in the bottom panel).</param>
-    public static string? OpenProfile(Crew.Core.Settings.TerminalProfile p, string? command = null, string? id = null)
+    /// <param name="env">Variables for its environment (a project's: its .env files, its venv on PATH).</param>
+    public static string? OpenProfile(Crew.Core.Settings.TerminalProfile p, string? command = null, string? id = null, IReadOnlyDictionary<string, string>? env = null)
     {
         var text = (command ?? p.Command).Trim();
         var words = ClaudeLauncher.SplitCommand(text);
@@ -254,6 +255,7 @@ public static class Terminals
                 foreach (var a in new[] { "-NoLogo", "-Command", line }) start.ArgumentList.Add(a);
             }
             start.WorkingDirectory = folder;
+            foreach (var (k, v) in env ?? new Dictionary<string, string>()) start.Environment[k] = v;
             return start;
         }, id: id);
     }

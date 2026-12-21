@@ -155,7 +155,7 @@ export const KEYMAP = [
   { cmd: 'crew.blame', label: 'Git Blame', scope: 'file', by: 'main', where: "id: 'crew.blame'", keys: [['F10', 'crew']] },
 
   // ---------------------------------------------------------------- Crew's keys (the page's own handlers)
-  { cmd: 'host:save', label: 'Save', scope: 'files', by: 'main', where: 'saveDoc(docOn)', keys: [['Ctrl+S', 'windows']] },
+  { cmd: 'host:save', label: 'Save', scope: 'files', by: 'main', where: 'saveKey(docOn)', keys: [['Ctrl+S', 'windows']] },
   { cmd: 'host:find', label: 'Find in files', scope: 'files', by: 'main', where: "type: 'find'", keys: [['Ctrl+Shift+F', 'pycharm']] },
   { cmd: 'host:bookmark', label: 'Bookmark the line', scope: 'files', by: 'main', where: 'toggleBookmark()', keys: [['F11', 'pycharm']] },
   { cmd: 'host:bookmarks', label: 'Bookmarks', scope: 'files', by: 'main', where: "'bookmarks'", keys: [['Ctrl+F11', 'crew']] },

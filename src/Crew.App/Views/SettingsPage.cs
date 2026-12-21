@@ -1277,31 +1277,14 @@ public sealed partial class SettingsPage
         if (repo && _gitResult.Text.Length > 0) await CheckGitAsync(); // an earlier Check said "not a git repo"
     }
 
-    private void PickColor(FrameworkElement anchor, string name)
-    {
-        var flyout = new Flyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft };
-        var grid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 34, ItemHeight = 34, MaximumRowsOrColumns = 6 };
-        var choices = Theme.ProjectChoices.Concat([Theme.Current.Accent, Theme.Current.Critical, Theme.Current.Success, Theme.Current.Warning])
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        var current = _colors.TryGetValue(name, out var cur) ? cur : null;
-        foreach (var hex in choices)
+    /// <summary>A folder's Colour: the shared swatches (<see cref="ProjectColorPicker"/>), kept here until Save.</summary>
+    private void PickColor(FrameworkElement anchor, string name) =>
+        ProjectColorPicker.Show(anchor, name, _colors.TryGetValue(name, out var cur) ? cur : null, hex =>
         {
-            var swatch = new Button
-            {
-                Width = 28, Height = 28, MinWidth = 0, MinHeight = 0, Padding = new Thickness(0),
-                CornerRadius = new CornerRadius(14),
-                Background = Theme.B(hex),
-                BorderThickness = new Thickness(2),
-                BorderBrush = string.Equals(hex, current, StringComparison.OrdinalIgnoreCase) ? Theme.B(Theme.Current.Text1) : new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            };
-            swatch.Click += (_, _) => { _colors[name] = hex; flyout.Hide(); RenderColors(); };
-            grid.Children.Add(swatch);
-        }
-        var auto = CrewButton("\uE72C", "Auto", text: true);
-        auto.Click += (_, _) => { _colors.Remove(name); flyout.Hide(); RenderColors(); };
-        flyout.Content = new StackPanel { Spacing = 8, Children = { Text(name, "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2)), grid, auto } };
-        flyout.ShowAt(anchor);
-    }
+            if (hex is null) _colors.Remove(name);
+            else _colors[name] = hex;
+            RenderColors();
+        });
 
     private List<string> ProjectLines() =>
         _projectPaths.Text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)

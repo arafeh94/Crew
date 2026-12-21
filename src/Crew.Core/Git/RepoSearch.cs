@@ -23,7 +23,7 @@ public static class RepoSearch
     public const int MaxText = 400;
 
     /// <summary>git grep's arguments: -z output with line and column, text files, new files too.</summary>
-    public static IReadOnlyList<string> Args(string query, SearchOptions o, string? folder, bool perl = true)
+    public static IReadOnlyList<string> Args(string query, SearchOptions o, string? folder, bool perl = true, IReadOnlyCollection<string>? exclude = null)
     {
         var args = new List<string> { "grep", "-z", "-n", "--column", "-I", "--untracked", "--no-color" };
         if (!o.MatchCase) args.Add("-i");
@@ -31,7 +31,13 @@ public static class RepoSearch
         args.Add(o.Regex ? (perl ? "-P" : "-E") : "-F");
         args.Add("-e");
         args.Add(query);
-        if (folder is { Length: > 0 }) { args.Add("--"); args.Add(folder); }
+        var skip = (exclude ?? []).Where(e => e.Trim().Length > 0).ToList();
+        if (folder is { Length: > 0 } || skip.Count > 0)
+        {
+            args.Add("--");
+            args.Add(folder is { Length: > 0 } ? folder : ".");
+            foreach (var e in skip) args.Add(":(exclude)" + e.Trim().Trim('/'));
+        }
         return args;
     }
 

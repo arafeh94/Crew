@@ -29,18 +29,20 @@ public static class CodeFormat
     /// <summary>
     /// The formatter for <paramref name="rel"/> in <paramref name="repo"/>, or null when Crew has none for its type.
     /// <paramref name="exists"/> says whether a file exists, <paramref name="onPath"/> finds a program on PATH (its full
-    /// path, or null), <paramref name="read"/> reads a project file (null when it isn't there).
+    /// path, or null), <paramref name="read"/> reads a project file (null when it isn't there). <paramref name="prefer"/>
+    /// is the project's pick (Project settings → Format): "ruff" or "black" first for Python, "prettier" for a .json
+    /// too (before Crew's own JSON layout); null or "" as the project sets up.
     /// </summary>
-    public static Formatter? For(string repo, string rel, Func<string, bool> exists, Func<string, string?> onPath, Func<string, string?> read)
+    public static Formatter? For(string repo, string rel, Func<string, bool> exists, Func<string, string?> onPath, Func<string, string?> read, string? prefer = null)
     {
         var ext = Path.GetExtension(rel).ToLowerInvariant();
-        if (ext is ".py" or ".pyi") return Python(repo, rel, exists, onPath, read);
+        if (ext is ".py" or ".pyi") return Python(repo, rel, exists, onPath, read, prefer);
         if (PrettierTypes.Contains(ext))
         {
             var local = Path.Combine(repo, "node_modules", ".bin", "prettier.cmd");
             if (exists(local)) return new Formatter("Prettier", local, ["--stdin-filepath", rel]);
             if (onPath("prettier") is { } prettier) return new Formatter("Prettier", prettier, ["--stdin-filepath", rel]);
-            if (ext is ".json") return new Formatter("JSON", Formatter.BuiltIn, []);
+            if (ext is ".json" && prefer != "prettier") return new Formatter("JSON", Formatter.BuiltIn, []);
             if (onPath("npx") is { } npx) return new Formatter("Prettier", npx, ["--yes", "prettier", "--stdin-filepath", rel], Downloads: true);
             return null;
         }
@@ -50,13 +52,19 @@ public static class CodeFormat
     }
 
     /// <summary>
-    /// black or ruff, whichever the project sets up (pyproject.toml's [tool.black] / [tool.ruff]; ruff when it says
-    /// neither): its .venv's, then PATH's, then the other one, then through uvx.
+    /// black or ruff, whichever the project picked (<paramref name="prefer"/>) or sets up (pyproject.toml's
+    /// [tool.black] / [tool.ruff]; ruff when it says neither): its .venv's, then PATH's, then the other one, then
+    /// through uvx.
     /// </summary>
-    private static Formatter? Python(string repo, string rel, Func<string, bool> exists, Func<string, string?> onPath, Func<string, string?> read)
+    private static Formatter? Python(string repo, string rel, Func<string, bool> exists, Func<string, string?> onPath, Func<string, string?> read, string? prefer)
     {
         var project = read(Path.Combine(repo, "pyproject.toml")) ?? "";
-        var black = project.Contains("[tool.black]", StringComparison.Ordinal) && !project.Contains("[tool.ruff", StringComparison.Ordinal);
+        var black = prefer switch
+        {
+            "black" => true,
+            "ruff" => false,
+            _ => project.Contains("[tool.black]", StringComparison.Ordinal) && !project.Contains("[tool.ruff", StringComparison.Ordinal),
+        };
         string[] BlackArgs() => ["-q", "--stdin-filename", rel, "-"];
         string[] RuffArgs() => ["format", "--stdin-filename", rel, "-"];
         string? Local(string tool) => new[] { ".venv", "venv", "env" }

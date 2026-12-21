@@ -158,14 +158,14 @@ public sealed class GitWorkbench(IGitRunner git)
     /// Search in files (git grep), under <paramref name="folder"/> when given. No match is an empty result; a regular
     /// expression goes to git as Perl's, or as extended when this git has no Perl ones.
     /// </summary>
-    public async Task<SearchResult> SearchAsync(string repo, string query, SearchOptions options, string? folder, CancellationToken ct)
+    public async Task<SearchResult> SearchAsync(string repo, string query, SearchOptions options, string? folder, CancellationToken ct, IReadOnlyCollection<string>? exclude = null)
     {
         if (query.Length == 0) return new([], false);
-        try { return RepoSearch.Parse(await git.RunAsync(repo, RepoSearch.Args(query, options, folder), ct)); }
+        try { return RepoSearch.Parse(await git.RunAsync(repo, RepoSearch.Args(query, options, folder, exclude: exclude), ct)); }
         catch (GitException ex) when (ex.ExitCode == 1) { return new([], false); } // no match
         catch (GitException ex) when (options.Regex && ex.Message.Contains("perl", StringComparison.OrdinalIgnoreCase))
         {
-            try { return RepoSearch.Parse(await git.RunAsync(repo, RepoSearch.Args(query, options, folder, perl: false), ct)); }
+            try { return RepoSearch.Parse(await git.RunAsync(repo, RepoSearch.Args(query, options, folder, perl: false, exclude), ct)); }
             catch (GitException again) when (again.ExitCode == 1) { return new([], false); }
         }
     }

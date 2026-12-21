@@ -368,8 +368,10 @@ internal sealed partial class GitPage
             if (_found.Count == 0) { _findSkeleton.Visibility = Visibility.Visible; _findEmpty.Visibility = Visibility.Collapsed; }
             var watch = Stopwatch.StartNew();
             var all = kind == FindKind.All;
-            bool In(string path) => folder is null || RepoFileOps.Within(path, folder);
-            var text = kind is FindKind.All or FindKind.Text ? Task.Run(() => _git.SearchAsync(repo, query, options, folder, run.Token), run.Token) : null;
+            // Hidden folders and files (Hide, Project settings → Files) aren't searched, unless Show hidden is on.
+            var hidden = _showHidden && repo == _dirRepo ? [] : HiddenOf(repo).Where(h => h.Length > 0).ToArray();
+            bool In(string path) => (folder is null || RepoFileOps.Within(path, folder)) && !hidden.Any(h => RepoFileOps.Within(path, h));
+            var text = kind is FindKind.All or FindKind.Text ? Task.Run(() => _git.SearchAsync(repo, query, options, folder, run.Token, hidden), run.Token) : null;
             var symbols = kind is FindKind.All or FindKind.Classes or FindKind.Functions or FindKind.Variables ? await SymbolsAsync(repo) : [];
             if (run.IsCancellationRequested || repo != _repo) return;
             var take = all ? 6 : 300;

@@ -1,0 +1,91 @@
+using System.Text.Json;
+
+namespace Crew.Core.Projects;
+
+/// <summary>
+/// A variable the project's runs and terminals get. A secret one's value is in the credential locker
+/// (<see cref="Runs.RunConfigStore.SetProjectSecret"/>), never here.
+/// </summary>
+public sealed class ProjectVariable
+{
+    public string Name { get; set; } = "";
+    /// <summary>The value; empty for a secret one (its value is in the locker).</summary>
+    public string Value { get; set; } = "";
+    public bool Secret { get; set; }
+
+    public ProjectVariable Copy() => (ProjectVariable)MemberwiseClone();
+}
+
+/// <summary>
+/// A repo's Project settings (the Git tab's Project settings tab), kept with its run configurations in Crew's local
+/// state (<see cref="Runs.RunConfigStore"/>), never in the repo. Empty values mean "as Crew finds it": the venv the
+/// project has, the package manager its lock file says, the formatter its pyproject.toml asks for. The project's ▶
+/// command and colour aren't here: they stay where Settings keeps them (ProjectCommands, ProjectColors).
+/// </summary>
+public sealed class ProjectSettings
+{
+    // ---- Run ----
+    /// <summary>A node project's package manager for its scripts (npm, pnpm, yarn, bun; "" guessed from the lock file).</summary>
+    public string PackageManager { get; set; } = "";
+    /// <summary>What Run tests runs ("" the guess: pytest, the test script, dotnet test …).</summary>
+    public string TestCommand { get; set; } = "";
+
+    // ---- Defaults for new run configurations ----
+    /// <summary>The Python a new run configuration starts with ("" the project's venv, else python on PATH).</summary>
+    public string PythonInterpreter { get; set; } = "";
+    /// <summary>What runs a new node configuration: "node", "tsx", "bun" or a program's path ("" node, tsx for TypeScript).</summary>
+    public string NodeRunner { get; set; } = "";
+
+    // ---- Environment (every run and terminal of the project) ----
+    /// <summary>.env files read into the environment, in order, from the repo's top ("/"). A missing one is skipped.</summary>
+    public List<string> EnvFiles { get; set; } = [];
+    /// <summary>More variables, after the files (they win).</summary>
+    public List<ProjectVariable> Variables { get; set; } = [];
+    /// <summary>Where runs and terminals start, from the repo's top ("" the repo).</summary>
+    public string WorkDir { get; set; } = "";
+
+    // ---- Terminal ----
+    /// <summary>Terminals (Open in terminal, ▶, Run tests) start with the project's venv active, or its node_modules/.bin on PATH.</summary>
+    public bool ActivateTools { get; set; } = true;
+
+    // ---- Format ----
+    /// <summary>"ruff", "black" or "prettier" first; "" what the project sets up (<see cref="Git.CodeFormat"/>).</summary>
+    public string Formatter { get; set; } = "";
+    /// <summary>Ctrl+S formats the file first (auto-save doesn't, so typing isn't moved under the cursor).</summary>
+    public bool FormatOnSave { get; set; }
+
+    // ---- Code ----
+    /// <summary>More folders for imports (PYTHONPATH), from the repo's top, on top of the ones PyCharm's .idea marks.</summary>
+    public List<string> SourceFolders { get; set; } = [];
+
+    public const string Ruff = "ruff", Black = "black", Prettier = "prettier";
+
+    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
+
+    public ProjectSettings Copy()
+    {
+        var c = (ProjectSettings)MemberwiseClone();
+        c.EnvFiles = [.. EnvFiles];
+        c.SourceFolders = [.. SourceFolders];
+        c.Variables = Variables.Select(v => v.Copy()).ToList();
+        return c;
+    }
+
+    /// <summary>The same settings (an edit undone: nothing to save).</summary>
+    public bool SameAs(ProjectSettings other) => JsonSerializer.Serialize(this, Options) == JsonSerializer.Serialize(other, Options);
+
+    /// <summary>Missing lists (an older or hand-edited file) as empty ones.</summary>
+    public void Normalize()
+    {
+        EnvFiles = (EnvFiles ?? []).Where(f => !string.IsNullOrWhiteSpace(f)).ToList();
+        SourceFolders = (SourceFolders ?? []).Where(f => !string.IsNullOrWhiteSpace(f)).ToList();
+        Variables = (Variables ?? []).Where(v => v is not null && !string.IsNullOrWhiteSpace(v.Name)).ToList();
+        foreach (var v in Variables) v.Value ??= "";
+        PackageManager ??= "";
+        TestCommand ??= "";
+        PythonInterpreter ??= "";
+        NodeRunner ??= "";
+        WorkDir ??= "";
+        Formatter ??= "";
+    }
+}

@@ -470,12 +470,16 @@ function ago(when) {
   return n(s / 86400 / 365, 'year');
 }
 
-/** Whether the file runs ('run', 'test' or '') and formats, as Crew found when its tab loaded. */
-function setTools(path, run, format) {
+/**
+ * Whether the file runs ('run', 'test' or '') and formats, as Crew found when its tab loaded; formatOnSave: Ctrl+S
+ * formats it first (the project's Format on save).
+ */
+function setTools(path, run, format, formatOnSave) {
   const d = docs.get(path);
   if (!d) return;
   d.run = run || '';
   d.format = !!format;
+  d.formatOnSave = !!formatOnSave;
   if (docOn === path) showTools(d);
 }
 
@@ -647,31 +651,46 @@ function saveDoc(path, auto = false) {
 }
 
 /**
- * Ctrl+Alt+L: Crew formats the file with its language's standard tool (black or ruff, Prettier, rustfmt …) and sends
- * the text back to {@link formatted}. The version says whether it was typed on in between.
+ * Ctrl+S: saves, or with Format on save formats first ({@link formatted} then saves it). Only this key does: auto-save
+ * never formats, so the text isn't moved under the cursor while typing.
  */
-function formatDoc(path) {
+function saveKey(path) {
+  const d = docs.get(path);
+  if (!d?.model || d.readOnly || !d.format || !d.formatOnSave) { saveDoc(path); return; }
+  d.hold = false;
+  clearTimeout(d.autoTimer);
+  formatDoc(path, true);
+}
+
+/**
+ * Ctrl+Alt+L: Crew formats the file with its language's standard tool (black or ruff, Prettier, rustfmt …) and sends
+ * the text back to {@link formatted}. The version says whether it was typed on in between; save: it's Ctrl+S's.
+ */
+function formatDoc(path, save = false) {
   const d = docs.get(path);
   if (!d?.model || d.readOnly) return;
   const version = d.model.getAlternativeVersionId();
-  d.formatLines = { version, lines: one?.getModel() === d.model ? formatScope(one) : null }; // a selection: its lines only
-  send({ type: 'docFormat', path, text: d.model.getValue(), version });
+  // A selection: its lines only. Format on save: the whole file.
+  d.formatLines = { version, lines: !save && one?.getModel() === d.model ? formatScope(one) : null };
+  send({ type: 'docFormat', path, text: d.model.getValue(), version, save });
 }
 
 /**
  * The formatted text, as one edit that Ctrl+Z takes back: only the stretch between the first and the last character
- * that differ is replaced, so the cursor, folds and bookmarks outside it stay. Dropped when typed on meanwhile.
+ * that differ is replaced, so the cursor, folds and bookmarks outside it stay. Dropped when typed on meanwhile. save:
+ * Ctrl+S's (Format on save), so the file is saved after it either way.
  */
-function formatted(path, text, version) {
+function formatted(path, text, version, save) {
   const d = docs.get(path);
-  if (!d?.model || d.model.getAlternativeVersionId() !== version) return;
-  const lines = d.formatLines?.version === version ? d.formatLines.lines : null;
-  d.formatLines = null;
-  if (lines) {
-    text = onlyLines(d.model, text, lines);
-    if (text === null) { send({ type: 'toast', text: 'The selected lines are formatted already' }); return; }
+  if (!d?.model) return;
+  if (d.model.getAlternativeVersionId() === version) {
+    const lines = d.formatLines?.version === version ? d.formatLines.lines : null;
+    d.formatLines = null;
+    const only = lines ? onlyLines(d.model, text, lines) : text;
+    if (only === null) send({ type: 'toast', text: 'The selected lines are formatted already' });
+    else if (putText(d.model, only)) textToViewer(d); // formatted while its editor shows (Ctrl+Alt+L there): it shows the new text
   }
-  if (putText(d.model, text)) textToViewer(d); // formatted while its editor shows (Ctrl+Alt+L there): it shows the new text
+  if (save) saveDoc(path); // Format on save: saved either way, tidied as .editorconfig says
 }
 
 /**
@@ -2847,9 +2866,9 @@ host?.addEventListener('message', (e) => {
     case 'docSaveNow': saveDoc(m.path); break;
     case 'docSaved': savedDoc(m.path); break;
     case 'docSaveFailed': saveFailed(m.path); break;
-    case 'docFormatted': formatted(m.path, m.text, m.version); break;
+    case 'docFormatted': formatted(m.path, m.text, m.version, !!m.save); break;
     case 'docFormatNow': formatDoc(m.path); break;
-    case 'docTools': setTools(m.path, m.run, m.format); break;
+    case 'docTools': setTools(m.path, m.run, m.format, m.formatOnSave); break;
     case 'docSel': sendSelection(m); break;
     case 'docRules': setRules(m.path, m.rules); break;
     case 'docBlame': setBlame(m.path, m.blame); break;
@@ -2884,7 +2903,7 @@ window.addEventListener('keydown', (e) => {
   const tabs = filesShown(); // the Git tab's Files: its keys for the open files
   if (tabs && e.ctrlKey && e.shiftKey && !e.altKey && (e.key === 'f' || e.key === 'F')) { send({ type: 'find', text: selectedText() }); key = 'handled'; }
   else if (tabs && e.key === 'F11' && !e.altKey && !e.shiftKey) { if (e.ctrlKey) key = 'bookmarks'; else { toggleBookmark(); key = 'handled'; } }
-  else if (tabs && e.ctrlKey && !e.altKey && (e.key === 's' || e.key === 'S')) { saveDoc(docOn); key = 'handled'; }
+  else if (tabs && e.ctrlKey && !e.altKey && (e.key === 's' || e.key === 'S')) { saveKey(docOn); key = 'handled'; }
   else if (tabs && e.ctrlKey && e.altKey && !e.shiftKey && e.code === 'KeyL') { formatDoc(docOn); key = 'handled'; }
   else if (tabs && e.ctrlKey && e.shiftKey && !e.altKey && e.key === 'F10') key = 'runFile';
   else if (tabs && e.ctrlKey && !e.altKey && (e.key === 'w' || e.key === 'W') && !codeKeys()) key = 'closeTab';

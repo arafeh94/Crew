@@ -90,11 +90,13 @@ public sealed class RunConfig
     }
 }
 
-/// <summary>A repo's run configurations and database connections.</summary>
+/// <summary>A repo's run configurations, database connections and Project settings.</summary>
 public sealed class RepoRuns
 {
     public List<RunConfig> Configs { get; set; } = [];
     public List<SqlConnectionInfo> Connections { get; set; } = [];
+    /// <summary>The Git tab's Project settings for the repo (its runs' defaults, environment, formatter …).</summary>
+    public Projects.ProjectSettings Project { get; set; } = new();
 
     public SqlConnectionInfo? ConnectionOf(RunConfig c) => Connections.FirstOrDefault(x => x.Id == c.Connection);
 
@@ -155,6 +157,8 @@ public sealed class RunConfigFile
             {
                 r.Configs = (r.Configs ?? []).Where(c => c is not null && c.File.Length > 0).ToList();
                 r.Connections = (r.Connections ?? []).Where(c => c is not null).ToList();
+                r.Project ??= new Projects.ProjectSettings();
+                r.Project.Normalize();
                 foreach (var c in r.Configs)
                 {
                     c.EnvFiles ??= [];

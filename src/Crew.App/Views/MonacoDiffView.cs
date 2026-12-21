@@ -115,7 +115,7 @@ internal sealed class MonacoDiffView
 
     private readonly Dictionary<string, DocState> _docs = new(StringComparer.Ordinal);
     /// <summary>Each open file's right-click extras (<see cref="DocTools"/>), sent again to a new browser.</summary>
-    private readonly Dictionary<string, (string Run, bool Format)> _tools = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string Run, bool Format, bool FormatOnSave)> _tools = new(StringComparer.Ordinal);
     /// <summary>Each open file's .editorconfig rules (<see cref="DocRules"/>), sent again to a new browser.</summary>
     private readonly Dictionary<string, object> _rules = new(StringComparer.Ordinal);
     private (string Path, string View)? _docOn;
@@ -128,8 +128,12 @@ internal sealed class MonacoDiffView
     public event Action<string, bool>? DocDirty;
     /// <summary>Save this file with this text (Ctrl+S, or <see cref="SaveDoc"/>).</summary>
     public event Action<string, string>? DocSave;
-    /// <summary>Ctrl+Alt+L: format this file's text (path, text, the page's version of it).</summary>
-    public event Action<string, string, int>? DocFormat;
+    /// <summary>
+    /// Ctrl+Alt+L: format this file's text (path, text, the page's version of it); true when it's Ctrl+S with Format on
+    /// save, and the page saves once <see cref="Formatted"/> answers (always answer then, with the text as it was if
+    /// it couldn't be formatted).
+    /// </summary>
+    public event Action<string, string, int, bool>? DocFormat;
     /// <summary>Ctrl+Alt+O: optimize this file's imports (path, text, version); the answer goes back through <see cref="Formatted"/>.</summary>
     public event Action<string, string, int>? DocImports;
     /// <summary>The cursor in the open file: line, column, language, line endings (0 and "": a viewer shows).</summary>
@@ -222,11 +226,14 @@ internal sealed class MonacoDiffView
         return first == done.Task ? done.Task.Result : null;
     }
 
-    /// <summary>What the file's right-click menu offers: Run or Run Tests (<paramref name="run"/> "run", "test" or ""), Format Document.</summary>
-    public void DocTools(string path, string run, bool format)
+    /// <summary>
+    /// What the file's right-click menu offers: Run or Run Tests (<paramref name="run"/> "run", "test" or ""), Format
+    /// Document; <paramref name="formatOnSave"/>: Ctrl+S formats it first (Project settings → Format on save).
+    /// </summary>
+    public void DocTools(string path, string run, bool format, bool formatOnSave = false)
     {
-        _tools[path] = (run, format);
-        Post(Json(new { type = "docTools", path, run, format }));
+        _tools[path] = (run, format, formatOnSave);
+        Post(Json(new { type = "docTools", path, run, format, formatOnSave }));
     }
 
     /// <summary>
@@ -240,8 +247,11 @@ internal sealed class MonacoDiffView
         Post(Json(new { type = "docRules", path, rules }));
     }
 
-    /// <summary>The formatted text for <see cref="DocFormat"/>: applied as one undoable edit, unless typed on since.</summary>
-    public void Formatted(string path, string text, int version) => Post(Json(new { type = "docFormatted", path, text, version }));
+    /// <summary>
+    /// The formatted text for <see cref="DocFormat"/>: applied as one undoable edit, unless typed on since; with
+    /// <paramref name="save"/> the page saves the file after it (Format on save).
+    /// </summary>
+    public void Formatted(string path, string text, int version, bool save = false) => Post(Json(new { type = "docFormatted", path, text, version, save }));
 
     /// <summary>The file wasn't written (an error, or the user kept the folder's version): auto-save waits for Ctrl+S.</summary>
     public void SaveFailed(string path) => Post(Json(new { type = "docSaveFailed", path }));
@@ -526,15 +536,15 @@ internal sealed class MonacoDiffView
                             if (path != _docOn?.Path) Post(Json(new { type = "doc", path, text = d.Text, readOnly = d.ReadOnly, view = "code", viewer = d.Viewer, file = d.File, bookmarks = d.Bookmarks, fontSize = _font }));
                         if (_docOn is { } on && _docs.TryGetValue(on.Path, out var shown))
                             Post(Json(new { type = "doc", path = on.Path, text = shown.Text, readOnly = shown.ReadOnly, view = on.View, viewer = shown.Viewer, file = shown.File, bookmarks = shown.Bookmarks, reveal = _docReveal, fontSize = _font }));
-                        foreach (var (path, (run, format)) in _tools)
-                            if (_docs.ContainsKey(path)) Post(Json(new { type = "docTools", path, run, format }));
+                        foreach (var (path, (run, format, formatOnSave)) in _tools)
+                            if (_docs.ContainsKey(path)) Post(Json(new { type = "docTools", path, run, format, formatOnSave }));
                         foreach (var (path, rules) in _rules)
                             if (_docs.ContainsKey(path)) Post(Json(new { type = "docRules", path, rules }));
                     }
                     break;
                 case "docDirty": DocDirty?.Invoke(S("path"), B("dirty")); break;
                 case "docSave": DocSave?.Invoke(S("path"), S("text")); break;
-                case "docFormat": DocFormat?.Invoke(S("path"), S("text"), I("version")); break;
+                case "docFormat": DocFormat?.Invoke(S("path"), S("text"), I("version"), B("save")); break;
                 case "docImports": DocImports?.Invoke(S("path"), S("text"), I("version")); break;
                 case "blame": Blame?.Invoke(S("path")); break;
                 case "blameOff": BlameOff?.Invoke(S("path")); break;

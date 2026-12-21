@@ -49,11 +49,13 @@ public static partial class FileRuns
     /// run. <paramref name="exists"/> says whether a file exists, <paramref name="onPath"/> finds a program on PATH.
     /// </summary>
     /// <param name="sourceRoots">More folders for PYTHONPATH after the repo (<see cref="SourceRoots"/>).</param>
-    public static FileRun? For(string repo, string rel, Func<string, bool> exists, Func<string, string?> onPath, IReadOnlyList<string>? sourceRoots = null)
+    /// <param name="project">The repo's Project settings: its Python or node runner, working folder and source folders.</param>
+    public static FileRun? For(string repo, string rel, Func<string, bool> exists, Func<string, string?> onPath, IReadOnlyList<string>? sourceRoots = null,
+        Projects.ProjectSettings? project = null)
     {
-        // What a file with no run configuration runs with: the one made from the project (Runs.RunConfigs.Detect).
-        if (Runs.RunConfigs.Detect(repo, rel, exists, onPath) is not { } detected || Runs.RunConfigs.Missing(detected, null) is not null) return null;
-        return Runs.RunConfigs.Command(repo, detected, _ => null, sourceRoots).Run;
+        // What a file with no run configuration runs with: the one made from the project (Projects.ProjectRuns.Detect).
+        if (Projects.ProjectRuns.Detect(repo, rel, exists, onPath, project) is not { } detected || Runs.RunConfigs.Missing(detected, null) is not null) return null;
+        return Projects.ProjectRuns.Command(repo, detected, project, _ => null, sourceRoots ?? [], _ => null).Run;
     }
 
     /// <summary>A pytest file: test_*.py or *_test.py (conftest.py isn't one).</summary>

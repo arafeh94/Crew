@@ -501,7 +501,7 @@ internal sealed partial class GitPage
     // ---- Asking -----------------------------------------------------------------------------------------------------
 
     /// <summary>The file on screen in Files for <paramref name="repo"/> (a name in an answer is looked for beside it too).</summary>
-    private string? NearFile(string repo) => _activeTab is { Diff: false } t && t.Repo == repo ? t.Path : null;
+    private string? NearFile(string repo) => _activeTab is { Diff: false, Project: null } t && t.Repo == repo ? t.Path : null;
 
     /// <summary>
     /// A file of the repo in Files, in front, at a line (0: where it was): an answer's link, a file Ask Claude opened or
@@ -610,7 +610,7 @@ internal sealed partial class GitPage
             state = state with { Dirty = await Task.Run(() => _git.DirtyAsync(repo, CancellationToken.None, newFiles: true)) };
             state = state with { OpenFile = open, WholeCommit = whole && commit is not null }; // without a commit: a file from Files
             // What else is open in Files, and where the cursor is in the open file: "open the other one", "this line".
-            var tabs = OpenTabs(t => !t.Diff && t.Repo == repo).Select(t => t.Path).Distinct().ToList();
+            var tabs = OpenTabs(t => !t.Diff && t.Project is null && t.Repo == repo).Select(t => t.Path).Distinct().ToList();
             state = state with
             {
                 OpenTabs = tabs.Count > 0 ? tabs : null,

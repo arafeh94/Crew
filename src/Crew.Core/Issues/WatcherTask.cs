@@ -29,38 +29,14 @@ public static partial class WatcherTask
     [GeneratedRegex(@"(?<![\w@])@claude\b", RegexOptions.IgnoreCase)]
     private static partial Regex MentionRx();
 
-    /// <summary>One entry per project folder, named by the folder, with the kind of code found in it.</summary>
+    /// <summary>One entry per project folder, named by the folder, with the kind of code found in it (<see cref="Crew.Core.Projects.ProjectDetector"/>).</summary>
     public static IReadOnlyList<ClaudeProject> Projects(IEnumerable<string> paths) =>
         paths.Where(p => !string.IsNullOrWhiteSpace(p))
             .Select(p => p.Trim().TrimEnd('\\', '/'))
-            .Select(p => new ClaudeProject(Path.GetFileName(p), Kind(p)))
+            .Select(p => new ClaudeProject(Path.GetFileName(p), Crew.Core.Projects.ProjectDetector.Detect(p).Label))
             .Where(p => p.Name.Length > 0)
             .DistinctBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
-
-    /// <summary>What the folder holds, from its top-level files ("Django backend", "React web app"…).</summary>
-    public static string Kind(string folder)
-    {
-        try
-        {
-            bool Has(string name) => File.Exists(Path.Combine(folder, name));
-            if (Has("manage.py")) return "Django backend";
-            if (Has("package.json"))
-            {
-                var json = File.ReadAllText(Path.Combine(folder, "package.json"));
-                foreach (var (dep, kind) in new[] { ("\"next\"", "Next.js web app"), ("\"react\"", "React web app"), ("\"vue\"", "Vue web app"),
-                             ("\"@angular/core\"", "Angular web app"), ("\"express\"", "Node backend") })
-                    if (json.Contains(dep, StringComparison.Ordinal)) return kind;
-                return "JavaScript project";
-            }
-            if (Has("pyproject.toml") || Has("requirements.txt")) return "Python project";
-            if (Has("Cargo.toml")) return "Rust project";
-            if (Has("go.mod")) return "Go project";
-            if (Directory.EnumerateFiles(folder, "*.sln").Any() || Directory.EnumerateFiles(folder, "*.csproj").Any()) return ".NET project";
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        return "project";
-    }
 
     /// <summary>"@claude " and the title (a title that already has the prefix keeps one).</summary>
     public static string Title(string summary) => TitlePrefix + Prefix().Replace(summary.Trim(), "").Trim();

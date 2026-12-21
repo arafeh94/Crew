@@ -1,5 +1,6 @@
 using Crew.App.Services;
 using Crew.Core.Git;
+using Crew.Core.Projects;
 using Crew.Core.Runs;
 using Crew.Core.Settings;
 using Crew.Core.Sql;
@@ -23,7 +24,7 @@ internal sealed partial class GitPage
     private string? RunLabel(string rel)
     {
         if (_repo.Length == 0 || RunKinds.Of(rel) is null) return null;
-        var c = Runs.For(_repo).Default(rel) ?? RunConfigs.Detect(_repo, rel, File.Exists, CodeFormat.OnPath);
+        var c = Runs.For(_repo).Default(rel) ?? ProjectRuns.Detect(_repo, rel, File.Exists, CodeFormat.OnPath, ProjectOf(_repo));
         return c is { Kind: RunKinds.Python, TestRunner: "pytest" or "unittest" } ? "Run tests" : "Run";
     }
 
@@ -31,7 +32,7 @@ internal sealed partial class GitPage
     private void ShowRunTools(FileTab t)
     {
         var run = t.Repo == _repo ? RunLabel(t.Path) : null;
-        _fileCode.DocTools(t.Key, run is null ? "" : run == "Run tests" ? "test" : "run", t.Formatter is not null);
+        _fileCode.DocTools(t.Key, run is null ? "" : run == "Run tests" ? "test" : "run", t.Formatter is not null, FormatsOnSave(t));
         if (t == _activeTab) ShowActions();
     }
 
@@ -130,7 +131,7 @@ internal sealed partial class GitPage
         if (repo.Length == 0) return;
         var name = RepoFileOps.NameOf(rel);
         var runs = Runs.For(repo);
-        var c = pick ?? runs.Default(rel) ?? RunConfigs.Detect(repo, rel, File.Exists, CodeFormat.OnPath);
+        var c = pick ?? runs.Default(rel) ?? ProjectRuns.Detect(repo, rel, File.Exists, CodeFormat.OnPath, runs.Project);
         if (c is null)
         {
             Toast(_root, $"Crew doesn't know how to run {name}", error: true);
@@ -153,7 +154,8 @@ internal sealed partial class GitPage
             Toast(_root, $"{name} isn't saved: not run", error: true);
             return;
         }
-        var (run, problem) = RunConfigs.Command(repo, c, f => File.Exists(f) ? File.ReadAllText(f) : null, SourceRoots(repo));
+        // In the project's environment (Project settings): its .env files, variables, working folder and source folders.
+        var (run, problem) = ProjectRuns.Command(repo, c, runs.Project, ReadIfThere, SourceRoots(repo), name => Runs.ProjectSecret(repo, name));
         if (run is null)
         {
             Toast(_root, problem ?? $"Crew doesn't know how to run {name}", error: true);

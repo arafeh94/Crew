@@ -85,10 +85,15 @@ internal sealed partial class GitPage
         /// <summary>The file's run configurations, for a Run configuration tab (null: a file or a diff).</summary>
         public RunConfigView? Configs { get; init; }
         public bool Runs => Configs is not null;
-        /// <summary>A file of the repo, in the editor or a viewer (not a diff or run configurations).</summary>
-        public bool IsFile => !Diff && !Runs;
+        /// <summary>The repo's Project settings, for its Project settings tab (its <see cref="Path"/> is "").</summary>
+        public ProjectSettingsView? Project { get; init; }
+        /// <summary>The page a tab that isn't a file shows over the editor (null: a file or a diff).</summary>
+        public ITabPage? Page => (ITabPage?)Configs ?? Project;
+        public FrameworkElement? PageRoot => Configs?.Root ?? (FrameworkElement?)Project?.Root;
+        /// <summary>A file of the repo, in the editor or a viewer (not a diff or a page).</summary>
+        public bool IsFile => !Diff && Page is null;
         /// <summary>The page's name for the file: its full path with "/" (two repos can't mix up their docs/a.md).</summary>
-        public string Key => DiffKey ?? (Runs ? "runs:" : "") + (Repo.TrimEnd('\\', '/') + "/" + Path).Replace('\\', '/');
+        public string Key => DiffKey ?? (Runs ? "runs:" : Project is not null ? "project:" : "") + (Repo.TrimEnd('\\', '/') + "/" + Path).Replace('\\', '/');
         public bool Loaded, Dirty;
         public string View = "code";
         public FileHandler? Viewer;
@@ -204,7 +209,7 @@ internal sealed partial class GitPage
             PaintTab(t);
         };
         _fileCode.DocSave += (key, text) => _ = SaveAsync(key, text);
-        _fileCode.DocFormat += (key, text, version) => _ = FormatAsync(key, text, version);
+        _fileCode.DocFormat += (key, text, version, save) => _ = FormatAsync(key, text, version, save);
         _fileCode.DocImports += (key, text, version) => _ = FormatAsync(key, text, version, imports: true);
         _fileCode.Blame += key => { if (TabOf(key) is { Diff: false } t) _ = BlameAsync(t, quiet: false); };
         _fileCode.BlameOff += key => _blamed.Remove(key);
@@ -297,7 +302,7 @@ internal sealed partial class GitPage
 
     /// <summary>A tab's icon: the file's own, a diff's or run configurations' (tinted by <see cref="PaintTab"/>).</summary>
     private static FrameworkElement TabIcon(FileTab t) =>
-        t.IsFile ? FileIcons.Icon(t.Path) : new FontIcon { Glyph = t.Runs ? RunConfigView.Glyph : "\uE8A0", FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+        t.IsFile ? FileIcons.Icon(t.Path) : new FontIcon { Glyph = t.Runs ? RunConfigView.Glyph : t.Project is not null ? ProjectSettingsView.Glyph : "\uE8A0", FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
 
     private void BuildTab(FileTab t)
     {
@@ -343,7 +348,7 @@ internal sealed partial class GitPage
         PaintTab(t);
     }
 
-    private static void ShowName(FileTab t) => t.Name.Text = t.Title ?? (t.Runs ? RepoFileOps.NameOf(t.Path) + " · Run" : RepoFileOps.NameOf(t.Path));
+    private static void ShowName(FileTab t) => t.Name.Text = t.Title ?? (t.Runs ? RepoFileOps.NameOf(t.Path) + " · Run" : t.Project is not null ? ProjectSettingsView.TabName : RepoFileOps.NameOf(t.Path));
 
     /// <summary>
     /// The picked tab joins the file below it (the page's colour, its name bright); × shows on it and on hover, ● while
@@ -419,7 +424,8 @@ internal sealed partial class GitPage
         var tabs = _tabsHere.Tabs;
         var at = tabs.IndexOf(t);
         void Add(string text, string glyph, Action run, string? keys = null, bool enabled = true) => menu.Items.Add(MenuItem(text, glyph, run, keys, enabled));
-        if (!t.Diff && RunLabel(t.Path) is not null)
+        var repoTab = t.Project is not null; // Project settings: the repo itself, no file of it
+        if (!t.Diff && !repoTab && RunLabel(t.Path) is not null)
         {
             AddRunItems(menu.Items, t.Path);
             menu.Items.Add(new MenuFlyoutSeparator());
@@ -443,13 +449,16 @@ internal sealed partial class GitPage
         menu.Items.Add(new MenuFlyoutSeparator());
         var full_ = FullOf(t.Path);
         Add("Copy path", "\uE71B", () => CopyText(full_));
-        Add("Copy relative path", "\uE71B", () => CopyText(t.Path));
-        Add("Locate", "\uE81D", () => Locate(t.Path, focus: true));
-        if (!t.Diff) Add("Rename", "\uE8AC", () => Rename(t.Path, t.Root)); // in its row in Files
+        if (!repoTab)
+        {
+            Add("Copy relative path", "\uE71B", () => CopyText(t.Path));
+            Add("Locate", "\uE81D", () => Locate(t.Path, focus: true));
+        }
+        if (!t.Diff && !repoTab) Add("Rename", "\uE8AC", () => Rename(t.Path, t.Root)); // in its row in Files
         Add("Show in Explorer", "\uE838", () => Reveal(full_, select: true));
         if (full)
         {
-            Add("Open with app", "\uE7AC", () => OpenWithApp(full_));
+            if (!repoTab) Add("Open with app", "\uE7AC", () => OpenWithApp(full_));
             if (AgentApps.CodeExe() is not null) Add("Open in VS Code", "\uE943", () => OpenInCode(full_, t.Cursor.Line));
         }
         if (t.IsFile && FileAt(t.Path) is { Status: "M" or "R" }) Add("Show changes", "\uE8A0", () => _ = ShowChangesAsync(t.Path));
@@ -458,7 +467,7 @@ internal sealed partial class GitPage
     /// <summary>Saves a tab's edits: a file's (the page sends its text), or run configurations'.</summary>
     private void SaveAny(FileTab t)
     {
-        if (t.Configs is { } configs) configs.Save();
+        if (t.Page is { } page) page.Save();
         else if (t.IsFile) _fileCode.SaveDoc(t.Key);
     }
 
@@ -501,13 +510,13 @@ internal sealed partial class GitPage
         t.Root.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
         if (was != t) ShowAskContext();
         if (_follow && !t.Diff) Locate(t.Path, focus: false);
-        _runsHost.Visibility = t.Runs ? Visibility.Visible : Visibility.Collapsed;
-        if (t.Configs is { } configs)
+        _runsHost.Visibility = t.Page is not null ? Visibility.Visible : Visibility.Collapsed;
+        if (t.Page is { } page)
         {
             _fileNote.Visibility = Visibility.Collapsed;
             _fileCode.Root.Visibility = Visibility.Collapsed;
-            _runsHost.Child = configs.Root;
-            configs.Shown();
+            _runsHost.Child = t.PageRoot;
+            page.Shown();
             ShowActions();
             ShowFoot();
             return;
@@ -666,8 +675,8 @@ internal sealed partial class GitPage
     /// </summary>
     private async Task ReadToolsAsync(FileTab t)
     {
-        var (repo, path) = (t.Repo, t.Path);
-        var formatter = await Task.Run(() => CodeFormat.For(repo, path, File.Exists, CodeFormat.OnPath, f => File.Exists(f) ? File.ReadAllText(f) : null));
+        var (repo, path, prefer) = (t.Repo, t.Path, ProjectOf(t.Repo).Formatter);
+        var formatter = await Task.Run(() => FormatterFor(repo, path, prefer));
         if (t.Path != path) return; // renamed meanwhile: its new name is read when it loads
         t.Formatter = formatter;
         // .editorconfig: the editor's indent, ruler and what a save tidies; a file with nothing in it yet is saved in
@@ -693,7 +702,7 @@ internal sealed partial class GitPage
         if (_activeTab is not { } t) { _footPath.Text = _footInfo.Text = ""; return; }
         _footPath.Text = Name(t.Repo) + "/" + t.Path;
         if (t.Diff && t.Sides is { } s) { _footInfo.Text = $"{s.Left}  ↔  {s.Right}"; return; }
-        if (t.Runs) { _footInfo.Text = t.Dirty ? "Unsaved" : ""; return; }
+        if (t.Page is not null) { _footInfo.Text = t.Dirty ? "Unsaved" : ""; return; }
         var parts = new List<string>();
         if (t.Text is not null && (t.Viewer is null || t.View == "code"))
         {
@@ -732,11 +741,11 @@ internal sealed partial class GitPage
     /// </summary>
     private async Task<bool> CloseTabAsync(FileTab t, bool ask)
     {
-        if (t.Configs is { } configs)
+        if (t.Page is { } page)
         {
-            // Run configurations are saved as the tab closes; when that fails it stays, saying why in its header, with
-            // Discard (closes it without them) and Cancel.
-            if (ask && !configs.SaveOnClose(() => _ = CloseTabAsync(t, ask: false)))
+            // A page (run configurations, Project settings) is saved as the tab closes; when that fails it stays, saying
+            // why in its header, with Discard (closes it without them) and Cancel.
+            if (ask && !page.SaveOnClose(() => _ = CloseTabAsync(t, ask: false)))
             {
                 if (_tabsHere.Active != t) await ShowTabAsync(t, null);
                 return false;
@@ -755,7 +764,7 @@ internal sealed partial class GitPage
         list.Tabs.RemoveAt(at);
         if (list == _tabsHere) _tabStrip.Children.Remove(t.Root);
         if (t.IsFile) _fileCode.CloseDoc(t.Key);
-        t.Configs?.Closed();
+        t.Page?.Closed();
         (_, _) = (_blamed.Remove(t.Key), _blames.Remove(t.Key));
         PlaceChanged();
         if (list.Active == t)
@@ -836,7 +845,7 @@ internal sealed partial class GitPage
     private async Task<bool> SaveTabAsync(FileTab t)
     {
         if (!t.Dirty) return true;
-        if (t.Configs is { } configs) return configs.Save();
+        if (t.Page is { } page) return page.Save();
         var done = new TaskCompletionSource<bool>();
         _saves[t.Key] = done;
         _fileCode.SaveDoc(t.Key);
@@ -893,22 +902,30 @@ internal sealed partial class GitPage
 
     /// <summary>
     /// Ctrl+Alt+L: formats the file with its language's standard tool and the project's own settings (black or ruff
-    /// for Python, Prettier for web files, rustfmt, gofmt), run in the repo's folder; the page applies the result as
-    /// one undoable edit. A formatter that has to be fetched first (uvx, npx) says so. <paramref name="imports"/>:
-    /// Ctrl+Alt+O, Optimize Imports (ruff's import fixes, or isort), applied the same way.
+    /// for Python, Prettier for web files, rustfmt, gofmt; the one Project settings picks first), run in the repo's
+    /// folder; the page applies the result as one undoable edit. A formatter that has to be fetched first (uvx, npx)
+    /// says so. <paramref name="save"/>: Ctrl+S with Format on save; the page saves once answered, so it always is
+    /// (with the text as it was when it couldn't be formatted). <paramref name="imports"/>: Ctrl+Alt+O, Optimize
+    /// Imports (ruff's import fixes, or isort), applied the same way.
     /// </summary>
-    private async Task FormatAsync(string key, string text, int version, bool imports = false)
+    private async Task FormatAsync(string key, string text, int version, bool save = false, bool imports = false)
     {
-        if (TabOf(key) is not { } t || !_formatting.Add(key)) return;
+        if (TabOf(key) is not { } t || !_formatting.Add(key))
+        {
+            if (save) _fileCode.Formatted(key, text, version, save: true);
+            return;
+        }
         var name = RepoFileOps.NameOf(t.Path);
+        var answer = text;
         try
         {
+            var (repo, path, prefer) = (t.Repo, t.Path, ProjectOf(t.Repo).Formatter);
             var formatter = await Task.Run(() => imports
-                ? CodeFormat.Imports(t.Repo, t.Path, File.Exists, CodeFormat.OnPath)
-                : CodeFormat.For(t.Repo, t.Path, File.Exists, CodeFormat.OnPath, f => File.Exists(f) ? File.ReadAllText(f) : null));
+                ? CodeFormat.Imports(repo, path, File.Exists, CodeFormat.OnPath)
+                : FormatterFor(repo, path, prefer));
             if (formatter is null)
             {
-                Toast(_root, imports ? "Optimize Imports needs ruff or isort" : $"No formatter for {System.IO.Path.GetExtension(t.Path)} files", error: true);
+                if (!save) Toast(_root, imports ? "Optimize Imports needs ruff or isort" : $"No formatter for {System.IO.Path.GetExtension(t.Path)} files", error: true);
                 return;
             }
             if (formatter.Downloads) Toast(_root, $"Getting {formatter.Name} (first time only)…");
@@ -920,7 +937,8 @@ internal sealed partial class GitPage
                 Toast(_root, $"{formatter.Name}: {First(error)}", error: true);
                 return;
             }
-            if (done == text) Toast(_root, imports ? $"{name}'s imports are in order" : $"{name} is already formatted");
+            if (save) answer = done;
+            else if (done == text) Toast(_root, imports ? $"{name}'s imports are in order" : $"{name} is already formatted");
             else _fileCode.Formatted(key, done, version);
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException)
@@ -930,6 +948,7 @@ internal sealed partial class GitPage
         finally
         {
             _formatting.Remove(key);
+            if (save) _fileCode.Formatted(key, answer, version, save: true); // then the page saves it
         }
     }
 
@@ -1068,6 +1087,7 @@ internal sealed partial class GitPage
         if (_watching == repo) return;
         _watch?.Dispose();
         (_watch, _watching) = (null, repo);
+        SkipHiddenInWatch();
         if (repo.Length == 0 || !Directory.Exists(repo)) return;
         try
         {
@@ -1081,6 +1101,7 @@ internal sealed partial class GitPage
             {
                 var rel = full.Length > repo.Length ? full[repo.Length..].TrimStart('\\', '/') : "";
                 if (rel.Equals(".git", StringComparison.OrdinalIgnoreCase) || rel.StartsWith(".git\\", StringComparison.OrdinalIgnoreCase)) return;
+                if (InHidden(rel)) return; // hidden from Files (node_modules, .venv): a build or an install there isn't news
                 if (Interlocked.Exchange(ref _watchQueued, 1) == 0)
                     _root.DispatcherQueue.TryEnqueue(() => { _watchQueued = 0; FolderChanged(repo); });
             }

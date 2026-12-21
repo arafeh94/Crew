@@ -958,6 +958,18 @@ public sealed class AppHost : Crew.Core.Api.ICrewMcpHost
         SettingsStore.Save(onDisk);
     }
 
+    /// <summary>
+    /// A repo's Project settings tab changed what Settings keeps for it (its ▶ command, its colour): saved at once on
+    /// its own, here and on disk, the rest of the settings as they are.
+    /// </summary>
+    public void SaveProjectEdits(Action<Crew.Core.Settings.CrewSettings> apply)
+    {
+        apply(Settings);
+        var onDisk = SettingsStore.Load();
+        apply(onDisk);
+        SettingsStore.Save(onDisk);
+    }
+
     /// <summary>Ask Claude's mode (the Git tab): Read only or Auto, saved at once on its own.</summary>
     public void SaveGitAskReadOnly(bool readOnly)
     {

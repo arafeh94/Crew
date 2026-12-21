@@ -19,7 +19,7 @@ namespace Crew.App.Views;
 /// the tab shows ● meanwhile. Delete and Remove ask in place first. Database passwords go to the credential locker,
 /// never to the configurations' file.
 /// </summary>
-internal sealed class RunConfigView
+internal sealed class RunConfigView : ITabPage
 {
     /// <summary>Run configurations' icon (sliders): the tab, Run with….</summary>
     public const string Glyph = "\uE9E9";
@@ -46,15 +46,8 @@ internal sealed class RunConfigView
         };
     }
 
-    /// <summary>A program's short name: a venv's folder (.venv), else the file's name without .exe.</summary>
-    private static string ProgramName(string program, string fallback)
-    {
-        var p = program.Trim();
-        if (p.Length == 0) return fallback;
-        var dir = Path.GetDirectoryName(p);
-        if (dir is { Length: > 0 } && Path.GetFileName(dir) is "Scripts" or "bin" && Path.GetFileName(Path.GetDirectoryName(dir)) is { Length: > 0 } venv) return venv;
-        return Path.GetFileNameWithoutExtension(p);
-    }
+    /// <summary>A program's short name (<see cref="InterpreterPicker.Name"/>).</summary>
+    private static string ProgramName(string program, string fallback) => InterpreterPicker.Name(program, fallback);
 
     private readonly string _repo;
     private string _file;
@@ -201,7 +194,7 @@ internal sealed class RunConfigView
     /// <summary>A new configuration, from what the project has (Python in its venv …); a .sql file's needs its database.</summary>
     public void AddNew()
     {
-        var c = RunConfigs.Detect(_repo, _file, File.Exists, CodeFormat.OnPath)
+        var c = Crew.Core.Projects.ProjectRuns.Detect(_repo, _file, File.Exists, CodeFormat.OnPath, _store.For(_repo).Project) // the project's defaults
             ?? new RunConfig { File = _file, Kind = RunKinds.Of(_file) ?? "", Name = RepoFileOps.NameOf(_file) };
         c.Name = FreeName(c.Name);
         Add(c, _configs.Count);
@@ -562,14 +555,7 @@ internal sealed class RunConfigView
 
     private static void AutomationName(FrameworkElement e, string name) => Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(e, name);
 
-    private Button BrowseButton(string name, Func<Task> pick)
-    {
-        var b = IconButton(new FontIcon { Glyph = "\uE838", FontSize = 13 }, name);
-        b.Width = b.Height = 32;
-        b.CornerRadius = new CornerRadius(6);
-        b.Click += async (_, _) => await pick();
-        return b;
-    }
+    private static Button BrowseButton(string name, Func<Task> pick) => InterpreterPicker.BrowseButton(name, pick);
 
     /// <summary>A program's form: what runs it, its arguments, working folder, .env files and variables.</summary>
     private void ProgramForm(RunConfig c, StackPanel column, List<Action> fills)
@@ -587,7 +573,7 @@ internal sealed class RunConfigView
                 break;
             case RunKinds.Node:
                 rows.Add(RowOf("Runner", ProgramPicker(c, fills, "\uE943", "node",
-                    () => [new("node", "node", Sub: "Node.js"), new("tsx", "tsx", Sub: "TypeScript, through npx")])).Root);
+                    () => [.. InterpreterPicker.NodeRunners])).Root);
                 break;
             case RunKinds.PowerShell:
                 var (shell, pickShell) = SettingsKit.Segmented([("powershell", "Windows PowerShell"), ("pwsh", "PowerShell 7")],
@@ -669,32 +655,16 @@ internal sealed class RunConfigView
         column.Children.Add(SettingsKit.Group([.. rows]));
     }
 
-    /// <summary>What runs the file: the choices found (venvs, PATH), what's set if it's another, and Browse.</summary>
+    /// <summary>What runs the file: the choices found (venvs, PATH), what's set if it's another, and Browse (the shared <see cref="InterpreterPicker"/>).</summary>
     private UIElement ProgramPicker(RunConfig c, List<Action> fills, string glyph, string fallback, Func<List<SearchPicker.Choice>> found)
     {
-        var picker = new SearchPicker(glyph, "Search") { Placeholder = fallback, GroupInLabel = false, MoreCloses = true };
-        void Choices()
-        {
-            var list = found();
-            var now = c.Interpreter.Trim();
-            if (now.Length > 0 && list.All(x => !x.Tag.Equals(now, StringComparison.OrdinalIgnoreCase)))
-                list.Insert(0, new SearchPicker.Choice(now, ProgramName(now, fallback), Sub: now));
-            picker.Set(list, now);
-        }
-        picker.Changed += tag =>
+        var (root, refresh) = InterpreterPicker.Create(glyph, fallback, found, () => c.Interpreter, tag =>
         {
             c.Interpreter = tag;
             Changed(c);
-        };
-        picker.More = ("Browse", async () =>
-        {
-            if (await PickFileAsync([".exe", ".cmd", ".bat"]) is not { } path) return;
-            c.Interpreter = path;
-            Changed(c);
-            Choices();
         });
-        fills.Add(Choices);
-        return picker.Root;
+        fills.Add(refresh);
+        return root;
     }
 
     // ---- A .sql file's form ----------------------------------------------------------------------------------------
@@ -978,21 +948,7 @@ internal sealed class RunConfigView
     /// <summary>A path inside the repo from its top with "/", else the full path.</summary>
     private string InRepo(string full) => RepoFileOps.Rel(_repo, full) is { } rel ? rel.Replace('\\', '/') : full;
 
-    private static async Task<string?> PickFileAsync(IReadOnlyList<string> types)
-    {
-        var picker = new Windows.Storage.Pickers.FileOpenPicker();
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, App.MainHwnd);
-        foreach (var t in types) picker.FileTypeFilter.Add(t);
-        try { return (await picker.PickSingleFileAsync())?.Path; }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Runtime.InteropServices.COMException) { return null; }
-    }
+    private static Task<string?> PickFileAsync(IReadOnlyList<string> types) => InterpreterPicker.PickFileAsync(types);
 
-    private static async Task<string?> PickFolderAsync()
-    {
-        var picker = new Windows.Storage.Pickers.FolderPicker();
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, App.MainHwnd);
-        picker.FileTypeFilter.Add("*");
-        try { return (await picker.PickSingleFolderAsync())?.Path; }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Runtime.InteropServices.COMException) { return null; }
-    }
+    private static Task<string?> PickFolderAsync() => InterpreterPicker.PickFolderAsync();
 }

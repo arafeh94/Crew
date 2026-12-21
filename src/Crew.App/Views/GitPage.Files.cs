@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Crew.App.Services;
 using Crew.Core.Git;
+using Crew.Core.Projects;
 using Crew.Core.Settings;
 using Microsoft.UI.Input;
 using Microsoft.UI.Text;
@@ -180,9 +181,10 @@ internal sealed partial class GitPage
         {
             var run = command.In(repo, values.Count == 0 ? command.Command : CommandInputs.Fill(command.Command, values));
             run.Title = title;
+            run.Project = ProjectRuns.WorkFolder(repo, ProjectOf(repo)); // Project settings' working folder, else the repo
             var terminal = Terminals.NewId();
             MainWindow.OpenDocked(terminal);
-            if (CommandRunner.Run(run, s, terminal) is { } error) return error;
+            if (CommandRunner.Run(run, s, terminal, ProjectEnv(repo)) is { } error) return error;
             Log.Write($"git files: ran {title} in {Name(repo)}");
             return null;
         }
@@ -198,7 +200,7 @@ internal sealed partial class GitPage
     }
 
     /// <summary>The folders PyCharm puts on PYTHONPATH from the repo's .idea (none without one): on PYTHONPATH for Run.</summary>
-    private static IReadOnlyList<string> SourceRoots(string repo)
+    internal static IReadOnlyList<string> SourceRoots(string repo)
     {
         try
         {
@@ -234,6 +236,7 @@ internal sealed partial class GitPage
             _openDirs.UnionWith(saved.Open); // the folders open when it was left
             _hidden.UnionWith(saved.Hidden);
         }
+        SkipHiddenInWatch();
         _sel.Clear();
         _undo.Clear();
         _dirFilter.Text = "";
@@ -380,6 +383,7 @@ internal sealed partial class GitPage
         _sel.RemoveAll(s => hide && !_showHidden && HiddenByHand(s));
         ShowDir();
         PlaceChanged();
+        HiddenChanged(_dirRepo);
         if (hide && !_showHidden) Toast(_root, paths.Count == 1 ? $"Hid {RepoFileOps.NameOf(paths[0])}. ⋯ → Show hidden brings it back." : $"Hid {paths.Count} items. ⋯ → Show hidden brings them back.");
     }
 
@@ -577,7 +581,7 @@ internal sealed partial class GitPage
     /// <summary>Locate: the open file's row in the list, its folders opened, picked and in the middle.</summary>
     private void Locate(string? rel, bool focus)
     {
-        if (rel is null || _repo.Length == 0) return;
+        if (string.IsNullOrEmpty(rel) || _repo.Length == 0) return; // "": the repo itself (its Project settings tab)
         if (_dirFilter.Text.Length > 0 || _changedOnly) { _changedOnly = false; _dirFilter.Text = ""; }
         OpenParents(rel);
         ShowDir();
@@ -593,6 +597,9 @@ internal sealed partial class GitPage
         menu.Items.Add(MenuItem("Open in Explorer", "\uE838", () => Reveal(_repo, select: false)));
         menu.Items.Add(MenuItem("Open in terminal", "\uE756", () => OpenTerminalAt(_repo)));
         if (AgentApps.CodeExe() is not null) menu.Items.Add(MenuItem("Open in VS Code", "\uE943", () => OpenInCode(_repo)));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(MenuItem("Run tests", "\uE9D5", () => RunTests(_repo), enabled: _repo.Length > 0));
+        menu.Items.Add(MenuItem(ProjectSettingsView.TabName, ProjectSettingsView.Glyph, () => _ = OpenProjectTabAsync(_repo), enabled: _repo.Length > 0));
         menu.Items.Add(new MenuFlyoutSeparator());
         var changed = new ToggleMenuFlyoutItem { Text = "Changed only", IsChecked = _changedOnly };
         changed.Click += (_, _) => { _changedOnly = changed.IsChecked; ShowDir(); };
@@ -650,8 +657,13 @@ internal sealed partial class GitPage
     {
         var p = Terminals.DefaultProfile(_host.Settings);
         if (Crew.Core.Settings.CommandInputs.Parse(p.Command).Count > 0) p = Terminals.DefaultProfiles()[0]; // one that asks for inputs first: the plain one
+        // The repo's own: in Project settings' working folder; any terminal of it with the project's environment
+        // (its .env files and variables, its venv active).
+        if (_repo.Length > 0 && string.Equals(folder.TrimEnd('\\', '/'), _repo.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+            folder = ProjectRuns.WorkFolder(_repo, ProjectOf(_repo));
         var here = new Crew.Core.Settings.TerminalProfile { Name = Name(folder), Command = p.Command, Folder = folder, CrewTools = p.CrewTools };
-        if (Terminals.OpenProfile(here) is { } why) Toast(_root, why, error: true);
+        var env = _repo.Length > 0 && RepoFileOps.Rel(_repo, folder) is not null ? ProjectEnv(_repo) : null;
+        if (Terminals.OpenProfile(here, env: env) is { } why) Toast(_root, why, error: true);
     }
 
     /// <summary>VS Code on a folder, or on a file at a line.</summary>
