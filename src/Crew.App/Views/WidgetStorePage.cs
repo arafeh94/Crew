@@ -233,7 +233,7 @@ internal sealed class WidgetStorePage
             var again = CrewButton("\uE72C", "Reinstall");
             again.Click += (_, _) => { if (GalleryCards.Reinstall(item, select: false) is { } id) Installed(item, id); };
             var remove = CrewButton("\uE74D", "Remove");
-            remove.Click += async (_, _) => await GalleryCards.RemoveAsync(item);
+            remove.Click += async (_, _) => await GalleryCards.RemoveAsync(item, remove);
             buttons.Children.Add(again);
             buttons.Children.Add(remove);
         }
@@ -295,7 +295,7 @@ internal sealed class WidgetStorePage
             var again = CrewButton("\uE72C", "Reinstall");
             again.Click += (_, _) => { if (GalleryCards.Reinstall(item, select: false) is { } id) Installed(item, id); };
             var remove = CrewButton("\uE74D", "Remove");
-            remove.Click += async (_, _) => await GalleryCards.RemoveAsync(item);
+            remove.Click += async (_, _) => await GalleryCards.RemoveAsync(item, remove);
             buttons.Children.Add(again);
             buttons.Children.Add(remove);
         }

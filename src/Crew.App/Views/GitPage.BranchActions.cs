@@ -48,7 +48,8 @@ internal sealed partial class GitPage
         if (GitDelete.Asks(saved, remote ? lostBoth : lostHere))
         {
             var remoteSub = upstreams.Count == 1 ? upstreams[0] : $"{upstreams.Count} branches on it";
-            if (await DeleteDialogAsync(what, list.Count > 1, upstreams.FirstOrDefault(), remoteSub, lostHere, lostBoth) is not { } answer) return;
+            FrameworkElement at = _branchRows.TryGetValue(list[0].Name, out var row) ? row.Root : _root;
+            if (await DeleteDialogAsync(at, what, list.Count > 1, upstreams.FirstOrDefault(), remoteSub, lostHere, lostBoth) is not { } answer) return;
             remote = answer.Remote && upstreams.Count > 0;
             _host.SaveGitDelete(answer.DontAsk ? answer.Remote ? GitDelete.Delete : GitDelete.Keep : null, answer.Remote);
         }
@@ -117,8 +118,11 @@ internal sealed partial class GitPage
         await RefreshAsync();
     }
 
-    /// <summary>The delete dialog (design D2): the branches go here; a box for their copies on origin; Don't ask again.</summary>
-    private async Task<(bool Remote, bool DontAsk)?> DeleteDialogAsync(string what, bool many, string? upstream, string remoteSub, int lostHere, int lostBoth)
+    /// <summary>
+    /// The delete question (design D2), at the branch's row (<see cref="InlineConfirm"/>, not a dialog): the branches go
+    /// here; a box for their copies on origin; Don't ask again. Cancel has the focus, as the dialog's default was.
+    /// </summary>
+    private async Task<(bool Remote, bool DontAsk)?> DeleteDialogAsync(FrameworkElement at, string what, bool many, string? upstream, string remoteSub, int lostHere, int lostBoth)
     {
         var p = P;
         var s = _host.Settings;
@@ -142,7 +146,7 @@ internal sealed partial class GitPage
                 Children = { new FontIcon { Glyph = "\uE7BA", FontSize = 14, Foreground = Theme.B(p.WarningText) }, lostText },
             },
         };
-        lostText.MaxWidth = 400;
+        lostText.MaxWidth = 270; // the question's width, less the icon and padding
         var remoteName = upstream is null ? "" : GitWorkbench.SplitUpstream(upstream).Remote;
         var remoteBox = new CheckBox
         {
@@ -165,22 +169,12 @@ internal sealed partial class GitPage
         remoteBox.Unchecked += (_, _) => ShowLost();
         ShowLost();
 
-        var body = new StackPanel { Spacing = 14, MaxWidth = 460 };
-        body.Children.Add(Line(many ? "The branches are deleted on this PC." : "The branch is deleted on this PC.", 13.5, p.Text2));
+        var body = new StackPanel { Spacing = 12 };
         body.Children.Add(warning);
         body.Children.Add(remoteBox);
         body.Children.Add(dontAsk);
-        var dialog = new ContentDialog
-        {
-            XamlRoot = _root.XamlRoot,
-            RequestedTheme = Theme.ElementTheme,
-            Title = $"Delete {what}?",
-            Content = body,
-            PrimaryButtonText = "Delete",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Close,
-        };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return null;
+        if (!await InlineConfirm.AtAsync(at, $"Delete {what}?", "Delete", many ? "The branches are deleted on this PC." : "The branch is deleted on this PC.",
+                extra: body, focusYes: false)) return null;
         return (remoteBox.IsChecked == true, dontAsk.IsChecked == true);
     }
 

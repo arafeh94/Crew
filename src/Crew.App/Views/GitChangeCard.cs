@@ -87,7 +87,9 @@ internal sealed class GitChangeCard
         _review.Click += (_, _) => Review?.Invoke();
         _undo.Click += (_, _) => Undo?.Invoke();
         _retry.Click += (_, _) => Retry?.Invoke();
-        _discard.Click += (_, _) => Discard?.Invoke();
+        // Asked in the buttons' row itself (InlineConfirm), not a dialog: what Claude did is deleted.
+        var buttonsRow = new Border { Child = _buttons };
+        _discard.Click += async (_, _) => { if (await InlineConfirm.InPlaceAsync(buttonsRow, "Discard this change?", "Discard")) Discard?.Invoke(); };
         foreach (var b in new[] { _review, _undo, _retry, _discard }) _buttons.Children.Add(b);
 
         Root = new Border
@@ -97,7 +99,7 @@ internal sealed class GitChangeCard
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(10),
             Padding = new Thickness(12),
-            Child = new StackPanel { Spacing = 10, Children = { _stepsHead, _activity, _result, _buttons } },
+            Child = new StackPanel { Spacing = 10, Children = { _stepsHead, _activity, _result, buttonsRow } },
         };
         Buttons();
     }
@@ -235,5 +237,6 @@ internal sealed class GitChangeCard
     {
         foreach (var b in _buttons.Children) b.Visibility = shown.Contains(b) ? Visibility.Visible : Visibility.Collapsed;
         _buttons.Visibility = shown.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (_buttons.Parent is Border row) row.Visibility = _buttons.Visibility;
     }
 }

@@ -113,12 +113,12 @@ public sealed partial class MainWindow
 
     public void SelectWidget(string id) => OpenWidget(id);
 
-    /// <summary>Uninstalls a widget from outside its tab (the gallery list's Remove): asks first. True when it went.</summary>
-    public async Task<bool> UninstallWidgetAsync(string id)
+    /// <summary>Uninstalls a widget from outside its tab (the gallery list's Remove): asks first, at the Remove button. True when it went.</summary>
+    public async Task<bool> UninstallWidgetAsync(string id, FrameworkElement at)
     {
-        if (_widgetPages.Values.FirstOrDefault(p => p.Id == id) is { } page) return await page.UninstallAsync(Content.XamlRoot);
+        if (_widgetPages.Values.FirstOrDefault(p => p.Id == id) is { } page) return await page.UninstallAsync(at);
         var store = WidgetHost.Instance.Store;
-        if (!await WindowHelpers.ConfirmAsync(Content.XamlRoot, $"Uninstall {store.Get(id).Name}?", "The widget and everything it saved are deleted.", "Uninstall", "Keep")) return false;
+        if (!await InlineConfirm.AtAsync(at, $"Uninstall {store.Get(id).Name}?", "Uninstall", "The widget and everything it saved are deleted.")) return false;
         store.Delete(id);
         if (_widgetPins.Uninstall(id)) SaveWidgetPins();
         return true;

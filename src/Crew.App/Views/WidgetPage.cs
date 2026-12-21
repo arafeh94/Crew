@@ -656,10 +656,14 @@ public sealed partial class WidgetPage
         _pinned(this);
     }
 
-    /// <summary>Asks first, then deletes the widget and what it saved, and closes its tab. True when it went.</summary>
-    public async Task<bool> UninstallAsync(XamlRoot? ask = null)
+    /// <summary>
+    /// Asks first (at <paramref name="at"/>, the gallery's Remove; else at the tab's ⋯, whose menu it came from), then
+    /// deletes the widget and what it saved, and closes its tab. True when it went.
+    /// </summary>
+    public async Task<bool> UninstallAsync(FrameworkElement? at = null)
     {
-        if (!await ConfirmAsync(ask ?? _root.XamlRoot, $"Uninstall {Name}?", "The widget and everything it saved are deleted.", "Uninstall", "Keep")) return false;
+        var anchor = at ?? (_actions is { XamlRoot: not null, ActualWidth: > 0 } ? _actions : _root);
+        if (!await InlineConfirm.AtAsync(anchor, $"Uninstall {Name}?", "Uninstall", "The widget and everything it saved are deleted.")) return false;
         await CloseAsync(discard: true);
         _removed(this);
         return true;

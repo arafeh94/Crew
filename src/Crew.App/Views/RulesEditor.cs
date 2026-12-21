@@ -263,20 +263,20 @@ public sealed class RulesEditor
 
     private async Task DeleteAsync(RuleCard card, bool ask)
     {
-        if (ask && !card.Draft && Root.XamlRoot is { } root
-            && !await ConfirmAsync(root, "Delete this rule?", card.Sentence(), "Delete", "Keep"))
+        // Asked at the card (InlineConfirm), not in a dialog: the Delete key on a card.
+        if (ask && !card.Draft && !await InlineConfirm.AtAsync(card.Root, "Delete this rule?", "Delete", card.Sentence()))
             return;
         var wasSaved = !card.Draft;
         Remove(card);
         if (wasSaved) Save();
     }
 
-    private async Task<bool> ConfirmDeleteAsync(RuleCard card)
+    /// <summary>A rule that deletes notifications, asked at the card (or the action chip it was picked from).</summary>
+    private async Task<bool> ConfirmDeleteAsync(RuleCard card, FrameworkElement? at = null)
     {
-        if (Root.XamlRoot is not { } root) return false;
         var n = Matching(card.Current() ?? card.Partial()).Count;
-        return await ConfirmAsync(root, "Delete matching notifications from now on?",
-            $"New notifications like these will be deleted without showing. {n} in the Inbox match now.", "Delete them", "Cancel");
+        return await InlineConfirm.AtAsync(at ?? card.Root, "Delete matching notifications from now on?", "Delete them",
+            $"New notifications like these will be deleted without showing. {n} in the Inbox match now.");
     }
 
     // ------------------------------------------------------------------ counts and preview
@@ -1023,7 +1023,7 @@ public sealed class RulesEditor
             {
                 var was = _actions[i];
                 _actions[i] = (chip, action);
-                var yes = await _ed.ConfirmDeleteAsync(this);
+                var yes = await _ed.ConfirmDeleteAsync(this, chip);
                 if (!yes) { _actions[i] = was; return; }
             }
             _actions[i] = (chip, action);

@@ -252,8 +252,8 @@ internal static partial class WindowHelpers
             cp.BackgroundTransition = null;
     }
 
-    /// <summary>Material UI button variants.</summary>
-    public enum ButtonKind { Contained, Outlined, Text }
+    /// <summary>Material UI button variants; Danger: an action that loses work (Drop, Rollback), in the critical colour.</summary>
+    public enum ButtonKind { Contained, Outlined, Text, Danger }
 
     /// <summary>MUI "contained": filled accent, white label. Use for the one main action in a box.</summary>
     public static T Primary<T>(T b) where T : Button => Style(b, ButtonKind.Contained);
@@ -269,6 +269,12 @@ internal static partial class WindowHelpers
                     Hex(p.Accent, 0x40), Hex(p.OnAccent, 0xA0));
                 b.Translation = new System.Numerics.Vector3(0, 0, 8); // MUI elevation
                 b.Shadow = new ThemeShadow();
+                break;
+            case ButtonKind.Danger:
+                // The critical colour's tint with its text colour (4.5:1 on that tint in every theme), stronger on hover.
+                var dark = p.Dark;
+                Paint(b, Hex(p.Critical, dark ? (byte)0x2E : (byte)0x22), Hex(p.Critical, dark ? (byte)0x48 : (byte)0x36), Hex(p.Critical, dark ? (byte)0x60 : (byte)0x4A),
+                    Hex(p.CriticalText), Hex(p.CriticalText), Hex(p.Critical, 0x80), Hex(p.CriticalText));
                 break;
             case ButtonKind.Outlined:
                 // Outlined = neutral: thin border, normal text; hover lifts to the raised surface.
@@ -338,6 +344,20 @@ internal static partial class WindowHelpers
     {
         var item = new MenuFlyoutItem { Text = "Refresh", Icon = new FontIcon { Glyph = "\uE72C" }, IsEnabled = button.IsEnabled };
         item.Click += async (_, _) => await refresh();
+        return item;
+    }
+
+    /// <summary>
+    /// A menu item for an action that loses work (Rollback, Delete, Drop): its text and icon in the critical colour,
+    /// hovered and pressed too. One look for them in every menu.
+    /// </summary>
+    public static T Danger<T>(T item) where T : MenuFlyoutItem
+    {
+        var red = Crew.App.Services.Theme.B(Crew.App.Services.Theme.Current.CriticalText);
+        foreach (var key in new[] { "MenuFlyoutItemForeground", "MenuFlyoutItemForegroundPointerOver", "MenuFlyoutItemForegroundPressed" })
+            SetResource(item.Resources, key, red);
+        item.Foreground = red;
+        if (item.Icon is FontIcon icon) icon.Foreground = red;
         return item;
     }
 
@@ -771,13 +791,14 @@ internal static partial class WindowHelpers
     }
 
     /// <summary>
-    /// Crew''s standard (MUI) button: icon + uppercase label. primary = contained; text = text-only; otherwise outlined.
+    /// Crew''s standard (MUI) button: icon + uppercase label. primary = contained; text = text-only; danger = an action
+    /// that loses work, in the critical colour (<see cref="InlineConfirm"/>'s yes); otherwise outlined.
     /// </summary>
-    public static Button CrewButton(string glyph, string label, bool primary = false, bool text = false) =>
-        CrewButton(new FontIcon { Glyph = glyph, FontSize = 13 }, label, primary, text);
+    public static Button CrewButton(string glyph, string label, bool primary = false, bool text = false, bool danger = false) =>
+        CrewButton(new FontIcon { Glyph = glyph, FontSize = 13 }, label, primary, text, danger);
 
-    /// <summary>A <see cref="CrewButton(string, string, bool, bool)"/> with a drawn icon (<see cref="BranchIcon"/>), sized like a glyph.</summary>
-    public static Button CrewButton(IconElement icon, string label, bool primary = false, bool text = false)
+    /// <summary>A <see cref="CrewButton(string, string, bool, bool, bool)"/> with a drawn icon (<see cref="BranchIcon"/>), sized like a glyph.</summary>
+    public static Button CrewButton(IconElement icon, string label, bool primary = false, bool text = false, bool danger = false)
     {
         if (icon is not FontIcon) { icon.Width = 13; icon.Height = 13; }
         var b = new Button
@@ -796,7 +817,7 @@ internal static partial class WindowHelpers
             MinHeight = 0,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        return Style(b, primary ? ButtonKind.Contained : text ? ButtonKind.Text : ButtonKind.Outlined);
+        return Style(b, danger ? ButtonKind.Danger : primary ? ButtonKind.Contained : text ? ButtonKind.Text : ButtonKind.Outlined);
     }
 
     /// <summary>Changes a <see cref="CrewButton"/>'s icon and label in place (a button whose action changes with the state).</summary>

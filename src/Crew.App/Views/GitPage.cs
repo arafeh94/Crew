@@ -579,7 +579,7 @@ internal sealed partial class GitPage
             if (name != _current)
             {
                 menu.Items.Add(Item("Switch to " + MenuName(name), "\uE8AB", () => SwitchAsync(name)));
-                if (_current.Length > 0) menu.Items.Add(Item($"Merge into {MenuName(_current)}", "\uE8C8", () => MergeAsync(name)));
+                if (_current.Length > 0) menu.Items.Add(Item($"Merge into {MenuName(_current)}", "\uE8C8", () => MergeAsync(name, _branchRows.TryGetValue(name, out var r) ? r.Root : (FrameworkElement)_root)));
             }
             // Compare with: this branch's changes against another (as a pull request between them would show), in a tab.
             var against = new[] { _selBranch, _current }.Concat(pins).OfType<string>()
@@ -610,10 +610,7 @@ internal sealed partial class GitPage
         if (update.Count > 0) menu.Items.Add(Item("Update" + Count(update.Count), "\uE896", () => UpdateBranchesAsync(update)));
         if (delete.Count > 0)
         {
-            var item = Item(many ? "Delete" + Count(delete.Count) : "Delete branch", "\uE74D", () => DeleteBranchesAsync(delete));
-            item.Foreground = Theme.B(P.CriticalText);
-            item.Icon.Foreground = Theme.B(P.CriticalText);
-            menu.Items.Add(item);
+            menu.Items.Add(Danger(Item(many ? "Delete" + Count(delete.Count) : "Delete branch", "\uE74D", () => DeleteBranchesAsync(delete))));
         }
     }
 
@@ -865,8 +862,8 @@ internal sealed partial class GitPage
         pop.Click += async (_, _) => await RunAsync($"Popped {title}", ct => _git.PopStashAsync(_repo, Ref(), ct));
         drop.Click += async (_, _) =>
         {
-            _stashFlyout.Hide();
-            if (!await ConfirmAsync(_root.XamlRoot, "Drop this stash?", $"{title}\nIts changes are gone for good.", "Drop", "Keep")) return;
+            // Asked in the row itself, the popup staying open (its changes are gone for good once dropped).
+            if (!await InlineConfirm.InPlaceAsync(card, "Drop this stash?", "Drop")) return;
             await RunAsync($"Dropped {title}", ct => _git.DropStashAsync(_repo, Ref(), ct));
         };
 
@@ -1230,9 +1227,10 @@ internal sealed partial class GitPage
         return await dialog.ShowAsync();
     }
 
-    private async Task MergeAsync(string branch)
+    /// <summary>Merges a branch into the one checked out, asked first at the row or button it was started from.</summary>
+    private async Task MergeAsync(string branch, FrameworkElement at)
     {
-        if (!await ConfirmAsync(_root.XamlRoot, $"Merge {branch} into {_current}?", $"{branch}'s commits join {_current} (a merge commit when they went both ways). If it would conflict, nothing changes.", "Merge", "Cancel")) return;
+        if (!await InlineConfirm.AtAsync(at, $"Merge {branch} into {_current}?", "Merge", $"{branch}'s commits join {_current} (a merge commit when they went both ways). If it would conflict, nothing changes.", glyph: "\uE8C8", danger: false)) return;
         await RunAsync($"Merged {branch} into {_current}", ct => _git.MergeAsync(_repo, branch, ct), $"Merging {branch} into {_current} conflicts. Which files clash, and how do I resolve it?");
     }
 

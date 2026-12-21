@@ -154,8 +154,8 @@ internal static class GalleryCards
         return id;
     }
 
-    /// <summary>Uninstalls it, after asking. True when it went.</summary>
-    internal static async Task<bool> RemoveAsync(GalleryItem item)
+    /// <summary>Uninstalls it, after asking at <paramref name="at"/> (its Remove button). True when it went.</summary>
+    internal static async Task<bool> RemoveAsync(GalleryItem item, FrameworkElement at)
     {
         if (IsHandler(item))
         {
@@ -164,7 +164,7 @@ internal static class GalleryCards
             return true;
         }
         if (WidgetHost.Instance.Store.Installed(item) is not { } had) { Raise(item.Slug); return false; }
-        if (!await App.UninstallWidgetAsync(had.Id)) return false;
+        if (!await App.UninstallWidgetAsync(had.Id, at)) return false;
         Raise(item.Slug);
         return true;
     }
@@ -300,7 +300,7 @@ internal static class GalleryCards
         reinstall.Click += (_, _) => Again();
         remove.Click += async (_, _) =>
         {
-            if (!await RemoveAsync(item)) return;
+            if (!await RemoveAsync(item, remove)) return;
             managing = false;
             Show();
             changed();

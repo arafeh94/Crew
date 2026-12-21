@@ -246,8 +246,8 @@ public partial class App : Application
     }
 
     /// <summary>A widget just installed from the gallery: its pinned tab, selected.</summary>
-    /// <summary>The gallery list's Remove: uninstalls the widget (asks first). True when it went.</summary>
-    public static Task<bool> UninstallWidgetAsync(string widgetId) => _main is null ? Task.FromResult(false) : _main.UninstallWidgetAsync(widgetId);
+    /// <summary>The gallery list's Remove: uninstalls the widget (asks first, at <paramref name="at"/>: the Remove button). True when it went.</summary>
+    public static Task<bool> UninstallWidgetAsync(string widgetId, Microsoft.UI.Xaml.FrameworkElement at) => _main is null ? Task.FromResult(false) : _main.UninstallWidgetAsync(widgetId, at);
 
     /// <summary>
     /// .crewwidget files opened from Explorer: the main window, then each installed as a new widget (asking for its

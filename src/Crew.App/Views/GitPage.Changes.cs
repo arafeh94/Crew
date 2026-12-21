@@ -461,11 +461,10 @@ internal sealed partial class GitPage
         finally { card.Busy(false); }
     }
 
-    /// <summary>Discard: a change that couldn't get onto its branch goes, with its worktree.</summary>
+    /// <summary>Discard: a change that couldn't get onto its branch goes, with its worktree (the card asked first, in its row).</summary>
     private async Task DiscardChangeAsync(GitChangeCard card)
     {
         if (!_runs.TryGetValue(card, out var run)) return;
-        if (!await ConfirmAsync(_root.XamlRoot, "Discard this change?", $"What Claude did for \"{card.Plan.Message}\" is deleted.", "Discard", "Cancel")) return;
         _runs.Remove(card);
         card.Discarded();
         await DropWorktreeAsync(card, run);

@@ -107,7 +107,7 @@ internal sealed partial class GitPage
         var head = new StackPanel { Spacing = 4, Padding = new Thickness(20, 14, 20, 10), Children = { titleRow, _branchSub, actions } };
         _createPr.Click += (_, _) => { if (_selBranch is { } b) CreateOrViewPr(b); };
         _switchTo.Click += async (_, _) => { if (_selBranch is { } b) await SwitchAsync(b); };
-        _mergeInto.Click += async (_, _) => { if (_selBranch is { } b) await MergeAsync(b); };
+        _mergeInto.Click += async (_, _) => { if (_selBranch is { } b) await MergeAsync(b, _mergeInto); };
 
         _graphScroll.Content = new StackPanel { Padding = new Thickness(12, 0, 12, 8), Children = { _middleSkeleton, _middleEmpty, _graphHost } };
         _middleSkeleton.Margin = new Thickness(8, 8, 8, 0);

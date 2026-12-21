@@ -186,7 +186,7 @@ internal sealed partial class GitPage
                 menu.Items.Add(stop);
             }
             var delete = new MenuFlyoutItem { Text = "Delete", Icon = new FontIcon { Glyph = "\uE74D" }, IsEnabled = !working };
-            delete.Click += async (_, _) => await DeleteThreadAsync(id);
+            delete.Click += async (_, _) => await DeleteThreadAsync(id, row);
             menu.Items.Add(delete);
         };
         row.ContextFlyout = menu;
@@ -215,13 +215,16 @@ internal sealed partial class GitPage
         return row;
     }
 
-    /// <summary>Delete: the thread and the agents it started go (asked first). The one on screen gives way to a new thread.</summary>
-    private async Task DeleteThreadAsync(string id)
+    /// <summary>
+    /// Delete: the thread and the agents it started go (asked first, at its row). The one on screen gives way to a new
+    /// thread.
+    /// </summary>
+    private async Task DeleteThreadAsync(string id, FrameworkElement row)
     {
         if (Thread(id) is not { } thread || Busy(_repo, id)) return;
         var agents = _host.GitThreads.All(_repo).Count(t => t.ParentId == id);
         var also = agents == 0 ? "" : agents == 1 ? " and the agent it started" : $" and the {agents} agents it started";
-        if (!await ConfirmAsync(_root.XamlRoot, "Delete this thread?", $"\"{thread.Title}\"{also} will be gone from Crew. Commits stay.", "Delete", "Cancel")) return;
+        if (!await InlineConfirm.AtAsync(row, "Delete this thread?", "Delete", $"\"{thread.Title}\"{also} will be gone from Crew. Commits stay.")) return;
         var repo = _repo;
         foreach (var gone in _host.GitThreads.All(repo).Where(t => t.Id == id || t.ParentId == id).Select(t => t.Id).ToList())
         {
