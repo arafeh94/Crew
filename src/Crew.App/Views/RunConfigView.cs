@@ -97,6 +97,34 @@ internal sealed class RunConfigView : ITabPage
         public (string Name, string Sub, string Tone)? Shown;
     }
 
+    /// <summary>
+    /// Gives its child exactly the width it has. A form row wider than the tab made the form ask for its whole
+    /// MaxWidth, and WinUI then laid the view out at that width and cut its right side off (the SQL form in a narrow
+    /// tab): bounded here, the form fits and its rows fit in it.
+    /// </summary>
+    private sealed class FitWidth : Panel
+    {
+        protected override Windows.Foundation.Size MeasureOverride(Windows.Foundation.Size available)
+        {
+            var size = new Windows.Foundation.Size();
+            foreach (var child in Children)
+            {
+                if (child is FrameworkElement fe) fe.MaxWidth = double.IsInfinity(available.Width) ? double.PositiveInfinity : available.Width;
+                child.Measure(available);
+                size.Width = Math.Max(size.Width, child.DesiredSize.Width);
+                size.Height = Math.Max(size.Height, child.DesiredSize.Height);
+            }
+            if (!double.IsInfinity(available.Width)) size.Width = Math.Min(size.Width, available.Width);
+            return size;
+        }
+
+        protected override Windows.Foundation.Size ArrangeOverride(Windows.Foundation.Size final)
+        {
+            foreach (var child in Children) child.Arrange(new Windows.Foundation.Rect(0, 0, final.Width, final.Height));
+            return final;
+        }
+    }
+
     private sealed class Form
     {
         public required FrameworkElement Root;
@@ -562,7 +590,7 @@ internal sealed class RunConfigView : ITabPage
         if (c.Kind == RunKinds.Sql) SqlForm(c, column, fills);
         else ProgramForm(c, column, fills);
         var scroll = new ScrollViewer { Content = column, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        return new Form { Root = scroll, Title = title, Sub = sub, Head = headHost, Fill = () => { foreach (var f in fills) f(); } };
+        return new Form { Root = new FitWidth { Children = { scroll } }, Title = title, Sub = sub, Head = headHost, Fill = () => { foreach (var f in fills) f(); } };
     }
 
     private static SettingRow RowOf(string label, params UIElement[] controls) => new(label, null, controls);
