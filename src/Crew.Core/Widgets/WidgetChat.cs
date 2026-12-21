@@ -10,8 +10,12 @@ namespace Crew.Core.Widgets;
 /// </summary>
 /// <param name="Plan">A build turn's plan, one line a step; null while it is being made, empty when none could be made.</param>
 /// <param name="Done">False while a build turn's round runs (or a build Crew was closed during: see <see cref="WidgetChat.Interrupted"/>).</param>
+/// <param name="ReadOnly">
+/// An answer of Ask Claude (the Git tab) given read only: the box on Read only, a model without Auto, or a question
+/// asked read only (an issue's Start plan). It changed nothing; Do it under it carries it out in Auto.
+/// </param>
 public sealed record ChatTurn(string Role, string Text, DateTimeOffset At, IReadOnlyList<string>? Plan = null, string? Error = null, bool Done = true,
-    string? By = null)
+    string? By = null, bool ReadOnly = false)
 {
     public const string User = "user", Claude = "claude", Build = "build";
 

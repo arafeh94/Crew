@@ -33,6 +33,16 @@ public class GitThreadsTests : IDisposable
     }
 
     [Fact]
+    public void An_answer_given_read_only_says_so_after_a_reload()
+    {
+        var store = new GitThreadStore(_dir);
+        store.Put("r", Thread("a", T0) with { Turns = [new ChatTurn(ChatTurn.User, "Plan it", T0), new ChatTurn(ChatTurn.Claude, "The plan.", T0.AddMinutes(1), ReadOnly: true)] });
+        Assert.Equal([false, true], new GitThreadStore(_dir).Get("r", "a")!.Turns.Select(t => t.ReadOnly));
+        // A turn saved before answers said so reads as not read only.
+        Assert.False(JsonSerializer.Deserialize<ChatTurn>("""{"Role":"claude","Text":"hi","At":"2026-12-16T09:00:00+00:00"}""")!.ReadOnly);
+    }
+
+    [Fact]
     public void A_change_replaces_the_thread_and_deleting_takes_its_agents_too()
     {
         var store = new GitThreadStore(_dir);

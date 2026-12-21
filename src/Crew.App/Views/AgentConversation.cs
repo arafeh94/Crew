@@ -285,16 +285,27 @@ internal sealed class AgentConversation
         });
     }
 
-    /// <summary>The agent's answer: who answered (<see cref="Who"/>), then what it said (or why it couldn't answer).</summary>
+    /// <summary>
+    /// Under an answer: what the page puts there, or null for nothing (the Git tab's Do it, under an answer given read
+    /// only). Asked once, when the answer is first drawn; the page shows, hides or changes it in place after.
+    /// </summary>
+    public Func<ChatTurn, FrameworkElement?>? UnderAnswer { get; set; }
+
+    /// <summary>The agent's answer: who answered (<see cref="Who"/>), then what it said (or why it couldn't answer), then the page's <see cref="UnderAnswer"/>.</summary>
     private (FrameworkElement, Action<ChatTurn>) Agent()
     {
         var p = Theme.Current;
         var said = new Border();
         var (who, showWho) = Who();
-        return (new StackPanel { Spacing = 8, Children = { who, said } }, turn =>
+        var column = new StackPanel { Spacing = 8, Children = { who, said } };
+        var asked = false;
+        return (column, turn =>
         {
             showWho(turn.By);
             said.Child = turn.Error is { } error ? Plain("Couldn't answer: " + error, Theme.TextOn(p.Critical)) : Answer(turn.Text);
+            if (asked) return;
+            asked = true;
+            if (UnderAnswer?.Invoke(turn) is { } under) column.Children.Add(under);
         });
     }
 

@@ -227,6 +227,7 @@ internal sealed partial class GitPage
         {
             _convs.Remove(repo + "|" + gone);
             _agentCards.Remove(repo + "|" + gone);
+            _doIts.Remove((repo, gone));
         }
         _host.GitThreads.Delete(repo, id);
         if (_threadId == id || Thread(_threadId) is null)

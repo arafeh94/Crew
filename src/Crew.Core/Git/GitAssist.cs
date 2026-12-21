@@ -47,6 +47,22 @@ public static class GitAssist
     /// <summary>Whether Ask Claude is in Auto: not turned to Read only, and its model has an auto mode. Only then it changes code.</summary>
     public static bool Auto(CrewSettings s) => ModeFor(Model(s), s.GitAskReadOnly) == "auto";
 
+    /// <summary>Whether its model has an auto mode at all: without one, Read only is the box's only mode.</summary>
+    public static bool CanAuto(CrewSettings s) => ModeFor(Model(s), readOnly: false) == "auto";
+
+    /// <summary>Do it's question, as the thread shows it; Claude is sent <see cref="CarryOut"/>.</summary>
+    public const string DoIt = "Do it";
+
+    /// <summary>
+    /// What Do it asks, under an answer given read only: carry that answer out, now in Auto. The answer goes whole, however
+    /// long: the conversation so far cuts each turn to 600 characters, and a plan cut short loses its end. It's the
+    /// question Claude is sent (after the turns before the answer, cut as usual), and what a change it starts is told
+    /// the developer asked, so the agent making it works from the whole answer too.
+    /// </summary>
+    public static string CarryOut(string answer) =>
+        "Do it: carry out the answer below, given read only earlier in this conversation (nothing has changed yet). Make the change it describes."
+        + "\n\nThe answer, in full:\n" + answer.Trim();
+
     /// <summary>Whether a model that may be asked can't run git, so a picked commit's diff has to be sent.</summary>
     public static bool NeedsDiff(CrewSettings s, bool readOnly) => s.ChainFor(AiJob.Git).Any(m => ModeFor(m, readOnly) == "readonly");
 

@@ -208,6 +208,34 @@ public class GitAssistTests
         Assert.False(s.GitAskReadOnly); // the box's own mode is left as it was
     }
 
+    [Fact]
+    public void Do_it_sends_the_answer_whole_and_the_turns_before_it_cut()
+    {
+        var state = new GitState("Crew", "ship", false, [B("ship", 0, 0, current: true)], []);
+        var answer = "1. Add a retry to `src/push.rs:40`\n" + new string('p', 3000) + "\n6. Run the tests";
+        var prompt = GitAssist.Prompt(state, [(true, new string('q', 2000)), (false, new string('y', 2000))], GitAssist.CarryOut(answer), Now, reads: true);
+        Assert.Contains(answer, prompt); // all of it, far past 600 characters: its last step too
+        Assert.Contains("Developer: " + new string('q', 600) + "…", prompt); // the turns before it keep their cut
+        Assert.DoesNotContain(new string('q', 601), prompt);
+        Assert.DoesNotContain(new string('y', 601), prompt);
+    }
+
+    [Fact]
+    public async Task Do_it_asks_in_Auto_with_the_whole_answer_and_may_start_the_change()
+    {
+        var relay = new Fakes.FakeRelay();
+        relay.Results.Enqueue(new AskResult("""{"answer":"On it.","plan":{"branch":"retry","steps":["Edit"],"message":"Add a retry"}}""", null, "claude", "m", null, 0));
+        var s = new Crew.Core.Settings.CrewSettings { GitModel = new ModelRef("claude", "m") };
+        Assert.True(GitAssist.CanAuto(s));
+        var state = new GitState("Crew", "ship", false, [B("ship", 0, 0, current: true)], []);
+        var answer = "The plan: " + new string('p', 2000) + " and the end.";
+        var (got, _, _) = await GitAssist.AskAsync(relay, state, [(true, "Plan PROJ-1")], GitAssist.CarryOut(answer), s, CancellationToken.None, folder: "C:/repo");
+        Assert.Equal(("ship", "Add a retry"), (got?.Plan?.From, got?.Plan?.Message));
+        Assert.Equal("auto", relay.Requests[0].Mode);
+        Assert.Contains(answer, relay.Requests[0].Prompt);
+        Assert.False(GitAssist.CanAuto(new Crew.Core.Settings.CrewSettings { GitModel = new ModelRef("opencode", "m") })); // no Do it there
+    }
+
     /// <summary>The first model fails, the second answers.</summary>
     private sealed class ModeRelay : IRelay
     {

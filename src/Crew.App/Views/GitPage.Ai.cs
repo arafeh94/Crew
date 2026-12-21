@@ -156,7 +156,7 @@ internal sealed partial class GitPage
         var commanding = MentionPopup.Attach(_ask.Input, SlashCommands, '/', s => RunCrewCommand("/" + s.Handle));
         _ask.Holding = () => mentioning() || commanding();
         _ask.Input.GotFocus += (_, _) => _ = LoadFilesAsync(_repo);
-        _mode.Changed += tag => { _host.SaveGitAskReadOnly(tag == ReadOnlyTag); ShowMode(); };
+        _mode.Changed += tag => PickMode(readOnly: tag == ReadOnlyTag);
         ShowMode();
         _status.Root.Margin = new Thickness(2, 0, 0, 0);
         _next.Margin = new Thickness(0, 0, 0, 4);
@@ -288,10 +288,17 @@ internal sealed partial class GitPage
         return button;
     }
 
+    /// <summary>Auto or Read only picked (in the box, or by Do it): saved for every thread's next ask, and the box shows it.</summary>
+    private void PickMode(bool readOnly)
+    {
+        _host.SaveGitAskReadOnly(readOnly);
+        ShowMode();
+    }
+
     private void ShowMode()
     {
         var model = GitAssist.Model(_host.Settings);
-        var can = GitAssist.ModeFor(model, readOnly: false) == "auto";
+        var can = GitAssist.CanAuto(_host.Settings);
         static Func<IconElement> Glyph(string glyph) => () => new FontIcon { Glyph = glyph, FontSize = 13 };
         var readOnly = new SearchPicker.Choice(ReadOnlyTag, "Read only", Sub: can ? "Answers questions, changes nothing" : $"{model.Provider ?? "Relay's default route"} has no Auto", Icon: Glyph("\uE890"));
         var auto = GitAssist.Auto(_host.Settings);
@@ -301,6 +308,7 @@ internal sealed partial class GitPage
         _mode.ShowGlyph(autoOn ? "\uE945" : "\uE890", autoOn ? Theme.B(P.AccentText) : null);
         _modelName.Text = RelayAgentCli.ModelName(model.Model ?? model.Provider ?? "");
         ShowBox();
+        ShowDoIts(); // another model may have no Auto, or have one now
     }
 
     /// <summary>Claude's mark in the accent (the header, the empty thread, a follow-up).</summary>
@@ -380,6 +388,7 @@ internal sealed partial class GitPage
             ? () => { if (repo == _repo) ShowCode(rel, at.Line, at.Col); }
             : null;
         conv.Custom = turn => OwnTurn(repo, id, turn);
+        conv.UnderAnswer = turn => DoItButton(repo, id, turn);
         return _convs[key] = conv;
     }
 
@@ -396,7 +405,10 @@ internal sealed partial class GitPage
         else changed = _host.GitThreads.Change(repo, id, t => change(t) with { Updated = DateTimeOffset.Now });
         if (changed is null) return null;
         if (_convs.TryGetValue(repo + "|" + id, out var conv))
+        {
             conv.Show(changed.Turns, thinking: _asks.ContainsKey(id));
+            ShowDoIt(repo, id, changed); // a newer turn: Do it goes from the answer before it
+        }
         if (repo != _repo) return changed;
         ThreadChanged(changed);
         if (id == _threadId)
@@ -551,8 +563,12 @@ internal sealed partial class GitPage
     /// <param name="into">A queued message's thread: it asks there, whatever is on screen.</param>
     /// <param name="readOnly">Asked read only whatever the box's mode (Start plan): nothing changes, and no change comes back.</param>
     /// <param name="title">A new thread's title, instead of the question's first line.</param>
+    /// <param name="carryOut">
+    /// Do it: the answer given read only that Claude is asked to carry out. The thread shows the short question; Claude
+    /// is sent <see cref="GitAssist.CarryOut"/>, the answer whole, after the turns before it.
+    /// </param>
     private async void Ask(string question, bool whole = false, bool fromBox = false, bool followUp = false, string? into = null, bool readOnly = false,
-        string? title = null)
+        string? title = null, ChatTurn? carryOut = null)
     {
         question = question.Trim();
         if (question.Length == 0 || _repo.Length == 0) return;
@@ -563,7 +579,12 @@ internal sealed partial class GitPage
         var (repo, id) = (_repo, into ?? _threadId);
         if (Thread(id) is null) return;
         var thread = Thread(id)!;
-        var history = thread.Turns.Select(t => (Mine: t.Role == ChatTurn.User, Text: ForClaude(t))).Where(t => t.Text.Length > 0).ToList();
+        // The answer Do it carries out goes whole in the question, so not again (cut) among the turns before it.
+        var history = thread.Turns.Where(t => carryOut is null || t.Role != ChatTurn.Claude || t.At != carryOut.At)
+            .Select(t => (Mine: t.Role == ChatTurn.User, Text: ForClaude(t))).Where(t => t.Text.Length > 0).ToList();
+        var asked = carryOut is { } answered ? GitAssist.CarryOut(answered.Text) : ForSkill(question);
+        // What a change or an agent it starts is told was asked: for Do it, the answer it carries out, whole.
+        var request = carryOut is null ? question : asked;
         var run = _asks[id] = new AskRun();
         var model = GitAssist.Model(_host.Settings);
         _activity[id] = ("Thinking", "", DateTimeOffset.Now, model.Model ?? model.Provider);
@@ -625,16 +646,19 @@ internal sealed partial class GitPage
                 steps.Add(step);
                 if (id == _threadId && repo == _repo) ShowWorking();
             });
-            var (answer, by, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, ForSkill(question), _host.Settings, run.Stop.Token, _host.Health, repo,
+            // Kept on the answer: one given read only changed nothing, and Do it under it carries it out.
+            var answeredReadOnly = readOnly || !GitAssist.Auto(_host.Settings);
+            var (answer, by, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, asked, _host.Settings, run.Stop.Token, _host.Health, repo,
                 p => RelayAgents.ReadOnlyRunsGit(p), Written, images, Stepped, readOnly));
             run.Stop.Token.ThrowIfCancellationRequested();
             _asks.Remove(id);
             _steps.Remove(id);
-            var turn = answer is not null ? new ChatTurn(ChatTurn.Claude, answer.Text, DateTimeOffset.Now, By: by) : new ChatTurn(ChatTurn.Claude, "", DateTimeOffset.Now, Error: error ?? "No answer.");
+            var turn = answer is not null ? new ChatTurn(ChatTurn.Claude, answer.Text, DateTimeOffset.Now, By: by, ReadOnly: answeredReadOnly)
+                : new ChatTurn(ChatTurn.Claude, "", DateTimeOffset.Now, Error: error ?? "No answer.");
             var cards = new List<ChatTurn>();
             if (answer?.Plan is { } plan)
             {
-                var card = NewCard(repo, id, plan, question);
+                var card = NewCard(repo, id, plan, request);
                 cards.Add(new ChatTurn(ChangeRole, card.Id, DateTimeOffset.Now, Plan: [plan.Message, ""]));
             }
             var agents = answer?.Agents ?? [];
@@ -650,7 +674,7 @@ internal sealed partial class GitPage
             });
             if (cards.FirstOrDefault(c => c.Role == ChangeRole) is { } first) _ = RunChangeAsync(_cards[first.Text]); // Auto: it starts at once
             if (answer?.Open is { Count: > 0 } opens && repo == _repo) OpenAll(repo, opens);
-            for (var i = 0; i < children.Count; i++) StartAgent(repo, id, children[i], agents[i], question);
+            for (var i = 0; i < children.Count; i++) StartAgent(repo, id, children[i], agents[i], request);
         }
         catch (OperationCanceledException) when (run.Stop.IsCancellationRequested)
         {
@@ -928,6 +952,72 @@ internal sealed partial class GitPage
 
     /// <summary>A follow-up Claude offered: a round chip with Claude's mark, the words as a sentence (design L2).</summary>
     private static Button SentenceButton(string text) => ComposerKit.Chip(text, Spark(12));
+
+    // ---- Do it: an answer given read only, carried out in Auto -------------------------------------------------------
+
+    /// <summary>Do it under each answer given read only, by thread, with the answer's time: at most one a thread shows.</summary>
+    private readonly Dictionary<(string Repo, string Id), List<(DateTimeOffset At, Button Button)>> _doIts = [];
+
+    /// <summary>
+    /// Do it, under an answer given read only (the box on Read only, or an ask that only reads, like Start plan): built
+    /// once for each such answer, shown only while it's the thread's last turn and the model has an Auto mode. A newer
+    /// turn (Do it's own question too) hides it in place.
+    /// </summary>
+    private Button? DoItButton(string repo, string id, ChatTurn answer)
+    {
+        if (answer.Role != ChatTurn.Claude || !answer.ReadOnly || answer.Error is not null || answer.Text.Length == 0) return null;
+        // Auto's lightning in the accent, as the mode button shows it.
+        var button = CrewButton(new FontIcon { Glyph = "\uE945", FontSize = 13, Foreground = Theme.B(P.AccentText) }, GitAssist.DoIt);
+        button.HorizontalAlignment = HorizontalAlignment.Left;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, "Do it: switch to Auto and make this change");
+        Hint(button, "Switch to Auto and make this change");
+        button.Click += (_, _) => DoIt(repo, id, answer);
+        if (!_doIts.TryGetValue((repo, id), out var list)) list = _doIts[(repo, id)] = [];
+        list.RemoveAll(x => x.At == answer.At); // the conversation drawn again: its new element takes the place
+        list.Add((answer.At, button));
+        button.Visibility = DoItShows(Thread(repo, id), answer.At) ? Visibility.Visible : Visibility.Collapsed;
+        return button;
+    }
+
+    private bool DoItShows(GitThread? thread, DateTimeOffset at) =>
+        thread is { IsAgent: false } && thread.Turns.LastOrDefault() is { Role: ChatTurn.Claude } last && last.At == at && GitAssist.CanAuto(_host.Settings);
+
+    /// <summary>The thread's Do it buttons, in place: the one under its last turn shows, the others hide.</summary>
+    private void ShowDoIt(string repo, string id, GitThread? thread)
+    {
+        if (!_doIts.TryGetValue((repo, id), out var list)) return;
+        foreach (var (at, button) in list) button.Visibility = DoItShows(thread, at) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>Every thread's Do it, when the model changed (one without Auto has none).</summary>
+    private void ShowDoIts()
+    {
+        foreach (var (repo, id) in _doIts.Keys) ShowDoIt(repo, id, Thread(repo, id));
+    }
+
+    /// <summary>
+    /// Do it: Ask Claude goes to Auto (as picking it in the box does, kept for the next asks), then asks in the same thread
+    /// for the answer to be carried out, sending it whole. The change runs as any in Auto: one commit on the branch on
+    /// screen, never a push.
+    /// </summary>
+    private void DoIt(string repo, string id, ChatTurn answer)
+    {
+        if (repo != _repo || Busy(repo, id) || Thread(repo, id) is not { } thread) return;
+        if (!GitAssist.CanAuto(_host.Settings))
+        {
+            Toast(_root, "This model has no Auto: pick another one to make the change.", error: true);
+            ShowDoIts();
+            return;
+        }
+        if (!DoItShows(thread, answer.At)) return; // something came after it meanwhile
+        if (!GitAssist.Auto(_host.Settings))
+        {
+            PickMode(readOnly: false);
+            var branch = _selBranch ?? _current;
+            Toast(_root, branch.Length > 0 ? $"Switched to Auto: Claude commits the change on {branch}." : "Switched to Auto.");
+        }
+        Ask(GitAssist.DoIt, followUp: true, into: id, carryOut: answer);
+    }
 
     // An empty thread starts from what's picked (design L1): Claude's mark and the question, cards for Claude's work on
     // the picked commit or the branch (GitAssist.Starters), then the repo's git chores as small chips. One layer over
