@@ -593,7 +593,11 @@ internal sealed partial class SqlResultsView
 
         /// <summary>Why a cell can't be edited (null: it can).</summary>
         private string? WhyNotCell(int column) =>
-            _whyNotEdit ?? (_source is { } s && (column < 0 || s.Columns[column] is null) ? "That column isn't one of the table's." : null);
+            _whyNotEdit ?? (_source is { } s && (column < 0 || s.Columns[column] is null) ? $"Only {s.Table}'s columns can be edited here" : null);
+
+        /// <summary>Why a row can't be edited (null: it can): a LEFT JOIN's row with no row of the table (its key NULL).</summary>
+        private string? WhyNotRow(int row) =>
+            _source is { } s && s.Key.Any(k => k >= Set.Rows[row].Length || Set.Rows[row][k] is null) ? $"This row has no {s.Table} row to edit" : null;
 
         private string? ValueAt(int row, int column) =>
             _changed.TryGetValue(row, out var c) && c.TryGetValue(column, out var v) ? v : column < Set.Rows[row].Length ? Set.Rows[row][column] : null;
@@ -611,6 +615,7 @@ internal sealed partial class SqlResultsView
 
         private void ToggleDelete(int row)
         {
+            if (WhyNotRow(row) is { } why) { Toast(Root, why, error: true); return; }
             if (!_deleted.Remove(row)) _deleted.Add(row);
             Redraw(row);
         }
@@ -634,7 +639,7 @@ internal sealed partial class SqlResultsView
         /// <summary>Edits a cell in a box over it: Enter keeps the value, Esc leaves it, Ctrl+0 (or the NULL button) sets NULL.</summary>
         private void Edit(StackPanel element, int row, int column)
         {
-            if (WhyNotCell(column) is { } why) { Toast(Root, why, error: true); return; }
+            if ((WhyNotCell(column) ?? WhyNotRow(row)) is { } why) { Toast(Root, why, error: true); return; }
             if (_deleted.Contains(row)) { Toast(Root, "That row is to be deleted: Keep it first", error: true); return; }
             var cell = (TextBlock)element.Children[column + 1];
             var p = Theme.Current;
@@ -842,13 +847,14 @@ internal sealed partial class SqlResultsView
             if (_whyNotEdit is null)
             {
                 var deleted = _deleted.Contains(i);
-                if (cell >= 0 && WhyNotCell(cell) is null && !deleted)
+                if (cell >= 0 && WhyNotCell(cell) is null && WhyNotRow(i) is null && !deleted)
                 {
                     Item("Edit value", "\uE70F", () => Edit(row, i, cell));
                     if (ValueAt(i, cell) is not null) Item("Set NULL", "\uE894", () => SetValue(i, cell, null));
                     if (_changed.TryGetValue(i, out var c) && c.ContainsKey(cell)) Item("Undo change", "\uE7A7", () => SetValue(i, cell, values[cell]));
                 }
-                menu.Items.Add(deleted ? MenuItem("Keep row", "\uE7A7", () => ToggleDelete(i)) : Danger(MenuItem("Delete row", "\uE74D", () => ToggleDelete(i))));
+                if (WhyNotRow(i) is null)
+                    menu.Items.Add(deleted ? MenuItem("Keep row", "\uE7A7", () => ToggleDelete(i)) : Danger(MenuItem($"Delete {_source!.Table} row", "\uE74D", () => ToggleDelete(i))));
                 menu.Items.Add(new MenuFlyoutSeparator());
             }
             if (cell >= 0 && cell < values.Length) Item("Copy value", "\uE8C8", () => Copy(values[cell] ?? ""));
