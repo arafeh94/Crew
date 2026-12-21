@@ -9,7 +9,7 @@ public record WidgetFolder(string Id, string Name, string Path);
 /// <summary>widget.json. Round: the latest round copy (versions\NNNN); SavedVersion null = never saved.</summary>
 /// <param name="Gallery">The ready-made widget (its gallery folder name) it was installed from, if any; <see cref="WidgetStore.Unpacked"/>
 /// for one unpacked from a .zip (never a gallery widget, even with a gallery widget's name).</param>
-/// <param name="Pinned">Its tab stays in the strip from Crew's start. Unpinned, it still runs, and opens from the launcher.</param>
+/// <param name="Pinned">No longer read: which widgets the sidebar shows is kept in Settings (<see cref="WidgetPins"/>).</param>
 /// <param name="Paused">Its page isn't running (no CPU or memory), also after Crew restarts, until Resume.</param>
 /// <param name="GalleryHash">The fingerprint (<see cref="WidgetStore.Fingerprint"/>) of the gallery files it was installed
 /// from: while its saved files still match it, nobody has changed the widget and a newer gallery copy can replace it.</param>

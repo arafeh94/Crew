@@ -8,9 +8,12 @@ using Microsoft.UI.Xaml.Controls;
 namespace Crew.App.Views;
 
 /// <summary>
-/// Widget tabs: every installed (saved) widget is pinned, before Home (first in the strip, as browsers keep pinned
-/// tabs), its tab only its icon, with no ✕; the sidebar's + opens the Marketplace to add one. A widget being built (not
-/// saved yet) shows its icon, name, ⋯ and ✕ until it's saved, then joins the pinned ones.
+/// Widget tabs. Every installed (saved) widget is in the sidebar's launcher; the pinned ones (<see cref="WidgetPins"/>:
+/// all of them until the first unpin, and each new install) also sit before Home (first in the strip, as browsers keep
+/// pinned tabs), shown as the sidebar's buttons, their tabs only their icon, with no ✕. An unpinned one runs from
+/// Crew's start with no tab; the launcher opens it as an ordinary tab (icon, name, ⋯ and ✕), whose ✕ only hides it
+/// again. The sidebar's + opens the Marketplace to add one. A widget being built (not saved yet) shows its icon, name,
+/// ⋯ and ✕ until it's saved, then is pinned.
 /// </summary>
 public sealed partial class MainWindow
 {
@@ -45,13 +48,16 @@ public sealed partial class MainWindow
             if (updated.Count > 0) Log.Write($"widgets: updated from the gallery: {string.Join(", ", updated)}");
         }
         catch (Exception ex) { Log.Write($"widgets: update from the gallery: {ex.Message}"); }
-        // Installed widgets are always pinned now: one unpinned before keeps the flag in step.
-        foreach (var info in host.Store.LoadSaved().Where(i => !i.Pinned).ToList()) host.Store.SetPinned(info.Id, true);
-        foreach (var info in host.Store.LoadSaved()) AddWidgetTab(new WidgetPage(info.Id, isNew: false, Pinned, Removed), select: false);
+        // The pinned ones first, in the sidebar's order; then the others, running with no tab (in the launcher).
+        var saved = host.Store.LoadSaved();
+        _widgetPins = new WidgetPins(_host.Settings.PinnedWidgets, saved.Select(i => i.Id));
+        foreach (var id in _widgetPins.Pinned) AddWidgetTab(new WidgetPage(id, isNew: false, Pinned, Removed), select: false);
+        foreach (var info in saved.Where(i => !_widgetPins.IsPinned(i.Id)))
+            AddWidgetTab(new WidgetPage(info.Id, isNew: false, Pinned, Removed), select: false);
     }
 
-    /// <summary>Every installed (saved) widget is pinned; one being built isn't until it's saved.</summary>
-    private static bool IsPinned(WidgetPage page) => page.Saved;
+    /// <summary>Pinned in the sidebar: installed (saved) and among the pins. One being built isn't until it's saved.</summary>
+    private bool IsPinned(WidgetPage page) => _widgetPins.IsPinned(page.Id) && page.Saved;
 
     private IReadOnlyList<WidgetButton> _cardButtons = [];
 
@@ -92,6 +98,8 @@ public sealed partial class MainWindow
             if (select) OpenWidget(id);
             return;
         }
+        // Just installed (the Marketplace, an unpacked pack): pinned, so it shows in the sidebar as it always did.
+        if (_widgetPins.Install(id)) SaveWidgetPins();
         AddWidgetTab(new WidgetPage(id, isNew: false, Pinned, Removed), select);
     }
 
@@ -112,10 +120,14 @@ public sealed partial class MainWindow
         var store = WidgetHost.Instance.Store;
         if (!await WindowHelpers.ConfirmAsync(Content.XamlRoot, $"Uninstall {store.Get(id).Name}?", "The widget and everything it saved are deleted.", "Uninstall", "Keep")) return false;
         store.Delete(id);
+        if (_widgetPins.Uninstall(id)) SaveWidgetPins();
         return true;
     }
 
-    /// <summary>Shows the widget's tab (an unpinned one comes back at the end of the strip) and selects it.</summary>
+    /// <summary>
+    /// Shows the widget's tab and selects it, as its sidebar button does: an unpinned one (opened from the launcher)
+    /// comes back at the end of the strip.
+    /// </summary>
     private void OpenWidget(string id)
     {
         var item = _widgetPages.FirstOrDefault(e => e.Value.Id == id).Key;
@@ -171,7 +183,11 @@ public sealed partial class MainWindow
             Content = page.Root,
             ContextFlyout = page.Menu, // right-click: the same menu as ⋯, the only way to it on a pinned (icon-only) tab
         };
-        page.Menu.Opening += (_, _) => AddDockItem(page.Menu, item); // after the widget's own items
+        page.Menu.Opening += (_, _) => // after the widget's own items: Pin to / Unpin from sidebar, Move to bottom panel
+        {
+            var pin = AddWidgetPinItem(page.Menu, page);
+            AddDockItem(page.Menu, item, separate: !pin);
+        };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, page.Name);
         page.HeaderChanged += () =>
         {
@@ -183,7 +199,8 @@ public sealed partial class MainWindow
         _widgetHeaders[item] = header;
         Restyle(item);
         if (pinned) _tabs.TabItems.Insert(PinnedEnd(), item);
-        else _tabs.TabItems.Add(item);
+        else if (select || !page.Saved) _tabs.TabItems.Add(item);
+        else Park(item); // unpinned: in the launcher only, until it opens it
         if (select) _tabs.SelectedItem = item;
     }
 
@@ -224,23 +241,36 @@ public sealed partial class MainWindow
         SavePins(); // the pinned tabs' order, as dragged
     }
 
-    /// <summary>A widget was saved: pinned (a new one always is), its tab joins the pinned ones.</summary>
+    /// <summary>
+    /// A widget was saved. Saved the first time (just built), it is installed and pinned, as a new install is, and its
+    /// tab joins the pinned ones; saved again after an edit, it keeps the pin it had (an unpinned one stays a tab).
+    /// </summary>
     private void Pinned(WidgetPage page)
     {
+        if (_widgetPins.Install(page.Id)) SaveWidgetPins();
         var item = _widgetPages.First(e => ReferenceEquals(e.Value, page)).Key;
         Restyle(item);
         if (!IsPinned(page) || _tabs.TabItems.IndexOf(item) is var at && at >= 0 && at < PinnedEnd()) return;
+        if (_docked.ContainsKey(item)) UndockTab(item, select: false); // pinned tabs live in the sidebar
         MoveTab(item, PinnedEnd);
         _tabs.SelectedItem = item;
     }
 
     private void Removed(WidgetPage page)
     {
+        if (_widgetPins.Uninstall(page.Id)) SaveWidgetPins();
         var item = _widgetPages.FirstOrDefault(e => ReferenceEquals(e.Value, page)).Key;
         if (item is null) return;
+        var inStrip = _tabs.TabItems.Contains(item);
         _widgetPages.Remove(item);
         _widgetHeaders.Remove(item);
-        _tabs.TabItems.Remove(item);
+        if (inStrip) _tabs.TabItems.Remove(item);
+        else
+        {
+            // In the launcher only (no tab): its hidden page and kept sidebar button go too.
+            SyncPages();
+            SyncSidebar();
+        }
     }
 
     /// <summary>

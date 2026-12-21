@@ -9,8 +9,9 @@ namespace Crew.App.Views;
 
 /// <summary>
 /// The pinned tabs (pinned issues, reports, widgets…) in a sidebar down the window's left, as in Firefox: the toggle
-/// at the start of the tab strip, then under it one button per pinned tab and + (the widget launcher, where widgets
-/// pin). The strip and the sidebar share a colour, so together they frame the page, whose top-left corner is rounded.
+/// at the start of the tab strip, then under it the widget launcher (every installed widget, where widgets pin), one
+/// button per pinned tab, and + (the Marketplace). The strip and the sidebar share a colour, so together they frame
+/// the page, whose top-left corner is rounded.
 /// The toggle never moves: it slides the sidebar shut (the page takes the width) and open again, and Crew remembers
 /// which. The pinned tabs stay tabs underneath (their pages, menus, saving and reopening as before), hidden in the
 /// strip; a button selects its tab. One button per tab, built once and kept: a pin, unpin or move only places it.
@@ -22,6 +23,8 @@ public sealed partial class MainWindow
     private readonly StackPanel _sidePins = new() { Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center };
     private readonly Dictionary<TabViewItem, SideEntry> _sideButtons = [];
     private Button _sideAdd = null!;
+    /// <summary>A short line between the launcher and the pinned buttons, shown while there are any.</summary>
+    private readonly Border _sideRule = new() { Width = 20, Height = 1, HorizontalAlignment = HorizontalAlignment.Center, IsHitTestVisible = false };
     /// <summary>The page's rounded top-left corner, drawn in the frame's colour (shown with the sidebar).</summary>
     private readonly Microsoft.UI.Xaml.Shapes.Path _sideCorner = new() { IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
     private Storyboard? _sideSlide;
@@ -47,7 +50,13 @@ public sealed partial class MainWindow
         _tabs.TabStripHeader = new Grid { Width = SideWidth, Children = { toggle } };
         toggle.VerticalAlignment = VerticalAlignment.Center;
         _sideAdd = SideButton(new FontIcon { Glyph = "\uE710", FontSize = 14 }, "Marketplace");
-        _sideAdd.Click += (_, _) => OpenWidgetStoreTab(); // installed widgets are always pinned: + adds one from the Marketplace
+        _sideAdd.Click += (_, _) => OpenWidgetStoreTab(); // + adds a widget from the Marketplace (pinned when installed)
+        // Under the toggle: the launcher, every installed widget in a grid; the pinned ones are the buttons below it.
+        var launcher = SideButton(new FontIcon { Glyph = "\uE71D", FontSize = 16 }, "Widgets"); // all apps: a grid of squares
+        launcher.Click += (_, _) => OpenLauncher(launcher);
+        _sideRule.Background = Theme.B(Theme.Current.Border);
+        _sideColumn.Children.Add(launcher);
+        _sideColumn.Children.Add(_sideRule);
         _sideColumn.Children.Add(_sidePins);
         _sideColumn.Children.Add(_sideAdd);
         _sideColumn.RenderTransform = _sideShift;
@@ -152,7 +161,8 @@ public sealed partial class MainWindow
         {
             if (pinned.Contains(t) || !_sidePins.Children.Contains(entry.Cell)) continue;
             _sidePins.Children.Remove(entry.Cell);
-            if (_tabs.TabItems.Contains(t) && !_docked.ContainsKey(t)) t.Visibility = Visibility.Visible;
+            // Back in the strip, or (an unpinned widget) out of it until the launcher opens it: shown when it's there.
+            if (!_docked.ContainsKey(t)) t.Visibility = Visibility.Visible;
         }
         for (var i = 0; i < pinned.Count; i++)
         {
@@ -168,6 +178,7 @@ public sealed partial class MainWindow
         // Tabs gone for good (a removed widget, a closed tab) drop their button.
         foreach (var gone in _sideButtons.Keys.Where(t => !_tabs.TabItems.Contains(t) && !_widgetPages.ContainsKey(t)).ToList())
             _sideButtons.Remove(gone);
+        _sideRule.Visibility = _sidePins.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         ShowSideSelection();
     }
 

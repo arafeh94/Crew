@@ -104,9 +104,13 @@ public sealed partial class MainWindow
         SyncSidebar();
     }
 
-    /// <summary>Saves the pinned tabs in strip order (Settings keeps them; Crew reopens them at start).</summary>
+    /// <summary>
+    /// Saves the pinned tabs in strip order (Settings keeps them; Crew reopens them at start), and the pinned widgets'
+    /// order (as dragged in the sidebar or the strip).
+    /// </summary>
     private void SavePins()
     {
+        SaveWidgetOrder();
         // Still reopening the pins at start: saving now would keep only those reopened so far. Saved once at the end.
         if (_restoringPins) { _pinsChangedWhileRestoring = true; return; }
         var ids = _tabs.TabItems.OfType<TabViewItem>().Where(_pinnedTabs.Contains).Select(PinId).OfType<string>().ToList();

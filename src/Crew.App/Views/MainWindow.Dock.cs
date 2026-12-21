@@ -430,12 +430,13 @@ public sealed partial class MainWindow
     private static string? TerminalId(TabViewItem t) => t.Tag is string tag && tag.StartsWith("term:", StringComparison.Ordinal) ? tag[5..] : null;
 
     /// <summary>Right-click a tab: Move to bottom panel (a widget's tab gets it at the end of its own menu).</summary>
-    private void AddDockItem(MenuFlyout menu, TabViewItem t)
+    /// <param name="separate">A line before it (false: it joins the item just before, a widget's Pin to sidebar).</param>
+    private void AddDockItem(MenuFlyout menu, TabViewItem t, bool separate = true)
     {
         if (!CanDock(t)) return;
         var dock = new MenuFlyoutItem { Text = "Move to bottom panel", Icon = new FontIcon { Glyph = "\uE90E" } };
         dock.Click += (_, _) => DockTab(t);
-        if (menu.Items.Count > 0) menu.Items.Add(new MenuFlyoutSeparator());
+        if (separate && menu.Items.Count > 0) menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(dock);
     }
 

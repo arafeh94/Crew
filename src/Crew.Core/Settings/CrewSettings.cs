@@ -515,6 +515,13 @@ public class CrewSettings
     /// <summary>The sidebar with the pinned tabs is hidden (its toggle, before the tabs, shows it again).</summary>
     public bool SidebarHidden { get; set; }
 
+    /// <summary>
+    /// The installed widgets the sidebar shows (pinned), by id, in its order; the others open from the widget launcher
+    /// only. Null until the first pin, unpin or move: until then every installed widget is pinned
+    /// (<see cref="Widgets.WidgetPins"/>).
+    /// </summary>
+    public List<string>? PinnedWidgets { get; set; }
+
     /// <summary>Issues pinned on the Home board (right-click a row → Pin), in pin order: shown at the top whatever the filters.</summary>
     public List<string> PinnedIssues { get; set; } = [];
 
