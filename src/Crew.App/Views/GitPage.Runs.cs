@@ -175,8 +175,8 @@ internal sealed partial class GitPage
 
     /// <summary>
     /// Runs a .sql file on its configuration's database: the selection, else the statement at the cursor (Auto), or the
-    /// whole script; from the editor as it is (edits not saved yet included), else from the folder. On a Prod database a
-    /// script that can change it asks first. The results show in the configuration's tab in the bottom panel. False:
+    /// whole script; from the editor as it is (edits not saved yet included), else from the folder. The results show in
+    /// the configuration's tab in the bottom panel (where a script that can change a Prod database asks first). False:
     /// it didn't run.
     /// </summary>
     private async Task<bool> RunSqlAsync(string repo, string rel, RunConfig c, RepoRuns runs)
@@ -210,7 +210,6 @@ internal sealed partial class GitPage
             return false;
         }
         var writes = SqlScript.AnyWrites(statements, engine);
-        if (!await SqlResultsView.MayRunAsync(_root.XamlRoot, connection, c, writes, statements.Count)) return false;
         App.RunSql(new SqlJob
         {
             Id = c.Id,

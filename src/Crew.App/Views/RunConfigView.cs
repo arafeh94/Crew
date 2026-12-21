@@ -15,8 +15,9 @@ namespace Crew.App.Views;
 /// last first: plain Run uses it), the picked one's form on the right. A program's: what runs it (Python's interpreter
 /// from the project's venvs, or any), its arguments, working folder, .env files and variables. A .sql file's: the
 /// database (the repo's connections, the ones the project names, or a new one, with its form and Test), how it runs,
-/// the row limit, commit or roll back, a time limit. Edits stay here until Save (Run saves first); the tab shows ●
-/// meanwhile. Database passwords go to the credential locker, never to the configurations' file.
+/// the row limit, commit or roll back, a time limit. Edits stay here until Save (Run and closing the tab save first);
+/// the tab shows ● meanwhile. Delete and Remove ask in place first. Database passwords go to the credential locker,
+/// never to the configurations' file.
 /// </summary>
 internal sealed class RunConfigView
 {
@@ -73,6 +74,8 @@ internal sealed class RunConfigView
     private readonly Dictionary<string, Form> _forms = [];
     private readonly StackPanel _list = new() { Spacing = 2, Padding = new Thickness(8, 0, 8, 12) };
     private readonly Border _formHost = new();
+    /// <summary>The list's header (Configurations, New …): where a close that couldn't save asks when no form shows.</summary>
+    private readonly Border _listHead = new();
     private readonly List<Button> _saveButtons = [];
     private readonly Button _duplicate, _rename, _delete;
     private FrameworkElement? _empty;
@@ -97,6 +100,8 @@ internal sealed class RunConfigView
         public required FrameworkElement Root;
         public required TextBlock Title;
         public required TextBlock Sub;
+        /// <summary>The form's header (name, Save, Run): where a close that couldn't save asks.</summary>
+        public required Border Head;
         /// <summary>Shows the configuration's values again (a connection changed in another form, lists read).</summary>
         public required Action Fill;
     }
@@ -137,12 +142,13 @@ internal sealed class RunConfigView
         head.Children.Add(label);
         Grid.SetColumn(tools, 1);
         head.Children.Add(tools);
+        _listHead.Child = head;
         var listScroll = new ScrollViewer { Content = _list, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         var left = new Grid { BorderBrush = Theme.B(p.Border), BorderThickness = new Thickness(0, 0, 1, 0) };
         left.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         left.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         Grid.SetRow(listScroll, 1);
-        left.Children.Add(head);
+        left.Children.Add(_listHead);
         left.Children.Add(listScroll);
         Root.Children.Add(left);
         Grid.SetColumn(_formHost, 1);
@@ -226,7 +232,34 @@ internal sealed class RunConfigView
     /// </summary>
     public bool Save()
     {
+        if (SaveCore() is not { } error) return true;
+        Toast(Root, error, error: true);
+        return false;
+    }
+
+    /// <summary>
+    /// The tab closes: its edits are saved, as a file's are. False: they couldn't be, and the tab stays open with why in
+    /// its header, Discard (<paramref name="discard"/>: closes it without them) and Cancel.
+    /// </summary>
+    public bool SaveOnClose(Action discard)
+    {
+        if (!_dirty || SaveCore() is not { } error) return true;
+        _ = AskDiscardAsync(error, discard);
+        return false;
+    }
+
+    private async Task AskDiscardAsync(string error, Action discard)
+    {
+        var host = _picked is { } id && _forms.TryGetValue(id, out var form) ? form.Head : _listHead;
+        if (await InlineConfirm.InPlaceAsync(host, error, "Discard")) discard();
+    }
+
+    /// <summary>Save's work: null when it's all kept, else what went wrong (one line).</summary>
+    private string? SaveCore()
+    {
         var runs = _store.For(_repo);
+        // What the store had: back in it when the file can't be written (so a close that then discards leaves it so).
+        var (configsWere, connectionsWere) = (runs.Configs.ToList(), runs.Connections.ToList());
         var before = runs.Configs.Where(c => SameFile(c.File)).ToDictionary(c => c.Id);
         runs.Configs.RemoveAll(c => SameFile(c.File));
         foreach (var c in _configs)
@@ -237,42 +270,41 @@ internal sealed class RunConfigView
             if (before.TryGetValue(c.Id, out var old) && old.LastUsed > copy.LastUsed) copy.LastUsed = c.LastUsed = old.LastUsed;
             runs.Configs.Add(copy);
         }
-        foreach (var id in _removed)
-        {
-            runs.Connections.RemoveAll(x => x.Id == id);
-            _store.SetPassword(id, null);
-        }
+        foreach (var id in _removed) runs.Connections.RemoveAll(x => x.Id == id);
         foreach (var x in _connections)
         {
             var at = runs.Connections.FindIndex(o => o.Id == x.Id);
             if (at >= 0) runs.Connections[at] = x.Copy();
             else runs.Connections.Add(x.Copy());
         }
+        _saving = true;
+        bool written;
+        try { written = _store.Save(_repo); }
+        finally { _saving = false; }
+        if (!written)
+        {
+            runs.Configs.Clear();
+            runs.Configs.AddRange(configsWere);
+            runs.Connections.Clear();
+            runs.Connections.AddRange(connectionsWere);
+            return "Couldn't save the run configurations";
+        }
+        // The passwords once the connections are kept (a retry sets them again; the tab stays unsaved meanwhile).
         try
         {
+            foreach (var id in _removed) _store.SetPassword(id, null);
             foreach (var (id, password) in _passwords) if (!_removed.Contains(id)) _store.SetPassword(id, password);
         }
         catch (Exception ex)
         {
-            Toast(Root, "Couldn't keep the password in the credential locker: " + ex.Message, error: true);
-            return false;
+            return "Couldn't keep the password in the credential locker: " + ex.Message;
         }
         _passwords.Clear();
         _removed.Clear();
-        _saving = true;
-        try
-        {
-            if (!_store.Save(_repo))
-            {
-                Toast(Root, "Couldn't save the run configurations", error: true);
-                return false;
-            }
-        }
-        finally { _saving = false; }
         SetDirty(false);
         FillPicked(); // a password now saved shows as Saved
         Saved?.Invoke();
-        return true;
+        return null;
     }
 
     private bool SameFile(string file) => string.Equals(file, _file, StringComparison.OrdinalIgnoreCase);
@@ -338,9 +370,12 @@ internal sealed class RunConfigView
         box.ShowAt(_rows.TryGetValue(c.Id, out var row) ? row.Root : at, c.Name);
     }
 
-    private void Delete()
+    /// <summary>Delete (the list's button, a row's menu): asked at the configuration's row first.</summary>
+    private async void Delete()
     {
         if (Picked() is not { } c) return;
+        FrameworkElement where = _rows.TryGetValue(c.Id, out var shown) ? shown.Root : _delete;
+        if (!await InlineConfirm.AtAsync(where, $"Delete {c.Name}?", "Delete") || !_configs.Contains(c)) return;
         var at = _configs.IndexOf(c);
         _configs.RemoveAt(at);
         if (_rows.Remove(c.Id, out var row)) _list.Children.Remove(row.Root);
@@ -498,12 +533,13 @@ internal sealed class RunConfigView
         head.Children.Add(buttons);
 
         var column = new StackPanel { MaxWidth = 820, Padding = new Thickness(28, 18, 28, 28), HorizontalAlignment = HorizontalAlignment.Stretch };
-        column.Children.Add(head);
+        var headHost = new Border { Child = head };
+        column.Children.Add(headHost);
         var fills = new List<Action>();
         if (c.Kind == RunKinds.Sql) SqlForm(c, column, fills);
         else ProgramForm(c, column, fills);
         var scroll = new ScrollViewer { Content = column, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        return new Form { Root = scroll, Title = title, Sub = sub, Fill = () => { foreach (var f in fills) f(); } };
+        return new Form { Root = scroll, Title = title, Sub = sub, Head = headHost, Fill = () => { foreach (var f in fills) f(); } };
     }
 
     private static SettingRow RowOf(string label, params UIElement[] controls) => new(label, null, controls);
@@ -836,9 +872,17 @@ internal sealed class RunConfigView
         var test = CrewButton("\uE9D9", "Test");
         test.Click += async (_, _) => { if (conn() is { } x) await TestAsync(x, test); };
         var remove = CrewButton("\uE74D", "Remove", text: true);
-        remove.Click += (_, _) =>
+        remove.Click += async (_, _) =>
         {
             if (conn() is not { } x) return;
+            var others = _store.For(_repo).Configs.Count(o => o.Connection == x.Id && !SameFile(o.File));
+            var note = others switch
+            {
+                0 => null,
+                1 => "1 configuration of another file uses it",
+                _ => $"{others} configurations of other files use it",
+            };
+            if (!await InlineConfirm.AtAsync(remove, $"Remove {x.Name}?", "Remove", note) || !_connections.Contains(x)) return;
             _connections.Remove(x);
             _passwords.Remove(x.Id);
             _removed.Add(x.Id);

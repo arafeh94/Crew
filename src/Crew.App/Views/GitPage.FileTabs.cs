@@ -710,18 +710,20 @@ internal sealed partial class GitPage
     }
 
     /// <summary>
-    /// Closes a tab. Unsaved edits are saved first (as auto-save would); only when that fails does it ask (Save, Don't
-    /// save, Cancel). False when it stays.
+    /// Closes a tab. Unsaved edits are saved first (as auto-save would); only when that fails does it ask (a file: Save,
+    /// Don't save, Cancel; run configurations: in their header). False when it stays.
     /// </summary>
     private async Task<bool> CloseTabAsync(FileTab t, bool ask)
     {
-        if (ask && t.Configs is { Dirty: true } configs)
+        if (t.Configs is { } configs)
         {
-            // Run configurations aren't saved by leaving them (as a file is): asked.
-            if (_tabsHere.Active != t) await ShowTabAsync(t, null);
-            var answer = await ChoiceAsync(_root.XamlRoot, $"Save the run configurations of {RepoFileOps.NameOf(t.Path)}?", "Your changes are lost if you don't save them.", "Save", "Don't save", "Cancel");
-            if (answer == ContentDialogResult.None) return false;
-            if (answer == ContentDialogResult.Primary && !configs.Save()) return false;
+            // Run configurations are saved as the tab closes; when that fails it stays, saying why in its header, with
+            // Discard (closes it without them) and Cancel.
+            if (ask && !configs.SaveOnClose(() => _ = CloseTabAsync(t, ask: false)))
+            {
+                if (_tabsHere.Active != t) await ShowTabAsync(t, null);
+                return false;
+            }
         }
         else if (ask && t.Dirty && !await SaveTabAsync(t))
         {

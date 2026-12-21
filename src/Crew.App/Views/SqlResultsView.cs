@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using Crew.App.Services;
 using Crew.Core.Git;
-using Crew.Core.Runs;
 using Crew.Core.Sql;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -67,12 +66,15 @@ internal sealed partial class SqlResultsView
     private readonly Button _rerun = CrewButton("\uE72C", "Rerun");
     private readonly Button _export = CrewButton("\uEDE1", "Export");
     private readonly Border _tabsHost = new();
+    /// <summary>The header: where a run that can change a Prod database asks first, in place.</summary>
+    private readonly Border _head = new();
     private readonly Grid _body = new();
     private readonly List<FrameworkElement> _pages = [];
     private readonly List<ResultGrid> _grids = [];
     private Segments? _segments;
     private SqlJob? _job;
     private CancellationTokenSource? _cts;
+    private bool _asking;
 
     public FrameworkElement Root => _root;
 
@@ -80,18 +82,11 @@ internal sealed partial class SqlResultsView
     public Action<SqlJob, int>? JumpTo { get; set; }
 
     /// <summary>
-    /// Whether a run may go: on a Prod database a script that can change it asks first (not when it's read only or
-    /// rolled back at the end, which change nothing).
+    /// Whether a run asks first: a script that can change a Prod database (not when it's read only or rolled back at
+    /// the end, which change nothing).
     /// </summary>
-    public static Task<bool> MayRunAsync(XamlRoot root, SqlConnectionInfo x, RunConfig c, bool writes, int count) =>
-        MayRunAsync(root, x, c.Rollback, writes, count);
-
-    private static async Task<bool> MayRunAsync(XamlRoot root, SqlConnectionInfo x, bool rollback, bool writes, int count)
-    {
-        if (!x.IsProd || !writes || x.ReadOnly || rollback) return true;
-        return await ConfirmAsync(root, $"Run on {x.Name}?",
-            $"{x.Name} is a Prod database, and {(count == 1 ? "this statement" : $"these {count} statements")} can change it.", "Run", "Cancel");
-    }
+    private static bool MustAsk(SqlJob job) =>
+        job.Connection.IsProd && job.Writes && !job.Connection.ReadOnly && !job.Options.ReadOnly && !job.Options.Rollback;
 
     public SqlResultsView()
     {
@@ -103,10 +98,9 @@ internal sealed partial class SqlResultsView
         _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
         _stop.Click += (_, _) => _cts?.Cancel();
-        _rerun.Click += async (_, _) =>
+        _rerun.Click += (_, _) =>
         {
-            if (_job is not { } job || _cts is not null) return;
-            if (await MayRunAsync(_root.XamlRoot, job.Connection, job.Options.Rollback, job.Writes, job.Statements.Count)) Start(job);
+            if (_job is { } job && _cts is null) Start(job);
         };
         var exportMenu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
         foreach (var (label, ext) in new[] { ("CSV", "csv"), ("JSON", "json") })
@@ -130,11 +124,12 @@ internal sealed partial class SqlResultsView
         head.Children.Add(_title);
         head.Children.Add(_status);
         head.Children.Add(buttons);
+        _head.Child = head;
         Grid.SetRow(_tabsHost, 1);
         Grid.SetRow(_body, 2);
         _body.Background = Theme.B(p.Card);
         _body.CornerRadius = new CornerRadius(8);
-        _root.Children.Add(head);
+        _root.Children.Add(_head);
         _root.Children.Add(_tabsHost);
         _root.Children.Add(_body);
     }
@@ -142,8 +137,45 @@ internal sealed partial class SqlResultsView
     /// <summary>The tab closed: a run on its way stops.</summary>
     public void Close() => _cts?.Cancel();
 
-    /// <summary>Runs <paramref name="job"/> here (a run on its way stops first), then shows what came back.</summary>
+    /// <summary>
+    /// Runs <paramref name="job"/> here (a run on its way stops first), then shows what came back. A script that can
+    /// change a Prod database asks first, in the header ("Run" or Cancel): nothing runs, or stops, until Run.
+    /// </summary>
     public async void Start(SqlJob job)
+    {
+        if (MustAsk(job))
+        {
+            if (_asking) return; // asking already: that question's answer goes
+            _asking = true;
+            bool yes;
+            try
+            {
+                var what = job.Statements.Count == 1 ? "this statement" : $"these {job.Statements.Count} statements";
+                yes = await InlineConfirm.InPlaceAsync(_head, $"{job.Connection.Name} is Prod: {what} can change it", "Run", "\uE768");
+            }
+            finally { _asking = false; }
+            if (!yes)
+            {
+                if (_job is null) NotRun(job);
+                return;
+            }
+        }
+        Run(job);
+    }
+
+    /// <summary>A first run that was asked about and cancelled: the header says so, Rerun asks again.</summary>
+    private void NotRun(SqlJob job)
+    {
+        var p = Theme.Current;
+        _job = job;
+        ShowHead(job);
+        _status.Text = "Not run";
+        _status.Foreground = Theme.B(p.Text2);
+        _stop.Visibility = _export.Visibility = Visibility.Collapsed;
+        _rerun.Visibility = Visibility.Visible;
+    }
+
+    private async void Run(SqlJob job)
     {
         _cts?.Cancel();
         var cts = _cts = new CancellationTokenSource();
