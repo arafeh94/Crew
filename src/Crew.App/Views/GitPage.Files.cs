@@ -104,7 +104,7 @@ internal sealed partial class GitPage
         _dirEmpty.Foreground = Theme.B(p.Text3);
         for (var i = 0; i < 6; i++) _dirSkeleton.Children.Add(SkeletonLines(1));
 
-        // The toolbar: the buttons, on the right (VS Code's explorer row, without the folder's name).
+        // The toolbar: Run alone at the left, the other buttons on the right (VS Code's explorer row, without the folder's name).
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 0, HorizontalAlignment = HorizontalAlignment.Right };
         Button Tool(string glyph, string name, Action run)
         {
@@ -113,8 +113,9 @@ internal sealed partial class GitPage
             tools.Children.Add(b);
             return b;
         }
-        Button run = null!;
-        run = Tool("\uE768", "Run", () => RunProject(run)); // the project's Run command (Settings → Commands, ▶)
+        var run = ToolButton("\uE768", "Run"); // the project's Run command (Settings → Commands, ▶)
+        run.Click += (_, _) => RunProject(run);
+        run.HorizontalAlignment = HorizontalAlignment.Left;
         if (run.Content is FontIcon play) play.Foreground = Theme.B(p.SuccessText);
         Tool("\uE710", "New file", () => NewItem(NewTarget(), folder: false, _dirHead)); // Ctrl+N too, in the middle of the page
         Tool("\uE8F4", "New folder", () => NewItem(NewTarget(), folder: true, _dirHead));
@@ -135,7 +136,7 @@ internal sealed partial class GitPage
             if (e.Key == VirtualKey.Down) { e.Handled = true; FocusTree(); MoveSel(+1, extend: false); }
             else if (e.Key == VirtualKey.Escape && _dirFilter.Text.Length > 0) { e.Handled = true; _dirFilter.Text = ""; }
         };
-        _dirHead.Children.Add(tools);
+        _dirHead.Children.Add(new Grid { Children = { run, tools } });
         _dirHead.Children.Add(_dirFilterBox);
 
         _dirScroll.Content = new StackPanel { Padding = new Thickness(8, 0, 8, 12), Children = { _dirSkeleton, _dirTree.Root, _dirEmpty }, Background = Theme.B(p.Card, 0) };
@@ -598,21 +599,11 @@ internal sealed partial class GitPage
         menu.Items.Add(MenuItem("Run tests", "\uE9D5", () => RunTests(_repo), enabled: _repo.Length > 0));
         menu.Items.Add(MenuItem(ProjectSettingsView.TabName, ProjectSettingsView.Glyph, () => _ = OpenProjectTabAsync(_repo), enabled: _repo.Length > 0));
         menu.Items.Add(new MenuFlyoutSeparator());
-        var changed = new ToggleMenuFlyoutItem { Text = "Changed only", IsChecked = _changedOnly };
-        changed.Click += (_, _) => { _changedOnly = changed.IsChecked; ShowDir(); };
-        var follow = new ToggleMenuFlyoutItem { Text = "Follow open file", IsChecked = _follow };
-        follow.Click += (_, _) => { _follow = follow.IsChecked; if (_follow) Locate(_activeTab?.Path, focus: false); };
-        var hide = new ToggleMenuFlyoutItem { Text = "Hide ignored", IsChecked = _hideIgnored };
-        hide.Click += (_, _) => { _hideIgnored = hide.IsChecked; ShowDir(); };
-        menu.Items.Add(changed);
-        menu.Items.Add(hide);
+        menu.Items.Add(ToggleMenuItem("Changed only", "\uE71C", _changedOnly, on => { _changedOnly = on; ShowDir(); }));
+        menu.Items.Add(ToggleMenuItem("Hide ignored", "\uED1A", _hideIgnored, on => { _hideIgnored = on; ShowDir(); }));
         if (_hidden.Count > 0)
-        {
-            var hidden = new ToggleMenuFlyoutItem { Text = $"Show hidden ({_hidden.Count})", IsChecked = _showHidden };
-            hidden.Click += (_, _) => { _showHidden = hidden.IsChecked; ShowDir(); };
-            menu.Items.Add(hidden);
-        }
-        menu.Items.Add(follow);
+            menu.Items.Add(ToggleMenuItem($"Show hidden ({_hidden.Count})", "\uE890", _showHidden, on => { _showHidden = on; ShowDir(); }));
+        menu.Items.Add(ToggleMenuItem("Follow open file", "\uE81D", _follow, on => { _follow = on; if (on) Locate(_activeTab?.Path, focus: false); }));
         if (_undo.Count > 0)
         {
             menu.Items.Add(new MenuFlyoutSeparator());

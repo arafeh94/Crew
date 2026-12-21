@@ -459,7 +459,7 @@ public sealed partial class DiffPage
                 var counts = ChangedFileRow.Counts(item.File.Added, item.File.Removed, 11.5);
                 counts.Measure(any);
                 // indent + status letter + gaps + name + counts + comment badge + the row's right padding
-                widest = Math.Max(widest, ChangedFileRow.Left(item.Depth) + 12 + 16 + name.DesiredSize.Width + counts.DesiredSize.Width + 36 + 8);
+                widest = Math.Max(widest, ChangedFileRow.Left(item.Depth) + 12 + 6 + FileIcons.Width + name.DesiredSize.Width + counts.DesiredSize.Width + 36 + 8);
             }
         return widest + 16 + 12 + margins; // the card's padding, the scroll bar, the card's margins
     }

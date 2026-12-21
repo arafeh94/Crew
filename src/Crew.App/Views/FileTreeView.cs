@@ -18,7 +18,10 @@ internal readonly record struct FileLook(string Path, string Status, int Added, 
 /// </summary>
 internal sealed class ChangedFileRow
 {
-    private const double Indent = 16;
+    /// <summary>One level: a child's chevron (or status letter) sits under its parent's icon.</summary>
+    private const double Indent = 18;
+    /// <summary>The chevron's column in a folder's row and the status letter's in a file's: the icons and names line up level by level.</summary>
+    private const double Lead = 12;
     private readonly Border _mark = new() { Background = Theme.Soft(Theme.Current.Accent), CornerRadius = new CornerRadius(6), IsHitTestVisible = false };
 
     public Border Root { get; }
@@ -41,7 +44,7 @@ internal sealed class ChangedFileRow
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(FileIcons.Width) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var status = new TextBlock { Text = f.Status, FontWeight = FontWeights.Bold, FontSize = 12, Width = 12, Foreground = Theme.B(StatusColor(f.Status)), VerticalAlignment = VerticalAlignment.Center };
+        var status = new TextBlock { Text = f.Status, FontWeight = FontWeights.Bold, FontSize = 12, Width = Lead, Foreground = Theme.B(StatusColor(f.Status)), VerticalAlignment = VerticalAlignment.Center };
         var icon = FileIcons.Icon(f.Path);
         var label = Label = new TextBlock { Text = name, FontSize = 13, Foreground = Theme.B(tintName && f.Status.Length > 0 ? StatusColor(f.Status) : Theme.Current.Text1), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         if (f.Status == "D") label.TextDecorations = Windows.UI.Text.TextDecorations.Strikethrough;
@@ -62,12 +65,13 @@ internal sealed class ChangedFileRow
     private ChangedFileRow(string name, int depth, bool closed, Action toggle)
     {
         var p = Theme.Current;
-        var line = new Grid { ColumnSpacing = 6, Padding = new Thickness(6 + depth * Indent, 5, 8, 5) };
+        var line = new Grid { ColumnSpacing = 6, Padding = new Thickness(Left(depth), 5, 8, 5) };
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var chevron = new FontIcon { Glyph = closed ? "\uE76C" : "\uE70D", FontSize = 10, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
-        var icon = new FontIcon { Glyph = closed ? "\uE8B7" : "\uE838", FontSize = 12, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
+        var chevron = new FontIcon { Glyph = closed ? "\uE76C" : "\uE70D", FontSize = 10, Width = Lead, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
+        // As wide as a file's icon column, so a folder's name starts where its sibling files' names do.
+        var icon = new FontIcon { Glyph = closed ? "\uE8B7" : "\uE838", FontSize = 12, Width = FileIcons.Width, Foreground = Theme.B(p.Text3), VerticalAlignment = VerticalAlignment.Center };
         var label = Label = new TextBlock { Text = name, FontSize = 12.5, Foreground = Theme.B(p.Text2), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(label, name);
         Grid.SetColumn(icon, 1);
@@ -93,8 +97,8 @@ internal sealed class ChangedFileRow
         _mark.BorderThickness = new Thickness(_target ? 1.5 : 0);
     }
 
-    /// <summary>Where a file's status letter starts.</summary>
-    public static double Left(int depth) => 6 + depth * Indent + (depth > 0 ? 4 : 0);
+    /// <summary>Where a row's first column starts (a file's status letter, a folder's chevron): the same for both at a depth.</summary>
+    public static double Left(int depth) => 6 + depth * Indent;
 
     public static StackPanel Counts(int added, int removed, double size)
     {

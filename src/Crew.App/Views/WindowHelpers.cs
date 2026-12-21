@@ -365,6 +365,17 @@ internal static partial class WindowHelpers
     }
 
     /// <summary>
+    /// A menu's on/off item (the Files tab's Changed only, Hide ignored): its icon like every other item, and the tick
+    /// in front while it's on. <paramref name="changed"/> gets the new state.
+    /// </summary>
+    public static ToggleMenuFlyoutItem ToggleMenuItem(string text, string glyph, bool on, Action<bool> changed)
+    {
+        var item = new ToggleMenuFlyoutItem { Text = text, IsChecked = on, Icon = new FontIcon { Glyph = glyph } };
+        item.Click += (_, _) => changed(item.IsChecked);
+        return item;
+    }
+
+    /// <summary>
     /// A right-click menu's Refresh, the page's own refresh button in a menu (Home's board, the pull requests): the same
     /// circling arrows, off while the button's refresh runs.
     /// </summary>
