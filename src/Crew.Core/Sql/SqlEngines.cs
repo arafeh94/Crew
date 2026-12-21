@@ -319,6 +319,64 @@ public static class SqlEngines
     };
 
     /// <summary>Connects and asks the server who it is (Test in the connection form). The version, or the error.</summary>
+    /// <summary>
+    /// What lists a server's databases (the connection form's Database suggestions): null for SQLite, a file. Only those
+    /// the user can open, without the server's own (<see cref="SystemDatabase"/>).
+    /// </summary>
+    public static string? DatabasesQuery(SqlEngine e) => e switch
+    {
+        SqlEngine.PostgreSql => "SELECT datname FROM pg_database WHERE NOT datistemplate AND datallowconn ORDER BY datname",
+        SqlEngine.MySql => "SHOW DATABASES",
+        SqlEngine.SqlServer => "SELECT name FROM sys.databases WHERE HAS_DBACCESS(name) = 1 ORDER BY name",
+        _ => null,
+    };
+
+    /// <summary>The database a listing connects to (one every server has), so a wrong or empty Database doesn't stop it.</summary>
+    public static string ServerDatabase(SqlEngine e) => e switch
+    {
+        SqlEngine.PostgreSql => "postgres",
+        SqlEngine.SqlServer => "master",
+        _ => "",
+    };
+
+    private static readonly HashSet<string> MySqlOwn = new(StringComparer.OrdinalIgnoreCase) { "information_schema", "performance_schema", "mysql", "sys" };
+    private static readonly HashSet<string> SqlServerOwn = new(StringComparer.OrdinalIgnoreCase) { "master", "tempdb", "model", "msdb" };
+
+    /// <summary>The server's own bookkeeping databases, left out of the suggestions.</summary>
+    public static bool SystemDatabase(SqlEngine e, string name) => e switch
+    {
+        SqlEngine.MySql => MySqlOwn.Contains(name),
+        SqlEngine.SqlServer => SqlServerOwn.Contains(name),
+        _ => false,
+    };
+
+    /// <summary>
+    /// The databases on <paramref name="c"/>'s server, read-only, connecting to <see cref="ServerDatabase"/>: the names,
+    /// or why it couldn't (one line).
+    /// </summary>
+    public static async Task<(IReadOnlyList<string> Names, string? Error)> DatabasesAsync(SqlConnectionInfo c, string? password, string repo, CancellationToken ct)
+    {
+        if (DatabasesQuery(c.Engine) is not { } query) return ([], null);
+        var server = c.Copy();
+        server.Database = ServerDatabase(c.Engine);
+        try
+        {
+            await using var conn = Create(server, password, repo, readOnly: true);
+            await conn.OpenAsync(ct);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = query;
+            var names = new List<string>();
+            await using (var reader = await cmd.ExecuteReaderAsync(ct))
+                while (await reader.ReadAsync(ct))
+                    if (!reader.IsDBNull(0) && reader.GetValue(0)?.ToString() is { Length: > 0 } name && !SystemDatabase(c.Engine, name)) names.Add(name);
+            return (names.Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList(), null);
+        }
+        catch (Exception e) when (e is DbException or InvalidOperationException or IOException or TimeoutException or ArgumentException or System.Net.Sockets.SocketException or System.Security.Authentication.AuthenticationException)
+        {
+            return ([], Describe(e));
+        }
+    }
+
     public static async Task<(bool Ok, string Text)> TestAsync(SqlConnectionInfo c, string? password, string repo, CancellationToken ct)
     {
         try

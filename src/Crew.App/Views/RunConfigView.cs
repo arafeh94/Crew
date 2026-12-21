@@ -886,6 +886,32 @@ internal sealed class RunConfigView : ITabPage
             if (await PickFileAsync([".db", ".sqlite", ".sqlite3", "*"]) is { } path) database.Text = InRepo(path);
         });
         var user = Field("User", 300, x => x.User, (x, v) => x.User = v);
+        // The server's databases, once host and user are in: a list to pick from beside the box (typing stays free).
+        var databases = new SearchPicker("\uE1D3", "Search databases") { Placeholder = "Database" };
+        var listDatabases = ToolButton("\uE70D", "Databases on the server");
+        listDatabases.Click += (_, _) =>
+        {
+            if (conn() is { } x && (x.Host.Trim().Length == 0 || x.User.Trim().Length == 0))
+            {
+                Toast(Root, "Fill in the host and user first", error: true);
+                return;
+            }
+            databases.OpenAt(database);
+        };
+        databases.Opening += async () =>
+        {
+            if (conn() is not { } x) return;
+            var password = _passwords.TryGetValue(x.Id, out var typed) ? typed : _store.Password(x.Id);
+            var copy = x.Copy();
+            databases.Set([], "");
+            databases.Loading(true);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(SqlEngines.ConnectTimeout + 10));
+            var (names, error) = await Task.Run(() => SqlEngines.DatabasesAsync(copy, password, _repo, cts.Token));
+            databases.Loading(false);
+            if (error is not null) Toast(Root, "Couldn't list the databases: " + error, error: true);
+            databases.Set([.. names.Select(n => new SearchPicker.Choice(n, n))], database.Text);
+        };
+        databases.Changed += tag => { if (tag.Length > 0 && database.Text != tag) database.Text = tag; };
         var password = new PasswordBox { Width = 300 };
         AutomationName(password, "Password");
         password.PasswordChanged += (_, _) =>
@@ -922,7 +948,7 @@ internal sealed class RunConfigView : ITabPage
         };
 
         var hostRow = RowOf("Host", host, port);
-        var databaseRow = RowOf("Database", database, browseFile);
+        var databaseRow = RowOf("Database", database, browseFile, listDatabases);
         var userRow = RowOf("User", user);
         var passwordRow = RowOf("Password", password);
         var sslRow = RowOf("SSL", ssl);
@@ -936,6 +962,7 @@ internal sealed class RunConfigView : ITabPage
             databaseRow.Label.Text = file ? "File" : "Database";
             database.PlaceholderText = file ? "app.db" : "Database";
             browseFile.Visibility = file ? Visibility.Visible : Visibility.Collapsed;
+            listDatabases.Visibility = file ? Visibility.Collapsed : Visibility.Visible;
             port.PlaceholderText = file ? "" : SqlConnectionInfo.DefaultPort(e).ToString(System.Globalization.CultureInfo.InvariantCulture);
         };
 
