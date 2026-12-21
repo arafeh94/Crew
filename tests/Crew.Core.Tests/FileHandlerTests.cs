@@ -159,7 +159,7 @@ public class FileHandlerTests : IDisposable
     [Fact]
     public void Shipped_handlers_all_read_and_take_some_file()
     {
-        var shipped = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "Crew.App", "HandlerGallery"));
+        var shipped = RepoRoot.Src("Crew.App", "HandlerGallery");
         if (!Directory.Exists(shipped)) return;
         var folders = Directory.GetDirectories(shipped).Where(d => !Path.GetFileName(d).StartsWith('_')).ToList();
         var listed = HandlerGallery.List(shipped);
@@ -175,7 +175,7 @@ public class FileHandlerTests : IDisposable
     [Fact]
     public void Pseudocode_files_get_the_shipped_pack_without_an_install()
     {
-        var shipped = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "Crew.App", "HandlerGallery"));
+        var shipped = RepoRoot.Src("Crew.App", "HandlerGallery");
         if (!Directory.Exists(shipped)) return;
         var pack = HandlerGallery.For(HandlerGallery.List(shipped), "plans/Checkout.PSU", HandlerKinds.Language);
         Assert.Equal("pseudocode", pack?.Slug);

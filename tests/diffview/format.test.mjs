@@ -28,14 +28,26 @@ test("a selection Format's lines go with its request and come back with its answ
   assert.match(main, /case 'docFormatted': formatted\(m\.path, m\.text, m\.version, m\.lines, !!m\.save\)/);
   assert.match(fn(main, 'formatted'), /^function formatted\(path, text, version, lines, save\)/);
   assert.match(view, /case "docFormat":[\s\S]*?DocFormat\?\.Invoke\(S\("path"\), S\("text"\), I\("version"\), lines, B\("save"\)\)/);
-  assert.match(view, /public void Formatted\(string path, string text, int version, int\[\]\? lines = null, bool save = false\) =>\s*Post\(Json\(new \{ type = "docFormatted", path, text, version, lines, save \}\)\)/);
+  assert.match(view, /public void Formatted\(string path, string\? text, int version, int\[\]\? lines = null, bool save = false\) =>\s*Post\(Json\(new \{ type = "docFormatted", path, text, version, lines, save \}\)\)/);
   assert.match(tabs, /_fileCode\.DocFormat \+= \(key, text, version, lines, save\) => _ = FormatAsync\(key, text, version, lines, save\)/);
 });
 
 test('Optimize Imports never answers with a selection, and the page keeps no lines between answers', () => {
-  assert.match(fn(editing, 'optimizeImports'), /ctx\.send\(\{ type: 'docImports', path: d\.path, text: model\.getValue\(\), version: [^}]*\}\)/);
+  assert.match(fn(editing, 'optimizeImports'), /ctx\.send\(\{ type: 'docImports', path: d\.path, text: model\.getValue\(\), version\b[^}]*\}\)/);
   assert.doesNotMatch(fn(editing, 'optimizeImports'), /\blines\b/);
   assert.match(tabs, /_fileCode\.DocImports \+= \(key, text, version\) => _ = FormatAsync\(key, text, version, lines: null, imports: true\)/);
-  assert.match(tabs, /_fileCode\.Formatted\(key, done, version, imports \? null : lines\)/);
+  assert.match(tabs, /_fileCode\.Formatted\(key, save \? answer : apply, version, imports \? null : lines, save\)/);
   assert.doesNotMatch(main, /formatLines/, 'no selection kept on the page: an answer that never came leaves nothing behind');
+});
+
+test('one format at a time on the page; every request answered by Crew, so the next can go', () => {
+  const doc = fn(main, 'formatDoc');
+  assert.match(doc, /const ask = askFormat\(d, version, save, save \? null : \(\) => \{ if \(docOn === path\) formatDoc\(path\); \}\);\s*if \(ask === 'save'\) saveDoc\(path\);\s*if \(ask !== 'send'\) return;/,
+    'Ctrl+S while one is out saves as it is; Ctrl+Alt+L waits for the answer and goes then, on the file still on screen');
+  assert.ok(doc.indexOf('askFormat(') < doc.indexOf("send({ type: 'docFormat'"), 'asked before it is sent');
+  assert.match(fn(main, 'formatted'), /formatAnswered\(d, version\)/, 'an answer frees the file');
+  assert.match(fn(main, 'formatted'), /if \(save\) saveDoc\(path\);[^\n]*\n\s*answered\?\.again\?\.\(\);\s*\}$/, 'the press made meanwhile goes after the answer is in (and saved)');
+  assert.match(fn(editing, 'optimizeImports'), /ops\.askFormat\(d, version, false, \(\) => \{ if \(ed\.getModel\(\) === model\) optimizeImports\(ed\); \}\) !== 'send'\) return;/);
+  assert.match(tabs, /finally\s*\{\s*_formatting\.Remove\(key\);\s*_fileCode\.Formatted\(/, 'answered whatever happened');
+  assert.match(tabs, /_fileCode\.Formatted\(key, save \? text : null, version, lines: null, save\);\s*return;/, 'a request Crew drops is answered too');
 });

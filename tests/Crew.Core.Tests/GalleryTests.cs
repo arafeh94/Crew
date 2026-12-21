@@ -116,7 +116,7 @@ public sealed class GalleryTests : IDisposable
     [Fact]
     public void Shipped_featured_widgets_all_exist()
     {
-        var gallery = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "Crew.App", "WidgetGallery"));
+        var gallery = RepoRoot.Src("Crew.App", "WidgetGallery");
         var items = Gallery.List(gallery);
         Assert.NotEmpty(items);
         var featured = System.Text.Json.JsonSerializer.Deserialize<string[]>(File.ReadAllText(Path.Combine(gallery, Gallery.FeaturedFile)))!;

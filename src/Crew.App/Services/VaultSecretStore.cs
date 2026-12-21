@@ -8,8 +8,10 @@ public sealed class VaultSecretStore : ISecretStore
 {
     private const string UserName = "crew";
     private readonly PasswordVault _vault = new();
-    // Credential Locker reads are slow (100s of ms); keep what we read in memory until it changes.
-    private readonly Dictionary<string, string?> _cache = new();
+    // Credential Locker reads are slow (100s of ms); keep what we read in memory until it changes. The locker matches
+    // names in any case (…/TOKEN finds …/token), so the cache does too: a name written in one case and read in another
+    // gets the value written, not an older one.
+    private readonly Dictionary<string, string?> _cache = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _gate = new();
 
     public string? Get(string resource)

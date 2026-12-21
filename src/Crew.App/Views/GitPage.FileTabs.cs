@@ -908,25 +908,35 @@ internal sealed partial class GitPage
     /// <summary>Files being formatted (Ctrl+Alt+L): a second press while the formatter runs does nothing.</summary>
     private readonly HashSet<string> _formatting = [];
 
+    /// <summary>Files whose Format on save failed and said so: quiet on the next saves until one formats again.</summary>
+    private readonly HashSet<string> _formatFailedOnSave = new(StringComparer.Ordinal);
+
     /// <summary>
     /// Ctrl+Alt+L: formats the file with its language's standard tool and the project's own settings (black or ruff
     /// for Python, Prettier for web files, rustfmt, gofmt; the one Project settings picks first), run in the repo's
     /// folder; the page applies the result as one undoable edit. A formatter that has to be fetched first (uvx, npx)
     /// says so. <paramref name="lines"/>: the selection Format was asked for ([first, last], null for the whole file),
     /// sent back with the text so only its changes apply. <paramref name="save"/>: Ctrl+S with Format on save; the page
-    /// saves once answered, so it always is (with the text as it was when it couldn't be formatted).
-    /// <paramref name="imports"/>: Ctrl+Alt+O, Optimize Imports (ruff's import fixes, or isort), applied the same way to
-    /// the whole file.
+    /// saves once answered, so it always is (with the text as it was when it couldn't be formatted), and a failure there
+    /// says so once per file, not at every Ctrl+S while the code doesn't parse. <paramref name="imports"/>: Ctrl+Alt+O,
+    /// Optimize Imports (ruff's import fixes, or isort), applied the same way to the whole file. Every request is
+    /// answered (the page formats one at a time).
     /// </summary>
     private async Task FormatAsync(string key, string text, int version, int[]? lines, bool save = false, bool imports = false)
     {
         if (TabOf(key) is not { } t || !_formatting.Add(key))
         {
-            if (save) _fileCode.Formatted(key, text, version, save: true);
+            _fileCode.Formatted(key, save ? text : null, version, lines: null, save);
             return;
         }
         var name = RepoFileOps.NameOf(t.Path);
-        var answer = text;
+        var answer = text; // a save's: saved either way
+        string? apply = null; // Ctrl+Alt+L's: the text to put in
+        void Failed(string message)
+        {
+            if (!save) Toast(_root, message, error: true);
+            else if (_formatFailedOnSave.Add(key)) Toast(_root, $"Saved {name} unformatted · {message}"); // once, until it formats again
+        }
         try
         {
             var (repo, path, prefer) = (t.Repo, t.Path, ProjectOf(t.Repo).Formatter);
@@ -941,24 +951,29 @@ internal sealed partial class GitPage
             if (formatter.Downloads) Toast(_root, $"Getting {formatter.Name} (first time only)…");
             var watch = System.Diagnostics.Stopwatch.StartNew();
             var (ok, done, error) = await Task.Run(() => CodeFormat.RunAsync(formatter, text, t.Repo, CancellationToken.None));
-            Log.Write($"timing: {formatter.Name} {(imports ? "sorted the imports of" : "formatted")} {t.Path} in {watch.ElapsedMilliseconds} ms ({(ok ? "ok" : error)})");
+            Log.Write($"timing: {formatter.Name} {(imports ? "sorted the imports of" : "formatted")} {t.Path} in {watch.ElapsedMilliseconds} ms ({(ok ? "ok" : First(error))}){(save ? " on save" : "")}");
             if (!ok)
             {
-                Toast(_root, $"{formatter.Name}: {First(error)}", error: true);
+                Failed($"{formatter.Name}: {First(error)}");
                 return;
             }
-            if (save) answer = done;
+            if (save)
+            {
+                answer = done;
+                _formatFailedOnSave.Remove(key);
+            }
             else if (done == text) Toast(_root, imports ? $"{name}'s imports are in order" : $"{name} is already formatted");
-            else _fileCode.Formatted(key, done, version, imports ? null : lines);
+            else apply = done;
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException)
         {
-            Toast(_root, $"Couldn't format {name}: {First(ex.Message)}", error: true);
+            Log.Write($"git files: couldn't format {t.Path}: {First(ex.Message)}");
+            Failed($"Couldn't format {name}: {First(ex.Message)}");
         }
         finally
         {
             _formatting.Remove(key);
-            if (save) _fileCode.Formatted(key, answer, version, save: true); // then the page saves it
+            _fileCode.Formatted(key, save ? answer : apply, version, imports ? null : lines, save); // a save: then the page saves it
         }
     }
 

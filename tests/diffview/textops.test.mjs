@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import {
   statementEnd, moveStatement, definitions, outline, renameScope, lineDiff, hunksIn, applyHunks, tagPair, pasteIndent,
   dedentFor, saveChanges, PY_INDENT_AFTER, PY_DEDENT_AFTER, PY_DECREASE, toggleCase, bracketDelta, codeOf, maskLines,
-  nameUses, renameTargets, mergeRanges,
+  nameUses, renameTargets, mergeRanges, askFormat, formatAnswered, FORMAT_GIVES_UP,
 } from '../../src/Crew.App/DiffView/src/textops.js';
 
 const L = (s) => s.split('\n');
@@ -307,4 +307,33 @@ test('.editorconfig on save: trims only when asked, never the cursor lines, adds
 test('Toggle Case', () => {
   assert.equal(toggleCase('fooBar'), 'FOOBAR');
   assert.equal(toggleCase('FOO_BAR'), 'foo_bar');
+});
+
+test("formats go one at a time: a Ctrl+S while a selection's is out saves as it is, and nothing of the selection is kept", () => {
+  const d = {};
+  assert.equal(askFormat(d, 7, false, null, 1000), 'send', 'Ctrl+Alt+L on the selected lines');
+  assert.deepEqual(Object.keys(d.formatting).sort(), ['at', 'version'], 'only that one is out: its lines go with the request');
+  assert.equal(askFormat(d, 7, true, null, 1001), 'save', 'Ctrl+S with Format on save meanwhile: saved as it is, no whole-file format');
+  assert.equal(formatAnswered(d, 6), null, 'an answer for another version applies nowhere');
+  assert.deepEqual(formatAnswered(d, 7), { again: null }, 'answered: the file is free again');
+  assert.equal(formatAnswered(d, 7), null, 'answered once');
+  assert.equal(askFormat(d, 8, true, null, 2000), 'send', 'free again: Format on save goes');
+  assert.deepEqual(formatAnswered(d, 8), { again: null });
+  askFormat(d, 9, false, null, 3000);
+  assert.equal(askFormat(d, 9, false, null, 3000 + FORMAT_GIVES_UP), 'send', 'one never answered stops blocking after a while');
+});
+
+test('a Ctrl+Alt+L or Ctrl+Alt+O pressed while a format is out waits, the latest only, and goes with the answer', () => {
+  const d = {};
+  const format = () => 'format';
+  const imports = () => 'imports';
+  assert.equal(askFormat(d, 3, false, format, 1000), 'send');
+  assert.equal(askFormat(d, 3, false, format, 1001), null, 'Ctrl+Alt+L again meanwhile: waits');
+  assert.equal(askFormat(d, 3, false, imports, 1002), null, 'then Ctrl+Alt+O: the latest press waits instead');
+  assert.equal(askFormat(d, 3, true, format, 1003), 'save', 'Ctrl+S meanwhile saves as it is and keeps the press waiting');
+  assert.equal(formatAnswered(d, 2), null, 'a late answer of another version: nothing goes');
+  assert.equal(formatAnswered(d, 3).again, imports, 'the answer hands the waiting press back, to make now');
+  assert.equal(d.formatting, null, 'and the file is free for it');
+  assert.equal(askFormat(d, 4, false, imports, 1004), 'send');
+  assert.deepEqual(formatAnswered(d, 4), { again: null }, 'nothing pressed meanwhile: nothing more');
 });

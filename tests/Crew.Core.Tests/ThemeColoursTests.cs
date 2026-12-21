@@ -9,7 +9,7 @@ namespace Crew.Core.Tests;
 /// </summary>
 public sealed class ThemeColoursTests
 {
-    private static readonly string App = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "Crew.App"));
+    private static readonly string App = RepoRoot.Src("Crew.App");
 
     /// <summary>
     /// The files allowed their own colours: the theme (its palettes, and the WinUI keys it writes for built-in

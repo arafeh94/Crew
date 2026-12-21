@@ -99,4 +99,24 @@ public static partial class EnvFile
             var found = vars.TryGetValue(name, out var v) ? v : outer?.GetValueOrDefault(name);
             return !string.IsNullOrEmpty(found) ? found : m.Groups["def"].Success ? m.Groups["def"].Value : "";
         });
+
+    /// <summary>
+    /// Windows' environment as Crew's process has it (PATH, USERPROFILE …), names in any case as Windows takes them: what
+    /// ${NAME} in a run's or a terminal's variables falls back on, so PATH=${PATH};C:\tools adds to PATH.
+    /// </summary>
+    public static Dictionary<string, string> Process()
+    {
+        var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (System.Collections.DictionaryEntry e in Environment.GetEnvironmentVariables())
+            if (e.Key is string k && e.Value is string v) env[k] = v;
+        return env;
+    }
+
+    /// <summary>What ${NAME} reads while variables are added in order: <paramref name="outer"/> (Windows'), then each one set (a copy, any case).</summary>
+    public static Dictionary<string, string> Known(IReadOnlyDictionary<string, string>? outer)
+    {
+        var known = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (k, v) in outer ?? new Dictionary<string, string>()) known[k] = v;
+        return known;
+    }
 }

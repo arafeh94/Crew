@@ -854,3 +854,37 @@ export function mergeRanges(ranges) {
   }
   return out;
 }
+
+// ---------------------------------------------------------------- Format: one at a time per file
+
+/** How long a format may stay out before the file can be formatted again anyway (the slowest formatter, fetched, gives up at 3 min). */
+export const FORMAT_GIVES_UP = 5 * 60 * 1000;
+
+/**
+ * Asks to format the file `d` (Ctrl+Alt+L, Ctrl+S with Format on save, Optimize Imports): one at a time, so each answer
+ * is the one asked for. 'send': asked, and d.formatting holds only that one is out (its version, when); the lines a
+ * selection's format may change go with its request and come back with its answer, never kept here. While one is out,
+ * a save gives 'save' (save as it is: the answer still goes to the lines it was asked for, and a selection's never
+ * becomes the whole file's) and anything else null: its `again` (the press, to make once more) waits, the latest one
+ * only, and {@link formatAnswered} hands it back when the answer comes.
+ */
+export function askFormat(d, version, save = false, again = null, now = Date.now()) {
+  if (d.formatting && now - d.formatting.at < FORMAT_GIVES_UP) {
+    if (save) return 'save';
+    if (again) d.formatting.again = again;
+    return null;
+  }
+  d.formatting = { version, at: now };
+  return 'send';
+}
+
+/**
+ * Crew answered a format of `version`: { again } (the press made meanwhile, to make now; null when none), and the file
+ * is free to format again; null when no format of that version is out (a late answer, to apply nowhere).
+ */
+export function formatAnswered(d, version) {
+  if (!d.formatting || d.formatting.version !== version) return null;
+  const again = d.formatting.again ?? null;
+  d.formatting = null;
+  return { again };
+}

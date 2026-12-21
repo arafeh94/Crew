@@ -113,6 +113,19 @@ public sealed class SettingsEdit
             ? type.GetGenericArguments()[0]
             : null;
 
+    /// <summary>
+    /// A list one page edits while another can change it too (Project settings' Hidden and Files' Hide): the list as it
+    /// is <paramref name="now"/>, with only what the page added and removed since <paramref name="opened"/> done to it,
+    /// so a change made elsewhere meanwhile stays. In <paramref name="now"/>'s order, added ones after.
+    /// </summary>
+    public static List<string> Apply(IEnumerable<string> now, IEnumerable<string> opened, IEnumerable<string> edited, StringComparer comparer)
+    {
+        var removed = opened.Except(edited, comparer).ToHashSet(comparer);
+        var list = now.Where(x => !removed.Contains(x)).Distinct(comparer).ToList();
+        list.AddRange(edited.Except(opened, comparer).Where(x => !list.Contains(x, comparer)));
+        return list;
+    }
+
     /// <summary>The copy was saved: changes are counted from here (the page can stay open).</summary>
     public void Saved()
     {

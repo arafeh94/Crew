@@ -155,7 +155,7 @@ internal sealed partial class GitPage
             return;
         }
         // In the project's environment (Project settings): its .env files, variables, working folder and source folders.
-        var (run, problem) = ProjectRuns.Command(repo, c, runs.Project, ReadIfThere, SourceRoots(repo), name => Runs.ProjectSecret(repo, name));
+        var (run, problem) = ProjectRuns.Command(repo, c, runs.Project, ReadIfThere, SourceRoots(repo), name => Runs.ProjectSecret(repo, name), EnvFile.Process());
         if (run is null)
         {
             Toast(_root, problem ?? $"Crew doesn't know how to run {name}", error: true);

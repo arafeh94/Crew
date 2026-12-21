@@ -276,12 +276,13 @@ internal sealed class MonacoDiffView
     }
 
     /// <summary>
-    /// The formatted text for <see cref="DocFormat"/> or <see cref="DocImports"/>: applied as one undoable edit, unless
-    /// typed on since. <paramref name="lines"/>: the request's own (a selection's, from DocFormat), so only their changes
-    /// apply; null for the whole file (always for Optimize Imports). With <paramref name="save"/> the page saves the
-    /// file after it (Format on save).
+    /// The answer to <see cref="DocFormat"/> or <see cref="DocImports"/>: the text, applied as one undoable edit unless
+    /// typed on since (null: nothing to apply, it failed or nothing changed). <paramref name="lines"/>: the request's own
+    /// (a selection's, from DocFormat), so only their changes apply; null for the whole file (always for Optimize
+    /// Imports). With <paramref name="save"/> the page saves the file after it (Format on save). Every format is
+    /// answered: the page sends the next one only then.
     /// </summary>
-    public void Formatted(string path, string text, int version, int[]? lines = null, bool save = false) =>
+    public void Formatted(string path, string? text, int version, int[]? lines = null, bool save = false) =>
         Post(Json(new { type = "docFormatted", path, text, version, lines, save }));
 
     /// <summary>The file wasn't written (an error, or the user kept the folder's version): auto-save waits for Ctrl+S.</summary>

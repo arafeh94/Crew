@@ -285,6 +285,9 @@ public class ProjectSettingsTests
         Assert.Equal([""], ProjectRuns.Formatters(new ProjectInfo(ProjectKinds.Go, "")));
     }
 
+    /// <summary>The environment a terminal would have had: Windows', with its PATH (named Path, as Windows has it).</summary>
+    private static readonly Dictionary<string, string> Windows = new(StringComparer.OrdinalIgnoreCase) { ["Path"] = @"C:\Windows", ["USERPROFILE"] = @"C:\Users\me" };
+
     [Fact]
     public void Terminals_start_with_the_venv_and_node_tools_on_PATH()
     {
@@ -293,19 +296,19 @@ public class ProjectSettingsTests
         bool Exists(string f) => f == venvPy || f == bin;
         var s = new ProjectSettings { Variables = [new() { Name = "MODE", Value = "dev" }] };
 
-        var env = ProjectRuns.TerminalEnv(Repo, s, Exists, _ => null, _ => null, @"C:\Windows");
+        var env = ProjectRuns.TerminalEnv(Repo, s, Exists, _ => null, _ => null, Windows);
         Assert.Equal(Path.Combine(Repo, ".venv"), env["VIRTUAL_ENV"]);
         Assert.Equal($@"{Path.Combine(Repo, ".venv", "Scripts")};{bin};C:\Windows", env["PATH"]);
         Assert.Equal("dev", env["MODE"]);
 
         s.PythonInterpreter = @"D:\envs\py311\Scripts\python.exe";
         s.NodeRunner = @"C:\node20\node.exe";
-        env = ProjectRuns.TerminalEnv(Repo, s, Exists, _ => null, _ => null, @"C:\Windows");
+        env = ProjectRuns.TerminalEnv(Repo, s, Exists, _ => null, _ => null, Windows);
         Assert.Equal(@"D:\envs\py311", env["VIRTUAL_ENV"]);
         Assert.Equal($@"D:\envs\py311\Scripts;{bin};C:\node20;C:\Windows", env["PATH"]);
 
         s.ActivateTools = false;
-        env = ProjectRuns.TerminalEnv(Repo, s, Exists, _ => null, _ => null, @"C:\Windows");
+        env = ProjectRuns.TerminalEnv(Repo, s, Exists, _ => null, _ => null, Windows);
         Assert.False(env.ContainsKey("PATH"));
         Assert.False(env.ContainsKey("VIRTUAL_ENV"));
         Assert.Equal("dev", env["MODE"]);
@@ -355,6 +358,236 @@ public class ProjectSettingsTests
         own.Run = true;
         Assert.True(ProjectRuns.SetRun(commands, Repo, ""));
         Assert.Equal([any], commands);
+    }
+
+    // ---- Secret variables in the locker: names in any case, a Save tried again ---------------------------------------
+
+    /// <summary>
+    /// The credential locker as Windows has it: a name in any case finds the same entry. Removes can be made to fail, and
+    /// the n-th write (<see cref="FailWrite"/>, counted from <see cref="Writes"/>).
+    /// </summary>
+    private sealed class Locker : ISecretStore
+    {
+        public readonly Dictionary<string, string> Kept = new(StringComparer.OrdinalIgnoreCase);
+        public int FailRemoves;
+        public int Writes;
+        public int FailWrite;
+        public string? Get(string resource) => Kept.GetValueOrDefault(resource);
+        public void Set(string resource, string value)
+        {
+            if (++Writes == FailWrite) throw new InvalidOperationException("The locker said no");
+            Kept.Remove(resource);
+            Kept[resource] = value;
+        }
+        public void Remove(string resource)
+        {
+            if (FailRemoves > 0)
+            {
+                FailRemoves--;
+                throw new InvalidOperationException("The locker said no");
+            }
+            Kept.Remove(resource);
+        }
+    }
+
+    /// <summary>A store on a file never written (only its secrets are used).</summary>
+    private static RunConfigStore StoreOn(ISecretStore secrets) => new(Path.Combine(Path.GetTempPath(), "crew-none-" + Guid.NewGuid().ToString("N")[..8], "run-configs.json"), secrets);
+
+    private static HashSet<string> Gone(params string[] names) => new(names, ProjectSecrets.Names);
+
+    [Fact]
+    public void A_secret_renamed_only_in_case_keeps_its_value()
+    {
+        var store = StoreOn(new Locker());
+        store.SetProjectSecret(Repo, "token", "t0k3n");
+        var row = new VariableEdit { Var = new() { Name = "TOKEN", Secret = true }, Kept = "token" };
+
+        ProjectSecrets.Keep(store, Repo, [row], Gone("token"));
+
+        Assert.Equal("t0k3n", store.ProjectSecret(Repo, "TOKEN"));
+        Assert.Equal("TOKEN", row.Kept);
+        Assert.Equal("t0k3n", ProjectRuns.Variables(Repo, new ProjectSettings { Variables = [row.Var] }, _ => null, n => store.ProjectSecret(Repo, n))["TOKEN"]);
+
+        // token and TOKEN are one variable (Windows' environment, the locker): two rows can't take both names.
+        Assert.Equal("token", ProjectSecrets.Twice(["token", "MODE", " TOKEN "]));
+        Assert.Null(ProjectSecrets.Twice(["token", "MODE", "", " "]));
+
+        // TOKEN typed while token, renamed away, still holds the old value: each ends with its own, neither removed.
+        store.SetProjectSecret(Repo, "token", "old");
+        var away = new VariableEdit { Var = new() { Name = "OTHER", Secret = true }, Kept = "token" };
+        var typed = new VariableEdit { Var = new() { Name = "TOKEN", Secret = true }, Typed = "new" };
+        ProjectSecrets.Keep(store, Repo, [away, typed], Gone());
+        Assert.Equal(("old", "new"), (store.ProjectSecret(Repo, "OTHER"), store.ProjectSecret(Repo, "TOKEN")));
+        Assert.Equal(("OTHER", "TOKEN", (string?)null), (away.Kept, typed.Kept, typed.Typed));
+    }
+
+    [Fact]
+    public void A_Save_tried_again_after_a_failure_keeps_a_renamed_secret()
+    {
+        // API_KEY renamed KEY; Save moves it, then the settings can't be written (a locked file); Save again.
+        var locker = new Locker();
+        var store = StoreOn(locker);
+        store.SetProjectSecret(Repo, "API_KEY", "sk-1");
+        var row = new VariableEdit { Var = new() { Name = "KEY", Secret = true }, Kept = "API_KEY" };
+        var gone = Gone("API_KEY"); // saved as a secret before
+
+        ProjectSecrets.Keep(store, Repo, [row], gone);
+        ProjectSecrets.Keep(store, Repo, [row], gone); // the retry, with the rows as the first try left them
+
+        Assert.Equal("sk-1", store.ProjectSecret(Repo, "KEY"));
+        Assert.Null(store.ProjectSecret(Repo, "API_KEY"));
+        Assert.Equal(("KEY", (string?)null), (row.Kept, row.Typed));
+        Assert.Empty(gone);
+        Assert.Single(locker.Kept);
+
+        // A rename whose old name holds nothing moves nothing, and removes nothing under the new name: the row shows the
+        // value that name holds, the one runs get.
+        var empty = new VariableEdit { Var = new() { Name = "KEY", Secret = true }, Kept = "NEVER_KEPT" };
+        ProjectSecrets.Keep(store, Repo, [empty], Gone());
+        Assert.Equal("sk-1", store.ProjectSecret(Repo, "KEY"));
+        Assert.Equal("KEY", empty.Kept);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Secrets_swapped_or_renamed_in_a_chain_keep_their_values_whichever_write_fails(bool chain)
+    {
+        // A↔B swapped, or A→B and B→C: the locker fails on the first, second … write, and Save is tried again.
+        for (var n = 1; n <= 4; n++)
+        {
+            var locker = new Locker();
+            var store = StoreOn(locker);
+            store.SetProjectSecret(Repo, "A", "a");
+            store.SetProjectSecret(Repo, "B", "b");
+            VariableEdit[] rows =
+            [
+                new() { Var = new() { Name = "B", Secret = true }, Kept = "A" },
+                new() { Var = new() { Name = chain ? "C" : "A", Secret = true }, Kept = "B" },
+            ];
+            var gone = Gone("A", "B"); // saved before
+            (locker.Writes, locker.FailWrite) = (0, n);
+
+            try { ProjectSecrets.Keep(store, Repo, rows, gone); }
+            catch (InvalidOperationException) { }
+            // Whatever failed, each row's value is still in the locker where the row says.
+            Assert.Equal(["a", "b"], rows.Select(r => store.ProjectSecret(Repo, r.Kept!)));
+
+            ProjectSecrets.Keep(store, Repo, rows, gone);
+
+            Assert.Equal(["a", "b"], rows.Select(r => store.ProjectSecret(Repo, r.Var.Name)));
+            Assert.Equal(rows.Select(r => r.Var.Name), rows.Select(r => r.Kept));
+            Assert.All(rows, r => Assert.Null(r.Moving));
+            Assert.Equal(2, locker.Kept.Count); // A, in the chain, and any value parked aside removed
+            Assert.Empty(gone);
+        }
+    }
+
+    [Fact]
+    public void A_secret_removed_and_added_again_with_nothing_typed_shows_the_value_runs_get()
+    {
+        // TOKEN's row removed, a TOKEN row added back, nothing typed, Save: the value stays (runs read it by name), and
+        // the row says so (Saved, not an empty Value).
+        var store = StoreOn(new Locker());
+        store.SetProjectSecret(Repo, "TOKEN", "t");
+        var again = new VariableEdit { Var = new() { Name = "TOKEN", Secret = true } };
+
+        ProjectSecrets.Keep(store, Repo, [again], Gone("TOKEN"));
+
+        Assert.Equal("t", store.ProjectSecret(Repo, "TOKEN"));
+        Assert.Equal("TOKEN", again.Kept);
+    }
+
+    [Fact]
+    public void A_locker_failing_part_way_is_finished_by_the_retry()
+    {
+        var locker = new Locker();
+        var store = StoreOn(locker);
+        store.SetProjectSecret(Repo, "API_KEY", "sk-1");
+        store.SetProjectSecret(Repo, "OLD", "o");
+        store.SetProjectSecret(Repo, "PLAIN", "p");
+        var renamed = new VariableEdit { Var = new() { Name = "KEY", Secret = true }, Kept = "API_KEY" };
+        var typed = new VariableEdit { Var = new() { Name = "NEW", Secret = true }, Typed = "n" };
+        var unlocked = new VariableEdit { Var = new() { Name = "PLAIN", Value = "p" }, Kept = "PLAIN" };
+        var rows = new[] { renamed, typed, unlocked };
+        var gone = Gone("OLD"); // a removed row's
+        locker.FailRemoves = 1;
+
+        Assert.Throws<InvalidOperationException>(() => ProjectSecrets.Keep(store, Repo, rows, gone));
+        ProjectSecrets.Keep(store, Repo, rows, gone);
+
+        Assert.Equal(("sk-1", "n"), (store.ProjectSecret(Repo, "KEY"), store.ProjectSecret(Repo, "NEW")));
+        Assert.Equal(2, locker.Kept.Count); // API_KEY, OLD and PLAIN removed
+        Assert.Equal(("KEY", "NEW", (string?)null), (renamed.Kept, typed.Kept, unlocked.Kept));
+    }
+
+    // ---- Hidden, paths from the repo's top, Windows' environment ------------------------------------------------------
+
+    [Fact]
+    public void Hidden_saved_from_the_tab_keeps_what_Files_hid_or_showed_meanwhile()
+    {
+        // The tab opened with build and docs hidden, then added out and took docs away. Meanwhile Files hid dist and
+        // showed build again: Save takes the tab's two changes onto Files' list as it is now.
+        Assert.Equal(["dist", "out"], SettingsEdit.Apply(now: ["dist", "docs"], opened: ["build", "docs"], edited: ["build", "out"], StringComparer.Ordinal));
+        Assert.Equal(["a", "b"], SettingsEdit.Apply(now: ["a"], opened: [], edited: ["b", "a"], StringComparer.Ordinal)); // added twice: once
+    }
+
+    [Fact]
+    public void Paths_from_the_repo_s_top_may_start_with_a_slash()
+    {
+        Assert.Equal(Path.Combine(Repo, "config", ".env"), RepoFileOps.FromTop(Repo, "/config/.env"));
+        Assert.Equal(Path.Combine(Repo, "src"), RepoFileOps.FromTop(Repo, @" \src\ "));
+        Assert.Equal(Path.Combine(Repo, "lib"), RepoFileOps.FromTop(Repo, "lib"));
+        Assert.Equal(Repo, RepoFileOps.FromTop(Repo, "/"));
+        Assert.Equal(@"D:\keys\app.env", RepoFileOps.FromTop(Repo, @"D:\keys\app.env")); // a drive: as it is
+        Assert.Equal(@"\\server\share\app", RepoFileOps.FromTop(Repo, @"\\server\share\app")); // a share too
+        Assert.Equal("D:/keys/app.env", RepoFileOps.FromTop(Repo, "D:/keys/app.env"));
+        // A drive without its separator is a drive's current folder (whatever the process has): a name in the repo here.
+        Assert.False(RepoFileOps.HasRoot("C:app.env"));
+        Assert.False(RepoFileOps.HasRoot("C:"));
+        Assert.True(RepoFileOps.HasRoot(@"C:\"));
+        Assert.StartsWith(Repo + Path.DirectorySeparatorChar, RepoFileOps.FromTop(Repo, "C:app.env"));
+        Assert.StartsWith(Repo + Path.DirectorySeparatorChar, RepoFileOps.FromTop(Repo, "C:"));
+        Assert.Equal("config/.env", RepoFileOps.Setting(Repo, Path.Combine(Repo, "config", ".env")));
+        Assert.Equal(@"D:\keys\app.env", RepoFileOps.Setting(Repo, @"D:\keys\app.env")); // Browse outside the repo: kept in full
+
+        var files = new Dictionary<string, string> { [Path.Combine(Repo, "config", ".env")] = "MODE=dev\n" };
+        var s = new ProjectSettings { EnvFiles = ["/config/.env"], SourceFolders = ["/src"], WorkDir = @"\\server\share\app" };
+        Assert.Equal("dev", ProjectRuns.Variables(Repo, s, f => files.GetValueOrDefault(f), _ => null)["MODE"]);
+        Assert.Equal([Path.Combine(Repo, "src")], ProjectRuns.Roots(Repo, [], s));
+        Assert.Equal(@"\\server\share\app", ProjectRuns.WorkFolder(Repo, s));
+
+        var c = new RunConfig { File = "app.py", Kind = RunKinds.Python, Name = "app.py", Interpreter = "python", TestRunner = "none", EnvFiles = ["/config/.env"], WorkDir = "/jobs/" };
+        var (run, problem) = RunConfigs.Command(Repo, c, f => files.GetValueOrDefault(f));
+        Assert.Null(problem);
+        Assert.Equal("dev", run!.Env!["MODE"]);
+        Assert.Equal(Path.Combine(Repo, "jobs"), run.Folder);
+    }
+
+    [Fact]
+    public void A_variable_s_NAME_falls_back_on_Windows_environment()
+    {
+        var s = new ProjectSettings { Variables = [new() { Name = "PATH", Value = @"${PATH};C:\tools" }, new() { Name = "DATA", Value = @"${userprofile}\data" }] };
+
+        var env = ProjectRuns.Variables(Repo, s, _ => null, _ => null, Windows);
+        Assert.Equal(@"C:\Windows;C:\tools", env["PATH"]);
+        Assert.Equal(@"C:\Users\me\data", env["DATA"]);
+
+        // A terminal with the project's tools: they first, then the PATH the variable made.
+        var venvPy = Path.Combine(Repo, ".venv", "Scripts", "python.exe");
+        var term = ProjectRuns.TerminalEnv(Repo, s, f => f == venvPy, _ => null, _ => null, Windows);
+        Assert.Equal($@"{Path.Combine(Repo, ".venv", "Scripts")};C:\Windows;C:\tools", term["PATH"]);
+
+        // A run configuration's own variables and .env files too.
+        var c = new RunConfig
+        {
+            File = "app.py", Kind = RunKinds.Python, Name = "app.py", Interpreter = "python", TestRunner = "none",
+            EnvFiles = [".env"], Env = new() { ["PATH"] = @"${PATH};D:\bin" },
+        };
+        var run = RunConfigs.Command(Repo, c, f => f == Path.Combine(Repo, ".env") ? "CACHE=${USERPROFILE}\\cache\n" : null, outer: Windows).Run!;
+        Assert.Equal(@"C:\Windows;D:\bin", run.Env!["PATH"]);
+        Assert.Equal(@"C:\Users\me\cache", run.Env["CACHE"]);
+        Assert.Equal(@"C:\Windows;D:\bin", ProjectRuns.Command(Repo, c, s, f => f == Path.Combine(Repo, ".env") ? "" : null, [], _ => null, Windows).Run!.Env!["PATH"]); // the configuration's own wins
     }
 
     [Fact]

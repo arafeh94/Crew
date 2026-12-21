@@ -1015,7 +1015,7 @@ public class ChatDeliveryTests
     [Fact]
     public void The_built_in_relay_is_one_https_constant_beside_the_app_registration()
     {
-        var app = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "Crew.App"));
+        var app = RepoRoot.Src("Crew.App");
         var clock = File.ReadAllText(Path.Combine(app, "Services", "TeamsClock.cs"));
         var m = System.Text.RegularExpressions.Regex.Match(clock, "public const string DefaultChatRelayUrl = \"([^\"]+)\";");
         Assert.True(m.Success, "TeamsClock.DefaultChatRelayUrl not found");

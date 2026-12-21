@@ -27,24 +27,27 @@ public static class ProjectRuns
 
     /// <summary>The folders for PYTHONPATH after the repo: PyCharm's (<paramref name="idea"/>), then the project's own.</summary>
     public static IReadOnlyList<string> Roots(string repo, IReadOnlyList<string> idea, ProjectSettings? s) =>
-        idea.Concat((s?.SourceFolders ?? []).Select(f => Full(repo, f)))
+        idea.Concat((s?.SourceFolders ?? []).Where(f => f.Trim().Length > 0).Select(f => RepoFileOps.FromTop(repo, f)))
             .Where(r => !SamePath(r, repo))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
     /// <summary>
     /// The project's environment: its .env files in order (one that isn't there is skipped), then its variables (a
     /// secret one's value from <paramref name="secret"/>, by name; none kept: left out). ${NAME} in a plain value is
-    /// filled from what's above it; a secret is taken as it is.
+    /// filled from what's above it, then from <paramref name="outer"/> (Windows' environment, <see cref="EnvFile.Process"/>):
+    /// PATH=${PATH};C:\tools adds to PATH. A secret is taken as it is.
     /// </summary>
     /// <param name="read">A file's text, or null when it isn't there.</param>
-    public static Dictionary<string, string> Variables(string repo, ProjectSettings? s, Func<string, string?> read, Func<string, string?> secret)
+    public static Dictionary<string, string> Variables(string repo, ProjectSettings? s, Func<string, string?> read, Func<string, string?> secret,
+        IReadOnlyDictionary<string, string>? outer = null)
     {
         var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (s is null) return env;
+        var known = EnvFile.Known(outer);
         foreach (var f in s.EnvFiles.Where(f => f.Trim().Length > 0))
         {
-            if (read(Full(repo, f)) is not { } text) continue;
-            foreach (var (k, v) in EnvFile.Parse(text, env)) env[k] = v;
+            if (read(RepoFileOps.FromTop(repo, f)) is not { } text) continue;
+            foreach (var (k, v) in EnvFile.Parse(text, known)) env[k] = known[k] = v;
         }
         foreach (var v in s.Variables)
         {
@@ -52,9 +55,9 @@ public static class ProjectRuns
             if (name.Length == 0) continue;
             if (v.Secret)
             {
-                if (secret(name) is { } kept) env[name] = kept;
+                if (secret(name) is { } kept) env[name] = known[name] = kept;
             }
-            else env[name] = EnvFile.Fill(v.Value, env);
+            else env[name] = known[name] = EnvFile.Fill(v.Value, known);
         }
         return env;
     }
@@ -64,7 +67,9 @@ public static class ProjectRuns
     /// project's when it names none), PYTHONPATH with the project's source folders, and the project's variables under
     /// its own (the configuration's .env files and variables win).
     /// </summary>
-    public static (FileRun? Run, string? Problem) Command(string repo, RunConfig c, ProjectSettings? s, Func<string, string?> read, IReadOnlyList<string> idea, Func<string, string?> secret)
+    /// <param name="outer">Windows' environment (<see cref="EnvFile.Process"/>), for ${NAME} in the variables.</param>
+    public static (FileRun? Run, string? Problem) Command(string repo, RunConfig c, ProjectSettings? s, Func<string, string?> read, IReadOnlyList<string> idea, Func<string, string?> secret,
+        IReadOnlyDictionary<string, string>? outer = null)
     {
         var effective = c;
         if (s is not null && c.WorkDir.Trim().Length == 0 && s.WorkDir.Trim().Length > 0)
@@ -72,21 +77,17 @@ public static class ProjectRuns
             effective = c.Copy();
             effective.WorkDir = s.WorkDir.Trim();
         }
-        var (run, problem) = RunConfigs.Command(repo, effective, read, Roots(repo, idea, s));
+        var (run, problem) = RunConfigs.Command(repo, effective, read, Roots(repo, idea, s), outer);
         if (run is null) return (null, problem);
-        var env = Variables(repo, s, read, secret);
+        var env = Variables(repo, s, read, secret, outer);
         if (env.Count == 0) return (run, null);
         foreach (var (k, v) in run.Env ?? new Dictionary<string, string>()) env[k] = v;
         return (run with { Env = env }, null);
     }
 
     /// <summary>Where the project's runs and terminals start: its working folder, full (else the repo).</summary>
-    public static string WorkFolder(string repo, ProjectSettings? s)
-    {
-        var dir = (s?.WorkDir ?? "").Trim().Trim('/', '\\');
-        if (dir.Length == 0 || dir == ".") return repo;
-        return Full(repo, dir);
-    }
+    public static string WorkFolder(string repo, ProjectSettings? s) =>
+        (s?.WorkDir ?? "").Trim().Trim('/', '\\') is "" or "." ? repo : RepoFileOps.FromTop(repo, s!.WorkDir);
 
     /// <summary>
     /// The project's tools for a terminal: its venv (the project's Python when that's a venv's, else .venv, venv or env
@@ -116,11 +117,14 @@ public static class ProjectRuns
     /// <summary>
     /// The environment for a terminal of the project (Open in terminal, ▶, Run tests): its variables, and with
     /// <see cref="ProjectSettings.ActivateTools"/> its venv active (VIRTUAL_ENV, its Scripts first on PATH) and its
-    /// node tools on PATH. <paramref name="pathNow"/> is the PATH the terminal would have had.
+    /// node tools on PATH. <paramref name="outer"/> is the environment the terminal would have had (Windows', <see
+    /// cref="EnvFile.Process"/>): its PATH comes after the tools, and ${NAME} in the variables falls back on it.
     /// </summary>
-    public static Dictionary<string, string> TerminalEnv(string repo, ProjectSettings? s, Func<string, bool> exists, Func<string, string?> read, Func<string, string?> secret, string? pathNow)
+    public static Dictionary<string, string> TerminalEnv(string repo, ProjectSettings? s, Func<string, bool> exists, Func<string, string?> read, Func<string, string?> secret,
+        IReadOnlyDictionary<string, string>? outer)
     {
-        var env = Variables(repo, s, read, secret);
+        var env = Variables(repo, s, read, secret, outer);
+        var pathNow = outer is not null && EnvFile.Known(outer).TryGetValue("PATH", out var p) ? p : null;
         if (!(s?.ActivateTools ?? true)) return env;
         var (venv, first) = Tools(repo, s, exists);
         if (venv is not null) env["VIRTUAL_ENV"] = venv;
@@ -198,13 +202,6 @@ public static class ProjectRuns
     }
 
     // ---- Paths ---------------------------------------------------------------------------------------------------
-
-    /// <summary>A path from the repo's top ("/" or "\"), or a full one, as a full path.</summary>
-    public static string Full(string repo, string path)
-    {
-        var p = path.Trim();
-        return Path.IsPathRooted(p) ? p : Path.GetFullPath(Path.Combine(repo, p.Replace('/', '\\')));
-    }
 
     private static bool IsPath(string s) => s.Contains('\\') || s.Contains('/');
 

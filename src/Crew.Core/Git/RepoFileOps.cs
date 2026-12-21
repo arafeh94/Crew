@@ -51,6 +51,32 @@ public static class RepoFileOps
     public static string Full(string repo, string rel) =>
         rel.Length == 0 ? Path.GetFullPath(repo) : Path.GetFullPath(Path.Combine(repo, rel.Replace('/', Path.DirectorySeparatorChar)));
 
+    /// <summary>
+    /// A path a setting keeps (an .env file, a source or working folder) as a full path: one with a drive ("C:\…") or a
+    /// share ("\\server\…") as it is; any other from the repo's top, with or without "/" or "\" first ("/config/.env"
+    /// is the repo's, not the drive's; "C:app.env", a drive's current folder, is a name in the repo too). Run
+    /// configurations and Project settings read their paths through this one.
+    /// </summary>
+    public static string FromTop(string repo, string path)
+    {
+        var p = path.Trim();
+        if (HasRoot(p)) return Path.TrimEndingDirectorySeparator(p);
+        var rel = p.TrimStart('/', '\\').Replace('/', Path.DirectorySeparatorChar);
+        // Join, not Combine: Combine would take "C:app.env" as rooted and leave the repo.
+        return Path.TrimEndingDirectorySeparator(Path.GetFullPath(rel.Length == 0 ? repo : Path.Join(repo, rel)));
+    }
+
+    /// <summary>
+    /// A path with a drive or a share of its own ("C:\x", "C:/x", "\\server\share"), not one from the repo's top. A drive
+    /// takes its separator: "C:" and "C:app.env" (the drive's current folder, whatever that is) are not rooted here.
+    /// </summary>
+    public static bool HasRoot(string path) =>
+        (path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] is '\\' or '/')
+        || (path.Length >= 2 && path[0] is '\\' or '/' && path[1] is '\\' or '/');
+
+    /// <summary>A path picked (Browse) as a setting keeps it: from the repo's top with "/" when it's in the repo, else in full.</summary>
+    public static string Setting(string repo, string full) => Rel(repo, full) is { Length: > 0 } rel ? rel : full;
+
     /// <summary>A full path as a path from the repo's top, or null when it's outside the repo (or the top itself: "").</summary>
     public static string? Rel(string repo, string full)
     {

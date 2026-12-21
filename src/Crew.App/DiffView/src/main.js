@@ -29,6 +29,7 @@ import { hasService, serviceSuggestions, warmService } from './services.js'; // 
 // The standard editing keys and behaviours (PyCharm's keymap, VS Code's where free): see editing.js and keymap.js.
 import { setupEditing, editFile, beforeSave, setRules, formatScope, onlyLines, editingColours, indentOutAfter } from './editing.js';
 import { mayWrite, base64 } from './viewerbridge.js'; // which file a viewer frame may write; bytes for Crew
+import { askFormat, formatAnswered } from './textops.js'; // Format: one at a time per file
 
 self.MonacoEnvironment = {
   getWorker: () => new Worker(new URL('./editor.worker.js', import.meta.url), { type: 'module' }),
@@ -673,26 +674,35 @@ function saveKey(path) {
 function formatDoc(path, save = false) {
   const d = docs.get(path);
   if (!d?.model || d.readOnly) return;
+  const version = d.model.getAlternativeVersionId();
+  // One at a time: Ctrl+S while one is out saves as it is (that one's answer still goes to its own lines); another
+  // Ctrl+Alt+L waits and goes when the answer comes, if the file is still the one on screen.
+  const ask = askFormat(d, version, save, save ? null : () => { if (docOn === path) formatDoc(path); });
+  if (ask === 'save') saveDoc(path);
+  if (ask !== 'send') return;
   // A selection: its lines only. Format on save: the whole file.
   const lines = !save && one?.getModel() === d.model ? formatScope(one) : null;
-  send({ type: 'docFormat', path, text: d.model.getValue(), version: d.model.getAlternativeVersionId(), lines, save });
+  send({ type: 'docFormat', path, text: d.model.getValue(), version, lines, save });
 }
 
 /**
  * The formatted text, as one edit that Ctrl+Z takes back: only the stretch between the first and the last character
  * that differ is replaced, so the cursor, folds and bookmarks outside it stay. Dropped when typed on meanwhile. `lines`:
  * the selection the format was asked for (its request's, echoed), null for the whole file. save: Ctrl+S's (Format on
- * save), so the file is saved after it either way.
+ * save), so the file is saved after it either way. text null: nothing to apply (it failed, or there was nothing to
+ * change); Crew answers every format, so the next one can go.
  */
 function formatted(path, text, version, lines, save) {
   const d = docs.get(path);
   if (!d?.model) return;
-  if (d.model.getAlternativeVersionId() === version) {
+  const answered = formatAnswered(d, version); // the file is free to format again (a press made meanwhile goes below)
+  if (answered && text != null && d.model.getAlternativeVersionId() === version) {
     const only = Array.isArray(lines) && lines.length === 2 ? onlyLines(d.model, text, lines) : text;
     if (only === null) send({ type: 'toast', text: 'The selected lines are formatted already' });
     else if (putText(d.model, only)) textToViewer(d); // formatted while its editor shows (Ctrl+Alt+L there): it shows the new text
   }
   if (save) saveDoc(path); // Format on save: saved either way, tidied as .editorconfig says
+  answered?.again?.();
 }
 
 /**

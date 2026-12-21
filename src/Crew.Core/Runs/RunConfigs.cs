@@ -59,7 +59,9 @@ public static class RunConfigs
     /// </summary>
     /// <param name="read">A file's text, or null when it isn't there (the .env files).</param>
     /// <param name="roots">More folders for PYTHONPATH after the repo (<see cref="FileRuns.SourceRoots"/>).</param>
-    public static (FileRun? Run, string? Problem) Command(string repo, RunConfig c, Func<string, string?> read, IReadOnlyList<string>? roots = null)
+    /// <param name="outer">Windows' environment (<see cref="EnvFile.Process"/>): ${NAME} falls back on it, so PATH=${PATH};C:\tools keeps PATH.</param>
+    public static (FileRun? Run, string? Problem) Command(string repo, RunConfig c, Func<string, string?> read, IReadOnlyList<string>? roots = null,
+        IReadOnlyDictionary<string, string>? outer = null)
     {
         if (c.Kind == RunKinds.Sql) return (null, "A .sql file runs in Crew, not in a terminal");
         var rel = c.File;
@@ -69,13 +71,14 @@ public static class RunConfigs
         var args = c.Args.Trim().Length > 0 ? " " + c.Args.Trim() : "";
 
         var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var known = EnvFile.Known(outer);
         foreach (var f in c.EnvFiles.Where(f => f.Trim().Length > 0))
         {
-            var text = read(Path.Combine(repo, f.Trim().Replace('/', '\\')));
-            if (text is null) return (null, $"{f} isn't in the repository: remove it from the configuration's .env files");
-            foreach (var (k, v) in EnvFile.Parse(text, env)) env[k] = v;
+            var text = read(RepoFileOps.FromTop(repo, f));
+            if (text is null) return (null, $"{f} isn't there: remove it from the configuration's .env files");
+            foreach (var (k, v) in EnvFile.Parse(text, known)) env[k] = known[k] = v;
         }
-        foreach (var (k, v) in c.Env.Where(kv => kv.Key.Trim().Length > 0)) env[k.Trim()] = EnvFile.Fill(v, env);
+        foreach (var (k, v) in c.Env.Where(kv => kv.Key.Trim().Length > 0)) env[k.Trim()] = known[k.Trim()] = EnvFile.Fill(v, known);
 
         var test = c.Kind == RunKinds.Python && c.TestRunner is "pytest" or "unittest";
         var title = (test ? "Test " : "Run ") + name + (c.Name.Length > 0 && c.Name != name ? " · " + c.Name : "");
@@ -126,12 +129,8 @@ public static class RunConfigs
     }
 
     /// <summary>The configuration's working folder, full (null: the repo's own).</summary>
-    public static string? WorkFolder(string repo, RunConfig c)
-    {
-        var dir = c.WorkDir.Trim().Trim('/', '\\');
-        if (dir.Length == 0 || dir == ".") return null;
-        return Path.IsPathRooted(dir) ? dir : Path.GetFullPath(Path.Combine(repo, dir.Replace('/', '\\')));
-    }
+    public static string? WorkFolder(string repo, RunConfig c) =>
+        c.WorkDir.Trim().Trim('/', '\\') is "" or "." ? null : RepoFileOps.FromTop(repo, c.WorkDir);
 
     /// <summary>
     /// The Python interpreters to offer: the repo's venvs (.venv, venv, env, any top folder with Scripts\python.exe),

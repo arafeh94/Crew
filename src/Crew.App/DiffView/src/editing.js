@@ -308,7 +308,10 @@ function optimizeImports(ed) {
     ctx.send({ type: 'toast', text: 'Optimize Imports works on Python files' });
     return;
   }
-  ctx.send({ type: 'docImports', path: d.path, text: model.getValue(), version: model.getAlternativeVersionId() });
+  const version = model.getAlternativeVersionId();
+  // One format at a time: pressed while one is out, it goes when the answer comes (if this editor still shows the file).
+  if (ops.askFormat(d, version, false, () => { if (ed.getModel() === model) optimizeImports(ed); }) !== 'send') return;
+  ctx.send({ type: 'docImports', path: d.path, text: model.getValue(), version });
 }
 
 // ---------------------------------------------------------------- Format on the selected lines only

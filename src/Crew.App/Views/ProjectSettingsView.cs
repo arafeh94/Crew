@@ -34,12 +34,13 @@ internal sealed class ProjectSettingsView : ITabPage
         public required Action Saved { get; init; }
     }
 
-    /// <summary>A variable as edited: its row, the name its secret is kept under now, a secret value typed (not kept yet).</summary>
+    /// <summary>A variable as edited (<see cref="VariableEdit"/>: the name its secret is kept under now, a secret value typed) and its row.</summary>
     private sealed class VarRow
     {
-        public required ProjectVariable Var;
-        public string? Kept;
-        public string? Typed;
+        public required VariableEdit Edit;
+        public ProjectVariable Var => Edit.Var;
+        public string? Kept { get => Edit.Kept; set => Edit.Kept = value; }
+        public string? Typed { get => Edit.Typed; set => Edit.Typed = value; }
         public FrameworkElement Root = null!;
         public TextBox NameBox = null!;
         public Action Show = () => { };
@@ -58,7 +59,9 @@ internal sealed class ProjectSettingsView : ITabPage
     private string? _colourSaved, _colour;
     private List<string> _hiddenSaved = [], _hidden = [];
     private readonly List<VarRow> _vars = [];
-    private bool _dirty, _filling, _looked;
+    /// <summary>Secret names to take out of Credential Manager at the next Save (a removed variable's), until done.</summary>
+    private readonly HashSet<string> _gone = new(ProjectSecrets.Names);
+    private bool _dirty, _filling, _looked, _saving;
     private string? _pendingSection;
 
     // What the project has, read the first time the tab shows (off the UI thread).
@@ -148,13 +151,15 @@ internal sealed class ProjectSettingsView : ITabPage
         at.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0, AnimationDesired = true });
     }
 
-    /// <summary>Files hid or showed something: shown here too, unless the list is being edited here.</summary>
+    /// <summary>Files hid or showed something: shown here too, with what's added and removed here kept on top of it.</summary>
     public void HiddenChanged()
     {
-        if (!_hidden.SequenceEqual(_hiddenSaved)) return;
-        _hiddenSaved = SortedHidden();
-        _hidden = [.. _hiddenSaved];
+        if (_saving) return;
+        var now = SortedHidden();
+        _hidden = [.. SettingsEdit.Apply(now, _hiddenSaved, _hidden, StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+        _hiddenSaved = now;
         Fill();
+        Changed();
     }
 
     public bool Save()
@@ -184,7 +189,7 @@ internal sealed class ProjectSettingsView : ITabPage
         _saved = _store.For(_repo).Project.Copy();
         _edit = _saved.Copy();
         _vars.Clear();
-        foreach (var v in _edit.Variables) _vars.Add(new VarRow { Var = v, Kept = v.Secret ? v.Name : null });
+        foreach (var v in _edit.Variables) _vars.Add(new VarRow { Edit = new VariableEdit { Var = v, Kept = v.Secret ? v.Name : null } });
         LoadOutside();
     }
 
@@ -446,7 +451,7 @@ internal sealed class ProjectSettingsView : ITabPage
         {
             var v = new ProjectVariable();
             _edit.Variables.Add(v);
-            var row = AddVarRow(new VarRow { Var = v });
+            var row = AddVarRow(new VarRow { Edit = new VariableEdit { Var = v } });
             Changed();
             row.NameBox.Focus(FocusState.Programmatic);
         };
@@ -527,6 +532,7 @@ internal sealed class ProjectSettingsView : ITabPage
         };
         remove.Click += (_, _) =>
         {
+            if (r.Kept is { } kept) _gone.Add(kept); // its secret goes at Save
             _vars.Remove(r);
             _edit.Variables.Remove(r.Var);
             _varsPanel.Children.Remove(r.Root);
@@ -671,13 +677,24 @@ internal sealed class ProjectSettingsView : ITabPage
         DirtyChanged?.Invoke();
     }
 
-    /// <summary>Save's work: null when it's all kept, else what went wrong (one line).</summary>
+    /// <summary>
+    /// Save's work: null when it's all kept, else what went wrong (one line). Each step counts as done once it is (the
+    /// settings, each secret, ▶ and the colour, Hidden), so Save tried again after a failure does only what's left: a
+    /// secret it already moved is never moved again, which would take its value away.
+    /// </summary>
     private string? SaveCore()
+    {
+        _saving = true;
+        try { return SaveSteps(); }
+        finally { _saving = false; }
+    }
+
+    private string? SaveSteps()
     {
         var rows = _vars.Where(r => r.Var.Name.Trim().Length > 0).ToList();
         foreach (var r in rows) r.Var.Name = r.Var.Name.Trim();
-        if (rows.GroupBy(r => r.Var.Name, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } twice)
-            return $"Two variables are named {twice.Key}";
+        if (ProjectSecrets.Twice(rows.Select(r => r.Var.Name)) is { } twice) // in any case: Windows and the locker take TOKEN and token as one
+            return $"Two variables are named {twice}";
 
         var next = _edit.Copy();
         next.Variables = rows.Select(r => r.Var.Copy()).ToList();
@@ -697,17 +714,13 @@ internal sealed class ProjectSettingsView : ITabPage
             runs.Project = was;
             return "Couldn't save the project settings";
         }
+        foreach (var v in _saved.Variables.Where(v => v.Secret)) _gone.Add(v.Name); // removed below unless a secret still answers to it
+        _saved = next.Copy();
 
         // 2. Secret values, in Credential Manager (a renamed one moves; one no longer secret, or gone, is removed).
         try
         {
-            var moving = rows.Where(r => r.Var.Secret && r.Typed is null && r.Kept is { } k && k != r.Var.Name)
-                .Select(r => (Row: r, Value: _store.ProjectSecret(_repo, r.Kept!))).ToList();
-            foreach (var r in rows.Where(r => r.Var.Secret && r.Typed is not null)) _store.SetProjectSecret(_repo, r.Var.Name, r.Typed);
-            foreach (var (r, value) in moving) _store.SetProjectSecret(_repo, r.Var.Name, value);
-            var keep = rows.Where(r => r.Var.Secret).Select(r => r.Var.Name).ToHashSet(StringComparer.Ordinal);
-            foreach (var old in _vars.Select(r => r.Kept).OfType<string>().Concat(_saved.Variables.Where(v => v.Secret).Select(v => v.Name)).Distinct(StringComparer.Ordinal))
-                if (!keep.Contains(old)) _store.SetProjectSecret(_repo, old, null);
+            ProjectSecrets.Keep(_store, _repo, _vars.Select(r => r.Edit).ToList(), _gone);
         }
         catch (Exception ex)
         {
@@ -735,16 +748,16 @@ internal sealed class ProjectSettingsView : ITabPage
                 return "Couldn't save the settings: " + First(ex.Message);
             }
         }
+        _runSaved = _run = run;
+        _colourSaved = _colour;
 
-        // 4. The hidden folders, Files' own list.
-        if (!_hidden.SequenceEqual(_hiddenSaved))
-        {
-            _hiddenSaved = [.. _hidden];
-            _host.SetHidden(_hidden);
-        }
+        // 4. The hidden folders, Files' own list: only what was added and removed here, onto the list as it is now (a
+        // Hide or Unhide in Files meanwhile stays).
+        if (!_hidden.SequenceEqual(_hiddenSaved)) _host.SetHidden(SettingsEdit.Apply(_host.Hidden(), _hiddenSaved, _hidden, StringComparer.Ordinal));
+        _hiddenSaved = SortedHidden();
+        _hidden = [.. _hiddenSaved];
 
         // All kept: what shows is what's saved.
-        _saved = next.Copy();
         foreach (var r in _vars.Where(r => r.Var.Name.Trim().Length == 0).ToList())
         {
             _vars.Remove(r);
@@ -752,14 +765,7 @@ internal sealed class ProjectSettingsView : ITabPage
         }
         _edit = next.Copy();
         _edit.Variables = _vars.Select(r => r.Var).ToList();
-        foreach (var r in _vars)
-        {
-            r.Kept = r.Var.Secret ? r.Var.Name : null;
-            r.Typed = null;
-            r.Show();
-        }
-        _runSaved = _run = run;
-        _colourSaved = _colour;
+        foreach (var r in _vars) r.Show();
         Fill();
         SetDirty(false);
         _host.Saved();
