@@ -127,10 +127,20 @@ internal static class ChatSession
         return b;
     }
 
-    /// <summary>Join's look: Teams' green while the call goes on (text in the page colour on a dark theme), else plain.</summary>
-    public static void PaintJoin(Button b, bool live)
+    /// <summary>
+    /// Join's look: Teams' green while the call goes on (text in the page colour on a dark theme); the accent when it
+    /// starts <paramref name="soon"/> (the calendar's meetings, from 10 minutes before); else plain.
+    /// </summary>
+    public static void PaintJoin(Button b, bool live, bool soon = false)
     {
         var p = Theme.Current;
+        if (!live && soon)
+        {
+            Style(b, ButtonKind.Contained);
+            b.Translation = default; // flat in a row or a card: no raised shadow
+            b.Shadow = null;
+            return;
+        }
         if (!live)
         {
             Style(b, ButtonKind.Outlined);

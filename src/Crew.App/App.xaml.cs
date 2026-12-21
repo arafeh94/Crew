@@ -66,6 +66,8 @@ public partial class App : Application
         TeamsClock.Instance.Start(); // reads the Teams time clock now and every few minutes (once set up)
         TeamsChat.Instance.Follow(); // the Teams chat relay, only when Settings chose it (nothing runs otherwise)
         host.SettingsReloaded += TeamsChat.Instance.Follow;
+        TeamsCalendar.Instance.Start(); // the next hours' meetings, only once the user connected the calendar
+        host.SettingsReloaded += TeamsCalendar.Instance.Start;
         host.SettingsReloaded += LocalApi.Apply;
         BrowserExtension.Refresh(host.Settings.ApiPort);
         Updates.Start(); // says how the last update went; looks for new commits now and then

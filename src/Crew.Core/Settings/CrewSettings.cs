@@ -452,6 +452,16 @@ public class CrewSettings
     /// <summary>Seconds between two checks of the open chat while the checker runs (2 at least).</summary>
     public int TeamsChatOpenSeconds { get; set; } = 15;
 
+    /// <summary>
+    /// The title bar's Teams calendar (Settings → Microsoft → Calendar). On: its button shows (Connect the first time);
+    /// off: no button and no reads.
+    /// </summary>
+    public bool CalendarOn { get; set; } = true;
+    /// <summary>The user connected the calendar (allowed Calendars.Read once): only then Crew reads it on its own.</summary>
+    public bool CalendarConnected { get; set; }
+    /// <summary>Minutes before an online meeting its reminder (with Join) shows: 0 (Off), 1, 5 or 10.</summary>
+    public int CalendarRemindMinutes { get; set; } = 5;
+
     /// <summary>First-run steps the user finished or skipped (Onboarding): not asked again.</summary>
     public List<string> OnboardedSteps { get; set; } = [];
     /// <summary>Setup opened on its own once (first run): from then on only Settings → Run setup opens it.</summary>

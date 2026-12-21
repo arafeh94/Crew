@@ -42,6 +42,14 @@ public sealed class TeamsClock
     /// its own token too, asked for the first time a meeting is started.</summary>
     public static readonly string[] MeetingScopes = ["https://graph.microsoft.com/OnlineMeetings.ReadWrite"];
 
+    /// <summary>The Teams calendar (<see cref="TeamsCalendar"/>): the user's Outlook calendar, read only (Calendars.Read,
+    /// delegated, no admin consent needed). Its own token, asked for when the user first connects the calendar.</summary>
+    public static readonly string[] CalendarScopes = ["https://graph.microsoft.com/Calendars.Read"];
+
+    /// <summary>Answering an invitation from the calendar (Calendars.ReadWrite, delegated, no admin consent needed): its
+    /// own token too, asked for the first time the user answers one.</summary>
+    public static readonly string[] CalendarAnswerScopes = ["https://graph.microsoft.com/Calendars.ReadWrite"];
+
     /// <summary>
     /// The Crew chat relay's sign-in (<see cref="TeamsChat"/>, Delivery: Relay): a token for a scope Crew's own app
     /// registration exposes (Expose an API → ChatRelay.Listen), which the relay checks against Microsoft's published
@@ -283,6 +291,7 @@ public sealed class TeamsClock
         }
         catch (Exception ex) { Log.Write("teams disconnect: " + ex.Message); }
         TeamsChat.Instance.Reset();
+        TeamsCalendar.Instance.Reset();
         _userId = null;
         _nameRead = false;
         SetName(null);
@@ -363,6 +372,15 @@ public sealed class TeamsClock
     /// <summary>A token for starting meetings (<see cref="MeetingScopes"/>), asked for the first time one is started.</summary>
     public Task<string> MeetingTokenAsync(bool interactive, CancellationToken ct) =>
         TokenAsync(Tenant, ClientId, S.TeamsAccount, interactive, ct, MeetingScopes);
+
+    /// <summary>A token for reading the calendar (<see cref="CalendarScopes"/>). Silent; with <paramref name="interactive"/>,
+    /// Microsoft's window when it isn't allowed yet (the calendar's Connect).</summary>
+    public Task<string> CalendarTokenAsync(bool interactive, CancellationToken ct) =>
+        TokenAsync(Tenant, ClientId, S.TeamsAccount, interactive, ct, CalendarScopes);
+
+    /// <summary>A token for answering invitations (<see cref="CalendarAnswerScopes"/>), asked for the first time the user answers one.</summary>
+    public Task<string> CalendarAnswerTokenAsync(bool interactive, CancellationToken ct) =>
+        TokenAsync(Tenant, ClientId, S.TeamsAccount, interactive, ct, CalendarAnswerScopes);
 
     /// <summary>The Microsoft Entra tenant Crew signs in to (Settings override, else Crew's own).</summary>
     public static string TenantId => Tenant;

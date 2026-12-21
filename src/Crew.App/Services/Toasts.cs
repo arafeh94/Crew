@@ -23,6 +23,7 @@ public static class Toasts
     private const string InboxAction = "inbox"; // the Inbox (the "while you were away" notification)
     private const string ToolsAction = "install-tools"; // Claude Code or GitHub's CLI is missing: install in a Terminal tab
     private const string GhAction = "install-gh"; // older toasts still in Action Center: same as ToolsAction
+    private const string JoinArg = "join"; // a Teams meeting's join link: the reminder's Join opens it in Teams
     private const string AwayTag = "away"; // the one "while you were away" notification: each update replaces it
 
     /// <summary>Notifications while nobody is at the PC: one summary instead of a queue Windows plays back later.</summary>
@@ -222,9 +223,30 @@ public static class Toasts
     public static void ShowChange(string title, string body, string changeId) =>
         Show(new AppNotificationBuilder().AddArgument(ChangeArg, changeId).AddText(title).AddText(body).BuildNotification());
 
+    /// <summary>
+    /// A meeting's reminder while Crew isn't in front (the calendar's): its name and when, with Join, which opens the
+    /// meeting in Teams (the app when it's here); a click elsewhere opens Crew. Not kept for the Inbox, and dropped
+    /// while you're away: it's stale by the time you're back.
+    /// </summary>
+    public static void ShowMeeting(string title, string body, string joinUrl)
+    {
+        if (UserIdle.For >= AwayDigest.AwayAfter) return;
+        Show(new AppNotificationBuilder()
+            .AddArgument(ActionArg, MainAction)
+            .AddText(title)
+            .AddText(body)
+            .AddButton(new AppNotificationButton("Join").AddArgument(JoinArg, joinUrl))
+            .BuildNotification());
+    }
+
     /// <summary>Routes a toast click (live, or the one that launched the app).</summary>
     public static void Handle(IDictionary<string, string> args)
     {
+        if (args.TryGetValue(JoinArg, out var join) && join.Length > 0)
+        {
+            _ = JoinAsync(join);
+            return;
+        }
         if (args.TryGetValue(ReadArg, out var read))
         {
             try
@@ -298,6 +320,16 @@ public static class Toasts
         summary.Tag = AwayTag;
         summary.Group = AwayTag;
         Show(summary);
+    }
+
+    /// <summary>A meeting's Join from a Windows notification: in the Teams app when it's here, else the browser.</summary>
+    private static async Task JoinAsync(string joinUrl)
+    {
+        try
+        {
+            if (Uri.TryCreate(await TeamsChat.JoinLinkAsync(joinUrl), UriKind.Absolute, out var uri)) await Windows.System.Launcher.LaunchUriAsync(uri);
+        }
+        catch (Exception ex) { Log.Write("toast: join: " + ex.Message); }
     }
 
     private static void Show(AppNotification n)

@@ -77,7 +77,7 @@ public sealed partial class SettingsPage
         var p = Theme.Current;
         var tabs = new (string Key, string Group, string Label, string Description, Func<FrameworkElement> Build)[]
         {
-            ("microsoft", "Account", "Microsoft", "Your work Microsoft account, for the Teams Shifts time clock in the top bar.", MicrosoftTab),
+            ("microsoft", "Account", "Microsoft", "Your work Microsoft account, for the Teams Shifts time clock, chats and calendar in the top bar.", MicrosoftTab),
             ("jira", "Account", "Jira", "Jira connection, board options and the people Crew watches.", JiraTab),
             ("relay", "Agentic", "Relay", "Crew's AI runs through Relay: its key, and the models it tries in order.", RelayTab),
             ("models", "Agentic", "Models", "The Relay model each of Crew's AI jobs uses. A job with none picked uses Relay's default.", ModelsTab),
@@ -520,7 +520,8 @@ public sealed partial class SettingsPage
             Label("Account"), Group(account.Root),
             Label("Storage"), Group(storage.Root),
             Label("Teams Shifts"), Group(shifts),
-            Label("Teams chat"), chat.Group);
+            Label("Teams chat"), chat.Group,
+            Label("Calendar"), CalendarSection());
         page.Loaded += (_, _) => chat.Watch(true);
         page.Unloaded += (_, _) => chat.Watch(false);
         return page;

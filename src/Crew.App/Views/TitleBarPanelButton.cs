@@ -107,9 +107,25 @@ internal sealed class TitleBarPanelButton
     /// <summary>The count on the badge (none at 0), and the button's name with it ("Chats, 3 unread").</summary>
     public void SetBadge(int count, string what = "unread")
     {
+        _badge.Width = _badge.Height = double.NaN; // a count's size, not a mark's (SetMark)
+        _badge.Margin = new Thickness(0, 4, 6, 0);
         _badge.Value = count;
         _badge.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_button, count > 0 ? $"{_name}, {count} {what}" : _name);
+    }
+
+    /// <summary>
+    /// A dot on the button in place of a count (the calendar's "a meeting soon"), and what it means as the button's
+    /// name and its hint on a long hover ("Standup in 6 min"); null takes the dot and the hint away.
+    /// </summary>
+    public void SetMark(string? words)
+    {
+        _badge.Value = -1; // no number: InfoBadge draws a dot
+        _badge.Width = _badge.Height = 8;
+        _badge.Margin = new Thickness(0, 6, 10, 0); // at the icon's top-right corner
+        _badge.Visibility = words is null ? Visibility.Collapsed : Visibility.Visible;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_button, words is null ? _name : $"{_name}, {words}");
+        Hint(_button, words ?? "");
     }
 
     /// <summary>A key that drops it down from anywhere in the window (Ctrl+Shift+M for the chats).</summary>

@@ -29,107 +29,33 @@ internal interface IChatView
 /// </summary>
 internal sealed class ChatConnect
 {
-    private readonly TextBlock _body;
-    private readonly Button _go;
-    private bool _busy;
-    private Action? _action;
+    private readonly ConnectCard _card = new(ChatGlyphs.Message, "Chat with your team");
 
-    public ChatConnect()
-    {
-        var t = Theme.Current;
-        var badge = new Border
-        {
-            Width = 52,
-            Height = 52,
-            CornerRadius = new CornerRadius(26),
-            Background = Theme.Soft(t.Accent),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Child = new FontIcon { Glyph = ChatGlyphs.Message, FontSize = 22, Foreground = Theme.B(t.AccentText) },
-        };
-        var title = new TextBlock
-        {
-            Text = "Chat with your team",
-            FontSize = 16,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = Theme.B(t.Text1),
-            HorizontalAlignment = HorizontalAlignment.Center,
-        };
-        _body = new TextBlock
-        {
-            FontSize = 13,
-            Foreground = Theme.B(t.Text2),
-            TextWrapping = TextWrapping.Wrap,
-            TextAlignment = TextAlignment.Center,
-            MaxWidth = 280,
-            HorizontalAlignment = HorizontalAlignment.Center,
-        };
-        _go = CrewButton(ChatGlyphs.Message, "Connect", primary: true);
-        _go.HorizontalAlignment = HorizontalAlignment.Center;
-        _go.Click += (_, _) => _action?.Invoke();
-        Root = new StackPanel
-        {
-            Spacing = 12,
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Padding = new Thickness(16),
-            Children = { badge, title, _body, _go },
-        };
-    }
-
-    public FrameworkElement Root { get; }
+    public FrameworkElement Root => _card.Root;
 
     /// <summary>The words and the button for the engine's state.</summary>
     public void Show(TeamsChat.ChatState state)
     {
         if (!TeamsClock.Connected || state == TeamsChat.ChatState.NoAccount)
-            Set("Connect your Microsoft account in Settings first: chats go through Microsoft Teams.", "\uE713", "Settings", () => App.ShowSettings("microsoft"));
+            _card.Set("Connect your Microsoft account in Settings first: chats go through Microsoft Teams.", "\uE713", "Settings", () => App.ShowSettings("microsoft"));
         else if (state == TeamsChat.ChatState.SignedOut)
-            Set("Microsoft signed you out. Sign in again in Settings.", "\uE713", "Settings", () => App.ShowSettings("microsoft"));
+            _card.Set("Microsoft signed you out. Sign in again in Settings.", "\uE713", "Settings", () => App.ShowSettings("microsoft"));
         else if (state == TeamsChat.ChatState.Refused)
-            Set("Your organisation doesn't let Crew use Teams chats yet. An admin can allow it for Crew's app.", "\uE72C", "Retry", () => _ = RetryAsync());
+            _card.Set("Your organisation doesn't let Crew use Teams chats yet. An admin can allow it for Crew's app.", "\uE72C", "Retry", RetryAsync);
         else
-            Set("Your Microsoft Teams chats, one to one and in groups: the same chats as the Teams app, sent as you.", ChatGlyphs.Message, "Connect", () => _ = ConnectAsync());
-    }
-
-    private void Set(string body, string glyph, string label, Action action)
-    {
-        _body.Text = body;
-        Relabel(_go, glyph, label);
-        _action = action;
+            _card.Set("Your Microsoft Teams chats, one to one and in groups: the same chats as the Teams app, sent as you.", ChatGlyphs.Message, "Connect", ConnectAsync);
     }
 
     private async Task ConnectAsync()
     {
-        if (_busy) return;
-        _busy = true;
-        _go.IsEnabled = false;
-        try
-        {
-            if (!await TeamsChat.Instance.ConnectAsync() && TeamsChat.Instance.Error is { } why)
-                Toast(Root, why, error: true);
-        }
-        finally
-        {
-            _busy = false;
-            _go.IsEnabled = true;
-        }
+        if (!await TeamsChat.Instance.ConnectAsync() && TeamsChat.Instance.Error is { } why)
+            Toast(Root, why, error: true);
     }
 
     private async Task RetryAsync()
     {
-        if (_busy) return;
-        _busy = true;
-        _go.IsEnabled = false;
-        try
-        {
-            var read = await TeamsChat.Instance.RefreshAsync();
-            if (!read.Ok) Toast(Root, read.Error ?? "Teams still refuses.", error: true);
-        }
-        finally
-        {
-            _busy = false;
-            _go.IsEnabled = true;
-        }
+        var read = await TeamsChat.Instance.RefreshAsync();
+        if (!read.Ok) Toast(Root, read.Error ?? "Teams still refuses.", error: true);
     }
 
     /// <summary>Chat can't go on until the user does something (Connect, Settings).</summary>

@@ -55,6 +55,15 @@ internal sealed class ShowMore
         set => Button.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    /// <summary>Folds it again without a click (other content took its place: the calendar's next meeting).</summary>
+    public void Fold()
+    {
+        if (!Open) return;
+        Open = false;
+        Label();
+        Toggled?.Invoke(false);
+    }
+
     private void Label()
     {
         var label = Open ? "Show less" : _more;

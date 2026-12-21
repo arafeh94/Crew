@@ -240,6 +240,7 @@ public sealed partial class SettingsPage
         _teamsResult.Text = _teamsAccount.Length > 0 ? "Connected as " + _teamsAccount : "Not connected";
         _chatRelayUrl.Text = _s.TeamsChatRelayUrl;
         _chatDelivery = _s.TeamsChatChecks ? "checking" : "relay";
+        LoadCalendar();
         _email.Text = _s.JiraEmail;
         if (_host.Secrets.Get(SecretNames.Jira) != null) _token.PlaceholderText = StoredSecret;
         _projects.Text = string.Join(", ", _s.ProjectKeys);
@@ -748,6 +749,7 @@ public sealed partial class SettingsPage
         _s.TeamsTeamName = _teamsList.FirstOrDefault(t => t.Id == _s.TeamsTeamId)?.Name ?? "";
         _s.TeamsChatChecks = _chatDelivery == "checking";
         _s.TeamsChatRelayUrl = _chatRelayUrl.Text.Trim().TrimEnd('/');
+        SaveCalendar();
         _s.JiraEmail = _email.Text.Trim();
         _s.ProjectKeys = projects.Select(p => p.ToUpperInvariant()).ToList();
         _s.CustomStatusFilters = FiltersNow();

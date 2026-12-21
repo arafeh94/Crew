@@ -253,6 +253,7 @@ public sealed partial class MainWindow : Window
         _titleButtons.Children.Add(_gitButton);
         _titleButtons.Children.Add(_launcherButton);
         AddTitlePanel(drag, SetupChats()); // Teams chats, before the Inbox bell
+        AddTitlePanel(drag, SetupCalendar()); // Teams meetings, beside the chats
         _titleButtons.Children.Add(new Grid { Children = { _bellButton, _inboxBadge } });
         _titleButtons.Children.Add(_settingsButton);
         _titleButtons.Children.Add(_widgetButton);
