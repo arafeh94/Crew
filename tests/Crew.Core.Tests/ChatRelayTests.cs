@@ -747,4 +747,173 @@ public class ChatRelaySignalTests
         Assert.StartsWith("Teams couldn't send notifications to the chat relay", s.Signal.Problem);
         s.Signal.Stop();
     }
+
+    [Fact]
+    public async Task Until_the_relay_sign_in_is_allowed_it_waits_quietly_and_tries_hourly_or_when_asked()
+    {
+        // Before IT exposes the relay's scope, Microsoft refuses the token (AADSTS65001, AADSTS650053…) every time.
+        var tries = 0;
+        var connects = 0;
+        var log = new ConcurrentQueue<string>();
+        var states = new ConcurrentQueue<ChatSignalState>();
+        var time = new FakeTimeProvider(Now);
+        var subscription = new ChatSubscription(_ => throw new InvalidOperationException("no Graph without the relay's sign-in"), new FakeSecrets(), time);
+        var signal = new ChatRelaySignal(Relay, _ =>
+        {
+            Interlocked.Increment(ref tries);
+            throw new ChatRelayException("Not set up yet.", notReady: true, detail: "MsalUiRequiredException invalid_grant: AADSTS65001");
+        }, subscription, (_, _, _) =>
+        {
+            Interlocked.Increment(ref connects);
+            throw new WebSocketException("never reached");
+        }, time, log.Enqueue);
+        signal.StateChanged += () => states.Enqueue(signal.State);
+
+        signal.Start();
+        await Until(() => signal.State == ChatSignalState.NotReady);
+        Assert.Equal("Not set up yet.", signal.Problem);
+        await Task.Delay(50); // into its wait
+
+        // Not every few seconds, as after a drop: 59 minutes on it has still tried once.
+        for (var i = 0; i < 59; i++)
+        {
+            time.Advance(TimeSpan.FromMinutes(1));
+            await Task.Delay(5);
+        }
+        Assert.Equal(1, tries);
+        time.Advance(TimeSpan.FromMinutes(2));
+        await Until(() => tries == 2);
+
+        // Asked (Settings saved, Test, chat allowed): at once, then waits again.
+        await Task.Delay(50);
+        signal.Retry();
+        await Until(() => tries == 3);
+        await Task.Delay(100);
+        Assert.Equal(3, tries);
+
+        Assert.Equal(0, connects); // never as far as the relay
+        Assert.DoesNotContain(ChatSignalState.Down, states); // never Down: no toast
+        Assert.Equal(ChatSignalState.NotReady, signal.State);
+        Assert.Single(log, l => l.Contains("not ready")); // one line, not one per try
+        Assert.Contains("AADSTS65001", log.Single(l => l.Contains("not ready")));
+        signal.Stop();
+        Assert.Equal(ChatSignalState.Off, signal.State);
+    }
+
+    [Fact]
+    public async Task Retry_skips_the_wait_after_a_drop_and_does_nothing_once_stopped()
+    {
+        var s = new Setup { Fail = n => n == 1 ? new WebSocketException("connection refused") : null };
+        s.Http.Respond(ChatSubscriptionTests.Made("sub-1", Now + ChatSubscription.Life), HttpStatusCode.Created);
+        s.Signal.Start();
+        await Until(() => s.Signal.State == ChatSignalState.Down);
+        await Task.Delay(50);
+
+        s.Signal.Retry(); // no time passes: the retry connects
+        var server = await s.ServerAsync(1);
+        Assert.Equal("hello", (await NextAsync(server)).Type);
+        Assert.Equal(2, s.Connects.Count);
+        s.Signal.Stop();
+        s.Signal.Retry();
+        Assert.Equal(ChatSignalState.Off, s.Signal.State);
+    }
+}
+
+public class ChatDeliveryTests
+{
+    [Fact]
+    public void The_relay_is_the_default_and_settings_from_before_keep_their_choice()
+    {
+        Assert.Equal(ChatDelivery.Relay, ChatDelivery.Of(new CrewSettings()));
+        Assert.Equal("", new CrewSettings().TeamsChatRelayUrl); // empty: the built-in relay
+        // Saved before Delivery existed: Checking on stays Checking; off was "no relay" and is now the built-in relay.
+        Assert.Equal(ChatDelivery.Checking, ChatDelivery.Of(new CrewSettings { TeamsChatChecks = true }));
+        Assert.Equal(ChatDelivery.Relay, ChatDelivery.Of(new CrewSettings { TeamsChatChecks = false, TeamsChatRelayUrl = "" }));
+        // Chosen: as chosen, whatever the old flag says.
+        Assert.Equal(ChatDelivery.Off, ChatDelivery.Of(new CrewSettings { TeamsChatDelivery = "off", TeamsChatChecks = true }));
+        Assert.Equal(ChatDelivery.Relay, ChatDelivery.Of(new CrewSettings { TeamsChatDelivery = "Relay", TeamsChatChecks = true }));
+        Assert.Equal(ChatDelivery.Checking, ChatDelivery.Of(new CrewSettings { TeamsChatDelivery = "checking" }));
+        // Something unknown (a newer Crew's choice): read as if unset.
+        Assert.Equal(ChatDelivery.Checking, ChatDelivery.Of(new CrewSettings { TeamsChatDelivery = "push", TeamsChatChecks = true }));
+    }
+
+    [Fact]
+    public void Off_runs_neither_the_relay_nor_the_checker()
+    {
+        var off = new CrewSettings { TeamsChatDelivery = ChatDelivery.Off };
+        Assert.False(ChatDelivery.Relays(off));
+        Assert.False(ChatDelivery.Checks(off));
+        Assert.False(ChatDelivery.Relays(new CrewSettings { TeamsChatDelivery = ChatDelivery.Off, TeamsChatRelayUrl = "https://relay.example.com" }));
+
+        Assert.True(ChatDelivery.Relays(new CrewSettings()));
+        Assert.False(ChatDelivery.Checks(new CrewSettings()));
+        var checking = new CrewSettings { TeamsChatDelivery = ChatDelivery.Checking };
+        Assert.True(ChatDelivery.Checks(checking));
+        Assert.False(ChatDelivery.Relays(checking));
+    }
+
+    [Fact]
+    public void An_empty_relay_address_is_the_built_in_one()
+    {
+        const string builtIn = "https://built-in-relay.example.com";
+        Assert.Equal(builtIn, ChatDelivery.RelayUrl("", builtIn));
+        Assert.Equal(builtIn, ChatDelivery.RelayUrl("   ", builtIn));
+        Assert.Equal(builtIn, ChatDelivery.RelayUrl(null, builtIn));
+        Assert.Equal("https://other.example.com", ChatDelivery.RelayUrl(" https://other.example.com/ ", builtIn));
+
+        // Settings keeps "" for the built-in one, typed out or left empty, so it follows when that address moves.
+        Assert.Equal("", ChatDelivery.StoredRelayUrl("", builtIn));
+        Assert.Equal("", ChatDelivery.StoredRelayUrl("https://BUILT-IN-relay.example.com/", builtIn));
+        Assert.Equal("https://other.example.com", ChatDelivery.StoredRelayUrl("https://other.example.com/", builtIn));
+    }
+
+    [Fact]
+    public void The_built_in_relay_is_one_https_constant_beside_the_app_registration()
+    {
+        var app = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "Crew.App"));
+        var clock = File.ReadAllText(Path.Combine(app, "Services", "TeamsClock.cs"));
+        var m = System.Text.RegularExpressions.Regex.Match(clock, "public const string DefaultChatRelayUrl = \"([^\"]+)\";");
+        Assert.True(m.Success, "TeamsClock.DefaultChatRelayUrl not found");
+        Assert.Contains("DefaultClientId", clock[..m.Index]); // next to the tenant and client ids
+        var url = m.Groups[1].Value;
+        Assert.Null(ChatRelaySignal.UrlError(url));
+        Assert.StartsWith("https://", url);
+        Assert.Equal("wss", ChatRelaySignal.ListenUri(url).Scheme);
+
+        // Written once: every other place goes through the constant.
+        var host = new Uri(url).Host;
+        var src = Path.GetFullPath(Path.Combine(app, ".."));
+        var holders = Directory.EnumerateFiles(src, "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar) && !f.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar))
+            .Where(f => File.ReadAllText(f).Contains(host, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        Assert.Equal([Path.Combine(app, "Services", "TeamsClock.cs")], holders);
+    }
+
+    [Fact]
+    public void A_refused_relay_sign_in_is_logged_by_its_codes_only()
+    {
+        var said = ChatRelayException.SignInDetail("MsalUiRequiredException", "invalid_grant",
+            "AADSTS65001: The user or administrator has not consented to use the application. User account 'someone@company.example' ... AADSTS65001");
+        Assert.Equal("MsalUiRequiredException invalid_grant AADSTS65001", said);
+        Assert.Equal("MsalServiceException invalid_scope AADSTS650053 AADSTS70011",
+            ChatRelayException.SignInDetail("MsalServiceException", "invalid_scope", "AADSTS650053: no scope 'ChatRelay.Listen'. AADSTS70011: invalid scope."));
+        Assert.Equal("MsalUiRequiredException no_account", ChatRelayException.SignInDetail("MsalUiRequiredException", "no_account", "No Microsoft account connected."));
+    }
+
+    [Fact]
+    public void A_settings_file_from_before_reads_its_delivery()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "crew-delivery-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "settings.json");
+            File.WriteAllText(path, """{"teamsChatChecks":true,"teamsChatRelayUrl":""}""");
+            Assert.Equal(ChatDelivery.Checking, ChatDelivery.Of(new SettingsStore(path).Load()));
+            File.WriteAllText(path, """{"teamsChatChecks":false,"teamsChatRelayUrl":""}""");
+            Assert.Equal(ChatDelivery.Relay, ChatDelivery.Of(new SettingsStore(path).Load()));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
 }

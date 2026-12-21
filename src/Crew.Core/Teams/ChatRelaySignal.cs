@@ -3,8 +3,28 @@ using System.Net.WebSockets;
 
 namespace Crew.Core.Teams;
 
-/// <summary>A chat relay problem in words for the user (the relay refused the sign-in, Graph refused the subscription…).</summary>
-public sealed class ChatRelayException(string message) : Exception(message);
+/// <summary>
+/// A chat relay problem in words for the user (the relay refused the sign-in, Graph refused the subscription…).
+/// <paramref name="notReady"/>: only the user or their organisation can fix it (Microsoft won't sign Crew in to the relay
+/// yet, chat isn't allowed yet), so the relay waits quietly (<see cref="ChatSignalState.NotReady"/>) instead of trying
+/// again and again. <paramref name="detail"/>: what Microsoft said, for the log.
+/// </summary>
+public sealed class ChatRelayException(string message, bool notReady = false, string? detail = null) : Exception(message)
+{
+    public bool NotReady { get; } = notReady;
+    public string? Detail { get; } = detail;
+
+    /// <summary>
+    /// A refused sign-in, for the log: the error's kind, its code and Entra's AADSTS codes in <paramref name="message"/>
+    /// (AADSTS65001 consent required, AADSTS650053 / AADSTS70011 no such scope…), none of the message's own text, which
+    /// can name the account.
+    /// </summary>
+    public static string SignInDetail(string kind, string? code, string message)
+    {
+        var aadsts = System.Text.RegularExpressions.Regex.Matches(message, @"\bAADSTS\d{4,7}\b").Select(m => m.Value).Distinct();
+        return string.Join(" ", new[] { kind, code ?? "" }.Concat(aadsts).Where(x => x.Length > 0));
+    }
+}
 
 /// <summary>
 /// Hears Teams chat changes through the Crew chat relay (server/ChatRelay): a WebSocket to the relay, signed in with
@@ -21,6 +41,11 @@ public sealed class ChatRelayException(string message) : Exception(message);
 /// a socket open for its longest) it connects again at once, staying Up. Graph's lifecycle notices are answered:
 /// reauthorizationRequired renews, subscriptionRemoved subscribes again, missed catches up.
 /// </para>
+/// <para>
+/// Not ready (a <see cref="ChatRelayException"/> marked so: Microsoft won't sign Crew in to the relay until the
+/// organisation has set it up, chat isn't allowed yet): <see cref="ChatSignalState.NotReady"/>, never Down; one line in
+/// the log, and it tries again only every <see cref="NotReadyEvery"/> or when asked (<see cref="Retry"/>).
+/// </para>
 /// </summary>
 public sealed class ChatRelaySignal : IChatSignal
 {
@@ -36,6 +61,8 @@ public sealed class ChatRelaySignal : IChatSignal
     public static readonly TimeSpan BackoffMax = TimeSpan.FromMinutes(5);
     /// <summary>A second "reconnect" close sooner than this after the last one is treated as a drop (with the usual wait).</summary>
     public static readonly TimeSpan AskedAgainAfter = TimeSpan.FromMinutes(1);
+    /// <summary>The wait between two tries while not ready: something only the user or IT can fix doesn't come quickly.</summary>
+    public static readonly TimeSpan NotReadyEvery = TimeSpan.FromHours(1);
     private static readonly TimeSpan Tick = TimeSpan.FromSeconds(5);
 
     private readonly string _url;
@@ -47,6 +74,8 @@ public sealed class ChatRelaySignal : IChatSignal
     private readonly SemaphoreSlim _send = new(1, 1);
     private readonly object _gate = new();
     private CancellationTokenSource? _cts;
+    private CancellationTokenSource? _wake;
+    private bool _again;
     private ChatSubscriptionState? _current;
 
     /// <param name="relayUrl">The relay's public address (https://…), as Crew users are given it.</param>
@@ -105,7 +134,7 @@ public sealed class ChatRelaySignal : IChatSignal
         return at < now + MinCheck ? now + MinCheck : at;
     }
 
-    /// <summary>The wait before connecting again: 1 s, 2 s, 4 s … <see cref="BackoffMax"/> at most, give or take a fifth (<paramref name="jitter"/> 0–1).</summary>
+    /// <summary>The wait before connecting again after a drop: 1 s, 2 s, 4 s … <see cref="BackoffMax"/> at most, give or take a fifth (<paramref name="jitter"/> 0–1).</summary>
     public static TimeSpan Backoff(int attempt, double jitter)
     {
         var seconds = Math.Min(Math.Pow(2, Math.Clamp(attempt, 0, 20)), BackoffMax.TotalSeconds);
@@ -131,20 +160,49 @@ public sealed class ChatRelaySignal : IChatSignal
         {
             cts = _cts;
             _cts = null;
+            _again = false;
         }
         if (cts is null) return;
         cts.Cancel();
         Set(ChatSignalState.Off, null);
     }
 
+    /// <summary>
+    /// Tries again now when it waits (Down, NotReady): the user may have fixed what was missing (Settings saved, Test,
+    /// chat allowed). During a try, the wait after it is skipped; while up, nothing.
+    /// </summary>
+    public void Retry()
+    {
+        CancellationTokenSource? wake;
+        lock (_gate)
+        {
+            if (_cts is null) return;
+            wake = _wake;
+            if (wake is null)
+            {
+                if (State != ChatSignalState.Up) _again = true;
+                return;
+            }
+        }
+        _log?.Invoke("chat relay: asked to try again now");
+        // Off the caller's thread (the UI's): the loop carries on from the cancelled wait.
+        _ = Task.Run(() =>
+        {
+            try { wake.Cancel(); }
+            catch (ObjectDisposedException) { } // the wait just ended on its own
+        });
+    }
+
     private async Task LoopAsync(CancellationToken ct)
     {
         var attempt = 0;
         DateTimeOffset? lastAsked = null;
+        string? toldNotReady = null; // logged once, not at every try
         while (!ct.IsCancellationRequested)
         {
             var wasUp = false;
             string? why = null;
+            ChatRelayException? notReady = null;
             try
             {
                 var end = await SessionAsync(ct);
@@ -162,6 +220,11 @@ public sealed class ChatRelaySignal : IChatSignal
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
+            catch (ChatRelayException ex) when (ex.NotReady)
+            {
+                why = ex.Message;
+                notReady = ex;
+            }
             catch (ChatRelayException ex) { why = ex.Message; }
             catch (Exception ex) when (ex is WebSocketException or HttpRequestException or IOException or InvalidDataException or OperationCanceledException or TimeoutException)
             {
@@ -173,14 +236,50 @@ public sealed class ChatRelaySignal : IChatSignal
                 _log?.Invoke("chat relay: " + ex);
             }
             if (ct.IsCancellationRequested) break;
+            if (notReady is not null)
+            {
+                // Only the user or their organisation can fix it: quiet (no Down, so no toast), one line in the log,
+                // and the next try in an hour or when asked.
+                var said = notReady.Detail is { } d ? $"{why} {d}" : why;
+                if (said != toldNotReady) _log?.Invoke($"chat relay: not ready ({said}); again in {NotReadyEvery.TotalMinutes:0} min or when asked");
+                toldNotReady = said;
+                attempt = 0;
+                Set(ChatSignalState.NotReady, why, ct);
+                if (!await WaitAsync(NotReadyEvery, ct)) break;
+                continue;
+            }
+            toldNotReady = null;
             if (wasUp) attempt = 0;
             var wait = Backoff(attempt++, Random.Shared.NextDouble());
             _log?.Invoke($"chat relay: down ({why}); again in {wait.TotalSeconds:0} s");
             Set(ChatSignalState.Down, why, ct);
-            try { await Task.Delay(wait, _time, ct); }
-            catch (OperationCanceledException) { break; }
+            if (!await WaitAsync(wait, ct)) break;
             Set(ChatSignalState.Connecting, why, ct);
         }
+    }
+
+    /// <summary>Waits <paramref name="wait"/>, or less when <see cref="Retry"/> is called. False once stopped.</summary>
+    private async Task<bool> WaitAsync(TimeSpan wait, CancellationToken ct)
+    {
+        using var wake = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        lock (_gate)
+        {
+            if (_again)
+            {
+                _again = false;
+                return !ct.IsCancellationRequested;
+            }
+            _wake = wake;
+        }
+        try { await Task.Delay(wait, _time, wake.Token); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { } // Retry
+        catch (OperationCanceledException) { return false; }
+        finally
+        {
+            lock (_gate)
+                if (ReferenceEquals(_wake, wake)) _wake = null;
+        }
+        return true;
     }
 
     /// <summary>How a connection ended: whether it got as far as ready (then the next try is quick), and whether the relay asked for a new one.</summary>
@@ -346,8 +445,11 @@ public sealed class ChatRelaySignal : IChatSignal
         }
         catch (WebSocketException) when (ws.HttpStatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
+            // The organisation's setup, not a passing fault: not ready (quiet) until it is done.
+            var status = (int)ws.HttpStatusCode;
             ws.Dispose();
-            throw new ChatRelayException("The chat relay didn't accept your Microsoft sign-in. Your organisation may need to set Crew's app registration up for the relay (see the README).");
+            throw new ChatRelayException("The chat relay didn't accept your Microsoft sign-in. Your organisation may need to set Crew's app registration up for the relay (see the README).",
+                notReady: true, detail: $"the relay answered {status}");
         }
         catch (WebSocketException) when (ws.HttpStatusCode == HttpStatusCode.TooManyRequests && ws.HttpResponseHeaders?.ContainsKey("Retry-After") == true)
         {

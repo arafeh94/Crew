@@ -11,6 +11,12 @@ public enum ChatSignalState
     Up,
     /// <summary>Can't connect (<see cref="IChatSignal.Problem"/> says why); it keeps trying, less and less often.</summary>
     Down,
+    /// <summary>
+    /// Waits for a step only the user or their organisation can take (<see cref="IChatSignal.Problem"/> says which: the
+    /// sign-in for it isn't allowed yet, chat not allowed). Quiet: no toast; it tries again now and then, or when asked
+    /// (<see cref="IChatSignal.Retry"/>).
+    /// </summary>
+    NotReady,
 }
 
 /// <summary>
@@ -41,4 +47,7 @@ public interface IChatSignal
 
     /// <summary>Stops listening.</summary>
     void Stop();
+
+    /// <summary>While it waits to try again (Down, NotReady), tries now: something the user did may have fixed it.</summary>
+    void Retry();
 }

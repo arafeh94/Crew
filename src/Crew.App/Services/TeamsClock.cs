@@ -110,6 +110,17 @@ public sealed class TeamsClock
     private static string Tenant => S.TeamsTenantId.Length > 0 ? S.TeamsTenantId : DefaultTenantId;
     private static string ClientId => S.TeamsClientId.Length > 0 ? S.TeamsClientId : DefaultClientId;
 
+    // The company's Crew chat relay (server/ChatRelay), Teams chat's default delivery. A temporary address until it
+    // moves to a company domain: change it here only. Settings.TeamsChatRelayUrl overrides it; empty means this one.
+    public const string DefaultChatRelayUrl = "https://204-216-104-109.sslip.io";
+
+    /// <summary>
+    /// The chat relay Crew uses: <paramref name="typed"/> (Settings' box, before Save) or else Settings' address, and the
+    /// built-in one (<see cref="DefaultChatRelayUrl"/>) when that is empty. Without a trailing slash.
+    /// </summary>
+    public static string ChatRelayUrl(string? typed = null) =>
+        Crew.Core.Settings.ChatDelivery.RelayUrl(typed ?? S.TeamsChatRelayUrl, DefaultChatRelayUrl);
+
     /// <summary>Set up in Settings: Microsoft account connected and a team picked.</summary>
     public static bool Configured => S.TeamsAccount.Length > 0 && S.TeamsTeamId.Length > 0;
 
@@ -278,6 +289,7 @@ public sealed class TeamsClock
         Known = false;
         NeedsSignIn = false;
         Changed?.Invoke();
+        TeamsChat.Instance.Follow(); // the chat relay (the default delivery) for the account just connected: silent
     }
 
     /// <summary>Disconnect: Crew forgets the account (Windows keeps the account itself), and the clock state.</summary>

@@ -25,9 +25,10 @@ public sealed partial class SettingsPage
     private readonly SearchPicker _teamsTeam = new("\uE716", "Search your teams") { Placeholder = "Connect to pick a team" };
     private readonly TextBlock _teamsResult = Text("", "CaptionTextBlockStyle", Theme.B(Theme.Current.Text2));
     private string _teamsAccount = "";
-    // Teams chat → Delivery: "relay" (the Crew chat relay at this address) or "checking" (Settings.TeamsChatChecks).
-    private readonly TextBox _chatRelayUrl = new() { PlaceholderText = "Relay address", Width = 300 };
-    private string _chatDelivery = "relay";
+    // Teams chat → Delivery (ChatDelivery): Relay (the Crew chat relay at this address; empty, the built-in one, whose
+    // address is the placeholder), Checking or Off.
+    private readonly TextBox _chatRelayUrl = new() { PlaceholderText = Services.TeamsClock.DefaultChatRelayUrl, Width = 300 };
+    private string _chatDelivery = ChatDelivery.Relay;
     private List<Crew.Core.Teams.TeamInfo> _teamsList = [];
     private readonly TextBox _email = new() { Header = "Jira email" };
     private readonly PasswordBox _token = new() { Header = "Jira API token" };
@@ -239,7 +240,7 @@ public sealed partial class SettingsPage
         _teamsTeam.Set(_teamsList.Select(t => new SearchPicker.Choice(t.Id, t.Name)).ToList(), _s.TeamsTeamId);
         _teamsResult.Text = _teamsAccount.Length > 0 ? "Connected as " + _teamsAccount : "Not connected";
         _chatRelayUrl.Text = _s.TeamsChatRelayUrl;
-        _chatDelivery = _s.TeamsChatChecks ? "checking" : "relay";
+        _chatDelivery = ChatDelivery.Of(_s);
         LoadCalendar();
         _email.Text = _s.JiraEmail;
         if (_host.Secrets.Get(SecretNames.Jira) != null) _token.PlaceholderText = StoredSecret;
@@ -748,8 +749,9 @@ public sealed partial class SettingsPage
         _s.TeamsAccount = _teamsAccount;
         _s.TeamsTeamId = _teamsAccount.Length > 0 ? _teamsTeam.Selected : "";
         _s.TeamsTeamName = _teamsList.FirstOrDefault(t => t.Id == _s.TeamsTeamId)?.Name ?? "";
-        _s.TeamsChatChecks = _chatDelivery == "checking";
-        _s.TeamsChatRelayUrl = _chatRelayUrl.Text.Trim().TrimEnd('/');
+        _s.TeamsChatDelivery = _chatDelivery;
+        _s.TeamsChatChecks = _chatDelivery == ChatDelivery.Checking; // in step, for an older Crew
+        _s.TeamsChatRelayUrl = ChatDelivery.StoredRelayUrl(_chatRelayUrl.Text, TeamsClock.DefaultChatRelayUrl); // built-in: ""
         SaveCalendar();
         _s.JiraEmail = _email.Text.Trim();
         _s.ProjectKeys = projects.Select(p => p.ToUpperInvariant()).ToList();

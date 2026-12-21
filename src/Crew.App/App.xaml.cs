@@ -65,8 +65,8 @@ public partial class App : Application
         LocalApi.Apply();
         if (host.IsConfigured) host.ResumeReports(); // reports Crew was making when it last closed carry on
         TeamsClock.Instance.Start(); // reads the Teams time clock now and every few minutes (once set up)
-        TeamsChat.Instance.Follow(); // the Teams chat relay, only when Settings chose it (nothing runs otherwise)
-        host.SettingsReloaded += TeamsChat.Instance.Follow;
+        TeamsChat.Instance.Follow(); // the Teams chat relay (the default delivery; silent sign-ins only, quiet until usable)
+        host.SettingsReloaded += TeamsChat.Instance.FollowAndRetry; // saved: a relay waiting to try again tries now
         TeamsCalendar.Instance.Start(); // the next hours' meetings, only once the user connected the calendar
         host.SettingsReloaded += TeamsCalendar.Instance.Start;
         host.SettingsReloaded += LocalApi.Apply;

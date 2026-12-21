@@ -58,8 +58,9 @@ http://localhost:8080` gives a random `trycloudflare.com` address that changes o
 Check it: `https://chat-relay.example.com/health` answers `{"status":"ok","service":"crew-chat-relay","version":"1.0.0+<commit>"}`
 (the commit it was built from).
 
-**Give users the address.** In Crew: Settings → Microsoft → Teams chat → Delivery: **Relay**, paste the address, click
-**Test**. The test signs in to the relay (Microsoft may show its window once) and toasts the result.
+**Give users the address.** Crew has the company's relay built in (`TeamsClock.DefaultChatRelayUrl`, the default
+delivery): another relay is pasted in Settings → Microsoft → Teams chat → Delivery: **Relay**, then **Test**. The test
+signs in to the relay (Microsoft may show its window once) and toasts the result.
 
 ## IT setup
 

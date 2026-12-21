@@ -60,7 +60,7 @@ internal static class ChatGlyphs
 
 /// <summary>
 /// Whether a chat view is on screen (the title bar's dropdown, the Chats tab): the checker
-/// (<see cref="TeamsChat.Start"/>, itself off unless Settings.TeamsChatChecks) runs only while one is, and stops
+/// (<see cref="TeamsChat.Start"/>, itself off unless Delivery is Checking) runs only while one is, and stops
 /// when both are gone.
 /// </summary>
 internal static class ChatSession

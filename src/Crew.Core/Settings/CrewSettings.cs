@@ -18,6 +18,54 @@ public static class GitDelete
     public static bool Asks(string setting, int lostCommits) => setting is not (Delete or Keep) || lostCommits > 0;
 }
 
+/// <summary>
+/// How Crew hears about new Teams messages (<see cref="CrewSettings.TeamsChatDelivery"/>), Settings → Microsoft →
+/// Teams chat → Delivery. Whichever it is, reading, sending and the rest work when the user asks.
+/// </summary>
+public static class ChatDelivery
+{
+    /// <summary>The Crew chat relay (the built-in one unless <see cref="CrewSettings.TeamsChatRelayUrl"/> names
+    /// another): messages as they are sent. The default.</summary>
+    public const string Relay = "relay";
+    /// <summary>Crew asks Teams every minute on its own (Microsoft's rules for Teams discourage it).</summary>
+    public const string Checking = "checking";
+    /// <summary>Neither: chats are read when the user opens them.</summary>
+    public const string Off = "off";
+
+    /// <summary>Settings' choices, in order.</summary>
+    public static readonly string[] All = [Relay, Checking, Off];
+
+    /// <summary>
+    /// The delivery chosen: <see cref="CrewSettings.TeamsChatDelivery"/> when set; else, for settings saved before it
+    /// existed, Checking when <see cref="CrewSettings.TeamsChatChecks"/> was on, and the relay otherwise.
+    /// </summary>
+    public static string Of(CrewSettings s) =>
+        All.FirstOrDefault(d => d == s.TeamsChatDelivery.Trim().ToLowerInvariant()) ?? (s.TeamsChatChecks ? Checking : Relay);
+
+    /// <summary>The relay runs (once a Microsoft account is connected): Delivery is Relay. Off: no relay, no subscription.</summary>
+    public static bool Relays(CrewSettings s) => Of(s) == Relay;
+
+    /// <summary>The checker may run (while a chat view is on screen): Delivery is Checking. Off: no checks.</summary>
+    public static bool Checks(CrewSettings s) => Of(s) == Checking;
+
+    /// <summary>
+    /// The chat relay's address: <paramref name="setting"/> (<see cref="CrewSettings.TeamsChatRelayUrl"/>, or Settings'
+    /// box before Save) without a trailing slash, or <paramref name="builtIn"/> (Crew's own) when it is empty.
+    /// </summary>
+    public static string RelayUrl(string? setting, string builtIn) =>
+        setting?.Trim().TrimEnd('/') is { Length: > 0 } url ? url : builtIn.Trim().TrimEnd('/');
+
+    /// <summary>
+    /// What Settings keeps for the address typed: empty for the built-in one (left empty, or typed out), so it follows
+    /// when the built-in address moves; any other address as typed, without a trailing slash.
+    /// </summary>
+    public static string StoredRelayUrl(string typed, string builtIn)
+    {
+        var url = RelayUrl(typed, builtIn);
+        return string.Equals(url, builtIn.Trim().TrimEnd('/'), StringComparison.OrdinalIgnoreCase) ? "" : url;
+    }
+}
+
 /// <summary>Team groups, in the order they first appear in the team list.</summary>
 public static class TeamGroups
 {
@@ -432,17 +480,23 @@ public class CrewSettings
     public string TeamsTeamName { get; set; } = "";
 
     /// <summary>
-    /// Teams chats, Settings → Microsoft → Teams chat → Delivery: Checking. Crew checks for new messages on its own (the
-    /// chat list every <see cref="TeamsChatListSeconds"/>, the open chat every <see cref="TeamsChatOpenSeconds"/>) once
-    /// the chat view starts the checker. Off by default: Microsoft's rules for Teams allow checking for changes about
-    /// once a day, and ask for change notifications instead (<see cref="TeamsChatRelayUrl"/>). While it is on, the chat
-    /// relay doesn't run. Reading, sending and the rest work either way, when the user asks.
+    /// Teams chats, Settings → Microsoft → Teams chat → Delivery: <see cref="ChatDelivery.Relay"/> (the default),
+    /// <see cref="ChatDelivery.Checking"/> or <see cref="ChatDelivery.Off"/>. Empty: chosen before this setting existed,
+    /// read through <see cref="ChatDelivery.Of"/> (<see cref="TeamsChatChecks"/> on: Checking; else the relay).
+    /// </summary>
+    public string TeamsChatDelivery { get; set; } = "";
+    /// <summary>
+    /// Teams chats, Delivery: Checking, as settings saved before <see cref="TeamsChatDelivery"/> said it (still written,
+    /// in step with it, for an older Crew). Checking: Crew checks for new messages on its own (the chat list every
+    /// <see cref="TeamsChatListSeconds"/>, the open chat every <see cref="TeamsChatOpenSeconds"/>) once the chat view
+    /// starts the checker. Microsoft's rules for Teams allow checking for changes about once a day, and ask for change
+    /// notifications instead (the relay). Reading, sending and the rest work whatever the delivery, when the user asks.
     /// </summary>
     public bool TeamsChatChecks { get; set; }
     /// <summary>
-    /// Teams chats, Delivery: Relay. The address of the organisation's Crew chat relay (server/ChatRelay, https://…):
-    /// Graph's change notifications for the user's chats go there and come to Crew over a WebSocket, so messages arrive
-    /// as they are sent. Empty: no relay. Used while <see cref="TeamsChatChecks"/> is off; it starts with Crew.
+    /// Teams chats, Delivery: Relay. The address of a Crew chat relay (server/ChatRelay, https://…): Graph's change
+    /// notifications for the user's chats go there and come to Crew over a WebSocket, so messages arrive as they are
+    /// sent. Empty: Crew's built-in relay (TeamsClock.DefaultChatRelayUrl). It starts with Crew.
     /// </summary>
     public string TeamsChatRelayUrl { get; set; } = "";
     /// <summary>The scope Crew signs in to the chat relay with. Empty: api://&lt;Crew's client id&gt;/ChatRelay.Listen.</summary>
