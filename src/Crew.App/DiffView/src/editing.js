@@ -232,24 +232,42 @@ function lastEdit(ed) {
 
 // ---------------------------------------------------------------- Crew's commands
 
-/** Move Statement: the whole statement (a def with its body, an if with its block) over its neighbour. */
+/**
+ * Move Statement: the whole statement (a def with its body, an if with its block) over its neighbour. Each caret's
+ * statement moves (once, however many carets it holds); a selection over several lines moves its statements as one.
+ * Every caret and selection moves with its text. Where statements can't be told apart (plain text, Markdown, SQL with no
+ * ; or GO), lines move.
+ */
 function moveStatementBy(ed, dir) {
   const model = ed.getModel();
-  const sel = ed.getSelection();
-  if (!model || !sel) return;
-  if (['plaintext', 'markdown'].includes(model.getLanguageId())) {
+  const sels = ed.getSelections();
+  if (!model || !sels?.length) return;
+  const lang = model.getLanguageId();
+  const lines = model.getLinesContent();
+  if (['plaintext', 'markdown'].includes(lang) || !ops.statementsKnown(lines, lang)) {
     ed.trigger('keyboard', dir < 0 ? 'editor.action.moveLinesUpAction' : 'editor.action.moveLinesDownAction', null);
     return;
   }
-  const r = ops.moveStatement(model.getLinesContent(), sel.startLineNumber - 1, dir, model.getLanguageId());
+  // A selection's lines: a last line it only reaches the start of isn't one of them.
+  const lastOf = (s) => (s.endLineNumber > s.startLineNumber && s.endColumn === 1 ? s.endLineNumber - 1 : s.endLineNumber) - 1;
+  const r = ops.moveStatements(lines, sels.map((s) => [s.startLineNumber - 1, lastOf(s)]), dir, lang);
   if (!r) return; // the edge of its block: it stays in it
-  const range = new monaco.Range(r.from + 1, 1, r.to + 1, model.getLineMaxColumn(r.to + 1));
-  const by = r.at[0] - r.was[0];
-  const moved = new monaco.Selection(sel.selectionStartLineNumber + by, sel.selectionStartColumn, sel.positionLineNumber + by, sel.positionColumn);
+  let a = 0;
+  while (a < lines.length && lines[a] === r.lines[a]) a++;
+  if (a === lines.length) return;
+  let b = lines.length - 1;
+  while (b > a && lines[b] === r.lines[b]) b--;
+  const range = new monaco.Range(a + 1, 1, b + 1, model.getLineMaxColumn(b + 1));
+  const moved = sels.map((s) => {
+    const last = lastOf(s);
+    // A position at the start of the line after the selection's last one stays just after it.
+    const line = (l, c) => (l - 1 === last + 1 && c === 1 ? r.map(last) + 2 : r.map(l - 1) + 1);
+    return new monaco.Selection(line(s.selectionStartLineNumber, s.selectionStartColumn), s.selectionStartColumn, line(s.positionLineNumber, s.positionColumn), s.positionColumn);
+  });
   ed.pushUndoStop();
-  ed.executeEdits('crew-move', [{ range, text: r.text.join(model.getEOL()) }], [moved]);
+  ed.executeEdits('crew-move', [{ range, text: r.lines.slice(a, b + 1).join(model.getEOL()) }], moved);
   ed.pushUndoStop();
-  ed.revealRangeInCenterIfOutsideViewport(moved);
+  ed.revealRangeInCenterIfOutsideViewport(moved[0]);
 }
 
 /**
@@ -438,9 +456,11 @@ monaco.languages.registerDocumentSymbolProvider('*', {
 });
 
 // Rename (Shift+F6): a function's own name (a parameter, a local) in the nearest function that owns it; anything else
-// in the whole file, by name, never inside strings or comments, never an attribute (obj.name) or a keyword argument
-// (f(name=…)) unless the rename starts on an attribute. A name other files use too is left alone: renaming it here only
-// would break them (Crew asks the folder, as Find Usages does).
+// in the whole file, by name, never inside strings or comments (an f-string's holes are code), never an attribute
+// (obj.name), an object's key, a class member or a named argument (f(name=…), G(name: …)) unless the rename starts on
+// an attribute, a key or a member's declaration. A Python parameter takes the keyword arguments of the calls to its
+// function; a shorthand { name } keeps its key ({ name: renamed }). A name other files use too is left alone: renaming
+// it here only would break them (Crew asks the folder, as Find Usages does).
 const NAME = /^[\p{L}_$][\p{L}\p{N}_$]*$/u;
 
 function renamePlan(model, position) {
@@ -457,11 +477,16 @@ function renamePlan(model, position) {
   };
   if (!inCode(position.lineNumber - 1, w.startColumn - 1)) return { reject: 'Not a name in the code', word: w.word, range };
   const plan = ops.renameTargets(model.getLinesContent(), position.lineNumber - 1, w.startColumn - 1, w.word, lang);
-  if (plan.reject) return { reject: 'A keyword argument: rename the parameter in its function', word: w.word, range };
-  const ranges = plan.uses
+  if (plan.reject) {
+    const what = lang === 'python' ? 'A keyword argument' : 'A named argument';
+    return { reject: `${what}: rename the parameter in its function`, word: w.word, range };
+  }
+  // Each place, and its new text for a name: a shorthand keeps its key ({ name: new }, import { name as new }).
+  const SHORTHAND = { object: (n) => `${w.word}: ${n}`, import: (n) => `${w.word} as ${n}`, export: (n) => `${n} as ${w.word}` };
+  const edits = plan.uses
     .filter((u) => inCode(u.line, u.col))
-    .map((u) => new monaco.Range(u.line + 1, u.col + 1, u.line + 1, u.col + 1 + w.word.length));
-  return { word: w.word, range, scope: plan.scope, ranges };
+    .map((u) => ({ range: new monaco.Range(u.line + 1, u.col + 1, u.line + 1, u.col + 1 + w.word.length), text: SHORTHAND[u.as] ?? ((n) => n) }));
+  return { word: w.word, range, scope: plan.scope, edits, left: plan.left };
 }
 
 monaco.languages.registerRenameProvider('*', {
@@ -482,7 +507,10 @@ monaco.languages.registerRenameProvider('*', {
     const plan = renamePlan(model, position);
     if (plan.reject) return { edits: [], rejectReason: plan.reject };
     if (!NAME.test(newName)) return { edits: [], rejectReason: `${newName} isn't a name` };
-    return { edits: plan.ranges.map((range) => ({ resource: model.uri, versionId: model.getVersionId(), textEdit: { range, text: newName } })) };
+    if (plan.left) { // keyword arguments in calls it can't tell are to this function (handlers[0](name=…))
+      ctx?.send({ type: 'toast', text: `Left ${plan.word}= in ${plan.left} call${plan.left === 1 ? '' : 's'} Crew can't match to the function` });
+    }
+    return { edits: plan.edits.map((e) => ({ resource: model.uri, versionId: model.getVersionId(), textEdit: { range: e.range, text: e.text(newName) } })) };
   },
 });
 

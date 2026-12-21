@@ -1,14 +1,14 @@
 // The code editor's text work (src/Crew.App/DiffView/src/textops.js): a line's code, statements (Allman blocks,
 // braceless ifs, else and catch parts), definitions and the outline, the line diff behind formatting the selected
-// lines, tag pairs, paste indentation, Python's Enter and else:, what Rename may touch (its scope, attributes and
-// keyword arguments), .editorconfig on save, Toggle Case's ranges.
+// lines, tag pairs, paste indentation, Python's Enter and else:, what Rename may touch (its scope, attributes, keys,
+// members and named arguments), SQL's statements, several carets' moves, .editorconfig on save, Toggle Case's ranges.
 // Run: node --test tests/diffview
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   statementEnd, moveStatement, definitions, outline, renameScope, lineDiff, hunksIn, applyHunks, tagPair, pasteIndent,
   dedentFor, saveChanges, PY_INDENT_AFTER, PY_DEDENT_AFTER, PY_DECREASE, toggleCase, bracketDelta, codeOf, maskLines,
-  nameUses, renameTargets, mergeRanges, askFormat, formatAnswered, FORMAT_GIVES_UP,
+  nameUses, renameTargets, mergeRanges, askFormat, formatAnswered, FORMAT_GIVES_UP, moveStatements, statementsKnown,
 } from '../../src/Crew.App/DiffView/src/textops.js';
 
 const L = (s) => s.split('\n');
@@ -119,7 +119,7 @@ test("a line's code: # is a comment only where the language says so, a Rust life
   assert.equal(bracketDelta("s = ')' # ((", 'python'), 0);
   assert.equal(bracketDelta('x = f(a // 2)', 'python'), 0);
   assert.equal(bracketDelta('x = f(a) // (', 'javascript'), 0);
-  assert.equal(codeOf("x = f'{a}' + rb'(' # (", 'python').trimEnd(), "x =  '   ' +   ' '", 'a string prefix goes with its string');
+  assert.equal(codeOf("x = f'{a}' + rb'(' # (", 'python').trimEnd(), "x =  '{a}' +   ' '", "a string's prefix goes with it; an f-string's holes are code");
   assert.equal(codeOf('const s = `a ${b(1)} c`;', 'typescript'), 'const s = `  ${b(1)}  `;');
   assert.deepEqual(maskLines(['x = """(', 'still (', '""" + y'], 'python'), ['x = """ ', '       ', '""" + y']);
   assert.deepEqual(maskLines(['const t = `a', '${b} (`;'], 'javascript'), ['const t = ` ', '${b}  `;']);
@@ -132,7 +132,7 @@ test("a line's code: # is a comment only where the language says so, a Rust life
     ['Log($"  {(t is null ? "  " : T(t))}{(c ? "" : "   ")}");']);
   assert.deepEqual(maskLines(['[R(@"""([^""]*)""|\\S+")]', 'x();'], 'csharp'), ['[R(@"                ")]', 'x();']);
   assert.deepEqual(maskLines(['var a = $"{{x}} {y:0.0} (";', 'var v = $@"{d}"" (', '  {go(1)} )";'], 'csharp'),
-    ['var a = $"      {y:0.0}  ";', 'var v = $@"{d}    ', '  {go(1)}  ";']);
+    ['var a = $"      {y:   }  ";', 'var v = $@"{d}    ', '  {go(1)}  ";']);
   assert.deepEqual(maskLines(['var u = $"open {', 'x();'], 'csharp'), ['var u = $"     {', 'x();']);
 });
 
@@ -202,8 +202,8 @@ test('Rename from inside a nested function stays in the function that owns the n
 
 test('Rename leaves attributes and keyword arguments alone, unless it starts on an attribute', () => {
   const at = (r) => r.uses.map((u) => `${u.line}:${u.col}`);
-  // The review's: renaming the parameter to n gave user.n + f(n=n).
-  const py = L('def f(name):\n    return user.name + f(name=name)');
+  // The review's: renaming the parameter to n gave user.n + g(n=n) (g's keyword is g's parameter).
+  const py = L('def f(name):\n    return user.name + g(name=name)');
   assert.deepEqual(nameUses(py, 'name', 'python').map((u) => `${u.line}:${u.col}:${u.kind}`), ['0:6:name', '1:16:attribute', '1:25:keyword', '1:30:name']);
   assert.deepEqual(at(renameTargets(py, 0, 6, 'name', 'python')), ['0:6', '1:30']);
   // A whole-file rename skips self.name and obj.name; one started on an attribute takes them.
@@ -217,12 +217,149 @@ test('Rename leaves attributes and keyword arguments alone, unless it starts on 
   assert.deepEqual(kinds, ['0:6:name', '0:26:name', '1:7:name', '3:8:keyword', '3:13:name', '4:10:name', '6:20:name', '6:35:name', '6:43:name']);
   assert.deepEqual(nameUses(L('def f[T](name=1): pass'), 'name', 'python').map((u) => u.kind), ['name'], 'a generic def');
   assert.deepEqual(nameUses(L('@dataclass(name=x)\nclass B(Base, name=1): pass'), 'name', 'python').map((u) => u.kind), ['keyword', 'keyword']);
-  // Not in strings or comments; JavaScript's ${ } is code, a spread and a range aren't attributes.
-  assert.deepEqual(nameUses(L('x = "name" # name\ny = f"{name}"'), 'name', 'python'), []);
+  // Not in strings or comments, but in an f-string's holes; JavaScript's ${ } is code, a spread and a range aren't
+  // attributes.
+  assert.deepEqual(nameUses(L('x = "name" # name\ny = f"{name}"'), 'name', 'python').map((u) => `${u.line}:${u.col}`), ['1:7']);
   const js = L('const s = `${name}.`; f(...name, a.name, 0..name); // name');
   assert.deepEqual(nameUses(js, 'name', 'javascript').map((u) => `${u.col}:${u.kind}`), ['13:name', '27:name', '35:attribute', '44:name']);
   // C#'s $"{name}" is code: there the editor's tokens leave strings out, not the mask.
   assert.deepEqual(nameUses(['var s = $"{name}" + o.name;'], 'name', 'csharp').map((u) => `${u.col}:${u.kind}`), ['11:name', '22:attribute']);
+});
+
+/** The lines after Move Statement at line i (null when nothing moves), joined with " / ". */
+const moved = (src, i, dir, lang, last = i) => {
+  const lines = L(src);
+  const r = moveStatement(lines, i, dir, lang, last);
+  return r && [...lines.slice(0, r.from), ...r.text, ...lines.slice(r.to + 1)].join(' / ');
+};
+
+test('Move Statement in SQL: a statement runs to the ; that ends it or to a GO; BEGIN … END and CASE … END hold theirs', () => {
+  // The review's S1, S2, S3 (a CTE stays with its query), S5 and S6 (a ; in a string).
+  assert.equal(moved('SELECT a\nFROM t\nWHERE x = 1;\n\nUPDATE t SET a = 1;', 4, -1, 'sql'), 'UPDATE t SET a = 1; /  / SELECT a / FROM t / WHERE x = 1;');
+  assert.equal(moved('CREATE PROCEDURE p AS\nBEGIN\n  SELECT 1;\nEND;\nSELECT 2;', 4, -1, 'sql'), 'SELECT 2; / CREATE PROCEDURE p AS / BEGIN /   SELECT 1; / END;');
+  assert.equal(moved('WITH c AS (\n  SELECT 1\n)\nSELECT * FROM c;\nSELECT 2;', 4, -1, 'sql'), 'SELECT 2; / WITH c AS ( /   SELECT 1 / ) / SELECT * FROM c;');
+  assert.equal(moved('SELECT a,\n       b\n  FROM t;\nSELECT 2;', 3, -1, 'sql'), 'SELECT 2; / SELECT a, /        b /   FROM t;');
+  assert.equal(moved("SELECT 'a;b'\nFROM t;\nSELECT 2;", 2, -1, 'sql'), "SELECT 2; / SELECT 'a;b' / FROM t;");
+  // From any line of a statement; in a procedure's body its statements move among themselves (a CASE … END inside).
+  assert.equal(moved('SELECT a\n  FROM t;\nSELECT 2;', 1, 1, 'sql'), 'SELECT 2; / SELECT a /   FROM t;');
+  const proc = 'CREATE PROCEDURE p AS\nBEGIN\n  SELECT 1;\n  UPDATE t\n    SET a = CASE WHEN b THEN 1\n      ELSE 2 END;\nEND;';
+  assert.equal(moved(proc, 4, -1, 'sql'), 'CREATE PROCEDURE p AS / BEGIN /   UPDATE t /     SET a = CASE WHEN b THEN 1 /       ELSE 2 END; /   SELECT 1; / END;');
+  assert.equal(moved(proc, 2, -1, 'sql'), null, "the body's first statement stays in it");
+  // IF … THEN … END IF in a body; BEGIN TRANSACTION isn't a block; TRY / CATCH is one; GO ends a batch.
+  assert.equal(moved('CREATE PROCEDURE p()\nBEGIN\n  IF a THEN\n    SELECT 1;\n  END IF;\n  SELECT 2;\nEND;', 5, -1, 'mysql'),
+    'CREATE PROCEDURE p() / BEGIN /   SELECT 2; /   IF a THEN /     SELECT 1; /   END IF; / END;');
+  assert.equal(moved('BEGIN TRANSACTION;\nUPDATE t SET a = 1;\nCOMMIT;', 2, -1, 'sql'), 'BEGIN TRANSACTION; / COMMIT; / UPDATE t SET a = 1;');
+  assert.equal(statementEnd(L('BEGIN TRY\n  SELECT 1;\nEND TRY\nBEGIN CATCH\n  SELECT 2;\nEND CATCH;\nSELECT 3;'), 0, 'sql'), 5);
+  assert.equal(statementEnd(L('SELECT 1\nFROM a\nGO\nSELECT 2'), 0, 'sql'), 1);
+  // -- comments, $$ bodies and '' quotes are read; a file with no ; and no GO moves lines.
+  assert.equal(statementEnd(L("SELECT 'it''s' -- ;\nFROM t;"), 0, 'sql'), 1);
+  assert.equal(statementEnd(L('CREATE FUNCTION f() AS $$\nBEGIN\n  RETURN 1;\nEND;\n$$ LANGUAGE plpgsql;\nSELECT f();'), 0, 'pgsql'), 4);
+  assert.equal(statementsKnown(L('SELECT 1\nSELECT 2'), 'sql'), false);
+  assert.equal(statementsKnown(L('SELECT 1;\nSELECT 2;'), 'sql'), true);
+  assert.equal(statementsKnown(L('x = 1'), 'python'), true);
+});
+
+test("Move Statement takes a braceless if's statement past the comment lines before it", () => {
+  // The review's C14 and C21: the if kept its comment and lost its statement.
+  assert.equal(moved('if (a)\n    // why\n    x();\nw();', 0, 1, 'csharp'), 'w(); / if (a) /     // why /     x();');
+  assert.equal(moved('if (a)\n    /* why */\n    x();\nw();', 0, 1, 'csharp'), 'w(); / if (a) /     /* why */ /     x();');
+  assert.equal(moved('if (a)\n  /* one\n     two */\n  x();\nw();', 0, 1, 'typescript'), 'w(); / if (a) /   /* one /      two */ /   x();');
+  assert.equal(statementEnd(L('if (a)\n    // why\n    x();\nw();'), 0, 'javascript'), 2);
+});
+
+test("Python: a comment at the margin or a string's lines don't end a block", () => {
+  // The review's P14 (commented-out code), P13 (SQL in a string) and P4 (a docstring's line at the margin).
+  assert.equal(moved('def a():\n    x = 1\n# y = 2\n    return x\n\ndef b():\n    pass', 5, -1, 'python'),
+    'def b(): /     pass /  / def a(): /     x = 1 / # y = 2 /     return x');
+  assert.equal(moved('def q():\n    sql = """\nSELECT 1\n"""\n    return sql\n\ndef r():\n    pass', 6, -1, 'python'),
+    'def r(): /     pass /  / def q(): /     sql = """ / SELECT 1 / """ /     return sql');
+  assert.equal(moved('def a():\n    """doc\nstill\n    """\n    pass\nx = 1', 5, -1, 'python'), 'x = 1 / def a(): /     """doc / still /     """ /     pass');
+  // A comment at the margin after a block stays out of it; inside a body the lines around it still move.
+  assert.equal(statementEnd(L('def a():\n    x = 1\n# about b\ndef b(): pass'), 0, 'python'), 1);
+  assert.equal(moved('def q():\n    sql = """\nSELECT 1\n"""\n    return sql', 4, -1, 'python'), 'def q(): /     return sql /     sql = """ / SELECT 1 / """');
+});
+
+test('Move Statement with several carets moves each statement once; a selection moves its statements as one', () => {
+  const apply = (src, spans, dir, lang) => moveStatements(L(src), spans, dir, lang)?.lines.join(' / ') ?? null;
+  // Two carets in one statement move it once; carets in two statements move both, keeping their order.
+  assert.equal(apply('def a():\n    pass\nx = 1', [[0, 0], [1, 1]], 1, 'python'), 'x = 1 / def a(): /     pass');
+  assert.equal(apply('a();\nb();\nc();\nd();', [[0, 0], [1, 1]], 1, 'javascript'), 'c(); / a(); / b(); / d();');
+  assert.equal(apply('a();\nb();\nc();\nd();', [[2, 2], [3, 3]], -1, 'javascript'), 'a(); / c(); / d(); / b();');
+  assert.equal(apply('a();\nb();', [[0, 0], [1, 1]], 1, 'javascript'), null, "one can't move: nothing does");
+  // A selection from one statement to another: from the first's start to the last's end, as one.
+  assert.equal(moved('a();\nif (x)\n{\n    y();\n}\nb();', 0, 1, 'csharp', 3), 'b(); / a(); / if (x) / { /     y(); / }');
+  // Where each caret's line goes: with the statement it's in, or past the one moved over it.
+  const r = moveStatements(L('a();\nb();\nc();'), [[0, 0]], 1, 'javascript');
+  assert.deepEqual([0, 1, 2].map(r.map), [1, 0, 2]);
+  const nested = moveStatements(L('a();\nfunction f() {\n  x();\n  y();\n}'), [[0, 0], [3, 3]], 1, 'javascript');
+  assert.equal(nested, null, 'y() is last in its block');
+  const two = moveStatements(L('a();\nfunction f() {\n  x();\n  y();\n}'), [[0, 0], [2, 2]], 1, 'javascript');
+  assert.equal(two.lines.join(' / '), 'function f() { /   y(); /   x(); / } / a();');
+  assert.deepEqual([0, 2].map(two.map), [4, 2], 'x() moved down in f, then f moved up over a()');
+});
+
+test('Rename: a Python parameter takes the keyword arguments of the calls to its function', () => {
+  const apply = (src, line, word, lang, nth = 0) => {
+    const lines = L(src);
+    let col = -1;
+    for (let k = 0; k <= nth; k++) col = lines[line].indexOf(word, col + 1);
+    const r = renameTargets(lines, line, col, word, lang);
+    if (r.reject) return `reject ${r.reject}`;
+    const out = lines.map((text, i) => r.uses.filter((u) => u.line === i).sort((a, b) => b.col - a.col).reduce((s, u) => {
+      const as = { object: `${word}: NEW`, import: `${word} as NEW`, export: `NEW as ${word}` }[u.as] ?? 'NEW';
+      return s.slice(0, u.col) + as + s.slice(u.col + word.length);
+    }, text));
+    return out.join(' / ') + (r.left ? ` (left ${r.left})` : '');
+  };
+  // The review's R2 (a recursive call) and R3 (a caller after the def), a method called through self, and a call that
+  // can't be told (counted, left).
+  assert.equal(apply('def f(name, n):\n    return f(name=name, n=n - 1)', 0, 'name', 'python'), 'def f(NEW, n): /     return f(NEW=NEW, n=n - 1)');
+  assert.equal(apply('def greet(name):\n    print(name)\n\ngreet(name="x")\nobj.greet(name=1)\nhandlers[0](name=2)\nother(name=3)', 0, 'name', 'python'),
+    'def greet(NEW): /     print(NEW) /  / greet(NEW="x") / obj.greet(NEW=1) / handlers[0](name=2) / other(name=3) (left 1)');
+  assert.equal(apply('class A:\n    def set(self, name):\n        self.v = name\n    def go(self):\n        self.set(name=1)', 1, 'name', 'python'),
+    'class A: /     def set(self, NEW): /         self.v = NEW /     def go(self): /         self.set(NEW=1)');
+  // A local that isn't a parameter leaves keyword arguments alone.
+  assert.equal(apply('def f():\n    name = 1\n    return g(name=name)', 1, 'name', 'python'), 'def f(): /     NEW = 1 /     return g(name=NEW)');
+  // f-strings: their holes are renamed (R9), not their format or !r.
+  assert.equal(apply('def f(name):\n    return f"hi {name!r} {name:>{w}} {{name}}"', 0, 'name', 'python'), 'def f(NEW): /     return f"hi {NEW!r} {NEW:>{w}} {{name}}"');
+
+  // JavaScript and TypeScript: a key stays, a shorthand keeps its key (R15, R16), import and export keep their names.
+  assert.equal(apply('function f(name) {\n  const o = { name, other: name };\n  const p = { name: name };\n  return o;\n}', 0, 'name', 'javascript'),
+    'function f(NEW) { /   const o = { name: NEW, other: NEW }; /   const p = { name: NEW }; /   return o; / }');
+  assert.equal(apply('function f(user) {\n  const { name } = user;\n  return name;\n}', 1, 'name', 'javascript'), 'function f(user) { /   const { name: NEW } = user; /   return NEW; / }');
+  assert.equal(apply('function f({ name = 1, b }) {\n  return name;\n}', 1, 'name', 'javascript'), 'function f({ name: NEW = 1, b }) { /   return NEW; / }');
+  assert.equal(apply("import { name, other as name2 } from './m';\nexport { name };\nexport { name as alias };\nuse(name);", 0, 'name', 'typescript'),
+    "import { name as NEW, other as name2 } from './m'; / export { NEW as name }; / export { NEW as alias }; / use(NEW);");
+  assert.equal(apply('let name = 1;\nconst o = {\n  name,\n  x: name ? name : 2,\n  name() {},\n};\nif (x) { name = 2; }', 0, 'name', 'javascript'),
+    'let NEW = 1; / const o = { /   name: NEW, /   x: NEW ? NEW : 2, /   name() {}, / }; / if (x) { NEW = 2; }');
+  assert.equal(apply('let name = 1;\ntype T = { name: string; b: number };\nfunction g(o: { name?: string }) { return name; }', 0, 'name', 'typescript'),
+    'let NEW = 1; / type T = { name: string; b: number }; / function g(o: { name?: string }) { return NEW; }');
+  // JSX's {name} is an expression and its name= an attribute; a case's { } is a block.
+  assert.equal(apply('function C({ name }) {\n  return <A name={name}>{name}</A>;\n}', 0, 'name', 'javascript'),
+    'function C({ name: NEW }) { /   return <A name={NEW}>{NEW}</A>; / }');
+  assert.equal(apply('let name = 1;\nswitch (x) {\n  case 1: { name = 2; break; }\n  default: { name }\n}', 0, 'name', 'javascript'),
+    'let NEW = 1; / switch (x) { /   case 1: { NEW = 2; break; } /   default: { NEW } / }');
+
+  // A class member renamed from its declaration takes this.name (R17, TS; R19, C#, from a bare use too).
+  assert.equal(apply('class A {\n  name: string;\n  greet() { return this.name; }\n}', 1, 'name', 'typescript'), 'class A { /   NEW: string; /   greet() { return this.NEW; } / }');
+  assert.equal(apply('class A {\n  int count;\n  void Set(int v) { this.count = v; }\n  int Get() => count;\n}', 1, 'count', 'csharp'),
+    'class A { /   int NEW; /   void Set(int v) { this.NEW = v; } /   int Get() => NEW; / }');
+  assert.equal(apply('class A {\n  int count;\n  int Get() => count;\n}', 2, 'count', 'csharp'), 'class A { /   int NEW; /   int Get() => NEW; / }');
+  assert.equal(apply('class A {\n  constructor(private name: string) {}\n}\nlet name = 2;', 3, 'name', 'typescript'), 'class A { /   constructor(private name: string) {} / } / let NEW = 2;');
+
+  // Named arguments: C#'s, Swift's and Dart's name:, Kotlin's name = (R20); starting on one is refused.
+  assert.equal(apply('void F(int size) {\n  G(size: size);\n  H(a ? size : 0);\n}', 0, 'size', 'csharp'), 'void F(int NEW) { /   G(size: NEW); /   H(a ? NEW : 0); / }');
+  assert.equal(apply('func f(size: Int) {\n  g(size: size)\n}', 0, 'size', 'swift'), 'func f(NEW: Int) { /   g(size: NEW) / }');
+  assert.equal(apply('fun f(size: Int) {\n  g(size = size)\n}', 0, 'size', 'kotlin'), 'fun f(NEW: Int) { /   g(size = NEW) / }');
+  assert.equal(apply('void F(int size) {\n  G(size: size);\n}', 1, 'size', 'csharp'), 'reject keyword');
+
+  // One-line methods and an object's methods have their own scope (R26, R27).
+  assert.equal(apply('class A {\n  set(value: number) { this.v = value; }\n  add(value: number) { this.v += value; }\n}', 1, 'value', 'typescript'),
+    'class A { /   set(NEW: number) { this.v = NEW; } /   add(value: number) { this.v += value; } / }');
+  assert.equal(apply('const o = {\n  set(value) { return value; },\n  add(value) { return value; },\n};', 1, 'value', 'javascript'),
+    'const o = { /   set(NEW) { return NEW; }, /   add(value) { return value; }, / };');
+  const shape = outline(L('class A {\n  set(value: number) { this.v = value; }\n}'), 'typescript');
+  assert.deepEqual(shape[0].children.map((c) => `${c.name}@${c.line}-${c.end}`), ['set@1-1']);
 });
 
 test("Toggle Case: two carets in one word make one edit", () => {

@@ -15,9 +15,11 @@ const leading = (s) => s.match(/^[ \t]*/)[0];
 // code, and Python's // is a division.
 const HASH = new Set(['python', 'shell', 'powershell', 'yaml', 'toml', 'ruby', 'perl', 'r', 'dockerfile', 'ini', 'coffee',
   'elixir', 'julia', 'tcl', 'graphql', 'makefile', 'cmake', 'dotenv', 'env', 'gdscript', 'nginx', 'ignore', 'properties']);
-const HASH_AND_SLASH = new Set(['', 'php', 'hcl']);
+const HASH_AND_SLASH = new Set(['', 'php', 'hcl', 'mysql']);
 // Template literals: ` … ${ code } … `, over lines.
 const TEMPLATES = new Set(['javascript', 'typescript']);
+// SQL: -- comments, '' inside a string is a quote (a backslash isn't an escape, but in MySQL), $$ … $$ bodies.
+const SQL = new Set(['sql', 'mysql', 'pgsql', 'redshift']);
 // A Rust char literal ('x', '\n', '\u{1F600}', '😀'). Any other ' in Rust is a lifetime ('a) or a label ('outer).
 const RUST_CHAR = /'(?:\\(?:u\{[0-9a-fA-F]{1,6}\}|x[0-9a-fA-F]{2}|.)|[\uD800-\uDBFF][\uDC00-\uDFFF]|[^'\\])'/y;
 
@@ -43,8 +45,9 @@ const REGEX_AFTER = /(?:^|[(,=:[!&|?{};+\-*%<>~^]|\b(?:return|typeof|case|do|els
  * comments become spaces, so brackets, colons and names in them don't count. A string still open at a line's end runs
  * to it. `#` is a comment only where the language says so, `'` in Rust opens only a char ('x', not the lifetime 'a), a
  * Python string's prefix (f, r, b) goes with it, and Python's triple-quoted strings, C#'s raw ("""…""") and verbatim
- * (@"…") strings, JavaScript's template literals (their `${ }` is code) and C-style block comments run over lines.
- * JavaScript's regular expressions are blanked as strings are.
+ * (@"…") strings, JavaScript's template literals, SQL's $$ bodies and C-style block comments run over lines. The holes
+ * of a template (`${ }`), a Python f-string and a C# $"…" are code, their format (`{x:>10}`, `{d:N2}`) isn't.
+ * JavaScript's regular expressions are blanked as strings are; SQL's -- starts a comment.
  */
 export function maskLines(lines, language = '') {
   return scanCode(lines, language).code;
@@ -58,13 +61,16 @@ function scanCode(lines, language) {
   const hash = HASH.has(language) || HASH_AND_SLASH.has(language);
   const slash = !HASH.has(language);
   const templates = TEMPLATES.has(language);
+  const sql = SQL.has(language);
+  const backslash = !sql || language === 'mysql'; // a backslash escapes the next character in a string
   const prefix = (o) => (python ? o.replace(/(?<![\p{L}\p{N}_])[rRbBuUfF]{1,2}$/u, (m) => ' '.repeat(m.length)) : o);
   const code = [];
   const open = [];
   let long = null; // a string still open over lines (see closeLong): Python's triple quotes, C#'s raw or verbatim
   let block = false; // inside a /* comment */
-  // Inside a JavaScript template or a C# interpolated string: its text ({ end, escapes, doubled, hole: '${' or '{',
-  // line: it ends with its line}), and a number inside one of its holes (the braces open there).
+  // Inside a template, a Python f-string or a C# $"…": its text ({ end, escapes, doubled, hole: '${' or '{', spec: a
+  // hole's : starts its format, line: it ends with its line }), and a number inside one of its holes (the brackets open
+  // there).
   const stack = [];
   for (const line of lines) {
     const n = line.length;
@@ -89,19 +95,47 @@ function scanCode(lines, language) {
       if (typeof top === 'object') {
         if (top.escapes && c === '\\') { o += ' '.repeat(Math.min(2, n - i)); i += 2; }
         else if (c === top.end && top.doubled && line[i + 1] === c) { o += '  '; i += 2; }
-        else if (c === top.end) { o += c; i++; stack.pop(); }
+        else if (line.startsWith(top.end, i)) { o += top.end; i += top.end.length; stack.pop(); }
         else if (top.hole === '${' && c === '$' && line[i + 1] === '{') { o += '${'; i += 2; stack.push(0); }
         else if (top.hole === '{' && (c === '{' || c === '}') && line[i + 1] === c) { o += '  '; i += 2; } // {{ }}: text
         else if (top.hole === '{' && c === '{') { o += c; i++; stack.push(0); }
         else { o += ' '; i++; }
         continue;
       }
-      if (typeof top === 'number' && c === '{') stack[stack.length - 1]++;
-      if (typeof top === 'number' && c === '}') {
-        if (top === 0) { stack.pop(); o += c; i++; continue; }
-        stack[stack.length - 1]--;
+      if (typeof top === 'number') { // inside a hole: its own brackets; the } that closes it at none
+        const text = stack.at(-2);
+        if (top === 0 && c === '}') { stack.pop(); o += c; i++; continue; }
+        if (top === 0 && text.spec && c === '!' && /^[rsa][:}]/.test(line.slice(i + 1, i + 3))) { o += '  '; i += 2; continue; } // !r
+        if (top === 0 && text.spec && c === ':' && line[i + 1] !== ':') { // its format, up to the }: text (with holes)
+          stack[stack.length - 1] = { end: '}', escapes: false, hole: '{', line: text.line };
+          o += c;
+          i++;
+          continue;
+        }
+        if (c === '(' || c === '[' || c === '{') stack[stack.length - 1]++;
+        else if ((c === ')' || c === ']' || c === '}') && top > 0) stack[stack.length - 1]--;
       }
       if (templates && c === '`') { o += c; i++; stack.push({ end: '`', escapes: true, hole: '${' }); continue; }
+      if (sql && c === '$' && language !== 'mysql') { // $$ … $$ or $tag$ … $tag$: a body, over lines
+        const m = /\$(?:[A-Za-z_]\w*)?\$/y;
+        m.lastIndex = i;
+        const tag = m.exec(line)?.[0];
+        if (tag) {
+          const end = line.indexOf(tag, i + tag.length);
+          if (end < 0) { o += tag + ' '.repeat(n - i - tag.length); long = { close: tag, escapes: false }; break; }
+          o += tag + ' '.repeat(end - i - tag.length) + tag;
+          i = end + tag.length;
+          continue;
+        }
+      }
+      const fString = python && (c === '"' || c === "'") && /(?<![\p{L}\p{N}_])(?:[rR]?[fF]|[fF][rR])$/u.exec(o)?.[0];
+      if (fString) { // its holes are code, over lines when it's triple-quoted
+        const q = line.startsWith(c.repeat(3), i) ? c.repeat(3) : c;
+        o = prefix(o) + q;
+        i += q.length;
+        stack.push({ end: q, escapes: !/[rR]/.test(fString), hole: '{', spec: true, line: q.length === 1 });
+        continue;
+      }
       if (c === '"' || c === "'" || c === '`') {
         if (rust && c === "'") {
           RUST_CHAR.lastIndex = i;
@@ -122,7 +156,7 @@ function scanCode(lines, language) {
           if (interpolated && !(raw && !verbatim)) { // $"…{x}…" and $@"…": their holes are code ($""" raw ones stay whole)
             o += c;
             i++;
-            stack.push({ end: '"', escapes: !verbatim, doubled: verbatim, hole: '{', line: !verbatim });
+            stack.push({ end: '"', escapes: !verbatim, doubled: verbatim, hole: '{', spec: true, line: !verbatim });
             continue;
           }
           // @"…": verbatim, a "" inside is a quote, even right after the opening one (@"""a"" is "a")
@@ -138,13 +172,14 @@ function scanCode(lines, language) {
           continue;
         }
         let j = i + 1;
-        while (j < n && line[j] !== c) j += line[j] === '\\' ? 2 : 1;
+        while (j < n && line[j] !== c) j += backslash && line[j] === '\\' ? 2 : 1;
         o = prefix(o) + c + ' '.repeat(Math.min(j, n) - i - 1) + (j < n ? c : '');
         i = j < n ? j + 1 : n;
         continue;
       }
       const after = i === 0 || /\s/.test(line[i - 1]);
-      if ((hash && c === '#' && (python || after)) || (slash && c === '/' && line[i + 1] === '/' && after)) {
+      if ((hash && c === '#' && (python || after)) || (slash && c === '/' && line[i + 1] === '/' && after)
+        || (sql && c === '-' && line[i + 1] === '-')) {
         o += ' '.repeat(n - i);
         break;
       }
@@ -259,6 +294,16 @@ function closeOf(s, i) {
   return s.lines.length - 1;
 }
 
+/** Line `k` has no code of its own: only a comment, or it starts inside a string or comment going on from above. */
+const noCode = (s, k) => s.code[k].trim() === '' || (k > 0 && s.open[k - 1]);
+
+/** The first line at or after `k` with code on it: past blank lines and comments (a block comment to its end). */
+function nextCode(s, k) {
+  k = nextFilled(s.lines, k);
+  while (k < s.lines.length && s.code[k].trim() === '') k = nextFilled(s.lines, closeOf(s, k) + 1);
+  return k;
+}
+
 /** Past the decorators from line `i`: the line of the definition they decorate (the decorators' brackets too). */
 function afterDecorators(s, i) {
   let j = i;
@@ -268,8 +313,9 @@ function afterDecorators(s, i) {
 
 /**
  * The last line of one part of a statement (an if, its else, a method …) whose first line is `h`: its brackets until
- * they close; a block's header (`:`) with the lines indented under it; and in brace languages the block opening on the
- * next line (Allman), a braceless if / for / else's one statement, and the lines that carry it on.
+ * they close; a block's header (`:`) with the lines indented under it (a comment at the margin, or a string's lines,
+ * don't end it); and in brace languages the block opening on the next line (Allman), a braceless if / for / else's one
+ * statement (past the comments before it), and the lines that carry it on.
  */
 function partEnd(s, h) {
   const { lines, language } = s;
@@ -284,13 +330,17 @@ function partEnd(s, h) {
       let end = j;
       for (let k = j + 1; k < lines.length; k++) {
         if (blank(lines[k])) continue;
-        if (indentOf(lines[k]) <= base) break;
+        if (s.open[k - 1]) { end = k; continue; } // a string or comment going on in the block
+        if (indentOf(lines[k]) <= base) {
+          if (s.code[k].trim() === '') { k = closeOf(s, k); continue; } // a comment at the margin: the block may go on
+          break;
+        }
         end = k;
       }
       return end;
     }
     if (!braces || code === '') return j;
-    const k = nextFilled(lines, j + 1);
+    const k = nextCode(s, j + 1);
     if (k >= lines.length) return j;
     if (CSS.has(language) && code.endsWith(',')) { j = closeOf(s, k); continue; } // a list of selectors
     if (/[;,{}]$/.test(code)) return j;
@@ -310,14 +360,14 @@ function partEnd(s, h) {
 function endOf(s, i) {
   const { lines } = s;
   if (i >= lines.length) return lines.length - 1;
+  if (SQL.has(s.language)) return s.code[i].trim() === '' ? closeOf(s, i) : sqlEnd(s, i, lines.length - 1);
   const h = afterDecorators(s, i);
   const base = indentOf(lines[i]);
   const first = s.code[h].trim();
   let end = partEnd(s, h);
   if (!HAS_PARTS.test(first)) return end;
   for (;;) {
-    let k = nextFilled(lines, end + 1);
-    while (k < lines.length && s.code[k].trim() === '') k = nextFilled(lines, closeOf(s, k) + 1); // comments between
+    const k = nextCode(s, end + 1); // comments between
     if (k >= lines.length || indentOf(lines[k]) !== base) return end;
     const code = s.code[k].trim();
     if (!NEXT_PART.test(code) && !(/^do\b/.test(first) && /^while\b/.test(code))) return end;
@@ -329,52 +379,274 @@ function endOf(s, i) {
  * The last line of the statement starting at `i`: its decorators' def, brackets left open until they close (a call over
  * several lines, a brace block with its closing line) and strings or comments going on over lines, a block header's
  * (`:`) lines indented under it, in brace languages a block opening on the next line (Allman) or a braceless if's one
- * statement, and the parts after it at its indent (else, elif, catch, except, finally; do's while).
+ * statement, and the parts after it at its indent (else, elif, catch, except, finally; do's while). In SQL: to the ;
+ * that ends it, or the line before a GO.
  */
 export function statementEnd(lines, i, language = '') {
   return endOf(scan(lines, language), i);
 }
 
+// ---------------------------------------------------------------- SQL's statements
+
 /**
- * Moves the statement at line `i` over its neighbour above (dir -1) or below (+1), at the same indent: a whole def with
- * its body, an if with its block and its else, one line. The blank lines between the two stay between them. Null at a
- * block's edge (nothing to swap with there: PyCharm doesn't move a statement out of its block either). Gives the lines
- * it rewrites (`from`..`to`, inclusive), their new text, where the moved statement was (`was`) and where it lands
- * (`at`). On a line inside a statement at its indent (a closing }, a lone {, an else) it moves that statement.
+ * What makes SQL's structure, in order: brackets, the ;s, GO lines, and the blocks' openers and closers, matched: BEGIN
+ * … END (not BEGIN TRANSACTION), CASE … END, and in a procedure's body IF … THEN … END IF, LOOP … END LOOP, WHILE … DO
+ * … END WHILE, REPEAT … END REPEAT. As { line, t: '(' | ')' | ';' | 'GO' | 'open' | 'close', begin (a BEGIN's) }; an
+ * opener never closed doesn't count. `at[line]` is the first one on or after a line. Read once per scan.
  */
-export function moveStatement(lines, i, dir, language = '') {
-  if (i < 0 || i >= lines.length || blank(lines[i])) return null;
-  const s = scan(lines, language);
+function sqlTokens(s) {
+  if (s.sql) return s.sql;
+  const words = [];
+  s.code.forEach((code, line) => {
+    if (/^\s*GO\b(?:\s+\d+)?\s*;?\s*$/i.test(code)) { words.push({ line, t: 'GO' }); return; }
+    for (const m of code.matchAll(/[A-Za-z_][\w$#@]*|[()[\];]/g)) words.push({ line, t: m[0].length === 1 ? m[0] : m[0].toUpperCase() });
+  });
+  // Whether `want` comes after word k before any of `stop`.
+  const until = (k, want, stop) => {
+    for (let j = k + 1; j < words.length; j++) {
+      if (words[j].t === want) return true;
+      if (stop.includes(words[j].t)) return false;
+    }
+    return false;
+  };
+  const out = [];
+  const stack = []; // the openers not closed yet: { kind, at (their place in out) }
+  for (let k = 0; k < words.length; k++) {
+    const { line, t } = words[k];
+    const next = words[k + 1]?.t;
+    const after = words[k - 1]?.t !== 'END';
+    let open = null;
+    if (t === '(' || t === '[') out.push({ line, t: '(' });
+    else if (t === ')' || t === ']') out.push({ line, t: ')' });
+    else if (t === ';' || t === 'GO') out.push({ line, t });
+    else if (t === 'END') {
+      const kind = ['IF', 'LOOP', 'WHILE', 'REPEAT', 'CASE', 'TRY', 'CATCH'].includes(next) ? next : null;
+      if (kind) k++;
+      const top = stack.at(-1);
+      if (top && (!kind || top.kind === kind || (['TRY', 'CATCH'].includes(kind) && top.kind === 'BEGIN'))) {
+        stack.pop();
+        out[top.at].t = 'open';
+        out.push({ line, t: 'close' });
+      }
+    } else if (t === 'BEGIN' && next && !['TRAN', 'TRANSACTION', 'WORK', 'DISTRIBUTED', ';'].includes(next)) open = 'BEGIN';
+    else if (t === 'CASE' && after) open = 'CASE';
+    else if (t === 'IF' && after && until(k, 'THEN', [';', 'CASE', 'WHEN', 'BEGIN', 'GO'])) open = 'IF';
+    else if ((t === 'LOOP' || t === 'REPEAT') && after) open = t;
+    else if (t === 'WHILE' && after && until(k, 'DO', [';', 'LOOP', 'BEGIN', 'GO'])) open = 'WHILE';
+    if (open) {
+      out.push({ line, t: 'opener', begin: open === 'BEGIN' });
+      stack.push({ kind: open, at: out.length - 1 });
+    }
+  }
+  const tokens = out.filter((x) => x.t !== 'opener');
+  const at = new Array(s.lines.length + 1).fill(tokens.length);
+  for (let k = tokens.length - 1; k >= 0; k--) at[tokens[k].line] = k;
+  for (let line = s.lines.length - 1; line >= 0; line--) at[line] = Math.min(at[line], at[line + 1]);
+  return (s.sql = { tokens, at });
+}
+
+/** The last line with something on it in `from`..`to` (`from` when there's none). */
+function lastFilled(lines, from, to) {
+  while (to > from && blank(lines[to])) to--;
+  return to;
+}
+
+/**
+ * The last line of the SQL statement starting at line `p`, within `to`: the line of the ; that ends it outside brackets
+ * and blocks (with nothing after it on its line), or the line before a GO.
+ */
+function sqlEnd(s, p, to) {
+  const { tokens, at } = sqlTokens(s);
+  let depth = 0;
+  for (let k = at[p]; k < tokens.length && tokens[k].line <= to; k++) {
+    const { line, t } = tokens[k];
+    if (t === 'GO') return line > p ? lastFilled(s.lines, p, line - 1) : p;
+    if (t === '(' || t === 'open') depth++;
+    else if (t === ')' || t === 'close') depth = Math.max(0, depth - 1);
+    else if (t === ';' && depth === 0 && s.code[line].slice(s.code[line].lastIndexOf(';') + 1).trim() === '') return line;
+  }
+  return lastFilled(s.lines, p, to);
+}
+
+/** The lines inside the innermost BEGIN … END whose body holds `first`..`last` ([from, to]), or the whole file. */
+function sqlBlock(s, first, last) {
+  const { tokens } = sqlTokens(s);
+  const stack = [];
+  let best = [0, s.lines.length - 1];
+  for (const { line, t, begin } of tokens) {
+    if (t === 'open') stack.push({ line, begin });
+    else if (t === 'close') {
+      const o = stack.pop();
+      if (o?.begin && o.line < first && last < line && line - o.line - 2 < best[1] - best[0]) best = [o.line + 1, line - 1];
+    }
+  }
+  return best;
+}
+
+/** SQL's statements in lines `from`..`to`, [start, end] each; a comment line is one of its own. */
+function sqlParts(s, from, to) {
+  const parts = [];
+  for (let p = nextFilled(s.lines, from); p <= to; p = nextFilled(s.lines, p)) {
+    const e = Math.min(to, Math.max(p, s.code[p].trim() === '' ? closeOf(s, p) : sqlEnd(s, p, to)));
+    parts.push([p, e]);
+    p = e + 1;
+  }
+  return parts;
+}
+
+/**
+ * Whether Move Statement can tell this file's statements apart. Not in SQL with no ; and no GO at all (statements one
+ * after the other with nothing between): Move Statement moves lines there.
+ */
+export function statementsKnown(lines, language = '') {
+  if (!SQL.has(language)) return true;
+  const { tokens } = sqlTokens(scan(lines, language));
+  return tokens.some((t) => t.t === ';' || t.t === 'GO');
+}
+
+// ---------------------------------------------------------------- Move Statement
+
+/** Whether a line at the margin with no code (a comment, a string's line) is inside a block of indent `base`. */
+function inside(s, p, base) {
+  let q = p + 1;
+  while (q < s.lines.length && (blank(s.lines[q]) || noCode(s, q))) q++;
+  return q < s.lines.length && indentOf(s.lines[q]) >= base && !closes(s.lines[q]);
+}
+
+/**
+ * The statements of the block that holds lines `first`..`last`, from its first one down to the one after `last`'s, and
+ * the ones that hold `first` (a) and `last` (b): { parts: [[start, end], …], a, b }. The block is the one the span's
+ * least indented line of code is in (in SQL: the BEGIN … END around it, or the file).
+ */
+function blockParts(s, first, last) {
+  const { lines } = s;
+  const holding = (parts, k) => parts.findIndex(([p, e]) => p <= k && k <= e);
+  if (SQL.has(s.language)) {
+    const [from, to] = sqlBlock(s, first, last);
+    const parts = sqlParts(s, from, to);
+    return { parts, a: holding(parts, first), b: holding(parts, last) };
+  }
+  let i = -1;
+  for (let k = first; k <= last; k++) if (!blank(lines[k]) && !noCode(s, k) && (i < 0 || indentOf(lines[k]) < indentOf(lines[i]))) i = k;
+  if (i < 0) i = first;
   const base = indentOf(lines[i]);
   // The block's first line: below the nearest line above that is indented less (its header, or its {).
   let top = i;
   for (let k = i - 1; k >= 0; k--) {
     if (blank(lines[k])) continue;
-    if (indentOf(lines[k]) < base) break;
+    if (indentOf(lines[k]) < base) {
+      if (noCode(s, k)) continue; // a comment or a string's line at the margin, inside the block
+      break;
+    }
     top = k;
   }
-  // The block's statements from its top, down to the one after line i's.
+  // The block's statements from its top, down to the one after the span's last.
   const parts = [];
-  let cur = -1;
+  let a = -1;
+  let b = -1;
   for (let p = nextFilled(lines, top); p < lines.length; p = nextFilled(lines, p)) {
-    if (indentOf(lines[p]) < base || (p > i && closes(lines[p]))) break; // the block's end
+    if (p > first && closes(lines[p])) break; // the block's end
+    if (indentOf(lines[p]) < base && !(noCode(s, p) && inside(s, p, base))) break;
     const e = Math.max(p, endOf(s, p));
     parts.push([p, e]);
-    if (p <= i && i <= e) cur = parts.length - 1;
-    if (cur >= 0 && parts.length > cur + 1) break;
+    if (p <= first && first <= e) a = parts.length - 1;
+    if (p <= last && last <= e) b = parts.length - 1;
+    if (b >= 0 && parts.length > b + 1) break;
     p = e + 1;
   }
-  const me = parts[cur];
-  const other = parts[cur + dir];
-  if (!me || !other || closes(lines[me[0]]) || closes(lines[other[0]])) return null; // a stray closing line stays put
+  return { parts, a, b };
+}
+
+/**
+ * Moves the statement at line `i` over its neighbour above (dir -1) or below (+1), at the same indent: a whole def with
+ * its body, an if with its block and its else, one line; with `last`, the statements from `i`'s to `last`'s (a
+ * selection's lines) as one. The blank lines between the two stay between them. Null at a block's edge (nothing to swap
+ * with there: PyCharm doesn't move a statement out of its block either). Gives the lines it rewrites (`from`..`to`,
+ * inclusive), their new text, where the moved statements were (`was`) and where they land (`at`). On a line inside a
+ * statement at its indent (a closing }, a lone {, an else) it moves that statement.
+ */
+export function moveStatement(lines, i, dir, language = '', last = i) {
+  const r = moveSpan(lines, i, dir, language, last);
+  return r && { from: r.from, to: r.to, text: r.text, was: r.was, at: r.at };
+}
+
+/** {@link moveStatement}, with the statement passed (`passed`) and `dir` too: where the other lines go. */
+function moveSpan(lines, i, dir, language, last) {
+  let first = i;
+  while (first <= last && first < lines.length && blank(lines[first])) first++;
+  while (last >= first && blank(lines[last] ?? '')) last--;
+  if (first < 0 || last >= lines.length || first > last) return null;
+  const s = scan(lines, language);
+  const { parts, a, b } = blockParts(s, first, last);
+  const other = parts[dir < 0 ? a - 1 : b + 1];
+  if (a < 0 || b < 0 || !other) return null;
+  const me = [parts[a][0], parts[b][1]];
+  if (closes(lines[me[0]]) || closes(lines[other[0]])) return null; // a stray closing line stays put
   const moved = lines.slice(me[0], me[1] + 1);
   const passed = lines.slice(other[0], other[1] + 1);
   if (dir < 0) {
     const gap = lines.slice(other[1] + 1, me[0]);
-    return { from: other[0], to: me[1], text: [...moved, ...gap, ...passed], was: me, at: [other[0], other[0] + moved.length - 1] };
+    return { from: other[0], to: me[1], text: [...moved, ...gap, ...passed], was: me, at: [other[0], other[0] + moved.length - 1], passed: other, dir };
   }
   const gap = lines.slice(me[1] + 1, other[0]);
-  return { from: me[0], to: other[1], text: [...passed, ...gap, ...moved], was: me, at: [other[1] - moved.length + 1, other[1]] };
+  return { from: me[0], to: other[1], text: [...passed, ...gap, ...moved], was: me, at: [other[1] - moved.length + 1, other[1]], passed: other, dir };
+}
+
+/** Where line `x` is after the move `r` (one {@link moveSpan} gave). */
+function shiftLine(r, x) {
+  const [m0, m1] = r.was;
+  const [p0, p1] = r.passed;
+  const M = m1 - m0 + 1;
+  const P = p1 - p0 + 1;
+  if (r.dir < 0) {
+    if (x >= m0 && x <= m1) return x - (m0 - p0);
+    if (x >= p0 && x <= p1) return x + (m0 - p1 - 1) + M;
+    if (x > p1 && x < m0) return x + M - P;
+    return x;
+  }
+  if (x >= m0 && x <= m1) return x + (p1 - m1);
+  if (x >= p0 && x <= p1) return x - (p0 - m1 - 1) - M;
+  if (x > m1 && x < p0) return x + P - M;
+  return x;
+}
+
+/**
+ * Move Statement with several carets or selections: `spans` are their lines ([first, last] each). The statements they
+ * are in move together, each one once (two carets in one statement move it once), the lowest first going down, the
+ * highest first going up. Null when one of them can't move (nothing moves then). Gives the new lines and `map`, where
+ * an old line is now.
+ */
+export function moveStatements(lines, spans, dir, language = '') {
+  const s = scan(lines, language);
+  const found = [];
+  for (const [f, l] of spans) {
+    let first = f;
+    let last = l;
+    while (first <= last && blank(lines[first] ?? '')) first++;
+    while (last >= first && blank(lines[last] ?? '')) last--;
+    if (first > last) continue;
+    const { parts, a, b } = blockParts(s, first, last);
+    if (a < 0 || b < 0) return null;
+    found.push([parts[a][0], parts[b][1]]);
+  }
+  if (!found.length) return null;
+  found.sort((x, y) => x[0] - y[0]);
+  const merged = [];
+  for (const e of found) {
+    const prev = merged.at(-1);
+    if (prev && e[0] <= prev[1]) prev[1] = Math.max(prev[1], e[1]);
+    else merged.push([...e]);
+  }
+  if (dir > 0) merged.reverse();
+  let now = lines;
+  const moves = [];
+  for (const [first, last] of merged) {
+    const r = moveSpan(now, first, dir, language, last);
+    if (!r) return null;
+    moves.push(r);
+    now = [...now.slice(0, r.from), ...r.text, ...now.slice(r.to + 1)];
+  }
+  return { lines: now, map: (x) => moves.reduce((y, r) => shiftLine(r, y), x) };
 }
 
 // ---------------------------------------------------------------- definitions (Alt+Up / Alt+Down, File Structure)
@@ -391,7 +663,7 @@ const DEFS = [
 ];
 // A method in a C-like class body: modifiers / a return type, a name, ( … ) and a body brace (here or on the next line).
 const METHOD = /^(\s*)(?:(?:public|private|protected|internal|static|async|override|virtual|abstract|sealed|final|extern|unsafe|readonly|get|set|synchronized|native|constexpr|inline)\s+)*(?:[\w<>[\],.?*&:]+\s+)*?([A-Za-z_$][\w$]*)\s*(?:<[^>]*>)?\s*\([^;]*\)\s*(?::\s*[^{;]+)?(?:\s*(?:throws|where)\s+[^{;]+)?\s*(?:=>.*|\{.*)?$/;
-const NOT_METHODS = new Set(['if', 'for', 'foreach', 'while', 'switch', 'catch', 'return', 'new', 'else', 'do', 'using', 'lock', 'fixed', 'sizeof', 'typeof', 'nameof', 'await', 'throw', 'yield', 'super', 'this', 'function', 'with', 'elif', 'print']);
+const NOT_METHODS = new Set(['if', 'for', 'foreach', 'while', 'switch', 'catch', 'return', 'new', 'else', 'do', 'using', 'lock', 'fixed', 'sizeof', 'typeof', 'nameof', 'await', 'throw', 'yield', 'super', 'this', 'function', 'with', 'elif', 'print', 'synchronized', 'when', 'guard']);
 
 /** The file's definitions, in order: { line, col (the name's), name, kind ('class' or 'function'), indent }. */
 export function definitions(lines, language = '') {
@@ -410,7 +682,8 @@ export function definitions(lines, language = '') {
       const m = METHOD.exec(text);
       if (m && !NOT_METHODS.has(m[2]) && !/;\s*$/.test(text)) {
         const rest = text.slice(text.indexOf('(', m[1].length));
-        const body = /\{\s*(?:\/\/.*)?$/.test(rest) || /^\s*\{/.test(lines[i + 1] ?? '') || /^\([^)]*\)\s*(?::[^=]*)?=>/.test(rest);
+        const body = /\{\s*(?:\/\/.*)?$/.test(rest) || /^\s*\{/.test(lines[i + 1] ?? '') || /^\([^)]*\)\s*(?::[^=]*)?=>/.test(rest)
+          || /^\([^)]*\)\s*(?::[^{=]*)?\{.*\}\s*[,;]?\s*$/.test(rest); // a method on one line: set(v) { this.v = v; }
         if (body && !/^\([^)]*["'`]/.test(rest)) hit = { indent: m[1].length, name: m[2], kind: 'function' }; // not a call: foo('x', () => {
       }
     }
@@ -483,53 +756,140 @@ export function nameRx(name, attribute = false) {
   return `(?<![\\p{L}\\p{N}_$])${attribute ? '' : '(?<!(?<!\\.)\\.\\s*)'}${escapeRx(name)}(?![\\p{L}\\p{N}_$])`;
 }
 
-// Languages whose strings maskLines knows whole (Python's f-strings are strings to Monaco too; JavaScript's ${ } is
-// code). In the others a string can hold code (C#'s $"{name}", Kotlin's "$name"): the editor's tokens tell.
+// Languages whose strings maskLines knows whole, holes and all (Python's f-strings, JavaScript's ${ }). In the others a
+// string can hold code the mask doesn't keep (Kotlin's "$name"): the editor's tokens tell.
 const MASKED = new Set(['python', 'javascript', 'typescript']);
+// Named arguments: f(size: x) in C#, Swift and Dart; f(size = x) in Python and Kotlin.
+const COLON_ARGS = new Set(['csharp', 'swift', 'dart']);
+const EQUALS_ARGS = new Set(['python', 'kotlin']);
+// Languages where a bare name in a method can be the class's own field (no this. needed).
+const IMPLICIT_THIS = new Set(['csharp', 'java', 'kotlin', 'swift', 'cpp', 'dart', 'scala', 'objective-c']);
+const NAME_AT_END = /(?:^|[^\p{L}\p{N}_$])([\p{L}_$][\p{L}\p{N}_$]*)\s*$/u;
+const NOT_CALLS = new Set(['if', 'for', 'while', 'switch', 'catch', 'return', 'and', 'or', 'not', 'in', 'is', 'elif',
+  'with', 'lambda', 'await', 'yield', 'typeof', 'new', 'foreach', 'using', 'lock', 'when', 'match', 'case']);
 
 /**
- * Every place `name` stands, in order: { line, col, kind }. kind is 'name', 'attribute' (after a `.`) or, in Python,
- * 'keyword': a keyword argument's name, f(name=…), which is the called function's parameter and not this name (a def's
- * own parameter with a default, def f(name=1), is a name). Strings and comments are left out in Python, JavaScript and
- * TypeScript; in other languages the caller leaves them out (the editor, by Monaco's tokens).
+ * What a bracket opened after `before` (its line's code up to it; `above`, the code line before, when that's empty) is:
+ * { ch, params (a definition's parameter list), callee (the name a call's ( follows, null when it isn't one), cls (a
+ * class's body), imp / exp (an import's or export's { }), obj (an object literal's or a pattern's { }) }.
+ */
+function bracketKind(c, before, above) {
+  const head = before.trim() === '' ? `${above} ${before}` : before;
+  if (c === '(') {
+    if (/\b(?:def|fun|func|function\*?|init|constructor)\s*(?:<[^>]*>\s*)?(?:[\p{L}_$][\p{L}\p{N}_$]*(?:\.[\p{L}_$][\p{L}\p{N}_$]*)?)?\s*(?:<[^>]*>|\[[^\]]*\])?\s*$/u.test(head)) {
+      return { ch: c, params: true };
+    }
+    const callee = NAME_AT_END.exec(before)?.[1];
+    return { ch: c, callee: callee && !NOT_CALLS.has(callee) ? callee : null };
+  }
+  if (c === '{') {
+    if (/\b(?:class|struct|record|interface|enum|object|trait|protocol|extension)\b[^;{}=]*$/.test(head)) return { ch: c, cls: true };
+    if (/^\s*import\b/.test(head)) return { ch: c, imp: true };
+    if (/^\s*export\s*(?:type\s*)?$/.test(head)) return { ch: c, exp: true };
+    // Blocks, not objects: a case's (case 1: {), and JSX's expressions (<A name={name}>).
+    if (/(?:\bcase\b[^:]*|\bdefault\s*):\s*$/.test(head) || /<[\p{L}_$][\p{L}\p{N}_$.:-]*(?:\s[^<>]*)?\s[\p{L}_$][\p{L}\p{N}_$:-]*\s*=\s*$/u.test(head)) return { ch: c };
+    return { ch: c, obj: /(?:[=(,:[?!&|<]|\breturn|\byield|\bawait|\bconst|\blet|\bvar|\.\.\.)\s*$/.test(head) };
+  }
+  return { ch: c };
+}
+
+/** The first code character after column `col` of line `line`, over the lines below when the line ends there. */
+function nextChar(code, line, col) {
+  let rest = code[line].slice(col).trim();
+  for (let k = line + 1; !rest && k < code.length; k++) rest = code[k].trim();
+  return rest[0] ?? '';
+}
+
+/**
+ * Every place `name` stands, in order: { line, col, kind }. kind is 'name'; 'attribute' (after a `.`); 'keyword', a
+ * named argument (Python's and Kotlin's f(name=…), C#'s, Swift's and Dart's f(name: …)), which is the called function's
+ * parameter and not this name, with `call`, the called function's name (null when it can't be told); in JavaScript and
+ * TypeScript 'key' (an object's key { name: … }, an import's or export's other name) and 'shorthand' ({ name }, with
+ * `as`: 'object', 'import' or 'export'); and 'member', a class member's declaration (a field, a property, a method). A
+ * def's own parameters are names. Strings and comments are left out in Python, JavaScript and TypeScript; in other
+ * languages the caller leaves them out (the editor, by Monaco's tokens).
  */
 export function nameUses(lines, name, language = '') {
   const python = language === 'python';
+  const js = TEMPLATES.has(language);
+  const members = js || IMPLICIT_THIS.has(language);
+  const mask = maskLines(lines, language);
   const any = new RegExp(nameRx(name, true), 'gu');
   const bare = new RegExp(nameRx(name), 'uy');
   const out = [];
-  let open = []; // Python: the brackets open here, { ch, params } (params: a def's parameter list)
+  let open = []; // the brackets open here (see bracketKind)
   let prev = ''; // the last code character before here, over the lines
-  (MASKED.has(language) ? maskLines(lines, language) : lines).forEach((code, line) => {
+  let above = ''; // the last line with code before this one
+  (MASKED.has(language) ? mask : lines).forEach((text, line) => {
+    const code = mask[line];
     if (python && /^\s*(?:async\s+)?(?:def|class)\b/.test(code)) open = []; // never inside brackets
     let p = 0;
     const to = (end) => {
       for (; p < end; p++) {
         const c = code[p];
         if (c === ' ' || c === '\t') continue;
-        if (python && (c === '(' || c === '[' || c === '{')) {
-          open.push({ ch: c, params: c === '(' && /\bdef\s+[\p{L}_][\p{L}\p{N}_]*\s*(?:\[[^\]]*\])?\s*$/u.test(code.slice(0, p)) });
-        } else if (python && (c === ')' || c === ']' || c === '}')) open.pop();
+        if (c === '(' || c === '[' || c === '{') open.push(bracketKind(c, code.slice(0, p), above));
+        else if (c === ')' || c === ']' || c === '}') open.pop();
         prev = c;
       }
     };
-    for (const m of code.matchAll(any)) {
+    for (const m of text.matchAll(any)) {
       to(m.index);
       bare.lastIndex = m.index;
-      let kind = bare.test(code) ? 'name' : 'attribute';
-      const call = open.at(-1);
-      if (kind === 'name' && python && call?.ch === '(' && !call.params && (prev === '(' || prev === ',')
-        && /^\s*=(?!=)/.test(code.slice(m.index + name.length))) kind = 'keyword';
-      out.push({ line, col: m.index, kind });
+      const use = { line, col: m.index, kind: bare.test(text) ? 'name' : 'attribute' };
+      out.push(use);
+      if (use.kind !== 'name') continue;
+      const top = open.at(-1);
+      const lead = code.slice(0, m.index);
+      const rest = code.slice(m.index + name.length);
+      const opener = prev === '(' || prev === ',';
+      if (top?.ch === '(' && !top.params && opener
+        && ((EQUALS_ARGS.has(language) && /^\s*=(?!=)/.test(rest)) || (COLON_ARGS.has(language) && /^\s*:(?!:)/.test(rest)))) {
+        use.kind = 'keyword';
+        use.call = top.callee ?? null;
+      } else if (js && top?.imp) {
+        if (/^\s+as\b/.test(rest)) use.kind = 'key'; // import { name as other }: the module's name
+        else if (!/\bas\s*$/.test(lead)) { use.kind = 'shorthand'; use.as = 'import'; }
+      } else if (js && top?.exp) {
+        if (/\bas\s*$/.test(lead) || /^[^}]*\}\s*from\b/.test(rest)) use.kind = 'key'; // export { x as name }, … from
+        else if (!/^\s+as\b/.test(rest)) { use.kind = 'shorthand'; use.as = 'export'; }
+      } else if (js && /^\s*=(?!=)/.test(rest) && /<[\p{L}_$][\p{L}\p{N}_$.:-]*(?:\s[^<>]*)?\s$/u.test(lead)) {
+        use.kind = 'key'; // a JSX attribute: <A name={…}>
+      } else if (js && top?.obj && (prev === '{' || prev === ',' || prev === ';')) {
+        const next = nextChar(mask, line, m.index + name.length);
+        if (/^\s*\??:(?!:)/.test(rest) || (next === '(' && prev !== ';')) use.kind = 'key'; // { name: 1 }, { name() {} }
+        else if (prev !== ';' && (next === ',' || next === '}' || (next === '=' && !/^\s*=[=>]/.test(rest)))) {
+          use.kind = 'shorthand';
+          use.as = 'object';
+        }
+      } else if (members && top?.cls && !/[=(:?]/.test(lead) && /^\s*(?:[;=:({?!<,]|$)/.test(rest)) use.kind = 'member';
+      else if (js && top?.params && /\b(?:public|private|protected|readonly)\s+$/.test(lead)) use.kind = 'member'; // constructor(private name)
     }
     to(code.length);
+    if (code.trim()) above = code;
   });
   return out;
 }
 
+/** A definition's parameter list (the text inside its brackets), from its signature's code; `x` in x => …. */
+function paramsOf(signature, fnName) {
+  const at = signature.indexOf(fnName);
+  const rest = at >= 0 ? signature.slice(at + fnName.length) : signature;
+  const arrow = /^\s*(?::[^=]*)?=\s*(?:async\s+)?([\p{L}_$][\p{L}\p{N}_$]*)\s*=>/u.exec(rest);
+  if (arrow) return arrow[1];
+  const from = rest.indexOf('(');
+  if (from < 0) return '';
+  for (let k = from, depth = 0; k < rest.length; k++) {
+    if (rest[k] === '(') depth++;
+    else if (rest[k] === ')' && --depth === 0) return rest.slice(from + 1, k);
+  }
+  return rest.slice(from + 1);
+}
+
 /**
- * Whether the function `fn` (an outline item) owns `name`: true when it's a parameter or assigned in its own body (not
- * in a function or class inside it), 'global' when its body says global name (Python), else false (nonlocal too).
+ * Whether the function `fn` (an outline item) owns `name`: 'param' when it's one of its parameters, true when it's
+ * assigned in its own body (not in a function or class inside it), 'global' when its body says global name (Python),
+ * else false (nonlocal too).
  */
 function owns(s, fn, name) {
   const { code, language } = s;
@@ -542,15 +902,15 @@ function owns(s, fn, name) {
     sigEnd = k;
     if (depth <= 0) break;
   }
-  const signature = code.slice(fn.line, sigEnd + 1).join('\n');
-  const afterName = signature.slice(signature.indexOf(fn.name) + fn.name.length);
-  if (rx(word).test(afterName.split('=>')[0])) return true;
+  const params = paramsOf(code.slice(fn.line, sigEnd + 1).join('\n'), fn.name);
+  const n = escapeRx(name);
+  // A parameter's own name: first, or after a , a destructuring bracket, ... or * (a default's names aren't it).
+  if (new RegExp(`(?:^|[,{[]|\\.\\.\\.|\\*)\\s*(?:(?:public|private|protected|readonly|override)\\s+)*\\**\\s*${n}\\s*(?=[:=,)}\\]?]|$)`, 'mu').test(params)) return 'param';
   // Its own body: the lines of what's defined inside it are left out (their first line, the def, stays).
   const inner = new Set();
   for (const c of fn.children) for (let k = c.line + 1; k <= c.end; k++) inner.add(k);
   const body = [];
   for (let k = sigEnd + 1; k <= fn.end; k++) if (!inner.has(k)) body.push(code[k]);
-  const n = escapeRx(name);
   if (language === 'python') {
     if (body.some((l) => rx(`^\\s*global\\b.*\\b${n}\\b`).test(l))) return 'global';
     if (body.some((l) => rx(`^\\s*nonlocal\\b.*\\b${n}\\b`).test(l))) return false;
@@ -563,12 +923,8 @@ function owns(s, fn, name) {
     `(?:\\b(?:let|const|var)\\s+(?:${word}|[{[][^=]*${word})|\\bfunction\\s+${word}|\\bcatch\\s*\\(\\s*${word}|\\b(?:class)\\s+${word})`).test(l));
 }
 
-/**
- * The lines a rename of `name` (at line `line`) stays within, as [first, last]: the nearest function around it that owns
- * the name (a parameter, or assigned there and not global), walking out from the innermost; null for the whole file
- * when none does. Python, JavaScript and TypeScript; any other language renames in the whole file.
- */
-export function renameScope(lines, line, name, language) {
+/** The nearest function around line `line` that owns `name`, and how ({ fn, own }); null for the whole file. */
+function scopeOf(lines, line, name, language) {
   if (!['python', 'javascript', 'typescript'].includes(language)) return null;
   const around = []; // the functions around the line, the outermost first
   const walk = (items) => {
@@ -584,26 +940,50 @@ export function renameScope(lines, line, name, language) {
     if (fn.name === name) continue; // a function's own name belongs to the code around it
     const own = owns(s, fn, name);
     if (own === 'global') return null;
-    if (own) return [fn.line, fn.end];
+    if (own) return { fn, own };
   }
   return null;
 }
 
 /**
- * What Rename changes for `name` at line / col: { scope ([first, last], or null for the whole file), uses: [{ line, col }]
- * (the places to rename) }, or { reject } for a keyword argument (it names the called function's parameter). A rename
- * that starts on an attribute (user.name) goes over the whole file and takes the attributes too; any other one leaves
- * attributes and keyword arguments alone.
+ * The lines a rename of `name` (at line `line`) stays within, as [first, last]: the nearest function around it that owns
+ * the name (a parameter, or assigned there and not global), walking out from the innermost; null for the whole file
+ * when none does. Python, JavaScript and TypeScript; any other language renames in the whole file.
+ */
+export function renameScope(lines, line, name, language) {
+  const found = scopeOf(lines, line, name, language);
+  return found ? [found.fn.line, found.fn.end] : null;
+}
+
+/**
+ * What Rename changes for `name` at line / col: { scope ([first, last], or null for the whole file), uses: [{ line, col,
+ * as? }] (the places to rename; `as` for a shorthand, see nameUses), left (named arguments it couldn't match to the
+ * function: their call isn't by name) }, or { reject: 'keyword' } on a named argument (it names the called function's
+ * parameter). A rename that starts on an attribute, an object's key or a class member's declaration renames the member:
+ * the whole file, attributes and keys too; so does one of a name the class declares, where a bare name can be the
+ * class's own (C#, Java, Kotlin …). Any other one leaves attributes, keys, members and named arguments alone, except a
+ * Python function's own parameter: the keyword arguments of the calls to it by name (f(name=…), self.f(name=…)) go
+ * with it.
  */
 export function renameTargets(lines, line, col, name, language) {
   const uses = nameUses(lines, name, language);
   const here = uses.find((u) => u.line === line && u.col === col);
   if (here?.kind === 'keyword') return { reject: 'keyword' };
-  const attribute = here?.kind === 'attribute';
-  const scope = attribute ? null : renameScope(lines, line, name, language);
+  const member = ['attribute', 'key', 'member'].includes(here?.kind) || (IMPLICIT_THIS.has(language) && uses.some((u) => u.kind === 'member'));
+  const found = member ? null : scopeOf(lines, line, name, language);
+  const scope = found ? [found.fn.line, found.fn.end] : null;
   const [first, last] = scope ?? [0, lines.length - 1];
-  const take = (u) => u.kind === 'name' || (attribute && u.kind === 'attribute');
-  return { scope, uses: uses.filter((u) => u.line >= first && u.line <= last && take(u)).map(({ line: l, col: c }) => ({ line: l, col: c })) };
+  const fn = found?.own === 'param' && EQUALS_ARGS.has(language) ? found.fn.name : null;
+  const take = (u) => {
+    if (u.kind === 'keyword') return fn !== null && u.call === fn;
+    if (u.line < first || u.line > last) return false;
+    return u.kind === 'name' || u.kind === 'shorthand' || (member && u.kind !== 'keyword');
+  };
+  return {
+    scope,
+    uses: uses.filter(take).map((u) => (u.kind === 'shorthand' && !member ? { line: u.line, col: u.col, as: u.as } : { line: u.line, col: u.col })),
+    left: fn === null ? 0 : uses.filter((u) => u.kind === 'keyword' && u.call === null).length,
+  };
 }
 
 // ---------------------------------------------------------------- a line diff (Format on the selected lines only)
