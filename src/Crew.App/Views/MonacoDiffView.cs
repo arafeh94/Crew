@@ -191,8 +191,11 @@ internal sealed class MonacoDiffView
         Post(Json(new { type = "docRename", from, to }));
     }
 
-    /// <summary>Asks the page for the file's text to save (it answers with <see cref="DocSave"/>).</summary>
-    public void SaveDoc(string path) => Post(Json(new { type = "docSaveNow", path }));
+    /// <summary>
+    /// Asks the page for the file's text to save (it answers with <see cref="DocSave"/>). <paramref name="asKey"/>: the
+    /// user's Save, as the page's Ctrl+S (formatted first with Format on save); without, never formatted.
+    /// </summary>
+    public void SaveDoc(string path, bool asKey = false) => Post(Json(new { type = asKey ? "docSaveKey" : "docSaveNow", path }));
 
     /// <summary>F10 in an open file: who last changed its lines is asked for (<see cref="ShowBlame"/> answers).</summary>
     public event Action<string>? Blame;

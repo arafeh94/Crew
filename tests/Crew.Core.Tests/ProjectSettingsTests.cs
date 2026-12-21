@@ -243,6 +243,33 @@ public class ProjectSettingsTests
     }
 
     [Fact]
+    public void A_configuration_s_own_Python_wins_over_the_project_s_tools()
+    {
+        // Activate tools on, a default Python picked, a venv in the project: the configuration names its own.
+        var s = new ProjectSettings { ActivateTools = true, PythonInterpreter = @"D:\envs\py311\Scripts\python.exe" };
+        var c = new RunConfig { File = "jobs/sync.py", Kind = RunKinds.Python, Name = "sync.py", Interpreter = @"C:\Python312\python.exe", TestRunner = "none" };
+
+        var (run, problem) = ProjectRuns.Command(Repo, c, s, _ => null, [], _ => null);
+
+        Assert.Null(problem);
+        Assert.Contains(@"C:\Python312\python.exe jobs\sync.py", run!.Command);
+        Assert.DoesNotContain("py311", run.Command);
+        // The venv isn't put first on PATH for a run: only ▶, Run tests and terminals get the project's tools.
+        Assert.False(run.Env?.ContainsKey("PATH") ?? false);
+        Assert.False(run.Env?.ContainsKey("VIRTUAL_ENV") ?? false);
+
+        // Python on PATH, by name: that one, not the venv's.
+        c.Interpreter = "python";
+        run = ProjectRuns.Command(Repo, c, s, _ => null, [], _ => null).Run;
+        Assert.Contains(@"python jobs\sync.py", run!.Command);
+        Assert.DoesNotContain("py311", run.Command);
+        Assert.False(run.Env?.ContainsKey("PATH") ?? false);
+
+        // A new configuration starts from the project's Python.
+        Assert.Equal(s.PythonInterpreter, ProjectRuns.Detect(Repo, "jobs/sync.py", _ => true, _ => null, s)!.Interpreter);
+    }
+
+    [Fact]
     public void The_project_s_formatter_comes_first()
     {
         Formatter? For(string rel, string? prefer, string? pyproject = null, params string[] onPath) =>

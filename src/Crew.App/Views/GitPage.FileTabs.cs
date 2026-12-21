@@ -464,11 +464,14 @@ internal sealed partial class GitPage
         if (t.IsFile && FileAt(t.Path) is { Status: "M" or "R" }) Add("Show changes", "\uE8A0", () => _ = ShowChangesAsync(t.Path));
     }
 
-    /// <summary>Saves a tab's edits: a file's (the page sends its text), or run configurations'.</summary>
+    /// <summary>
+    /// The user's Save (the ⋯ menu's Save and Save all, Ctrl+S outside the page): a file's as its Ctrl+S, formatted
+    /// first with Format on save (the page sends its text); a page's (run configurations, Project settings) kept.
+    /// </summary>
     private void SaveAny(FileTab t)
     {
         if (t.Page is { } page) page.Save();
-        else if (t.IsFile) _fileCode.SaveDoc(t.Key);
+        else if (t.IsFile) _fileCode.SaveDoc(t.Key, asKey: true);
     }
 
     // ---- Opening, showing, closing -----------------------------------------------------------------------------------
@@ -1087,7 +1090,6 @@ internal sealed partial class GitPage
         if (_watching == repo) return;
         _watch?.Dispose();
         (_watch, _watching) = (null, repo);
-        SkipHiddenInWatch();
         if (repo.Length == 0 || !Directory.Exists(repo)) return;
         try
         {
@@ -1101,7 +1103,6 @@ internal sealed partial class GitPage
             {
                 var rel = full.Length > repo.Length ? full[repo.Length..].TrimStart('\\', '/') : "";
                 if (rel.Equals(".git", StringComparison.OrdinalIgnoreCase) || rel.StartsWith(".git\\", StringComparison.OrdinalIgnoreCase)) return;
-                if (InHidden(rel)) return; // hidden from Files (node_modules, .venv): a build or an install there isn't news
                 if (Interlocked.Exchange(ref _watchQueued, 1) == 0)
                     _root.DispatcherQueue.TryEnqueue(() => { _watchQueued = 0; FolderChanged(repo); });
             }

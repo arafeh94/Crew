@@ -11,8 +11,7 @@ namespace Crew.App.Views;
 /// <summary>
 /// The Git tab's Project settings: a repo's own tab among its open files (Files' ⋯ → Project settings, or a
 /// right-click on the repository at the top), and what those settings change here: ▶, Run tests and Open in terminal
-/// in the project's environment, the formatter picked first, Format on save, the folders Files, search and the folder
-/// watcher leave out.
+/// in the project's environment, the formatter picked first, Format on save, the folders Files and search leave out.
 /// </summary>
 internal sealed partial class GitPage
 {
@@ -122,7 +121,7 @@ internal sealed partial class GitPage
     private IReadOnlyCollection<string> HiddenOf(string repo) =>
         repo == _dirRepo ? [.. _hidden] : LeftAt.Find(repo)?.Hidden.ToList() ?? [];
 
-    /// <summary>Project settings saved the repo's hidden folders: Files, search and the watcher follow.</summary>
+    /// <summary>Project settings saved the repo's hidden folders: Files and search follow.</summary>
     private void SetHiddenOf(string repo, IReadOnlyCollection<string> folders)
     {
         var list = folders.Where(f => f.Length > 0).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
@@ -140,25 +139,12 @@ internal sealed partial class GitPage
         HiddenChanged(repo);
     }
 
-    /// <summary>The repo's hidden list changed (Hide, Unhide, Project settings): the watcher's and an open Project settings tab's.</summary>
+    /// <summary>
+    /// The repo's hidden list changed (Hide, Unhide, Project settings): an open Project settings tab shows it. The folder
+    /// watcher still watches hidden folders (a change there can be a tracked file's, for the Commit block's count).
+    /// </summary>
     private void HiddenChanged(string repo)
     {
-        SkipHiddenInWatch();
         foreach (var t in OpenTabs(o => o.Project is not null && o.Repo == repo)) t.Project!.HiddenChanged();
-    }
-
-    /// <summary>The watched repo's hidden files and folders, with "\" (read by the watcher's thread: replaced, never changed).</summary>
-    private volatile string[] _watchSkip = [];
-
-    private void SkipHiddenInWatch() =>
-        _watchSkip = _watching is { Length: > 0 } repo ? HiddenOf(repo).Where(h => h.Length > 0).Select(h => h.Replace('/', '\\')).ToArray() : [];
-
-    /// <summary>A change under a hidden file or folder (node_modules, .venv): the watcher lets it go.</summary>
-    private bool InHidden(string rel)
-    {
-        foreach (var h in _watchSkip)
-            if (rel.Equals(h, StringComparison.OrdinalIgnoreCase) || (rel.Length > h.Length && rel[h.Length] == '\\' && rel.StartsWith(h, StringComparison.OrdinalIgnoreCase)))
-                return true;
-        return false;
     }
 }

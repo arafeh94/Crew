@@ -210,6 +210,34 @@ public class SettingsTests
     }
 
     [Fact]
+    public void A_colour_set_elsewhere_while_the_page_is_open_stays()
+    {
+        var store = new SettingsStore(Path.Combine(TempDir(), "settings.json"));
+        store.Save(new CrewSettings { ProjectColors = new(StringComparer.OrdinalIgnoreCase) { ["api"] = "#111111", ["web"] = "#222222", ["old"] = "#333333" } });
+        var page = store.Load();
+        var edit = new SettingsEdit(page);
+
+        // The Git tab's Project settings, meanwhile: api's colour, and a new project's.
+        var elsewhere = store.Load();
+        elsewhere.ProjectColors["api"] = "#999999";
+        elsewhere.ProjectColors["jobs"] = "#444444";
+        store.Save(elsewhere);
+
+        // The page: web's colour changed, old's removed (back to Auto).
+        page.ProjectColors["web"] = "#555555";
+        page.ProjectColors.Remove("old");
+        edit.TakeUnchangedFrom(store.Load());
+        store.Save(page);
+
+        var saved = store.Load().ProjectColors;
+        Assert.Equal("#999999", saved["api"]);
+        Assert.Equal("#555555", saved["web"]);
+        Assert.Equal("#444444", saved["jobs"]);
+        Assert.False(saved.ContainsKey("old"));
+        Assert.Equal(3, saved.Count);
+    }
+
+    [Fact]
     public void EffectivePollSeconds_ClampsTo30() =>
         Assert.Equal(30, new CrewSettings { PollSeconds = 5 }.EffectivePollSeconds);
 }

@@ -28,7 +28,7 @@ internal sealed class ProjectSettingsView : ITabPage
     {
         /// <summary>The repo's hidden files and folders (Files' Hide).</summary>
         public required Func<IReadOnlyCollection<string>> Hidden { get; init; }
-        /// <summary>Keeps the repo's hidden list (Files, search and the folder watcher follow).</summary>
+        /// <summary>Keeps the repo's hidden list (Files and search follow).</summary>
         public required Action<IReadOnlyCollection<string>> SetHidden { get; init; }
         /// <summary>Saved: the open files learn the formatter and Format on save.</summary>
         public required Action Saved { get; init; }
@@ -614,7 +614,7 @@ internal sealed class ProjectSettingsView : ITabPage
 
     private UIElement HiddenRow()
     {
-        var row = Row("Hidden", "Left out of Files, search and the folder watcher",
+        var row = Row("Hidden", "Left out of Files and search",
             Chips("Add folder", () => _hidden, v => _hidden = [.. v.Order(StringComparer.Ordinal)], folder: true));
         if (_suggest.Count > 0)
         {

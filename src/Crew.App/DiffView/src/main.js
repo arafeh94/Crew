@@ -651,8 +651,9 @@ function saveDoc(path, auto = false) {
 }
 
 /**
- * Ctrl+S: saves, or with Format on save formats first ({@link formatted} then saves it). Only this key does: auto-save
- * never formats, so the text isn't moved under the cursor while typing.
+ * Ctrl+S, and Crew's Save (the ⋯ menu, Ctrl+S outside the page): saves, or with Format on save formats first
+ * ({@link formatted} then saves it). Auto-save and the saves before a run or a close never format, so the text isn't
+ * moved under the cursor while typing.
  */
 function saveKey(path) {
   const d = docs.get(path);
@@ -2863,7 +2864,8 @@ host?.addEventListener('message', (e) => {
     case 'docShow': showDoc(m.path, m.view, m.reveal); break;
     case 'docClose': closeDoc(m.path); break;
     case 'docRename': renameDoc(m.from, m.to); break;
-    case 'docSaveNow': saveDoc(m.path); break;
+    case 'docSaveNow': saveDoc(m.path); break; // Crew saves before a run or a close: never formatted
+    case 'docSaveKey': saveKey(m.path); break; // the user's Save outside the page: as Ctrl+S
     case 'docSaved': savedDoc(m.path); break;
     case 'docSaveFailed': saveFailed(m.path); break;
     case 'docFormatted': formatted(m.path, m.text, m.version, !!m.save); break;

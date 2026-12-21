@@ -236,7 +236,6 @@ internal sealed partial class GitPage
             _openDirs.UnionWith(saved.Open); // the folders open when it was left
             _hidden.UnionWith(saved.Hidden);
         }
-        SkipHiddenInWatch();
         _sel.Clear();
         _undo.Clear();
         _dirFilter.Text = "";
