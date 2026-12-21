@@ -74,7 +74,11 @@ public sealed class WidgetLauncher
     private readonly Grid _folderLayer;
     private readonly Border _folderPanel;
     private readonly TextBlock _folderName;
-    private readonly TileGrid _folderGrid = new() { CellWidth = TileWidth, CellHeight = TileHeight, Gap = Gap, MaxColumns = 4 };
+    private readonly TileGrid _folderGrid = new() { CellWidth = TileWidth, CellHeight = TileHeight, Gap = FolderGap, MaxColumns = 4 };
+    /// <summary>A folder's mini squares and the room between them (26 + 6 + 26: 11 px all round in the 80 px square).</summary>
+    private const double MiniBox = 26, MiniGap = 6;
+    /// <summary>An open folder's tiles: more room between them than the grid's.</summary>
+    private const double FolderGap = 24;
     private string? _openFolder;
     /// <summary>A press on a tile that may become a drag: the tile's id and where it was pressed.</summary>
     private (string Id, Point At, Point Grab)? _press;
@@ -90,9 +94,11 @@ public sealed class WidgetLauncher
     private Point _pointer;
 
     /// <summary>One widget's tile: its card (the clickable, highlighted element), icon, name and picked mark.</summary>
-    private sealed class Tile(Border card, FontIcon icon, TextBlock name, Grid picked, Grid? minis = null)
+    private sealed class Tile(Border card, Border square, FontIcon icon, TextBlock name, Grid picked, Grid? minis = null)
     {
         public Border Card { get; } = card;
+        /// <summary>The icon's rounded square: what lifts while dragged and grows when a tile can go into it.</summary>
+        public Border Square { get; } = square;
         public FontIcon Icon { get; } = icon;
         public TextBlock Name { get; } = name;
         public Grid Picked { get; } = picked;
@@ -106,7 +112,11 @@ public sealed class WidgetLauncher
             Show(label, "");
             if (Minis is null) return;
             for (var i = 0; i < Minis.Children.Count; i++)
-                if (Minis.Children[i] is FontIcon mini) mini.Glyph = i < glyphs.Count ? glyphs[i] : "";
+                if (Minis.Children[i] is Border { Child: FontIcon mini } app)
+                {
+                    mini.Glyph = i < glyphs.Count ? glyphs[i] : "";
+                    app.Opacity = i < glyphs.Count ? 1 : 0; // an empty slot keeps its room, unseen
+                }
         }
 
         /// <summary>A renamed widget or a new icon changes the kept tile in place.</summary>
@@ -157,9 +167,6 @@ public sealed class WidgetLauncher
         };
         Grid.SetRow(_noMatch, 1);
 
-        // Tiles slide to their new places (a drag, a search), on the GPU.
-        _grid.ChildrenTransitions = [new RepositionThemeTransition()];
-        _folderGrid.ChildrenTransitions = [new RepositionThemeTransition()];
         _grid.HorizontalAlignment = HorizontalAlignment.Center;
         _grid.VerticalAlignment = VerticalAlignment.Top;
         _scroll = new ScrollViewer
@@ -188,7 +195,7 @@ public sealed class WidgetLauncher
         body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
         // An open folder: its panel over the grid, dimmed; its name renames in place.
-        _folderName = new TextBlock { FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Theme.B(p.Text1), HorizontalAlignment = HorizontalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        _folderName = new TextBlock { FontSize = 24, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Theme.B(p.Text1), HorizontalAlignment = HorizontalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         var nameHost = new Grid { HorizontalAlignment = HorizontalAlignment.Center, MinWidth = 160, Children = { _folderName } };
         _folderName.Tapped += (_, e) => { e.Handled = true; RenameFolder(); };
         Hint(nameHost, "Rename");
@@ -197,11 +204,11 @@ public sealed class WidgetLauncher
             Background = Theme.B(p.Card),
             BorderBrush = Theme.B(p.Border),
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(20),
-            Padding = new Thickness(24, 18, 24, 24),
+            CornerRadius = new CornerRadius(28),
+            Padding = new Thickness(40, 28, 40, 36),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
-            Child = new StackPanel { Spacing = 16, Children = { nameHost, _folderGrid } },
+            Child = new StackPanel { Spacing = 24, Children = { nameHost, _folderGrid } },
         };
         _folderPanel.Tapped += (_, e) => e.Handled = true; // inside the panel: not the dim around it
         _folderLayer = new Grid
@@ -212,11 +219,11 @@ public sealed class WidgetLauncher
         };
         _folderLayer.Tapped += (_, e) => { e.Handled = true; CloseFolder(); };
         _dwell = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().CreateTimer();
-        _dwell.Interval = TimeSpan.FromMilliseconds(400);
+        _dwell.Interval = TimeSpan.FromMilliseconds(350);
         _dwell.IsRepeating = false;
         _dwell.Tick += (_, _) => MergeReady();
         _place = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().CreateTimer();
-        _place.Interval = TimeSpan.FromMilliseconds(250);
+        _place.Interval = TimeSpan.FromMilliseconds(150); // promptly, but not for a pointer just passing over
         _place.IsRepeating = false;
         _place.Tick += (_, _) => PlaceReady();
         _grid.LayoutUpdated += (_, _) => Follow();
@@ -434,18 +441,26 @@ public sealed class WidgetLauncher
         Grid? minis = null;
         if (LauncherLayout.IsFolder(id))
         {
-            minis = new Grid { RowSpacing = 6, ColumnSpacing = 6, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            // Four small app squares, two by two, with room around them (as Launchpad's folder).
+            minis = new Grid { RowSpacing = MiniGap, ColumnSpacing = MiniGap, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             for (var i = 0; i < 2; i++)
             {
-                minis.RowDefinitions.Add(new RowDefinition { Height = new GridLength(24) });
-                minis.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+                minis.RowDefinitions.Add(new RowDefinition { Height = new GridLength(MiniBox) });
+                minis.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(MiniBox) });
             }
             for (var i = 0; i < 4; i++)
             {
-                var mini = new FontIcon { FontSize = 20, Foreground = Theme.B(p.Text1) };
-                Grid.SetRow(mini, i / 2);
-                Grid.SetColumn(mini, i % 2);
-                minis.Children.Add(mini);
+                var app = new Border
+                {
+                    CornerRadius = new CornerRadius(7),
+                    Background = Theme.B(p.Card),
+                    BorderBrush = Theme.B(p.Border),
+                    BorderThickness = new Thickness(1),
+                    Child = new FontIcon { FontSize = 14, Foreground = Theme.B(p.Text1) },
+                };
+                Grid.SetRow(app, i / 2);
+                Grid.SetColumn(app, i % 2);
+                minis.Children.Add(app);
             }
         }
         var square = new Border
@@ -509,7 +524,7 @@ public sealed class WidgetLauncher
         }
         Pressable(card, () => Run(id), pin is null ? [] : new FrameworkElement[] { pin });
         card.Tapped += (_, e) => e.Handled = true; // a tile, not the background
-        var tile = new Tile(card, icon, label, picked, minis);
+        var tile = new Tile(card, square, icon, label, picked, minis);
         card.RenderTransform = tile.Shift;
         if (!marketplace) Draggable(tile, id);
         return tile;
@@ -688,9 +703,49 @@ public sealed class WidgetLauncher
         _drag = id;
         _dropAt = -1;
         Light(-1);
-        var card = _tiles[id].Card;
-        Canvas.SetZIndex(card, 100);
-        card.Opacity = 0.9;
+        // Lifted: over everything, a little bigger, its square raised with a shadow, its name hidden.
+        var tile = _tiles[id];
+        Canvas.SetZIndex(tile.Card, 100);
+        Grow(tile.Card, 1.08f);
+        tile.Name.Opacity = 0;
+        tile.Square.Shadow ??= new ThemeShadow();
+        tile.Square.Translation = new System.Numerics.Vector3(0, 0, 32);
+    }
+
+    /// <summary>Scales an element about its centre, eased (a dragged tile, a tile that can take it).</summary>
+    private static void Grow(UIElement e, float to)
+    {
+        if (e is FrameworkElement f) e.CenterPoint = new System.Numerics.Vector3((float)f.ActualWidth / 2, (float)f.ActualHeight / 2, 0);
+        e.ScaleTransition ??= new Vector3Transition { Duration = TimeSpan.FromMilliseconds(160) };
+        e.Scale = new System.Numerics.Vector3(to, to, 1);
+    }
+
+    /// <summary>
+    /// Moves tiles to a new order, each gliding from where it was to its new place (220 ms, eased), the dragged one
+    /// staying on the pointer. WinUI's reposition transition moved them in odd ways.
+    /// </summary>
+    private void Glide(TileGrid grid, Action change)
+    {
+        var before = new Dictionary<UIElement, System.Numerics.Vector2>();
+        foreach (var c in grid.Children)
+            if (c.Visibility == Visibility.Visible) before[c] = new System.Numerics.Vector2(c.ActualOffset.X, c.ActualOffset.Y);
+        change();
+        grid.UpdateLayout();
+        var dragged = _drag is { } d && _tiles.TryGetValue(d, out var t) ? t.Card : null;
+        foreach (var c in grid.Children)
+        {
+            if (ReferenceEquals(c, dragged) || !before.TryGetValue(c, out var was)) continue;
+            var by = was - new System.Numerics.Vector2(c.ActualOffset.X, c.ActualOffset.Y);
+            if (by.LengthSquared() < 1) continue;
+            Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetIsTranslationEnabled(c, true);
+            var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(c);
+            var glide = visual.Compositor.CreateVector3KeyFrameAnimation();
+            var ease = visual.Compositor.CreateCubicBezierEasingFunction(new System.Numerics.Vector2(0.2f, 0.8f), new System.Numerics.Vector2(0.2f, 1f));
+            glide.InsertKeyFrame(0, new System.Numerics.Vector3(by, 0));
+            glide.InsertKeyFrame(1, System.Numerics.Vector3.Zero, ease);
+            glide.Duration = TimeSpan.FromMilliseconds(220);
+            visual.StartAnimation("Translation", glide);
+        }
     }
 
     /// <summary>The dragged tile on the pointer; the others make room, or the tile under it waits to take it in.</summary>
@@ -764,8 +819,11 @@ public sealed class WidgetLauncher
         _dropAt = at;
         items.Insert(at, drag);
         if (_openFolder is null) items.Add(LauncherTiles.Marketplace);
-        _order = items;
-        Place(Active);
+        Glide(Active, () =>
+        {
+            _order = items;
+            Place(Active);
+        });
     }
 
     /// <summary>Keeps the dragged tile under the pointer, where it was grabbed (its place in the grid moves under it).</summary>
@@ -782,12 +840,20 @@ public sealed class WidgetLauncher
     {
         if (_drag is null || _dwellOn is not { } target || !_tiles.TryGetValue(target, out var tile)) return;
         _mergeTarget = target;
-        tile.Card.BorderBrush = _ring;
+        // As Launchpad: the tile it would go into grows, its square lighter; the dragged one shrinks onto it.
+        Grow(tile.Square, 1.18f);
+        tile.Square.Background = Theme.B(Theme.Current.Border);
+        if (_drag is { } drag && _tiles.TryGetValue(drag, out var dragged)) Grow(dragged.Card, 0.9f);
     }
 
     private void Unmerge()
     {
-        if (_mergeTarget is { } was && _tiles.TryGetValue(was, out var tile) && !ReferenceEquals(tile, _litTile)) tile.Card.BorderBrush = _clear;
+        if (_mergeTarget is { } was && _tiles.TryGetValue(was, out var tile))
+        {
+            Grow(tile.Square, 1);
+            tile.Square.Background = Theme.B(tile.Minis is null ? Theme.Current.Card : Theme.Current.Card2);
+            if (_drag is { } drag && _tiles.TryGetValue(drag, out var dragged)) Grow(dragged.Card, 1.08f);
+        }
         _mergeTarget = null;
     }
 
@@ -825,11 +891,23 @@ public sealed class WidgetLauncher
     /// <summary>The dragged tile back to normal; the release that ends the drag opens nothing.</summary>
     private void Release()
     {
+        Unmerge();
         if (_drag is { } drag && _tiles.TryGetValue(drag, out var tile))
         {
-            Canvas.SetZIndex(tile.Card, 0);
-            tile.Card.Opacity = 1;
-            tile.Shift.X = tile.Shift.Y = 0;
+            Grow(tile.Card, 1);
+            tile.Name.Opacity = 1;
+            tile.Square.Translation = default;
+            // Back into its place from where it was dropped, eased (not a jump).
+            var settle = new Storyboard();
+            foreach (var (axis, from) in new[] { ("X", tile.Shift.X), ("Y", tile.Shift.Y) })
+            {
+                var a = new DoubleAnimation { From = from, To = 0, Duration = TimeSpan.FromMilliseconds(180), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+                Storyboard.SetTarget(a, tile.Shift);
+                Storyboard.SetTargetProperty(a, axis);
+                settle.Children.Add(a);
+            }
+            settle.Completed += (_, _) => Canvas.SetZIndex(tile.Card, 0);
+            settle.Begin();
         }
         _drag = null;
         _press = null;
