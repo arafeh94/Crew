@@ -303,6 +303,7 @@ public sealed class TeamsClock
         }
         catch (Exception ex) { Log.Write("teams disconnect: " + ex.Message); }
         TeamsChat.Instance.Reset();
+        ChatNotifications.Reset("Microsoft disconnected"); // their Reply would go nowhere now
         TeamsCalendar.Instance.Reset();
         _userId = null;
         _nameRead = false;

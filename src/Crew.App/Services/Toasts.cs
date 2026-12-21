@@ -232,6 +232,10 @@ public static class Toasts
     public static Task RemoveAsync(string tag, string group) =>
         AppNotificationManager.Default.RemoveByTagAndGroupAsync(tag, group).AsTask();
 
+    /// <summary>Takes every notification of a Group off Windows, Action Center too (every chat's, <see cref="ChatNotifications.Reset"/>).</summary>
+    public static Task RemoveGroupAsync(string group) =>
+        AppNotificationManager.Default.RemoveByGroupAsync(group).AsTask();
+
     /// <summary>Nobody has been at the PC for a while: notifications not kept for the Inbox are dropped.</summary>
     private static bool IsAway => UserIdle.For >= AwayDigest.AwayAfter;
 
@@ -271,7 +275,13 @@ public static class Toasts
     /// opens the chat in Crew, Send replies without showing Crew (<see cref="Handle"/>). Dropped while you're away
     /// (<see cref="ShowPassing"/>); false when not shown.
     /// </summary>
-    public static bool ShowChat(string chatId, string title, string text, string? more, DateTimeOffset at, string tag, string group)
+    /// <param name="reply">Text the Reply box starts with: a reply Teams didn't take, to send again without retyping it.</param>
+    /// <param name="quiet">
+    /// Replaces the chat's notification without popping up (<c>SuppressDisplay</c>: straight to the notification center),
+    /// so a pop-up with an empty box doesn't come over one a reply is being typed in.
+    /// </param>
+    public static bool ShowChat(string chatId, string title, string text, string? more, DateTimeOffset at, string tag, string group,
+        string? reply = null, bool quiet = false)
     {
         var b = new AppNotificationBuilder()
             .AddArgument(ChatArg, chatId)
@@ -283,14 +293,20 @@ public static class Toasts
             .AddButton(new AppNotificationButton("Send").AddArgument(ChatArg, chatId).AddArgument(ChatActionArg, SendAction).SetInputId(ReplyBox))
             .AddButton(new AppNotificationButton("Open").AddArgument(ChatArg, chatId));
         AppNotification note;
-        try { note = b.BuildNotification(); }
+        try
+        {
+            note = b.BuildNotification();
+            // The builder can't give a box its text: the content with defaultInput on the box, as Windows reads it.
+            if (reply is { Length: > 0 }) note = new AppNotification(Crew.Core.Teams.ChatNotices.WithReply(note.Payload, ReplyBox, reply));
+        }
         catch (Exception ex)
         {
-            Log.Write("toast: chat: couldn't build: " + ex.Message);
+            Log.Write($"toast: chat: couldn't build: {ex.GetType().Name} 0x{ex.HResult:X8}"); // not its message: it may quote the reply
             return false;
         }
         note.Tag = tag;
         note.Group = group;
+        note.SuppressDisplay = quiet;
         return ShowPassing(note);
     }
 

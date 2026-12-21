@@ -91,14 +91,97 @@ public class IssueFillTests
     }
 
     [Fact]
-    public void When_jira_refuses_without_naming_a_key_the_keys_are_asked_in_halves_down_to_one()
+    public void When_jira_refuses_without_naming_a_key_the_keys_are_asked_in_halves_and_one_still_refused_is_asked_later()
     {
         var f = new Fill();
-        f.Jira.Board.AddRange([Issue("PROJ-1"), Issue("PROJ-2"), Issue("PROJ-3")]);
+        f.Jira.Board.AddRange([Issue("PROJ-1"), Issue("PROJ-2"), Issue("PROJ-3"), Issue("PROJ-4")]);
         f.Jira.SearchThrows = q => q.Contains("\"PROJ-4\"") ? new JiraException(400, "Jira refused the request: the query is not valid") : null;
         f.It.Want(["PROJ-1", "PROJ-2", "PROJ-3", "PROJ-4"]);
-        Assert.Equal(["PROJ-4"], f.Missing);
         Assert.Equal(["PROJ-1", "PROJ-2", "PROJ-3"], f.Found.Order());
+        Assert.Empty(f.Missing); // a refusal that names no key, even alone: a failed read, not a missing issue
+        Assert.False(f.It.IsMissing("PROJ-4"));
+
+        f.Jira.SearchThrows = null;
+        f.Clock.Advance(IssueFill.RetryAfter);
+        f.It.Want(["PROJ-4"]);
+        Assert.Equal(["PROJ-1", "PROJ-2", "PROJ-3", "PROJ-4"], f.Found.Order());
+    }
+
+    [Fact]
+    public void A_refusal_that_is_not_about_any_key_stops_the_halving_at_the_first_single_key_and_marks_none_missing()
+    {
+        var f = new Fill();
+        var keys = Enumerable.Range(1, IssueFill.Batch).Select(n => $"PROJ-{n}").ToList();
+        f.Jira.Board.AddRange(keys.Select(k => Issue(k)));
+        f.Jira.SearchThrows = _ => new JiraException(400, "Jira refused the request: Field 'cf[10020]' does not exist.");
+        f.It.Want(keys);
+        Assert.Equal(6, f.Searches); // 50, 25, 12, 6, 3, 1: not 2n-1 (99)
+        Assert.Empty(f.Missing);
+        Assert.Empty(f.Found);
+
+        f.Jira.SearchThrows = null;
+        f.It.Want(keys);
+        Assert.Equal(6, f.Searches); // too soon
+        f.Clock.Advance(IssueFill.RetryAfter);
+        f.It.Want(keys);
+        Assert.Equal(7, f.Searches);
+        Assert.Equal(keys.Count, f.Found.Count);
+    }
+
+    [Fact]
+    public void When_jira_asks_to_slow_down_the_run_stops_and_the_batches_not_read_go_back()
+    {
+        var f = new Fill();
+        var many = Enumerable.Range(1, IssueFill.Batch * 2 + 5).Select(n => $"PROJ-{n}").ToList();
+        f.Jira.Board.AddRange(many.Select(k => Issue(k)));
+        f.Jira.SearchThrows = _ => new JiraException(429, "Jira is busy, try again later.");
+        f.It.Want(many);
+        Assert.Equal(1, f.Searches); // the other batches aren't sent into the slow-down
+        Assert.Empty(f.Missing);
+
+        f.Jira.SearchThrows = null;
+        f.It.Want(many);
+        Assert.Equal(1, f.Searches); // the quiet period
+        f.Clock.Advance(IssueFill.RetryAfter);
+        f.It.Want(many);
+        Assert.Equal(4, f.Searches);
+        Assert.Equal(many.Count, f.Found.Count);
+    }
+
+    [Fact]
+    public async Task Keys_that_come_in_while_a_search_fails_go_back_with_it_and_idle_is_the_run_under_way()
+    {
+        var f = new Fill(IssueFill.Gather);
+        f.Jira.Board.AddRange([Issue("PROJ-1"), Issue("PROJ-2")]);
+        f.Jira.SearchThrows = _ =>
+        {
+            f.It.Want(["PROJ-2"]); // a card comes into view while the search is out: waits for the run
+            return new HttpRequestException("no network");
+        };
+        f.It.Want(["PROJ-1"]);
+        var run = f.It.Idle;
+        Assert.False(run.IsCompleted); // gathering: Idle is the run under way
+        f.Clock.Advance(IssueFill.Gather);
+        await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(1, f.Searches);
+        Assert.True(f.It.Idle.IsCompleted); // nothing left running: PROJ-2 went back, not into a search
+
+        f.Jira.SearchThrows = null;
+        f.Clock.Advance(IssueFill.RetryAfter);
+        f.It.Want(["PROJ-1", "PROJ-2"]);
+        f.Clock.Advance(IssueFill.Gather);
+        await f.It.Idle.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(2, f.Searches);
+        Assert.Equal(["PROJ-1", "PROJ-2"], f.Found.Order());
+    }
+
+    [Fact]
+    public void Words_that_are_not_keys_are_missing_without_a_search()
+    {
+        var f = new Fill();
+        f.It.Want(["not a key", "PROJ"]);
+        Assert.Equal(0, f.Searches); // never "key in ()"
+        Assert.Equal(["NOT A KEY", "PROJ"], f.Missing.Order());
     }
 
     [Fact]

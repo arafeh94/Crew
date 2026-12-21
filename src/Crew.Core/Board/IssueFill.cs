@@ -9,9 +9,10 @@ namespace Crew.Core.Board;
 /// at most (<c>key in (…)</c>, only the fields a card shows: <see cref="IJiraClient.SearchCardsAsync"/>); keys Crew has
 /// by then (<c>known</c>) aren't asked. What Jira returns goes to <c>found</c> (the app publishes it through the
 /// <see cref="IssueHub"/>, which keeps the cards fresh after: nothing here polls) and is kept (<see cref="Held"/>) for
-/// cards built later. Keys Jira doesn't return (gone, moved, not permitted) go to <c>missing</c> and stay missing. A
-/// search that fails (no network, Jira down, a 429) gives its keys back: asked again when a card comes into view after
-/// <see cref="RetryAfter"/>.
+/// cards built later. Keys Jira doesn't return (gone, moved, not permitted) go to <c>missing</c> and stay missing, as
+/// do words that aren't keys (never searched). A search that fails (no network, Jira down, a 429, or a refusal that
+/// isn't about a key) stops the run: its keys and those still waiting go back, asked again when a card comes into view
+/// after <see cref="RetryAfter"/>.
 /// </summary>
 public sealed class IssueFill
 {
@@ -37,7 +38,7 @@ public sealed class IssueFill
     private readonly HashSet<string> _gone = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, JiraIssue> _held = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> _queue = [];
-    private Task? _run;
+    private Task? _run; // the run under way: set in the lock that starts it, cleared in the one that ends it
     private bool _running;
     private DateTimeOffset _quietUntil = DateTimeOffset.MinValue;
 
@@ -57,7 +58,7 @@ public sealed class IssueFill
         _log = log;
     }
 
-    /// <summary>The search under way (or a finished one): for tests, and for whoever waits on it.</summary>
+    /// <summary>The run under way (searches and all), done when it ends; done at once when none is: for tests, and for whoever waits on it.</summary>
     public Task Idle
     {
         get { lock (_gate) return _run ?? Task.CompletedTask; }
@@ -85,7 +86,8 @@ public sealed class IssueFill
     /// <summary>Cards for these keys came into view: each key not asked yet this session is read soon.</summary>
     public void Want(IEnumerable<string> keys)
     {
-        Task? delay = null;
+        Task delay;
+        TaskCompletionSource done;
         lock (_gate)
         {
             if (_clock.GetUtcNow() < _quietUntil) return; // after a failure: a later look asks again
@@ -96,15 +98,16 @@ public sealed class IssueFill
             }
             if (_queue.Count == 0 || _running) return; // a search under way takes the queue when it's done
             _running = true;
+            // The run is known here, in the lock that starts it: no other Want can start one, or see none, in between.
+            done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _run = done.Task;
             // Made here, not in the search: a test's clock moving on at once still finds the timer.
             delay = _gather > TimeSpan.Zero ? Task.Delay(_gather, _clock) : Task.CompletedTask;
         }
-        var run = RunAsync(delay);
-        lock (_gate)
-            if (_running) _run = run; // unless it already ran to the end
+        _ = RunAsync(delay, done);
     }
 
-    private async Task RunAsync(Task delay)
+    private async Task RunAsync(Task delay, TaskCompletionSource done)
     {
         try
         {
@@ -124,7 +127,18 @@ public sealed class IssueFill
                     _queue.Clear();
                 }
                 var ask = keys.Where(k => !_known(k)).ToList();
-                foreach (var some in ask.Chunk(Batch)) await ReadAsync(some).ConfigureAwait(false);
+                // Not a key (key in () would be the whole search's error): never an issue, so missing without a search.
+                var words = ask.Where(k => !BoardPins.IsKey(k)).ToList();
+                if (words.Count > 0) Missing(words);
+                var chunks = ask.Where(BoardPins.IsKey).Chunk(Batch).ToList();
+                for (var i = 0; i < chunks.Count; i++)
+                {
+                    var unread = await ReadAsync(chunks[i]).ConfigureAwait(false);
+                    if (unread.Count == 0) continue;
+                    // Jira failed or asked to slow down: no more searches now. What wasn't read goes back.
+                    GiveBack([.. unread, .. chunks.Skip(i + 1).SelectMany(c => c)]);
+                    return;
+                }
             }
         }
         catch (Exception ex)
@@ -136,9 +150,31 @@ public sealed class IssueFill
             }
             _log?.Invoke("issue cards: " + ex.Message);
         }
+        finally { done.TrySetResult(); }
     }
 
-    private async Task ReadAsync(IReadOnlyList<string> keys)
+    /// <summary>
+    /// After a failed search: these keys and those waiting are asked again when a card comes into view, no sooner
+    /// than <see cref="RetryAfter"/>; the run ends.
+    /// </summary>
+    private void GiveBack(IReadOnlyList<string> keys)
+    {
+        int count;
+        lock (_gate)
+        {
+            foreach (var k in keys) _asked.Remove(k);
+            foreach (var k in _queue) _asked.Remove(k);
+            count = keys.Count + _queue.Count;
+            _queue.Clear();
+            _quietUntil = _clock.GetUtcNow() + RetryAfter;
+            _running = false;
+            _run = null;
+        }
+        _log?.Invoke($"issue cards: {count} issue(s) not read, asked again after {RetryAfter.TotalMinutes:0} min");
+    }
+
+    /// <summary>Reads the keys' cards. The keys not read when a search failed (the run stops there); none when all were settled.</summary>
+    private async Task<IReadOnlyList<string>> ReadAsync(IReadOnlyList<string> keys)
     {
         IReadOnlyList<JiraIssue> read;
         try
@@ -154,26 +190,24 @@ public sealed class IssueFill
             {
                 Missing(named);
                 var rest = keys.Where(k => !named.Contains(k, StringComparer.OrdinalIgnoreCase)).ToList();
-                if (rest.Count > 0) await ReadAsync(rest).ConfigureAwait(false);
+                return rest.Count > 0 ? await ReadAsync(rest).ConfigureAwait(false) : [];
             }
-            else if (keys.Count > 1)
+            if (keys.Count > 1)
             {
                 var half = keys.Count / 2;
-                await ReadAsync(keys.Take(half).ToList()).ConfigureAwait(false);
-                await ReadAsync(keys.Skip(half).ToList()).ConfigureAwait(false);
+                var first = await ReadAsync(keys.Take(half).ToList()).ConfigureAwait(false);
+                if (first.Count > 0) return [.. first, .. keys.Skip(half)]; // stopped: the other half isn't asked either
+                return await ReadAsync(keys.Skip(half).ToList()).ConfigureAwait(false);
             }
-            else Missing(keys);
-            return;
+            // One key, and the refusal still names none: it isn't about the key (the query, the site). A failed read,
+            // not a missing issue: the halving stops here and the keys are asked again later.
+            _log?.Invoke($"issue cards: Jira refused a search without naming a key: {ex.Message}");
+            return keys;
         }
         catch (Exception ex)
         {
-            lock (_gate)
-            {
-                foreach (var k in keys) _asked.Remove(k);
-                _quietUntil = _clock.GetUtcNow() + RetryAfter;
-            }
-            _log?.Invoke($"issue cards: couldn't read {keys.Count} issue(s), asked again later: {ex.Message}");
-            return;
+            _log?.Invoke($"issue cards: couldn't read {keys.Count} issue(s): {ex.Message}");
+            return keys;
         }
         var got = new List<JiraIssue>();
         lock (_gate)
@@ -187,6 +221,7 @@ public sealed class IssueFill
         var gone = keys.Where(k => got.All(i => !i.Key.Equals(k, StringComparison.OrdinalIgnoreCase))).ToList();
         if (gone.Count > 0) Missing(gone);
         _log?.Invoke($"issue cards: read {got.Count} of {keys.Count} issue(s)");
+        return [];
     }
 
     private void Missing(IReadOnlyList<string> keys)

@@ -751,6 +751,7 @@ public sealed class TeamsChat
         {
             _inbox.Reset();
             Close();
+            ChatNotifications.Reset("another account"); // the last account's chats: their counts and notifications go
         }
         _clientFor = account;
         return _client = new ChatClient(_http,
