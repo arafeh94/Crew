@@ -284,7 +284,7 @@ public sealed partial class IssuePage
 
     // ---------------------------------------------------------------- Plan card
 
-    /// <summary>"Plan this task with Claude": the branch dialog, then the coding agent in plan mode (see PlanButton).</summary>
+    /// <summary>"Plan this task with Claude": Ask Claude plans it read only in the Git tab, on the issue's branch (see PlanButton).</summary>
     private UIElement PlanCard()
     {
         var plan = PlanButton();

@@ -191,6 +191,23 @@ public class GitAssistTests
         Assert.Null(await Plan("claude", readOnly: false, state with { Current = "" })); // no branch to commit on
     }
 
+    [Fact]
+    public async Task A_read_only_question_reads_even_with_the_box_in_Auto()
+    {
+        const string reply = """{"answer":"The plan.","plan":{"branch":"x","steps":["Edit"],"message":"Edit"}}""";
+        var relay = new Fakes.FakeRelay();
+        relay.Results.Enqueue(new AskResult(reply, null, "claude", "m", null, 0));
+        var s = new Crew.Core.Settings.CrewSettings { GitModel = new ModelRef("claude", "m"), GitAskReadOnly = false };
+        Assert.True(GitAssist.Auto(s)); // the box says Auto
+        var state = new GitState("Crew", "ship", false, [B("ship", 0, 0, current: true)], []);
+        var (answer, _, _) = await GitAssist.AskAsync(relay, state, [], "plan it", s, CancellationToken.None, folder: "C:/repo", readOnly: true);
+        Assert.Equal("The plan.", answer?.Text);
+        Assert.Null(answer?.Plan); // no change comes back, so none starts
+        Assert.Equal(("readonly", "C:/repo"), (relay.Requests[0].Mode, relay.Requests[0].Cwd));
+        Assert.Contains(GitAgent.ReadOnlyGuide, relay.Requests[0].Prompt);
+        Assert.False(s.GitAskReadOnly); // the box's own mode is left as it was
+    }
+
     /// <summary>The first model fails, the second answers.</summary>
     private sealed class ModeRelay : IRelay
     {

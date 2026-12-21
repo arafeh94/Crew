@@ -315,6 +315,13 @@ public partial class App : Application
         }
     }
 
+    /// <summary>An issue's Start plan in the Git tab (see <see cref="Views.MainWindow.PlanInGit"/>); false when the Git tab can't show the repo.</summary>
+    public static bool PlanInGit(string repo, string branch, string question, string title)
+    {
+        ShowMain();
+        return _main!.PlanInGit(repo, branch, question, title);
+    }
+
     /// <summary>Shows a terminal session in its tab (or switches to it).</summary>
     public static void OpenTerminal(TerminalSession session)
     {

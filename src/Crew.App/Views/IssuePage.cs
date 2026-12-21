@@ -143,9 +143,10 @@ public sealed partial class IssuePage
     }
 
     /// <summary>
-    /// Start plan (in the Plan card): the branch dialog (an existing branch is kept), then the coding agent from
-    /// Settings in plan mode. On the issue tab and in the home page's side panel alike. Clicked before the issue has
-    /// loaded, its label fades into a spinner and the dialog opens by itself once the issue is here.
+    /// Start plan (in the Plan card): the Git tab on the issue's branch, its Ask Claude planning read only (see
+    /// <see cref="PlanIssue"/>). With no branch for the issue yet, the branch dialog makes one first (or takes one that
+    /// exists). On the issue tab and in the home page's side panel alike. Clicked before the issue has loaded, its label
+    /// fades into a spinner and it carries on by itself once the issue is here.
     /// </summary>
     private const string PlanIdle = "START PLAN";
 
@@ -185,9 +186,24 @@ public sealed partial class IssuePage
                 if (plan.XamlRoot is null) return; // closed meanwhile
                 if (_ctx is null) { WindowHelpers.Toast(plan, "Couldn't load the issue, so there's nothing to plan yet."); return; }
             }
-            OpenBranchPicker(plan, plan: true);
+            PlanIssue(plan);
         };
         return plan;
+    }
+
+    /// <summary>
+    /// Start plan's click: the issue's branch (the one Crew made for it, else the newest unmerged one the Git card found)
+    /// straight in the Git tab; no branch yet (or the Git tab off), the branch dialog first, as before.
+    /// </summary>
+    private void PlanIssue(FrameworkElement anchor)
+    {
+        var git = _ctx?.Git ?? _drawn?.Git ?? _host.KnownGit(_key);
+        if (_host.Settings.GitUi && Crew.Core.Git.IssueWork.Where(Branch(), git, _host.Settings.GitRepos()) is { } at)
+        {
+            StartPlan(at.Repo, at.Branch);
+            return;
+        }
+        OpenBranchPicker(anchor, plan: true);
     }
 
     /// <summary>
@@ -238,9 +254,39 @@ public sealed partial class IssuePage
         }
     }
 
-    /// <summary>Plan with Claude's last part: the task and attachments gathered and the agent started, the button busy meanwhile.</summary>
-    private void StartPlan(string project) =>
-        _ = PlanBusyAsync([$"PREPARING {_key}", $"OPENING {ClaudeLauncher.Label(_host.Settings.AgentProvider).ToUpperInvariant()}"], () => StartClaudeAsync(project));
+    /// <summary>
+    /// Plan with Claude's last part, the button busy meanwhile: the task and its attachments gathered, then the Git tab on
+    /// the project and branch, where Ask Claude plans it read only (the plan is its answer). Where the Git tab can't show
+    /// the project (Git UI off in Settings → Git, or not a git repo), the coding agent in a terminal as before, and a
+    /// toast says why.
+    /// </summary>
+    private void StartPlan(string project, string branch)
+    {
+        var s = _host.Settings;
+        if (s.GitUi && s.GitRepos().FirstOrDefault(r => string.Equals(r, project, StringComparison.OrdinalIgnoreCase)) is { } repo)
+        {
+            _ = PlanBusyAsync([$"PREPARING {_key}", "OPENING GIT"], () => PlanInGitAsync(repo, branch));
+            return;
+        }
+        WindowHelpers.Toast(_title, s.GitUi ? $"{FolderName(project)} isn't in the Git tab, so Claude plans in a terminal." : "The Git tab is off (Settings → Git), so Claude plans in a terminal.");
+        _ = PlanBusyAsync([$"PREPARING {_key}", $"OPENING {ClaudeLauncher.Label(s.AgentProvider).ToUpperInvariant()}"], () => StartClaudeAsync(project));
+    }
+
+    /// <summary>The planning prompt (the terminal's own: the task, then its guidance) asked in the Git tab's Ask Claude.</summary>
+    private async Task PlanInGitAsync(string repo, string branch)
+    {
+        if (_ctx is null) return;
+        var issue = _ctx.Issue;
+        var local = await DownloadForClaudeAsync(issue);
+        var question = ClaudeTask.PlanQuestion(issue, _host.Settings.IssueUrl(_key), local, _host.Settings.ApiEnabled ? _host.Settings.ApiPort : null);
+        // Turned off in Settings while the attachments came: nothing opens, and the toast says so.
+        if (!App.PlanInGit(repo, branch, question, ClaudeTask.PlanTitle(issue)))
+        {
+            Failed($"The Git tab can't show {FolderName(repo)} now: check Settings → Git and Projects.");
+            return;
+        }
+        if (_panel) _back(); // a tab opened from the side panel closes it, as Diff does
+    }
 
     /// <summary>
     /// The side panel: the key with Share, open full page and close; the title; the tabs; then the shown tab's
@@ -502,7 +548,7 @@ public sealed partial class IssuePage
     /// to it (not when it has uncommitted changes: the toast says so), notes it on Jira, and remembers it so "Open with
     /// Claude" opens in that project on that branch.
     /// With <paramref name="plan"/> ("Plan with Claude"): a branch that already exists is used as it is, not created,
-    /// then the coding agent from Settings opens in that project in plan mode with the planning prompt.
+    /// then Ask Claude plans the task in the Git tab on that project and branch, read only (<see cref="StartPlan"/>).
     /// </summary>
     private void OpenBranchPicker(FrameworkElement anchor, bool plan = false)
     {
@@ -652,7 +698,7 @@ public sealed partial class IssuePage
             if (exists)
             {
                 flyout.Hide();
-                if (plan) StartPlan(project); else StartClaude(project);
+                if (plan) StartPlan(project, branchName); else StartClaude(project);
                 return;
             }
             // The user's OK: switch the project's working copy to the new branch, unless that would move their work.
@@ -671,7 +717,7 @@ public sealed partial class IssuePage
             flyout.Hide();
             _ = PushNewBranchAsync(project, remote, branchName, from, switched);
             Refreshed(); // the Git card shows the branch now, without waiting for the push
-            if (plan) { StartPlan(project); return; }
+            if (plan) { StartPlan(project, branchName); return; }
             // Settings → Projects → Open after branch creation: the project in the chosen editor, on its new branch.
             if (_host.Settings.OpenAfterBranch)
             {

@@ -792,6 +792,18 @@ public sealed partial class MainWindow : Window
         if (select) _tabs.SelectedItem = _gitTab;
     }
 
+    /// <summary>
+    /// An issue's Start plan: the Git tab in front on the repo and branch, its Ask Claude planning read only. False when
+    /// the Git tab can't show the repo (Git UI off in Settings, or not one of the project repos).
+    /// </summary>
+    public bool PlanInGit(string repo, string branch, string question, string title)
+    {
+        if (!_host.Settings.GitUi || !_host.Settings.GitRepos().Contains(repo)) return false;
+        OpenGitTab();
+        _ = _gitPage!.PlanAsync(repo, branch, question, title);
+        return true;
+    }
+
     /// <summary>Opens the Reports tab (monthly performance) or switches to it.</summary>
     public void OpenReportsTab(bool select = true)
     {

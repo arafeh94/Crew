@@ -81,6 +81,24 @@ public static partial class ClaudeTask
         return text.Length > MaxPromptLength ? text[..MaxPromptLength] + "\n…(cut)" : text;
     }
 
+    /// <summary>
+    /// Start plan's question to Ask Claude in the Git tab: the same planning prompt the terminal gets (the task with
+    /// "let's plan", then the guidance it gets as its system prompt, after the task as for an agent without one), with the
+    /// downloaded images attached so the model is handed them. No branch line: the Git tab names the branch on screen.
+    /// </summary>
+    /// <param name="local">Attachments downloaded for Claude: file name → path on this PC.</param>
+    /// <param name="crewApiPort">Crew's local API port (the approved plan goes on the issue through it); null when it's off.</param>
+    public static string PlanQuestion(IssueDetail i, string issueUrl, IReadOnlyDictionary<string, string>? local = null, int? crewApiPort = null)
+    {
+        local ??= new Dictionary<string, string>();
+        var text = Prompt(i, issueUrl, local) + "\n\n---\n\n" + SystemPrompt(i.Key, crewApiPort);
+        var images = local.Values.Where(Ai.AgentAttachments.IsImage).ToList();
+        return images.Count == 0 ? text : text + "\n\n" + Ai.AgentAttachments.Heading + "\n" + string.Join("\n", images.Select(p => "- " + p));
+    }
+
+    /// <summary>Start plan's thread title in Ask Claude: "Plan KEY: summary", cut as a thread's title is.</summary>
+    public static string PlanTitle(IssueDetail i) => Git.GitThread.TitleOf($"Plan {i.Key}: {i.Summary.Trim()}");
+
     /// <summary>"AI review": the task as above, then which pull request to review.</summary>
     public static string ReviewPrompt(IssueDetail i, string issueUrl, IReadOnlyDictionary<string, string> local, int pr, string head, string baseBranch, string prUrl) =>
         Prompt(i, issueUrl, local, ask: $"""

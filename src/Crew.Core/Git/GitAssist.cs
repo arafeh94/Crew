@@ -154,19 +154,24 @@ public static class GitAssist
     /// <param name="onText">Gets the answer while it's written (its words so far, from a background thread).</param>
     /// <param name="images">Images attached to the question, handed to the model to look at.</param>
     /// <param name="onStep">Gets each thing the model starts doing while it works (from a background thread).</param>
+    /// <param name="readOnly">
+    /// This question only reads, whatever the box's mode (an issue's Start plan: planning changes nothing): asked as Read
+    /// only is, and no change comes back.
+    /// </param>
     public static async Task<(GitAnswer? Answer, string? By, string? Error)> AskAsync(IRelay relay, GitState state, IReadOnlyList<(bool Mine, string Text)> history,
         string question, CrewSettings s, CancellationToken ct, IModelHealth? health = null, string? folder = null, Func<string?, bool>? readsGit = null,
-        Action<string>? onText = null, IReadOnlyList<string>? images = null, Action<string>? onStep = null)
+        Action<string>? onText = null, IReadOnlyList<string>? images = null, Action<string>? onStep = null, bool readOnly = false)
     {
         using var aiLabel = AiLog.As("Git", state.Repo);
         var from = state.SelectedBranch ?? state.Current;
         var names = state.Branches.Select(b => b.Name).ToHashSet();
         bool Parse(AskResult r, out GitAnswer? answer) => (answer = GitAgent.Parse(r, from, names)) is not null;
         var now = DateTimeOffset.Now;
-        var changes = folder is not null && names.Contains(from) && Auto(s); // a change needs a branch to commit on
+        var reading = readOnly || s.GitAskReadOnly;
+        var changes = folder is not null && names.Contains(from) && ModeFor(Model(s), reading) == "auto"; // a change needs a branch to commit on
         AskRequest Shape(ModelRef m, AskRequest r)
         {
-            var mode = folder is null ? "readonly" : ModeFor(m, s.GitAskReadOnly);
+            var mode = folder is null ? "readonly" : ModeFor(m, reading);
             var ask = mode == "auto" && readsGit?.Invoke(m.Provider) == true ? "readonly" : mode;
             var written = onText is null ? null : (Action<string>)(soFar => { if (GitAgent.AnswerSoFar(soFar) is { Length: > 0 } words) onText(words); });
             return r with

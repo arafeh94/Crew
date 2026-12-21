@@ -543,13 +543,16 @@ internal sealed partial class GitPage
         AskCommit is null ? null : _commitFiles);
 
     /// <summary>
-    /// Asks the assistant (the box, a follow-up, a toast's Ask AI, a starter, Explain). The box and a follow-up carry on
-    /// the thread on screen; anything else is a topic of its own, so a new thread asks (an empty one is used as it is).
-    /// One that's working, or an agent's, is left be too.
+    /// Asks the assistant (the box, a follow-up, a toast's Ask AI, a starter, Explain, an issue's Start plan). The box and
+    /// a follow-up carry on the thread on screen; anything else is a topic of its own, so a new thread asks (an empty one
+    /// is used as it is). One that's working, or an agent's, is left be too.
     /// </summary>
     /// <param name="whole">About the commit itself: its whole diff goes, not only the open file's.</param>
     /// <param name="into">A queued message's thread: it asks there, whatever is on screen.</param>
-    private async void Ask(string question, bool whole = false, bool fromBox = false, bool followUp = false, string? into = null)
+    /// <param name="readOnly">Asked read only whatever the box's mode (Start plan): nothing changes, and no change comes back.</param>
+    /// <param name="title">A new thread's title, instead of the question's first line.</param>
+    private async void Ask(string question, bool whole = false, bool fromBox = false, bool followUp = false, string? into = null, bool readOnly = false,
+        string? title = null)
     {
         question = question.Trim();
         if (question.Length == 0 || _repo.Length == 0) return;
@@ -567,7 +570,7 @@ internal sealed partial class GitPage
         _steps[id] = [];
         Change(repo, id, t => t with
         {
-            Title = t.Turns.Count == 0 ? GitThread.TitleOf(question) : t.Title,
+            Title = t.Turns.Count == 0 ? title ?? GitThread.TitleOf(question) : t.Title,
             Branch = t.Turns.Count == 0 ? _selBranch ?? _current : t.Branch,
             Turns = [.. t.Turns, new ChatTurn(ChatTurn.User, question, DateTimeOffset.Now)],
             State = GitThreadState.Working,
@@ -593,7 +596,7 @@ internal sealed partial class GitPage
                 OpenLine = commit is null && _activeTab is { Diff: false } on && on.Path == open ? on.Cursor.Line : 0,
             };
             // Read only for a model that can't run git: one in Auto looks the commit up itself.
-            if (commit is { } c && GitAssist.NeedsDiff(_host.Settings, _host.Settings.GitAskReadOnly))
+            if (commit is { } c && GitAssist.NeedsDiff(_host.Settings, readOnly || _host.Settings.GitAskReadOnly))
             {
                 if (_commitDiffForAi is not { } kept || kept.Commit != c.Hash || kept.Open != open || kept.Whole != whole)
                 {
@@ -623,7 +626,7 @@ internal sealed partial class GitPage
                 if (id == _threadId && repo == _repo) ShowWorking();
             });
             var (answer, by, error) = await Task.Run(() => GitAssist.AskAsync(_host.Relay, state, history, ForSkill(question), _host.Settings, run.Stop.Token, _host.Health, repo,
-                p => RelayAgents.ReadOnlyRunsGit(p), Written, images, Stepped));
+                p => RelayAgents.ReadOnlyRunsGit(p), Written, images, Stepped, readOnly));
             run.Stop.Token.ThrowIfCancellationRequested();
             _asks.Remove(id);
             _steps.Remove(id);
@@ -666,6 +669,36 @@ internal sealed partial class GitPage
             if (!_asks.ContainsKey(id)) _steps.Remove(id); // stopped or failed: its steps go with it
             Settle(repo, id);
         }
+    }
+
+    /// <summary>
+    /// An issue's Start plan: <paramref name="repo"/> on screen with <paramref name="branch"/> picked, then Ask Claude asked
+    /// <paramref name="question"/> in a new thread, read only whatever the box's mode (planning changes nothing). A branch
+    /// that isn't a local one isn't picked (taking it from origin checks it out, which is the user's click): the toast
+    /// says which branch the thread is on instead.
+    /// </summary>
+    public async Task PlanAsync(string repo, string branch, string question, string title)
+    {
+        try
+        {
+            if (repo != _repo) await OpenRepoAsync(repo);
+            else if (_branches.All(b => b.Name != branch)) await RefreshAsync(); // a branch made a moment ago, or still reading
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log.Error("git plan " + Name(repo), ex);
+            Toast(_root, $"Couldn't open {Name(repo)}: {First(ex.Message)}", error: true);
+            return;
+        }
+        if (repo != _repo) return; // another repo was picked meanwhile
+        var local = _branches.Any(b => b.Name == branch);
+        if (local && branch != _selBranch) SelectBranch(branch);
+        // The plan is about the task: a commit or file left picked on screen isn't part of it (their chips come off, as ×).
+        if (_selCommit is { } c) _dropCommit = c.Hash;
+        if (ViewedFile is { } f) _dropFile = f;
+        ShowAskContext();
+        Toast(_root, local ? "Claude plans read only: nothing changes." : $"{branch} isn't a local branch: Claude plans read only on {_selBranch ?? _current}.");
+        Ask(question, readOnly: true, title: title);
     }
 
     /// <summary>A turn as Claude is sent it in the conversation so far: a change by what became of it, an agent by what it reported.</summary>

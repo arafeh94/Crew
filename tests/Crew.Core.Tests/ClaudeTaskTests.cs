@@ -112,4 +112,22 @@ public class ClaudeTaskTests
         Assert.Contains("'@", lines); // PowerShell needs the here-string end at column 0
         Assert.DoesNotContain("/api/issues/", ClaudeTask.SystemPrompt("INSTRUCT-1107"));
     }
+
+    [Fact]
+    public void Start_plan_asks_the_git_tab_the_terminals_prompt_with_its_images_attached()
+    {
+        var local = new Dictionary<string, string> { ["mock.png"] = @"C:\t\mock.png", ["spec.pdf"] = @"C:\t\spec.pdf" };
+        var q = ClaudeTask.PlanQuestion(Issue(), "https://x/browse/INSTRUCT-1107", local, 4792);
+
+        // The terminal's first message, then its system prompt after it, as for an agent without one.
+        Assert.StartsWith(ClaudeTask.Prompt(Issue(), "https://x/browse/INSTRUCT-1107", local) + "\n\n---\n\n" + ClaudeTask.SystemPrompt("INSTRUCT-1107", 4792), q);
+        Assert.Contains("Let's start planning how to execute it", q);
+        Assert.DoesNotContain("git switch", q); // the Git tab names the branch on screen
+        // The images go as attachments (Ask Claude hands them to the model); the bubble shows the words before them.
+        Assert.Equal([@"C:\t\mock.png"], Crew.Core.Ai.AgentAttachments.Paths(q));
+        Assert.StartsWith("I'm building this Jira task: INSTRUCT-1107", Crew.Core.Ai.AgentAttachments.Words(q));
+        Assert.DoesNotContain(Crew.Core.Ai.AgentAttachments.Heading, ClaudeTask.PlanQuestion(Issue(), "u"));
+
+        Assert.Equal("Plan INSTRUCT-1107: Modify AI tutor", ClaudeTask.PlanTitle(Issue()));
+    }
 }
